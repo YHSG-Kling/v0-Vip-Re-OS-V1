@@ -178,7 +178,7 @@ export async function submitRecruitInquiry(
   {
     const { consentComponentWording, consentGrantsFor } = await import("@/lib/kernel/compliance/consent-component")
     const { persistContactConsent, canonicalConsentPurposes } = await import("@/lib/kernel/compliance/require-contact-consent")
-    const wording = consentComponentWording({ door: "web_form", brandName: brokerage.name })
+    const wording = consentComponentWording({ door: "web_form", brandName: brokerage.name, version: consentSub.version })
     const phone = input.phone?.trim() || null
     const grants = consentGrantsFor(consentSub, wording, { email: true, phone: !!phone }).filter((g) => g.given)
     let phoneRecorded = false

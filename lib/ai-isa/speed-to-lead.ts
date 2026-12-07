@@ -352,6 +352,9 @@ export async function runSpeedToLead(
     try {
       const consent: FirstTouchConsentInput = {
         tcpa_consent:      !!(contact.tcpa_consent),
+        // Wave 159 (159E1, G159-14 follow-up — addendum §J): the evidence-backed answer the ONE TCPA gate enforces; a flagged
+        // contact with no record is planned on email (fail closed). Unflagged rows are refused by the policy without a read.
+        phone_consent_evidence: contact.tcpa_consent ? await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenceFor(supabase as any, { brokerageId, contactId: contact.id }) : null,
         dnc_status:        !!(contact.dnc_status),
         phone_opt_out:     !!(contact.phone_opt_out),
         sms_opt_out:       !!(contact.sms_opt_out),

@@ -1320,6 +1320,9 @@ export async function dispatchSms(params: DispatchSmsParams): Promise<DispatchRe
     // ISA IS A SYSTEM AI ISA (wave 101C): the TCPA log names the ISA for an unattended ISA SMS.
     systemSource: params.systemSource,
     humanApproved: params.humanApproved === true,
+    // Wave 159 (159E1, G159-14 follow-up): the ONE gate judges the same purpose this dispatcher stated — a campaign text needs a
+    // recorded marketing consent for this number (evidence), never the legacy flag.
+    channelPurpose: params.transactional === true ? null : smsChannelPurpose(params),
   })
 
   const result: DispatchResult = {

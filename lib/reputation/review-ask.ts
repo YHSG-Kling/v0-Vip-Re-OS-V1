@@ -261,7 +261,8 @@ export async function askForReviewAtClose(
       if (contactError) { push({ status: "error", contactId, error: `contact read refused: ${contactError.message}` }); continue }
       if (!contact) { push({ status: "skipped", contactId, reason: "contact_not_found", detail: "the client is not in this brokerage" }); continue }
 
-      const channel = chooseReviewChannel(contact)
+      // Wave 159 (159E1, G159-14 follow-up — addendum §J): the SMS ask rides only on the evidence-backed answer (fail closed).
+      const channel = chooseReviewChannel({ ...contact, phone_consent_evidence: contact.tcpa_consent === true ? await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenceFor(svc as any, { brokerageId: args.brokerageId, contactId, phone: contact.phone ?? null }) : null })
       if (!channel) { push({ status: "skipped", contactId, reason: "no_channel", detail: "no usable, permitted channel on file" }); continue }
 
       // T42 (wave 158, 158I) — NO HARD-CODED ASK AFTER A REPLY. The ONE rule (campaignPurposeReplyHold, purpose review_request):

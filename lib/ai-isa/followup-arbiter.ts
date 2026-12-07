@@ -187,6 +187,8 @@ interface ChannelConsent {
   email_unsubscribed?: boolean | null
   phone?: string | null
   tcpa_consent?: boolean | null
+  /** Wave 159 (159E1): the evidence-backed answer (phoneConsentEvidenceFor) — attached by the loader; absent → no text / call. */
+  phone_consent_evidence?: { sms?: boolean; voice?: boolean } | null
   sms_opt_out?: boolean | null
   phone_opt_out?: boolean | null
   call_stop_flag?: boolean | null
@@ -245,6 +247,7 @@ const tierOf = (usd: number | null | undefined): SpendTier => (usd === undefined
  * available or not, is shown to the model and written to the ledger with its reasons. Module-private (like every arbiter step):
  * scripts/intent-driven-followup-guard.ts drives every arm THROUGH arbitrateAndRecordExperience with seeded rows + seams.
  */
+const NO_PHONE_EVIDENCE = "flagged as consenting, but no consent record for this number is on file (what they agreed to, when and where) — the flag alone authorizes nothing"
 function evaluateChannelReadiness(input: ChannelReadinessInput): ChannelCheck[] {
   const c = input.consent
   const granted = grantedBySettings(input.tenantAllowed)
@@ -254,6 +257,9 @@ function evaluateChannelReadiness(input: ChannelReadinessInput): ChannelCheck[] 
     if (c.tcpa_consent !== true) refuse(channel === "voice_drop"
       ? "no recorded TCPA consent — a ringless voicemail is a call under the TCPA (FCC declaratory ruling, Nov 2022), so it needs the same prior express consent"
       : "no recorded TCPA consent for an AI / autodialed call (an AI-generated voice is an 'artificial voice' under the TCPA — FCC declaratory ruling, Feb 2024)")
+    // Wave 159 (159E1, G159-14 follow-up — addendum §J): the flag alone authorizes nothing; the evidence-backed answer the loader
+    // attaches (phoneConsentEvidenceFor) must say yes. Absent → refused (fail closed).
+    else if (c.phone_consent_evidence?.voice !== true) refuse(NO_PHONE_EVIDENCE)
     if (c.phone_opt_out) refuse("opted out of calls")
     if (c.call_stop_flag) refuse("asked us to stop calling (call_stop_flag)")
     if (c.dnc_status) refuse("on a do-not-call list")
@@ -271,6 +277,7 @@ function evaluateChannelReadiness(input: ChannelReadinessInput): ChannelCheck[] 
       case "sms":
         if (!c.phone) refuse("no phone number on file")
         if (c.tcpa_consent !== true) refuse("no recorded TCPA consent for texts")
+        else if (c.phone_consent_evidence?.sms !== true) refuse(NO_PHONE_EVIDENCE)
         if (c.sms_opt_out) refuse("opted out of texts")
         if (c.dnc_status) refuse("on a do-not-call list")
         break
@@ -1742,7 +1749,8 @@ export async function lawfulChannelsForContact(svc: { from: (t: string) => any }
   const { data: contact, error } = await svc.from("contacts").select(READINESS_CONTACT_COLUMNS).eq("id", a.contactId).eq("brokerage_id", a.brokerageId).maybeSingle()
   if (error) return { ok: false, reason: `contact consent read refused: ${error.message}` }
   if (!contact) return { ok: false, reason: "contact not in this brokerage" }
-  const checks = evaluateChannelReadiness({ consent: contact as ChannelConsent, tenantAllowed: EVERY_SETTINGS_GRANT, saturated: null, providers: null, unitCostUsd: {}, audienceMatch: false, deliveryFailures: null })
+  const phone_consent_evidence = await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenceFor(svc as any, { brokerageId: a.brokerageId, contactId: a.contactId, phone: (contact as ChannelConsent).phone ?? null })
+  const checks = evaluateChannelReadiness({ consent: { ...(contact as ChannelConsent), phone_consent_evidence }, tenantAllowed: EVERY_SETTINGS_GRANT, saturated: null, providers: null, unitCostUsd: {}, audienceMatch: false, deliveryFailures: null })
   const lawful = new Set<ArbiterChannel>(checks.filter((c) => c.available).map((c) => c.channel))
   const refusals: Record<string, string[]> = {}
   for (const c of checks) if (!c.available) refusals[c.channel] = c.reasons.filter((r) => !r.startsWith("caveat:")).slice(0, 3)
@@ -2312,7 +2320,8 @@ async function loadChannelReadiness(
   else deliveryFailures = deliveryFailuresFrom((dr.data ?? []) as Array<{ channel: string | null; verdict: string | null; provider_status: string | null }>)
 
   const checks = evaluateChannelReadiness({
-    consent: contact as ChannelConsent, tenantAllowed: a.tenantAllowed,
+    // Wave 159 (159E1): the evidence-backed phone answer, not the flag alone (addendum §J).
+    consent: { ...(contact as ChannelConsent), phone_consent_evidence: await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenceFor(svc as any, { brokerageId: a.brokerageId, contactId: a.contactId, phone: (contact as ChannelConsent).phone ?? null }) }, tenantAllowed: a.tenantAllowed,
     saturated, providers, unitCostUsd, budgetRemainingUsd, sendsBlocked, audienceMatch: false, deliveryFailures,
   })
   return { ok: true, checks, blindSpots }

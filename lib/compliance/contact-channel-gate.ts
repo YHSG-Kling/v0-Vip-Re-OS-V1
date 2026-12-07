@@ -22,6 +22,8 @@ export interface ContactConsentState {
   sms_unsubscribed?:   boolean | null
   phone_opt_out?:      boolean | null
   opt_out_channels?:   string[] | null
+  /** Wave 159 (159E1): the evidence-backed answer (phoneConsentEvidenceFor) a loader attaches — absent → no text / voice. */
+  phone_consent_evidence?: { sms?: boolean; voice?: boolean } | null
 }
 
 export interface ChannelGateResult {
@@ -29,6 +31,8 @@ export interface ChannelGateResult {
   /** Lawsuit-safe, human-readable reason a send was blocked (logged + surfaced). */
   reason?: string
 }
+
+const NO_PHONE_EVIDENCE = "flagged as consenting, but no consent record for this number is on file (what they agreed to, when and where) — the flag alone authorizes nothing; not sent"
 
 function optedOutOfChannel(state: ContactConsentState, channel: string): boolean {
   return Array.isArray(state.opt_out_channels) && state.opt_out_channels.includes(channel)
@@ -57,6 +61,9 @@ export function canDispatchToContact(state: ContactConsentState, channel: Dispat
     case "sms": {
       // TCPA: SMS requires prior express consent AND no opt-out / DNC.
       if (!state.tcpa_consent)    return { allowed: false, reason: "TCPA consent required for SMS — not sent" }
+      // Wave 159 (159E1, G159-14 follow-up — addendum §J): the flag alone authorizes nothing — the loader attaches the
+      // evidence-backed answer (phoneConsentEvidenceFor); absent → refused (fail closed).
+      if (state.phone_consent_evidence?.sms !== true) return { allowed: false, reason: NO_PHONE_EVIDENCE }
       if (state.dnc_status)       return { allowed: false, reason: "contact is on the do-not-call list" }
       if (state.sms_unsubscribed) return { allowed: false, reason: "contact replied STOP / unsubscribed from SMS" }
       if (state.sms_opt_out)      return { allowed: false, reason: "contact opted out of SMS" }
@@ -67,6 +74,7 @@ export function canDispatchToContact(state: ContactConsentState, channel: Dispat
     case "voice_drop": {
       // TCPA: ringless voicemail to a client requires consent AND no opt-out / DNC.
       if (!state.tcpa_consent) return { allowed: false, reason: "TCPA consent required for voice — not sent" }
+      if (state.phone_consent_evidence?.voice !== true) return { allowed: false, reason: NO_PHONE_EVIDENCE }
       if (state.dnc_status)    return { allowed: false, reason: "contact is on the do-not-call list" }
       if (state.phone_opt_out) return { allowed: false, reason: "contact opted out of phone contact" }
       if (optedOutOfChannel(state, "voice") || optedOutOfChannel(state, "voice_drop"))

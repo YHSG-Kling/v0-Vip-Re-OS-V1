@@ -232,7 +232,11 @@ async function main() {
     // marketing boxes) instead of its own tcpa_checked box — RULE re-asserted on the rendered markup.
     check("renders: the capture form with first/last/email/phone, the consent checkbox and the submit button",
       /name="first_name"/.test(html) && /name="last_name"/.test(html) && /type="email"/.test(html) && /type="tel"/.test(html)
-      && (/name="tcpa_checked"/.test(html) || (/data-consent-component="c15:/.test(html) && /id="qr-consent-service"[^>]*type="checkbox"|type="checkbox"[^>]*id="qr-consent-service"/.test(html))) && /Get in Touch/.test(html))
+      && (/name="tcpa_checked"/.test(html) || (/data-consent-component="c15:/.test(html) && (/id="qr-consent-service"[^>]*type="checkbox"|type="checkbox"[^>]*id="qr-consent-service"/.test(html)
+        // wave 159 (159E1, owner ruling — addendum §J): from c15:2026-12-07 the service line is a plain NOTICE (no box for
+        // being contacted about the request) beside the separate, unchecked, optional channel boxes — the rule is "the one
+        // component renders its service line AND its own checkboxes", whichever version is current.
+        || (/data-consent-service-notice="c15:/.test(html) && /id="qr-consent-[a-z_]+"[^>]*type="checkbox"|type="checkbox"[^>]*id="qr-consent-[a-z_]+"/.test(html))))) && /Get in Touch/.test(html))
     // wave 158 (lane 158K): the 44 px minimum is now the design token `min-h-touch` (--spacing-touch: var(--touch-target) = 44px,
     // app/globals.css — its value is measured by scripts/wave158-k-guard.ts §D); a hard-coded [44px] is the defect that guard refuses.
     check("every input is 16 px (text-base — no iOS focus zoom) with a 44 px minimum height (min-h-touch); the submit is ≥ 44 px",

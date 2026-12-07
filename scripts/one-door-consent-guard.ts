@@ -215,7 +215,12 @@ async function sectionC() {
   const cap = await import("../lib/contact-pipeline/contact-capture")
   const w = C.consentComponentWording({ door: "home_value", brandName: "Alpha Realty" })
   check("same (door, brand) → byte-identical wording (the page and the door cannot drift)", JSON.stringify(w) === JSON.stringify(C.consentComponentWording({ door: "home_value", brandName: "  Alpha   Realty " })))
-  check("the service box names exactly its channels (email, phone call, text) and the thing asked for", /by email, phone call or text message/.test(w.serviceDelivery) && /home value estimate/.test(w.serviceDelivery))
+  // Wave 159 (159E1, owner ruling G159-14): c15:2026-12-07 retired the one required box naming email, phone call and text. Its
+  // receipts still read in its words, so the box is checked on that version; the current service line is a NOTICE (no box).
+  const wOld = C.consentComponentWording({ door: "home_value", brandName: "Alpha Realty", version: "c15:2026-11-01" })
+  check("the service box names exactly its channels (email, phone call, text) and the thing asked for (c15:2026-11-01, the version its receipts were stored under)", wOld.version === "c15:2026-11-01" && /by email, phone call or text message/.test(wOld.serviceDelivery) && /home value estimate/.test(wOld.serviceDelivery))
+  check("the current service line is a NOTICE, not a box: the reply about the request uses the details given, and a phone number signs nobody up for automated calls or texts",
+    w.serviceIsNotice === true && /reply about your request using the email address or phone number you gave/.test(w.serviceDelivery) && /does not sign you up for automated or prerecorded calls or texts/.test(w.serviceDelivery))
   check("the SMS marketing box carries the carrier disclosure and STOP; the footer names the unsubscribe link and STOP; consent is not a condition",
     /Reply STOP to opt out/.test(w.marketing.sms) && /Msg & data rates may apply/.test(w.marketing.sms) && /unsubscribe link/.test(w.footer) && /reply STOP/.test(w.footer) && /not a condition/.test(w.footer))
   const good = C.consentSubmissionFor({ serviceDelivery: true, marketing: { email: true, sms: false, voice: true, direct_mail: true } }, { door: "home_value", brandName: "Alpha Realty" })
@@ -330,8 +335,11 @@ async function sectionD() {
   const c1 = await cap.captureConsentedContact(params as never, { client: csvc, effects })
   const ev = rows(csvc, "contact_consent_events").filter((e) => e.contact_id === c1.contactId)
   const types = ev.map((e) => `${e.consent_type}:${(e.channels ?? []).join("+")}:${e.evidence?.consent_box}`).sort()
+  // Wave 159 (159E1, G159-14): the phone service record covers what the service line names — texts and calls under the
+  // c15:2026-11-01 box, a call back only under the c15:2026-12-07 notice (a phone number is never permission to text). Derived.
+  const svcPhone = C.consentComponentWording({ door: "qr_landing", brandName: "Alpha Realty" }).serviceIsNotice ? "voice" : "sms+voice"
   check("one consent row PER TICKED BOX (service email + service phone + marketing email + marketing sms), none for the unticked voice box",
-    c1.ok && ev.length === 4 && JSON.stringify(types) === JSON.stringify(["email:email:marketing", "email:email:service_delivery", "tcpa:sms+voice:service_delivery", "tcpa:sms:marketing_sms"]), JSON.stringify({ ok: c1.ok, r: c1.reason, types }))
+    c1.ok && ev.length === 4 && JSON.stringify(types) === JSON.stringify(["email:email:marketing", "email:email:service_delivery", `tcpa:${svcPhone}:service_delivery`, "tcpa:sms:marketing_sms"].sort()), JSON.stringify({ ok: c1.ok, r: c1.reason, types }))
   check("each row stores the server-rendered words, the C15 version, the creator, and the marketing purposes only on marketing boxes",
     ev.every((e) => String(e.consent_text).includes("Alpha Realty") && String(e.consent_text_version).startsWith("c15:") && e.evidence?.creator_user_id === "u-a1")
     && ev.filter((e) => e.evidence?.consent_box === "service_delivery").every((e) => !(e.purposes ?? []).includes("market_updates"))
