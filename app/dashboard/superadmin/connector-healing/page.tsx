@@ -19,7 +19,7 @@ import {
   listRecentProposalsAction,
 } from "@/app/actions/superadmin/connector-healing"
 import { getConnectorSpec } from "@/lib/agentic-os/connector-registry"
-import { ProposalActions, RevertProposal, ApplyConfigAlternate } from "./proposal-actions"
+import { ProposalActions, RevertProposal, ApplyConfigAlternate, FieldPilotRun } from "./proposal-actions"
 import { CONNECTOR_REGISTRY, PROVIDER_OPERATIONS, MCP_SPEC_LATEST, connectionState } from "@/lib/agentic-os/connector-registry"
 import { loadProviderHealth } from "@/lib/agentic-os/connector-gateway"
 import { HEALING_PROPOSAL_STATUSES, type HealingProposalStatus } from "@/lib/kernel/provider-config-healing"
@@ -580,7 +580,7 @@ export default async function ConnectorHealingPage() {
         <Card>
           <CardContent className="space-y-2 p-4 text-sm">
             <h3 className="font-medium">Field waterfall — the cheapest adequate source per field ({OWNER_FIELD_LIST_159.length} questions; {FIELD_QUOTE_CANDIDATES.length} researched sources never integrated, zero calls)</h3>
-            <p className="text-xs text-muted-foreground">Order: a value already on file, then the tenant&apos;s own feed or the servicer, then free public records, then paid sources by effective cost per usable record — (price + fixed + failed lookups) ÷ (match × fill × accuracy × freshness × legally usable). Without a measurement every rate is ASSUMED at 1, so a cost is a lower bound. Only the decision in the Today column may spend.</p>
+            <p className="text-xs text-muted-foreground">Order: a value already on file, then the tenant&apos;s own feed or the servicer, then free public records, then paid sources by effective cost per usable record — (price + fixed + failed lookups) ÷ (match × fill × accuracy × freshness × legally usable). Without a measurement every rate is ASSUMED at 1, so a cost is a lower bound. Every source says whether its price is published (the vendor&apos;s own page), unknown, or no charge (a value on file, or the tenant&apos;s own feed), and whether its coverage is measured (30 or more recorded attempts) or assumed; a measured price comes only from the pilot below. Only the decision in the Today column may spend.</p>
             <table className="w-full text-[11px]">
               <thead><tr className="text-left text-muted-foreground"><th>Question · field</th><th>Today</th><th>Cheapest callable</th><th>Cheapest if integrated</th><th>Every source, in order</th></tr></thead>
               <tbody>
@@ -590,7 +590,7 @@ export default async function ConnectorHealingPage() {
                     <td className="py-1 pr-2">{w.today.outcome.replace(/_/g, " ")}{w.today.provider ? ` (${w.today.provider})` : ""}</td>
                     <td className="py-1 pr-2">{w.cheapestCallable ? `${w.cheapestCallable.source} — ${w.cheapestCallable.cost.usd === null ? "unknown" : `$${w.cheapestCallable.cost.usd}`}` : "none today"}</td>
                     <td className="py-1 pr-2">{w.cheapestIfIntegrated ? `${w.cheapestIfIntegrated.source} — $${w.cheapestIfIntegrated.cost.usd} (${w.cheapestIfIntegrated.status.replace(/_/g, " ")})` : "—"}</td>
-                    <td className="py-1"><details><summary>{w.steps.length} sources</summary><ol className="list-decimal pl-4">{w.steps.map((s) => <li key={`${w.field}-${s.rank}`}>{s.source} — <strong>{s.status.replace(/_/g, " ")}</strong> · {s.cost.usd === null ? `cost unknown (${s.cost.unknown.join(", ")})` : `$${s.cost.usd} per usable record (${s.cost.basis})`}<div className="text-muted-foreground">{s.priceNote} · {s.why}</div></li>)}</ol></details></td>
+                    <td className="py-1"><details><summary>{w.steps.length} sources</summary><ol className="list-decimal pl-4">{w.steps.map((s) => <li key={`${w.field}-${s.rank}`}>{s.source} — <strong>{s.status.replace(/_/g, " ")}</strong> · {s.cost.usd === null ? `cost unknown (${s.cost.unknown.join(", ")})` : `$${s.cost.usd} per usable record (${s.cost.basis})`} · price {s.priceEvidence.toLowerCase()} · coverage {s.coverageEvidence.toLowerCase()}{s.figure ? <div>{s.figure.label}</div> : null}<div className="text-muted-foreground">{s.priceNote} · {s.why}</div></li>)}</ol></details></td>
                   </tr>
                 )))}
               </tbody>
@@ -603,6 +603,7 @@ export default async function ConnectorHealingPage() {
           <CardContent className="space-y-2 p-4 text-sm">
             <h3 className="font-medium">Provider pilot gate — {pilotGate.authorized ? `authorized up to $${pilotGate.capUsd}` : "REFUSED — nothing runs"}</h3>
             <ul className="list-disc pl-5 text-[11px]">{pilotGate.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+            <FieldPilotRun authorized={pilotGate.authorized} />
             <p className="text-xs">Design: {FIELD_PILOT_DESIGN.cohortDesign.matchedRecordsPerProviderCohort.min}–{FIELD_PILOT_DESIGN.cohortDesign.matchedRecordsPerProviderCohort.max} matched records per provider cohort · {FIELD_PILOT_DESIGN.cohortDesign.sameInputSet}</p>
             <ul className="list-disc pl-5 text-[11px]">{FIELD_PILOT_DESIGN.cohortDesign.strata.map((c) => <li key={c.id}>{c.id.replace(/_/g, " ")}: {c.definition}</li>)}</ul>
             <p className="text-xs">Ground truth: {FIELD_PILOT_DESIGN.cohortDesign.groundTruth}</p>
