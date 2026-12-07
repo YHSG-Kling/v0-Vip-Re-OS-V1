@@ -303,7 +303,11 @@ function readerLayer(files: string[]) {
     check(`credential-projection ${store}: ${cols.length} columns — no secret column (${secret.join("/")}) and every column is LIVE (schema snapshot)`, leaked.length === 0 && dead.length === 0 && live.length > 0, `leaked=${leaked.join(",")} dead=${dead.join(",")}`)
   }
   const projectionReaders = files.filter((f) => /publicCredentialSelect\(/.test(code(f)) && f !== "lib/security/credential-projection.ts")
-  check(`the projection has real readers (${projectionReaders.length}): the five 140P surfaces (platform_credentials ×2, social_media_accounts ×3, integration_credentials ×1)`, projectionReaders.length >= 6, projectionReaders.join(", "))
+  // Counted in CALL SITES, the unit the description below states (×2 / ×3 / ×1). Wave 159 (lane 159A4, SM-2) moved the IDX
+  // page's browser read into app/actions/settings/integrations.ts getIdxBrokerCredentialView, so platform_credentials' two
+  // reads now sit in ONE file: still 6 reads, 5 files. The threshold is unchanged.
+  const projectionSites = projectionReaders.reduce((n, f) => n + (code(f).match(/publicCredentialSelect\(/g) ?? []).length, 0)
+  check(`the projection has real readers (${projectionSites} call sites in ${projectionReaders.length} files): the 140P surfaces (platform_credentials ×2, social_media_accounts ×3, integration_credentials ×1)`, projectionSites >= 6, projectionReaders.join(", "))
   // Every call site spells the column list LITERALLY (what the column scanners read) and that literal IS the
   // canonical list — a drift is a finding here, and the helper would have served the canonical list anyway.
   const siteDrift: string[] = []
