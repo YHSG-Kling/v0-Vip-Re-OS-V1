@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { createClient } from "@/lib/supabase/server"
 import { verifyCronAuth } from "@/lib/cron-auth"
 import { BatchDataClient } from "@/lib/external/batchdata-client"
-import { buildTerritoryPhrases } from "@/lib/lead-pipeline/source-intent-map"
+import { buildTerritoryPhrases, scrapeTerritoryBudgetRefusal } from "@/lib/lead-pipeline/source-intent-map"
 import {
   type NormalizedScrapedRecord,
   isViableRecord,
@@ -45,6 +45,11 @@ export async function GET(request: NextRequest) {
   if (marketErr || !market) {
     return NextResponse.json({ error: "Market not found", details: marketErr?.message }, { status: 404 })
   }
+
+  // R2C-14 rest (159X3): THE SPEND GATE the scraping cron runs (lib/lead-pipeline/source-intent-map.ts
+  // scrapeTerritoryBudgetRefusal) — before any paid pull. An exhausted territory gets no preview.
+  const overBudget = scrapeTerritoryBudgetRefusal(market)
+  if (overBudget) return NextResponse.json({ error: overBudget }, { status: 402 })
 
   // Build territory phrases regardless of source — always returned for inspection
   const phrases = buildTerritoryPhrases({

@@ -19,6 +19,7 @@ import { searchAvailableLocalNumbers, purchaseIncomingPhoneNumber, releaseIncomi
 import { ensureTenantSubaccount, resolveTenantTwilioCreds, type TwilioCreds } from "@/lib/voice/twilio-tenancy"
 import type { CarrierKickoffResult } from "@/lib/voice/a2p-registration"
 import type { LocalNumberCandidate, TenantLocationAnchor } from "@/lib/voice/local-number-search"
+import { normalizePhoneE164 } from "@/lib/ads/connectors/pii"
 
 const NOT_CONFIGURED = "Twilio not configured (missing TWILIO_ACCOUNT_SID / AUTH_TOKEN)"
 
@@ -294,7 +295,7 @@ export async function provisionNumber(svc: any, params: ProvisionNumberParams): 
     brokerage_id: params.brokerageId,
     scope_type: params.scopeType,
     phone_number: targetNumber,
-    phone_digits: targetNumber.replace(/\D/g, ""),
+    phone_digits: normalizePhoneE164(targetNumber) ?? targetNumber.replace(/\D/g, ""), // R2C-12 rest (159X3): the ONE stored spelling
     twilio_number_sid: purchasedSid,
     number_source: "byoc_twilio",
     is_active: true,
@@ -411,9 +412,11 @@ export async function attachOwnedNumber(
     eventSource: string
   },
 ): Promise<AttachOwnedNumberResult> {
-  const digits = String(params.phoneNumber ?? "").replace(/\D/g, "")
-  if (digits.length < 10 || digits.length > 15) return { ok: false, error: "Enter a valid phone number" }
-  const cleaned = digits.length === 10 ? `+1${digits}` : `+${digits}`
+  // R2C-12 rest (159X3; CLAUDE.md §6): the ONE stored spelling (lib/ads/connectors/pii.ts normalizePhoneE164) — the collision read
+  // and the insert below use it, so a number typed with or without its country code is the same number.
+  const digits = normalizePhoneE164(String(params.phoneNumber ?? "")) ?? ""
+  if (!digits) return { ok: false, error: "Enter a valid phone number" }
+  const cleaned = `+${digits}`
 
   // GUARD 1 — global collision (deliberately NOT tenant-scoped).
   const { data: collision, error: collisionErr } = await svc

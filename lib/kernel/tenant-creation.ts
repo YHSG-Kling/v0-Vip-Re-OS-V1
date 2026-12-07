@@ -403,6 +403,24 @@ export function buildSubscriptionRow(input: { brokerageId: string; tierId: strin
   }
 }
 
+/** R2C-11: does a sign-in (auth user) stand behind this users row? true / false, or null when the identity backend cannot be
+ *  asked (the caller refuses on null — fail closed). The same question lib/kernel/users.ts isAuthUser asks, read here so a refusal
+ *  is told apart from "no such user". */
+async function existingSignInHolds(service: any, userId: string): Promise<boolean | null> {
+  const admin = service?.auth?.admin
+  if (!admin || typeof admin.getUserById !== "function") return null
+  try {
+    const { data, error } = await admin.getUserById(userId)
+    if (data?.user) return true
+    const status = Number((error as { status?: number } | null)?.status ?? 0)
+    const msg = String((error as { message?: string } | null)?.message ?? "")
+    if (!error || status === 404 || /not.?found/i.test(msg)) return false
+    return null
+  } catch {
+    return null
+  }
+}
+
 function isValidEmail(e: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)
 }
@@ -452,6 +470,18 @@ export async function createTenantCore(service: any, input: TenantCreationInput,
     const resumed = await resumeTenantProvisioning(service, ownedBrokerageId, { expectKey: provisioningKey, deps, snapshotId: input.snapshotId ?? null, redirectTo: input.redirectTo })
     if (resumed.resumable) return resumed.result
     return { ok: false, error: "An account with this email already exists. Sign in instead.", extrasSkipped }
+  }
+  // 2b. R2C-11 (wave 159, lane 159X3): AN EXISTING SIGN-IN WITH NO TENANT IS NOT RE-PINNED BY WHOEVER TYPES ITS E-MAIL. The guard
+  //     above refused only a holder that already has a brokerage; a tenant-less holder fell through to provisionTenantOwner, which
+  //     reuses the existing auth user (resolveEmailHolder) and pins it to the NEW tenant as its admin — with no proof the signer owns
+  //     that address. The one door that may anchor such a user is that user's own verified session: adoptExistingOwner, whose
+  //     callers (ensure-agent-brokerage, sponsor-conversion) take the id from the session. Anything else is told to sign in. A row
+  //     with no sign-in behind it (a stale seed / failed pre-invite orphan) carries no identity to protect and keeps its existing
+  //     path (resolveEmailHolder frees it). Fail closed: an identity check that cannot run refuses.
+  const existingId = (existingUser as { id?: string | null } | null)?.id ?? null
+  if (existingId && !(input.adoptExistingOwner && input.adoptExistingOwner.userId === existingId)) {
+    const holds = await existingSignInHolds(service, existingId)
+    if (holds !== false) return { ok: false, error: "An account with this email already exists. Sign in with it first — a new workspace is then created from your own session.", extrasSkipped }
   }
 
   // 3. The brokerage row.

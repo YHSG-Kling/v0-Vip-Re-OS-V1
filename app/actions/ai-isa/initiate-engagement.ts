@@ -44,6 +44,7 @@ import { dispatchEmail, dispatchSms } from '@/lib/providers/dispatch'
 import { hasReachablePhone } from '@/lib/communication/phone-reachability'
 import { loadBrandVoicePrompt } from '@/lib/ai-isa/brand-voice-prompt'
 import type { MessageType, Persona } from '@/lib/kernel/types'
+import { secretsEqual } from '@/lib/security/constant-time' // R2C-14 rest (159X3): the ONE constant-time compare
 
 // Channels that require a phone number and respect call_stop_flag
 const PHONE_CHANNELS = new Set(['phone', 'sms'])
@@ -132,7 +133,7 @@ export async function initiateAIISAEngagement(
     const ctx = await getAgentContext()
     const hasSession = ctx.isAuthenticated && !!ctx.brokerageId
     const cronSecret = process.env.CRON_SECRET
-    const isTrustedInternal = !hasSession && !!cronSecret && !!opts?.internalSecret && opts.internalSecret === cronSecret
+    const isTrustedInternal = !hasSession && !!cronSecret && !!opts?.internalSecret && secretsEqual(opts.internalSecret, cronSecret)
     if (!hasSession && !isTrustedInternal) {
       return { success: false, reason: 'Unauthorized' }
     }

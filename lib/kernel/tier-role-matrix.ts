@@ -978,6 +978,23 @@ export function agentRoleAdvisory(rolesInUse: readonly string[]): { hasAgent: bo
  * Returns null when the role IS allowed — callers should not be composing a
  * refusal at all in that case.
  */
+/**
+ * WHO MAY INVITE WHICH ROLE (wave 159, lane 159X3 — 159B's resend finding). One function, two callers: the create door
+ * (app/actions/admin/invite-user.ts inviteUser) and the RESEND door (app/actions/admin/invitations.ts resendInvitationAction), which
+ * re-sent any invitation in reach — a team lead re-dispatching an admin's or a broker's seat, a compliance officer (no seat buyer)
+ * re-dispatching a billed seat — because it never asked. Moved here from invite-user.ts (its two Sets, tombstoned there); PURE, so the
+ * client modules that import this file stay free of server code — the caller passes its own commerce-admin verdict
+ * (lib/auth/resolve-user-role.ts isTenantCommerceAdmin) and its platform total-control verdict. Returns the refusal, or null.
+ */
+const BROKERAGE_ASSIGNABLE_ROLES = new Set<string>(["agent", "tc", "team_lead", "compliance_officer", "vendor"])
+const SUPERADMIN_ONLY_ROLES = new Set<string>(["superadmin"])
+export function inviteRoleRefusal(input: { callerType: string; callerIsCommerceAdmin: boolean; callerIsPlatformSuperadmin: boolean; requestedRole: string }): string | null {
+  if (!input.callerIsCommerceAdmin) return "Forbidden: insufficient privileges to invite users"
+  if (!input.callerIsPlatformSuperadmin && SUPERADMIN_ONLY_ROLES.has(input.requestedRole)) return `Forbidden: cannot assign role '${input.requestedRole}'`
+  if (input.callerType === "team_lead" && !BROKERAGE_ASSIGNABLE_ROLES.has(input.requestedRole)) return `Forbidden: team leads cannot assign role '${input.requestedRole}'`
+  return null
+}
+
 export function roleRefusalReason(role: UserDomainRole | string): string | null {
   if ((ALL_SEATABLE_ROLES as readonly string[]).includes(role)) return null
   if (role === "superadmin" || role === "support") {

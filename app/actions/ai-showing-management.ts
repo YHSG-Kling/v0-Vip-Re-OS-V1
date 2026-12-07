@@ -1042,13 +1042,19 @@ Analyze and provide:
 
     // Update contact's lead score based on showing feedback
     const feedbackContactId = (feedback as any).showings?.contacts?.id ?? (feedback as any).showings?.contact_id
+    // 159B / 159X3 (CLAUDE.md §3): supabase-js RESOLVES a refusal — the score write's { error } is read and the outcome is
+    // REPORTED BY VALUE (leadScore), never swallowed: the analysis still returns, and the caller is told the score did not move.
+    let leadScore: { adjusted: boolean; error: string | null } | null = null
     if (analysisResult.interestScore && feedbackContactId) {
       const scoreAdjustment = Math.round((analysisResult.interestScore - 50) / 5)
-      await supabase.rpc("adjust_lead_score", {
+      const { error: scoreErr } = await supabase.rpc("adjust_lead_score", {
         p_contact_id: feedbackContactId,
         p_adjustment: scoreAdjustment,
         p_reason: "showing_feedback",
       })
+      leadScore = scoreErr
+        ? { adjusted: false, error: `The contact's lead score was not updated: ${scoreErr.message}` }
+        : { adjusted: true, error: null }
     }
 
     revalidatePath("/showings")
@@ -1056,6 +1062,7 @@ Analyze and provide:
     return {
       success: true,
       analysis: analysisResult,
+      leadScore,
     }
     })
   } catch (error) {

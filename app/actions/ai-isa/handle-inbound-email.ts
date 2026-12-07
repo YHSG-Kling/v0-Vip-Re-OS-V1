@@ -33,6 +33,7 @@ import { loadBrandPlaybookContext } from '@/lib/ai-isa/brand-playbook-context'
 import { TENANT_ADMIN_USER_TYPES } from '@/lib/auth/resolve-user-role'
 import type { MessageType, Persona } from '@/lib/kernel/types'
 import { getAgentContext } from '@/lib/identity/get-agent-context'
+import { secretsEqual } from '@/lib/security/constant-time' // R2C-14 rest (159X3): the ONE constant-time compare
 
 /**
  * processInboundEmail
@@ -77,7 +78,7 @@ export async function processInboundEmail(params: {
   const isTrustedInternal =
     !!cronSecret &&
     !!params.internalSecret &&
-    params.internalSecret === cronSecret
+    secretsEqual(params.internalSecret, cronSecret)
 
   let callerBrokerageId: string | null = null
   // WAVE 159 (lane 159A3, §7.2 processInboundEmail): the SESSION mode admitted ANY signed-in seat of the tenant — a plain agent,
