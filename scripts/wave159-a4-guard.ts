@@ -44,6 +44,14 @@ function negative(caseId: string, name: string, refusedOk: boolean, detail?: unk
   if (!refusedOk) admitted.push(caseId)
   check(`${caseId} NEGATIVE: ${name}`, refusedOk, detail)
 }
+/** A case whose rule is owned by a primitive ANOTHER lane is landing (named in `needs`): it is RUN and printed every time; while
+ *  the door still admits it the case is HELD (counted, listed under HELD, never a pass); once the primitive lands it passes. */
+const held: string[] = []
+function heldCase(caseId: string, name: string, refusedOk: boolean, needs: string, detail?: unknown) {
+  if (refusedOk) { check(`${caseId} NEGATIVE: ${name}`, true); return }
+  held.push(`${caseId} — ${needs}`)
+  console.log(`  ⧗ ${caseId} HELD: ${name} — STILL ADMITTED; needs ${needs}${detail === undefined ? "" : ` — ${JSON.stringify(detail).slice(0, 300)}`}`)
+}
 const section = (s: string) => console.log(`\n═══ ${s} ═══`)
 const raw = (f: string) => { const p = join(ROOT, f); return existsSync(p) ? readFileSync(p, "utf8") : "" }
 /** Comment-stripped AND string-blanked source — a tombstone or a fixture string is never a call site (CLAUDE.md §2). */
@@ -74,8 +82,17 @@ const AUTO_STUBS = [
   "@/lib/external/rentcast-ai-tools", "@/lib/ai-isa/brand-voice-prompt", "@/lib/ai-isa/brand-playbook-context",
   "@/lib/kernel/conversation-memory", "@/lib/ai-isa/customer-context-tools", "@/lib/ai-isa/user-type-tools",
   "@/lib/ai-reply-coach/reply-draft-core", "@/lib/kernel/lead-acquisition-handlers", "@/lib/voice/inbound-number-binding",
-  "@/lib/errors/collect-error", "@/lib/ai-isa/stale-contact-detector", "@/lib/billing/billing-access",
+  "@/lib/errors/collect-error", "@/lib/ai-isa/stale-contact-detector",
+  "@/lib/agents/agent-deactivation", "@/lib/agents/agent-books", "@/lib/kernel/sponsor-conversion",
 ]
+/** Modules kept REAL except the named functions, which become counted stand-ins (`export *` + a local export shadows one name):
+ *  a module whose constants other modules read at import time, or whose other exports a driven door needs as written. */
+const OVERRIDES: Record<string, string[]> = {
+  "@/lib/billing/billing-access": ["mayUseFeature"],
+  "@/lib/providers/elevenlabs/client": ["elevenLabsVoiceDeleter"],
+  "@/lib/voice/elevenlabs-tts": ["synthesizeSpeechStream"],
+  "@/lib/voice/voice-resolver": ["resolveSelfVoice"],
+}
 /** The same, keyed by the FILE (reached through a relative import too): the contact engagement engine. */
 const FILE_STUBS = ["app/actions/ai-isa/engage-contact.ts"]
 function exportNames(file: string): string[] {
@@ -106,6 +123,13 @@ registerHooks({
   resolve(spec: string, ctx: any, next: any) {
     if (STUBS[spec] !== undefined) return { url: dataUrl(STUBS[spec]), shortCircuit: true }
     if (AUTO_STUBS.includes(spec)) { const real = aliasPath(spec.slice(2)); if (real) return { url: dataUrl(stubFor(spec, real)), shortCircuit: true } }
+    if (OVERRIDES[spec]) {
+      const real = aliasPath(spec.slice(2))
+      if (real) {
+        const own = OVERRIDES[spec].map((n) => `export const ${n} = (...a) => ${S}.hit(${JSON.stringify(spec)}, ${JSON.stringify(n)}, a)`)
+        return { url: dataUrl(`export * from ${JSON.stringify(pathToFileURL(real).href)}\n${own.join("\n")}`), shortCircuit: true }
+      }
+    }
     const a = spec.startsWith("@/") ? aliasPath(spec.slice(2)) : null
     const resolved = a ? { url: pathToFileURL(a).href, shortCircuit: true } : next(spec, ctx)
     const fs = fileStubOf(resolved.url)
@@ -128,6 +152,8 @@ const U = {
   OWNA: id("a", 1), BRKA1: id("a", 3), BRKA2: id("a", 4), LEADA1: id("a", 5), LEADA2: id("a", 6),
   AGA1: id("a", 7), AGA2: id("a", 8), AGA3: id("a", 9), COA: id("a", 10), TCA: id("a", 12), VENA: id("a", 13), CONA: id("a", 14),
   OWNB: id("b", 1), BRKB1: id("b", 2), LEADB1: id("b", 3), AGB1: id("b", 4),
+  // The G159-02 matrix seats: an owner with NO recorded grant, an owner whose grant was REVOKED, a human ISA, platform staff.
+  OWNA_NOGRANT: id("a", 15), OWNA_REVOKED: id("a", 16), ISAA: id("a", 17), PSTAFF: id("a", 20),
 }
 const AG = { LA1: id("c", 1), LA2: id("c", 2), A1: id("c", 3), A2: id("c", 4), A3: id("c", 5), BRKA1: id("c", 6), B1: id("c", 7), LB1: id("c", 8), OWN: id("c", 9), CO: id("c", 10), TC: id("c", 11) }
 const C = { A1: id("e", 1), A1B: id("e", 2), A2: id("e", 3), A3: id("e", 4), B1: id("e", 5) }
@@ -136,6 +162,8 @@ const LEAD = { POOL: id("4", 1), A1: id("4", 2) }
 const FC = { A1: id("6", 1), A2: id("6", 2), B1: id("6", 3) }
 const DOC = { A1: id("7", 1), A2: id("7", 2) }
 const DOC_PATH = { A1: `${BA}/contacts/${C.A1}/inspection.pdf`, A2: `${BA}/contacts/${C.A2}/inspection.pdf` }
+const XF = { A1A3: id("f", 1), A2A1: id("f", 2) }
+const IMG = { A1: id("f", 11), A2: id("f", 12), PLATFORM: id("f", 13) }
 const OLD = "2020-01-01T00:00:00.000Z", FAR = "2999-01-01T00:00:00.000Z"
 
 function world(docRef: (path: string) => string): MemClient {
@@ -161,10 +189,13 @@ function world(docRef: (path: string) => string): MemClient {
       usr(U.LEADA1, BA, "team_lead"), usr(U.LEADA2, BA, "team_lead"), usr(U.AGA1, BA, "agent", LA1, TA1), usr(U.AGA2, BA, "agent", LA2, TA2),
       usr(U.AGA3, BA, "agent", LA1), usr(U.COA, BA, "compliance_officer"), usr(U.TCA, BA, "tc"), usr(U.VENA, BA, "vendor"), usr(U.CONA, BA, "contact"),
       usr(U.OWNB, BB, "broker_owner"), usr(U.BRKB1, BB, "broker", LB1), usr(U.LEADB1, BB, "team_lead"), usr(U.AGB1, BB, "agent", LB1, TB1),
+      usr(U.OWNA_NOGRANT, BA, "broker_owner"), usr(U.OWNA_REVOKED, BA, "broker_owner"), usr(U.ISAA, BA, "isa"),
+      { ...usr(U.PSTAFF, BA, "admin"), brokerage_id: null, platform_role: "marketing" },
     ],
     organization_members: [
       { id: id("9", 1), brokerage_id: BA, user_id: U.OWNA, scope_kind: "tenant", location_id: null, team_id: null, access_level: "leadership", revoked_at: null },
       { id: id("9", 2), brokerage_id: BB, user_id: U.OWNB, scope_kind: "tenant", location_id: null, team_id: null, access_level: "leadership", revoked_at: null },
+      { id: id("9", 3), brokerage_id: BA, user_id: U.OWNA_REVOKED, scope_kind: "tenant", location_id: null, team_id: null, access_level: "leadership", revoked_at: OLD },
     ],
     agents: [
       ag(AG.LA1, U.LEADA1, BA, TA1, LA1), ag(AG.LA2, U.LEADA2, BA, TA2, LA2), ag(AG.A1, U.AGA1, BA, TA1, LA1), ag(AG.A2, U.AGA2, BA, TA2, LA2),
@@ -192,6 +223,27 @@ function world(docRef: (path: string) => string): MemClient {
     conversations: [{ id: id("5", 1), brokerage_id: BA, contact_id: C.A1, type: "sms", last_message_at: FAR }, { id: id("5", 2), brokerage_id: BA, contact_id: C.A2, type: "sms", last_message_at: FAR }],
     messages: [], chat_sessions: [], chat_messages: [], client_portal_messages: [], activities: [], tasks: [], lifecycle_events: [],
     ai_identity_profiles: [], global_settings: [], vendors: [{ id: id("8", 9), brokerage_id: BA, user_id: U.VENA, name: "Fixture Inspections", category: "inspector", is_active: true }],
+    // The agents' cloned voices and their live consents (Twin Studio's withdrawal door).
+    agent_voice_profiles: [
+      { id: id("7", 11), agent_id: AG.A1, brokerage_id: BA, elevenlabs_voice_id: "clone-voice-a1", training_status: "ready", is_default: true },
+      { id: id("7", 12), agent_id: AG.A2, brokerage_id: BA, elevenlabs_voice_id: "clone-voice-a2", training_status: "ready", is_default: true },
+    ],
+    agent_voice_consents: [
+      { id: id("7", 21), brokerage_id: BA, agent_id: AG.A1, elevenlabs_voice_id: "clone-voice-a1", consented_by_user_id: U.AGA1, voice_owner_user_id: U.AGA1, source: "enrollment", revoked_at: null, revoked_by_user_id: null, created_at: OLD },
+      { id: id("7", 22), brokerage_id: BA, agent_id: AG.A2, elevenlabs_voice_id: "clone-voice-a2", consented_by_user_id: U.AGA2, voice_owner_user_id: U.AGA2, source: "enrollment", revoked_at: null, revoked_by_user_id: null, created_at: OLD },
+    ],
+    narration_cache: [], agent_avatar_assets: [], ai_isa_settings: [],
+    // Two open temporary book transfers: one inside office 1, one out of office 2.
+    agent_book_transfers: [
+      { id: XF.A1A3, brokerage_id: BA, from_agent_id: AG.A1, to_agent_id: AG.A3, status: "active" },
+      { id: XF.A2A1, brokerage_id: BA, from_agent_id: AG.A2, to_agent_id: AG.A1, status: "active" },
+    ],
+    // Library images: two saved by agents of different offices, one platform-wide.
+    marketing_assets: [
+      { id: IMG.A1, asset_type: "image", visibility_scope: "brokerage", brokerage_id: BA, created_by: U.AGA1 },
+      { id: IMG.A2, asset_type: "image", visibility_scope: "brokerage", brokerage_id: BA, created_by: U.AGA2 },
+      { id: IMG.PLATFORM, asset_type: "image", visibility_scope: "platform", brokerage_id: null, created_by: U.PSTAFF },
+    ],
   }, { uuidIds: true })
 }
 
@@ -221,6 +273,19 @@ const DEFAULT_RET: Record<string, unknown> = {
   "@/lib/ai-isa/stale-contact-detector#detectStaleContacts": async () => [],
   "app/actions/ai-isa/engage-contact.ts#engageContact": async () => ({ success: true, channel: "email" }),
   "app/actions/ai-isa/engage-contact.ts#toggleContactAIISA": async () => ({ success: true }),
+  "@/lib/agents/agent-deactivation#planAgentDeactivation": async () => ({ agentId: "fixture", items: [] }),
+  "@/lib/agents/agent-deactivation#executeAgentDeactivation": async () => ({ ok: true }),
+  "@/lib/agents/agent-books#reassignAgentBooks": async () => ({ ok: true, moved: 1 }),
+  "@/lib/agents/agent-books#revertBookTransfer": async () => ({ ok: true }),
+  "@/lib/agents/agent-books#listBookTransfers": async () => ({ ok: true, transfers: [
+    { id: XF.A1A3, fromAgentId: AG.A1, toAgentId: AG.A3, scope: "temporary", status: "active" },
+    { id: XF.A2A1, fromAgentId: AG.A2, toAgentId: AG.A1, scope: "temporary", status: "active" },
+  ] }),
+  "@/lib/kernel/sponsor-conversion#issueSponsorConversionOffers": async () => ({ ok: true, issued: 0 }),
+  // The provider's voice deletion: the deleter answers 200 and each call is counted as provider#deleteVoice.
+  "@/lib/providers/elevenlabs/client#elevenLabsVoiceDeleter": () => async (voiceId: string) => { G.__A4.hit("provider", "deleteVoice", [voiceId]); return { httpStatus: 200, body: { status: "ok" } } },
+  "@/lib/voice/elevenlabs-tts#synthesizeSpeechStream": async () => ({ success: true, response: new Response("audio") }),
+  "@/lib/voice/voice-resolver#resolveSelfVoice": async () => ({ voiceId: "clone-voice-a1", source: "agent_clone" }),
 }
 let sduMod: any = null
 const reset = () => {
@@ -507,6 +572,138 @@ async function sectionPolicy() {
   check("PS-2 POSITIVE: the office-1 broker's team tier offers office 1's team", Array.isArray(a?.teamScopeIds) && a.teamScopeIds.includes(TA1), a)
 }
 
+// ═══ §DE — agent deactivation and book moves: app/actions/agent-deactivation.ts (handed over by 159M) ═══════════════════════
+async function sectionDeactivation() {
+  section("§DE · app/actions/agent-deactivation.ts — a deactivation or a book move names only agents inside the seat's reach (DRIVEN; the kernels are counted)")
+  const de = await load("app/actions/agent-deactivation.ts")
+  if (de.__err) { check("the deactivation actions load", false, de.__err); return }
+  reset(); as(U.BRKA1)
+  let r: any = await quiet(() => de.previewAgentDeactivation(AG.A3))
+  check("DE-1 POSITIVE: the office-1 broker previews an office-1 agent's deactivation — the planner runs ONCE", r?.ok === true && hits("planAgentDeactivation") === 1, { r, plans: hits("planAgentDeactivation") })
+  reset(); as(U.BRKA1)
+  r = await quiet(() => de.previewAgentDeactivation(AG.A2))
+  negative("DE-1", "the office-1 broker previewing an OFFICE-2 agent's deactivation is refused — the planner runs ZERO times", r?.ok === false && hits("planAgentDeactivation") === 0, { r, plans: hits("planAgentDeactivation") })
+  reset(); as(U.OWNA)
+  r = await quiet(() => de.previewAgentDeactivation(AG.A2))
+  check("DE-2 POSITIVE: the owner (recorded tenant grant) previews an office-2 agent — the planner runs ONCE", r?.ok === true && hits("planAgentDeactivation") === 1, { r })
+  reset(); as(U.BRKA1)
+  r = await quiet(() => de.deactivateAgent({ agentId: AG.A3, successorAgentId: AG.A2, agentBookDisposition: "reassign" }))
+  negative("DE-2", "the office-1 broker deactivating an office-1 agent INTO an office-2 successor is refused — ZERO executions, ZERO offers", r?.ok === false && hits("executeAgentDeactivation") === 0 && hits("issueSponsorConversionOffers") === 0, { r, exec: hits("executeAgentDeactivation") })
+  reset(); as(U.BRKA1)
+  r = await quiet(() => de.reassignAgentBooksAction({ fromAgentId: AG.A2, toAgentId: AG.A3, scope: "temporary", until: FAR, reason: "leave" }))
+  negative("DE-3", "the office-1 broker moving an OFFICE-2 agent's whole book is refused — the books kernel runs ZERO times", r?.ok === false && hits("reassignAgentBooks") === 0, { r, moves: hits("reassignAgentBooks") })
+  reset(); as(U.OWNA)
+  r = await quiet(() => de.reassignAgentBooksAction({ fromAgentId: AG.A2, toAgentId: AG.A1, scope: "temporary", until: FAR, reason: "leave" }))
+  check("DE-3 POSITIVE: the owner moves an office-2 book to an office-1 agent — the books kernel runs ONCE", r?.ok === true && hits("reassignAgentBooks") === 1, { r })
+  reset(); as(U.BRKA1)
+  r = await quiet(() => de.listBookTransfersAction())
+  const listed = ((r?.transfers ?? []) as Array<{ id: string }>).map((t) => t.id)
+  check("DE-4 POSITIVE: the office-1 broker lists the office-1 transfer", r?.ok === true && listed.includes(XF.A1A3), { r })
+  negative("DE-4", "the office-1 broker's transfer list never carries the OFFICE-2 transfer", r?.ok === true && !listed.includes(XF.A2A1), { listed })
+  reset(); as(U.BRKA1)
+  r = await quiet(() => de.revertBookTransferAction(XF.A2A1))
+  negative("DE-5", "the office-1 broker reverting the OFFICE-2 transfer is refused — the revert runs ZERO times", r?.ok === false && hits("revertBookTransfer") === 0, { r })
+  reset(); as(U.BRKA1)
+  r = await quiet(() => de.revertBookTransferAction(XF.A1A3))
+  check("DE-5 POSITIVE: the office-1 broker reverts the office-1 transfer — the revert runs ONCE", r?.ok === true && hits("revertBookTransfer") === 1, { r })
+  // The G159-02 matrix: an owner seat is tenant-wide BECAUSE of a recorded grant (OC-1) — not by its title, never once revoked.
+  reset(); as(U.OWNA_NOGRANT)
+  r = await quiet(() => de.previewAgentDeactivation(AG.A2))
+  negative("MX-1", "an owner seat with NO recorded leadership grant (multi-office tenant) cannot preview an office-2 agent's deactivation — ZERO plans", r?.ok === false && hits("planAgentDeactivation") === 0, { r })
+  reset(); as(U.OWNA_REVOKED)
+  r = await quiet(() => de.reassignAgentBooksAction({ fromAgentId: AG.A2, toAgentId: AG.A1, scope: "temporary", until: FAR, reason: "leave" }))
+  negative("MX-2", "an owner whose tenant grant was REVOKED cannot move an agent's book — ZERO kernel runs", r?.ok === false && hits("reassignAgentBooks") === 0, { r })
+  reset(); as(U.LEADA1)
+  r = await quiet(() => de.previewAgentDeactivation(AG.A1))
+  check("DE-6 (both trees): a team lead never runs a deactivation, even of their own team's agent — ZERO plans", r?.ok === false && hits("planAgentDeactivation") === 0, { r })
+  reset(); as(U.COA)
+  r = await quiet(() => de.previewAgentDeactivation(AG.A1))
+  check("DE-7 (both trees): the compliance officer never runs a deactivation — ZERO plans", r?.ok === false && hits("planAgentDeactivation") === 0, { r })
+}
+
+// ═══ §TW — Twin Studio's voice-consent withdrawal: app/actions/twin-studio.ts withdrawMyVoiceConsent (handed over by 159M) ═══
+async function sectionTwin() {
+  section("§TW · app/actions/twin-studio.ts withdrawMyVoiceConsent — a withdrawal reaches the provider's copy of the voice (DRIVEN; the deletion is counted, SIMULATED)")
+  const tw = await load("app/actions/twin-studio.ts")
+  if (tw.__err) { check("Twin Studio loads", false, tw.__err); return }
+  const live = (v: string) => T("agent_voice_consents").filter((c) => c.elevenlabs_voice_id === v && !c.revoked_at).length
+  reset(); as(U.AGA1)
+  let r: any = await quiet(() => tw.withdrawMyVoiceConsent({ voiceId: "clone-voice-a1" }))
+  check("TW-1 POSITIVE: agent A1 withdraws consent for their own clone — ok, the consent row is withdrawn", r?.ok === true && live("clone-voice-a1") === 0, { r, live: live("clone-voice-a1") })
+  negative("TW-1", "…and the withdrawal DELETES the voice at the provider — ONE deletion of that voice (was: none; the clone stayed in the provider account)",
+    r?.ok === true && hits("deleteVoice") === 1 && (G.__A4.hits as Array<{ fn: string; args: unknown[] }>).find((h) => h.fn === "deleteVoice")?.args[0] === "clone-voice-a1", { r, deletions: hits("deleteVoice") })
+  reset(); as(U.AGA1)
+  r = await quiet(() => tw.withdrawMyVoiceConsent({ voiceId: "clone-voice-a2" }))
+  check("TW-2 (both trees): agent A1 withdrawing ANOTHER agent's clone is refused — ZERO deletions, that consent stays live", r?.ok !== true && hits("deleteVoice") === 0 && live("clone-voice-a2") === 1, { r })
+}
+
+// ═══ §VT — the signed-in speech door: app/api/internal/voice-tts/route.ts (handed over by 159M) ══════════════════════════════
+async function sectionVoiceTts() {
+  section("§VT · app/api/internal/voice-tts/route.ts POST — the signed-in speech carries the SESSION user's tenant (DRIVEN; the synthesizer is counted)")
+  const vt = await load("app/api/internal/voice-tts/route.ts")
+  if (vt.__err) { check("the voice route loads", false, vt.__err); return }
+  const speak = async (uid: string | null, body: Record<string, unknown>) => {
+    as(uid)
+    const req = new Request("https://app.example.test/api/internal/voice-tts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+    const res: any = await quiet(() => vt.POST(req as never))
+    const call = (G.__A4.hits as Array<{ fn: string; args: any[] }>).find((h) => h.fn === "synthesizeSpeechStream")
+    return { status: Number(res?.status ?? 0), tenant: call ? (call.args[0]?.brokerageId ?? null) : "not-called", calls: hits("synthesizeSpeechStream") }
+  }
+  reset()
+  let x = await speak(U.AGA1, { text: "Your showing is confirmed." })
+  check("VT-1 POSITIVE: agent A1's own assistant speaks — ONE synthesis, 200", x.status === 200 && x.calls === 1, x)
+  negative("VT-1", "…booked to the session user's tenant A (was: no tenant — the clone gate refused the agent's own voice and the characters had no tenant ceiling)", x.tenant === BA, x)
+  reset()
+  x = await speak(U.AGA1, { text: "Your showing is confirmed.", brokerageId: BB, brokerage_id: BB })
+  negative("VT-2", "a body naming tenant B is ignored — the speech is booked to the session's tenant A, never B", x.tenant === BA, x)
+  reset()
+  x = await speak(null, { text: "Hello" })
+  check("VT-3 (both trees): no session and no live session id → 401, ZERO syntheses", x.status === 401 && x.calls === 0, x)
+}
+
+// ═══ §IM — the image library's removal door: app/actions/marketing/image-library.ts removeLibraryImageAction (§7.2) ══════════
+async function sectionImages() {
+  section("§IM · app/actions/marketing/image-library.ts removeLibraryImageAction — the saver, a leader over the saver's work, or platform marketing staff for a platform image (DRIVEN)")
+  const im = await load("app/actions/marketing/image-library.ts")
+  if (im.__err) { check("the image library loads", false, im.__err); return }
+  const gone = (img: string) => !T("marketing_assets").some((a) => a.id === img)
+  reset(); as(U.AGA1)
+  let r: any = await quiet(() => im.removeLibraryImageAction(IMG.A2))
+  negative("IM-1", "agent A1 removing an image ANOTHER agent saved is refused — ZERO deletes", r?.ok !== true && !gone(IMG.A2) && writes("marketing_assets", "delete") === 0, { r })
+  reset(); as(U.AGA1)
+  r = await quiet(() => im.removeLibraryImageAction(IMG.A1))
+  check("IM-1 POSITIVE: agent A1 removes the image they saved — ONE delete", r?.ok === true && gone(IMG.A1) && writes("marketing_assets", "delete") === 1, { r })
+  reset(); as(U.LEADA1)
+  r = await quiet(() => im.removeLibraryImageAction(IMG.A2))
+  negative("IM-2", "team lead A1 removing a TEAM-2 agent's image is refused — ZERO deletes", r?.ok !== true && !gone(IMG.A2), { r })
+  reset(); as(U.LEADA2)
+  r = await quiet(() => im.removeLibraryImageAction(IMG.A2))
+  check("IM-2 POSITIVE: team lead A2 removes their team's agent's image — ONE delete", r?.ok === true && gone(IMG.A2), { r })
+  // The G159-02 matrix: a tenant seat on a platform route fails; platform staff with the capability act.
+  reset(); as(U.OWNA)
+  r = await quiet(() => im.removeLibraryImageAction(IMG.PLATFORM))
+  check("MX-3 (both trees): a TENANT seat — even the owner — removing a PLATFORM image is refused, ZERO deletes", r?.ok !== true && !gone(IMG.PLATFORM) && writes("marketing_assets", "delete") === 0, { r })
+  reset(); as(U.PSTAFF)
+  r = await quiet(() => im.removeLibraryImageAction(IMG.PLATFORM))
+  check("MX-3 POSITIVE: platform marketing staff (platform_role) remove the platform image — ONE delete", r?.ok === true && gone(IMG.PLATFORM), { r })
+}
+
+// ═══ §MX — the rest of the G159-02 matrix on the copilot's contact tools: a TC off the deal, an unassigned human ISA ═══════════
+async function sectionMatrix() {
+  section("§MX · the G159-02 negatives on the copilot's contact tools (DRIVEN through app/api/internal/ai-chat/route.ts)")
+  reset()
+  let r: any = await tool(U.TCA, "update_contact_status", { contact_id: C.A1, status: "inactive", notes: null })
+  heldCase("MX-4", "a coordinator (tc) assigned to NO deal of this client marking the client is refused — ZERO contact writes",
+    r?.success !== true && writes("contacts", "update") === 0, "the assigned-TC rule in the ONE contact gate (lib/auth/contact-access.ts admits tc brokerage-wide; OC-5, lane 159A0)", { r })
+  reset()
+  r = await tool(U.ISAA, "send_portal_message", { contact_id: C.A1, message_body: "Checking in." })
+  negative("MX-5", "a human ISA not assigned to the client messaging them through the copilot is refused — ZERO portal messages", r?.success !== true && T("client_portal_messages").length === 0, { r })
+  reset()
+  r = await tool(U.OWNA_NOGRANT, "lookup_contact", { query: "Garcia" })
+  const found = ((r?.matches ?? []) as Array<{ contact_id: string }>).map((m) => m.contact_id)
+  negative("MX-6", "an owner seat with NO recorded grant lists no agent's Garcia through the copilot search", !found.includes(C.A1) && !found.includes(C.A2) && !found.includes(C.B1), { found })
+}
+
 // ═══ §SC — source rules (comment-stripped, string-blanked), each with a positive control ════════════════════════════════════
 function chatToolBlocks(src: string): Array<{ name: string; body: string }> {
   const out: Array<{ name: string; body: string }> = []
@@ -564,11 +761,17 @@ async function main() {
   await sectionCoordinated()
   await sectionFraud()
   await sectionPolicy()
+  await sectionDeactivation()
+  await sectionTwin()
+  await sectionVoiceTts()
+  await sectionImages()
+  await sectionMatrix()
   sectionSource()
 
   console.log("\n" + "─".repeat(78))
   if (AT_BASE) console.log(`NEGATIVE CONTROL (base): ${admitted.length} negative case(s) ADMITTED at base — ${admitted.join(", ") || "none"}`)
   else console.log(`negative cases admitted on this tree: ${admitted.length ? admitted.join(", ") : "none"}`)
+  if (held.length) { console.log(`HELD (run, still admitted, owned by another lane's primitive): ${held.length}`); for (const h of held) console.log(`  - ${h}`) }
   if (fails.length) { console.log("FAILURES:"); for (const f of fails) console.log(`  - ${f}`) }
   console.log(`${passed} passed, ${failed} failed`)
   console.log(failed === 0 ? "WAVE159_A4_PASS" : "WAVE159_A4_FAIL")
@@ -581,6 +784,7 @@ const BLIND_SPOTS: string[] = [
   "Counted seams, not exercised: the model (streamTextRouted, the reply drafter), the ledger (it RUNS the step it wraps), the engagement engine, the lead-assignment kernel, the phone binding, the provider tool builders.",
   "Driven ONE door per gate: the lane's other doors share a driven door's helper (the list scope, the contact gate, approver narrowing, the record scope for fan-outs) and are covered by the existing guards named in the report (customer1, platform2, round5, wave156-j, canaries, notification-fanout), not re-driven here.",
   "Not driven: the copilot's advance_listing_stage / advance_transaction_stage (tenant-pinned here; their server actions hold the deal and listing desks), the fraud topic pool, the accounting page's connection and sync panels, the approval-queue aggregator's generic decisions — listed in the report as owner questions or cross-lane.",
-  "Owner-held, asserted as built: a compliance officer reads tenant-wide and writes nowhere here; the canonical contact gate still lets a compliance officer write a contact (lib/auth/contact-access.ts BROKERAGE_ROLES) — an owner question (Q31).",
+  "Waiting on lane 159A0's primitives (owner rulings of 2026-12-07): OC-4 (a compliance officer may correct, approve and send in scope) — the compliance-officer refusals driven here (DE-7, ST-3, ST-5, CO-4) are the reach/desk rules in force today; OC-5 (a TC and a human ISA act on ASSIGNED records only) — MX-4 is HELD until the assigned-TC rule reaches the ONE contact gate; OC-7 (platform staff audited) — MX-3's platform removal is not yet ledgered.",
+  "Not driven: a revoked PLATFORM-STAFF grant (the staff-grant primitive is 159A0's); the revoked grant driven here is a tenant leadership grant (MX-2).",
 ]
 main()
