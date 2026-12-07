@@ -75,9 +75,18 @@ export function mailReturnPreview(
   return { costDollars, responseRate, responses, responseWords, returnWords: MAIL_RETURN_NOT_ESTIMATED }
 }
 
+/** Responses are read a page at a time. One request returns at most the API's row cap (1,000 by default) whatever
+ *  `.limit()` asks for, so a single read of a longer list comes back cut short with no error — and a short count would
+ *  read as a lower response rate than the one on record. */
+const MAIL_RESPONSE_PAGE = 1000
+/** The most pages read. A record longer than that cannot be counted in full → null (no rate), never a partial count. */
+const MAIL_RESPONSE_MAX_PAGES = 20
+
 /**
  * The agent's own mailing record in THIS tenant, read with the caller's client. Agent and tenant come from the
  * caller's session; either missing → null (fail closed: no record, so no rate). A refused read → null, never zeros.
+ * Responses are counted by id across pages (ordered by id), so a row is counted once however the pages fall, and the
+ * read stops at the first page that brings nothing new.
  */
 export async function loadOwnMailRecord(
   db: { from(table: string): any },
@@ -97,16 +106,32 @@ export async function loadOwnMailRecord(
     .filter((c) => c.agent_id === agentId && c.brokerage_id === brokerageId && positive(c.pieces_mailed) != null)
   if (mine.length === 0) return { piecesMailed: 0, responses: 0, campaigns: 0 }
   const ids = mine.map((c) => c.id)
-  const { data: resp, error: respError } = await db
-    .from("direct_mail_responses")
-    .select("id, campaign_id, brokerage_id")
-    .eq("brokerage_id", brokerageId)
-    .in("campaign_id", ids)
-    .limit(20000)
-  if (respError || !Array.isArray(resp)) return null
   const idSet = new Set(ids)
-  const responses = (resp as Array<{ campaign_id: string | null; brokerage_id: string | null }>)
-    .filter((r) => r.brokerage_id === brokerageId && r.campaign_id != null && idSet.has(r.campaign_id)).length
+  const seen = new Set<string>()
+  let responses = 0
+  let from = 0
+  let complete = false
+  for (let page = 0; page < MAIL_RESPONSE_MAX_PAGES; page++) {
+    const read: { data: unknown; error: unknown } = await db
+      .from("direct_mail_responses")
+      .select("id, campaign_id, brokerage_id")
+      .eq("brokerage_id", brokerageId)
+      .in("campaign_id", ids)
+      .order("id", { ascending: true })
+      .range(from, from + MAIL_RESPONSE_PAGE - 1)
+    if (read.error || !Array.isArray(read.data)) return null
+    const rows = read.data as Array<{ id: unknown; campaign_id: string | null; brokerage_id: string | null }>
+    let fresh = 0
+    for (const r of rows) {
+      if (typeof r.id !== "string" || seen.has(r.id)) continue
+      seen.add(r.id)
+      fresh++
+      if (r.brokerage_id === brokerageId && r.campaign_id != null && idSet.has(r.campaign_id)) responses++
+    }
+    if (fresh === 0) { complete = true; break }
+    from += rows.length
+  }
+  if (!complete) return null
   const piecesMailed = mine.reduce((s, c) => s + (positive(c.pieces_mailed) ?? 0), 0)
   return { piecesMailed, responses, campaigns: mine.length }
 }

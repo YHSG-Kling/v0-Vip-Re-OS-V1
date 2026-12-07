@@ -669,6 +669,9 @@ BLIND SPOTS (stated, not hidden):
     reported, not judged. The forecaster's own-deal read (lib/income-forecast/forecaster.ts \`commission_amount ?? estimated ?? 0\`)
     stops at the DEFAULT 0 and under-counts; reported, not judged. The mail preview's response rate counts every recorded response
     type (a QR scan and an appointment alike) and no record ties a response to a closed deal, so the return is words only. The
+    API row cap is MODELLED (1,000, the platform default, and 250): the live project's setting is not readable from SQL and was
+    not read; the loader does not depend on its value. Only the RESPONSE read is paged — the campaign read is still one request
+    of up to 1,000 of the agent's mailed campaigns. The
     dialog's AI ROI box (app/actions/ai-direct-mail.ts aiPredictCampaignROI, fed avgHomeValue 500000) is model-authored and NOT
     judged here — reported and queued. The tree-wide percent-as-fraction finder sees a row's commission_rate (written
     \`x.commission_rate\` or \`Number(x.commission_rate)\`) multiplied by a *price* with no ÷ 100; it does NOT see the rate held in a
@@ -1362,9 +1365,35 @@ async function followUp4() {
     const refused = await load(memSupabase(mailSeed(), { uuidIds: true, refuse: { direct_mail_responses: "permission denied for table direct_mail_responses" } }), { agentId: F3_AGENT, brokerageId: SESSION_B })
     check("…FAIL CLOSED: no agent or no tenant on the seat → no record at all; a REFUSED response read → no record (never zero responses, which would read as a measured 0 %)", noAgent === null && noTenant === null && refused === null, { noAgent, noTenant, refused })
     const seed = mailSeed()
-    const loose = { from: (t: string) => { const rows = (seed as any)[t] ?? []; const b: any = { select: () => b, eq: () => b, gt: () => b, in: () => b, order: () => b, limit: () => b, then: (res: any, rej: any) => Promise.resolve({ data: rows, error: null }).then(res, rej) }; return b } }
-    check("…a LOOSER client that ignores every filter still cannot let another agent's or tenant's campaign or response in (the rows are re-checked after the read)", sameRec(await load(loose, { agentId: F3_AGENT, brokerageId: SESSION_B }), 1200, 14, 2))
+    const loose = { from: (t: string) => { const rows = (seed as any)[t] ?? []; const b: any = { select: () => b, eq: () => b, gt: () => b, in: () => b, order: () => b, limit: () => b, range: () => b, then: (res: any, rej: any) => Promise.resolve({ data: rows, error: null }).then(res, rej) }; return b } }
+    check("…a LOOSER client that ignores every filter (the page window too, so every page repeats the same rows) still cannot let another agent's or tenant's campaign or response in, and counts no response twice (the rows are re-checked after the read and counted by id)", sameRec(await load(loose, { agentId: F3_AGENT, brokerageId: SESSION_B }), 1200, 14, 2))
     check("…and the loaded record drives the preview end to end: 500 pieces at the agent's own 14 / 1,200 → about 6 responses", ok(own) && mp({ quantity: 500, perPieceCost: 0.75 }, own).responses === 6)
+
+    // THE ROW CAP (added on top of FU4, 2026-12-07). One request returns at most the API's row cap whatever `.limit()` asks for,
+    // with no error, so a single read of a long response list is cut short and the rate reads LOWER than the one on record.
+    // `capped` models that cap over the in-memory database: every read answers with at most `cap` rows.
+    const capped = (inner: any, cap: number) => ({ from: (t: string) => { const q = inner.from(t); const w: any = new Proxy(q, { get: (target: any, prop: string | symbol) => prop === "then" ? (res: any, rej: any) => Promise.resolve(target).then((r: any) => ({ ...r, data: Array.isArray(r?.data) ? r.data.slice(0, cap) : r?.data })).then(res, rej) : typeof target[prop] === "function" ? (...a: any[]) => { const out = target[prop](...a); return out === target ? w : out } : target[prop] }); return w } })
+    const BIG = randomUUID()
+    const bigSeed = () => ({ direct_mail_campaigns: [camp(BIG, F3_AGENT, SESSION_B, 5000)], direct_mail_responses: resp(BIG, SESSION_B, 2300) })
+    const bigSeat = { agentId: F3_AGENT, brokerageId: SESSION_B }
+    const oneRead = await capped(memSupabase(bigSeed(), { uuidIds: true }), 1000).from("direct_mail_responses").select("id").eq("brokerage_id", SESSION_B).limit(20000)
+    const uncappedRead = await memSupabase(bigSeed(), { uuidIds: true }).from("direct_mail_responses").select("id").eq("brokerage_id", SESSION_B).limit(20000)
+    check("ROW CAP — POSITIVE CONTROL: the cap model bites — ONE read of 2,300 recorded responses that asks for 20,000 answers with exactly 1,000 rows and no error (the same read with no cap answers 2,300)", Array.isArray(oneRead?.data) && oneRead.data.length === 1000 && !oneRead.error && Array.isArray(uncappedRead?.data) && uncappedRead.data.length === 2300, { capped: oneRead?.data?.length, uncapped: uncappedRead?.data?.length })
+    const big1000 = await load(capped(memSupabase(bigSeed(), { uuidIds: true }), 1000), bigSeat), bigFree = await load(memSupabase(bigSeed(), { uuidIds: true }), bigSeat)
+    check("loadOwnMailRecord under a 1,000-row cap counts ALL 2,300 responses on the 5,000 pieces (read a page at a time), the same record an uncapped read gives — never the first 1,000, which would say 20 % where 46 % is on record", sameRec(big1000, 5000, 2300, 1) && sameRec(bigFree, 5000, 2300, 1), { big1000, bigFree })
+    const big250 = await load(capped(memSupabase(bigSeed(), { uuidIds: true }), 250), bigSeat)
+    check("…and under a cap SMALLER than the page it asks for (250): still all 2,300 — the read moves on by the rows it was given, so it does not depend on what the cap is", sameRec(big250, 5000, 2300, 1), big250)
+    const big100 = await load(capped(memSupabase(bigSeed(), { uuidIds: true }), 100), bigSeat)
+    check("…FAIL CLOSED: a record longer than the loader pages through (20 pages of 100 = 2,000 of the 2,300) → NO record, never the 2,000 it did read", big100 === null, big100)
+    const partial = mp({ quantity: 500, perPieceCost: 0.75 }, { piecesMailed: 5000, responses: 1000, campaigns: 1 }), whole = mp({ quantity: 500, perPieceCost: 0.75 }, big1000)
+    check("…what the cap would have cost: 1,000 of 2,300 counted says about 100 responses to a 500-piece send; the whole record says about 230", partial.responses === 100 && ok(big1000) && whole.responses === 230, { partial: partial.responses, whole: whole.responses })
+
+    // THE TOMBSTONE names its survivor at file:line (CLAUDE.md §1). The line is DERIVED from the survivor's source, never pinned.
+    const TOMB_RE = /SURVIVOR: mailReturnPreview at lib\/direct-mail\/return-preview\.ts:(\d+)/
+    const declLine = raw("lib/direct-mail/return-preview.ts").split("\n").findIndex((l) => /^export function mailReturnPreview\(/.test(l)) + 1
+    const citesDecl = (text: string) => { const m = text.match(TOMB_RE); return !!m && Number(m[1]) === declLine }
+    check("the dialog's tombstone for the two deleted tables names its survivor at file:line, and that line is where mailReturnPreview is declared", declLine > 0 && citesDecl(raw("app/dashboard/campaigns/mail/components/create-campaign-dialog.tsx")), { declLine, cited: raw("app/dashboard/campaigns/mail/components/create-campaign-dialog.tsx").match(TOMB_RE)?.[1] ?? null })
+    check("…POSITIVE CONTROL: a tombstone citing the line below, or naming the file with no line, is NOT accepted", declLine > 0 && !citesDecl(`// SURVIVOR: mailReturnPreview at lib/direct-mail/return-preview.ts:${declLine + 1}`) && !citesDecl("// Survivor: lib/direct-mail/return-preview.ts mailReturnPreview") && citesDecl(`// SURVIVOR: mailReturnPreview at lib/direct-mail/return-preview.ts:${declLine}`))
   }
 
   // ── THE SURFACES (stripped source): each reads the one reader and prints the words ──
