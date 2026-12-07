@@ -413,7 +413,10 @@ async function runTourRecaps(svc: Svc, brokerageId: string, now: Date = new Date
     const { proposeClientMessage } = await import("@/lib/agents/agent-client-messages")
     const r = await proposeClientMessage({
       brokerageId,
-      agentKind: "deal_coordinator",
+      // WAVE 159 (lane 159J — owner ruling OC-12, 2026-12-07): a tour is the buyer-search journey, owned by the Shopping manager;
+      // the Deal Coordinator starts only after a contract is executed. Was "deal_coordinator" — the one false tour ownership left
+      // after lane 159A2 moved the optimizer doors and TABLE_MANAGER.showing_routes.
+      agentKind: "shopping_agent",
       entityType: "tour",
       entityId: t.id,
       recipientContactId: t.contact_id,
@@ -611,7 +614,9 @@ async function runBuyerSearchStories(svc: Svc, brokerageId: string, now: Date = 
     const { proposeClientMessage } = await import("@/lib/agents/agent-client-messages")
     const r = await proposeClientMessage({
       brokerageId,
-      agentKind: "deal_coordinator",
+      // WAVE 159 (lane 159J — owner ruling OC-12): the weekly buyer-search story is the buyer-search journey (Shopping manager),
+      // never the post-contract Deal Coordinator. Was "deal_coordinator".
+      agentKind: "shopping_agent",
       entityType: "contact",
       entityId: contactId,
       recipientContactId: contactId,

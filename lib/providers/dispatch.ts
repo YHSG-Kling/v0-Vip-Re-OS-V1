@@ -2351,6 +2351,88 @@ async function threadHeadFact(svc: { from: (t: string) => any }, brokerageId: st
   return { type: "thread_head", id: contactId, version: top?.id ?? "empty" }
 }
 
+// ─── WAVE 159 (lane 159J, gate G159-20 — "ownership transfer / role revocation invalidates a stale action") ───────────────────
+// A PERSISTED send (a held send an approver releases later, or a crash-mid-send intent the recovery net re-dispatches) carries the
+// sender it was written for. Before this, both replay doors re-dispatched that envelope as it was: an agent who LEFT (agents.is_active
+// false — lib/agents/agent-deactivation.ts) or whose Contact was TRANSFERRED to another agent (contacts.agent_id moved) still had the
+// message go out from their own mailbox, days later, to a person who now belongs to someone else (owner ruling OC-6: an agent acts on
+// THEIR Contacts, never another agent's). Every other gate ran again on the replay; this one fact was never re-read.
+// Now both replay doors ask replaySenderStanding first: the sender's seat and the Contact's current owner, read FRESH and
+// tenant-pinned. A stale envelope is never sent — the release closes the hold (superseded) and the recovery net cancels the intent
+// (recovery_cancelled, said in words). An unreadable fact refuses (fail closed). A fresh send is unchanged: its caller resolved the
+// sender from the record a moment ago.
+
+/** The facts a replayed sender is judged on (read by replaySenderStanding; PURE input). */
+export interface ReplaySenderFacts {
+  brokerageId: string
+  /** The agent mailbox the envelope speaks from (sendAsAgentUserId — STRICT: the seat must still stand). */
+  sendAsUserId: string | null
+  /** An SMS line's user (provider_scope.user_id — LENIENT: refused only when that user's agent seat exists and is inactive). */
+  lineUserId?: string | null
+  /** The sender's agents row in THIS tenant (null = no seat here). */
+  senderSeat: { id: string; isActive: boolean | null } | null
+  /** The line user's agents row in this tenant (lenient check). */
+  lineSeat?: { id: string; isActive: boolean | null } | null
+  /** The Contact the send is addressed to: undefined = not a contact send; null = the contact is gone from this tenant. */
+  contact?: { agentId: string | null } | null
+}
+
+/** PURE. Whether a persisted send may still speak for its sender. `stale` is a plain-English reason, or null when it stands. */
+export function replaySenderVerdict(f: ReplaySenderFacts): { stale: string | null } {
+  if (f.sendAsUserId) {
+    if (!f.senderSeat) return { stale: "the agent it was written to come from no longer has a seat in this brokerage" }
+    if (f.senderSeat.isActive === false) return { stale: "the agent it was written to come from was deactivated" }
+  }
+  if (f.lineUserId && f.lineSeat && f.lineSeat.isActive === false) return { stale: "the agent whose line it was written to go out on was deactivated" }
+  if (f.contact === null) return { stale: "the contact it was addressed to is no longer in this brokerage" }
+  if (f.sendAsUserId && f.senderSeat && f.contact && f.contact.agentId && f.contact.agentId !== f.senderSeat.id) {
+    return { stale: "the contact was transferred to another agent after it was written" }
+  }
+  return { stale: null }
+}
+
+/**
+ * The sender's standing for a REPLAYED send, read fresh and tenant-pinned (agents by user_id + brokerage; the contact by its primary
+ * key + brokerage — contacts.id, never contact_id). `unreadable` = a refused read (the caller fails closed). Never throws.
+ * @proofSeam driven by scripts/wave159-j-guard.ts through releaseApprovedSend and recoverOutcomeUnknownSends.
+ */
+export async function replaySenderStanding(
+  svc: { from: (t: string) => any },
+  a: { brokerageId: string; sendAsUserId: string | null; lineUserId?: string | null; subjectType: string | null; subjectId: string | null },
+): Promise<{ stale: string | null; unreadable: string | null }> {
+  try {
+    const seatOf = async (userId: string): Promise<{ seat: { id: string; isActive: boolean | null } | null; error: string | null }> => {
+      const { data, error } = await svc.from("agents").select("id, is_active").eq("user_id", userId).eq("brokerage_id", a.brokerageId).maybeSingle()
+      if (error) return { seat: null, error: `sender seat read refused: ${error.message}` }
+      const r = data as { id?: string; is_active?: boolean | null } | null
+      return { seat: r?.id ? { id: r.id, isActive: r.is_active ?? null } : null, error: null }
+    }
+    let senderSeat: ReplaySenderFacts["senderSeat"] = null
+    if (a.sendAsUserId) {
+      const s = await seatOf(a.sendAsUserId)
+      if (s.error) return { stale: null, unreadable: s.error }
+      senderSeat = s.seat
+    }
+    let lineSeat: ReplaySenderFacts["lineSeat"] = null
+    if (a.lineUserId && a.lineUserId !== a.sendAsUserId) {
+      const s = await seatOf(a.lineUserId)
+      if (s.error) return { stale: null, unreadable: s.error }
+      lineSeat = s.seat
+    } else if (a.lineUserId) lineSeat = senderSeat
+    let contact: ReplaySenderFacts["contact"] = undefined
+    if (a.subjectType === "contact" && a.subjectId) {
+      const { data, error } = await svc.from("contacts").select("id, agent_id").eq("id", a.subjectId).eq("brokerage_id", a.brokerageId).maybeSingle()
+      if (error) return { stale: null, unreadable: `contact owner read refused: ${error.message}` }
+      const c = data as { id?: string; agent_id?: string | null } | null
+      contact = c?.id ? { agentId: c.agent_id ?? null } : null
+    }
+    const v = replaySenderVerdict({ brokerageId: a.brokerageId, sendAsUserId: a.sendAsUserId, lineUserId: a.lineUserId ?? null, senderSeat, lineSeat, contact })
+    return { stale: v.stale, unreadable: null }
+  } catch (e) {
+    return { stale: null, unreadable: e instanceof Error ? e.message : String(e) }
+  }
+}
+
 /** The approval TTL: a person's approval of a held send is valid for this long, then a fresh decision is needed. */
 export const HELD_SEND_APPROVAL_TTL_MINUTES = 24 * 60
 
@@ -2420,6 +2502,19 @@ export async function releaseApprovedSend(svc: { from: (t: string) => any }, a: 
   const h = hold as { subject_type: string; subject_id: string | null; detail: Record<string, any> | null }
   const env = h.detail?.held_send as { kind: "email" | "sms"; params: Record<string, unknown> } | undefined
   if (!env?.params) return refuse("no_envelope: the hold kept no send to release")
+  // WAVE 159 (159J, G159-20): the envelope speaks for its sender only while that sender still stands — re-read fresh, before any send.
+  const standing = await replaySenderStanding(svc, {
+    brokerageId: a.brokerageId,
+    sendAsUserId: typeof env.params.sendAsAgentUserId === "string" ? env.params.sendAsAgentUserId : null,
+    lineUserId: env.kind === "sms" && typeof env.params.userId === "string" ? env.params.userId : null,
+    subjectType: h.subject_type, subjectId: h.subject_id,
+  })
+  if (standing.unreadable) return refuse(`thread_unreadable: ${standing.unreadable} — not released (fail closed)`)
+  if (standing.stale) {
+    const approverId = (row as { actor_user_id?: string | null }).actor_user_id ?? decision.decider
+    await declineHeldSend(svc, { brokerageId: a.brokerageId, holdId, deciderUserId: approverId, reason: "superseded" })
+    return { success: false, providerKey: "stale_sender_gate", error: `Not sent — ${standing.stale}. It is closed; ask for a new draft from the contact's current agent.` }
+  }
   const head = await threadHeadFact(svc, a.brokerageId, h.subject_type === "contact" ? h.subject_id : null)
   if (!head) return refuse("thread_unreadable: the conversation could not be read — not released (fail closed)")
   const approver = (row as { actor_user_id?: string | null }).actor_user_id ?? decision.decider

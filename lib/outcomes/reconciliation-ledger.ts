@@ -717,6 +717,18 @@ export function lobListVerdict(res: { ok: boolean; status: number | null; data: 
  *  `unreadable` (→ backoff, never a send). Tenant-pinned. */
 async function liveRecoveryRelevance(svc: RecoverySvc, brokerageId: string, row: RecoveryLedgerRow): Promise<{ cancel: string | null; unreadable: string | null }> {
   const intent = intentOf(row)
+  // WAVE 159 (159J, G159-20): a re-send speaks for its sender only while that sender still stands — an agent who left, or whose
+  // Contact moved to another agent, is never re-sent for (the ONE rule: lib/providers/dispatch.ts replaySenderStanding).
+  const scope = intent?.provider_scope ?? {}
+  if (scope.send_as_user_id || (row.channel === "sms" && scope.user_id)) {
+    const { replaySenderStanding } = await import("@/lib/providers/dispatch")
+    const standing = await replaySenderStanding(svc as never, {
+      brokerageId, sendAsUserId: scope.send_as_user_id ?? null, lineUserId: row.channel === "sms" ? scope.user_id ?? null : null,
+      subjectType: row.subject_type, subjectId: row.subject_id,
+    })
+    if (standing.unreadable) return { cancel: null, unreadable: `sender standing: ${standing.unreadable}` }
+    if (standing.stale) return { cancel: `${standing.stale} — not re-sent for a sender who no longer stands behind it`, unreadable: null }
+  }
   if (row.subject_type === "contact" && row.subject_id) {
     const { data, error } = await svc.from("messages").select("id").eq("brokerage_id", brokerageId).eq("contact_id", row.subject_id)
       .eq("direction", "inbound").gt("created_at", row.created_at).limit(1)
