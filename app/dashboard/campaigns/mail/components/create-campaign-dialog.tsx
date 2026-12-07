@@ -34,6 +34,7 @@ import {
 } from "@/app/actions/ai-direct-mail"
 import { MailPiecePreview, type DirectMailPieceType } from "./mail-piece-preview"
 import { mailReturnPreview, type OwnMailRecord } from "@/lib/direct-mail/return-preview"
+import type { CampaignNotes } from "@/lib/direct-mail/campaign-notes"
 
 import { createClient } from "@/lib/supabase/client"
 
@@ -108,10 +109,12 @@ export function CreateCampaignDialog({
   const [aiCopyLoading, setAiCopyLoading] = useState(false)
   const [aiDesignLoading, setAiDesignLoading] = useState(false)
   const [aiAudienceLoading, setAiAudienceLoading] = useState(false)
-  const [aiRoiLoading, setAiRoiLoading] = useState(false)
+  const [aiNotesLoading, setAiNotesLoading] = useState(false)
   const [aiCopyGenerated, setAiCopyGenerated] = useState(false)
   const [aiDesignSuggestion, setAiDesignSuggestion] = useState<any>(null)
-  const [roiPrediction, setRoiPrediction] = useState<any>(null)
+  // The model's notes on this send, IN WORDS (lib/direct-mail/campaign-notes.ts). It holds no figure: the model is asked for none
+  // and the action's filter leaves out any point that states one (owner, wave 159: "a figure nobody entered is no figure").
+  const [aiNotes, setAiNotes] = useState<CampaignNotes | null>(null)
   // Print-ready render (the real Lob-bound front/back images).
   const [printLoading, setPrintLoading] = useState(false)
   const [printPreview, setPrintPreview] = useState<{ frontUrl?: string; backUrl?: string } | null>(null)
@@ -241,7 +244,11 @@ export function CreateCampaignDialog({
       if (result.success && result.targeting) {
         const { targeting } = result
         const primary = targeting.primarySegment
-        const description = `${primary.name}: ${primary.reasoning} (Est. ${primary.estimatedCount.toLocaleString()} contacts, ${(primary.estimatedResponseRate * 100).toFixed(1)}% response rate)`
+        // TOMBSTONE (wave 159, lane 159C, the mail-notes follow-up). This line used to end "(Est. N contacts, X% response
+        // rate)" — a contact count and a response rate the model made up, written into the audience field the campaign is
+        // saved with. Nobody entered either. The agent's own recorded response rate is lib/direct-mail/return-preview.ts
+        // mailReturnPreview at :51, shown in the preview below.
+        const description = `${primary.name}: ${primary.reasoning}`
         setFormData((f) => ({ ...f, targetAudience: description }))
         toast.success("Target audience selected")
       } else {
@@ -254,31 +261,26 @@ export function CreateCampaignDialog({
     }
   }
 
-  async function handlePredictROI() {
-    if (!agentId || !brokerageId) {
-      toast.error("Session not loaded yet, please wait.")
-      return
-    }
-    setAiRoiLoading(true)
+  async function handleAiNotes() {
+    setAiNotesLoading(true)
     try {
+      // What the agent chose in this form, and nothing else. The seat and the tenant are the session's inside the action, so no
+      // id is handed over; and there is no home value to hand over, because nobody entered one.
       const result = await aiPredictCampaignROI({
-        agentId,
-        brokerageId,
-        mailType: "postcard_4x6",
+        pieceType: formData.pieceType,
         quantity: formData.quantity,
         targetSegment: formData.audienceSegment,
-        avgHomeValue: 500000,
       })
-      if (result.success && result.prediction) {
-        setRoiPrediction({ ...result.prediction, costs: result.costs })
-        toast.success("ROI prediction ready")
+      if (result.success && result.notes) {
+        setAiNotes(result.notes)
+        toast.success("AI notes ready")
       } else {
-        toast.error((result as any).error ?? "ROI prediction failed")
+        toast.error((result as any).error ?? "AI notes failed")
       }
     } catch {
-      toast.error("ROI prediction failed")
+      toast.error("AI notes failed")
     } finally {
-      setAiRoiLoading(false)
+      setAiNotesLoading(false)
     }
   }
 
@@ -335,7 +337,7 @@ export function CreateCampaignDialog({
         })
         setAiCopyGenerated(false)
         setAiDesignSuggestion(null)
-        setRoiPrediction(null)
+        setAiNotes(null)
         onCreated()
       } else {
         toast.error((result as any).error ?? "Failed to create campaign")
@@ -709,55 +711,32 @@ export function CreateCampaignDialog({
               />
             </div>
 
-            {/* ROI Prediction */}
+            {/* Return preview — the entered cost and the agent's own recorded rate (never a predicted ROI), then the model's words */}
             <div className="grid gap-2">
               <div className="flex items-center justify-between">
-                <Label className="text-sm font-medium">ROI Prediction</Label>
+                <Label className="text-sm font-medium">Return preview</Label>
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={handlePredictROI}
-                  disabled={aiRoiLoading}
+                  onClick={handleAiNotes}
+                  disabled={aiNotesLoading}
                 >
-                  {aiRoiLoading ? (
+                  {aiNotesLoading ? (
                     <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
                   ) : (
                     <TrendingUp className="h-3.5 w-3.5 mr-1.5" />
                   )}
-                  AI Predict ROI
+                  Ask AI for risks and ideas
                 </Button>
               </div>
-              {roiPrediction ? (
-                <div className="rounded-lg border bg-muted/50 p-3 space-y-2">
-                  <div className="grid grid-cols-3 gap-3 text-center">
-                    <div>
-                      <p className="text-lg font-bold text-primary">
-                        {(roiPrediction.estimatedResponseRate * 100).toFixed(1)}%
-                      </p>
-                      <p className="text-xs text-muted-foreground">Response Rate</p>
-                    </div>
-                    <div>
-                      <p className="text-lg font-bold">{roiPrediction.estimatedLeads}</p>
-                      <p className="text-xs text-muted-foreground">Est. Leads</p>
-                    </div>
-                    <div>
-                      <p className="text-lg font-bold text-green-700">
-                        {roiPrediction.roi > 0 ? "+" : ""}{roiPrediction.roi.toFixed(0)}%
-                      </p>
-                      <p className="text-xs text-muted-foreground">AI ROI</p>
-                    </div>
-                  </div>
-                  {roiPrediction.costs && (
-                    <p className="text-xs text-muted-foreground text-center">
-                      Total cost: ${roiPrediction.costs.total.toFixed(2)} — Est. GCI: ${roiPrediction.estimatedGCI?.toLocaleString() ?? "—"}
-                    </p>
-                  )}
-                  <Badge variant="outline" className="text-xs">
-                    Confidence: {roiPrediction.confidenceLevel}
-                  </Badge>
-                </div>
-              ) : (
+              {/* TOMBSTONE (wave 159, lane 159C, the mail-notes follow-up). A second panel stood here and REPLACED the one below once the model
+                  had answered: the model's response rate, its lead count and its ROI as three figures, a total cost priced from
+                  constants in the action, a model-authored GCI and a confidence badge. Nobody entered any of them. The panel
+                  below (lib/direct-mail/return-preview.ts mailReturnPreview at :51) now always shows; the model's words sit under
+                  it, labelled as the model's. Survivor of the model call: lib/direct-mail/campaign-notes.ts
+                  wordOnlyCampaignNotes at :104. */}
+              <div className="grid gap-2">
                 <div className="rounded-lg border bg-muted/50 p-3 space-y-1">
                   <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Estimated return</p>
                   <div className="grid grid-cols-2 gap-3 text-center mt-1">
@@ -777,7 +756,39 @@ export function CreateCampaignDialog({
                     {preview.costDollars != null ? `$${preview.costDollars.toFixed(2)} cost — ` : ""}{preview.returnWords}
                   </p>
                 </div>
-              )}
+                {aiNotes && (
+                  <div className="rounded-lg border border-dashed p-3 space-y-2">
+                    <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                      From the AI model — its opinion, not your records
+                    </p>
+                    {(
+                      [
+                        ["What it is assuming", aiNotes.assumptions],
+                        ["Risks it sees", aiNotes.risks],
+                        ["What it suggests", aiNotes.recommendations],
+                      ] as const
+                    ).map(([heading, points]) =>
+                      points.length > 0 ? (
+                        <div key={heading}>
+                          <p className="text-xs font-medium">{heading}</p>
+                          <ul className="list-disc pl-4 text-xs text-muted-foreground space-y-0.5">
+                            {points.map((point, i) => (
+                              <li key={i}>{point}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      ) : null,
+                    )}
+                    {aiNotes.assumptions.length + aiNotes.risks.length + aiNotes.recommendations.length === 0 && (
+                      <p className="text-xs text-muted-foreground">The model had nothing to add in words.</p>
+                    )}
+                    {aiNotes.leftOutWords && <p className="text-xs text-muted-foreground">{aiNotes.leftOutWords}</p>}
+                    <p className="text-[10px] text-muted-foreground">
+                      The model was told the piece, the piece count and the audience you chose, and nothing else. It gives no figures.
+                    </p>
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Cost summary */}

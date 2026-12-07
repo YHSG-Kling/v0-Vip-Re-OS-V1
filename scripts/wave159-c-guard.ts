@@ -672,8 +672,8 @@ BLIND SPOTS (stated, not hidden):
     API row cap is MODELLED (1,000, the platform default, and 250): the live project's setting is not readable from SQL and was
     not read; the loader does not depend on its value. Only the RESPONSE read is paged — the campaign read is still one request
     of up to 1,000 of the agent's mailed campaigns. The
-    dialog's AI ROI box (app/actions/ai-direct-mail.ts aiPredictCampaignROI, fed avgHomeValue 500000) is model-authored and NOT
-    judged here — reported and queued. The tree-wide percent-as-fraction finder sees a row's commission_rate (written
+    dialog's AI box (app/actions/ai-direct-mail.ts aiPredictCampaignROI) is NOT judged here: it returns a model's words and no
+    figure since the mail-notes follow-up, and scripts/wave159-c-mail-notes-guard.ts (test:wave159-c-mail-notes) holds it. The tree-wide percent-as-fraction finder sees a row's commission_rate (written
     \`x.commission_rate\` or \`Number(x.commission_rate)\`) multiplied by a *price* with no ÷ 100; it does NOT see the rate held in a
     differently named variable, or a fraction parameter (lib/offers/offer-math.ts commission_rate is documented as a DECIMAL).
     The surfaces (the lifetime panel, the forecast card, income truth, the voice answer, the weekly e-mail, the mail dialog) are
