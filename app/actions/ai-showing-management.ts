@@ -760,18 +760,24 @@ export async function aiSendShowingConfirmation(showingId: string) {
   try {
     const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
     return await ledgerSessionAction({ brokerageId: spendActor.brokerageId ?? "", action: "showing.confirmation.draft", actor: { type: "user", userId: spendActor.userId || null, agentId: spendActor.agentId ?? null }, subject: { type: "showing", id: showingId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
-    const { data: showing } = await supabase
+    // The agent's name and contact details live on users, reached through showings.agent_id → agents.user_id (the integrator,
+    // after 159X2's OPEN: a bare `users(...)` embed has no join path from showings, so PostgREST refused the whole read and every
+    // call answered "Showing not found"). A refused read is reported as a refusal, never as an absent showing.
+    const { data: showing, error: showingErr } = await supabase
       .from("showings")
       .select(`
         *,
         listings(*),
         contacts(*),
-        users(first_name, last_name, phone, email)
+        agents(users(first_name, last_name, phone, email))
       `)
       .eq("id", showingId)
       .eq("brokerage_id", spendActor.brokerageId)
-      .single()
+      .maybeSingle()
 
+    if (showingErr) {
+      return { success: false, error: `The showing could not be read (${showingErr.message}). Nothing was drafted or sent.` }
+    }
     if (!showing) {
       return { success: false, error: "Showing not found" }
     }
@@ -811,7 +817,7 @@ SHOWING DETAILS:
 - Property: ${showing.listings?.address}, ${showing.listings?.city}, ${showing.listings?.state}
 - Date: ${new Date(showing.scheduled_date).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}
 - Time: ${showing.scheduled_time}
-- Agent: ${showing.users?.first_name} ${showing.users?.last_name}
+- Agent: ${showing.agents?.users?.first_name ?? ""} ${showing.agents?.users?.last_name ?? ""}
 
 BUYER DETAILS:
 - Name: ${showing.contacts?.first_name}

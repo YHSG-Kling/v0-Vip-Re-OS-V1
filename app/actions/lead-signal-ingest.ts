@@ -48,6 +48,7 @@ import { decideClaimedTenant } from "@/lib/platform/acting-context"
 // silently refused every support write under act-as. The import outlived its last
 // call site by one commit.
 import { isValidUUID } from "@/lib/validations"
+import { secretsEqual } from "@/lib/security/constant-time"
 import {
   applySignalDelta,
   buildOfferLostSignal,
@@ -265,8 +266,8 @@ export async function ingestInboundLeadSignalAction(input: {
   }
 
   const cronSecret = process.env.CRON_SECRET
-  const isTrustedInternal =
-    !!cronSecret && !!input.internalSecret && input.internalSecret === cronSecret
+  // R2C-14 rest (integrator, after 159X3 — this door was held by 159F6 then): the ONE constant-time compare.
+  const isTrustedInternal = secretsEqual(input.internalSecret, cronSecret)
 
   if (!isTrustedInternal) {
     const ctx = await requireStaffWriteContextForTenant()
