@@ -241,6 +241,24 @@ async function pdfQrCodes(bytes: Uint8Array): Promise<{ matrices: Mat[]; uris: s
   }
   return { matrices, uris, pages: doc.getPageCount() }
 }
+/** The text a reader can extract from each page of a PDF (pdf-parse over the stored bytes; one line per baseline). The reader
+ *  READS bytes; it never composes them. pdf.js is handed a fresh Uint8Array, never a Node Buffer (wave157-d measured a small
+ *  Buffer misread after larger documents). */
+async function pdfPageTexts(bytes: Uint8Array): Promise<string[]> {
+  const pdfParse = reqCwd("pdf-parse/lib/pdf-parse.js")
+  const pages: string[] = []
+  await quiet(() => pdfParse({ data: new Uint8Array(bytes) } as never, {
+    pagerender: async (pd: any) => {
+      const tc = await pd.getTextContent({ normalizeWhitespace: true, disableCombineTextItems: false })
+      const lines = new Map<number, string[]>()
+      for (const it of tc.items) { const y = Math.round(it.transform[5]); const l = lines.get(y) ?? []; l.push(it.str); lines.set(y, l) }
+      const txt = [...lines.entries()].sort((a, b) => b[0] - a[0]).map(([, v]) => v.join(" ").replace(/\s+/g, " ").trim()).join("\n")
+      pages.push(txt)
+      return txt
+    },
+  }))
+  return pages
+}
 const referenceMatrix = (text: string): Mat => { const q = reqCwd("qrcode").create(text, { errorCorrectionLevel: "M" }); const n = q.modules.size; return Array.from({ length: n }, (_, r) => Array.from({ length: n }, (_, c) => !!q.modules.get(r, c))) }
 
 // ── TIME: from the run ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -859,6 +877,25 @@ async function main() {
       check("G159-07 / fair housing NEGATIVE — the Just Listed postcard quotes the home's strength, never the household's story (for either seller)",
         pieceText(withheld, "just_listed_postcard").includes("the screened back porch") && !pieceText(withheld, "just_listed_postcard").includes("We planted the oak") && !/bookshelves|late husband/.test(f2?.ok ? pieceText(bkp.sellerBoxKitPieceInputs(f2.facts, { brand: brandA, qr: qrAll, pricing: "withheld", createdAt: NOW }), "just_listed_postcard") : "bookshelves"),
         pieceText(withheld, "just_listed_postcard").slice(0, 400))
+      // Inspected render (2026-12-07): the presentation's closing-cost table cut its cells with an ellipsis — who pays a cost and
+      // where its figure came from were unreadable. Judged on the STORED BYTES of the assembled presentation: every word of every
+      // 159C row is extractable, and the table's page has no cut.
+      const signIn = withheld.find((b: Row) => b.piece === "just_listed_sign")?.input
+      const ctl = bk?.ok && signIn && fn(apdf, "renderPrintPiecePdf") ? await drive(() => apdf.renderPrintPiecePdf({ ...signIn, pages: [{ ...signIn.pages[0], heading: "Coming soon to Example Oak Street…" }] }, { font })) : null
+      // The renderer prints "…" as "..." when the face lacks the glyph (printableText) — measured by this control on the first run,
+      // which caught a finder that looked only for "…" and would have read a cut table as whole. A cut is either spelling.
+      const CUT = /…|\.\.\./
+      const ctlText = ctl?.r?.bytes ? (await pdfPageTexts(ctl.r.bytes)).join("\n") : ""
+      check("[control] the PDF text reader sees an ellipsis the print renderer drew (a cut is extractable, so its absence below is measured)", /Example Oak Street(…|\.\.\.)/.test(ctlText) && CUT.test(ctlText), ctlText.slice(0, 200) || ctl?.threw)
+      const presBytes = bk?.ok ? (bk.pieces as Row[]).find((p) => p.piece === "pre_listing_presentation")?.bytes : null
+      const presPages = presBytes ? await pdfPageTexts(presBytes) : []
+      const cellRows: string[][] = (finPage?.blocks ?? []).filter((b: Row) => b.kind === "table").flatMap((b: Row) => b.rows as string[][])
+      const words = [...new Set(cellRows.flat().flatMap((c) => String(c ?? "").split(/[^A-Za-z]+/)).filter((w) => w.length >= 4))]
+      const flatPres = presPages.join(" ").replace(/\s+/g, " ")
+      const finPages = presPages.filter((t) => cellRows.some((r) => t.includes(String(r[0] ?? "").slice(0, 12))))
+      const missing = words.filter((w) => !flatPres.includes(w))
+      check("G159-07 — the closing-cost table prints every cell WHOLE on the stored presentation: each word of each 159C row (label, who pays, how it is figured, source) is on the page, and the table's page carries no cut",
+        cellRows.length >= 3 && words.length >= 10 && finPages.length >= 1 && missing.length === 0 && !finPages.some((t) => CUT.test(t)), { rows: cellRows.length, missing: missing.slice(0, 8), cut: finPages.flatMap((t) => t.split("\n").filter((l) => CUT.test(l))).slice(0, 4) })
     } else check("G159-07 — the composer and the kit facts are loadable", false, facts)
     const ban = /kling|axen/i
     check("[control] the subscriber-name finder sees the reference brand in a specimen", ban.test("The Kling Group | AXEN Realty"))
