@@ -6,7 +6,9 @@
  *
  * Authorization is enforced via:
  *   - publicId must resolve to an active embed_widgets row
- *   - origin (when widget.allowed_domains is non-empty) must match
+ *   - per-IP and per-widget throttles, a per-widget hourly mint bound (wave 159, 159F4)
+ *   - the embedding origin, judged by the iframe page from the browser's Referer and sealed in a
+ *     signed ticket, must be the tenant's own site or on widget.allowed_domains (never body.origin)
  *   - cap check on live_avatar_sessions before issuing the key
  *
  * Returns: { didAgentId, clientKey, sessionId }
@@ -22,12 +24,24 @@ import { startLiveAgentSession, recordLiveAgentInitFailure, type LiveAgentSurfac
 import { resolveFaceRenderProvider, simliFaceRenderAdapter } from "@/lib/live-agent/face-render"
 import { openSimliFailover } from "@/lib/live-agent/face-render"
 import { endLiveAgentSession } from "@/lib/did/live-session-metering"
+import { checkPublicRateLimit, callerIpFrom } from "@/lib/security/public-rate-limit"
+import { decideEmbedLiveOrigin, verifyEmbedOriginTicket, widgetCallOriginAllowed } from "@/lib/widget/resolve-widget-tenant"
 
 export const runtime = "nodejs"
+
+// Wave 159 (159F4 — R2C-03). Not exported: a route module may export only its handlers and Next's route config.
+const EMBED_SESSION_LIMITS = Object.freeze({
+  perIp: { limit: 6, windowMs: 60_000 },
+  perWidget: { limit: 30, windowMs: 60_000 },
+})
+const EMBED_LIVE_MINTS_PER_WIDGET_PER_HOUR = 60
 
 interface Body {
   publicId: string
   visitorId: string
+  /** The iframe page's signed judgment of the embedding origin (lib/widget/resolve-widget-tenant.ts signEmbedOriginTicket). */
+  originTicket?: string | null
+  /** Informational only — never consulted for authorization (R2C-03). */
   origin?: string | null
   referrer?: string | null
   pageUrl?: string | null
@@ -62,26 +76,78 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "publicId + visitorId required" }, { status: 400 })
   }
 
+  // ── Throttles first (wave 159, 159F4 — R2C-03): per caller IP and per widget, before any database read
+  // (lib/security/public-rate-limit.ts — the platform's one public-door limiter). A browser POST from someone else's page
+  // (an Origin that is not this app) is refused outright: the legitimate caller is our own iframe.
+  for (const [surfaceKey, key, opts] of [
+    ["embed-session-ip", callerIpFrom(request.headers), EMBED_SESSION_LIMITS.perIp],
+    ["embed-session-widget", body.publicId, EMBED_SESSION_LIMITS.perWidget],
+  ] as const) {
+    const verdict = checkPublicRateLimit(surfaceKey, key, opts)
+    if (!verdict.allowed) {
+      return NextResponse.json(
+        { error: "Too many chat requests at once. Please wait a moment and try again.", retryAfterSeconds: verdict.retryAfterSeconds },
+        { status: 429, headers: { "Retry-After": String(verdict.retryAfterSeconds) } },
+      )
+    }
+  }
+  if (!widgetCallOriginAllowed(request)) {
+    return NextResponse.json({ error: "This chat can only be started from its own window." }, { status: 403 })
+  }
+
   const supabase = createServiceClient()
 
   // ── Resolve embed config ────────────────────────────────────────────────
-  const { data: widget } = await supabase
+  const { data: widget, error: widgetErr } = await supabase
     .from("embed_widgets")
     .select("id, brokerage_id, agent_id, default_twin_id, allowed_domains, is_active")
     .eq("public_id", body.publicId)
     .maybeSingle()
 
+  if (widgetErr) {
+    return NextResponse.json({ error: "This chat is temporarily unavailable. Please try again later." }, { status: 503 })
+  }
   if (!widget || !widget.is_active) {
     return NextResponse.json({ error: "Embed not found" }, { status: 404 })
   }
 
-  // Origin check — when configured, must match the calling page's origin.
+  // ── Origin (wave 159, 159F4 — R2C-03): judged from the browser's own Referer on the iframe load, sealed by the iframe page
+  // into a signed ticket (lib/widget/resolve-widget-tenant.ts decideEmbedLiveOrigin). `body.origin` is never consulted: it
+  // is the caller's own typing, and leaving it out used to skip the check. No ticket, no allowed domains, or a parent not
+  // on the list → no paid live session (the text chat still answers).
   const allowed = (widget.allowed_domains ?? []) as string[]
-  if (allowed.length > 0 && body.origin && !allowed.includes(body.origin)) {
-    return NextResponse.json({ error: "Origin not allowed" }, { status: 403 })
+  const originVerdict = decideEmbedLiveOrigin(allowed, verifyEmbedOriginTicket(body.originTicket ?? null, body.publicId))
+  if (!originVerdict.ok) {
+    // The text fail-over handle (the same one every refusal below carries) so the visitor still gets the text chat — a
+    // no-domains widget is a real configuration state, not an attack. The brokerage's public slug only; nothing paid.
+    const { data: slugRow } = await supabase.from("brokerages").select("slug").eq("id", widget.brokerage_id).maybeSingle()
+    return NextResponse.json(
+      { error: originVerdict.error, code: originVerdict.reason, fallback: { brokerageSlug: slugRow?.slug ?? null, agentId: widget.agent_id ?? null } },
+      { status: 403 },
+    )
+  }
+  const judgedOrigin: string | null = originVerdict.origin
+
+  // ── Bounded per widget per hour (wave 159, 159F4 — R2C-03), counted off embed_sessions (one row per minted live session,
+  // both legs) so it holds across instances, and checked before any paid call. Inside the tenant's live-avatar cap below.
+  const hourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString()
+  const { data: recentMints, error: mintsErr } = await supabase
+    .from("embed_sessions")
+    .select("id")
+    .eq("embed_widget_id", widget.id)
+    .gte("created_at", hourAgo)
+    .limit(EMBED_LIVE_MINTS_PER_WIDGET_PER_HOUR + 1)
+  if (mintsErr) {
+    return NextResponse.json({ error: "This chat is temporarily unavailable. Please try again later." }, { status: 503 })
+  }
+  if ((recentMints ?? []).length >= EMBED_LIVE_MINTS_PER_WIDGET_PER_HOUR) {
+    return NextResponse.json(
+      { error: "This chat has had a lot of live conversations in the last hour. Please try again a little later." },
+      { status: 429, headers: { "Retry-After": "600" } },
+    )
   }
 
-  const surface = deriveEmbedSurface(body.origin)
+  const surface = deriveEmbedSurface(judgedOrigin)
 
   // ── Text-chat FAILOVER handle (wave 60 §3.3) ────────────────────────────
   // The brokerage's public slug, so the client can mint a /api/widget/session
@@ -206,7 +272,7 @@ export async function POST(request: NextRequest) {
         embed_widget_id: widget.id,
         brokerage_id: widget.brokerage_id,
         visitor_id: body.visitorId,
-        origin: body.origin ?? null,
+        origin: judgedOrigin,
         referrer: body.referrer ?? null,
         metadata: { page_url: body.pageUrl ?? null, face_render_provider: "simli" },
         user_agent: request.headers.get("user-agent") ?? null,
@@ -293,7 +359,7 @@ export async function POST(request: NextRequest) {
       embed_widget_id: widget.id,
       brokerage_id: widget.brokerage_id,
       visitor_id: body.visitorId,
-      origin: body.origin ?? null,
+      origin: judgedOrigin,
       referrer: body.referrer ?? null,
       // embed_sessions has no page_url column — keep the full URL in metadata.
       metadata: { page_url: body.pageUrl ?? null },
