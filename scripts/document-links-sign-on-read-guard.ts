@@ -244,6 +244,10 @@ const READER_EXCEPTIONS: Array<{ file: string; frag: string; why: string }> = [
   { file: "app/portal/[contactId]/components/seller-mode/agent-update-video-card.tsx", frag: "thumbnailUrl", why: UPSTREAM("app/portal/[contactId]/listing/page.tsx (thumbnailUrl: documentOpenHref(latestUpdate.thumbnail_url))") },
   { file: "app/portal/[contactId]/components/seller-mode/agent-update-video-card.tsx", frag: "latestUpdate.videoUrl", why: UPSTREAM("app/portal/[contactId]/listing/page.tsx (videoUrl: documentOpenHref(latestUpdate.video_url)) — the player url={…} prop, seen since wave 155") },
   { file: "lib/did/index.ts", frag: "videoUrl", why: "VENDOR — D-ID's own result URL, downloaded and re-hosted (never a stored reference)" },
+  // Wave 159 (159V): the MMS media of a text is the RENDITION's thumbnail, never the stored column — readVideoRendition (same
+  // file) mints a private docref:// thumbnail through documentShareUrl for its own contact, and passes a hosted https file
+  // only after an image answered at it. A docref:// value cannot reach this field.
+  { file: "lib/video/playable-video.ts", frag: "r.thumbnailUrl", why: UPSTREAM("lib/video/playable-video.ts readVideoRendition (thumbnailUrl = documentShareUrl(…) for a private thumbnail; a hosted https file only after it answered as an image)") },
 ]
 const rawOf = new Map<string, string>()
 for (const f of files) rawOf.set(f, readFileSync(join(root, f), "utf8"))
