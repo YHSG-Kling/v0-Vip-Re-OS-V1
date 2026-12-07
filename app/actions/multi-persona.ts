@@ -2150,7 +2150,15 @@ export async function submitVendorInvoice(params: {
     invoiceId = (invoice as { id: string }).id
     return { ok: true }
       },
-      { settle: (x) => (x.ok ? { status: "executed", outcome: "invoice_recorded" } : { status: "failed", outcome: "refused", error: refusal }), replay: () => ({ ok: false }) },
+      { settle: (x) => (x.ok ? { status: "executed", outcome: "invoice_recorded" } : { status: "failed", outcome: "refused", error: refusal }),
+        // The ledger did not run the insert: say WHY (a refused, in-flight, replayed or unknown claim), never a bare "not recorded".
+        replay: (claim) => {
+          refusal = claim.kind === "refused" ? `The invoice was not recorded: ${claim.error}`
+            : claim.kind === "in_flight" ? "This invoice is already being recorded — check the booking in a moment before submitting again."
+            : claim.kind === "replay" ? "This invoice was already submitted for this booking."
+            : "An earlier submission of this invoice has no known outcome — check the booking before submitting again."
+          return { ok: false }
+        } },
       { client: supabase as never },
     )
     if (!invoiceId) return { success: false, error: refusal ?? "The invoice was not recorded." }

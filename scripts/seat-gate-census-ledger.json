@@ -1387,11 +1387,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
   },
-  "app/actions/listing-lifecycle.ts::sendReviewRequest": {
-   "status": "OPEN",
-   "rank": "d",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
   "app/actions/listing-media.ts::runComplianceCheck": {
    "status": "OPEN",
    "rank": "c",
@@ -1913,21 +1908,6 @@
    "lane": "next wave (suggested) - seat triage"
   },
   "app/actions/seller-open-house.ts::createOpenHouseEvent": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/seller-showings.ts::showingTimeConfirm": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/seller-showings.ts::showingTimeDecline": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/seller-showings.ts::showingTimeReschedule": {
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - listing reach: own listing or tenant admin"

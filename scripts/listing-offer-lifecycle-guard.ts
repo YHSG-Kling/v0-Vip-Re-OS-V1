@@ -225,9 +225,20 @@ async function main() {
     && (lcl.match(/stamp\("fully_executed"/g) ?? []).length === 1 && /const markExecuted = /.test(lcl) && (lcl.match(/await markExecuted\(/g) ?? []).length >= 2
     && /record: \{ table: "listing_agreements", listingId \}/.test(lcl))
   const lk = code("app/actions/listings-kernel.ts")
+  // THE RULE is "the agreement row is WRITTEN after the dispatch", not "the table is first NAMED after it" (CLAUDE.md §2, waypoint):
+  // wave 159 (lane 159A1) reads listing_agreements.location_id BEFORE the dispatch to stamp the responsible office, and that read
+  // made the first `.from("listing_agreements")` precede the send while every write still follows it. Position of the first
+  // insert/update on the table, in stripped source; -1 (no write at all) fails the comparison above.
+  const firstAgreementWrite = (src: string): number => {
+    const m = /\.from\("listing_agreements"\)\s*\.(?:insert|update|upsert)\(/.exec(src)
+    return m ? m.index : -1
+  }
+  check("POSITIVE CONTROL: a listing_agreements write placed BEFORE the dispatch is caught, and a read before it is not a write",
+    (() => { const bad = 'await svc.from("listing_agreements").insert({}); await dispatchEsignPacket(svc as any, {})'; const readFirst = 'await svc.from("listing_agreements").select("id"); await dispatchEsignPacket(svc as any, {}); await svc.from("listing_agreements")\n.update({})'
+      return !(bad.indexOf("dispatchEsignPacket(svc as any") < firstAgreementWrite(bad)) && readFirst.indexOf("dispatchEsignPacket(svc as any") < firstAgreementWrite(readFirst) })())
   check("the listing send writes the listing_agreements row the webhooks match (provider_ref = envelope, agreement_type listing, upload_mode provider_pull, the ladder state) or re-points the open one — after the dispatch, as a warning on refusal",
     /\.is\("fully_executed_at", null\)/.test(lk) && /provider_ref:\s*dispatch\.envelopeId \?\? null, esign_status: agreementStatus, upload_mode: "provider_pull"/.test(lk)
-    && /agreement_type:\s*"listing"/.test(lk) && /upload_mode:\s*"provider_pull"/.test(lk) && /esign_status:\s*agreementStatus/.test(lk) && lk.indexOf("dispatchEsignPacket(svc as any") < lk.indexOf('from("listing_agreements")') && /warnings\.push\(`the listing agreement row was not created/.test(lk))
+    && /agreement_type:\s*"listing"/.test(lk) && /upload_mode:\s*"provider_pull"/.test(lk) && /esign_status:\s*agreementStatus/.test(lk) && lk.indexOf("dispatchEsignPacket(svc as any") > 0 && lk.indexOf("dispatchEsignPacket(svc as any") < firstAgreementWrite(lk) && /warnings\.push\(`the listing agreement row was not created/.test(lk))
   check("the execution loop still resolves a listing agreement by provider_ref and by listing_id (the row the send now writes)", /\["listing_agreements", "provider_ref"\]/.test(loop) && /\.eq\("listing_id", ctx\.listingId\)/.test(loop))
   // EVERY HOP (owner: "sent, participant signed, all signed, failed/declined/expired, compliance begins, corrections, approved, fully executed").
   const sfs = code("app/actions/buyer-offer/submit-for-signature.ts")
