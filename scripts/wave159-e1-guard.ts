@@ -949,6 +949,218 @@ async function main() {
     check("I3 POSITIVE CONTROL the finder does not accept a site that reads only the flag", !EVIDENCE.test(stripComments("if (!contact.tcpa_consent) return 'email' // phoneConsentEvidenced( is named only in this comment")))
   }
 
+  // ═══ FOLLOW-UP 3 · THE FOUR SCREENS ════════════════════════════════════════════════════════════════════════════════════════
+  // Failing closed is right for a SEND; on a DISPLAY it is a false statement. Each screen now reads the person's text consent through
+  // the ONE survivor reader (phoneConsentEvidenceFor) in its own tenant, and an unread record is a third state said in words.
+  // Every person below carries the legacy flag; only the RECORD behind it differs. None has an e-mail, so the only way to reach them
+  // is a text and each screen's answer IS the text answer. Providers SIMULATED; nothing is sent.
+  section("FOLLOW-UP 3  four screens (disclosure ledger, dry-run cockpit, follow-up moments, listing lifecycle) — a text consent record shows text allowed, the flag alone shows not allowed, an unread record says \"consent not loaded\", another tenant's record is never read")
+  {
+    const { mem, LA } = await listingDoor()
+    await inquire(LA, "Tex", "+13055550211", { sms: true })
+    await inquire(LA, "Ola", "+13055550222", { sms: true })
+    await inquire(LA, "Ivy", "+13055550233", { sms: true })
+    const tex = contactBy(mem, "Tex"), ola = contactBy(mem, "Ola"), ivy = contactBy(mem, "Ivy")
+    const fay = contactRow(id(), B1, { phone: "+13055550244", first_name: "Fay", state: "FL" })
+    const stu = contactRow(id(), B1, { phone: "+13055550266", first_name: "Stu", state: "FL", sms_opt_out: true })
+    const zed = contactRow(id(), B2, { phone: "+13055550255", first_name: "Zed", last_name: "Elsewhere", state: "FL" })
+    mem.tables.contacts.push(fay, stu, zed)
+    const people = [tex, ola, ivy, fay, stu, zed].filter(Boolean) as Row[]
+    for (const c of people) { freshen(c); Object.assign(c, { tcpa_consent: true, email: null, preferred_channel: null, sms_unsubscribed: false }) }
+    stu.sms_opt_out = true // a DEFINITE refusal, kept beside the third state
+    // OLA: the very record Ivy has, stamped to ANOTHER tenant (B2). Ivy is the positive control beside her.
+    for (const e of consentRowsOf(mem, ola?.id)) e.brokerage_id = B2
+    for (const p of (mem.tables.privacy_acceptances ?? []).filter((p) => p.contact_id === ola?.id)) p.brokerage_id = B2
+    const UNREAD_MSG = "permission denied for table contact_consent_events"
+    const unreadWorld = (src: MemClient) => Object.assign(memSupabase(src.tables, { refuse: { contact_consent_events: UNREAD_MSG }, uuidIds: true, stampCreatedAt: true }), { auth: (src as any).auth })
+    const NOT_LOADED = /consent not loaded/i
+    const rcc3 = await tryLoad("lib/kernel/compliance/require-contact-consent.ts")
+    const evOf = async (client: MemClient, c: Row | undefined) => (await drive(() => rcc3.phoneConsentEvidenceFor(client, { brokerageId: B1, contactId: c?.id }))).r as any
+    const evTex = await evOf(mem, tex), evOla = await evOf(mem, ola), evIvy = await evOf(mem, ivy), evFay = await evOf(mem, fay)
+    check("FU3 READER (the ONE survivor) Tex and Ivy have a text record, Fay has the flag only, Ola's record is another tenant's — read in this tenant",
+      evTex?.sms === true && evIvy?.sms === true && evFay?.sms === false && evOla?.sms === false, { evTex, evIvy, evFay, evOla, err: rcc3.__err })
+    const evUnread = await evOf(unreadWorld(mem), tex)
+    check("FU3 READER THIRD STATE an unreadable record answers loaded:false (a send refuses; a screen says so) — POSITIVE CONTROL loaded:true on a readable one",
+      evUnread?.loaded === false && evUnread?.sms === false && evTex?.loaded === true, { evUnread, evTex })
+
+    // ── 1. THE AI DISCLOSURE LEDGER (lib/compliance/ai-disclosure-ledger.ts generateAiDisclosureLedger, the page and the CSV) ──
+    const ledgerMod = await tryLoad("lib/compliance/ai-disclosure-ledger.ts")
+    const sinceIso = new Date(NOW - 2 * DAY).toISOString()
+    mem.tables.agent_client_messages = people.map((c) => ({
+      id: id(), brokerage_id: B1, agent_kind: "lifetime_relationship", audience: "buyer", channel: "sms", recipient_contact_id: c.id, subject: null, status: "sent",
+      proposed_at: new Date(NOW - 3_600_000).toISOString(), approved_by: id(), approved_at: new Date(NOW - 3_000_000).toISOString(), sent_at: new Date(NOW - 2_000_000).toISOString(),
+    }))
+    const runLedger = async (client: MemClient) => (await drive(() => ledgerMod.generateAiDisclosureLedger({ brokerageId: B1, sinceIso }, client))).r as any
+    const entryOf = (l: any, c: Row | undefined) => (l?.entries ?? []).find((e: any) => e.recipientContactId === c?.id)
+    const L = await runLedger(mem)
+    check("FU3 LEDGER POSITIVE (red at the previous code: \"suppressed\") a person WITH a text consent record shows text allowed",
+      entryOf(L, tex)?.channelAllowedNow === true && entryOf(L, tex)?.consentNotLoaded === false, entryOf(L, tex) ?? ledgerMod.__err)
+    check("FU3 LEDGER NEGATIVE the legacy flag alone shows not allowed (\"suppressed\"), with the flag-alone reason",
+      entryOf(L, fay)?.channelAllowedNow === false && /flag alone/.test(String(entryOf(L, fay)?.suppressionReason)) && entryOf(L, fay)?.consentNotLoaded === false, entryOf(L, fay))
+    check("FU3 LEDGER NEGATIVE another tenant's record is not read — the record stamped to B2 shows not allowed; POSITIVE CONTROL the same record in this tenant shows allowed",
+      entryOf(L, ola)?.channelAllowedNow === false && entryOf(L, ivy)?.channelAllowedNow === true, { ola: entryOf(L, ola), ivy: entryOf(L, ivy) })
+    check("FU3 LEDGER NEGATIVE a message pointing at ANOTHER tenant's contact never reads that contact (no name, no consent snapshot)",
+      !!entryOf(L, zed) && entryOf(L, zed).recipientName === null && entryOf(L, zed).channelAllowedNow === null, entryOf(L, zed))
+    const LU = await runLedger(unreadWorld(mem))
+    check("FU3 LEDGER THIRD STATE an unreadable consent record reads \"consent not loaded\" — neither allowed nor suppressed",
+      entryOf(LU, tex)?.consentNotLoaded === true && entryOf(LU, tex)?.channelAllowedNow === null && NOT_LOADED.test(String(entryOf(LU, tex)?.suppressionReason)), entryOf(LU, tex))
+    check("FU3 LEDGER CONTROL a DEFINITE refusal is still a refusal on that same unread run (Stu opted out of texts: suppressed, never \"not loaded\")",
+      entryOf(LU, stu)?.channelAllowedNow === false && entryOf(LU, stu)?.consentNotLoaded === false && !NOT_LOADED.test(String(entryOf(LU, stu)?.suppressionReason)), entryOf(LU, stu))
+    const PAGE_RE = /consentNotLoaded\s*\?[^:]{0,160}consent not loaded/
+    const pageSrc = code("app/dashboard/admin/compliance/ai-disclosures/page.tsx"), csvSrc = code("app/api/admin/compliance/ai-disclosures/export/route.ts")
+    check("FU3 LEDGER the page and the CSV export render the third state in words (comment-stripped source)", PAGE_RE.test(pageSrc) && PAGE_RE.test(csvSrc), { page: PAGE_RE.test(pageSrc), csv: PAGE_RE.test(csvSrc) })
+    check("FU3 LEDGER POSITIVE CONTROL the finder rejects a cell that knows only allowed / suppressed", !PAGE_RE.test(`e.channelAllowedNow === null ? "n/a" : e.channelAllowedNow ? "allowed" : "suppressed"`))
+
+    // ── 2. THE DRY-RUN COCKPIT (lib/intelligence/dry-run-cockpit-runner.ts getPlannedDay → the steer-my-day headline) ──
+    const runner = await tryLoad("lib/intelligence/dry-run-cockpit-runner.ts")
+    const steer = await tryLoad("lib/intelligence/steer-my-day.ts")
+    const SEQ = id()
+    mem.tables.campaign_sequences = [{ id: SEQ, brokerage_id: B1, name: "Past-client check-in" }]
+    mem.tables.campaign_sequence_steps = [{ id: id(), sequence_id: SEQ, step_number: 1, channel: "sms", is_active: true, ab_variant: null }]
+    mem.tables.sequence_enrollments = people.map((c, i) => ({ id: id(), brokerage_id: B1, sequence_id: SEQ, contact_id: c.id, current_step: 0, next_step_at: new Date(NOW + (i + 1) * 60_000).toISOString(), status: "active", ab_variant: null }))
+    const planDay = async (client: MemClient) => (await drive(() => runner.getPlannedDay(client, B1, 24))).r as any
+    const touchOf = (p: any, c: Row | undefined) => (p?.touches ?? []).find((t: any) => t.contactId === c?.id)
+    const P = await planDay(mem)
+    check("FU3 COCKPIT POSITIVE (red at the previous code: \"held by the gates\") a person WITH a text consent record previews as a send",
+      touchOf(P, tex)?.willSend === true && touchOf(P, tex)?.consentNotLoaded === false, touchOf(P, tex) ?? runner.__err)
+    check("FU3 COCKPIT NEGATIVE the legacy flag alone previews as held, with the flag-alone reason",
+      touchOf(P, fay)?.willSend === false && /flag alone/.test(String(touchOf(P, fay)?.gate)) && touchOf(P, fay)?.consentNotLoaded === false, touchOf(P, fay))
+    check("FU3 COCKPIT NEGATIVE another tenant's record is not read (Ola held); POSITIVE CONTROL the same record in this tenant sends (Ivy)",
+      touchOf(P, ola)?.willSend === false && touchOf(P, ivy)?.willSend === true, { ola: touchOf(P, ola), ivy: touchOf(P, ivy) })
+    check("FU3 COCKPIT NEGATIVE an enrollment pointing at ANOTHER tenant's contact never reads it — no name, nothing claimed about its consent",
+      !!touchOf(P, zed) && touchOf(P, zed).contactName === null && touchOf(P, zed).willSend === false && touchOf(P, zed).consentNotLoaded === true, touchOf(P, zed))
+    const PU = await planDay(unreadWorld(mem))
+    check("FU3 COCKPIT THIRD STATE an unreadable record previews as \"consent not loaded\" and is counted on its own — not in \"held by the gates\"",
+      touchOf(PU, tex)?.consentNotLoaded === true && touchOf(PU, tex)?.willSend === false && NOT_LOADED.test(String(touchOf(PU, tex)?.gate))
+        && typeof PU?.notLoaded === "number" && PU.notLoaded >= 1 && PU.blocked + PU.notLoaded + PU.willSend === PU.total && touchOf(PU, stu)?.consentNotLoaded === false,
+      { tex: touchOf(PU, tex), stu: touchOf(PU, stu), totals: PU && { total: PU.total, willSend: PU.willSend, blocked: PU.blocked, notLoaded: PU.notLoaded } })
+    const head = steer.assembleSteerMyDay?.({ healthRanked: [], plannedDay: PU })?.headline ?? ""
+    check("FU3 COCKPIT the steer-my-day headline says it in words (\"N consent not loaded\") beside \"held by the gates\"",
+      new RegExp(`${PU?.notLoaded} consent not loaded`).test(head) && (PU?.blocked > 0 ? new RegExp(`${PU.blocked} held by the gates`).test(head) : true), head)
+
+    // ── 3. FOLLOW-UP MOMENTS (lib/sphere/followup-moments.ts conductDueFollowUpMomentsAllTenants — the real conductor) ──
+    const moments = await tryLoad("lib/sphere/followup-moments.ts")
+    const AG = mem.tables.agents[0].id, TX = id()
+    const smsOut: Row[] = []
+    const lifetimeInput = {
+      now: new Date(NOW), subject: "contact", nba: { memoryFacts: [], intent: { score: 40, trend: "stable", velocityPerDay: 0, accelerationPerDay2: 0, confidence: "high", independentSources: 3, momentumRank: 40, evidence: [] } },
+      person: { contactType: "lifetime_customer", persona: null, hasAssignedAgent: true }, behavior: { touchpoints7d: 0, lastTouchpointChannel: null, portalEducationViews: 0 },
+      transaction: null, education: null, fatigue: { riskLevel: null }, policy: { complianceHardFlag: false, allowedChannels: ["email", "sms"], autoSendAllowed: true, videoAllowed: true },
+    }
+    const momentDeps = {
+      now: () => new Date(NOW),
+      loadInputs: async () => ({ ok: true as const, input: lifetimeInput }),
+      decide: async () => ({ optionId: "communication", channel: "sms", waitHours: null, rationale: "Six months in the home — a short note fits.", evidence: ["relationship", "history"], confidence: 0.8 }),
+      record: { ledger: async (_c: unknown, run: () => Promise<unknown>) => run(), emit: async () => ({ inserted: true }), delegate: async () => ({ ok: true, delegation: { id: "d1" } }) },
+      message: async () => ({ subject: "Six months in", body: "Hi — six months in the house already. Anything you need?", generated: true }),
+      dispatchEmail: async () => ({ success: false, error: "SIMULATED — no e-mail is expected here" }),
+      dispatchSms: async (p: Row) => { smsOut.push(p); return { success: true, messageId: `sim-${smsOut.length}` } },
+      emit: async () => ({}),
+    }
+    const momentWorld = (client: MemClient, c: Row) => {
+      Object.assign(client.tables, {
+        brokerage_settings: [{ id: id(), brokerage_id: B1, settings: {} }], messages: [], activities: [],
+        transactions: [{ id: TX, brokerage_id: B1, agent_id: AG, status: "closed", close_date: new Date(NOW - 400 * DAY).toISOString().slice(0, 10), deal_type: "buyer", contact_id: c.id, buyer_contact_id: c.id, seller_contact_id: null, property_address: "1 Harbor Way, Miami, FL 33101" }],
+        lifetime_customer_touchpoints: [{ id: `tp-${c.id.slice(0, 8)}`, brokerage_id: B1, contact_id: c.id, agent_id: AG, touchpoint_type: "post_close_6_month", channel: "sms", scheduled_date: new Date(NOW - DAY).toISOString().slice(0, 10), status: "scheduled", related_transaction_id: TX, engagement_data: {} }],
+        integration_credentials: [{ id: id(), brokerage_id: B1, provider_name: "twilio", is_active: true }],
+        subscriptions: [{ id: id(), brokerage_id: B1, status: "active", trial_end: null, created_at: new Date(NOW - 300 * DAY).toISOString(), updated_at: new Date(NOW - 300 * DAY).toISOString() }],
+      })
+      return client
+    }
+    // "unread": the record cannot be read at all. "transient": it is readable when the arbiter weighs the channels and refused when the
+    // delivery asks (the refusal is switched on from inside the arbiter's decision) — the one path on which the delivery's own words
+    // are what the person who picks the moment up reads.
+    const conductFor = async (c: Row | undefined, mode: "readable" | "unread" | "transient" = "readable") => {
+      const opts = { refuse: {} as Record<string, string>, uuidIds: true, stampCreatedAt: true }
+      if (mode === "unread") opts.refuse.contact_consent_events = UNREAD_MSG
+      const client = momentWorld(mode === "readable" ? mem : memSupabase(mem.tables, opts), c as Row)
+      const deps = mode === "transient" ? { ...momentDeps, decide: async (...a: unknown[]) => { opts.refuse.contact_consent_events = UNREAD_MSG; return (momentDeps.decide as (...x: unknown[]) => Promise<unknown>)(...a) } } : momentDeps
+      const before = smsOut.length
+      const res = await drive(() => moments.conductDueFollowUpMomentsAllTenants(client, deps))
+      const row = (client.tables.lifetime_customer_touchpoints ?? [])[0] ?? {}
+      return { sent: smsOut.length - before, totals: (res.r as any)?.totals ?? null, threw: res.threw, status: row.status, trail: JSON.stringify((row.engagement_data as Row)?.followup ?? {}) }
+    }
+    const mTex = await conductFor(tex), mFay = await conductFor(fay), mOla = await conductFor(ola), mIvy = await conductFor(ivy)
+    const mUnread = await conductFor(tex, "unread"), mTransient = await conductFor(tex, "transient")
+    check("FU3 MOMENTS POSITIVE (red at the previous code: \"no usable, permitted channel\") a person WITH a text consent record gets the text",
+      mTex.sent === 1 && mTex.status === "sent", mTex.threw ? { threw: mTex.threw, err: moments.__err } : mTex)
+    check("FU3 MOMENTS NEGATIVE the legacy flag alone: no text goes, and the moment is not settled sent", mFay.sent === 0 && mFay.status !== "sent", mFay)
+    check("FU3 MOMENTS NEGATIVE another tenant's record is not read (Ola: no text); POSITIVE CONTROL the same record in this tenant (Ivy: the text goes)",
+      mOla.sent === 0 && mIvy.sent === 1, { ola: mOla, ivy: mIvy })
+    check("FU3 MOMENTS THIRD STATE (unreadable throughout) no text, and nothing is claimed: the moment stays open for tomorrow with no \"no permitted channel\" verdict",
+      mUnread.sent === 0 && mUnread.status === "scheduled" && !/permitted channel/.test(mUnread.trail) && (mUnread.totals?.retryingTomorrow ?? 0) === 1, mUnread)
+    check("FU3 MOMENTS THIRD STATE (refused at delivery) no text, and the agent's hand-off reads \"consent not loaded\" — never \"no usable, permitted channel\"",
+      mTransient.sent === 0 && NOT_LOADED.test(mTransient.trail) && !/no usable, permitted channel/.test(mTransient.trail), mTransient)
+
+    // ── 4. THE LISTING LIFECYCLE review ask (lib/application/listing-lifecycle.ts sendReviewRequestService, the human "Send") ──
+    const ll = await tryLoad("lib/application/listing-lifecycle.ts")
+    const U_SESSION = id()
+    mem.tables.users = [...(mem.tables.users ?? []), { id: U_SESSION, brokerage_id: B1, user_type: "agent", deleted_at: null }]
+    Object.assign(mem, { auth: { getUser: async () => ({ data: { user: { id: U_SESSION } }, error: null }) } })
+    const NO_CHANNEL = /no email or text-consented phone/
+    const askReview = async (c: Row | undefined, unread = false) => {
+      const client = unread ? unreadWorld(mem) : mem
+      const rid = id()
+      client.tables.review_requests = [...(client.tables.review_requests ?? []), { id: rid, brokerage_id: B1, contact_id: c?.id, agent_id: null, status: "draft", sent_at: null, review_url: "https://g.page/r/CabcdEfgh123/review", contact: { ...(c ?? {}) }, transaction: { address: "1 Harbor Way" } }]
+      const prev = G.__E1.mem
+      G.__E1.mem = client
+      const sentBefore = (G.__E1.smsSends ?? []).length
+      try {
+        const res = await drive(() => ll.sendReviewRequestService(rid, "google"))
+        // The text, once chosen, goes through the send gate to a provider adapter — every adapter is SIMULATED and counted here.
+        const reachedAdapter = ((G.__E1.smsSends ?? []) as Row[]).slice(sentBefore).filter((s) => String(s.to ?? "").replace(/\D/g, "").endsWith(String(c?.phone ?? "").replace(/\D/g, "").slice(-10))).length
+        return { error: String((res.r as any)?.error ?? ""), success: (res.r as any)?.success ?? null, threw: res.threw, reachedAdapter }
+      } finally { G.__E1.mem = prev }
+    }
+    const rTex = await askReview(tex), rFay = await askReview(fay), rOla = await askReview(ola), rIvy = await askReview(ivy), rUnread = await askReview(tex, true)
+    // Chosen = the ask went to the person's number at the (SIMULATED) provider, i.e. past the channel choice AND the send gate.
+    const choseText = (r: { error: string; reachedAdapter: number }) => r.reachedAdapter === 1 && !NO_CHANNEL.test(r.error) && !NOT_LOADED.test(r.error)
+    check("FU3 LIFECYCLE POSITIVE (red at the previous code: \"no email or text-consented phone\") a person WITH a text consent record is asked by text (the send gate decides from there)",
+      choseText(rTex), rTex.threw ? { threw: rTex.threw, err: ll.__err } : rTex)
+    check("FU3 LIFECYCLE NEGATIVE the legacy flag alone: \"no email or text-consented phone\", nothing reaches a provider", NO_CHANNEL.test(rFay.error) && rFay.reachedAdapter === 0, rFay)
+    check("FU3 LIFECYCLE NEGATIVE another tenant's record is not read (Ola refused, 0 at a provider); POSITIVE CONTROL the same record in this tenant (Ivy asked by text)",
+      NO_CHANNEL.test(rOla.error) && rOla.reachedAdapter === 0 && choseText(rIvy), { ola: rOla, ivy: rIvy })
+    check("FU3 LIFECYCLE THIRD STATE an unreadable record: \"Consent not loaded: …\", never \"no text-consented phone\"; nothing reaches a provider",
+      /^Consent not loaded:/.test(rUnread.error) && !NO_CHANNEL.test(rUnread.error) && rUnread.reachedAdapter === 0, rUnread)
+
+    // ── ITEM 3: the source-only sites that are ONE call from a driven test, now driven (the static list in I3 stays — never lowered) ──
+    // customer-360 (the consent slice an agent reads on the person's page)
+    const c360 = await tryLoad("lib/enrichment/customer-360.ts")
+    const slice = async (c: Row | undefined) => (await drive(() => c360.customer360For(mem, B1, { type: "contact", id: String(c?.id) }, { slices: ["consent"], now: new Date(NOW) }))).r as any
+    const sTex = await slice(tex), sFay = await slice(fay), sOla = await slice(ola), sIvy = await slice(ivy)
+    const allowedOf = (s: any): string[] => (s?.ok === true ? s.view?.consent?.allowedChannels : null) ?? []
+    check("ITEM3 customer-360.ts:460 (driven) a person WITH a text record shows sms among the allowed channels; the flag alone does not",
+      allowedOf(sTex).includes("sms") && !allowedOf(sFay).includes("sms"), { tex: allowedOf(sTex), fay: allowedOf(sFay), ok: sTex?.ok, reason: sTex?.reason, err: c360.__err })
+    check("ITEM3 customer-360 NEGATIVE another tenant's record is not read (Ola: no sms); POSITIVE CONTROL the same record in this tenant (Ivy: sms)",
+      !allowedOf(sOla).includes("sms") && allowedOf(sIvy).includes("sms"), { ola: allowedOf(sOla), ivy: allowedOf(sIvy) })
+    // the review ask at close (lib/reputation/review-ask.ts askForReviewAtClose — the cron's engine)
+    const reviewAsk = await tryLoad("lib/reputation/review-ask.ts")
+    const askSms: Row[] = []
+    const askAtClose = async (c: Row | undefined) => {
+      const TXR = id()
+      Object.assign(mem.tables, {
+        transactions: [{ id: TXR, brokerage_id: B1, agent_id: AG, status: "closed", close_date: new Date(NOW - 6 * DAY).toISOString().slice(0, 10), deal_type: "buyer", contact_id: c?.id, buyer_contact_id: c?.id, seller_contact_id: null, property_address: "1 Harbor Way" }],
+        brokerage_settings: [{ id: id(), brokerage_id: B1, review_request_delay_days: 3, settings: { reputation_profiles: { google: { url: "https://g.page/r/CabcdEfgh123/review" } } } }],
+        review_requests: [], notifications: [], messages: [],
+      })
+      const before = askSms.length
+      const res = await drive(() => reviewAsk.askForReviewAtClose(mem, { brokerageId: B1, transactionId: TXR, source: "cron" }, {
+        now: () => new Date(NOW),
+        draft: async (svc: any, input: any) => { const rid = id(); svc.tables.review_requests.push({ id: rid, brokerage_id: input.brokerageId, contact_id: input.contactId, status: "pending", sent_at: null, platform: input.platform, created_at: new Date(NOW).toISOString() }); return { success: true, reviewRequestId: rid, message: "Hi, if you have a moment, an honest review would mean a lot: https://g.page/r/CabcdEfgh123/review", data: { subject: "How was your experience?" }, platform: input.platform, reviewUrl: "https://g.page/r/CabcdEfgh123/review" } },
+        dispatchEmail: async () => ({ success: false, error: "SIMULATED — no e-mail is expected here" }),
+        dispatchSms: async (p: Row) => { askSms.push(p); return { success: true, messageId: `rs-${askSms.length}` } },
+        emit: async () => ({}), notifyBrokerageAdmins: async () => ({}), notifyAgent: async () => ({}),
+        arbitrate: async () => ({ choice: "ask_now", decision: { waitHours: null, rationale: "the planner's verdict", source: "planner" } }),
+      }))
+      return { sent: askSms.length - before, results: (res.r as any)?.results ?? null, threw: res.threw }
+    }
+    const aTex = await askAtClose(tex), aFay = await askAtClose(fay), aOla = await askAtClose(ola), aIvy = await askAtClose(ivy)
+    check("ITEM3 review-ask.ts:265 (driven) the cron's review ask texts a person WITH a text record; the flag alone: skipped no_channel, nothing sent",
+      aTex.sent === 1 && aFay.sent === 0 && aFay.results?.[0]?.reason === "no_channel", { tex: aTex, fay: aFay, err: reviewAsk.__err })
+    check("ITEM3 review-ask NEGATIVE another tenant's record is not read (Ola: no_channel); POSITIVE CONTROL the same record in this tenant (Ivy: texted)",
+      aOla.sent === 0 && aOla.results?.[0]?.reason === "no_channel" && aIvy.sent === 1, { ola: aOla, ivy: aIvy })
+  }
+
   section("G159-14 / canary 56  the legacy tcpa_consent flag authorizes NOTHING by itself — the ONE TCPA gate, driven")
   {
     const C_FLAG = id(), C_ROW = id(), C_PRIV = id(), C_OTHER = id()
@@ -1681,7 +1893,7 @@ async function main() {
   console.log(`\n${passed} passed, ${failed} failed`)
   console.log(failed === 0 ? "WAVE159_E1_PASS" : "WAVE159_E1_FAIL")
   if (failed) for (const f of fails) console.log(`  FAILED: ${f}`)
-  console.log("\nBLIND SPOTS: the banner's browser behaviour (cookie written on a click, reopen on #cookie-choices, focus) is judged from comment-stripped source plus the pure decision it calls — no DOM runs here; the opt-in region is a time-zone heuristic, not a location; the in-memory client has no row security, CHECK, FK or NOT NULL, so a live NOT NULL on an identifier column would surface only as the sweep's reported refusal; the retention sweep is driven against the product's effective-day constant plus offsets, and on the real clock only for 'answers ok'; the scan door's first request can precede any banner (no cookie → the notice default, the W152 minimized signal only); the phone census reads source for a tel input and cannot see a phone field built by a component it does not name; TCPA sufficiency of every wording is counsel's call — drafts are judged for shape and HELD status only; the platform action ran with its public-door limiter on the in-memory client; the audience-upload runner itself is not driven (it posts to Meta) — its lead-row gate is judged from comment-stripped source beside the pure gate it calls; the pixel's three expiry lines are executed in isolation, not the whole pasted script on a real page; the chat notice is rendered for the shared component and found under each widget header in source — neither whole widget is rendered (both open live chat / video sessions on mount). G159-14: the live REQUIRED service box (c15:2026-11-01) is the bundled shape the owner forbids and is OWNER-HELD, not fixed — its notice replacement is held; the live call box's missing frequency and stop instruction is OWNER-HELD likewise; the Functional category has no off switch (a counsel question); the evidence rule is enforced at the ONE TCPA gate, so a sender that texts or dials around sendSMS / placeCall (the warm-transfer bridge, the showing notice to a listing agent) or a planner that reads the flag to CHOOSE a channel is listed CROSS-LANE in the report, not censused here; the suppression checks drive the list's writer and reader, not the inbound STOP webhook; the pre-check census reads comment-stripped source of the inventory's .tsx surfaces; live counts of flagged contacts are in the report as LIVE READs and never asserted here. FOLLOW-UP 4 / R-04 / R-07: no verified-for-calls staff line exists anywhere in the schema, so the production door ALWAYS refuses and every bridged-call positive is driven past a STAND-IN verified line through the chokepoint's one seam (a source rule proves no product caller names it); the clock is frozen inside the block; the Twilio adapter and the connector gateway are SIMULATED and counted, so a real Twilio's own refusals, its caller-ID verification and its actual signature on a live URL are not exercised (the signature is the real HMAC computed by the product's own function); the sweep reads comment-stripped app/ and lib/ for placeCall( / <Dial / twimlTransfer( / redirectLiveCallToDial( / twimlJoinConference( and cannot see a dial built from another primitive (a raw REST POST to Calls.json through callConnector is caught only where the base door's shape is driven); the 'another tenant's contact' and 'a lead id' refusals already held at base and are kept as regressions, not claimed as red. R2D-01: the dial batch is driven through its REAL approval (consent re-checked there) with a counted executor in place of the vendor boundary, so the proposal's hot-list ranking is not exercised; the identity-inferred send rule's reading of the recogniser is judged from comment-stripped source beside the pure recogniser, not driven; the audit trail's label is judged from source, the panel is rendered; whether a staff attestation backed by a SIGNED form may ever count as prior express written consent is a COUNSEL question — refused today, asserted as refused; the open-house walk-in is driven at the kernel writer (every caller is a staff seat) and the action's threading of the session's seat is judged from source; 'another tenant's contact' already held on today's head and is a regression, not red.")
+  console.log("\nBLIND SPOTS: the banner's browser behaviour (cookie written on a click, reopen on #cookie-choices, focus) is judged from comment-stripped source plus the pure decision it calls — no DOM runs here; the opt-in region is a time-zone heuristic, not a location; the in-memory client has no row security, CHECK, FK or NOT NULL, so a live NOT NULL on an identifier column would surface only as the sweep's reported refusal; the retention sweep is driven against the product's effective-day constant plus offsets, and on the real clock only for 'answers ok'; the scan door's first request can precede any banner (no cookie → the notice default, the W152 minimized signal only); the phone census reads source for a tel input and cannot see a phone field built by a component it does not name; TCPA sufficiency of every wording is counsel's call — drafts are judged for shape and HELD status only; the platform action ran with its public-door limiter on the in-memory client; the audience-upload runner itself is not driven (it posts to Meta) — its lead-row gate is judged from comment-stripped source beside the pure gate it calls; the pixel's three expiry lines are executed in isolation, not the whole pasted script on a real page; the chat notice is rendered for the shared component and found under each widget header in source — neither whole widget is rendered (both open live chat / video sessions on mount). G159-14: the live REQUIRED service box (c15:2026-11-01) is the bundled shape the owner forbids and is OWNER-HELD, not fixed — its notice replacement is held; the live call box's missing frequency and stop instruction is OWNER-HELD likewise; the Functional category has no off switch (a counsel question); the evidence rule is enforced at the ONE TCPA gate, so a sender that texts or dials around sendSMS / placeCall (the warm-transfer bridge, the showing notice to a listing agent) or a planner that reads the flag to CHOOSE a channel is listed CROSS-LANE in the report, not censused here; the suppression checks drive the list's writer and reader, not the inbound STOP webhook; the pre-check census reads comment-stripped source of the inventory's .tsx surfaces; live counts of flagged contacts are in the report as LIVE READs and never asserted here. FOLLOW-UP 4 / R-04 / R-07: no verified-for-calls staff line exists anywhere in the schema, so the production door ALWAYS refuses and every bridged-call positive is driven past a STAND-IN verified line through the chokepoint's one seam (a source rule proves no product caller names it); the clock is frozen inside the block; the Twilio adapter and the connector gateway are SIMULATED and counted, so a real Twilio's own refusals, its caller-ID verification and its actual signature on a live URL are not exercised (the signature is the real HMAC computed by the product's own function); the sweep reads comment-stripped app/ and lib/ for placeCall( / <Dial / twimlTransfer( / redirectLiveCallToDial( / twimlJoinConference( and cannot see a dial built from another primitive (a raw REST POST to Calls.json through callConnector is caught only where the base door's shape is driven); the 'another tenant's contact' and 'a lead id' refusals already held at base and are kept as regressions, not claimed as red. R2D-01: the dial batch is driven through its REAL approval (consent re-checked there) with a counted executor in place of the vendor boundary, so the proposal's hot-list ranking is not exercised; the identity-inferred send rule's reading of the recogniser is judged from comment-stripped source beside the pure recogniser, not driven; the audit trail's label is judged from source, the panel is rendered; whether a staff attestation backed by a SIGNED form may ever count as prior express written consent is a COUNSEL question — refused today, asserted as refused; the open-house walk-in is driven at the kernel writer (every caller is a staff seat) and the action's threading of the session's seat is judged from source; 'another tenant's contact' already held on today's head and is a regression, not red. FOLLOW-UP 3: the four screens are driven at their LOADERS (the ledger generator, the cockpit runner, the moments conductor, the review-ask service); the ledger page / CSV cell and the steer-my-day card are judged from comment-stripped source, not rendered; the moments' own 'consent not loaded' words are reached by a refusal switched on from inside the arbiter's decision (a record readable when the channels are weighed and refused at delivery) — refused throughout, the arbiter retries the moment and nothing is claimed; the review-ask service's positive is proven by the text reaching the SIMULATED provider adapter for that number; customer-360 and the cron's review ask are driven, and the other sites of the I3 static list stay source-only (each named in the report with the reason).")
   process.exit(failed === 0 ? 0 : 1)
 }
 

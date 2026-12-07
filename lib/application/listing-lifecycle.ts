@@ -966,8 +966,22 @@ export async function sendReviewRequestService(requestId: string, platform: stri
   if (!link.ok) {
     return { success: false, error: `This request has no real ${askable} review link (${link.reason}). Add the link on the Referrals page (Where review requests point), then draft the request again.` }
   }
-  const channel = policy.chooseReviewChannel(request.contact ?? {})
-  if (!channel) return { success: false, error: "This client has no email or text-consented phone on file that can receive a review request." }
+  // Wave 159 (159E1 follow-up 3): the text answer is the evidence-backed one (the ONE reader, phoneConsentEvidenceFor — the decision
+  // the send gate enforces), read in the SESSION's tenant (the wrapper app/actions/listing-lifecycle.ts sendReviewRequest already
+  // refused a request outside it) on the service client after that gate. A record nobody could read is said as such — never "no
+  // text-consented phone".
+  const contactFacts = (request.contact ?? {}) as Record<string, any>
+  const phoneEvidence = contactFacts.tcpa_consent === true && contactFacts.phone
+    ? await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenceFor((await import("@/lib/supabase/service")).createServiceClient() as never, {
+        brokerageId: await callerBrokerageId(supabase), contactId: (request.contact_id ?? contactFacts.id ?? null) as string | null, phone: contactFacts.phone ?? null, promotional: true,
+      })
+    : null
+  const channel = policy.chooseReviewChannel({ ...contactFacts, phone_consent_evidence: phoneEvidence })
+  if (!channel) {
+    return { success: false, error: phoneEvidence?.loaded === false
+      ? "Consent not loaded: this client's text-consent record could not be read just now, so nothing was sent. Try again in a moment."
+      : "This client has no email or text-consented phone on file that can receive a review request." }
+  }
 
   const ask = policy.composeManualReviewAsk({ firstName: request.contact?.first_name, address: request.transaction?.address, url: link.url })
   const violations = policy.screenReviewAskCopy(ask)

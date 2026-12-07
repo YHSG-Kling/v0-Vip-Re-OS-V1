@@ -343,8 +343,14 @@ async function deliver(
   const guide = lifetimeGuideFor({ momentKey: a.moment.key, isBuyerOnClosing: trigger.isBuyer, propertyAddress: trigger.propertyAddress, closeDate: trigger.closeDate, now: a.now })
 
   const wanted = a.decision.channel === "sms" || (a.decision.channel === null && a.moment.defaultChannel === "sms") ? "sms" : "email"
-  const channel = chooseReviewChannel({ ...a.contact, preferred_channel: wanted })
-  if (!channel) return { state: "route", detail: "no usable, permitted channel on file" }
+  // Wave 159 (159E1 follow-up 3): the text answer is the evidence-backed one (the ONE reader, phoneConsentEvidenceFor — the
+  // decision the send gate enforces), read in the tenant being conducted (this cron has no session; the tenant is the due row's).
+  // A record nobody could read is said as such to the person who picks the moment up — never "no permitted channel".
+  const phoneEvidence = a.contact.tcpa_consent === true && a.contact.phone
+    ? await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenceFor(svc as never, { brokerageId: a.row.brokerage_id, contactId, phone: a.contact.phone ?? null, promotional: true })
+    : null
+  const channel = chooseReviewChannel({ ...a.contact, preferred_channel: wanted, phone_consent_evidence: phoneEvidence })
+  if (!channel) return { state: "route", detail: phoneEvidence?.loaded === false ? "consent not loaded — the text-consent record could not be read, so no text was sent" : "no usable, permitted channel on file" }
 
   let agentUserId: string | null = null
   if (a.row.agent_id) {

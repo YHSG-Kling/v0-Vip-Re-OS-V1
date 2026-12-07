@@ -732,15 +732,28 @@ export async function phoneConsentEvidenced(
   svc: ConsentClient,
   input: { brokerageId: string | null | undefined; contactId: string | null | undefined; channel: 'sms' | 'voice'; promotional?: boolean; artificialVoice?: boolean; phone?: string | null },
 ): Promise<boolean> {
-  if (!input.brokerageId || !input.contactId) return false
+  return (await phoneConsentAnswer(svc, input)) === 'yes'
+}
+
+/**
+ * Wave 159 (159E1 follow-up 3 — "nobody loaded the record must never render as checked and refused"): the same ONE decision,
+ * with its THIRD answer kept. `unread` = the record could not be read (a refused or failed read, no tenant, no contact in this
+ * tenant). A SEND treats it exactly as `no` (phoneConsentEvidenced above); a SCREEN says "consent not loaded", never "not allowed".
+ */
+async function phoneConsentAnswer(
+  svc: ConsentClient,
+  input: { brokerageId: string | null | undefined; contactId: string | null | undefined; channel: 'sms' | 'voice'; promotional?: boolean; artificialVoice?: boolean; phone?: string | null },
+): Promise<'yes' | 'no' | 'unread'> {
+  if (!input.brokerageId || !input.contactId) return 'unread'
   try {
     const d = await readPromotionalContactDecision(svc, {
       brokerageId: input.brokerageId, contactId: input.contactId, channel: input.channel,
       promotional: input.promotional === true, artificialVoice: input.artificialVoice === true, phone: input.phone ?? null,
     })
-    return d.allowed === true && d.evidence !== null
+    if (d.basis === 'unreadable') return 'unread'
+    return d.allowed === true && d.evidence !== null ? 'yes' : 'no'
   } catch {
-    return false
+    return 'unread'
   }
 }
 
@@ -751,18 +764,24 @@ export async function phoneConsentEvidenced(
  * `?.voice === true` and so FAILS CLOSED when no loader attached it (absent → no text, no call planned). Both answers come from
  * phoneConsentEvidenced — the same decision the ONE TCPA gate enforces at send time.
  */
-export interface PhoneConsentEvidence { sms: boolean; voice: boolean }
+export interface PhoneConsentEvidence {
+  sms: boolean
+  voice: boolean
+  /** Wave 159 (159E1 follow-up 3): false when the record could not be read — sms / voice are then false (a send refuses), and a
+   *  SCREEN shows "consent not loaded", a third state distinct from allowed and not allowed. */
+  loaded: boolean
+}
 export async function phoneConsentEvidenceFor(
   svc: ConsentClient,
   input: { brokerageId: string | null | undefined; contactId: string | null | undefined; phone?: string | null; promotional?: boolean; artificialVoice?: boolean },
 ): Promise<PhoneConsentEvidence> {
   const [sms, voice] = await Promise.all([
-    phoneConsentEvidenced(svc, { ...input, channel: 'sms', artificialVoice: false }),
+    phoneConsentAnswer(svc, { ...input, channel: 'sms', artificialVoice: false }),
     // Every planner that reads this plans an AUTOMATED call (an AI ISA call or a voice drop), so the voice answer asks whether the
     // record covers an artificial voice unless the caller says otherwise — a service call-back record never does.
-    phoneConsentEvidenced(svc, { ...input, channel: 'voice', artificialVoice: input.artificialVoice ?? true }),
+    phoneConsentAnswer(svc, { ...input, channel: 'voice', artificialVoice: input.artificialVoice ?? true }),
   ])
-  return { sms, voice }
+  return { sms: sms === 'yes', voice: voice === 'yes', loaded: sms !== 'unread' && voice !== 'unread' }
 }
 
 /**
