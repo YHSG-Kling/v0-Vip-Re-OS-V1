@@ -1066,7 +1066,7 @@ export async function flagVendorReview(reviewId: string, reason: string): Promis
   const { data: seat, error: seatErr } = await svc.from("users").select("brokerage_id").eq("id", user.id).maybeSingle()
   if (seatErr) throw new Error("Your account could not be read — try again in a moment.")
   const callerBrokerageId = (seat as { brokerage_id?: string | null } | null)?.brokerage_id ?? null
-  if (!callerBrokerageId) throw new Error("Review not found")
+  if (!callerBrokerageId) throw new Error("Your account is not linked to a brokerage, so it cannot flag a review.")
   const { data: review, error: reviewErr } = await svc.from("vendor_reviews").select("id, vendor_id, brokerage_id, moderation_status, flag_count").eq("id", reviewId).eq("brokerage_id", callerBrokerageId).maybeSingle()
   if (reviewErr) throw new Error("The review could not be read — try again in a moment.")
   if (!review) throw new Error("Review not found")
