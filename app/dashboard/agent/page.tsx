@@ -15,6 +15,8 @@ import {
 import { getTodaysBriefing, generateBriefing, getUpcomingShowings, getActiveTransactions, getUserTypeBrief } from "@/app/actions/briefing-actions"
 import { resolveAutopilotActionStatus } from "@/app/actions/open-house-kernel"
 import { TodaysFocusCard } from "@/app/components/shell/todays-focus-card"
+import { SurfaceState } from "@/app/components/shared/role-gate-notice"
+import { plainLabel } from "@/app/components/layout/plain-label"
 import BudgetWarningBanner from "@/app/components/shell/budget-warning-banner"
 import AutonomyHaltNotice from "@/app/components/shell/autonomy-halt-notice"
 import type { UserTypeBrief } from "@/lib/intelligence/user-type-briefs"
@@ -80,6 +82,24 @@ import { LearnThisWeekCard } from "@/app/components/learning/learn-this-week-car
 import { NpsSurveyCard } from "./components/nps-survey-card"
 import { NegotiationCoPilotCard } from "@/app/components/negotiation/negotiation-copilot-card"
 
+// WAVE 159 (159K1, COPY-AUDIT): a deal milestone in words — the stored key (transaction_milestones.milestone_name) is never
+// shown. A name the map does not know reads as a sentence; a missing one falls through to the description.
+const MILESTONE_LABEL: Record<string, string> = {
+  earnest_money: "Earnest money", earnest_money_deposited: "Earnest money deposited", inspection: "Inspection",
+  inspection_scheduled: "Inspection scheduled", inspection_completed: "Inspection done", inspection_deadline: "Inspection deadline",
+  appraisal: "Appraisal", appraisal_ordered: "Appraisal ordered", appraisal_completed: "Appraisal done", appraisal_deadline: "Appraisal deadline",
+  financing: "Financing", financing_contingency: "Financing contingency", loan_approval: "Loan approval", clear_to_close: "Clear to close",
+  clear_to_close_received: "Clear to close received", title_commitment: "Title commitment", final_walkthrough: "Final walk-through",
+  final_walkthrough_scheduled: "Final walk-through scheduled", closing: "Closing", closing_scheduled: "Closing scheduled",
+  closing_disclosure: "Closing disclosure", contract_signed: "Contract signed",
+}
+function milestoneLabel(name: string | null | undefined): string | null {
+  if (!name) return null
+  if (MILESTONE_LABEL[name]) return MILESTONE_LABEL[name]
+  const words = name.replace(/[_-]+/g, " ").trim().toLowerCase()
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : null
+}
+
 export default function AgentDashboard() {
   const [loading, setLoading] = useState(true)
   const [agentName, setAgentName] = useState("Agent")
@@ -96,6 +116,8 @@ export default function AgentDashboard() {
   })
   const [briefing, setBriefing] = useState<any>(null)
   const [userTypeBrief, setUserTypeBrief] = useState<UserTypeBrief | null>(null)
+  // WAVE 159 (159K1): the brief's own state, so the card's place says "loading" or "could not load" instead of vanishing.
+  const [briefError, setBriefError] = useState<string | null>(null)
   const [briefRefreshing, setBriefRefreshing] = useState(false)
   const [showings, setShowings] = useState<any[]>([])
   const [transactions, setTransactions] = useState<any[]>([])
@@ -294,7 +316,7 @@ export default function AgentDashboard() {
               const interest = typeof meta.interest_level === "number" ? meta.interest_level : null
               return {
                 id: a.id,
-                title: a.title || a.action_type?.replace(/_/g, " ") || "Suggested action",
+                title: a.title || plainLabel({}, a.action_type, "Suggested action"),
                 // The drafted message IS the description when one exists; the
                 // generic description is the fallback, never the other way round.
                 description: suggested || a.description || undefined,
@@ -358,7 +380,7 @@ export default function AgentDashboard() {
               id: f.id,
               title:
                 f.title ||
-                [f.activity_type?.replace(/_/g, " "), f.contacts?.first_name, f.contacts?.last_name]
+                [f.activity_type ? plainLabel({}, f.activity_type) : null, f.contacts?.first_name, f.contacts?.last_name]
                   .filter(Boolean)
                   .join(" ") ||
                 "Follow-up",
@@ -494,8 +516,11 @@ export default function AgentDashboard() {
         // UserTypeBrief — feeds TodaysFocusCard with the play-aloud button.
         // Parallel to the legacy DailyBriefing loaded above.
         if (results[10].status === 'fulfilled' && results[10].value) {
-          const briefResult = results[10].value as { brief?: UserTypeBrief | null }
+          const briefResult = results[10].value as { brief?: UserTypeBrief | null; error?: string }
           setUserTypeBrief(briefResult.brief ?? null)
+          setBriefError(briefResult.brief ? null : (briefResult.error ? "Today's brief could not be built." : "Today's brief is not ready yet."))
+        } else {
+          setBriefError("Today's brief could not be loaded.")
         }
 
       } catch (error) {
@@ -637,7 +662,7 @@ export default function AgentDashboard() {
     setBriefRefreshing(true)
     try {
       const result = await getUserTypeBrief({ userType: "agent" })
-      if (result.brief) setUserTypeBrief(result.brief)
+      if (result.brief) { setUserTypeBrief(result.brief); setBriefError(null) }
     } catch (error) {
       console.error("[v0] Error refreshing user-type brief:", error)
     }
@@ -665,7 +690,7 @@ export default function AgentDashboard() {
   }, [])
 
   return (
-    <div className="min-h-screen bg-background relative">
+    <div className="min-h-screen bg-canvas relative">
       {/* The floating AI assistant is mounted once, globally, by AppShell (the
           typed ask+voice copilot + the gated premium voice tier) — the separate
           VoiceAssistantPanel that used to stack a third FAB here was removed in
@@ -673,6 +698,35 @@ export default function AgentDashboard() {
           page, /mobile/voice.) */}
 
       <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
+
+        {/* WAVE 159 (159K1): the home answers "what matters to me right now" first — the heading, then today's focus with
+            its one next best action, then everything else. The Command Center for a brokerage uses the same look. */}
+        <header>
+          <p className="text-xs font-semibold uppercase tracking-wider text-brand-cyan">Your priorities, in context</p>
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+            {agentName && agentName !== "Agent" ? `Welcome back, ${agentName}.` : "Welcome back."}
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">What needs you today, what your AI team is handling, and what it earned.</p>
+        </header>
+
+        {/* Today's Focus — the "voice-read brief" card, first. Tap the speaker icon to hear the priorities read aloud in
+            the agent's cloned voice. While the brief loads, or when it could not be built, the place says so. */}
+        {userTypeBrief ? (
+          <TodaysFocusCard
+            brief={userTypeBrief}
+            onRefresh={handleRefreshUserTypeBrief}
+            refreshing={briefRefreshing}
+          />
+        ) : loading ? (
+          <SurfaceState kind="loading" title="Loading today's focus" />
+        ) : (
+          <SurfaceState
+            kind="unknown"
+            title={briefError ?? "Today's brief is not ready yet."}
+            detail="Nothing is hidden: your deals, contacts and approvals below are read on their own."
+            next={{ label: "Open your full briefing", href: "/dashboard/briefing" }}
+          />
+        )}
 
         <ApprovalsBanner />
 
@@ -693,16 +747,6 @@ export default function AgentDashboard() {
 
         {/* Usage warning — generic, superadmin-gated (no vendor names / amounts) */}
         <BudgetWarningBanner />
-
-        {/* Today's Focus — the "voice-read brief" card. Tap the speaker icon
-            to hear the 3 priorities read aloud in the agent's cloned voice. */}
-        {userTypeBrief && (
-          <TodaysFocusCard
-            brief={userTypeBrief}
-            onRefresh={handleRefreshUserTypeBrief}
-            refreshing={briefRefreshing}
-          />
-        )}
 
         <AgentCommandStrip
           agentName={agentName}
@@ -834,7 +878,7 @@ export default function AgentDashboard() {
                             <div className="flex items-center gap-1.5">
                               <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
                               <span className="truncate">
-                                {d.milestone_name?.replace(/_/g, " ") ?? d.description ?? "Milestone"}
+                                {milestoneLabel(d.milestone_name) ?? d.description ?? "Milestone"}
                               </span>
                             </div>
                             {d.transaction_id && (

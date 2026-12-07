@@ -33,16 +33,23 @@ export default async function VoiceDialBatchesPage() {
   }
 
   const svc = createServiceClient()
+  // WAVE 159 (lane 159A3, audit row VoiceDialBatchesPage:17): the roster title showed every batch in the tenant — its target
+  // contacts' names and call outcomes — to any team lead or office broker. The rows are now the viewer's REACH over the batch's
+  // agent (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope / applyAgentWorkListScope on proposed_by_agent_id, an
+  // agents.id); a brokerage-wide batch (no agent) is listed only to a tenant-wide seat. An unreadable scope refuses.
+  const { resolveAgentWorkListScope, applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listScope = await resolveAgentWorkListScope(svc as never, { userId: user.id, brokerageId: profile.brokerage_id, userType: profile.user_type ?? null })
+  if (!listScope.ok) return <div className="p-6 text-red-600">Your oversight could not be confirmed, so dial batches are not shown: {listScope.error}</div>
   // THE APPROVAL RECORD. approved_by / approved_at are stamped on BOTH terminal
   // paths — approve (lib/ai-isa/voice-dial-batch.ts:251) and reject
   // (app/actions/voice-dial-batch.ts:67) — and call_results is written with the
   // per-contact outcome of every dial (:272). None of the three was ever
   // selected, so the page that advertises consent gating could not name the human
   // who cleared the batch, or say what the calls actually did.
-  const { data: batches, error: batchErr } = await svc
+  const { data: batches, error: batchErr } = await applyAgentWorkListScope(svc
     .from("ai_isa_call_batches")
-    .select("id, status, script, target_contacts, proposed_count, dialed_count, proposed_at, completed_at, approved_by, approved_at, call_results")
-    .eq("brokerage_id", profile.brokerage_id)
+    .select("id, status, script, target_contacts, proposed_count, dialed_count, proposed_at, completed_at, approved_by, approved_at, call_results"),
+    listScope.scope, { agent: "proposed_by_agent_id" })
     .order("proposed_at", { ascending: false })
     .limit(50)
   // §3 — a refused read must not render as "no dial batches yet" on a

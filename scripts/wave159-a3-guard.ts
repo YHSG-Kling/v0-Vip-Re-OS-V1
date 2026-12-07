@@ -1,0 +1,706 @@
+#!/usr/bin/env tsx
+/**
+ * scripts/wave159-a3-guard.ts — WAVE 159 · LANE 159A3: people — contacts, leads, buyers, the assistant tool-call route and
+ * messaging. Every door this lane changed is DRIVEN here over the in-memory database (scripts/in-memory-supabase.ts), loaded
+ * from W159A3_ROOT (default: this tree) so the SAME file run against the pre-wave tree shows each negative case ADMITTED
+ * there (the driven negative control the brief asks for).
+ *
+ * The world: 2 tenants × 2 offices × 2 teams. Tenant A seats: owner (a recorded tenant leadership grant), office-1 broker,
+ * office-2 broker admin, two team leads, three agents (team 1, team 2, no team), compliance officer, isa, coordinator (tc),
+ * vendor, contact. Tenant B: owner, broker, team lead, agent. Every negative sits beside a positive control; every unauthorized
+ * case COUNTS the calls that matter (writes, the model, the mailer, the provider) and shows they never happened.
+ * No clock, no random id, no sleep: every id is fixed; a time a product compares against "now" is a fixed far-future stamp.
+ *
+ * Stubbed (counted, never a product edit — the seams are listed in STUBS below): server-only; next/cache; next/headers;
+ * lib/supabase/service + lib/supabase/server (the in-memory client; the "session" is G.__A3.as); the model, the mailer and
+ * every provider named in AUTO_STUBS (each export becomes a counting function). Everything else is the real module.
+ * SIMULATED: no live database, no row security, no CHECK or FK, no network.
+ *
+ * Run:          NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-a3-guard.ts
+ * Red at base:  W159A3_ROOT=<pre-wave tree> NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-a3-guard.ts
+ */
+import { registerHooks } from "node:module"
+import { readFileSync, existsSync, statSync } from "node:fs"
+import { pathToFileURL } from "node:url"
+import { join } from "node:path"
+import { stripComments, blankStrings } from "./strip-comments"
+import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
+
+const ROOT = process.env.W159A3_ROOT || process.cwd()
+const AT_BASE = ROOT !== process.cwd()
+let passed = 0, failed = 0
+const fails: string[] = []
+/** Case ids whose NEGATIVE half was ADMITTED (the defect reproduced) — the base run prints these as its negative control. */
+const admitted: string[] = []
+function check(name: string, ok: boolean, detail?: unknown) {
+  if (ok) { passed++; console.log(`  ✓ ${name}`) }
+  else { failed++; fails.push(name); console.log(`  ✗ ${name}${detail === undefined ? "" : ` — ${String(typeof detail === "string" ? detail : JSON.stringify(detail)).slice(0, 500)}`}`) }
+}
+/** A NEGATIVE case: `refusedOk` must hold on this tree; when it does not, the case id is recorded as ADMITTED. */
+function negative(caseId: string, name: string, refusedOk: boolean, detail?: unknown) {
+  if (!refusedOk) admitted.push(caseId)
+  check(`${caseId} NEGATIVE: ${name}`, refusedOk, detail)
+}
+const section = (s: string) => console.log(`\n═══ ${s} ═══`)
+const raw = (f: string) => { const p = join(ROOT, f); return existsSync(p) ? readFileSync(p, "utf8") : "" }
+const code = (f: string) => blankStrings(stripComments(raw(f)))
+
+// ── seams (installed BEFORE any product module loads) ───────────────────────────────────────────────────────────────────────
+const G = globalThis as any
+G.__A3 = { mem: null as MemClient | null, as: null as string | null, refuse: null as string | null, hits: [] as Array<{ mod: string; fn: string; args: unknown[] }>, ret: {} as Record<string, unknown> }
+G.__A3.db = () => {
+  const m = G.__A3.mem as MemClient
+  const table = G.__A3.refuse as string | null
+  if (!table) return m
+  const refusal = { data: null, error: { message: "permission denied (fixture)", code: "42501" } }
+  const chain: any = new Proxy(function () {}, { get: (_t, k) => (k === "then" ? (res: (v: unknown) => unknown) => res(refusal) : k === "maybeSingle" || k === "single" ? async () => refusal : () => chain), apply: () => chain })
+  return new Proxy(m as any, { get: (t, k) => (k === "from" ? (tb: string) => (tb === table ? chain : t.from(tb)) : t[k]) })
+}
+/** A counted call into a stubbed module; the return is G.__A3.ret["mod#fn"] (a function of the args) or undefined. */
+G.__A3.hit = (mod: string, fn: string, args: unknown[]) => {
+  G.__A3.hits.push({ mod, fn, args })
+  const r = G.__A3.ret[`${mod}#${fn}`] ?? G.__A3.ret[`*#${fn}`]
+  return typeof r === "function" ? r(...args) : r
+}
+const hits = (fn: string, mod?: string) => (G.__A3.hits as Array<{ mod: string; fn: string }>).filter((h) => h.fn === fn && (!mod || h.mod === mod)).length
+const S = "globalThis.__A3"
+const STUBS: Record<string, string> = {
+  "server-only": "export {}",
+  "next/cache": "export function revalidatePath(){} export function revalidateTag(){} export function unstable_noStore(){} export const unstable_cache = (fn) => fn",
+  "next/headers": "export async function cookies(){ return { get(){ return undefined }, getAll(){ return [] }, set(){}, delete(){} } } export async function headers(){ return new Map() }",
+  "@/lib/supabase/service": `export function createServiceClient(){ return ${S}.db() }`,
+  "@/lib/supabase/server": `function withAuth(){ const db = ${S}.db(); return new Proxy(db, { get: (t, k) => k === "auth" ? { getUser: async () => ({ data: { user: ${S}.as ? { id: ${S}.as, email: null, user_metadata: {}, app_metadata: {} } : null }, error: null }), getSession: async () => ({ data: { session: null }, error: null }) } : t[k] }) }
+    export async function createClient(){ return withAuth() } export { createClient as createServerClient }`,
+}
+/**
+ * AUTO_STUBS — modules replaced by a COUNTING stand-in whose export list is read from the real file (so every importer links):
+ * the model, the mailer/SMS dispatcher, the provider and bus seams. Each export records a hit and returns G.__A3.ret[mod#fn].
+ */
+const AUTO_STUBS = [
+  "@/lib/ai/models", "@/lib/providers/dispatch", "@/lib/kernel/ai-sentinel", "@/lib/voice/voice-bus", "@/lib/kernel/tenant-config-reads",
+  "@/lib/elevenlabs/conv-ai", "@/lib/usage/check-cap", "@/lib/usage/log-media-usage", "@/lib/voice/voice-resolver",
+  "@/lib/marketing/email-campaign-sender", "@/lib/billing/billing-access", "@/lib/kernel/improvement-proposals", "@/lib/kernel/action-ledger",
+  "@/lib/ai-isa/voice-dial-batch", "@/app/actions/ai-content-generation", "@/lib/voice-admin/intent-interface-live", "@/lib/kernel/team-query",
+]
+function exportNames(file: string): string[] {
+  const src = stripComments(readFileSync(file, "utf8"))
+  const names = new Set<string>()
+  for (const m of src.matchAll(/export\s+(?:async\s+)?(?:function\*?|const|let|var|class)\s+([A-Za-z_$][\w$]*)/g)) names.add(m[1])
+  for (const m of src.matchAll(/export\s*\{([^}]*)\}(?!\s*from)/g)) for (const part of m[1].split(",")) { const n = part.trim().split(/\s+as\s+/).pop()?.trim(); if (n && !/^type\s/.test(part.trim())) names.add(n) }
+  for (const m of src.matchAll(/export\s*\{([^}]*)\}\s*from/g)) for (const part of m[1].split(",")) { const n = part.trim().split(/\s+as\s+/).pop()?.trim(); if (n && !/^type\s/.test(part.trim())) names.add(n) }
+  return [...names]
+}
+const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
+function aliasPath(rel: string): string | null {
+  for (const c of [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`, `${rel}/index.tsx`]) { const p = join(ROOT, c); if (existsSync(p) && !statSync(p).isDirectory()) return p }
+  return null
+}
+const autoCache: Record<string, string> = {}
+function autoStub(spec: string): string | null {
+  if (autoCache[spec]) return autoCache[spec]
+  const real = aliasPath(spec.slice(2))
+  if (!real) return null
+  const lines = exportNames(real).map((n) => `export const ${n} = (...a) => ${S}.hit(${JSON.stringify(spec)}, ${JSON.stringify(n)}, a)`)
+  autoCache[spec] = lines.join("\n") + "\nexport default {}"
+  return autoCache[spec]
+}
+registerHooks({
+  resolve(spec: string, ctx: any, next: any) {
+    if (STUBS[spec] !== undefined) return { url: dataUrl(STUBS[spec]), shortCircuit: true }
+    if (AUTO_STUBS.includes(spec)) { const c = autoStub(spec); if (c !== null) return { url: dataUrl(c), shortCircuit: true } }
+    const a = spec.startsWith("@/") ? aliasPath(spec.slice(2)) : null
+    return a ? { url: pathToFileURL(a).href, shortCircuit: true } : next(spec, ctx)
+  },
+})
+const load = async (p: string): Promise<any> => { try { return await import(pathToFileURL(join(ROOT, p)).href) } catch (e) { return { __err: String((e as Error)?.stack ?? e).slice(0, 900) } } }
+const quiet = async <T,>(f: () => Promise<T>): Promise<T | { __threw: string }> => {
+  const e = console.error, w = console.warn, l = console.log, i = console.info
+  console.error = () => {}; console.warn = () => {}; console.log = () => {}; console.info = () => {}
+  try { return await f() } catch (x) { return { __threw: String((x as Error)?.message ?? x) } } finally { console.error = e; console.warn = w; console.log = l; console.info = i }
+}
+
+// ── the world: 2 tenants × 2 offices × 2 teams (fixed uuid-shaped ids) ───────────────────────────────────────────────────────
+const id = (p: string, n: number) => `${p.repeat(8).slice(0, 8)}-0000-4000-8000-${String(n).padStart(12, "0")}`
+const BA = id("1", 1), BB = id("1", 2)
+const LA1 = id("2", 1), LA2 = id("2", 2), LB1 = id("2", 3), LB2 = id("2", 4)
+const TA1 = id("3", 1), TA2 = id("3", 2), TB1 = id("3", 3), TB2 = id("3", 4)
+const U = {
+  OWNA: id("a", 1), BRKA1: id("a", 3), BRKA2: id("a", 4), LEADA1: id("a", 5), LEADA2: id("a", 6),
+  AGA1: id("a", 7), AGA2: id("a", 8), AGA3: id("a", 9), COA: id("a", 10), ISAA: id("a", 11), TCA: id("a", 12), VENA: id("a", 13), CONA: id("a", 14),
+  OWNB: id("b", 1), BRKB1: id("b", 2), LEADB1: id("b", 3), AGB1: id("b", 4),
+}
+const AG = { LA1: id("c", 1), LA2: id("c", 2), A1: id("c", 3), A2: id("c", 4), A3: id("c", 5), BRKA1: id("c", 6), B1: id("c", 7), LB1: id("c", 8) }
+const C = { A1: id("e", 1), A1B: id("e", 2), A2: id("e", 3), A3: id("e", 4), B1: id("e", 5) }
+const LEAD = { A1: id("4", 1), A_POOL: id("4", 2), B1: id("4", 3) }
+const SESS = { A1: id("5", 1), A2: id("5", 2), LEADA1: id("5", 3), BRKA1: id("5", 4), OWNA: id("5", 5), MOVED: id("5", 6) }
+const FAR = "2999-01-01T00:00:00.000Z"
+const EC = { A2: id("6", 1), A1_AGENT: id("6", 2) }, MC = { TA1: id("6", 3), TA2: id("6", 4) }
+const VC = { A1: id("7", 1), A2: id("7", 2) }, OH = { A1: id("7", 3), A2: id("7", 4) }
+const PN = { TA1: id("8", 1), TA2: id("8", 2) }, DBT = { A1: id("8", 3), A2: id("8", 4) }, VEN = { A: id("8", 5) }
+
+function world(): MemClient {
+  const usr = (uid: string, b: string, t: string, location_id: string | null = null, team_id: string | null = null): Row =>
+    ({ id: uid, brokerage_id: b, user_type: t, platform_role: null, location_id, team_id, first_name: t, last_name: "Seat", email: null })
+  const ag = (aid: string, uid: string, b: string, team_id: string | null, location_id: string | null): Row => ({ id: aid, user_id: uid, brokerage_id: b, team_id, location_id, is_active: true })
+  const contact = (cid: string, b: string, agent_id: string | null, last: string, team_id: string | null, location_id: string | null): Row =>
+    ({ id: cid, contact_id: cid, brokerage_id: b, agent_id, team_id, location_id, first_name: "Pat", last_name: last, email: `${last.toLowerCase()}@example.test`, phone: null, contact_type: "buyer", status: "active", dnc_status: false, call_stop_flag: false, tcpa_consent: true, ai_outreach_paused: false, isa_reengage_allowed: true })
+  const session = (sid: string, uid: string, b: string, agent_id: string | null, conversation_id: string | null): Row =>
+    ({ id: sid, user_id: uid, brokerage_id: b, agent_id, conversation_id, tool_call_count: 0, ended_at: null, started_at: FAR })
+  return memSupabase({
+    brokerages: [{ id: BA, plan_tier: "multi_location", name: "Alpha Realty" }, { id: BB, plan_tier: "multi_location", name: "Beta Homes" }],
+    locations: [
+      { id: LA1, brokerage_id: BA, status: "active", managing_broker_user_id: null }, { id: LA2, brokerage_id: BA, status: "active", managing_broker_user_id: null },
+      { id: LB1, brokerage_id: BB, status: "active", managing_broker_user_id: null }, { id: LB2, brokerage_id: BB, status: "active", managing_broker_user_id: null },
+    ],
+    teams: [
+      { id: TA1, brokerage_id: BA, location_id: LA1, team_lead_id: U.LEADA1, deleted_at: null }, { id: TA2, brokerage_id: BA, location_id: LA2, team_lead_id: U.LEADA2, deleted_at: null },
+      { id: TB1, brokerage_id: BB, location_id: LB1, team_lead_id: U.LEADB1, deleted_at: null }, { id: TB2, brokerage_id: BB, location_id: LB2, team_lead_id: null, deleted_at: null },
+    ],
+    users: [
+      usr(U.OWNA, BA, "broker_owner"), usr(U.BRKA1, BA, "broker", LA1), usr(U.BRKA2, BA, "broker_admin", LA2),
+      usr(U.LEADA1, BA, "team_lead"), usr(U.LEADA2, BA, "team_lead"), usr(U.AGA1, BA, "agent", LA1, TA1), usr(U.AGA2, BA, "agent", LA2, TA2),
+      usr(U.AGA3, BA, "agent", LA1), usr(U.COA, BA, "compliance_officer"), usr(U.ISAA, BA, "isa"), usr(U.TCA, BA, "tc"), usr(U.VENA, BA, "vendor"), usr(U.CONA, BA, "contact"),
+      usr(U.OWNB, BB, "broker_owner"), usr(U.BRKB1, BB, "broker", LB1), usr(U.LEADB1, BB, "team_lead"), usr(U.AGB1, BB, "agent", LB1, TB1),
+    ],
+    organization_members: [
+      { id: id("9", 1), brokerage_id: BA, user_id: U.OWNA, scope_kind: "tenant", location_id: null, team_id: null, access_level: "leadership", revoked_at: null },
+      { id: id("9", 2), brokerage_id: BB, user_id: U.OWNB, scope_kind: "tenant", location_id: null, team_id: null, access_level: "leadership", revoked_at: null },
+    ],
+    agents: [
+      ag(AG.LA1, U.LEADA1, BA, TA1, LA1), ag(AG.LA2, U.LEADA2, BA, TA2, LA2), ag(AG.A1, U.AGA1, BA, TA1, LA1), ag(AG.A2, U.AGA2, BA, TA2, LA2),
+      ag(AG.A3, U.AGA3, BA, null, LA1), ag(AG.BRKA1, U.BRKA1, BA, null, LA1), ag(AG.B1, U.AGB1, BB, TB1, LB1), ag(AG.LB1, U.LEADB1, BB, TB1, LB1),
+    ],
+    team_members: [], user_role_assignments: [], transaction_coordinators: [], transaction_assignments: [],
+    contacts: [
+      contact(C.A1, BA, AG.A1, "Garcia", TA1, LA1), contact(C.A1B, BA, AG.A1, "Garcia-Lopez", TA1, LA1), contact(C.A2, BA, AG.A2, "Garcia", TA2, LA2),
+      contact(C.A3, BA, AG.A3, "Nguyen", null, LA1), contact(C.B1, BB, AG.B1, "Garcia", TB1, LB1),
+    ],
+    leads: [
+      { id: LEAD.A1, brokerage_id: BA, agent_id: AG.A1, email: "lead1@example.test", first_name: "Lee", last_name: "Lead", status: "new" },
+      { id: LEAD.A_POOL, brokerage_id: BA, agent_id: null, email: "pool@example.test", first_name: "Pool", last_name: "Lead", status: "new" },
+      { id: LEAD.B1, brokerage_id: BB, agent_id: AG.B1, email: "leadb@example.test", first_name: "Bea", last_name: "Lead", status: "new" },
+    ],
+    activities: [], client_portal_messages: [], agent_assistant_tool_calls: [], tasks: [], vendor_contact_assignments: [], lifecycle_events: [],
+    email_campaigns: [
+      { id: EC.A2, brokerage_id: BA, agent_id: AG.A2, created_by: U.AGA2, status: "draft", campaign_name: "Team two", subject_line: "Hi", content: "<p>Hi</p>" },
+      // the campaign's AGENT is A1 (an agents.id); someone else drafted it — the agent must be recognised through agents.user_id.
+      { id: EC.A1_AGENT, brokerage_id: BA, agent_id: AG.A1, created_by: U.OWNA, status: "draft", campaign_name: "For A1", subject_line: "Hi", content: "<p>Hi</p>" },
+    ],
+    marketing_campaigns: [
+      { id: MC.TA1, brokerage_id: BA, agent_user_id: U.AGA1, team_id: TA1, name: "Team one spring" },
+      { id: MC.TA2, brokerage_id: BA, agent_user_id: U.AGA2, team_id: TA2, name: "Team two spring" },
+    ],
+    voice_calls: [{ id: VC.A1, brokerage_id: BA, agent_id: AG.A1, recording_url: null }, { id: VC.A2, brokerage_id: BA, agent_id: AG.A2, recording_url: null }],
+    open_house_events: [
+      { id: OH.A1, brokerage_id: BA, agent_id: AG.A1, status: "scheduled", updated_at: FAR },
+      { id: OH.A2, brokerage_id: BA, agent_id: AG.A2, status: "scheduled", updated_at: FAR },
+    ],
+    tenant_phone_numbers: [
+      { id: PN.TA1, brokerage_id: BA, team_id: TA1, agent_user_id: U.AGA1, is_active: true, phone_number: "+15555550101" },
+      { id: PN.TA2, brokerage_id: BA, team_id: TA2, agent_user_id: U.AGA2, is_active: true, phone_number: "+15555550102" },
+    ],
+    ai_isa_call_batches: [
+      { id: DBT.A1, brokerage_id: BA, proposed_by_agent_id: AG.A1, status: "proposed" },
+      { id: DBT.A2, brokerage_id: BA, proposed_by_agent_id: AG.A2, status: "proposed" },
+    ],
+    vendors: [{ id: VEN.A, brokerage_id: BA, user_id: U.VENA, name: "Fixture Inspections", category: "inspector", is_active: true }],
+    batchdata_motivated_sellers_raw: [
+      { id: id("f", 1), brokerage_id: null, owner_name: "Public Post", motivation_confidence: 0.9 },
+      { id: id("f", 2), brokerage_id: BA, owner_name: "Alpha Seller", motivation_confidence: 0.9 },
+      { id: id("f", 3), brokerage_id: BB, owner_name: "Beta Seller", motivation_confidence: 0.9 },
+    ],
+    buyer_fatigue_scores: [
+      { id: id("f", 4), brokerage_id: BA, contact_id: C.A1, fatigue_score: 40 }, { id: id("f", 5), brokerage_id: BA, contact_id: C.A2, fatigue_score: 70 },
+    ],
+    lead_capture_forms: [
+      { id: id("f", 6), brokerage_id: BA, agent_id: AG.A1, name: "Team one guide", landing_content: null },
+      { id: id("f", 7), brokerage_id: BA, agent_id: AG.A2, name: "Team two guide", landing_content: null },
+    ],
+    agent_assistant_sessions: [
+      session(SESS.A1, U.AGA1, BA, AG.A1, "conv-a1"), session(SESS.LEADA1, U.LEADA1, BA, AG.LA1, "conv-lead-a1"),
+      session(SESS.BRKA1, U.BRKA1, BA, AG.BRKA1, "conv-brk-a1"), session(SESS.OWNA, U.OWNA, BA, null, "conv-own-a"),
+      // agent A2 opened the assistant and its conversation id has not been bound yet — the pre-wave fallback's prey.
+      session(SESS.A2, U.AGA2, BA, AG.A2, null),
+      // a session opened in tenant A by a seat that has since moved to tenant B.
+      session(SESS.MOVED, U.AGB1, BA, AG.A3, "conv-moved"),
+    ],
+  }, { uuidIds: true })
+}
+/** The counted seams' default answers: the ledger RUNS the step it wraps (its own rules are test:wave157-o3's and the ledger
+ *  guards'); billing admits; the proposal kernel records; the dial and the sender succeed — so a POSITIVE case shows the door
+ *  reaching them, and a NEGATIVE case shows it never did. */
+const DEFAULT_RET: Record<string, unknown> = {
+  "@/lib/kernel/action-ledger#withActionLedger": (_c: unknown, run: () => unknown) => run(),
+  "@/lib/kernel/action-ledger#ledgerSessionAction": (_c: unknown, run: () => unknown) => run(),
+  "@/lib/kernel/action-ledger#ledgerToolCall": (_c: unknown, run: () => unknown) => run(),
+  "@/lib/kernel/action-ledger#governanceRecord": () => ({}),
+  "@/lib/billing/billing-access#mayUseFeature": async () => ({ allowed: true }),
+  "@/lib/kernel/improvement-proposals#proposeImprovement": async () => ({ ok: true, id: "proposal-fixture" }),
+  "@/lib/kernel/improvement-proposals#decideProposal": async () => ({ ok: true }),
+  "@/lib/marketing/email-campaign-sender#sendCampaignNow": async () => ({ ok: true, recipientCount: 2, sent: 2, failed: 0 }),
+  "@/lib/ai-isa/voice-dial-batch#approveIsaDialBatch": async () => ({ ok: true, dialedCount: 3, droppedForConsent: 0 }),
+  "@/lib/ai-isa/voice-dial-batch#proposeIsaDialBatch": async () => ({ ok: true, eligibleCount: 0 }),
+  "@/lib/kernel/ai-sentinel#runSentinelOnInbound": async () => ({ tier: "legal" }),
+  "@/lib/kernel/tenant-config-reads#evaluateTenantOutbound": async () => ({ allowed: true, violations: [] }),
+}
+const reset = () => { G.__A3.mem = world(); G.__A3.hits = []; G.__A3.ret = { ...DEFAULT_RET }; G.__A3.refuse = null; G.__A3.as = null }
+const T = (t: string): Row[] => ((G.__A3.mem as MemClient).tables[t] ?? [])
+const writes = (t: string, op?: string) => (G.__A3.mem as MemClient).writes.filter((w) => w.table === t && (!op || w.op === op) && w.matched > 0).length
+const as = (uid: string | null) => { G.__A3.as = uid }
+
+// ═══ §TC — the assistant's tool-call webhook (FIRST in the brief) ═══════════════════════════════════════════════════════════
+async function toolCall(conversationId: string | null, tool: string, parameters: Record<string, unknown>) {
+  const mod = await load("app/api/agent-assistant/tool-call/route.ts")
+  if (mod.__err) return { status: 0, body: { error: mod.__err } as any }
+  process.env.AGENT_ASSISTANT_TOOL_SECRET = "fixture-secret"
+  const req = { headers: new Map([["x-elevenlabs-tool-secret", "fixture-secret"]]), json: async () => ({ conversation_id: conversationId ?? undefined, tool_name: tool, parameters }) }
+  const res: any = await quiet(() => mod.POST(req as never))
+  if (res?.__threw) return { status: 0, body: { error: res.__threw } as any }
+  return { status: res.status as number, body: (await res.json()) as any }
+}
+const errOf = (r: { body: any }) => String(r.body?.error ?? r.body?.result?.error ?? "")
+const resultOf = (r: { body: any }) => r.body?.result ?? null
+
+async function sectionToolCall() {
+  section("§TC · app/api/agent-assistant/tool-call/route.ts — attribution, subject reach, list scope (DRIVEN, SIMULATED)")
+  reset()
+  let r = await toolCall("conv-a1", "get_contact_details", { contact_id: C.A1 })
+  check("TC-1 POSITIVE: agent A1's bound conversation reads their own client", resultOf(r)?.contact_id === C.A1, r.body)
+
+  reset()
+  r = await toolCall("conv-unbound-b", "get_contact_details", { contact_id: C.A2 })
+  const stamped = T("agent_assistant_sessions").find((s) => s.id === SESS.A2)?.conversation_id ?? null
+  negative("TC-2", "a conversation id bound to NO session is refused — never attributed to the newest open session (agent A2's), nothing stamped", /Session not found/i.test(errOf(r)) && stamped === null && resultOf(r)?.contact_id !== C.A2, { body: r.body, stamped })
+
+  reset()
+  r = await toolCall("conv-a1", "get_contact_details", { contact_id: C.A2 })
+  const denyRow = T("agent_assistant_tool_calls").find((x) => x.tool_output?.governance?.stage === "subject_reach")
+  negative("TC-3", "a plain agent naming ANOTHER agent's client (same tenant) is refused at subject reach — no contact detail returned, the refusal audited", resultOf(r)?.contact_id !== C.A2 && !!denyRow, { body: r.body, audited: !!denyRow })
+
+  reset()
+  r = await toolCall("conv-lead-a1", "get_contact_details", { contact_id: C.A1 })
+  check("TC-4 POSITIVE: team lead A1 reads a client of an agent on the team they lead", resultOf(r)?.contact_id === C.A1, r.body)
+  reset()
+  r = await toolCall("conv-lead-a1", "get_contact_details", { contact_id: C.A2 })
+  negative("TC-4", "team lead A1 naming a client of team A2 is refused", resultOf(r)?.contact_id !== C.A2, r.body)
+
+  reset()
+  r = await toolCall("conv-brk-a1", "get_contact_details", { contact_id: C.A1 })
+  check("TC-5 POSITIVE: the office-1 broker reads an office-1 client", resultOf(r)?.contact_id === C.A1, r.body)
+  reset()
+  r = await toolCall("conv-brk-a1", "get_contact_details", { contact_id: C.A2 })
+  negative("TC-5", "the office-1 broker naming an office-2 client is refused", resultOf(r)?.contact_id !== C.A2, r.body)
+
+  reset()
+  r = await toolCall("conv-a1", "send_portal_message", { contact_id: C.A1, body: "Your inspection is booked for Tuesday." })
+  check("TC-6 POSITIVE: agent A1 sends a portal note to their own client — ONE compliance evaluation, ONE message written",
+    resultOf(r)?.success === true && hits("evaluateTenantOutbound") === 1 && T("client_portal_messages").filter((m) => m.contact_id === C.A1).length === 1, { body: r.body, evals: hits("evaluateTenantOutbound") })
+  reset()
+  r = await toolCall("conv-a1", "send_portal_message", { contact_id: C.A2, body: "Following up on the house." })
+  negative("TC-6", "agent A1 sending to ANOTHER agent's client: ZERO compliance evaluations, ZERO messages written, ZERO bus posts",
+    T("client_portal_messages").length === 0 && hits("evaluateTenantOutbound") === 0 && hits("surfaceVoiceActionOnBus") === 0, { body: r.body, msgs: T("client_portal_messages").length, evals: hits("evaluateTenantOutbound") })
+
+  reset()
+  r = await toolCall("conv-a1", "lookup_contact", { query: "Garcia" })
+  const found = ((resultOf(r)?.matches ?? []) as Array<{ contact_id: string }>).map((m) => m.contact_id)
+  check("TC-7 POSITIVE: agent A1's spoken search finds their own two Garcias", found.includes(C.A1) && found.includes(C.A1B), { found })
+  negative("TC-7", "agent A1's spoken search never lists another agent's Garcia (same tenant) or another tenant's", !found.includes(C.A2) && !found.includes(C.B1), { found })
+
+  reset()
+  r = await toolCall("conv-own-a", "lookup_contact", { query: "Garcia" })
+  const ownerFound = ((resultOf(r)?.matches ?? []) as Array<{ contact_id: string }>).map((m) => m.contact_id)
+  check("TC-8 POSITIVE: the tenant owner's search covers the whole tenant (both offices) and never tenant B", ownerFound.includes(C.A1) && ownerFound.includes(C.A2) && !ownerFound.includes(C.B1), { ownerFound })
+  reset()
+  r = await toolCall("conv-a1", "get_contact_details", { contact_id: C.B1 })
+  check("TC-8 NEGATIVE (both trees): another tenant's client is never read", resultOf(r)?.contact_id !== C.B1, r.body)
+
+  reset()
+  r = await toolCall("conv-moved", "get_contact_details", { contact_id: C.A3 })
+  negative("TC-9", "a session whose speaker has moved to ANOTHER tenant stops acting on the old one", resultOf(r)?.contact_id !== C.A3, r.body)
+}
+
+// ═══ §SR — the bind: app/api/agent-assistant/session/route.ts PATCH ═════════════════════════════════════════════════════════
+async function sectionSessionBind() {
+  section("§SR · app/api/agent-assistant/session/route.ts PATCH — the authenticated bind the webhook now relies on (DRIVEN)")
+  const mod = await load("app/api/agent-assistant/session/route.ts")
+  if (mod.__err) { check("SR module loads", false, mod.__err); return }
+  const patch = async (uid: string, body: Record<string, unknown>) => {
+    as(uid)
+    const res: any = await quiet(() => mod.PATCH({ json: async () => body } as never))
+    if (res?.__threw) return { status: 0, body: { error: res.__threw } }
+    return { status: res.status as number, body: await res.json() }
+  }
+  const bindSrc = code("app/api/agent-assistant/session/route.ts")
+  if (!/conversationId/.test(bindSrc)) {
+    // The pre-wave tree had no bind: the webhook guessed (TC-2 is that defect's driven control).
+    negative("SR-1", "the session route can bind a conversation id to its owner's row (absent before this wave — attribution was a guess)", false, "no bind in this tree")
+    return
+  }
+  reset()
+  let r = await patch(U.AGA2, { sessionId: SESS.A2, conversationId: "conv-a2-real" })
+  check("SR-1 POSITIVE: agent A2 binds their own open session", r.status === 200 && T("agent_assistant_sessions").find((s) => s.id === SESS.A2)?.conversation_id === "conv-a2-real", r)
+  reset()
+  r = await patch(U.AGA1, { sessionId: SESS.A2, conversationId: "conv-hijack" })
+  negative("SR-2", "agent A1 cannot bind a conversation onto agent A2's session (zero rows → 409, row unchanged)", r.status === 409 && T("agent_assistant_sessions").find((s) => s.id === SESS.A2)?.conversation_id === null, r)
+  reset()
+  r = await patch(U.AGA2, { sessionId: SESS.A2, conversationId: "conv-a1" })
+  negative("SR-3", "a conversation id already bound to ANOTHER session is refused (409)", r.status === 409 && T("agent_assistant_sessions").find((s) => s.id === SESS.A2)?.conversation_id === null, r)
+}
+
+// ═══ §AI — the AI ISA switch and the session-driven lead reply ══════════════════════════════════════════════════════════════
+async function sectionIsa() {
+  section("§AI · app/actions/ai-isa/engage-contact.ts toggleContactAIISA + handle-inbound-email.ts processInboundEmail (DRIVEN)")
+  const ec = await load("app/actions/ai-isa/engage-contact.ts")
+  if (ec.__err) check("engage-contact loads", false, ec.__err)
+  else {
+    reset(); as(U.AGA1)
+    let r: any = await quiet(() => ec.toggleContactAIISA({ contactId: C.A1, enabled: false }))
+    check("AI-1 POSITIVE: agent A1 pauses the AI ISA on their own client — the row changes", r?.success === true && T("contacts").find((c) => c.id === C.A1)?.ai_outreach_paused === true, r)
+    reset(); as(U.AGA1)
+    r = await quiet(() => ec.toggleContactAIISA({ contactId: C.A2, enabled: false }))
+    negative("AI-1", "agent A1 pausing the AI ISA on ANOTHER agent's client is refused — the row is untouched, ZERO contact writes",
+      r?.success !== true && T("contacts").find((c) => c.id === C.A2)?.ai_outreach_paused === false && writes("contacts", "update") === 0, { r, writes: writes("contacts", "update") })
+  }
+  const ie = await load("app/actions/ai-isa/handle-inbound-email.ts")
+  if (ie.__err) { check("handle-inbound-email loads", false, ie.__err); return }
+  const inbound = (leadId: string) => ie.processInboundEmail({ leadId, fromEmail: "lead@example.test", subject: "Re: homes", body: "Is the house still available?" })
+  reset(); as(U.ISAA)
+  let r: any = await quiet(() => inbound(LEAD.A_POOL))
+  check("AI-2 POSITIVE: the ISA (lead desk, brokerage scope) drives an unassigned lead's reply — it reaches the sentinel (halted there by the fixture)", hits("runSentinelOnInbound") === 1, { r, sentinel: hits("runSentinelOnInbound") })
+  reset(); as(U.AGA1)
+  r = await quiet(() => inbound(LEAD.A1))
+  negative("AI-2", "a plain agent (not on the lead desk) driving a lead's reply is refused — ZERO sentinel runs, ZERO model calls, ZERO emails",
+    r?.success === false && hits("runSentinelOnInbound") === 0 && hits("generateTextRouted") === 0 && hits("dispatchEmail") === 0, { r, sentinel: hits("runSentinelOnInbound") })
+  reset(); as(U.LEADA1)
+  r = await quiet(() => inbound(LEAD.A1))
+  check("AI-3 POSITIVE: team lead A1 drives a lead assigned to their team's agent", hits("runSentinelOnInbound") === 1, { r })
+  reset(); as(U.LEADA1)
+  r = await quiet(() => inbound(LEAD.A_POOL))
+  negative("AI-3", "team lead A1 driving the brokerage's UNASSIGNED pool lead (a multi-team tenant) is refused — ZERO sentinel runs", hits("runSentinelOnInbound") === 0, { r })
+  reset(); as(U.COA)
+  r = await quiet(() => inbound(LEAD.A_POOL))
+  negative("AI-4", "the compliance officer (NOT on the lead desk — CLAUDE.md §4/§5) driving a lead's reply is refused", hits("runSentinelOnInbound") === 0, { r })
+}
+
+// ═══ §EC — sendEmailCampaign: the agents.id / users.id comparison and the roster title ══════════════════════════════════════
+async function sectionEmailCampaign() {
+  section("§EC · app/actions/email-campaigns.ts sendEmailCampaign (DRIVEN; the sender is a counted seam)")
+  const ec = await load("app/actions/email-campaigns.ts")
+  if (ec.__err) { check("email-campaigns loads", false, ec.__err); return }
+  reset(); as(U.AGA1)
+  let r: any = await quiet(() => ec.sendEmailCampaign(EC.A1_AGENT))
+  // At base the agents.id was compared with the users.id, so the campaign's own agent was refused (a FALSE refusal — not a door).
+  check("EC-1 POSITIVE: the campaign's own AGENT (agent_id is their agents.id; someone else drafted it) sends it — ONE hand-off to the sender",
+    r?.success === true && hits("sendCampaignNow") === 1, { r, sends: hits("sendCampaignNow") })
+  reset(); as(U.LEADA1)
+  r = await quiet(() => ec.sendEmailCampaign(EC.A2))
+  negative("EC-2", "team lead A1 sending team A2's agent's campaign is refused — ZERO hand-offs to the sender", r?.success !== true && hits("sendCampaignNow") === 0, { r, sends: hits("sendCampaignNow") })
+  reset(); as(U.LEADA2)
+  r = await quiet(() => ec.sendEmailCampaign(EC.A2))
+  check("EC-2 POSITIVE: team lead A2 sends a campaign of the team they lead", r?.success === true && hits("sendCampaignNow") === 1, { r })
+  reset(); as(U.BRKA1)
+  r = await quiet(() => ec.sendEmailCampaign(EC.A2))
+  negative("EC-3", "the office-1 broker sending an office-2 agent's campaign is refused — ZERO hand-offs", r?.success !== true && hits("sendCampaignNow") === 0, { r })
+}
+
+// ═══ §RO — the ROI reader's decline ═════════════════════════════════════════════════════════════════════════════════════════
+async function sectionRoi() {
+  section("§RO · app/dashboard/campaigns/roi/actions.ts declineRoiRecommendation (DRIVEN; the proposal kernel is a counted seam)")
+  const m = await load("app/dashboard/campaigns/roi/actions.ts")
+  if (m.__err) { check("roi actions load", false, m.__err); return }
+  const decline = (campaignId: string | null) => m.declineRoiRecommendation({ kind: "review_reduce", campaignId, reason: "Not useful for us" })
+  reset(); as(U.LEADA1)
+  let r: any = await quiet(() => decline(MC.TA1))
+  check("RO-1 POSITIVE: team lead A1 declines a recommendation about their own team's campaign — ONE proposal recorded", r?.ok === true && hits("decideProposal") === 1, { r })
+  reset(); as(U.LEADA1)
+  r = await quiet(() => decline(MC.TA2))
+  negative("RO-1", "team lead A1 declining (and so silencing for the whole tenant) team A2's campaign recommendation is refused — ZERO proposals", r?.ok !== true && hits("proposeImprovement") === 0, { r })
+  reset(); as(U.OWNA)
+  r = await quiet(() => decline(null))
+  check("RO-2 POSITIVE: the tenant owner declines a whole-brokerage recommendation", r?.ok === true && hits("decideProposal") === 1, { r })
+  reset(); as(U.BRKA1)
+  r = await quiet(() => decline(null))
+  negative("RO-2", "the office-1 broker declining a whole-brokerage recommendation is refused — ZERO proposals", r?.ok !== true && hits("proposeImprovement") === 0, { r })
+}
+
+// ═══ §RQ — lib/auth/require-caller.ts authTenantAdminBrokerage ══════════════════════════════════════════════════════════════
+async function sectionRequireCaller() {
+  section("§RQ · lib/auth/require-caller.ts authTenantAdminBrokerage — a tenant-wide gate means a tenant-wide seat (DRIVEN)")
+  const m = await load("lib/auth/require-caller.ts")
+  if (m.__err) { check("require-caller loads", false, m.__err); return }
+  reset(); as(U.OWNA)
+  let r: any = await quiet(() => m.authTenantAdminBrokerage())
+  check("RQ-1 POSITIVE: the tenant owner (recorded leadership grant) is admitted to the tenant-wide admin surfaces", r?.brokerageId === BA, r)
+  reset(); as(U.BRKA1)
+  r = await quiet(() => m.authTenantAdminBrokerage())
+  negative("RQ-1", "an office broker in a two-office tenant is NOT admitted to the tenant-wide admin surfaces", r === null, r)
+  reset(); as(U.LEADA1)
+  r = await quiet(() => m.authTenantAdminBrokerage())
+  negative("RQ-2", "a team lead of a multi-team tenant is NOT admitted to the tenant-wide admin surfaces", r === null, r)
+  reset(); G.__A3.refuse = "organization_members"; as(U.OWNA)
+  r = await quiet(() => m.authTenantAdminBrokerage())
+  negative("RQ-3", "an unreadable scope refuses (fail closed) — even the owner", r === null, r)
+}
+
+// ═══ §RA — contact reassignment: both ends asked of the reach rule ══════════════════════════════════════════════════════════
+async function sectionReassign() {
+  section("§RA · app/actions/contact-reassignment.ts reassignContactAction (DRIVEN)")
+  const m = await load("app/actions/contact-reassignment.ts")
+  if (m.__err) { check("contact-reassignment loads", false, m.__err); return }
+  const agentOf = (cid: string) => T("contacts").find((c) => c.id === cid)?.agent_id
+  reset(); as(U.OWNA)
+  let r: any = await quiet(() => m.reassignContactAction({ contactId: C.A1, toAgentId: AG.A3 }))
+  check("RA-1 POSITIVE: the tenant owner moves an office-1 client to another agent", agentOf(C.A1) === AG.A3, { r })
+  reset(); as(U.BRKA1)
+  r = await quiet(() => m.reassignContactAction({ contactId: C.A2, toAgentId: AG.A3 }))
+  negative("RA-1", "the office-1 broker moving an OFFICE-2 client into their own office is refused — the contact never moves", agentOf(C.A2) === AG.A2 && writes("contacts", "update") === 0, { r, agent: agentOf(C.A2) })
+  reset(); as(U.BRKA1)
+  r = await quiet(() => m.reassignContactAction({ contactId: C.A3, toAgentId: AG.A2 }))
+  negative("RA-2", "the office-1 broker moving their own office's client INTO an office-2 agent's book is refused", agentOf(C.A3) === AG.A3, { r, agent: agentOf(C.A3) })
+}
+
+// ═══ §OH — open-house events ════════════════════════════════════════════════════════════════════════════════════════════════
+async function sectionOpenHouse() {
+  section("§OH · app/actions/open-house.ts cancelOpenHouse (DRIVEN)")
+  const m = await load("app/actions/open-house.ts")
+  if (m.__err) { check("open-house loads", false, m.__err); return }
+  const status = (eid: string) => T("open_house_events").find((e) => e.id === eid)?.status
+  reset(); as(U.AGA1)
+  let r: any = await quiet(() => m.cancelOpenHouse(OH.A1, { reason: "The seller asked us to cancel" }))
+  check("OH-1 POSITIVE: agent A1 cancels their own event", status(OH.A1) === "cancelled", { r })
+  reset(); as(U.BRKA1)
+  r = await quiet(() => m.cancelOpenHouse(OH.A2, { reason: "The seller asked us to cancel" }))
+  negative("OH-1", "the office-1 broker cancelling an OFFICE-2 agent's event is refused — the event stays scheduled", status(OH.A2) === "scheduled", { r })
+  reset(); as(U.BRKA2)
+  r = await quiet(() => m.cancelOpenHouse(OH.A2, { reason: "The seller asked us to cancel" }))
+  check("OH-2 POSITIVE: the office-2 broker admin cancels an office-2 event", status(OH.A2) === "cancelled", { r })
+  reset(); as(U.COA)
+  r = await quiet(() => m.cancelOpenHouse(OH.A1, { reason: "The seller asked us to cancel" }))
+  check("OH-3 NEGATIVE (both trees): the compliance officer's oversight is read-only — the event stays scheduled", status(OH.A1) === "scheduled", { r })
+}
+
+// ═══ §RC — the recording proxy ══════════════════════════════════════════════════════════════════════════════════════════════
+async function sectionRecording() {
+  section("§RC · app/api/voice/recording/[callId]/route.ts GET (DRIVEN; no recording URL, so a pass ends before any fetch)")
+  const m = await load("app/api/voice/recording/[callId]/route.ts")
+  if (m.__err) { check("recording route loads", false, m.__err); return }
+  const get = async (uid: string, callId: string) => { as(uid); const res: any = await quiet(() => m.GET({ headers: new Map() } as never, { params: Promise.resolve({ callId }) })); return res?.__threw ? 0 : (res.status as number) }
+  reset()
+  let s = await get(U.LEADA1, VC.A1)
+  check("RC-1 POSITIVE: team lead A1 passes the gate for a call of their own team's agent (then: no recording on file)", s !== 403 && s !== 0, s)
+  reset()
+  s = await get(U.LEADA1, VC.A2)
+  negative("RC-1", "team lead A1 streaming team A2's consumer call is refused (403)", s === 403, s)
+  reset()
+  s = await get(U.BRKA1, VC.A2)
+  negative("RC-2", "the office-1 broker streaming an office-2 call is refused (403)", s === 403, s)
+  reset()
+  s = await get(U.AGA1, VC.A2)
+  check("RC-3 NEGATIVE (both trees): a plain agent never streams another agent's call", s === 403, s)
+}
+
+// ═══ §PN — ISA phone numbers ════════════════════════════════════════════════════════════════════════════════════════════════
+async function sectionPhoneNumbers() {
+  section("§PN · app/actions/isa-phone-numbers.ts toggle / list (DRIVEN)")
+  const m = await load("app/actions/isa-phone-numbers.ts")
+  if (m.__err) { check("isa-phone-numbers loads", false, m.__err); return }
+  const active = (pid: string) => T("tenant_phone_numbers").find((p) => p.id === pid)?.is_active
+  reset(); as(U.LEADA1)
+  let r: any = await quiet(() => m.toggleIsaPhoneNumber({ id: PN.TA1, active: false }))
+  check("PN-1 POSITIVE: team lead A1 switches off their own team's number", active(PN.TA1) === false, { r })
+  reset(); as(U.LEADA1)
+  r = await quiet(() => m.toggleIsaPhoneNumber({ id: PN.TA2, active: false }))
+  negative("PN-1", "team lead A1 switching off team A2's number is refused — the number stays live, ZERO ledger claims", active(PN.TA2) === true && hits("ledgerSessionAction") === 0, { r })
+  reset(); as(U.LEADA1)
+  r = await quiet(() => m.listIsaPhoneNumbers())
+  const listed = JSON.stringify(r ?? {})
+  check("PN-2 POSITIVE: team lead A1's list holds their team's number", listed.includes(PN.TA1), r)
+  negative("PN-2", "team lead A1's list never holds team A2's number", !listed.includes(PN.TA2), r)
+}
+
+// ═══ §DB — ISA dial batches ═════════════════════════════════════════════════════════════════════════════════════════════════
+async function sectionDialBatch() {
+  section("§DB · app/actions/voice-dial-batch.ts approve (DRIVEN; the dial is a counted seam)")
+  const m = await load("app/actions/voice-dial-batch.ts")
+  if (m.__err) { check("voice-dial-batch loads", false, m.__err); return }
+  reset(); as(U.LEADA1)
+  let r: any = await quiet(() => m.approveDialBatchAction(DBT.A1))
+  check("DB-1 POSITIVE: team lead A1 approves their team agent's batch — ONE dial hand-off", r?.ok === true && hits("approveIsaDialBatch") === 1, { r })
+  reset(); as(U.LEADA1)
+  r = await quiet(() => m.approveDialBatchAction(DBT.A2))
+  negative("DB-1", "team lead A1 approving (and so DIALING) team A2's batch is refused — ZERO dial hand-offs", r?.ok !== true && hits("approveIsaDialBatch") === 0, { r })
+  reset(); as(U.BRKA1)
+  r = await quiet(() => m.approveDialBatchAction(DBT.A2))
+  negative("DB-2", "the office-1 broker approving an office-2 batch is refused — ZERO dial hand-offs", hits("approveIsaDialBatch") === 0, { r })
+}
+
+// ═══ §VA — vendor access to a contact ═══════════════════════════════════════════════════════════════════════════════════════
+async function sectionVendorAccess() {
+  section("§VA · app/actions/vendor-contact-access.ts assignVendorToContactAction (DRIVEN)")
+  const m = await load("app/actions/vendor-contact-access.ts")
+  if (m.__err) { check("vendor-contact-access loads", false, m.__err); return }
+  const grants = (cid: string) => T("vendor_contact_assignments").filter((a) => a.contact_id === cid).length
+  reset(); as(U.AGA1)
+  let r: any = await quiet(() => m.assignVendorToContactAction({ vendorId: VEN.A, contactId: C.A1, scope: "pii_basic" }))
+  check("VA-1 POSITIVE: agent A1 grants a vendor access to their own client", grants(C.A1) === 1, { r })
+  reset(); as(U.AGA1)
+  r = await quiet(() => m.assignVendorToContactAction({ vendorId: VEN.A, contactId: C.A2, scope: "pii_basic" }))
+  negative("VA-1", "agent A1 granting a vendor access to ANOTHER agent's client is refused — ZERO grants written", grants(C.A2) === 0, { r })
+  reset(); as(U.LEADA1)
+  r = await quiet(() => m.assignVendorToContactAction({ vendorId: VEN.A, contactId: C.A2, scope: "pii_basic" }))
+  negative("VA-2", "team lead A1 granting a vendor access to team A2's client is refused — ZERO grants written", grants(C.A2) === 0, { r })
+}
+
+// ═══ §LI — motivated sellers (the CROSS-TENANT read of §7.2) ═══════════════════════════════════════════════════════════════
+async function sectionLeadIntel() {
+  section("§LI · app/actions/lead-intelligence.ts getMotivatedSellers — the one cross-tenant read in this lane (DRIVEN)")
+  const m = await load("app/actions/lead-intelligence.ts")
+  if (m.__err) { check("lead-intelligence loads", false, m.__err); return }
+  const names = (r: any) => ((r?.sellers ?? []) as Array<{ owner_name: string }>).map((s) => s.owner_name)
+  reset(); as(U.OWNA)
+  let r: any = await quiet(() => m.getMotivatedSellers())
+  check("LI-1 POSITIVE: tenant A's owner (lead desk) reads the public pool and tenant A's own rows", names(r).includes("Public Post") && names(r).includes("Alpha Seller"), names(r))
+  negative("LI-1", "tenant A's owner NEVER reads tenant B's motivated-seller rows", !names(r).includes("Beta Seller"), names(r))
+  reset(); as(U.AGA1)
+  r = await quiet(() => m.getMotivatedSellers())
+  check("LI-2 POSITIVE: a plain agent still reads the anonymous public pool", names(r).includes("Public Post"), names(r))
+  negative("LI-2", "a plain agent (not on the lead desk) reads neither the brokerage's own lead rows nor another tenant's", !names(r).includes("Alpha Seller") && !names(r).includes("Beta Seller"), names(r))
+}
+
+// ═══ §BF — buyer fatigue (one-contact door) ═════════════════════════════════════════════════════════════════════════════════
+async function sectionFatigue() {
+  section("§BF · app/actions/buyer-fatigue.ts getBuyerFatigueScore (DRIVEN)")
+  const m = await load("app/actions/buyer-fatigue.ts")
+  if (m.__err) { check("buyer-fatigue loads", false, m.__err); return }
+  reset(); as(U.LEADA1)
+  let r: any = await quiet(() => m.getBuyerFatigueScore(C.A1))
+  check("BF-1 POSITIVE: team lead A1 reads the fatigue of their team's buyer", r?.success === true && r?.data?.contact_id === C.A1, r)
+  reset(); as(U.LEADA1)
+  r = await quiet(() => m.getBuyerFatigueScore(C.A2))
+  negative("BF-1", "team lead A1 reading team A2's buyer's fatigue is refused", r?.success !== true, r)
+  reset(); as(U.BRKA2)
+  r = await quiet(() => m.getBuyerFatigueScore(C.A1))
+  negative("BF-2", "the office-2 broker admin reading an office-1 buyer's fatigue is refused", r?.success !== true, r)
+}
+
+// ═══ §LM — lead magnet landing content (one-record write) ═══════════════════════════════════════════════════════════════════
+async function sectionMagnets() {
+  section("§LM · app/actions/lead-magnets-actions.ts saveMagnetLandingContentAction (DRIVEN)")
+  const m = await load("app/actions/lead-magnets-actions.ts")
+  if (m.__err) { check("lead-magnets-actions loads", false, m.__err); return }
+  const landing = (fid: string) => T("lead_capture_forms").find((f) => f.id === fid)?.landing_content ?? null
+  reset(); as(U.LEADA1)
+  let r: any = await quiet(() => m.saveMagnetLandingContentAction(id("f", 6), { headline: "Team one" } as never))
+  check("LM-1 POSITIVE: team lead A1 edits their team agent's magnet landing page", landing(id("f", 6)) !== null, { r })
+  reset(); as(U.LEADA1)
+  r = await quiet(() => m.saveMagnetLandingContentAction(id("f", 7), { headline: "Hijack" } as never))
+  negative("LM-1", "team lead A1 editing team A2's magnet landing page is refused — the page is untouched", landing(id("f", 7)) === null, { r })
+}
+
+// ═══ §CM — merging two contacts ═════════════════════════════════════════════════════════════════════════════════════════════
+async function sectionMerge() {
+  section("§CM · app/actions/crm.ts mergeContacts (DRIVEN)")
+  const m = await load("app/actions/crm.ts")
+  if (m.__err) { check("crm loads", false, m.__err); return }
+  reset(); as(U.LEADA1)
+  let r: any = await quiet(() => m.mergeContacts({ primaryContactId: C.A1, duplicateContactId: C.A1B, agentId: AG.LA1 }))
+  check("CM-1 POSITIVE: team lead A1 merges two clients of their own team's agent", r?.success === true, r)
+  reset(); as(U.LEADA1)
+  r = await quiet(() => m.mergeContacts({ primaryContactId: C.A1, duplicateContactId: C.A2, agentId: AG.LA1 }))
+  negative("CM-1", "team lead A1 merging (and so ABSORBING) team A2's client into their own is refused — ZERO contact writes",
+    r?.success !== true && writes("contacts") === 0 && T("contacts").some((c) => c.id === C.A2 && !c.deleted_at), { r, writes: writes("contacts") })
+  reset(); as(U.COA)
+  r = await quiet(() => m.mergeContacts({ primaryContactId: C.A1, duplicateContactId: C.A1B, agentId: AG.A1 }))
+  negative("CM-2", "the compliance officer (read-only oversight) merging contacts is refused — ZERO contact writes", r?.success !== true && writes("contacts") === 0 && T("contacts").some((c) => c.id === C.A1B && !c.deleted_at), r)
+}
+
+// ═══ §VC — the voice brain: a task linked to a client by NAME ═══════════════════════════════════════════════════════════════
+async function sectionVoiceCommand() {
+  section("§VC · app/api/internal/voice-command/route.ts create_task (DRIVEN; the intent and the name match are counted seams)")
+  const m = await load("app/api/internal/voice-command/route.ts")
+  if (m.__err) { check("voice-command route loads", false, m.__err); return }
+  const say = async (uid: string, matched: string) => {
+    as(uid)
+    G.__A3.ret["@/lib/voice-admin/intent-interface-live#interpretIntentLive"] = async () => ({ executors: { team_brain: "create_task" }, capability: null, plan: { summary: "" }, authority_check: { allowed: true, reasons: [] } })
+    G.__A3.ret["@/lib/ai/models#generateTextRouted"] = async () => ({ text: '{"title":"Call about the offer","due":"NONE","person":"Garcia"}' })
+    G.__A3.ret["@/lib/kernel/team-query#runTeamQuery"] = async () => ({ found: true, contactId: matched })
+    const res: any = await quiet(() => m.POST({ headers: new Map(), json: async () => ({ transcript: "remind me to call the Garcias about the offer" }) } as never))
+    return res?.__threw ? { error: res.__threw } : await res.json()
+  }
+  reset()
+  let r: any = await say(U.AGA1, C.A1)
+  check("VC-1 POSITIVE: agent A1's spoken task is filed and linked to their own client", T("tasks").length === 1 && JSON.stringify(T("tasks")[0]).includes(C.A1), { r, tasks: T("tasks").length })
+  reset()
+  r = await say(U.AGA1, C.A2)
+  negative("VC-1", "a name that resolves to ANOTHER agent's client (tenant-wide match) files NO task and links nothing", T("tasks").length === 0, { r, tasks: T("tasks").map((t) => t.contact_id ?? t.related_contact_id ?? null) })
+}
+
+// ═══ §VB — the voice reassignment (broker commands) ═════════════════════════════════════════════════════════════════════════
+async function sectionVoiceReassign() {
+  section("§VB · lib/voice/broker-commands.ts voiceReassignContact — the sessionless door reaches the same reach check (DRIVEN)")
+  const m = await load("lib/voice/broker-commands.ts")
+  if (m.__err) { check("broker-commands loads", false, m.__err); return }
+  const agentOf = (cid: string) => T("contacts").find((c) => c.id === cid)?.agent_id
+  reset()
+  let r: any = await quiet(() => m.voiceReassignContact({ brokerageId: BA, actorUserId: U.OWNA, contactId: C.A2, toAgentId: AG.A3 }, G.__A3.db()))
+  check("VB-1 POSITIVE: the tenant owner moves an office-2 client by voice", agentOf(C.A2) === AG.A3, r)
+  reset()
+  r = await quiet(() => m.voiceReassignContact({ brokerageId: BA, actorUserId: U.BRKA1, contactId: C.A2, toAgentId: AG.A3 }, G.__A3.db()))
+  negative("VB-1", "the office-1 broker moving an office-2 client by voice is refused — the contact never moves", agentOf(C.A2) === AG.A2, r)
+}
+
+// ═══ §BB — cancelling a buyer's agreement (the office-scoped oversight fact) ════════════════════════════════════════════════
+async function sectionBba() {
+  section("§BB · lib/buyer-broker/gate.ts decideBuyerAgreementCancelAuthority (DRIVEN)")
+  const m = await load("lib/buyer-broker/gate.ts")
+  if (m.__err) { check("buyer-broker gate loads", false, m.__err); return }
+  const decide = (uid: string, userType: string, agentId: string | null, agreementId: string) =>
+    quiet(() => m.decideBuyerAgreementCancelAuthority(G.__A3.db(), { agreementId, brokerageId: BA, userId: uid, userType, agentId }))
+  reset()
+  ;(G.__A3.mem as MemClient).tables.buyer_broker_agreements = [{ id: id("f", 8), brokerage_id: BA, agent_id: AG.A1 }, { id: id("f", 9), brokerage_id: BA, agent_id: AG.A2 }]
+  let r: any = await decide(U.BRKA1, "broker", AG.BRKA1, id("f", 8))
+  check("BB-1 POSITIVE: the office-1 broker may cancel an office-1 agent's buyer agreement", r?.ok === true, r)
+  r = await decide(U.BRKA1, "broker", AG.BRKA1, id("f", 9))
+  negative("BB-1", "the office-1 broker cancelling an OFFICE-2 agent's buyer agreement is refused", r?.ok !== true, r)
+}
+
+async function main() {
+  console.log(`WAVE 159 · LANE 159A3 — ROOT=${AT_BASE ? ROOT : "(this tree)"}`)
+  await sectionToolCall()
+  await sectionSessionBind()
+  await sectionIsa()
+  await sectionEmailCampaign()
+  await sectionRoi()
+  await sectionRequireCaller()
+  await sectionReassign()
+  await sectionOpenHouse()
+  await sectionRecording()
+  await sectionPhoneNumbers()
+  await sectionDialBatch()
+  await sectionVendorAccess()
+  await sectionLeadIntel()
+  await sectionFatigue()
+  await sectionMagnets()
+  await sectionMerge()
+  await sectionVoiceCommand()
+  await sectionVoiceReassign()
+  await sectionBba()
+
+  console.log("\n" + "─".repeat(78))
+  if (AT_BASE) console.log(`NEGATIVE CONTROL (base): ${admitted.length} negative case(s) ADMITTED at base — ${admitted.join(", ") || "none"}`)
+  else console.log(`negative cases admitted on this tree: ${admitted.length ? admitted.join(", ") : "none"}`)
+  if (fails.length) { console.log("FAILURES:"); for (const f of fails) console.log(`  - ${f}`) }
+  console.log(`${passed} passed, ${failed} failed`)
+  console.log(failed === 0 ? "WAVE159_A3_PASS" : "WAVE159_A3_FAIL")
+  console.log("BLIND SPOTS:")
+  for (const b of BLIND_SPOTS) console.log(`  · ${b}`)
+  process.exit(failed === 0 ? 0 : 1)
+}
+const BLIND_SPOTS: string[] = [
+  "SIMULATED: the in-memory database has no row security, CHECK, FK or trigger; every product module ran against it through the service-client seam.",
+  "Counted seams, not exercised: the model, the mailer/SMS dispatcher, the sentinel, the email sender, the dialer, the proposal kernel, the ledger (it RUNS the step it wraps), the intent interpreter and the tenant-wide name match (lib/kernel/team-query — no owner lane; it still matches across the tenant, and the voice brain now refuses what it returns outside reach).",
+  "Driven ONE door per gate helper: the tool-call route's other ~60 handlers pass the same boundary preflight (preflightSubjectReach) as the four driven; open-house reads, vendor revoke/list, phone create/delete/list, dial propose/reject and the dial-batches page, findDuplicateContacts, fatigue lists and recalculation, lead-magnet lists and promises, lead-intel profiles and social feed, and the voice brain's other intents share the helper of a driven door but are not driven themselves.",
+  "Not driven: app/actions/inbox.ts forceComplianceOverrideAndSend (requireOverrideActor and the dispatcher chain) and the voice overlay's onConnect bind (a client component) — verified by the existing guards named in the report, not here.",
+  "Owner-held, asserted as built: a coordinator (tc) and an ISA are refused on other agents' contacts by the A0 rule (the web contact gate admits tc tenant-wide); a team lead admitted only as a tenancy principal reaches only by the A0 rule.",
+]
+main()

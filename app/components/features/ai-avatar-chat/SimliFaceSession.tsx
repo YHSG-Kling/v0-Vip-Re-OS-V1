@@ -76,6 +76,21 @@ interface DisplayMessage {
 
 const PCM_CHUNK_BYTES = 6000 // documented sweet spot (max 65,536)
 
+/**
+ * BOUNDED TURN ERRORS (wave 159, lane 159M). Before this, every failed turn — a closed or stale session (404/409), a tenant
+ * mismatch (403), an unconfigured brain (503), a refused voice — showed the same "hiccup" toast and left the visitor talking
+ * to a face that could never answer again. Now: a refusal that will not change for this session ends the face and hands the
+ * visitor to the same-brain text chat at once; a transient failure is retried by the visitor at most
+ * MAX_CONSECUTIVE_TURN_FAILURES times in a row before the same hand-off; "too many messages" (429, the turn door's own
+ * per-conversation ceiling) is neither — it asks the visitor to slow down and counts as nothing.
+ */
+const TERMINAL_TURN_STATUSES: ReadonlySet<number> = new Set([403, 404, 409, 503])
+const MAX_CONSECUTIVE_TURN_FAILURES = 3
+
+class TurnRefused extends Error {
+  constructor(message: string, readonly status: number) { super(message) }
+}
+
 export function SimliFaceSession({
   sessionToken, faceId, liveSessionId, contactId, embedSessionId, agentFirstName,
   heartbeatUrl, endUrl, onFallbackToText,
@@ -84,8 +99,13 @@ export function SimliFaceSession({
   const audioRef = useRef<HTMLAudioElement>(null)
   const clientRef = useRef<InstanceType<typeof import("simli-client/dist/client").SimliClient> | null>(null)
   const recognitionRef = useRef<any>(null)
-  const startedAtRef = useRef<number>(Date.now())
+  // THE USAGE CLOCK STARTS AT THE FACE'S FIRST FRAME (wave 159, lane 159M) — Simli's `start` event, not the mount. It used to
+  // start at mount, so a face that never connected (a bad token, depleted minutes, a blocked network) was still reported as
+  // seconds of live avatar time. Null until `start`: a face that never started reports nothing and sends no heartbeat, and
+  // the stale sweeper closes its row at ~0 seconds (lib/did/live-session-metering.ts).
+  const startedAtRef = useRef<number | null>(null)
   const usageReportedRef = useRef(false)
+  const consecutiveFailuresRef = useRef(0)
 
   const [status, setStatus] = useState<Status>("connecting")
   const [micOn, setMicOn] = useState(false)
@@ -103,6 +123,12 @@ export function SimliFaceSession({
     let cancelled = false
 
     const boot = async () => {
+      // NO METERED SESSION, NO FACE (wave 159, lane 159M): without a live session id every turn is a silent no-op (sendTurn
+      // returns early) and nothing can be metered — the visitor would face an avatar that never answers. Hand off to text now.
+      if (!liveSessionId) {
+        fail("Live Agent unavailable — switching to chat")
+        return
+      }
       try {
         // DEEP PATH, NOT THE PACKAGE INDEX: simli-client@3.0.2's dist/index.js
         // requires "./Client" while the shipped file is dist/client.js — a
@@ -136,7 +162,10 @@ export function SimliFaceSession({
           error: () => fail("Live Agent error — switching to chat"),
           speaking: () => setStatus("speaking"),
           silent: () => setStatus("ready"),
-          start: () => setStatus("ready"),
+          start: () => {
+            if (startedAtRef.current === null) startedAtRef.current = Date.now()
+            setStatus("ready")
+          },
           stop: () => { /* teardown handled by unmount */ },
           ack: () => { /* audio chunk acknowledged — nothing to surface */ },
         }
@@ -176,6 +205,8 @@ export function SimliFaceSession({
   function reportUsage() {
     if (usageReportedRef.current || !liveSessionId) return
     usageReportedRef.current = true
+    // Never started (no first frame): nothing to report — see startedAtRef.
+    if (startedAtRef.current === null) return
     const seconds = Math.round((Date.now() - startedAtRef.current) / 1000)
     if (seconds <= 0) return
     // Portal's /session/end requires contactId (its own access-gate re-check);
@@ -199,6 +230,8 @@ export function SimliFaceSession({
     if (!liveSessionId) return
     const HEARTBEAT_MS = 2 * 60 * 1000
     const id = setInterval(() => {
+      // A face that has not shown its first frame is not live time — no heartbeat keeps its row open (startedAtRef).
+      if (startedAtRef.current === null) return
       void fetch(heartbeatUrl, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ liveSessionId, contactId: contactId ?? undefined }),
@@ -220,7 +253,13 @@ export function SimliFaceSession({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ liveSessionId, text: trimmed, embedSessionId: embedSessionId ?? undefined }),
       })
-      if (!turnRes.ok) throw new Error(`brain relay failed (${turnRes.status})`)
+      if (turnRes.status === 429) {
+        // The turn door's own per-conversation ceiling — not a failure; the visitor's words are kept on screen.
+        toast.message("One moment — too many messages at once. Please wait a few seconds and try again.")
+        setStatus("ready")
+        return
+      }
+      if (!turnRes.ok) throw new TurnRefused(`brain relay failed (${turnRes.status})`, turnRes.status)
       const { reply } = (await turnRes.json()) as { reply?: string }
       const replyText = (reply ?? "").trim()
       if (!replyText) { setStatus("ready"); return }
@@ -240,7 +279,7 @@ export function SimliFaceSession({
       if (!ttsRes.ok || !ttsRes.body) {
         // Read the refusal reason by name (never silent) — census: route-response-field.
         const { error, code } = await ttsRes.json().catch(() => ({}))
-        throw new Error(`voice-tts failed (${ttsRes.status})${error ? `: ${error}` : ""}${code ? ` [${code}]` : ""}`)
+        throw new TurnRefused(`voice-tts failed (${ttsRes.status})${error ? `: ${error}` : ""}${code ? ` [${code}]` : ""}`, ttsRes.status)
       }
 
       setStatus("speaking")
@@ -262,13 +301,22 @@ export function SimliFaceSession({
         leftover = buf.slice(offset)
       }
       if (leftover.length > 0) clientRef.current?.sendAudioData(leftover)
+      consecutiveFailuresRef.current = 0
       setStatus("ready")
     } catch (e) {
       console.error("Simli turn failed", e)
+      consecutiveFailuresRef.current += 1
+      // BOUNDED (TERMINAL_TURN_STATUSES above): a refusal that will not change ends the face now; transient failures end it
+      // after MAX_CONSECUTIVE_TURN_FAILURES in a row. Either way the visitor lands in the same-brain text chat.
+      if ((e instanceof TurnRefused && TERMINAL_TURN_STATUSES.has(e.status))
+        || consecutiveFailuresRef.current >= MAX_CONSECUTIVE_TURN_FAILURES) {
+        fail("Live Agent unavailable — switching to chat")
+        return
+      }
       toast.error("Live Agent hiccup — try again or switch to chat")
       setStatus("ready")
     }
-  }, [liveSessionId, embedSessionId])
+  }, [liveSessionId, embedSessionId, fail])
 
   // ── Mic → browser SpeechRecognition → sendTurn (no new provider) ────────
   function toggleMic() {

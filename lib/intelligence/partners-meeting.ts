@@ -280,17 +280,40 @@ export async function producePartnersMeeting(
     docConflictsCaughtThisWeek: conflictsWk.count ?? 0,
   }
 
-  // ── The partners: leadership first, agents as fallback ──
-  const { data: leaders } = await supabase.from("users")
-    .select("id, first_name").eq("brokerage_id", brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(10)
-  let audience = (leaders ?? []) as Array<{ id: string; first_name: string | null }>
-  if (audience.length === 0) {
-    const { data: agents } = await supabase.from("agents")
+  // ── The partners: the people who read the WHOLE tenant's books ──
+  // WAVE 159 (lane 159A1 — reach audit §7.2 "the partners-meeting GCI memo goes tenant-wide to office brokers"; report Q33
+  // "owners tenant wide, brokers per location"; CLAUDE.md §5 "never the business's net to every agent"). The memo states the
+  // TENANT's booked gross commission and weighted pipeline. It went to every finance-tier user type — an office broker of a
+  // multi-office tenant got every office's money — and, when the tenant had no such user, to up to ten AGENTS. Now:
+  //   · leadership: the finance tier, kept only where the person's reach is the whole tenant (lane 159A0's list scope,
+  //     kind "tenant": the owner, the broker of a single-office tenant, a team lead whose team IS the tenant);
+  //   · no such person: the tenancy's own principal only — a solo-tier agent (isSoloTierPrincipal) or the lead of a team-tier
+  //     tenant's one team (resolveTenantPrincipalTeamLead) — never the rank-and-file agents.
+  // Every read is read: a roster that cannot be read sends no meeting (fail closed), never a meeting to the wrong people.
+  const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  type Partner = { id: string; first_name: string | null }
+  let audience: Partner[] = []
+  const { data: leaders, error: leadersErr } = await supabase.from("users")
+    .select("id, first_name, user_type").eq("brokerage_id", brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(50)
+  if (leadersErr) return { meetings: 0, video: 0, audio: 0, memo: 0, reel: "refused", reelReason: "The leadership roster could not be read — no meeting was sent this week." }
+  for (const u of (leaders ?? []) as Array<Partner & { user_type: string | null }>) {
+    if (audience.length >= 10) break
+    const reach = await resolveAgentWorkListScope(supabase, { userId: u.id, brokerageId, userType: u.user_type })
+    if (reach.ok && reach.scope.kind === "tenant") audience.push({ id: u.id, first_name: u.first_name })
+  }
+  if (audience.length === 0 && (leaders ?? []).length === 0) {
+    const { data: agents, error: agentsErr } = await supabase.from("agents")
       .select("user_id").eq("brokerage_id", brokerageId).not("user_id", "is", null).limit(10)
     const ids = Array.from(new Set(((agents ?? []) as Array<{ user_id: string }>).map((a) => a.user_id)))
-    if (ids.length > 0) {
-      const { data: us } = await supabase.from("users").select("id, first_name").in("id", ids).limit(10)
-      audience = (us ?? []) as Array<{ id: string; first_name: string | null }>
+    if (!agentsErr && ids.length > 0) {
+      const { data: us, error: usErr } = await supabase.from("users").select("id, first_name, user_type").in("id", ids).eq("brokerage_id", brokerageId).limit(10)
+      const { isSoloTierPrincipal } = await import("@/lib/kernel/compliance/representation-gate")
+      const { resolveTenantPrincipalTeamLead } = await import("@/lib/auth/resolve-user-role")
+      for (const u of (usErr ? [] : us ?? []) as Array<Partner & { user_type: string | null }>) {
+        const solo = await isSoloTierPrincipal(supabase, { brokerageId, userType: u.user_type })
+        const lead = solo.ok && solo.isSolo ? null : await resolveTenantPrincipalTeamLead(supabase as never, u.id, brokerageId)
+        if ((solo.ok && solo.isSolo) || (lead?.ok && lead.isPrincipal)) audience.push({ id: u.id, first_name: u.first_name })
+      }
     }
   }
 

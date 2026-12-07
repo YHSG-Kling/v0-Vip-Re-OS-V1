@@ -317,7 +317,14 @@ export function agentWorkInListScope(
   if (scope.kind === "none" || scope.kind === "lead_desk") return false
   if (row.brokerageId !== undefined && row.brokerageId !== scope.brokerageId) return false
   if (scope.kind === "tenant") return true
-  if (row.agentId || row.userId) return (!!row.agentId && scope.agentIds.includes(row.agentId)) || (!!row.userId && scope.userIds.includes(row.userId))
+  // Each id is judged only against the set of ITS OWN class (agents.id vs users.id are disjoint) — never one for the other.
+  const ownerAgentsId = row.agentId ? row.agentId : null
+  const ownerUsersId = row.userId ? row.userId : null
+  if (ownerAgentsId !== null || ownerUsersId !== null) {
+    const agentInScope = ownerAgentsId !== null && scope.agentIds.includes(ownerAgentsId)
+    const userInScope = ownerUsersId !== null && scope.userIds.includes(ownerUsersId)
+    return agentInScope || userInScope
+  }
   return (!!row.teamId && scope.teamIds.includes(row.teamId)) || (!!row.locationId && scope.locationIds.includes(row.locationId))
 }
 

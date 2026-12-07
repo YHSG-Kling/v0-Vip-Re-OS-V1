@@ -132,6 +132,38 @@ export async function listVoices(apiKey: string): Promise<AdapterResult<VoiceSum
   }
 }
 
+/**
+ * `DELETE /v1/voices/{voice_id}` (wave 159, lane 159M) — the provider half of withdrawing a cloned voice. Read from the SDK this
+ * repo pins (@elevenlabs/elevenlabs-js 2.68.0, dist/api/resources/voices/client/Client.js `__delete`: method "DELETE",
+ * path `v1/voices/{voice_id}`, response DeleteVoiceResponseModel `{ status }` — "If the request was successful, the status will
+ * be 'ok'"). Never called by a proof: the guard drives the seam below with a stubbed deleter. Module-private: its one caller
+ * is elevenLabsVoiceDeleter below.
+ */
+async function deleteVoice(apiKey: string, voiceId: string): Promise<AdapterResult<{ status: string }>> {
+  try {
+    const res = await client(apiKey).voices.delete(voiceId)
+    return { ok: true, status: 200, data: res as unknown as { status: string }, error: null }
+  } catch (err) {
+    return mapError(err)
+  }
+}
+
+/**
+ * The deleter `revokeClonedVoiceEverywhere` (lib/did/voice-consent.ts) takes as its `deleteProviderVoice` seam: the provider's
+ * own status and body, never a claimed deletion. Null when the platform key is absent — the revocation then records a HUMAN
+ * TASK instead of pretending (the seam's documented "none wired" branch). The key is the platform's (voices are cloned in the
+ * platform account — app/api/elevenlabs/voice-clone), read here once, never per tenant.
+ */
+export function elevenLabsVoiceDeleter(
+  apiKey: string | undefined = process.env.ELEVENLABS_API_KEY,
+): ((voiceId: string) => Promise<{ httpStatus: number | null; body: unknown }>) | null {
+  if (!apiKey) return null
+  return async (voiceId: string) => {
+    const r = await deleteVoice(apiKey, voiceId)
+    return { httpStatus: r.ok ? 200 : r.status, body: r.ok ? r.data : r.error }
+  }
+}
+
 export interface ConvertSpeechWithTimestampsData {
   audioBase64: string
   alignment?: unknown

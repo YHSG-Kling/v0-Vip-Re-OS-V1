@@ -25,6 +25,7 @@
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
+import { assertOverseesAgentWork } from "@/lib/auth/agent-work-oversight"
 import { ACTIVE_DEAL_STATUSES, CLOSED_TASK_STATUSES } from "@/lib/agents/agent-deactivation"
 import { revalidatePath } from "next/cache"
 
@@ -46,7 +47,7 @@ export interface ReassignCaller {
 }
 
 async function requireReassignAuthority(caller?: ReassignCaller): Promise<
-  { ok: true; brokerageId: string; actorUserId: string } | { ok: false; error: string }
+  { ok: true; brokerageId: string; actorUserId: string; role: string } | { ok: false; error: string }
 > {
   let userId: string
   let brokerageId: string
@@ -71,7 +72,7 @@ async function requireReassignAuthority(caller?: ReassignCaller): Promise<
     brokerageId = ctx.brokerageId
     role = ctx.role
   }
-  if (MANAGER_ROLES.has(role)) return { ok: true, brokerageId, actorUserId: userId }
+  if (MANAGER_ROLES.has(role)) return { ok: true, brokerageId, actorUserId: userId, role }
   const { isTenancyPrincipal } = await import("@/lib/kernel/tenancy-principal")
   const svc = createServiceClient()
   const principal = await isTenancyPrincipal(svc, {
@@ -80,7 +81,7 @@ async function requireReassignAuthority(caller?: ReassignCaller): Promise<
     role,
   })
   if (!principal) return { ok: false, error: "Forbidden — only a broker/manager or tenancy principal can reassign contacts" }
-  return { ok: true, brokerageId, actorUserId: userId }
+  return { ok: true, brokerageId, actorUserId: userId, role }
 }
 
 export interface ReassignTarget {
@@ -155,26 +156,42 @@ export async function reassignContactAction(input: {
   const nowIso = new Date().toISOString()
 
   // ── Load + tenancy-check the contact ──
-  const { data: contact } = await svc
+  const { data: contact, error: contactErr } = await svc
     .from("contacts")
     .select("id, agent_id, brokerage_id, first_name, last_name")
     .eq("id", input.contactId)
     .eq("brokerage_id", auth.brokerageId)
     .maybeSingle()
+  if (contactErr) return { ...empty, error: "The contact could not be read, so nothing was moved." }
   if (!contact) return { ...empty, error: "Contact not found in your brokerage" }
   const fromAgentId: string | null = (contact as any).agent_id ?? null
   if (fromAgentId === input.toAgentId) return { ...empty, error: "Contact is already assigned to that agent" }
 
   // ── Validate the target agent (same rule as the bulk successor check) ──
-  const { data: target } = await svc
+  const { data: target, error: targetErr } = await svc
     .from("agents")
     .select("id, user_id, is_active")
     .eq("id", input.toAgentId)
     .eq("brokerage_id", auth.brokerageId)
     .maybeSingle()
+  if (targetErr) return { ...empty, error: "The receiving agent could not be read, so nothing was moved." }
   if (!target) return { ...empty, error: "Target agent not found in this brokerage" }
   if ((target as any).is_active === false) return { ...empty, error: "Target agent is not active" }
   const targetUserId: string | null = (target as any).user_id ?? null
+
+  // WAVE 159 (lane 159A3, audit row reassignContactAction:142 + lib/voice/broker-commands.ts): the role gate above says WHO may
+  // reassign; it never asked WHOSE contact. An office broker moved another office's client into their own office, and a team
+  // lead admitted as a tenancy principal moved another team's. Now BOTH ends are asked of the ONE reach rule
+  // (lib/auth/agent-work-oversight.ts assertOverseesAgentWork): the contact's current agent (an unassigned contact — only a
+  // tenant-wide seat) and the receiving agent. Before any write; a refused read refuses (fail closed). The voice door
+  // (voiceReassignContact) reaches this same check through the sessionless-caller overload.
+  {
+    const viewer = { userId: auth.actorUserId, brokerageId: auth.brokerageId, userType: auth.role }
+    const fromReach = await assertOverseesAgentWork(svc as never, viewer, { agentId: fromAgentId }, "contact")
+    if (!fromReach.ok) return { ...empty, error: fromReach.error }
+    const toReach = await assertOverseesAgentWork(svc as never, viewer, { agentId: input.toAgentId }, "receiving agent's book")
+    if (!toReach.ok) return { ...empty, error: toReach.error }
+  }
 
   const result: ReassignContactResult = { ...empty, ok: false }
   const refusals: string[] = []

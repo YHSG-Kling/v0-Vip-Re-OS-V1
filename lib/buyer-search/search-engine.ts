@@ -213,6 +213,8 @@ export async function loadExplanationVoice(
 export interface BuyerSearchParams {
   contactId: string
   naturalLanguageQuery: string
+  /** WAVE 159 (lane 159A0b): the SESSION tenant the caller's gate resolved — the contact read is pinned to it when given. */
+  brokerageId?: string | null
   options?: {
     limit?: number
     minScore?: number
@@ -251,12 +253,25 @@ export async function searchPropertiesCore(params: BuyerSearchParams) {
     const parsedIntent = parseNaturalLanguageQuery(naturalLanguageQuery)
 
     // 2. Fetch contact + conversation context
-    const { data: contact } = await supabase
+    // WAVE 159 (lane 159A0b, §7.1 item 12 — lib/buyer-search/search-engine.ts:255-258). The contact was read by id alone on the
+    // service client and the refusal was dropped (`.single()` with no error read: a refused read and "no such contact" were one
+    // answer, and a foreign id was searched for, its signals written, its tenant billed). Every caller already holds the tenant
+    // its gate resolved; one that passes `brokerageId` now gets the read PINNED to it — a contact of another tenant is "not
+    // found" — and a refused read is reported as one.
+    let contactQuery = supabase
       .from('contacts')
       .select('id, brokerage_id, agent_id, first_name, last_name, notes, created_at')
       .eq('id', contactId)
-      .single()
+    if (params.brokerageId !== undefined) {
+      if (!params.brokerageId) return { success: false, error: 'Contact not found' }
+      contactQuery = contactQuery.eq('brokerage_id', params.brokerageId)
+    }
+    const { data: contact, error: contactError } = await contactQuery.maybeSingle()
 
+    if (contactError) {
+      console.error('[buyer-search] contact read refused:', contactError.message)
+      return { success: false, error: 'The contact could not be read — try again in a moment.' }
+    }
     if (!contact) return { success: false, error: 'Contact not found' }
 
     // 2b. THE ONE NL criteria parser (lane 91C) fills what the word lists

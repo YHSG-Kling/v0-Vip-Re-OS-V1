@@ -78,8 +78,19 @@ async function requireAdmin(
 > {
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId || !ctx.userId) return { ok: false, error: "Unauthorized" }
+  let outOfReach: string | null = null
   if (isBrokerageFinanceAdmin({ user_type: ctx.userType })) {
-    return { ok: true, brokerageId: ctx.brokerageId, userId: ctx.userId, userType: ctx.userType }
+    // WAVE 159 (lane 159A1, rows 67–68 — report Q33 "owners tenant wide, brokers per location"): the finance roster says WHO sets
+    // agents' terms, not WHOSE. With a target named, the target agent must be inside the seat's reach (lib/auth/agent-work-oversight.ts
+    // assertOverseesAgentWork, the users.id form — the target IS a users.id): an office broker reads and sends their offices'
+    // agents' agreements, the owner every office's. A blind read refuses (fail closed). The template library (no target) is unchanged.
+    // Out of reach, the seat may still pass by the lead lane below (it leads that agent's team); otherwise the reach's own words.
+    if (!targetUserId) return { ok: true, brokerageId: ctx.brokerageId, userId: ctx.userId, userType: ctx.userType }
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOverseesAgentWork(createServiceClient(), { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, targetUserId, "agent's agreement")
+    if (reach.ok) return { ok: true, brokerageId: ctx.brokerageId, userId: ctx.userId, userType: ctx.userType }
+    if (reach.unreadable) return { ok: false, error: reach.error }
+    outOfReach = reach.error
   }
   if (targetUserId && contractType !== "independent_contractor") {
     const svc = createServiceClient()
@@ -92,7 +103,7 @@ async function requireAdmin(
       if (lead.leads) return { ok: true, brokerageId: ctx.brokerageId, userId: ctx.userId, userType: ctx.userType }
     }
   }
-  return { ok: false, error: "Forbidden" }
+  return { ok: false, error: outOfReach ?? "Forbidden" }
 }
 
 export interface CommissionFormField {

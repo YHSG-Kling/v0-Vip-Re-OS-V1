@@ -266,8 +266,21 @@ export async function authTenantAdminBrokerage(): Promise<{ brokerageId: string;
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return null
-  const { data: u } = await supabase.from("users").select("user_type, brokerage_id").eq("id", user.id).maybeSingle()
+  const { data: u, error: uErr } = await supabase.from("users").select("user_type, brokerage_id").eq("id", user.id).maybeSingle()
+  if (uErr) return null // a refused seat read refuses (fail closed) — never "admin by default"
   if (!u?.brokerage_id || !isAdminOrBroker({ user_type: u.user_type ?? "" })) return null
+  // WAVE 159 (lane 159A3, audit row authTenantAdminBrokerage:265). Both callers are TENANT-WIDE approval desks — the campaign
+  // center (lib/kernel/campaign-center.ts approveCampaignItem / approveCampaignPlay over loadCampaignCenter(brokerageId)) and
+  // the content studio (approveContentItem) — that approve ANY agent's post, email, mailer, ad, podcast or reel by id. The
+  // roster title alone admitted a team lead and a broker scoped to one office of a multi-office tenant to approve, and so
+  // release, other teams' and offices' marketing. The desk is now held to seats whose REACH is the whole tenant (the ONE rule,
+  // lib/auth/agent-work-oversight.ts resolveAgentWorkListScope kind "tenant": the owner / leadership seats, an office admin of
+  // a single-office tenant or with a leadership grant, a team lead whose team is the tenant, the compliance officer — whom owner
+  // ruling R7 names a marketing approver). A narrower seat approves through the per-artifact approver
+  // (lib/kernel/approval-authority.ts requireMarketingApprover), which asks reach. An unreadable scope refuses.
+  const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const ls = await resolveAgentWorkListScope(createServiceClient() as never, { userId: user.id, brokerageId: u.brokerage_id, userType: u.user_type ?? null })
+  if (!ls.ok || ls.scope.kind !== "tenant") return null
   return { brokerageId: u.brokerage_id, userId: user.id }
 }
 

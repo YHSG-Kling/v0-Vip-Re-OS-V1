@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import { plainLabel, STATUS_LABEL } from "@/app/components/layout/plain-label"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Activity, FileText } from "lucide-react"
@@ -98,7 +99,7 @@ export function AgentDealIntelligence({ transactions, loading }: AgentDealIntell
                 {tx.property_state && (
                   <Badge variant="outline" className="text-xs shrink-0">{tx.property_state}</Badge>
                 )}
-                <Badge variant="secondary" className="text-xs shrink-0">{tx.stage}</Badge>
+                <Badge variant="secondary" className="text-xs shrink-0">{plainLabel(STATUS_LABEL, tx.stage)}</Badge>
               </div>
 
               {/* CENTER */}

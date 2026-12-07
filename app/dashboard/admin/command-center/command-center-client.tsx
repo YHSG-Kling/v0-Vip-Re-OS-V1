@@ -10,6 +10,7 @@ import { generateStandupAudio } from "@/app/actions/standup-audio"
 import { getManagerSessionDetail } from "@/app/actions/admin/manager-evals"
 import type { CommandCenterData, CommandCenterAction, CommandCenterSession, ManagerSessionDetail } from "@/lib/kernel/command-center"
 import { MANAGERS } from "@/lib/kernel/manager-registry"
+import { plainLabel, CHANNEL_LABEL, PRIORITY_LABEL, SEVERITY_LABEL } from "@/app/components/layout/plain-label"
 import { ManagerTalkFeed } from "./manager-talk-feed"
 import { ManagerActivityFeed } from "./manager-activity-feed"
 import { CommandBar } from "./command-bar"
@@ -54,6 +55,25 @@ const QUEUE_LABEL: Record<string, string> = {
   blog:              "Blog Post",
   podcast:           "Podcast", held_send: "Held message",
 }
+// WAVE 159 (159K1, COPY-AUDIT): English for every stored value this screen shows — never the key itself.
+/** The brokerage twin's workforce classes (lib/kernel twin workforce.totals), in display order. */
+const WORKFORCE_CLASS_LABEL = {
+  strong_listing: "strong listing agents", strong_buyer: "strong buyer agents", investor: "investor specialists",
+  bilingual: "bilingual agents", luxury_specialist: "luxury agents", overwhelmed: "overwhelmed",
+  underutilized: "with room for more work", in_development: "still developing",
+} as const
+const RETENTION_TIER_LABEL: Record<string, string> = { flight_risk: "Flight risk", at_risk: "At risk", watch: "Watch", healthy: "Healthy", stable: "Stable", engaged: "Engaged" }
+const SESSION_STATUS_LABEL: Record<string, string> = { running: "Running", idle: "Idle", terminated: "Ended", error: "Error", completed: "Completed", failed: "Failed", pending: "Waiting" }
+const CRON_STATUS_LABEL: Record<string, string> = { success: "Succeeded", succeeded: "Succeeded", completed: "Completed", failed: "Failed", error: "Failed", timeout: "Timed out", running: "Running", skipped: "Skipped", never_run: "Not run yet", unknown: "Not recorded" }
+const MESSAGE_STATUS_LABEL: Record<string, string> = { pending: "Waiting", queued: "Queued", sent: "Sent", delivered: "Delivered", failed: "Failed", draft: "Draft", approved: "Approved", rejected: "Declined", held: "Held", scheduled: "Scheduled", read: "Read", bounced: "Bounced" }
+const CURRICULUM_CATEGORY_LABEL: Record<string, string> = { lead_generation: "Lead generation", listing: "Listings", listings: "Listings", buyer: "Buyers", buyers: "Buyers", negotiation: "Negotiation", compliance: "Compliance", fair_housing: "Fair housing", contracts: "Contracts", marketing: "Marketing", technology: "Technology", mindset: "Mindset", finance: "Finance", prospecting: "Prospecting", follow_up: "Follow-up", objection_handling: "Handling objections" }
+const ENTITY_LABEL: Record<string, string> = { contact: "Contact", listing: "Listing", transaction: "Transaction", lead: "Lead", agent: "Agent", team: "Team", brokerage: "Brokerage", campaign: "Campaign", open_house: "Open house", offer: "Offer", document: "Document", video: "Video", task: "Task", mission: "Mission" }
+const AUDIENCE_LABEL: Record<string, string> = { client: "Client", seller: "Seller", buyer: "Buyer", lender: "Lender", vendor: "Vendor", agent: "Agent", title: "Title company", coop_agent: "Other side's agent", lead: "Lead" }
+const TASK_CATEGORY_LABEL: Record<string, string> = { inspection: "Inspection", appraisal: "Appraisal", financing: "Financing", title: "Title", closing: "Closing", contract: "Contract", disclosure: "Disclosures", documents: "Documents", compliance: "Compliance", communication: "Communication", marketing: "Marketing", general: "General" }
+const PROPOSED_BY_LABEL: Record<string, string> = { ai_isa: "the AI ISA", ai: "the AI team", agent: "an agent", system: "the system", cron: "a scheduled job", manager: "an AI manager", broker: "the broker", user: "a person", unknown_origin: "an unknown source" }
+/** A stored value through its label map (the shell's one display vocabulary, app/components/layout/plain-label.ts). */
+const labelOf = plainLabel
+
 // Manager display labels come from the canonical registry (single source of truth) —
 // no hand-kept map to drift from MANAGERS.
 function managerLabelForKind(kind: string | null): string {
@@ -107,12 +127,13 @@ export function CommandCenterClient({
     <div className="p-6 space-y-6 max-w-6xl mx-auto">
       <header className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold">Agent Command Center</h1>
+          {/* WAVE 159 (159K1): the page's one h1 is the "What needs you right now" heading above (exceptions-first-panel). */}
+          <h2 className="text-xl font-semibold">Managers and approvals</h2>
           <p className="text-sm text-muted-foreground">
-            {scopeLabel ?? (scope === "platform" ? "Platform-wide" : "Your brokerage")} — live manager sessions + action approvals
+            {scopeLabel ?? (scope === "platform" ? "Platform-wide" : "Your brokerage")} — the AI managers&apos; live work and the approvals waiting on you
           </p>
-          <a href="/dashboard/admin/compliance-ledger" className="mt-1 inline-block text-xs text-cyan-700 underline hover:text-cyan-900">
-            ⚖️ Compliance Ledger — every outbound disposition →
+          <a href="/dashboard/admin/compliance-ledger" className="mt-1 inline-flex min-h-touch items-center text-sm text-primary underline underline-offset-2">
+            Compliance ledger: every message that went out, and why
           </a>
         </div>
         {scopeLabel && (
@@ -344,9 +365,9 @@ export function CommandCenterClient({
           <Card className="p-4 space-y-2">
             <div className="text-sm">
               {data.brokerageTwin.workforce.agents.length} agent{data.brokerageTwin.workforce.agents.length === 1 ? "" : "s"} profiled —{" "}
-              {(["strong_listing", "strong_buyer", "investor", "bilingual", "luxury_specialist", "overwhelmed", "underutilized", "in_development"] as const)
+              {(Object.keys(WORKFORCE_CLASS_LABEL) as Array<keyof typeof WORKFORCE_CLASS_LABEL>)
                 .filter((k) => (data.brokerageTwin!.workforce.totals[k] ?? 0) > 0)
-                .map((k) => `${data.brokerageTwin!.workforce.totals[k]} ${k.replace("_specialist", "").replace(/_/g, " ")}`)
+                .map((k) => `${data.brokerageTwin!.workforce.totals[k]} ${WORKFORCE_CLASS_LABEL[k]}`)
                 .join(" · ") || "no classification met its threshold yet"}
             </div>
             {data.brokerageTwin.workforce.territories.filter((t) => t.trend === "up").length > 0 && (
@@ -479,7 +500,7 @@ export function CommandCenterClient({
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-medium truncate">{a.name}</span>
-                        <Badge className={risky ? "bg-red-600 text-white" : a.tier === "watch" ? "bg-amber-500 text-white" : "bg-slate-900 text-white"}>{a.tier.replace(/_/g, " ")}</Badge>
+                        <Badge className={risky ? "bg-red-600 text-white" : a.tier === "watch" ? "bg-amber-500 text-white" : "bg-slate-900 text-white"}>{labelOf(RETENTION_TIER_LABEL, a.tier)}</Badge>
                         {a.trend && a.trend !== "stable" && (
                           <span className={"text-[11px] font-medium " + (a.trend === "declining" ? "text-red-700" : "text-green-700")}>
                             {a.trend === "declining" ? "▼ declining" : "▲ improving"}
@@ -612,7 +633,7 @@ export function CommandCenterClient({
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-sm font-medium truncate">{d.title}</span>
                   <div className="flex items-center gap-2 shrink-0">
-                    {d.category && <Badge className="bg-slate-900 text-white">{d.category.replace(/_/g, " ")}</Badge>}
+                    {d.category && <Badge className="bg-slate-900 text-white">{labelOf(CURRICULUM_CATEGORY_LABEL, d.category)}</Badge>}
                     <span className="text-xs text-muted-foreground">{d.lessonCount} lesson{d.lessonCount === 1 ? "" : "s"} · {d.quizCount} quiz</span>
                   </div>
                 </div>
@@ -747,7 +768,7 @@ export function CommandCenterClient({
                 <Badge className="bg-slate-900 text-white">{c.managerLabel}</Badge>
                 <span className="text-sm">{c.cronName}</span>
                 <Badge className={c.status === "failed" ? "bg-red-100 text-red-800" : c.status === "running" ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800"}>
-                  {c.status ?? "unknown"}
+                  {labelOf(CRON_STATUS_LABEL, c.status ?? "unknown")}
                 </Badge>
                 {c.startedAt && (
                   <span className="text-xs text-muted-foreground">{new Date(c.startedAt).toLocaleString()}</span>
@@ -867,7 +888,7 @@ function SessionRow({ session }: { session: CommandCenterSession }) {
         <div className="min-w-0">
           <div className="font-medium">{managerLabelForKind(session.agentKind)}</div>
           <div className="text-xs text-muted-foreground">
-            {session.entityType} · {session.entityId.slice(0, 8)}… · last event {timeAgo(session.lastEventAt)}
+            {labelOf(ENTITY_LABEL, session.entityType, "Record")} · last event {timeAgo(session.lastEventAt)}
           </div>
           {session.lastAgentMessage && (
             <p className="mt-1 text-xs text-muted-foreground line-clamp-2">
@@ -876,7 +897,7 @@ function SessionRow({ session }: { session: CommandCenterSession }) {
           )}
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <Badge className={SESSION_BADGE[session.status] ?? "bg-slate-100 text-slate-700"}>{session.status}</Badge>
+          <Badge className={SESSION_BADGE[session.status] ?? "bg-slate-100 text-slate-700"}>{labelOf(SESSION_STATUS_LABEL, session.status)}</Badge>
           <span className="text-xs text-muted-foreground">{open ? "▲" : "▼"}</span>
         </div>
       </button>
@@ -889,7 +910,7 @@ function SessionRow({ session }: { session: CommandCenterSession }) {
             <>
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
                 {detail.model && <span>model: <span className="font-medium text-foreground">{detail.model}</span></span>}
-                {detail.agentKind && <span>kind: {detail.agentKind}</span>}
+                {detail.agentKind && <span>manager: {managerLabelForKind(detail.agentKind)}</span>}
                 {detail.anthropicAgentId && <span>agent: {detail.anthropicAgentId.slice(0, 18)}…</span>}
                 {detail.stopReason && <span>stop reason: {detail.stopReason}</span>}
                 {detail.endedAt && <span>ended {timeAgo(detail.endedAt)}</span>}
@@ -938,9 +959,9 @@ function SessionRow({ session }: { session: CommandCenterSession }) {
                     {detail.clientMessages.map((m) => (
                       <li key={m.id} className="rounded border bg-background p-2 text-xs">
                         <div className="flex flex-wrap items-center gap-2">
-                          <Badge className="bg-slate-100 text-slate-700">{m.status ?? "proposed"}</Badge>
+                          <Badge className="bg-slate-100 text-slate-700">{labelOf(MESSAGE_STATUS_LABEL, m.status ?? "proposed")}</Badge>
                           <span className="text-muted-foreground">
-                            {m.audience ?? "client"} · {m.channel ?? "portal"}
+                            {labelOf(AUDIENCE_LABEL, m.audience ?? "client")} · {labelOf(CHANNEL_LABEL, m.channel ?? "portal")}
                           </span>
                           {m.proposedAt && <span className="text-muted-foreground">{timeAgo(m.proposedAt)}</span>}
                         </div>
@@ -1143,7 +1164,7 @@ function PredictiveTouchPreview({ input }: { input: Record<string, unknown> }) {
     <div className="mt-3 rounded-md border bg-muted/30 p-3 space-y-1">
       <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
         <span>Review before it reaches the homeowner</span>
-        <Badge className="bg-teal-100 text-teal-800">{String(input.channel ?? "outreach")} · PLS {String(input.pls_score ?? "?")}</Badge>
+        <Badge className="bg-teal-100 text-teal-800">{labelOf(CHANNEL_LABEL, typeof input.channel === "string" ? input.channel : null, "Outreach")} · likely-to-sell score {String(input.pls_score ?? "not scored")}</Badge>
       </div>
       {!!subject && <div className="text-sm font-medium">{subject}</div>}
       {!!body ? <p className="text-sm whitespace-pre-wrap">{body}</p> : <p className="text-xs text-muted-foreground italic">Message is AI-drafted at send time; approving queues it (compliance-checked before it goes out).</p>}
@@ -1156,7 +1177,7 @@ function TransactionTaskPreview({ input }: { input: Record<string, unknown> }) {
     <div className="mt-3 rounded-md border bg-muted/30 p-3 space-y-1">
       <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
         <span>At-risk on a transaction</span>
-        {!!input.severity && <Badge className="bg-red-100 text-red-800">{String(input.severity)}</Badge>}
+        {!!input.severity && <Badge className="bg-red-100 text-red-800">{labelOf(SEVERITY_LABEL, String(input.severity))}</Badge>}
       </div>
       {!!input.headline && <div className="text-sm font-medium">{String(input.headline)}</div>}
       {!!input.detail && <p className="text-sm whitespace-pre-wrap">{String(input.detail)}</p>}
@@ -1174,7 +1195,7 @@ function FollowupPreview({ input }: { input: Record<string, unknown> }) {
     <div className="mt-3 rounded-md border bg-muted/30 p-3 space-y-1">
       <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
         <span>Scheduled follow-up</span>
-        {!!input.priority && <Badge className="bg-cyan-100 text-cyan-800">{String(input.priority)}</Badge>}
+        {!!input.priority && <Badge className="bg-cyan-100 text-cyan-800">{labelOf(PRIORITY_LABEL, String(input.priority))}</Badge>}
       </div>
       {!!input.title && <div className="text-sm font-medium">{String(input.title)}</div>}
       {!!input.description && <p className="text-sm whitespace-pre-wrap">{String(input.description)}</p>}
@@ -1188,13 +1209,13 @@ function SmartTaskPreview({ input }: { input: Record<string, unknown> }) {
     <div className="mt-3 rounded-md border bg-muted/30 p-3 space-y-1">
       <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
         <span>Open deal to-do</span>
-        {!!input.priority && <Badge className="bg-red-50 text-red-700">{String(input.priority)}</Badge>}
+        {!!input.priority && <Badge className="bg-red-50 text-red-700">{labelOf(PRIORITY_LABEL, String(input.priority))}</Badge>}
         {!!input.ai_generated && <Badge className="bg-purple-100 text-purple-800">AI-suggested</Badge>}
       </div>
       {!!input.title && <div className="text-sm font-medium">{String(input.title)}</div>}
       {!!input.description && <p className="text-sm whitespace-pre-wrap">{String(input.description)}</p>}
       <div className="text-[11px] text-muted-foreground">
-        {!!input.category && <>{String(input.category)} · </>}
+        {!!input.category && <>{labelOf(TASK_CATEGORY_LABEL, String(input.category))} · </>}
         {!!input.assigned_to && <>Assigned: {String(input.assigned_to)} · </>}
         {!!input.due_date && <>Due {new Date(String(input.due_date)).toLocaleDateString()}</>}
       </div>
@@ -1269,7 +1290,7 @@ function ActionRow({ action, onResolved }: { action: CommandCenterAction; onReso
   const actionTypeLabel =
     action.actionType === "approve_prelisting_delivery"
       ? (action.actionInput.audience === "buyer" ? "Release buyer-consultation deck" : "Release pre-listing presentation")
-      : action.actionType.replace(/_/g, " ")
+      : labelOf({}, action.actionType)
 
   function run(kind: "approve" | "reject") {
     setError(null)
@@ -1338,7 +1359,7 @@ function ActionRow({ action, onResolved }: { action: CommandCenterAction; onReso
                     <div className="space-y-1">
                       <div className="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">
                         {sessionDetail.model && <span>model: <span className="font-medium text-foreground">{sessionDetail.model}</span></span>}
-                        {sessionDetail.agentKind && <span>kind: {sessionDetail.agentKind}</span>}
+                        {sessionDetail.agentKind && <span>manager: {managerLabelForKind(sessionDetail.agentKind)}</span>}
                         {sessionDetail.stopReason && <span>stop reason: {sessionDetail.stopReason}</span>}
                       </div>
                       {sessionDetail.lastAgentMessage && (
@@ -1367,7 +1388,7 @@ function ActionRow({ action, onResolved }: { action: CommandCenterAction; onReso
               <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
                 <span>Review/edit before it reaches the {String(action.actionInput.audience ?? "client")}</span>
                 <Badge className="bg-indigo-100 text-indigo-800">{String(action.actionInput.audience ?? "client")}</Badge>
-                <Badge className="bg-slate-100 text-slate-700">via {String(action.actionInput.channel ?? "portal").replace("_", " ")}</Badge>
+                <Badge className="bg-slate-100 text-slate-700">via {labelOf(CHANNEL_LABEL, String(action.actionInput.channel ?? "portal")).toLowerCase()}</Badge>
               </div>
               {!!action.actionInput.subject && <div className="text-sm font-medium">{String(action.actionInput.subject)}</div>}
               <textarea className="w-full text-sm rounded border p-2 min-h-[120px] bg-white" value={editedBody} onChange={(e) => setEditedBody(e.target.value)} />
@@ -1441,7 +1462,7 @@ function HeldSendPreview({ input, expired, editedBody, onEdit }: { input: Record
     <div className={`mt-3 rounded-md border p-3 space-y-2 ${expired ? "border-amber-300 bg-amber-50" : "bg-muted/30"}`}>
       <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground flex-wrap">
         <span>{expired ? "Expired unreviewed — NOT sent. Re-draft it against the current conversation, or dismiss it" : "Held before sending — approve to send it as written"}</span>
-        <Badge className="bg-slate-100 text-slate-700">via {String(input.channel ?? "message")}</Badge>
+        <Badge className="bg-slate-100 text-slate-700">via {labelOf(CHANNEL_LABEL, typeof input.channel === "string" ? input.channel : null, "message")}</Badge>
         {!!input.to && <Badge className="bg-slate-100 text-slate-700">to {String(input.to)}</Badge>}
         {expiresAt && <Badge className={expired ? "bg-amber-100 text-amber-900" : "bg-slate-100 text-slate-700"}>{expired ? "expired" : "expires"} {expiresAt.slice(0, 10)}{windowDays ? ` · ${windowDays}-day window` : ""}</Badge>}
       </div>
@@ -1449,7 +1470,7 @@ function HeldSendPreview({ input, expired, editedBody, onEdit }: { input: Record
       {expired
         ? <textarea className="w-full text-sm rounded border p-2 min-h-[100px] bg-white" value={editedBody} onChange={(e) => onEdit(e.target.value)} aria-label="Re-draft the message before re-queuing it" />
         : <p className="text-sm whitespace-pre-wrap">{String(input.body ?? "")}</p>}
-      <div className="text-[11px] text-muted-foreground">Proposed by: {String(input.proposed_by ?? "unknown origin").replace(/_/g, " ")}{input.repairs ? " · re-drafted from an expired message" : ""}</div>
+      <div className="text-[11px] text-muted-foreground">Proposed by: {labelOf(PROPOSED_BY_LABEL, typeof input.proposed_by === "string" ? input.proposed_by : null, "an unknown source")}{input.repairs ? " · re-drafted from an expired message" : ""}</div>
     </div>
   )
 }

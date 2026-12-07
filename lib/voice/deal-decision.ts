@@ -100,6 +100,8 @@ async function resolveActor(svc: Svc, input: VoiceAcceptOfferInput): Promise<{
     .eq("id", input.actorUserId)
     .maybeSingle()
   if (!userRow) return { error: "Acting user not found" }
+  // Wave 159 lane A2: the acting user must sit in the session's brokerage (the row was read by id alone).
+  if ((userRow as { brokerage_id?: string | null }).brokerage_id !== input.brokerageId) return { error: "Your account isn't in this brokerage." }
   // §4 FAIL CLOSED, not `?? "agent"`. An unresolvable role must never be graded
   // as a producing agent's — the same defaulting lib/identity/get-agent-context.ts
   // dropped this wave. Measured live: zero users rows carry a NULL user_type, so
@@ -146,6 +148,19 @@ async function resolveActor(svc: Svc, input: VoiceAcceptOfferInput): Promise<{
     }
   }
   return { userType, agentScopeId }
+}
+
+/**
+ * Wave 159 lane A2: only user_type 'agent' was self-scoped; every roster seat (a team lead, a broker of another office) could
+ * decide ANY offer of the tenant by voice. A roster seat must be inside the ONE oversight rule over the offer's agent
+ * (lib/auth/agent-work-oversight.ts — office-aware for a broker, team-bound for a team lead, tenant-wide for the owner), asked
+ * after the offer is resolved and BEFORE the kernel transition. Returns the spoken refusal, or null.
+ */
+async function rosterReachOverOffer(svc: Svc, input: { brokerageId: string; actorUserId: string }, actor: { userType: string; agentScopeId: string | null }, offer: { agent_id?: string | null }): Promise<string | null> {
+  if (actor.agentScopeId) return null
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertOverseesAgentWork(svc as any, { userId: input.actorUserId, brokerageId: input.brokerageId, userType: actor.userType }, { agentId: offer.agent_id ?? null }, "offer")
+  return reach.ok ? null : reach.error
 }
 
 /** Load decision-ready inbound offers (same shape the guard accepts) for name/address matching. */
@@ -289,6 +304,8 @@ export async function voiceAcceptOffer(
   // ── Guard — the approvals-queue rule set, same order ──
   const refusal = offerDecisionGuardReason(offer, { brokerageId: input.brokerageId, agentScopeId: actor.agentScopeId })
   if (refusal) return { ok: false, spoken: refusal }
+  const outOfReach = await rosterReachOverOffer(svc, input, actor, offer)
+  if (outOfReach) return { ok: false, spoken: outOfReach }
 
   // ── SAME kernel transition as the compliance-bridge click ──
   const { acceptOfferConditionally } = await import("@/lib/kernel/transactions")
@@ -411,6 +428,8 @@ export async function voiceRejectOffer(
   // ── Guard — the approvals-queue rule set, same order as accept ──
   const refusal = offerDecisionGuardReason(offer, { brokerageId: input.brokerageId, agentScopeId: actor.agentScopeId })
   if (refusal) return { ok: false, spoken: refusal }
+  const outOfReach = await rosterReachOverOffer(svc, input, actor, offer)
+  if (outOfReach) return { ok: false, spoken: outOfReach }
 
   // ── SAME kernel transition as the click (injected service client) ──
   const { rejectOffer } = await import("@/lib/kernel/offers")
@@ -469,6 +488,8 @@ export async function voiceCounterOffer(
   //    an inbound, still-open, non-counter offer — same rule set as accept) ──
   const refusal = offerDecisionGuardReason(offer, { brokerageId: input.brokerageId, agentScopeId: actor.agentScopeId })
   if (refusal) return { ok: false, spoken: refusal }
+  const outOfReach = await rosterReachOverOffer(svc, input, actor, offer)
+  if (outOfReach) return { ok: false, spoken: outOfReach }
 
   // ── SAME kernel transition as the click (injected service client) ──
   const { issueCounterOffer } = await import("@/lib/kernel/offers")
@@ -555,6 +576,8 @@ export async function voiceWithdrawOffer(
 
   const refusal = withdrawGuardReason(offer, { brokerageId: input.brokerageId, agentScopeId: actor.agentScopeId })
   if (refusal) return { ok: false, spoken: refusal }
+  const outOfReach = await rosterReachOverOffer(svc, input, actor, offer)
+  if (outOfReach) return { ok: false, spoken: outOfReach }
 
   // ── SAME kernel transition as the click (injected service client) ──
   const { withdrawOffer } = await import("@/lib/kernel/offers")

@@ -127,14 +127,21 @@ export async function requireActiveBBA(params: {
 // another tenant's agreement is simply "not found"). The PARTIES (the buyer) have no self-service cancel door in the product; a
 // buyer's withdrawal reaches the agreement through its agent or the brokerage. Fails CLOSED on any refused read.
 
-type CancelFacts = { sameTenantRowFound: boolean; isAgreementAgent: boolean; userType: string | null; leadsAgreementAgentsTeam: boolean }
+// WAVE 159 (lane 159A3, audit row decideBuyerAgreementCancelAuthority:143): the brokerage-oversight arm asked the seat's TITLE
+// only, so a broker scoped to ONE office of a multi-office tenant voided agreements held by agents of every other office. It is
+// now held to the owner's per-location rule (2026-12-03, "brokers should be per location" — the same rule the deal desk applies,
+// lib/auth/deal-work-ownership.ts adminOutOfOfficeScope): the oversight seat must ALSO reach the agreement's agent through the ONE
+// reach rule (lib/auth/agent-work-oversight.ts assertOverseesAgentWork — a single-office tenant or a leadership grant is
+// tenant-wide, exactly as before). The fact is `oversightOutOfOfficeScope`; omitted = in scope (the pure proofs' callers).
+type CancelFacts = { sameTenantRowFound: boolean; isAgreementAgent: boolean; userType: string | null; leadsAgreementAgentsTeam: boolean; oversightOutOfOfficeScope?: boolean }
 type CancelDecision = { ok: true; basis: "agreement_agent" | "brokerage_oversight" | "team_lead_of_agent" } | { ok: false; error: string }
 
 /** PURE. The decision from the facts. */
 export function buyerAgreementCancelDecision(f: CancelFacts, oversight: ReadonlySet<string>): CancelDecision {
   if (!f.sameTenantRowFound) return { ok: false, error: "Agreement not found" }
   if (f.isAgreementAgent) return { ok: true, basis: "agreement_agent" }
-  if (oversight.has(String(f.userType ?? "").toLowerCase())) return { ok: true, basis: "brokerage_oversight" }
+  if (oversight.has(String(f.userType ?? "").toLowerCase()) && !f.oversightOutOfOfficeScope) return { ok: true, basis: "brokerage_oversight" }
+  if (oversight.has(String(f.userType ?? "").toLowerCase())) return { ok: false, error: "This buyer's agreement belongs to an office outside your assignment. That office's broker or the tenant owner can cancel it." }
   if (f.leadsAgreementAgentsTeam) return { ok: true, basis: "team_lead_of_agent" }
   return { ok: false, error: "This buyer's agreement belongs to another agent. Only that agent, their team lead or the brokerage can cancel it." }
 }
@@ -158,7 +165,15 @@ export async function decideBuyerAgreementCancelAuthority(
     if (!l.ok) return { ok: false, error: `Could not confirm your team: ${l.error}` }
     leads = l.leads
   }
-  return buyerAgreementCancelDecision({ sameTenantRowFound: !!row, isAgreementAgent, userType: p.userType, leadsAgreementAgentsTeam: leads }, oversight)
+  // The per-location fact for an oversight seat (see CancelFacts above). A refused read refuses (fail closed).
+  let oversightOutOfOfficeScope = false
+  if (row && !isAgreementAgent && oversight.has(String(p.userType ?? "").toLowerCase())) {
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOverseesAgentWork(svc as never, { userId: p.userId, brokerageId: p.brokerageId, userType: p.userType }, { agentId: agreementAgent }, "agreement")
+    if (!reach.ok && reach.unreadable) return { ok: false, error: `Could not confirm your office oversight: ${reach.error}` }
+    oversightOutOfOfficeScope = !reach.ok
+  }
+  return buyerAgreementCancelDecision({ sameTenantRowFound: !!row, isAgreementAgent, userType: p.userType, leadsAgreementAgentsTeam: leads, oversightOutOfOfficeScope }, oversight)
 }
 
 // ═══ THE BUYER (A PARTY) ASKS TO CANCEL — A REQUEST, NOT A ONE-CLICK VOID (wave 157, 157R.1 — D10 round 2) ═══════════════

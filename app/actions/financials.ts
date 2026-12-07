@@ -921,24 +921,46 @@ export async function logScopedExpense(input: {
       if (!targetAgent || (targetAgent.brokerage_id as string | null) !== ctx.brokerageId) {
         return { success: false, error: "agent_not_in_brokerage" }
       }
+      // WAVE 159 (lane 159A1 — reach audit row app/actions/financials.ts logScopedExpense, Q33): the finance roster is a list of
+      // user types, not a reach — an office-1 finance admin booked costs onto office-2 agents' ledgers. The agent must be inside
+      // the seat's reach (lane 159A0's one rule: the tenant owner tenant-wide, an office broker their offices).
+      const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+      const reach = await assertOverseesAgentWork(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { agentId: targetAgent.id as string }, "agent's ledger")
+      if (!reach.ok) return { success: false, error: "forbidden_agent_scope", message: reach.error }
       agentId = targetAgent.id as string
     }
     if (!agentId) return { success: false, error: "no_agent_context" }
     row.agent_id = agentId
   } else if (input.scope === "team") {
-    // Team leads log against their own team; brokers/admins may pick any team
-    // in the tenant. Always verify the team belongs to this brokerage.
+    // Team leads log against the teams they LEAD; finance admins against the teams inside their reach (the tenant owner any
+    // team, an office broker their offices' teams); an agent against their own team. Always verify the team belongs to this
+    // brokerage.
+    // WAVE 159 (lane 159A1 — reach audit §7.2 "a team lead can book an expense onto any team's books; the comment beside it
+    // says the opposite"): the comment above was the rule and the code admitted every team_lead on every team of the tenant,
+    // and every finance admin on every office's teams. The team now has to be inside the seat's reach — lane 159A0's one rule
+    // (resolveAgentWorkListScope + agentWorkInListScope, judged by the team's own team / office). Every read's error is read:
+    // a refused read refuses the write (CLAUDE.md §3), never "no team".
     let teamId = input.teamId ?? null
     if (!teamId) {
-      const { data: u } = await svc.from("users").select("team_id").eq("id", ctx.userId).maybeSingle()
+      const { data: u, error: uErr } = await svc.from("users").select("team_id").eq("id", ctx.userId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+      if (uErr) return { success: false, error: "books_authority_unavailable", message: "We could not confirm your team right now, so nothing was recorded." }
       teamId = (u?.team_id as string | null) ?? null
     }
     if (!teamId) return { success: false, error: "no_team_context" }
-    const { data: team } = await svc.from("teams").select("id, brokerage_id").eq("id", teamId).maybeSingle()
+    const { data: team, error: teamErr } = await svc.from("teams").select("id, brokerage_id").eq("id", teamId).maybeSingle()
+    if (teamErr) return { success: false, error: "books_authority_unavailable", message: "We could not confirm that team right now, so nothing was recorded." }
     if (!team || (team.brokerage_id as string) !== ctx.brokerageId) return { success: false, error: "team_not_in_brokerage" }
-    if (!isFinanceAdmin(ctx.userType) && ctx.userType !== "team_lead") {
+    if (isFinanceAdmin(ctx.userType) || ctx.userType === "team_lead" || ctx.userType === "team_leader") {
+      const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+      const reach = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+      if (!reach.ok) return { success: false, error: "books_authority_unavailable", message: reach.error }
+      if (!reach.scope.canWrite || !agentWorkInListScope(reach.scope, { brokerageId: ctx.brokerageId, teamId })) {
+        return { success: false, error: "forbidden_team_scope", message: "You can record expenses only for a team you lead or a team in an office you manage." }
+      }
+    } else {
       // Non-lead agents may still log against THEIR OWN team (split dues etc.).
-      const { data: self } = await svc.from("users").select("team_id").eq("id", ctx.userId).maybeSingle()
+      const { data: self, error: selfErr } = await svc.from("users").select("team_id").eq("id", ctx.userId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+      if (selfErr) return { success: false, error: "books_authority_unavailable", message: "We could not confirm your team right now, so nothing was recorded." }
       if ((self?.team_id as string | null) !== teamId) return { success: false, error: "forbidden_team_scope" }
     }
     row.team_id = teamId

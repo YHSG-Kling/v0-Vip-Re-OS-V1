@@ -231,8 +231,25 @@ async function holdCdaForChangedStatement(
  * attach) calls this with the document ROW's id. The tenant, the deal and the document type are read from that row — never from the
  * caller — so another tenant's upload can only ever reach that tenant's own CDA, and an unrelated document type holds nothing.
  */
-export async function holdCdaForStatementDocument(db: Db, input: { documentId: string; source: string; actedBy: string | null }): Promise<{ ok: true; outcome: StatementHoldOutcome | "no_document"; cdaId: string | null } | { ok: false; error: string }> {
-  const { data, error } = await db.from("transaction_documents").select("id, brokerage_id, transaction_id, doc_type").eq("id", input.documentId).maybeSingle()
+export async function holdCdaForStatementDocument(
+  db: Db,
+  input: {
+    documentId: string; source: string; actedBy: string | null
+    /** WAVE 159 (lane 159A0b, §7.1 item 2 — cross-tenant payout hold). A door that takes the document id from a REQUEST names
+     *  the session tenant (and the deal its desk admitted) here, and the document is read only inside them. Without it, the CDA
+     *  desk's final-statement attach (app/actions/cda-portal.ts uploadFinalCdAction) passed a body `documentId` that this read
+     *  by id alone — an admitted desk on its own deal could name ANOTHER tenant's settlement document and hold that tenant's
+     *  payouts (and file a re-verification task and notice into its books). A document outside the scope holds nothing. */
+    scope?: { brokerageId: string; transactionId?: string | null }
+  },
+): Promise<{ ok: true; outcome: StatementHoldOutcome | "no_document"; cdaId: string | null } | { ok: false; error: string }> {
+  if (input.scope && !input.scope.brokerageId) return { ok: false, error: "no_session_tenant" }
+  let q = db.from("transaction_documents").select("id, brokerage_id, transaction_id, doc_type").eq("id", input.documentId)
+  if (input.scope) {
+    q = q.eq("brokerage_id", input.scope.brokerageId)
+    if (input.scope.transactionId) q = q.eq("transaction_id", input.scope.transactionId)
+  }
+  const { data, error } = await q.maybeSingle()
   if (error) return { ok: false, error: `document_read_refused: ${error.message}` }
   const d = data as { id: string; brokerage_id: string | null; transaction_id: string | null; doc_type: string | null } | null
   if (!d?.brokerage_id || !d.transaction_id) return { ok: true, outcome: "no_document", cdaId: null }

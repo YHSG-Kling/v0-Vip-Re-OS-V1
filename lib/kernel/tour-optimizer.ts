@@ -515,16 +515,18 @@ export async function optimizeTourRoute(
     .eq("id", tourId), { table: "tours", flow: "tours_write", reason: "drive-time total / idempotency stamp; recomputed on the next optimize" })
 
   // Persist the route to showing_routes (the table that exists for exactly this).
-  // agent_id on showing_routes FKs agents.id; tours.agent_id is the agent's users.id, so
-  // resolve the agents row. If we can't, we still optimized tour_stops + tours — the
-  // showing_routes row is the audit trail, best-effort.
+  // agent_id on showing_routes FKs agents.id, and so does tours.agent_id (scripts/schema-fk-map.ts: tours.agent_id →
+  // agents). Wave 159: this used to look the agents row up BY user_id with the tour's agents.id — two disjoint id
+  // spaces (CLAUDE.md §3), so it never matched and the route row was never written. Confirm the agents row is in the
+  // tour's tenant, by its own id. If we can't, we still optimized tour_stops + tours — the showing_routes row is the
+  // audit trail, best-effort.
   let routeId: string | undefined
   let agentRowId: string | null = null
   if ((tour as any).agent_id) {
     const { data: agentRow } = await supabase
       .from("agents")
       .select("id")
-      .eq("user_id", (tour as any).agent_id)
+      .eq("id", (tour as any).agent_id)
       .eq("brokerage_id", (tour as any).brokerage_id)
       .maybeSingle()
     agentRowId = (agentRow as any)?.id ?? null

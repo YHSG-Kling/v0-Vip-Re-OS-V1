@@ -573,16 +573,30 @@ export async function emitClientFriendlyUpdate(params: {
   if (!gate.ok) return { success: false, error: gate.error }
   // The recipient must be a contact of the SAME tenant — a body-supplied contact id
   // from another brokerage would otherwise receive this brokerage's client update.
+  // WAVE 159 (lane A2): and a client of THIS deal. The desk above gates the deal (office-aware); a tenant-only contact pin let
+  // a seat with reach over deal X address the update about deal X to any contact of the tenant — another office's client
+  // included. Both callers pass the deal's own contact (transaction.contact_id); the deal's buyer / seller contacts are the
+  // other parties a client update may reach. The update is attributed to the deal's agent, not to a body-supplied agent id.
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const { data: deal, error: dealErr } = await svc
+    .from("transactions").select("id, agent_id, contact_id, buyer_contact_id, seller_contact_id")
+    .eq("id", params.transactionId).eq("brokerage_id", gate.brokerageId).maybeSingle()
+  if (dealErr) return { success: false, error: `Could not read the deal: ${dealErr.message}` }
+  if (!deal) return { success: false, error: "Transaction not found in your brokerage" }
+  const dealContacts = [deal.contact_id, deal.buyer_contact_id, deal.seller_contact_id].filter((x): x is string => typeof x === "string" && x.length > 0)
+  if (!dealContacts.includes(params.contactId)) {
+    return { success: false, error: "A client update goes to this deal's own client. That contact is not on this deal." }
+  }
   {
-    const { createServiceClient } = await import("@/lib/supabase/service")
-    const { data: c, error: cErr } = await createServiceClient()
+    const { data: c, error: cErr } = await svc
       .from("contacts").select("id").eq("id", params.contactId).eq("brokerage_id", gate.brokerageId).maybeSingle()
     if (cErr) return { success: false, error: `Could not verify the contact: ${cErr.message}` }
     if (!c) return { success: false, error: "Contact not found" }
   }
 
   const { emitClientFriendlyUpdateCommand } = await import("@/lib/kernel/transactions")
-  return emitClientFriendlyUpdateCommand({ ...params, brokerageId: gate.brokerageId })
+  return emitClientFriendlyUpdateCommand({ ...params, agentId: (deal.agent_id as string | null) ?? params.agentId, brokerageId: gate.brokerageId })
 }
 
 // TOMBSTONE (wave 155, lane 155R28 — §1 case 2) RETIRED updateChecklistItem → SURVIVOR app/actions/ai-closing-workflow.ts:275 completeChecklistItem · CALLED BY app/crm/components/closing-workflow-tab.tsx:204 completeChecklistItem
