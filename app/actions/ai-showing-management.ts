@@ -132,14 +132,35 @@ export async function updateTour(tourId: string, updates: any) {
     if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false, error: "Unauthorized" }
     const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
     return await ledgerSessionAction({ brokerageId: ctx.brokerageId, action: "showing.tour.update", actor: { type: "user", userId: ctx.userId, agentId: ctx.agentId ?? null }, subject: { type: "tour", id: isValidUUID(tourId) ? tourId : null, ref: isValidUUID(tourId) ? null : "tour" }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
+    // WAVE 159 (lane 159F2 — R2E-12): `{ ...updates }` was spread into the row, so a caller mass-assigned agent_id or brokerage_id
+    // (inside the tours RLS) and edited any colleague's tour. Only the tour's own working fields are written, the tour must be in
+    // the SESSION tenant and inside the ONE reach rule over its agent, and the write is pinned and counted (CLAUDE.md §3).
+    if (!isValidUUID(tourId)) return { success: false, error: "Invalid tour ID" }
+    const TOUR_EDITABLE: readonly string[] = ["status", "notes", "tour_date", "start_time", "start_address", "scheduled_at"]
+    const patch: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries((updates ?? {}) as Record<string, unknown>)) {
+      if (!TOUR_EDITABLE.includes(k)) return { success: false, error: "That change can't be made here — a tour's agent, buyer and brokerage are not edited from the tour panel." }
+      patch[k] = v
+    }
+    if (Object.keys(patch).length === 0) return { success: false, error: "Nothing to change." }
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const tourSvc = createServiceClient()
+    const { data: tourRow, error: tourReadErr } = await tourSvc.from("tours").select("id, agent_id").eq("id", tourId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    if (tourReadErr) return { success: false, error: "This tour could not be read — nothing was changed." }
+    if (!tourRow) return { success: false, error: "Tour not found in your brokerage" }
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const tourReach = await assertOverseesAgentWork(tourSvc, { userId: ctx.userId ?? "", brokerageId: ctx.brokerageId, userType: ctx.userType }, { agentId: (tourRow as { agent_id?: string | null }).agent_id ?? null }, "tour", { act: "deal" })
+    if (!tourReach.ok) return { success: false, error: tourReach.error }
     const { data, error } = await supabase
       .from("tours")
-      .update({ ...updates, updated_at: new Date().toISOString() })
+      .update({ ...patch, updated_at: new Date().toISOString() })
       .eq("id", tourId)
+      .eq("brokerage_id", ctx.brokerageId)
       .select()
-      .single()
+      .maybeSingle()
 
     if (error) throw error
+    if (!data) return { success: false, error: "The tour was not changed — it may have been removed or changed since you opened it." }
     revalidatePath("/dashboard")
     return { success: true, tour: data }
     })

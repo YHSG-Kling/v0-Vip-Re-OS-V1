@@ -79,26 +79,42 @@ function computeSyncHash(event: CalendarEventForHash): string {
 // requireUserRowContext (imported above as `requireUserContext`) — §1/§6
 // SAME BODY census round 3, 2026-09-09.
 
+/**
+ * WAVE 159 (lane 159F2 — R2E-11). A connected calendar is its OWNER'S. This admitted any roster seat (a team lead, an office
+ * broker, a compliance officer) for ANY account of the tenant, and the push then wrote a tenant event onto another agent's real
+ * Google / Outlook calendar with that owner's OAuth credential, and the pull read the owner's provider calendar. Now:
+ *   · "sync" (push, pull — the provider is called with the owner's credential): the account's owner ONLY. A broker or assistant
+ *     acting on someone else's calendar is a delegation the owner has not ruled on (OWNER-HELD) — refused meanwhile.
+ *   · "view" (the account's sync mappings and logs — no provider call): the owner, or a seat whose reach covers the owner's work
+ *     (lib/auth/agent-work-oversight.ts assertOverseesAgentWork, the users.id form — their team lead, their office's broker,
+ *     the tenant owner, compliance review). Another seat may SEE that a calendar is connected; it may not drive it.
+ * The account is read inside the SESSION tenant; a refused read refuses (fail closed, CLAUDE.md §3/§4); refusals are English.
+ */
 async function assertCanAccessAccount(params: {
   supabase: Awaited<ReturnType<typeof createClient>>
   userType: string
   userId: string
   accountId: string
+  brokerageId: string
+  intent: "sync" | "view"
 }): Promise<void> {
-  if (params.userType === "agent") {
-    const { data: account } = await params.supabase
-      .from("calendar_provider_accounts")
-      .select("user_id")
-      .eq("id", params.accountId)
-      .single()
-    if (!account || account.user_id !== params.userId) {
-      throw new Error("Forbidden: cannot access other agents' accounts")
-    }
-    return
+  const { data: account, error } = await params.supabase
+    .from("calendar_provider_accounts")
+    .select("user_id")
+    .eq("id", params.accountId)
+    .eq("brokerage_id", params.brokerageId)
+    .maybeSingle()
+  if (error) throw new Error("This calendar account could not be read — nothing was synced. Try again in a moment.")
+  if (!account) throw new Error("This calendar account is not connected in your brokerage.")
+  const ownerUserId = (account as { user_id?: string | null }).user_id ?? null
+  if (ownerUserId && ownerUserId === params.userId) return
+  if (params.intent === "sync") {
+    throw new Error("Forbidden: only the person who connected this calendar can sync events to or from it.")
   }
-  if (!isAdminOrBroker({ user_type: params.userType })) {
-    throw new Error("Forbidden: insufficient permissions")
-  }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertOverseesAgentWork(createServiceClient(), { userId: params.userId, brokerageId: params.brokerageId, userType: params.userType }, ownerUserId, "calendar")
+  if (!reach.ok) throw new Error(`Forbidden: ${reach.error}`)
 }
 
 // ─── THE ADAPTER SEAM ─────────────────────────────────────────────────────────
@@ -186,7 +202,7 @@ export async function pushCalendarEventToProvider(params: {
     supabase,
     userType,
     userId: params.userId,
-    accountId: params.providerAccountId,
+    accountId: params.providerAccountId, brokerageId, intent: "sync",
   })
 
   // Load calendar event — brokerage-scoped
@@ -199,6 +215,16 @@ export async function pushCalendarEventToProvider(params: {
 
   if (eventError || !calendarEvent) {
     throw new Error(`Calendar event not found: ${eventError?.message ?? "no data"}`)
+  }
+  // WAVE 159 (lane 159F2 — R2E-11): the owner pushes onto THEIR calendar only events they may see — their own, or (for a team
+  // lead / broker / owner who connected their own calendar) work their reach covers. A colleague's appointment is not copied onto
+  // an agent's personal calendar. A refused read refuses.
+  {
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const eventOwner = ((calendarEvent as { agent_user_id?: string | null }).agent_user_id) ?? null
+    const reach = await assertOverseesAgentWork(createServiceClient(), { userId: params.userId, brokerageId, userType }, eventOwner, "calendar event")
+    if (!reach.ok) throw new Error(`Forbidden: ${reach.error}`)
   }
 
   const syncHash = computeSyncHash(calendarEvent as CalendarEventForHash)
@@ -380,7 +406,7 @@ export async function pullCalendarEventsFromProvider(params: {
     supabase,
     userType,
     userId: params.userId,
-    accountId: params.providerAccountId,
+    accountId: params.providerAccountId, brokerageId, intent: "sync",
   })
 
   const startedAt = new Date().toISOString()
@@ -468,7 +494,7 @@ export async function listSyncMappings(params: {
     supabase,
     userType,
     userId: params.userId,
-    accountId: params.providerAccountId,
+    accountId: params.providerAccountId, brokerageId, intent: "view",
   })
 
   const { data, error } = await supabase
@@ -499,7 +525,7 @@ export async function listSyncLogs(params: {
     supabase,
     userType,
     userId: params.userId,
-    accountId: params.providerAccountId,
+    accountId: params.providerAccountId, brokerageId, intent: "view",
   })
 
   const { data, error } = await supabase

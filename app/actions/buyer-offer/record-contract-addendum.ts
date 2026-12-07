@@ -120,7 +120,7 @@ export async function recordContractAddendum(params: {
       rootAgentId = (root as { agent_id?: string | null } | null)?.agent_id ?? null
     }
     const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
-    const reach = await assertOverseesAgentWork(svc, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType }, { agentId: rootAgentId }, "contract")
+    const reach = await assertOverseesAgentWork(svc, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType }, { agentId: rootAgentId }, "contract", { act: "deal" }) // 159F2 R2A-06: recording a contract is a party act
     if (!reach.ok) return { success: false, error: reach.error }
   }
 

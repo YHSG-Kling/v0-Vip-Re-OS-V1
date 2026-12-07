@@ -626,7 +626,7 @@ export async function createShowing(params: {
 // app/actions/seller-showings.ts (:382 approveShowingRequest, :543 suggestAlternativeTime, :596 denyShowingRequest, :646
 // markShowingCompleted — called by app/components/dashboard/listings/showings/showing-requests-panel.tsx:83/101/120 and
 // confirmed-showings-list.tsx:130) and cancelShowing below (confirmed-showings-list.tsx:26). Survivor named for the census:
-// app/actions/seller-showings.ts:543 suggestAlternativeTime. Nothing merged: a free-form patch is the defect, not a capability.
+// app/actions/seller-showings.ts:588 suggestAlternativeTime. Nothing merged: a free-form patch is the defect, not a capability.
 
 /**
  * Cancel a showing request (the `cancelled` verb of the request lifecycle —
