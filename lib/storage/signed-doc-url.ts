@@ -768,3 +768,55 @@ async function openForSession(deps: DocumentDoorDeps, ref: DocumentRef | null, a
   }
   return NOT_AVAILABLE
 }
+
+// ── WAVE 159 (159V): THE VIDEO PLAYER GRANT ──────────────────────────────────────────────────────────────────────────────────
+// The owner: "videos get playable links and thumbnails for e-mails/texts". A storage link (even the door's) opens a bare file;
+// an e-mail or a text needs a PAGE — a player with the transcript beside it, captions and a plain-language expiry — reachable
+// by a person with no account. The page is app/v/[slug]/page.tsx `/v/watch?g=…`, and this is its grant: the SAME sealed
+// envelope and secret as the document share grant above (encryptSecret, AES-256-GCM, rotation-aware), the same fail-closed
+// mint, one more closed kind — never a second link system. The grant names a ROW (an ai_video_projects or a
+// remotion_composition_renders id), its tenant and, for a personal video, the ONE contact; the page re-reads that row on every
+// view, so a deleted, withdrawn, failed or re-tenanted video stops playing even under an unexpired grant.
+//
+// EXPIRY WITHOUT BREAKING REVIEW: an expired grant still OPENS (state "expired", claim returned) so the page can ask the one
+// question that matters next — is the viewer a signed-in seat of THAT tenant allowed to review it (decideVideoPlayerAccess,
+// lib/video/playable-video.ts)? A recipient gets "this link has expired"; the agent and the tenant's reviewers keep watching.
+
+/** A video player link lives a month by default (the personal_video share horizon) and never longer than ninety days. */
+const VIDEO_PLAYER_GRANT_TTL_SECONDS = 30 * DAY
+const VIDEO_PLAYER_GRANT_TTL_CEILING_SECONDS = 90 * DAY
+type VideoPlayerGrant = { k: "video-player-v1"; s: "p" | "r"; i: string; b: string; c: string | null; e: number }
+type VideoPlayerClaim = { source: "ai_video_project" | "remotion_render"; rowId: string; brokerageId: string; contactId: string | null; expiresAt: string }
+
+/** Mint a player grant at SEND time. Fails closed with its reason (no secret configured, missing tenant or row). */
+export function mintVideoPlayerGrant(
+  sealer: ShareGrantSealer,
+  input: { source: "ai_video_project" | "remotion_render"; rowId: string; brokerageId: string; contactId?: string | null; ttlSeconds?: number | null; now?: Date },
+): { ok: true; grant: string; expiresAt: string } | { ok: false; reason: string } {
+  if (!input.rowId || !input.brokerageId) return { ok: false, reason: "a video player link needs a tenant and a video" }
+  const ttl = Math.min(VIDEO_PLAYER_GRANT_TTL_CEILING_SECONDS, Math.max(60, Math.floor(input.ttlSeconds ?? VIDEO_PLAYER_GRANT_TTL_SECONDS)))
+  const exp = Math.floor((input.now ?? new Date()).getTime() / 1000) + ttl
+  const body: VideoPlayerGrant = { k: "video-player-v1", s: input.source === "ai_video_project" ? "p" : "r", i: input.rowId, b: input.brokerageId, c: input.contactId ?? null, e: exp }
+  try {
+    const grant = sealer.seal(JSON.stringify(body))
+    if (!sealer.isSealed(grant)) return { ok: false, reason: "the video link could not be sealed (no encryption key is configured)" }
+    return { ok: true, grant, expiresAt: new Date(exp * 1000).toISOString() }
+  } catch (e) {
+    return { ok: false, reason: `the video link could not be sealed: ${e instanceof Error ? e.message : String(e)}` }
+  }
+}
+
+/** Open a presented player grant. Forged / unsealed / malformed → invalid; authentic but past its expiry → expired WITH the claim. */
+export function openVideoPlayerGrant(sealer: ShareGrantSealer, raw: string | null | undefined, now: Date = new Date()): { state: "valid" | "expired"; claim: VideoPlayerClaim } | { state: "invalid" } {
+  const v = String(raw ?? "").trim()
+  if (!v || v.length > 4096 || !sealer.isSealed(v)) return { state: "invalid" }
+  let g: VideoPlayerGrant
+  try {
+    const plain = sealer.open(v)
+    if (!plain) return { state: "invalid" }
+    g = JSON.parse(plain) as VideoPlayerGrant
+  } catch { return { state: "invalid" } }
+  if (!g || g.k !== "video-player-v1" || (g.s !== "p" && g.s !== "r") || typeof g.i !== "string" || !g.i || typeof g.b !== "string" || !g.b || typeof g.e !== "number") return { state: "invalid" }
+  const claim: VideoPlayerClaim = { source: g.s === "p" ? "ai_video_project" : "remotion_render", rowId: g.i, brokerageId: g.b, contactId: typeof g.c === "string" ? g.c : null, expiresAt: new Date(g.e * 1000).toISOString() }
+  return { state: g.e * 1000 > now.getTime() ? "valid" : "expired", claim }
+}

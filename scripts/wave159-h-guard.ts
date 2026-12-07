@@ -635,7 +635,7 @@ async function main() {
   const ENTRY = { lead: /LEAD_CAPTURED[\s\S]{0,2500}queueLeadEnrichment\(|queueLeadEnrichment\([\s\S]{0,2500}LEAD_CAPTURED/, contact: /CONTACT_CREATED[\s\S]{0,2500}queueContactEnrichment\(|queueContactEnrichment\([\s\S]{0,2500}CONTACT_CREATED/, capture: /queueContactEnrichment\(/, leg: /runPropertyLienStatusLeg\(/ }
   check("E POSITIVE the ONE entry point per record is the existing survivor, not a fourth door: a captured Lead → queueLeadEnrichment, a created Contact (and every form capture) → queueContactEnrichment, and the drain buys property fields only through runPropertyLienStatusLeg",
     ENTRY.lead.test(reactor) && ENTRY.contact.test(reactor) && ENTRY.capture.test(capture) && ENTRY.leg.test(orch), { lead: ENTRY.lead.test(reactor), contact: ENTRY.contact.test(reactor), capture: ENTRY.capture.test(capture), leg: ENTRY.leg.test(orch) })
-  check("E CONTROL — those finders miss a reactor that never enqueues", !ENTRY.lead.test("case \"LEAD_CAPTURED\": return null") && !ENTRY.capture.test("// queueContactEnrichment is not called here".replace(/\/\/.*$/, "")))
+  check("E CONTROL — those finders miss a reactor that never enqueues", !ENTRY.lead.test("case \"LEAD_CAPTURED\": return null") && !ENTRY.capture.test(stripComments("// queueContactEnrichment( is only named in this comment\n")))
 
   // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
   section("§S surfaces, doc, spelling, network")

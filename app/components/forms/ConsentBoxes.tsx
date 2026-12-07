@@ -8,7 +8,8 @@
  * lib/kernel/compliance/consent-component.ts, the same function the server re-renders when it records what was ticked, so
  * what a person reads and what the ledger stores cannot drift.
  *
- *   · one REQUIRED box — contact me about the thing I asked for (service delivery);
+ *   · a NOTICE (since c15:2026-12-07; owner ruling G159-14) — sending the form is the request, and the reply about it uses the
+ *     details given. There is no box for it: c15:2026-11-01's one required box naming email, phone call and text is retired;
  *   · OPTIONAL marketing, one explicit box per channel the form offers (email · text · phone call · direct mail);
  *   · nothing pre-checked; the way out (unsubscribe link, reply STOP) stated under the boxes.
  *
@@ -31,6 +32,7 @@ import {
   SITE_NOTICE_CATEGORIES,
   consentComponentWording,
   consentSubmissionFor,
+  consentWordingEntry,
   controllerStatementKey,
   isOptInRegionTimeZone,
   renderSiteWording,
@@ -76,19 +78,30 @@ export function ConsentBoxes({ door, brandName, value, onChange, offered = DEFAU
   const controller = useMemo(() => renderSiteWording(controllerStatementKey(brandName), { brandName }), [brandName])
   const text = compact ? "text-[11px]" : "text-xs"
   const channels = CONSENT_COMPONENT_CHANNELS.filter((c) => offered.includes(c))
+  // C15 c15:2026-12-07 (owner ruling G159-14): the words are drafts pending counsel, so they carry the held label; the structure
+  // (a notice, then separate unchecked optional boxes) is live.
+  const wordsHeld = consentWordingEntry("c15_form_consent")?.status !== "live_predates_store"
   return (
     <div className={`space-y-2 ${text} text-muted-foreground ${className ?? ""}`} data-consent-component={wording.version}>
-      <label htmlFor={`${idPrefix}-service`} className="flex items-start gap-2 text-foreground">
-        <input
-          id={`${idPrefix}-service`}
-          type="checkbox"
-          className="mt-0.5 h-4 w-4 shrink-0 accent-primary"
-          checked={value.serviceDelivery}
-          aria-required="true"
-          onChange={(e) => onChange({ ...value, serviceDelivery: e.target.checked })}
-        />
-        <span>{wording.serviceDelivery} <span aria-hidden="true">*</span></span>
-      </label>
+      {wording.serviceIsNotice ? (
+        // WAVE 159 (159E1, G159-14): a NOTICE, not a box — sending the form is the request it covers. Nothing to tick.
+        <p className="text-foreground" data-consent-service-notice={wording.version}>
+          {wording.serviceDelivery}
+          {wordsHeld ? <span className="ml-1 font-medium">({CONSENT_WORDING_HELD_LABEL})</span> : null}
+        </p>
+      ) : (
+        <label htmlFor={`${idPrefix}-service`} className="flex items-start gap-2 text-foreground">
+          <input
+            id={`${idPrefix}-service`}
+            type="checkbox"
+            className="mt-0.5 h-4 w-4 shrink-0 accent-primary"
+            checked={value.serviceDelivery}
+            aria-required="true"
+            onChange={(e) => onChange({ ...value, serviceDelivery: e.target.checked })}
+          />
+          <span>{wording.serviceDelivery} <span aria-hidden="true">*</span></span>
+        </label>
+      )}
       {channels.length > 0 && (
         <fieldset className="space-y-1.5 rounded-md border border-border p-2">
           <legend className="px-1">{wording.marketingLead}</legend>
@@ -106,7 +119,10 @@ export function ConsentBoxes({ door, brandName, value, onChange, offered = DEFAU
           ))}
         </fieldset>
       )}
-      <p>{wording.footer}</p>
+      <p>
+        {wording.footer}
+        {wordsHeld && wording.serviceIsNotice ? <span className="ml-1 font-medium">({CONSENT_WORDING_HELD_LABEL})</span> : null}
+      </p>
       {/* WAVE 159 (159E1): every capture form asks for a phone number, and THIS line, beside the boxes, says what that number is
           for — the reply about the request. It is never the marketing consent: only a ticked optional box above is. */}
       {phoneNote && (
@@ -149,7 +165,8 @@ export function useConsentBoxes(door: ConsentDoorKey, brandName: string, offered
 } {
   const [value, setValue] = useState<ConsentComponentValue>(EMPTY_CONSENT_VALUE)
   const submission = useMemo(() => consentSubmissionFor(value, { door, brandName, offered }), [value, door, brandName, offered])
-  return { value, setValue, serviceGiven: value.serviceDelivery, submission, boxProps: { door, brandName, value, onChange: setValue, offered } }
+  // c15:2026-12-07: the service line is a notice, so there is no box to wait for — the submission records the request itself.
+  return { value, setValue, serviceGiven: submission.service_delivery, submission, boxProps: { door, brandName, value, onChange: setValue, offered } }
 }
 
 /** The wording-store key of the line every chat widget shows when it opens (wave 159, 159E1). */

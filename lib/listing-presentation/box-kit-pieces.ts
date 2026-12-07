@@ -406,7 +406,7 @@ export async function assembleSellerBoxKit(input: AssembleBoxKitInput, deps: Box
       const r = await resolveQr({ brokerageId: input.brokerageId, sourceTable: "listing_presentations", sourceId: String(pres.id), slot: BOX_KIT_QR_SLOT, destinationUrl: packetUrl, destinationType: "landing_page", purpose: "campaign",
         creatorUserId: f.principalUserId, contactId: pres.contact_id ?? null, variant: boxKitQrVariant(piece, String(pres.appointment_id)), size: { sideInches: BOX_KIT_QR_SIDE_IN[piece] }, origin: origin ?? undefined }, svc)
       if (r.status === "placed") { qr[piece] = { scanUrl: r.scanUrl, sideInches: BOX_KIT_QR_SIDE_IN[piece] }; qrMeta.set(piece, { id: r.qrCodeId, slug: r.slug, scanUrl: r.scanUrl, targetUrl: r.targetUrl }) }
-      else qrMeta.set(piece, { reason: "reason" in r ? String(r.reason) : r.status })
+      else qrMeta.set(piece, { reason: r.reason })
     }
     const builds = sellerBoxKitPieceInputs(f, { brand, qr, pricing: deps.pricing ?? "withheld", createdAt: now })
     const font = deps.font !== undefined ? deps.font : await loadPrintFont()

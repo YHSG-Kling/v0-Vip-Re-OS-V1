@@ -250,7 +250,7 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
       {/* Milestone-gated education for sellers. Lessons unlock as the
           listing moves through stages (listing_live → first_showing →
           offer_received → under_contract → closing_prep). Hides on empty. */}
-      <MilestoneEducationPanel contactId={contactId} />
+      <MilestoneEducationPanel contactId={contactId} view="seller" />
         <EducationTutorCard contactId={contactId} />
 
       {/* 0. WHAT'S NEW — kernel fan-out feeds milestones from listing

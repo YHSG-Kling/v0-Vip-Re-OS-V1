@@ -103,6 +103,7 @@ import {
   MEMORY_VIDEO_COMPOSITION_ID, MEMORY_VIDEO_COVER_SECONDS, MEMORY_VIDEO_MAX_SECONDS, MEMORY_VIDEO_OUTRO_SECONDS, MEMORY_VIDEO_PURPOSE,
   memoryVideoChapterLayout, memoryVideoDurationFrames, splitForSynthesis,
 } from "../lib/video/memory-video-composition"
+import { fullPresentationTimeline } from "../lib/video/full-presentation-composition"
 import {
   buildCaptionPlan, shiftCaptionCues, clipCaptionCuesFromFrame, clipCaptionCuesBeforeFrame,
   activeWordIndex, evenWordFrames, type CaptionCue, type CharacterAlignment,
@@ -170,6 +171,9 @@ const MATRIX: VideoType[] = [
   { type: "testimonial", producers: ["lib/video/video-plays.ts", "lib/video/director-content.ts"], compositions: ["TestimonialReel"], host: "voiceover", brand: "tenant" },
   { type: "buyer match reel", producers: ["lib/agents/buyer-match-reel-producer.ts"], compositions: ["AffordabilitySnapshotReel"], host: "silent", brand: "tenant", note: "captions:false by finish-spec — on-screen copy, no generated script" },
   { type: "listing presentation narrated sections", producers: ["lib/listing-presentation/section-render.ts", "lib/listing-presentation/section-narration-orchestrator.ts"], compositions: ["ListingSectionReel"], host: "voiceover", brand: "tenant" },
+  // Wave 159 (159V): the WHOLE presentation — the approved section chapters end to end. The brand is the one the chapters
+  // were staged with (section-render.ts resolves it through the tenant cascade; queueFullPresentation re-uses it, never a default).
+  { type: "listing presentation — the whole (approved chapters end to end, front/back brand cards, call to action)", producers: ["lib/video/playable-video.ts", "lib/listing-presentation/section-render.ts"], compositions: ["FullListingPresentation"], host: "voiceover", brand: "tenant", note: "wave 159 (159V): assembled ONLY from chapter renders whose stored files probed playable; the length is COMPUTED from the chapters (fullPresentationTimeline); the registered 16530 frames is the cap" },
 ]
 
 /** Fixture scripts at the one speaking pace (never a second constant). */
@@ -291,6 +295,29 @@ function checkSum(r: Resolved) {
     check(`${label}: Root.tsx mounts the ONE durationMetadata, whose rule hook (COMPOSITION_DURATION_RULES.MemoryVideoReel.durationFromProps) computes durationInFrames from the props via memoryVideoDurationFrames`,
       /id="MemoryVideoReel"[\s\S]{0,600}calculateMetadata=\{durationMetadata\("MemoryVideoReel"\)\}/.test(readStripped("remotion/Root.tsx"))
       && /MemoryVideoReel:[^\n]*durationFromProps:\s*\(props, fps\) => memoryVideoDurationFrames\(/.test(readStripped("lib/video/duration-model.ts")))
+  } else if (r.id === "FullListingPresentation") {
+    // Wave 159 (159V) — PROPS-DRIVEN like the memory film: front card + every approved chapter + back card + call to
+    // action, laid out by the ONE pure planner the composition and its duration rule both read.
+    const fx = { frontCard: { title: "f" }, backCard: { title: "b" }, chapters: [{ durationSeconds: 30 }, { durationSeconds: 44.5 }, { durationSeconds: 12 }] }
+    const t = fullPresentationTimeline(fx, r.fps)
+    const tiles = t.parts[0]?.from === 0 && t.parts.every((p, i) => i === 0 || p.from === t.parts[i - 1].from + t.parts[i - 1].frames)
+      && t.parts[t.parts.length - 1].from + t.parts[t.parts.length - 1].frames === t.totalFrames
+    const order = t.parts.map((p) => p.kind === "chapter" ? `c${p.index}` : p.kind).join()
+    check(`${label}: front card + chapters + back card + call to action tile [0, ${t.totalFrames}) exactly, in deck order (${order})`,
+      tiles && order === "front_card,c0,c1,c2,back_card,cta")
+    // The cap, DERIVED: the most chapters a deck holds (the whole's body max ÷ a section's max) at a section's max
+    // length, with both cards and the call to action, is the registered cap — and the composition's own bookends agree.
+    const sectionMax = PURPOSE_DURATION_RULES.listing_presentation_section.maxSeconds
+    const most = PURPOSE_DURATION_RULES.listing_presentation_full.maxSeconds / sectionMax
+    const atCap = fullPresentationTimeline({ frontCard: fx.frontCard, backCard: fx.backCard, chapters: Array.from({ length: most }, () => ({ durationSeconds: sectionMax })) }, r.fps).totalFrames
+    const spec = COMPOSITION_DURATION_RULES.FullListingPresentation
+    check(`${label}: the longest deck (${most} chapters × ${sectionMax}s + cards + call to action = ${atCap}) is exactly the registered cap (${r.total}), and the duration rule's bookends (${spec.introFrames} + ${spec.outroFrames}) + the body max say the same`,
+      Number.isInteger(most) && atCap === r.total && spec.introFrames + spec.outroFrames + PURPOSE_DURATION_RULES.listing_presentation_full.maxSeconds * r.fps === r.total && t.totalFrames < r.total)
+    check(`${label}: the composition lays itself out with fullPresentationTimeline (no frame const of its own)`,
+      /fullPresentationTimeline\(/.test(r.source) && !/const\s+(COVER|BODY|OUTRO|TOTAL)\s*=/.test(r.source))
+    check(`${label}: Root.tsx mounts the ONE durationMetadata, whose rule hook (COMPOSITION_DURATION_RULES.FullListingPresentation.durationFromProps) computes durationInFrames via fullPresentationTimeline`,
+      /id="FullListingPresentation"[\s\S]{0,600}calculateMetadata=\{durationMetadata\("FullListingPresentation"\)\}/.test(readStripped("remotion/Root.tsx"))
+      && /FullListingPresentation:[^\n]*durationFromProps:\s*\(props, fps\) => fullPresentationTimeline\(/.test(readStripped("lib/video/duration-model.ts")))
   } else if (r.id === "ProductPromoReel") {
     // Lane 79C — PLAN-DRIVEN scene chain: hook + beats cut by the body-visual
     // plan's words (sceneWindowsFromPlan), the last beat to the body's end,

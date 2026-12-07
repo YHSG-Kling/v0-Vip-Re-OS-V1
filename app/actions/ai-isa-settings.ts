@@ -138,8 +138,10 @@ export async function getAIISASettings(brokerageId: string): Promise<AIISASettin
   const { ctx } = await sessionScope()
   if (!ctx.isAuthenticated) throw new Error('Not signed in')
   if (!brokerageId) throw new Error('Brokerage mismatch')
-  const isPlatform = ctx.brokerageId === brokerageId ? false : (await requireSuperadmin()).ok
-  if (!isPlatform && !decideClaimedTenant({ actingBrokerageId: ctx.brokerageId, claimedBrokerageId: brokerageId }).ok) throw new Error('Brokerage mismatch')
+  // The ONE decision table answers "is the named tenant the session's" (lib/platform/acting-context.ts); only a mismatch
+  // asks the superadmin gate, so a tenant seat never pays for that read and no second comparison lives here.
+  const own = decideClaimedTenant({ actingBrokerageId: ctx.brokerageId, claimedBrokerageId: brokerageId }).ok
+  if (!own && !(await requireSuperadmin()).ok) throw new Error('Brokerage mismatch')
   const scope = await scopeForBrokerage(brokerageId)
   return resolveIsaSettings(scope)
 }

@@ -1397,7 +1397,11 @@ export async function resolveLeadChannel(
     }
 
     // Prefer phone when TCPA consent is present
-    if (lead.phone && lead.tcpa_consent) {
+    // Wave 159 (159E1, G159-14 follow-up — addendum §J): leads.tcpa_consent alone authorizes nothing. The answer is the one the
+    // ONE TCPA gate enforces for a lead-keyed call (lead-channel-policy: a lead is reached by email / direct mail only), so a
+    // flagged lead is never planned on the phone.
+    const leadPhoneRefusal = (await import("@/lib/ai-isa/lead-channel-policy")).channelRefusalForRecipient({ contactId: null, leadId }, "voice")
+    if (lead.phone && lead.tcpa_consent && !leadPhoneRefusal) {
       return { success: true, data: { channel: "phone", phoneNumber: lead.phone, email: lead.email, blocked: false, blockReason: null } }
     }
 
@@ -1410,8 +1414,8 @@ export async function resolveLeadChannel(
     // fallback. TCPA covers texts as well as calls, so SMS to an unconsented
     // number is a violation. (A consented phone already returned "phone"
     // above, so this branch is always the unconsented case.) Block instead.
-    if (lead.phone && !lead.tcpa_consent) {
-      return { success: true, data: { channel: null, phoneNumber: null, email: null, blocked: true, blockReason: "Phone present but no TCPA consent; SMS/phone gated" } }
+    if (lead.phone && (!lead.tcpa_consent || leadPhoneRefusal)) {
+      return { success: true, data: { channel: null, phoneNumber: null, email: null, blocked: true, blockReason: leadPhoneRefusal ?? "Phone present but no TCPA consent; SMS/phone gated" } }
     }
 
     return { success: true, data: { channel: null, phoneNumber: null, email: null, blocked: true, blockReason: "No contact channel available" } }

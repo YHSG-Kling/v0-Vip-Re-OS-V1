@@ -28,8 +28,10 @@
  *
  * Not server-only: the drip cron and the chain import it. No clock of its own: every caller passes the `now` it holds.
  */
-import { createHash } from "node:crypto"
+import { createHash, createHmac, timingSafeEqual } from "node:crypto"
 import { evaluateApprovalSla, type ApprovalSlaLevel } from "@/lib/kernel/approval-sla"
+// A namespace import: proofs that stub the key module without a signer still load this file (the signer then reads as absent).
+import * as secretCrypto from "@/lib/security/secret-crypto"
 // The gate's OWN list of states (type only — no module is loaded). This file used to spell four of them out again, and lane
 // 158G's fifth, `expired`, was missing from the copy (wave 158 integration; CLAUDE.md §6).
 import type { VoiceConsentState } from "@/lib/did/voice-consent"
@@ -383,6 +385,143 @@ export function decideSellerPacketAccess(a: {
   const current = !!a.linkVersion && a.linkVersion === a.currentVersion
   if (a.linkVersion && !current) return { state: "open_stale_version", open: true, pricing: false, reason: "printed for an earlier version of the plan — the current plan opens, private pricing does not" }
   return { state: "open", open: true, pricing: current && a.privateShareForCurrent, reason: current && a.privateShareForCurrent ? "the current version with the agent's recorded private share" : "the current plan; no private share is recorded, so pricing stays for the meeting" }
+}
+
+// ── WAVE 159 (lane 159K3 — the 159D handoff, RISKS: "a preview sign or postcard scanned by a stranger reaches the seller's plan
+// door"). THE PRINTED ADDRESS IS NOT A CREDENTIAL. The box's QR (and the yard sign's, and the postcard's) carries `?v=<kit version>`,
+// and decideSellerPacketAccess's `pricing` is true for the CURRENT version once the agent recorded the private share — so anybody
+// holding the printed code held the same key as the seller. Pricing and the net scenarios now also need WHO is looking:
+//   · the seller's own signed-in session (the portal's rule 1 — the session e-mail is the seller contact's, in the plan's tenant), or
+//   · the PRIVATE SHARE LINK the agent issued to that seller: `&s=<token>`, an HMAC under a purpose-bound subkey of the platform's
+//     key (lib/security/secret-crypto.ts derivedSigningKeys), naming the tenant, the plan, the seller and the kit version, with an
+//     expiry. Another plan's, another seller's, another tenant's, an older version's or an expired token opens nothing more.
+// No key configured → no share link can be made or verified, and pricing stays for the meeting (fail closed).
+
+const SELLER_PLAN_SHARE_LABEL = "seller-plan-share:v1"
+/** How long a private share link stays good. A new kit version (a corrected answer, a new appointment) ends it sooner. */
+export const SELLER_PLAN_SHARE_TTL_DAYS = 30
+export interface SellerPlanShareClaim { brokerageId: string; presentationId: string; contactId: string; kitVersion: string; expiresAt: string }
+
+function sellerShareKeys(): Buffer[] {
+  const f = (secretCrypto as unknown as { derivedSigningKeys?: (label: string) => Buffer[] }).derivedSigningKeys
+  return typeof f === "function" ? f(SELLER_PLAN_SHARE_LABEL) : []
+}
+function sellerShareSignature(key: Buffer, payload: string): string {
+  return createHmac("sha256", key).update(payload).digest().subarray(0, 18).toString("base64url")
+}
+
+/** The private share token for ONE seller's plan at ONE kit version, or null when no signing key is configured. */
+export function signSellerPlanShare(a: { brokerageId: string; presentationId: string; contactId: string; kitVersion: string; now: Date }): string | null {
+  const [key] = sellerShareKeys()
+  if (!key || !a.brokerageId || !a.presentationId || !a.contactId || !/^[a-f0-9]{16}$/.test(a.kitVersion)) return null
+  const exp = new Date(a.now.getTime() + SELLER_PLAN_SHARE_TTL_DAYS * 86_400_000).toISOString()
+  const payload = Buffer.from(JSON.stringify({ v: 1, b: a.brokerageId, p: a.presentationId, c: a.contactId, k: a.kitVersion, e: exp })).toString("base64url")
+  return `${payload}.${sellerShareSignature(key, payload)}`
+}
+
+/** Verify a share token (constant time, every configured key). null = forged, malformed, expired or unverifiable. */
+export function verifySellerPlanShare(token: string | null | undefined, now: Date): SellerPlanShareClaim | null {
+  const raw = String(token ?? "").trim()
+  const dot = raw.lastIndexOf(".")
+  if (dot <= 0 || raw.length > 1024) return null
+  const payload = raw.slice(0, dot)
+  const given = Buffer.from(raw.slice(dot + 1), "base64url")
+  const ok = sellerShareKeys().some((key) => {
+    const want = Buffer.from(sellerShareSignature(key, payload), "base64url")
+    return want.length === given.length && timingSafeEqual(want, given)
+  })
+  if (!ok) return null
+  try {
+    const p = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as Record<string, unknown>
+    if (p.v !== 1 || [p.b, p.p, p.c, p.k, p.e].some((x) => typeof x !== "string" || !x)) return null
+    if (!(Date.parse(String(p.e)) > now.getTime())) return null
+    return { brokerageId: String(p.b), presentationId: String(p.p), contactId: String(p.c), kitVersion: String(p.k), expiresAt: String(p.e) }
+  } catch {
+    return null
+  }
+}
+
+/** PURE. The seller's private address: the versioned plan address plus the share token. null when either part is missing. */
+export function sellerPlanShareUrl(origin: string | null | undefined, presentationId: string, kitVersion: string, token: string | null): string | null {
+  const base = sellerDigitalPacketUrl(origin, presentationId, kitVersion)
+  if (!base || !token || !base.includes("?v=")) return null
+  return `${base}&s=${encodeURIComponent(token)}`
+}
+
+export type SellerPlanViewer = "seller_session" | "seller_share_link" | "anonymous" | "refused_share_link"
+/**
+ * PURE. MAY THIS VIEWER SEE PRICING on the plan page? Only when the packet decision opens pricing (current version + the agent's
+ * recorded private share) AND the viewer is the seller — their own session, or a share token naming THIS tenant, plan, seller and
+ * the current kit version. A scan of a printed code is `anonymous`: the plan opens, pricing never does.
+ */
+export function decideSellerPlanPricing(a: {
+  access: { open: boolean; pricing: boolean }
+  plan: { brokerageId: string; presentationId: string; contactId: string | null; currentVersion: string | null }
+  shareClaim: SellerPlanShareClaim | null
+  /** A share token was on the address (verified or not). */
+  shareTokenPresent: boolean
+  /** The signed-in session is the seller contact of this plan (e-mail match, same tenant). */
+  sessionIsSeller: boolean
+}): { viewer: SellerPlanViewer; showPricing: boolean; reason: string } {
+  const c = a.shareClaim
+  const tokenFits = !!c && !!a.plan.contactId && !!a.plan.currentVersion && c.brokerageId === a.plan.brokerageId && c.presentationId === a.plan.presentationId && c.contactId === a.plan.contactId && c.kitVersion === a.plan.currentVersion
+  const viewer: SellerPlanViewer = a.sessionIsSeller ? "seller_session" : tokenFits ? "seller_share_link" : a.shareTokenPresent ? "refused_share_link" : "anonymous"
+  if (!a.access.open) return { viewer, showPricing: false, reason: "the plan is closed" }
+  if (viewer === "anonymous") return { viewer, showPricing: false, reason: "a printed or forwarded address opens the plan, never the private numbers" }
+  if (viewer === "refused_share_link") return { viewer, showPricing: false, reason: "the share link is not this seller's current link (another plan, seller, tenant or version, expired, or forged)" }
+  if (!a.access.pricing) return { viewer, showPricing: false, reason: "the agent has not shared the approved estimate for this version yet" }
+  return { viewer, showPricing: true, reason: viewer === "seller_session" ? "the seller's own signed-in session" : "the seller's private share link" }
+}
+
+// ── WAVE 159 (lane 159K3 — the 159D handoff: "the Just Listed postcard and sign QR are not re-minted when the home goes live").
+// Once the home is live, a scan of the postcard's or the sign's code opens the PUBLIC listing page, not the seller's private plan.
+// No second kind of code is minted: the scan door (app/api/qr/scan) asks this of the SAME code row and routes it — so every copy
+// already printed follows the listing the moment it is public, and goes back to nothing private if the listing is pulled.
+export const BOX_KIT_PUBLIC_ONCE_LIVE: readonly BoxKitPiece[] = Object.freeze(["just_listed_postcard", "just_listed_sign"]) as readonly BoxKitPiece[]
+/** PURE. The piece a box-kit code was printed on (its mint_context.variant `box_kit:<piece>:<appointment>`), or null. */
+export function boxKitPieceOfVariant(variant: unknown): BoxKitPiece | null {
+  const parts = String(variant ?? "").split(":")
+  return parts[0] === "box_kit" && (BOX_KIT_PIECES as readonly string[]).includes(parts[1]) ? (parts[1] as BoxKitPiece) : null
+}
+/** PURE. Where a box-kit code goes once its home is (or is not) public: the listing's public path for a postcard / sign code whose
+ *  listing is publicly visible; null (unchanged — the plan, under its own access rules) for every other piece or state. */
+export function boxKitLiveDestination(a: { variant: unknown; listing: { id: string; status: string | null; deleted_at?: string | null } | null; publicStatuses: readonly string[] }): string | null {
+  const piece = boxKitPieceOfVariant(a.variant)
+  if (!piece || !BOX_KIT_PUBLIC_ONCE_LIVE.includes(piece)) return null
+  const l = a.listing
+  if (!l || l.deleted_at || !l.status || !a.publicStatuses.includes(l.status)) return null
+  return `/listings/${encodeURIComponent(l.id)}`
+}
+
+/**
+ * THE SCAN DOOR'S READ for a box-kit code: the plan it was printed for (mint_context.asset_id, under the CODE's tenant), and that
+ * plan's listing — the listing booked on the plan's appointment (listings.appointment_event_id, lib/application/listing-lifecycle.ts
+ * recordListingAppointmentOnListing), else the seller's ONE listing. Any refused read, or two candidate listings, is null: the code
+ * keeps opening the plan, whose door never shows a stranger anything private.
+ */
+export async function readBoxKitLiveDestination(svc: { from: (t: string) => any }, a: { brokerageId: string | null; mintContext: Record<string, unknown> | null | undefined; publicStatuses: readonly string[] }): Promise<string | null> {
+  const mc = a.mintContext ?? null
+  const piece = boxKitPieceOfVariant(mc?.variant)
+  if (!piece || !BOX_KIT_PUBLIC_ONCE_LIVE.includes(piece) || !a.brokerageId) return null
+  const presentationId = typeof mc?.asset_id === "string" && mc?.source_table === "listing_presentations" ? mc.asset_id : null
+  if (!presentationId) return null
+  const { data: pres, error } = await svc.from("listing_presentations").select("id, appointment_id, contact_id").eq("id", presentationId).eq("brokerage_id", a.brokerageId).maybeSingle()
+  if (error || !pres) return null
+  const pick = async (col: string, val: string | null) => {
+    if (!val) return { rows: [] as Array<{ id: string; status: string | null; deleted_at: string | null }>, ok: true }
+    const { data, error: e } = await svc.from("listings").select("id, status, deleted_at").eq("brokerage_id", a.brokerageId).eq(col, val).is("deleted_at", null).limit(3)
+    return { rows: (data ?? []) as Array<{ id: string; status: string | null; deleted_at: string | null }>, ok: !e }
+  }
+  const byAppt = await pick("appointment_event_id", pres.appointment_id ?? null)
+  if (!byAppt.ok) return null
+  let rows = byAppt.rows
+  if (rows.length === 0) {
+    const bySeller = await pick("seller_contact_id", pres.contact_id ?? null)
+    if (!bySeller.ok) return null
+    rows = bySeller.rows
+  }
+  const live = rows.filter((l) => boxKitLiveDestination({ variant: mc?.variant, listing: l, publicStatuses: a.publicStatuses }) !== null)
+  return live.length === 1 ? boxKitLiveDestination({ variant: mc?.variant, listing: live[0], publicStatuses: a.publicStatuses }) : null
 }
 /** Production (≈3 calendar days) + parcel transit (2–5) + a day of margin; the latest arrival must land 2 days before the meeting. */
 export const BOX_KIT_LEAD = Object.freeze({ productionDays: 3, transitMin: 2, transitMax: 5, marginDays: 1, arriveBeforeMeetingDays: 2 })

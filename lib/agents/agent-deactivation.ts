@@ -25,9 +25,22 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import type { createServiceClient } from "@/lib/supabase/service"
 import { TRANSACTION_STATUSES_OPEN } from "@/lib/transactions/transaction-status"
 import { LISTING_STAGES_AFTER } from "@/lib/enrichment/deal-vocabulary"
-import type { AgentLikenessRevocation, LikenessDeletionSeams } from "@/lib/did/voice-consent"
 
 type Svc = ReturnType<typeof createServiceClient>
+
+/**
+ * THE LIKENESS-REVOCATION CAPABILITY (wave 159, 159V — the integrator's test:provider-adapter finding on 159M's a7b8c228a).
+ * Architectural law 3, agents request capabilities, not vendors: this module asks for "withdraw this departed agent's
+ * cloned voice and live face" and imports no vendor path. The CALLER binds the door: app/actions/agent-deactivation.ts
+ * likenessRevocation, which is the ONE agent-wide door (lib/did/voice-consent.ts revokeAgentLikenessEverywhere) with the
+ * provider deleters bound. The outcome is carried back exactly as the door returned it; this module names only the part
+ * it reports on (the human tasks and the errors). If no door is handed in, nothing is withdrawn here and the result
+ * says so (likenessNotRevoked). It is never a silent pass.
+ */
+export type RevokeAgentLikeness = (
+  svc: Svc,
+  a: { brokerageId: string; agentId: string; userId: string | null; revokedByUserId: string },
+) => Promise<{ humanTasks: string[]; errors: string[] }>
 
 /** Task statuses that mean the work is DONE and stays as history (same list the
  *  per-contact reassignment uses — one spelling, §6). */
@@ -318,10 +331,10 @@ export interface DeactivationResult {
   reassignedPropertyAlerts: number
   /** Database refusals inside the move set — reported, never swallowed. */
   moveRefusals: string[]
-  /** Wave 159 (159M): the departed agent's cloned voices and faces, withdrawn (lib/did/voice-consent.ts
-   *  revokeAgentLikenessEverywhere). Null when the agent was not deactivated, or no actor was recorded to sign the withdrawal
-   *  (`likenessNotRevoked` says which). */
-  likenessRevocation: AgentLikenessRevocation | null
+  /** Wave 159 (159M): the departed agent's cloned voices and faces, withdrawn through the injected capability
+   *  (RevokeAgentLikeness, above). Null when the agent was not deactivated, no actor was recorded to sign the withdrawal, or
+   *  no door was handed in (`likenessNotRevoked` says which). */
+  likenessRevocation: Awaited<ReturnType<RevokeAgentLikeness>> | null
   likenessNotRevoked?: string
 }
 
@@ -343,9 +356,9 @@ export async function executeAgentDeactivation(
     successorAgentId: string | null
     agentBookDisposition: AgentBookDisposition
     actorUserId?: string | null
-    /** Wave 159 (159M): the provider deletion calls, wired by the server action (they live behind server-only adapters this
-     *  module must not import). Absent → the consent rows are still withdrawn and each provider-side deletion is a human task. */
-    likenessDeletion?: LikenessDeletionSeams
+    /** Wave 159 (159M; 159V): the likeness-revocation door, bound by the server action with the provider deletion calls
+     *  (law 3: this module imports no vendor path). Absent → nothing is withdrawn and likenessNotRevoked says so. */
+    revokeLikeness?: RevokeAgentLikeness | null
   },
 ): Promise<DeactivationResult> {
   const { brokerageId, agentId, userId, successorAgentId, agentBookDisposition, actorUserId } = params
@@ -455,15 +468,20 @@ export async function executeAgentDeactivation(
   // ── WAVE 159 (159M): THE LIKENESS LEAVES WITH THE AGENT. A departed agent's cloned voice and live face must not keep
   //    speaking for the brokerage they left: every live voice consent is withdrawn (each gate obeys it on the next use),
   //    each Simli face deleted and un-cached, and every provider deletion that is not wired becomes a human task — through
-  //    the ONE agent-wide door, revokeAgentLikenessEverywhere. Only once the agent is actually inactive. ──
+  //    the ONE agent-wide door, which the caller binds and hands in (params.revokeLikeness; law 3). Only once the agent is
+  //    actually inactive. ──
   if (result.agentDeactivated) {
     if (!actorUserId) {
       result.likenessNotRevoked = "no acting user was recorded to sign the consent withdrawal — withdraw it in Twin Studio"
+    } else if (!params.revokeLikeness) {
+      result.likenessNotRevoked = "this path was not given the likeness withdrawal — withdraw the cloned voice and face in Twin Studio"
     } else {
-      const { revokeAgentLikenessEverywhere } = await import("@/lib/did/voice-consent")
-      result.likenessRevocation = await revokeAgentLikenessEverywhere(svc, {
-        brokerageId, agentId, userId, revokedByUserId: actorUserId, ...(params.likenessDeletion ?? {}),
-      })
+      try {
+        result.likenessRevocation = await params.revokeLikeness(svc, { brokerageId, agentId, userId, revokedByUserId: actorUserId })
+      } catch (e) {
+        // The agent is already inactive: report the failed withdrawal, never a thrown deactivation that reads as "nothing happened".
+        result.likenessNotRevoked = `the likeness withdrawal failed (${(e as Error)?.message ?? "error"}) — withdraw the cloned voice and face in Twin Studio`
+      }
     }
   }
 

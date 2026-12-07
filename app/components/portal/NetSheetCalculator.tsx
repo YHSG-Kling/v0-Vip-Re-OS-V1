@@ -24,7 +24,7 @@ import { REGIONAL_CONVENTION_CITATION } from "@/lib/offers/regional-closing-cost
 import {
   buildSellerNetOptions, resolveSellerCommissionTerm, sellerNetPricePoints, settlementFigureText,
   REGIONAL_BAND_REFERENCE_NOTE, SETTLEMENT_NOT_PROVIDED, type SellerNetOption, type SettlementKnownInput, type SellerNetLineKey,
-  estimatePanelRows, type SellerNetEstimateFacts,
+  estimatePanelRows, type SellerNetEstimateFacts, payoffFigureFromInput, recordedBalanceLabel,
 } from "@/lib/offers/net-sheet-calc"
 // WAVE 159 (lane 159C): the county / city is CHOSEN from the rule table's own list (never guessed from a ZIP).
 import { ESTIMATE_PLACES } from "@/lib/calculators/rate-sources"
@@ -33,7 +33,8 @@ import { generateNetSheetPdf } from "@/app/actions/kernel-bridges"
 interface NetSheetProps {
   offerPrice: number
   listPrice: number
-  /** The seller's mortgage payoff when it is KNOWN. null / undefined = not provided — never priced as $0. */
+  /** WAVE 159 (lane 159C): a RECORDED / estimated mortgage balance when one is on file. It is shown LABELLED beside the payoff
+   *  (recordedBalanceLabel) and is never prefilled into, or priced as, the payoff — only the lender's payoff statement is a payoff. */
   currentMortgageBalance?: number | null
   propertyAddress: string
   /** The property's state ("TX" / "Texas") — selects a cited transfer-tax statute and the regional reference range. */
@@ -47,7 +48,11 @@ export function NetSheetCalculator({ offerPrice, listPrice, currentMortgageBalan
   const [price, setPrice] = useState(offerPrice)
   const [commissionPct, setCommissionPct] = useState("")
   const [closingCosts, setClosingCosts] = useState("")
-  const [payoff, setPayoff] = useState(typeof currentMortgageBalance === "number" && Number.isFinite(currentMortgageBalance) ? String(currentMortgageBalance) : "")
+  // TOMBSTONE (wave 159, lane 159C): the payoff input was PREFILLED from currentMortgageBalance, so a balance went out as the payoff.
+  // SURVIVOR: the input starts blank (payoff statement needed); the balance is shown labelled below it (recordedBalanceLabel) and is
+  // handed to the one producer as recordedBalance (lib/offers/net-sheet-calc.ts), which names it and never prices it.
+  const [payoff, setPayoff] = useState("")
+  const recordedBalance = typeof currentMortgageBalance === "number" && Number.isFinite(currentMortgageBalance) && currentMortgageBalance > 0 ? currentMortgageBalance : null
   const [liens, setLiens] = useState("")
   const [hoaFees, setHoaFees] = useState("")
   const [prorationCredit, setProrationCredit] = useState("")
@@ -68,7 +73,8 @@ export function NetSheetCalculator({ offerPrice, listPrice, currentMortgageBalan
     const k: Partial<Record<Exclude<SellerNetLineKey, "commission">, SettlementKnownInput>> = {}
     const put = (key: Exclude<SellerNetLineKey, "commission">, v: string, name: string) => { const n = numOrNull(v); if (n != null) k[key] = { amount: n, source: { kind: "user_entered", name } } }
     put("closingCosts", closingCosts, "Title / settlement quote you entered")
-    put("mortgagePayoff", payoff, "Mortgage payoff you entered")
+    const po = payoffFigureFromInput(payoff)
+    if (po != null) k.mortgagePayoff = { amount: po, source: { kind: "user_entered", name: "Mortgage payoff you entered (lender's payoff statement)" } }
     put("otherLiens", liens, "Liens / judgments you entered")
     put("hoa", hoaFees, "HOA dues / transfer fees you entered")
     put("propertyTaxes", prorationOwed, "Prorated tax you owe, as you entered it")
@@ -87,6 +93,7 @@ export function NetSheetCalculator({ offerPrice, listPrice, currentMortgageBalan
     asOf: new Date().toISOString().slice(0, 10), municipality: place?.municipality ?? null, propertyType: propertyType || null,
     closingWindow: closeFrom && closeTo ? { earliest: closeFrom, latest: closeTo, source: "the closing dates you entered" } : null,
     annualPropertyTax: taxBill != null && taxBill > 0 ? { amount: taxBill, source: "the annual property tax you entered" } : null,
+    recordedBalance: recordedBalance != null ? { amount: recordedBalance, source: "the balance on file" } : null,
   }
   const sheet = useMemo(() => buildSellerNetOptions({ prices: price > 0 ? [{ pricePoint: "target", price, source: "the price you chose", label: "Selected price" }] : [], state, county: place?.county ?? null, commission, known, estimate: estimateFacts }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -141,7 +148,7 @@ export function NetSheetCalculator({ offerPrice, listPrice, currentMortgageBalan
       const result = await generateNetSheetPdf({
         contactId, propertyAddress, scenarios: all.map(scenarioForPdf),
         // WAVE 159 (lane 159C): the estimate's FACTS — the server recomputes and prints it; no figure travels from here.
-        estimate: { price, state, place: place?.value ?? null, propertyType: propertyType || null, closingWindow: closeFrom && closeTo ? { earliest: closeFrom, latest: closeTo } : null, annualPropertyTax: taxBill, commissionPct: numOrNull(commissionPct), payoff: numOrNull(payoff), closingCostsQuote: numOrNull(closingCosts) },
+        estimate: { price, state, place: place?.value ?? null, propertyType: propertyType || null, closingWindow: closeFrom && closeTo ? { earliest: closeFrom, latest: closeTo } : null, annualPropertyTax: taxBill, commissionPct: numOrNull(commissionPct), payoff: payoffFigureFromInput(payoff), recordedBalance, closingCostsQuote: numOrNull(closingCosts) },
       })
       // The action returns { success, error } and never throws — a refusal has to read as a refusal.
       if (!result.success || !result.pdfUrl) {
@@ -245,10 +252,11 @@ export function NetSheetCalculator({ offerPrice, listPrice, currentMortgageBalan
           {/* Mortgage Payoff — blank is NOT PROVIDED, never $0 */}
           <div className="space-y-1">
             <div className="flex justify-between items-center">
-              <Label htmlFor="payoff">Mortgage payoff (lender's payoff statement — 0 if none)</Label>
+              <Label htmlFor="payoff">Mortgage payoff (lender's payoff statement — blank if not in hand, 0 if no mortgage)</Label>
               <Input id="payoff" inputMode="decimal" value={payoff} onChange={(e) => setPayoff(e.target.value)} className="w-32 text-right" placeholder="enter $" />
             </div>
             {figureRow("mortgagePayoff")}
+            {recordedBalance != null && <p className="text-xs text-muted-foreground" data-recorded-balance>{recordedBalanceLabel(recordedBalance)}</p>}
           </div>
 
           <div className="space-y-1">

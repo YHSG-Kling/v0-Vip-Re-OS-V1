@@ -602,8 +602,17 @@ export function decidePromotionalContact(input: {
 
   // ── ARTIFICIAL VOICE (calls only) ──
   if (input.artificialVoice === true && input.channel === 'voice') {
-    const governing = input.scope.rows.find((r) => r.consented !== false && canonicalConsentChannels(r.channels ?? []).includes('voice')) ?? null
-    if (governing && !ARTIFICIAL_VOICE_NAMED.test(String(governing.consent_text ?? ''))) {
+    // Wave 159 (159E1, G159-14): a service record (the reply about a request) never covers an artificial voice — the c15:2026-12-07
+    // notice NAMES prerecorded calls only to say a phone number does not sign anyone up for them. The person's own call box, when
+    // there is one, is what decides; a service record decides only when it is the only call record, and then it refuses.
+    // A service record: the form's service line (evidence.consent_box), or a row about the request alone (it names the requested
+    // information and no marketing purpose) — a writer that records no box is still recognised by what the row is FOR.
+    const isService = (r: ConsentScopeRow) => (r.evidence as Record<string, unknown> | null | undefined)?.consent_box === 'service_delivery'
+      || ((r.purposes ?? []).includes('requested_information') && !(r.purposes ?? []).some((p) => p === 'real_estate_services' || p === 'market_updates' || p === 'listing_alerts'))
+    const voiceRows = input.scope.rows.filter((r) => r.consented !== false && canonicalConsentChannels(r.channels ?? []).includes('voice'))
+    const governing = voiceRows.find((r) => !isService(r)) ?? voiceRows[0] ?? null
+    const serviceRecord = !!governing && isService(governing)
+    if (governing && (serviceRecord || !ARTIFICIAL_VOICE_NAMED.test(String(governing.consent_text ?? '')))) {
       return out(false, 'artificial_voice_not_consented', `consent ${governing.id} covers a call from a person; it does not name an artificial or AI voice, so an AI call is not covered — a person may call instead`, governing)
     }
   }
@@ -644,6 +653,50 @@ export async function readPromotionalContactDecision(
     privacy = { state: 'unreadable', error: e instanceof Error ? e.message : String(e) }
   }
   return decidePromotionalContact({ ...input, scope, privacy })
+}
+
+/**
+ * Wave 159 (159E1, G159-14 follow-up — addendum §J: "eliminate every unauthorized sender relying on that flag alone"): THE
+ * EVIDENCE-BACKED ANSWER for a text or a call, for every sender and planner that used to read `contacts.tcpa_consent`. True only
+ * when the ONE decision (readPromotionalContactDecision) allows it AND names evidence — a recorded consent for the channel that
+ * covers this number, or a standing privacy acceptance. The legacy flag is never read. Anything unreadable, or no contact, or no
+ * tenant, is false (fail closed). Never throws.
+ */
+export async function phoneConsentEvidenced(
+  svc: ConsentClient,
+  input: { brokerageId: string | null | undefined; contactId: string | null | undefined; channel: 'sms' | 'voice'; promotional?: boolean; artificialVoice?: boolean; phone?: string | null },
+): Promise<boolean> {
+  if (!input.brokerageId || !input.contactId) return false
+  try {
+    const d = await readPromotionalContactDecision(svc, {
+      brokerageId: input.brokerageId, contactId: input.contactId, channel: input.channel,
+      promotional: input.promotional === true, artificialVoice: input.artificialVoice === true, phone: input.phone ?? null,
+    })
+    return d.allowed === true && d.evidence !== null
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Wave 159 (159E1, G159-14 follow-up — addendum §J "eliminate every unauthorized sender relying on that flag alone"): the
+ * evidence-backed answer a channel PLANNER reads in place of `contacts.tcpa_consent`. A loader that holds the service client
+ * attaches it to the row as `phone_consent_evidence`; the pure planner reads `phone_consent_evidence?.sms === true` /
+ * `?.voice === true` and so FAILS CLOSED when no loader attached it (absent → no text, no call planned). Both answers come from
+ * phoneConsentEvidenced — the same decision the ONE TCPA gate enforces at send time.
+ */
+export interface PhoneConsentEvidence { sms: boolean; voice: boolean }
+export async function phoneConsentEvidenceFor(
+  svc: ConsentClient,
+  input: { brokerageId: string | null | undefined; contactId: string | null | undefined; phone?: string | null; promotional?: boolean; artificialVoice?: boolean },
+): Promise<PhoneConsentEvidence> {
+  const [sms, voice] = await Promise.all([
+    phoneConsentEvidenced(svc, { ...input, channel: 'sms', artificialVoice: false }),
+    // Every planner that reads this plans an AUTOMATED call (an AI ISA call or a voice drop), so the voice answer asks whether the
+    // record covers an artificial voice unless the caller says otherwise — a service call-back record never does.
+    phoneConsentEvidenced(svc, { ...input, channel: 'voice', artificialVoice: input.artificialVoice ?? true }),
+  ])
+  return { sms, voice }
 }
 
 /**

@@ -17,6 +17,8 @@ export interface FirstTouchConsentInput {
   mailing_address_verified?: boolean | null
   // Contact channels (TCPA-gated)
   tcpa_consent?:             boolean | null
+  /** Wave 159 (159E1): the evidence-backed answer (phoneConsentEvidenceFor) — absent → no call / text planned (fail closed). */
+  phone_consent_evidence?:   { sms?: boolean; voice?: boolean } | null
   dnc_status?:               boolean | null
   phone_opt_out?:            boolean | null
   sms_opt_out?:              boolean | null
@@ -134,11 +136,11 @@ function resolveContactChannel(
 }
 
 function isPhoneAllowed(c: FirstTouchConsentInput): boolean {
-  return !!(c.tcpa_consent && !c.dnc_status && !c.phone_opt_out)
+  return !!(c.tcpa_consent && c.phone_consent_evidence?.voice === true && !c.dnc_status && !c.phone_opt_out)
 }
 
 function isSmsAllowed(c: FirstTouchConsentInput): boolean {
-  return !!(c.tcpa_consent && !c.sms_opt_out)
+  return !!(c.tcpa_consent && c.phone_consent_evidence?.sms === true && !c.sms_opt_out)
 }
 
 function isEmailAllowed(c: FirstTouchConsentInput): boolean {

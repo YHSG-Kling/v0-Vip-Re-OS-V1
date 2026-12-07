@@ -213,7 +213,15 @@ group("148B", "one consent component, suppression sync, one intake door", [
       const g = C.consentGrantsFor(ticked, w, { email: true, phone: true })
       const given = g.filter((x) => x.given).map((x) => `${x.family}:${x.slot}`).sort()
       const empty = C.consentSubmissionFor(C.EMPTY_CONSENT_VALUE, { door: "lead_magnet", brandName: "Elm Realty" })
-      const none = C.consentGrantsFor(empty, w, { email: true, phone: true })
+      // Wave 159 (159E1, owner ruling G159-14): since c15:2026-12-07 the service line is a NOTICE, so an untouched form records the
+      // request it makes (the service slot) and NO other permission. The retired c15:2026-11-01 box, left unticked, still grants
+      // nothing at all — its receipts are read on its own words.
+      const noneNow = C.consentGrantsFor(empty, w, { email: true, phone: true })
+      const wOld = C.consentComponentWording({ door: "lead_magnet", brandName: "Elm Realty", version: "c15:2026-11-01" })
+      const none = [
+        ...noneNow.filter((x) => !(w.serviceIsNotice && x.slot === "service_delivery")),
+        ...C.consentGrantsFor({ ...empty, version: "c15:2026-11-01", service_delivery: false }, wOld, { email: true, phone: true }),
+      ]
       const noPhone = C.consentGrantsFor(ticked, w, { email: true, phone: false })
       return {
         positive: w.brandName === "Elm Realty" && w.version === C.CONSENT_COMPONENT_VERSION

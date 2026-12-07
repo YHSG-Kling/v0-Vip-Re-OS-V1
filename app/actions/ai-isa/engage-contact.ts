@@ -160,6 +160,9 @@ export async function engageContact(
     if (!contact) {
       return { success: false, reason: 'contact_not_found' }
     }
+    // Wave 159 (159E1, G159-14 follow-up — addendum §J): every channel choice below reads the EVIDENCE-BACKED answer (the
+    // decision the ONE TCPA gate enforces), never the tcpa_consent flag alone. Fails closed: no record → email.
+    contact = { ...contact, phone_consent_evidence: await (await import('@/lib/kernel/compliance/require-contact-consent')).phoneConsentEvidenceFor(supabase as any, { brokerageId, contactId: (contact as any).id ?? contactId, phone: (contact as any).phone ?? null }) } as ContactRow
 
     // ── 2. Hard stops ─────────────────────────────────────────────────────
     if (contact.dnc_status) {
@@ -434,7 +437,7 @@ export async function engageContact(
     }
 
     // Consent guard for phone/SMS
-    if (CONSENT_REQUIRED_CHANNELS.has(channel) && !contact.tcpa_consent) {
+    if (CONSENT_REQUIRED_CHANNELS.has(channel) && (!contact.tcpa_consent || (contact as any).phone_consent_evidence?.[channel === 'sms' ? 'sms' : 'voice'] !== true)) {
       // Fall back to email rather than block entirely
       return await dispatchContactChannel('email', contact, brokerageId, reason, actorId, supabase, preloadedVoice)
     }
@@ -766,7 +769,7 @@ async function dispatchContactChannel(
 
   // ── SMS ──────────────────────────────────────────────────────────────────
   if (channel === 'sms') {
-    if (!contact.phone || !contact.tcpa_consent || contact.sms_opt_out) {
+    if (!contact.phone || !contact.tcpa_consent || contact.phone_consent_evidence?.sms !== true || contact.sms_opt_out) {
       return await dispatchContactChannel('email', contact, brokerageId, reason, actorId, supabase, preloadedVoice)
     }
 
@@ -957,7 +960,7 @@ async function dispatchContactChannel(
   //    dangerous thing to believe once the vendor was gone: it named a safeguard that no
   //    longer existed for the one channel where consent is a federal matter.) ──
   if (channel === 'phone') {
-    if (!contact.phone || !contact.tcpa_consent || contact.phone_opt_out || contact.call_stop_flag) {
+    if (!contact.phone || !contact.tcpa_consent || contact.phone_consent_evidence?.voice !== true || contact.phone_opt_out || contact.call_stop_flag) {
       return (await tryVoiceDrop(contact, brokerageId, reason, supabase))
         ?? await dispatchContactChannel('email', contact, brokerageId, reason, actorId, supabase, preloadedVoice)
     }
@@ -1054,7 +1057,7 @@ async function tryVoiceDrop(
   reason: ISAEngagementReason,
   supabase: ReturnType<typeof createServiceClient>,
 ): Promise<EngageContactResult | null> {
-  if (!contact.phone || !contact.tcpa_consent || contact.phone_opt_out || contact.call_stop_flag) return null
+  if (!contact.phone || !contact.tcpa_consent || contact.phone_consent_evidence?.voice !== true || contact.phone_opt_out || contact.call_stop_flag) return null
   try {
     const { data: preset } = await supabase.from('voicedrop_presets')
       .select('id').eq('brokerage_id', brokerageId).eq('is_active', true)

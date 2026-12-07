@@ -107,9 +107,17 @@ export const AvatarPIP: React.FC<{
    * opaque fallback when the engine could not key (a photo-sourced /talks).
    */
   avatarVideoTransparent?: boolean | null
+  /**
+   * WAVE 159 (159V) — a DESIGNED placement instead of a corner: the reference deck (the owner's 15-page
+   * pre-listing video presentation) sets the presenter circle INSIDE the dark brand column — centred on the
+   * title / team / closing cards, under the chapter number on a content slide. The slide computes that point
+   * from its own column geometry (inside the frame's safe area) and passes the circle's top-left here.
+   * Absent = the corner placement exactly as before.
+   */
+  placement?: { left: number; top: number } | null
 }> = ({
   avatarVideoUrl, agentPhotoUrl, agentName, startFrame, endFrame, accentColor, primaryColor,
-  avatarDurationSeconds, fps = 30, size = 200, position = "top-right", ringWidth = 4, avatarVideoTransparent,
+  avatarDurationSeconds, fps = 30, size = 200, position = "top-right", ringWidth = 4, avatarVideoTransparent, placement,
 }) => {
   const frame = useCurrentFrame()
   const { width, height } = useVideoConfig()
@@ -117,7 +125,7 @@ export const AvatarPIP: React.FC<{
   const boxSize = keyed ? Math.round(size * KEYED_SCALE) : size
   // The corner offsets are the frame's safe insets (wave 79C header note),
   // clamped so the ring never leaves the frame on a tiny composition.
-  const corner: React.CSSProperties = pipCornerStyle(width, height, position, boxSize)
+  const corner: React.CSSProperties = placement ? { left: placement.left, top: placement.top } : pipCornerStyle(width, height, position, boxSize)
   const ring: React.CSSProperties = {
     position: "absolute", ...corner,
     width: size, height: size, borderRadius: size / 2,

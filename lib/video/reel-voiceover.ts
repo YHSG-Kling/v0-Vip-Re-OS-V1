@@ -302,3 +302,52 @@ async function storeCachedNarration(p: {
     }, { onConflict: "brokerage_id,voice_id,script_hash" }), { table: "narration_cache", flow: "narration_cache_store", reason: "cache write; the synthesized audio is returned either way" })
   } catch { /* the clip is already hosted; the cache row is the optimization */ }
 }
+
+// ── WAVE 159 (159V) — THE RENDER DOOR RE-ASKS THE VOICE ─────────────────────
+// prepareReelVoiceover gates the clone when the narration is SYNTHESIZED, and a
+// withdrawal (lib/did/voice-consent.ts revokeAgentLikenessEverywhere) purges the
+// cache and deletes the provider voice. Neither reaches a render that was QUEUED
+// before the withdrawal: its input_props already carry a hosted voiceoverUrl in
+// the clone's voice, and the Remotion worker muxed it into the finished video,
+// which the drip then sent. The consent was gone; the voice still spoke. The
+// render door (app/api/internal/remotion/render-composition/route.ts) now asks
+// the ONE gate again, at the moment of rendering, for the voice the narration
+// was synthesized in (input_props.narrationVoiceId, stamped by the section
+// narration write-back) and the PURPOSE the composition serves.
+//
+// Verdicts: null = render; terminal = cancel (re-granting consent means
+// re-narrating anyway, so a retry could only refuse again); not terminal = the
+// gate could not RUN (ownership or consent unreadable) — fail the row so the
+// requeue retries it, never render on an unanswered question.
+// STATED BLIND SPOT: a staged voiceoverUrl with no narrationVoiceId (a producer
+// that never stamped the voice) cannot be re-asked here; it is judged at
+// synthesis only.
+
+/** Compositions whose narration speaks under the `presentation_clips` consent. Every other reel: `marketing_reels`. */
+const PRESENTATION_NARRATED_COMPOSITIONS = new Set(["ListingSectionReel", "ListingPresentationSlide", "FullListingPresentation"])
+
+/** The voice codes that mean "the gate could not answer", not "the gate said no". */
+const GATE_COULD_NOT_RUN = new Set(["voice_ownership_unreadable", "voice_consent_unverifiable"])
+
+export async function stagedVoiceoverRefusal(
+  svc: import("@supabase/supabase-js").SupabaseClient<any, any, any>,
+  row: { brokerage_id: string; agent_user_id: string | null; composition_id: string; input_props: Record<string, unknown> | null },
+  now?: Date,
+): Promise<{ terminal: boolean; reason: string } | null> {
+  const props = row.input_props ?? {}
+  const voiceoverUrl = typeof props.voiceoverUrl === "string" ? props.voiceoverUrl.trim() : ""
+  const voiceId = typeof props.narrationVoiceId === "string" ? props.narrationVoiceId.trim() : ""
+  if (!voiceoverUrl || !voiceId) return null
+  const use = PRESENTATION_NARRATED_COMPOSITIONS.has(row.composition_id) ? "presentation_clips" as const : "marketing_reels" as const
+  try {
+    const { gateClonedVoice } = await import("@/lib/did/speech-route")
+    const verdict = await gateClonedVoice(svc, { voiceId, tenantId: row.brokerage_id, speakerUserId: row.agent_user_id, use, now })
+    if (verdict.allowed) return null
+    if (GATE_COULD_NOT_RUN.has(verdict.code)) {
+      return { terminal: false, reason: `The narration voice's permission could not be checked, so this video was held and will be tried again. ${verdict.tenantMessage}` }
+    }
+    return { terminal: true, reason: `The narration was recorded in a cloned voice that may no longer be used for this, so the video was not rendered. ${verdict.tenantMessage}` }
+  } catch (e) {
+    return { terminal: false, reason: `The narration voice's permission could not be checked (${(e as Error).message}), so this video was held and will be tried again.` }
+  }
+}

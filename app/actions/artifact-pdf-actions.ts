@@ -167,6 +167,20 @@ export async function createEducationalDeckAction(input: { title: string; purpos
   return r.ok ? { success: true, documentId: r.documentId, state: r.state } : { success: false, error: r.error, state: r.state }
 }
 
+/**
+ * WAVE 159 (159K3 — the 159D handoff): Create → the BUYER's consultation pack for a buyer consultation (accountable manager
+ * shopping_agent's producer, lib/buyer-consultation/consultation-render.ts). The session's seat prepares it under the same artifact
+ * authority as every other piece; a seller's plan is refused by the producer's own loader.
+ */
+export async function createBuyerConsultationPackAction(input: { presentationId: string }): Promise<{ success: boolean; error?: string; documentId?: string; state?: string }> {
+  const w = await writer()
+  if (!("ok" in w)) return w
+  if (!UUID.test(String(input?.presentationId ?? ""))) return { success: false, error: "Choose a buyer consultation first." }
+  const { produceBuyerConsultationPack } = await import("@/lib/buyer-consultation/consultation-render")
+  const r = await produceBuyerConsultationPack({ brokerageId: w.brokerageId, presentationId: input.presentationId, actorUserId: w.userId, actorUserType: w.userType }, { client: await service() })
+  return r.ok ? { success: true, documentId: r.documentId, state: r.state } : { success: false, error: r.error }
+}
+
 /** Approve the file you previewed (bound to its checksum). */
 export async function approveArtifactAction(input: { documentId: string; sha256: string }): Promise<{ success: boolean; error?: string; held?: boolean; promoted?: string | null }> {
   const w = await writer()

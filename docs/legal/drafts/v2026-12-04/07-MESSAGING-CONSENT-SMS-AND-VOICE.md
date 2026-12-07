@@ -12,7 +12,7 @@ Version: v2026-12-04-draft · Document ID: VIP-LEGAL-W159-07 · Wave 159, lane 1
 
 ## In plain English
 
-- When you fill in a form, the box to hear back about your request is separate from the box for marketing texts and calls. Marketing is optional and never required to get help.
+- When you fill in a form, sending it is your request: a short notice, with no box, says the business will reply about it. Texts, calls and email are each a separate box that is optional, unchecked, and never required to get help.
 - Giving a phone number is not permission to market to you by text or phone.
 - Marketing calls that use an AI or recorded voice need your written permission first.
 - You can stop texts by replying STOP (or quit, end, revoke, opt out, cancel or unsubscribe). Stopping marketing stops all marketing; stopping a reminder only stops that kind of reminder.
@@ -35,13 +35,18 @@ Every public form renders the ONE consent component (`app/components/forms/Conse
 
 | Choice | Store key | Default | Required? |
 |---|---|---|---|
-| Hear back about this request by email, text or call | `c15_form_consent` (live, version `c15:2026-11-01`) | Unticked | Needed to respond by that channel; never needed to unsubscribe, make a privacy request or complain |
+| A reply about this request — a NOTICE, not a box | `c15_service_notice_next`, shown by the C15 component (`c15_form_consent`, version `c15:2026-12-07`) | Shown, no box | Sending the form is the request. Covers a reply by email or a call from a person at the number given — never texts, automated, prerecorded or AI-voice calls, or marketing |
+| Texts, including texts sent with automated technology | the C15 text box (`c15_form_consent`, `c15:2026-12-07`) | Unticked | Optional; names the sender, "Message frequency varies", message and data rates, reply STOP / HELP, and that agreeing is not a condition of any purchase or service |
+| Calls, including automated technology or an artificial or prerecorded voice, which can include an AI-generated voice | the C15 call box (`c15_form_consent`, `c15:2026-12-07`) | Unticked | Optional; names how often, the carrier's rates, how to stop (say so on any call, or reply STOP to any text), that consent can be withdrawn any time, and that agreeing is not a condition |
+| Email | the C15 email box (`c15_form_consent`, `c15:2026-12-07`) | Unticked | Optional; every email has an unsubscribe link |
 | Marketing email from the brokerage | `email_marketing_opt_in` | Unticked | Optional |
 | Marketing texts and calls, including autodialed and artificial or AI-voice calls | `tcpa_express_written_consent` | Unticked | Optional; never a condition of any purchase or service |
 | Florida timing and frequency statement | `tcpa_express_written_consent_fl` | Shown, not a box | Shown with the marketing box to Florida numbers |
 | Platform product email (to subscribers and prospects, not consumers) | `platform_marketing_email_opt_in` | Unticked | Optional |
 | Notice at collection (short privacy layer under the form) | `notice_at_collection` | Shown | Not a consent |
 | AI-voice call opening | `ai_voice_call_disclosure` | Spoken at call start | Not a consent |
+
+**The C15 component as it is (re-read 2026-12-07 at integration head `c2dd4c53b`, after lane 159E1's version bump).** Since `c15:2026-12-07` the single required box of `c15:2026-11-01` ("…may contact me about [the request] by email, phone call or text message…") is gone. Each form shows the notice above without a box, then the text, call and email choices as separate, unchecked, optional boxes (mail too where a form offers it). The structure is the owner's ruling (G159-14); every line is still a draft pending counsel and shows the held label. Receipts stored under `c15:2026-11-01` keep the words that page showed and nobody is asked again. An automated follow-up text about a request now needs the text box: the notice never covers a text. The marketing store entries in the rows after the C15 rows (`email_marketing_opt_in`, `tcpa_express_written_consent`, `tcpa_express_written_consent_fl`) are separate held drafts; the C15 boxes do not read them.
 
 The phone field is always present (owner ruling) and is never treated as permission to text or call by itself.
 
@@ -75,6 +80,8 @@ These are proposals for counsel. On approval, each is entered in the store under
 
 4.1 **C15 voice line (`c15_form_consent`).** The live phone line names "automated technology or a prerecorded voice" and does not say "artificial voice" or that it can be AI-generated. Proposed change: name "an artificial or prerecorded voice, which can include an AI-generated voice", matching the draft marketing entry and FCC 24-17. Counsel also decides whether consents already collected under `c15:2026-11-01` cover AI-voice calls about the person's own request. The proposed line is held in the consent wording store as `c15_form_consent_next`, version `c15:2026-12-04.draft`; nothing shows it, and the live version is unchanged until an approval of that exact version and text is recorded.
 
+*Status 2026-12-07 (after lane 159E1's bump).* The proposed sentence now ships, word for word, in the call box of `c15:2026-12-07` ("including calls made with automated technology or an artificial or prerecorded voice, which can include an AI-generated voice"), on the owner's ruling that the structure ships while the words stay pending counsel. Nothing proposed here is missing from the call box. Still open for counsel: (a) whether consents collected under `c15:2026-11-01` cover any artificial-voice call — the code answers no, fail closed (a service record never covers an artificial voice); (b) the text box names only "Reply STOP to opt out, HELP for help", while §3.5 counts any reasonable way of saying no — whether the box must add "or tell us any other way" (proposal 4.2's sentence was written for the marketing entries, not for C15); (c) the request notice and the phone-field note (`phone_field_note`) now say nearly the same thing one after the other — which one survives.
+
 4.2 **Opt-out sentence in the marketing entries (`tcpa_express_written_consent`, `tcpa_express_written_consent_fl`).** Proposed addition: "Reply STOP, QUIT, END, REVOKE, OPT OUT, CANCEL or UNSUBSCRIBE to stop texts, or tell us any other way." If exclusive methods are later designated, the sentence must name them.
 
 4.3 **Email entries (`email_marketing_opt_in`, `platform_marketing_email_opt_in`).** Both drafts promise that every email carries the sender's postal address. The email assembler does not add one today (draft 08 §4). Either the assembler adds it before approval, or the promise is removed.
@@ -86,7 +93,7 @@ The store entry `tcpa_express_written_consent` asks whether an amendment publish
 ## Code this draft describes
 
 - `lib/kernel/compliance/consent-component.ts::consentComponentWording` — the live C15 sentences.
-- `lib/kernel/compliance/consent-component.ts::CONSENT_COMPONENT_VERSION` — `c15:2026-11-01`.
+- `lib/kernel/compliance/consent-component.ts::CONSENT_COMPONENT_VERSION` — `c15:2026-12-07` (since 2026-12-07; `c15:2026-11-01` is kept in `CONSENT_COMPONENT_PREVIOUS_VERSIONS` and still renders word for word for the receipts stored under it).
 - `lib/kernel/compliance/consent-component.ts::CONSENT_WORDING_HELD_LABEL` — what a held wording shows.
 - `lib/kernel/compliance/consent-component.ts::CONSENT_DOOR_COLLECTS` — the capture doors (web form, lead magnet, QR landing, embed widget, chat widget, home value, showing request, listing inquiry, agent profile, open house kiosk, event registration).
 - `lib/kernel/compliance/check-suppression.ts::addSuppression` — how an opt-out is stored.
@@ -103,7 +110,7 @@ The store entry `tcpa_express_written_consent` asks whether an amendment publish
 
 ## Questions for counsel
 
-1. Does proposal 4.1 require re-collecting consent from people who ticked the live C15 phone box, for calls about their own request that use an AI voice?
+1. Does proposal 4.1 require re-collecting consent from people who ticked the phone box under `c15:2026-11-01`, for calls about their own request that use an AI voice? (Since `c15:2026-12-07` the call box names the AI voice; the product treats the older consents as not covering any artificial voice until counsel says otherwise.)
 2. Is §5's reading of 91 FR 67219 correct, and does it require any change to the consent sentence itself?
 3. Should the subscriber be allowed to designate exclusive opt-out methods at all, given the disclosure burden on every message?
 4. Is the Texas real estate licensee exemption reported for SB 140 real, and does it reach texts sent by a platform on a licensee's behalf?

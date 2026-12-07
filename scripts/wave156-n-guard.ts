@@ -287,7 +287,12 @@ async function sectionB() {
   check("NEG · an UNSTATED purpose is treated as promotional: the representation does not stand in (wave 157 D11)", unstated.allowed === false, unstated)
   const none = await ask("transactional", contact(), {})
   check("CONTROL · with no agreement and no consent, even a servicing text is refused (the representation is what carried it)", none.allowed === false, none)
-  const consented = await ask("campaign", contact({ tcpa_consent: true }))
+  // Wave 159 (159E1, owner addendum §J): "real consent on file" is a consent RECORD (what they agreed to, when, where) — the
+  // tcpa_consent flag alone authorizes nothing (scripts/wave159-e1-guard.ts I3 drives that negative through this same gate).
+  const consentedRow = contact({ tcpa_consent: true })
+  const consented = await ask("campaign", consentedRow, { ...signed, contacts: [consentedRow], privacy_acceptances: [],
+    contact_consent_events: [{ id: "ce-156n", brokerage_id: B1, contact_id: C1, consent_type: "sms", consented: true, channels: ["sms"], purposes: ["real_estate_services", "market_updates", "listing_alerts"],
+      consent_text: "Our brokerage may text me market updates and new listings.", created_at: "2026-11-01T00:00:00.000Z" }] })
   check("CONTROL · real consent on file: a campaign text is permitted (the rule narrows representation only)", consented.allowed === true, consented)
   const optedOut = await ask("transactional", contact({ sms_opt_out: true }))
   check("CONTROL · an SMS opt-out still blocks a servicing text (opt-out honored on every purpose)", optedOut.allowed === false, optedOut)

@@ -159,7 +159,7 @@ export default async function LifetimeHome({ contactId }: LifetimeHomeProps) {
       {/* Milestone-gated education for post-close contacts. Lifetime
           customers see wealth + home-care lessons (set_refi_alerts,
           home_value_tracking, annual_market_update, etc.). Hides on empty. */}
-      <MilestoneEducationPanel contactId={contactId} />
+      <MilestoneEducationPanel contactId={contactId} view="lifetime" />
         <EducationTutorCard contactId={contactId} />
 
       {/* Header */}
