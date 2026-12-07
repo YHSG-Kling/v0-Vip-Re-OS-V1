@@ -768,10 +768,16 @@ async function main() {
     const TB2 = id()
     ;(w.tables.content_topic_bank as Row[]).push({ id: TB2, brokerage_id: B2, topic_title: "Forged claim", performance_score: 0 })
     ;(w.tables.content_topic_uses as Row[]).push({ id: id(), topic_id: TB2, brokerage_id: B2, asset_type: "social_post", asset_id: approvedNow[0]?.id, used_at: iso(0) })
+    // …and the other direction: tenant B2's use row naming B1's Reddit-example TOPIC, with B2's OWN (same-tenant) heavily engaged post.
+    const XP = id()
+    ;(w.tables.social_posts as Row[]).push({ id: XP, brokerage_id: B2, status: "published", approval_status: "approved", content: "another office's post", engagement_data: { likes: 10_000 } })
+    ;(w.tables.content_topic_uses as Row[]).push({ id: id(), topic_id: examples[0].topic?.id, brokerage_id: B2, asset_type: "social_post", asset_id: XP, used_at: iso(0) })
     const { threw: at } = agg?.aggregatePerformance ? await drive(async () => agg.aggregatePerformance()) : { threw: absent("aggregatePerformance") }
     const scores = examples.map((ex) => (w.tables.content_topic_bank as Row[]).find((t) => t.id === ex.topic?.id)?.performance_score)
     check("G159-17 · results feedback: each example's approved post engagement lands in its topic's performance score", !at && scores.every((s) => typeof s === "number" && s > 0), { threw: at, scores })
     check("G159-17 NEGATIVE · another tenant's use row naming an approved post earns its topic NOTHING (same-tenant rule on social results)", !at && (w.tables.content_topic_bank as Row[]).find((t) => t.id === TB2)?.performance_score === 0 && scores.every((s) => typeof s === "number" && s > 0))
+    check("G159-17 NEGATIVE · another tenant's use row naming THIS tenant's topic adds nothing to it: the Reddit example scores exactly like its two siblings with the same engagement (POSITIVE CONTROL: they are > 0)",
+      !at && typeof scores[0] === "number" && scores[0] > 0 && scores[0] === scores[1] && scores[0] === scores[2], { scores })
     G.__W159G.ctx = null
   }
 

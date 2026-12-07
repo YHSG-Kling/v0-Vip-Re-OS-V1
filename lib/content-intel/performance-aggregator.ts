@@ -226,9 +226,22 @@ export async function aggregatePerformance(): Promise<{ topics_updated: number; 
     }
   }
 
+  // WAVE 159 (159G, security pass): THE TOPIC'S OWN TENANT. A use row names a topic by id alone, so a use row of tenant B naming
+  // tenant A's topic used to add B's (same-tenant) assets to A's score, and the score was written by id alone. Now each topic's
+  // tenant is read once; a tenant's topic is scored only from that tenant's use rows and written under that tenant; a PLATFORM
+  // topic (brokerage_id null) is shared by design and keeps every tenant's same-tenant credit. A refused read scores nothing
+  // this pass (fail closed: no score is written from rows whose ownership was not read); a topic that is not found is skipped.
+  const topicTenant = new Map<string, string | null>()
+  const { data: topicRows, error: topicErr } = await svc.from("content_topic_bank").select("id, brokerage_id").in("id", Array.from(topicToAssets.keys()))
+  if (topicErr) console.error("[performance-aggregator] content_topic_bank tenant read refused — no topic score written this pass:", topicErr.message)
+  for (const r of (topicRows ?? []) as Array<{ id: string; brokerage_id: string | null }>) topicTenant.set(r.id, r.brokerage_id ?? null)
+
   // Now score every topic — pure-data lookups against the pre-fetched maps.
   let updated = 0
-  for (const [topicId, assets] of topicToAssets) {
+  for (const [topicId, allAssets] of topicToAssets) {
+    if (topicErr || !topicTenant.has(topicId)) continue
+    const owner = topicTenant.get(topicId) ?? null
+    const assets = owner ? allAssets.filter((a) => a.brokerage_id === owner) : allAssets
     const score = scoreTopicFromMaps(assets, {
       campaignRates,
       videoLedgerToCampaign,
@@ -239,9 +252,10 @@ export async function aggregatePerformance(): Promise<{ topics_updated: number; 
       assetTenant,
     })
     try {
-      await sentinelWrite(svc, svc.from("content_topic_bank")
+      const scoreQ = svc.from("content_topic_bank")
         .update({ performance_score: Math.max(0, Math.min(30, Math.round(score))) })
-        .eq("id", topicId), { table: "content_topic_bank", flow: "content_topic_bank_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
+        .eq("id", topicId)
+      await sentinelWrite(svc, owner ? scoreQ.eq("brokerage_id", owner) : scoreQ.is("brokerage_id", null), { table: "content_topic_bank", flow: "content_topic_bank_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
       updated++
     } catch (e) {
       console.error(`[performance-aggregator] update score failed for topic ${topicId}:`, (e as Error).message)
