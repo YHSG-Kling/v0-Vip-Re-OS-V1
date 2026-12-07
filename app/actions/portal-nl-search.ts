@@ -131,6 +131,7 @@ export async function portalNaturalSearchAction(input: {
   const { searchPropertiesCore } = await import("@/lib/buyer-search/search-engine")
   const r: any = await searchPropertiesCore({
     contactId: input.contactId,
+    brokerageId: access.brokerageId,
     naturalLanguageQuery: query,
     options: { limit: 8, logSignals: true, criteria: storedCriteria },
   }).catch(() => null)

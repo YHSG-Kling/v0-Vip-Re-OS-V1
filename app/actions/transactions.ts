@@ -5,6 +5,7 @@ import { DEADLINE_STATUSES, isDeadlineStatus } from "@/lib/transactions/coordina
 import * as TransactionService from "@/lib/application/transactions"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { isAdminOrBroker, isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
+import { toCanonicalRole } from "@/lib/security/types"
 import { createContactManually } from "@/lib/kernel/crm"
 import { revalidatePath } from "next/cache"
 
@@ -270,8 +271,8 @@ export async function setMilestoneClientVisibility(
  * client. Anyone holding a transaction id could close it (firing commission and
  * lifetime-touch writes), reopen it by claiming role "broker", or send the client
  * a portal update. The tenant now comes from the session; the transaction must
- * be in it; and the caller must be on the DEAL DESK (decideDealDesk: admins and the
- * coordinator for any deal of the tenant, an agent or team lead for their own / led team's). `requireFinance` narrows to the
+ * be in it; and the caller must be on the DEAL DESK (decideDealDesk: admins within their offices, the coordinator on a deal
+ * ASSIGNED to them (OC-5), an agent or team lead for their own / led team's). `requireFinance` narrows to the
  * brokerage's books tier (isBrokerageFinanceAdmin) for reopening a closed deal.
  * Fail closed: an unreadable transaction refuses. Not exported (a "use server"
  * export would itself be a public endpoint).
@@ -290,6 +291,13 @@ async function requireTransactionActor(
   const { decideDealDesk } = await import("@/lib/transactions/role-guard")
   const desk = await decideDealDesk({ userId: ctx.userId, role: ctx.userType ?? "", brokerageId: ctx.brokerageId, transactionId })
   if (!desk.allowed) return { ok: false, error: desk.reason }
+  // OC-5 (owner, wave 159 resume): the coordinator works only the deals explicitly ASSIGNED to them — the ONE assignment
+  // resolver decides (lib/auth/agent-work-oversight.ts assertAssignedWork), never "any deal of the tenant". Fail closed.
+  if (toCanonicalRole(String(ctx.userType ?? "")) === "tc") {
+    const [{ assertAssignedWork }, { createServiceClient }] = await Promise.all([import("@/lib/auth/agent-work-oversight"), import("@/lib/supabase/service")])
+    const assigned = await assertAssignedWork(createServiceClient(), { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { kind: "deal", id: transactionId })
+    if (!assigned.ok) return { ok: false, error: assigned.error }
+  }
   // The brokerage's books tier, on top of the desk: reopening a closed deal is finance's (named subtraction of the roster).
   if (opts.requireFinance && !isBrokerageFinanceAdmin({ user_type: ctx.userType })) {
     return { ok: false, error: "Only the brokerage's broker or admin can do this." }

@@ -178,7 +178,9 @@ export async function sendMessage(params: {
       }
 
       // ── TCPA hard gate: contacts must have explicit opt-in before SMS dispatch ──
-      if (!contact.tcpa_consent) {
+      // Wave 159 (159E1, G159-14 follow-up — addendum §J): the flag alone authorizes nothing — the evidence-backed answer (the
+      // decision the ONE TCPA gate enforces, read on the service client for the contact's own tenant) must say yes. Fails closed.
+      if (!contact.tcpa_consent || !(await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenced((await import("@/lib/supabase/service")).createServiceClient() as any, { brokerageId: contact.brokerage_id, contactId: params.contactId, channel: "sms", phone: contact.phone }))) {
         return {
           success: false,
           error: "TCPA: This contact has not opted in to SMS. Obtain written consent before sending.",

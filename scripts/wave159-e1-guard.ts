@@ -92,8 +92,19 @@ const BY_SPEC: Record<string, string> = {
   "@/app/actions/lead-magnet-capture": "export const captureFormSubmissionAction = async () => ({ success: true, submissionId: 's' })",
   "@/app/actions/superadmin/platform-growth": "export const getPlatformMarketingConsent = async () => null; export const requestPlatformDemoAction = async () => ({ ok: true, id: 'x' }); export const capturePlatformProspectAction = async () => ({ ok: true, id: 'x' })",
   // No provider is ever called: contacts below carry a FRESH DNC verdict; if the scrub were reached these refuse (fail closed).
-  "@/lib/external/batchdata-mcp": "export const checkDncStatus = async () => ({ ok: false, dnc: null, error: 'seam' }); export const checkTcpaStatus = async () => ({ ok: false, tcpaLitigator: null, error: 'seam' })",
+  "@/lib/external/batchdata-mcp": "export const checkDncStatus = async () => ({ ok: false, dnc: null, error: 'seam' }); export const checkTcpaStatus = async () => ({ ok: false, tcpaLitigator: null, error: 'seam' }); export const callBatchDataMcp = async () => ({ ok: false, error: 'seam' }); export const listBatchDataMcpTools = async () => []",
 }
+// Every SMS provider adapter is SIMULATED and COUNTED (G159-14 follow-up item 3: "nothing dialled or sent — providers SIMULATED
+// and counted"). Reached by the alias spec AND by the messaging module's relative import (see the resolve hook below).
+const SMS_ADAPTERS_STUB = [
+  "const sends = () => (globalThis.__E1.smsSends ??= []);",
+  "const sim = (p) => async (i) => { sends().push({ provider: p, to: i?.to ?? null }); return { success: false, error: 'SIMULATED — no SMS provider is called by this guard' } };",
+  "export const sendViaTwilio = sim('twilio'); export const sendViaTelnyx = sim('telnyx'); export const sendViaBandwidth = sim('bandwidth');",
+  "export async function listTwilioMessagesTo(){ return { ok: false, error: 'SIMULATED', messages: [] } }",
+  "export const SMS_ADAPTERS = { twilio: sendViaTwilio, telnyx: sendViaTelnyx, bandwidth: sendViaBandwidth };",
+  "export function isSupportedSMSProvider(n){ return n === 'twilio' || n === 'telnyx' || n === 'bandwidth' }",
+].join("\n")
+BY_SPEC["@/lib/providers/messaging/sms-adapters"] = SMS_ADAPTERS_STUB
 const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
 function aliasPath(rel: string): string | null {
   // tsconfig.json paths: "@/components/*" → ./app/components/*, every other "@/*" → ./*
@@ -109,6 +120,7 @@ function aliasPath(rel: string): string | null {
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
     if (BY_SPEC[spec] !== undefined) return { url: dataUrl(BY_SPEC[spec]), shortCircuit: true }
+    if (spec === "./sms-adapters" && String(ctx?.parentURL ?? "").includes("/lib/providers/messaging/")) return { url: dataUrl(SMS_ADAPTERS_STUB), shortCircuit: true }
     const aliased = spec.startsWith("@/") ? aliasPath(spec.slice(2)) : null
     // Handed on (not short-circuited) so tsx's own resolver still marks a .tsx file for its loader.
     return aliased ? next(pathToFileURL(aliased).href, ctx) : next(spec, ctx)
@@ -747,6 +759,177 @@ async function main() {
     if (/email, phone call or text message/.test(w.serviceDelivery)) console.log(`  · OWNER-HELD: the live service box (${cc.CONSENT_COMPONENT_VERSION}) is REQUIRED and names email, phone call and text in one sentence — the bundled shape the owner forbids. It stays until the owner approves c15_service_notice_next (above) and a C15 version bump swaps the box for the notice.`)
   }
 
+  section("G159-14 follow-up (owner ruling, addendum §J)  C15 c15:2026-12-07: the required box is a NOTICE, each automated-contact box names frequency, rates, stop and 'not a condition', and the old version stays readable")
+  {
+    const OLD = "c15:2026-11-01"
+    const now = cc.consentComponentWording({ door: "listing_inquiry", brandName: BRAND })
+    const old = cc.consentComponentWording({ door: "listing_inquiry", brandName: BRAND, version: OLD })
+    check("C15 POSITIVE the version is bumped, and the earlier version still renders its exact words for the receipts stored under it",
+      cc.CONSENT_COMPONENT_VERSION !== OLD && now.version === cc.CONSENT_COMPONENT_VERSION && old.version === OLD
+        && old.serviceDelivery === `Yes, ${BRAND} may contact me about the property I asked about by email, phone call or text message at the details I provided.`
+        && old.marketing.voice === `By phone call: ${BRAND} may call me about market updates, new listings and offers to help me buy, sell or own a home, including calls using automated technology or a prerecorded voice.`,
+      { now: now.version, old: old.version })
+    const oldSub = { c15: true, version: OLD, door: "listing_inquiry", rendered_brand: BRAND, service_delivery: true, marketing: { email: false, sms: true, voice: false, direct_mail: false }, offered: ["email", "sms", "voice"] }
+    const parsedOld = cc.parseConsentSubmission(oldSub)
+    check("C15 POSITIVE a page open across the bump is still recorded, under the words THAT page showed (nobody is asked again)", parsedOld?.version === OLD && parsedOld?.marketing?.sms === true, parsedOld)
+    check("C15 NEGATIVE an unknown version is no consent at all (never guessed onto the current words)", cc.parseConsentSubmission({ ...oldSub, version: "c15:1999-01-01" }) === null)
+
+    const r = await renderHtml(g14Cb, "ConsentBoxes", { door: "listing_inquiry", brandName: BRAND, value: cc.EMPTY_CONSENT_VALUE, onChange: () => {} })
+    const serviceBox = (h: string) => /<input[^>]*\bid="consent-service"/.test(h) || /aria-required="true"/.test(h)
+    check("C15 POSITIVE (rendered) the service line is a NOTICE with no box: no required checkbox, the notice text shown with the held label",
+      !serviceBox(r.html) && /data-consent-service-notice="c15:2026-12-07"/.test(r.html) && r.html.includes(`${BRAND} will reply about your request`) && r.html.includes(String(cc.CONSENT_WORDING_HELD_LABEL)), r.err ?? r.html.slice(0, 600))
+    check("C15 POSITIVE CONTROL the same finder flags the c15:2026-11-01 required box", serviceBox(`<label for="consent-service"><input id="consent-service" type="checkbox" aria-required="true"/></label>`))
+    const sub = cc.consentSubmissionFor(cc.EMPTY_CONSENT_VALUE, { door: "listing_inquiry", brandName: BRAND })
+    check("C15 POSITIVE nothing ticked is a complete submission: the request is recorded, every marketing box is false",
+      sub.version === cc.CONSENT_COMPONENT_VERSION && sub.service_delivery === true && Object.values(sub.marketing).every((v) => v === false))
+
+    const automated = (t: string) => ({ frequency: /frequency varies/i.test(t), rates: /data rates may apply/i.test(t), stop: /STOP/.test(t), notCondition: /not a condition of any purchase or service/i.test(t), sender: t.includes(BRAND) })
+    const allOf = (o: Record<string, boolean>) => Object.values(o).every(Boolean)
+    check("C15 POSITIVE (rendered) the text box names the sender, frequency, message and data rates, STOP and 'not a condition'", allOf(automated(now.marketing.sms)) && r.html.includes(now.marketing.sms.replace(/&/g, "&amp;")), automated(now.marketing.sms))
+    check("C15 POSITIVE (rendered) the call box names the sender, an artificial or AI voice, frequency, rates, how to stop and 'not a condition'",
+      allOf(automated(now.marketing.voice)) && /artificial or prerecorded voice/.test(now.marketing.voice) && /AI-generated voice/.test(now.marketing.voice) && /withdraw/.test(now.marketing.voice) && r.html.includes(now.marketing.voice.replace(/'/g, "&#x27;")), automated(now.marketing.voice))
+    check("C15 POSITIVE CONTROL the element finder flags the c15:2026-11-01 call box, which named no frequency and no way to stop", !allOf(automated(old.marketing.voice)), automated(old.marketing.voice))
+
+    // DRIVEN through the listing door: the notice records the reply about the request — never automated texts or AI calls
+    const { mem, LA } = await listingDoor()
+    const nia = await inquire(LA, "Nia", "+13055550144", {})
+    const tex = await inquire(LA, "Tex", "+13055550155", { sms: true, voice: true })
+    const niaC = contactBy(mem, "Nia"), texC = contactBy(mem, "Tex")
+    const niaService = consentRowsOf(mem, niaC?.id).filter((e) => e.evidence?.consent_box === "service_delivery")
+    check("C15 POSITIVE (driven) with nothing ticked the request goes through; the service record names the notice's version and covers email and a call back — no texts",
+      (nia.r as any)?.success === true && niaService.length === 2 && niaService.every((e) => String(e.consent_text_version).startsWith(`${cc.CONSENT_COMPONENT_VERSION}:`))
+        && niaService.some((e) => JSON.stringify(e.channels) === JSON.stringify(["voice"])) && !niaService.some((e) => (e.channels ?? []).includes("sms")),
+      { r: nia.r, threw: nia.threw, rows: niaService.map((e) => ({ v: e.consent_text_version, ch: e.channels })) })
+    const followText = (c: Row | undefined) => drive(() => g14Gate.enforceTCPACompliance({ channel: "sms", phone: c?.phone, contactId: c?.id, brokerageId: B1, channelPurpose: "followup" }))
+    const aiCall = (c: Row | undefined) => drive(() => g14Gate.enforceTCPACompliance({ channel: "call", phone: c?.phone, contactId: c?.id, brokerageId: B1, artificialVoice: true }))
+    freshen(niaC); freshen(texC)
+    const nT = await followText(niaC), tT = await followText(texC)
+    check("C15 NEGATIVE (driven) a phone number under the notice is no permission for an automated text: the follow-up text is refused 'no_evidence'",
+      (nT.r as any)?.allowed === false && (nT.r as any)?.blockReason === "no_consent", nT.r ?? nT.threw)
+    check("C15 POSITIVE CONTROL the same follow-up text to the person who ticked the text box passes consent", notConsentBlocked(tT.r), tT.r ?? tT.threw)
+    const nA = await aiCall(niaC), tA = await aiCall(texC)
+    check("C15 NEGATIVE (driven) the notice's call-back record never covers an AI voice: an artificial-voice call is refused",
+      (nA.r as any)?.allowed === false && (nA.r as any)?.blockReason === "no_consent", nA.r ?? nA.threw)
+    check("C15 POSITIVE CONTROL an AI call to the person who ticked the call box (which names an artificial voice) passes consent", notConsentBlocked(tA.r), tA.r ?? tA.threw)
+  }
+
+  section("G159-14 follow-up item 3 (addendum §J)  every sender and planner that trusted contacts.tcpa_consent alone now reads the evidence-backed answer — driven, providers SIMULATED and counted")
+  {
+    const { mem, LA } = await listingDoor()
+    await inquire(LA, "Nia", "+13055550144", {})
+    await inquire(LA, "Tex", "+13055550155", { sms: true, voice: true })
+    const fay = contactRow(id(), B1, { phone: "+13055550166", email: "fay@example.test", first_name: "Fay", state: "FL" })
+    mem.tables.contacts.push(fay)
+    const nia = contactBy(mem, "Nia"), tex = contactBy(mem, "Tex")
+    freshen(nia); freshen(tex); freshen(fay)
+    const sends = () => (G.__E1.smsSends ?? []).length
+    const rcc = await tryLoad("lib/kernel/compliance/require-contact-consent.ts")
+    const ev = async (c: Row | undefined) => (await drive(() => rcc.phoneConsentEvidenceFor(mem, { brokerageId: B1, contactId: c?.id, phone: c?.phone ?? null }))).r
+    const [evFay, evNia, evTex] = [await ev(fay), await ev(nia), await ev(tex)]
+    check("I3 NEGATIVE (driven) flag true + no consent record → the evidence-backed answer is NO for texts and for an automated call", fay.tcpa_consent === true && evFay?.sms === false && evFay?.voice === false, evFay)
+    check("I3 NEGATIVE (driven) flag true + only the notice's call-back record → NO automated text, NO automated call", nia?.tcpa_consent === true && evNia?.sms === false && evNia?.voice === false, { flag: nia?.tcpa_consent, evNia })
+    check("I3 POSITIVE CONTROL the person who ticked the text and call boxes → YES for both", evTex?.sms === true && evTex?.voice === true, evTex)
+
+    // ── the pure planners: each is handed the flag alone (refused) and then the evidence (allowed) ──
+    const flagged: Row = { phone: "+13055550166", email: "fay@example.test", tcpa_consent: true, isa_reengage_allowed: true, preferred_channel: "sms" }
+    const evidenced: Row = { ...flagged, phone_consent_evidence: { sms: true, voice: true } }
+    const ccp = await tryLoad("lib/ai-isa/contact-channel-policy.ts")
+    check("I3 NEGATIVE (driven) contact-channel-policy.ts:28/46 — flag alone: the SMS preference falls to email and no AI call / voice drop is reachable",
+      ccp.resolveContactChannel?.(flagged) === "email" && ccp.voiceReachable?.(flagged) === false, { ch: ccp.resolveContactChannel?.(flagged), v: ccp.voiceReachable?.(flagged), err: ccp.__err })
+    check("I3 POSITIVE CONTROL contact-channel-policy — with the evidence: SMS, and the line is voice-reachable", ccp.resolveContactChannel?.(evidenced) === "sms" && ccp.voiceReachable?.(evidenced) === true)
+    const nbt = await tryLoad("lib/ai-isa/next-best-touch.ts")
+    const pFlag: string[] = nbt.permittedContactChannels?.(flagged) ?? ["?"], pEv: string[] = nbt.permittedContactChannels?.(evidenced) ?? []
+    check("I3 NEGATIVE (driven) next-best-touch.ts:54 — flag alone permits no sms / phone / voicedrop", !["sms", "phone", "voicedrop"].some((c) => pFlag.includes(c)), { pFlag, err: nbt.__err })
+    check("I3 POSITIVE CONTROL next-best-touch — with the evidence: sms, phone and voicedrop", ["sms", "phone", "voicedrop"].every((c) => pEv.includes(c)), pEv)
+    const rap = await tryLoad("lib/reputation/review-ask-policy.ts")
+    check("I3 NEGATIVE (driven) review-ask-policy.ts:202 — flag alone: the review ask never rides SMS", rap.chooseReviewChannel?.(flagged) !== "sms" && typeof rap.chooseReviewChannel === "function", rap.chooseReviewChannel?.(flagged) ?? rap.__err)
+    check("I3 POSITIVE CONTROL review-ask-policy — with the evidence: SMS", rap.chooseReviewChannel?.(evidenced) === "sms")
+    const vdb = await tryLoad("lib/ai-isa/voice-dial-batch.ts")
+    check("I3 NEGATIVE (driven) voice-dial-batch.ts:36 — flag alone: no AI ISA call", vdb.eligibleForIsaCall?.(flagged)?.allowed === false, vdb.eligibleForIsaCall?.(flagged) ?? vdb.__err)
+    check("I3 POSITIVE CONTROL voice-dial-batch — with the evidence: eligible", vdb.eligibleForIsaCall?.(evidenced)?.allowed === true, vdb.eligibleForIsaCall?.(evidenced))
+    const stl = await tryLoad("lib/ai-isa/speed-to-lead-policy.ts")
+    const ft = (consent: Row) => stl.firstTouchDecision?.({ kind: "contact", now: new Date(NOW), createdAt: new Date(NOW - 3_600_000), assignedAt: new Date(NOW - 3_600_000), firstTouchedAt: null, consent: { ...consent, preferred_channel: "phone" } })
+    check("I3 NEGATIVE (driven) speed-to-lead-policy.ts:137/141 — flag alone: the first touch is neither a call nor a text", !!ft(flagged) && !["phone", "sms"].includes(ft(flagged)?.channel), ft(flagged) ?? stl.__err)
+    check("I3 POSITIVE CONTROL speed-to-lead-policy — with the evidence: the first touch is a call", ft(evidenced)?.channel === "phone", ft(evidenced))
+    const ccg = await tryLoad("lib/compliance/contact-channel-gate.ts")
+    check("I3 NEGATIVE (driven) contact-channel-gate.ts:59/69 — flag alone: SMS and voice drop are refused", ccg.canDispatchToContact?.(flagged, "sms")?.allowed === false && ccg.canDispatchToContact?.(flagged, "voice_drop")?.allowed === false, ccg.canDispatchToContact?.(flagged, "sms") ?? ccg.__err)
+    check("I3 POSITIVE CONTROL contact-channel-gate — with the evidence: both allowed", ccg.canDispatchToContact?.(evidenced, "sms")?.allowed === true && ccg.canDispatchToContact?.(evidenced, "voice_drop")?.allowed === true)
+
+    // ── the async planner and the two gates, on the in-memory client ──
+    const arb = await tryLoad("lib/ai-isa/followup-arbiter.ts")
+    const lawFay = (await drive(() => arb.lawfulChannelsForContact(mem, { brokerageId: B1, contactId: fay.id }))).r as any
+    const lawTex = (await drive(() => arb.lawfulChannelsForContact(mem, { brokerageId: B1, contactId: tex?.id }))).r as any
+    check("I3 NEGATIVE (driven) followup-arbiter.ts:254/273 — flag alone: sms, AI phone and voice drop are not lawful",
+      lawFay?.ok === true && !["sms", "phone", "voice_drop"].some((c) => lawFay.lawful.has(c)), lawFay ? { ok: lawFay.ok, lawful: [...(lawFay.lawful ?? [])], reason: lawFay.reason } : arb.__err)
+    check("I3 POSITIVE CONTROL followup-arbiter — the person who ticked the boxes: sms and phone are lawful", lawTex?.ok === true && lawTex.lawful.has("sms") && lawTex.lawful.has("phone"), lawTex ? [...(lawTex.lawful ?? [])] : null)
+    const cmc = await tryLoad("lib/kernel/communication-compliance.ts")
+    const master = async (c: Row | undefined) => (await drive(() => cmc.evaluateOutboundCompliance({ contact: c, channel: "sms", content: "Hello from Harbor Realty", actorContext: { brokerageId: B1, actorType: "agent" } }))).r as any
+    const mFay = await master(fay), mTex = await master(tex)
+    const noTcpa = (r: any) => (r?.violations ?? []).some((v: any) => v.code === "no_tcpa_consent")
+    check("I3 NEGATIVE (driven) communication-compliance.ts:204 (the master gate) — flag alone: refused no_tcpa_consent", mFay?.allowed === false && noTcpa(mFay), mFay ?? cmc.__err)
+    check("I3 POSITIVE CONTROL the master gate — the person who ticked the text box carries no TCPA violation", !!mTex && !noTcpa(mTex), mTex?.violations)
+    const kad = await tryLoad("lib/kernel/adapters/compliance.ts")
+    const content = async (c: Row | undefined) => (await drive(() => kad.evaluateKernelOutbound({ actorContext: { userId: id(), role: "agent", brokerageId: B1 }, messageType: "sms", content: "Hello from Harbor Realty", contact: { id: c?.id, phone: c?.phone, tcpa_consent: true } }, { client: mem }))).r as any
+    const kFay = await content(fay), kTex = await content(tex)
+    const tcpaV = (r: any) => (r?.violations ?? []).some((v: string) => /^TCPA:/.test(v))
+    check("I3 NEGATIVE (driven) kernel/compliance.ts (the content gate, via adapters/compliance.ts) — flag alone: refused on TCPA", kFay?.allowed === false && tcpaV(kFay), kFay ?? kad.__err)
+    check("I3 POSITIVE CONTROL the content gate — the person who ticked the text box carries no TCPA violation", !!kTex && !tcpaV(kTex), kTex?.violations)
+    const adSrc = code("lib/kernel/adapters/compliance.ts")
+    const failOpen = (s: string) => /tcpa_consent:\s*contact\?\.tcpa_consent\s*\?\?\s*true/.test(s)
+    check("I3 NEGATIVE adapters/compliance.ts:108 — a contact that names no consent defaults to NONE (the fail-open `?? true` is gone)", !failOpen(adSrc) && /tcpa_consent:\s*contact\?\.tcpa_consent\s*\?\?\s*false/.test(adSrc))
+    check("I3 POSITIVE CONTROL the finder flags the old fail-open default", failOpen("tcpa_consent: contact?.tcpa_consent ?? true,"))
+
+    // ── the senders: refused → nothing reaches a provider (every SMS adapter is SIMULATED and counted) ──
+    const msg = await tryLoad("lib/providers/messaging/index.ts")
+    const s0 = sends()
+    const sF = (await drive(() => msg.sendSMS({ to: fay.phone, message: "Hello", contactId: fay.id, brokerageId: B1 }))).r as any
+    check("I3 NEGATIVE (driven) messaging sendSMS (the path communication.service.tsx:80 takes) — flag alone: blocked no_consent, 0 SMS sent", sF?.blocked === true && sF?.blockReason === "no_consent" && sends() === s0, { sF, sent: sends() - s0, err: msg.__err })
+    const sC = (await drive(() => msg.sendSMS({ to: tex?.phone, message: "Hello", contactId: tex?.id, brokerageId: B1, channelPurpose: "campaign" }))).r as any
+    check("I3 POSITIVE CONTROL sendSMS — the person who ticked the text box passes consent (a campaign included: channelPurpose now reaches the gate)", !!sC && (sC.blocked !== true || sC.blockReason === "quiet_hours"), sC)
+    // A receipt stored under c15:2026-11-01, whose required service box covered texts about the request: a follow-up text rests on
+    // it, a campaign text does not — and the gate can only tell the two apart if the caller's purpose reaches it.
+    await drive(() => g14Ll.submitListingInquiry({ listingId: LA, name: "Olga Person", email: "olga@example.test", phone: "+13055550188", message: "Is it still available?",
+      consent: { c15: true, version: "c15:2026-11-01", door: "listing_inquiry", rendered_brand: BRAND, service_delivery: true, marketing: { email: false, sms: false, voice: false, direct_mail: false }, offered: ["email", "sms", "voice"] } }))
+    const olga = contactBy(mem, "Olga"); freshen(olga)
+    const o0 = sends()
+    const oC = (await drive(() => msg.sendSMS({ to: olga?.phone, message: "Hello", contactId: olga?.id, brokerageId: B1, channelPurpose: "campaign" }))).r as any
+    check("I3 NEGATIVE (driven) sendSMS channelPurpose 'campaign' (messaging/index.ts:103) — the old service box's record does not cover a campaign: blocked no_consent, 0 SMS sent",
+      oC?.blocked === true && oC?.blockReason === "no_consent" && sends() === o0, { oC, sent: sends() - o0, rows: consentRowsOf(mem, olga?.id).map((e) => e.channels) })
+    const oF = (await drive(() => msg.sendSMS({ to: olga?.phone, message: "Hello", contactId: olga?.id, brokerageId: B1 }))).r as any
+    check("I3 POSITIVE CONTROL the same record still carries a follow-up text about the request (no purpose stated → not a campaign)", !!oF && (oF.blocked !== true || oF.blockReason === "quiet_hours"), oF)
+    const sd = await tryLoad("lib/showings/dispatchers.ts")
+    const showCtx = (p: string) => ({ stop: { id: id(), property_address: "1 Harbor Way", city: "Miami", state: "FL", zip: "33101", listing_agent_name: "Lee Lister", listing_agent_phone: p, listing_agent_email: null, listing_agent_company: null, suggested_time: "14:00", suggested_duration_minutes: 30 },
+      tour: { id: id(), tour_date: "2030-01-15", start_time: "14:00" }, buyerAgent: { fullName: "Ann Agent", phone: null, email: null, licenseNumber: null, brokerageName: BRAND }, buyer: { firstName: "Pat", lastName: "Buyer", isVerified: true } })
+    const tw = { accountSid: "AC-simulated", authToken: "simulated", fromNumber: "+13055550100" }
+    const b0 = sends()
+    const bad = (await drive(() => sd.dispatchViaSms(showCtx("55501"), tw))).r as any
+    const gateLog = (phone: string) => (mem.tables.outbound_message_compliance_log ?? []).filter((r) => r.phone === phone)
+    check("I3 NEGATIVE (driven) showings/dispatchers.ts:223 — the automated showing text now meets the ONE gate first: an invalid number is refused by the gate, 0 SMS sent",
+      bad?.sent === false && sends() === b0 && gateLog("55501").some((r) => r.block_reason === "missing_phone"), { bad, sent: sends() - b0, err: sd.__err })
+    const good = "+13055550177"
+    const cq = await tryLoad("lib/communication/call-compliance.ts")
+    const qhOpen = cq.checkQuietHours?.(good)?.allowed === true
+    const g0 = sends()
+    await drive(() => sd.dispatchViaSms(showCtx(good), tw))
+    check(`I3 POSITIVE CONTROL showings — a valid number is decided by the gate: ${qhOpen ? "sent (1 SIMULATED send)" : "inside quiet hours, refused for quiet_hours only"}`,
+      qhOpen ? sends() === g0 + 1 && gateLog(good).some((r) => r.decision === "allowed") : sends() === g0 && gateLog(good).some((r) => r.block_reason === "quiet_hours"), { sent: sends() - g0, log: gateLog(good) })
+
+    // ── the remaining sites, read from comment-stripped source: each reads the evidence-backed answer ──
+    const EVIDENCE = /phoneConsentEvidenced\(|phoneConsentEvidenceFor\(|attachVoiceEvidence\(/
+    const SITES: Array<[string, RegExp]> = [
+      ["lib/campaign-sequences/step-executor.ts", EVIDENCE], ["app/actions/ai-isa/engage-contact.ts", EVIDENCE], ["app/actions/ai-communication-hub.ts", EVIDENCE],
+      ["app/actions/inbox.ts", EVIDENCE], ["lib/predictive-listing/auto-send.ts", EVIDENCE], ["lib/ai-reply-coach/reply-draft-core.ts", EVIDENCE],
+      ["lib/enrichment/customer-360.ts", EVIDENCE], ["lib/reputation/review-ask.ts", EVIDENCE], ["lib/ai-isa/speed-to-lead.ts", EVIDENCE],
+      ["lib/agents/agent-client-messages.ts", EVIDENCE], ["lib/ai-isa/voice-dial-batch.ts", EVIDENCE], ["lib/agents/education-delivery-producer.ts", EVIDENCE],
+      ["lib/kernel/ai-isa.ts", /channelRefusalForRecipient\(\{ contactId: null, leadId \}, "voice"\)/],
+      ["lib/voicedrop/orchestrate-voicedrop-send.ts", /enforceTCPACompliance\(\{[\s\S]{0,600}channelPurpose: "campaign"[\s\S]{0,200}artificialVoice: true/],
+      ["lib/providers/dispatch.ts", /messagingSendSMS\(\{[\s\S]{0,1200}channelPurpose: params\.transactional === true \? null : smsChannelPurpose\(params\)/],
+    ]
+    const missing = SITES.filter(([f, re]) => !re.test(code(f))).map(([f]) => f)
+    check(`I3 POSITIVE the ${SITES.length} remaining sites each read the evidence-backed answer (comment-stripped source; driven above where a seam exists)`, missing.length === 0, missing)
+    check("I3 POSITIVE CONTROL the finder does not accept a site that reads only the flag", !EVIDENCE.test(stripComments("if (!contact.tcpa_consent) return 'email' // phoneConsentEvidenced( is named only in this comment")))
+  }
+
   section("G159-14 / canary 56  the legacy tcpa_consent flag authorizes NOTHING by itself — the ONE TCPA gate, driven")
   {
     const C_FLAG = id(), C_ROW = id(), C_PRIV = id(), C_OTHER = id()
@@ -924,7 +1107,8 @@ async function main() {
     const boxesIn = [...r0.html.matchAll(/<input[^>]*type="checkbox"[^>]*>/g)].map((m) => m[0])
     const idsIn = boxesIn.map((b) => b.match(/\bid="([^"]+)"/)?.[1] ?? "")
     check("G14 POSITIVE (rendered) keyboard and screen reader: every box is a native checkbox whose id a <label for> names, the optional boxes sit in a fieldset with a legend, nothing is taken out of the tab order",
-      boxesIn.length >= 4 && idsIn.every((x) => !!x && labelled(r0.html, x)) && /<fieldset[\s\S]*?<legend/.test(r0.html) && !/tabindex="-1"/i.test(r0.html), { ids: idsIn, err: r0.err })
+      // c15:2026-12-07: the service line is a notice, so the boxes are exactly the offered optional ones — derived, never pinned.
+      boxesIn.length === (cc.DEFAULT_OFFERED_CHANNELS?.length ?? -1) && idsIn.every((x) => !!x && labelled(r0.html, x)) && /<fieldset[\s\S]*?<legend/.test(r0.html) && !/tabindex="-1"/i.test(r0.html), { ids: idsIn, err: r0.err })
     const hasPhone = (s: string) => /type=\{?\s*["']tel["']|type:\s*["']tel["']|\?\s*["']tel["']|formHasPhoneField\(|autoComplete=\{?["']tel["']/.test(s)
     const W3 = ["app/widget/chat/widget-chat-client.tsx", "app/widget/[brokerageSlug]/widget-chat-client.tsx", "app/embed/[publicId]/embed-widget.tsx"]
     check("G14 POSITIVE all three chat widgets carry the automated-assistant notice, a phone field and the ONE consent component (its separate unchecked boxes, phone note and controller line)",

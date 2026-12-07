@@ -392,8 +392,14 @@ async function main() {
 
   // THE DEAL DESK through these doors (wave 155): the deal-detail gate asks lib/transactions/role-guard.ts decideDealDesk. Before
   // that it carried its own roster — the coordinator was refused and a team lead was admitted on every deal of the brokerage.
-  m = as(U_TC); x = await drive(() => tx.updateTitleEscrow(E1, { escrow_number: "ESC-TC-1" }))
-  check("DEAL DESK updateTitleEscrow POS the coordinator (tc) edits the record — the seat that normally enters title and escrow details", (x.r as any)?.success === true && T(m, "transaction_title_escrow").find((r) => r.id === E1)?.escrow_number === "ESC-TC-1" && receipts(m, "transaction.title_escrow.update").length === 1, x)
+  // WAVE 159 resume (owner ruling OC-5): a coordinator works ONLY the deals assigned to them. REPLACED (not deleted): this positive
+  // drove an UNASSIGNED coordinator admitted tenant-wide; it now drives the coordinator ASSIGNED to TX1 (its transaction_coordinators
+  // row + a transaction_assignments row), and the same coordinator without the assignment is a negative.
+  const assignTc = (mm: MemClient) => { mm.tables.transaction_coordinators = [{ id: u("9", 59), brokerage_id: B1, user_id: U_TC, is_active: true }]; mm.tables.transaction_assignments = [{ id: u("9", 60), brokerage_id: B1, transaction_id: TX1, coordinator_id: u("9", 59) }] }
+  m = as(U_TC); assignTc(m); x = await drive(() => tx.updateTitleEscrow(E1, { escrow_number: "ESC-TC-1" }))
+  check("DEAL DESK updateTitleEscrow POS the coordinator (tc) ASSIGNED to the deal edits the record — the seat that normally enters title and escrow details", (x.r as any)?.success === true && T(m, "transaction_title_escrow").find((r) => r.id === E1)?.escrow_number === "ESC-TC-1" && receipts(m, "transaction.title_escrow.update").length === 1, x)
+  m = as(U_TC); x = await drive(() => tx.updateTitleEscrow(E1, { escrow_number: "ESC-TC-2" }))
+  check("DEAL DESK updateTitleEscrow NEG (OC-5) the coordinator NOT assigned to the deal: refused (not assigned to you), unchanged, no receipt", refused(x) && /not assigned to you/.test(String((x.r as any)?.error ?? "")) && T(m, "transaction_title_escrow").find((r) => r.id === E1)?.escrow_number === undefined && receipts(m, "transaction.title_escrow.update").length === 0, x)
   m = as(U_VENDOR); x = await drive(() => tx.updateTitleEscrow(E1, { escrow_number: "VENDOR" }))
   check("DEAL DESK updateTitleEscrow NEG a vendor seat of the tenant: refused, unchanged, no receipt", refused(x) && T(m, "transaction_title_escrow").find((r) => r.id === E1)?.escrow_number === undefined && receipts(m, "transaction.title_escrow.update").length === 0, x)
   m = as(U_LEAD_NO_TEAM); x = await drive(() => tx.updateTitleEscrow(E1, { escrow_number: "LEAD" }))

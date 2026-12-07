@@ -387,6 +387,29 @@ async function main() {
   check(`G1 all ${Object.keys(collects).length} doors list phone among what they collect`, Object.keys(collects).length > 0 && noPhone(collects).length === 0, noPhone(collects))
   check("G POSITIVE CONTROL a door without a phone field is caught", noPhone({ a: ["name", "email"], b: ["phone"] }).join() === "a")
 
+  // G2 / G3 — the drafts describe the consent component AS THE CODE SHIPS IT (derived from the code, never a pinned version).
+  const liveC15 = String(consent.CONSENT_COMPONENT_VERSION ?? "")
+  const statedVersions = (t: string) => [...t.matchAll(/CONSENT_COMPONENT_VERSION`?\s*[—:-]+\s*`?(c15:[0-9-]+(?:\.draft)?)/g)].map((m) => m[1])
+  const staleVersion = files.flatMap((f) => statedVersions(raw(f)).filter((v) => v !== liveC15).map((v) => `${basename(f)}: ${v}`))
+  check(`G2 every draft that states the consent component's version states the code's own (${liveC15})`, /^c15:/.test(liveC15) && files.some((f) => statedVersions(raw(f)).length > 0) && staleVersion.length === 0, staleVersion)
+  check("G2 POSITIVE CONTROL a draft stating an older version is caught", statedVersions("- `x.ts::CONSENT_COMPONENT_VERSION` — `c15:2000-01-01`.").join() === "c15:2000-01-01")
+  const wording = typeof consent.consentComponentWording === "function" ? consent.consentComponentWording({ door: "web_form", brandName: "Harbor Realty (fake)" }) : null
+  const partB = (t: string) => { const b = t.split(/### Part B/)[1] ?? ""; return { notice: b.split("\n").filter((l) => /^>\s+\S/.test(l) && !/☐/.test(l)), boxes: b.split("\n").filter((l) => /^>\s*☐/.test(l)) } }
+  const followsComponent = (t: string) => {
+    const { notice, boxes } = partB(t)
+    const leads = boxes.map((l) => (/By (text message|phone call|email):/.exec(l) ?? [])[1]).filter(Boolean)
+    const aiWords = /which can include an AI-generated voice/
+    return !!wording && (wording.serviceIsNotice ? notice.length > 0 : true)
+      && ["text message", "phone call", "email"].every((c) => leads.includes(c)) && boxes.every((l) => /\(Optional\)/.test(l))
+      && aiWords.test(String(wording.marketing?.voice ?? "")) && boxes.some((l) => /By phone call:/.test(l) && aiWords.test(l))
+      && boxes.filter((l) => /By (text message|phone call):/.test(l)).every((l) => /not a condition of any purchase or service/.test(l))
+  }
+  const sub09 = raw(files.find((f) => /v2026-12-07\/09-/.test(f)) ?? "")
+  check(`G3 the calling and texting terms' Part B follows the component (${liveC15}): a notice with no box for the request, then separate optional text, call and email boxes; the call box names the AI-generated voice as the component does`,
+    !!sub09 && followsComponent(sub09), partB(sub09))
+  check("G3 POSITIVE CONTROL the earlier one-box pattern (calls and texts together) is caught",
+    !followsComponent("### Part B\n> ☐ (Optional) I agree that X may call and text me, using automated technology and artificial or AI-generated voices. Reply STOP.\n"))
+
   await subscriberLegalSet({ agreement, registry, files, contentHash, sha256, isDraftMarked, managerKeys })
 
   check("Z zero network egress (fetch is a counted refusal)", G.__C.fetches === 0, { fetches: G.__C.fetches })

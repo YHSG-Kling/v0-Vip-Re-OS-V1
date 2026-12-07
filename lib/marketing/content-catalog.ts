@@ -352,6 +352,8 @@ export function toDeliveryChannels(raw: Array<string | null | undefined>): { cha
 }
 
 interface Mapped {
+  /** WAVE 159 (159S): a Design Studio design (marketing_assets.metadata.design) — its saved revision; else absent */
+  design?: { revision: number } | null
   title: string | null
   artifactType: string
   /** the ONE artifact vocabulary */
@@ -449,6 +451,12 @@ function videoArtifact(r: Row): CatalogArtifact {
   if (VIDEO_EDUCATION_TYPES.has(String(r.video_type))) return "educational_video"
   return "brand_video"
 }
+/** WAVE 159 (159S): the Design Studio's record on a marketing_assets row (lib/design-studio/design-store.ts writes it). */
+function designOf(r: Row): { revision: number } | null {
+  const d = r.metadata && typeof r.metadata === "object" ? (r.metadata as Row).design : null
+  return d && typeof d === "object" && (d as Row).doc ? { revision: Number((d as Row).revision ?? 0) } : null
+}
+
 function assetArtifact(r: Row): CatalogArtifact {
   switch (s(r.asset_type)) {
     case "image": case "graphic": return r.purpose === "listing_promo" ? "property_card" : "image"
@@ -602,7 +610,10 @@ export const CONTENT_CATALOG_SOURCES: readonly CatalogSource[] = [
     artifacts: ["image", "property_card", "direct_mail_piece", "qr_print_graphic", "brand_video", "video_clip", "script", "template", "social_post", "newsletter", "blog", "podcast", "ad_creative"],
     columns: ["id", "agent_user_id", "team_id", "visibility_scope", "asset_type", "asset_name", "approval_status", "asset_url", "thumbnail_url", "preview_text", "campaign_id", "contact_id", "listing_id", "source_table", "source_id", "rights", "audience", "brand", "purpose", "regen_status", "cost_usd", "generation_model", "performance", "variants", "metadata", "created_at"],
     map: (r) => ({ title: s(r.asset_name), artifactType: `asset:${s(r.asset_type) ?? "unknown"}`, artifact: assetArtifact(r), channels: s(r.purpose) && PURPOSE_CHANNEL[r.purpose] ? [PURPOSE_CHANNEL[r.purpose]] : [], rawStatus: [s(r.approval_status), s(r.regen_status)].filter(Boolean).join(" / ") || null,
-      status: r.regen_status === "failed" ? "failed" : r.regen_status === "processing" || r.regen_status === "requested" ? "queued" : approval(r.approval_status, "draft"),
+      // WAVE 159 (159S): a Design Studio design is "pending" only because the live CHECK has no draft (OWNER SQL PACKET m1372) —
+      // until its owner REQUESTS approval (metadata.design.approval_request) it reads as a draft, not as awaiting an approver.
+      design: designOf(r),
+      status: r.regen_status === "failed" ? "failed" : r.regen_status === "processing" || r.regen_status === "requested" ? "queued" : designOf(r) && r.approval_status === "pending" && !(r.metadata as Row).design.approval_request ? "draft" : approval(r.approval_status, "draft"),
       preview: clip(r.preview_text), thumbnailUrl: s(r.thumbnail_url) ?? (s(r.asset_type) === "image" || s(r.asset_type) === "graphic" ? s(r.asset_url) : null),
       campaignId: s(r.campaign_id), contactId: s(r.contact_id), listingId: s(r.listing_id), creatorUserId: s(r.agent_user_id), teamId: s(r.team_id), visibility: s(r.visibility_scope), format: s(r.purpose),
       audience: typeof r.audience === "string" ? r.audience : r.audience ? JSON.stringify(r.audience) : null, brandVoice: r.brand ? (typeof r.brand === "string" ? r.brand : (s((r.brand as Row).brand_name) ?? "recorded")) : null, rights: r.rights ?? null,
@@ -973,6 +984,8 @@ export interface CatalogRow {
   /** WAVE 158 (158I, W158-11): the typed campaign purpose (lib/providers/dispatch.ts CAMPAIGN_PURPOSES) — from the send's own ledger
    *  row (detail.campaign_purpose, written by the dispatch sink) or the source; null = the record states none (never guessed). */
   campaignPurpose: CampaignPurpose | null
+  /** WAVE 159 (159S): set when this row is a Design Studio design — the Command Center offers "Edit design" on it */
+  design?: { revision: number } | null
   recipientContactId: string | null
   listingId: string | null
   topics: Array<{ id: string; title: string | null }>
@@ -1429,7 +1442,7 @@ export async function readContentCatalog(db: Db, viewer: CatalogViewer, filters:
       leadLink, leadLinkVisibility: viewer.leadScope ? (leadLink ? "shown" : "none") : "restricted",
       // a private object (docref:// or a legacy signed URL) opens ONLY through the door; a public file or the in-app page passes through
       openHref: m.secured ? (m.link ?? null) : documentOpenHref(m.playableUrl ?? null) ?? m.link ?? null,
-      approvals, approvalReopened,
+      approvals, approvalReopened, design: m.design ?? null,
       status, statusLabel: approvalReopened ? "Edited after approval — re-approval needed" : STATUS_LABEL[status], rawStatus: m.rawStatus, preview: m.preview ?? null, thumbnailUrl: documentOpenHref(m.thumbnailUrl ?? null), scheduledAt: m.scheduledAt ?? null,
       createdAt: s(r.created_at) ?? s(r[src.orderColumn]),
       campaign: m.campaignId ? { id: m.campaignId, name: campaignName.get(m.campaignId) ?? null } : null,

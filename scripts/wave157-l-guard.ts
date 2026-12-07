@@ -309,17 +309,18 @@ function accessWorld(opts: { refuse?: Record<string, string> } = {}): MemClient 
     ],
     team_members: [], user_role_assignments: [], transaction_coordinators: [], transaction_assignments: [],
     // staff memberships (organization_members, scope_kind tenant / location / team): the office-1 coordinator and the office-1
-    // compliance officer are pinned to LOC1; U_TC_WIDE holds none (brokerage-wide by design); one revoked row is ignored.
+    // compliance officer are pinned to LOC1; U_TC_WIDE holds none; one revoked row is ignored. WAVE 159 RESUME (OC-5): a
+    // coordinator's reach is its ASSIGNMENTS (contacts.tc_user_id below), never these memberships.
     organization_members: [
       { id: id("9", 1), brokerage_id: B_ML, user_id: U_TC1, scope_kind: "location", location_id: LOC1, team_id: null, access_level: "member", revoked_at: null },
       { id: id("9", 2), brokerage_id: B_ML, user_id: U_TC1, scope_kind: "tenant", location_id: null, team_id: null, access_level: "member", revoked_at: "2026-11-01T00:00:00Z" },
       { id: id("9", 3), brokerage_id: B_ML, user_id: U_CO_ML, scope_kind: "location", location_id: LOC1, team_id: null, access_level: "member", revoked_at: null },
     ],
     contacts: [
-      { id: C_SOLO, brokerage_id: B_SOLO, agent_id: AG_SOLO, team_id: null, email: null, mailing_address: null, mailing_city: null, mailing_state: null, mailing_zip: null },
+      { id: C_SOLO, brokerage_id: B_SOLO, agent_id: AG_SOLO, team_id: null, tc_user_id: U_ASSIST, email: null, mailing_address: null, mailing_city: null, mailing_state: null, mailing_zip: null },
       { id: C_TM, brokerage_id: B_TEAM, agent_id: AG_TM, team_id: T_SPONSOR, email: null, mailing_address: null, mailing_city: null, mailing_state: null, mailing_zip: null },
       { id: C_BRK, brokerage_id: B_BRK, agent_id: AG_BAGENT, team_id: null, email: null, mailing_address: null, mailing_city: null, mailing_state: null, mailing_zip: null },
-      { id: C_A, brokerage_id: B_ML, agent_id: AG_A, team_id: T_A, location_id: LOC1, email: null, mailing_address: null, mailing_city: null, mailing_state: null, mailing_zip: null },
+      { id: C_A, brokerage_id: B_ML, agent_id: AG_A, team_id: T_A, location_id: LOC1, tc_user_id: U_TC1, email: null, mailing_address: null, mailing_city: null, mailing_state: null, mailing_zip: null },
       { id: C_B, brokerage_id: B_ML, agent_id: AG_B, team_id: T_B, location_id: LOC2, email: null, mailing_address: null, mailing_city: null, mailing_state: null, mailing_zip: null },
       { id: C_PORTAL, brokerage_id: B_ML, agent_id: AG_A, team_id: T_A, contact_user_id: U_PORTAL, email: null, mailing_address: null, mailing_city: null, mailing_state: null, mailing_zip: null },
     ],
@@ -345,7 +346,9 @@ async function sectionD() {
   const solo = await leads(U_SOLO), assist = await leads(U_ASSIST)
   check("W157-28 SOLO + ASSISTANT — the solo principal holds the lead desk (brokerage scope); the assistant seat (tc) does not",
     solo.allowed === true && solo.scope.kind === "brokerage" && assist.allowed === false, { solo, assist })
-  check("W157-28 SOLO + ASSISTANT — the principal and the assistant both act on the solo tenant's Contact (positive)", (await contact(U_SOLO, C_SOLO)).ok === true && (await contact(U_ASSIST, C_SOLO)).ok === true)
+  // WAVE 159 RESUME (159A3, OC-5): the assistant seat (tc) acts on the Contact ASSIGNED to it (C_SOLO.tc_user_id) — the assertion
+  // REPLACES the tenant-wide admission it pinned (a coordinator is no longer admitted by seat alone).
+  check("W157-28 SOLO + ASSISTANT — the principal acts on the solo tenant's Contact, and the assistant (tc) on the Contact assigned to it (positive)", (await contact(U_SOLO, C_SOLO)).ok === true && (await contact(U_ASSIST, C_SOLO)).ok === true)
   // 2 · team sponsor (team-tier tenant)
   const tl = await leads(U_TL), tm = await leads(U_TM)
   check("W157-28 TEAM SPONSOR — the team lead of the team-tier tenant sees the tenant's lead desk (sole-team collapse); the sponsored member agent sees NO Leads",
@@ -383,19 +386,24 @@ async function sectionD() {
   const heldR = await quiet(() => ca.assertCanActOnContact(C_A, { intent: "read" }))
   check("W157-28 FAIL CLOSED — when the team roster cannot be read, the team lead is refused even their own team's Contact (positive twin above)", heldR.ok === false, heldR)
   G.__L.mem = db
-  // DELEGATED OFFICES — the coordinator's scope follows their ACTIVE staff membership (lib/auth/contact-access.ts
-  // coordinatorOfficeScope; the rule is resolveHierarchyScope's: a seat's type never widens a multi-location row).
+  // DELEGATED OFFICES — WAVE 159 RESUME (lane 159A3, owner ruling OC-5, 2026-12-07): a coordinator acts ONLY on the Contacts
+  // explicitly ASSIGNED to them (contacts.tc_user_id; lib/auth/agent-work-oversight.ts assertAssignedWork) — "no adjacent
+  // team/office". This REPLACES (does not remove) the three W157-28 assertions that pinned the reversed default: the office-1
+  // membership positive (now: the ASSIGNED Contact — C_A is assigned to U_TC1 in accessWorld), the "no membership stays
+  // brokerage-wide" control (now: a coordinator with NO assignment is refused both offices' Contacts), and the membership
+  // fail-closed case (now: the assignment read). The office-2 negative stands unchanged in substance.
   const tcOwn = await contact(U_TC1, C_A), tcOther = await contact(U_TC1, C_B)
-  check("W157-28 DELEGATED OFFICE POSITIVE — a coordinator pinned to office 1 acts on office 1's Contact", tcOwn.ok === true, tcOwn)
-  check("W157-28 DELEGATED OFFICE NEGATIVE — the same office-1 coordinator is REFUSED office 2's Contact (a revoked tenant-wide membership does not widen it)", tcOther.ok === false, tcOther)
-  check("W157-28 DELEGATED OFFICE CONTROL — a coordinator with NO office membership stays brokerage-wide (stageTransitionTier: 'a coordinator works the brokerage's deals')",
-    (await contact(U_TC_WIDE, C_A)).ok === true && (await contact(U_TC_WIDE, C_B)).ok === true)
+  check("W157-28 DELEGATED OFFICE POSITIVE (OC-5) — a coordinator acts on the Contact ASSIGNED to them (contacts.tc_user_id)", tcOwn.ok === true, tcOwn)
+  check("W157-28 DELEGATED OFFICE NEGATIVE — the same coordinator is REFUSED office 2's unassigned Contact (a revoked tenant-wide membership does not widen it)", tcOther.ok === false, tcOther)
+  const wideA = await contact(U_TC_WIDE, C_A), wideB = await contact(U_TC_WIDE, C_B)
+  check("W157-28 DELEGATED OFFICE CONTROL (OC-5 REVERSES 'brokerage-wide') — a coordinator with NO assignment is refused every Contact, in words naming the assignment",
+    wideA.ok === false && wideB.ok === false && /not assigned to you/.test(wideA.error ?? ""), { wideA, wideB })
   check("W157-28 DOCUMENTED EXCEPTION — a compliance officer placed in office 1 still reviews office 2's Contact (deal-work-ownership adds compliance_reviewer tenant-wide)",
     (await contact(U_CO_ML, C_A)).ok === true && (await contact(U_CO_ML, C_B)).ok === true)
-  const heldM = memSupabase(accessWorld().tables, { refuse: { organization_members: "permission denied for table organization_members" } })
+  const heldM = memSupabase(accessWorld().tables, { refuse: { transaction_coordinators: "permission denied for table transaction_coordinators" } })
   G.__L.seat = U_TC1; G.__L.mem = heldM
   const heldMR = await quiet(() => ca.assertCanActOnContact(C_A, { intent: "read" }))
-  check("W157-28 FAIL CLOSED — when the coordinator's memberships cannot be read, even their own office's Contact is held", heldMR.ok === false, heldMR)
+  check("W157-28 FAIL CLOSED — when the coordinator's assignments cannot be read, even their assigned Contact is held", heldMR.ok === false && /could not be read/.test(heldMR.error ?? ""), heldMR)
   G.__L.mem = db
 }
 

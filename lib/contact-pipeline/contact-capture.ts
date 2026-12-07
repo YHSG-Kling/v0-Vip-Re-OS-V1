@@ -1310,13 +1310,16 @@ export function consentGrantsFromComponent(
   const submission = parseConsentSubmission(raw)
   if (!submission) return { submission: null, grants: [], wordingHash: null, evidence: { consent_component: 'absent_or_malformed' } }
   // The door key is the SERVER's (the route knows which door it is); a submission naming another door is evidence only.
-  const wording = consentComponentWording({ door: ctx.door, brandName: ctx.brandName })
+  // The words of the version the page RENDERED (the current one, or an earlier one from a page open across a C15 bump).
+  const wording = consentComponentWording({ door: ctx.door, brandName: ctx.brandName, version: submission.version })
   const grants = consentGrantsFor(submission, wording, ctx.provided).map((g): ConsentGrantInput => ({
     family: g.family, slot: g.slot, given: g.given, text: g.text, textVersion: g.textVersion,
     purposes: canonicalConsentPurposes(g.purposes), channels: g.channels,
   }))
   const evidence: Record<string, unknown> = {
-    consent_component: CONSENT_COMPONENT_VERSION,
+    consent_component: wording.version,
+    ...(wording.version !== CONSENT_COMPONENT_VERSION ? { consent_component_current: CONSENT_COMPONENT_VERSION } : {}),
+    ...(wording.serviceIsNotice ? { service_line: 'notice' } : {}),
     consent_door: ctx.door,
     service_delivery: submission.service_delivery,
     marketing: submission.marketing,

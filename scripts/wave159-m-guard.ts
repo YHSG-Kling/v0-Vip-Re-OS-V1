@@ -451,8 +451,12 @@ async function main() {
       deleteProviderVoice: async (id: string) => { deleted.push(id); return { httpStatus: 200, body: { status: "ok", simulated: SIM } } },
       deleteSimliFace: async (id: string) => { faceDeleted.push(id); return { httpStatus: 204, body: null } },
     }
+    // Wave 159 (159V): the kernel asks for the likeness-revocation CAPABILITY (law 3) and the caller binds it — here, as
+    // the server action does, the REAL door (lib/did/voice-consent.ts revokeAgentLikenessEverywhere) with the seams bound.
+    const vcm = await load("lib/did/voice-consent.ts")
+    const door = (bound: Record<string, unknown>) => (svc: unknown, a: Record<string, unknown>) => vcm.revokeAgentLikenessEverywhere(svc, { ...a, ...bound })
     const m1 = world()
-    const f1 = await drive(() => dea.executeAgentDeactivation(m1, { brokerageId: T1, agentId: AGENT, userId: AGENT_USER, successorAgentId: null, agentBookDisposition: "archive", actorUserId: "user-broker", likenessDeletion: seams }))
+    const f1 = await drive(() => dea.executeAgentDeactivation(m1, { brokerageId: T1, agentId: AGENT, userId: AGENT_USER, successorAgentId: null, agentBookDisposition: "archive", actorUserId: "user-broker", revokeLikeness: door(seams) }))
     const vc = (id: string) => m1.tables.agent_voice_consents.find((r: any) => r.id === id)
     check("F1 POSITIVE deactivation withdraws the agent's live cloned-voice consent in THIS tenant", f1.r?.agentDeactivated === true && !!vc("vc-1")?.revoked_at, { r: f1.r?.likenessRevocation ?? f1.r, threw: f1.threw })
     check("F1 NEGATIVE control — the same agent's consent in ANOTHER tenant is untouched", vc("vc-other-tenant")?.revoked_at === null)
@@ -464,19 +468,31 @@ async function main() {
     check("F4 the D-ID twin (no verified deletion call) becomes a REAL human task — plain-English title, the provider ids only in the description",
       !!didTask && !/avt_|agt_/.test(String(didTask.title)) && /avt_ada/.test(String(didTask.description)) && /agt_ada/.test(String(didTask.description)), didTask)
     const m2 = world()
-    const f2 = await drive(() => dea.executeAgentDeactivation(m2, { brokerageId: T1, agentId: AGENT, userId: AGENT_USER, successorAgentId: null, agentBookDisposition: "archive", actorUserId: "user-broker" }))
+    const f2 = await drive(() => dea.executeAgentDeactivation(m2, { brokerageId: T1, agentId: AGENT, userId: AGENT_USER, successorAgentId: null, agentBookDisposition: "archive", actorUserId: "user-broker", revokeLikeness: door({}) }))
     const simliTask = (m2.tables.tasks ?? []).find((t: any) => /Simli/.test(String(t.title)))
     check("F5 with NO provider deletion wired the consent is still withdrawn and each provider deletion is a human task — never a claimed deletion",
       !!m2.tables.agent_voice_consents.find((r: any) => r.id === "vc-1")?.revoked_at && !!simliTask && f2.r?.likenessRevocation?.simliFaces?.[0]?.provider?.attempted === false, { tasks: m2.tables.tasks?.map((t: any) => t.title), threw: f2.threw })
     const m3 = world()
-    const f3 = await drive(() => dea.executeAgentDeactivation(m3, { brokerageId: T1, agentId: AGENT, userId: AGENT_USER, successorAgentId: null, agentBookDisposition: "archive", actorUserId: null }))
+    const f3 = await drive(() => dea.executeAgentDeactivation(m3, { brokerageId: T1, agentId: AGENT, userId: AGENT_USER, successorAgentId: null, agentBookDisposition: "archive", actorUserId: null, revokeLikeness: door(seams) }))
     check("F6 NEGATIVE no acting user → nothing is withdrawn unsigned, and the result says so",
       f3.r?.agentDeactivated === true && m3.tables.agent_voice_consents.find((r: any) => r.id === "vc-1")?.revoked_at === null && typeof f3.r?.likenessNotRevoked === "string", f3.r)
+    // Wave 159 (159V): a path handed no door withdraws nothing here — and SAYS so, never a silent pass (positive control: F1).
+    const m4 = world()
+    const f4 = await drive(() => dea.executeAgentDeactivation(m4, { brokerageId: T1, agentId: AGENT, userId: AGENT_USER, successorAgentId: null, agentBookDisposition: "archive", actorUserId: "user-broker" }))
+    check("F6b NEGATIVE no likeness door handed in → the agent is deactivated, nothing is withdrawn, and the result says so",
+      f4.r?.agentDeactivated === true && m4.tables.agent_voice_consents.find((r: any) => r.id === "vc-1")?.revoked_at === null && f4.r?.likenessRevocation === null && /not given the likeness withdrawal/.test(String(f4.r?.likenessNotRevoked)), f4.r)
   }
   {
     const act = code("app/actions/agent-deactivation.ts")
+    // Wave 159 (159V): the action binds the door (revokeAgentLikenessEverywhere + the deleters) and hands it to BOTH paths.
     check("F7 the server action wires the provider deletion calls into BOTH deactivating paths (deactivate, permanent books move)",
-      (act.match(/likenessDeletion: /g) ?? []).length >= 2 && /elevenLabsVoiceDeleter\(\)/.test(act) && /deleteSimliFace/.test(act))
+      (act.match(/revokeLikeness: /g) ?? []).length >= 2 && /elevenLabsVoiceDeleter\(\)/.test(act) && /deleteSimliFace/.test(act)
+      && /revokeAgentLikenessEverywhere\(svc, \{ \.\.\.a, \.\.\.seams \}\)/.test(act))
+    // Law 3: the agent modules name the capability, never the vendor. Stripped source; a planted import is the positive control.
+    const VENDOR_PATH = /(?:from\s+|import\s*\(\s*)["']@\/lib\/(?:did|elevenlabs|providers)\//
+    check("F9 law 3: lib/agents/agent-deactivation.ts and agent-books.ts import no vendor path (the door is handed in)",
+      !VENDOR_PATH.test(code("lib/agents/agent-deactivation.ts")) && !VENDOR_PATH.test(code("lib/agents/agent-books.ts"))
+      && VENDOR_PATH.test(`import type { X } from "@/lib/did/voice-consent"`) && !VENDOR_PATH.test(stripComments(`// was: import("@/lib/did/voice-consent")`)))
     const el = await load("lib/providers/elevenlabs/client.ts")
     check("F8 with no platform ElevenLabs key there is no deleter (the revocation then writes a human task) — and a key yields one (never called here)",
       typeof el.elevenLabsVoiceDeleter === "function" && el.elevenLabsVoiceDeleter(undefined) === null && typeof el.elevenLabsVoiceDeleter("SIMULATED-key") === "function")

@@ -21,11 +21,20 @@
  *   A61 a recorded mortgage balance is labelled a balance and never used as the payoff (seller-cma.ts, net-sheet-tab.tsx)
  *   DSC one estimate-disclaimer set, draft-marked; the former spellings in files this lane owns are gone (stripped source)
  *   SRC every rule row is cited (https URL, read date, effective date, confidence); no ungrounded percentage in the producer
+ *   ST  the rule table at STATE level for all 50 states + D.C. (driven in every state: a cited figure or "unavailable — needs agent
+ *       review", never a guess), the places that change the answer (New York City, Chicago, Clark, Howard, San Francisco …), and
+ *       hand-derived goldens in eighteen states
+ *   G06 (gate G159-06, resume 2026-12-07) CA and AZ goldens; Florida's two-county difference; a convention-set "varies" payer splits
+ *       by the reviewed complement (no double claim); THE SAME ENGINE — the seller and buyer
+ *       breakdowns equal the engine to the cent in eleven fixtures across ten states (FL ×2, TX, PA/Philadelphia, WA/Seattle, NY, CA,
+ *       IL/Chicago, GA, AZ, CO) and the agent packet's net sheet carries the engine's estimate; no app / lib file outside the engine
+ *       prices from the regional convention's money fields; a stale rule table asks for refresh (NEEDS_AGENT_REVIEW); PDF = UI for
+ *       the Philadelphia fixture (the spec's rows are the panel's, and the spec renders)
  *
  * RED AT BASE: W159C_ROOT=<base tree> runs the same checks against the pre-wave tree.
  * Writes nothing (no file output at all). BLIND SPOTS: printed at the end.
  */
-import { existsSync, readFileSync, statSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { registerHooks } from "node:module"
@@ -54,7 +63,14 @@ const BY_SPEC: Record<string, string> = {
   "next/headers": "export async function headers(){ return new Map() }; export async function cookies(){ return { get(){}, getAll(){ return [] }, set(){}, delete(){} } }",
   "@/lib/supabase/server": "export async function createClient(){ throw new Error('no session client in this guard') }",
   "@/lib/supabase/service": "export function createServiceClient(){ throw new Error('no service client in this guard') }",
+  // The seller net sheet's door (app/actions/calculators.ts calculateSellerNet): the session comes from this seat, and the ledger
+  // wrapper is a COUNTED pass-through (the door's own receipt behaviour is held by ledger-receipts-visible-guard, not here).
+  "@/lib/identity/get-agent-context": "export const getAgentContext = async () => globalThis.__C159.ctx",
+  "@/lib/identity": "export const getAgentContext = async () => globalThis.__C159.ctx",
+  "@/lib/kernel/action-ledger": "export async function ledgerSessionAction(_c, run){ globalThis.__C159.ledger++; return run() }; export async function withActionLedger(_c, run){ return run() }; export async function ledgerToolCall(_c, run){ return run() }; export function governanceRecord(){ return {} }; export async function recordNonAction(){ return null }",
 }
+const SESSION_B = randomUUID(), SESSION_U = randomUUID()
+;(globalThis as any).__C159 = { ledger: 0, ctx: { isAuthenticated: true, userId: SESSION_U, agentId: null, brokerageId: SESSION_B, userType: "broker", role: "broker", isImpersonating: false } }
 const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
 function aliasPath(rel: string): string | null {
   for (const c of [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`, `${rel}/index.tsx`]) {
@@ -190,7 +206,9 @@ async function main() {
   check("the printed row says \"Not available\" with its badge — never \"$0\"", npRow?.amount === "Not available" && /Payoff statement needed/.test(npRow?.badge ?? "") && !mentionsFigure(String(npRow?.amount ?? ""), /\$0(?![\d,.])/), npRow)
   const rb = lineOf(recorded, "mortgagePayoff")
   const wrongIfBalanceUsed = ok(recorded) ? (cents(recorded.seller.proceeds.base) - 18000000) / 100 : NaN
-  check("A61: a RECORDED balance of $180,000.00 is named as a balance, NOT used as the payoff (no amount, still BEFORE payoff)", rb?.seller === null && /recorded mortgage balance of \$180,000\.00/.test(rb?.badge ?? "") && /is a balance, not a payoff/.test(rb?.badge ?? "") && recorded?.seller?.payoffs === null && /BEFORE mortgage payoff/.test(recorded?.seller?.proceedsLabel ?? ""), rb)
+  // Restated 2026-12-07 (owner, G159-06: "recorded mortgage principal ≠ today's balance ≠ payoff") — same strength: the exact figure,
+  // and BOTH halves of the rule named (not today's balance; never the payoff), still no amount and still BEFORE payoff.
+  check("A61: a mortgage amount ON RECORD of $180,000.00 is named as not today's balance and never the payoff, NOT used as the payoff (no amount, still BEFORE payoff)", rb?.seller === null && /mortgage amount on record, \$180,000\.00/.test(rb?.badge ?? "") && /not today's loan balance and never the payoff/.test(rb?.badge ?? "") && recorded?.seller?.payoffs === null && /BEFORE mortgage payoff/.test(recorded?.seller?.proceedsLabel ?? ""), rb)
   check("A61: the proceeds a balance-as-payoff would give appear nowhere in the estimate", ok(recorded) && Number.isFinite(wrongIfBalanceUsed) && !mentionsFigure(JSON.stringify(recorded), String(wrongIfBalanceUsed)), wrongIfBalanceUsed)
   check("two payoffs are summed to the cent: $100,000.01 + $25,000.50 = $125,000.51", sameCents(escambia?.seller?.payoffs, 125000.51), escambia?.seller?.payoffs)
   check("owned free and clear (payoffs: []) prints \"None\", and only then may the proceeds be called net", flatIs(lineOf(okaloosa, "mortgagePayoff")?.seller, 0) && okaloosa?.seller?.isNet === true && /^Estimated net to the seller/.test(okaloosa?.seller?.proceedsLabel ?? ""), { line: lineOf(okaloosa, "mortgagePayoff"), label: okaloosa?.seller?.proceedsLabel })
@@ -203,6 +221,52 @@ async function main() {
     const src = raw(f)
     check(`A61: ${f} never prices the recorded balance as the payoff, and hands the balance to the producer as recordedBalance`, !!src && !BAL_AS_PAYOFF.test(blankStrings(stripComments(src))) && /recordedBalance/.test(stripComments(src)), BAL_AS_PAYOFF.exec(blankStrings(stripComments(src)))?.[0] ?? "(absent file or no recordedBalance)")
   }
+
+  section("A61-D — the three doors that took a balance (or a blank) as the payoff, DRIVEN")
+  // The one parser of a typed payoff: blank / junk / negative is NOT PROVIDED (null) — never 0; only a typed 0 is "no mortgage".
+  const PF = typeof NS.payoffFigureFromInput === "function" ? NS.payoffFigureFromInput : null
+  const pfCases: Array<[unknown, number | null]> = [["", null], ["   ", null], [null, null], [undefined, null], ["abc", null], ["-5", null], [-5, null], [Number.NaN, null], ["0", 0], [0, 0], ["$212,345.67", 212345.67], [212345.67, 212345.67]]
+  const pfBad = PF ? pfCases.filter(([inp, want]) => { const got = attempt(() => PF(inp)); return threw(got) || (want === null ? got !== null : !sameCents(got, want)) }).map(([inp]) => String(inp)) : ["payoffFigureFromInput absent"]
+  check("payoffFigureFromInput: blank, spaces, null, junk and negatives are NOT PROVIDED (null, never 0); \"0\" is 0; \"$212,345.67\" is 212,345.67", pfBad.length === 0, pfBad)
+  const CALC = await tryLoad("app/actions/calculators.ts")
+  const doorBase = { homeValue: 500000, location: "Tampa", state: "FL", brokerageId: SESSION_B, titleEscrowFees: 3000, transferTaxAmount: 0, listingCommissionPct: 5 }
+  const door = async (extra: Record<string, unknown>) => (typeof CALC.calculateSellerNet === "function" ? await quiet(() => CALC.calculateSellerNet({ ...doorBase, ...extra })).catch((e: Error) => ({ __threw: e.message })) : { __threw: "calculateSellerNet absent" }) as any
+  const dBlank = await door({ mortgagePayoff: "" })
+  const dBalance = await door({ mortgageBalance: 180000 })
+  const dTyped = await door({ mortgagePayoff: "212345.67" })
+  const dZero = await door({ mortgagePayoff: "0" })
+  const dJunk = await door({ mortgagePayoff: "abc" })
+  check("calculateSellerNet NEGATIVE (red at base) — a recorded balance of $180,000 and no payoff: the payoff is null with the badge \"Payoff statement needed\", the total is BEFORE the payoff, and the balance comes back LABELLED, not priced",
+    dBalance?.success === true && dBalance.mortgage_payoff === null && dBalance.payoff_badge === "Payoff statement needed" && /BEFORE mortgage payoff/.test(dBalance.proceeds_label ?? "") && /Mortgage amount on record \$180,000\.00/.test(dBalance.recorded_mortgage_balance?.label ?? "") && /not today's loan balance and never the payoff; only the servicer's payoff statement is the payoff/.test(dBalance.recorded_mortgage_balance?.label ?? ""),
+    dBalance && { success: dBalance.success, payoff: dBalance.mortgage_payoff, badge: dBalance.payoff_badge, label: dBalance.proceeds_label, rb: dBalance.recorded_mortgage_balance, err: dBalance.error ?? dBalance.__threw })
+  check("…and the proceeds a balance-as-payoff would give ($180,000 less) appear nowhere in that result",
+    dBalance?.success === true && dBlank?.success === true && sameCents(dBalance.net_proceeds, dBlank.net_proceeds) && !mentionsFigure(JSON.stringify(dBalance), String((cents(dBlank.net_proceeds) - 18000000) / 100)), { balance: dBalance?.net_proceeds, blank: dBlank?.net_proceeds })
+  check("calculateSellerNet NEGATIVE — a BLANK payoff is null and \"Payoff statement needed\", never $0 and never \"net\"", dBlank?.success === true && dBlank.mortgage_payoff === null && dBlank.payoff_badge === "Payoff statement needed" && /BEFORE mortgage payoff/.test(dBlank.proceeds_label ?? ""), dBlank && { payoff: dBlank.mortgage_payoff, label: dBlank.proceeds_label, err: dBlank.error ?? dBlank.__threw })
+  check("…POSITIVE CONTROL (red at base) — a payoff typed from the statement ($212,345.67) IS priced: payoff 212,345.67, no badge, and the proceeds fall by exactly that to the cent",
+    dTyped?.success === true && sameCents(dTyped.mortgage_payoff, 212345.67) && dTyped.payoff_badge === null && !/BEFORE mortgage payoff/.test(dTyped.proceeds_label ?? "") && dBlank?.success === true && cents(dBlank.net_proceeds) - cents(dTyped.net_proceeds) === 21234567,
+    dTyped && { payoff: dTyped.mortgage_payoff, label: dTyped.proceeds_label, net: dTyped.net_proceeds, blank: dBlank?.net_proceeds, err: dTyped.error ?? dTyped.__threw })
+  check("…a typed 0 is \"no mortgage\" (payoff $0, not BEFORE the payoff); junk (\"abc\") is refused in plain words, never read as 0",
+    dZero?.success === true && dZero.mortgage_payoff === 0 && !/BEFORE mortgage payoff/.test(dZero.proceeds_label ?? "") && dJunk?.success === false && /payoff statement/i.test(String(dJunk.error ?? "")),
+    { zero: dZero && [dZero.mortgage_payoff, dZero.proceeds_label, dZero.error], junk: dJunk && [dJunk.success, dJunk.error] })
+  // The two client doors and the portal calculator (client components — read from comment-stripped source, strings blanked).
+  const BLANK_AS_ZERO = /\b\w*(?:[pP]ayoff|[bB]alance)\w*\s*===\s*""\s*\?\s*0\b/
+  const PREFILL = /useState\([^)\n]*\bcurrentMortgageBalance\b/
+  const ctrl = BLANK_AS_ZERO.test(blankStrings(stripComments(`const mb = mortgageBalance === "" ? 0 : parseFloat(mortgageBalance)`))) && BLANK_AS_ZERO.test(blankStrings(stripComments(`calc({ mortgageBalance: payoff === "" ? 0 : Number(payoff) })`)))
+    && PREFILL.test(blankStrings(stripComments(`const [payoff, setPayoff] = useState(typeof currentMortgageBalance === "number" ? String(currentMortgageBalance) : "")`)))
+    && !BLANK_AS_ZERO.test(blankStrings(stripComments(`// TOMBSTONE: \`payoff === "" ? 0 : …\` sent a blank as 0\nconst x = 1`))) && !PREFILL.test(blankStrings(stripComments(`// was useState(String(currentMortgageBalance))\nconst [p] = useState("")`)))
+  check("…POSITIVE CONTROL: the finders see the blank-as-0 and the balance-prefill shapes in code, and not inside a tombstone comment", ctrl)
+  for (const f of ["app/dashboard/calculators/calculators-client.tsx", "app/dashboard/transactions/[id]/transaction-detail-client.tsx"]) {
+    const c = code(f), b = blankStrings(stripComments(raw(f)))
+    check(`${f}: a blank payoff is never sent as 0, the balance is never sent as the payoff, and the typed payoff goes to calculateSellerNet as mortgagePayoff`,
+      c.length > 0 && !BLANK_AS_ZERO.test(b) && !/calculateSellerNet\(\{[^}]*\bmortgageBalance\s*:/.test(c) && /calculateSellerNet\(\{[^}]*\bmortgagePayoff\b/.test(c) && !/fully paid off/i.test(c),
+      BLANK_AS_ZERO.exec(b)?.[0] ?? (/fully paid off/i.test(c) ? "fully paid off" : "(no mortgagePayoff sent)"))
+  }
+  check("app/dashboard/calculators/calculators-client.tsx shows a blank payoff as \"Unknown — payoff statement needed\", never \"not provided\" alone or $0", /Unknown — payoff statement needed/.test(code("app/dashboard/calculators/calculators-client.tsx")))
+  const nsc = code("app/components/portal/NetSheetCalculator.tsx"), nscB = blankStrings(stripComments(raw("app/components/portal/NetSheetCalculator.tsx")))
+  check("app/components/portal/NetSheetCalculator.tsx: the payoff input starts BLANK (no prefill from the balance); the balance is printed with recordedBalanceLabel and handed to the producer as recordedBalance",
+    nsc.length > 0 && !PREFILL.test(nscB) && /\[\s*payoff\s*,\s*setPayoff\s*\]\s*=\s*useState\(\s*""\s*\)/.test(nsc) && /recordedBalanceLabel\s*\(/.test(nsc) && /recordedBalance\s*:/.test(nsc) && /payoffFigureFromInput\s*\(/.test(nsc),
+    PREFILL.exec(nscB)?.[0] ?? "(no recordedBalanceLabel / recordedBalance)")
+  check("app/actions/kernel-bridges.ts hands the balance to the producer as recordedBalance (named, never priced) for the PDF", /recordedBalance\s*:\s*isFiniteNumber\(\s*ef\.recordedBalance\s*\)/.test(code("app/actions/kernel-bridges.ts")))
 
   section("T26 — exact cents: every side's lines sum to its total; proceeds = price − costs − payoffs")
   for (const [name, e] of GOLDENS) {
@@ -294,7 +358,7 @@ async function main() {
   const bcc = typeof BCC.estimateBuyerClosingCosts === "function" ? attempt(() => BCC.estimateBuyerClosingCosts({ purchasePrice: 400000, state: "TX", loanAmount: 320000, sellerCredit: 0 })) : null
   check("the buyer closing-cost breakdown (lib/offers/buyer-closing-costs.ts) carries the set's buyer sentence", ok(bcc) && /Estimated closing costs: a planning estimate built from/.test(String((bcc as any).disclaimer)) && /Draft — pending counsel review/.test(String((bcc as any).disclaimer)), (bcc as any)?.disclaimer ?? bcc)
   const OLD = [/Educational estimate only, built from the figures shown under Assumptions/, /Planning figures only\. A line marked/, /Planning estimates only — every line is a range/]
-  const owned = ["lib/calculators/engine.ts", "lib/offers/net-sheet-calc.ts", "lib/offers/buyer-closing-costs.ts"]
+  const owned = ["lib/calculators/engine.ts", "lib/offers/net-sheet-calc.ts", "lib/offers/buyer-closing-costs.ts", "lib/offers/seller-closing-costs.ts"]
   const stillSpelled = owned.flatMap((f) => OLD.filter((re) => re.test(code(f))).map((re) => `${f}: ${re.source}`))
   check("the former spellings are gone from the files this lane owns (comment-stripped code; tombstones may name them)", owned.every((f) => code(f).length > 0) && stillSpelled.length === 0, stillSpelled)
   check("…POSITIVE CONTROL: the finder sees an old spelling in code and not in a tombstone comment", OLD[1].test(stripComments(`const d = "Planning figures only. A line marked"`)) && !OLD[1].test(stripComments(`// was "Planning figures only. A line marked"\nconst d = 1`)))
@@ -315,6 +379,215 @@ async function main() {
   check("the estimate producer's code (comments stripped, strings blanked) has NO fractional literal — every rate comes from a cited row", producerCode.length > 2000 && fractions.length === 0, fractions.slice(0, 10))
   check("…POSITIVE CONTROL: the scanner sees 0.007 in code and not in a comment or a string", (blankStrings(stripComments("const t = price * 0.007")).match(FRACTION) ?? []).length === 1 && (blankStrings(stripComments(`// price * 0.007\nconst s = "0.007"`)).match(FRACTION) ?? []).length === 0)
 
+  section("ST — the cited rule table at STATE level: all 50 states + D.C., DRIVEN, with goldens in eighteen states")
+  // The rule is "50 states + the District of Columbia"; the list's size is checked, and coverage is derived from the rows.
+  const US51 = "AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split(" ")
+  const stTransfer = RULES.filter((r) => r.level === "state" && r.line === "transfer_tax")
+  const stCovered = new Set(stTransfer.map((r) => String(r.jurisdiction).replace(/^US-/, "")))
+  const stMissing = US51.filter((s) => !stCovered.has(s))
+  check(`every one of the 50 states + D.C. has a STATE-level transfer-tax row (${US51.length - stMissing.length} of ${new Set(US51).size}) — a cited rate, a cited "none", or "unavailable — needs agent review"`, new Set(US51).size === 51 && stMissing.length === 0, stMissing)
+  const stStale = stTransfer.filter((r) => r.retrievedOn !== "2026-12-04" || !/^https:\/\//.test(r.url ?? ""))
+  check(`each of the ${stTransfer.length} state transfer-tax rows was read on 2026-12-04 at an https page (statute, Department of Revenue or recorder)`, stTransfer.length >= 51 && stStale.length === 0, stStale.map((r) => [r.key, r.retrievedOn]))
+  const REVIEW_BADGE = /^Unavailable — needs agent review: \S/
+  check("…POSITIVE CONTROL: the review-badge finder sees the review wording and not another missing-data badge", REVIEW_BADGE.test("Unavailable — needs agent review: the rate was not read") && !REVIEW_BADGE.test("Payoff statement needed") && !REVIEW_BADGE.test("County needed — the county's custom decides who pays"))
+  const drive51 = stTransfer.map((row) => {
+    const st = String(row.jurisdiction).replace(/^US-/, "")
+    const l = lineOf(est({ price: 400000, state: st, county: null, commission: null, payoffs: [] }), "transferTax")
+    const review = row.formula?.kind === "needs_review"
+    const good = review
+      ? l?.seller === null && l?.buyer === null && REVIEW_BADGE.test(l?.badge ?? "")
+      : (l?.seller != null || l?.buyer != null) && l?.source?.url === row.url && !REVIEW_BADGE.test(l?.badge ?? "")
+    return { st, review, good, got: l ? { s: l.seller, b: l.buyer, badge: l.badge, url: l.source?.url } : null }
+  })
+  const nReview = drive51.filter((d) => d.review).length, nPriced = drive51.length - nReview
+  check(`DRIVEN at $400,000 in every state: the ${nReview} unverified rows print "Unavailable — needs agent review" and NO figure; the ${nPriced} verified rows (a rate or a cited none) print a figure from that row's own source`,
+    drive51.length >= 51 && nReview > 0 && nPriced > 0 && drive51.every((d) => d.good), drive51.filter((d) => !d.good))
+
+  // Each golden below is derived by hand from the cited row named beside it (price, then the arithmetic).
+  const g = (input: Record<string, unknown>) => est({ commission: null, payoffs: [], ...input })
+  const loan = (amount: number) => ({ kind: "loans", loans: [{ amount, ratePct: 6 }] })
+  const GA = g({ price: 400000, state: "GA", buyerFinancing: loan(320000) })
+  const GAcap = g({ price: 3000000, state: "GA", buyerFinancing: loan(9000000) })
+  const NJlo = g({ price: 300000, state: "NJ" }), NJhi = g({ price: 1500000, state: "NJ" }), NJtop = g({ price: 2600000, state: "NJ" })
+  const CT = g({ price: 1000000, state: "CT" })
+  const DC = g({ price: 600000, state: "DC" })
+  const HI = g({ price: 800000, state: "HI" })
+  const ME = g({ price: 400000, state: "ME" })
+  const VA = g({ price: 500000, state: "VA", buyerFinancing: loan(400000) })
+  const MN = g({ price: 350000, state: "MN", buyerFinancing: loan(280000) })
+  const NE = g({ price: 250000, state: "NE" })
+  const NE32 = g({ price: 250000, state: "NE", closingWindow: { earliest: "2032-03-01", latest: "2032-03-20", source: "the expected closing dates the agent entered" } })
+  const NV = g({ price: 450000, state: "NV", county: "Clark" })
+  const CHI = g({ price: 500000, state: "IL", county: "Cook", municipality: "Chicago" })
+  const NYC = g({ price: 1500000, state: "NY", county: "Kings", municipality: "New York City", propertyType: "condo", buyerFinancing: loan(1200000) })
+  const NYC25 = g({ price: 2500000, state: "NY", county: "Kings", municipality: "New York City", propertyType: "condo" })
+  const NYland = g({ price: 1500000, state: "NY", county: "Albany", propertyType: "vacant_land" }), NYhouse = g({ price: 1500000, state: "NY", county: "Albany", propertyType: "single_family" })
+  const HOW = g({ price: 500000, state: "MD", county: "Howard" }), MDx = g({ price: 500000, state: "MD", county: null })
+  const IA = g({ price: 100000, state: "IA" })
+  const TN = g({ price: 300000, state: "TN", buyerFinancing: loan(240000) })
+  const CO = g({ price: 500000, state: "CO" })
+  const NH = g({ price: 400000, state: "NH" })
+  const MI = g({ price: 300000, state: "MI", county: "Kent" })
+  const SF = g({ price: 1200000, state: "CA", county: "San Francisco" })
+  // GA: $0.10 per $100 → 4,000 × 0.10 = 400.00 (seller); intangible $1.50 per $500 of the note → 640 × 1.50 = 960.00 (buyer); a
+  // $9,000,000 note → 18,000 × 1.50 = 27,000 → capped at 25,000.00.
+  check("GA golden: transfer tax $400.00 (seller); intangible tax $960.00 on a $320,000 note (buyer); capped at $25,000.00 on a $9,000,000 note", flatIs(lineOf(GA, "transferTax")?.seller, 400) && flatIs(lineOf(GA, "intangibleTax")?.buyer, 960) && flatIs(lineOf(GAcap, "intangibleTax")?.buyer, 25000), [lineOf(GA, "transferTax")?.seller, lineOf(GA, "intangibleTax")?.buyer, lineOf(GAcap, "intangibleTax")?.buyer])
+  // NJ realty transfer fee, per $500 by bracket. $300,000 (to $350,000 schedule): 300 × 2 = 600 + 100 × 3.35 = 335 + 200 × 3.90 = 780 →
+  // 1,715.00. $1,500,000: 300 × 2.90 = 870 + 100 × 4.25 = 425 + 700 × 4.80 = 3,360 + 600 × 5.30 = 3,180 + 300 × 5.80 = 1,740 + 1,000 ×
+  // 6.05 = 6,050 → 15,625.00. Graduated percent fee on the whole consideration: 1% → 15,000.00; at $2,600,000, 2.5% → 65,000.00.
+  check("NJ golden: realty transfer fee $1,715.00 at $300,000 and $15,625.00 at $1,500,000; graduated percent fee $15,000.00 at $1.5M, $65,000.00 at $2.6M, none at $300,000", flatIs(lineOf(NJlo, "transferTax")?.seller, 1715) && flatIs(lineOf(NJhi, "transferTax")?.seller, 15625) && flatIs(lineOf(NJhi, "transferSurtax")?.seller, 15000) && flatIs(lineOf(NJtop, "transferSurtax")?.seller, 65000) && !lineOf(NJlo, "transferSurtax"), [lineOf(NJlo, "transferTax")?.seller, lineOf(NJhi, "transferTax")?.seller, lineOf(NJhi, "transferSurtax")?.seller, lineOf(NJtop, "transferSurtax")?.seller, !!lineOf(NJlo, "transferSurtax")])
+  // CT: 800,000 × 0.75% = 6,000 + 200,000 × 1.25% = 2,500 → 8,500.00; municipal 0.25% → 2,500.00.
+  check("CT golden: state conveyance tax $8,500.00 at $1,000,000 (marginal) + municipal $2,500.00", flatIs(lineOf(CT, "transferTax")?.seller, 8500) && flatIs(lineOf(CT, "localTransferTax")?.seller, 2500), [lineOf(CT, "transferTax")?.seller, lineOf(CT, "localTransferTax")?.seller])
+  // DC: at $400,000 or more, 1.45% of the whole → 600,000 × 1.45% = 8,700.00 transfer (seller) and 8,700.00 recordation (buyer).
+  check("DC golden: deed transfer tax $8,700.00 (seller) and recordation tax $8,700.00 (buyer) at $600,000", flatIs(lineOf(DC, "transferTax")?.seller, 8700) && flatIs(lineOf(DC, "transferSurtax")?.buyer, 8700) && flatIs(lineOf(DC, "transferSurtax")?.seller, 0), [lineOf(DC, "transferTax")?.seller, lineOf(DC, "transferSurtax")])
+  // HI: $600,000 to under $1,000,000 → 0.20% of the whole → 1,600.00.
+  check("HI golden: conveyance tax $1,600.00 at $800,000", flatIs(lineOf(HI, "transferTax")?.seller, 1600), lineOf(HI, "transferTax")?.seller)
+  // ME: $2.20 per $500 → 800 × 2.20 = 1,760.00, split → 880.00 each side.
+  check("ME golden: transfer tax $1,760.00 split — $880.00 each side at $400,000", flatIs(lineOf(ME, "transferTax")?.seller, 880) && flatIs(lineOf(ME, "transferTax")?.buyer, 880), lineOf(ME, "transferTax"))
+  // VA: grantor 1,000 × 0.50 = 500.00 (seller); state recordation 5,000 × 0.25 = 1,250.00 (buyer); local one-third → 416.67 (buyer);
+  // deed of trust on $400,000: 4,000 × 0.25 = 1,000 + one-third 333.33 → 1,333.33 (buyer).
+  check("VA golden: grantor tax $500.00 (seller); recordation $1,250.00 + local $416.67 (buyer); deed of trust $1,333.33 on a $400,000 note", flatIs(lineOf(VA, "transferTax")?.seller, 500) && flatIs(lineOf(VA, "transferSurtax")?.buyer, 1250) && flatIs(lineOf(VA, "localTransferTax")?.buyer, 416.67) && flatIs(lineOf(VA, "intangibleTax")?.buyer, 1333.33), [lineOf(VA, "transferTax")?.seller, lineOf(VA, "transferSurtax")?.buyer, lineOf(VA, "localTransferTax")?.buyer, lineOf(VA, "intangibleTax")?.buyer])
+  // MN: deed tax 0.33% → 1,155.00; mortgage registry tax 0.23% of 280,000 → 644.00 (buyer).
+  check("MN golden: deed tax $1,155.00 at $350,000; mortgage registry tax $644.00 on a $280,000 note (buyer)", flatIs(lineOf(MN, "transferTax")?.seller, 1155) && flatIs(lineOf(MN, "intangibleTax")?.buyer, 644), [lineOf(MN, "transferTax")?.seller, lineOf(MN, "intangibleTax")?.buyer])
+  // NE: $3.32 per $1,000 → 250 × 3.32 = 830.00; a closing on or after 2032-01-01 → 250 × 2.32 = 580.00 (the scheduled change).
+  check("NE golden: documentary stamp tax $830.00 at $250,000, and $580.00 for a closing window in 2032 (the scheduled rate change)", flatIs(lineOf(NE, "transferTax")?.seller, 830) && flatIs(lineOf(NE32, "transferTax")?.seller, 580), [lineOf(NE, "transferTax")?.seller, lineOf(NE32, "transferTax")?.seller])
+  // NV Clark: $2.55 per $500 → 900 × 2.55 = 2,295.00 (the county row, not the state's 1.95).
+  check("NV golden: Clark County $2,295.00 at $450,000 — from the COUNTY row", flatIs(lineOf(NV, "transferTax")?.seller, 2295) && lineOf(NV, "transferTax")?.tier === "county_rule", lineOf(NV, "transferTax"))
+  // IL / Chicago at $500,000 (1,000 units of $500): state 0.50 → 500.00; county 0.25 → 250.00 (seller); city 3.75 → 3,750.00 (buyer);
+  // CTA portion 1.50 → 1,500.00 (seller).
+  check("IL golden: state $500.00 + county $250.00 (seller); Chicago $3,750.00 (buyer) + CTA $1,500.00 (seller) at $500,000", flatIs(lineOf(CHI, "transferTax")?.seller, 500) && flatIs(lineOf(CHI, "transferSurtax")?.seller, 250) && flatIs(lineOf(CHI, "localTransferTax")?.buyer, 3750) && flatIs(lineOf(CHI, "localTransferTax")?.seller, 0) && flatIs(lineOf(CHI, "localTransferSurtax")?.seller, 1500), [lineOf(CHI, "transferTax")?.seller, lineOf(CHI, "transferSurtax")?.seller, lineOf(CHI, "localTransferTax"), lineOf(CHI, "localTransferSurtax")?.seller])
+  // NYC condo $1,500,000: state $2 per $500 (under $3M) → 6,000.00; mansion 1% → 15,000.00 (buyer); city RPTT 1.425% → 21,375.00.
+  // $2,500,000: state 5,000 × 2 = 10,000.00; city 35,625.00; the mansion tax there is graduated and NOT read → unavailable.
+  check("NY golden: New York City $1.5M condo — state $6,000.00, mansion tax $15,000.00 (buyer), city transfer tax $21,375.00; at $2.5M state $10,000.00, city $35,625.00", flatIs(lineOf(NYC, "transferTax")?.seller, 6000) && flatIs(lineOf(NYC, "transferSurtax")?.buyer, 15000) && flatIs(lineOf(NYC, "localTransferTax")?.seller, 21375) && flatIs(lineOf(NYC25, "transferTax")?.seller, 10000) && flatIs(lineOf(NYC25, "localTransferTax")?.seller, 35625), [lineOf(NYC, "transferTax")?.seller, lineOf(NYC, "transferSurtax")?.buyer, lineOf(NYC, "localTransferTax")?.seller, lineOf(NYC25, "transferTax")?.seller, lineOf(NYC25, "localTransferTax")?.seller])
+  check("NY: the New York City mansion tax at $2M or more is UNAVAILABLE with \"needs agent review\" (never the 1% figure $25,000)", lineOf(NYC25, "transferSurtax")?.buyer === null && REVIEW_BADGE.test(lineOf(NYC25, "transferSurtax")?.badge ?? "") && !mentionsFigure(JSON.stringify(lineOf(NYC25, "transferSurtax") ?? {}), "25000"), lineOf(NYC25, "transferSurtax"))
+  check("NY: the mortgage recording tax is unavailable with \"needs agent review\" (rates not read), never a guessed figure", lineOf(NYC, "intangibleTax")?.buyer === null && REVIEW_BADGE.test(lineOf(NYC, "intangibleTax")?.badge ?? ""), lineOf(NYC, "intangibleTax"))
+  check("NY: outside the city the mansion tax is $15,000.00 on a $1.5M house and $0 on vacant land (\"vacant land is not a residence\")", flatIs(lineOf(NYhouse, "transferSurtax")?.buyer, 15000) && flatIs(lineOf(NYland, "transferSurtax")?.buyer, 0) && /vacant land is not a residence/.test(lineOf(NYland, "transferSurtax")?.label ?? ""), [lineOf(NYhouse, "transferSurtax")?.buyer, lineOf(NYland, "transferSurtax")?.label])
+  // MD Howard $500,000: state 0.5% → 2,500 split 1,250 each; county 1.25% → 6,250 split 3,125; recordation $2.50 per $500 → 2,500 split.
+  check("MD golden: Howard County $500,000 — state $1,250.00, county transfer $3,125.00, recordation $1,250.00, each side (split)", flatIs(lineOf(HOW, "transferTax")?.seller, 1250) && flatIs(lineOf(HOW, "transferTax")?.buyer, 1250) && flatIs(lineOf(HOW, "localTransferTax")?.seller, 3125) && flatIs(lineOf(HOW, "localTransferSurtax")?.buyer, 1250), [lineOf(HOW, "transferTax"), lineOf(HOW, "localTransferTax")?.seller, lineOf(HOW, "localTransferSurtax")?.buyer])
+  check("MD: with no county the county transfer and recordation taxes are unavailable with \"needs agent review\" (never one county's rate statewide)", ["localTransferTax", "localTransferSurtax"].every((k) => lineOf(MDx, k)?.seller === null && REVIEW_BADGE.test(lineOf(MDx, k)?.badge ?? "")), [lineOf(MDx, "localTransferTax")?.badge, lineOf(MDx, "localTransferSurtax")?.badge])
+  // IA: the first $500 is exempt, then $0.80 per $500 → 199 units × 0.80 = 159.20.
+  check("IA golden: transfer tax $159.20 at $100,000 (first $500 exempt)", flatIs(lineOf(IA, "transferTax")?.seller, 159.2), lineOf(IA, "transferTax")?.seller)
+  // TN: $0.37 per $100 → 1,110.00 (buyer); mortgage tax on 240,000: the first $2,000 exempt → 2,380 × 0.115 = 273.70 (buyer).
+  check("TN golden: transfer tax $1,110.00 (buyer) at $300,000; mortgage tax $273.70 on a $240,000 note", flatIs(lineOf(TN, "transferTax")?.buyer, 1110) && flatIs(lineOf(TN, "intangibleTax")?.buyer, 273.7), [lineOf(TN, "transferTax")?.buyer, lineOf(TN, "intangibleTax")?.buyer])
+  // CO: one cent per $100 → 5,000 × 0.01 = 50.00 (buyer). NH: $1.50 per $100 → 6,000, split → 3,000.00 each. MI Kent: state 600 × 3.75 =
+  // 2,250.00; county 600 × 0.55 = 330.00.
+  check("CO / NH / MI goldens: documentary fee $50.00 (buyer); NH $3,000.00 each side; MI state $2,250.00 + county $330.00", flatIs(lineOf(CO, "transferTax")?.buyer, 50) && flatIs(lineOf(NH, "transferTax")?.seller, 3000) && flatIs(lineOf(NH, "transferTax")?.buyer, 3000) && flatIs(lineOf(MI, "transferTax")?.seller, 2250) && flatIs(lineOf(MI, "localTransferTax")?.seller, 330), [lineOf(CO, "transferTax")?.buyer, lineOf(NH, "transferTax")?.seller, lineOf(MI, "transferTax")?.seller, lineOf(MI, "localTransferTax")?.seller])
+  check("CA: San Francisco's own transfer tax is unavailable with \"needs agent review\" (never the county's $0.55 per $500)", lineOf(SF, "transferTax")?.seller === null && REVIEW_BADGE.test(lineOf(SF, "transferTax")?.badge ?? "") && lineOf(SF, "transferTax")?.tier === "unavailable", lineOf(SF, "transferTax"))
+  const ST_GOLD: Array<[string, any]> = [["GA", GA], ["NJ", NJhi], ["CT", CT], ["DC", DC], ["HI", HI], ["ME", ME], ["VA", VA], ["MN", MN], ["NE", NE], ["NV", NV], ["IL", CHI], ["NY", NYC], ["MD", HOW], ["IA", IA], ["TN", TN], ["CO", CO], ["NH", NH], ["MI", MI]]
+  const goldStates = new Set(ST_GOLD.filter(([, e]) => ok(e)).map(([, e]) => e.jurisdiction?.state))
+  check(`goldens computed in ${goldStates.size} states beyond FL / TX / PA / WA (at least ten required); every one sums to its totals to the cent`, goldStates.size >= 10 && ST_GOLD.every(([, e]) => ok(e) && sumsMatch(e, "seller") && sumsMatch(e, "buyer")), ST_GOLD.filter(([, e]) => !(ok(e) && sumsMatch(e, "seller") && sumsMatch(e, "buyer"))).map(([n]) => n))
+  check("…and a side with an unverified line is NEEDS_AGENT_REVIEW (New York City at $2.5M, San Francisco)", has && NYC25?.buyer?.review?.state === NS.NEEDS_AGENT_REVIEW && SF?.seller?.review?.state === NS.NEEDS_AGENT_REVIEW, [NYC25?.buyer?.review?.state, SF?.seller?.review?.state])
+  const W_ = RS.TITLE_REGIME_WORDS ?? {}
+  check("title regime is printed where it is cited: New Mexico (promulgated) and Iowa (title guaranty, private title insurance barred) say so on the owner's-title line", typeof W_.promulgated === "string" && typeof W_.state_title_guaranty === "string" && (lineOf(g({ price: 400000, state: "NM" }), "ownerTitle")?.note ?? "").includes(W_.promulgated) && (lineOf(IA, "ownerTitle")?.note ?? "").includes(W_.state_title_guaranty), [lineOf(g({ price: 400000, state: "NM" }), "ownerTitle")?.note, lineOf(IA, "ownerTitle")?.note])
+  check("…POSITIVE CONTROL: a state with no cited regime (Georgia) prints no regime sentence", ok(GA) && !/Title rates here:/.test(lineOf(GA, "ownerTitle")?.note ?? "") && /Title rates here:/.test(lineOf(IA, "ownerTitle")?.note ?? ""), lineOf(GA, "ownerTitle")?.note)
+  const stPanels = [NYC, CHI, VA, HOW].map((e) => (ok(e) ? attempt(() => NS.estimatePanelRows(e, "seller")) : null))
+  check("the new lines print in plain English: no enum or snake_case in the New York City, Chicago, Virginia or Howard County panels", stPanels.every((p) => ok(p) && !/\b[a-z]+_[a-z_]+\b/.test(JSON.stringify(p))), stPanels.map((p) => (JSON.stringify(p).match(/\b[a-z]+_[a-z_]+\b/) ?? [""])[0]))
+
+  section("G06 — G159-06: the SAME engine everywhere, county differences, a stale table asks for refresh, PDF = UI")
+  const SCC = await tryLoad("lib/offers/seller-closing-costs.ts")
+  const LPB = await tryLoad("lib/workflow/intelligence/listing-presentation-builder.ts")
+  // Two more cited goldens (CA, AZ) beside the eighteen above. CA: Cal. Rev. & Tax. Code § 11911 — $0.55 per $500: 500,000 ÷ 500 × 0.55 =
+  // $550, the seller's by custom; the city tax is a needs-review line. AZ: no transfer tax on a conveyance — a cited "none".
+  const CA5 = g({ price: 500000, state: "CA" })
+  const AZ = g({ price: 450000, state: "AZ", county: "Maricopa" })
+  check("CA golden: the county documentary transfer tax at $500,000 is $550.00, the seller's, cited (§ 11911), and the city tax is a needs-review line", flatIs(lineOf(CA5, "transferTax")?.seller, 550) && lineOf(CA5, "transferTax")?.tier === "state_rule" && /11911/.test(lineOf(CA5, "transferTax")?.source?.citation ?? "") && lineOf(CA5, "localTransferTax")?.seller === null && /^Unavailable — needs agent review: \S/.test(lineOf(CA5, "localTransferTax")?.badge ?? ""), [lineOf(CA5, "transferTax")?.seller, lineOf(CA5, "localTransferTax")?.badge])
+  check("AZ golden: no transfer tax — a cited \"none\" ($0.00 on both sides, state rule with an https source), never a guessed rate", /^Transfer tax — none/.test(lineOf(AZ, "transferTax")?.label ?? "") && flatIs(lineOf(AZ, "transferTax")?.seller, 0) && flatIs(lineOf(AZ, "transferTax")?.buyer, 0) && /^https:\/\//.test(lineOf(AZ, "transferTax")?.source?.url ?? ""), lineOf(AZ, "transferTax"))
+  check("Florida county difference, two counties: Miami-Dade's deed stamps ($0.60/$100 → $3,000.00 at $500,000) differ from Santa Rosa's state rate ($0.70/$100 → $2,800.00 at $400,000) per $100 of price", flatIs(lineOf(miamiSfr, "transferTax")?.seller, 3000) && flatIs(lineOf(santaRosa, "transferTax")?.seller, 2800) && lineOf(miamiSfr, "transferTax")?.tier === "county_rule" && lineOf(santaRosa, "transferTax")?.tier === "state_rule", [lineOf(miamiSfr, "transferTax")?.seller, lineOf(santaRosa, "transferTax")?.seller])
+  // A "varies" payer that comes from the REGIONAL CONVENTION (no cited payer row) takes the convention's own reviewed widths — the seller
+  // half to all, the buyer none to half (lib/offers/regional-closing-costs.ts sellerShareFactor / buyerShareFactor, merged onto the engine
+  // before the breakdowns moved onto it) — so the two sides never double-claim. CA $500,000, owner's title band 0.20%–0.45%:
+  // $1,000.00 / $1,625.00 / $2,250.00 → seller $500.00 / $1,218.75 / $2,250.00, buyer $0.00 / $406.25 / $1,125.00 (bases sum to $1,625.00).
+  const caOT = lineOf(CA5, "ownerTitle")
+  const claimsTwice = (l: any, whole: number) => cents(l?.seller?.base ?? 0) + cents(l?.buyer?.base ?? 0) > cents(whole)
+  check("a convention-set 'varies' owner's-title payer (CA, no payer row): seller half to all, buyer none to half, and the two bases sum to the band's base — no double claim",
+    rangeIs(caOT?.seller, 500, 1218.75, 2250) && rangeIs(caOT?.buyer, 0, 406.25, 1125) && !claimsTwice(caOT, 1625) && caOT?.tier === "regional_default", [caOT?.seller, caOT?.buyer, caOT?.tier])
+  check("…POSITIVE CONTROL: the double-claim finder recognises the shape it guards against (both sides charged the whole $1,625.00 base)",
+    claimsTwice({ seller: { base: 1625 }, buyer: { base: 1625 } }, 1625) && !claimsTwice({ seller: { base: 1218.75 }, buyer: { base: 406.25 } }, 1625))
+
+  // THE SAME ENGINE: the seller and buyer breakdowns (lib/offers/seller-closing-costs.ts, lib/offers/buyer-closing-costs.ts — the net
+  // sheet's closing-cost section, the portal buyer card, the closing-cost accuracy grader, the transaction proration door) print the
+  // engine's figures to the cent, in eleven fixtures across ten states (Florida twice). RED AT BASE: they priced the regional band.
+  const SELLER_KEYS = ["transferTax", "transferSurtax", "localTransferTax", "localTransferSurtax", "stateTechnologyFee", "ownerTitle", "settlementFee", "recording"]
+  const BUYER_KEYS = ["ownerTitle", "settlementFee", "recording", "transferTax", "transferSurtax", "localTransferTax", "localTransferSurtax", "stateTechnologyFee"]
+  const NOT_CLOSING = new Set(["Real estate commission", "Mortgage payoff", "Buyer closing-cost credit", "Property-tax proration"])
+  const FX: Array<{ name: string; price: number; state: string; county?: string | null; municipality?: string | null; propertyType?: string | null }> = [
+    { name: "FL Santa Rosa", price: 400000, state: "FL", county: "Santa Rosa" }, { name: "FL Miami-Dade", price: 500000, state: "FL", county: "Miami-Dade", propertyType: "single_family" },
+    { name: "TX Harris", price: 375000, state: "TX", county: "Harris" }, { name: "PA Philadelphia", price: 300000, state: "PA", municipality: "Philadelphia" },
+    { name: "WA Seattle", price: 800000, state: "WA", county: "King", municipality: "Seattle" }, { name: "NY New York City", price: 1500000, state: "NY", county: "Kings", municipality: "New York City", propertyType: "condo" },
+    { name: "CA", price: 500000, state: "CA" }, { name: "IL Chicago", price: 500000, state: "IL", county: "Cook", municipality: "Chicago" },
+    { name: "GA", price: 400000, state: "GA" }, { name: "AZ Maricopa", price: 450000, state: "AZ", county: "Maricopa" }, { name: "CO", price: 500000, state: "CO" },
+  ]
+  type Pair = { low: number | null; high: number | null }
+  const pairsEqual = (a: Pair[], b: Pair[]) => a.length === b.length && a.every((p, i) => p.low === b[i].low && p.high === b[i].high)
+  const sellerPairs = (fx: (typeof FX)[number]) => {
+    const e = est({ price: fx.price, state: fx.state, county: fx.county ?? null, municipality: fx.municipality ?? null, propertyType: fx.propertyType ?? null, commission: null, payoffs: null })
+    const m = typeof SCC.estimateSellerClosingCosts === "function" ? attempt(() => SCC.estimateSellerClosingCosts({ salePrice: fx.price, state: fx.state, county: fx.county ?? null, municipality: fx.municipality ?? null, propertyType: fx.propertyType ?? null, asOf: AS_OF, commission: null, mortgagePayoff: null })) : null
+    const ePairs: Pair[] = ok(e) ? e.lines.filter((l: any) => SELLER_KEYS.includes(l.key) && (l.key === "transferTax" || l.sides.includes("seller"))).map((l: any) => (l.seller ? { low: cents(l.seller.low), high: cents(l.seller.high) } : { low: null, high: null })) : []
+    const mPairs: Pair[] = ok(m) ? (m as any).lines.filter((l: any) => !NOT_CLOSING.has(l.label)).map((l: any) => (l.pending ? { low: null, high: null } : { low: cents(l.low), high: cents(l.high) })) : []
+    return { ePairs, mPairs }
+  }
+  const sellerParity = FX.map((fx) => ({ fx: fx.name, ...sellerPairs(fx) }))
+  const sellerOff = sellerParity.filter((p) => p.ePairs.length === 0 || !pairsEqual(p.ePairs, p.mPairs))
+  check(`seller breakdown = the engine's seller share, line by line to the cent (pending exactly where the engine cannot price), in ${FX.length} fixtures across ${new Set(FX.map((f) => f.state)).size} states`, sellerOff.length === 0, sellerOff.map((p) => ({ fx: p.fx, engine: p.ePairs, module: p.mPairs })).slice(0, 3))
+  const buyerOff = FX.map((fx) => {
+    const e = est({ price: fx.price, state: fx.state, county: fx.county ?? null, municipality: fx.municipality ?? null, propertyType: fx.propertyType ?? null, commission: null, payoffs: null, buyerFinancing: { kind: "cash" } })
+    const m = typeof BCC.estimateBuyerClosingCosts === "function" ? attempt(() => BCC.estimateBuyerClosingCosts({ purchasePrice: fx.price, loanAmount: 0, sellerCredit: 0, state: fx.state, county: fx.county ?? null, municipality: fx.municipality ?? null, propertyType: fx.propertyType ?? null, asOf: AS_OF })) : null
+    const eLines = ok(e) ? e.lines.filter((l: any) => BUYER_KEYS.includes(l.key) && l.sides.includes("buyer")) : []
+    const sum = (ls: any[], k: "low" | "high") => ls.reduce((a: number, l: any) => a + cents(l.buyer[k]), 0)
+    const ePriced = eLines.filter((l: any) => l.buyer), eUnpriced = eLines.filter((l: any) => !l.buyer)
+    const mPriced = ok(m) ? (m as any).lines.filter((l: any) => !l.pending && !/insurance \(year one/i.test(l.label)) : []
+    const mPendingEngine = ok(m) ? (m as any).lines.filter((l: any) => l.pending && eUnpriced.some((u: any) => u.label === l.label)) : []
+    const good = ok(e) && ok(m) && ePriced.length > 0 && sum(ePriced, "low") === mPriced.reduce((a: number, l: any) => a + cents(l.low), 0) && sum(ePriced, "high") === mPriced.reduce((a: number, l: any) => a + cents(l.high), 0) && mPendingEngine.length === eUnpriced.length
+    return good ? null : { fx: fx.name, engine: ok(e) ? [sum(ePriced, "low"), sum(ePriced, "high"), eUnpriced.length] : e, module: ok(m) ? [mPriced.map((l: any) => [l.label, l.low, l.high])] : m }
+  }).filter(Boolean)
+  check(`buyer breakdown (cash) = the engine's buyer share to the cent — owner's title + settlement + recording & transfer; every part the engine cannot price is its own pending line — in the same ${FX.length} fixtures`, buyerOff.length === 0, buyerOff.slice(0, 3))
+  const doctored = sellerParity.find((p) => p.fx === "PA Philadelphia")
+  check("…POSITIVE CONTROL: the parity comparator flags a breakdown one cent off the engine (Philadelphia's transfer line + $0.01)", !!doctored && doctored.ePairs.length > 0 && !pairsEqual(doctored.ePairs, doctored.mPairs.map((p, i) => (i === 0 && p.low != null ? { low: p.low + 1, high: (p.high ?? 0) + 1 } : p))))
+  const phl = sellerParity.find((p) => p.fx === "PA Philadelphia")
+  // Philadelphia: the Commonwealth's 1% + the City's 3.578% (eff. 2025-07-01; the row's citation: "3.578% (City) + 1% (Commonwealth) =
+  // 4.578%"), half each by custom: 300,000 × 1% ÷ 2 = $1,500.00 and 300,000 × 3.578% ÷ 2 = $5,367.00 — $6,867.00 on the seller.
+  check("…NEGATIVE CONTROL driven: Philadelphia's seller breakdown carries the CITY realty transfer tax ($1,500.00 state + $5,367.00 city = 300,000 × 4.578% ÷ 2), not a statewide band", !!phl && phl.mPairs[0]?.low === 150000 && phl.mPairs.filter((p) => p.low != null).slice(0, 2).reduce((a, p) => a + (p.low ?? 0), 0) === 686700, phl?.mPairs)
+  const SAME_ENGINE_FILES = ["lib/offers/seller-closing-costs.ts", "lib/offers/buyer-closing-costs.ts", "lib/workflow/intelligence/listing-presentation-builder.ts"]
+  check("the breakdowns and the agent packet's net sheet CALL the engine (stripped source): estimateClosingCosts in both breakdowns; buildSellerNetOptions with estimate facts in the packet, and the packet's own call of computeNetSheet hands it the estimate date (159D)", /\bestimateClosingCosts\s*\(/.test(code(SAME_ENGINE_FILES[0])) && /\bestimateClosingCosts\s*\(/.test(code(SAME_ENGINE_FILES[1])) && /buildSellerNetOptions\s*\(\s*\{[\s\S]{0,900}\bestimate\s*:/.test(code(SAME_ENGINE_FILES[2])) && /\bcomputeNetSheet\s*\([^;]{0,600}\{\s*estimate\s*:\s*\{\s*asOf\s*:/.test(code(SAME_ENGINE_FILES[2])), SAME_ENGINE_FILES.map((f) => [f, /\bestimateClosingCosts\s*\(|\bestimate\s*:/.test(code(f))]))
+  const pkt = typeof LPB.computeNetSheet === "function" && typeof NS.resolveSellerCommissionTerm === "function" ? attempt(() => LPB.computeNetSheet({ low: 380000, mid: 400000, high: 420000 }, "FL", NS.resolveSellerCommissionTerm({ enteredPct: 5 }), { county: "Santa Rosa", estimate: { asOf: AS_OF } })) : null
+  check("the agent packet's net sheet (computeNetSheet) carries the engine's estimate on each option — the $400,000 option's deed stamps are the engine's $2,800.00", ok(pkt) && (pkt as any[]).length === 3 && flatIs(lineOf((pkt as any[])[1]?.option?.estimate, "transferTax")?.seller, 2800), ok(pkt) ? (pkt as any[]).map((r) => !!r?.option?.estimate) : pkt)
+  // No second calculator: outside the engine, no app / lib file reads the regional convention's money fields (stripped code, strings blanked).
+  const CONV_MONEY = /\.(transferTaxPct|ownerTitleLowPct|ownerTitleHighPct|settlementFeeLow|settlementFeeHigh|recordingFeeLow|recordingFeeHigh)\b/
+  const walk = (dir: string): string[] => { const p = join(ROOT, dir); if (!existsSync(p)) return []; const out: string[] = []; for (const n of readdirSync(p)) { if (n === "node_modules" || n.startsWith(".")) continue; const rel = `${dir}/${n}`; const st = statSync(join(ROOT, rel)); if (st.isDirectory()) out.push(...walk(rel)); else if (/\.(ts|tsx)$/.test(n)) out.push(rel) } return out }
+  const scanned = [...walk("lib"), ...walk("app")]
+  const ENGINE_HOME = new Set(["lib/offers/net-sheet-calc.ts", "lib/offers/regional-closing-costs.ts"])
+  const secondCalc = scanned.filter((f) => !ENGINE_HOME.has(f) && CONV_MONEY.test(blankStrings(code(f))))
+  check(`no second closing-cost calculator: outside the engine, none of ${scanned.length} app / lib files prices from the regional convention's money fields (RED AT BASE: the two breakdowns did)`, scanned.length > 500 && secondCalc.length === 0, secondCalc)
+  check("…POSITIVE CONTROL: the finder sees `price * conv.transferTaxPct / 100` in code, and not in a tombstone comment", CONV_MONEY.test(blankStrings(stripComments("const t = price * conv.transferTaxPct / 100"))) && !CONV_MONEY.test(blankStrings(stripComments("// TOMBSTONE: price * conv.transferTaxPct / 100\nconst t = 1"))))
+
+  // A STALE TABLE ASKS FOR REFRESH. The fresh date is the latest read date in the table; the stale date is one day past the refresh
+  // window after it (both derived from the rows, not pinned).
+  const reads = RULES.map((r) => String(r.retrievedOn)).filter((s) => /^\d{4}-\d{2}-\d{2}$/.test(s)).sort()
+  const refreshDays = typeof RS.RULE_TABLE_REFRESH_DAYS === "number" ? RS.RULE_TABLE_REFRESH_DAYS : NaN
+  const lastRead = reads[reads.length - 1] ?? "2026-12-04"
+  const staleAsOf = Number.isFinite(refreshDays) ? new Date(Date.parse(`${lastRead}T00:00:00Z`) + (refreshDays + 1) * 86400000).toISOString().slice(0, 10) : "2027-12-06"
+  const fresh = est({ price: 400000, state: "FL", county: "Santa Rosa", asOf: lastRead, commission: null, payoffs: [] })
+  const stale = est({ price: 400000, state: "FL", county: "Santa Rosa", asOf: staleAsOf, commission: null, payoffs: [] })
+  const ruleTiers = new Set(["state_rule", "county_rule", "municipality_rule"])
+  const staleRuleLines = ok(stale) ? stale.lines.filter((l: any) => ruleTiers.has(l.tier)) : []
+  check(`NEGATIVE: a rule table read more than ${refreshDays} days before the estimate (as of ${staleAsOf}) asks for REFRESH — every cited line drops to low confidence with "Refresh needed", and the side is NEEDS_AGENT_REVIEW, never a confident number`, staleRuleLines.length >= 3 && staleRuleLines.every((l: any) => l.confidence === "low" && /^Refresh needed — this rule was read on \d{4}-\d{2}-\d{2}/.test(l.badge ?? "")) && stale.seller.review.state === NS.NEEDS_AGENT_REVIEW && /needs agent review|BEFORE/.test(stale.seller.proceedsLabel), staleRuleLines.map((l: any) => [l.key, l.confidence, l.badge]).slice(0, 3))
+  check(`…POSITIVE CONTROL: the same deal as of the table's latest read (${lastRead}) carries no refresh badge`, ok(fresh) && fresh.lines.filter((l: any) => ruleTiers.has(l.tier)).length >= 3 && !fresh.lines.some((l: any) => /Refresh needed/.test(l.badge ?? "")), ok(fresh) ? fresh.lines.map((l: any) => l.badge).filter(Boolean) : fresh)
+  const staleModule = typeof SCC.estimateSellerClosingCosts === "function" ? attempt(() => SCC.estimateSellerClosingCosts({ salePrice: 400000, state: "FL", county: "Santa Rosa", asOf: staleAsOf, commission: null })) : null
+  check("…and the seller breakdown carries the refresh words on its stale lines (the same engine, the same answer)", ok(staleModule) && (staleModule as any).lines.some((l: any) => l.label === "Transfer / deed tax (seller share)" && /Refresh needed/.test(l.note ?? "")), ok(staleModule) ? (staleModule as any).lines.map((l: any) => l.note).slice(2, 4) : staleModule)
+
+  // PDF = UI for one fixture (Philadelphia): the printed estimate is the panel the screen prints — every row's label and amount in the
+  // PDF table, every row's source sentence, the totals — and the PDF renders.
+  const phlEst = philly
+  const phlPanel: any = ok(phlEst) ? attempt(() => NS.estimatePanelRows(phlEst, "seller")) : null
+  const phlSpec: any = ok(phlPanel) && typeof PDF.netSheetPdfSpec === "function" ? attempt(() => PDF.netSheetPdfSpec({ propertyAddress: "1 Example St, Philadelphia, PA", scenarios: [{ label: "Estimate", salePrice: 300000, commission: null, closingCosts: null, mortgagePayoff: null, netProceeds: 0 }], estimate: phlPanel }, { brokerageName: "Example Realty" }, "December 4, 2026")) : null
+  const phlTable = ok(phlSpec) ? phlSpec.sections.find((s: any) => s.heading === phlPanel.heading)?.table?.rows ?? [] : []
+  const phlBullets: string[] = ok(phlSpec) ? phlSpec.sections.find((s: any) => s.heading === "Where each estimate comes from")?.bullets ?? [] : []
+  const phlTotals: string[] = ok(phlSpec) ? phlSpec.sections.find((s: any) => s.heading === "Estimate totals")?.paragraphs ?? [] : []
+  check("PDF = UI (Philadelphia): every panel row's label and amount is the PDF table's row, in order; each row's source is printed; the totals line is the panel's", ok(phlPanel) && phlPanel.rows.length >= 4 && phlTable.length === phlPanel.rows.length && phlPanel.rows.every((r: any, i: number) => phlTable[i]?.[0] === r.label && phlTable[i]?.[1] === r.amount) && phlPanel.rows.every((r: any, i: number) => (phlBullets[i] ?? "").startsWith(`${r.label}: paid by`) && (phlBullets[i] ?? "").includes(r.source)) && phlTotals[0] === `${phlPanel.totalLabel}: ${phlPanel.total}`, { panel: ok(phlPanel) ? phlPanel.rows.map((r: any) => [r.label, r.amount]) : phlPanel, pdf: phlTable })
+  const phlBytes: any = ok(phlSpec) && typeof PDF.renderClientPdf === "function" ? await PDF.renderClientPdf(phlSpec).catch((e: Error) => ({ __threw: e.message })) : null
+  check("…and that spec RENDERS (pdf-lib, in memory): a PDF document comes back", ok(phlBytes) && phlBytes instanceof Uint8Array && phlBytes.length > 2000 && String.fromCharCode(...phlBytes.slice(0, 5)) === "%PDF-", ok(phlBytes) ? phlBytes.length : phlBytes)
+  check("…POSITIVE CONTROL: the row comparator sees a PDF row whose amount differs from the panel's", ok(phlPanel) && phlPanel.rows.length > 0 && !phlPanel.rows.every((r: any, i: number) => (i === 0 ? [r.label, `${r.amount} `] : phlTable[i])?.[1] === r.amount))
+
   console.log("\n──────────────────────────────────────────────────")
   if (fails.length) { console.log("FAILURES:"); for (const f of fails) console.log(`  - ${f}`) }
   console.log(`${passed} passed, ${failed} failed`)
@@ -328,13 +601,25 @@ BLIND SPOTS (stated, not hidden):
   · The goldens are hand-derivable from the cited rows (the derivation is beside each check), but the rows themselves — rates, county
     customs, recording fees — are the 2026-12-04 reading of public pages and are for counsel / the owner to confirm. A rate that
     changes after that date is not seen until a row is updated (effectiveUntil holds the one already-announced change: WA REET 2027).
-  · Only the counties with rows (Santa Rosa, Okaloosa, Escambia, Walton, Miami-Dade, Harris, Philadelphia, Seattle) answer at county or
-    city level; every other county answers from the state row or the labelled regional default with a "County needed" badge.
+  · Only the places with rows (Santa Rosa, Okaloosa, Escambia, Walton, Miami-Dade, Harris, Philadelphia, Seattle, New York City,
+    Chicago, Clark, Howard, Frederick, Barnstable, Wayne, Washington County OR, San Francisco) answer at county or city level; every
+    other county answers from the state row or the labelled regional default with a "County needed" badge. Baltimore County and
+    Baltimore City (and Los Angeles County and City) share one place key, so neither has its own row — the state's review line stands.
+  · ST: the state table covers the transfer / deed / excise tax in all 51; mortgage and intangible taxes only where read (AL, FL, GA,
+    MN, TN, VA; New York's is a review line); recording fees only for FL, Harris and Alaska; the title regime only for TX, FL, NM and
+    IA — every other dimension falls to the labelled regional default at LOW confidence, which makes the side NEEDS_AGENT_REVIEW.
+    "51 of 51" counts rows, not verified rates: ${nReview} states are "unavailable — needs agent review" and say so when driven.
   · The transactions closing-cost door (app/actions/transactions/closing-cost-estimate.ts) is not given the executed contract's facts by
     this lane: after-contract replacement is proven in the producer (T31) and through its inputs, not through that door.
+  · G06: buyer parity is driven for a CASH buyer (owner's title, settlement, recording and transfer); the financed buyer's loan lines
+    (note stamps, intangible tax, prepaid interest) are the engine's lines printed under the engine's labels, read in the probe, not
+    summed here. The escrow-deposit line in the buyer breakdown is NOT the engine's (the engine has no escrow-deposit line). The
+    "no second calculator" scan reads the seven convention money fields only — a calculator that hard-codes its own percentage
+    without those fields is caught by SRC / the lane's grep, not by this scan. PDF = UI is proven on the spec and on rendered BYTES;
+    the rendered page was looked at by hand once (lane report), not here.
   · Disclaimer spellings OUTSIDE this lane's files (lib/marketing/estimate-sources.ts, lib/kernel/equity-trigger.ts,
-    lib/market-reports/contract.ts, lib/market-reports/producer.ts, lib/listing-presentation/meeting-kit.ts,
-    lib/offers/seller-closing-costs.ts) are not checked here — listed CROSS-LANE in the lane report.
+    lib/market-reports/contract.ts, lib/market-reports/producer.ts, lib/listing-presentation/meeting-kit.ts) are not checked
+    here — listed CROSS-LANE in the lane report. (lib/offers/seller-closing-costs.ts joined the checked files on 2026-12-07.)
 `)
   process.exit(failed === 0 ? 0 : 1)
 }

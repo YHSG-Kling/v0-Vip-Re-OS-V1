@@ -853,6 +853,8 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
     const suppression = await checkSuppression({
       brokerageId: params.brokerageId,
       contactId: params.contactId ?? null,
+      // 159G: a lead-keyed e-mail is judged on the lead's own provenance by the inferred-identity outreach policy.
+      leadId: params.contactId ? null : (params.leadId ?? null),
       email: params.to ?? null,
       phone: null,
       channel: "email",
@@ -1320,6 +1322,9 @@ export async function dispatchSms(params: DispatchSmsParams): Promise<DispatchRe
     // ISA IS A SYSTEM AI ISA (wave 101C): the TCPA log names the ISA for an unattended ISA SMS.
     systemSource: params.systemSource,
     humanApproved: params.humanApproved === true,
+    // Wave 159 (159E1, G159-14 follow-up): the ONE gate judges the same purpose this dispatcher stated — a campaign text needs a
+    // recorded marketing consent for this number (evidence), never the legacy flag.
+    channelPurpose: params.transactional === true ? null : smsChannelPurpose(params),
   })
 
   const result: DispatchResult = {
@@ -1545,6 +1550,8 @@ export async function dispatchDirectMail(
     const mailSuppression = await checkSuppression({
       brokerageId: params.brokerageId,
       contactId:   params.contactId ?? null,
+      // 159G: a lead-keyed piece is judged on the lead's own provenance by the inferred-identity outreach policy.
+      leadId:      params.contactId ? null : (params.leadId ?? null),
       email:       supEmail,
       phone:       supPhone,
       channel:     "mail",

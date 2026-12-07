@@ -381,9 +381,19 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     // one of them is an in-app page (still held to the allow-list) — read under the CODE's
     // tenant (the row the slug resolved), never anything the scanner sent.
     const tenantDomains = qr.brokerage_id ? (await loadQrTenantHosts(supabase, qr.brokerage_id)).customDomains.map((d) => `https://${d}`) : []
+    // WAVE 159 (lane 159K3): a seller box kit's Just Listed postcard / sign code opens the PUBLIC listing once the home is
+    // publicly visible — the same code row, re-routed here, never a second code (lib/listing-presentation/presell-policy.ts
+    // readBoxKitLiveDestination). Before that (or on any refused read) it opens the seller's plan, whose door shows a stranger
+    // no pricing. Only box-kit codes read anything; every other code routes exactly as before.
+    let liveTarget: string | null = null
+    if (qr.mint_context && String((qr.mint_context as Record<string, unknown>).variant ?? "").startsWith("box_kit:")) {
+      const { readBoxKitLiveDestination } = await import("@/lib/listing-presentation/presell-policy")
+      const { publiclyVisibleListingStatuses } = await import("@/lib/listings/listing-status-sync")
+      liveTarget = await readBoxKitLiveDestination(supabase, { brokerageId: qr.brokerage_id ?? null, mintContext: qr.mint_context as Record<string, unknown>, publicStatuses: publiclyVisibleListingStatuses() }).catch(() => null)
+    }
     const destination = resolveQrScanDestination({
       slug,
-      targetUrl: qr.target_url ?? null,
+      targetUrl: liveTarget ?? qr.target_url ?? null,
       appOrigins: [process.env.NEXT_PUBLIC_APP_URL ?? null, new URL(req.url).origin, ...tenantDomains],
     })
 

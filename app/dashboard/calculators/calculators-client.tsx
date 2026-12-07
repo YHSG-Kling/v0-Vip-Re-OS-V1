@@ -85,7 +85,8 @@ function SellerNetTab({ brokerageId }: { brokerageId: string }) {
   const [saveEmail, setSaveEmail] = useState("")
 
   const [homeValue, setHomeValue] = useState("")
-  const [mortgageBalance, setMortgageBalance] = useState("")
+  // WAVE 159 (lane 159C): the PAYOFF from the lender's payoff statement, sent as typed; blank = unknown (never 0).
+  const [mortgagePayoff, setMortgagePayoff] = useState("")
   const [location, setLocation] = useState("")
   const [state, setState] = useState("")
   const [hoaFees, setHoaFees] = useState("")
@@ -107,15 +108,15 @@ function SellerNetTab({ brokerageId }: { brokerageId: string }) {
 
   function handleCalculate() {
     const hv = parseFloat(homeValue)
-    // Mortgage balance is optional — a blank or "0" value means fully paid off
-    const mb = mortgageBalance === "" ? 0 : parseFloat(mortgageBalance)
+    // TOMBSTONE (wave 159, lane 159C): a blank balance was sent as 0 and read "fully paid off", and the BALANCE was priced as the
+    // payoff. SURVIVOR: app/actions/calculators.ts calculateSellerNet parses the typed payoff (lib/offers/net-sheet-calc.ts
+    // payoffFigureFromInput) — blank is "unknown — payoff statement needed" and every total is BEFORE it; only a typed 0 is no mortgage.
     if (!hv || !location || !state) return
-    if (isNaN(mb)) return
 
     startTransition(async () => {
       const res = await calculateSellerNet({
         homeValue: hv,
-        mortgageBalance: mb,
+        mortgagePayoff,
         location,
         state,
         hoaFees: hoaFees ? parseFloat(hoaFees) : undefined,
@@ -166,13 +167,14 @@ function SellerNetTab({ brokerageId }: { brokerageId: string }) {
               />
             </div>
             <div className="space-y-1.5">
-              <Label>Mortgage Balance ($)</Label>
+              <Label>Mortgage payoff ($ — from the lender&apos;s payoff statement)</Label>
               <Input
                 type="number"
-                placeholder="250000"
-                value={mortgageBalance}
-                onChange={(e) => setMortgageBalance(e.target.value)}
+                placeholder="Blank = unknown — payoff statement needed"
+                value={mortgagePayoff}
+                onChange={(e) => setMortgagePayoff(e.target.value)}
               />
+              <p className="text-xs text-muted-foreground">Leave blank if the payoff statement is not in hand — the result is then shown before the payoff. Enter 0 only when there is no mortgage. A loan balance is not a payoff.</p>
             </div>
             <div className="space-y-1.5">
               <Label>City / Location</Label>
@@ -314,7 +316,7 @@ function SellerNetTab({ brokerageId }: { brokerageId: string }) {
                 ))}
                 <div className="flex justify-between py-2 text-sm font-semibold">
                   <span>Mortgage Payoff</span>
-                  <span>{result.mortgage_payoff == null ? "not provided" : fmt(result.mortgage_payoff)}</span>
+                  <span>{result.mortgage_payoff == null ? "Unknown — payoff statement needed" : fmt(result.mortgage_payoff)}</span>
                 </div>
                 <div className="flex justify-between py-2 font-bold">
                   <span>{result.proceeds_label}</span>

@@ -200,8 +200,16 @@ export async function evaluateOutboundCompliance(
       channel === "phone" ||
       channel === "voicemail" ||
       RESTRICTED_STATES.has(contact.state ?? "")
+    // Wave 159 (159E1, G159-14 follow-up, addendum §J): for a text or a call the legacy `tcpa_consent` flag authorizes NOTHING by
+    // itself — the evidence-backed answer (a recorded consent covering this number, or a standing privacy acceptance) does.
+    const phoneChannel = channel === "sms" || channel === "phone" || channel === "voicemail"
     const consentGiven =
-      contact.tcpa_consent === true ||
+      (phoneChannel
+        ? await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenced(supabase as any, {
+            brokerageId: actorContext.brokerageId, contactId: contact.id, channel: channel === "sms" ? "sms" : "voice",
+            promotional: input.channelPurpose === "campaign", phone: contact.phone ?? null,
+          })
+        : contact.tcpa_consent === true) ||
       (needsConsentCheck
         ? representationConsentCovers(input.channelPurpose) && (await hasActiveRepresentation(supabase, contact.id, actorContext.brokerageId))
         : false)

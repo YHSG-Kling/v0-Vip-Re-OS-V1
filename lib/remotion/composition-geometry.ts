@@ -84,6 +84,9 @@ export const COMPOSITION_GEOMETRY: Record<string, RegisteredGeometry> = {
   DoorHanger: { width: 1350, height: 3375, fps: 30, duration_frames: 1 },
   EquityReportReel: { width: 1080, height: 1080, fps: 30, duration_frames: 2430 },
   ExplainerAnimReel: { width: 1080, height: 1080, fps: 30, duration_frames: 2880 },
+  // Wave 159 (159V) — the CAP (551 s: the listing_presentation_full body max of 540 s + 11 s of cards and call to action), not the length: calculateMetadata sets the real duration from the
+  // planned timeline (lib/video/full-presentation-composition.ts). Row: m1355 (OWNER SQL PACKET, not applied).
+  FullListingPresentation: { width: 1920, height: 1080, fps: 30, duration_frames: 16530 },
   JustListedReel: { width: 1080, height: 1920, fps: 30, duration_frames: 1500 },
   JustListedReelHorizontal: { width: 1920, height: 1080, fps: 30, duration_frames: 1530 },
   JustListedReelSquare: { width: 1080, height: 1080, fps: 30, duration_frames: 1470 },

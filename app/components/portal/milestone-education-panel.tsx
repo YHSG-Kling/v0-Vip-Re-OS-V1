@@ -20,13 +20,70 @@ import { createClient } from "@/lib/supabase/server"
 import { resolveMilestoneGatedFeed } from "@/lib/learning-router/milestone-gated-modules"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
-import { Lock, GraduationCap, CheckCircle2 } from "lucide-react"
+import { Lock, GraduationCap, CheckCircle2, BookOpen } from "lucide-react"
 import Link from "next/link"
+import { resolvePortalExperience, type PortalExperience } from "@/lib/portal/persona-config"
 
 interface Props {
   contactId: string
   /** Tighter mode for embedding inside another card. */
   compact?:  boolean
+  /**
+   * WAVE 159 (lane 159K3 — OC-19): the kernel layout this home draws (resolvePortalLayouts). With it the panel leads with the
+   * contact's own guide — their journey (from their ONE contact type) and their situation (their kernel persona) — in plain
+   * words. Without it the panel is the milestone lessons only, as before.
+   */
+  view?: "buyer" | "seller" | "lifetime"
+}
+
+/**
+ * WAVE 159 (lane 159K3 — owner OC-19, "the contact portals layout and education is by the kernel personas"). PURE, props only:
+ * what THIS person's situation needs and the words they will hear, explained. It reads nothing and links nowhere private —
+ * a persona shapes the words, never what records the person may open (lib/portal/persona-config.ts resolvePortalExperience).
+ */
+export function PortalPersonaGuide({ experience, compact, idSuffix }: { experience: PortalExperience; compact?: boolean; idSuffix?: string }) {
+  const headingId = `portal-guide-${experience.contactType}${idSuffix ? `-${idSuffix}` : ""}`
+  return (
+    <section aria-labelledby={headingId} className="rounded-xl border bg-card p-4 sm:p-5" data-portal-type={experience.contactType} data-portal-persona={experience.persona ?? "none"}>
+      <div className="flex flex-wrap items-center gap-2">
+        <BookOpen className="h-4 w-4 text-primary" aria-hidden="true" />
+        <h2 id={headingId} className={compact ? "text-sm font-semibold" : "text-base font-semibold"}>{experience.title}</h2>
+        {experience.personaLabel && <Badge variant="secondary" className="text-xs">{experience.personaLabel}</Badge>}
+      </div>
+      <p className="mt-1 text-sm text-muted-foreground">{experience.intro}</p>
+      {experience.needs.length > 0 && (
+        <div className="mt-3">
+          <h3 className="text-sm font-medium">What we will focus on for you</h3>
+          <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
+            {experience.needs.map((n) => <li key={n}>{n}</li>)}
+          </ul>
+        </div>
+      )}
+      {experience.terms.length > 0 && (
+        <div className="mt-3">
+          <h3 className="text-sm font-medium">Words you will hear, in plain English</h3>
+          <dl className="mt-1 grid gap-2 sm:grid-cols-2">
+            {experience.terms.map((t) => (
+              <div key={t.term} className="rounded-md border bg-muted/30 p-2.5">
+                <dt className="text-sm font-medium">{t.term}</dt>
+                <dd className="mt-0.5 text-sm text-muted-foreground">{t.plain}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
+      <p className="mt-3 text-xs text-muted-foreground">Have a question this does not answer? Ask in Messages — your agent sees it.</p>
+    </section>
+  )
+}
+
+/** The contact's ONE type and kernel persona, read with the caller's own session (RLS). Education is not a gate: a refused read
+ *  falls back to the journey of the layout the kernel already chose, with no persona — never a wider answer. */
+async function portalExperienceFor(supabase: Awaited<ReturnType<typeof createClient>>, contactId: string, view: "buyer" | "seller" | "lifetime"): Promise<PortalExperience> {
+  const { data, error } = await supabase.from("contacts").select("contact_type, contact_persona").eq("id", contactId).maybeSingle()
+  if (error) console.error("[portal-guide] contact read refused", error.message)
+  const row = (error ? null : data) as { contact_type?: string | null; contact_persona?: string | null } | null
+  return resolvePortalExperience({ contactType: row?.contact_type ?? null, persona: row?.contact_persona ?? null, view })
 }
 
 const MILESTONE_LABELS: Record<string, string> = {
@@ -59,14 +116,17 @@ function milestoneLabel(key: string): string {
   return MILESTONE_LABELS[key] ?? key.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase())
 }
 
-export async function MilestoneEducationPanel({ contactId, compact }: Props) {
+export async function MilestoneEducationPanel({ contactId, compact, view }: Props) {
   const supabase = await createClient()
   const feed     = await resolveMilestoneGatedFeed(supabase, contactId)
+  const guide    = view ? <PortalPersonaGuide experience={await portalExperienceFor(supabase, contactId, view)} compact={compact} idSuffix={view} /> : null
 
-  // Hide if nothing to show
-  if (feed.unlocked.length === 0 && feed.upcoming.length === 0) return null
+  // Hide the lessons if nothing to show (the guide still leads)
+  if (feed.unlocked.length === 0 && feed.upcoming.length === 0) return guide
 
   return (
+    <>
+    {guide}
     <Card>
       <CardHeader className={compact ? "pb-2" : "pb-3"}>
         <CardTitle className={`flex items-center gap-2 ${compact ? "text-sm" : "text-base"}`}>
@@ -131,5 +191,6 @@ export async function MilestoneEducationPanel({ contactId, compact }: Props) {
         ))}
       </CardContent>
     </Card>
+    </>
   )
 }

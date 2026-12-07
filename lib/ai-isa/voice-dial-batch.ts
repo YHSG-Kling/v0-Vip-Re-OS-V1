@@ -26,6 +26,15 @@ export interface IsaCallConsent {
   phone_opt_out?:       boolean | null
   call_stop_flag?:      boolean | null
   phone?:               string | null
+  /** Wave 159 (159E1): the evidence-backed answer (an AI voice) attached by the loader; absent → not dialled. */
+  phone_consent_evidence?: { voice?: boolean } | null
+}
+
+/** Wave 159 (159E1, G159-14 follow-up — addendum §J): attach the evidence-backed AI-voice answer to each flagged row (the flag
+ *  alone authorizes nothing; an unflagged row is refused by the predicate anyway, so it is not read). Fails closed. */
+async function attachVoiceEvidence(svc: any, brokerageId: string, rows: Array<IsaCallConsent & { id: string }>): Promise<void> {
+  const { phoneConsentEvidenced } = await import("@/lib/kernel/compliance/require-contact-consent")
+  for (const c of rows) if (c.tcpa_consent === true) c.phone_consent_evidence = { voice: await phoneConsentEvidenced(svc, { brokerageId, contactId: c.id, channel: "voice", artificialVoice: true, phone: c.phone ?? null }) }
 }
 
 /**
@@ -34,6 +43,7 @@ export interface IsaCallConsent {
  */
 export function eligibleForIsaCall(c: IsaCallConsent): { allowed: boolean; reason?: string } {
   if (!c.tcpa_consent)        return { allowed: false, reason: "no TCPA consent" }
+  if (c.phone_consent_evidence?.voice !== true) return { allowed: false, reason: "flagged as consenting, but no consent record covers an AI call to this number — the flag alone authorizes nothing" }
   if (!c.isa_reengage_allowed) return { allowed: false, reason: "ISA re-engagement not permitted" }
   if (c.dnc_status)           return { allowed: false, reason: "on the do-not-call list" }
   if (c.phone_opt_out)        return { allowed: false, reason: "opted out of phone contact" }
@@ -124,6 +134,7 @@ export async function proposeIsaDialBatch(
     .from("contacts")
     .select("id, agent_id, tcpa_consent, isa_reengage_allowed, dnc_status, phone_opt_out, call_stop_flag, phone")
     .in("id", ids)
+  await attachVoiceEvidence(supabase, params.brokerageId, (rows ?? []) as any)
   const byId = new Map((rows ?? []).map((c: any) => [c.id, c as IsaCallConsent & { agent_id: string | null }]))
 
   // VOICE-RESULTS LEARN LOOP — past call outcomes shape who we call next:
@@ -256,6 +267,7 @@ export async function approveIsaDialBatch(
     .from("contacts")
     .select("id, tcpa_consent, isa_reengage_allowed, dnc_status, phone_opt_out, call_stop_flag, phone")
     .in("id", ids)
+  await attachVoiceEvidence(supabase, params.brokerageId, (rows ?? []) as any)
   const consentById = new Map((rows ?? []).map((c: any) => [c.id, c as IsaCallConsent]))
 
   const dialTargets = proposed.filter((t) => {

@@ -162,7 +162,8 @@ const deduction = (n: number | null | undefined): string => (n == null || !Numbe
 /** PURE: the one money spelling the deck prints (so a proof can hold every printed figure to its source). @proofSeam */
 export const formatArtifactMoney = money
 
-interface Kit {
+/** Exported for the Design Studio's layer renderer (lib/design-studio/design-store.ts — wave 159, lane 159S): the SAME kit, never a second engine. */
+export interface Kit {
   /** Placed boxes the proof checks (see ArtifactGeometry). */
   geometry: ArtifactGeometry[]
   doc: PDFDocument
@@ -173,12 +174,12 @@ interface Kit {
   face: TtfFace | null
 }
 
-async function makeKit(doc: PDFDocument, primaryColor: string | null | undefined, fontBytes: Uint8Array | null | undefined): Promise<Kit> {
+export async function makeKit(doc: PDFDocument, primaryColor: string | null | undefined, fontBytes: Uint8Array | null | undefined): Promise<Kit> {
   return { geometry: [], doc, font: await doc.embedFont(StandardFonts.Helvetica), accent: hexToRgb(primaryColor), face: fontBytes ? readTrueTypeFace(fontBytes) : null }
 }
 
 /** Draw one line of text; `bold` = the same face filled AND outlined (the embedded face has one weight). */
-function text(k: Kit, page: PDFPage, s: string, x: number, y: number, size: number, opts: { bold?: boolean; color?: RGB } = {}): void {
+export function text(k: Kit, page: PDFPage, s: string, x: number, y: number, size: number, opts: { bold?: boolean; color?: RGB } = {}): void {
   const t = printableText(s)
   if (!t) return
   const color = opts.color ?? INK
@@ -225,7 +226,7 @@ function linkAnnotation(k: Kit, page: PDFPage, rect: [number, number, number, nu
 }
 
 /** The QR as VECTOR modules (EC M, 4-module quiet zone) inside a /VipQr marked-content block. Returns the drawn side length. */
-function drawQr(k: Kit, page: PDFPage, payload: string, x: number, y: number, side: number): number {
+export function drawQr(k: Kit, page: PDFPage, payload: string, x: number, y: number, side: number): number {
   const qr = QRCode.create(payload, { errorCorrectionLevel: "M" })
   const n = qr.modules.size
   const quiet = 4
@@ -438,7 +439,7 @@ export async function loadPrintFont(root: string = process.cwd()): Promise<Uint8
   }
 }
 
-async function finish(k: Kit, meta: { title: string; author: string; subject: string; keywords: string[]; createdAt: Date | null }, pageSize: RenderedArtifactPdf["pageSize"], toc: RenderedArtifactPdf["toc"], credits: string[]): Promise<RenderedArtifactPdf> {
+export async function finish(k: Kit, meta: { title: string; author: string; subject: string; keywords: string[]; createdAt: Date | null }, pageSize: RenderedArtifactPdf["pageSize"], toc: RenderedArtifactPdf["toc"], credits: string[]): Promise<RenderedArtifactPdf> {
   k.doc.setTitle(printableText(meta.title) || "Untitled", { showInWindowTitleBar: true })
   k.doc.setAuthor(printableText(meta.author))
   k.doc.setSubject(printableText(meta.subject))

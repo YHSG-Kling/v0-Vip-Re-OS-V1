@@ -17,6 +17,24 @@ interface PageProps {
   params: Promise<{ id: string }>
 }
 
+/**
+ * WAVE 159 (159K3 — the 159D handoff): THE SELLER'S PRIVATE LINK, issued to the agent who can read this plan (the session client:
+ * RLS is the tenant gate). It names this tenant, plan, seller and the CURRENT kit version (readSellerPacketAccess), signed under the
+ * platform key; pricing on the plan page still also needs the agent's recorded share of the approved estimate for that version.
+ * A buyer consultation, a closed plan or no signing key → no link, and the reason is said.
+ */
+async function sellerShare(supabase: Awaited<ReturnType<typeof createClient>>, pres: Record<string, any>): Promise<{ sellerShareUrl: string | null; sellerShareNote: string | null }> {
+  const { isBuyerConsultationType, signSellerPlanShare, sellerPlanShareUrl } = await import("@/lib/listing-presentation/presell-policy")
+  if (isBuyerConsultationType(pres.presentation_type)) return { sellerShareUrl: null, sellerShareNote: null }
+  if (!pres.contact_id) return { sellerShareUrl: null, sellerShareNote: "No seller on record — no private link." }
+  const { readSellerPacketAccess } = await import("@/lib/listing-presentation/box-kit-pieces")
+  const access = await readSellerPacketAccess(supabase as never, { presentationId: String(pres.id), linkVersion: null })
+  if (!access.open || !access.currentVersion) return { sellerShareUrl: null, sellerShareNote: `No private link yet: ${access.reason}.` }
+  const token = signSellerPlanShare({ brokerageId: String(pres.brokerage_id), presentationId: String(pres.id), contactId: String(pres.contact_id), kitVersion: access.currentVersion, now: new Date() })
+  const url = sellerPlanShareUrl(process.env.NEXT_PUBLIC_APP_URL ?? null, String(pres.id), access.currentVersion, token)
+  return url ? { sellerShareUrl: url, sellerShareNote: null } : { sellerShareUrl: null, sellerShareNote: "The private link cannot be signed here (no signing key or app address configured)." }
+}
+
 export default async function ListingPresentationPage({ params }: PageProps) {
   const { id } = await params
   const supabase = await createClient()
@@ -65,6 +83,8 @@ export default async function ListingPresentationPage({ params }: PageProps) {
     status:            pres.status ?? "ready",
     agentName,
     brokerageName,
+    presentationType:  pres.presentation_type ?? null,
+    ...(await sellerShare(supabase, pres)),
   }
 
   return <PresentationViewer presentation={presentation} />

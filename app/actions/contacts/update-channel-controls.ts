@@ -14,6 +14,7 @@
 import { createServiceClient } from '@/lib/supabase/service'
 import { requireCaller } from '@/lib/auth/require-caller'
 import { isCrmContactStaff } from '@/lib/auth/crm-contact-staff'
+import { assertCanActOnContact } from '@/lib/auth/contact-access'
 import { revalidatePath } from 'next/cache'
 
 // Both actions in this file were unauthenticated. updateChannelControls
@@ -62,7 +63,7 @@ import { revalidatePath } from 'next/cache'
 // another tenant must come BACK so the comparison can refuse it. Read through
 // RLS it would come back empty and be reported as 'Contact not found' — a
 // different answer wearing the same shape.
-async function authorizeContactAccess(contactId: string): Promise<
+async function authorizeContactAccess(contactId: string, intent: 'read' | 'write'): Promise<
   | { ok: true; userId: string; brokerageId: string }
   | { ok: false; error: string }
 > {
@@ -87,6 +88,16 @@ async function authorizeContactAccess(contactId: string): Promise<
   if (contactError) return { ok: false, error: 'Access check failed' }
   if (!contact || !contact.brokerage_id) return { ok: false, error: 'Contact not found' }
   if (contact.brokerage_id !== caller.brokerageId) return { ok: false, error: 'Forbidden' }
+  // WAVE 159 resume (lane 159A3 — owner ruling OC-6, 2026-12-07: an agent has full ordinary rights over THEIR Contacts "and
+  // none over another agent's"; OC-1 / OC-5 for the owner, office, team and assigned seats). The role test above says this
+  // seat may work contacts at all; it never said WHOSE — so any agent of the tenant could flip the call-stop kill switch,
+  // the preferred channel or the outbound social handles of ANOTHER agent's client. WHOSE is now asked of the ONE contact
+  // gate (lib/auth/contact-access.ts assertCanActOnContact — the agent's own Contacts crossed through agents.user_id, the
+  // owner tenant-wide, an office broker their office, a team lead their team, a coordinator / human ISA only what is
+  // assigned to them, the compliance reviewer exception), with the write intent for a change and the read intent for the
+  // panel's hydration. Its refusal is returned as said.
+  const reach = await assertCanActOnContact(contactId, { intent })
+  if (!reach.ok) return { ok: false, error: reach.error }
   return { ok: true, userId: caller.userId, brokerageId: caller.brokerageId }
 }
 
@@ -122,7 +133,7 @@ export interface UpdateChannelControlsResult {
 export async function updateChannelControls(
   input: UpdateChannelControlsInput
 ): Promise<UpdateChannelControlsResult> {
-  const auth = await authorizeContactAccess(input.contactId)
+  const auth = await authorizeContactAccess(input.contactId, 'write')
   if (!auth.ok) return { success: false, error: auth.error }
 
   const supabase = createServiceClient()
@@ -265,7 +276,7 @@ export interface ContactChannelControlsResult {
 export async function getContactChannelControls(
   contactId: string,
 ): Promise<ContactChannelControlsResult> {
-  const auth = await authorizeContactAccess(contactId)
+  const auth = await authorizeContactAccess(contactId, 'read')
   if (!auth.ok) {
     return { ok: false, error: auth.error, preferredChannel: null, socialHandles: null, callStopFlag: false }
   }

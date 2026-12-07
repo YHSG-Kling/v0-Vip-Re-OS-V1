@@ -58,8 +58,9 @@ export default function ListingPlanSegments({ segments }: { segments: PlanSegmen
           />
         ) : (
           <div className="flex aspect-video w-full items-center justify-center bg-slate-100 px-6 text-center dark:bg-slate-800">
-            <p className="text-sm text-slate-500 dark:text-slate-400">
-              The video for this chapter is still being produced — the details are below.
+            {/* WAVE 159 (159K3, OC-28): a chapter whose clip is not verified playable is "being prepared" — never a dead player. */}
+            <p className="text-sm text-slate-600 dark:text-slate-300" role="status">
+              This chapter&apos;s video is being prepared. Everything it covers is written out below.
             </p>
           </div>
         )}
@@ -110,7 +111,7 @@ export default function ListingPlanSegments({ segments }: { segments: PlanSegmen
                 </span>
                 <span className="flex-1 text-sm font-medium text-slate-900 dark:text-slate-100">{s.title}</span>
                 <span className="text-xs text-slate-500 dark:text-slate-400">
-                  {s.videoUrl ? "Watch" : "Read"}
+                  {s.videoUrl ? "Watch" : "Being prepared · read"}
                 </span>
               </button>
             </li>

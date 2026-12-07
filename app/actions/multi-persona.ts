@@ -1048,7 +1048,7 @@ export async function calculateAgentBilling(data: {
   // another agent). All of it BEFORE the structure read.
   const auth = await requireCaller()
   if (!auth.ok) throw new Error("Unauthorized")
-  if (data?.brokerageId && data.brokerageId !== auth.brokerageId) throw new Error("Not authorized for that brokerage")
+  if (!decideClaimedTenant({ actingBrokerageId: auth.brokerageId, claimedBrokerageId: data?.brokerageId }).ok) throw new Error("Not authorized for that brokerage")
   if (!data?.agentId) throw new Error("[multi-persona] agentId required to resolve commission structure")
   const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
   const reach = await assertOverseesAgentWork(createServiceClient(), { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }, { agentId: data.agentId }, "billing")
