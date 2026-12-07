@@ -14,6 +14,7 @@ import { revalidatePath } from "next/cache"
 import { createClient } from "@/lib/supabase/server"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { isTenantCommerceAdmin } from "@/lib/auth/resolve-user-role"
+import { publicFetchUrlRefusal } from "@/lib/agentic-os/connector-gateway"
 
 export type SourceTypeUI = "reddit" | "exa_query" | "rss" | "apify_actor" | "manual"
 
@@ -237,26 +238,11 @@ export async function saveTopicObservationAction(input: { note: string; link?: s
  * lib/newsletter/local-events.ts), so a URL naming this machine, a private network, a cloud metadata address or carrying
  * credentials is refused here, in plain words. Returns the refusal, or null when the URL names a public host.
  */
+// TOMBSTONE (wave 159, lane 159X3, R2D-P2e): the rule's body moved to the one fetch helper so the save door and the FETCH apply the
+// SAME rule — survivor lib/agentic-os/connector-gateway.ts publicFetchUrlRefusal (the gateway also re-judges every resolved address
+// and every redirect hop at fetch time). This name stays as the save door's call site.
 function feedUrlInternalReason(raw: string): string | null {
-  const refusal = "That feed address points at a private or internal network, so it was not saved. Use the feed's public web address."
-  let u: URL
-  try { u = new URL(raw) } catch { return "That feed address is not a valid web address, so it was not saved." }
-  if (u.username || u.password) return "A feed address cannot carry a username or password, so it was not saved."
-  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, "")
-  if (!host.includes(".") && !host.includes(":")) return refusal
-  if (host === "localhost" || /\.(localhost|local|internal|lan|home|corp|intranet)$/.test(host)) return refusal
-  if (host.includes(":")) {
-    if (host === "::" || host === "::1" || /^f[cd]/.test(host) || /^fe[89ab]/.test(host) || host.startsWith("::ffff:")) return refusal
-    return null
-  }
-  const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
-  if (m) {
-    const [a, b] = [Number(m[1]), Number(m[2])]
-    if (a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224) return refusal
-  } else if (/^[\d.]+$/.test(host) || /^0x/i.test(host)) {
-    return refusal
-  }
-  return null
+  return publicFetchUrlRefusal(raw)
 }
 
 function validateConfig(type: SourceTypeUI, config: Record<string, unknown>): { ok: true } | { ok: false; error: string } {

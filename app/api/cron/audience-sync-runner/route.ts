@@ -25,7 +25,7 @@ import { verifyCronAuth } from "@/lib/cron-auth"
 import { decideCronRun } from "@/lib/kernel/cron-logging"
 import { createServiceClient } from "@/lib/supabase/service"
 import { graphPost } from "@/lib/providers/meta/client"
-import { isAudienceUploadEligible, hasAudienceShareOptOut, AUDIENCE_CONSENT_COLUMNS } from "@/lib/ads/audience-eligibility"
+import { isAudienceUploadEligible, hasAudienceShareOptOut, AUDIENCE_CONSENT_COLUMNS, readAudienceUploadBasis } from "@/lib/ads/audience-eligibility"
 import { describeConsentChange } from "@/lib/audiences/audience-sync"
 import { createHash } from "node:crypto"
 
@@ -156,6 +156,8 @@ export async function GET(req: NextRequest) {
   // goes to the log.
   const removals: Array<{ member_id: string; audience_id: string; previously: string; snapshot_at: string | null; basis: string[] }> = []
   const audienceRuns: Array<{ audience_id: string; attempted: number; synced: number; rejected: number; removed: number; error?: string }> = []
+  // R2D-P2j (159X3): members left out of an upload for want of a recorded basis (or for a tenant mismatch), counted by reason.
+  const leftOut: { no_recorded_basis: number; unreadable: number; tenant_mismatch: number } = { no_recorded_basis: 0, unreadable: 0, tenant_mismatch: 0 }
 
   for (const [key, rows] of buckets.entries()) {
     const [, audienceId] = key.split("|")
@@ -205,6 +207,7 @@ export async function GET(req: NextRequest) {
     const data: string[][] = []
     const rowIdByIndex: string[] = []  // parallel index so we can mark per-row outcomes
     const suppressedRowIds: string[] = []  // contacts who revoked the PII-share (CCPA do-not-share)
+    const leftOutRowIds: string[] = []     // R2D-P2j (159X3): no recorded basis for ad-audience use, or another tenant's member
     for (const r of rows) {
       const src = r.contact_id ? contactById.get(r.contact_id) : (r.lead_id ? leadById.get(r.lead_id) : null)
       if (!src) continue
@@ -227,6 +230,22 @@ export async function GET(req: NextRequest) {
         })
         continue
       }
+      // R2D-P2j (wave 159, lane 159X3): no opt-out is not a basis. A member whose tenant is not the audience's own is left out
+      // (the bucket key carried the member's brokerage and nobody compared it with the audience row's), and so is a member with no
+      // RECORDED basis for ad-audience use (lib/ads/audience-eligibility.ts readAudienceUploadBasis — their own marketing consent
+      // record, or an active representation; the tcpa_consent tick box alone is neither). Left-out members are marked removed
+      // (stageMembership revives them if a basis is recorded later) and counted with the reason in the run's answer.
+      if (!audMeta.brokerage_id || r.brokerage_id !== audMeta.brokerage_id) {
+        leftOutRowIds.push(r.id); leftOut.tenant_mismatch++
+        continue
+      }
+      const basis = r.contact_id
+        ? await readAudienceUploadBasis(svc, { brokerageId: audMeta.brokerage_id, contactId: r.contact_id })
+        : { ok: false as const, reason: "no_recorded_basis" as const, detail: "a lead carries no consent record" }
+      if (!basis.ok) {
+        leftOutRowIds.push(r.id); leftOut[basis.reason]++
+        continue
+      }
       const email = src.email ? hash(src.email) : ""
       const phone = src.phone ? hash(normalizePhone(src.phone)) : ""
       const fn    = src.first_name ? hash(src.first_name) : ""
@@ -239,6 +258,8 @@ export async function GET(req: NextRequest) {
       rowIdByIndex.push(r.id)
     }
 
+    // R2D-P2j (159X3): the left-out members leave the audience by the same counted removal (never uploaded).
+    suppressedRowIds.push(...leftOutRowIds)
     // CCPA do-not-share: drop opted-out / withdrawn contacts from the audience (never uploaded).
     // removed_at is stamped so the revive path (audience-sync.ts stageMembership)
     // can say when they left when they come back.
@@ -335,6 +356,8 @@ export async function GET(req: NextRequest) {
     total_removed:    totalRemoved,
     removals:         removals.slice(0, 50),
     removals_truncated: Math.max(0, removals.length - 50),
+    // R2D-P2j (159X3): how many members were left out of an upload, and why.
+    left_out:         { ...leftOut, why: "an ad-audience upload needs the person's own marketing consent record or an active representation; a consent tick box alone is not one, and a member of another workspace is never uploaded to this one's audience" },
     audience_runs:    audienceRuns,
   })
 }

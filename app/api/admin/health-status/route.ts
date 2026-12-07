@@ -4,6 +4,7 @@ import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 import { getServiceStatuses } from "@/app/actions/system-health"
 import { createServiceClient } from "@/lib/supabase/service"
 import { rollupServiceStatuses } from "@/lib/platform/service-catalogue-scope"
+import { secretsEqual } from "@/lib/security/constant-time" // R2C-14 rest (159X3): the ONE constant-time compare
 
 // ─── DUPLICATE MERGED ONTO ITS SURVIVOR ──────────────────────────────────────
 //
@@ -63,7 +64,7 @@ export async function GET(request: NextRequest) {
     const internalSecret = request.headers.get("x-internal-api-secret")
     const expectedSecret = process.env.INTERNAL_API_SECRET
 
-    if (internalSecret && expectedSecret && internalSecret === expectedSecret) {
+    if (internalSecret && expectedSecret && secretsEqual(internalSecret, expectedSecret)) {
       // External ops caller. Platform catalogue only — brokerage_id IS NULL is
       // every live row, and an infrastructure monitor has no tenant to be.
       const service = createServiceClient()

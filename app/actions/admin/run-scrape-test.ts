@@ -34,7 +34,7 @@
  */
 
 import { BatchDataClient } from '@/lib/external/batchdata-client'
-import { buildTerritoryPhrases } from '@/lib/lead-pipeline/source-intent-map'
+import { buildTerritoryPhrases, scrapeTerritoryBudgetRefusal } from '@/lib/lead-pipeline/source-intent-map'
 import {
   type NormalizedScrapedRecord,
   isViableRecord,
@@ -108,6 +108,11 @@ export async function runScrapeTestAction(marketId: string, source: string) {
   if (!market) {
     return { error: 'Market not found', status: 404 }
   }
+
+  // R2C-14 rest (159X3): THE SPEND GATE the scraping cron runs (lib/lead-pipeline/source-intent-map.ts
+  // scrapeTerritoryBudgetRefusal) — before the receipt and any paid pull.
+  const overBudget = scrapeTerritoryBudgetRefusal(market)
+  if (overBudget) return { error: overBudget, status: 402 }
 
   const phrases = buildTerritoryPhrases({
     city:      market.city,
