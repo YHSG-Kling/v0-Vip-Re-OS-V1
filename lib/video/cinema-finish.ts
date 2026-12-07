@@ -57,7 +57,7 @@ import { finishForVideo, type VideoFinish } from "./finish-spec"
 import { compositionBookends, compositionPurposes, type VideoPurpose } from "./duration-model"
 import { COMPOSITION_TREATMENTS, safeInsets, type BodyTreatment, type BodyVisualPlan, type SafeInsets } from "./body-visual-model"
 import { kenBurnsPlan, type KenBurnsClip } from "./ken-burns-plan"
-import { DEFAULT_MUSIC_FADE_IN_SECONDS, DEFAULT_MUSIC_FADE_OUT_SECONDS } from "../remotion/music-filter-graph"
+// (wave 159, lane 159P: the DEFAULT_MUSIC_FADE_* import left with cinemaMusicFades — see § AUDIO's tombstone.)
 
 // ── § EASING — one set of curves ────────────────────────────────────────────
 
@@ -503,29 +503,12 @@ export function cinemaCameraStreakPx(
 
 // ── § DELIVERY SPEC — what every moving render leaves the renderer as ────────
 //
-// WAVE 86 (lane 86B — the stitch). Three renderMedia call sites (render-
-// composition, render-just-listed, render-newsletter-video) each spelled
-// `codec: "h264"` and nothing else, so the file handed to the bookend stitch,
-// the narration mux and the music pass was whatever Remotion defaulted to.
-// MEASURED (lane 86B, @remotion/renderer 4.0.521, a silent PhotoWalkthroughReel):
-//   · the COLOUR MATRIX came out BT.601 (bt470bg) while stock clips and D-ID
-//     renders arrive BT.709 — a colour shift at every stitched join. The spec
-//     renders BT.709 (measured: bt709).
-//   · a silent composition DID still carry a silent AAC track (2.048 s, 48 kHz)
-//     — so `enforceAudioTrack` is not fixing a measured defect today; it PINS
-//     that behaviour, because every ffmpeg pass after the render reads `[0:a]`
-//     and a renderer default is not a contract.
-// ONE spec, spread at every site: yuv420p, BT.709, an audio track always present,
-// AAC at the stitch's 48 kHz.
-export const DELIVERY_RENDER_OPTIONS = {
-  codec: "h264",
-  pixelFormat: "yuv420p",
-  colorSpace: "bt709",
-  enforceAudioTrack: true,
-  audioCodec: "aac",
-  audioBitrate: "192k",
-  sampleRate: 48000,
-} as const
+// TOMBSTONE (orphan doctrine §1.3, CLAUDE.md §6 — wave 159, lane 159P): DELIVERY_RENDER_OPTIONS MOVED,
+// with its wave-86 measurement notes, to its survivor lib/video/stitch-graph.ts:81 — beside the stitch's
+// own conform and encode (stitchEncodeArgs), so the renderer's half and the stitch's half of ONE delivery
+// format live in one file and the sample rate is STITCH_SAMPLE_RATE, not a second 48000 literal. The three
+// server render routes (app/api/internal/remotion/render-*) spread it from there; importing it from here
+// compiled this whole Remotion-side layer — and the Ken Burns planner — into every one of them.
 
 // ── § TYPOGRAPHY + SAFE AREAS ────────────────────────────────────────────────
 
@@ -811,19 +794,8 @@ export function cinemaSlideFooterStack(width: number, height: number, disclosure
 
 // ── § AUDIO — fades derived from the composition, loudness from the master ──
 
-/**
- * Music fades DERIVED from the composition's own bookends: the bed swells under
- * the cover card (fade-in ≈ 80 % of the intro, 0.8-2 s) and resolves across the
- * outro card (fade-out = the outro, 1.5-3 s) — the voice ends, the music carries
- * the last picture out (an L-cut on the bed). An unregistered composition keeps
- * the mixer's defaults.
- */
-export function cinemaMusicFades(compositionId: string, fps = 30): { fadeInSeconds: number; fadeOutSeconds: number } {
-  const { introFrames, outroFrames } = compositionBookends(compositionId)
-  const f = fps > 0 ? fps : 30
-  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
-  return {
-    fadeInSeconds: introFrames > 0 ? Number(clamp((introFrames / f) * 0.8, 0.8, 2).toFixed(2)) : DEFAULT_MUSIC_FADE_IN_SECONDS,
-    fadeOutSeconds: outroFrames > 0 ? Number(clamp(outroFrames / f, 1.5, 3).toFixed(2)) : DEFAULT_MUSIC_FADE_OUT_SECONDS,
-  }
-}
+// TOMBSTONE (orphan doctrine §1.3 — wave 159, lane 159P): cinemaMusicFades MOVED to its survivor,
+// lib/remotion/music-filter-graph.ts:38 — the AUDIO MASTER's own file (this header's § AUDIO MASTER line
+// already named it), beside DEFAULT_MUSIC_FADE_IN/OUT_SECONDS. Same body, same name. The music pass
+// (lib/remotion/render-coordinator.ts) was its only server caller, and importing it from here compiled
+// this whole Remotion-side layer — and the Ken Burns planner behind its blur windows — into the app.

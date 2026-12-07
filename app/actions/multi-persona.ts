@@ -30,12 +30,13 @@ async function requireCaller(): Promise<
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { ok: false, error: "Unauthorized" }
-  const { data: u } = await supabase
+  const { data: u, error: uErr } = await supabase
     .from("users")
     .select("brokerage_id, user_type")
     .eq("id", user.id)
     .maybeSingle()
-  if (!u?.brokerage_id) return { ok: false, error: "Unauthorized" }
+  // WAVE 159 (lane 159A0b): a refused seat read refuses (read the error — CLAUDE.md §3).
+  if (uErr || !u?.brokerage_id) return { ok: false, error: "Unauthorized" }
   return { ok: true, userId: user.id, brokerageId: u.brokerage_id, userType: u.user_type ?? "agent" }
 }
 
@@ -270,34 +271,38 @@ export async function assignLenderToTransaction(data: {
 }): Promise<{ success: boolean; error?: string }> {
   const auth = await requireCaller()
   if (!auth.ok) return { success: false, error: auth.error }
+  // WAVE 159 (lane 159A0b, candidate row assignLenderToTransaction :264). The inline seat list admitted every agent, coordinator
+  // and team lead (and every office's broker) on ANY deal of the tenant — an agent attached a lender to a colleague's deal. The
+  // ONE deal desk now decides (lib/transactions/role-guard.ts requireDealDesk — the deal's agents, their team lead, the
+  // coordinator, compliance, and an office broker of the deal's office; vendor / contact / isa refused), BEFORE the ledger
+  // reservation and every write. The seat and tenant are the session's.
+  const { requireDealDesk } = await import("@/lib/transactions/role-guard")
+  const desk = await requireDealDesk(data?.transactionId, { userId: auth.userId, userType: auth.userType, brokerageId: auth.brokerageId })
+  if (!desk.ok) return { success: false, error: desk.code === "invalid_transaction" ? "Transaction not found in your brokerage" : "Only this deal's agents, their team lead, its coordinator or its office's broker can assign a lender" }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "transaction.lender.assign", actor: { type: "user", userId: auth.userId }, subject: { type: "transaction", id: data.transactionId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { vendor_id: data.vendorId ?? data.lenderUserId ?? data.lenderId ?? null } }, async () => {
-  // SCOPE LADDER (kept inline — admits tc/agent/team_lead): 'superadmin' removed
-  // — dead as users.user_type (0 live rows); broker_owner added — storable seat
-  // that owns the brokerage. Mirrored by assign-lender-panel.tsx.
-  if (!["broker", "broker_owner", "broker_admin", "admin", "tc", "agent", "team_lead"].includes(auth.userType)) {
-    return { success: false, error: "Your role cannot assign a lender" }
-  }
   const vendorId = data.vendorId ?? data.lenderUserId ?? data.lenderId
   if (!vendorId) return { success: false, error: "vendorId required" }
 
   const svc = createServiceClient()
 
   // The transaction (scoped to the caller's brokerage) is the source of truth for brokerage_id.
-  const { data: txn } = await svc
+  const { data: txn, error: txnErr } = await svc
     .from("transactions")
     .select("id, brokerage_id")
-    .eq("id", data.transactionId)
+    .eq("id", desk.transactionId)
     .eq("brokerage_id", auth.brokerageId)
     .maybeSingle()
+  if (txnErr) return { success: false, error: "The deal could not be read — try again in a moment." }
   if (!txn) return { success: false, error: "Transaction not found in your brokerage" }
 
   // The lender must be a LENDER-category vendor in the same brokerage.
-  const { data: vendor } = await svc
+  const { data: vendor, error: vendorErr } = await svc
     .from("vendors")
     .select("id, name, category, brokerage_id")
     .eq("id", vendorId)
     .maybeSingle()
+  if (vendorErr) return { success: false, error: "The lender could not be read — try again in a moment." }
   const { isLenderVendorCategory, linkLenderVendorToTransaction } = await import("@/lib/kernel/lender-linkage")
   if (!vendor || !isLenderVendorCategory(vendor.category)) {
     return { success: false, error: "Selected vendor is not a lender" }
@@ -1035,21 +1040,37 @@ export async function calculateAgentBilling(data: {
   billingPeriodStart: string
   billingPeriodEnd: string
 }) {
+  // WAVE 159 (lane 159A0b, §7.1 item 4). This export had NO session check: any caller named an `agentId` and a `brokerageId` and
+  // read that agent's split, cap and fee structure from ANY tenant (getDefaultCommissionStructure runs on the service client
+  // with the body's tenant) plus their closed-deal commission. The tenant is now the SESSION's (a body tenant that disagrees is
+  // refused, never used), and the viewer must reach the agent's work — the agent themself, their team lead, an office broker
+  // of their office, the tenant owner, or compliance (§5: commission is shown to the agent and their team lead, never to
+  // another agent). All of it BEFORE the structure read.
+  const auth = await requireCaller()
+  if (!auth.ok) throw new Error("Unauthorized")
+  if (data?.brokerageId && data.brokerageId !== auth.brokerageId) throw new Error("Not authorized for that brokerage")
+  if (!data?.agentId) throw new Error("[multi-persona] agentId required to resolve commission structure")
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertOverseesAgentWork(createServiceClient(), { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }, { agentId: data.agentId }, "billing")
+  if (!reach.ok) throw new Error(reach.error)
+  const brokerageId = auth.brokerageId
   const supabase = await createClient()
 
   // Closed transactions in billing period — use close_date (not actual_closing_date)
-  const { data: transactions } = await supabase
+  const { data: transactions, error: txErr } = await supabase
     .from("transactions")
     .select("*")
     .eq("agent_id", data.agentId)
+    .eq("brokerage_id", brokerageId)
     .eq("status", "closed")
     .gte("close_date", data.billingPeriodStart)
     .lte("close_date", data.billingPeriodEnd)
+  if (txErr) throw new Error("The closed deals could not be read — try again in a moment.")
 
   let brokerageSplit: number
-  if (data.agentId && data.brokerageId) {
+  if (data.agentId && brokerageId) {
     const structure = await getDefaultCommissionStructure(
-      data.brokerageId,
+      brokerageId,
       data.agentId
     )
     brokerageSplit = 1 - structure.splitDecimal
@@ -1083,7 +1104,7 @@ export async function calculateAgentBilling(data: {
   // Return the calculated values for the caller to use
   return {
     agentId: data.agentId,
-    brokerageId: data.brokerageId,
+    brokerageId,
     billingPeriodStart: data.billingPeriodStart,
     billingPeriodEnd: data.billingPeriodEnd,
     grossCommission,
@@ -1220,6 +1241,16 @@ export async function saveClientJourneyPreferences(data: {
   if (!data.contactId) return { success: false, error: "contactId required" }
   const access = await requireContactAccess(data.contactId)
   if (!access.ok) return { success: false, error: access.error }
+  // WAVE 159 (lane 159A0b, candidate row saveClientJourneyPreferences :1214). requireContactAccess's STAFF branch is tenant +
+  // user type only — every agent of the brokerage wrote any client's preferences ("no all-agents access to all contacts", Q33).
+  // Staff now ask THE contact gate (lib/auth/contact-access.ts assertCanActOnContact, write intent: the contact's agent, their
+  // team lead, an office broker of the contact's office, the coordinator / compliance per its roster) BEFORE the ledger
+  // reservation and the write. The contact themself keeps their own path.
+  if (!access.isContactSelf) {
+    const { assertCanActOnContact } = await import("@/lib/auth/contact-access")
+    const staff = await assertCanActOnContact(data.contactId, { intent: "write" })
+    if (!staff.ok) return { success: false, error: staff.error }
+  }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const saved = await ledgerSessionAction({ brokerageId: access.brokerageId, action: "portal.journey_preferences.save", actor: { type: "user", userId: access.userId }, subject: { type: "contact", id: data.contactId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { caller_is_contact: access.isContactSelf } }, async (): Promise<{ success: true; mustHaveFeatures: string[] } | { success: false; error: string }> => {
 

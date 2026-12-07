@@ -1,0 +1,1078 @@
+#!/usr/bin/env tsx
+/**
+ * scripts/wave159-a1-guard.ts — WAVE 159 · LANE 159A1: the brokerage's books, commissions and payouts held to ONE reach rule.
+ *
+ * Reach audit §7.1 item 6 (the brokerage-net disclosure) and §7.2 (money), report Q33 ("authorized finance leaders see tenant-wide
+ * books with office drilldown; owners tenant wide, brokers per location"), CLAUDE.md §5 ("never the business's net to every agent";
+ * an agent sees their own commission, a team lead their teams'). The doors were gated by "is this seat on the finance roster?" — a
+ * list of user types, not a reach — or by nothing at all. They now ask lane 159A0's rule (lib/auth/agent-work-oversight.ts) through
+ * lib/kernel/financial.ts assertBooksReach / resolveBooksListScope: no second resolver.
+ *
+ * DRIVES THE REAL MODULES over the in-memory database (scripts/in-memory-supabase.ts), loaded from W159A1_ROOT (default: this tree)
+ * so the same file run against the pre-wave tree shows which cases were red there. The world: 2 tenants × 2 offices × 2 teams; seats
+ * owner (a recorded tenant leadership grant), office-1 broker, office-2 broker admin, two team leads, three agents, compliance officer,
+ * isa, coordinator, vendor, contact — and the other tenant's owner. Every figure is distinct, so a leaked office's money is found by
+ * its digits (scripts/figure-absence.ts). Every negative has a positive control beside it. No clock, no random id, no sleep.
+ *
+ * §8 drives the session doors of the expense ledger (app/actions/financials.ts logScopedExpense and the receipt review doors over
+ * lib/documents/receipt-intake.ts) and of vendor money (app/actions/vendor-payments.ts submitVendorInvoice, markVendorChargePaid,
+ * markInvoicePaid, getVendorEarningsSummary, createVendorInvoice) through the real act-as seam (lib/platform/acting-context.ts).
+ *
+ * Stubbed (counted, never a product edit): server-only; lib/supabase/service (the in-memory client, creations counted);
+ * lib/supabase/server (the same client + the session user); lib/identity/get-agent-context (the session's seat); lib/kernel/emit and
+ * lib/kernel/notification-engine (no fan-out); lib/teams/team-scope leadsAgentsTeam (answered from teams.team_lead_id +
+ * agents.team_id, as test:wave159-a0 answers it); next/cache; lib/stripe, lib/providers/payment, lib/ai/models and
+ * lib/providers/dispatch (refusing seats, each reach counted and asserted zero). fetch throws. SIMULATED: no live database, no row
+ * security, no CHECK.
+ *
+ * Run:          NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-a1-guard.ts
+ * Red at base:  W159A1_ROOT=<pre-wave tree> NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-a1-guard.ts
+ */
+import { registerHooks } from "node:module"
+import { readFileSync, existsSync, statSync } from "node:fs"
+import { pathToFileURL } from "node:url"
+import { join } from "node:path"
+import { stripComments } from "./strip-comments"
+import { mentionsFigure, figureFinderControl } from "./figure-absence"
+import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
+
+const ROOT = process.env.W159A1_ROOT || process.cwd()
+const AT_BASE = ROOT !== process.cwd()
+let passed = 0, failed = 0
+const fails: string[] = []
+function check(name: string, ok: boolean, detail?: unknown) {
+  if (ok) { passed++; console.log(`  ✓ ${name}`) }
+  else { failed++; fails.push(name.slice(0, 60)); console.log(`  ✗ ${name}${detail === undefined ? "" : ` — ${String(typeof detail === "string" ? detail : JSON.stringify(detail)).slice(0, 700)}`}`) }
+}
+const section = (s: string) => console.log(`\n═══ ${s} ═══`)
+const raw = (f: string) => { const p = join(ROOT, f); return existsSync(p) ? readFileSync(p, "utf8") : "" }
+const quiet = async <T,>(f: () => Promise<T>): Promise<any> => {
+  const e = console.error, w = console.warn, l = console.log
+  console.error = () => {}; console.warn = () => {}; console.log = () => {}
+  try { return await f() } catch (x) { return { success: false, __threw: String((x as Error)?.message ?? x) } } finally { console.error = e; console.warn = w; console.log = l }
+}
+
+// ── seams (installed BEFORE any product module loads) ───────────────────────────────────────────────────────────────────────
+const G = globalThis as any
+G.__A1 = { mem: null as MemClient | null, refuse: null as string | null, svcCalls: 0, user: null as Row | null, session: null as Row | null, fetches: 0, providers: 0 }
+G.__A1.db = () => {
+  const m = G.__A1.mem as MemClient
+  const table = G.__A1.refuse as string | null
+  if (!table) return m
+  const refusal = { data: null, error: { message: "permission denied (fixture)", code: "42501" } }
+  const chain: any = new Proxy(function () {}, { get: (_t, k) => (k === "then" ? (res: (v: unknown) => unknown) => res(refusal) : k === "maybeSingle" || k === "single" ? async () => refusal : () => chain), apply: () => chain })
+  return new Proxy(m as any, { get: (t, k) => (k === "from" ? (tb: string) => (tb === table ? chain : t.from(tb)) : t[k]) })
+}
+const S = "globalThis.__A1"
+const STUBS: Record<string, string> = {
+  "server-only": "export {}",
+  "next/cache": "export const revalidatePath = () => {}; export const revalidateTag = () => {}",
+  "@/lib/supabase/service": `export function createServiceClient(){ ${S}.svcCalls++; return ${S}.db() }`,
+  "@/lib/supabase/server": `export async function createClient(){ const s = ${S}.db(); return new Proxy(s, { get(t, p) { if (p === 'auth') return { getUser: async () => ({ data: { user: ${S}.user }, error: null }) }; return t[p] } }) }; export { createClient as createServerClient }`,
+  "@/lib/identity/get-agent-context": `export async function getAgentContext(){ const s = ${S}.session; if (!s) throw new Error('no session'); return { ...s } }; export async function requireSessionAgentId(){ const s = ${S}.session; return s && s.agentId ? { ok: true, agentId: s.agentId, brokerageId: s.brokerageId, userId: ${S}.user?.id } : { ok: false, error: 'no agent' } }`,
+  "@/lib/kernel/emit": "export function isKernelEventValue(){ return true }; export async function emitKernelEvent(){ return { inserted: false, lifecycleEventId: null, fanOutOk: true, error: null } }; export function asWriteResult(){ return { data: null, error: null } }",
+  "@/lib/kernel/notification-engine": "export async function processKernelEvent(){}",
+  "@/lib/teams/team-scope": `export async function leadsAgentsTeam(svc, userId, agentId){ const t = ${S}.mem.tables; const led = (t.teams ?? []).find((x) => x.team_lead_id === userId && !x.deleted_at) ?? null; if (!led) return { ok: true, leads: false, ledTeamId: null }; const a = (t.agents ?? []).find((x) => x.id === agentId); return { ok: true, leads: !!a && a.team_id === led.id, ledTeamId: led.id } }`,
+  // §8's vendor and expense files import a payment rail, Stripe, a model router and the mail dispatcher: each is a counted seam
+  // that REFUSES, so a door that reached one would show it (G.__A1.providers) rather than spend.
+  "@/lib/stripe": `export const stripe = new Proxy({}, { get() { ${S}.providers++; throw new Error('stripe is a seam in the 159A1 guard') } })`,
+  "@/lib/providers/payment": `const no = async () => { ${S}.providers++; return { success: false, error: 'payment seam' } }; export const createTransfer = no; export const createCheckoutSession = no; export const retrieveCheckoutSession = no; export const findTransferForPayout = async () => ({ ok: false })`,
+  "@/lib/ai/models": `const no = async () => { ${S}.providers++; throw new Error('model seam') }; export const generateTextRouted = no; export const generateObjectRouted = no`,
+  "@/lib/providers/dispatch": `export const dispatchEmail = async () => { ${S}.providers++; return { success: false, error: 'mail seam' } }`,
+  // §11's buyer-agreement doors resolve an e-sign provider before a send: a counted seam that refuses.
+  "@/lib/integrations/resolve-esign-provider": `export async function resolveESignProviderForActor(){ ${S}.providers++; throw new Error('e-sign seam') }`,
+}
+for (const k of ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "SENDGRID_API_KEY", "STRIPE_SECRET_KEY", "RESEND_API_KEY", "NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"]) delete process.env[k]
+G.fetch = async () => { G.__A1.fetches++; throw new Error("no network in the 159A1 guard") }
+process.on("unhandledRejection", () => { /* fire-and-forget echoes in the doors; fatal to nothing */ })
+const dataUrl = (code: string) => `data:text/javascript,${encodeURIComponent(code)}`
+function aliasPath(rel: string): string | null {
+  for (const c of [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`, `${rel}/index.tsx`]) { const p = join(ROOT, c); if (existsSync(p) && !statSync(p).isDirectory()) return p }
+  return null
+}
+registerHooks({
+  resolve(spec: string, ctx: any, next: any) {
+    if (STUBS[spec] !== undefined) return { url: dataUrl(STUBS[spec]), shortCircuit: true }
+    const a = spec.startsWith("@/") ? aliasPath(spec.slice(2)) : null
+    return a ? { url: pathToFileURL(a).href, shortCircuit: true } : next(spec, ctx)
+  },
+})
+const load = async (p: string): Promise<any> => { try { return await import(pathToFileURL(join(ROOT, p)).href) } catch (e) { return { __err: String(e) } } }
+
+// ── the world: 2 tenants × 2 offices × 2 teams (fixed uuid-shaped ids, distinct figures) ────────────────────────────────────
+const id = (p: string, n: number) => `${p.repeat(8).slice(0, 8)}-0000-4000-8000-${String(n).padStart(12, "0")}`
+const BA = id("1", 1), BB = id("1", 2)
+const LA1 = id("2", 1), LA2 = id("2", 2), LB1 = id("2", 3), LB2 = id("2", 4)
+const TA1 = id("3", 1), TA2 = id("3", 2), TB1 = id("3", 3)
+const U_OWNA = id("a", 1), U_BRKA1 = id("a", 3), U_BRKA2 = id("a", 4), U_LEADA1 = id("a", 5), U_LEADA2 = id("a", 6)
+const U_AGA1 = id("a", 7), U_AGA2 = id("a", 8), U_AGA3 = id("a", 9), U_COA = id("a", 10), U_ISAA = id("a", 11), U_TCA = id("a", 12), U_VENA = id("a", 13), U_CONA = id("a", 14)
+const U_OWNB = id("b", 1), U_AGB1 = id("b", 4), U_COB = id("b", 5)
+const AGA_L1 = id("c", 1), AGA_L2 = id("c", 2), AGA1 = id("c", 3), AGA2 = id("c", 4), AGA3 = id("c", 5), AGA_BRK1 = id("c", 6), AGB1 = id("c", 7)
+const DA1 = id("d", 1), DA2 = id("d", 2), DB1 = id("d", 7)
+// commissions: pending / approved / paid / disputed per office, and tenant B's.
+const CM1P = id("5", 1), CM2P = id("5", 2), CM1A = id("5", 3), CM2A = id("5", 4), CM1PAID = id("5", 5), CM2PAID = id("5", 6), CM1D = id("5", 7), CM2D = id("5", 8), CMB = id("5", 9)
+// distribution lines: an agent line per office, a team's own line per team, a residual per office, tenant B's.
+const DL1 = id("6", 1), DL2 = id("6", 2), DLT1 = id("6", 3), DLT2 = id("6", 4), RL1 = id("6", 5), RL2 = id("6", 6), DLB = id("6", 7)
+const CAP1 = id("7", 1), CAP2 = id("7", 2), CAPB = id("7", 3)
+
+// The figures: office 1 (agents 1 and 3), office 2 (agent 2), tenant B — every number distinct.
+const EARN: Array<[string, string, number, number, number, number]> = [
+  // agent, brokerage, mtd gross, mtd agent net, ytd gross, ytd agent net
+  [AGA1, BA, 11111, 7777, 111111, 77777], [AGA3, BA, 3333, 2222, 33333, 22222], [AGA2, BA, 54321, 43210, 543210, 432101], [AGB1, BB, 98765, 12345, 987654, 123456],
+]
+const OFFICE1 = { mtdGross: 14444, mtdSplits: 9999, ytdGross: 144444, ytdSplits: 99999, ytdNet: 44445 }
+const TENANT_A = { mtdGross: 68765, mtdSplits: 53209, ytdGross: 687654, ytdSplits: 532100, ytdNet: 155554 }
+const OFFICE2_FIGURES = ["543210", "543,210", "432101", "432,101", "111109", "111,109", "54321", "54,321"]
+const TENANT_B_FIGURES = ["987654", "987,654", "98765", "98,765", "123456", "123,456"]
+
+function world(): MemClient {
+  const usr = (uid: string, b: string, t: string, email: string, location_id: string | null = null, team_id: string | null = null): Row =>
+    ({ id: uid, brokerage_id: b, user_type: t, platform_role: null, location_id, team_id, email, deleted_at: null })
+  const ag = (aid: string, uid: string, b: string, team_id: string | null, location_id: string | null): Row => ({ id: aid, user_id: uid, brokerage_id: b, team_id, location_id, is_active: true })
+  const deal = (did: string, b: string, agent_id: string | null): Row => ({ id: did, brokerage_id: b, agent_id, buyer_agent_id: null, seller_agent_id: null, coordinator_id: null, status: "active", stage: "UNDER_CONTRACT", deleted_at: null })
+  const cm = (cid: string, b: string, agent_id: string, transaction_id: string, status: string, extra: Row = {}): Row =>
+    ({ id: cid, brokerage_id: b, agent_id, transaction_id, status, gross_commission: 10000, agent_split_percent: 70, agent_commission: 7000, close_date: "2026-03-01", ...extra })
+  const paid = { paid_at: "2026-03-05T00:00:00.000Z", payment_initiated_at: "2026-03-04T00:00:00.000Z", payment_method: "check" }
+  const line = (lid: string, b: string, agent_id: string | null, team_id: string | null, commission_id: string | null, distribution_type = "agent"): Row =>
+    ({ id: lid, brokerage_id: b, transaction_id: b === BA ? (agent_id === AGA2 || team_id === TA2 ? DA2 : DA1) : DB1, commission_id, agent_id, team_id, distribution_type, status: "pending", entry_type: "entry", calculated_amount: 7000, paid_at: null, voided_at: null, cap_status: null, source_of_funds: null, rule_id: null })
+  return memSupabase({
+    brokerages: [{ id: BA, plan_tier: "multi_location" }, { id: BB, plan_tier: "multi_location" }],
+    locations: [
+      { id: LA1, brokerage_id: BA, name: "Harbor Office", status: "active", managing_broker_user_id: null }, { id: LA2, brokerage_id: BA, name: "Summit Office", status: "active", managing_broker_user_id: null },
+      { id: LB1, brokerage_id: BB, name: "Bayview Office", status: "active", managing_broker_user_id: null }, { id: LB2, brokerage_id: BB, name: "Ridge Office", status: "active", managing_broker_user_id: null },
+    ],
+    teams: [
+      { id: TA1, brokerage_id: BA, location_id: LA1, team_lead_id: U_LEADA1, deleted_at: null }, { id: TA2, brokerage_id: BA, location_id: LA2, team_lead_id: U_LEADA2, deleted_at: null },
+      { id: TB1, brokerage_id: BB, location_id: LB1, team_lead_id: null, deleted_at: null },
+    ],
+    users: [
+      usr(U_OWNA, BA, "broker_owner", "owner@harbor.test"), usr(U_BRKA1, BA, "broker", "broker1@harbor.test", LA1), usr(U_BRKA2, BA, "broker_admin", "broker2@harbor.test", LA2),
+      usr(U_LEADA1, BA, "team_lead", "lead1@harbor.test"), usr(U_LEADA2, BA, "team_lead", "lead2@harbor.test"),
+      usr(U_AGA1, BA, "agent", "agent1@harbor.test", LA1, TA1), usr(U_AGA2, BA, "agent", "agent2@harbor.test", LA2, TA2), usr(U_AGA3, BA, "agent", "agent3@harbor.test", LA1),
+      usr(U_COA, BA, "compliance_officer", "compliance@harbor.test"), usr(U_ISAA, BA, "isa", "isa@harbor.test"), usr(U_TCA, BA, "tc", "tc@harbor.test"),
+      usr(U_VENA, BA, "vendor", "vendor@harbor.test"), usr(U_CONA, BA, "contact", "client@harbor.test"),
+      usr(U_OWNB, BB, "broker_owner", "owner@bayview.test"), usr(U_AGB1, BB, "agent", "agent@bayview.test", LB1, TB1), usr(U_COB, BB, "compliance_officer", "compliance@bayview.test"),
+    ],
+    organization_members: [
+      { id: id("9", 1), brokerage_id: BA, user_id: U_OWNA, scope_kind: "tenant", location_id: null, team_id: null, access_level: "leadership", revoked_at: null },
+      { id: id("9", 2), brokerage_id: BB, user_id: U_OWNB, scope_kind: "tenant", location_id: null, team_id: null, access_level: "leadership", revoked_at: null },
+    ],
+    agents: [
+      ag(AGA_L1, U_LEADA1, BA, TA1, LA1), ag(AGA_L2, U_LEADA2, BA, TA2, LA2), ag(AGA1, U_AGA1, BA, TA1, LA1), ag(AGA2, U_AGA2, BA, TA2, LA2),
+      ag(AGA3, U_AGA3, BA, null, LA1), ag(AGA_BRK1, U_BRKA1, BA, null, LA1), ag(AGB1, U_AGB1, BB, TB1, LB1),
+    ],
+    team_members: [], user_role_assignments: [], transaction_coordinators: [], transaction_assignments: [],
+    transactions: [deal(DA1, BA, AGA1), deal(DA2, BA, AGA2), deal(DB1, BB, AGB1)],
+    agent_earnings: EARN.flatMap(([agent_id, brokerage_id, mg, mn, yg, yn], i) => [
+      { id: id("8", i * 2 + 1), agent_id, brokerage_id, period_type: "mtd", gross_commission: mg, agent_net: mn },
+      { id: id("8", i * 2 + 2), agent_id, brokerage_id, period_type: "ytd", gross_commission: yg, agent_net: yn },
+    ]),
+    agent_commissions: [
+      cm(CM1P, BA, AGA1, DA1, "pending"), cm(CM2P, BA, AGA2, DA2, "pending"), cm(CM1A, BA, AGA1, DA1, "approved"), cm(CM2A, BA, AGA2, DA2, "approved"),
+      cm(CM1PAID, BA, AGA1, DA1, "paid", paid), cm(CM2PAID, BA, AGA2, DA2, "paid", paid),
+      cm(CM1D, BA, AGA1, DA1, "disputed", { dispute_reason: "split looks wrong", disputed_at: "2026-03-02T00:00:00.000Z" }), cm(CM2D, BA, AGA2, DA2, "disputed", { dispute_reason: "fee looks wrong", disputed_at: "2026-03-03T00:00:00.000Z" }),
+      cm(CMB, BB, AGB1, DB1, "approved"),
+    ],
+    commission_distributions: [
+      line(DL1, BA, AGA1, TA1, CM1A), line(DL2, BA, AGA2, TA2, CM2A), line(DLT1, BA, null, TA1, CM1A, "team_member"), line(DLT2, BA, null, TA2, CM2A, "team_member"),
+      line(RL1, BA, AGA1, null, CM1A, "residual"), line(RL2, BA, AGA2, null, CM2A, "residual"), line(DLB, BB, AGB1, TB1, CMB),
+    ],
+    agent_cap_tracking: [
+      { id: CAP1, brokerage_id: BA, agent_id: AGA1, cap_amount: 20000, cap_paid_to_date: 5000, is_capped: false, anniversary_start: "2026-01-01", anniversary_end: "2026-12-31" },
+      { id: CAP2, brokerage_id: BA, agent_id: AGA2, cap_amount: 20000, cap_paid_to_date: 6000, is_capped: false, anniversary_start: "2026-01-01", anniversary_end: "2026-12-31" },
+      { id: CAPB, brokerage_id: BB, agent_id: AGB1, cap_amount: 20000, cap_paid_to_date: 7000, is_capped: false, anniversary_start: "2026-01-01", anniversary_end: "2026-12-31" },
+    ],
+    email_queue: [], commission_splits: [], activities: [], agent_action_ledger: [],
+  }, { uuidIds: true })
+}
+const fresh = () => { G.__A1.mem = world(); return G.__A1.mem as MemClient }
+fresh()
+const T = (t: string): Row[] => ((G.__A1.mem as MemClient).tables[t] ?? []) as Row[]
+const withRefused = async <R,>(table: string, f: () => Promise<R>): Promise<R> => { G.__A1.refuse = table; try { return await f() } finally { G.__A1.refuse = null } }
+/** Mutations since `from` that changed a row — every table except the action ledger (a refusal's evidence row is allowed). */
+const moneyWrites = (from: number) => (G.__A1.mem as MemClient).writes.slice(from).filter((w) => w.table !== "agent_action_ledger" && w.matched > 0)
+const mark = () => (G.__A1.mem as MemClient).writes.length
+
+type Ctx = { userId: string; agentId: string | null; brokerageId: string; userType: string; isTenantPrincipal?: boolean }
+const OWN: Ctx = { userId: U_OWNA, agentId: null, brokerageId: BA, userType: "broker_owner", isTenantPrincipal: false }
+const BRK1: Ctx = { userId: U_BRKA1, agentId: AGA_BRK1, brokerageId: BA, userType: "broker", isTenantPrincipal: false }
+const BRK2: Ctx = { userId: U_BRKA2, agentId: null, brokerageId: BA, userType: "broker_admin", isTenantPrincipal: false }
+const LEAD1: Ctx = { userId: U_LEADA1, agentId: AGA_L1, brokerageId: BA, userType: "team_lead", isTenantPrincipal: false }
+const AG1: Ctx = { userId: U_AGA1, agentId: AGA1, brokerageId: BA, userType: "agent", isTenantPrincipal: false }
+const AG2: Ctx = { userId: U_AGA2, agentId: AGA2, brokerageId: BA, userType: "agent", isTenantPrincipal: false }
+const CO: Ctx = { userId: U_COA, agentId: null, brokerageId: BA, userType: "compliance_officer", isTenantPrincipal: false }
+const ISA: Ctx = { userId: U_ISAA, agentId: null, brokerageId: BA, userType: "isa", isTenantPrincipal: false }
+const VEN: Ctx = { userId: U_VENA, agentId: null, brokerageId: BA, userType: "vendor", isTenantPrincipal: false }
+const CON: Ctx = { userId: U_CONA, agentId: null, brokerageId: BA, userType: "contact", isTenantPrincipal: false }
+const OWNB: Ctx = { userId: U_OWNB, agentId: null, brokerageId: BB, userType: "broker_owner", isTenantPrincipal: false }
+
+const OFFICE_REFUSAL = /office outside your assignment/
+const TEAM_REFUSAL = /team outside your reach|another team/
+const TENANT_REFUSAL = /not found|not your brokerage|not in your brokerage/i
+const ids = (rows: unknown) => (Array.isArray(rows) ? (rows as Row[]).map((r) => String(r.id)).sort() : [])
+const sameSet = (a: string[], b: string[]) => a.length === b.length && b.every((x) => a.includes(x))
+const blob = (x: unknown) => JSON.stringify(x ?? null)
+
+async function main() {
+  console.log(`\nwave159-a1-guard — the books' reach (modules from ${AT_BASE ? ROOT : "this tree"})`)
+  check("POSITIVE CONTROL — the figure finder sees a figure in the data and not inside an id or a clock reading (scripts/figure-absence.ts)", figureFinderControl())
+  const F = await load("lib/kernel/financial.ts")
+  const A = await load("app/actions/financial-kernel.ts")
+  check("the kernel and its action file load", !F.__err && !A.__err, { F: F.__err, A: A.__err })
+  const call = async (name: string, input: Row): Promise<any> => (typeof F[name] === "function" ? quiet(() => F[name](input)) : { success: false, __absent: name })
+
+  // ═══ §1 — THE BROKERAGE-NET DISCLOSURE (reach audit §7.1 item 6) ═══════════════════════════════════════════════════════════
+  section("§1 · T01–T07 — loadBrokerageFinancialSummary: the books to the finance tier and the compliance officer, office-filtered for an office broker")
+  {
+    fresh()
+    const refusedSeats: Array<[string, Ctx]> = [["agent", AG1], ["team lead", LEAD1], ["isa", ISA], ["vendor", VEN], ["contact", CON], ["coordinator", { ...AG1, userId: U_TCA, agentId: null, userType: "tc" }]]
+    const out: Record<string, any> = {}
+    let leaked = false, reachedDb = 0
+    for (const [label, ctx] of refusedSeats) {
+      const before = G.__A1.svcCalls
+      out[label] = await call("loadBrokerageFinancialSummary", { ctx, brokerageId: BA })
+      reachedDb += G.__A1.svcCalls - before
+      if (out[label]?.success === true || mentionsFigure(blob(out[label]), "155554") || mentionsFigure(blob(out[label]), "687654")) leaked = true
+    }
+    check("T01 NEGATIVE (the finding; RED AT BASE) — an agent, a team lead, the isa, a vendor, a contact and a coordinator are REFUSED the brokerage's gross / splits / NET, in words, before the service client is created; no tenant figure is in what they receive",
+      !leaked && Object.values(out).every((r: any) => r?.success === false && /finance admins and its compliance officer/.test(String(r.error))) && reachedDb === 0, { out, reachedDb })
+    const own = await call("loadBrokerageFinancialSummary", { ctx: OWN, brokerageId: BA })
+    const d = own?.data ?? {}
+    check("T02 POSITIVE — the owner (recorded tenant leadership grant): the WHOLE tenant's figures (MTD/YTD gross, agent splits, NET = gross − splits), every agent and team, labelled 'The whole brokerage'",
+      own?.success === true && d.ytdGrossIncome === TENANT_A.ytdGross && d.ytdAgentSplits === TENANT_A.ytdSplits && d.ytdBrokerageNet === TENANT_A.ytdNet && d.mtdGrossIncome === TENANT_A.mtdGross
+      && d.mtdAgentSplits === TENANT_A.mtdSplits && d.agentCount === 6 && d.teamCount === 2 && d.scopeLabel === "The whole brokerage", d)
+    const offices = (d.offices ?? []) as Row[]
+    const harbor = offices.find((o) => o.officeName === "Harbor Office"), summit = offices.find((o) => o.officeName === "Summit Office")
+    check("T02 POSITIVE — …tagged by office (Q33 'office drilldown'): Harbor Office's YTD gross / splits / net and Summit Office's, each its own agents' only, and the slices add up to the tenant",
+      !!harbor && !!summit && harbor.ytdGrossIncome === OFFICE1.ytdGross && harbor.ytdBrokerageNet === OFFICE1.ytdNet && harbor.agentCount === 4 && summit.ytdGrossIncome === 543210 && summit.agentCount === 2
+      && offices.reduce((s, o) => s + Number(o.ytdGrossIncome), 0) === TENANT_A.ytdGross && !mentionsFigure(blob(d), "987654"), offices)
+    const brk = await call("loadBrokerageFinancialSummary", { ctx: BRK1, brokerageId: BA })
+    const b = brk?.data ?? {}
+    check("T03 POSITIVE — the office-1 broker: office 1's figures only (gross, splits, net, its 4 agents, its team), labelled 'Your office', one office slice",
+      brk?.success === true && b.ytdGrossIncome === OFFICE1.ytdGross && b.ytdAgentSplits === OFFICE1.ytdSplits && b.ytdBrokerageNet === OFFICE1.ytdNet && b.mtdGrossIncome === OFFICE1.mtdGross
+      && b.agentCount === 4 && b.teamCount === 1 && b.scopeLabel === "Your office" && (b.offices ?? []).length === 1 && b.offices[0].officeName === "Harbor Office", b)
+    check("T03 NEGATIVE (RED AT BASE) — no office-2 figure and no tenant-wide total is anywhere in what the office-1 broker receives",
+      brk?.success === true && !OFFICE2_FIGURES.some((f) => mentionsFigure(blob(b), f)) && !mentionsFigure(blob(b), String(TENANT_A.ytdGross)), b)
+    const co = await call("loadBrokerageFinancialSummary", { ctx: CO, brokerageId: BA })
+    check("T04 POSITIVE — the compliance officer READS the whole tenant's books (m467), labelled read only",
+      co?.success === true && co.data.ytdGrossIncome === TENANT_A.ytdGross && co.data.scopeLabel === "The whole brokerage (read only)", co?.data ?? co)
+    const forged = await call("loadBrokerageFinancialSummary", { ctx: OWNB, brokerageId: BA })
+    const ownB = await call("loadBrokerageFinancialSummary", { ctx: OWNB, brokerageId: BB })
+    check("T05 NEGATIVE (cross-tenant, RED AT BASE) — tenant B's owner naming tenant A's id is refused, never substituted; POSITIVE CONTROL: their own summary holds tenant B's figures and none of tenant A's",
+      forged?.success === false && /not your brokerage's books/.test(String(forged.error)) && !mentionsFigure(blob(forged), "687654")
+      && ownB?.success === true && ownB.data.ytdGrossIncome === 987654 && !mentionsFigure(blob(ownB.data), "543210") && !mentionsFigure(blob(ownB.data), "111111"), { forged, ownB: ownB?.data })
+    const blind = { earnings: await withRefused("agent_earnings", () => call("loadBrokerageFinancialSummary", { ctx: OWN, brokerageId: BA })), roster: await withRefused("agents", () => call("loadBrokerageFinancialSummary", { ctx: OWN, brokerageId: BA })) }
+    check("T06 NEGATIVE (fail closed, RED AT BASE) — a refused read of the earnings or the roster is an error in words, never a summary of zeros (POSITIVE CONTROL: T02 on a readable database)",
+      Object.values(blind).every((r: any) => r?.success === false && typeof r.error === "string" && !("data" in r && r.data)), blind)
+    // The export carries the same reach: the office broker's CSV holds office 1's rows only; the owner's holds both offices.
+    const exOwn = await call("exportFinancialReport", { ctx: OWN, brokerageId: BA, format: "csv", reportType: "summary" })
+    const exBrk = await call("exportFinancialReport", { ctx: BRK1, brokerageId: BA, format: "csv", reportType: "summary" })
+    const exAg = await call("exportFinancialReport", { ctx: AG1, brokerageId: BA, format: "csv", reportType: "summary" })
+    const csv = (r: any) => { const u = String(r?.data?.fileUrl ?? ""); const i = u.indexOf("base64,"); return i < 0 ? "" : Buffer.from(u.slice(i + 7), "base64").toString("utf8") }
+    check("T07 POSITIVE — the owner's export is office-tagged (a 'Covers' row and both offices' YTD rows)",
+      exOwn?.success === true && /Covers/.test(csv(exOwn)) && /Harbor Office/.test(csv(exOwn)) && /Summit Office/.test(csv(exOwn)), csv(exOwn).slice(0, 400))
+    check("T07 NEGATIVE (RED AT BASE) — the office-1 broker's export is office-filtered: Harbor Office only, no Summit Office row and no office-2 figure; an agent's export is refused",
+      exBrk?.success === true && /Harbor Office/.test(csv(exBrk)) && !/Summit Office/.test(csv(exBrk)) && !OFFICE2_FIGURES.some((f) => mentionsFigure(csv(exBrk), f)) && exAg?.success === false, { brk: csv(exBrk).slice(0, 400), ag: exAg })
+  }
+
+  // ═══ §2 — LISTS: the queue, the distributions, the dispute queue ════════════════════════════════════════════════════════════
+  section("§2 · T08–T11 — the commission queue, the distributions and the dispute queue are the seat's reach of the books")
+  {
+    fresh()
+    const q = async (ctx: Ctx, statusFilter?: string[]) => call("loadCommissionQueue", { ctx, brokerageId: ctx.brokerageId, statusFilter })
+    const all = ["pending", "approved", "paid", "disputed"]
+    const r = { ag1: await q(AG1, all), brk1: await q(BRK1, all), own: await q(OWN, all), co: await q(CO, all), lead1: await q(LEAD1, all), ven: await q(VEN, all), ownB: await q(OWNB, all), forged: await call("loadCommissionQueue", { ctx: OWNB, brokerageId: BA, statusFilter: all }) }
+    const office1 = [CM1P, CM1A, CM1PAID, CM1D], tenantA = [CM1P, CM2P, CM1A, CM2A, CM1PAID, CM2PAID, CM1D, CM2D]
+    check("T08 POSITIVE — the queue: an agent sees their OWN commissions; the team-1 lead their team's; the office-1 broker office 1's; the owner and the compliance officer the tenant's; tenant B's owner tenant B's",
+      sameSet(ids(r.ag1.data), office1) && sameSet(ids(r.lead1.data), office1) && sameSet(ids(r.brk1.data), office1) && sameSet(ids(r.own.data), tenantA) && sameSet(ids(r.co.data), tenantA) && sameSet(ids(r.ownB.data), [CMB]),
+      Object.fromEntries(Object.entries(r).map(([k, v]: [string, any]) => [k, v?.success === false ? v.error : ids(v?.data).length])))
+    check("T08 NEGATIVE (RED AT BASE) — the queue: agent 1 never sees agent 2's commission (CLAUDE.md §5), the office-1 broker never office 2's; a vendor is refused in words; tenant B's owner naming tenant A is refused",
+      !ids(r.ag1.data).includes(CM2P) && !ids(r.brk1.data).includes(CM2A) && r.ven?.success === false && /does not see commission records/.test(String(r.ven.error)) && r.forged?.success === false, { ag1: ids(r.ag1.data), brk1: ids(r.brk1.data), ven: r.ven, forged: r.forged })
+    const dist = async (ctx: Ctx, agentId?: string) => call("loadCommissionDistributions", { ctx, brokerageId: ctx.brokerageId, agentId })
+    const dd = { ag1: await dist(AG1), ag1Names2: await dist(AG1, AGA2), lead1: await dist(LEAD1), brk1: await dist(BRK1), brk1Names2: await dist(BRK1, AGA2), own: await dist(OWN), ownNames2: await dist(OWN, AGA2) }
+    check("T09 POSITIVE — distributions: agent 1 their own lines; the team-1 lead team 1's lines INCLUDING the team's own line (judged by its team); the office-1 broker office 1's; the owner every line of the tenant, and agent 2's when naming them",
+      sameSet(ids(dd.ag1.data), [DL1, RL1]) && sameSet(ids(dd.lead1.data), [DL1, RL1, DLT1]) && sameSet(ids(dd.brk1.data), [DL1, RL1, DLT1]) && sameSet(ids(dd.own.data), [DL1, DL2, DLT1, DLT2, RL1, RL2]) && sameSet(ids(dd.ownNames2.data), [DL2, RL2]),
+      Object.fromEntries(Object.entries(dd).map(([k, v]: [string, any]) => [k, v?.success === false ? v.error : ids(v?.data)])))
+    check("T09 NEGATIVE (RED AT BASE) — distributions: agent 1 naming agent 2 is refused (another agent's private payout); the office-1 broker naming an office-2 agent is refused; team 2's own line is in nobody's list but the tenant's",
+      dd.ag1Names2?.success === false && dd.brk1Names2?.success === false && OFFICE_REFUSAL.test(String(dd.brk1Names2.error)) && !ids(dd.lead1.data).includes(DLT2) && !ids(dd.brk1.data).includes(DLT2), { ag1Names2: dd.ag1Names2, brk1Names2: dd.brk1Names2 })
+    // The action wrapper's dispute queue (a "use server" export: the session seat from the stubbed session).
+    const asSession = (ctx: Ctx) => { G.__A1.user = { id: ctx.userId }; G.__A1.session = { agentId: ctx.agentId, brokerageId: ctx.brokerageId, role: ctx.userType } }
+    asSession(BRK1); const dq1 = typeof A.loadCommissionDisputesAction === "function" ? await quiet(() => A.loadCommissionDisputesAction()) : { success: false }
+    asSession(OWN); const dqo = typeof A.loadCommissionDisputesAction === "function" ? await quiet(() => A.loadCommissionDisputesAction()) : { success: false }
+    asSession(AG1); const dqa = typeof A.loadCommissionDisputesAction === "function" ? await quiet(() => A.loadCommissionDisputesAction()) : { success: false }
+    check("T10 POSITIVE — loadCommissionDisputesAction: the owner's queue holds both offices' disputes", sameSet(ids(dqo?.disputes), [CM1D, CM2D]), dqo)
+    check("T10 NEGATIVE (RED AT BASE) — loadCommissionDisputesAction: the office-1 broker's queue holds office 1's dispute only; an agent is refused",
+      sameSet(ids(dq1?.disputes), [CM1D]) && dqa?.success === false, { dq1: ids(dq1?.disputes), dqa })
+    // authorizeAgentScope — the three agent-money read actions share it.
+    asSession(BRK1); const s12 = await quiet(() => A.loadAgentFinancialSummaryAction({ agentId: AGA2 })); const s11 = await quiet(() => A.loadAgentFinancialSummaryAction({ agentId: AGA1 }))
+    asSession(OWN); const so2 = await quiet(() => A.loadAgentFinancialSummaryAction({ agentId: AGA2 }))
+    asSession(AG1); const sa2 = await quiet(() => A.loadAgentFinancialSummaryAction({ agentId: AGA2 })); const sa1 = await quiet(() => A.loadAgentFinancialSummaryAction({ agentId: AGA1 }))
+    check("T11 POSITIVE — one agent's financials: the office-1 broker reads an office-1 agent's, the owner an office-2 agent's, an agent their own",
+      s11?.success !== false || !OFFICE_REFUSAL.test(String(s11?.error)), { s11 })
+    check("T11 POSITIVE — …(each passes the scope gate: none is refused by reach)", [s11, so2, sa1].every((x: any) => !/Forbidden|outside your|not in your brokerage/.test(String(x?.error ?? ""))), { s11, so2, sa1 })
+    check("T11 NEGATIVE (RED AT BASE) — the office-1 broker naming an office-2 agent is refused by reach; CONTROL: an agent naming another agent is refused (as at base)",
+      s12?.success === false && OFFICE_REFUSAL.test(String(s12.error)) && sa2?.success === false, { s12, sa2 })
+  }
+
+  // ═══ §3 — WRITES ON ONE MONEY RECORD ══════════════════════════════════════════════════════════════════════════════════════════
+  section("§3 · T12–T24 — every write on one commission or line asks the record's reach, before any write")
+  type Case = { t: string; door: string; input: (ctx: Ctx, rec: string) => Row; out2: string; in1: string; label: string; teamLine?: boolean }
+  const cases: Case[] = [
+    { t: "T12", door: "markCommissionApproved", label: "approve a pending commission", in1: CM1P, out2: CM2P, input: (ctx, rec) => ({ ctx, commissionId: rec, brokerageId: ctx.brokerageId, approvedBy: ctx.userId }) },
+    { t: "T13", door: "markCommissionPaid", label: "mark an approved commission paid", in1: CM1A, out2: CM2A, input: (ctx, rec) => ({ ctx, commissionId: rec, brokerageId: ctx.brokerageId, method: "check", advanceReason: "paid ahead of the deposit (fixture)" }) },
+    { t: "T14", door: "initiateCommissionPayout", label: "initiate a payout", in1: CM1PAID, out2: CM2PAID, input: (ctx, rec) => ({ ctx, commissionId: rec, brokerageId: ctx.brokerageId, method: "check" }) },
+    { t: "T15", door: "attestCommissionReceived", label: "attest receipt on the agent's behalf", in1: CM1PAID, out2: CM2PAID, input: (ctx, rec) => ({ ctx, commissionId: rec, brokerageId: ctx.brokerageId, attestation: { amount: 7000, receivedAt: "2026-03-06", payer: "Harbor title", method: "check" } }) },
+    { t: "T16", door: "reconcileCommissionPayment", label: "reconcile a payout", in1: CM1PAID, out2: CM2PAID, input: (ctx, rec) => ({ ctx, commissionId: rec, brokerageId: ctx.brokerageId, via: "manual", reference: "statement 12" }) },
+    { t: "T17", door: "markCommissionDisputed", label: "dispute a commission on the agent's behalf", in1: CM1A, out2: CM2A, input: (ctx, rec) => ({ ctx, commissionId: rec, brokerageId: ctx.brokerageId, reason: "the split looks wrong" }) },
+    { t: "T18", door: "resolveCommissionDispute", label: "resolve a dispute", in1: CM1D, out2: CM2D, input: (ctx, rec) => ({ ctx, commissionId: rec, brokerageId: ctx.brokerageId, resolution: "upheld", note: "checked the CDA" }) },
+    { t: "T19", door: "voidCommissionDistribution", label: "void an unpaid line", in1: DL1, out2: DL2, input: (ctx, rec) => ({ ctx, distributionId: rec, reason: "entered twice" }) },
+    { t: "T20", door: "correctCommissionDistribution", label: "correct a line", in1: DL1, out2: DL2, input: (ctx, rec) => ({ ctx, distributionId: rec, kind: "adjustment", correctedAmount: 6500, reason: "fee was wrong" }) },
+    { t: "T21", door: "approveResidualEntry", label: "approve a residual", in1: RL1, out2: RL2, input: (ctx, rec) => ({ ctx, distributionId: rec, note: "ok" }) },
+    { t: "T22", door: "voidCommissionDistribution", label: "void a TEAM's own line (no agent: judged by its team)", in1: DLT1, out2: DLT2, teamLine: true, input: (ctx, rec) => ({ ctx, distributionId: rec, reason: "entered twice" }) },
+    { t: "T23", door: "correctCommissionDistribution", label: "record a returned payment on a line", in1: DL1, out2: DL2, input: (ctx, rec) => ({ ctx, distributionId: rec, kind: "reversal", reason: "the ACH came back", returnedPayment: { reference: `ret-${rec.slice(-2)}` } }) },
+  ]
+  for (const c of cases) {
+    fresh(); let m = mark()
+    const neg = await call(c.door, c.input(BRK1, c.out2)); const negWrites = moneyWrites(m)
+    const refusal = c.teamLine ? /team outside your reach|office outside your assignment/ : OFFICE_REFUSAL
+    check(`${c.t} NEGATIVE (RED AT BASE) — ${c.door}: the office-1 broker may not ${c.label} of office 2 — refused by reach in words, ZERO money writes`,
+      neg?.success === false && refusal.test(String(neg.error)) && negWrites.length === 0, { neg, writes: negWrites.map((w) => `${w.op} ${w.table}`) })
+    fresh(); m = mark()
+    const pos1 = await call(c.door, c.input(BRK1, c.in1))
+    fresh()
+    const posOwn = await call(c.door, c.input(OWN, c.out2))
+    check(`${c.t} POSITIVE — ${c.door}: the office-1 broker may ${c.label} of office 1, and the owner of office 2 (each passes the reach gate; any later refusal is the door's own rule)`,
+      [pos1, posOwn].every((r: any) => r?.success === true || (!OFFICE_REFUSAL.test(String(r?.error)) && !TEAM_REFUSAL.test(String(r?.error)) && !TENANT_REFUSAL.test(String(r?.error)) && !r?.__absent && !r?.__threw)), { pos1, posOwn })
+    fresh(); m = mark()
+    const x = await call(c.door, { ...c.input(OWNB, c.in1), ...(c.door.includes("Distribution") || c.door === "approveResidualEntry" ? {} : { brokerageId: BA }) })
+    check(`${c.t} NEGATIVE (cross-tenant) — ${c.door}: tenant B's owner naming tenant A's record is refused, ZERO money writes`,
+      x?.success === false && moneyWrites(m).length === 0, { x, writes: moneyWrites(m).map((w) => `${w.op} ${w.table}`) })
+  }
+  {
+    // Successes the positive controls above only bound: the approve and the void LAND for the seat in reach.
+    fresh(); const a = await call("markCommissionApproved", { ctx: BRK1, commissionId: CM1P, brokerageId: BA, approvedBy: U_BRKA1 })
+    fresh(); const v = await call("voidCommissionDistribution", { ctx: OWN, distributionId: DL2, reason: "entered twice" })
+    check("T24 POSITIVE — markCommissionApproved by the office-1 broker on office 1's commission LANDS (status approved); voidCommissionDistribution by the owner on office 2's line LANDS",
+      a?.success === true && v?.success === true, { a, v })
+    fresh(); let m = mark()
+    const agentOwn = await call("markCommissionDisputed", { ctx: AG2, commissionId: CM2A, brokerageId: BA, reason: "my split looks wrong" })
+    check("T24 POSITIVE CONTROL — the owning agent still disputes their OWN commission (no reach question for one's own row)", agentOwn?.success === true, agentOwn)
+    fresh(); m = mark()
+    const agentOther = await call("markCommissionDisputed", { ctx: AG1, commissionId: CM2A, brokerageId: BA, reason: "their split looks wrong" })
+    check("T24 NEGATIVE — another agent may not dispute agent 2's commission (as at base), ZERO writes", agentOther?.success === false && moneyWrites(m).length === 0, agentOther)
+    // An ORPHANED commission (its agent id resolves in no agents row of this tenant — here, tenant B's agent): the row was read
+    // pinned to the session tenant, so it is judged as money with NO agent — the tenant owner acts on it, an office broker does not.
+    const orphan = () => { const w = fresh(); w.tables.agent_commissions.push({ id: id("5", 20), brokerage_id: BA, agent_id: AGB1, transaction_id: DA1, status: "pending", gross_commission: 1, agent_split_percent: 70 }); return w }
+    orphan(); m = mark()
+    const oBrk = await call("markCommissionApproved", { ctx: BRK1, commissionId: id("5", 20), brokerageId: BA, approvedBy: U_BRKA1 })
+    check("T24 NEGATIVE — an orphaned commission (agent id outside the tenant): the office-1 broker is refused (no office to place it in), ZERO writes",
+      oBrk?.success === false && /not assigned to any office/.test(String(oBrk.error)) && moneyWrites(m).length === 0, oBrk)
+    orphan()
+    const oOwn = await call("markCommissionApproved", { ctx: OWN, commissionId: id("5", 20), brokerageId: BA, approvedBy: U_OWNA })
+    check("T24 POSITIVE — …the tenant owner approves it (a tenant-pinned record whose agent anomaly is not another tenant's money)", oOwn?.success === true, oOwn)
+    // The m526 flag never re-labels a roster seat: an office broker carrying isTenantPrincipal is still judged as an office broker.
+    fresh(); m = mark()
+    const flagged = await call("markCommissionApproved", { ctx: { ...BRK1, isTenantPrincipal: true }, commissionId: CM2P, brokerageId: BA, approvedBy: U_BRKA1 })
+    check("T24 NEGATIVE — an office broker carrying the principal flag is judged as the office broker (office 2's commission refused by OFFICE, not by team), ZERO writes",
+      flagged?.success === false && OFFICE_REFUSAL.test(String(flagged.error)) && moneyWrites(m).length === 0, flagged)
+  }
+
+  // ═══ §4 — createCommissionRecord / recalculateCommissionState (no role check at base) ═══════════════════════════════════════
+  section("§4 · T25–T27 — createCommissionRecord and recalculateCommissionState: the finance tier, the agent in reach, the deal in the tenant")
+  {
+    const create = (ctx: Ctx, agentId: string, transactionId: string) => call("createCommissionRecord", { ctx, agentId, transactionId, grossCommission: 12345, splitPercentage: 90, closeDate: "2026-04-01" })
+    fresh(); let m = mark()
+    const self = await create(AG1, AGA1, DA1); const selfW = moneyWrites(m)
+    m = mark(); const lead = await create(LEAD1, AGA1, DA1); const leadW = moneyWrites(m)
+    m = mark(); const cross = await create(BRK1, AGA2, DA2); const crossW = moneyWrites(m)
+    m = mark(); const foreignDeal = await create(BRK1, AGA1, DB1); const fdW = moneyWrites(m)
+    m = mark(); const foreignAgent = await create(OWN, AGB1, DA1); const faW = moneyWrites(m)
+    check("T25 NEGATIVE (the finding; RED AT BASE) — an agent filing a commission for themselves (a gross and split of their choosing, which advanced their cap) and a team lead are refused in words, ZERO writes (no commission row, no cap move)",
+      self?.success === false && /filed by the brokerage's finance admins/.test(String(self.error)) && selfW.length === 0 && lead?.success === false && leadW.length === 0, { self, lead, selfW: selfW.map((w) => w.table), leadW: leadW.map((w) => w.table) })
+    check("T25 NEGATIVE (RED AT BASE) — the office-1 broker filing for an office-2 agent; for an office-1 agent on ANOTHER TENANT's deal; the owner filing for another tenant's agent — each refused, ZERO writes",
+      cross?.success === false && OFFICE_REFUSAL.test(String(cross.error)) && crossW.length === 0 && foreignDeal?.success === false && /not in your brokerage/.test(String(foreignDeal.error)) && fdW.length === 0
+      && foreignAgent?.success === false && faW.length === 0, { cross, foreignDeal, foreignAgent })
+    fresh(); m = mark()
+    const ok = await create(BRK1, AGA1, DA1)
+    const landed = moneyWrites(m).filter((w) => w.table === "agent_commissions" && w.op === "insert")
+    check("T25 POSITIVE — the office-1 broker files a commission for an office-1 agent on an office-1 deal: one agent_commissions row lands", ok?.success === true && landed.length === 1, { ok, writes: moneyWrites(m).map((w) => `${w.op} ${w.table}`) })
+
+    const recalc = (ctx: Ctx) => call("recalculateCommissionState", { ctx, brokerageId: ctx.brokerageId })
+    fresh(); m = mark()
+    const ra = await recalc(AG1); const raW = moneyWrites(m)
+    m = mark(); const rc = await recalc(CO); const rcW = moneyWrites(m)
+    check("T26 NEGATIVE (RED AT BASE) — recalculateCommissionState: an agent and the compliance officer (reads, never keeps — m467) are refused, ZERO cap writes",
+      ra?.success === false && raW.length === 0 && rc?.success === false && rcW.length === 0, { ra, rc, raW: raW.map((w) => w.table) })
+    fresh(); m = mark()
+    const rb = await recalc(BRK1)
+    const capTouched = moneyWrites(m).filter((w) => w.table === "agent_cap_tracking")
+    const touchedIds = new Set<string>()
+    for (const w of capTouched) for (const r of T("agent_cap_tracking")) if (Object.entries(w.payload).every(([k, v]) => r[k] === v)) touchedIds.add(String(r.id))
+    check("T26 POSITIVE — the office-1 broker recalculates office 1's cap rows (recalculated = 1)", rb?.success === true && rb.data?.recalculated === 1, rb)
+    check("T27 NEGATIVE (RED AT BASE) — …and never office 2's or tenant B's: the owner recalculates the tenant's 2, tenant B's row is in nobody's count of tenant A",
+      rb?.success === true && rb.data?.recalculated === 1 && (await (async () => { fresh(); const ro = await recalc(OWN); return ro?.success === true && ro.data?.recalculated === 2 })()), { rb, capTouched: capTouched.length })
+  }
+
+  // ═══ §5 — emailFinancialReport: client-supplied recipients ═══════════════════════════════════════════════════════════════════
+  section("§5 · T28–T30 — emailFinancialReport: a recipient must be a person who may read these books")
+  {
+    const send = (ctx: Ctx, recipients: string[]) => call("emailFinancialReport", { ctx, brokerageId: ctx.brokerageId, recipients, reportType: "summary", subject: "Monthly books" })
+    fresh(); let m = mark()
+    const outside = await send(OWN, ["someone@elsewhere.test"]); const oW = moneyWrites(m)
+    m = mark(); const mixed = await send(OWN, ["compliance@harbor.test", "agent1@harbor.test"]); const mW = moneyWrites(m)
+    m = mark(); const otherTenant = await send(OWN, ["owner@bayview.test"]); const otW = moneyWrites(m)
+    check("T28 NEGATIVE (RED AT BASE) — an address outside the tenant, an AGENT of the tenant (mixed with a permitted reader), and another tenant's owner are each refused BY NAME — the whole send, ZERO email_queue rows",
+      outside?.success === false && /someone@elsewhere\.test/.test(String(outside.error)) && oW.length === 0 && mixed?.success === false && /agent1@harbor\.test/.test(String(mixed.error)) && mW.length === 0
+      && otherTenant?.success === false && otW.length === 0, { outside, mixed, otherTenant })
+    fresh(); m = mark()
+    const ok = await send(OWN, ["Compliance@Harbor.test", "broker1@harbor.test", "compliance@harbor.test"])
+    const queued = moneyWrites(m).filter((w) => w.table === "email_queue")
+    check("T29 POSITIVE — the owner sends to the compliance officer and the office-1 broker (case-folded, de-duplicated): exactly two email_queue rows",
+      ok?.success === true && T("email_queue").length === 2 && queued.length === 1 && sameSet((ok.data?.recipients ?? []) as string[], ["compliance@harbor.test", "broker1@harbor.test"]), { ok, rows: T("email_queue").map((r) => r.to_email) })
+    fresh(); m = mark()
+    const agentSend = await send(AG1, ["agent1@harbor.test"])
+    check("T30 NEGATIVE — an agent cannot email the report at all (the finance gate, unchanged), ZERO rows", agentSend?.success === false && moneyWrites(m).length === 0, agentSend)
+  }
+
+  // ═══ §6 — the deposit action and the team page ════════════════════════════════════════════════════════════════════════════
+  section("§6 · T31–T32 — recordCommissionDepositReceivedAction asks the deal's reach; the team page asks the books only for the books' readers")
+  {
+    const asSession = (ctx: Ctx) => { G.__A1.user = { id: ctx.userId }; G.__A1.session = { agentId: ctx.agentId, brokerageId: ctx.brokerageId, role: ctx.userType } }
+    fresh(); let m = mark(); asSession(BRK1)
+    const dep2 = await quiet(() => A.recordCommissionDepositReceivedAction({ transactionId: DA2 }))
+    const dep2W = moneyWrites(m).filter((w) => w.table === "agent_commissions" || w.table === "transactions")
+    check("T31 NEGATIVE (RED AT BASE) — the office-1 broker recording the deposit on an office-2 deal is refused by reach, ZERO ledger stamps",
+      dep2?.success === false && OFFICE_REFUSAL.test(String(dep2.error)) && dep2W.length === 0, { dep2, writes: dep2W.map((w) => `${w.op} ${w.table}`) })
+    fresh(); m = mark(); asSession(BRK1)
+    const dep1 = await quiet(() => A.recordCommissionDepositReceivedAction({ transactionId: DA1 }))
+    asSession(OWNB); const depX = await quiet(() => A.recordCommissionDepositReceivedAction({ transactionId: DA1 }))
+    check("T31 POSITIVE — the office-1 broker records the deposit on an office-1 deal (passes the reach gate); CONTROL: tenant B's owner naming tenant A's deal is refused",
+      (dep1?.success === true || !OFFICE_REFUSAL.test(String(dep1?.error))) && !dep1?.__threw && depX?.success === false, { dep1, depX })
+    const page = stripComments(raw("app/dashboard/financials/team/page.tsx"))
+    const gated = (src: string) => /mayReadBrokerageBooks\s*\?\s*await\s+loadBrokerageFinancialSummaryAction\s*\(/.test(src) && !/=\s*await\s+loadBrokerageFinancialSummaryAction\s*\(/.test(src)
+    check("T32 — the team page asks for the brokerage's books only when the viewer may read them (stripped source); a team lead's page counts its own team's agents instead",
+      gated(page) && /\.eq\(\s*["']team_id["']\s*,\s*teamId\s*\)/.test(page), page.match(/[^\n]*loadBrokerageFinancialSummaryAction[^\n]*/g))
+    check("T32 POSITIVE CONTROL — the finder recognises an unconditional call (the base shape)", !gated(`const brokerageFinancialResult = await loadBrokerageFinancialSummaryAction({ brokerageId })`))
+  }
+
+  // ═══ §7 — the source rules ════════════════════════════════════════════════════════════════════════════════════════════════
+  section("§7 · T33 — no restated role list; the reach is the 159A0 rule, not a second resolver (comment-stripped source)")
+  {
+    const fin = stripComments(raw("lib/kernel/financial.ts")), act = stripComments(raw("app/actions/financial-kernel.ts"))
+    const restated = (src: string) => /\[\s*["'](?:admin|broker|broker_owner|broker_admin|team_lead|compliance_officer)["']\s*,\s*["'](?:admin|broker|broker_owner|broker_admin|team_lead|compliance_officer)["']/.test(src)
+    check("T33 — neither file restates the finance roster (the recipient circle spreads BROKERAGE_FINANCE_ADMIN_USER_TYPES)", !restated(fin) && !restated(act) && /\.\.\.BROKERAGE_FINANCE_ADMIN_USER_TYPES/.test(fin))
+    check("T33 POSITIVE CONTROL — the finder recognises a restated list", restated(`.in("user_type", ["broker", "broker_owner", "admin"])`))
+    check("T33 — the books' reach asks lib/auth/agent-work-oversight.ts (assertOverseesAgentWork, resolveAgentWorkListScope) and no office resolver of its own",
+      /from\s+["']@\/lib\/auth\/agent-work-oversight["']/.test(fin) && /assertOverseesAgentWork\(/.test(fin) && /resolveAgentWorkListScope\(/.test(fin) && !/function\s+\w*Office\w*Scope\s*\(/.test(fin))
+  }
+
+  // ═══ §8 — expenses, receipts and vendor money (the session doors: the seat comes from the stubbed session) ═══════════════
+  const seat = (ctx: Ctx) => {
+    G.__A1.user = { id: ctx.userId }
+    G.__A1.session = { isAuthenticated: true, userId: ctx.userId, agentId: ctx.agentId, teamId: null, brokerageId: ctx.brokerageId, userType: ctx.userType, role: ctx.userType, isImpersonating: false }
+  }
+  const seed = (table: string, rows: Row[]) => { const t = (G.__A1.mem as MemClient).tables; (t[table] ??= []).push(...rows.map((r) => ({ ...r }))) }
+  const X = await load("app/actions/financials.ts")
+  check("the expense / receipt action file loads", !X.__err, X.__err)
+
+  section("§8 · T34–T35 — logScopedExpense: a team's books only for a team inside the seat's reach; another agent's ledger only inside it")
+  {
+    const exp = (ctx: Ctx, input: Row) => { seat(ctx); return quiet(() => X.logScopedExpense({ category: "office_supplies", description: "Toner", amount: 42, expenseDate: "2026-03-10", ...input })) }
+    const booked = (from: number) => moneyWrites(from).filter((w) => w.table === "business_expenses")
+    fresh(); let m = mark()
+    const l2 = await exp(LEAD1, { scope: "team", teamId: TA2 })
+    const b2 = await exp(BRK1, { scope: "team", teamId: TA2 })
+    const ba2 = await exp(BRK1, { scope: "agent", agentId: AGA2 })
+    check("T34 NEGATIVE (the finding; RED AT BASE) — team 1's lead booking onto team 2's books, the office-1 broker onto an office-2 team's books and onto an office-2 agent's ledger: each refused in words, ZERO business_expenses rows",
+      l2?.success === false && l2.error === "forbidden_team_scope" && !!l2.message && b2?.success === false && b2.error === "forbidden_team_scope"
+        && ba2?.success === false && ba2.error === "forbidden_agent_scope" && OFFICE_REFUSAL.test(String(ba2.message)) && booked(m).length === 0,
+      { l2, b2, ba2, rows: booked(m).map((w) => w.payload) })
+    fresh(); m = mark()
+    const l1 = await exp(LEAD1, { scope: "team", teamId: TA1 })
+    const o2 = await exp(OWN, { scope: "team", teamId: TA2 })
+    const ba1 = await exp(BRK1, { scope: "agent", agentId: AGA1 })
+    const a1 = await exp(AG1, { scope: "team", teamId: TA1 })
+    const rows = T("business_expenses")
+    check("T34 POSITIVE — team 1's lead books onto team 1; the owner onto team 2; the office-1 broker onto an office-1 agent's ledger; an agent onto their own team: four rows, each on the books it named",
+      [l1, o2, ba1, a1].every((r) => r?.success === true) && rows.length === 4 && rows.filter((r) => r.team_id === TA1).length === 2 && rows.some((r) => r.team_id === TA2) && rows.some((r) => r.agent_id === AGA1),
+      { l1, o2, ba1, a1, rows })
+    fresh(); m = mark()
+    const a2 = await exp(AG1, { scope: "team", teamId: TA2 })
+    check("T34 CONTROL — an agent booking onto another team is refused (as at base), ZERO rows", a2?.success === false && a2.error === "forbidden_team_scope" && booked(m).length === 0, a2)
+    fresh(); m = mark()
+    const rf = await withRefused("teams", () => exp(LEAD1, { scope: "team", teamId: TA1 }))
+    check("T35 NEGATIVE (fail closed; RED AT BASE, where the refused read was reported as 'that team is not in your brokerage') — a refused team read refuses the expense in words, ZERO rows",
+      rf?.success === false && rf.error === "books_authority_unavailable" && !!rf.message && booked(m).length === 0, rf)
+  }
+
+  section("§8 · T36–T37 — receipts: someone else's receipt is opened, rejected and queued only inside the seat's reach")
+  {
+    const RC1 = id("e", 1), RC2 = id("e", 2), RCB = id("e", 3)
+    const rc = (did: string, b: string, uploader: string, at: string): Row => ({ id: did, brokerage_id: b, document_type: "expense_receipt", status: "review", created_at: at, summary: "Receipt", content: "", transaction_id: null,
+      metadata: { uploaded_by: uploader, receipt_review: { state: "held" }, storage_bucket: "receipts", storage_object_path: "", mime: "image/png" } })
+    const docs = () => seed("documents", [rc(RC1, BA, U_AGA1, "2026-03-01T00:00:00.000Z"), rc(RC2, BA, U_AGA2, "2026-03-02T00:00:00.000Z"), rc(RCB, BB, U_AGB1, "2026-03-03T00:00:00.000Z")])
+    const queued = (q: any) => ((q?.rows ?? []) as Row[]).map((r) => String(r.documentId)).sort()
+    const docWrites = (from: number) => moneyWrites(from).filter((w) => w.table === "documents")
+    fresh(); docs(); let m = mark()
+    seat(BRK1)
+    const open2 = await quiet(() => X.getReceiptReview(RC2))
+    const rej2 = await quiet(() => X.rejectReceiptExpense({ documentId: RC2, reason: "duplicate" }))
+    const q1 = await quiet(() => X.listReceiptReviewQueue())
+    check("T36 NEGATIVE (the finding; RED AT BASE) — the office-1 broker opening and rejecting an office-2 agent's receipt is refused by OFFICE, ZERO document writes; their review queue holds office 1's receipt only",
+      open2?.ok === false && OFFICE_REFUSAL.test(String(open2.error)) && rej2?.ok === false && OFFICE_REFUSAL.test(blob(rej2.reasons)) && docWrites(m).length === 0 && sameSet(queued(q1), [RC1]),
+      { open2, rej2: rej2?.reasons, q1: queued(q1), writes: docWrites(m).length })
+    fresh(); docs(); seat(BRK1)
+    const open1 = await quiet(() => X.getReceiptReview(RC1))
+    seat(OWN)
+    const own2 = await quiet(() => X.getReceiptReview(RC2))
+    const qo = await quiet(() => X.listReceiptReviewQueue())
+    const ownRej = await quiet(() => X.rejectReceiptExpense({ documentId: RC2, reason: "duplicate" }))
+    const rc2 = T("documents").find((d) => d.id === RC2)
+    seat(OWNB); const qb = await quiet(() => X.listReceiptReviewQueue())
+    check("T36 POSITIVE — the office-1 broker opens office 1's receipt; the owner opens office 2's, queues both and rejects office 2's (archived); tenant B's owner queues tenant B's only",
+      open1?.ok === true && own2?.ok === true && sameSet(queued(qo), [RC1, RC2]) && ownRej?.ok === true && rc2?.status === "archived" && sameSet(queued(qb), [RCB]),
+      { open1: open1?.error, own2: own2?.error, qo: queued(qo), ownRej: ownRej?.reasons, status: rc2?.status, qb: queued(qb) })
+    seat(AG2); const self2 = await quiet(() => X.getReceiptReview(RC2))
+    seat(AG1); const other2 = await quiet(() => X.getReceiptReview(RC2))
+    check("T37 CONTROL — the uploader opens their own receipt (no reach question); another agent is refused (as at base)", self2?.ok === true && other2?.ok === false, { self2: self2?.error, other2: other2?.error })
+  }
+
+  section("§8 · T38–T41 — vendor money: drafts issued, charges collected and bills paid only inside the seat's reach; earnings to the vendor and the commerce tier; drafts by staff or the vendor itself")
+  {
+    const V = await load("app/actions/vendor-payments.ts")
+    check("the vendor-payments action file loads", !V.__err, V.__err)
+    const VA1 = id("f", 1), VA2 = id("f", 2), VB = id("f", 3)
+    const INV_D1 = id("f", 11), INV_D2 = id("f", 12), INV_C1 = id("f", 13), INV_C2 = id("f", 14), BL1 = id("f", 15), BL2 = id("f", 16)
+    const work = { description: "Listing photos", quantity: 1, unitPrice: 350, amount: 350 }
+    const raisedBy = (uid: string, team: string | null) => [work, { type: "charge_attribution", scope: "agent", user_id: uid, team_id: team, description: "Raised by agent", quantity: 0, unitPrice: 0, amount: 0 }]
+    const inv = (iid: string, status: string, billed_to: string, line_items: unknown[], transaction_id: string | null = null): Row =>
+      ({ id: iid, brokerage_id: BA, vendor_id: VA1, status, billed_to, line_items, transaction_id, total_amount: 350, subtotal: 350, invoice_number: `INV-${iid.slice(-2)}`, due_date: "2026-04-01", paid_at: null, notes: null, created_at: "2026-03-01T00:00:00.000Z" })
+    const vend = () => {
+      seed("vendors", [{ id: VA1, brokerage_id: BA, name: "Harbor Photo", email: null }, { id: VA2, brokerage_id: BA, name: "Summit Staging", email: null }, { id: VB, brokerage_id: BB, name: "Bayview Movers", email: null }])
+      seed("user_role_assignments", [{ user_id: U_VENA, vendor_id: VA1, brokerage_id: BA, role: "vendor" }])
+      seed("vendor_invoices", [inv(INV_D1, "draft", "vendor", raisedBy(U_AGA1, TA1)), inv(INV_D2, "draft", "vendor", raisedBy(U_AGA2, TA2)), inv(INV_C1, "submitted", "vendor", raisedBy(U_AGA1, TA1)),
+        inv(INV_C2, "submitted", "vendor", raisedBy(U_AGA2, TA2)), inv(BL1, "submitted", "brokerage", [work], DA1), inv(BL2, "submitted", "brokerage", [work], DA2)])
+      seed("vendor_earnings", [{ id: id("f", 21), vendor_id: VA1, brokerage_id: BA, gross_amount: 7654.32, net_amount: 6543.21, status: "available" }])
+    }
+    const vendorMoney = (from: number) => moneyWrites(from).filter((w) => w.table === "vendor_invoices" || w.table === "vendor_earnings")
+    const st = (iid: string) => T("vendor_invoices").find((r) => r.id === iid)?.status
+    const REACH = /outside your office or team|whole company's books/
+
+    fresh(); vend(); let m = mark()
+    seat(LEAD1); const sub2 = await quiet(() => V.submitVendorInvoice(INV_D2))
+    seat(BRK1); const paid2 = await quiet(() => V.markVendorChargePaid({ invoiceId: INV_C2 })); const bill2 = await quiet(() => V.markInvoicePaid({ invoiceId: BL2 }))
+    check("T38 NEGATIVE (the finding; RED AT BASE) — team 1's lead issuing team 2's draft charge; the office-1 broker marking an office-2 charge collected and an office-2 deal's vendor bill paid: each refused in words, ZERO invoice or earnings writes",
+      sub2?.success === false && REACH.test(String(sub2.error)) && paid2?.success === false && REACH.test(String(paid2.error)) && bill2?.success === false && REACH.test(String(bill2.error)) && vendorMoney(m).length === 0
+        && st(INV_D2) === "draft" && st(INV_C2) === "submitted" && st(BL2) === "submitted",
+      { sub2, paid2, bill2, writes: vendorMoney(m).map((w) => `${w.op} ${w.table}`) })
+    fresh(); vend(); m = mark()
+    seat(LEAD1); const sub1 = await quiet(() => V.submitVendorInvoice(INV_D1))
+    seat(BRK1); const paid1 = await quiet(() => V.markVendorChargePaid({ invoiceId: INV_C1 })); const bill1 = await quiet(() => V.markInvoicePaid({ invoiceId: BL1 }))
+    seat(OWN); const paidO = await quiet(() => V.markVendorChargePaid({ invoiceId: INV_C2 }))
+    check("T39 POSITIVE — team 1's lead issues team 1's draft (submitted); the office-1 broker marks office 1's charge collected (paid) and passes the reach gate on office 1's bill; the owner marks office 2's charge collected (paid)",
+      sub1?.success === true && st(INV_D1) === "submitted" && paid1?.success === true && st(INV_C1) === "paid" && !REACH.test(String(bill1?.error ?? "")) && !bill1?.__threw && paidO?.success === true && st(INV_C2) === "paid",
+      { sub1, paid1, bill1, paidO })
+    const again = await quiet(() => V.markVendorChargePaid({ invoiceId: INV_C1 }))
+    check("T39 CONTROL — marking an already-collected charge again is refused (the state rule, as at base)", again?.success === false, again)
+
+    fresh(); vend()
+    const seen = async (ctx: Ctx) => { seat(ctx); return quiet(() => V.getVendorEarningsSummary(VA1)) }
+    const asAgent = await seen(AG1), asIsa = await seen(ISA), asCon = await seen(CON)
+    const none = (s: any) => !!s && s.grossTotal === 0 && s.netTotal === 0 && (s.invoices ?? []).length === 0 && !mentionsFigure(blob(s), "7654.32") && !mentionsFigure(blob(s), "6543.21")
+    check("T40 NEGATIVE (RED AT BASE) — an agent, the isa and a contact seat of the vendor's brokerage receive none of the vendor's earnings and none of its invoices",
+      [asAgent, asIsa, asCon].every(none), { asAgent, asIsa, asCon })
+    const asOwn = await seen(OWN), asVen = await seen(VEN), asOwnB = await seen(OWNB)
+    check("T40 POSITIVE — the owner (the commerce tier) and the vendor's own seat read its earnings (gross 7654.32, net 6543.21) and its six invoices; CONTROL: tenant B's owner reads none",
+      asOwn?.grossTotal === 7654.32 && asOwn?.netTotal === 6543.21 && asOwn?.invoices?.length === 6 && asVen?.grossTotal === 7654.32 && none(asOwnB),
+      { asOwn: asOwn?.grossTotal, asVen: asVen?.grossTotal, asOwnB })
+
+    fresh(); vend(); m = mark()
+    const bill = (vendorId: string, billedTo: string) => ({ vendorId, billedTo, lineItems: [{ description: "Photos", quantity: 1, unitPrice: 100, amount: 100 }] })
+    const drafted = (from: number) => moneyWrites(from).filter((w) => w.table === "vendor_invoices" && w.op === "insert")
+    seat(CON); const cCon = await quiet(() => V.createVendorInvoice(bill(VA1, "brokerage")))
+    seat(VEN); const cOther = await quiet(() => V.createVendorInvoice(bill(VA2, "brokerage")))
+    seat(OWN); const cCharge = await quiet(() => V.createVendorInvoice(bill(VA1, "vendor")))
+    check("T41 NEGATIVE (RED AT BASE) — a contact seat drafting an invoice, the vendor seat drafting under ANOTHER vendor, and a charge ON a vendor drafted outside Vendor Charges: each refused in words, ZERO invoice rows",
+      cCon?.success === false && cOther?.success === false && cCharge?.success === false && /Vendor Charges/.test(String(cCharge.error)) && drafted(m).length === 0,
+      { cCon, cOther, cCharge, rows: drafted(m).length })
+    m = mark()
+    seat(VEN); const cSelf = await quiet(() => V.createVendorInvoice(bill(VA1, "brokerage")))
+    seat(OWN); const cOwn = await quiet(() => V.createVendorInvoice(bill(VA1, "brokerage")))
+    check("T41 POSITIVE — the vendor drafts its own bill to the brokerage and the owner drafts one: two draft rows land", cSelf?.success === true && cOwn?.success === true && drafted(m).length === 2, { cSelf, cOwn })
+    check("no door in §8 reached a payment rail, Stripe, a model or the mail dispatcher (counted seams)", G.__A1.providers === 0, G.__A1.providers)
+  }
+
+  // ═══ §9 — the tenant-wide money reports, their reels and their door; the billing page's identity ═══════════════════════════
+  // A counted storage stub on the in-memory client (the board packet stores a PDF; the door signs a link). No live bucket.
+  // The in-memory client has no case-sensitive `.like`; the door's LEGACY-URL lookup (lib/storage/signed-doc-url.ts
+  // locateDocumentRows) is answered with its `.ilike` here. No fixture row carries a legacy URL, so it matches nothing either way.
+  const storage = () => {
+    const m = G.__A1.mem as any, from0 = m.from.bind(m)
+    m.from = (t: string) => { const b = from0(t); if (typeof b.like !== "function") b.like = (c: string, p: string) => b.ilike(c, p); return b }
+    m.storage = { from: (bucket: string) => ({
+      list: async () => ({ data: [], error: null }),
+      upload: async (p: string) => { G.__A1.uploads = (G.__A1.uploads ?? 0) + 1; return { data: { path: p }, error: null } },
+      createSignedUrl: async (p: string) => ({ data: { signedUrl: `https://signed.example.test/${bucket}/${p}?t=1` }, error: null }),
+      getPublicUrl: (p: string) => ({ data: { publicUrl: `https://public.example.test/${bucket}/${p}` } }),
+    }) }
+  }
+  const NOW = new Date("2026-03-08T02:00:00.000Z")
+  const told = (type: string, b: string) => T("notifications").filter((n) => n.type === type && n.brokerage_id === b).map((n) => String(n.user_id)).sort()
+
+  section("§9 · T42 — the partners' meeting (the tenant's booked GCI and weighted pipeline) goes only to people whose reach is the whole tenant")
+  {
+    const PM = await load("lib/intelligence/partners-meeting.ts")
+    check("the partners' meeting module loads", !PM.__err, PM.__err)
+    let producerCalls = 0
+    const producer = async () => { producerCalls++; return null }
+    const BC = id("1", 3), BS = id("1", 4), U_C1 = id("b", 11), U_C2 = id("b", 12), U_S1 = id("b", 13)
+    const others = () => {
+      seed("brokerages", [{ id: BC, plan_tier: "brokerage" }, { id: BS, plan_tier: "solo_agent" }])
+      seed("users", [
+        { id: U_C1, brokerage_id: BC, user_type: "agent", first_name: "Casey", location_id: null, team_id: null, deleted_at: null },
+        { id: U_C2, brokerage_id: BC, user_type: "agent", first_name: "Rowan", location_id: null, team_id: null, deleted_at: null },
+        { id: U_S1, brokerage_id: BS, user_type: "agent", first_name: "Sam", location_id: null, team_id: null, deleted_at: null },
+      ])
+      seed("agents", [
+        { id: id("c", 11), user_id: U_C1, brokerage_id: BC, team_id: null, location_id: null, is_active: true },
+        { id: id("c", 12), user_id: U_C2, brokerage_id: BC, team_id: null, location_id: null, is_active: true },
+        { id: id("c", 13), user_id: U_S1, brokerage_id: BS, team_id: null, location_id: null, is_active: true },
+      ])
+    }
+    const meet = (b: string) => quiet(() => PM.producePartnersMeeting(b, { now: NOW, producer }, G.__A1.db()))
+    fresh(); others()
+    const rA = await meet(BA), rC = await meet(BC)
+    check("T42 NEGATIVE (the finding; RED AT BASE) — the office-1 broker and the office-2 broker admin of a multi-office tenant receive no meeting; a tenant with no leadership sends its GCI to none of its agents",
+      !told("partners_meeting", BA).includes(U_BRKA1) && !told("partners_meeting", BA).includes(U_BRKA2) && told("partners_meeting", BC).length === 0,
+      { A: told("partners_meeting", BA), C: told("partners_meeting", BC), rA, rC })
+    const rS = await meet(BS), rB = await meet(BB)
+    check("T42 POSITIVE — the owner (a recorded tenant leadership grant) receives tenant A's meeting; a solo-tier agent (their own shop) receives theirs; tenant B's owner receives tenant B's",
+      sameSet(told("partners_meeting", BA), [U_OWNA]) && sameSet(told("partners_meeting", BS), [U_S1]) && sameSet(told("partners_meeting", BB), [U_OWNB]) && producerCalls === 3,
+      { A: told("partners_meeting", BA), S: told("partners_meeting", BS), B: told("partners_meeting", BB), producerCalls, rS, rB })
+    fresh()
+    const rR = await withRefused("users", () => meet(BA))
+    check("T42 NEGATIVE (fail closed; RED AT BASE, where the refused read was taken for an empty roster) — a leadership roster that cannot be read sends no meeting and says so",
+      told("partners_meeting", BA).length === 0 && rR?.meetings === 0 && /could not be read/.test(String(rR?.reelReason)), rR)
+  }
+
+  section("§9 · T43 — the board packet and the money reels are announced only to people whose reach is the whole tenant")
+  {
+    const BP = await load("lib/kernel/board-packet.ts"), RB = await load("lib/video/reel-brand.ts")
+    check("the board packet and the reel sweep load", !BP.__err && !RB.__err, { BP: BP.__err, RB: RB.__err })
+    fresh(); storage()
+    const run = await quiet(() => BP.runBoardPackets(G.__A1.db(), new Date("2026-03-02T09:00:00.000Z")))
+    check("T43 NEGATIVE (the finding; RED AT BASE) — the board packet's notification reaches neither office's broker; POSITIVE: the owner's bell rings, and tenant B's owner's",
+      sameSet(told("board_packet_ready", BA), [U_OWNA]) && sameSet(told("board_packet_ready", BB), [U_OWNB]) && run?.packets === 2,
+      { A: told("board_packet_ready", BA), B: told("board_packet_ready", BB), run })
+    fresh()
+    seed("remotion_composition_renders", [{ id: id("9", 31), brokerage_id: BA, entity_type: "partners_meeting_reel", render_status: "succeeded", output_url: "https://media.example.test/week.mp4", created_at: "2026-03-07T00:00:00.000Z" }])
+    const d = await quiet(() => RB.deliverCompletedReels(G.__A1.db(), { entityType: "partners_meeting_reel", sinceIso: "2026-03-01T00:00:00.000Z", notificationType: "partners_meeting", title: "This week's show is ready", bodyIntro: "The week.", toManager: "campaign_orchestrator", signalType: "partners_meeting_reel_delivered" }))
+    check("T43 NEGATIVE (RED AT BASE) — the finished weekly show is announced to the owner only, never to an office broker",
+      sameSet(told("partners_meeting", BA), [U_OWNA]) && d?.notified === 1, { A: told("partners_meeting", BA), d })
+  }
+
+  section("§9 · T44 — the document door: the board packet opens only for a whole-tenant reader; a receipt image only inside the reader's reach")
+  {
+    const route = await load("app/api/documents/open/route.ts"), sdu = await load("lib/storage/signed-doc-url.ts")
+    check("the document door loads", !route.__err && !sdu.__err && typeof sdu.toDocumentRef === "function", { route: route.__err, sdu: sdu.__err })
+    fresh(); storage()
+    const PACKET = sdu.toDocumentRef("documents", `board-packets/${BA}/2026-02.pdf`)
+    const R1 = sdu.toDocumentRef("receipts", `${BA}/${U_AGA1}/r1.png`), R2 = sdu.toDocumentRef("receipts", `${BA}/${U_AGA2}/r2.png`)
+    seed("business_expenses", [
+      { id: id("e", 11), brokerage_id: BA, agent_id: AGA1, team_id: null, location_id: null, receipt_url: R1, amount: 42 },
+      { id: id("e", 12), brokerage_id: BA, agent_id: AGA2, team_id: null, location_id: null, receipt_url: R2, amount: 43 },
+    ])
+    const open = async (ctx: Ctx, ref: string) => {
+      G.__A1.user = { id: ctx.userId }
+      const res = await quiet(() => route.GET(new Request(`https://app.example.test/api/documents/open?ref=${encodeURIComponent(ref)}`)))
+      // A 302 counts only when it goes to the signed link — the sign-in redirect is also a 302 (reported as -302).
+      const s = Number(res?.status ?? 0), loc = String(res?.headers?.get?.("location") ?? "")
+      return s === 302 && !loc.startsWith("https://signed.example.test/") ? -302 : s
+    }
+    const brkPacket = await open(BRK1, PACKET), leadPacket = await open(LEAD1, PACKET), brkR2 = await open(BRK1, R2)
+    check("T44 NEGATIVE (the finding; RED AT BASE) — the office-1 broker and team 1's lead opening the tenant's board packet, and the office-1 broker opening an office-2 agent's receipt image: each the door's 404",
+      brkPacket === 404 && leadPacket === 404 && brkR2 === 404, { brkPacket, leadPacket, brkR2 })
+    const ownPacket = await open(OWN, PACKET), coPacket = await open(CO, PACKET), brkR1 = await open(BRK1, R1), ownR2 = await open(OWN, R2), ag2R2 = await open(AG2, R2), ag1R2 = await open(AG1, R2)
+    check("T44 POSITIVE — the owner and the compliance officer open the packet; the office-1 broker opens office 1's receipt, the owner office 2's, agent 2 their own (302 to a signed link); CONTROL: agent 1 is refused agent 2's (as at base)",
+      ownPacket === 302 && coPacket === 302 && brkR1 === 302 && ownR2 === 302 && ag2R2 === 302 && ag1R2 === 404, { ownPacket, coPacket, brkR1, ownR2, ag2R2, ag1R2 })
+  }
+
+  section("§9 · T45 — the billing page takes the person from the cookie session, never from the service client (comment-stripped source)")
+  {
+    const page = stripComments(raw("app/dashboard/admin/billing/page.tsx"))
+    const identityFromService = (src: string) => /const\s+(\w+)\s*=\s*(?:await\s+)?createServiceClient\(\)[\s\S]*?\b\1\.auth\.getUser\(/.test(src)
+    check("T45 (RED AT BASE) — the page asks auth.getUser() of the session client (lib/supabase/server createClient) and never of the service client; the raw brokerage id and its 'view other brokerages' hint render for platform staff only",
+      !identityFromService(page) && /const\s+(\w+)\s*=\s*await\s+createClient\(\)[\s\S]{0,200}\b\1\.auth\.getUser\(/.test(page) && /\{isSuper && <div[^>]*>\s*<label[^>]*>Current Brokerage ID/.test(page),
+      page.match(/[^\n]*(getUser|createServiceClient\(\)|createClient\(\))[^\n]*/g))
+    check("T45 POSITIVE CONTROL — the finder recognises the base shape (identity asked of the service client)",
+      identityFromService("const supabase = await createServiceClient()\n  const { data: { user } } = await supabase.auth.getUser()"))
+  }
+
+  // ═══ §10 — the agreements, concessions, client fees and term changes that set one agent's money (the lib writers, driven
+  // with the SESSION actor shape their doors pass; the roster gate is unchanged and the reach is asked after it) ══════════════
+  const reachRefused = (r: any) => r?.ok === false && /^forbidden: .*(office outside your assignment|another team|outside your reach|not in your brokerage)/.test(String(r?.error))
+  const passedReach = (r: any) => r?.ok === true || (r?.ok === false && !/^forbidden/.test(String(r?.error)) && !r?.__threw)
+  const actor = (c: Ctx) => ({ userId: c.userId, agentId: c.agentId, brokerageId: c.brokerageId, userType: c.userType, isTenantPrincipal: c.isTenantPrincipal })
+  const touched = (from: number, table: string) => moneyWrites(from).filter((w) => w.table === table && w.op !== "select").length
+
+  section("§10 · T46 — the executed agent agreement: effective date, amendment, start date — only for an agent inside the seat's reach")
+  {
+    const AA = await load("lib/agreements/agent-agreements.ts")
+    check("the agent agreement writers load", !AA.__err, AA.__err)
+    const CS1 = id("e", 21), CS2 = id("e", 22)
+    const agreements = () => seed("contract_signatures", [CS1, CS2].map((cid, i) => ({ id: cid, brokerage_id: BA, agent_id: i === 0 ? AGA1 : AGA2, contract_type: "independent_contractor", esign_status: "fully_signed", fully_signed_at: "2026-01-02T00:00:00.000Z", effective_date: null, amends_contract_signature_id: null, document_url: "https://docs.example.test/ica.pdf" })))
+    fresh(); agreements(); const m = mark()
+    const e2 = await quiet(() => AA.recordAgreementEffectiveDate(G.__A1.db(), actor(BRK1), { contractSignatureId: CS2, effectiveDate: "2026-01-05" }))
+    const a2 = await quiet(() => AA.recordAgentAgreementAmendment(G.__A1.db(), actor(BRK1), { amendsContractSignatureId: CS2, executedOn: "2026-02-01", effectiveDate: "2026-02-15", documentUrl: "https://docs.example.test/amend.pdf" }))
+    const s2 = await quiet(() => AA.setAgentStartDateFromAgreement(G.__A1.db(), actor(BRK1), { agentId: AGA2, contractSignatureId: CS2 }))
+    check("T46 NEGATIVE (the finding; RED AT BASE) — the office-1 broker recording an office-2 agent's effective date, an amendment, and the start date: each refused in words, ZERO contract_signatures / agents writes",
+      reachRefused(e2) && reachRefused(a2) && reachRefused(s2) && touched(m, "contract_signatures") === 0 && touched(m, "agents") === 0, { e2, a2, s2 })
+    fresh(); agreements()
+    const e1 = await quiet(() => AA.recordAgreementEffectiveDate(G.__A1.db(), actor(BRK1), { contractSignatureId: CS1, effectiveDate: "2026-01-05" }))
+    const eO = await quiet(() => AA.recordAgreementEffectiveDate(G.__A1.db(), actor(OWN), { contractSignatureId: CS2, effectiveDate: "2026-01-06" }))
+    check("T46 POSITIVE — the office-1 broker records office 1's agent's effective date; the owner records office 2's (each row now carries it)",
+      e1?.ok === true && eO?.ok === true && T("contract_signatures").find((r) => r.id === CS1)?.effective_date === "2026-01-05" && T("contract_signatures").find((r) => r.id === CS2)?.effective_date === "2026-01-06", { e1, eO })
+  }
+
+  section("§10 · T47 — terms verification and the referral agreement: only for an agent inside the seat's reach")
+  {
+    const ON = await load("lib/commission/agreement-onboarding.ts"), RF = await load("lib/agreements/referral-agreements.ts")
+    check("the terms and referral writers load", !ON.__err && !RF.__err, { ON: ON.__err, RF: RF.__err })
+    const CS3 = id("e", 23), CS4 = id("e", 24), RF2 = id("e", 25), RF1 = id("e", 26), DOC = id("e", 27)
+    const rows = () => {
+      seed("contract_signatures", [CS3, CS4].map((cid, i) => ({ id: cid, brokerage_id: BA, agent_id: i === 0 ? AGA2 : AGA1, contract_type: "commission_agreement", esign_status: "fully_signed", fully_signed_at: "2026-01-02T00:00:00.000Z", effective_date: "2026-01-05", amends_contract_signature_id: null })))
+      seed("referrals", [{ id: RF2, brokerage_id: BA, agent_id: AGA2, referring_agent_id: null, referral_agreement_document_id: null }, { id: RF1, brokerage_id: BA, agent_id: AGA1, referring_agent_id: null, referral_agreement_document_id: null }])
+      seed("documents", [{ id: DOC, brokerage_id: BA }])
+    }
+    fresh(); rows(); const m = mark()
+    const v2 = await quiet(() => ON.verifyAgreementTerms(G.__A1.db(), actor(BRK1), { contractSignatureId: CS3, terms: { split_percent: 70 } }))
+    const r2 = await quiet(() => RF.recordReferralAgreement(G.__A1.db(), actor(BRK1), { referralId: RF2, documentId: DOC, executedOn: "2026-02-01" }))
+    check("T47 NEGATIVE (RED AT BASE) — the office-1 broker verifying an office-2 agent's commission terms and recording an office-2 agent's referral agreement: refused in words, ZERO profile / referral writes",
+      reachRefused(v2) && reachRefused(r2) && touched(m, "agent_commission_profiles") === 0 && touched(m, "referrals") === 0, { v2, r2 })
+    fresh(); rows()
+    const v1 = await quiet(() => ON.verifyAgreementTerms(G.__A1.db(), actor(BRK1), { contractSignatureId: CS4, terms: { split_percent: 70 } }))
+    const r1 = await quiet(() => RF.recordReferralAgreement(G.__A1.db(), actor(BRK1), { referralId: RF1, documentId: DOC, executedOn: "2026-02-01" }))
+    const rO = await quiet(() => RF.recordReferralAgreement(G.__A1.db(), actor(OWN), { referralId: RF2, documentId: DOC, executedOn: "2026-02-01" }))
+    check("T47 POSITIVE — the office-1 broker verifies office 1's agent's terms and records office 1's referral; the owner records office 2's",
+      passedReach(v1) && r1?.ok === true && rO?.ok === true, { v1, r1, rO })
+  }
+
+  section("§10 · T48 — a concession and a client-agreement fee: decided, verified or amended only inside the seat's reach")
+  {
+    const AC = await load("lib/commission/agent-concession.ts"), CF = await load("lib/commission/client-agreement-fees.ts")
+    check("the concession and client-fee writers load", !AC.__err && !CF.__err, { AC: AC.__err, CF: CF.__err })
+    const AD2 = id("e", 31), AD1 = id("e", 32), FE2 = id("e", 33)
+    const rows = () => {
+      seed("commission_adjustments", [AD2, AD1].map((aid, i) => ({ id: aid, brokerage_id: BA, transaction_id: i === 0 ? DA2 : DA1, adjustment_type: "discount", applies_to: "gross", direction: "credit", value_type: "flat", value: 500, approval_status: "requested", concession_agent_id: i === 0 ? AGA2 : AGA1, is_active: true, created_at: "2026-03-01T00:00:00.000Z" })))
+      seed("client_agreement_fees", [{ id: FE2, brokerage_id: BA, agent_id: AGA2, status: "entered", fee_kind: "admin_fee", payer: "buyer", receiver: "brokerage", value: 395, value_type: "flat", listing_agreement_id: null, buyer_broker_agreement_id: id("e", 34) }])
+    }
+    fresh(); rows(); const m = mark()
+    const d2 = await quiet(() => AC.decideAgentConcession(G.__A1.db(), actor(BRK1), { adjustmentId: AD2, decision: "approved" }))
+    const f2 = await quiet(() => CF.amendClientAgreementFee(G.__A1.db(), actor(BRK1), { supersedesFeeId: FE2, amendmentDocumentId: id("e", 35), entry: { receiver: "brokerage", value: 400, valueType: "flat" } }))
+    check("T48 NEGATIVE (RED AT BASE) — the office-1 broker approving an office-2 agent's concession and amending an office-2 agent's client fee: refused in words, ZERO adjustment / fee writes",
+      reachRefused(d2) && reachRefused(f2) && touched(m, "commission_adjustments") === 0 && touched(m, "client_agreement_fees") === 0, { d2, f2 })
+    fresh(); rows()
+    const d1 = await quiet(() => AC.decideAgentConcession(G.__A1.db(), actor(BRK1), { adjustmentId: AD1, decision: "approved" }))
+    const dO = await quiet(() => AC.decideAgentConcession(G.__A1.db(), actor(OWN), { adjustmentId: AD2, decision: "approved" }))
+    const fO = await quiet(() => CF.amendClientAgreementFee(G.__A1.db(), actor(OWN), { supersedesFeeId: FE2, amendmentDocumentId: id("e", 35), entry: { receiver: "brokerage", value: 400, valueType: "flat" } }))
+    check("T48 POSITIVE — the office-1 broker decides office 1's concession and the owner office 2's (both approved); the owner passes the reach on office 2's fee",
+      d1?.ok === true && dO?.ok === true && passedReach(fO), { d1, dO, fO })
+    // verify and enter (staff) on the same office-2 buyer agreement
+    const BBA2 = id("e", 34)
+    const bba = () => seed("buyer_broker_agreements", [{ id: BBA2, brokerage_id: BA, agent_id: AGA2, status: "active", signed_at: "2026-01-10T00:00:00.000Z" }])
+    const entry = { buyerBrokerAgreementId: BBA2, listingAgreementId: null, kind: "admin_fee", receiver: "brokerage", value: 395, valueType: "flat", payableAtClosing: true, includedInCommission: false, effectiveDate: "2026-01-10" }
+    fresh(); rows(); bba(); const m2 = mark()
+    const v2 = await quiet(() => CF.verifyClientAgreementFee(G.__A1.db(), actor(BRK1), { feeId: FE2, brokeragePolicyPermits: true, brokeragePolicyRef: "Policy 4.2" }))
+    const n2 = await quiet(() => CF.enterClientAgreementFee(G.__A1.db(), actor(BRK1), entry))
+    check("T48b NEGATIVE (RED AT BASE) — the office-1 broker verifying, and entering, a fee on an office-2 agent's buyer agreement: refused in words, ZERO fee writes",
+      reachRefused(v2) && reachRefused(n2) && touched(m2, "client_agreement_fees") === 0, { v2, n2 })
+    fresh(); rows(); bba()
+    const vO = await quiet(() => CF.verifyClientAgreementFee(G.__A1.db(), actor(OWN), { feeId: FE2, brokeragePolicyPermits: true, brokeragePolicyRef: "Policy 4.2" }))
+    const nA = await quiet(() => CF.enterClientAgreementFee(G.__A1.db(), actor(AG2), entry))
+    const nO = await quiet(() => CF.enterClientAgreementFee(G.__A1.db(), actor(OWN), entry))
+    check("T48b POSITIVE — the owner passes the reach to verify and to enter; the agreement's own agent enters their own fee (no reach asked of them)",
+      passedReach(vO) && passedReach(nA) && passedReach(nO), { vO, nA, nO })
+  }
+
+  section("§10 · T49 — a commission term change: decided, and queued, only for a deal inside the seat's reach")
+  {
+    const TC = await load("lib/commission/commission-term-change.ts")
+    check("the term change module loads", !TC.__err, TC.__err)
+    const TC2 = id("e", 41), TC1 = id("e", 42)
+    const rows = () => seed("commission_adjustments", [TC2, TC1].map((tid, i) => ({ id: tid, brokerage_id: BA, transaction_id: i === 0 ? DA2 : DA1, adjustment_type: "rate_override", applies_to: "gross", direction: "credit", value_type: "percent", value: 2.5, prior_value: 3, approval_status: "requested", is_active: true, created_at: "2026-03-01T00:00:00.000Z" })))
+    const note = "The seller declined the reduction in writing."
+    fresh(); rows(); const m = mark()
+    const x2 = await quiet(() => TC.decideCommissionTermChange(G.__A1.db(), actor(BRK1), { adjustmentId: TC2, decision: "denied", note }))
+    const qB = await quiet(() => TC.listPendingCommissionTermChanges(G.__A1.db(), actor(BRK1)))
+    check("T49 NEGATIVE (RED AT BASE) — the office-1 broker denying an office-2 deal's commission change is refused in words (ZERO adjustment writes), and office 2's change is not on the office-1 broker's queue",
+      reachRefused(x2) && touched(m, "commission_adjustments") === 0 && qB?.ok === true && !(qB.records ?? []).some((r: any) => r.id === TC2), { x2, q: qB?.records?.map((r: any) => r.id) ?? qB })
+    const qO = await quiet(() => TC.listPendingCommissionTermChanges(G.__A1.db(), actor(OWN)))
+    const x1 = await quiet(() => TC.decideCommissionTermChange(G.__A1.db(), actor(BRK1), { adjustmentId: TC1, decision: "denied", note }))
+    const xO = await quiet(() => TC.decideCommissionTermChange(G.__A1.db(), actor(OWN), { adjustmentId: TC2, decision: "denied", note }))
+    check("T49 POSITIVE — the office-1 broker's queue holds office 1's change and the owner's holds both; the office-1 broker passes the reach on office 1's, the owner on office 2's",
+      sameSet((qB?.records ?? []).map((r: any) => r.id), [TC1]) && sameSet((qO?.records ?? []).map((r: any) => r.id), [TC1, TC2]) && passedReach(x1) && passedReach(xO), { qO: qO?.records?.map((r: any) => r.id) ?? qO, x1, xO })
+    // the change screen and the submission (a finance seat applies directly — so the reach is asked before either)
+    const req = (tx: string) => ({ transactionId: tx, valueType: "percent", value: 2.5, reason: "The seller asked for a reduction in writing.", effectiveDate: "2026-03-01", idempotencyKey: `w159-a1-term-change-${tx.slice(-2)}` })
+    fresh(); const m3 = mark()
+    const l2 = await quiet(() => TC.loadCommissionTermsForChange(G.__A1.db(), actor(BRK1), { transactionId: DA2 }))
+    const r2 = await quiet(() => TC.requestCommissionTermChange(G.__A1.db(), actor(BRK1), req(DA2)))
+    check("T49b NEGATIVE (RED AT BASE) — the office-1 broker opening, and submitting, a commission change on an office-2 deal: refused in words, ZERO adjustment / deal writes",
+      reachRefused(l2) && reachRefused(r2) && touched(m3, "commission_adjustments") === 0 && touched(m3, "transactions") === 0, { l2, r2 })
+    fresh()
+    const l1 = await quiet(() => TC.loadCommissionTermsForChange(G.__A1.db(), actor(BRK1), { transactionId: DA1 }))
+    const lO = await quiet(() => TC.loadCommissionTermsForChange(G.__A1.db(), actor(OWN), { transactionId: DA2 }))
+    const rO = await quiet(() => TC.requestCommissionTermChange(G.__A1.db(), actor(OWN), req(DA2)))
+    check("T49b POSITIVE — the office-1 broker opens office 1's deal and the owner office 2's; the owner passes the reach on submitting office 2's change",
+      passedReach(l1) && passedReach(lO) && passedReach(rO), { l1, lO, rO })
+  }
+
+  // ═══ §11 — the remaining doors of the money (follow-up round): buyer's agreements, the closing question, the agreement governance
+  // view, the deal's client fees, the settlement books, the admin agreement desk, the concessions list, the terms history and the
+  // listing-agreement amendment — DRIVEN through their action doors with the stubbed session (lib/supabase/server's user) ════════
+  const LEAD2: Ctx = { userId: U_LEADA2, agentId: AGA_L2, brokerageId: BA, userType: "team_lead", isTenantPrincipal: false }
+  const asSeat = <R,>(ctx: Ctx, f: () => Promise<R>): Promise<any> => { seat(ctx); return quiet(f) }
+  const REACH_WORDS = /office outside your assignment|another team|Not your deal|outside your team or office|not in your brokerage|outside your reach/
+  const refusedAs = (r: any, re: RegExp) => !!r && (r.ok === false || r.success === false) && re.test(String(r.error))
+  /** Passed the reach: a result (not a throw) that is not a reach refusal — a later refusal of the same door may follow. */
+  const gatePassed = (r: any) => !!r && !r.__threw && !((r.ok === false || r.success === false) && (REACH_WORDS.test(String(r.error)) || /^forbidden$/.test(String(r.error))))
+  check("§11 POSITIVE CONTROL — the reach-refusal finder recognises the rule's office and team words and passes a non-reach refusal",
+    refusedAs({ ok: false, error: "This deal belongs to an office outside your assignment." }, REACH_WORDS) && refusedAs({ success: false, error: "forbidden: This record belongs to an agent on another team." }, REACH_WORDS)
+      && !gatePassed({ success: false, error: "forbidden" }) && gatePassed({ success: false, error: "Buyer contact has no email" }) && !gatePassed({ __threw: "x" }))
+
+  section("§11 · T50 — a buyer's agreement: drafted, sent, recorded signed, cancelled, listed and read only for an agent inside the seat's reach")
+  {
+    const BBA = await load("app/actions/buyer-broker-agreements.ts")
+    check("the buyer's agreement doors load", !BBA.__err, BBA.__err)
+    const C1 = id("f", 1), C2 = id("f", 2), K1 = id("f", 11), K2 = id("f", 12), K2P = id("f", 13), K2A = id("f", 14)
+    const rows = () => {
+      seed("contacts", [
+        { id: C1, contact_id: id("f", 3), brokerage_id: BA, agent_id: AGA1, first_name: "Avery", email: "avery@example.test" },
+        { id: C2, contact_id: id("f", 4), brokerage_id: BA, agent_id: AGA2, first_name: "Blake", email: "blake@example.test" },
+      ])
+      const k = (kid: string, agent: string, buyer: string, status: string, pct: number): Row => ({ id: kid, brokerage_id: BA, agent_id: agent, buyer_contact_id: buyer, status, agreement_type: "exclusive", commission_percentage: pct, commission_flat_amount: null, commission_payer: "seller", effective_date: null, expiration_date: null, signed_at: null, cancelled_by: null, created_at: "2026-03-01T00:00:00.000Z" })
+      seed("buyer_broker_agreements", [k(K1, AGA1, C1, "draft", 2.75), k(K2, AGA2, C2, "draft", 2.5), k(K2P, AGA2, C2, "pending_signature", 2.4), k(K2A, AGA2, C2, "active", 2.3)])
+    }
+    const draft = (agentId: string | null, buyer: string) => ({ buyerContactId: buyer, ...(agentId ? { agentId } : {}), agreementType: "exclusive", commissionPercentage: 2.5, commissionPayer: "seller" })
+    const status = (kid: string) => T("buyer_broker_agreements").find((r) => r.id === kid)?.status
+    fresh(); rows(); const m = mark(), p0 = G.__A1.providers
+    const cr = await asSeat(BRK1, () => BBA.createBBADraftAction(draft(AGA2, C2)))
+    const dp = await asSeat(BRK1, () => BBA.dispatchBBAToSigningProviderAction(K2))
+    const rs = await asSeat(LEAD1, () => BBA.recordSignedBBAAction({ agreementId: K2P, signedMethod: "wet_signature" }))
+    const cx = await asSeat(BRK1, () => BBA.cancelBBAAction({ agreementId: K2A, reason: "Buyer withdrew in writing" }))
+    check("T50 NEGATIVE (the finding; RED AT BASE) — the office-1 broker drafting in an office-2 agent's name, sending office 2's agreement for signature and cancelling office 2's, and team 1's lead recording team 2's signed: each refused in words, ZERO buyer-agreement writes, no e-sign provider reached",
+      refusedAs(cr, OFFICE_REFUSAL) && refusedAs(dp, OFFICE_REFUSAL) && refusedAs(rs, TEAM_REFUSAL) && refusedAs(cx, OFFICE_REFUSAL)
+        && touched(m, "buyer_broker_agreements") === 0 && G.__A1.providers === p0 && status(K2P) === "pending_signature" && status(K2A) === "active",
+      { cr, dp, rs, cx, writes: touched(m, "buyer_broker_agreements") })
+    const lB2 = await asSeat(BRK2, () => BBA.listAgentBBAsAction())
+    const g1 = await asSeat(BRK1, () => BBA.getBBAForBuyerAction(C2))
+    check("T50 NEGATIVE (RED AT BASE) — the office-2 broker admin (no agent record) listing the tenant's agreements sees none of office 1's; the office-1 broker reading an office-2 buyer's agreements receives none of them (no commission terms)",
+      lB2?.ok === true && !ids(lB2.rows).includes(K1) && g1?.ok === true && (g1.agreements ?? []).length === 0, { lB2: ids(lB2?.rows), lB2r: lB2, g1: ids(g1?.agreements) })
+    const lR = await withRefused("locations", () => asSeat(BRK2, () => BBA.listAgentBBAsAction()))
+    check("T50 NEGATIVE (fail closed; RED AT BASE) — when the office roster cannot be read, the office-2 broker admin's list is refused in words, never the whole tenant's",
+      lR?.ok === false && /could not be read/.test(String(lR.error)), lR)
+    fresh(); rows()
+    const crO = await asSeat(BRK1, () => BBA.createBBADraftAction(draft(AGA1, C1)))
+    const crA = await asSeat(AG1, () => BBA.createBBADraftAction(draft(null, C1)))
+    const dpA = await asSeat(AG2, () => BBA.dispatchBBAToSigningProviderAction(K2))
+    const rsL = await asSeat(LEAD2, () => BBA.recordSignedBBAAction({ agreementId: K2P, signedMethod: "wet_signature" }))
+    const cxB = await asSeat(BRK2, () => BBA.cancelBBAAction({ agreementId: K2A, reason: "Buyer withdrew in writing" }))
+    const lO = await asSeat(OWN, () => BBA.listAgentBBAsAction()), lB = await asSeat(BRK2, () => BBA.listAgentBBAsAction())
+    const gB = await asSeat(BRK2, () => BBA.getBBAForBuyerAction(C2)), gA = await asSeat(AG2, () => BBA.getBBAForBuyerAction(C2))
+    const created = T("buyer_broker_agreements").filter((r) => ![K1, K2, K2P, K2A].includes(String(r.id))).map((r) => r.agent_id)
+    check("T50 POSITIVE — the office-1 broker drafts for office 1's agent and agent 1 their own (both rows carry agent 1); agent 2 passes the reach to send their own (the fixture's buyer carries no embedded e-mail, so the door stops there — SIMULATED); team 2's lead records team 2's signed (active, the update counted); the office-2 broker admin cancels office 2's; the owner lists every agreement and the office-2 broker admin office 2's; office 2's broker admin and agent 2 read the office-2 buyer's",
+      crO?.ok === true && crA?.ok === true && sameSet(created, [AGA1, AGA1]) && dpA?.ok === false && /no email/.test(String(dpA.error)) && rsL?.ok === true && status(K2P) === "active" && cxB?.ok === true && status(K2A) === "cancelled"
+        && sameSet(ids(lO?.rows).filter((x) => [K1, K2, K2P, K2A].includes(x)), [K1, K2, K2P, K2A]) && sameSet(ids(lB?.rows), [K2, K2P, K2A]) && sameSet(ids(gB?.agreements), [K2, K2P, K2A]) && sameSet(ids(gA?.agreements), [K2, K2P, K2A]),
+      { crO, crA, created, dpA, rsL, cxB, lO: ids(lO?.rows), lB: ids(lB?.rows), gB: ids(gB?.agreements), gA: ids(gA?.agreements) })
+  }
+
+  section("§11 · T51 — the closing question: its five layers, its closing review and an off-platform filing only for a deal inside the seat's reach (the roster says who, the deal desk says which)")
+  {
+    const CVA = await load("app/actions/commission-policy/closing-verification.ts"), CV = await load("lib/commission/closing-verification.ts")
+    const CR = await load("app/actions/compliance/closing-review.ts"), VD = await load("app/actions/vendor-document-corrections.ts")
+    check("the closing-question doors load", !CVA.__err && !CV.__err && !CR.__err && !VD.__err, { CVA: CVA.__err, CV: CV.__err, CR: CR.__err, VD: VD.__err })
+    const filing = (tx: string) => ({ transactionId: tx, original: { rail: "documents", id: id("f", 21) }, onBehalfOf: { kind: "title" }, proof: { channel: "email", sender: "closer@title.example.test", receivedAt: "2026-03-04T10:00:00.000Z" }, fileName: "corrected-cd.pdf", contentType: "application/pdf", fileData: "JVBERi0xLjQK" })
+    fresh(); storage(); const m = mark(), u0 = G.__A1.uploads ?? 0
+    const vL = await asSeat(LEAD1, () => CVA.getClosingVerificationAction({ transactionId: DA2 }))
+    const vB = await asSeat(BRK1, () => CVA.getClosingVerificationAction({ transactionId: DA2 }))
+    const aB = await quiet(() => CV.recordClosingAttestation(G.__A1.db(), actor(BRK1), { transactionId: DA2, answer: "no_unrecorded_change" }))
+    const rL = await asSeat(LEAD1, () => CR.getClosingReadinessAction({ transactionId: DA2 }))
+    const fB = await asSeat(BRK1, () => VD.recordOffPlatformIssuerDocumentAction(filing(DA2)))
+    check("T51 NEGATIVE (the finding; RED AT BASE) — team 1's lead and the office-1 broker opening a team-2 / office-2 deal's five layers, the office-1 broker answering its closing question, team 1's lead opening its closing review and the office-1 broker filing a title company's corrected document on it: each refused in words, ZERO compliance-log writes, nothing stored",
+      refusedAs(vL, /Not your deal|another team/) && refusedAs(vB, OFFICE_REFUSAL) && aB?.ok === false && /^forbidden: .*office outside your assignment/.test(String(aB.error)) && refusedAs(rL, /outside your team or office/) && refusedAs(fB, /outside your team or office/)
+        && touched(m, "transaction_compliance_log") === 0 && (G.__A1.uploads ?? 0) === u0,
+      { vL, vB, aB, rL, fB, log: touched(m, "transaction_compliance_log"), uploads: (G.__A1.uploads ?? 0) - u0 })
+    fresh(); storage()
+    const vO = await asSeat(OWN, () => CVA.getClosingVerificationAction({ transactionId: DA2 }))
+    const vL1 = await asSeat(LEAD1, () => CVA.getClosingVerificationAction({ transactionId: DA1 }))
+    const vC = await asSeat(CO, () => CVA.getClosingVerificationAction({ transactionId: DA2 }))
+    const vA = await asSeat(AG2, () => CVA.getClosingVerificationAction({ transactionId: DA2 }))
+    const rO = await asSeat(OWN, () => CR.getClosingReadinessAction({ transactionId: DA2 }))
+    const aO = await quiet(() => CV.recordClosingAttestation(G.__A1.db(), actor(OWN), { transactionId: DA2, answer: "no_unrecorded_change" }))
+    const aB1 = await quiet(() => CV.recordClosingAttestation(G.__A1.db(), actor(BRK1), { transactionId: DA1, answer: "no_unrecorded_change" }))
+    const fO = await asSeat(OWN, () => VD.recordOffPlatformIssuerDocumentAction(filing(DA2)))
+    check("T51 POSITIVE — the owner, team 1's lead on team 1's deal, the compliance officer and the deal's own agent pass the gate to the five layers; the owner passes to the closing review, to the filing, and to answering office 2's question, the office-1 broker to answering office 1's",
+      gatePassed(vO) && gatePassed(vL1) && gatePassed(vC) && gatePassed(vA) && gatePassed(rO) && gatePassed(aO) && gatePassed(aB1) && gatePassed(fO), { vO, vL1, vC, vA, rO, aO, aB1, fO })
+  }
+
+  section("§11 · T52 — the agreement governance view, a terms proposal and one deal's referral agreements only for agents inside the seat's reach")
+  {
+    const AG = await load("app/actions/commission-policy/agreements.ts")
+    check("the agreement governance doors load", !AG.__err, AG.__err)
+    const CSG1 = id("f", 31), CSG2 = id("f", 32), SCAN = id("f", 33)
+    const rows = () => {
+      seed("contract_signatures", [CSG1, CSG2].map((cid, i) => ({ id: cid, brokerage_id: BA, agent_id: i === 0 ? AGA1 : AGA2, contract_type: "commission_agreement", esign_status: "fully_signed", fully_signed_at: "2026-01-02T00:00:00.000Z", effective_date: "2026-01-05", amends_contract_signature_id: null, field_values: null, document_url: null })))
+      seed("documents", [{ id: SCAN, brokerage_id: BA, classification: "commission_agreement", scanned_at: "2026-01-03T00:00:00.000Z", summary: "Commission agreement scan", classification_confidence: "high", transaction_id: null, created_at: "2026-01-03T00:00:00.000Z" }])
+    }
+    const agentsOf = (r: any) => ((r?.agents ?? []) as Row[]).map((a) => String(a.agentId))
+    fresh(); rows()
+    const gB = await asSeat(BRK1, () => AG.listAgentAgreementGovernanceAction())
+    const pB = await asSeat(BRK1, () => AG.proposeAgreementTermsAction({ contractSignatureId: CSG2 }))
+    const rB = await asSeat(BRK1, () => AG.listDealReferralAgreementsAction({ transactionId: DA2 }))
+    check("T52 NEGATIVE (the finding; RED AT BASE) — the office-1 broker's governance view holds no office-2 agent and none of the tenant's unowned scans; proposing terms from an office-2 agent's agreement and reading an office-2 deal's referral fees are refused in words",
+      gB?.success === true && !agentsOf(gB).includes(AGA2) && (gB.scans ?? []).length === 0 && refusedAs(pB, OFFICE_REFUSAL) && refusedAs(rB, OFFICE_REFUSAL),
+      { gB: agentsOf(gB), scans: gB?.scans?.length, gBr: gB?.success === false ? gB : undefined, pB, rB })
+    const gO = await asSeat(OWN, () => AG.listAgentAgreementGovernanceAction())
+    const pB1 = await asSeat(BRK1, () => AG.proposeAgreementTermsAction({ contractSignatureId: CSG1 })), pO = await asSeat(OWN, () => AG.proposeAgreementTermsAction({ contractSignatureId: CSG2 }))
+    const rB1 = await asSeat(BRK1, () => AG.listDealReferralAgreementsAction({ transactionId: DA1 })), rO = await asSeat(OWN, () => AG.listDealReferralAgreementsAction({ transactionId: DA2 }))
+    check("T52 POSITIVE — the owner's view holds agents 1 and 2 and the scan; the office-1 broker's holds agent 1; the office-1 broker proposes from office 1's agreement and reads office 1's deal, the owner office 2's",
+      gO?.success === true && agentsOf(gO).includes(AGA1) && agentsOf(gO).includes(AGA2) && (gO.scans ?? []).length === 1 && agentsOf(gB).includes(AGA1)
+        && pB1?.success === true && pO?.success === true && rB1?.success === true && rO?.success === true, { gO: agentsOf(gO), pB1, pO, rB1, rO })
+  }
+
+  section("§11 · T53 — one deal's client-agreement fees: staff read them only for a deal inside their reach")
+  {
+    const CFA = await load("app/actions/commission-policy/client-agreement-fees.ts")
+    check("the client-fee doors load", !CFA.__err, CFA.__err)
+    fresh()
+    const fL = await asSeat(LEAD1, () => CFA.listClientAgreementFeesAction({ transactionId: DA2 }))
+    const fB = await asSeat(BRK1, () => CFA.listClientAgreementFeesAction({ transactionId: DA2 }))
+    check("T53 NEGATIVE (the finding; RED AT BASE) — team 1's lead and the office-1 broker opening a team-2 / office-2 deal's client fees: refused in the deal desk's words",
+      refusedAs(fL, /Not your deal/) && refusedAs(fB, OFFICE_REFUSAL), { fL, fB })
+    const fL1 = await asSeat(LEAD1, () => CFA.listClientAgreementFeesAction({ transactionId: DA1 })), fO = await asSeat(OWN, () => CFA.listClientAgreementFeesAction({ transactionId: DA2 }))
+    const fC = await asSeat(CO, () => CFA.listClientAgreementFeesAction({ transactionId: DA2 })), fA = await asSeat(AG2, () => CFA.listClientAgreementFeesAction({ transactionId: DA2 }))
+    const fA1 = await asSeat(AG1, () => CFA.listClientAgreementFeesAction({ transactionId: DA2 }))
+    check("T53 POSITIVE — team 1's lead opens team 1's deal, the owner and the compliance officer office 2's, the deal's own agent theirs; CONTROL: an agent not on the deal is refused (as at base)",
+      gatePassed(fL1) && gatePassed(fO) && gatePassed(fC) && gatePassed(fA) && refusedAs(fA1, /^forbidden$/), { fL1, fO, fC, fA, fA1 })
+  }
+
+  section("§11 · T54 — the settlement books: what is owed, what was paid and what was reversed only on deals inside the finance seat's reach")
+  {
+    const PT = await load("app/actions/commission-policy/payout-topology.ts")
+    check("the settlement doors load", !PT.__err, PT.__err)
+    const PAY2 = id("f", 41)
+    const pay = () => seed("commission_settlement_payments", [{ id: PAY2, brokerage_id: BA, transaction_id: DA2, edge_key: `b>agent:${AGA2}`, leg: "brokerage_to_agent", entry_type: "payment", amount_cents: 700000, reverses_payment_id: null, method: "check", paid_on: "2026-03-05", reference: "CHK-2", verification_status: "attested", idempotency_key: "w159-a1-pay2", created_at: "2026-03-05T00:00:00.000Z" }])
+    const txs = (r: any) => ((r?.rows ?? []) as Row[]).map((x) => String(x.transactionId))
+    fresh(); pay(); const m = mark()
+    const vB = await asSeat(BRK1, () => PT.getCommissionSettlementViewAction({ page: 0 }))
+    const xB = await asSeat(BRK1, () => PT.reverseCommissionSettlementPaymentAction({ transactionId: DA2, paymentId: PAY2, reason: "The check came back unpaid." }))
+    check("T54 NEGATIVE (the finding; RED AT BASE) — the office-1 broker's settlement view holds no office-2 deal, and reversing the brokerage's payment on an office-2 deal is refused in words (ZERO settlement-ledger writes)",
+      vB?.success === true && !txs(vB).includes(DA2) && refusedAs(xB, /^forbidden: /) && touched(m, "commission_settlement_payments") === 0, { vB: txs(vB), vBr: vB?.success ? undefined : vB, xB })
+    const vR = await withRefused("locations", () => asSeat(BRK1, () => PT.getCommissionSettlementViewAction({ page: 0 })))
+    check("T54 NEGATIVE (fail closed; RED AT BASE) — when the office roster cannot be read, the office-1 broker's settlement view is refused in words, never the whole tenant's",
+      vR?.success === false && /could not be read/.test(String(vR.error)), vR)
+    fresh(); pay()
+    const vO = await asSeat(OWN, () => PT.getCommissionSettlementViewAction({ page: 0 }))
+    const xO = await asSeat(OWN, () => PT.reverseCommissionSettlementPaymentAction({ transactionId: DA2, paymentId: PAY2, reason: "The check came back unpaid." }))
+    check("T54 POSITIVE — the owner's view holds both offices' deals and the office-1 broker's office 1's; the owner passes the reversal's finance rule on office 2's payment",
+      vO?.success === true && txs(vO).includes(DA1) && txs(vO).includes(DA2) && txs(vB).includes(DA1) && !/^forbidden/.test(String(xO?.error ?? "")) && !xO?.__threw, { vO: txs(vO), xO })
+  }
+
+  section("§11 · T55 — the admin agreement desk: one agent's agreement status read, and an agreement sent, only for an agent inside the finance seat's reach")
+  {
+    const CA = await load("app/actions/admin/commission-agreement.ts")
+    check("the admin agreement desk loads", !CA.__err, CA.__err)
+    fresh(); const m = mark()
+    const sB = await asSeat(BRK1, () => CA.getCommissionAgreementStatusAction(U_AGA2))
+    const nB = await asSeat(BRK1, () => CA.sendCommissionAgreementAction({ targetUserId: U_AGA2, formId: id("f", 51), fieldValues: { split: "70" } }))
+    check("T55 NEGATIVE (the finding; RED AT BASE) — the office-1 broker reading an office-2 agent's agreement status and sending them an agreement: refused in words, ZERO contract_signatures writes",
+      refusedAs(sB, OFFICE_REFUSAL) && refusedAs(nB, OFFICE_REFUSAL) && touched(m, "contract_signatures") === 0, { sB, nB })
+    const sB1 = await asSeat(BRK1, () => CA.getCommissionAgreementStatusAction(U_AGA1)), sO = await asSeat(OWN, () => CA.getCommissionAgreementStatusAction(U_AGA2))
+    const sL = await asSeat(LEAD1, () => CA.getCommissionAgreementStatusAction(U_AGA1)), sL2 = await asSeat(LEAD1, () => CA.getCommissionAgreementStatusAction(U_AGA2))
+    check("T55 POSITIVE — the office-1 broker reads office 1's agent's status, the owner office 2's; team 1's lead reads their member's (the lead lane, unchanged); CONTROL: team 1's lead is refused team 2's agent (as at base)",
+      sB1?.ok === true && sO?.ok === true && sL?.ok === true && sL2?.ok === false, { sB1, sO, sL, sL2 })
+  }
+
+  section("§11 · T56 — one deal's concessions: a finance seat reads (and is offered to decide) them only for a deal inside its reach")
+  {
+    const CP = await load("app/actions/commission-policy/commission-policy.ts")
+    check("the concession doors load", !CP.__err, CP.__err)
+    const AD2 = id("f", 61), AD1 = id("f", 62)
+    const rows = () => seed("commission_adjustments", [AD2, AD1].map((aid, i) => ({ id: aid, brokerage_id: BA, transaction_id: i === 0 ? DA2 : DA1, adjustment_type: "discount", applies_to: "gross", direction: "credit", value_type: "flat", value: 615, approval_status: "requested", concession_agent_id: i === 0 ? AGA2 : AGA1, is_active: true, created_at: "2026-03-01T00:00:00.000Z" })))
+    const has = (r: any, x: string) => ((r?.concessions ?? []) as Row[]).some((c) => c.id === x)
+    fresh(); rows()
+    const lB = await asSeat(BRK1, () => CP.listAgentConcessionsAction(DA2))
+    check("T56 NEGATIVE (the finding; RED AT BASE) — the office-1 broker opening an office-2 deal's concessions is refused, and is not offered the decision", refusedAs(lB, /^forbidden$/) && !has(lB, AD2), lB)
+    const lB1 = await asSeat(BRK1, () => CP.listAgentConcessionsAction(DA1)), lO = await asSeat(OWN, () => CP.listAgentConcessionsAction(DA2)), lA = await asSeat(AG2, () => CP.listAgentConcessionsAction(DA2))
+    check("T56 POSITIVE — the office-1 broker reads and may decide office 1's deal's concession, the owner office 2's; the deal's own agent reads theirs and is not offered the decision",
+      lB1?.success === true && lB1.canDecide === true && has(lB1, AD1) && lO?.success === true && lO.canDecide === true && has(lO, AD2) && lA?.success === true && lA.canDecide === false && has(lA, AD2), { lB1, lO, lA })
+  }
+
+  section("§11 · T57 — the commission terms history: each agent's and team's agreed terms only inside the finance seat's reach")
+  {
+    const HI = await load("app/actions/commission-agreement-history.ts")
+    check("the terms history door loads", !HI.__err, HI.__err)
+    const rows = () => {
+      seed("agent_commission_profile_versions", [AGA1, AGA2].map((a, i) => ({ id: id("f", 71 + i), brokerage_id: BA, agent_id: a, effective_from: "2026-01-01", terms: { agent_split_percent: 70 + i }, recorded_at: "2026-01-01T00:00:00.000Z" })))
+      seed("team_commission_profiles", [TA1, TA2].map((t, i) => ({ id: id("f", 73 + i), brokerage_id: BA, team_id: t, effective_date: "2026-01-01", team_split_type: "percent", team_split_value: 10 + i, cap_amount: null, created_at: "2026-01-01T00:00:00.000Z" })))
+    }
+    const agentsOf = (r: any) => ((r?.agents ?? []) as Row[]).map((a) => String(a.agentId)), teamsOf = (r: any) => ((r?.teams ?? []) as Row[]).map((t) => String(t.teamId))
+    fresh(); rows()
+    const hB = await asSeat(BRK1, () => HI.listCommissionAgreementHistoryAction())
+    check("T57 NEGATIVE (the finding; RED AT BASE) — the office-1 broker's terms history holds no office-2 agent and no office-2 team",
+      hB?.ok === true && !agentsOf(hB).includes(AGA2) && !teamsOf(hB).includes(TA2), { a: agentsOf(hB), t: teamsOf(hB), hB: hB?.ok ? undefined : hB })
+    const hO = await asSeat(OWN, () => HI.listCommissionAgreementHistoryAction())
+    check("T57 POSITIVE — the owner's history holds both agents and both teams; the office-1 broker's holds office 1's agent and team",
+      hO?.ok === true && sameSet(agentsOf(hO), [AGA1, AGA2]) && sameSet(teamsOf(hO), [TA1, TA2]) && sameSet(agentsOf(hB), [AGA1]) && sameSet(teamsOf(hB), [TA1]), { o: [agentsOf(hO), teamsOf(hO)], b: [agentsOf(hB), teamsOf(hB)] })
+  }
+
+  section("§11 · T58 — an executed amendment to a listing agreement is recorded only for a listing inside the seat's reach")
+  {
+    const LA = await load("app/actions/seller-listing/listing-agreement-amendment.ts")
+    check("the listing-agreement amendment door loads", !LA.__err, LA.__err)
+    const LS1 = id("f", 81), LS2 = id("f", 82)
+    const rows = () => seed("listings", [{ id: LS1, brokerage_id: BA, agent_id: AGA1, status: "active" }, { id: LS2, brokerage_id: BA, agent_id: AGA2, status: "active" }])
+    const amend = (ls: string) => ({ listingId: ls, documentId: id("f", 83), executedOn: "2026-02-01", sellerRequestedMlsLiveDate: "2026-04-01" })
+    fresh(); rows(); const m = mark()
+    const aL = await asSeat(LEAD1, () => LA.recordListingAgreementAmendmentAction(amend(LS2)))
+    const aB = await asSeat(BRK1, () => LA.recordListingAgreementAmendmentAction(amend(LS2)))
+    check("T58 NEGATIVE (the finding; RED AT BASE) — team 1's lead and the office-1 broker amending a team-2 / office-2 seller's listing agreement: refused in words, ZERO contract-term writes",
+      refusedAs(aL, TEAM_REFUSAL) && refusedAs(aB, OFFICE_REFUSAL) && touched(m, "contract_term_versions") === 0, { aL, aB })
+    const aL2 = await asSeat(LEAD2, () => LA.recordListingAgreementAmendmentAction(amend(LS2))), aA = await asSeat(AG2, () => LA.recordListingAgreementAmendmentAction(amend(LS2)))
+    const aO = await asSeat(OWN, () => LA.recordListingAgreementAmendmentAction(amend(LS2))), aA1 = await asSeat(AG1, () => LA.recordListingAgreementAmendmentAction(amend(LS2)))
+    check("T58 POSITIVE — team 2's lead, the listing's own agent and the owner pass the reach (the fixture holds no executed agreement, so the amendment's own rule refuses next — SIMULATED); CONTROL: another agent is refused (as at base)",
+      gatePassed(aL2) && gatePassed(aA) && gatePassed(aO) && refusedAs(aA1, /Only the listing's agent/), { aL2, aA, aO, aA1 })
+  }
+
+  {
+    check("no fetch was attempted by any door (no provider, no network)", G.__A1.fetches === 0, G.__A1.fetches)
+  }
+
+  console.log(`\n${passed} passed, ${failed} failed`)
+  if (failed) console.log(`WAVE159_A1_FAIL — ${fails.slice(0, 12).join(" | ")}`)
+  else console.log("WAVE159_A1_PASS")
+  console.log(`BLIND SPOTS: in-memory database (no row security, CHECK, FK or generated column) — SIMULATED; the kernel-event emitter, the
+  notification engine and lib/teams/team-scope are stubs; a positive control on a door with a long tail (payout release gate, posted-
+  correction rules) proves the seat PASSES the reach gate, not that the whole door succeeds — T24 and T25 show two that land; the
+  summary's office tag is the reach rule's (the person's office, then the agents row's) and earnings rows are placed by their agent's
+  CURRENT office, not the office of record stamped on each split; mixed-office lines are judged by the line's agent (or, for a team's
+  own line, its team); the email recipient circle is the tenant's finance tier and compliance officer by users.user_type (an external
+  accountant is OWNER-HELD); a finance seat's receipt queue is filtered from the newest 500 receipts in review (a tenant with more
+  waiting shows an office broker only those of theirs among the 500); vendor invoices carry no office column, so a charge is judged
+  by its recorded raiser (user, then team) and a bill by its deal's agent, and an invoice naming neither is the tenant owner's; the
+  vendor earnings summary goes to the whole commerce tier tenant-wide (a vendor serves the tenant, not an office — OWNER-HELD), and a
+  refusal there still renders as zeros (its result type carries no error); the partners' meeting, the board packet and the money
+  reels go to the finance tier whose reach is the WHOLE tenant — a multi-office tenant with no recorded tenant leadership grant now
+  notifies nobody (fail closed; the owner's grant is the fix, not a wider list), and the roster read is capped at 50 seats; the board
+  packet's PDF, its storage and the reel queue run on a storage stub; the document door's legacy-URL lookup is answered with the
+  in-memory .ilike (the fake has no case-sensitive .like); the billing page is judged by its source, not rendered; §10 drives the
+  agreement, concession, client-fee and term-change WRITERS with the session actor shape (their action doors' session resolution is
+  not re-driven); the fee amendment and the term-change decision positives prove the reach PASSES, not that the whole door lands;
+  a deal whose agents sit in two offices is reachable from either office; §11 drives the action doors through their real session
+  resolvers, but the buyer's-agreement send positive stops at "no email on file" (the fake does not project the buyer embed —
+  SIMULATED, no provider is reached either way), the settlement RECORD door shares the view's and the reversal's reach and is not
+  driven itself, the listing-amendment and closing positives prove the reach PASSES (the fixture's next rule refuses), and the fake
+  applies no !inner embed semantics; the import budget was not re-measured after §11 (every new import names a module already in
+  the union); no live readback.`)
+  process.exit(failed ? 1 : 0)
+}
+main().catch((e) => { console.error(e); process.exit(1) })

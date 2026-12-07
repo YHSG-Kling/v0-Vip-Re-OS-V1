@@ -37,6 +37,8 @@ import {
   correctCommissionDistribution,
   voidCommissionDistribution,
   approveResidualEntry,
+  assertBooksReach,
+  resolveBooksListScope,
   type CreateCommissionRecordInput,
   type FinancialActorContext,
   type LoadAgentFinancialSummaryInput,
@@ -167,6 +169,14 @@ async function authorizeAgentScope(
   const isBrokerLevel = isBrokerageFinanceAdmin({ user_type: ctx.userType, is_tenant_principal: ctx.isTenantPrincipal })
   if (!isSelf && !isBrokerLevel) {
     return { ok: false, error: "Forbidden — you may only view your own financials" }
+  }
+  // WAVE 159 (lane 159A1 — reach audit rows 4–6, Q33): the finance roster is a list of user types, not a reach. Another
+  // agent's money is read only when that agent is inside this seat's reach — the tenant owner tenant-wide, an office broker
+  // their offices (assertBooksReach, the one reach rule; an agents id outside the session tenant refuses there).
+  if (!isSelf) {
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const reach = await assertBooksReach(createServiceClient(), ctx, { agentId }, "agent's financials")
+    if (!reach.ok) return { ok: false, error: reach.error }
   }
 
   const supabase = await createClient()
@@ -515,11 +525,15 @@ export async function loadCommissionDisputesAction() {
       return { success: false as const, error: "forbidden" }
     }
     const { createServiceClient } = await import("@/lib/supabase/service")
+    const { applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
     const svc = createServiceClient()
-    const { data, error } = await svc
+    // WAVE 159 (lane 159A1 — reach audit row 14, Q33): the queue is the seat's reach of the books — an office broker resolves
+    // their offices' disputes, the tenant owner every office's — never every dispute of the tenant by user type alone.
+    const reach = await resolveBooksListScope(svc, ctx)
+    if (!reach.ok) return { success: false as const, error: reach.error }
+    const { data, error } = await applyAgentWorkListScope(svc
       .from("agent_commissions")
-      .select("id, agent_id, transaction_id, gross_commission, agent_commission, agent_split_percent, status, dispute_reason, disputed_at, disputed_by")
-      .eq("brokerage_id", ctx.brokerageId)
+      .select("id, agent_id, transaction_id, gross_commission, agent_commission, agent_split_percent, status, dispute_reason, disputed_at, disputed_by"), reach.scope, { agent: "agent_id" })
       .eq("status", "disputed")
       .order("disputed_at", { ascending: true })
       .limit(100)
@@ -547,6 +561,13 @@ export async function recordCommissionDepositReceivedAction(
     const { createServiceClient } = await import("@/lib/supabase/service")
     const { recordCommissionDepositReceived } = await import("@/lib/commission/reconcile-tracking")
     const svc = createServiceClient()
+    // WAVE 159 (lane 159A1 — reach audit row 15, Q33): the deal must be this tenant's, and its agent inside this seat's reach
+    // (the primary agent — the placement the deal desk and loadDealWorkAccess use), before the ledger is stamped.
+    const { data: deal, error: dealErr } = await svc.from("transactions").select("id, agent_id").eq("id", input.transactionId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    if (dealErr) return { success: false as const, error: "The deal could not be read — nothing was recorded." }
+    if (!deal) return { success: false as const, error: "That deal is not in your brokerage." }
+    const reach = await assertBooksReach(svc, ctx, { pinned: true, agentId: (deal as { agent_id?: string | null }).agent_id ?? null }, "deal")
+    if (!reach.ok) return { success: false as const, error: reach.error }
     const res = await recordCommissionDepositReceived(svc, {
       transactionId: input.transactionId,
       brokerageId: ctx.brokerageId,

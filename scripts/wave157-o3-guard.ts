@@ -88,11 +88,14 @@ function seedWorld(): MemClient {
       { id: MS_X, transaction_id: TX_X, brokerage_id: B2, milestone_name: "appraisal_deadline", title: "Appraisal", target_date: isoDays(-2), status: "pending" },
     ],
     cost_breakdown_tracking: [],
+    // WAVE 159 (lane 159A3): email_campaigns.agent_id and newsletter_subscribers.agent_id are agents.id (scripts/schema-fk-map.ts);
+    // these rows held users.id — rows the live FK refuses (23503) — which is how sendEmailCampaign's agents-vs-users comparison
+    // passed here. The ids are now the agents rows; every assertion below is unchanged.
     email_campaigns: [
-      { id: EC_A, brokerage_id: B1, agent_id: U_AGENT, created_by: U_AGENT, status: "draft", campaign_name: "Spring", subject_line: "Hello", content: "<p>Hi</p>" },
-      { id: EC_B, brokerage_id: B1, agent_id: U_AGENT2, created_by: U_AGENT2, status: "draft", campaign_name: "Ben's", subject_line: "Hi", content: "<p>Hi</p>" },
-      { id: EC_SENT, brokerage_id: B1, agent_id: U_AGENT, created_by: U_AGENT, status: "sent", campaign_name: "Old", subject_line: "Old", content: "<p>Old</p>" },
-      { id: EC_X, brokerage_id: B2, agent_id: U_X, created_by: U_X, status: "draft", campaign_name: "Theirs", subject_line: "X", content: "<p>X</p>" },
+      { id: EC_A, brokerage_id: B1, agent_id: AG_A, created_by: U_AGENT, status: "draft", campaign_name: "Spring", subject_line: "Hello", content: "<p>Hi</p>" },
+      { id: EC_B, brokerage_id: B1, agent_id: AG_B, created_by: U_AGENT2, status: "draft", campaign_name: "Ben's", subject_line: "Hi", content: "<p>Hi</p>" },
+      { id: EC_SENT, brokerage_id: B1, agent_id: AG_A, created_by: U_AGENT, status: "sent", campaign_name: "Old", subject_line: "Old", content: "<p>Old</p>" },
+      { id: EC_X, brokerage_id: B2, agent_id: AG_X, created_by: U_X, status: "draft", campaign_name: "Theirs", subject_line: "X", content: "<p>X</p>" },
     ],
     vendors: [{ id: V1, brokerage_id: B1, name: "Fixture Photo", email: "vendor@example.test", invited_by_user_id: U_AGENT, invited_by_team_id: null }],
     vendor_invoices: [
@@ -108,7 +111,7 @@ function seedWorld(): MemClient {
       { id: u("6", 9), brokerage_id: B1, contact_id: C_X, agent_id: AG_A, status: "sent", sent_date: isoDays(-1).slice(0, 10), scheduled_date: isoDays(-1).slice(0, 10), engagement_data: {} },
     ],
     // Each campaign agent's subscriber list (the sender's broadcast path): two recipients per campaign.
-    newsletter_subscribers: [U_AGENT, U_AGENT2].flatMap((a, i) => [1, 2].map((n) => ({ id: u("3", 10 * (i + 1) + n), brokerage_id: B1, agent_id: a, email: `sub${i}${n}@example.org`, contact_id: null, status: "subscribed" }))),
+    newsletter_subscribers: [AG_A, AG_B].flatMap((a, i) => [1, 2].map((n) => ({ id: u("3", 10 * (i + 1) + n), brokerage_id: B1, agent_id: a, email: `sub${i}${n}@example.org`, contact_id: null, status: "subscribed" }))),
     email_sends: [], newsletter_sends: [], contact_segments: [],
     client_engagement_scores: [], referrals: [], contact_notes: [], calendar_events: [], agent_action_ledger: [], activities: [],
     lifecycle_events: [], listing_stage_history: [], automation_errors: [], notifications: [], timeline_entries: [], transaction_timeline: [],

@@ -2,8 +2,8 @@ import { createServiceClient } from "@/lib/supabase/service"
 import type { UserRole } from "@/lib/security"
 // Imported from the defining modules, not the barrel (wave 144, lane 144Z — test:proxy-graph-budget: the barrel pulls every
 // sibling module into app/crm/page.tsx's graph; the same symbols, nothing else).
-import { toCanonicalRoleOrDefault } from "@/lib/security/types"
-import { stageTransitionTier } from "@/lib/auth/resolve-user-role"
+import { toCanonicalRoleOrDefault, toCanonicalRole } from "@/lib/security/types"
+import { stageTransitionTier, TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 
 export type { UserRole }
 
@@ -28,6 +28,8 @@ function resolveRole(ctx: RoleContext): UserRole {
 export type DealDeskRefusal =
   | "role_none" | "no_transaction" | "no_session_tenant" | "deal_unreadable" | "deal_not_found"
   | "no_assigned_agent" | "agent_unreadable" | "team_unreadable" | "not_your_deal"
+  // wave 159 (lane 159A0): an office admin whose office scope does not hold the deal, or whose scope could not be read.
+  | "outside_office" | "office_unreadable"
 
 export type DealDeskDecision =
   | { allowed: true; tier: "brokerage" | "deal"; via: "seat" | "own_deal" | "led_team" }
@@ -55,6 +57,17 @@ export type DealDeskDecision =
  *                 own deals and the deals of the team they LEAD (teams.team_lead_id).
  *   refused     — every other seat (vendor, contact, isa, support, system) and a missing user_type. FAILS CLOSED.
  *
+ * WAVE 159 (lane 159A0 — the office-aware desk; audit rule 3, report Q33 (c): "the rule that asks the office, everywhere").
+ * The "brokerage" tier admitted every broker, admin, broker admin and broker owner on every deal of the tenant, while
+ * lib/auth/deal-work-ownership.ts loadDealWorkAccess (lane 158A) asks their office scope — so an office-1 broker worked an
+ * office-2 deal through the ~45 doors that ask this desk. The roster's office admins are now judged by the ONE reach rule,
+ * lib/auth/agent-work-oversight.ts assertOverseesAgentWork({ agentId }), against the deal's primary agent (agent_id, else the
+ * first side — the agent loadDealWorkAccess places the deal by): a tenant leadership grant (the tenant owner) or a tenant with
+ * fewer than two active offices stays tenant-wide; otherwise the deal must sit in an office / team their recorded grant names.
+ * Outside it, they may still work it as its agent or as its agent's team lead (the deal tier below); a scope that cannot be
+ * read REFUSES. Kept tenant-wide, as loadDealWorkAccess keeps them: the compliance officer (the reviewer of the whole tenant)
+ * and the coordinator (loadDealWorkAccess's assisting_tc). The signature is unchanged — no caller is edited.
+ *
  * Every read is error-checked and a refused read REFUSES (§3/§4). Runs on the service client AFTER the session is known.
  */
 export async function decideDealDesk(context: RoleContext): Promise<DealDeskDecision> {
@@ -74,12 +87,31 @@ export async function decideDealDesk(context: RoleContext): Promise<DealDeskDeci
   if (txError) return no("deal_unreadable", `Could not read the transaction: ${txError.message}`)
   if (!transaction) return no("deal_not_found", "Transaction not found in your brokerage")
 
-  if (tier === "brokerage") return { allowed: true, tier, via: "seat" }
-
-  // "deal" tier — own deal first (agents.id via agents.user_id, never users.id).
   const t = transaction as { agent_id: string | null; buyer_agent_id: string | null; seller_agent_id: string | null }
   const dealAgentIds = agentsOnDeal(t)
-  if (dealAgentIds.length === 0) return no("no_assigned_agent", "This transaction has no assigned agent — a broker or coordinator works it")
+
+  // "brokerage" tier — the coordinator tenant-wide; the roster's seats through the ONE reach rule (office-aware, wave 159).
+  let outsideOffice: string | null = null
+  if (tier === "brokerage") {
+    const raw = String(context.role ?? "").trim().toLowerCase()
+    const canonical = toCanonicalRole(raw)
+    if (canonical === "tc") return { allowed: true, tier, via: "seat" }
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const seat = TENANT_ADMIN_USER_TYPES.has(raw) ? raw : (canonical ?? raw)
+    const viewer = { userId: context.userId, brokerageId: context.brokerageId, userType: seat }
+    let reach = await assertOverseesAgentWork(supabase, viewer, { agentId: t.agent_id ?? dealAgentIds[0] ?? null }, "deal")
+    // The deal itself is pinned to the session tenant above; an agent row outside it places the deal in NO office (as
+    // loadDealWorkAccess's resolveRecordOffice does) — judged as a deal with no agent, never as another tenant's agent.
+    if (!reach.ok && reach.ownerOutsideTenant) reach = await assertOverseesAgentWork(supabase, viewer, { agentId: null }, "deal")
+    if (reach.ok) return { allowed: true, tier, via: "seat" }
+    if (reach.unreadable) return no("office_unreadable", reach.error)
+    outsideOffice = reach.error
+  }
+
+  // "deal" tier — own deal first (agents.id via agents.user_id, never users.id).
+  if (dealAgentIds.length === 0) {
+    return outsideOffice ? no("outside_office", outsideOffice) : no("no_assigned_agent", "This transaction has no assigned agent — a broker or coordinator works it")
+  }
   const { data: ownAgents, error: agentError } = await supabase
     .from('agents')
     .select('id')
@@ -87,7 +119,7 @@ export async function decideDealDesk(context: RoleContext): Promise<DealDeskDeci
     .eq('brokerage_id', context.brokerageId)
   if (agentError) return no("agent_unreadable", `Could not resolve your agent record: ${agentError.message}`)
   const own = new Set(((ownAgents ?? []) as Array<{ id: string }>).map((a) => a.id))
-  if (dealAgentIds.some((id) => own.has(id))) return { allowed: true, tier, via: "own_deal" }
+  if (dealAgentIds.some((id) => own.has(id))) return { allowed: true, tier: "deal", via: "own_deal" }
 
   // Team deal — the team the caller LEADS (teams.team_lead_id), resolved by the
   // one team-scope survivor. A refused read refuses. (Imported lazily: that
@@ -98,8 +130,9 @@ export async function decideDealDesk(context: RoleContext): Promise<DealDeskDeci
     const led = await leadsAgentsTeam(supabase, context.userId, agentId)
     if (!led.ok) return no("team_unreadable", led.error)
     if (!led.ledTeamId) break // leads no team: no later agent can match
-    if (led.leads) return { allowed: true, tier, via: "led_team" }
+    if (led.leads) return { allowed: true, tier: "deal", via: "led_team" }
   }
+  if (outsideOffice) return no("outside_office", outsideOffice)
   return no("not_your_deal", "Not your deal — you can work on your own transactions and your team's")
 }
 

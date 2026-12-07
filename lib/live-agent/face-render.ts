@@ -46,6 +46,8 @@ import {
   SIMLI_DEFAULT_MAX_IDLE_TIME_S,
 } from "@/lib/providers/simli/client"
 import { SIMLI_USD_PER_STREAMING_MINUTE } from "@/lib/video/realism-profile"
+import type { StartLiveAgentSessionParams } from "@/lib/did/live-session-metering"
+import type { LogMediaUsageParams } from "@/lib/usage/log-media-usage"
 
 /** The two face-render providers this OS supports live. Structurally
  *  identical to lib/video/realism-profile.ts's StreamingFaceProvider (that
@@ -208,6 +210,11 @@ export const simliFaceRenderAdapter: FaceRenderAdapter = {
     if (face.created) {
       return { ok: false, provider: "simli", error: "Simli face enqueued for this agent; it is still generating — text chat for this session" }
     }
+    // Wave 159 (159M): a CACHED face is minted on only when Simli says it is built — a face still building (or whose
+    // readiness could not be read) gives the browser a startup_error, so this session is text chat instead.
+    if (!face.ready) {
+      return { ok: false, provider: "simli", error: "Simli face for this agent is not built yet (or its readiness could not be read) — text chat for this session" }
+    }
 
     const token = await mintSimliSessionToken({
       faceId: face.faceId,
@@ -223,6 +230,72 @@ export const simliFaceRenderAdapter: FaceRenderAdapter = {
       payload: { sessionToken: token.sessionToken, faceId: face.faceId },
     }
   },
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// THE FAIL-OVER DOOR (wave 159, lane 159M) — what BOTH session doors do once D-ID has failed, at EITHER of its two steps.
+//
+// WHY SIMLI NEVER CAME UP: the doors tried Simli only when ensureDIDAgent failed. ensureDIDAgent answers a returning agent
+// from the cached did_agent_id WITHOUT calling D-ID (lib/did/agents.ts — cache hit per twin / per agent), so in a D-ID
+// outage, or with the D-ID account out of credit, the step that fails is issueClientKey — and that branch returned 502
+// straight to text chat. Every agent who had ever had a live D-ID session could never reach the backup. The doors now
+// call this door from both D-ID failure branches.
+//
+// What it adds over the old inline branch, each a defect the old branch had:
+//   · the metering row is REQUIRED — the Simli turn relay and the TTS leg resolve everything off live_agent_sessions by
+//     id, so a face handed out with liveSessionId null was a face that could never answer; it is refused instead and the
+//     door falls to text chat;
+//   · the session is COUNTED on live_avatar_sessions (the per-tenant abuse hard-cap the D-ID leg already books) — a Simli
+//     session was uncounted, so a tenant at its cap kept opening backup sessions.
+// The metering writers are passed in by the doors (they already import them) so this module's import graph — which the
+// settings card reaches through lib/settings/brokerage-settings-columns.ts — does not grow.
+// ─────────────────────────────────────────────────────────────────────────
+
+export interface SimliFailoverInput {
+  providerOrder: readonly FaceRenderProvider[]
+  brokerageId: string
+  agentId: string
+  contactId: string | null
+  surface: "site" | "widget" | "portal"
+  twinId?: string | null
+  agentName: string
+  /** Which D-ID step failed — recorded on the session-count row. */
+  didFailedAt: "agent" | "client_key"
+  /** usage_events.feature — the SAME value the door's D-ID success path books. */
+  feature: "portal_widget" | "embed_widget"
+}
+
+export interface SimliFailoverDeps {
+  startLiveAgentSession: (p: StartLiveAgentSessionParams) => Promise<{ ok: true; id: string } | { ok: false; error: string }>
+  logMediaUsage: (p: LogMediaUsageParams) => Promise<void>
+}
+
+export type SimliFailoverResult =
+  | { ok: true; sessionToken: string; faceId: string; liveSessionId: string }
+  | { ok: false; reason: "not_in_provider_order" | "not_configured" | "refused" | "metering_row_refused"; error: string }
+
+export async function openSimliFailover(
+  adapter: FaceRenderAdapter,
+  input: SimliFailoverInput,
+  deps: SimliFailoverDeps,
+): Promise<SimliFailoverResult> {
+  if (!input.providerOrder.includes("simli")) return { ok: false, reason: "not_in_provider_order", error: "this brokerage has the lightweight live face turned off" }
+  if (!adapter.isConfigured()) return { ok: false, reason: "not_configured", error: "SIMLI_API_KEY is not configured" }
+  const started = await adapter.startSession({ agentId: input.agentId, twinId: input.twinId ?? null, agentName: input.agentName })
+  if (!started.ok) return { ok: false, reason: "refused", error: started.error }
+  const sessionToken = typeof started.payload.sessionToken === "string" ? started.payload.sessionToken : ""
+  const faceId = typeof started.payload.faceId === "string" ? started.payload.faceId : ""
+  if (!sessionToken || !faceId) return { ok: false, reason: "refused", error: "Simli returned no session token or face id" }
+  const row = await deps.startLiveAgentSession({
+    brokerageId: input.brokerageId, agentId: input.agentId, contactId: input.contactId, surface: input.surface, provider: "simli",
+  }).catch((e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }))
+  if (!row.ok) return { ok: false, reason: "metering_row_refused", error: `the live session row was not opened (${row.error}) — a face with no session row cannot answer` }
+  await deps.logMediaUsage({
+    brokerageId: input.brokerageId, metric: "live_avatar_sessions", quantity: 1, agentId: input.agentId,
+    contactId: input.contactId, sessionRef: row.id, feature: input.feature,
+    metadata: { init_success: true, provider: "simli", fail_over_from: "did", did_failed_at: input.didFailedAt },
+  }).catch(() => {})
+  return { ok: true, sessionToken, faceId, liveSessionId: row.id }
 }
 
 // TOMBSTONE (wave 62 integration): a `FACE_RENDER_ADAPTERS` provider→adapter

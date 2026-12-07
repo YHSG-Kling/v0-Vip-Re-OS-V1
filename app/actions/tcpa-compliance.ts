@@ -37,16 +37,17 @@ import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 const COMPLIANCE_ROLES = TENANT_ADMIN_USER_TYPES
 
 async function requireComplianceActor(): Promise<
-  { userId: string; brokerageId: string; brokerageName: string } | { error: string }
+  { userId: string; brokerageId: string; brokerageName: string; userType: string } | { error: string }
 > {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { error: "Not authenticated" }
-  const { data: profile } = await supabase
+  const { data: profile, error: profileError } = await supabase
     .from("users")
     .select("user_type, brokerage_id")
     .eq("id", user.id)
     .maybeSingle()
+  if (profileError) return { error: "Your account could not be verified — nothing was recorded. Try again in a moment." }
   if (!profile?.brokerage_id) return { error: "No brokerage in scope" }
   if (!COMPLIANCE_ROLES.has(String(profile.user_type ?? "").toLowerCase())) return { error: "Forbidden" }
   const { data: brk } = await supabase
@@ -54,7 +55,7 @@ async function requireComplianceActor(): Promise<
     .select("name")
     .eq("id", profile.brokerage_id)
     .maybeSingle()
-  return { userId: user.id, brokerageId: profile.brokerage_id, brokerageName: brk?.name ?? "our brokerage" }
+  return { userId: user.id, brokerageId: profile.brokerage_id, brokerageName: brk?.name ?? "our brokerage", userType: String(profile.user_type ?? "").toLowerCase() }
 }
 
 /**
@@ -74,13 +75,22 @@ export async function recordContactConsentAction(input: {
 
   // Tenant boundary: the contact must belong to the caller's brokerage.
   const svc = createServiceClient()
-  const { data: contact } = await svc
+  const { data: contact, error: contactError } = await svc
     .from("contacts")
-    .select("id, brokerage_id")
+    .select("id, brokerage_id, agent_id")
     .eq("id", input.contactId)
+    .eq("brokerage_id", actor.brokerageId)
     .maybeSingle()
+  if (contactError) return { success: false, error: "The contact could not be read — nothing was recorded. Try again in a moment." }
   if (!contact || contact.brokerage_id !== actor.brokerageId) {
     return { success: false, error: "Contact not found in this brokerage" }
+  }
+  // Wave 159 lane A2: a roster seat is not tenant-wide reach. The ONE oversight rule over the contact's agent (office-aware
+  // for a broker, team-bound for a team lead; the owner and the compliance officer tenant-wide), before the consent write.
+  {
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOverseesAgentWork(svc, { userId: actor.userId, brokerageId: actor.brokerageId, userType: actor.userType }, { agentId: (contact as { agent_id?: string | null }).agent_id ?? null }, "contact")
+    if (!reach.ok) return { success: false, error: reach.error }
   }
 
   const baseText = buildConsentText(actor.brokerageName)

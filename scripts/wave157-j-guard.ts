@@ -588,18 +588,22 @@ async function sectionE() {
   const sender = await load("lib/marketing/email-campaign-sender.ts")
   const ti = await load("lib/content-intel/topic-intelligence.ts")
   if (!sender?.sendCampaignNow || !ti?.buildTerritoryIntelligenceBrief) { check("W157-35 [ABSENT AT BASE] the newsletter sender and 157K's delivered-asset brief", false); return }
-  const NB = randomUUID(), NU = randomUUID(), CS = randomUUID(), CD = randomUUID(), K1 = randomUUID(), K2 = randomUUID(), VP = randomUUID(), VD = randomUUID()
+  // agent_id on a campaign / subscriber is an AGENTS id (FK → agents), never the users id — the disjoint id spaces of CLAUDE.md §3.
+  // This fixture used to put Ann's users id there, which the live FK refuses and which only "worked" because the sender read
+  // users by the agents id (159E2 follow-up). NA is Ann's agents row; created_by stays her users id.
+  const NB = randomUUID(), NU = randomUUID(), NA = randomUUID(), CS = randomUUID(), CD = randomUUID(), K1 = randomUUID(), K2 = randomUUID(), VP = randomUUID(), VD = randomUUID()
   const NOWD = new Date(RUN)
   const nm = bind(memSupabase({
     brokerages: [{ id: NB, name: "Harbor Realty", status: "active", plan_tier: "brokerage" }],
     users: [usr(NU, NB, "agent", "Ann", { email: "ann@harbor.example.test" })],
+    agents: [{ id: NA, user_id: NU, brokerage_id: NB }],
     email_campaigns: [
-      { id: CS, brokerage_id: NB, agent_id: NU, created_by: NU, subject_line: "Your May market update", content: "<p>Inventory rose this month across the county.</p>", template_id: null, status: "draft", audience_segment_id: null },
-      { id: CD, brokerage_id: NB, agent_id: NU, created_by: NU, subject_line: "Draft — not sent", content: "<p>Draft copy.</p>", template_id: null, status: "draft", audience_segment_id: null },
+      { id: CS, brokerage_id: NB, agent_id: NA, created_by: NU, subject_line: "Your May market update", content: "<p>Inventory rose this month across the county.</p>", template_id: null, status: "draft", audience_segment_id: null },
+      { id: CD, brokerage_id: NB, agent_id: NA, created_by: NU, subject_line: "Draft — not sent", content: "<p>Draft copy.</p>", template_id: null, status: "draft", audience_segment_id: null },
     ],
     newsletter_subscribers: [
-      { id: randomUUID(), brokerage_id: NB, agent_id: NU, email: "k1@example.test", contact_id: K1, status: "subscribed" },
-      { id: randomUUID(), brokerage_id: NB, agent_id: NU, email: "k2@example.test", contact_id: K2, status: "subscribed" },
+      { id: randomUUID(), brokerage_id: NB, agent_id: NA, email: "k1@example.test", contact_id: K1, status: "subscribed" },
+      { id: randomUUID(), brokerage_id: NB, agent_id: NA, email: "k2@example.test", contact_id: K2, status: "subscribed" },
     ],
     email_sends: [], newsletter_sends: [], contacts: [{ id: K1, brokerage_id: NB, email: "k1@example.test" }, { id: K2, brokerage_id: NB, email: "k2@example.test" }],
     social_posts: [

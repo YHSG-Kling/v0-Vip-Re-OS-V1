@@ -43,13 +43,14 @@ import { fileURLToPath } from "node:url"
 import { stripComments, blankStrings } from "./strip-comments"
 import {
   CINEMA_EASING, CINEMA_LOOKS, CINEMA_MOTION_BLUR, MAX_GRADE_DEPARTURE, cinemaCutPoints, cinemaFinishFor, cinemaFrame, cinemaMotionBlurFor,
-  cinemaMusicFades, cinemaTypeScale, dipOpacityAt, easeInOut, edgeFadeFrames, gradeFilter, isStillFinish,
+  cinemaTypeScale, dipOpacityAt, easeInOut, edgeFadeFrames, gradeFilter, isStillFinish,
 } from "../lib/video/cinema-finish"
 import { finishForVideo } from "../lib/video/finish-spec"
 import { compositionBookends, compositionPurposes } from "../lib/video/duration-model"
 import { COMPOSITION_TREATMENTS, safeInsets, type BodyVisualPlan } from "../lib/video/body-visual-model"
 import {
   MASTER_LOUDNESS, buildMasterLoudnessStage, buildMusicDuckFilterGraph, buildMusicMixFilterGraph, withMasterLoudness,
+  cinemaMusicFades, // wave 159 (159P): moved from lib/video/cinema-finish.ts to the audio master's file — same function
 } from "../lib/remotion/music-filter-graph"
 import { BROADCAST_CHANNELS, BROADCAST_PLATFORMS } from "../lib/campaigns/channels"
 import { isRepurposableVideo } from "../lib/video/repurpose-planner"

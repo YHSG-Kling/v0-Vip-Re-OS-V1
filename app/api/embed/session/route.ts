@@ -20,6 +20,8 @@ import { checkUsageCap } from "@/lib/usage/check-cap"
 import { logMediaUsage } from "@/lib/usage/log-media-usage"
 import { startLiveAgentSession, recordLiveAgentInitFailure, type LiveAgentSurface } from "@/lib/did/live-session-metering"
 import { resolveFaceRenderProvider, simliFaceRenderAdapter } from "@/lib/live-agent/face-render"
+import { openSimliFailover } from "@/lib/live-agent/face-render"
+import { endLiveAgentSession } from "@/lib/did/live-session-metering"
 
 export const runtime = "nodejs"
 
@@ -181,6 +183,52 @@ export async function POST(request: NextRequest) {
   // ── Ensure D-ID Agent + issue client key ────────────────────────────────
   // WALL-CLOCK + OUTCOME (wave 60 §3.2) — same instrumentation as the portal
   // session route, so both live-agent doors feed the same measurement.
+  // ── THE SIMLI FAIL-OVER (wave 62; wave 159 — lib/live-agent/face-render.ts openSimliFailover) ─────────────────────────
+  // Same posture as the portal door: reached ONLY from the two D-ID failure branches below; a Simli refusal returns null and
+  // the caller's EXISTING 502+fallback stands (EmbedTextFallback, the pre-wave-62 text fail-over every embed has).
+  const trySimli = async (providerOrder: Awaited<ReturnType<typeof resolveFaceRenderProvider>>, didFailedAt: "agent" | "client_key") => {
+    const simliResult = await openSimliFailover(simliFaceRenderAdapter, {
+      providerOrder, brokerageId: widget.brokerage_id, agentId: twin.agent_id, contactId: null, surface,
+      twinId, agentName: twin.label ?? "Agent", didFailedAt, feature: "embed_widget",
+    }, { startLiveAgentSession: (p) => startLiveAgentSession(p, supabase), logMediaUsage })
+    if (!simliResult.ok) {
+      if (simliResult.reason !== "not_in_provider_order") console.warn("[embed/session] Simli fail-over also refused:", simliResult.error)
+      return null
+    }
+    // SAME embed_sessions ROW the D-ID success path below creates — an anonymous visitor's `[[CTX:embedSessionId=...]]`
+    // context handle (app/api/live-agent/simli-turn reads it the same way custom-llm reads the D-ID widget's marker) and the
+    // lead-capture link target. REQUIRED on this leg (wave 159): with no contact yet, the turn relay has no other context
+    // handle, so a face handed out without this row could never answer — the session row is closed (0 seconds) and the
+    // visitor gets the text chat instead.
+    const { data: simliSessionRow, error: simliSessionErr } = await supabase
+      .from("embed_sessions")
+      .insert({
+        embed_widget_id: widget.id,
+        brokerage_id: widget.brokerage_id,
+        visitor_id: body.visitorId,
+        origin: body.origin ?? null,
+        referrer: body.referrer ?? null,
+        metadata: { page_url: body.pageUrl ?? null, face_render_provider: "simli" },
+        user_agent: request.headers.get("user-agent") ?? null,
+        did_session_ref: simliResult.faceId,
+      })
+      .select("id")
+      .single()
+    if (simliSessionErr || !simliSessionRow?.id) {
+      console.error(`[embed-session] live-agent session row NOT created: ${simliSessionErr?.message ?? "no row returned"} — Simli face withheld`)
+      await endLiveAgentSession(simliResult.liveSessionId, 0, supabase).catch(() => null)
+      return null
+    }
+    return NextResponse.json({
+      provider: "simli" as const,
+      sessionToken: simliResult.sessionToken,
+      faceId: simliResult.faceId,
+      sessionId: simliSessionRow.id,
+      liveSessionId: simliResult.liveSessionId,
+      fallback,
+    })
+  }
+
   const initStartedAt = Date.now()
   const ensured = await ensureDIDAgent({
     agentId: twin.agent_id,
@@ -201,54 +249,11 @@ export async function POST(request: NextRequest) {
     // reached when D-ID's init genuinely failed above; a Simli refusal falls
     // straight through to the EXISTING 502+fallback below, which is the
     // pre-wave-62 text fail-over (EmbedTextFallback) every embed already has.
+    // Wave 159 (159M): the same fail-over door also runs when issueClientKey fails below (lib/live-agent/face-render.ts
+    // openSimliFailover — a returning agent's D-ID outage lands on the client-key step, not here).
     const providerOrder = await resolveFaceRenderProvider({ brokerageId: widget.brokerage_id })
-    if (providerOrder.includes("simli") && simliFaceRenderAdapter.isConfigured()) {
-      const simliResult = await simliFaceRenderAdapter.startSession({
-        agentId: twin.agent_id,
-        twinId,
-        agentName: twin.label ?? "Agent",
-      })
-      if (simliResult.ok) {
-        const simliLiveSession = await startLiveAgentSession({
-          brokerageId: widget.brokerage_id,
-          agentId: twin.agent_id,
-          contactId: null,
-          surface,
-          provider: "simli",
-        }, supabase).catch((e) => { console.warn("[embed/session] simli live_agent_sessions insert threw", e); return { ok: false as const, error: String(e) } })
-
-        // SAME embed_sessions ROW the D-ID success path below creates — an
-        // anonymous visitor's `[[CTX:embedSessionId=...]]` context handle
-        // (app/api/live-agent/simli-turn reads it the same way custom-llm
-        // reads the D-ID widget's marker) and the lead-capture link target.
-        const { data: simliSessionRow, error: simliSessionErr } = await supabase
-          .from("embed_sessions")
-          .insert({
-            embed_widget_id: widget.id,
-            brokerage_id: widget.brokerage_id,
-            visitor_id: body.visitorId,
-            origin: body.origin ?? null,
-            referrer: body.referrer ?? null,
-            metadata: { page_url: body.pageUrl ?? null, face_render_provider: "simli" },
-            user_agent: request.headers.get("user-agent") ?? null,
-            did_session_ref: simliResult.payload.faceId ?? null,
-          })
-          .select("id")
-          .single()
-        if (simliSessionErr) console.error(`[embed-session] live-agent session row NOT created: ${simliSessionErr.message}`)
-
-        return NextResponse.json({
-          provider: "simli" as const,
-          sessionToken: simliResult.payload.sessionToken,
-          faceId: simliResult.payload.faceId,
-          sessionId: simliSessionRow?.id ?? null,
-          liveSessionId: simliLiveSession.ok ? simliLiveSession.id : null,
-          fallback,
-        })
-      }
-      console.warn("[embed/session] Simli fail-over also refused:", simliResult.error)
-    }
-
+    const simli = await trySimli(providerOrder, "agent")
+    if (simli) return simli
     return NextResponse.json({ error: ensured.error, fallback }, { status: 502 })
   }
   if (ensured.realismWarnings?.length) {
@@ -274,6 +279,8 @@ export async function POST(request: NextRequest) {
     void recordLiveAgentInitFailure({
       brokerageId: widget.brokerage_id, surface, reason: keyResult.error, latencyMs: Date.now() - initStartedAt,
     })
+    const simli = await trySimli(await resolveFaceRenderProvider({ brokerageId: widget.brokerage_id }), "client_key")
+    if (simli) return simli
     return NextResponse.json({ error: keyResult.error, fallback }, { status: 502 })
   }
 

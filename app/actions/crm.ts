@@ -8,7 +8,7 @@ import {
 import { isValidUUID } from "@/lib/validations"
 import { handleError } from "@/lib/errors"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
-import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
+import { assertOverseesAgentWork } from "@/lib/auth/agent-work-oversight"
 import { bestEffort } from "@/lib/db/best-effort"
 
 /**
@@ -198,17 +198,36 @@ const MERGE_CHILD_TABLES: Array<{ table: string; column: string }> = [
   { table: "transactions",                   column: "seller_contact_id" },
 ]
 
-/** Who may merge: the owning agent of BOTH contacts, or a brokerage manager. */
-async function requireMergeAuthority(primaryContact: { agent_id: string | null; brokerage_id: string | null }, duplicateContact: { agent_id: string | null; brokerage_id: string | null }) {
-  const ctx = await getAgentContext()
-  if (!ctx.isAuthenticated || !ctx.brokerageId) return { ok: false as const, error: "Not authenticated" }
+/**
+ * Who may merge: someone whose REACH covers the owning agent of BOTH contacts — the agent themself, their team lead, a
+ * broker over that agent's office, or a tenant-wide admin.
+ *
+ * WAVE 159 (lane 159A3, audit rows mergeContacts:231 / findDuplicateContacts:341): this asked only the caller's TITLE
+ * (isAdminOrBroker — the whole roster, team_lead included), so a team lead or an office broker merged — and soft-deleted —
+ * contacts in any team or office of the tenant. It now asks the ONE reach rule (lib/auth/agent-work-oversight.ts
+ * assertOverseesAgentWork) of each contact's agent; "owns both" is that rule's own-work arm. A merge is a WRITE, so the
+ * compliance officer (read-only oversight, Q33) is refused here though the rule admits them to read. A refused read
+ * refuses (fail closed).
+ */
+async function requireMergeAuthority(
+  ctx: { userId?: string | null; brokerageId: string; role?: string | null },
+  primaryContact: { agent_id: string | null; brokerage_id: string | null },
+  duplicateContact: { agent_id: string | null; brokerage_id: string | null },
+  svc: unknown,
+) {
   if (primaryContact.brokerage_id !== ctx.brokerageId || duplicateContact.brokerage_id !== ctx.brokerageId) {
     return { ok: false as const, error: "Forbidden: cross-brokerage merge" }
   }
-  const isManager = isAdminOrBroker({ user_type: ctx.role })
-  const ownsBoth = !!ctx.agentId && primaryContact.agent_id === ctx.agentId && duplicateContact.agent_id === ctx.agentId
-  if (!isManager && !ownsBoth) return { ok: false as const, error: "Forbidden: not your contacts" }
-  return { ok: true as const, ctx }
+  if (!ctx.userId) return { ok: false as const, error: "Not authenticated" }
+  if (String(ctx.role ?? "") === "compliance_officer") {
+    return { ok: false as const, error: "Compliance oversight is read-only — the contacts' agent or their broker can merge them." }
+  }
+  const viewer = { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.role ?? null }
+  for (const c of [primaryContact, duplicateContact]) {
+    const reach = await assertOverseesAgentWork(svc as never, viewer, { agentId: c.agent_id ?? null }, "contact")
+    if (!reach.ok) return { ok: false as const, error: reach.error }
+  }
+  return { ok: true as const }
 }
 
 export interface MergeContactsResult {
@@ -241,16 +260,23 @@ export async function mergeContacts(params: {
       return { success: false, error: "Pick two different contacts" }
     }
 
+    const ctx = await getAgentContext()
+    if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false, error: "Not authenticated" }
+
     const { createServiceClient } = await import("@/lib/supabase/service")
     const svc = createServiceClient()
 
-    const [{ data: primary }, { data: duplicate }] = await Promise.all([
-      svc.from("contacts").select("id, agent_id, brokerage_id").eq("id", params.primaryContactId).maybeSingle(),
-      svc.from("contacts").select("id, agent_id, brokerage_id").eq("id", params.duplicateContactId).maybeSingle(),
+    // Both reads inside the SESSION's tenant; a refused read refuses (never "not found").
+    const [primaryRes, duplicateRes] = await Promise.all([
+      svc.from("contacts").select("id, agent_id, brokerage_id").eq("id", params.primaryContactId).eq("brokerage_id", ctx.brokerageId).maybeSingle(),
+      svc.from("contacts").select("id, agent_id, brokerage_id").eq("id", params.duplicateContactId).eq("brokerage_id", ctx.brokerageId).maybeSingle(),
     ])
+    if (primaryRes.error || duplicateRes.error) return { success: false, error: "The contacts could not be read, so nothing was merged." }
+    const primary = primaryRes.data
+    const duplicate = duplicateRes.data
     if (!primary || !duplicate) return { success: false, error: "One or both contacts not found" }
 
-    const auth = await requireMergeAuthority(primary as any, duplicate as any)
+    const auth = await requireMergeAuthority(ctx, primary as any, duplicate as any, svc)
     if (!auth.ok) return { success: false, error: auth.error }
 
     // ── 1. Move ALL child rows first (checked writes — a failure aborts) ──
@@ -307,7 +333,7 @@ export async function mergeContacts(params: {
           Object.entries(moved).map(([t, n]) => `${t}(${n})`).join(", ") || "no child rows"
         }.`,
         status:        "completed",
-        metadata:      { duplicate_contact_id: params.duplicateContactId, moved, by: auth.ctx.userId },
+        metadata:      { duplicate_contact_id: params.duplicateContactId, moved, by: ctx.userId },
       }),
       "the merge is already done and irreversible by the time this runs — child rows moved, fields merged; failing the caller here would report a rollback that did not happen. The old rejection handler could not see a REFUSED row at all; bestEffort logs both.",
     )
@@ -348,17 +374,24 @@ export async function findDuplicateContacts(contactId: string): Promise<
 
     const { createServiceClient } = await import("@/lib/supabase/service")
     const svc = createServiceClient()
-    const { data: me } = await svc
+    const { data: me, error: meErr } = await svc
       .from("contacts")
       .select("id, agent_id, brokerage_id, first_name, last_name, email, phone")
       .eq("id", contactId)
       .eq("brokerage_id", ctx.brokerageId)
       .maybeSingle()
+    if (meErr) return { success: false, error: "The contact could not be read right now." }
     if (!me) return { success: false, error: "Contact not found" }
-    const isManager = isAdminOrBroker({ user_type: ctx.role })
-    if (!isManager && (!ctx.agentId || (me as any).agent_id !== ctx.agentId)) {
-      return { success: false, error: "Forbidden: not your contact" }
-    }
+    // WAVE 159 (lane 159A3): the caller's REACH over the contact's agent (the one rule, as in requireMergeAuthority above) —
+    // not the roster title, which let any team lead or office broker list another book's people (names, emails, phones).
+    if (!ctx.userId) return { success: false, error: "Not authenticated" }
+    const reach = await assertOverseesAgentWork(
+      svc as never,
+      { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.role ?? null },
+      { agentId: (me as any).agent_id ?? null },
+      "contact",
+    )
+    if (!reach.ok) return { success: false, error: reach.error }
 
     // Candidates: same owning agent's live contacts (a merge is only allowed
     // within one book unless a manager runs it — and even a manager's picker

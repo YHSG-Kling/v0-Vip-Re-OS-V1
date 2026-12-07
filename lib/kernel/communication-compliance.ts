@@ -32,6 +32,13 @@ export interface EvaluateOutboundInput {
     userId?: string
   }
   overrideValidation?: boolean; /** WAVE 156 (156N): why the message is sent; a `campaign` is never covered by representation alone. */ channelPurpose?: RepresentationSendPurpose
+  /**
+   * WAVE 159 (159E2): the statutory basis of a VERIFIED transactional email (lib/providers/campaign-purpose.ts
+   * classifyEmailPrimaryPurpose). A marketing opt-out does not reach a transactional / relationship message (CAN-SPAM), so for
+   * channel 'email' with this set, RULE 3 (email_opt_out) and RULE 5's email arm (opt_out_channels) do not apply. Nothing else
+   * changes: DNC (RULE 1) and the restricted-state rule (RULE 6) still bind as before.
+   */
+  transactionalEmailBasis?: string | null
 }
 
 export interface ComplianceViolation {
@@ -139,7 +146,8 @@ export async function evaluateOutboundCompliance(
     }
 
     // ─── RULE 3: Email Opt-Out (HARD BLOCK for email) ──────────────────────
-    if (channel === "email" && contact.email_opt_out === true) {
+    const transactionalEmail = channel === "email" && !!input.transactionalEmailBasis
+    if (channel === "email" && contact.email_opt_out === true && !transactionalEmail) {
       violations.push({
         code: "email_opt_out",
         message: "Contact has opted out of email",
@@ -173,7 +181,7 @@ export async function evaluateOutboundCompliance(
     }
 
     // ─── RULE 5: Channel-Specific Opt-Out Array ────────────────────────────
-    if (contact.opt_out_channels?.includes(channel)) {
+    if (contact.opt_out_channels?.includes(channel) && !transactionalEmail) {
       violations.push({
         code: "opt_out_channel",
         message: `Contact has opted out of ${channel}`,

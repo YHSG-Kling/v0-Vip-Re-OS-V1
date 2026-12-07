@@ -67,7 +67,7 @@ function sourceLayer() {
   check("orchestration loads the suppressed set + filters the eligible bench", /loadSuppressedVendorIds\(supabase, brokerageId\)/.test(orch) && /eligibleBench = /.test(orch))
   check("the pick runs against the eligible (non-suppressed) bench", /pickVendorForGap\(eligibleBench,/.test(orch))
   const gov = src("lib/kernel/vendor-rating-governance.ts")
-  check("the governance runner proposes a GATED admin brief, deduped per ISO week", /proposeClientMessage/.test(gov) && /VENDOR QUALITY — \$\{isoWeekKey/.test(gov))
+  check("the governance runner proposes a GATED admin brief, deduped per ISO week", /proposeClientMessage/.test(gov) && /VENDOR QUALITY — \$\{isoWeekOf/.test(gov))
   const cron = src("app/api/cron/vendor-orchestration/route.ts")
   check("the daily vendor cron runs rating governance", /runVendorRatingGovernanceAll/.test(cron))
   const reg = src("lib/kernel/manager-registry.ts")

@@ -454,7 +454,7 @@ export async function POST(request: NextRequest) {
   if (!gatewayKey) return NextResponse.json({ error: "AI_GATEWAY_API_KEY not configured" }, { status: 503 })
 
   const body = await request.json().catch(() => null) as
-    | { model?: string; messages?: any[]; stream?: boolean }
+    | { model?: string; messages?: any[]; stream?: boolean; speech_leg?: string }
     | null
 
   if (!body?.messages?.length) {
@@ -606,7 +606,13 @@ export async function POST(request: NextRequest) {
   const speech = await decideLiveAgentSpeech(createServiceClient(), { agentId: agentId ?? null, tenantId: brokerageId })
   if (!speech.ok) return NextResponse.json({ error: speech.tenantMessage, refused: speech.code }, { status: 403 })
   let onSpoken: ((text: string) => Promise<unknown>) | undefined
-  if (speech.speaksThroughOurKey) {
+  // WAVE 159 (159M): `speech_leg: "self_tts"` is sent ONLY by our own Simli relay (app/api/live-agent/simli-turn — it holds the
+  // same key this door just checked). On that leg D-ID never speaks the reply: the browser has it synthesized by
+  // /api/internal/voice-tts, whose paid door books the characters actually spoken. Booking them here too charged every Simli
+  // turn in a cloned voice twice. The consent gate above still ran; only the phantom D-ID booking (and its pre-flight) is
+  // skipped.
+  const speaksThroughDid = body.speech_leg !== "self_tts"
+  if (speech.speaksThroughOurKey && speaksThroughDid) {
     const { preflightLiveAgentSpeech, bookLiveAgentSpokenReply } = await import("@/lib/did/live-session-metering")
     const budget = await preflightLiveAgentSpeech(brokerageId)
     if (!budget.allowed) return NextResponse.json({ error: "This month's vendor budget is used up — the live agent's voice is paused.", budgetExceeded: true }, { status: 402 })

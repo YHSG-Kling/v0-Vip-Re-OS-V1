@@ -86,6 +86,15 @@ export async function getDocumentAccessAudit(): Promise<DocumentAccessAuditResul
   const brokerageId = profile.brokerage_id as string
   const svc = createServiceClient()
 
+  // Wave 159 lane A2: a roster seat is not tenant-wide reach. The ONE list scope (lib/auth/agent-work-oversight.ts) decides
+  // which documents' trail this seat may read: the owner and the compliance officer the tenant; a broker the offices they
+  // oversee; a team lead their teams. A document is judged by its OWNER agent (its deal's, listing's or buyer's agent); a
+  // document with no owner is tenant-wide work, shown only to a tenant-wide seat. Fail closed: an unreadable scope refuses.
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listScope = await resolveAgentWorkListScope(svc, { userId: user.id, brokerageId, userType: profile.user_type as string | null })
+  if (!listScope.ok) return { success: false, rows: [], unresolvedCount: 0, error: listScope.error }
+  const scope = listScope.scope
+
   // Recent trail entries, newest first. `error` destructured — a refused read
   // must never render as "nothing has happened" (§4/§2).
   const { data: trail, error: trailError } = await svc
@@ -104,11 +113,30 @@ export async function getDocumentAccessAudit(): Promise<DocumentAccessAuditResul
     // Tenant boundary: only THIS brokerage's documents make a trail row visible.
     const { data: docs, error: docsError } = await svc
       .from("client_documents")
-      .select("id, document_name")
+      .select("id, document_name, contact_id, transaction_id, listing_id")
       .in("id", documentIds)
       .eq("brokerage_id", brokerageId)
     if (docsError) return { success: false, rows: [], unresolvedCount: 0, error: `Could not verify the audited documents: ${docsError.message}` }
-    for (const d of docs ?? []) docNameById.set(d.id as string, (d.document_name as string | null) ?? null)
+    type Doc = { id: string; document_name: string | null; contact_id: string | null; transaction_id: string | null; listing_id: string | null }
+    let visible = (docs ?? []) as Doc[]
+    if (scope.kind !== "tenant") {
+      // The owner agent of each document, read inside the session tenant (deal first, then listing, then buyer).
+      const ids = (k: "contact_id" | "transaction_id" | "listing_id") => [...new Set(visible.map((d) => d[k]).filter((v): v is string => !!v))]
+      const NONE = ["00000000-0000-0000-0000-000000000000"]
+      const [tx, li, co] = await Promise.all([
+        svc.from("transactions").select("id, agent_id").eq("brokerage_id", brokerageId).in("id", ids("transaction_id").length ? ids("transaction_id") : NONE),
+        svc.from("listings").select("id, agent_id").eq("brokerage_id", brokerageId).in("id", ids("listing_id").length ? ids("listing_id") : NONE),
+        svc.from("contacts").select("id, agent_id").eq("brokerage_id", brokerageId).in("id", ids("contact_id").length ? ids("contact_id") : NONE),
+      ])
+      if (tx.error || li.error || co.error) return { success: false, rows: [], unresolvedCount: 0, error: "The audited documents' owners could not be read — the audit is held until they can." }
+      const ownerOf = (rows: unknown) => new Map(((rows ?? []) as Array<{ id: string; agent_id: string | null }>).map((r) => [r.id, r.agent_id ?? null]))
+      const txAgent = ownerOf(tx.data), liAgent = ownerOf(li.data), coAgent = ownerOf(co.data)
+      visible = visible.filter((d) => {
+        const agentId = (d.transaction_id && txAgent.get(d.transaction_id)) || (d.listing_id && liAgent.get(d.listing_id)) || (d.contact_id && coAgent.get(d.contact_id)) || null
+        return !!agentId && agentWorkInListScope(scope, { brokerageId, agentId })
+      })
+    }
+    for (const d of visible) docNameById.set(d.id, d.document_name ?? null)
   }
 
   const inTenant = resolvable.filter((r) => docNameById.has(r.document_id as string))

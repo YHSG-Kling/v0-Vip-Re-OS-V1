@@ -74,6 +74,25 @@ export default async function TCPAComplianceDashboard() {
 
   const svc = createServiceClient()
 
+  // Wave 159 lane A2: a roster seat is not tenant-wide reach. Every read below is the WHOLE brokerage's outbound log, contacts
+  // and consent events, so only a tenant-wide seat (the owner, a broker the owner gave every office, the compliance officer —
+  // lib/auth/agent-work-oversight.ts resolveAgentWorkListScope, the one rule) may open it; a broker of one office or a team
+  // lead is told so in English, BEFORE any service-client read. Fail closed: a scope that cannot be read shows nothing.
+  {
+    const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listScope = await resolveAgentWorkListScope(svc, { userId: user.id, brokerageId: profile.brokerage_id as string, userType: profile.user_type as string | null })
+    if (!listScope.ok) return <div className="p-6 text-red-600">{listScope.error}</div>
+    if (listScope.scope.kind !== "tenant") {
+      return (
+        <div className="p-6 text-sm text-muted-foreground">
+          This dashboard covers every outbound message and consent record in the brokerage, and your oversight covers only your
+          offices or teams. The tenant owner or the compliance officer can open it, and the owner can extend your oversight to
+          every office in Settings → Offices.
+        </div>
+      )
+    }
+  }
+
   // 30-day rolling window stats + recent log
   const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
   const [{ data: logRows }, { count: total30 }, { count: blocked30 }, { count: allowed30 }] = await Promise.all([

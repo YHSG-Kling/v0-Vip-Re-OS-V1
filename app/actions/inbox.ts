@@ -197,15 +197,30 @@ export async function forceComplianceOverrideAndSend(
 
   const supabase = await createClient()
 
-  const { data: contact } = await supabase
+  const { data: contact, error: contactErr } = await supabase
     .from("contacts")
     .select("id, first_name, last_name, email, phone, brokerage_id, agent_id, dnc_status, tcpa_consent")
     .eq("id", params.contactId)
     .eq("brokerage_id", overrideCtx.brokerageId)
     .maybeSingle()
 
+  if (contactErr) {
+    return { success: false, error: "The contact could not be read, so nothing was sent." }
+  }
   if (!contact) {
     return { success: false, error: "Contact not found in your brokerage" }
+  }
+
+  // WAVE 159 (lane 159A3, audit row lib/kernel/portal-auth.ts requireOverrideActor:474): the override gate names WHO may
+  // override (a seat list) and carries no record, so a broker scoped to one office forced a blocked message out to another
+  // office's client. The record is here: the overrider's REACH over the contact's agent is asked through the ONE rule
+  // (lib/auth/agent-work-oversight.ts assertOverseesAgentWork — the compliance officer is tenant-wide, as the override intends)
+  // before anything is evaluated or sent. A refused read refuses (fail closed).
+  {
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOverseesAgentWork(createServiceClient() as never, { userId: overrideCtx.userId, brokerageId: overrideCtx.brokerageId, userType: overrideCtx.userType }, { agentId: (contact as { agent_id?: string | null }).agent_id ?? null }, "contact")
+    if (!reach.ok) return { success: false, error: reach.error }
   }
 
   if (contact.dnc_status === true) {

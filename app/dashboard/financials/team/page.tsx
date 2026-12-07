@@ -272,22 +272,35 @@ export default async function TeamFinancialsPage() {
     }
   }
 
-  // Load brokerage financial summary via kernel command
-  const brokerageFinancialResult = await loadBrokerageFinancialSummaryAction({
-    brokerageId,
-  })
+  // WAVE 159 (lane 159A1 — reach audit row 75 and §7.1 item 6). This page asked for the BROKERAGE's summary for every seat
+  // it admits, so a team lead's "Agents" card showed the whole tenant's head count under their team's name — and the summary
+  // door behind it answered any member with the brokerage's net. The summary is the books now (finance tier or compliance
+  // officer, scoped to the seat's offices — lib/kernel/financial.ts loadBrokerageFinancialSummary); only a books reader asks
+  // for it here. A team lead's count is THEIR team's roster (the same team id the gate above resolved), tenant-pinned.
+  const mayReadBrokerageBooks = isBrokerageBooksAdmin || isSuperadmin
+  const brokerageFinancialResult = mayReadBrokerageBooks
+    ? await loadBrokerageFinancialSummaryAction({ brokerageId })
+    : null
 
-  if (!brokerageFinancialResult.success) {
+  if (brokerageFinancialResult && !brokerageFinancialResult.success) {
     redirect("/dashboard")
   }
 
-  const brokageFinData = brokerageFinancialResult.data as any
+  let ledTeamAgentCount = 0
+  if (!mayReadBrokerageBooks && teamId) {
+    const { count: teamAgentCount, error: teamCountErr } = await createServiceClient()
+      .from("agents").select("id", { count: "exact", head: true }).eq("brokerage_id", brokerageId).eq("team_id", teamId)
+    if (teamCountErr) console.error("[team-financials] team roster count refused:", teamCountErr.message)
+    ledTeamAgentCount = teamCountErr ? 0 : teamAgentCount ?? 0
+  }
+
+  const brokageFinData = (brokerageFinancialResult?.data ?? null) as any
 
   // Extract data from kernel result
   const mtdTotal = brokageFinData?.mtdTotal ?? 0
   const ytdTotal = brokageFinData?.ytdTotal ?? 0
   const ytdTransactions = brokageFinData?.ytdTransactions ?? 0
-  const agentCount = brokageFinData?.agentCount ?? 0
+  const agentCount = brokageFinData?.agentCount ?? ledTeamAgentCount
   const leaderboard = brokageFinData?.leaderboard ?? { data: [] }
   const teamAgents = brokageFinData?.teamAgents ?? { data: [] }
   const agentEarningsData = brokageFinData?.agentEarningsData ?? { data: [] }

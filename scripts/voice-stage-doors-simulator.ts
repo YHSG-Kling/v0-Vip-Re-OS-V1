@@ -315,7 +315,8 @@ function freshWorld(): void {
         { id: A.agent, user_id: A.user, brokerage_id: A.brokerage, created_at: "2026-01-01" },
         { id: B.agent, user_id: B.user, brokerage_id: B.brokerage, created_at: "2026-01-01" },
       ],
-      listings: [{ id: A.listing, brokerage_id: A.brokerage }, { id: B.listing, brokerage_id: B.brokerage }],
+      // Wave 159 (159A3): each listing carries its real owner — the boundary now asks subject reach of a named listing.
+      listings: [{ id: A.listing, brokerage_id: A.brokerage, agent_id: A.agent }, { id: B.listing, brokerage_id: B.brokerage, agent_id: B.agent }],
       podcast_templates: [{ id: B.template, brokerage_id: B.brokerage, agent_id: B.agent, use_count: 0 }],
       feature_flags: FEATURES.map((feature_key) => ({
         feature_key, enabled: true, superadmin_only: false,

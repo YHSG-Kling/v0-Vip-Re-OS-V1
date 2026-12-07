@@ -414,11 +414,14 @@ export interface VoiceRevocationReach {
   errors: string[]
 }
 
+/** A provider deletion call: the provider's own status and body, never a claimed deletion (wave 159 — named once, shared). */
+export type ProviderDeletion = (id: string) => Promise<{ httpStatus: number | null; body: unknown }>
+
 export async function revokeClonedVoiceEverywhere(svc: Svc, a: {
   brokerageId: string
   voiceId: string
   revokedByUserId: string
-  deleteProviderVoice?: ((voiceId: string) => Promise<{ httpStatus: number | null; body: unknown }>) | null
+  deleteProviderVoice?: ProviderDeletion | null
 }): Promise<{ ok: true; reach: VoiceRevocationReach } | { ok: false; error: string }> {
   const w = await withdrawVoiceConsent(svc, a)
   if (!w.ok) return w
@@ -459,4 +462,131 @@ export async function revokeClonedVoiceEverywhere(svc: Svc, a: {
     if (stamp.error) reach.errors.push(`revocation reach not stamped on the consent row: ${stamp.error.message}`)
   }
   return { ok: true, reach }
+}
+
+/**
+ * AN AGENT LEAVES — THEIR LIKENESS LEAVES WITH THEM (wave 159, lane 159M; the cross-lane finding of 159L: deactivating an agent
+ * withdrew nothing — only Twin Studio's own button called revokeClonedVoiceEverywhere, so a departed agent's cloned voice and
+ * live face stayed usable by the brokerage they left). This is the ONE agent-wide door; it composes the survivors, it does not
+ * re-implement them:
+ *   · EVERY CLONED VOICE the agent has a live consent for in this tenant (agent_voice_consents by agents.id, and by the voice
+ *     owner's users.id — the two identity classes are disjoint, CLAUDE.md §3) goes through revokeClonedVoiceEverywhere: the
+ *     consent row is withdrawn (every gate obeys it at once), cached narration purged, the provider voice deleted through
+ *     `deleteProviderVoice` when wired, else a human task;
+ *   · EVERY SIMLI FACE built from the agent's twin is deleted at Simli through `deleteSimliFace` when wired (else a human task)
+ *     and its cached id cleared off agent_avatar_assets — counted, one row each, tenant-pinned;
+ *   · THE D-ID AVATAR / AGENT has no deletion call verified for this repo, so each one is a HUMAN TASK naming its ids — never a
+ *     claimed deletion.
+ * Fail closed on the READS: if the voices or faces cannot be listed, that is returned as an error with a human task, never as
+ * "nothing to revoke".
+ */
+export interface AgentLikenessRevocation {
+  voices: Array<{ voiceId: string; reach: VoiceRevocationReach | null; error?: string }>
+  simliFaces: Array<{
+    assetId: string
+    faceId: string
+    cacheCleared: boolean
+    provider: { attempted: false; reason: string } | { attempted: true; httpStatus: number | null; deleted: boolean; body: unknown }
+  }>
+  didAssets: Array<{ assetId: string; didAvatarId: string | null; didAgentId: string | null }>
+  humanTasks: string[]
+  humanTaskIds: string[]
+  errors: string[]
+}
+
+export interface LikenessDeletionSeams {
+  deleteProviderVoice?: ProviderDeletion | null
+  deleteSimliFace?: ProviderDeletion | null
+}
+
+export async function revokeAgentLikenessEverywhere(svc: Svc, a: {
+  brokerageId: string
+  agentId: string
+  /** users.id behind agents.id — the voice-owner side of the consent rows. */
+  userId: string | null
+  revokedByUserId: string
+} & LikenessDeletionSeams): Promise<AgentLikenessRevocation> {
+  const out: AgentLikenessRevocation = { voices: [], simliFaces: [], didAssets: [], humanTasks: [], humanTaskIds: [], errors: [] }
+  // Each task's TITLE is plain English with no provider id (it is what the task board shows); the DESCRIPTION carries the ids
+  // a person needs to act in the provider's own console.
+  const ownTasks: Array<{ title: string; detail: string }> = []
+  const task = (title: string, detail: string = title) => ownTasks.push({ title, detail })
+
+  // ── Cloned voices: live consents for this agent, in this tenant ────────────────────────────────────────────────────────
+  const voiceIds = new Set<string>()
+  const byAgent = await svc.from("agent_voice_consents").select("elevenlabs_voice_id")
+    .eq("brokerage_id", a.brokerageId).eq("agent_id", a.agentId).is("revoked_at", null)
+  if (byAgent.error) {
+    out.errors.push(`cloned voices could not be listed by agent: ${byAgent.error.message}`)
+    task(`Withdraw the departed agent's cloned-voice consent by hand (Settings → Twin Studio) — the automatic withdrawal could not read it.`)
+  } else for (const r of (byAgent.data ?? []) as Array<{ elevenlabs_voice_id: string | null }>) if (r.elevenlabs_voice_id) voiceIds.add(r.elevenlabs_voice_id)
+  if (a.userId) {
+    const byOwner = await svc.from("agent_voice_consents").select("elevenlabs_voice_id")
+      .eq("brokerage_id", a.brokerageId).eq("voice_owner_user_id", a.userId).is("revoked_at", null)
+    if (byOwner.error) {
+      out.errors.push(`cloned voices could not be listed by voice owner: ${byOwner.error.message}`)
+      if (!byAgent.error) task(`Withdraw the departed agent's cloned-voice consent by hand (Settings → Twin Studio) — the automatic withdrawal could not read every voice.`)
+    } else for (const r of (byOwner.data ?? []) as Array<{ elevenlabs_voice_id: string | null }>) if (r.elevenlabs_voice_id) voiceIds.add(r.elevenlabs_voice_id)
+  }
+  for (const voiceId of voiceIds) {
+    const r = await revokeClonedVoiceEverywhere(svc, { brokerageId: a.brokerageId, voiceId, revokedByUserId: a.revokedByUserId, deleteProviderVoice: a.deleteProviderVoice ?? null })
+    if (r.ok) out.voices.push({ voiceId, reach: r.reach })
+    else {
+      out.voices.push({ voiceId, reach: null, error: r.error })
+      out.errors.push(`voice ${voiceId}: ${r.error}`)
+      task("Withdraw the departed agent's cloned-voice consent by hand — the automatic withdrawal was refused.",
+        `Withdraw consent for cloned voice ${voiceId} by hand (Settings → Twin Studio) — the automatic withdrawal was refused.`)
+    }
+  }
+
+  // ── Faces: the agent's twins in this tenant ────────────────────────────────────────────────────────────────────────────
+  const assets = await svc.from("agent_avatar_assets").select("id, simli_face_id, did_avatar_id, did_agent_id")
+    .eq("brokerage_id", a.brokerageId).eq("agent_id", a.agentId)
+  if (assets.error) {
+    out.errors.push(`avatar twins could not be listed: ${assets.error.message}`)
+    task(`Delete the departed agent's avatar twins (D-ID avatar, D-ID agent, Simli face) by hand — the automatic step could not read them.`)
+  } else {
+    for (const row of (assets.data ?? []) as Array<{ id: string; simli_face_id: string | null; did_avatar_id: string | null; did_agent_id: string | null }>) {
+      if (row.simli_face_id) {
+        const faceId = row.simli_face_id
+        let provider: AgentLikenessRevocation["simliFaces"][number]["provider"] = { attempted: false, reason: "no verified Simli deletion call is wired" }
+        if (a.deleteSimliFace) {
+          try {
+            const d = await a.deleteSimliFace(faceId)
+            provider = { attempted: true, httpStatus: d.httpStatus, deleted: d.httpStatus !== null && d.httpStatus >= 200 && d.httpStatus < 300, body: d.body }
+          } catch (e) {
+            provider = { attempted: true, httpStatus: null, deleted: false, body: String((e as Error)?.message ?? e) }
+          }
+        }
+        if (!(provider.attempted && provider.deleted)) {
+          task("Delete the departed agent's live face from the platform's Simli account.",
+            `Delete Simli face ${faceId} from the platform's Simli account (its agent left the brokerage)${provider.attempted ? ` — Simli did not confirm the deletion (HTTP ${provider.httpStatus ?? "none"})` : ""}.`)
+        }
+        // §3: an UPDATE matching nothing also resolves — count it. Pinned to the face it read, so a concurrent rebuild survives.
+        const clear = await svc.from("agent_avatar_assets").update({ simli_face_id: null, updated_at: new Date().toISOString() })
+          .eq("id", row.id).eq("brokerage_id", a.brokerageId).eq("simli_face_id", faceId).select("id")
+        const cacheCleared = !clear.error && (clear.data ?? []).length === 1
+        if (!cacheCleared) out.errors.push(`Simli face ${faceId} id not cleared from twin ${row.id}: ${clear.error?.message ?? `${(clear.data ?? []).length} rows matched`}`)
+        out.simliFaces.push({ assetId: row.id, faceId, cacheCleared, provider })
+      }
+      if (row.did_avatar_id || row.did_agent_id) {
+        out.didAssets.push({ assetId: row.id, didAvatarId: row.did_avatar_id, didAgentId: row.did_agent_id })
+        task("Delete the departed agent's video twin from the platform's D-ID account.",
+          `Delete the departed agent's D-ID ${[row.did_avatar_id ? `avatar ${row.did_avatar_id}` : null, row.did_agent_id ? `agent ${row.did_agent_id}` : null].filter(Boolean).join(" and ")} in the platform's D-ID account — no verified D-ID deletion call is wired here.`)
+      }
+    }
+  }
+
+  // The voice door wrote its own human tasks; these are the ones this door owes. Each is a REAL task row (same table, same shape).
+  for (const v of out.voices) if (v.reach) { out.humanTasks.push(...v.reach.humanTasks); out.humanTaskIds.push(...v.reach.humanTaskIds) }
+  for (const { title, detail } of ownTasks) {
+    out.humanTasks.push(detail)
+    const t = await svc.from("tasks").insert({
+      brokerage_id: a.brokerageId, title: title.slice(0, 200), description: detail, status: "pending", priority: "high",
+      assignee_type: "agent", source: "voice_revocation", auto_generated: true, due_date: new Date().toISOString(),
+    }).select("id").maybeSingle()
+    if (t.error) out.errors.push(`human task not written: ${t.error.message}`)
+    else if ((t.data as { id?: string } | null)?.id) out.humanTaskIds.push((t.data as { id: string }).id)
+  }
+  return out
 }
