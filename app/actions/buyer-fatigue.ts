@@ -7,7 +7,7 @@ import { generateTextRouted as generateText } from "@/lib/ai/models"
 import { requireCaller, requireTenantAdminOrSoloOwner } from "@/lib/auth/require-caller"
 import { tenantScope } from "@/lib/kernel/tenant-scope"
 import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
-import { assertOverseesAgentWork, resolveAgentWorkListScope, applyAgentWorkListScope, type AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
+import { assertWorksAgentRecord, resolveAgentWorkListScope, applyAgentWorkListScope, type AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
 import { mergeBrokerageSettings } from "@/lib/settings/brokerage-settings-merge"
 import {
   CONTACT_FATIGUE_WEIGHTS_KEY, DEFAULT_CONTACT_FATIGUE_WEIGHTS, resolveContactFatigueWeights, validateContactFatigueWeights,
@@ -53,17 +53,19 @@ async function verifyContactAccess(
   // tenant — a team lead another team's buyer, an office broker another office's. SURVIVOR: the one reach rule
   // (lib/auth/agent-work-oversight.ts assertOverseesAgentWork with the contact's agents id): own book, led teams, office
   // scope, the compliance officer tenant-wide. The contact is read inside the SESSION tenant first; a refused read refuses.
+  // WAVE 159 resume (OC-5): a coordinator / human ISA reads the buyer explicitly ASSIGNED to them (assertWorksAgentRecord —
+  // the record's id, never their office, team or tenant).
   const svc = createServiceClient()
   const { data: contact, error } = await svc
     .from("contacts")
-    .select("agent_id")
+    .select("id, agent_id")
     .eq("id", contactId)
     .eq("brokerage_id", auth.brokerageId)
     .is("deleted_at", null)
     .maybeSingle()
   if (error) return { ok: false, error: `Could not load that contact: ${error.message}` }
   if (!contact) return { ok: false, error: "Forbidden" }
-  const reach = await assertOverseesAgentWork(svc as never, auth, { agentId: (contact as { agent_id: string | null }).agent_id ?? null }, "contact")
+  const reach = await assertWorksAgentRecord(svc as never, auth, { kind: "contact", id: (contact as { id: string }).id, agentId: (contact as { agent_id: string | null }).agent_id ?? null }, "contact")
   if (!reach.ok) return { ok: false, error: `Forbidden — ${reach.error}` }
   return { ok: true }
 }
@@ -456,7 +458,7 @@ export async function getHighFatigueBuyers(_brokerageId?: string) {
     .eq("brokerage_id", auth.brokerageId)
     .is("deleted_at", null)
   // The seat sees only the contacts of the agents it oversees (see resolveFatigueViewer — wave 159 list scope).
-  const { data: contacts, error: contactsErr } = await applyAgentWorkListScope(contactsQ, viewer.scope, { agent: "agent_id" })
+  const { data: contacts, error: contactsErr } = await applyAgentWorkListScope(contactsQ, viewer.scope, { agent: "agent_id", record: "contact" })
   if (contactsErr) return { success: false as const, error: contactsErr.message }
 
   const contactMap = new Map((contacts || []).map(c => [c.id, c]))
@@ -521,7 +523,7 @@ export async function getBrokerageFatigueData(_brokerageId?: string) {
     .eq("brokerage_id", auth.brokerageId)
     .is("deleted_at", null)
   // The seat sees only the contacts of the agents it oversees (see resolveFatigueViewer — wave 159 list scope).
-  const { data: contacts, error: contactsErr } = await applyAgentWorkListScope(contactsQ, viewer.scope, { agent: "agent_id" })
+  const { data: contacts, error: contactsErr } = await applyAgentWorkListScope(contactsQ, viewer.scope, { agent: "agent_id", record: "contact" })
   if (contactsErr) return { success: false as const, error: contactsErr.message }
 
   // Fetch the agent's USER (name) for each contact. contacts.agent_id is an

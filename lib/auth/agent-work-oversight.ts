@@ -228,6 +228,8 @@ function listSeatOf(userType: string | null | undefined): ListSeat {
 //   · human ISA (user_type 'isa'; the AI ISA is a `system` seat) → Contacts: contacts.isa_user_id (OWNER SQL m1350 — NOT
 //     APPLIED: until it is, the read names a column the database lacks and the ISA is REFUSED, never shown a tenant list).
 //     Listings / Deals: none — no explicit ISA assignment exists for them (owner-held, stated, not inferred).
+// THE WRITER of both contact columns is ONE door: app/actions/contact-reassignment.ts contactHelperAssignmentAction (the contact's
+// own agent, or a brokerage admin whose reach covers the contact's agent, assigns or clears them).
 // Every read is pinned to the SESSION tenant and its error read; any refusal is { ok: false } (fail closed), never an empty
 // "nothing assigned".
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -242,8 +244,12 @@ export interface AssignedWorkScope {
   basis: string[]
 }
 
-/** PURE: which assignment seat a user_type is — a coordinator (any spelling toCanonicalRole maps to `tc`) or a HUMAN ISA. */
-function assignedSeatOf(userType: string | null | undefined): "tc" | "isa" | null {
+/** PURE: which assignment seat a user_type is — a coordinator (any spelling toCanonicalRole maps to `tc`) or a HUMAN ISA.
+ *  Exported (wave 159 resume, lane 159A3) so the people doors ask THIS test rather than each spelling its own (CLAUDE.md §6):
+ *  lib/auth/contact-access.ts, lib/search/scoped-record-search.ts and app/api/agent-assistant/tool-call/route.ts. The assignment
+ *  door (app/actions/contact-reassignment.ts contactHelperAssignmentAction, lane 159A0) asks it of the assignee and of the session
+ *  seat, so "who may be assigned" and "who works by assignment" cannot disagree. */
+export function assignedSeatOf(userType: string | null | undefined): "tc" | "isa" | null {
   const seat = String(userType ?? "")
   if (seat === "isa") return "isa"
   return toCanonicalRole(seat) === "tc" ? "tc" : null
@@ -325,6 +331,26 @@ export async function assertAssignedWork(
   if (!r.ok) return { ok: false, error: r.error, ...(r.unreadable ? { unreadable: true as const } : {}) }
   if (assignedWorkIncludes(r.scope, record)) return { ok: true, basis: `assigned ${record.kind}` }
   return { ok: false, error: `This ${record.kind} is not assigned to you — a coordinator or ISA works only the records assigned to them.` }
+}
+
+/**
+ * WAVE 159 resume (lane 159A3 — OC-5 at the people doors). ONE record, the two answers above composed and nothing else: reach
+ * over the record's OWNING agent (assertOverseesAgentWork, `{ agentId }` — own work, led teams, the office scope, the tenant,
+ * compliance) or, for a coordinator / human ISA seat only, the record EXPLICITLY assigned to them (assertAssignedWork —
+ * contacts.tc_user_id; the ISA's contacts.isa_user_id is OWNER SQL m1350, NOT APPLIED, so an ISA is refused in words until it
+ * is). Nothing adjacent: an assigned seat's office, team or tenant never admits. The caller has already read the record INSIDE
+ * the session tenant (its id and its agent_id). A refused read refuses (fail closed); every other seat keeps the owner refusal.
+ */
+export async function assertWorksAgentRecord(
+  svc: Svc,
+  viewer: { userId: string; brokerageId: string; userType: string | null | undefined },
+  record: { kind: AssignedRecordKind; id: string; agentId: string | null | undefined },
+  what: string = record.kind,
+): Promise<{ ok: true; basis: string } | { ok: false; error: string; unreadable?: true }> {
+  const owner = await assertOverseesAgentWork(svc, viewer, { agentId: record.agentId ?? null }, what)
+  if (owner.ok) return { ok: true, basis: owner.basis }
+  if (owner.unreadable || !assignedSeatOf(viewer.userType)) return { ok: false, error: owner.error, ...(owner.unreadable ? { unreadable: true as const } : {}) }
+  return assertAssignedWork(svc, viewer, { kind: record.kind, id: record.id })
 }
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════

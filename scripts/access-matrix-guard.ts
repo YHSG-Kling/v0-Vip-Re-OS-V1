@@ -512,9 +512,29 @@ async function main() {
   console.log("\n[H — global search: scoped Transactions and Contacts; the Lead queue invisible to an agent]")
   const br = await run(world(), "u-broker", A, "broker")
   check("a broker (books reader) sees every deal of the tenant, never tenant B's", br.ok && ids(br.transactions) === "tx-a1,tx-a2,tx-t1,tx-t2,tx-tl", JSON.stringify(br.ok ? ids(br.transactions) : br))
-  for (const [u, t] of [["u-tc", "tc"], ["u-co", "compliance_officer"], ["u-admin", "admin"]] as const) {
+  for (const [u, t] of [["u-co", "compliance_officer"], ["u-admin", "admin"]] as const) {
     const r = await run(world(), u, A, t)
     check(`a ${t} (transactions_brokerage_staff_read) sees every deal of the tenant`, r.ok && ids(r.transactions) === "tx-a1,tx-a2,tx-t1,tx-t2,tx-tl", JSON.stringify(r.ok ? ids(r.transactions) : r))
+  }
+  // WAVE 159 resume (lane 159A3, owner ruling OC-5 — REPLACED, not deleted): this row asserted "a tc
+  // (transactions_brokerage_staff_read) sees every deal of the tenant". The owner reversed that default: a coordinator reads
+  // and works ONLY what is explicitly assigned to it (lib/auth/agent-work-oversight.ts resolveAssignedWork), nothing adjacent.
+  // The live policy still admits is_tc_role() at the database; the search narrows on top of it. Positive: the deal named by its
+  // coordinator row (transactions.coordinator_id) and the contact naming it (contacts.tc_user_id). Negative: every other deal
+  // and contact of the tenant, and the other tenant's.
+  {
+    const tcWorld = () => {
+      const w = world()
+      w.tables.transaction_coordinators = [{ id: "tcr-1", brokerage_id: A, user_id: "u-tc", is_active: true }]
+      w.tables.transaction_assignments = []
+      for (const t of w.tables.transactions as any[]) if (t.id === "tx-a2") t.coordinator_id = "tcr-1"
+      for (const c of w.tables.contacts as any[]) if (c.id === "c-a2") c.tc_user_id = "u-tc"
+      return w
+    }
+    const tc = await run(tcWorld(), "u-tc", A, "tc")
+    check("a tc sees ONLY the deal and the contact assigned to it (OC-5) — never the rest of the tenant, never tenant B's", tc.ok && ids(tc.transactions) === "tx-a2" && ids(tc.contacts) === "c-a2", JSON.stringify(tc.ok ? [ids(tc.transactions), ids(tc.contacts)] : tc))
+    const tcNone = await run(world(), "u-tc", A, "tc")
+    check("…and a tc with NO assignment sees no deal and no contact (it is not a tenant reader by seat)", tcNone.ok && ids(tcNone.transactions) === "" && ids(tcNone.contacts) === "", JSON.stringify(tcNone.ok ? [ids(tcNone.transactions), ids(tcNone.contacts)] : tcNone))
   }
   const a2 = await run(world(), "u-a2", A, "agent")
   check("an agent on the SELLER column sees that deal and no other", a2.ok && ids(a2.transactions) === "tx-a2")

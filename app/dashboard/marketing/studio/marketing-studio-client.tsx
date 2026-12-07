@@ -3131,6 +3131,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                                 <EmailCampaignSendButton
                                   campaignId={c.id}
                                   campaignName={c.campaign_name}
+                                  version={c.updated_at ?? null}
                                   onDone={(message) => {
                                     toast({ title: "Campaign sent", description: message })
                                     void loadEmailCampaigns()
@@ -5036,7 +5037,9 @@ import { sendEmailCampaign } from "@/app/actions/email-campaigns"
 // The person confirms first; the server's refusal is shown verbatim (a missing sender, an empty audience, the copy check), and
 // the button stays so they can fix the cause and send again. A campaign already sending or sent never shows the button.
 
-function EmailCampaignSendButton({ campaignId, campaignName, onDone }: { campaignId: string; campaignName: string; onDone: (message: string) => void }) {
+// WAVE 159 resume (lane 159A3, owner ruling OC-4): the button also hands the server the campaign's version as this row shows it
+// (`updated_at`) — a compliance officer's send is a recorded, version-checked write and is refused if the campaign changed since.
+function EmailCampaignSendButton({ campaignId, campaignName, version, onDone }: { campaignId: string; campaignName: string; version?: string | null; onDone: (message: string) => void }) {
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
 
@@ -5044,7 +5047,7 @@ function EmailCampaignSendButton({ campaignId, campaignName, onDone }: { campaig
     if (!window.confirm(`Send "${campaignName}" now to its audience? This cannot be undone.`)) return
     setError(null)
     startTransition(async () => {
-      const result = await sendEmailCampaign(campaignId)
+      const result = await sendEmailCampaign(campaignId, undefined, undefined, { expectedVersion: version ?? null })
       if (!result?.success) {
         setError((result as { error?: string })?.error ?? "The campaign was not sent.")
         return

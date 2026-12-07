@@ -53,7 +53,8 @@ export class TransactionOrchestrator {
    * Check if transaction can advance to target stage
    * Returns validation result with blockers
    */
-  async checkAdvancement(targetStage: TransactionStage) {
+  /** `opts.ladder` — see canAdvanceStage: "report" is the C23 stage override's ask only (every gate of the target runs). */
+  async checkAdvancement(targetStage: TransactionStage, opts: { ladder?: "refuse" | "report" } = {}) {
     // Same gate as advanceToStage: the preview must not say "allowed" to a
     // caller the move itself would refuse.
     const gate = await canTransitionStage({
@@ -81,7 +82,8 @@ export class TransactionOrchestrator {
       this.params.transactionId,
       transaction.stage as TransactionStage,
       targetStage,
-      this.params.brokerageId
+      this.params.brokerageId,
+      opts,
     )
   }
 

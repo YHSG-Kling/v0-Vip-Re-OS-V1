@@ -318,7 +318,7 @@ export async function dispatchKernelEvent(params: DispatchKernelEventParams): Pr
   // propose a concrete next-steps follow-up to the buyer into the client_message gate.
   if (params.brokerageId && params.entityType === "contact" && params.event === KernelEvent.TOUR_COMPLETED) {
     try {
-      const { produceTourFollowUp } = await import("@/lib/agents/tour-followup-producer")
+      const { produceTourFollowUp } = await import("@/lib/agents/buyer-welcome-producer") // wave 159 (159P): the tour follow-up merged onto the buyer-milestone engine there
       // WAVE 155 (155R17, G04): ONE receipt per run. The decision stays where it was — the follow-up is only PROPOSED into the
       // client_message approval gate (proposeClientMessage); a human releases it. Still fire-and-forget; a refused claim
       // keeps today's behavior (the producer runs, unreceipted).

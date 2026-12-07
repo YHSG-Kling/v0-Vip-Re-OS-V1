@@ -951,6 +951,8 @@ canary({
 const vB1 = u("b", 51), vB2 = u("b", 52), vANN = u("c", 81), vH1 = u("c", 82), vH2 = u("c", 83), vBOB = u("c", 84)
 const V_SEAMS: Record<string, string> = {
   "lib/kernel/index.ts": "export async function processKernelEvent(){ globalThis.__P.count('kernelEvent'); return { ok: true } }",
+  // wave 159 (159P): the app's kernel-barrel imports now name the defining module, so processKernelEvent arrives from notification-engine
+  "lib/kernel/notification-engine.ts": "export async function processKernelEvent(){ globalThis.__P.count('kernelEvent'); return { ok: true } }",
   "lib/kernel/action-ledger.ts": "export async function withActionLedger(_m, fn){ return await fn() }; export async function ledgerSessionAction(_m, fn){ return await fn() }",
   "lib/kernel/compliance/require-contact-consent.ts": "export async function persistContactConsent(p){ globalThis.__P.count('consent'); return { consentEventId: 'consent-1' } }",
   "lib/kernel/person-identity.ts": "export async function resolvePerson(){ return { ok: false, reason: 'no_identity_anchor' } }; export async function linkPersonEvidence(){ return { ok: true } }",

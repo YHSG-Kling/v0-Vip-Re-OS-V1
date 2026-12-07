@@ -213,8 +213,9 @@ export async function loadExplanationVoice(
 export interface BuyerSearchParams {
   contactId: string
   naturalLanguageQuery: string
-  /** WAVE 159 (lane 159A0b): the SESSION tenant the caller's gate resolved — the contact read is pinned to it when given. */
-  brokerageId?: string | null
+  /** WAVE 159 (lane 159A0b; made REQUIRED by lane 159A3 on resume): the SESSION tenant the caller's gate resolved. The contact
+   *  read is ALWAYS pinned to it; a missing tenant refuses the search ("Contact not found") — it never decays into every tenant. */
+  brokerageId: string | null
   options?: {
     limit?: number
     minScore?: number
@@ -258,15 +259,16 @@ export async function searchPropertiesCore(params: BuyerSearchParams) {
     // answer, and a foreign id was searched for, its signals written, its tenant billed). Every caller already holds the tenant
     // its gate resolved; one that passes `brokerageId` now gets the read PINNED to it — a contact of another tenant is "not
     // found" — and a refused read is reported as one.
-    let contactQuery = supabase
+    // WAVE 159 resume (lane 159A3): the pin was CONDITIONAL (`if (params.brokerageId !== undefined)`), so a caller that left the
+    // tenant out searched any tenant's contact by id — three app callers did (ai-buyer-search-push, portal-nl-search, the voice
+    // admin's property_search). The tenant is now required and every caller passes the one its gate resolved; no tenant, no read.
+    if (!params.brokerageId) return { success: false, error: 'Contact not found' }
+    const { data: contact, error: contactError } = await supabase
       .from('contacts')
       .select('id, brokerage_id, agent_id, first_name, last_name, notes, created_at')
       .eq('id', contactId)
-    if (params.brokerageId !== undefined) {
-      if (!params.brokerageId) return { success: false, error: 'Contact not found' }
-      contactQuery = contactQuery.eq('brokerage_id', params.brokerageId)
-    }
-    const { data: contact, error: contactError } = await contactQuery.maybeSingle()
+      .eq('brokerage_id', params.brokerageId)
+      .maybeSingle()
 
     if (contactError) {
       console.error('[buyer-search] contact read refused:', contactError.message)

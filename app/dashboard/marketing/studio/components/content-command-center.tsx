@@ -21,8 +21,11 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { SurfaceState } from "@/app/components/shared/role-gate-notice"
-import { Loader2, Search, ExternalLink, Lock, Play, FileText, ArrowRight, RefreshCw } from "lucide-react"
+import { Loader2, Search, ExternalLink, Lock, Play, FileText, ArrowRight, RefreshCw, Palette } from "lucide-react"
 import AgentDelegationPanel from "./agent-delegation-panel" // wave 157B: prepare marketing FOR one agent
+import dynamic from "next/dynamic"
+// WAVE 159 (159S, OC-29): THE ONE MOUNT POINT of the first-party Design Studio editor — loaded only when opened.
+const DesignStudioEditor = dynamic(() => import("./design-studio-editor"), { ssr: false, loading: () => <p role="status" className="fixed inset-0 z-50 flex items-center justify-center bg-background text-sm text-muted-foreground">Opening the Design Studio…</p> })
 
 type View = "campaign" | "purpose" | "topic" | "channel" | "artifact" | "recipient" | "creator" | "status" | "result"
 const VIEWS: Array<{ value: View; label: string }> = [
@@ -128,6 +131,7 @@ export default function ContentCommandCenter() {
   const [stage, setStage] = useState<Stage | "all">("all")
   const [view, setView] = useState<View>("topic")
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  const [designOpen, setDesignOpen] = useState<{ id: string | null } | null>(null)
   const [busy, setBusy] = useState<CatalogActionKind | null>(null)
   const [actionMessage, setActionMessage] = useState<string | null>(null)
   const [qrTarget, setQrTarget] = useState("")
@@ -254,8 +258,12 @@ export default function ContentCommandCenter() {
             {loading ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden /> : <RefreshCw className="h-4 w-4" aria-hidden />}
             <span className="ml-1.5">{query !== search ? "Search" : "Refresh"}</span>
           </Button>
+          <Button type="button" className="min-h-touch" onClick={() => setDesignOpen({ id: null })}>
+            <Palette className="mr-1.5 h-4 w-4" aria-hidden />Design Studio
+          </Button>
         </form>
       </section>
+      {designOpen ? <DesignStudioEditor initialDesignId={designOpen.id} onClose={() => { setDesignOpen(null); void load() }} /> : null}
 
       {platform && platform.visible ? (
         <section aria-labelledby="ccc-platform" className="rounded-2xl border border-held/30 bg-held/5 p-4">
@@ -402,6 +410,11 @@ export default function ContentCommandCenter() {
                     <StagePill r={selected} />
                     <p className="text-muted-foreground">{selected.lifecycle.evidence}</p>
                   </div>
+                  {selected.design ? (
+                    <Button type="button" className="min-h-touch" onClick={() => setDesignOpen({ id: selected.sourceId })}>
+                      <Palette className="mr-1.5 h-4 w-4" aria-hidden />Edit design <span className="ml-1 text-xs opacity-80">(revision {selected.design.revision})</span>
+                    </Button>
+                  ) : null}
 
                   <div className="space-y-2">
                     {selected.media.kind === "video" && selected.media.href ? (

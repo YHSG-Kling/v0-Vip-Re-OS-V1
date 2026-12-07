@@ -735,8 +735,8 @@ import { requireCallerTenant } from "@/lib/auth/require-caller"
 /**
  * THE DEAL DESK for this file's doors (wave 155). Not exported: a "use server" export would be a public endpoint.
  *   1. the SESSION and its tenant — requireCallerTenant decides the body's brokerageId as a CLAIM (another tenant's is refused);
- *   2. the ONE "who may work this deal" decision — lib/transactions/role-guard.ts decideDealDesk (admins and the coordinator for
- *      any deal of the tenant; an agent or team lead for their own / led team's; every other seat refused), which reads the deal
+ *   2. the ONE "who may work this deal" decision — lib/transactions/role-guard.ts decideDealDesk (admins within their offices, the
+ *      coordinator on a deal ASSIGNED to them — OC-5; an agent or team lead for their own / led team's; every other seat refused), which reads the deal
  *      in that tenant on the service client and refuses when a read is refused;
  *   3. the service client, handed back only AFTER both — the doors write through it pinned to this deal and tenant.
  */
@@ -750,5 +750,13 @@ async function dealDeskFor(
   const desk = await decideDealDesk({ userId: auth.userId, role: auth.userType ?? "", brokerageId: auth.brokerageId, transactionId: String(transactionId ?? "") })
   if (!desk.allowed) return { ok: false, error: desk.reason }
   const service = await import("@/lib/supabase/service")
+  // OC-5 (owner, wave 159 resume): a coordinator runs the calendar of a deal explicitly ASSIGNED to them — never any deal of the
+  // tenant. The ONE assignment resolver decides (lib/auth/agent-work-oversight.ts assertAssignedWork). Fail closed.
+  const { toCanonicalRole } = await import("@/lib/security/types")
+  if (toCanonicalRole(String(auth.userType ?? "")) === "tc") {
+    const { assertAssignedWork } = await import("@/lib/auth/agent-work-oversight")
+    const assigned = await assertAssignedWork(service.createServiceClient(), { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }, { kind: "deal", id: String(transactionId ?? "") })
+    if (!assigned.ok) return { ok: false, error: assigned.error }
+  }
   return { ok: true, brokerageId: auth.brokerageId, userId: auth.userId, db: service.createServiceClient() }
 }

@@ -6,7 +6,7 @@ import { NotificationRulesForm } from '@/app/components/settings/NotificationRul
 import { SettingsCard } from '@/app/components/settings/SettingsCard';
 import { NotificationChannelsCard } from '@/app/components/settings/NotificationChannelsCard';
 import { PushPermissionToggle } from '@/app/components/shared/push-permission-toggle';
-import type { NotificationRuleRow } from "@/lib/kernel"
+import type { NotificationRuleRow } from "@/lib/kernel/notification-rules"
 
 export default function NotificationsPage() {
   const [rules, setRules] = useState<NotificationRuleRow[]>([]);

@@ -4,6 +4,8 @@ import { headers } from "next/headers"
 import { createServiceClient } from "@/lib/supabase/service"
 import { requirePlatformCapability } from "@/lib/platform/require-capability"
 import { revalidatePath } from "next/cache"
+// Wave 159 resume (159H, G159-16): the owner-capped field pilot's run door — the module is already on this page's graph.
+import { FIELD_PILOT_DESIGN, authorizeFieldPilot, runFieldPilotCalls, type FieldPilotCall, type FieldPilotRunResult } from "@/lib/providers/provider-pilot"
 
 /**
  * Platform-staff actions for the AI connector-healing proposals queue.
@@ -38,21 +40,25 @@ async function assertProvidersCapability(
 // Central-ledger audit — approve/reject previously stamped only the proposal row
 // (applied_by/applied_at), leaving the platform-action ledger blind to healing
 // verdicts. Same conventions as the other superadmin actions: non-fatal.
-async function audit(actorUserId: string, action: string, proposalId: string, details: Record<string, unknown>): Promise<void> {
+// Wave 159 resume (159H): `targetType` names what the row is about (default: a healing proposal; the field pilot passes its own),
+// and a refused insert is READ and logged (CLAUDE.md §3 — supabase-js resolves refusals). `target_id` is a uuid column (live read
+// 2026-12-07), so a target with no uuid passes null and names itself in `details`.
+async function audit(actorUserId: string, action: string, proposalId: string | null, details: Record<string, unknown>, targetType = "connector_healing_proposal"): Promise<void> {
   try {
     const svc = createServiceClient()
     const hdrs = await headers()
     const { data: actor } = await svc.from("users").select("email").eq("id", actorUserId).maybeSingle()
-    await svc.from("superadmin_audit_log").insert({
+    const { error } = await svc.from("superadmin_audit_log").insert({
       actor_user_id: actorUserId,
       actor_email: (actor as any)?.email ?? null,
       action,
-      target_type: "connector_healing_proposal",
+      target_type: targetType,
       target_id: proposalId,
       details,
       ip_address: hdrs.get("x-forwarded-for") ?? hdrs.get("x-real-ip"),
       user_agent: hdrs.get("user-agent"),
     })
+    if (error) console.error("[connector-healing audit] write refused:", error.message)
   } catch (err) {
     console.error("[connector-healing audit] write failed:", err)
   }
@@ -241,4 +247,80 @@ export async function revertProposalAction(params: {
   await audit(gate.userId, "connector_healing.reverted", params.proposalId, { reason: params.reason, contract: "C25" })
   revalidatePath("/dashboard/superadmin/connector-healing")
   return { success: true }
+}
+
+/** One click's subject bound — the owner's dollar cap bounds the SPEND; this bounds one click's work. */
+const FIELD_PILOT_MAX_SUBJECTS_PER_RUN = 25
+/** The arms with a REVIEWED pilot transport, and the paths each sends (the operation's own: GET /v1/properties + /v1/avm/value).
+ *  An authorized arm with no entry here is reported, never called (Versium, BatchData and Datafiniti have no pilot transport). */
+const FIELD_PILOT_TRANSPORT_PATHS: Readonly<Record<string, readonly ("/properties" | "/avm/value")[]>> = { rentcast: ["/properties", "/avm/value"] }
+
+/**
+ * Wave 159 resume (159H, gate G159-16 / acceptance 60): RUN THE OWNER-CAPPED FIELD PILOT — the surface runFieldPilotCalls was
+ * written for (lib/providers/provider-pilot.ts). Order, each step failing CLOSED:
+ *   1. the platform `providers` WRITE capability (the page's own gate);
+ *   2. authorizeFieldPilot on the REVIEWED declarations — the owner's dollar cap and its recorded decision are blank today, so it
+ *      refuses HERE, before one record is read or one call is built (audited);
+ *   3. the tenant is the SESSION's (the signed-in staff member's own brokerage — never a request value, CLAUDE.md §4);
+ *   4. the sample is that tenant's own leads with a full property address, deduplicated by address — the body supplies only a
+ *      sample size (1–25);
+ *   5. one DETERMINISTIC idempotency key per (pilot, arm, path, subject): a second click replays its receipt, never buys twice;
+ *   6. every call rides runFieldPilotCalls → the ONE governed door (grant = session tenant + the operation's scopes + the cap
+ *      remaining; License; per-call ceiling; untrusted output; the action ledger + vendor meter), and the RentCast transport is
+ *      rentcastGovernedRead (lib/property/rentcast.ts) — that tenant's eligibility gate, THE platform key and the platform's own
+ *      hard request cutoff. This action never reads a provider credential itself.
+ */
+export async function runFieldPilotAction(input: { sampleSize?: number } = {}): Promise<
+  | { ok: true; run: FieldPilotRunResult; subjects: number; armsWithoutTransport: string[] }
+  | { ok: false; error: string; reasons?: string[] }
+> {
+  const gate = await assertProvidersCapability({ requireWrite: true })
+  if (!gate.ok) return { ok: false, error: gate.error }
+  const auth = authorizeFieldPilot()
+  if (!auth.authorized) {
+    await audit(gate.userId, "provider_field_pilot.refused", null, { pilot: FIELD_PILOT_DESIGN.id, reasons: auth.reasons }, "provider_field_pilot")
+    return { ok: false, error: "The field pilot is not authorized — nothing was read and no provider was called.", reasons: auth.reasons }
+  }
+  const svc = createServiceClient()
+  const { data: me, error: meErr } = await svc.from("users").select("brokerage_id").eq("id", gate.userId).maybeSingle()
+  if (meErr) return { ok: false, error: `Your account could not be read (${meErr.message}) — nothing was called.` }
+  const brokerageId = (me as { brokerage_id?: string | null } | null)?.brokerage_id ?? null
+  if (!brokerageId) return { ok: false, error: "Your account has no brokerage — the pilot samples one tenant's own records and never runs unattributed." }
+  const wanted = Math.max(1, Math.min(FIELD_PILOT_MAX_SUBJECTS_PER_RUN, Math.floor(Number(input.sampleSize) || 5)))
+  const { data: rows, error: rowsErr } = await svc.from("leads").select("id, address, city, state, zip_code")
+    .eq("brokerage_id", brokerageId).not("address", "is", null).order("created_at", { ascending: true }).limit(wanted * 4)
+  if (rowsErr) return { ok: false, error: `The sample could not be read (${rowsErr.message}) — nothing was called.` }
+  const seen = new Set<string>()
+  const subjects: Array<{ id: string; line: string }> = []
+  for (const r of (rows ?? []) as Array<{ id: string; address: string | null; city: string | null; state: string | null; zip_code: string | null }>) {
+    if (!r.address?.trim() || !r.city?.trim() || !r.state?.trim()) continue
+    const line = [r.address, r.city, r.state, r.zip_code].map((x) => String(x ?? "").trim()).filter(Boolean).join(", ")
+    const dedupe = line.toLowerCase().replace(/\s+/g, " ")
+    if (seen.has(dedupe)) continue
+    seen.add(dedupe)
+    subjects.push({ id: r.id, line })
+    if (subjects.length >= wanted) break
+  }
+  if (subjects.length === 0) return { ok: false, error: "No lead in your brokerage has a full property address — nothing was called." }
+  const armsAuthorized = auth.arms.filter((x) => x.ok).map((x) => x.provider)
+  const rentcast = await import("@/lib/property/rentcast")
+  // An arm whose credential is absent is reported with the arms that have no transport — no call is built for it, so no ledger row.
+  const rentcastKeyed = armsAuthorized.includes("rentcast") && await rentcast.isRentcastConfigured(brokerageId)
+  const pathsOf = (p: string) => (p === "rentcast" && !rentcastKeyed ? [] : FIELD_PILOT_TRANSPORT_PATHS[p] ?? [])
+  const armsWithoutTransport = armsAuthorized.filter((p) => pathsOf(p).length === 0)
+  const calls: FieldPilotCall[] = subjects.flatMap((s) => armsAuthorized.flatMap((p) => pathsOf(p).map((tool) => ({
+    provider: p, tool, args: { address: s.line }, idempotencyKey: `pilot:${FIELD_PILOT_DESIGN.id}:${p}:${tool}:${s.id}`,
+  }))))
+  const run = await runFieldPilotCalls({
+    sessionBrokerageId: brokerageId, calls, invokedBy: "system", actorUserId: gate.userId,
+    transport: async (tool, args) => (tool === "/properties" || tool === "/avm/value"
+      ? rentcast.rentcastGovernedRead({ brokerageId, systemSource: "provider_field_pilot", path: tool, address: String(args.address ?? "") })
+      : { ok: false, data: null, error: `no reviewed pilot transport for ${tool}` }),
+  })
+  await audit(gate.userId, "provider_field_pilot.run", null, {
+    pilot: FIELD_PILOT_DESIGN.id, brokerage_id: brokerageId, subjects: subjects.length, calls: calls.length, reached_provider: run.reachedProvider,
+    spent_usd: run.spentUsd, cap_usd: run.capUsd, stopped_because: run.stoppedBecause, arms_without_transport: armsWithoutTransport,
+  }, "provider_field_pilot")
+  revalidatePath("/dashboard/superadmin/connector-healing")
+  return { ok: true, run, subjects: subjects.length, armsWithoutTransport }
 }

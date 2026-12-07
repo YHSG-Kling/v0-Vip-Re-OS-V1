@@ -7,7 +7,7 @@
 
 import React, { useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
-import type { OnboardingStepRow } from "@/lib/kernel"
+import type { OnboardingStepRow } from "@/lib/kernel/agent-onboarding"
 import {
   createBrokerageStep,
   updateBrokerageStep,
