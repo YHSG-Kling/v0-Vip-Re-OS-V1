@@ -230,20 +230,25 @@ async function searchPropertiesVoice(
   // ONE store the portal, email, SMS and phone turns write, so "find me something" by voice searches what they already told us.
   // The tenant bound is the contact's own row (the same person the search is for); an unreadable store searches the words alone.
   let storedCriteria: Awaited<ReturnType<typeof import('@/lib/buyer-search/buyer-criteria').loadBuyerCriteria>> = null
+  // WAVE 159 resume (lane 159A3): the search engine now REQUIRES a tenant. This context carries none, so the tenant is the
+  // contact's own row (the person the search is for — the same row the engine read before); an unreadable row searches nothing.
+  let contactTenant: string | null = null
   try {
     const { createServiceClient } = await import('@/lib/supabase/service')
     const svc = createServiceClient()
     const { data: who, error: whoError } = await svc.from('contacts').select('brokerage_id').eq('id', context.contactId).maybeSingle()
-    if (whoError) console.error('[voice-assistant] contact read refused — searching the spoken words alone:', whoError.message)
+    if (whoError) console.error('[voice-assistant] contact read refused — the search is held:', whoError.message)
     else if ((who as { brokerage_id?: string | null } | null)?.brokerage_id) {
+      contactTenant = (who as { brokerage_id: string }).brokerage_id
       const { loadBuyerCriteria } = await import('@/lib/buyer-search/buyer-criteria')
-      storedCriteria = await loadBuyerCriteria(svc, context.contactId, { brokerageId: (who as { brokerage_id: string }).brokerage_id })
+      storedCriteria = await loadBuyerCriteria(svc, context.contactId, { brokerageId: contactTenant })
     }
   } catch (e) {
-    console.error('[voice-assistant] saved criteria not read — searching the spoken words alone:', e instanceof Error ? e.message : String(e))
+    console.error('[voice-assistant] saved criteria not read — the search runs on the spoken words alone if the tenant was read:', e instanceof Error ? e.message : String(e))
   }
   const searchResult = await searchPropertiesWithNaturalLanguage({
     contactId: context.contactId,
+    brokerageId: contactTenant,
     naturalLanguageQuery: transcript,
     options: {
       limit: 5, // Voice should return fewer results
