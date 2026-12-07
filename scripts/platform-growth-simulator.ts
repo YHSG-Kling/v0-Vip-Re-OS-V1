@@ -10,9 +10,10 @@
  *   rollupGrowthFunnel (counts, conversion + activation rates); composeProspectOutreach
  *   (tier-aware product pitch, no fabricated claims).
  * Layer 2 (source): capture is PUBLIC (no staff gate) but idempotent by email; the
- *   funnel/advance/pitch are gated to platform marketing staff (platformStaffCan
- *   'marketing') + audited; the get-started page calls capture; the growth board is
- *   gated.
+ *   funnel/advance/pitch are gated to platform marketing staff + audited (wave 159, 159I —
+ *   review R2C-10: the gate is the staff action gate AND the capability gate that honours
+ *   the superadmin's overrides and a read-only downgrade, never the code map alone); the
+ *   get-started page calls capture; the growth board is gated.
  * Layer 3 (live, gated): capture a prospect → the roster lists it + the funnel
  *   counts it → advance to trial → the funnel activation reflects it → cleanup==0.
  *
@@ -63,8 +64,12 @@ async function main() {
   const actionSrc = readFileSync(join(process.cwd(), "app/actions/superadmin/platform-growth.ts"), "utf8")
   check("capture is PUBLIC (no staff gate) + idempotent by email",
     /export async function capturePlatformProspectAction/.test(actionSrc) && /onConflict: "email"/.test(actionSrc) && !/capturePlatformProspectAction[\s\S]{0,200}requireMarketingStaff/.test(actionSrc))
-  check("funnel/advance/pitch gated to platform MARKETING staff (capability map) + audited",
-    /requireMarketingStaff/.test(actionSrc) && /platformStaffCan\(role, "marketing"\)/.test(actionSrc) && /superadmin_audit_log/.test(actionSrc))
+  // 159I (R2C-10): the gate was pinned to the CODE MAP (`platformStaffCan(role, "marketing")`) — the very defect: a revoked or
+  // read-only marketing role passed it. The rule now held: the staff action gate AND the capability gate that honours overrides,
+  // with write access required unless a read says otherwise. Driven (revoked → refused, no tenant) in test:wave159-i.
+  check("funnel/advance/pitch gated to platform MARKETING staff (the staff gate + the override-aware capability gate, write by default) + audited",
+    /requireMarketingStaff/.test(actionSrc) && /gateStaffAction\("marketing"\)/.test(actionSrc) && /requirePlatformCapability\("marketing", \{ requireWrite: opts\.readOnly !== true \}\)/.test(actionSrc)
+    && !/platformStaffCan\(role, "marketing"\)/.test(actionSrc) && /superadmin_audit_log/.test(actionSrc))
   const formSrc = readFileSync(join(process.cwd(), "app/get-started/get-started-form.tsx"), "utf8")
   check("the public get-started page calls capture (top-of-funnel front door)", /capturePlatformProspectAction\(/.test(formSrc))
   const pageSrc = readFileSync(join(process.cwd(), "app/dashboard/superadmin/growth/page.tsx"), "utf8")

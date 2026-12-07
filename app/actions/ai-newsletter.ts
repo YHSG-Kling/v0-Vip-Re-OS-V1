@@ -19,6 +19,7 @@ import { checkBrandCompliance } from "@/lib/kernel/brand-compliance"
 import { KernelEvent } from "@/lib/kernel/events"
 import { processKernelEvent } from "@/lib/kernel/notification-engine"
 import type { NewsletterSectionInput } from "@/lib/kernel/content-creators"
+import { countCampaignDeliveryEvidence, DELIVERY_NOT_CONFIRMED_WORDS } from "@/lib/outcomes/reconciliation"
 
 // Wave 98 (98C): every model call in this file is BOOKED to the SESSION tenant (lib/ai/generate.ts::bookedGenerateObject).
 const generateObject = bookedGenerateObject("ai_newsletter")
@@ -789,21 +790,39 @@ export async function getNewsletterAnalytics(params: { newsletterId: string; age
 
     // Every count is destructured and a refusal ABORTS — a refused read folded
     // into `?? 0` would render as "nobody opened it" (§3).
-    const [total, delivered, opened, clicked, bounced] = await Promise.all([
+    //
+    // 159K2 follow-up 3: `sent_at` is when WE HANDED the message to the mail
+    // provider — it used to be counted here as "delivered", and the open rate
+    // divided by it. A hand-over is not a delivery. `sent` keeps that number
+    // under its own name; `delivered` is what the PROVIDER confirmed.
+    const [total, handedOver, opened, clicked, bounced] = await Promise.all([
       sendsBase(),
       sendsBase().not("sent_at", "is", null),
       sendsBase().not("opened_at", "is", null),
       sendsBase().not("clicked_at", "is", null),
       sendsBase().eq("status", "bounced"),
     ])
-    for (const r of [total, delivered, opened, clicked, bounced]) {
+    for (const r of [total, handedOver, opened, clicked, bounced]) {
       if (r.error) return { success: false, error: `Could not read the send ledger: ${r.error.message}` }
     }
     const totalSends = total.count ?? 0
-    const deliveredCount = delivered.count ?? 0
+    const sentCount = handedOver.count ?? 0
     const openedCount = opened.count ?? 0
     const clickedCount = clicked.count ?? 0
     const bouncedCount = bounced.count ?? 0
+
+    // DELIVERED = the provider's own confirmations, counted through THE ONE
+    // campaign-evidence count (lib/outcomes/reconciliation.ts
+    // countCampaignDeliveryEvidence — the same count behind an e-mail campaign's
+    // delivered_count). Read with the service client only AFTER the ownership
+    // gate above, pinned to the SESSION tenant. An open or a click is itself a
+    // provider report that the message arrived, so the confirmed number is never
+    // below the opened or clicked rows (each is a floor; the largest is kept —
+    // never their sum, which would count one message twice).
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const evidence = await countCampaignDeliveryEvidence(createServiceClient(), { brokerageId: sessionBrokerageId, campaignId: params.newsletterId })
+    if (!evidence.ok) return { success: false, error: `Could not read the delivery confirmations: ${evidence.refusal}` }
+    const deliveredCount = Math.max(evidence.confirmed, openedCount, clickedCount)
 
     // The schedule row still contributes what only IT knows: the audience size
     // estimated when the issue was scheduled. A campaign sent straight from the
@@ -829,7 +848,15 @@ export async function getNewsletterAnalytics(params: { newsletterId: string; age
 
     const analytics = {
       recipientCount,
+      /** handed to the mail provider (sent_at) — not a delivery */
+      sent: sentCount,
+      /** confirmed by the mail provider's own events; 0 until one arrives */
       delivered: deliveredCount,
+      /** the delivery in words: confirmed, or "Sent, delivery not yet confirmed" — never a hand-over called delivered */
+      deliveryStatus:
+        deliveredCount > 0 ? `Delivered (provider confirmed): ${deliveredCount} of ${sentCount}`
+        : sentCount > 0 ? DELIVERY_NOT_CONFIRMED_WORDS
+        : "Not sent yet",
       opened: openedCount,
       clicked: clickedCount,
       bounced: bouncedCount,
@@ -838,10 +865,11 @@ export async function getNewsletterAnalytics(params: { newsletterId: string; age
       // record of which issue prompted it. null, not a fabricated 0: the UI
       // renders it as "—" rather than claiming nobody unsubscribed.
       unsubscribed: null as number | null,
-      // Rates over DELIVERED sends, same denominator rule as the engagement
-      // rollup — dividing opens by suppressed recipients flatters the campaign.
-      openRate: deliveredCount > 0 ? (openedCount / deliveredCount) * 100 : 0,
-      clickRate: openedCount > 0 ? (clickedCount / openedCount) * 100 : 0,
+      // Rates over PROVIDER-CONFIRMED deliveries. Before the first confirmation
+      // the open rate is WITHHELD (null), never a 0% — "nobody opened it" and
+      // "we do not know it arrived" are different facts (follow-up 3).
+      openRate: deliveredCount > 0 ? (openedCount / deliveredCount) * 100 : null,
+      clickRate: openedCount > 0 ? (clickedCount / openedCount) * 100 : null,
       bounceRate: recipientCount > 0 ? (bouncedCount / recipientCount) * 100 : 0,
     }
 

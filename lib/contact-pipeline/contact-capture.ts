@@ -5,6 +5,7 @@
 //   Dedup → Merge/Create → Queue Enrichment → Score → Emit events
 
 import { KernelEvent } from '@/lib/kernel/events'
+import { staffConsentAttestation } from '@/lib/contact-pipeline/staff-consent-attestation'
 import { processKernelEvent } from '@/lib/kernel/notification-engine'
 import { createServiceClient } from '@/lib/supabase/service'
 import { calculateFuzzyMatch } from '@/lib/lead-pipeline/fuzzy-matcher'
@@ -239,6 +240,8 @@ export interface CaptureContactParams {
    * Public doors never set it. It grants no consent, no owner and no status the caller could not already pass.
    */
   staffCreate?: boolean
+  /** WAVE 159 (lane 159T, R2B-07): users.id of the SEAT behind a seat-driven capture — named on a staff attestation's note. */
+  attestedByUserId?: string | null
 }
 
 /**
@@ -436,6 +439,32 @@ export async function captureContact(
     for (const w of r.warnings) console.warn(`[captureContact] welcome video: ${w}`)
     return r
   })
+
+  // ── WAVE 159 (lane 159T, R2B-07 — P0) — CONSENT IS THE PERSON'S OWN EVIDENCE, OR IT IS A STAFF ATTESTATION ─────────────────
+  // A property of THIS function (the one contact writer), so no caller opts out: tcpa_consent, its date and a phone/SMS preferred
+  // channel are set (on create OR merge) only when the capture carries the person's own evidence — a consent SOURCE and the WORDING
+  // they saw (tcpa_consent_text), from a door acting for the person (never a staff create). The person-facing doors carry it:
+  // captureConsentedContact (the consent ledger's grant text + source), the inbound call / inbound SMS doors (their stated basis).
+  // A seat-supplied `tcpa_consent: true` without it — the staff add dialog's box, an agent-initiated conversion, an uploaded lead row —
+  // was written straight onto the contact (and, on a dedupe MERGE, onto someone else's contact): it is now a STAFF ATTESTATION, routed
+  // through the ONE seam (staff-consent-attestation.ts — lane 159E1's decidePromotionalContact is the only place it is weighed) and
+  // kept as a note on the contact. Seat callers never pass consent wording of their own (pinned by scripts/wave159-t-guard.ts R2B-07).
+  {
+    // A capture acting for a SEAT — a staff create, or any door that brings the caller's own write reach (`mayMerge`, which only
+    // a seat-driven door passes) — never carries the person's evidence, whatever wording it supplies.
+    const personEvidence = params.tcpa_consent === true && !params.staffCreate && !opts.mayMerge
+      && !!String(params.tcpa_consent_source ?? '').trim() && !!String(params.tcpa_consent_text ?? '').trim()
+    if (params.tcpa_consent === true && !personEvidence) {
+      const att = staffConsentAttestation(true, { userId: params.attestedByUserId ?? params.creatorUserId ?? params.agentUserId ?? null, door: String(params.source ?? 'unknown') })
+      params = {
+        ...params,
+        tcpa_consent: false, tcpa_consent_date: null, tcpa_consent_source: null, tcpa_consent_text: null, tcpa_consent_ip: null,
+        // a phone / SMS preference is never adopted on the strength of an attestation (email stays a stated preference)
+        preferred_channel: params.preferred_channel === 'email' ? 'email' : null,
+        notes: [params.notes, att.note].filter(Boolean).join('\n') || null,
+      }
+    }
+  }
 
   // ── WAVE 159 (lane 159I) — A RECRUIT IS NEVER A CONSUMER CONTACT ─────────
   // Owner: "recruiting would never be a contact, it would be an agent." This is the ONE contact writer, so the rule lives here:

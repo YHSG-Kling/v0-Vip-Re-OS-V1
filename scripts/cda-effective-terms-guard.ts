@@ -434,9 +434,10 @@ async function sectionI() {
 
   // 7 · the new CDA path: approval → broker signature → title delivery → the gate opens
   const { canApproveCda, canBrokerSignCda, canSendCdaToTitle } = await import("../lib/transactions/cda-signing-policy")
-  check("7 · SIGNATURE PATH (pure gates the doors call): compliance approves only a submitted, agent-signed CDA; only a broker signs an approved one; only an approved AND broker-signed CDA goes to title; delivery routes to the title portal or a verified email, never twice",
+  check("7 · SIGNATURE PATH (pure gates the doors call): compliance approves only a submitted, agent-signed CDA; only a broker signs an approved one; only an approved AND broker-signed CDA goes to title, released by the approve / broker-sign roster (never the deal's agent — wave 159 R2A-01); delivery routes to the title portal or the title e-mail recorded on the deal, never twice",
     canApproveCda({ status: "submitted", agentSignedOff: true, role: "compliance_officer" }).ok && !canApproveCda({ status: "drafting", agentSignedOff: true, role: "broker" }).ok
-    && canBrokerSignCda({ status: "approved", brokerSigned: false, role: "broker" }).ok && !canSendCdaToTitle({ status: "approved", brokerSigned: false }).ok && canSendCdaToTitle({ status: "approved", brokerSigned: true }).ok
+    && canBrokerSignCda({ status: "approved", brokerSigned: false, role: "broker" }).ok && !canSendCdaToTitle({ status: "approved", brokerSigned: false, role: "broker" }).ok && canSendCdaToTitle({ status: "approved", brokerSigned: true, role: "broker" }).ok
+    && !canSendCdaToTitle({ status: "approved", brokerSigned: true, role: "agent" }).ok
     && P.cdaDeliveryRoute({ titlePortalUserId: "t1" }).route === "portal" && P.cdaDeliveryRoute({ titleEmail: "close@title.test" }).route === "email" && P.deliveryIdempotency({ sentToTitleAt: "2026-11-01T00:00:00Z", recipient: "close@title.test" }).error === "already_delivered")
   rows("transaction_milestones").push({ id: "52000000-0000-4000-8000-000000000801", transaction_id: D3, brokerage_id: B, milestone_type: "cda_delivered", milestone_name: "CDA delivered to title", status: "completed", completed_at: new Date().toISOString(), target_date: null })
   const d3Delivered = await gate(D3)

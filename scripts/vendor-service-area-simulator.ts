@@ -169,8 +169,10 @@ function layerRulingA() {
     !a4b.ok && a4b.reason === "no_door")
 
   // A5 — the paid door, and the tenant boundary on it.
+  // The paid level opens door 2 only on the gated writer's record (R2E-01, wave 159): this fixture is a GRANTED paid vendor.
+  // The claimed-but-unrecorded paid level is held closed by scripts/wave159-a1-guard.ts T66, driven on the real doors.
   const paidNoAssignment: VendorContactAccessFacts = {
-    ...CLEAN_ACCESS, assignments: [], vendorAccessLevel: PAID_CONTACT_ACCESS_LEVEL,
+    ...CLEAN_ACCESS, assignments: [], vendorAccessLevel: PAID_CONTACT_ACCESS_LEVEL, paidAccessEvidenced: true,
   }
   const a5 = vendorContactAccessVerdict(paidNoAssignment, NOW)
   check("A5 PAID access opens the door with NO assignment at all",

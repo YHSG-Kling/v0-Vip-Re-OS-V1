@@ -47,7 +47,7 @@ import { KernelEvent } from "./events"
 import { processKernelEvent } from "./notification-engine"
 import { syncAgentLedgerToStamp, payoutFundsGate } from "@/lib/commission/ledger-sync"
 import { resolvePayoutTiming } from "@/lib/transactions/cda-closing-policy"
-import { planCapContributionCorrection } from "@/lib/commission/cap-resolver"
+import { planCapContributionCorrection, deriveCapPosition, type CapPosition } from "@/lib/commission/cap-resolver"
 import { resolveUserOffice, pickUserOffice } from "./resolve-user-office"
 import { resolveLedTeamId } from "./resolve-user-team"
 import { assertOverseesAgentWork, resolveAgentWorkListScope, agentWorkInListScope, applyAgentWorkListScope, assertOfficeBillingReach, type AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
@@ -320,6 +320,11 @@ export interface CreatedCommissionRecord {
   feesTotal: number
   cappedAmount: number
   agentNet: number
+  /** Plain words when the stored cap counter or cap amount disagreed with the posted records (R2A-02) — what was applied and
+   *  that finance was sent an exception. Null when they agreed. */
+  capNote: string | null
+  /** The cap position the split was computed on — derived from the posted records, never the counter alone. */
+  capPosition: CapPosition
 }
 
 export interface LoadFinancialWorkspaceInput {
@@ -1976,14 +1981,17 @@ export async function createCommissionRecord(
     if (dealErr) return { success: false, error: `The deal could not be read — nothing was recorded: ${dealErr.message}` }
     if (!deal) return { success: false, error: "That deal is not in your brokerage." }
 
-    // Cap state is owned by agent_cap_tracking (cap_amount, cap_paid_to_date) —
-    // the agents table has no cap_current. agentId is agents.id (getAgentContext).
-    const { data: capRow } = await supabase
-      .from("agent_cap_tracking")
-      .select("id, cap_amount, cap_paid_to_date")
-      .eq("agent_id", agentId)
-      .eq("brokerage_id", ctx.brokerageId)
-      .maybeSingle()
+    // THE CAP POSITION (wave 159, lane 159A1 — review finding R2A-02). This read used to be the counter alone, unchecked:
+    // agent_cap_tracking.cap_paid_to_date ≥ cap_amount waived the brokerage's whole share — and the agent's own seat and their
+    // team lead may write both columns over REST (m1378, owner-held). The position is now DERIVED from what finance posted
+    // (lib/commission/cap-resolver.ts deriveCapPosition — this agent's agent_commissions in the cycle containing the deal's
+    // close date, against the cap on the agent's recorded terms) and compared with the counter. An unreadable ledger refuses
+    // the record (nothing is written); a disagreement is computed on the posted records and sent to finance as an exception.
+    // agentId is agents.id (getAgentContext).
+    const capAsOf = String(closeDate ?? new Date().toISOString()).slice(0, 10)
+    const capRead = await deriveCapPosition(supabase, { brokerageId: ctx.brokerageId, agentId, asOf: capAsOf })
+    if (!capRead.ok) return { success: false, error: `Nothing was recorded: ${capRead.error}` }
+    const capPosition = capRead.position
 
     const agentSplit = splitPercentage
     const flatBrokerageFee = brokerageFee || 0
@@ -2014,15 +2022,62 @@ export async function createCommissionRecord(
     const agentGross = grossCommission * (agentSplit / 100)
     const agentNetBase = agentGross - additionalFeesTotal
 
-    let cappedAmount = 0
-    if (capRow?.cap_amount && capRow?.cap_paid_to_date != null) {
-      const remainingToCap = capRow.cap_amount - capRow.cap_paid_to_date
-      if (remainingToCap <= 0) {
-        cappedAmount = brokerageShare
-      }
-    }
+    // Waived only when the POSTED records reach the cap the recorded terms state — never on the counter alone.
+    const cappedAmount = capPosition.capReached ? brokerageShare : 0
 
     const agentNet = agentNetBase + cappedAmount
+
+    // A DISAGREEMENT IS AN EXCEPTION FOR FINANCE, recorded BEFORE any money row (law 5: who, why, which rule, both numbers). The
+    // split above is computed on the posted records; the exception says so. A ledger that refuses the claim refuses the record
+    // (the cycle keys it on this deal and these numbers, so a retry replays rather than raising it twice).
+    let capNote: string | null = null
+    if (capPosition.discrepancies.length > 0) {
+      capNote = `${capPosition.discrepancies.map((d) => d.words).join(" ")} ${capPosition.capReached
+        ? "The cap was applied because the posted records reach it."
+        : "The brokerage's share was taken as normal — the cap was not applied on the counter alone."} Finance has been sent an exception to review.`
+      type Flagged = { ok: boolean; why?: string }
+      const flagged = await withActionLedger<Flagged>(
+        {
+          brokerageId: ctx.brokerageId,
+          action: "finance.cap_position.flagged",
+          actor: { type: "user", userId: ctx.userId, agentId: ctx.agentId ?? null },
+          subject: { type: "agent_cap_tracking", id: capPosition.trackingId ?? agentId, ref: transactionId },
+          reasonCode: "STAFF_ALERT",
+          reasonDetail: capNote.slice(0, 500),
+          cycle: `${transactionId}:${capPosition.storedPaidToDate ?? "null"}/${capPosition.derivedPaidToDate}/${capPosition.storedCapAmount ?? "null"}/${capPosition.capAmount ?? "null"}`,
+          riskClass: "FINANCIAL",
+          systemSource: "create_commission_record",
+          detail: {
+            severity: "high",
+            exception: "cap_position_disagrees_with_posted_commissions",
+            owner: "finance_manager",
+            agent_id: agentId,
+            transaction_id: transactionId,
+            stored_paid_to_date: capPosition.storedPaidToDate,
+            derived_paid_to_date: capPosition.derivedPaidToDate,
+            stored_cap_amount: capPosition.storedCapAmount,
+            applied_cap_amount: capPosition.capAmount,
+            cap_amount_source: capPosition.capAmountSource,
+            commissions_counted: capPosition.commissionsCounted,
+            window: capPosition.window,
+            discrepancies: capPosition.discrepancies,
+            applied: { cap_reached: capPosition.capReached, capped_amount: cappedAmount, brokerage_share: brokerageShare },
+            policy: "R2A-02: the cap is decided on the brokerage share finance posted (agent_commissions, commission_splits) and the agent's recorded commission terms — never on agent_cap_tracking alone, which the agent and their team lead can write",
+          },
+        },
+        async (): Promise<Flagged> => ({ ok: true }),
+        {
+          settle: () => ({ status: "executed", outcome: "exception_raised" }),
+          replay: (claim) => claim.kind === "replay"
+            ? { ok: true }
+            : { ok: false, why: claim.kind === "refused" ? `the exception could not be recorded (${claim.error})` : "an identical exception is already being recorded" },
+        },
+        { client: supabase },
+      )
+      if (!flagged.ok) {
+        return { success: false, error: `Nothing was recorded: the agent's cap counter disagrees with the posted commission records and ${flagged.why ?? "the exception for finance could not be recorded"}. Please retry.` }
+      }
+    }
 
     // Canonical commission table for this module is agent_commissions (the
     // queue/approve/pay/summary commands all read it). Columns: agent_split_percent,
@@ -2101,11 +2156,14 @@ export async function createCommissionRecord(
       console.error(`[createCommissionRecord] commission_splits ledger write FAILED for commission ${commission.id}: ${splitErr.message}`)
     }
 
-    if (capRow && !cappedAmount) {
+    // The kernel's own increment of the cycle's counter stays (service client). It moves the STORED counter by this deal's share;
+    // a counter that disagreed with the posted records was raised to finance above and is not silently rewritten here.
+    if (capPosition.trackingId && !cappedAmount) {
       await sentinelWrite(supabase, supabase
         .from("agent_cap_tracking")
-        .update({ cap_paid_to_date: (capRow.cap_paid_to_date || 0) + brokerageShare })
-        .eq("id", capRow.id), { table: "agent_cap_tracking", flow: "cap_paid_to_date_on_commission", brokerageId: ctx.brokerageId, reason: "cap progress after a landed commission must not unwind it; a refusal is ledgered for the repair digest and recalculateCommissionState re-derives cap state" })
+        .update({ cap_paid_to_date: (capPosition.storedPaidToDate || 0) + brokerageShare })
+        .eq("id", capPosition.trackingId)
+        .eq("brokerage_id", ctx.brokerageId), { table: "agent_cap_tracking", flow: "cap_paid_to_date_on_commission", brokerageId: ctx.brokerageId, reason: "cap progress after a landed commission must not unwind it; a refusal is ledgered for the repair digest and recalculateCommissionState re-derives cap state" })
     }
 
     await processKernelEvent({
@@ -2126,6 +2184,8 @@ export async function createCommissionRecord(
         feesTotal: additionalFeesTotal,
         cappedAmount,
         agentNet,
+        capNote,
+        capPosition,
       },
     }
   } catch (error) {

@@ -101,6 +101,14 @@ export default function ContactChannelControls({
     initialSocialHandles ?? {}
   )
   const [callStopFlag, setCallStopFlag] = useState(initialCallStopFlag)
+  // THE CALL-STOP RULE (wave 159 follow-up 2, lane 159A0): the switch used to toggle freely and "Toggle off to resume calling"
+  // cleared a stop the PERSON asked for. Now the record says WHO put the stop on; only a staff hold can come off here, and only
+  // with a written reason (lib/lead-intent/lead-opt-out.ts liftCallStopHold) — a person's own stop is lifted by their reply.
+  const [storedCallStop, setStoredCallStop] = useState(initialCallStopFlag)
+  const [callStopOrigin, setCallStopOrigin] = useState<"person" | "staff_hold" | "unknown" | null>(initialCallStopFlag ? "unknown" : null)
+  const [liftReason, setLiftReason] = useState("")
+  const stopLocked = storedCallStop && callStopOrigin !== "staff_hold"
+  const lifting = storedCallStop && callStopOrigin === "staff_hold" && !callStopFlag
   const [showSocialForm, setShowSocialForm] = useState(false)
   const [saveMsg, setSaveMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [isPending, startTransition] = useTransition()
@@ -151,6 +159,9 @@ export default function ContactChannelControls({
       if (current.preferredChannel) setPreferredChannel(current.preferredChannel)
       if (current.socialHandles) setSocialHandles(current.socialHandles)
       setCallStopFlag(current.callStopFlag)
+      setStoredCallStop(current.callStopFlag)
+      setCallStopOrigin(current.callStopFlag ? (current.callStopOrigin ?? "unknown") : null)
+      setLiftReason("")
       setHydrated(true)
     })()
     return () => {
@@ -168,14 +179,26 @@ export default function ContactChannelControls({
         preferredChannel,
         socialHandles,
         callStopFlag,
+        ...(lifting ? { callStopReason: liftReason.trim() } : {}),
       })
       setSaveMsg(
         result.success
           ? { ok: true, text: "Channel preferences saved." }
           : { ok: false, text: result.error ?? "Save failed." }
       )
-      setTimeout(() => setSaveMsg(null), 3000)
-      if (result.success) onSaved?.()
+      // A refusal's words stay up until read; a success clears itself.
+      if (result.success) setTimeout(() => setSaveMsg(null), 3000)
+      if (result.success) {
+        // What the record now holds — read back, never assumed (another door may have stopped calls meanwhile).
+        const now = await getContactChannelControls(contactId)
+        if (now.ok) {
+          setCallStopFlag(now.callStopFlag)
+          setStoredCallStop(now.callStopFlag)
+          setCallStopOrigin(now.callStopFlag ? (now.callStopOrigin ?? "unknown") : null)
+        }
+        setLiftReason("")
+        onSaved?.()
+      }
     })
   }
 
@@ -194,9 +217,11 @@ export default function ContactChannelControls({
           type="button"
           role="switch"
           aria-checked={callStopFlag}
-          onClick={() => setCallStopFlag((v) => !v)}
+          disabled={stopLocked}
+          aria-describedby={`call-stop-why-${contactId}`}
+          onClick={() => { if (!stopLocked) setCallStopFlag((v) => !v) }}
           className={cn(
-            "mt-0.5 relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "mt-0.5 relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-70",
             callStopFlag
               ? "border-destructive bg-destructive"
               : "border-border bg-background"
@@ -222,11 +247,31 @@ export default function ContactChannelControls({
               {callStopFlag ? "Calls stopped" : "Calls allowed"}
             </p>
           </div>
-          <p className="text-[11px] text-muted-foreground leading-relaxed mt-0.5">
-            {callStopFlag
-              ? "All inbound and outbound AI calls are blocked for this contact. Toggle off to resume calling."
-              : "AI ISA can place and receive calls with this contact."}
+          <p id={`call-stop-why-${contactId}`} className="text-[11px] text-muted-foreground leading-relaxed mt-0.5">
+            {!callStopFlag && lifting
+              ? "Lifting this staff hold lets AI calls resume. Say why below — the reason is kept with the contact's record."
+              : !callStopFlag
+                ? "AI ISA can place and receive calls with this contact."
+                : callStopOrigin === "person"
+                  ? "This person asked us to stop calling, so only they can lift it: when they text or e-mail back asking to hear from us, the stop reopens from their own message."
+                  : callStopOrigin === "staff_hold"
+                    ? "A staff hold blocks all inbound and outbound AI calls. Someone who can work this contact may lift it, with a written reason."
+                    : storedCallStop
+                      ? "We cannot tell who put this call stop on, so it is treated as the person's own request and stays on — only their own reply can lift it."
+                      : "Saving puts a staff hold on: all inbound and outbound AI calls are blocked for this contact."}
           </p>
+          {lifting && (
+            <label className="mt-2 block text-[11px] text-foreground">
+              <span className="block font-medium">Why is this hold being lifted?</span>
+              <input
+                type="text"
+                value={liftReason}
+                onChange={(e) => setLiftReason(e.target.value)}
+                placeholder="For example: the hold was put on the wrong contact"
+                className="mt-1 w-full rounded border border-border bg-background px-2 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+              />
+            </label>
+          )}
           {callStopFlag && (
             <div className="flex items-center gap-1 mt-1.5">
               <AlertTriangle size={11} className="text-destructive shrink-0" />
@@ -333,7 +378,7 @@ export default function ContactChannelControls({
         <button
           type="button"
           onClick={handleSave}
-          disabled={isPending || !hydrated}
+          disabled={isPending || !hydrated || (lifting && !liftReason.trim())}
           className="flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50 transition-colors"
         >
           {isPending || !hydrated ? (

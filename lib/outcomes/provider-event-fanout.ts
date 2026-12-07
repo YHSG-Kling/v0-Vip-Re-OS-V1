@@ -52,7 +52,7 @@ import {
   resolveTenantScope,
   type TenantScope,
 } from "@/lib/kernel/tenant-scope"
-import { EMAIL_CAMPAIGN_CLAIM_ENTITY } from "@/lib/outcomes/reconciliation"
+import { countCampaignDeliveryEvidence } from "@/lib/outcomes/reconciliation"
 
 type Svc = {
   from: (table: string) => any
@@ -382,24 +382,14 @@ export async function rollUpEmailCampaignDelivery(
   if (!args.brokerageId || !args.campaignId) {
     return { ok: false, delivered: null, handedOver: null, updated: 0, refusal: "no tenant or no campaign named — nothing counted, nothing written" }
   }
-  const claims = () => svc.from("outcome_reconciliations")
-    .select("id", { count: "exact", head: true })
-    .eq("brokerage_id", args.brokerageId)
-    .eq("channel", "email")
-    .eq("entity_type", EMAIL_CAMPAIGN_CLAIM_ENTITY)
-    .eq("entity_id", args.campaignId)
-  const [confirmed, opened] = await Promise.all([claims().eq("verdict", "confirmed"), claims()])
-  for (const r of [confirmed, opened]) {
-    if (r.error) return { ok: false, delivered: null, handedOver: null, updated: 0, refusal: `outcome_reconciliations read: ${r.error.message}` }
+  // Follow-up 3: counted through THE ONE campaign-evidence count (lib/outcomes/reconciliation.ts countCampaignDeliveryEvidence),
+  // the same one the newsletter analytics and the topic ROI brief read — exact head counts, a refusal is never a zero.
+  const evidence = await countCampaignDeliveryEvidence(svc, { brokerageId: args.brokerageId, campaignId: args.campaignId })
+  if (!evidence.ok) {
+    return { ok: false, delivered: null, handedOver: null, updated: 0, refusal: `${evidence.refusal} — nothing written` }
   }
-  // An exact head count from PostgREST; a client that returns rows instead is counted by its rows; anything else refuses.
-  const counted = (r: { data?: unknown; count?: number | null }): number | null =>
-    typeof r.count === "number" ? r.count : Array.isArray(r.data) ? r.data.length : null
-  const delivered = counted(confirmed)
-  const handedOver = counted(opened)
-  if (delivered === null) {
-    return { ok: false, delivered: null, handedOver, updated: 0, refusal: "the confirmed-delivery count could not be read — nothing written" }
-  }
+  const delivered = evidence.confirmed
+  const handedOver = evidence.handedOver
   const { data: changed, error: writeError } = await svc
     .from("email_campaigns")
     .update({ delivered_count: delivered })

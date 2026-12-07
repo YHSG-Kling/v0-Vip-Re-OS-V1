@@ -1330,14 +1330,15 @@ export const RemotionRoot: React.FC = () => {
         width={1080}
         height={1920}
         defaultProps={{
-          hook: "Most real-estate software is another dashboard. VIP Agents is an AI TEAM.",
+          hook: "Most real-estate software is another dashboard. This one is an AI TEAM.",
           proofs: [
             "13 accountable AI managers hand real work to each other — lead to deal to lifetime client.",
             "One command center. Every action owned, gated, and auditable.",
             "A voice admin that takes a command and executes it end to end.",
           ],
           cta: "Book a live demo — watch the AI team hand a real deal between managers.",
-          brand: { primaryColor: "#0F172A", accentColor: "#F59E0B", name: "VIP Agents", tagline: "The AI team that runs the whole business" },
+          // 159I (OC-27): no name here — the reel names the product by its one configurable name (its neutral default in preview).
+          brand: { primaryColor: "#0F172A", accentColor: "#F59E0B", tagline: "The AI team that runs the whole business" },
           ctaDomain: "vipagents.ai/get-started",
         }}
       />

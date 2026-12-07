@@ -32,7 +32,7 @@ import { registerHooks } from "node:module"
 import { readFileSync, existsSync, statSync } from "node:fs"
 import { pathToFileURL } from "node:url"
 import { join } from "node:path"
-import { stripComments } from "./strip-comments"
+import { stripComments, blankStrings } from "./strip-comments"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
 
 process.env.ENRICHMENT_INLINE_DRAIN = "off"
@@ -200,6 +200,8 @@ async function main() {
   const egressMod = await load("lib/vendor-governance/paid-egress.ts")
   const rail = await load("lib/ai-isa/property-lookup-rail.ts")
   const imp = await load("app/actions/lead-import/import-actions.ts")
+  const contactsAct = await load("app/actions/contacts.ts")
+  check("LOAD actions/contacts (the staff add-contact door, from ROOT)", !contactsAct.__err, contactsAct.__err)
   check("LOAD actions/lead-import/import-actions (the real module, from ROOT)", !imp.__err, imp.__err)
   for (const [n, m] of Object.entries({ "contact-capture": cap, "contact-enrichment-core": cec, "lead-enrichment-core": lec, "kernel/crm": crm, "actions/contact-enrichment": enrAct, "speed-to-lead": stl, "initiate-engagement": ini, "enrichment-orchestrator (the real drain)": orch, "lead-acquisition-handlers": lah, "notification-engine": ne, "actions/lead-management": lmAct, "paid-egress (159H's spend receipts)": egressMod })) {
     check(`LOAD ${n} (the real module, from ROOT)`, !m.__err, m.__err)
@@ -750,7 +752,7 @@ async function main() {
     check("R2B-06 NEGATIVE — consent 'yes' on a NEW contact creates it with tcpa_consent FALSE (no date) — a CSV cell is not the person's consent",
       (r2 as any)?.created === 1 && !!nc && nc.tcpa_consent !== true && !nc.tcpa_consent_date, { r2, tcpa: nc?.tcpa_consent, date: nc?.tcpa_consent_date })
     check("R2B-06 the file's claim is kept as the importer's note (who, which file, the claimed value) and the result says consent was not applied",
-      /imported by user [0-9a-f-]+ claimed tcpa_consent="yes"/.test(String(nc?.notes ?? "")) && /spring-list\.csv/.test(String(nc?.notes ?? "")) && (r2 as any)?.consentClaimsNotApplied === 1, { notes: nc?.notes, r2 })
+      /user [0-9a-f-]+ claimed tcpa_consent="yes"/.test(String(nc?.notes ?? "")) && /spring-list\.csv/.test(String(nc?.notes ?? "")) && (r2 as any)?.consentClaimsNotApplied === 1, { notes: nc?.notes, r2 })
 
     // NEGATIVE · another tenant's import id, another user's import id, an oversize file
     seed()
@@ -783,6 +785,99 @@ async function main() {
     const m4 = await open(seat(U_ISA, "isa", BA), 2)
     const r4 = await run(seat(U_ISA, "isa", BA), (m4 as any)?.importId, [row("desk.one@example.test", "yes", "Dee", "One"), row("desk.two@example.test", "no", "Dan", "Two")])
     check("R2B-06 POSITIVE — the lead desk (isa) imports a list: both rows created, neither consented", (r4 as any)?.created === 2 && rows("contacts").filter((c) => /desk\./.test(String(c.email))).every((c) => c.tcpa_consent !== true), r4)
+  }
+
+  // ── R2B-07 (P0) · a SEAT's capture: no merge outside its write reach, and its "they consented" is an attestation ────────────
+  section("R2B-07 — staff create / lead import: no merge onto a contact the seat cannot edit; a seat's consent is a staff attestation")
+  {
+    const U_ISA = id("a", 8)
+    const seed = () => fresh({ users: [
+      { id: U_AG1, brokerage_id: BA, user_type: "agent", platform_role: null }, { id: U_AG2, brokerage_id: BA, user_type: "agent", platform_role: null },
+      { id: U_OWN, brokerage_id: BA, user_type: "broker_owner", platform_role: null }, { id: U_ISA, brokerage_id: BA, user_type: "isa", platform_role: null },
+    ] })
+    const snap = (cid: string) => JSON.stringify(rows("contacts").find((c) => c.id === cid) ?? null)
+    const contactWrites = (since: number) => (G.__T.mem as MemClient).writes.slice(since).filter((w) => w.table === "contacts" && (w.op === "update" || w.op === "insert") && w.matched !== 0)
+    const agent1 = seat(U_AG1, "agent", BA, AG1)
+    const staffCreate = async (ctx: any, over: Record<string, unknown>) => { G.__T.ctx = ctx; return quiet(() => contactsAct.createContact({ first_name: "Pat", last_name: "Quill", email: "pat.a2@example.test", tcpa_consent: true, preferred_channel: "phone", ...over })) }
+    const isAttestation = (c: any) => !!c && c.tcpa_consent !== true && !c.tcpa_consent_date && c.preferred_channel !== "phone" && c.preferred_channel !== "sms"
+      && /staff attestation/.test(String(c.notes ?? "")) && /NOT the person's consent/.test(String(c.notes ?? ""))
+
+    // NEGATIVE · the reviewer's exact path: agent A staff-creates with agent B's contact's e-mail and consent ticked
+    seed()
+    const before = snap(C_A2), w0 = (G.__T.mem as MemClient).writes.length
+    const r1 = await staffCreate(agent1, {})
+    check("R2B-07 NEGATIVE — agent A's staff create onto agent B's contact (consent ticked) is WITHHELD, in words: already in the brokerage, on a record you cannot edit",
+      (r1 as any)?.success === false && /already in the brokerage, on a record you cannot edit/.test(String((r1 as any)?.error)), r1)
+    check("R2B-07 NEGATIVE — agent B's row is untouched (tcpa_consent, date, preferred_channel, every field) and the contacts WRITE COUNT is 0",
+      snap(C_A2) === before && contactWrites(w0).length === 0, { writes: contactWrites(w0), before: JSON.parse(before), after: JSON.parse(snap(C_A2)) })
+    check("R2B-07 NEGATIVE — nothing of the other contact is echoed back (no id, no name)", !JSON.stringify(r1).includes(C_A2) && !JSON.stringify(r1).includes(AG2), r1)
+
+    // NEGATIVE · a genuinely NEW contact with consent ticked → created, tcpa_consent false, the attestation recorded and said
+    seed()
+    const r2 = await staffCreate(agent1, { first_name: "Una", last_name: "Novak", email: "una.novak@example.test" })
+    const nc = rows("contacts").find((c) => c.email === "una.novak@example.test")
+    check("R2B-07 NEGATIVE — staff create of a NEW contact with consent ticked: created, tcpa_consent FALSE, no consent date, no phone preference",
+      (r2 as any)?.success === true && !!nc && nc.tcpa_consent !== true && !nc.tcpa_consent_date && nc.preferred_channel !== "phone", { r2: { success: (r2 as any)?.success, error: (r2 as any)?.error }, tcpa: nc?.tcpa_consent, date: nc?.tcpa_consent_date, pc: nc?.preferred_channel })
+    check("R2B-07 the tick is recorded as a STAFF ATTESTATION (who, the door) and the door says so in words — never as the person's consent",
+      isAttestation(nc) && new RegExp(`user ${U_AG1}`).test(String(nc?.notes ?? "")) && (r2 as any)?.consentRecordedAs === "staff_attestation" && /not the person's own consent/.test(String((r2 as any)?.consentNote ?? "")),
+      { notes: nc?.notes, said: (r2 as any)?.consentNote })
+
+    // POSITIVE · a staff create matching the agent's OWN contact still merges — with no consent upgrade
+    seed()
+    const r3 = await staffCreate(agent1, { email: "pat.a1@example.test" })
+    const a1 = rows("contacts").find((c) => c.id === C_A1)
+    check("R2B-07 POSITIVE — agent A's staff create matching their OWN contact merges (success, same contact) and carries no consent upgrade",
+      (r3 as any)?.success === true && (r3 as any)?.contact?.id === C_A1 && a1?.tcpa_consent !== true && !a1?.tcpa_consent_date, { r3: { success: (r3 as any)?.success, error: (r3 as any)?.error, id: (r3 as any)?.contact?.id }, tcpa: a1?.tcpa_consent })
+
+    // THE RULE IS A PROPERTY OF captureContact — a caller cannot opt out by supplying wording
+    seed()
+    const sc = await capture({ email: "staff.words@example.test", staffCreate: true, tcpa_consent: true, tcpa_consent_source: "manual", tcpa_consent_text: "Agent says they agreed", preferred_channel: "phone" })
+    check("R2B-07 NEGATIVE — a STAFF capture that supplies its own source + wording is still an attestation (tcpa_consent false, no date, no phone preference)",
+      isAttestation(contactById((sc as any)?.contactId)), { threw: threw(sc), row: contactById((sc as any)?.contactId) })
+    const sm = await quiet(() => cap.captureContact({ brokerageId: BA, agentUserId: U_AG1, source: "website", first_name: "Mo", last_name: "Reach", email: "seat.reach@example.test", tcpa_consent: true, tcpa_consent_source: "import_attested:x", tcpa_consent_text: "[attested]" } as never,
+      { client: G.__T.mem, mayMerge: async () => true, effects: { notify: async () => {}, welcome: async () => ({ state: "skipped" }), portalInvite: async () => ({ ok: true }) } } as never))
+    check("R2B-07 NEGATIVE — a capture that brings a SEAT's write reach (mayMerge) is a seat's capture: its wording is not the person's evidence",
+      isAttestation(contactById((sm as any)?.contactId)), { threw: threw(sm), row: contactById((sm as any)?.contactId) })
+
+    // POSITIVE CONTROL · the public, person-facing doors still record consent with their evidence (create AND merge)
+    seed()
+    const pub = await capture({ email: "public.form@example.test", source: "website", tcpa_consent: true, tcpa_consent_source: "web_form:listing_landing", tcpa_consent_text: "I agree to receive calls and texts at the number provided.", tcpa_consent_ip: "203.0.113.7", preferred_channel: "phone" })
+    const pr = contactById((pub as any)?.contactId)
+    check("R2B-07 POSITIVE CONTROL — a public form with the person's evidence (source + wording) records consent: tcpa_consent true, a date, the source, the wording, the phone preference",
+      !!pr && pr.tcpa_consent === true && !!pr.tcpa_consent_date && pr.tcpa_consent_source === "web_form:listing_landing" && /I agree/.test(String(pr.tcpa_consent_text)) && pr.preferred_channel === "phone" && !/staff attestation/.test(String(pr.notes ?? "")),
+      { threw: threw(pub), row: pr })
+    const pubMerge = await capture({ first_name: "Pat", last_name: "Quill", email: "pat.a2@example.test", source: "voice_inbound", tcpa_consent: true, tcpa_consent_source: "voice_inbound:caller_stated", tcpa_consent_text: "Caller asked to be called back at this number." })
+    const prm = contactById(C_A2)
+    check("R2B-07 POSITIVE CONTROL — the person's own inbound call MERGES their consent onto their existing contact (a public door brings no seat reach)",
+      (pubMerge as any)?.action === "merged" && prm?.tcpa_consent === true && !!prm?.tcpa_consent_date, { threw: threw(pubMerge), r: pubMerge, tcpa: prm?.tcpa_consent })
+
+    // THE LEAD-APPLICATION PATH · app/actions/lead-management.ts importLeads → serviceImportLeads (door gate: requireLeadDesk)
+    seed()
+    const isa = seat(U_ISA, "isa", BA)
+    const imp2 = async (ctx: any, leads: any[]) => { G.__T.ctx = ctx; return quiet(() => lmAct.importLeads(leads)) }
+    const lb = snap(C_A2), lw0 = (G.__T.mem as MemClient).writes.length
+    const l1 = await imp2(isa, [{ first_name: "Pat", last_name: "Quill", email: "pat.a2@example.test", tcpa_consent: true, tcpa_consent_text: "They said yes" }])
+    check("R2B-07 NEGATIVE — the lead desk's upload of an attested row matching a contact the seat cannot edit is WITHHELD: that row untouched, 0 contact writes, counted",
+      (l1 as any)?.success === true && snap(C_A2) === lb && contactWrites(lw0).length === 0 && (l1 as any)?.alreadyInBrokerage === 1 && (l1 as any)?.deduped === 0 && !JSON.stringify(l1).includes(C_A2),
+      { l1, writes: contactWrites(lw0), after: JSON.parse(snap(C_A2)) })
+    const l2 = await imp2(isa, [{ first_name: "Ivy", last_name: "Lane", email: "ivy.lane@example.test", tcpa_consent: true, tcpa_consent_text: "They said yes" }])
+    const ivy = rows("contacts").find((c) => c.email === "ivy.lane@example.test")
+    check("R2B-07 NEGATIVE — an uploaded lead row's `tcpa_consent: true` (with the file's own wording) creates the contact UNCONSENTED and records a staff attestation",
+      (l2 as any)?.imported === 1 && isAttestation(ivy) && !ivy?.tcpa_consent_text, { l2, row: ivy && { tcpa: ivy.tcpa_consent, date: ivy.tcpa_consent_date, text: ivy.tcpa_consent_text, notes: ivy.notes } })
+    const ownerSeat = seat(U_OWN, "broker_owner", BA)
+    const l3 = await imp2(ownerSeat, [{ first_name: "Pat", last_name: "Quill", email: "pat.a2@example.test", tcpa_consent: true }])
+    check("R2B-07 POSITIVE — the broker owner (write reach over every contact) merges the same row — and it still carries no consent upgrade",
+      (l3 as any)?.deduped === 1 && (l3 as any)?.alreadyInBrokerage === 0 && rows("contacts").find((c) => c.id === C_A2)?.tcpa_consent !== true, { l3, tcpa: rows("contacts").find((c) => c.id === C_A2)?.tcpa_consent })
+    G.__T.ctx = seat(U_AG1, "agent", BA, AG1)
+    const l4 = await quiet(() => lmAct.importLeads([{ first_name: "No", last_name: "Desk", email: "no.desk@example.test" }]))
+    check("R2B-07 the lead-import door's gate holds: a plain agent seat (not the lead desk) is refused and nothing is written", (l4 as any)?.success === false && !rows("contacts").some((c) => c.email === "no.desk@example.test"), l4)
+
+    // SOURCE PIN · seat callers never pass consent wording of their own (stripped of comments and strings — a tombstone is not a call)
+    const passesWording = (src: string) => /\btcpa_consent_text\s*:/.test(src)
+    for (const f of ["lib/kernel/crm.ts", "lib/application/lead-application-service.ts", "app/actions/lead-import/import-actions.ts"]) {
+      check(`R2B-07 NEGATIVE — ${f} (a seat-driven capture) passes no tcpa_consent_text of its own`, !passesWording(blankStrings(stripComments(raw(f)))))
+    }
+    check("R2B-07 POSITIVE CONTROL — the wording finder sees the old lead-import shape", passesWording(`tcpa_consent: attested,\n        tcpa_consent_text: attested ? (attestedText || "x") : null,`))
   }
 
   // ── T22 + service-client caller · no cross-tenant enrichment or spend; an unsupported caller is refused ──────────────────

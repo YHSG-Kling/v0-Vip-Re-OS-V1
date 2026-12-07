@@ -432,7 +432,9 @@ function main() {
   }
   // The register: read from each `## Packet` section of the packets document (a register anywhere else is not read, so the use
   // it meant to cover stays unregistered and fails rule 1).
-  const packetBlocks = packetsDoc.split(/^(?=## )/m).filter((b) => /^## Packet \d+/.test(b))
+  // A section is `## Packet <ordinal> — …` or, for a lane that appends at the end without an ordinal (lane 159B2, so two lanes
+  // writing the same document never renumber each other), `## Packet — m<NNNN>: …`.
+  const packetBlocks = packetsDoc.split(/^(?=## )/m).filter((b) => /^## Packet (?:\d+|— m\d+)/.test(b))
   const parsedRegisters = packetBlocks.map(registerOf)
   const registerRows = parsedRegisters.flatMap((r) => r.rows)
   const malformed = parsedRegisters.flatMap((r) => r.malformed)
