@@ -6,7 +6,7 @@
  * escalated (Campaign Orchestrator owns it), a fresh run keeps going, a chain PAUSED on a human is
  * never reaped, and terminal/unknown states are left alone. Pure: no I/O.
  */
-import { classifyStaleWorkflowRun, WORKFLOW_RUN_STALE_HOURS } from "../lib/workflow-orchestrator/stale-run-policy"
+import { classifyStaleWorkflowRun, WORKFLOW_RUN_STALE_HOURS } from "../lib/video/video-pipeline-reaper-policy" // wave 159 (159P): stale-run-policy.ts merged there
 
 let pass = 0, fail = 0
 const fails: string[] = []
