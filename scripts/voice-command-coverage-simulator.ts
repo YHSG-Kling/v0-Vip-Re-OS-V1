@@ -10,10 +10,12 @@
  *                       tools — no silent surface growth).
  *   2. CONV-AI PARITY — every tool registered with ElevenLabs (buildToolsConfig)
  *                       is dispatchable by the route and present in the map.
- *   3. NO FORKED TRANSITION — the spoken deal decision reuses the canonical
- *                       kernel command (acceptOfferConditionally) and never
- *                       writes offers.status itself; reject/counter/withdraw
- *                       have NO fake tool and stay speakable:false with reasons.
+ *   3. NO MODEL-AUTHORED DEAL ACT — the spoken deal decision is RECORDED after a
+ *                       read-back and a token-bound confirm, and reaches NO kernel
+ *                       offer transition (wave 159 R-11, owner rule: a model never
+ *                       performs a legal or money act on its own); the transitions
+ *                       stay speakable:false with that reason, and the click path
+ *                       still calls them. Never writes offers.status itself.
  *   4. GUARDS PRESENT — the deal-decision backend carries the approvals-queue
  *                       guard set (tenant / agent scope / inbound-only /
  *                       not-a-counter / still-open + override roles); acting
@@ -38,6 +40,7 @@ import {
 import { voiceTools, authorityAllows } from "../lib/voice/tool-registry"
 import { voiceCoverageViolations } from "../lib/voice/voice-coverage"
 import { parseTeamCommandText } from "../lib/voice/parse-team-command"
+import { stripComments, blankStrings } from "./strip-comments"
 import { TEAM_ACTION_COMMANDS, TEAM_COMMANDS } from "../lib/voice/team-command-names"
 // The deal-decision override roster, asked of the SAME predicate the backend
 // calls — so this proof cannot agree with a rule the code does not use.
@@ -111,11 +114,33 @@ function main() {
     check(`conv-ai tool "${t}" is in the coverage map`, speakables.includes(t))
   }
 
-  // ── 3. Deal-decision family — same kernel transition, never forked ────────
-  console.log("\n[3. deal decision — SAME kernel transition as the click, no fork]")
+  // ── 3. Deal-decision family — recorded, never a model-authored transition ──
+  // REPLACED (wave 159, lane 159A3, review R-11): this section pinned the old default — "the voice backend imports and runs
+  // the canonical kernel transition (acceptOfferConditionally / rejectOffer / issueCounterOffer / withdrawOffer)". The owner
+  // rule reversed it: a model never performs a legal or money act on its own, so the voice backend now RECORDS the decision
+  // after the boundary's read-back hold and reaches NO kernel offer transition; the transition stays the human click's.
+  // The finder reads STRIPPED source (CLAUDE.md §2): the backend's tombstone names all four commands and must not count.
+  console.log("\n[3. deal decision — RECORDED after a read-back; the kernel transition stays the click's]")
   check("route dispatches accept_offer", routeCases.includes("accept_offer"))
-  check("deal-decision backend imports the canonical kernel command (acceptOfferConditionally from @/lib/kernel/transactions)",
-    dealDecisionSrc.includes("acceptOfferConditionally") && dealDecisionSrc.includes("@/lib/kernel/transactions"))
+  const KERNEL_OFFER_TRANSITIONS = ["acceptOfferConditionally", "acceptOffer", "rejectOffer", "issueCounterOffer", "withdrawOffer"]
+  const reachesKernelTransition = (text: string): string[] => {
+    const codeOnly = stripComments(text)
+    const hits: string[] = []
+    if (/from\s*"@\/lib\/kernel\/(transactions|offers)"/.test(codeOnly) || /import\(\s*"@\/lib\/kernel\/(transactions|offers)"\s*\)/.test(codeOnly)) hits.push("kernel import")
+    const bare = blankStrings(codeOnly)
+    for (const fn of KERNEL_OFFER_TRANSITIONS) if (new RegExp(`\\b${fn}\\s*\\(`).test(bare)) hits.push(fn)
+    return hits
+  }
+  const dealHits = reachesKernelTransition(dealDecisionSrc)
+  if (dealHits.length) console.log(`      deal-decision still reaches: ${dealHits.join(", ")}`)
+  check("deal-decision backend reaches NO kernel offer transition (no import of @/lib/kernel/transactions or offers, no call) — read from STRIPPED source",
+    dealHits.length === 0)
+  check("POSITIVE CONTROL — the same finder DOES see the click path's call (compliance-bridge action → acceptOfferConditionally) and a specimen import",
+    reachesKernelTransition(src("app/actions/compliance-bridge-actions.ts")).includes("acceptOfferConditionally") &&
+    reachesKernelTransition('import { rejectOffer } from "@/lib/kernel/offers"\nawait rejectOffer(id)').length === 2 &&
+    reachesKernelTransition("// acceptOfferConditionally(x) from \"@/lib/kernel/transactions\"").length === 0)
+  check("deal-decision backend RECORDS the decision (OFFER_AUDIT_EVENT.VOICE_DECISION_RECORDED in code, not only in a comment)",
+    stripComments(dealDecisionSrc).includes("OFFER_AUDIT_EVENT.VOICE_DECISION_RECORDED"))
   check("backend never writes offers.status itself (no forked transition)",
     !/status:\s*"accepted"/.test(dealDecisionSrc) && !/\.from\("offers"\)\s*\n?\s*\.update/.test(dealDecisionSrc))
   check("the click path calls the SAME command (compliance-bridge action)",
@@ -129,19 +154,28 @@ function main() {
     TEAM_ACTION_COMMANDS.has("accept_offer") && TEAM_COMMANDS.has("accept_offer"))
 
   // Round 36 closed the session wall with client-param overloads: the kernel
-  // commands keep their cookie-client DEFAULT (every existing caller untouched)
-  // and the voice backends pass the service client AFTER their own mirrored guard.
-  console.log("\n[3b. round-36 closures — reject/counter/withdraw ride the SAME kernel transitions]")
+  // commands keep their cookie-client DEFAULT (every existing caller untouched).
+  // REPLACED (wave 159 R-11): the voice backends no longer pass the service client into them — see section 3.
+  console.log("\n[3b. reject/counter/withdraw — voice tools that RECORD; the kernel rows are the click's]")
   for (const t of ["reject_offer", "counter_offer", "withdraw_offer"]) {
     check(`route dispatches "${t}" (round-36 closure)`, routeCases.includes(t))
   }
   check('route has NO "decide_offer" case (never a real command)', !routeCases.includes("decide_offer"))
-  for (const cmd of ["lib/kernel/offers.rejectOffer", "lib/kernel/offers.issueCounterOffer", "lib/kernel/offers.withdrawOffer"]) {
+  // REPLACED (wave 159 R-11): these rows were pinned speakable:true ("client-param overload lane"). The kernel transitions are
+  // no longer reached by voice, so each row is speakable:false with the owner rule as its reason.
+  for (const cmd of ["lib/kernel/transactions.acceptOfferConditionally", "lib/kernel/offers.rejectOffer", "lib/kernel/offers.issueCounterOffer", "lib/kernel/offers.withdrawOffer"]) {
     const row = VOICE_COMMAND_COVERAGE.find((r) => r.command === cmd)
-    check(`map row for ${cmd} is speakable:true (client-param overload lane)`, !!row && row.speakable === true)
+    check(`map row for ${cmd} is speakable:false — POLICY, the transition runs only on its human click (wave 159 R-11)`,
+      !!row && row.speakable === false && /legal or money act/.test(row.notYetReason ?? ""))
   }
-  check("voice backends reuse the kernel transitions (no fork): rejectOffer/issueCounterOffer/withdrawOffer imported",
-    dealDecisionSrc.includes("rejectOffer") && dealDecisionSrc.includes("issueCounterOffer") && dealDecisionSrc.includes("withdrawOffer"))
+  // REPLACED (wave 159 R-11): was "rejectOffer/issueCounterOffer/withdrawOffer imported" on RAW source — which still passed
+  // after the imports were removed, because the backend's tombstone comment names them (CLAUDE.md §2). The rule now: every
+  // deal-decision tool is in the registry's hold group and its map row records rather than transitions.
+  const holdGroup = Object.values(voiceTools).filter((t) => (t as { deal_decision?: boolean }).deal_decision === true).map((t) => t.name)
+  check("the registry's deal-decision hold group holds accept, reject, counter and withdraw (derived from the rows)",
+    ["accept", "reject", "counter", "withdraw"].every((v) => holdGroup.some((n) => n.includes(v))))
+  check("…and each of them has a speakable map row that RECORDS (offer unchanged) — none claims the transition",
+    holdGroup.every((t) => VOICE_COMMAND_COVERAGE.some((r) => r.toolName === t && r.speakable && /RECORDED/.test(r.command))))
   check("kernel offers commands keep the cookie-client DEFAULT (client ?? await createClient())",
     /client \?\? await createClient\(\)/.test(src("lib/kernel/offers.ts")))
   check("acceptOfferConditionally is indeed service-client based (webhook-executable)",
@@ -311,6 +345,6 @@ function main() {
   if (fails.length) { console.log("FAILURES:"); fails.forEach((f) => console.log("  - " + f)) }
   console.log(` RESULT: ${pass} passed, ${fail} failed`)
   if (fail > 0) { console.log(" ❌ VOICE_COMMAND_COVERAGE_FAIL"); process.exit(1) }
-  console.log(" ✅ VOICE_COMMAND_COVERAGE_PASS — the spoken command lands in the same kernel transition, behind the same guard, with the same receipts as the click")
+  console.log(" ✅ VOICE_COMMAND_COVERAGE_PASS — every spoken command is mapped and guarded; a spoken deal decision is recorded after a read-back, and the transition stays the click's")
 }
 main()
