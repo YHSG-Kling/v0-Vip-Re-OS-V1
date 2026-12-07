@@ -101,6 +101,8 @@ import { timingSafeEqual } from "node:crypto"
 import { createServiceClient } from "@/lib/supabase/service"
 import { addSuppression, UNSUBSCRIBE_LINK_SOURCES, type SuppressionChannel } from "@/lib/kernel/compliance/check-suppression"
 import { verifyUnsubscribeLink } from "@/lib/kernel/compliance/unsubscribe-link"
+import { recordPlatformMarketingOptOut } from "@/lib/platform/platform-marketing-loop"
+import { PLATFORM_SCOPE_ID } from "@/lib/platform/platform-providers"
 import { applyLeadOptOut, type LeadOptOutChannel } from "@/lib/lead-intent/lead-opt-out"
 import { checkPublicRateLimit, publicCallerIp } from "@/lib/security/public-rate-limit"
 
@@ -245,6 +247,17 @@ export async function POST(req: NextRequest) {
       const channels: Array<"email" | "sms" | "mail"> = oneClick ? ["email"] : requestedChannels(body, channel)
       if (channels.length === 0) return NextResponse.json({ error: "channel must be email, sms or mail" }, { status: 400 })
       const supabaseS = createServiceClient()
+      // WAVE 159 (lane 159I): k === 'p' — the PLATFORM's own marketing email to a platform prospect. The claim must carry the
+      // platform scope (a tenant-scoped claim naming kind p is forged); the one platform opt-out writer records it on the platform's
+      // own prospect row only — never the cross-tenant suppression list, never a tenant's list. Email is the only channel.
+      if (claim.kind === "p") {
+        if (claim.brokerageId !== PLATFORM_SCOPE_ID) return invalidLink()
+        const applied = await recordPlatformMarketingOptOut(supabaseS, claim.id, { oneClick })
+        if (applied.ok) return NextResponse.json({ success: true })
+        if (applied.notFound) return invalidLink()
+        console.error(`[/api/unsubscribe] platform marketing opt-out was REFUSED for ${claim.id}:`, applied.error)
+        return NextResponse.json({ error: "We could not record that right now. Please try again." }, { status: 503 })
+      }
       if (claim.kind === "c") {
         // The claim names its tenant; the row must be that tenant's (a claim for another tenant's id matches nothing).
         const { data: row, error: rowErr } = await supabaseS.from("contacts").select("id, brokerage_id, email, phone").eq("id", claim.id).eq("brokerage_id", claim.brokerageId).maybeSingle()

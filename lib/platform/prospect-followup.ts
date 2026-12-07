@@ -30,10 +30,24 @@
 //   · otherwise the model chooses SEND NOW, a bounded WAIT, or HAND TO STAFF. A wait is audited and bounded by the
 //     policy's maxDeferDays (counted from this sweep's own audit rows — the ladder keeps no other state); an outage keeps
 //     the ladder's send. Every decision rides the audit row (details.arbitration).
+//
+// ── WAVE 159 (lane 159I) — THE PLATFORM MARKETING LOOP, ACTIVE BUT HELD ──────────────────────────────────────────────────────
+// 159E2 cross-lane: this ladder used to call the RAW provider sender, outside the one email dispatcher's footer / unsubscribe
+// enforcement. Every touch now goes through lib/providers/dispatch.ts dispatchPlatformEmail — the PLATFORM SCOPE of that one
+// dispatcher (platform suppression list, the platform opt-out, the platform B2B footer with a signed unsubscribe link, the
+// platform's own sender and evidence door; never a tenant id, table or credential). Readiness is resolved ONCE per sweep
+// (lib/platform/platform-marketing-loop.ts resolvePlatformSendReadiness): until the opt-in wording, the privacy notice, the postal
+// address, the sender, the public deployment and the signing key are all ready, every eligible touch is HELD — before the arbiter
+// (no model spend on a send that cannot go), nothing is stamped, and ONE `platform_marketing.sends_held` row says what is missing.
+// A prospect who came back is still handed to a person while held: that answer costs nothing and sends nothing.
+// The intro's basis is the person's OWN request: a prospect who was found or referred (an unclaimed-territory scrape, a sourced
+// post, a third party's referral — platform-marketing-loop.ts platformProspectAskedThemselves) gets no automated email without a
+// recorded opt-in; platform staff reach them in person. The one nudge always needs a recorded opt-in on approved wording.
 
 import { composeProspectOutreach, composeProspectNudge } from "@/lib/platform/growth-funnel"
 import { isEmailOnSuppressionList } from "@/lib/platform/suppression-list"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
+import type { PlatformSendReadiness } from "@/lib/platform/platform-marketing-loop"
 
 const INTRO_MIN_AGE_MS = 60 * 60 * 1000        // 1 hour — a human can intercept first
 const NUDGE_QUIET_MS = 3 * 24 * 60 * 60 * 1000 // 3 days of silence before the one nudge
@@ -47,6 +61,15 @@ export interface ProspectFollowupSummary {
   /** Wave 146: touches the arbiter held (bounded) / handed to platform staff. */
   arbiterWaits: number
   staffHandoffs: number
+  /** Wave 159: eligible touches HELD because platform sending is not ready yet (nothing sent, nothing stamped). */
+  heldUntilReady: number
+  /** Wave 159: prospects who unsubscribed from the platform's marketing email (the platform's own opt-out). */
+  optedOutSkipped: number
+  /**
+   * Wave 159: touches not sent because no marketing opt-in on approved wording is on file — every nudge needs one, and so does an
+   * intro to a person who did not ask about the platform themselves (a scraped or referred prospect; platform staff reach them).
+   */
+  awaitingOptIn: number
 }
 
 type ProspectRow = {
@@ -60,6 +83,10 @@ export interface ProspectFollowupDeps {
   arbitrate?: (a: Parameters<typeof import("@/lib/ai-isa/followup-arbiter").arbitrateProspectFollowup>[0]) => ReturnType<typeof import("@/lib/ai-isa/followup-arbiter").arbitrateProspectFollowup>
   /** Platform staff bell (default: lib/notifications/platform-staff.ts notifyPlatformStaff). */
   notifyStaff?: (n: { type: string; title: string; body: string; prospectId: string }) => Promise<number>
+  /** Wave 159: a readiness verdict already resolved (default: resolvePlatformSendReadiness, once per sweep). */
+  readiness?: PlatformSendReadiness
+  /** Wave 159: the PROVIDER seam handed to dispatchPlatformEmail (default: its own messaging sender). Every gate still runs. */
+  send?: import("@/lib/providers/dispatch").PlatformDispatchDeps["send"]
   now?: Date
 }
 
@@ -67,10 +94,13 @@ const hoursBetween = (later: number, earlier: string | null | undefined): number
   earlier && !Number.isNaN(Date.parse(earlier)) ? Math.max(0, Math.round((later - Date.parse(earlier)) / 3_600_000)) : null
 
 export async function runProspectFollowupSweep(svc: any, deps: ProspectFollowupDeps = {}): Promise<ProspectFollowupSummary> {
-  const out: ProspectFollowupSummary = { introsSent: 0, nudgesSent: 0, suppressedSkipped: 0, sendFailures: 0, arbiterWaits: 0, staffHandoffs: 0 }
-  const { sendEmail } = await import("@/lib/providers/messaging")
+  const out: ProspectFollowupSummary = { introsSent: 0, nudgesSent: 0, suppressedSkipped: 0, sendFailures: 0, arbiterWaits: 0, staffHandoffs: 0, heldUntilReady: 0, optedOutSkipped: 0, awaitingOptIn: 0 }
+  const { dispatchPlatformEmail } = await import("@/lib/providers/dispatch")
+  const { resolvePlatformSendReadiness, platformOptedOut, platformOptInRecorded, platformProspectAskedThemselves, PLATFORM_SEND_KIND_RULES } = await import("@/lib/platform/platform-marketing-loop")
   const { loadProductBrand } = await import("@/lib/platform/product-brand")
   const brand = await loadProductBrand(svc)
+  // ONE readiness verdict for the whole sweep — the same one every dispatch below is handed.
+  const readiness = deps.readiness ?? await resolvePlatformSendReadiness(svc, { brand })
   const nowMs = (deps.now ?? new Date()).getTime()
   const nowIso = new Date(nowMs).toISOString()
   const { DEFAULT_FOLLOWUP_POLICY } = await import("@/lib/ai-isa/followup-policy")
@@ -100,8 +130,8 @@ export async function runProspectFollowupSweep(svc: any, deps: ProspectFollowupD
     return (data ?? []).length
   }
 
-  /** The arbiter's say over ONE released touch. true = send it now; false = held or handed to a person (audited). */
-  const arbitrated = async (p: ProspectRow, rung: "intro" | "nudge"): Promise<boolean> => {
+  /** Did the prospect come back since our last touch? Deterministic and free — no model call. */
+  const cameBack = async (p: ProspectRow): Promise<boolean> => {
     const details = (p.details ?? {}) as Record<string, unknown>
     const lastInbound = typeof details.last_inbound_at === "string" ? details.last_inbound_at : null
     const lastTouch = p.last_followup_at ?? p.created_at ?? null
@@ -116,7 +146,38 @@ export async function runProspectFollowupSweep(svc: any, deps: ProspectFollowupD
       if (callErr) console.warn(`[prospect-followup] reception call log unreadable for ${p.id}: ${callErr.message}`)
       else called = (calls ?? []).length > 0
     }
-    const replied = wrote || called
+    return wrote || called
+  }
+
+  /** A PERSON takes it: platform staff are told, and the ladder stands down while the handoff is open (audited). */
+  const handToPerson = async (p: ProspectRow, rung: "intro" | "nudge", replied: boolean, why: string, arbitration: Record<string, unknown>): Promise<void> => {
+    const staffNotified = await notifyStaff({
+      type: "platform_prospect_handoff",
+      title: replied ? "A platform prospect wrote back" : "A platform prospect needs a person",
+      body: `${p.name ?? p.email}${p.company ? ` (${p.company})` : ""} — ${why}`,
+      prospectId: p.id,
+    })
+    const { markProspectHandoff } = await import("@/lib/platform/prospect-capture")
+    await markProspectHandoff(svc, { prospectId: p.id, reason: replied ? "prospect replied — a person answers" : "arbiter handed to a person", channel: "arbiter", staffNotified })
+    await audit("platform_prospect.followup_handoff", p.id, { rung, staff_notified: staffNotified, replied, arbitration })
+    out.staffHandoffs++
+  }
+
+  /**
+   * WAVE 159: platform sending is not ready, so this eligible touch is HELD — no arbiter call (no model spend on a send that cannot
+   * go), no send, no stamp. A prospect who came back is still handed to a person (free; sends nothing).
+   */
+  const holdUntilReady = async (p: ProspectRow, rung: "intro" | "nudge"): Promise<void> => {
+    if (await cameBack(p)) {
+      await handToPerson(p, rung, true, "they came back while the platform's marketing email is held — a person answers", { source: "deterministic", reason: "replied while platform sending is held" })
+      return
+    }
+    out.heldUntilReady++
+  }
+
+  /** The arbiter's say over ONE released touch. true = send it now; false = held or handed to a person (audited). */
+  const arbitrated = async (p: ProspectRow, rung: "intro" | "nudge"): Promise<boolean> => {
+    const replied = await cameBack(p)
     const verdict = await arbitrate({
       rung, policy, budget,
       facts: {
@@ -134,19 +195,22 @@ export async function runProspectFollowupSweep(svc: any, deps: ProspectFollowupD
       out.arbiterWaits++
       return false
     }
-    // A PERSON takes it: platform staff are told, and the ladder stands down while the handoff is open.
-    const staffNotified = await notifyStaff({
-      type: "platform_prospect_handoff",
-      title: replied ? "A platform prospect wrote back" : "A platform prospect needs a person",
-      body: `${p.name ?? p.email}${p.company ? ` (${p.company})` : ""} — ${verdict.skippedReason ?? verdict.decision?.rationale ?? "the arbiter handed this prospect to a person"}`,
-      prospectId: p.id,
-    })
-    const { markProspectHandoff } = await import("@/lib/platform/prospect-capture")
-    await markProspectHandoff(svc, { prospectId: p.id, reason: replied ? "prospect replied — a person answers" : "arbiter handed to a person", channel: "arbiter", staffNotified })
-    await audit("platform_prospect.followup_handoff", p.id, { rung, staff_notified: staffNotified, replied, arbitration })
-    out.staffHandoffs++
+    await handToPerson(p, rung, replied, verdict.skippedReason ?? verdict.decision?.rationale ?? "the arbiter handed this prospect to a person", arbitration)
     return false
   }
+
+  /** The platform's own opt-out and (for a kind that needs one) a recorded opt-in — checked BEFORE the arbiter, so no model spend. */
+  const consentStops = (p: ProspectRow, kind: "prospect_intro" | "prospect_nudge"): boolean => {
+    if (platformOptedOut(p.details)) { out.optedOutSkipped++; return true }
+    const optIn = platformOptInRecorded(p.details)
+    // A nudge needs a recorded opt-in; so does ANY automated email to a person who did not ask themselves (found or referred).
+    if (!optIn && (PLATFORM_SEND_KIND_RULES[kind].needsRecordedOptIn || !platformProspectAskedThemselves(p.source))) { out.awaitingOptIn++; return true }
+    return false
+  }
+
+  /** The send, through the ONE dispatcher's platform scope (footer, unsubscribe, platform suppression, receipt evidence). */
+  const send = (p: ProspectRow, kind: "prospect_intro" | "prospect_nudge", subject: string, body: string) =>
+    dispatchPlatformEmail({ to: p.email, subject, text: body, kind, prospectId: p.id, systemSource: "platform_prospect_followup" }, { client: svc, readiness, send: deps.send })
 
   // ── RUNG 1: INTRO for aged 'new' prospects ─────────────────────────────────
   const introCutoff = new Date(nowMs - INTRO_MIN_AGE_MS).toISOString()
@@ -172,15 +236,17 @@ export async function runProspectFollowupSweep(svc: any, deps: ProspectFollowupD
 
   for (const p of (fresh ?? []) as ProspectRow[]) {
     if (await isEmailOnSuppressionList(p.email)) { out.suppressedSkipped++; continue }
+    if (consentStops(p, "prospect_intro")) continue
+    if (!readiness.ready) { await holdUntilReady(p, "intro"); continue }
     if (!(await arbitrated(p, "intro"))) continue
     const draft = composeProspectOutreach({ name: p.name, roleInterest: p.role_interest, company: p.company, brandName: brand.name })
-    const sent = await sendEmail({ to: p.email, subject: draft.subject, html: `<p>${draft.body.replace(/\n/g, "<br>")}</p>`, text: draft.body })
-    if (!sent.success) { out.sendFailures++; continue } // stays 'new' — retried next run, never a fake stamp
+    const sent = await send(p, "prospect_intro", draft.subject, draft.body)
+    if (!sent.success) { if (sent.held) out.heldUntilReady++; else out.sendFailures++; continue } // stays 'new' — retried next run, never a fake stamp
     const { error: contactedStampErr } = await svc.from("platform_prospects")
       .update({ status: "contacted", contacted_at: nowIso, followup_count: 1, last_followup_at: nowIso, updated_at: nowIso })
       .eq("id", p.id)
     if (contactedStampErr) console.error(`[prospect-followup] intro sent but prospect NOT marked contacted (may be re-sent): ${contactedStampErr.message}`)
-    await audit("platform_prospect.intro_sent", p.id, { subject: draft.subject, provider: sent.provider ?? null })
+    await audit("platform_prospect.intro_sent", p.id, { subject: draft.subject, provider: sent.providerKey ?? null, provider_message_id: sent.messageId ?? null })
     out.introsSent++
   }
 
@@ -199,16 +265,28 @@ export async function runProspectFollowupSweep(svc: any, deps: ProspectFollowupD
 
   for (const p of (quiet ?? []) as ProspectRow[]) {
     if (await isEmailOnSuppressionList(p.email)) { out.suppressedSkipped++; continue }
+    if (consentStops(p, "prospect_nudge")) continue
+    if (!readiness.ready) { await holdUntilReady(p, "nudge"); continue }
     if (!(await arbitrated(p, "nudge"))) continue
     const draft = composeProspectNudge({ name: p.name, roleInterest: p.role_interest, brandName: brand.name })
-    const sent = await sendEmail({ to: p.email, subject: draft.subject, html: `<p>${draft.body.replace(/\n/g, "<br>")}</p>`, text: draft.body })
-    if (!sent.success) { out.sendFailures++; continue }
+    const sent = await send(p, "prospect_nudge", draft.subject, draft.body)
+    if (!sent.success) { if (sent.held) out.heldUntilReady++; else out.sendFailures++; continue }
     const { error: nudgeStampErr } = await svc.from("platform_prospects")
       .update({ followup_count: 2, last_followup_at: nowIso, updated_at: nowIso })
       .eq("id", p.id)
     if (nudgeStampErr) console.error(`[prospect-followup] nudge sent but NOT recorded (may be re-sent): ${nudgeStampErr.message}`)
-    await audit("platform_prospect.nudge_sent", p.id, { subject: draft.subject, provider: sent.provider ?? null })
+    await audit("platform_prospect.nudge_sent", p.id, { subject: draft.subject, provider: sent.providerKey ?? null, provider_message_id: sent.messageId ?? null })
     out.nudgesSent++
+  }
+
+  // WAVE 159: ONE row per sweep says how many touches were held and what is missing, in the checklist's own words — the growth
+  // board reads it ("held this week"). A held sweep is never silent, and never one row per prospect.
+  if (out.heldUntilReady > 0) {
+    const { recordPlatformEvidence } = await import("@/lib/platform/platform-evidence")
+    await recordPlatformEvidence({
+      actorUserId: null, actorEmail: "system:prospect_followup", action: "platform_marketing.sends_held", targetType: "platform_marketing", targetId: null,
+      details: { held: out.heldUntilReady, summary: readiness.summary, missing: readiness.checks.filter((c) => !c.ok).map((c) => ({ key: c.key, label: c.label, detail: c.detail })) },
+    }, { client: svc })
   }
 
   return out

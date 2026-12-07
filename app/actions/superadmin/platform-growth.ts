@@ -10,6 +10,7 @@
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { headers } from "next/headers"
+import { PLATFORM_MARKETING_CONSENT_KEY } from "@/lib/platform/platform-marketing-loop"
 import { revalidatePath } from "next/cache"
 import {
   validateProspectInput, rollupGrowthFunnel, composeProspectOutreach, PROSPECT_STATUSES,
@@ -43,10 +44,10 @@ async function funnelEvidence(surface: string, prospectId: string, details: Reco
 // The wording is the store's `platform_marketing_email_opt_in` DRAFT (lib/kernel/compliance/consent-component.ts), rendered with the
 // platform's own name. It is HELD until the owner / counsel records an approval of that exact version: the forms show the held
 // label beside it, and a tick is recorded on the prospect row (details.marketing_consent) with the key, version, the exact text,
-// its sha-256 and the activation state at the moment it was shown — so a held wording is never read as a live opt-in. No platform
-// send reads this record (the follow-up ladder answers the person's own request, lib/platform/prospect-followup.ts); a send that
-// ever markets on it must require state 'active' first.
-const PLATFORM_MARKETING_CONSENT_KEY = "platform_marketing_email_opt_in"
+// its sha-256 and the activation state at the moment it was shown — so a held wording is never read as a live opt-in.
+// WAVE 159 (159I): the platform send kinds that market on this record (the one nudge, the newsletter) read it through
+// lib/platform/platform-marketing-loop.ts platformOptInRecorded, which counts it only when its activation state was 'active'; the
+// intro still answers the person's own request. The key has ONE spelling, imported from there (§6) at the top of this file.
 
 async function platformMarketingConsentNow(): Promise<{ key: string; version: string; text: string; state: string; heldLabel: string | null } | null> {
   const cc = await import("@/lib/kernel/compliance/consent-component")

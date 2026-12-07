@@ -59,6 +59,12 @@ export interface ProductBrand {
   receptionGreeting: string
   /** The platform's own D-ID live agent (lane 77B). */
   liveAgent: ProductLiveAgent
+  /**
+   * WAVE 159 (lane 159I): the company's PHYSICAL POSTAL ADDRESS for the footer of the platform's own marketing email (CAN-SPAM
+   * applies to business-to-business commercial email too). null = not on file → every platform marketing send is held
+   * (lib/platform/platform-marketing-loop.ts readiness). Written by the brand card on the growth board (setProductBrandAction).
+   */
+  postalAddress?: string | null
 }
 
 export const DEFAULT_PRODUCT_LIVE_AGENT: ProductLiveAgent = {
@@ -81,6 +87,7 @@ export const DEFAULT_PRODUCT_BRAND: ProductBrand = {
   voicePitch: "an AI-powered operating system for real-estate brokerages, teams, and agents — an accountable AI team that handles reception, follow-up, marketing, and operations in one command center",
   receptionGreeting: "Are you calling to learn about the platform, or are you already a customer who needs support?",
   liveAgent: DEFAULT_PRODUCT_LIVE_AGENT,
+  postalAddress: null,
 }
 
 const HEX = /^#[0-9a-fA-F]{6}$/
@@ -118,6 +125,8 @@ export function resolveProductBrand(raw: any): ProductBrand {
     voicePitch: (typeof r.voicePitch === "string" && r.voicePitch.trim()) ? r.voicePitch.trim().slice(0, 600) : DEFAULT_PRODUCT_BRAND.voicePitch,
     receptionGreeting: (typeof r.receptionGreeting === "string" && r.receptionGreeting.trim()) ? r.receptionGreeting.trim().slice(0, 300) : DEFAULT_PRODUCT_BRAND.receptionGreeting,
     liveAgent: resolveProductLiveAgent(r.liveAgent),
+    // A street line with a number and a place, bounded; anything shorter is not an address (never a guessed one).
+    postalAddress: (typeof r.postalAddress === "string" && r.postalAddress.trim().length >= 10 && /\d/.test(r.postalAddress)) ? r.postalAddress.trim().replace(/\s+/g, " ").slice(0, 200) : null,
   }
 }
 
