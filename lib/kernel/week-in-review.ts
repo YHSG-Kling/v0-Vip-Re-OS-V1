@@ -330,20 +330,42 @@ async function registerWeekReviewAudio(
   return { ok: true, href, documentId: String((ins as { id: string }).id) }
 }
 
+/** The rule that permits a revoke — recorded on the ledger row and on the brief (owner ruling OC-9). */
+const WEEK_REVIEW_REVOKE_RULE = "the brief's recipient revokes their own link (owner ruling OC-9)"
+
 /**
  * REVOKE the link at once: stamp `metadata.revoked_at` on the recipient's own brief. The door reads it on the very next click,
  * and a storage link it minted earlier lives DOC_VIEW_TTL_SECONDS at most. Only the RECIPIENT (the agent the row names, held by
  * this session in this tenant) may revoke it. A row that is not theirs, or not in their tenant, gets the same answer as a
- * missing one (no oracle). Idempotent: an already-revoked brief stays revoked. The write is counted (CLAUDE.md §3).
+ * missing one (no oracle), and leaves no ledger row (nothing was done). Idempotent: an already-revoked brief stays revoked. The
+ * write is counted (CLAUDE.md §3).
+ *
+ * EVIDENCE (CLAUDE.md §1 law 5 — wave 159, lane 159A0b follow-up). Each of the recipient's briefs is revoked under
+ * withActionLedger, claimed once per brief (cycle `week_review_revoke:<document id>`), so a second revoke REPLAYS and writes
+ * nothing. The row says WHO (actor_user_id = the accountable human — the real staff member when acting-as — with the session
+ * user and `acting_as` in detail), WHICH brief (subject = the document id; never the URL or its token), WHICH rule permitted it
+ * (approval basis + detail.permitted_by: WEEK_REVIEW_REVOKE_RULE) and WHAT happened (outcome revoked / already_revoked /
+ * not_found).
+ *
+ * A LEDGER THAT REFUSES DOES NOT KEEP THE LINK ALIVE — chosen, and why. The revoke still runs and is reported done, because it
+ * is idempotent and safe to keep. It is one stamp on the requester's own brief: it re-reads the row and writes nothing if the
+ * brief is already revoked, and R-12 made revocation terminal, so a repeat changes nothing. It only removes access: no money,
+ * no message, no third party. Refusing it would leave a link the recipient asked to kill open for up to 48 hours (OC-9:
+ * "revocation invalidates it immediately"). The evidence is not dropped. The brief's own record carries who revoked it, when,
+ * under which rule, and `revoke_unledgered` with the ledger's refusal. A later revoke, once the ledger answers, claims the row
+ * and settles it `already_revoked`.
  */
 export async function revokeWeekReviewAudioLink(
   db: any,
   actor: { userId: string; actorUserId?: string | null; brokerageId: string | null },
   rawRef: string,
   now: Date = new Date(),
-): Promise<{ ok: true; revokedAt: string; already: boolean } | { ok: false; error: string }> {
+): Promise<{ ok: true; revokedAt: string; already: boolean; ledgered: boolean } | { ok: false; error: string }> {
   const { parseDocumentRef, toDocumentRef, WEEK_REVIEW_AUDIO_DOCUMENT_TYPE } = await import("@/lib/storage/signed-doc-url")
   if (!actor.userId || !actor.brokerageId) return { ok: false, error: "Your seat could not be confirmed, so nothing was changed." }
+  const B = actor.brokerageId
+  const actorUserId = actor.actorUserId || actor.userId
+  const actingAs = actorUserId !== actor.userId
   const ref = parseDocumentRef(rawRef)
   if (!ref) return { ok: false, error: "That isn't a weekly brief link." }
   const canonical = toDocumentRef(ref.bucket, ref.path)
@@ -360,15 +382,58 @@ export async function revokeWeekReviewAudioLink(
   const myAgents = new Set(((mine ?? []) as Array<{ id: string }>).map((a) => a.id))
   const own = found.filter((r) => !!r.agent_id && myAgents.has(r.agent_id))
   if (own.length === 0) return { ok: false, error: NOT_YOURS }
-  const open = own.filter((r) => !(r.metadata && r.metadata.revoked_at))
-  if (open.length === 0) return { ok: true, revokedAt: String(own[0].metadata?.revoked_at ?? ""), already: true }
-  const revokedAt = now.toISOString()
-  for (const r of open) {
-    const { data: upd, error: updErr } = await db.from("generated_documents")
-      .update({ metadata: { ...(r.metadata ?? {}), revoked_at: revokedAt, revoked_by: actor.actorUserId ?? actor.userId } })
-      .eq("id", r.id).eq("brokerage_id", actor.brokerageId).select("id")
-    if (updErr) return { ok: false, error: "The link could not be revoked — try again in a moment." }
-    if (!upd || upd.length !== 1) return { ok: false, error: "The link was not revoked — try again in a moment." }
+
+  // THE STAMP — idempotent: re-read the brief (tenant-pinned); already revoked → nothing written; else one counted update.
+  type Stamp = { kind: "revoked"; at: string } | { kind: "already_revoked"; at: string } | { kind: "not_found" } | { kind: "error"; error: string }
+  const stamp = async (id: string, unledgered: string | null): Promise<Stamp> => {
+    const { data: cur, error: curErr } = await db.from("generated_documents").select("id, metadata").eq("id", id).eq("brokerage_id", B).maybeSingle()
+    if (curErr) return { kind: "error", error: curErr.message }
+    if (!cur) return { kind: "not_found" }
+    const meta = ((cur as { metadata?: Record<string, unknown> | null }).metadata ?? {}) as Record<string, unknown>
+    if (meta.revoked_at) return { kind: "already_revoked", at: String(meta.revoked_at) }
+    const at = now.toISOString()
+    const next = { ...meta, revoked_at: at, revoked_by: actorUserId, revoked_rule: WEEK_REVIEW_REVOKE_RULE, ...(unledgered ? { revoke_unledgered: unledgered.slice(0, 300) } : {}) }
+    const { data: upd, error: updErr } = await db.from("generated_documents").update({ metadata: next }).eq("id", id).eq("brokerage_id", B).select("id")
+    if (updErr) return { kind: "error", error: updErr.message }
+    return Array.isArray(upd) && upd.length === 1 ? { kind: "revoked", at } : { kind: "not_found" }
   }
-  return { ok: true, revokedAt, already: false }
+
+  const { withActionLedger, doorTrust } = await import("@/lib/kernel/action-ledger")
+  const done: Stamp[] = []
+  let ledgered = true
+  for (const r of own) {
+    const viaLedger = await withActionLedger<Stamp | { kind: "not_acted"; why: string }>(
+      {
+        brokerageId: B, action: "document.week_review_link.revoke",
+        actor: { type: "user", userId: actorUserId, agentId: actingAs ? null : r.agent_id }, ...doorTrust("authenticated_session"),
+        subject: { type: "generated_document", id: r.id },
+        reasonCode: "HUMAN_REQUESTED", riskClass: "LOW_RISK_WRITE", systemSource: "week_review_audio_revoke",
+        reasonDetail: `revoked the weekly audio brief's link — ${WEEK_REVIEW_REVOKE_RULE}${actingAs ? "; acting as the recipient" : ""}`,
+        approvalBasis: WEEK_REVIEW_REVOKE_RULE, cycle: `week_review_revoke:${r.id}`,
+        detail: { document_id: r.id, recipient_agent_id: r.agent_id, session_user_id: actor.userId, acting_as: actingAs, permitted_by: WEEK_REVIEW_REVOKE_RULE },
+      },
+      () => stamp(r.id, null),
+      {
+        settle: (s) => s.kind === "revoked" ? { status: "executed", outcome: "revoked" }
+          : s.kind === "already_revoked" ? { status: "skipped", outcome: "already_revoked" }
+          : s.kind === "not_found" ? { status: "failed", outcome: "not_found", error: "the brief matched no row in this tenant" }
+          : { status: "failed", outcome: "refused", error: s.kind === "error" ? s.error : "not acted" },
+        replay: (claim) => ({ kind: "not_acted", why: claim.kind === "replay" ? "the ledger already holds this revoke"
+          : claim.kind === "refused" ? claim.error : claim.kind === "in_flight" ? "an identical revoke is in flight" : "an earlier revoke's outcome is unknown" }),
+      },
+      { client: db },
+    )
+    // A replay, a refusal or an in-flight claim did not run the stamp. It runs now (it is idempotent: a revoked brief is left
+    // as it is). An unrecorded revoke says why on the brief itself. A replay finds the brief already revoked and writes nothing.
+    if (viaLedger.kind === "not_acted") {
+      if (viaLedger.why !== "the ledger already holds this revoke") ledgered = false
+      done.push(await stamp(r.id, `the action ledger did not record this revoke: ${viaLedger.why}`))
+    } else done.push(viaLedger)
+  }
+  const bad = done.find((s) => s.kind === "error")
+  if (bad) return { ok: false, error: "The link could not be revoked — try again in a moment." }
+  const hit = done.filter((s): s is { kind: "revoked" | "already_revoked"; at: string } => s.kind === "revoked" || s.kind === "already_revoked")
+  if (hit.length === 0) return { ok: false, error: "That weekly brief is no longer there, so there was nothing to revoke." }
+  const fresh = hit.find((s) => s.kind === "revoked")
+  return { ok: true, revokedAt: (fresh ?? hit[0]).at, already: !fresh, ledgered }
 }
