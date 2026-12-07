@@ -4,7 +4,7 @@
 // weighting/windowing is unit-testable — the action is now a thin DB wrapper around
 // projectPipeline(). The action and the simulator compute identical numbers.
 
-import { recordedCommission } from "@/lib/finance/commission-leak-policy"
+import { dealCommissionFigure } from "@/lib/finance/commission-leak-policy"
 
 /** Stage → probability of close. Tuned to typical residential US flow. */
 export const STAGE_PROBABILITY: Record<string, number> = {
@@ -66,13 +66,16 @@ export interface PerAgentProjection {
  * projectPipeline counts those deals per window (unpricedCount) so the forecast says, in words, what it leaves out.
  * `commission_amount` is DEFAULT 0, so 0 is "nothing recorded" (recordedCommission), not a $0 commission.
  * TOMBSTONE (wave 159, lane 159C follow-up 2): the last fallback priced an unrecorded commission as purchase_price × 0.025.
+ * The three rungs live in ONE place since follow-up 3: lib/finance/commission-leak-policy.ts dealCommissionFigure (the
+ * agent-facing impact ladder adds the agent's own history on top; a brokerage forecast does not).
  */
 export function estimateGci(txn: ProjectionTxnRow): number {
-  const recorded = recordedCommission(txn.commission_amount) ?? recordedCommission(txn.estimated_commission)
-  if (recorded != null) return recorded
-  const pct = recordedCommission(txn.commission_percentage) // a positive recorded percentage, else null
-  const price = recordedCommission(txn.purchase_price) // a positive recorded price, else null
-  return pct != null && price != null ? price * (pct / 100) : 0
+  return dealCommissionFigure({
+    commission_amount: txn.commission_amount,
+    estimated_commission: txn.estimated_commission,
+    commission_percent: txn.commission_percentage,
+    price: txn.purchase_price,
+  })?.amount ?? 0
 }
 
 /** PURE: project a set of open transactions into weighted 30/60/90-day GCI windows + per-agent rollup. */

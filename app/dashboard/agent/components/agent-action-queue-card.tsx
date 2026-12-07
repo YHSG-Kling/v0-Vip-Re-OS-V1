@@ -79,6 +79,8 @@ export function AgentActionQueueCard() {
   const router = useRouter()
   const [items, setItems] = useState<AgentActionItem[] | null>(null)
   const [totalImpact, setTotalImpact] = useState(0)
+  // Items whose impact is not estimated (no commission recorded) — left out of the total, and said so beside it.
+  const [unestimated, setUnestimated] = useState(0)
   const [, startTransition] = useTransition()
   const [busyId, setBusyId] = useState<string | null>(null)
 
@@ -89,6 +91,7 @@ export function AgentActionQueueCard() {
         if (cancelled || !r.success) return
         setItems(r.queue?.items ?? [])
         setTotalImpact(r.queue?.totalImpactSum ?? 0)
+        setUnestimated(r.queue?.unestimatedCount ?? 0)
       })
       .catch(() => { if (!cancelled) setItems([]) })
     return () => { cancelled = true }
@@ -140,13 +143,20 @@ export function AgentActionQueueCard() {
               {items.length} ranked
             </span>
           </CardTitle>
-          {totalImpact > 0 && (
+          {(totalImpact > 0 || unestimated > 0) && (
             <div className="text-right">
               <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Pipeline impact</p>
-              <p className="text-sm font-bold tabular-nums text-indigo-900">
-                <TrendingUp className="h-3 w-3 inline mr-0.5" />
-                {formatUsd(totalImpact)}
-              </p>
+              {totalImpact > 0 && (
+                <p className="text-sm font-bold tabular-nums text-indigo-900">
+                  <TrendingUp className="h-3 w-3 inline mr-0.5" />
+                  {formatUsd(totalImpact)}
+                </p>
+              )}
+              {unestimated > 0 && (
+                <p className="text-[10px] text-amber-700">
+                  {unestimated === 1 ? "1 item has" : `${unestimated} items have`} no impact estimate — no commission recorded
+                </p>
+              )}
             </div>
           )}
         </div>
@@ -176,6 +186,13 @@ export function AgentActionQueueCard() {
                       {item.impactDollars != null && item.impactDollars > 0 && (
                         <span className="text-[10px] uppercase font-medium text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-full">
                           {formatUsd(item.impactDollars)}
+                        </span>
+                      )}
+                      {/* Where the figure came from ("based on your 4 closed deals"), or "Impact not estimated — no
+                          commission recorded" — never a silent blank where money was expected. */}
+                      {item.impactNote && (
+                        <span className={cn("text-[10px]", item.impactDollars != null ? "text-muted-foreground" : "text-amber-700")}>
+                          {item.impactNote}
                         </span>
                       )}
                       <span className="text-[10px] text-muted-foreground">

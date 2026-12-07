@@ -1,4 +1,5 @@
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
+import { storedImpact } from "@/lib/finance/commission-leak-policy"
 // lib/kernel/week-in-review.ts
 // ─────────────────────────────────────────────────────────────────────────────
 // VOICE WEEK-IN-REVIEW — the voice admin's OUTBOUND direction. The admin takes
@@ -63,8 +64,10 @@ export function composeWeekInReviewScript(n: WeekReviewNumbers): string {
   if (top.length > 0) {
     lines.push(top.length === 1 ? "One move stands out this week:" : `Top ${top.length} moves this week:`)
     top.forEach((a, i) => {
-      const impact = a.impactCents != null && a.impactCents > 0 ? ` — worth roughly ${dollars(a.impactCents)}` : ""
-      lines.push(`${i + 1}. ${a.title}${impact}.`)
+      // The ONE reader (storedImpact): a figure is said WITH its basis ("based on your 4 closed deals"); a row with
+      // no figure says "Impact not estimated — no commission recorded" instead of going quiet about the money.
+      const impact = storedImpact(a.impactCents, a.description)
+      lines.push(`${i + 1}. ${a.title} — ${impact.dollars != null ? `worth ${impact.words}` : impact.words}.`)
     })
     lines.push("I've queued the first one as a proposal — approve it in your command center and the team starts on it.")
   } else {
@@ -252,12 +255,14 @@ export async function runWeekInReview(svc: any, now: Date = new Date()): Promise
           .ilike("rationale", `${tag}%`).limit(1).maybeSingle()
         if (!dup) {
           const { proposeClientMessage } = await import("@/lib/agents/agent-client-messages")
+          // The money rides with its basis, or the words — the ONE reader, never a bare "$X impact".
+          const impact = storedImpact(top.estimated_gci_impact_cents, top.action_description)
           const p = await proposeClientMessage({
             brokerageId: a.brokerage_id, agentKind: "sphere_of_influence",
             entityType: "agent", entityId: a.id, audience: "agent",
             subject: `This week's #1 move: ${top.action_title}`,
-            body: `${top.action_title}${top.action_description ? ` — ${top.action_description}` : ""}. Approve and the team starts on it.`,
-            rationale: `${tag} — Week-in-review top move${top.estimated_gci_impact_cents ? ` (~$${Math.round(top.estimated_gci_impact_cents / 100).toLocaleString("en-US")} impact)` : ""}`,
+            body: `${top.action_title}${impact.description ? ` — ${impact.description}` : ""}. ${impact.dollars != null ? `Impact ${impact.words}` : impact.words}. Approve and the team starts on it.`,
+            rationale: `${tag} — Week-in-review top move (${impact.words})`,
           }, svc)
           if ((p as any)?.ok !== false) r.proposalsQueued += 1
         }

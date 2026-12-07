@@ -36,6 +36,10 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 import { latestByContact } from "@/lib/lifetime-customer-npv/current"
 import { daysBetween as dateDaysBetween } from "@/lib/format/dates"
 import { clamp as mathClamp } from "@/lib/format/math"
+import {
+  impactFigure, impactBasisWords, loadOwnCommissionHistory, storedImpact, IMPACT_NOT_ESTIMATED,
+  type CommissionFigure, type DealCommissionFacts,
+} from "@/lib/finance/commission-leak-policy"
 
 // ─── Types ────────────────────────────────────────────────────────────────
 
@@ -63,8 +67,12 @@ export interface AgentActionItem {
   contactName:         string | null
   transactionId:       string | null
   listingId:           string | null
-  /** $ impact attribution (rounded). NULL when not quantifiable. */
+  /** $ impact attribution (rounded). NULL when not quantifiable. Every commission-based figure comes from THE ONE
+   *  ladder (lib/finance/commission-leak-policy.ts impactFigure) — never an assumed rate. */
   impactDollars:       number | null
+  /** The words beside the figure: its basis ("based on your 4 closed deals"), or IMPACT_NOT_ESTIMATED when a
+   *  commission-based figure has nothing to stand on. Absent where money is not this item's kind of impact. */
+  impactNote?:         string | null
   /** Severity from the source row. */
   severity:            ActionSeverity
   /** Computed urgency score 0–100. */
@@ -168,6 +176,20 @@ interface FetchInput {
   agentsId:    string | null
   brokerageId: string
   limit?:      number
+  /** The agent's OWN recorded history (rung 4 of the impact ladder), read once per compose; null = not enough. */
+  history?:    CommissionFigure | null
+}
+
+/** The money half of an item from the ladder: dollars (null = not estimated) and the words that go beside them. */
+function ladder(deal: DealCommissionFacts | null, history: CommissionFigure | null | undefined): { figure: CommissionFigure | null; note: string } {
+  const figure = impactFigure(deal, history)
+  return { figure, note: figure ? impactBasisWords(figure) : IMPACT_NOT_ESTIMATED }
+}
+
+/** The facts a transactions row carries for the ladder (commission_amount is DEFAULT 0 = nothing recorded). */
+const TXN_LADDER_COLUMNS = "estimated_commission, commission_amount, commission_percentage, purchase_price"
+function txnFacts(t: { commission_amount?: unknown; estimated_commission?: unknown; commission_percentage?: unknown; purchase_price?: unknown }): DealCommissionFacts {
+  return { commission_amount: t.commission_amount, estimated_commission: t.estimated_commission, commission_percent: t.commission_percentage, price: t.purchase_price }
 }
 
 async function fetchPortalEventActions(
@@ -192,11 +214,12 @@ async function fetchPortalEventActions(
   if (rows.length === 0) return []
 
   const contactNames = await hydrateContactNames(supabase, rows.map((r) => r.contact_id))
-  const txnImpacts   = await hydrateTransactionImpacts(supabase, rows.map((r) => r.transaction_id))
+  const txnImpacts   = await hydrateTransactionImpacts(supabase, rows.map((r) => r.transaction_id), input)
   return rows.map((r) => {
     const sev = r.severity
     const ageDays = daysBetween(r.occurred_at)
-    const impactDollars = r.transaction_id ? txnImpacts.get(r.transaction_id) ?? null : null
+    const priced = r.transaction_id ? txnImpacts.get(r.transaction_id) ?? null : null
+    const impactDollars = priced?.figure ? Math.round(priced.figure.amount) : null
     const item: AgentActionItem = {
       id:                   r.id,
       source:               "portal_event",
@@ -207,6 +230,9 @@ async function fetchPortalEventActions(
       transactionId:        r.transaction_id,
       listingId:            r.listing_id,
       impactDollars,
+      // A deal-linked event says where its figure came from, or that it has none; a deal this agent does not own is
+      // never priced here (their money only), so its event carries no money at all.
+      impactNote:           priced?.note ?? null,
       severity:             sev,
       urgencyScore:         clamp(SEVERITY_URGENCY[sev] * 0.6 + ageToUrgency(ageDays) * 0.4),
       impactScore:          impactDollars != null
@@ -251,16 +277,19 @@ async function fetchDealHealthActions(
   const txnIds = rows.map((r) => r.transaction_id).filter(Boolean) as string[]
   const { data: txns } = await supabase
     .from("transactions")
-    .select("id, agent_id, contact_id, property_address, estimated_commission, commission_amount")
+    .select(`id, agent_id, contact_id, property_address, ${TXN_LADDER_COLUMNS}`)
     .in("id", txnIds)
     .eq("agent_id", input.agentsId)
 
-  const txnInfo = new Map<string, { contactId: string | null; address: string | null; impact: number | null }>()
-  for (const t of (txns ?? []) as Array<{ id: string; contact_id: string | null; property_address: string | null; estimated_commission: number | null; commission_amount: number | null }>) {
+  // THE LADDER (wave 159, lane 159C follow-up 3). TOMBSTONE: `commission_amount ?? estimated_commission ?? 0` never
+  // reached the estimate — commission_amount is DEFAULT 0, and 0 is not nullish — so a deal with only an estimate was
+  // priced $0 and its at-risk item sank to impact 0 without a word.
+  const txnInfo = new Map<string, { contactId: string | null; address: string | null; priced: ReturnType<typeof ladder> }>()
+  for (const t of (txns ?? []) as Array<{ id: string; contact_id: string | null; property_address: string | null; estimated_commission: number | null; commission_amount: number | null; commission_percentage: number | null; purchase_price: number | null }>) {
     txnInfo.set(t.id, {
       contactId: t.contact_id,
       address:   t.property_address,
-      impact:    Number(t.commission_amount ?? t.estimated_commission ?? 0) || null,
+      priced:    ladder(txnFacts(t), input.history),
     })
   }
   const contactIds = Array.from(txnInfo.values()).map((v) => v.contactId).filter(Boolean) as string[]
@@ -272,10 +301,11 @@ async function fetchDealHealthActions(
     const info = txnInfo.get(r.transaction_id)!
     const sev = r.severity
     const ageDays = daysBetween(r.created_at)
-    const impactDollars = info.impact ?? 0
     // For at-risk deals the impact is what's PROTECTED — full commission ×
     // severity-failure-likelihood. Higher severity = more $ literally at risk.
-    const atRiskGci = impactDollars * severityImpactMultiplier(sev)
+    // No figure on the ladder → no dollars, the words say so, and the impact score falls back to severity EXPLICITLY
+    // (the same rule the listing-health source uses) instead of a silent 0 that sank the item.
+    const atRiskGci = info.priced.figure ? info.priced.figure.amount * severityImpactMultiplier(sev) : null
     const item: AgentActionItem = {
       id:                   r.id,
       source:               "deal_health",
@@ -285,10 +315,13 @@ async function fetchDealHealthActions(
       contactName:          info.contactId ? (contactNames.get(info.contactId) ?? null) : null,
       transactionId:        r.transaction_id,
       listingId:            null,
-      impactDollars:        Math.round(atRiskGci),
+      impactDollars:        atRiskGci != null ? Math.round(atRiskGci) : null,
+      impactNote:           info.priced.note,
       severity:             sev,
       urgencyScore:         clamp(SEVERITY_URGENCY[sev] * 0.7 + ageToUrgency(ageDays) * 0.3),
-      impactScore:          clamp(dollarsToImpact(atRiskGci) * (severityImpactMultiplier(sev) + 0.3)),
+      impactScore:          atRiskGci != null
+                              ? clamp(dollarsToImpact(atRiskGci) * (severityImpactMultiplier(sev) + 0.3))
+                              : SEVERITY_URGENCY[sev] * 0.5,
       confidenceScore:      85,
       effortScore:          60,    // open the deal-health card, decide
       priority:             0,
@@ -324,15 +357,21 @@ async function fetchListingHealthActions(
   if (rows.length === 0) return []
 
   const listingIds = rows.map((r) => r.listing_id).filter(Boolean) as string[]
+  // The agent's own listings in this tenant only: the listing's ENTERED commission rate prices the item.
   const { data: listings } = await supabase
     .from("listings")
-    .select("id, address, list_price")
+    .select("id, address, list_price, commission_rate")
     .in("id", listingIds)
-  const listingInfo = new Map<string, { address: string | null; impact: number | null }>()
-  for (const l of (listings ?? []) as Array<{ id: string; address: string | null; list_price: number | null }>) {
+    .eq("agent_id", input.agentsId)
+    .eq("brokerage_id", input.brokerageId)
+  // TOMBSTONE (wave 159, lane 159C follow-up 3): the "listing-side GCI proxy" was list_price × 0.025 — a rate nobody
+  // entered. Now THE LADDER: the listing's entered commission_rate (a percent) × list price, else the agent's own
+  // recorded history, else no dollars and the words (lib/finance/commission-leak-policy.ts impactFigure).
+  const listingInfo = new Map<string, { address: string | null; priced: ReturnType<typeof ladder> }>()
+  for (const l of (listings ?? []) as Array<{ id: string; address: string | null; list_price: number | null; commission_rate: number | null }>) {
     listingInfo.set(l.id, {
       address: l.address,
-      impact:  l.list_price ? Math.round(Number(l.list_price) * 0.025) : null, // listing-side GCI proxy
+      priced:  ladder({ commission_percent: l.commission_rate, price: l.list_price }, input.history),
     })
   }
 
@@ -341,7 +380,8 @@ async function fetchListingHealthActions(
     const info = listingInfo.get(r.listing_id)
     const sev = r.severity
     const ageDays = daysBetween(r.created_at)
-    const atRiskGci = (info?.impact ?? 0) * severityImpactMultiplier(sev)
+    const figure = info?.priced.figure ?? null
+    const atRiskGci = figure ? figure.amount * severityImpactMultiplier(sev) : 0
     const item: AgentActionItem = {
       id:                   r.id,
       source:               "listing_health",
@@ -352,6 +392,7 @@ async function fetchListingHealthActions(
       transactionId:        null,
       listingId:            r.listing_id,
       impactDollars:        atRiskGci ? Math.round(atRiskGci) : null,
+      impactNote:           info?.priced.note ?? IMPACT_NOT_ESTIMATED,
       severity:             sev,
       urgencyScore:         clamp(SEVERITY_URGENCY[sev] * 0.6 + ageToUrgency(ageDays) * 0.4),
       impactScore:          atRiskGci > 0
@@ -410,7 +451,10 @@ async function fetchNpvDueActions(
     const severity: ActionSeverity =
       daysUntil < -7 ? "high" : daysUntil < 0 ? "medium" : daysUntil <= 1 ? "high" : "low"
 
-    const impactDollars = Math.round(Number(r.npv_dollars ?? 0))
+    // No dollars: the lifetime-value figure is not a recorded commission (the NPV scorer prices it from an assumed
+    // $8,500 per referral — reported OPEN, wave 159 lane 159C follow-up 3), and a touch has no deal on the ladder.
+    // The impact score is EXPLICIT about the unknown — severity (the queue's own rule for an unpriced item) plus the
+    // tier bonus — so the item still ranks by how valuable and how due the contact is.
     const item: AgentActionItem = {
       id:                   r.id,
       source:               "lifetime_npv",
@@ -420,10 +464,11 @@ async function fetchNpvDueActions(
       contactName:          contactNames.get(r.contact_id) ?? null,
       transactionId:        null,
       listingId:            null,
-      impactDollars,
+      impactDollars:        null,
+      impactNote:           IMPACT_NOT_ESTIMATED,
       severity,
       urgencyScore:         dueInUrgency(daysUntil),
-      impactScore:          clamp(dollarsToImpact(impactDollars) + (tier === "platinum" ? 20 : tier === "gold" ? 10 : 0)),
+      impactScore:          clamp(SEVERITY_URGENCY[severity] * 0.5 + (tier === "platinum" ? 20 : tier === "gold" ? 10 : 0)),
       confidenceScore:      70,
       effortScore:          85,  // a touchpoint is easy
       priority:             0,
@@ -456,20 +501,30 @@ async function hydrateContactNames(
   return out
 }
 
+/**
+ * The ladder's figure for each linked deal — ONLY this agent's own deals in this tenant (money shown to an agent is
+ * their own). A deal outside that set is absent from the map: its item carries no money and no note. No agents row →
+ * nothing is priced.
+ * TOMBSTONE (wave 159, lane 159C follow-up 3): this read `commission_amount ?? estimated_commission ?? 0` by id alone —
+ * the estimate was unreachable behind the DEFAULT-0 amount, and another agent's deal could be priced into this queue.
+ */
 async function hydrateTransactionImpacts(
   supabase: SupabaseClient,
   txnIds: (string | null)[],
-): Promise<Map<string, number>> {
+  seat: { agentsId: string | null; brokerageId: string; history?: CommissionFigure | null },
+): Promise<Map<string, ReturnType<typeof ladder>>> {
   const ids = Array.from(new Set(txnIds.filter(Boolean) as string[]))
-  if (ids.length === 0) return new Map()
+  if (ids.length === 0 || !seat.agentsId) return new Map()
   const { data } = await supabase
     .from("transactions")
-    .select("id, estimated_commission, commission_amount")
+    .select(`id, agent_id, brokerage_id, ${TXN_LADDER_COLUMNS}`)
     .in("id", ids)
-  const out = new Map<string, number>()
-  for (const t of (data ?? []) as Array<{ id: string; estimated_commission: number | null; commission_amount: number | null }>) {
-    const v = Number(t.commission_amount ?? t.estimated_commission ?? 0)
-    if (v > 0) out.set(t.id, v)
+    .eq("agent_id", seat.agentsId)
+    .eq("brokerage_id", seat.brokerageId)
+  const out = new Map<string, ReturnType<typeof ladder>>()
+  for (const t of (data ?? []) as Array<{ id: string; agent_id: string | null; brokerage_id: string | null; estimated_commission: number | null; commission_amount: number | null; commission_percentage: number | null; purchase_price: number | null }>) {
+    if (t.agent_id !== seat.agentsId || t.brokerage_id !== seat.brokerageId) continue
+    out.set(t.id, ladder(txnFacts(t), seat.history))
   }
   return out
 }
@@ -478,7 +533,7 @@ async function hydrateTransactionImpacts(
 
 async function fetchNegotiationStrategyActions(
   supabase: SupabaseClient,
-  input:    { agentUserId: string; brokerageId: string },
+  input:    { agentUserId: string; agentsId: string | null; brokerageId: string; history?: CommissionFigure | null },
 ): Promise<AgentActionItem[]> {
   const { data } = await supabase
     .from("negotiation_strategies")
@@ -522,14 +577,15 @@ async function fetchNegotiationStrategyActions(
   const contactIds = rows.map(r => r.contact_id).filter((c): c is string => !!c)
   const contactNameMap = await hydrateContactNames(supabase, contactIds)
   const txnIds = Array.from(offerById.values()).map(o => o.transaction_id).filter((t): t is string => !!t)
-  const txnImpacts = await hydrateTransactionImpacts(supabase, txnIds)
+  const txnImpacts = await hydrateTransactionImpacts(supabase, txnIds, input)
 
   return rows.map(r => {
     const offer        = offerById.get(r.offer_id)
     const contactId    = r.contact_id ?? offer?.contact_id ?? null
     const contactName  = contactId ? (contactNameMap.get(contactId) ?? null) : null
     const txnId        = offer?.transaction_id ?? null
-    const impactDollars = txnId ? (txnImpacts.get(txnId) ?? null) : null
+    const priced       = txnId ? (txnImpacts.get(txnId) ?? null) : null
+    const impactDollars = priced?.figure ? priced.figure.amount : null
     const winPct        = r.win_probability != null ? Math.round(r.win_probability * 100) : null
     const confPct       = r.confidence    != null ? Math.round(r.confidence    * 100) : null
 
@@ -576,6 +632,7 @@ async function fetchNegotiationStrategyActions(
       transactionId:      txnId,
       listingId:          offer?.listing_id ?? null,
       impactDollars:      impactDollars != null ? Math.round(impactDollars * severityImpactMultiplier(severity)) : null,
+      impactNote:         priced?.note ?? null,
       severity,
       urgencyScore,
       impactScore,
@@ -616,16 +673,20 @@ async function fetchIncomeGapActions(
   return data.map((r: any) => {
     const c = Array.isArray(r.contact) ? r.contact[0] : r.contact
     const contactName = c ? [c.first_name, c.last_name].filter(Boolean).join(" ") || null : null
+    // The row's money is read back through the ONE reader: 0 (the DEFAULT) or a figure without its basis sentence is
+    // "not estimated" — never $0 and never shown as money.
+    const impact = storedImpact(r.estimated_gci_impact_cents, r.action_description)
     return {
       id:                  r.id,
       source:              "income_gap" as const,
       title:               r.action_title,
-      detail:              r.action_description ?? null,
+      detail:              impact.description,
       contactId:           r.contact_id ?? null,
       contactName,
       transactionId:       r.transaction_id ?? null,
       listingId:           r.listing_id ?? null,
-      impactDollars:       Math.round(Number(r.estimated_gci_impact_cents ?? 0) / 100),
+      impactDollars:       impact.dollars,
+      impactNote:          impact.note,
       severity:            "medium" as const,
       urgencyScore:        Number(r.urgency_score    ?? 50),
       impactScore:         Number(r.impact_score     ?? 50),
@@ -660,6 +721,9 @@ export interface ComposeInput {
 export interface ComposedQueue {
   items:           AgentActionItem[]
   totalImpactSum:  number    // Σ impactDollars across all items
+  /** Items in `items` whose commission-based impact is NOT estimated (impactNote = IMPACT_NOT_ESTIMATED): left out
+   *  of totalImpactSum, counted so every surface that prints the total says how many it leaves out. */
+  unestimatedCount: number
   countBySource:   Record<ActionSource, number>
   generatedAt:     string
 }
@@ -722,10 +786,13 @@ export async function composeAgentActionQueue(
   // Pull all 4 sources in parallel. Every agent_id these sources filter on is
   // an agents.id, so a null agentsId yields an empty queue from those sources
   // rather than a query that quietly matches nothing.
+  // The agent's OWN recorded history (rung 4 of the impact ladder): read once, pinned to this seat's agent and tenant.
+  const history = await loadOwnCommissionHistory(supabase, { agentId: input.agentsId, brokerageId: input.brokerageId })
   const baseInput = {
     agentUserId: input.agentUserId,
     agentsId:    input.agentsId,
     brokerageId: input.brokerageId,
+    history,
   }
   const [portal, deal, listing, npv, negotiation, incomeGap] = await Promise.all([
     fetchPortalEventActions(supabase, baseInput),
@@ -735,7 +802,9 @@ export async function composeAgentActionQueue(
     // Sprint 8 — open negotiation strategies become action-queue items
     fetchNegotiationStrategyActions(supabase, {
       agentUserId: input.agentUserId,
+      agentsId:    input.agentsId,
       brokerageId: input.brokerageId,
+      history,
     }),
     // Sprint 14 — Income Truth ranked weekly actions
     fetchIncomeGapActions(supabase, baseInput),
@@ -751,6 +820,7 @@ export async function composeAgentActionQueue(
   const items = allItems.slice(0, limit)
 
   const totalImpactSum = items.reduce((s, i) => s + (i.impactDollars ?? 0), 0)
+  const unestimatedCount = items.filter((i) => i.impactDollars == null && i.impactNote === IMPACT_NOT_ESTIMATED).length
   const countBySource: Record<ActionSource, number> = {
     portal_event:         portal.length,
     deal_health:          deal.length,
@@ -764,6 +834,7 @@ export async function composeAgentActionQueue(
   return {
     items,
     totalImpactSum,
+    unestimatedCount,
     countBySource,
     generatedAt: new Date().toISOString(),
   }

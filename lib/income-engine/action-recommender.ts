@@ -22,9 +22,18 @@
  *   8. Sphere nurture       — gold/platinum NPV contacts not touched in 30+ days
  *
  * Each action gets:
- *   - estimated_gci_impact_cents — concrete $ from existing data
+ *   - estimated_gci_impact_cents — from THE ONE impact ladder (lib/finance/commission-leak-policy.ts impactFigure):
+ *     the deal's recorded commission → its entered estimate → an entered percentage × price → the agent's own
+ *     recorded history (median of OWN_HISTORY_MIN_DEALS+ closed deals, said as "based on your N closed deals") →
+ *     otherwise 0, the column DEFAULT, which every reader shows as "Impact not estimated — no commission recorded".
+ *     The basis sentence rides at the end of action_description (impactSentence) and storedImpact reads it back.
+ *     TOMBSTONE (wave 159, lane 159C follow-up 3): the invented figures this replaced — an $8,000 fallback for a deal
+ *     with nothing recorded, $6,000 / $4,000 "median GCI" per stalled buyer, a $3,500 "average referral GCI", list
+ *     price × 2.5% for a stale listing, a $500 floor on the sphere slice, and gap ÷ $8,000 listings at $8,000 each.
  *   - confidence_score / impact_score / urgency_score (0–100)
  *   - priority_score = impact·0.4 + urgency·0.3 + confidence·0.2 + (100−effort_pct)·0.1
+ *     RANKING NEVER READS THE DOLLARS: impact_score is each rule's fixed weight, so an action whose impact is not
+ *     estimated ranks exactly where it would with a figure — unknown is neither 0-so-last nor a made-up number.
  *
  * Top N (default 5) are returned ranked by priority_score.
  */
@@ -34,6 +43,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import type { GapAnalysisResult } from "./gap-analyzer"
 import { loadCurrentLedger, topByValue } from "@/lib/lifetime-customer-npv/current"
 import { TRANSACTION_STATUSES_OPEN } from "@/lib/transactions/transaction-status"
+import { impactFigure, impactSentence, loadOwnCommissionHistory, OWN_HISTORY_MIN_DEALS, type CommissionFigure } from "@/lib/finance/commission-leak-policy"
 
 export type ActionCategory =
   | "prospecting" | "listing_acquisition" | "referral_ask" | "conversion_focus"
@@ -48,6 +58,7 @@ export interface RecommendedAction {
   contact_id:                 string | null
   transaction_id:             string | null
   listing_id:                 string | null
+  /** 0 = not estimated (no figure on the ladder); the description's last sentence says which. */
   estimated_gci_impact_cents: number
   estimated_effort_hours:     number
   confidence_score:           number
@@ -55,6 +66,17 @@ export interface RecommendedAction {
   urgency_score:              number
   priority_score:             number
   due_by:                     string | null
+  /** Where the impact figure came from; null = not estimated. Not persisted (no column) — the sentence is. */
+  impact_basis:               CommissionFigure["basis"] | null
+}
+
+/** The money half of an action: cents for the row (0 = not estimated) and the one basis sentence for its description. */
+function priced(description: string, figure: CommissionFigure | null): Pick<RecommendedAction, "action_description" | "estimated_gci_impact_cents" | "impact_basis"> {
+  return {
+    action_description: `${description} ${impactSentence(figure)}`,
+    estimated_gci_impact_cents: figure ? Math.round(figure.amount * 100) : 0,
+    impact_basis: figure?.basis ?? null,
+  }
 }
 
 function score(
@@ -66,8 +88,8 @@ function score(
   ) / 100
 }
 
-function nextSundayISO(): string {
-  const d = new Date()
+function nextSundayISO(asOf: number = Date.now()): string {
+  const d = new Date(asOf)
   const daysUntilSunday = (7 - d.getUTCDay()) % 7 || 7
   d.setUTCDate(d.getUTCDate() + daysUntilSunday)
   d.setUTCHours(23, 59, 0, 0)
@@ -94,11 +116,19 @@ export async function recommendActionsForAgent(params: {
   brokerageId:  string
   gap:          GapAnalysisResult
   maxActions?:  number
+  /** The clock (tests pin it); defaults to now. */
+  asOf?:        Date
 }): Promise<RecommendedAction[]> {
   const svc = createServiceClient()
   const candidates: RecommendedAction[] = []
   const gapDollars = Math.max(0, Math.floor((params.gap.gap_to_goal_cents ?? 0) / 100))
   const hasGap = gapDollars > 0
+  const now = (params.asOf ?? new Date()).getTime()
+  const sunday = nextSundayISO(now)
+
+  // The agent's OWN recorded history (rung 4 of the ladder) — this seat's agent, this tenant, closed deals with a
+  // recorded commission; null below OWN_HISTORY_MIN_DEALS. Read once, used by every rule with no figure of its own.
+  const history = await loadOwnCommissionHistory(svc, { agentId: params.agentId, brokerageId: params.brokerageId })
 
   // ── Rule 2: Conversion focus — stale tour-eligible / offer-eligible buyers ──
   const { data: staleBuyers } = await svc
@@ -109,31 +139,31 @@ export async function recommendActionsForAgent(params: {
     .order("updated_at", { ascending: true })
     .limit(10)
 
-  const now = Date.now()
   for (const b of staleBuyers ?? []) {
     const last = new Date(b.updated_at ?? now).getTime()
     const daysIdle = (now - last) / 86_400_000
     if (daysIdle < 14) continue
-    const expectedGCI = b.buyer_stage === "BUYER_OFFER_ELIGIBLE" ? 600_000 : 400_000  // ~$6k / $4k median GCI in cents
+    // A buyer has no deal yet: the only honest figure is the agent's own history, else none.
     candidates.push({
       action_rank: 0,
       action_category: "conversion_focus",
       action_title: `Re-engage ${b.first_name ?? "buyer"} ${b.last_name ?? ""} — ${Math.round(daysIdle)}d idle in ${b.buyer_stage}`,
-      action_description: `Buyer stalled at ${b.buyer_stage}. Call + offer 3-property comparison, or escalate to financial verification.`,
+      ...priced(`Buyer stalled at ${b.buyer_stage}. Call + offer 3-property comparison, or escalate to financial verification.`, impactFigure(null, history)),
       contact_id: b.id, transaction_id: null, listing_id: null,
-      estimated_gci_impact_cents: expectedGCI,
       estimated_effort_hours: 0.5,
       confidence_score: 65, impact_score: 75, urgency_score: Math.min(100, 50 + Math.round(daysIdle)),
       priority_score: 0,
-      due_by: nextSundayISO(),
+      due_by: sunday,
     })
   }
 
   // ── Rule 3: Negotiation close — transactions in offer/negotiation near close ──
   const { data: hotTx } = await svc
     .from("transactions")
-    .select("id, property_address, stage, status, estimated_close_date, purchase_price, commission_amount")
+    .select("id, property_address, stage, status, estimated_close_date, purchase_price, commission_amount, estimated_commission, commission_percentage")
     .eq("agent_id", params.agentId)
+    // Tenant-pinned: this deal's own entered figures price the action (money shown to an agent is their own).
+    .eq("brokerage_id", params.brokerageId)
     // THE ONE VOCABULARY (§6, lib/transactions/transaction-status.ts). This hand-rolled
     // ["active","under_contract"] missed "pending" and "clear_to_close" — a deal past
     // under_contract is CLOSER to close, not out of scope for a "drive to close" nudge,
@@ -146,19 +176,23 @@ export async function recommendActionsForAgent(params: {
   for (const tx of hotTx ?? []) {
     const closeDays = (new Date(tx.estimated_close_date).getTime() - now) / 86_400_000
     if (closeDays < -7 || closeDays > 60) continue
-    const expectedGCI = Math.round(Number(tx.commission_amount ?? 0) * 100) || 800_000
+    const figure = impactFigure({
+      commission_amount: tx.commission_amount,
+      estimated_commission: (tx as any).estimated_commission,
+      commission_percent: (tx as any).commission_percentage,
+      price: tx.purchase_price,
+    }, history)
     candidates.push({
       action_rank: 0,
       action_category: "negotiation_close",
       action_title: `Drive ${tx.property_address ?? "deal"} to close — ${Math.round(closeDays)}d to estimated close`,
-      action_description: `Verify financing cleared, schedule final walkthrough, confirm closing-doc receipt with title.`,
+      ...priced(`Verify financing cleared, schedule final walkthrough, confirm closing-doc receipt with title.`, figure),
       contact_id: null, transaction_id: tx.id, listing_id: null,
-      estimated_gci_impact_cents: expectedGCI,
       estimated_effort_hours: 1.0,
       confidence_score: 85, impact_score: 90,
       urgency_score: closeDays < 14 ? 95 : 70,
       priority_score: 0,
-      due_by: closeDays < 7 ? new Date(now + 24*3600*1000).toISOString() : nextSundayISO(),
+      due_by: closeDays < 7 ? new Date(now + 24*3600*1000).toISOString() : sunday,
     })
   }
 
@@ -188,19 +222,20 @@ export async function recommendActionsForAgent(params: {
   }).then((rows) => topByValue(rows, 10))
 
   for (const s of dueSphere) {
-    const expectedGCI = Math.round(Number(s.npv_dollars ?? 0) * 100 / 12)  // monthly slice of NPV
+    // A sphere touch is not a deal and the lifetime-value dollars are not a recorded commission (the NPV scorer prices
+    // them from an assumed $8,500 per referral — reported OPEN, lane 159C follow-up 3): no figure here, in words. The
+    // tier still orders the candidates and sets impact_score, so the action ranks as before.
     candidates.push({
       action_rank: 0,
       action_category: "sphere_nurture",
       action_title: `${s.tier?.toUpperCase()} sphere: ${s.recommended_action ?? "check-in"}`,
-      action_description: `Cadence: ${s.recommended_cadence ?? "weekly"}. Lifetime NPV $${Math.round(Number(s.npv_dollars ?? 0)).toLocaleString()}.`,
+      ...priced(`Cadence: ${s.recommended_cadence ?? "weekly"}.`, null),
       contact_id: s.contact_id, transaction_id: null, listing_id: null,
-      estimated_gci_impact_cents: Math.max(50_000, expectedGCI),
       estimated_effort_hours: 0.25,
       confidence_score: 70, impact_score: s.tier === "platinum" ? 85 : 60,
       urgency_score: 80,
       priority_score: 0,
-      due_by: nextSundayISO(),
+      due_by: sunday,
     })
   }
 
@@ -210,31 +245,34 @@ export async function recommendActionsForAgent(params: {
     .from("transactions")
     .select("id, property_address, close_date, commission_amount, contact_id")
     .eq("agent_id", params.agentId)
+    .eq("brokerage_id", params.brokerageId)
     .in("status", ["closed"])
     .gte("close_date", ninetyDaysAgo)
     .order("close_date", { ascending: false })
     .limit(10)
 
   for (const tx of recentCloses ?? []) {
+    // The referred client has no deal yet: the agent's own history ("one more deal like yours"), else none.
     candidates.push({
       action_rank: 0,
       action_category: "referral_ask",
       action_title: `Ask for referral — ${tx.property_address ?? "recent closing"}`,
-      action_description: `Client closed within 90d. Send personal thank-you + 3-name referral ask via Them-First template.`,
+      ...priced(`Client closed within 90d. Send personal thank-you + 3-name referral ask via Them-First template.`, impactFigure(null, history)),
       contact_id: (tx as any).contact_id ?? null, transaction_id: tx.id, listing_id: null,
-      estimated_gci_impact_cents: 350_000,  // average referral GCI
       estimated_effort_hours: 0.25,
       confidence_score: 55, impact_score: 70, urgency_score: 60,
       priority_score: 0,
-      due_by: nextSundayISO(),
+      due_by: sunday,
     })
   }
 
   // ── Rule 6: Pricing correction — listings with DOM > 30 + no recent drop ──
+  // Tenant-pinned (the session's brokerage) because the listing's ENTERED commission rate prices the action.
   const { data: staleListings } = await svc
     .from("listings")
-    .select("id, address, list_price, go_live_date, last_price_change_at, status, brokerage_id")
+    .select("id, address, list_price, commission_rate, go_live_date, last_price_change_at, status, brokerage_id")
     .eq("agent_id", params.agentId)
+    .eq("brokerage_id", params.brokerageId)
     .eq("status", "active")
     .not("go_live_date", "is", null)
     .limit(20)
@@ -245,36 +283,45 @@ export async function recommendActionsForAgent(params: {
       ? (now - new Date((l as any).last_price_change_at).getTime()) / 86_400_000
       : 999
     if (dom < 30 || lastDrop < 14) continue
-    const expectedGCI = Math.round(Number(l.list_price ?? 0) * 0.025 * 100)  // 2.5% list-side
+    // The listing's entered rate (listings.commission_rate is a percent) × its list price, else the agent's history.
+    const figure = impactFigure({ commission_percent: (l as any).commission_rate, price: l.list_price }, history)
     candidates.push({
       action_rank: 0,
       action_category: "pricing_correction",
       action_title: `Price reduction conversation — ${l.address} (${Math.round(dom)}d DOM)`,
-      action_description: `Listing stale. Pull comps, draft CMA, schedule seller price-strategy call.`,
+      ...priced(`Listing stale. Pull comps, draft CMA, schedule seller price-strategy call.`, figure),
       contact_id: null, transaction_id: null, listing_id: l.id,
-      estimated_gci_impact_cents: expectedGCI,
       estimated_effort_hours: 1.5,
       confidence_score: 60, impact_score: 80, urgency_score: Math.min(100, 40 + Math.round(dom / 2)),
       priority_score: 0,
-      due_by: nextSundayISO(),
+      due_by: sunday,
     })
   }
 
   // ── Rule 1: Listing acquisition (gap-driven prospecting prompt) ──
-  // Always fires when there's a gap. The priority reflects how big the gap is.
+  // Always fires when there's a gap. How many listings close it is counted ONLY from the agent's own history (the
+  // median of their recorded closed deals); without enough history the action still fires and says it cannot count.
   if (hasGap) {
-    const listingsNeeded = Math.max(1, Math.ceil(gapDollars / 8000))  // ~$8k median GCI per listing
+    const perDeal = history && history.amount > 0 ? history : null
+    const listingsNeeded = perDeal ? Math.max(1, Math.ceil(gapDollars / perDeal.amount)) : null
+    const figure: CommissionFigure | null = perDeal && listingsNeeded
+      ? { ...perDeal, amount: Math.min(gapDollars, listingsNeeded * perDeal.amount) }
+      : null
     candidates.push({
       action_rank: 0,
       action_category: "listing_acquisition",
-      action_title: `Win ${listingsNeeded} new listing${listingsNeeded > 1 ? "s" : ""} to close $${gapDollars.toLocaleString()} gap`,
-      action_description: `Call past clients, FSBOs, expired listings in your farm area. ${listingsNeeded} listings ≈ $${(listingsNeeded * 8000).toLocaleString()} GCI.`,
+      action_title: listingsNeeded
+        ? `Win ${listingsNeeded} new listing${listingsNeeded > 1 ? "s" : ""} to close $${gapDollars.toLocaleString()} gap`
+        : `Win new listings to close $${gapDollars.toLocaleString()} gap`,
+      ...priced(listingsNeeded && perDeal
+        ? `Call past clients, FSBOs, expired listings in your farm area. ${listingsNeeded} listing${listingsNeeded > 1 ? "s" : ""} at your middle recorded commission of $${Math.round(perDeal.amount).toLocaleString()} each close the gap.`
+        : `Call past clients, FSBOs, expired listings in your farm area. How many listings close the gap is not counted — fewer than ${OWN_HISTORY_MIN_DEALS} of your closed deals have a commission recorded.`,
+        figure),
       contact_id: null, transaction_id: null, listing_id: null,
-      estimated_gci_impact_cents: Math.min(gapDollars * 100, listingsNeeded * 800_000),
       estimated_effort_hours: 3.0,
       confidence_score: 50, impact_score: 95, urgency_score: 65,
       priority_score: 0,
-      due_by: nextSundayISO(),
+      due_by: sunday,
     })
   }
 

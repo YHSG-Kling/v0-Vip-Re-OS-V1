@@ -9,6 +9,7 @@ import { computeAndPersistGapAction, getLatestGapAction } from "@/app/actions/in
 import { ActionDisposition } from "./action-disposition"
 import { createClient } from "@/lib/supabase/server"
 import { redirect } from "next/navigation"
+import { storedImpact } from "@/lib/finance/commission-leak-policy"
 
 export const dynamic = "force-dynamic"
 
@@ -194,7 +195,7 @@ export default async function IncomeTruthPage() {
             </div>
           ) : (
             <div className="divide-y">
-              {r.actions.map((a: any, i: number) => (
+              {r.actions.map((row: any) => ({ ...row, impact: storedImpact(row.estimated_gci_impact_cents, row.action_description) })).map((a: any, i: number) => (
                 <div key={a.id} className="p-4 hover:bg-muted/10">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex-1">
@@ -206,13 +207,15 @@ export default async function IncomeTruthPage() {
                         </span>
                       </div>
                       <p className="font-medium text-sm">{a.action_title}</p>
-                      {a.action_description && (
-                        <p className="text-xs text-muted-foreground mt-1">{a.action_description}</p>
+                      {a.impact.description && (
+                        <p className="text-xs text-muted-foreground mt-1">{a.impact.description}</p>
                       )}
                       <div className="flex items-center gap-3 mt-2 text-xs">
-                        <span className="text-emerald-700 font-medium flex items-center gap-1">
+                        {/* The ONE reader: "Impact about $6,000 — based on your 3 closed deals", or "Impact not
+                            estimated — no commission recorded" — never "+$0 expected", never a made-up figure. */}
+                        <span className={`${a.impact.dollars != null ? "text-emerald-700" : "text-amber-700"} font-medium flex items-center gap-1`}>
                           <DollarSign className="h-3 w-3" />
-                          +{fmtCents(a.estimated_gci_impact_cents)} expected
+                          {a.impact.dollars != null ? `Impact ${a.impact.words}` : a.impact.words}
                         </span>
                         <span className="text-muted-foreground flex items-center gap-1">
                           <Clock className="h-3 w-3" />
