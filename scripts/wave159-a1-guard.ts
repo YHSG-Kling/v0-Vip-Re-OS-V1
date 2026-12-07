@@ -25,7 +25,8 @@
  * statement only on a recorded, confirmed, revocable share (lib/kernel/financial.ts, the tenant policy store, the action ledger) —
  * and, preserved with one driven transition each, the payer-cancellation conversion offer, brokerage→team→agent vs direct payout,
  * commission and referral holds, the closing-gift setting and the manual reminder at the final walkthrough. The m1365 packet's
- * columns are run both ways: present (as after the owner applies it) and absent (today's live schema — the fake answers 42703).
+ * columns are run both ways: present (as after the owner applies it) and absent (today's live schema — a read naming one gets
+ * 42703, and a write naming one is refused whole with PGRST204, as PostgREST answers each).
  *
  * Stubbed (counted, never a product edit): server-only; lib/supabase/service (the in-memory client, creations counted);
  * lib/supabase/server (the same client + the session user); lib/identity/get-agent-context (the session's seat); lib/kernel/emit and
@@ -69,13 +70,30 @@ G.__A1.db = () => {
   const table = G.__A1.refuse as string | null
   // §12: a read the fake cannot project (nested embeds) is answered with ONE fixed row per table (G.__A1.fixed).
   const fixed = (G.__A1.fixed ?? null) as Record<string, Row> | null
-  if (!table && !fixed) return m
+  // §12: TODAY'S LIVE WRITE ANSWER. PostgREST refuses a whole INSERT / UPDATE / UPSERT that names an absent column with PGRST204
+  // (CLAUDE.md §3), where the fake answers 42703. With G.__A1.pgrst204 set ({ table: [columns] }) such a write is answered as
+  // PostgREST answers it, and counted; reads still reach the fake (42703, as a read naming the column gets).
+  const absentOnWrite = (G.__A1.pgrst204 ?? null) as Record<string, string[]> | null
+  if (!table && !fixed && !absentOnWrite) return m
   const answer = (res: { data: unknown; error: unknown }): any => {
     const chain: any = new Proxy(function () {}, { get: (_t, k) => (k === "then" ? (ok: (v: unknown) => unknown) => ok(res) : k === "maybeSingle" || k === "single" ? async () => res : () => chain), apply: () => chain })
     return chain
   }
   const refusal = answer({ data: null, error: { message: "permission denied (fixture)", code: "42501" } })
-  return new Proxy(m as any, { get: (t, k) => (k === "from" ? (tb: string) => (tb === table ? refusal : fixed && fixed[tb] ? answer({ data: fixed[tb], error: null }) : t.from(tb)) : t[k]) })
+  const liveWrites = (tb: string, builder: any): any => {
+    const cols = absentOnWrite?.[tb]
+    if (!cols) return builder
+    return new Proxy(builder, { get: (b, k) => {
+      if (k !== "insert" && k !== "update" && k !== "upsert") { const v = b[k]; return typeof v === "function" ? v.bind(b) : v }
+      return (payload: Row | Row[], ...rest: unknown[]) => {
+        const hit = (Array.isArray(payload) ? payload : [payload]).flatMap((r) => Object.keys(r ?? {})).find((c) => cols.includes(c))
+        if (!hit) return b[k](payload, ...rest)
+        G.__A1.pgrst204Hits = (G.__A1.pgrst204Hits ?? 0) + 1
+        return answer({ data: null, error: { message: `Could not find the '${hit}' column of '${tb}' in the schema cache`, code: "PGRST204" } })
+      }
+    } })
+  }
+  return new Proxy(m as any, { get: (t, k) => (k === "from" ? (tb: string) => (tb === table ? refusal : fixed && fixed[tb] ? answer({ data: fixed[tb], error: null }) : liveWrites(tb, t.from(tb))) : t[k]) })
 }
 const S = "globalThis.__A1"
 const STUBS: Record<string, string> = {
@@ -204,7 +222,7 @@ function world(opts: MemOptions = {}): MemClient {
     email_queue: [], commission_splits: [], activities: [], agent_action_ledger: [],
   }, { uuidIds: true, ...opts })
 }
-const fresh = (opts: MemOptions = {}) => { G.__A1.mem = world(opts); return G.__A1.mem as MemClient }
+const fresh = (opts: MemOptions = {}) => { G.__A1.pgrst204 = null; G.__A1.pgrst204Hits = 0; G.__A1.mem = world(opts); return G.__A1.mem as MemClient }
 fresh()
 const T = (t: string): Row[] => ((G.__A1.mem as MemClient).tables[t] ?? []) as Row[]
 const withRefused = async <R,>(table: string, f: () => Promise<R>): Promise<R> => { G.__A1.refuse = table; try { return await f() } finally { G.__A1.refuse = null } }
@@ -1065,8 +1083,10 @@ async function main() {
   // ═══ §12 — THE RESUME: owner rulings OC-2, OC-10, OC-11, OC-13 (owner canaries 3, 23, 24, 32, 33, 34, 35; gate G159-19) ══════
   // m1365 (OWNER SQL PACKET — NOT APPLIED) adds vendors.sponsor_location_id and the agreements' location_id + responsible_brokerage.
   // Where the packet matters a canary runs on a database WITH those columns (as after the owner applies it) and on one WITHOUT them
-  // (today's live schema: the in-memory client answers 42703 for a named absent column, as PostgREST refuses it — CLAUDE.md §3).
+  // (today's live schema: a read naming an absent column gets 42703, and a write naming one is refused WHOLE with PGRST204, as
+  // PostgREST answers each — CLAUDE.md §3).
   const NOT_APPLIED: MemOptions = { missingColumns: { vendors: ["sponsor_location_id"], buyer_broker_agreements: ["location_id", "responsible_brokerage"], listing_agreements: ["location_id", "responsible_brokerage"] } }
+  const notApplied = () => { const m = fresh(NOT_APPLIED); G.__A1.pgrst204 = NOT_APPLIED.missingColumns; return m }
   const AGA4 = id("c", 8), U_AGA4 = id("a", 15)
   const AG4: Ctx = { userId: U_AGA4, agentId: AGA4, brokerageId: BA, userType: "agent", isTenantPrincipal: false }
   /** Each office's OWN licensed identity (and the tenant's), plus an agent with no office — distinct names, so a wrong one is found. */
@@ -1164,19 +1184,20 @@ async function main() {
     const d4 = await asSeat(AG4, () => BBA.createBBADraftAction(draft(C4)))
     check("T60 NEGATIVE (RED AT BASE) — an agent with NO office in a multi-office tenant is refused in words before anything is written (an agreement never guesses its supervising office), ZERO agreement rows",
       d4?.ok === false && /not assigned to an office/.test(String(d4.error)) && landed(m) === 0, d4)
-    fresh(NOT_APPLIED); offices(); buyers(); m = mark()
+    notApplied(); offices(); buyers(); m = mark()
     const n1 = await asSeat(AG1, () => BBA.createBBADraftAction(draft(C1)))
-    check("T60 NEGATIVE (m1365 NOT applied — today's live schema; RED AT BASE) — a multi-office tenant's draft is refused in words: the record cannot yet name its office, so nothing is drafted (the refused insert wrote nothing, ZERO rows)",
-      n1?.ok === false && /cannot yet name the office/.test(String(n1.error)) && landed(m) === 0 && rowsOf().length === 0, n1)
-    fresh(NOT_APPLIED); offices(); buyers(); singleOffice(); m = mark()
+    const n1Refusals = G.__A1.pgrst204Hits
+    check("T60 NEGATIVE (m1365 NOT applied — today's live schema; RED AT BASE) — a multi-office tenant's draft is refused in words: the record cannot yet name its office, so nothing is drafted (the insert naming the office was REACHED and refused PGRST204 exactly once, and wrote nothing: ZERO rows)",
+      n1?.ok === false && /cannot yet name the office/.test(String(n1.error)) && n1Refusals === 1 && landed(m) === 0 && rowsOf().length === 0, { n1, n1Refusals })
+    notApplied(); offices(); buyers(); singleOffice(); m = mark()
     const s1 = await asSeat(AG1, () => BBA.createBBADraftAction(draft(C1)))
-    check("T60 POSITIVE (m1365 NOT applied) — a tenant with ONE active office keeps drafting as before: one row, written without the absent columns, naming its one office",
-      s1?.ok === true && landed(m) === 1 && rowsOf().length === 1 && !("location_id" in (rowsOf()[0] ?? {})) && /Harbor Realty LLC/.test(String(s1.responsibleBrokerage)), { s1, rows: rowsOf() })
+    check("T60 POSITIVE (m1365 NOT applied) — a tenant with ONE active office keeps drafting as before: after the one PGRST204 refusal, one row, written without the absent columns, naming its one office",
+      s1?.ok === true && G.__A1.pgrst204Hits === 1 && landed(m) === 1 && rowsOf().length === 1 && !("location_id" in (rowsOf()[0] ?? {})) && /Harbor Realty LLC/.test(String(s1.responsibleBrokerage)), { s1, hits: G.__A1.pgrst204Hits, rows: rowsOf() })
     // An existing agreement names the office RECORDED on it (applied), else the agent's office now (not applied); never another tenant's.
     const k9 = (rec: boolean) => seed("buyer_broker_agreements", [{ id: K9, brokerage_id: BA, agent_id: AGA1, status: "pending_signature", ...(rec ? { location_id: LA2 } : {}) }])
     const named = (b: string) => quiet(() => CI.agreementResponsibleOffice(G.__A1.db(), { table: "buyer_broker_agreements", id: K9, brokerageId: b, agentId: AGA1 }))
     fresh(); offices(); k9(true); const recd = await named(BA)
-    fresh(NOT_APPLIED); offices(); k9(false); const now1 = await named(BA), cross = await named(BB)
+    notApplied(); offices(); k9(false); const now1 = await named(BA), cross = await named(BB)
     check("T60 POSITIVE — an agreement already drafted names the office recorded on it (Summit, though the agent now sits in Harbor); without the column it names the agent's office now; NEGATIVE: read against another tenant, it names no office of that tenant",
       recd?.ok === true && /Summit Realty LLC/.test(String(recd.line)) && now1?.ok === true && /Harbor Realty LLC/.test(String(now1.line)) && cross?.ok === false, { recd, now1, cross })
     // The card the buyer signs (rendered with react-dom/server).
@@ -1223,7 +1244,7 @@ async function main() {
     ])
     const send = (ls: string) => ({ listingId: ls, signers: [{ name: "Sam Seller", email: "sam@example.test", role: "seller" }], documents: [] })
     const laWrites = (from: number) => moneyWrites(from).filter((w) => w.table === "listing_agreements").length
-    fresh(NOT_APPLIED); offices(); listings()
+    notApplied(); offices(); listings()
     let m = mark(); const p0 = G.__A1.providers
     const nS = await asSeat(AG1, () => LKA.sendListingAgreementForSignatureAction(send(LS1)))
     check("T61 NEGATIVE (m1365 NOT applied — today's live schema; RED AT BASE) — a multi-office tenant's listing agreement is refused BEFORE the envelope (blocker 'responsible_office', in words): ZERO listing-agreement writes, no e-sign provider reached",
@@ -1231,10 +1252,39 @@ async function main() {
     fresh(); offices(); listings(); m = mark()
     const aS = await asSeat(AG1, () => LKA.sendListingAgreementForSignatureAction(send(LS1)))
     const uS = await asSeat(AG4, () => LKA.sendListingAgreementForSignatureAction(send(LS4)))
-    fresh(NOT_APPLIED); offices(); listings(); singleOffice()
+    notApplied(); offices(); listings(); singleOffice()
     const sS = await asSeat(AG1, () => LKA.sendListingAgreementForSignatureAction(send(LS1)))
     check("T61 POSITIVE — with m1365 applied, and on a ONE-office tenant without it, the send passes the office rule and stops at the door's next rule (nothing selected to sign: 'no_documents' — SIMULATED, no envelope); CONTROL: an unplaced agent is refused by the office rule",
       aS?.blockerType === "no_documents" && sS?.blockerType === "no_documents" && uS?.blockerType === "responsible_office" && /not assigned to an office/.test(String(uS.error)) && G.__A1.providers === p0, { aS, sS, uS })
+    // THE EXECUTED AGREEMENT (markAgreementSigned): the record names the office, or a multi-office tenant is refused before it is written.
+    const EE = await load("app/actions/seller-listing/execution-engine.ts")
+    check("the executed listing agreement door loads", !EE.__err && typeof EE.markAgreementSigned === "function", EE.__err)
+    const execute = (ls: string) => ({ listingId: ls, uploadMode: "manual_upload" as const, documentUrl: "agreements/la-1.pdf" })
+    const laRowsOf = (ls: string) => T("listing_agreements").filter((r) => r.listing_id === ls)
+    notApplied(); offices(); listings(); m = mark()
+    const nE = await asSeat(AG1, () => EE.markAgreementSigned(execute(LS1)))
+    const nEHits = G.__A1.pgrst204Hits
+    check("T61 NEGATIVE (m1365 NOT applied — the executed agreement; RED AT BASE) — a multi-office tenant's executed listing agreement is refused in words: the insert naming the office was REACHED and refused PGRST204 exactly once, and nothing was recorded (ZERO listing-agreement rows)",
+      nE?.success === false && /cannot yet name the office/.test(String(nE.error)) && nEHits === 1 && laWrites(m) === 0 && laRowsOf(LS1).length === 0, { nE, nEHits })
+    notApplied(); offices(); listings(); singleOffice()
+    const sE = await asSeat(AG1, () => EE.markAgreementSigned(execute(LS1)))
+    const sRows = laRowsOf(LS1), sHits = G.__A1.pgrst204Hits
+    fresh(); offices(); listings()
+    const aE = await asSeat(AG1, () => EE.markAgreementSigned(execute(LS1)))
+    const aRows = laRowsOf(LS1)
+    check("T61 POSITIVE (the executed agreement; RED AT BASE) — with m1365 applied the executed agreement records agent 1's office (Harbor: location_id and the Harbor Realty LLC / H-1111 it named); on a ONE-office tenant without it, after the one PGRST204 refusal, one agreement is recorded as before, without the absent columns",
+      aRows.length === 1 && aRows[0].location_id === LA1 && aRows[0].responsible_brokerage?.legal_name === "Harbor Realty LLC" && aRows[0].responsible_brokerage?.license_number === "H-1111"
+        && sHits === 1 && sRows.length === 1 && !("location_id" in sRows[0]),
+      { aE, aRows: aRows.map((r) => [r.location_id, r.responsible_brokerage?.legal_name]), sE, sHits, sRows: sRows.length })
+    // An executed listing agreement names the office RECORDED on it (applied), else the agent's office now (not applied); never another tenant's.
+    const CI = await load("lib/brokerage/compliance-identity.ts")
+    const LAK = id("f", 86)
+    const la = (rec: boolean) => seed("listing_agreements", [{ id: LAK, brokerage_id: BA, listing_id: LS1, agent_user_id: U_AGA1, esign_status: "executed", ...(rec ? { location_id: LA2 } : {}) }])
+    const namedLA = (b: string) => quiet(() => CI.agreementResponsibleOffice(G.__A1.db(), { table: "listing_agreements", id: LAK, brokerageId: b, agentId: AGA1 }))
+    fresh(); offices(); la(true); const lRec = await namedLA(BA)
+    notApplied(); offices(); la(false); const lNow = await namedLA(BA), lCross = await namedLA(BB)
+    check("T61 POSITIVE (an executed listing agreement names its office; RED AT BASE) — the office recorded on it (Summit, though the agent now sits in Harbor); without the column (the read gets 42703) it names the agent's office now; NEGATIVE: read against another tenant, it names no office of that tenant",
+      lRec?.ok === true && /Summit Realty LLC/.test(String(lRec.line)) && lNow?.ok === true && /Harbor Realty LLC/.test(String(lNow.line)) && lCross?.ok === false, { lRec, lNow, lCross })
   }
 
   section("§12 · T62 — owner canaries 32/33: vendor earnings at the SPONSORING office; owner / finance see the tenant aggregate; the vendor sees its own; an unrelated office sees nothing")
@@ -1272,7 +1322,7 @@ async function main() {
       vb?.ok === true && office(vb, LA1)?.gross === 1357.91 && office(vb, LA1)?.available === 1246.82 && vb.tenantVendorAggregate === null && ![...VA2_FIGS, ...VA3_FIGS].some((f) => mentionsFigure(blob(vb), f))
         && vo?.ok === true && office(vo, LA2)?.gross === 8642.13 && Math.round(Number(vo.tenantVendorAggregate?.gross) * 100) === 1246839 && vo.tenantVendorAggregate?.unsponsoredVendors === 1 && vo.sponsorRecorded === true,
       { vb: vb?.offices ?? vb, vo: vo?.tenantVendorAggregate ?? vo })
-    fresh(NOT_APPLIED); offices(); vend(false)
+    notApplied(); offices(); vend(false)
     const nb1 = await sees(BRK1, VA1), no1 = await sees(OWN, VA1)
     const nvb = await asSeat(BRK1, () => BL.getOfficeBillingViewAction()), nvo = await asSeat(OWN, () => BL.getOfficeBillingViewAction())
     check("T62 NEGATIVE (m1365 NOT applied — today's live schema; fail closed) — with no sponsor column the office-1 broker reads NONE of the vendor's earnings (the sponsor is unknown, said in words); POSITIVE: the owner still reads them; the billing page says sponsors are not recorded and no office row carries vendor money",
@@ -1285,12 +1335,26 @@ async function main() {
     fresh(); offices(); invitee(true)
     const i1 = await asSeat(AG1, () => VI.inviteVendorToPlatformAction({ vendorId: VA4 })); const first = sponsorOf()
     const i2 = await asSeat(AG2, () => VI.inviteVendorToPlatformAction({ vendorId: VA4 })); const second = sponsorOf()
-    fresh(NOT_APPLIED); offices(); invitee(false)
+    notApplied(); offices(); invitee(false)
     const m = mark()
     const iN = await asSeat(AG1, () => VI.inviteVendorToPlatformAction({ vendorId: VA4 }))
-    check("T62 POSITIVE (the writer; RED AT BASE) — agent 1's invitation records the vendor's sponsoring office (Harbor Office, their team's); a later invitation by an office-2 agent does not move it (first sponsor wins); with m1365 not applied the invitation still lands and no sponsor is written (SIMULATED: no invitation e-mail leaves — the fake has no auth admin)",
-      i1?.ok === true && first === LA1 && i2?.ok === true && second === LA1 && iN?.ok === true && !moneyWrites(m).some((w) => w.table === "vendors" && "sponsor_location_id" in (w.payload ?? {})),
-      { i1, first, i2, second, iN })
+    const iNHits = G.__A1.pgrst204Hits
+    check("T62 POSITIVE (the writer; RED AT BASE) — agent 1's invitation records the vendor's sponsoring office (Harbor Office, their team's); a later invitation by an office-2 agent does not move it (first sponsor wins); with m1365 not applied the invitation still lands, the sponsor write is reached and refused PGRST204 once, and no sponsor is written (SIMULATED: no invitation e-mail leaves — the fake has no auth admin)",
+      i1?.ok === true && first === LA1 && i2?.ok === true && second === LA1 && iN?.ok === true && iNHits === 1 && !moneyWrites(m).some((w) => w.table === "vendors" && "sponsor_location_id" in (w.payload ?? {})),
+      { i1, first, i2, second, iN, iNHits })
+    // The writer itself, beside its reader in lib/vendors/vendor-scope.ts: its answer is typed and in words, and its update is counted.
+    const VS = await load("lib/vendors/vendor-scope.ts")
+    const record = (userId: string, teamId: string | null) => quiet(() => VS.recordVendorSponsorOffice(G.__A1.db(), { vendorId: VA4, invitedByUserId: userId, invitedByTeamId: teamId }))
+    notApplied(); offices(); invitee(false)
+    const wN = await record(U_AGA1, TA1)
+    const wNHits = G.__A1.pgrst204Hits
+    fresh(); offices(); invitee(true)
+    const w1 = await record(U_AGA1, TA1), w2 = await record(U_AGA2, TA2), w4 = await record(U_AGA4, null)
+    check("T62 NEGATIVE (the writer before m1365; RED AT BASE) — recordVendorSponsorOffice reaches the update, PostgREST refuses it PGRST204 exactly once, and the answer is relayed in words ('not recorded yet … owner action pending'), never swallowed and never a sponsor; POSITIVE: with m1365 applied it records Harbor Office, a second inviter's call reports 'already_sponsored' (the update was selected and counted: 0 rows) and moves nothing, and an inviter with no office says so",
+      wN?.ok === true && wN.outcome === "not_recorded_yet" && /not recorded yet/.test(String(wN.note)) && wNHits === 1
+        && w1?.ok === true && w1.outcome === "recorded" && w1.locationId === LA1 && w2?.ok === true && w2.outcome === "already_sponsored" && sponsorOf() === LA1
+        && w4?.ok === true && w4.outcome === "inviter_has_no_office",
+      { wN, wNHits, w1, w2, w4 })
   }
 
   const A_CPA = "cpa@ledgerworks.test", B_CPA = "other@ledgerworks.test", RT = "brokerage_financial_summary"
@@ -1488,8 +1552,10 @@ async function main() {
   resolvers, but the buyer's-agreement send positive stops at "no email on file" (the fake does not project the buyer embed —
   SIMULATED, no provider is reached either way), the settlement RECORD door shares the view's and the reversal's reach and is not
   driven itself, the listing-amendment and closing positives prove the reach PASSES (the fixture's next rule refuses), and the fake
-  applies no !inner embed semantics; §12: the m1365 columns are simulated both ways (present; absent = the fake's 42703 — PostgREST
-  may answer PGRST204 on a write, which the code reads the same way); the listing form's nested-embed read is answered with ONE fixed
+  applies no !inner embed semantics; §12: the m1365 columns are simulated both ways (present; absent = 42703 on a read and PGRST204
+  on a write, the second worded as PostgREST words it but produced by this harness, not by PostgREST — the code accepts either code
+  only when the message names the m1365 column); markAgreementSigned is driven past the listing's document audit and packet scan on
+  an EMPTY fixture (nothing required, nothing missing), so its gate's refusals are not exercised here; the listing form's nested-embed read is answered with ONE fixed
   row (the fake projects no embeds); the signing card is rendered in its first state (consent unticked, so its button is disabled
   either way — the office hold on the button is judged by stripped source, with a positive control); the billing portal, checkout and
   seat-door positives prove the reach PASSES (no Stripe is reached; the portal stops at the unset public address); a vendor's sponsor
