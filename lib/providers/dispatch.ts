@@ -2495,8 +2495,9 @@ export interface ReplaySenderFacts {
   contact?: { agentId: string | null } | null
 }
 
-/** PURE. Whether a persisted send may still speak for its sender. `stale` is a plain-English reason, or null when it stands. */
-export function replaySenderVerdict(f: ReplaySenderFacts): { stale: string | null } {
+/** PURE. Whether a persisted send may still speak for its sender. `stale` is a plain-English reason, or null when it stands.
+ *  Module-private: its one caller is replaySenderStanding below, which scripts/wave159-j-guard.ts drives case by case. */
+function replaySenderVerdict(f: ReplaySenderFacts): { stale: string | null } {
   if (f.sendAsUserId) {
     if (!f.senderSeat) return { stale: "the agent it was written to come from no longer has a seat in this brokerage" }
     if (f.senderSeat.isActive === false) return { stale: "the agent it was written to come from was deactivated" }
