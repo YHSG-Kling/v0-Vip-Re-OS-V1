@@ -104,6 +104,38 @@ function suppressionPhoneVariants(phone: string | null | undefined): string[] {
 export interface SuppressionResult {
   suppressed: boolean
   reason?: string
+  /**
+   * WAVE 159 (159I): set ONLY by the platform scope below — which of its arms refused, so the platform dispatcher can name the
+   * refusal without parsing `reason`. Never set on a tenant-scope result (its shape is unchanged).
+   */
+  platformArm?: 'platform_list' | 'platform_list_unreadable' | 'platform_recipient' | 'platform_unreadable' | 'platform_opt_out' | 'platform_do_not_contact'
+}
+
+/**
+ * WAVE 159 (159I — the OS-coverage P0 `provider_egress:dispatchPlatformEmail`, 2026-12-07) — THE PLATFORM SCOPE OF THIS ONE GATE.
+ * The platform's own marketing email (lib/providers/dispatch.ts dispatchPlatformEmail) asked a private copy of the platform-list
+ * read and its own opt-out check; it now asks THIS gate, the one every tenant send asks. A platform send has no tenant: it never
+ * names a brokerage, a contact or a lead, and this scope never reads a tenant table (contacts, contact_suppression_list, the address
+ * list, a lead's provenance) — the platform's prospects and a tenant's contacts are different audiences and never mix. It reads:
+ *   1 the platform list — the SAME arm (platformListVerdict) a tenant send reads in step 2b;
+ *   2 the platform's own unsubscribe on the prospect's row — details.email_opt_out, written only by
+ *     lib/platform/prospect-capture.ts markProspectEmailOptOut (the signed kind-'p' link), and details.do_not_contact.
+ * Each read FAILS CLOSED, like every arm of the tenant scope.
+ */
+export interface PlatformSuppressionParams {
+  scope: 'platform'
+  /** platform_prospects.id — the platform's own prospect (never a tenant record). */
+  platformProspectId: string
+  email: string
+  channel: 'email'
+}
+
+/**
+ * PURE — has this platform prospect opted out of the platform's marketing email? The ONE reader of details.email_opt_out (moved
+ * here from lib/platform/platform-marketing-loop.ts, which re-exports it, so the gate and the channel rule read the same stamp).
+ */
+export function platformOptedOut(details: Record<string, unknown> | null | undefined): boolean {
+  return !!((details ?? {}) as { email_opt_out?: unknown }).email_opt_out
 }
 
 /**
@@ -115,11 +147,49 @@ function platformReasonBinds(reason: string | null | undefined, channel: Suppres
   return true
 }
 
+/**
+ * THE PLATFORM LIST, asked for every identity given (step 2b of the tenant scope, and step 1 of the platform scope — one read for
+ * both). Phone keyed by its last 10 digits, email lower-cased. A refused read FAILS CLOSED; null = nothing binding.
+ */
+async function platformListVerdict(supabase: any, emails: string[], tens: string[], channel: SuppressionChannel): Promise<{ verdict: SuppressionResult; unreadable: boolean } | null> {
+  const platformReads: Array<{ what: string; q: any }> = []
+  if (emails.length) platformReads.push({ what: 'email', q: supabase.from('platform_suppression_list').select('id, reason').in('email', emails) })
+  if (tens.length) platformReads.push({ what: 'phone', q: supabase.from('platform_suppression_list').select('id, reason').in('phone_digits', tens) })
+  for (const r of platformReads) {
+    const { data: rows, error } = await r.q.limit(5)
+    if (error) {
+      console.error(`[checkSuppression] platform suppression list read (${r.what}) refused:`, error.message)
+      return { verdict: { suppressed: true, reason: `Platform suppression list unreadable — refusing to send (${error.message})` }, unreadable: true }
+    }
+    const binding = ((rows ?? []) as Array<{ reason?: string | null }>).find((row) => platformReasonBinds(row.reason, channel))
+    if (binding) return { verdict: { suppressed: true, reason: `Platform-suppressed: ${binding.reason}` }, unreadable: false }
+  }
+  return null
+}
+
+/** THE PLATFORM SCOPE (PlatformSuppressionParams): the platform list, then the platform prospect's own opt-out. No tenant table. */
+async function platformScopeSuppression(p: PlatformSuppressionParams, supabase: any): Promise<SuppressionResult> {
+  const email = String(p.email ?? '').trim().toLowerCase()
+  if (!email.includes('@') || !p.platformProspectId) return { suppressed: true, reason: 'No platform prospect and address to check — refusing to send', platformArm: 'platform_recipient' }
+  const listed = await platformListVerdict(supabase, [email], [], p.channel)
+  if (listed) return { ...listed.verdict, platformArm: listed.unreadable ? 'platform_list_unreadable' : 'platform_list' }
+  const { data: row, error } = await supabase.from('platform_prospects').select('id, email, details').eq('id', p.platformProspectId).maybeSingle()
+  if (error) return { suppressed: true, reason: `The platform prospect's opt-out could not be read — refusing to send (${error.message})`, platformArm: 'platform_unreadable' }
+  const prospect = row as { email?: string | null; details?: Record<string, unknown> | null } | null
+  if (!prospect || String(prospect.email ?? '').trim().toLowerCase() !== email) return { suppressed: true, reason: "This address is not the platform prospect's — refusing to send", platformArm: 'platform_recipient' }
+  if (platformOptedOut(prospect.details)) return { suppressed: true, reason: "This person unsubscribed from the platform's marketing email", platformArm: 'platform_opt_out' }
+  if ((prospect.details ?? {}).do_not_contact === true) return { suppressed: true, reason: 'This person asked not to be contacted', platformArm: 'platform_do_not_contact' }
+  return { suppressed: false }
+}
+
 export async function checkSuppression(
-  params: CheckSuppressionParams,
+  input: CheckSuppressionParams | PlatformSuppressionParams,
   opts: { client?: SuppressionClient } = {},
 ): Promise<SuppressionResult> {
   const supabase: any = opts.client ?? createServiceClient()
+  // WAVE 159 (159I): the platform scope never reaches a tenant arm below.
+  if ('scope' in input) return platformScopeSuppression(input, supabase)
+  const params: CheckSuppressionParams = input
   const transactionalEmail = params.channel === 'email' && !!params.transactionalBasis
 
   // The contact's OWN email / phone (wave 150): a contact-id-only send (direct mail, a queued step that carries no address)
@@ -264,18 +334,9 @@ export async function checkSuppression(
   if (params.email || params.phone || contactEmail || contactPhone) {
     const tens = [...new Set([params.phone, contactPhone].map((ph) => String(ph ?? '').replace(/\D/g, '')).filter((d) => d.length >= 10).map((d) => d.slice(-10)))]
     const emails = [...new Set([params.email, contactEmail].map((e) => String(e ?? '').trim().toLowerCase()).filter(Boolean))]
-    const platformReads: Array<{ what: string; q: any }> = []
-    if (emails.length) platformReads.push({ what: 'email', q: supabase.from('platform_suppression_list').select('id, reason').in('email', emails) })
-    if (tens.length) platformReads.push({ what: 'phone', q: supabase.from('platform_suppression_list').select('id, reason').in('phone_digits', tens) })
-    for (const r of platformReads) {
-      const { data: rows, error } = await r.q.limit(5)
-      if (error) {
-        console.error(`[checkSuppression] platform suppression list read (${r.what}) refused:`, error.message)
-        return { suppressed: true, reason: `Platform suppression list unreadable — refusing to send (${error.message})` }
-      }
-      const binding = ((rows ?? []) as Array<{ reason?: string | null }>).find((row) => platformReasonBinds(row.reason, params.channel))
-      if (binding) return { suppressed: true, reason: `Platform-suppressed: ${binding.reason}` }
-    }
+    // 159I: the read itself is platformListVerdict (above) — the platform scope asks the same one.
+    const listed = await platformListVerdict(supabase, emails, tens, params.channel)
+    if (listed) return listed.verdict
   }
 
   // ── 3. THE ADDRESS ARM — the only identity a mail-only recipient has ──────

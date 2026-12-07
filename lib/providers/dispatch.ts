@@ -64,11 +64,13 @@ import { contentSafetyBackstop } from "@/lib/providers/content-safety"
 // WAVE 159 (159I): the platform scope of this gate (dispatchPlatformEmail) — the platform's own rules, list and evidence door. Its
 // footer is the ONE assembler's (assembleEmail, publisher 'platform' — 159E2), its purpose the ONE classifier's (above).
 import { evaluateContentSafety } from "@/lib/compliance/content-safety-checks"
-import { isEmailOnSuppressionList } from "@/lib/platform/suppression-list"
+// 159I (OS-coverage P0): the platform list and the platform opt-out are read by THE suppression gate's platform scope
+// (checkSuppression, imported above) — the private isEmailOnSuppressionList / platformOptedOut checks that stood here are gone.
 import { recordPlatformEvidence } from "@/lib/platform/platform-evidence"
+import { resolvePlatformRoleIdentity, platformStaffCan } from "@/lib/platform/platform-staff-roster"
 import {
-  PLATFORM_SEND_KIND_RULES, isPlatformSendKind, platformOptInRecorded, platformOptedOut, platformOutreachChannel, platformBodyHtml,
-  resolvePlatformSendReadiness, type PlatformSendKind, type PlatformSendReadiness,
+  PLATFORM_SEND_KIND_RULES, isPlatformSendKind, platformOptInRecorded, platformOutreachChannel, platformBodyHtml,
+  resolvePlatformSendReadiness, platformAccountableManager, PLATFORM_SEND_AUTOMATIONS, type PlatformSendKind, type PlatformSendReadiness,
 } from "@/lib/platform/platform-marketing-loop"
 import { channelRefusalForRecipient } from "@/lib/ai-isa/lead-channel-policy"
 import type { ManagerKey } from "@/lib/kernel/manager-registry"
@@ -1154,11 +1156,19 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
 // tenant id (dispatchEmail's withActionLedger needs one, and a tenant is never invented to fit — LAW 5's platform door is
 // superadmin_audit_log), never reads a tenant table, and never uses a tenant credential or a tenant's vendor budget (platform billing
 // stays platform). Its gates, in order, each a refusal in plain English:
+//   0 WHO ASKED (159I, the OS-coverage P0 `provider_egress:dispatchPlatformEmail` — this lane added this function in e4a574871 and
+//     fixes it here, where it lives): a REQUIRED initiator, never inferred. Platform staff whose own users row resolves
+//     (platform-staff-roster.ts resolvePlatformRoleIdentity) to a role holding the 'marketing' capability (platformStaffCan), AND
+//     whose session gate (require-capability.ts requirePlatformCapability('marketing', { requireWrite: true }) — the override layer
+//     lives there) said so for that same user; or ONE of the platform's registered automations (platform-marketing-loop.ts
+//     PLATFORM_SEND_AUTOMATIONS), verified by the cron secret. A tenant seat, an anonymous caller and a model on its own match
+//     neither and are refused. Then the ACCOUNTABLE MANAGER must resolve from the registry (platformAccountableManager — never a
+//     literal written here).
 //   1 the send kind is registered (lib/platform/platform-marketing-loop.ts PLATFORM_SEND_KIND_RULES)
-//   2 the platform suppression list (fail closed)
-//   3 the recipient is the platform prospect named, by its own row
-//   4 the platform marketing opt-out (details.email_opt_out — the platform's own, written only by prospect-capture.ts
-//     markProspectEmailOptOut; never a tenant's)
+//   2-4 THE ONE SUPPRESSION GATE, platform scope (check-suppression.ts checkSuppression({ scope: 'platform' }) — the gate every
+//     tenant send asks): the platform list (the same arm as a tenant send's step 2b), the recipient is the platform prospect named
+//     by its own row, and the platform's own unsubscribe (details.email_opt_out, written only by prospect-capture.ts
+//     markProspectEmailOptOut) or do-not-contact. Fails closed. Never a tenant table — the audiences never mix.
 //   5 a recorded opt-in on APPROVED wording, where the kind needs one — or where the person did not ask themselves (found / referred);
 //     asked of the ONE channel rule (platform-marketing-loop.ts platformOutreachChannel, owner OC-21), never re-spelled here
 //   6 READINESS — opt-in wording, privacy notice, postal address, sender, deployment, signing key: a real send is HELD until all hold
@@ -1166,7 +1176,11 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
 //     legal name and postal address, the Advertisement label, a signed one-click opt-out of kind 'p'), on the purpose the ONE
 //     classifier gives the kind's source (campaign-purpose.ts classifyEmailPrimaryPurpose) — a footer missing a part refuses
 //   8 the content backstop (fair housing, guarantees) on the final text
-//   9 the send, through the platform's env sender (no brokerage id → never a tenant's credential), then the receipt as evidence.
+//   9 THE DECISION, recorded BEFORE the provider is called (platform_marketing.send_decided): the accountable manager, who asked,
+//     the policy that permitted it, the audience and the cost. A refused record refuses the send — no decision, no send.
+//  10 the send, through the platform's env sender (no brokerage id → never a tenant's credential), then the receipt as evidence.
+// LAW 5's withActionLedger cannot carry this act: agent_action_ledger.brokerage_id is NOT NULL (read live 2026-12-07) and a tenant is
+// never invented to fit. Both rows go to the platform's evidence door (platform-evidence.ts recordPlatformEvidence, superadmin_audit_log).
 
 export interface DispatchPlatformEmailParams {
   to: string
@@ -1184,6 +1198,48 @@ export interface DispatchPlatformEmailParams {
    * footer missing anything, is a refusal. Absent → assembled here.
    */
   assembled?: { html: string; text: string; headers: Record<string, string>; footer: { publisher: string; missing: string[] } }
+  /** WHO ASKED — required (gate 0). There is no default: a call without one is refused. */
+  initiator: PlatformSendInitiator
+}
+
+/**
+ * Who may cause a platform marketing send (159I). Closed: anything else — a tenant seat, an anonymous caller, a model on its own —
+ * is refused. `platform_staff` carries the session gate's own verdict for that user (requirePlatformCapability('marketing',
+ * { requireWrite: true })), and the dispatcher re-reads the user's row besides; `platform_automation` names a registered automation
+ * whose route verified the cron secret.
+ */
+export type PlatformSendInitiator =
+  | { kind: "platform_staff"; userId: string; capabilityGate: { ok: boolean; userId: string | null; role: string | null; access?: "read" | "write" } }
+  | { kind: "platform_automation"; key: string; verifiedBy: "cron_secret" }
+
+type PlatformSendAuthority =
+  | { ok: true; actorUserId: string | null; actorEmail: string | null; record: Record<string, unknown> }
+  | { ok: false; error: string }
+
+/** Gate 0 — who asked. Fails closed: an unreadable row, an unknown kind or a missing initiator is a refusal. */
+async function platformSendAuthority(initiator: PlatformSendInitiator | undefined, svc: { from: (table: string) => any }, systemSource: string): Promise<PlatformSendAuthority> {
+  const who = initiator as { kind?: unknown } | undefined
+  if (!who || typeof who !== "object") return { ok: false, error: "Not sent: nobody with the authority to send the platform's marketing email asked for it." }
+  if (who.kind === "platform_automation") {
+    const a = initiator as Extract<PlatformSendInitiator, { kind: "platform_automation" }>
+    if (a.verifiedBy !== "cron_secret" || !PLATFORM_SEND_AUTOMATIONS.has(a.key)) return { ok: false, error: "Not sent: this automation is not one the platform has registered to send its marketing email." }
+    return { ok: true, actorUserId: null, actorEmail: `system:${systemSource}`, record: { kind: "platform_automation", automation: a.key, verified_by: "cron_secret" } }
+  }
+  if (who.kind === "platform_staff") {
+    const s = initiator as Extract<PlatformSendInitiator, { kind: "platform_staff" }>
+    const userId = String(s.userId ?? "").trim()
+    if (!userId) return { ok: false, error: "Not sent: nobody with the authority to send the platform's marketing email asked for it." }
+    const { data, error } = await svc.from("users").select("id, user_type, platform_role").eq("id", userId).maybeSingle()
+    if (error) return { ok: false, error: "Not sent: the sender's platform permissions could not be read." }
+    const row = data as { user_type?: string | null; platform_role?: string | null } | null
+    const role = row ? resolvePlatformRoleIdentity(row.user_type, row.platform_role) : null
+    if (!role) return { ok: false, error: "Not sent: only platform staff may send the platform's marketing email, and this account is not platform staff." }
+    if (!platformStaffCan(role, "marketing")) return { ok: false, error: "Not sent: this staff role does not hold the platform's marketing permission." }
+    const g = s.capabilityGate
+    if (!g || g.ok !== true || g.userId !== userId || g.role !== role || g.access !== "write") return { ok: false, error: "Not sent: the marketing permission was not confirmed for this person's session." }
+    return { ok: true, actorUserId: userId, actorEmail: null, record: { kind: "platform_staff", user_id: userId, role, capability: "marketing", access: "write" } }
+  }
+  return { ok: false, error: "Not sent: nobody with the authority to send the platform's marketing email asked for it." }
 }
 
 export interface PlatformDispatchDeps {
@@ -1200,23 +1256,36 @@ export async function dispatchPlatformEmail(params: DispatchPlatformEmailParams,
     console.warn(`[Dispatch] platform email refused (${providerKey}) for prospect ${params.prospectId}: ${error}`)
     return { success: false, providerKey, error }
   }
+  // 0 — who asked, then who answers for it (both before the audience is read).
+  const authority = await platformSendAuthority(params.initiator, svc, params.systemSource)
+  if (!authority.ok) return refuse("platform_send_authority", authority.error)
+  const accountable = platformAccountableManager()
+  if (!accountable) return refuse("platform_send_authority", "Not sent: no manager is accountable for the platform's marketing email.")
+
   if (!isPlatformSendKind(params.kind)) return refuse("platform_send_kind", "Not sent: this is not a kind of email the platform sends.")
   const rule = PLATFORM_SEND_KIND_RULES[params.kind]
   const to = String(params.to ?? "").trim().toLowerCase()
   if (!to.includes("@")) return refuse("platform_recipient", "Not sent: there is no email address.")
 
-  if (await isEmailOnSuppressionList(to, svc as never)) return refuse("platform_suppression_gate", "Not sent: this address is on the platform's do-not-contact list.")
+  // 2-4 — THE ONE SUPPRESSION GATE, platform scope: the platform list, the named prospect's own row, its unsubscribe / do-not-contact.
+  const suppression = await checkSuppression({ scope: "platform", platformProspectId: params.prospectId, email: to, channel: "email" }, { client: svc as never })
+  if (suppression.suppressed) {
+    if (suppression.platformArm === "platform_list") return refuse("platform_suppression_gate", "Not sent: this address is on the platform's do-not-contact list.")
+    if (suppression.platformArm === "platform_list_unreadable") return refuse("platform_suppression_gate", "Not sent: the platform's do-not-contact list could not be read, so nothing is sent.")
+    if (suppression.platformArm === "platform_opt_out") return refuse("platform_marketing_opt_out", "Not sent: this person unsubscribed from the platform's marketing email.")
+    if (suppression.platformArm === "platform_do_not_contact") return refuse("platform_marketing_opt_out", "Not sent: this person asked not to be contacted.")
+    if (suppression.platformArm === "platform_unreadable") return refuse("platform_recipient", "Not sent: the prospect's unsubscribe could not be read, so nothing is sent.")
+    return refuse("platform_recipient", "Not sent: the address is not this prospect's.")
+  }
 
   const { data: row, error: rowErr } = await svc.from("platform_prospects").select("id, email, source, details").eq("id", params.prospectId).maybeSingle()
   if (rowErr) return refuse("platform_recipient", `Not sent: the prospect could not be read (${rowErr.message}).`)
   const prospect = row as { id: string; email: string | null; source: string | null; details: Record<string, unknown> | null } | null
   if (!prospect || String(prospect.email ?? "").trim().toLowerCase() !== to) return refuse("platform_recipient", "Not sent: the address is not this prospect's.")
-  if (platformOptedOut(prospect.details)) return refuse("platform_marketing_opt_out", "Not sent: this person unsubscribed from the platform's marketing email.")
   const optIn = platformOptInRecorded(prospect.details)
-  // OC-21: is EMAIL permitted? The one channel rule answers (the list and the opt-out were read just above, so they pass as clear).
+  // OC-21: is EMAIL permitted? The one channel rule answers (the suppression gate cleared the list and the opt-out just above).
   const channel = platformOutreachChannel({ kind: params.kind, details: prospect.details, source: prospect.source, hasEmail: true, suppressed: false, brand: {} })
   if (channel.channel !== "email") {
-    if (((prospect.details ?? {}) as Record<string, unknown>).do_not_contact === true) return refuse("platform_marketing_opt_out", "Not sent: this person asked not to be contacted.")
     if (rule.needsRecordedOptIn) return refuse("platform_opt_in_gate", `Not sent: a ${rule.label.toLowerCase()} needs ${rule.basis}, and none is on file.`)
     return refuse("platform_opt_in_gate", "Not sent: this person did not ask about the platform themselves (they were found or referred), so an automated email needs a recorded opt-in. Platform staff reach them in person.")
   }
@@ -1238,16 +1307,35 @@ export async function dispatchPlatformEmail(params: DispatchPlatformEmailParams,
 
   const flagged = evaluateContentSafety(`${params.subject}\n${params.text}`).filter((v) => v.severity === "high")
   if (flagged.length > 0) {
-    await recordPlatformEvidence({ actorUserId: null, actorEmail: `system:${params.systemSource}`, action: "platform_marketing.content_blocked", targetType: "platform_prospect", targetId: params.prospectId, details: { kind: params.kind, flags: flagged.map((v) => ({ category: v.category, phrase: v.phrase })) } }, { client: svc })
+    await recordPlatformEvidence({ actorUserId: authority.actorUserId, actorEmail: authority.actorEmail, action: "platform_marketing.content_blocked", targetType: "platform_prospect", targetId: params.prospectId, details: { kind: params.kind, flags: flagged.map((v) => ({ category: v.category, phrase: v.phrase })) } }, { client: svc })
     return refuse("content_safety_gate", `Not sent: the wording needs a person's review (${flagged.map((v) => v.category.replace(/_/g, " ")).join(", ")}).`)
   }
+
+  // 9 — THE DECISION, recorded before the provider is called: who answers for it, who asked, the policy that permitted it, the
+  // audience and the cost. A refused record refuses the send (no decision on file → no send).
+  const decided = await recordPlatformEvidence({
+    actorUserId: authority.actorUserId, actorEmail: authority.actorEmail, action: "platform_marketing.send_decided", targetType: "platform_prospect", targetId: params.prospectId,
+    details: {
+      decision: "allow",
+      accountable_manager: { key: accountable.key, label: accountable.label },
+      initiator: authority.record,
+      policy: {
+        rule: "platform_send_kind_rules", kind: params.kind, kind_label: rule.label, basis: channel.reason, needs_recorded_opt_in: rule.needsRecordedOptIn,
+        opt_in_recorded: optIn, suppression: "clear (checkSuppression, platform scope)", readiness: "ready",
+        purpose: { commercial: purpose.commercial, channel_purpose: purpose.channelPurpose }, footer: "complete", content_safety: "clear",
+      },
+      audience: { scope: "platform", type: "platform_prospect", id: params.prospectId },
+      cost: { estimated_usd: EMAIL_SEND_COST_USD, billed_to: "platform" },
+    },
+  }, { client: svc })
+  if (!decided.ok) return refuse("platform_decision_gate", "Not sent: the decision to send could not be recorded, so nothing was sent.")
 
   const raw = await (deps.send ?? messagingSendEmail)({ to, subject: params.subject, html: built.html, text: built.text, headers: built.headers })
   const result: DispatchResult = { success: raw.success, providerKey: raw.provider ?? "sendgrid", messageId: raw.providerMessageId ?? undefined, error: raw.error }
   if (raw.success) {
     // THE RECEIPT, on the platform's own evidence door — the provider's message id, the kind, and the platform's cost estimate
     // (platform billing; nothing is booked to a tenant's vendor ledger or budget).
-    await recordPlatformEvidence({ actorUserId: null, actorEmail: `system:${params.systemSource}`, action: "platform_marketing.email_sent", targetType: "platform_prospect", targetId: params.prospectId, details: { kind: params.kind, subject: params.subject, provider: result.providerKey, provider_message_id: result.messageId ?? null, estimated_cost_usd: EMAIL_SEND_COST_USD, opt_in_recorded: optIn, ...(params.metadata ?? {}) } }, { client: svc })
+    await recordPlatformEvidence({ actorUserId: authority.actorUserId, actorEmail: authority.actorEmail, action: "platform_marketing.email_sent", targetType: "platform_prospect", targetId: params.prospectId, details: { kind: params.kind, subject: params.subject, provider: result.providerKey, provider_message_id: result.messageId ?? null, estimated_cost_usd: EMAIL_SEND_COST_USD, opt_in_recorded: optIn, initiator: authority.record, accountable_manager: accountable.key, ...(params.metadata ?? {}) } }, { client: svc })
   }
   return result
 }

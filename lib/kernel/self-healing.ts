@@ -913,7 +913,7 @@ function provisioningExecutors(s: RemediationServices): Partial<Record<PlaybookK
 
 function incidentPrompt(i: HealthIncident, domain: PlaybookDomain, offered: PlaybookKey[]): { system: string; prompt: string } {
   const system =
-    "You are the VIP Agents OS self-healing troubleshooter. Diagnose ONE operational incident from its evidence. " +
+    "You are the platform's self-healing troubleshooter. Diagnose ONE operational incident from its evidence. " +
     "You may only SELECT one playbook from the offered list and fill only its declared parameters. " +
     "Never propose SQL, code, credentials, deletions, refunds or any money movement. Flag touches.* honestly (money, tenantBoundary — including office / brand / lead visibility, security, dataDeletion, authority, entitlement, legalTerms, migration); any one of them hands the incident to a human. " +
     "If the fault is in the platform's own code, say rootCause code_defect — a human change request follows; never attempt a code fix. " +

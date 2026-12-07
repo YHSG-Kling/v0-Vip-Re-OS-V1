@@ -101,7 +101,7 @@ interface EsignHandoff { mode: "iframe" | "popup"; urls: Array<{ label: string; 
 function openProviderPopup(url: string) {
   const w = Math.min(1200, window.screen.availWidth - 80)
   const h = Math.min(900, window.screen.availHeight - 80)
-  const win = window.open(url, "vipreos_provider", `popup=yes,width=${w},height=${h},left=40,top=40`)
+  const win = window.open(url, "provider_popup", `popup=yes,width=${w},height=${h},left=40,top=40`)
   if (win) { try { win.opener = null } catch { /* cross-origin — already detached */ } }
   else window.open(url, "_blank", "noopener")
 }

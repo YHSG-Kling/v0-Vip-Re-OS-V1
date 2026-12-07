@@ -86,7 +86,7 @@ export async function handOffToGoogleEsign(input: {
 
   const files: GoogleHandoffResult["files"] = []
   for (const doc of input.documents) {
-    const boundary = `vipreos-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`
+    const boundary = `mime-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`
     const res = await callConnector<{ id?: string; name?: string }>({
       connector: "google-drive",
       baseUrl: "https://www.googleapis.com",
