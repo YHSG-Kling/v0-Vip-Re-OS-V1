@@ -580,7 +580,7 @@ async function main() {
     check("T40 POSITIVE — a part already SENT keeps its receipt (preserved, never rewritten)", wd2.r?.preserved >= delivered && rowsOf(P_RICH).filter((s) => s.status === "delivered").length === delivered, wd2.r)
 
     // ═══ one series per appointment ══════════════════════════════════════════════════════════════════════════════════
-    section("PRE-SEND · one series per appointment (until the owner's unique key m1349 is applied, the sender enforces it)")
+    section("PRE-SEND · one series per appointment (until the owner's unique key m1354 is applied, the sender enforces it)")
     await drive(() => drip.materializePresentationSections(P_DUP1, svc()))
     await drive(() => drip.materializePresentationSections(P_DUP2, svc()))
     for (const p of [P_DUP1, P_DUP2]) T("listing_presentations").find((x) => x.id === p)!.delivery_approved_at = iso(-1)
@@ -841,6 +841,24 @@ async function main() {
       const f2 = s2?.ok ? await quiet(() => kit.loadMeetingKitFacts(kw, { brokerageId: B1, ...s2 }, { now: NOW })) : null
       const other = f2?.ok ? textOf(bkp.sellerBoxKitPieceInputs(f2.facts, { brand: brandA, qr: qrAll, pricing: "withheld", createdAt: NOW }).map((b: Row) => b.input)) : ""
       check("G159-07 — a different seller gets a different kit: her own words, none of the first seller's", other.includes("bookshelves in the den") && other.includes("corner lot") && !other.includes("screened back porch") && !other.includes("two dogs"))
+      // The mailer reaches strangers (inspected render, 2026-12-07): it quotes what the owners love about the HOME, never the
+      // household's story — which the seller's own presentation still carries (the control).
+      const pieceText = (builds: Row[], piece: string) => textOf(builds.find((b) => b.piece === piece)?.input ?? "")
+      // Inspected render (2026-12-07): "What to bring" said only "any questions" while the 159C estimate printed the payoff as not
+      // available — the one line only the seller's lender can give is now asked for by name (never estimated).
+      check("G159-07 POSITIVE — a real next step from the 159C estimate's own gap: the seller is asked to bring the mortgage statement the payoff line needs",
+        /Your latest mortgage statement/.test(pieceText(withheld, "pre_listing_presentation")) && /Mortgage payoff/.test(pieceText(withheld, "pre_listing_presentation")))
+      // Inspected render (2026-12-07): the tri-fold's checklist cut each step mid-sentence ("…answers at your meeting on March…").
+      const checklistOf = (builds: Row[], piece: string) => ((builds.find((b: Row) => b.piece === piece)?.input?.pages ?? []) as Row[]).flatMap((pg) => (pg.blocks ?? []).filter((x: Row) => x.kind === "checklist").flatMap((x: Row) => x.items as string[]))
+      const ruthBuilds: Row[] = f2?.ok ? bkp.sellerBoxKitPieceInputs(f2.facts, { brand: brandB, qr: qrAll, pricing: "withheld", createdAt: NOW }) : []
+      const stepPairs = [withheld, ruthBuilds].map((bs) => ({ tri: checklistOf(bs, "prep_your_home_brochure"), pres: checklistOf(bs, "pre_listing_presentation") }))
+      check("[control] the cut-step finder sees a step cut mid-sentence", /…$/.test("it is the first thing Dana answers at your meeting on March…"))
+      check("G159-07 — the tri-fold prints each prep step WHOLE, for both sellers: the same steps as the presentation, none cut mid-sentence",
+        stepPairs.every((sp) => sp.tri.length >= 3 && sp.tri.every((t) => !/…$/.test(t) && sp.pres.includes(t))), stepPairs.map((sp) => sp.tri.filter((t) => /…$/.test(t) || !sp.pres.includes(t))))
+      check("[control] the household's story IS in the seller's own presentation (the finder below can see it)", pieceText(withheld, "pre_listing_presentation").includes("We planted the oak by the driveway"))
+      check("G159-07 / fair housing NEGATIVE — the Just Listed postcard quotes the home's strength, never the household's story (for either seller)",
+        pieceText(withheld, "just_listed_postcard").includes("the screened back porch") && !pieceText(withheld, "just_listed_postcard").includes("We planted the oak") && !/bookshelves|late husband/.test(f2?.ok ? pieceText(bkp.sellerBoxKitPieceInputs(f2.facts, { brand: brandA, qr: qrAll, pricing: "withheld", createdAt: NOW }), "just_listed_postcard") : "bookshelves"),
+        pieceText(withheld, "just_listed_postcard").slice(0, 400))
     } else check("G159-07 — the composer and the kit facts are loadable", false, facts)
     const ban = /kling|axen/i
     check("[control] the subscriber-name finder sees the reference brand in a specimen", ban.test("The Kling Group | AXEN Realty"))
@@ -849,6 +867,10 @@ async function main() {
       const task = (kw.tables.tasks ?? []).find((t) => (t.tags ?? []).includes(`box_kit_evidence:${P_K}`))
       check("G159-07 NEGATIVE — a seller fact nobody gave us is a BLANK to confirm together plus ONE evidence task for the agent — never made up",
         bk.blanks.length > 0 && !!task && bk.blanks.every((b: string) => String(task.description).includes(b)) && bk.evidence?.action === "created", { blanks: bk.blanks, task: task?.description, ev: bk.evidence })
+      // Inspected render (2026-12-07): the task asked for the bedrooms three ways ("the number of bedrooms", "bedrooms and
+      // bathrooms", "the home's bedrooms, bathrooms and living area"). One missing fact is ONE line of the agent's task.
+      const bedLines = (bk.blanks as string[]).filter((b) => /bedroom/i.test(b))
+      check("G159-07 — one missing fact is asked for ONCE: the agent's evidence task names the bedrooms in exactly one line", bedLines.length === 1, bk.blanks)
     }
   }
 
@@ -966,6 +988,9 @@ async function main() {
     const SECTIONS = ["Objectives", "Readiness", "Your search", "Market context", "Tours", "Representation", "Offers", "Inspections", "Next steps"]
     check("G159-09 POSITIVE — substantive: objectives, readiness and financing (loan types), criteria and saved homes, tours, market context, the agreement and how the agent is paid, offers, inspections, next steps",
       SECTIONS.every((s) => (i1?.input.pages ?? []).some((p: Row) => p.eyebrow === s)) && /FHA loan/.test(t1) && /\$420,000/.test(t1) && /2\.5% of the purchase price/.test(t1) && /Exclusive buyer agreement/.test(t1) && /\$389,000/.test(t1) && !/\$999,000/.test(t1), null)
+    // Inspected render (2026-12-07): the offer page printed "shaped by your fha loan" — an acronym lower-cased mid-sentence.
+    check("[control] the lower-cased-acronym finder sees 'your fha loan' in a specimen", /\b(fha|va|usda)\b/.test("shaped by your fha loan"))
+    check("G159-09 — a loan type keeps its capitals mid-sentence ('your FHA loan'), never a lower-cased key", /your FHA loan/.test(t1) && !/\b(fha|va|usda)\b/.test(t1), t1.match(/shaped by[^"]{0,40}/)?.[0])
     const NET = /net sheet|net to you|your proceeds|seller proceeds|comparative market analysis|\bCMA\b|closing-cost estimate|list your home/i
     check("[control] the seller-material finder sees net-sheet words in a seller specimen", NET.test("Estimated seller proceeds at the target price") && NET.test("Your CMA"))
     check("CANARY 43 NEGATIVE (red at base) — ZERO seller material in the buyer's pack: no net-sheet words, none of the seller's numbers (figure finder), no seller reel queued, nothing sent",
@@ -1008,7 +1033,7 @@ async function main() {
   console.log("  · The box kit's `pricing: \"authorized\"` composition is driven pure; no door renders an authorized box piece yet.")
   console.log("  · The leave-behind booklet's QR keeps the agent's public page (W157-48) — only the box kit and the emails open the packet.")
   console.log("  · The private meeting reel's playback door (/api/documents/open admitting personal-videos) is not exercised here.")
-  console.log("  · The unique keys of m1349 are an OWNER SQL PACKET (not applied): the duplicate-series rule is the sender's read until then.")
+  console.log("  · The unique keys of m1354 are an OWNER SQL PACKET (not applied): the duplicate-series rule is the sender's read until then.")
   process.exit(failed === 0 ? 0 : 1)
 }
 main()

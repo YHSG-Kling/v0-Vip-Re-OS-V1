@@ -1417,7 +1417,7 @@ export async function readActivePacket(supabase: ReturnType<typeof createService
 type DuplicateSeries = { kind: "unique" } | { kind: "duplicate"; reason: string } | { kind: "unreadable"; reason: string }
 
 /** Another RELEASED presentation of the same deck kind for the same appointment that has already delivered a part? Tenant-pinned;
- *  a refused read holds (fail closed). The DB key that will make this structural is the OWNER SQL PACKET m1349. */
+ *  a refused read holds (fail closed). The DB key that will make this structural is the OWNER SQL PACKET m1354. */
 async function readDuplicateSeries(supabase: ReturnType<typeof createServiceClient>, s: DueSectionRow, appointmentId: string): Promise<DuplicateSeries> {
   const { data: mine, error: mErr } = await supabase.from("listing_presentations").select("id, presentation_type").eq("id", s.presentation_id).eq("brokerage_id", s.brokerage_id).maybeSingle()
   if (mErr) return { kind: "unreadable", reason: mErr.message }
@@ -1696,7 +1696,7 @@ export async function deliverDueSections(
     // older version is rebuilt from the active one — never sent — and goes on a later tick from the new render. A refused read holds
     // the part (fail closed). A part with no stamp predates wave 159 and is judged by the checks it always had (said in the guard).
     // ONE SERIES PER APPOINTMENT (wave 159, 159D — "one reel per section and appointment"). Until the owner applies the unique key
-    // (supabase/migrations/m1349, OWNER SQL PACKET), the sender enforces it: when ANOTHER released presentation of the same deck
+    // (supabase/migrations/m1354, OWNER SQL PACKET), the sender enforces it: when ANOTHER released presentation of the same deck
     // kind for the same appointment has already delivered parts, this one's parts never go (counted as not releasable, said).
     if (pj?.appointment_id) {
       if (!duplicateByPresentation.has(s.presentation_id)) duplicateByPresentation.set(s.presentation_id, await readDuplicateSeries(supabase, s, pj.appointment_id))

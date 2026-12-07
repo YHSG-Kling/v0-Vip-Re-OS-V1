@@ -1234,14 +1234,24 @@ export async function renderPrintPiecePdf(input: PrintPieceInput, opts: { font?:
         break
       case "table": {
         const n = Math.max(1, b.header.length)
-        const first = n === 1 ? cw : cw * 0.42
-        const rest = n === 1 ? 0 : (cw - first) / (n - 1)
-        const colX = (i: number) => (i === 0 ? 0 : first + (i - 1) * rest)
-        const colW = (i: number) => (i === 0 ? first : rest) - 6 * s
-        const row = (cells: string[], bold: boolean): PrintUnit => ({ h: 16 * s, draw: (p, x, top) => {
-          cells.slice(0, n).forEach((c, i) => text(k, p, fit(k, c, 9 * s, colW(i)), x + colX(i), top - 11 * s, 9 * s, { bold, color: bold ? k.accent : INK }))
-          p.drawRectangle({ x, y: top - 15 * s, width: cw, height: 0.5, color: bold ? second : FAINT })
-        } })
+        // Column widths follow what each column holds (the square root of its widest cell, never under 14% of the line) — a
+        // statute citation gets the room, a two-word "who pays" does not (inspected 2026-12-07: a fixed 42% first column left
+        // the source column a few words wide and the closing-cost page ran over).
+        const natural = Array.from({ length: n }, (_, i) => Math.sqrt(Math.max(30 * s, ...[b.header, ...b.rows].map((r) => widthOf(k, printableText(String(r[i] ?? "")), 9 * s)))))
+        const raw = natural.map((w) => Math.max(0.14 * cw, (cw * w) / natural.reduce((a, x) => a + x, 0)))
+        const widths = raw.map((w) => (w * cw) / raw.reduce((a, x) => a + x, 0))
+        const colX = (i: number) => widths.slice(0, i).reduce((a, x) => a + x, 0)
+        const colW = (i: number) => widths[i] - 6 * s
+        // Every cell WRAPS inside its column (wave 159, 159D: an ellipsized cell hid who pays a cost and where its figure came
+        // from — the very words the seller reads the table for). The row is as tall as its tallest cell.
+        const row = (cells: string[], bold: boolean): PrintUnit => {
+          const cl = cells.slice(0, n).map((c, i) => { const w = lines(c, 9 * s, colW(i)); return w.length ? w : [""] })
+          const h = Math.max(...cl.map((w) => w.length)) * 11 * s + 5 * s
+          return { h, draw: (p, x, top) => {
+            cl.forEach((w, i) => w.forEach((ln, j) => text(k, p, ln, x + colX(i), top - 11 * s - j * 11 * s, 9 * s, { bold, color: bold ? k.accent : INK })))
+            p.drawRectangle({ x, y: top - h + 1 * s, width: cw, height: 0.5, color: bold ? second : FAINT })
+          } }
+        }
         out.push(row(b.header, true))
         for (const r of b.rows) out.push(row(r, false))
         if (b.note) { const nl = lines(b.note, 8 * s, cw); out.push({ h: nl.length * 10.5 * s + 6 * s, draw: (p, x, top) => { let y = top - 10 * s; for (const ln of nl) { text(k, p, ln, x, y, 8 * s, { color: MUTE }); y -= 10.5 * s } } }) }

@@ -46,6 +46,10 @@ export const BOX_KIT_QR_SIDE_IN: Readonly<Record<BoxKitPiece, number>> = Object.
 export const BOX_KIT_QR_SLOT = "mail_panel" as const
 /** mint_context.variant of a piece's code: the piece and the appointment it was printed for (read back by readSellerPacketAccess). */
 export const boxKitQrVariant = (piece: BoxKitPiece, appointmentId: string) => `box_kit:${piece}:${appointmentId}`
+/** ONE wording per missing home fact (inspected 2026-12-07: three pieces asked for the bedrooms three different ways, and the
+ *  agent's evidence task listed the same gap three times). */
+const BLANK_BEDS_BATHS = "the home's bedrooms and bathrooms"
+const BLANK_LIVING_AREA = "the living area"
 
 export interface BoxKitPieceContext {
   brand: ClientPdfBrand
@@ -176,6 +180,9 @@ export function sellerBoxKitPieceInputs(f: MeetingKitFacts, ctx: BoxKitPieceCont
         ...((it?.upgrades ?? []).some((u) => !u.source) ? ["Receipts or photos for the updates you told us about"] : []),
         ...(fact("intake:access_hoa") && /hoa|association/i.test(fact("intake:access_hoa")!.value) ? ["The association's rules, dues statement and contact"] : []),
         ...(netMissing ? [`For your estimate: ${netMissing.value}`] : []),
+        // The 159C estimate's own gap: a payoff it could not give (no lender statement on file) is the one line only the seller
+        // can bring — asked for by name, never estimated.
+        ...(target && target.est.lines.some((l) => l.key === "mortgagePayoff" && !l.seller) && !/payoff|mortgage/i.test(netMissing?.value ?? "") ? ["Your latest mortgage statement — the payoff is the one line of your closing-cost estimate only your lender can give"] : []),
         "Any questions you want answered before you decide",
       ]
       const pages: PrintPiecePage[] = [
@@ -212,7 +219,7 @@ export function sellerBoxKitPieceInputs(f: MeetingKitFacts, ctx: BoxKitPieceCont
         { eyebrow: "Seller discovery", heading: "Contact and property", subheading: "Correct anything we have wrong.", blocks: [{ kind: "fields", items: [field("Seller name(s)", seller), field("Property address", address), field("Preferred way to reach you", null), field("Best times to reach you", null), field("Other decision-makers", null)] }] },
         { eyebrow: "Seller discovery", heading: "Your move", subheading: "Timing shapes every other choice.", blocks: [{ kind: "fields", items: [field("Preferred timing", fact("intake:preferred_timing") ? `${fact("intake:preferred_timing")!.value} (${fact("intake:preferred_timing")!.sourceLabel})` : null, "the seller's preferred timing"), field("Is your next home lined up?", fact("intake:next_home_secured") ? `${fact("intake:next_home_secured")!.value} (${fact("intake:next_home_secured")!.sourceLabel})` : null), field("Terms to work around", val("buyer_constraints")), field("Preferred closing date", null)] }] },
         { eyebrow: "Seller discovery", heading: "Your priorities", subheading: "What would make this a successful sale?", blocks: [{ kind: "fields", items: [field("Ideal outcome", val("sale_goals"), "what would make this sale a success for the seller"), field("Biggest concern", val("biggest_worry")), field("Target net proceeds (if known)", null)] }] },
-        { eyebrow: "Seller discovery", heading: "Property basics", subheading: "From the public record — tell us what it gets wrong.", blocks: [{ kind: "fields", items: [field("Bedrooms", rec(p.beds, "bedrooms"), "the number of bedrooms"), field("Bathrooms", rec(p.baths, "bathrooms")), field("Living area", rec(p.sqft, "sq ft"), "the living area"), field("Year built", p.yearBuilt != null && recSrc ? `${p.yearBuilt} (${recSrc})` : null)] }] },
+        { eyebrow: "Seller discovery", heading: "Property basics", subheading: "From the public record — tell us what it gets wrong.", blocks: [{ kind: "fields", items: [field("Bedrooms", rec(p.beds, "bedrooms"), BLANK_BEDS_BATHS), field("Bathrooms", rec(p.baths, "bathrooms")), field("Living area", rec(p.sqft, "sq ft"), BLANK_LIVING_AREA), field("Year built", p.yearBuilt != null && recSrc ? `${p.yearBuilt} (${recSrc})` : null)] }] },
         { eyebrow: "Seller discovery", heading: "Updates and systems", subheading: "Years and records, where you have them.", blocks: [{ kind: "fields", items: [field("Updates since you bought the home", (it?.upgrades ?? []).length ? (it!.upgrades.map((u) => u.description).filter((d) => !sellerWordsWithheld(d)).join("; ") + ` (${told("upgrades")})`) : it?.upgradesBasis === "no_upgrades" ? `None since buying (${told("upgrades")})` : null, "updates since the seller bought the home"), field("Roof — about what year", val("roof_year"), "the roof's age"), field("Heating and air — about what year", val("hvac_year")), field("Windows — about what year", val("windows_year"))] }] },
         { eyebrow: "Seller discovery", heading: "Condition", subheading: "This does not replace the disclosures the law requires.", blocks: [{ kind: "fields", items: [field("Repairs you know are needed", val("repairs_needed")), field("What may give a buyer pause", val("likely_objections")), field("Past water or insurance claims", null)] }] },
         { eyebrow: "Seller discovery", heading: "Showings and marketing", subheading: "How buyers see the home is your call.", blocks: [{ kind: "fields", items: [field("How you want buyers to see it", val("showing_preference"), "showing preferences"), field("Access, pets or the association", val("access_hoa")), field("What you love most about the home", val("home_strengths")), field("What a buyer would not expect", val("unusual_features"))] }] },
@@ -250,8 +257,8 @@ export function sellerBoxKitPieceInputs(f: MeetingKitFacts, ctx: BoxKitPieceCont
         ].concat(!ch?.story && !fact("intake:home_strengths") ? [{ title: "Its story", text: "To confirm together — the owners have not told us yet." }] : []) }] },
         { heading: "Property highlights", subheading: recSrc ? `From the property record (${recSrc}).` : "The record is confirmed with the owners first.", blocks: [{ kind: "facts", items: [
           { label: "Offered at", value: "Set together with the owners at our meeting" },
-          hl("Bedrooms / bathrooms", p.beds != null || p.baths != null ? [p.beds != null ? `${p.beds} bedrooms` : null, p.baths != null ? `${p.baths} bathrooms` : null].filter(Boolean).join(" / ") : null, "bedrooms and bathrooms"),
-          hl("Living area", p.sqft != null ? `${Math.round(p.sqft).toLocaleString("en-US")} sq ft` : null, "the living area"),
+          hl("Bedrooms / bathrooms", p.beds != null || p.baths != null ? [p.beds != null ? `${p.beds} bedrooms` : null, p.baths != null ? `${p.baths} bathrooms` : null].filter(Boolean).join(" / ") : null, BLANK_BEDS_BATHS),
+          hl("Living area", p.sqft != null ? `${Math.round(p.sqft).toLocaleString("en-US")} sq ft` : null, BLANK_LIVING_AREA),
           hl("Year built", p.yearBuilt != null ? String(p.yearBuilt) : null),
           hl("Major updates", upg.length ? `${upg.slice(0, 4).join("; ")} (owner-stated)` : it?.upgradesBasis === "no_upgrades" ? "None since the owners bought it" : null, "updates since the seller bought the home"),
         ] }] },
@@ -281,7 +288,7 @@ export function sellerBoxKitPieceInputs(f: MeetingKitFacts, ctx: BoxKitPieceCont
       const short = (t: string, n = 150) => (t.length > n ? `${t.slice(0, n - 1).replace(/\s+\S*$/, "")}…` : t)
       const blanks = prep.length ? [] : ["what to prepare before photos"]
       const panels: PrintPiecePage[] = [
-        { eyebrow: "Before we list", heading: "Your checklist", subheading: "Built from your answers.", blocks: [prep.length ? { kind: "checklist", items: prep.slice(0, 5).map((t) => short(t)) } : { kind: "fields", items: [{ label: "What to prepare before photos", value: null }] }] },
+        { eyebrow: "Before we list", heading: "Your checklist", subheading: "Built from your answers.", blocks: [prep.length ? { kind: "checklist", items: prep.slice(0, 5) } : { kind: "fields", items: [{ label: "What to prepare before photos", value: null }] }] },
         { eyebrow: "Your agent", heading: agent, subheading: brand.brokerageName && brand.brokerageName !== agent ? brand.brokerageName : null, blocks: [{ kind: "paragraphs", items: [appt ? `We meet on ${appt}. Bring this guide — we will go through it together.` : "Bring this guide to our meeting — we will go through it together."] }, q] },
         { mark: true, eyebrow: "Prep your home to sell", heading: "Prepare your home to sell", subheading: address ? `A step-by-step plan for ${address}` : "A step-by-step plan for your home", blocks: [] },
         { eyebrow: "What you told us", heading: "Start from the home you love", blocks: [{ kind: "cards", items: [
@@ -307,12 +314,15 @@ export function sellerBoxKitPieceInputs(f: MeetingKitFacts, ctx: BoxKitPieceCont
   // ── 7 · Just Listed Sign (no owner example — original). A PREVIEW until the seller approves signage. ────────────────────────
   {
     const highlights = [p.beds != null ? `${p.beds} bedrooms` : null, p.baths != null ? `${p.baths} bathrooms` : null, p.sqft != null ? `${Math.round(p.sqft).toLocaleString("en-US")} sq ft` : null].filter(Boolean).join(" · ")
-    const story = said(ch?.story) ?? (fact("intake:home_strengths")?.value ?? null)
+    // A mailer reaches strangers: it quotes what the owners love about the HOME, never their family story (inspected 2026-12-07:
+    // "My late husband built the bookshelves…" printed on a postcard preview; a household's story can also signal familial
+    // status, which fair-housing advertising leaves out). The story stays in the seller's own pieces.
+    const story = said(fact("intake:home_strengths")?.value ?? null)
     const preview = "Preview for the seller — not yet listed"
     const pc: BoxKitPiece = "just_listed_postcard"
     const qp = qrBlock(pc, "Scan for the plan behind this card.")
     if (!qp) refuse(pc, "the piece's tracked QR code could not be placed — a box piece is never printed without it")
-    else out.push({ piece: pc, ok: true, blanks: highlights ? [] : ["the home's bedrooms, bathrooms and living area"], sources: [...(recSrc ? [`Property record: ${recSrc}`] : []), "The seller's own answers"],
+    else out.push({ piece: pc, ok: true, blanks: [...(p.beds == null && p.baths == null ? [BLANK_BEDS_BATHS] : []), ...(p.sqft == null ? [BLANK_LIVING_AREA] : [])], sources: [...(recSrc ? [`Property record: ${recSrc}`] : []), "The seller's own answers"],
       input: { ...base, title: `Just Listed Postcard (preview) — ${address ?? "your home"}`, size: "postcard_6x9", layout: "faces", banner: preview, disclaimers: ["Mailed only after the home is listed and the seller approves this card."],
         pages: [
           { mark: true, eyebrow: "Just listed", heading: address ?? "Your home", subheading: highlights || "Details to confirm together", blocks: story ? [{ kind: "paragraphs", items: [`“${story.length > 160 ? `${story.slice(0, 159).replace(/\s+\S*$/, "")}…` : story}”`] }] : [] },

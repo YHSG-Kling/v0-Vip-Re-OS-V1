@@ -707,7 +707,7 @@ export function buyerConsultationPackInput(f: BuyerConsultationFacts, brand: imp
     ] }, { kind: "paragraphs", items: ["Compensation is not set by law and is negotiable. If a seller offers to pay some or all of it, we see that in the offer terms together."] }] },
     { eyebrow: "Offers", heading: "Making an offer", subheading: "Price is one term of several.", blocks: [{ kind: "cards", items: [
       { title: "Price", text: "Set for the home in front of us, from that home's own recent sales nearby, when we write the offer." },
-      { title: "Terms", text: `Earnest money, closing date and contingencies — shaped by ${finType ? `your ${finType.toLowerCase()}` : "how you will pay"}.` },
+      { title: "Terms", text: `Earnest money, closing date and contingencies — shaped by ${finType === "Cash" ? "your cash purchase" : finType ? `your ${/^[A-Z]{2,}\b/.test(finType) ? finType : finType.charAt(0).toLowerCase() + finType.slice(1)}` : "how you will pay"}.` },
       { title: "Your limit", text: preAmt != null ? `Your ${letter.toLowerCase()}: ${packUsd(preAmt)}. We stay inside what you are comfortable paying each month.` : cash ? "Set by the funds you show the seller." : "Set once your lender confirms your pre-approval." },
     ] }] },
     { eyebrow: "Inspections", heading: "Inspections and contingencies", subheading: f.state ? `What protects you between offer and closing in ${f.state.toUpperCase()}.` : "What protects you between offer and closing.", blocks: [{ kind: "cards", items: [
