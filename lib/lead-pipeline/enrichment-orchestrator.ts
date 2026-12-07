@@ -78,6 +78,11 @@ const BATCH_SIZE = 10
  */
 const PEOPLEDATA_UNIT_COST = PEOPLEDATA_MATCH_COST_USD
 
+/** WAVE 159 (lane 159T, R-06 round 2) — the figure RESERVED on the queue row before the first paid leg is called: the drain's own
+ *  pre-flight figure (the dearest single leg), never a new estimate. It is evidence of possible spend, overwritten by the real
+ *  charge as each leg answers and by the settled total at Step 6/7; left in place by a throw, it reads as SPENT. */
+const ENRICHMENT_CHARGE_RESERVATION_USD = PEOPLEDATA_UNIT_COST
+
 type EntityType = 'lead' | 'contact'
 
 /** Lane 87F — every paid enrichment booking names the person it was for (lead → vendor_usage_tracking.lead_id,
@@ -366,6 +371,23 @@ export async function processEnrichmentQueue(
       continue
     }
 
+    // WAVE 159 (lane 159T, R-06 round 2) — CHARGE EVIDENCE A LATER THROW CANNOT SKIP. Declared OUTSIDE the try so the catch
+    // below sees them. `chargeReserved`: a reservation was written on this queue row BEFORE the first paid leg was called
+    // (reserveChargeOnRow). `chargedSoFar`: what the paid legs have reported, written to the row as each one answers
+    // (recordChargeOnRow) — before any result processing. A throw anywhere after the reservation leaves `enrichment_cost > 0` on
+    // the row, which the queue writers (identifier-guard.ts) read as SPENT: an abandoned reservation counts as bought until proven
+    // otherwise, and the catch makes it terminal and operator-visible, never a silent retry that buys again.
+    let chargeReserved = false
+    let chargedSoFar = 0
+    const recordChargeOnRow = async (amount: number, leg: string): Promise<void> => {
+      if (!(amount > 0)) return
+      chargedSoFar = Math.round((chargedSoFar + amount) * 10000) / 10000
+      const { error: chargeErr } = await supabase.from('lead_enrichment_queue')
+        .update({ enrichment_cost: chargedSoFar, enrichment_results: { charge: 'recorded', leg, recorded_usd: chargedSoFar } }).eq('id', entry.id)
+      // The reservation already on the row keeps it counted as spent; the refusal is SAID.
+      if (chargeErr) console.error(`[enrichment-orchestrator] queue ${entry.id} charge evidence (${leg} $${amount}) refused — the reservation stands:`, chargeErr.message)
+    }
+
     try {
       // Step 3: Fetch entity
       const table = entityType === 'lead' ? 'leads' : 'contacts'
@@ -636,6 +658,18 @@ export async function processEnrichmentQueue(
       const contactPointLegs = entityType === 'lead' ? leadMissingEmail : contactPointsToBuy({ email: entity.email, phone: entity.phone }).length > 0
       if (!contactPointLegs) console.info('[enrichment-orchestrator] contact already has an email — no contact-point purchase')
 
+      // WAVE 159 (R-06 round 2) — RESERVE BEFORE ANY PAID LEG IS CALLED. Evidence first, money second: the row says
+      // "a charge may be made" before the provider is asked, so no throw after this point can leave a charged row reading $0.
+      // A reservation that cannot be written means NO paid call (a paid call that cannot leave its evidence is not made) —
+      // thrown into the catch below, which retries on the ladder because nothing was reserved or charged.
+      if (route.providers.length > 0) {
+        const { error: reserveErr } = await supabase.from('lead_enrichment_queue')
+          .update({ enrichment_cost: ENRICHMENT_CHARGE_RESERVATION_USD, enrichment_results: { charge: 'reserved', reserved_usd: ENRICHMENT_CHARGE_RESERVATION_USD, route: route.providers.join('>') } })
+          .eq('id', entry.id)
+        if (reserveErr) throw new Error(`charge reservation refused — no paid call made: ${reserveErr.message}`)
+        chargeReserved = true
+      }
+
       // ── Step 5-pre: VERSIUM FIRST (wave 93, lane 93B2 — owner cost decision: "Versium first for
       // owner/person email+phone append, People Data Labs only when Versium misses"). The route names
       // Versium first whenever it can be asked; the leg asks only for what this person is missing (a
@@ -657,6 +691,7 @@ export async function processEnrichmentQueue(
           existingProfile: (entity.enrichment_profile as Record<string, unknown> | null) ?? null,
         })
         batchDataFallbackCost += v.cost
+        await recordChargeOnRow(v.cost, 'versium') // R-06: evidence as the provider answers, before its result is processed
         versiumDemographics = v.demographicsProfile
         versiumFieldProvenance = v.fieldProvenance
         if (v.answered) batchDataFallback = { phones: v.phones, emails: v.emails, via: 'versium' }
@@ -694,6 +729,7 @@ export async function processEnrichmentQueue(
           state: (entity.state as string | null) ?? (entity.mailing_state as string | null) ?? null,
         }, { access: skipTraceAccess, peopleData: null, metadata: { entityType, entityId, queueEntryId: entry.id }, attribution: personAttribution(entityType, entityId) })
         batchDataFallbackCost += rev.costUsd
+        await recordChargeOnRow(rev.costUsd, 'batchdata_reverse')
         if (rev.status === 'matched' && rev.provider === 'batchdata') {
           batchDataFallback = { phones: rev.phones, emails: rev.emails, person: rev.person, via: 'reverse' }
         } else if (rev.status !== 'matched') {
@@ -714,6 +750,7 @@ export async function processEnrichmentQueue(
           }])
           v3Cost = btCost
           batchDataFallbackCost += btCost
+          await recordChargeOnRow(btCost, 'batchdata_v3')
           const m = matches[0]
           if (m?.matched) batchDataFallback = { phones: m.phones, emails: m.emails, via: 'v3' }
         } catch (e) {
@@ -770,6 +807,7 @@ export async function processEnrichmentQueue(
             throw e
           })
         : { data: null, cost: 0 }
+      await recordChargeOnRow(cost, 'peopledata')
 
       // Contact points: BatchData's matched (cheaper, DNC/TCPA-flagged) lines lead; PeopleData's
       // extras follow; the same scrub below elects the clean primary. The reverse leg was asked with
@@ -1486,12 +1524,27 @@ export async function processEnrichmentQueue(
             errorMessage: batchDataFallbackErrorMessage!,
           })
         }
-        const { nextRetry, isFinal, status } = enrichmentRetryOutcome(entry.retry_count, entry.max_retries ?? MAX_RETRIES, step7Fault)
+        // WAVE 159 (lane 159T, R-06) — A CHARGED NO-MATCH IS NOT RETRIED AUTOMATICALLY, AND ITS CHARGE IS RECORDED.
+        // `cost` is the PeopleData leg only; the Versium / reverse / BatchData legs above add to
+        // batchDataFallbackCost. The row recorded `cost` alone, so a no-match bought from a paid contact leg read
+        // $0 here and the queue writers (identifier-guard.ts enrichmentRepurchaseRefusal, which judges a purchase by
+        // `enrichment_cost > 0`) could not see it had been bought. The row now carries the WHOLE charge. And a no-match
+        // that COST money is terminal on this attempt: the same identifiers asked of the same providers again buys the
+        // same answer again, so each automatic retry would be a fresh charge for nothing. Only a $0 no-match (the
+        // free lane, or a paid leg that was not configured / did not charge) keeps the MAX_RETRIES ladder — its retry
+        // costs $0 unless a paid leg is configured by then, and that first paid answer then terminalizes the row.
+        // A person may still re-buy on purpose: manual_request with a named, commerce-tier requester.
+        const chargedTotal = cost + batchDataFallbackCost
+        const charged = chargedTotal > 0
+        const ladder = enrichmentRetryOutcome(entry.retry_count, entry.max_retries ?? MAX_RETRIES, step7Fault)
+        const { nextRetry, isFinal, status } = charged
+          ? { nextRetry: (entry.retry_count ?? 0) + 1, isFinal: true, status: 'failed' as const }
+          : ladder
         const { error: noMatchMarkErr } = await supabase
           .from('lead_enrichment_queue')
           .update({
             retry_count: nextRetry,
-            enrichment_cost: cost,
+            enrichment_cost: chargedTotal,
             status,
             // The free lane may still have answered its own (place-keyed) questions
             // on this row. Recording that here is NOT a claim the person lookup
@@ -1501,7 +1554,8 @@ export async function processEnrichmentQueue(
               person_enrichment: 'no_match',
               free_osint: free ? freeLaneProfileBlock(free) : null,
             },
-            error_message: `No match found (owner-contact route ${route.providers.join(' → ') || 'none'}: ${route.reason})`
+            error_message: (charged ? `Charged no-match ($${chargedTotal.toFixed(2)}) — not retried automatically. ` : '')
+              + `No match found (owner-contact route ${route.providers.join(' → ') || 'none'}: ${route.reason})`
               + (free ? ` — ${describeFreeLane(free)}` : ''),
           })
           .eq('id', entry.id)
@@ -1513,8 +1567,10 @@ export async function processEnrichmentQueue(
             brokerage_id: brokerageId,
             workflow_name: 'enrichment_processor',
             lead_id: entityType === 'lead' ? entityId : null,
-            error_message: 'No match found in PeopleData after max retries',
-            context_json: JSON.stringify({ entityType, entityId, queueEntryId: entry.id, reason: 'no_match' }),
+            error_message: charged
+              ? 'Charged no-match — terminal on first paid attempt, not retried automatically'
+              : 'No match found in PeopleData after max retries',
+            context_json: JSON.stringify({ entityType, entityId, queueEntryId: entry.id, reason: charged ? 'charged_no_match' : 'no_match', charged_usd: chargedTotal }),
             status: 'open',
             severity: 'low',
           }), { table: 'automation_errors', flow: 'enrichment_final_retry_escalation', brokerageId, reason: 'ops escalation row; the queue row already carries the terminal status and message' })
@@ -1547,14 +1603,27 @@ export async function processEnrichmentQueue(
       if (fault === "config") {
         await escalateConfigFaultOnce(supabase, { brokerageId: entry.brokerage_id ?? null, vendor: "batchdata", errorMessage: message })
       }
-      const { nextRetry, isFinal, status } = enrichmentRetryOutcome(entry.retry_count, entry.max_retries ?? MAX_RETRIES, fault)
+      // WAVE 159 (R-06 round 2) — A THROW AFTER THE RESERVATION IS NOT A FREE RETRY. Money may have been spent (a provider
+      // that charged and then threw, or result processing that threw after a charge was recorded). The row keeps its
+      // `enrichment_cost` evidence (the reservation, or the charges recorded as each leg answered) — this update does not touch
+      // it — and is made TERMINAL: an automatic retry would buy the same person again on uncertainty. An operator sees it.
+      const spentOrUncertain = chargeReserved || chargedSoFar > 0
+      const ladder = enrichmentRetryOutcome(entry.retry_count, entry.max_retries ?? MAX_RETRIES, fault)
+      const { nextRetry, isFinal, status } = spentOrUncertain
+        ? { nextRetry: (entry.retry_count ?? 0) + 1, isFinal: true, status: 'failed' as const }
+        : ladder
+      const chargeNote = spentOrUncertain
+        ? (chargedSoFar > 0
+            ? `Charged $${chargedSoFar.toFixed(2)} then failed — counted as SPENT, not retried automatically. `
+            : `Charge reserved ($${ENRICHMENT_CHARGE_RESERVATION_USD.toFixed(2)}) and not settled — counted as SPENT until an operator proves otherwise, not retried automatically. `)
+        : ''
 
       const { error: failMarkErr } = await supabase
         .from('lead_enrichment_queue')
         .update({
           retry_count: nextRetry,
           status,
-          error_message: message,
+          error_message: chargeNote + message,
         })
         .eq('id', entry.id)
       if (failMarkErr) console.error(`[enrichment-orchestrator] queue ${entry.id} retry-mark refused (row left processing):`, failMarkErr.message)
@@ -1565,10 +1634,10 @@ export async function processEnrichmentQueue(
           brokerage_id: brokerageId,
           workflow_name: 'enrichment_processor',
           lead_id: entityType === 'lead' ? entityId : null,
-          error_message: message,
-          context_json: JSON.stringify({ entityType, entityId, queueEntryId: entry.id }),
+          error_message: chargeNote + message,
+          context_json: JSON.stringify({ entityType, entityId, queueEntryId: entry.id, ...(spentOrUncertain ? { reason: chargedSoFar > 0 ? 'charged_then_threw' : 'unsettled_charge_reservation', charged_usd: chargedSoFar, reserved: chargeReserved } : {}) }),
           status: 'open',
-          severity: 'medium',
+          severity: spentOrUncertain ? 'high' : 'medium',
         }), { table: 'automation_errors', flow: 'enrichment_final_retry_escalation', brokerageId, reason: 'ops escalation row; the queue row already carries the terminal status and message' })
       }
 

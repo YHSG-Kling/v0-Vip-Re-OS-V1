@@ -301,11 +301,17 @@ export async function sendCampaignNow(svc: Svc, campaignId: string): Promise<Cam
     }
   }
 
+  // WHAT THE SENDER KNOWS, AND NOTHING MORE (wave 159, lane 159K2 follow-up 2). `sent` is the number of messages the mail
+  // provider ACCEPTED — a hand-over, not a delivery. It used to be written into delivered_count, and the Command Center read
+  // `delivered_count > 0` as "Delivered". delivered_count is now written ONLY from the provider's own delivery events
+  // (lib/outcomes/provider-event-fanout.ts rollUpEmailCampaignDelivery, reached from app/api/webhooks/sendgrid-events). The
+  // accepted number has no column (OWNER SQL PACKET supabase/migrations/m1360, NOT APPLIED): this send returns it to its caller as
+  // `sent`, and afterwards it is DERIVED from the outcome ledger — every claim dispatchEmail opened for this campaign
+  // (lib/outcomes/reconciliation.ts emailClaimEntity). It is never folded into delivered_count.
   const { error: campaignSentErr } = await svc.from("email_campaigns").update({
     status: "sent",
     sent_at: new Date().toISOString(),
     recipient_count: recipients,
-    delivered_count: sent,
   }).eq("id", campaignId)
   if (campaignSentErr) console.error(`[email-campaign-sender] campaign sent but NOT marked sent (it stays 'sending'): ${campaignSentErr.message}`)
 

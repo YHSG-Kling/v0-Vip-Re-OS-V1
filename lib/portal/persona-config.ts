@@ -2419,7 +2419,9 @@ export const PORTAL_CONTACT_TYPES = ["buyer", "seller", "buyer_and_seller", "lif
 export type PortalContactType = (typeof PORTAL_CONTACT_TYPES)[number]
 
 /** PURE. contacts.contact_type (stored vocabulary) → the portal's contact type; a non-consumer type (vendor, sphere, referral
- *  partner, other) or an unknown value is null — it is not one of the four and gets no consumer journey from its type. */
+ *  partner, other) or an unknown value is null — it is not one of the four and gets no consumer journey from its type.
+ *
+ *  @proofSeam scripts/wave159-k3-guard.ts drives the four-contact-type mapping directly; the production callers are the portal persona resolvers in this file. */
 export function portalContactTypeOf(stored: string | null | undefined): PortalContactType | null {
   const v = String(stored ?? "").trim().toLowerCase()
   if (v === "buyer") return "buyer"
@@ -2604,7 +2606,7 @@ const LAYOUT_KEY_TO_PERSONA: Readonly<Record<string, Persona>> = Object.freeze({
 })
 
 /** PURE. A stored persona (contacts.contact_persona) or a layout key → the kernel persona, or null (unknown / none). */
-export function kernelPersonaOf(raw: string | null | undefined): Persona | null {
+function kernelPersonaOf(raw: string | null | undefined): Persona | null {
   const v = String(raw ?? "").trim()
   if (!v) return null
   if (Object.prototype.hasOwnProperty.call(PERSONA_PORTAL_GUIDE, v)) return v as Persona

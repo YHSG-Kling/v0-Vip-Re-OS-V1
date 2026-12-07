@@ -99,7 +99,9 @@ export async function requirePermission(
   //   · contact            → lib/auth/contact-access.ts assertCanActOnContact (agent: own; team lead: led teams; owner /
   //                          office broker: tenant or office scope; coordinator / compliance: their tenant; staff: read only);
   //   · lead_intelligence  → the same contact gate, on the contact the id names — a contacts id, or a unified_lead_profile id
-  //                          read inside the SESSION tenant and crossed through its contact_id;
+  //                          read inside the SESSION tenant and crossed through its contact_id; a profile that names NO
+  //                          contact is a lead's → the Lead Desk (lib/auth/lead-visibility.ts, the one lead rule) on its lead
+  //                          or, naming none, on the profile as a brokerage lead row;
   //   · transaction        → lib/transactions/role-guard.ts requireDealDesk (the office-aware deal desk);
   //   · anything else      → refused (no gate is mapped — fail closed, CLAUDE.md §4).
   // `view` / `read` ask the gates for a READ; every other action asks for a WRITE. Every refusal is still the one recorded
@@ -144,12 +146,43 @@ async function decideResourcePermission(
       if (!ctx.isAuthenticated || !ctx.userId) return { ok: false, error: 'Not authenticated' }
       if (ctx.brokerageId) {
         const { createServiceClient } = await import('@/lib/supabase/service')
-        const { data: profile, error: profileError } = await createServiceClient().from('unified_lead_profile')
-          .select('id, contact_id').eq('id', resourceId).eq('brokerage_id', ctx.brokerageId).maybeSingle()
+        const svc = createServiceClient()
+        const { data: profile, error: profileError } = await svc.from('unified_lead_profile')
+          .select('id, brokerage_id, contact_id, lead_id, assigned_agent_id').eq('id', resourceId).eq('brokerage_id', ctx.brokerageId).maybeSingle()
         if (profileError) return { ok: false, error: 'The lead profile could not be read — access is held until it can.' }
         if (profile) {
-          const cid = (profile as { contact_id?: string | null }).contact_id ?? null
-          if (!cid) return { ok: false, error: 'This lead profile names no contact, so no contact gate can admit it.' }
+          const p = profile as { brokerage_id?: string | null; contact_id?: string | null; lead_id?: string | null; assigned_agent_id?: string | null }
+          const cid = p.contact_id ?? null
+          const lid = p.lead_id ?? null
+          if (!cid) {
+            // WAVE 159 RESUME (owner rulings OC-15 / OC-17 — REVERSES this lane's earlier default, which refused every profile
+            // without a contact: "a Lead is a Lead; leads belong to the brokerage"). A profile that names no contact is a LEAD's
+            // profile, and the LEAD DESK works it — THE lead rule (lib/auth/lead-visibility.ts resolveLeadVisibility: the
+            // LEAD_DESK_USER_TYPES seats, the AI ISA's system identity, a team lead on their team's rows, platform staff), tenant
+            // from the SESSION (the profile was read pinned to it above). The record judged is the lead the profile names (read
+            // inside the session tenant) or, naming none, the profile itself as a brokerage lead row — its assigned agent
+            // (agents.id) or unassigned (the brokerage's pool: a tenant-wide lead-desk seat only, never a team's). An agent is not
+            // on the lead desk (CLAUDE.md §5: agents see contacts only), so an agent cannot triage a raw lead; the contact gate
+            // below applies only when the profile names a contact.
+            const { resolveLeadVisibility, leadRowInScope, leadIdInScope } = await import('@/lib/auth/lead-visibility')
+            const vis = await resolveLeadVisibility(svc, { userId: ctx.userId, userType: ctx.userType, brokerageId: ctx.brokerageId })
+            if (!vis.allowed) {
+              return { ok: false, error: vis.status === 'unresolved'
+                ? 'Your Lead Desk access could not be confirmed, so this lead profile is held until it can.'
+                : 'Leads are worked on the Lead Desk, and your seat is not on it.' }
+            }
+            if (lid) {
+              // The lead the profile names, read inside the session tenant and judged by the same rule (leadIdInScope).
+              const judged = await leadIdInScope(svc, vis.scope, ctx.brokerageId, lid)
+              if (judged.ok) return { ok: true }
+              return { ok: false, error: judged.status === 'unreadable' ? 'The lead could not be read — access is held until it can.'
+                : judged.status === 'not_found' ? 'This lead is not in your brokerage.'
+                : 'This lead is not on your Lead Desk.' }
+            }
+            const leadRow = { brokerage_id: p.brokerage_id ?? ctx.brokerageId, agent_id: p.assigned_agent_id ?? null }
+            if (!leadRowInScope(vis.scope, leadRow)) return { ok: false, error: 'This lead is not on your Lead Desk.' }
+            return { ok: true }
+          }
           contactId = cid
         }
       }

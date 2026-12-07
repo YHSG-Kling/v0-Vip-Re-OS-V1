@@ -164,6 +164,26 @@ export function isVerifiable(channel: OutcomeChannel): boolean {
   return TRUTH_SOURCES[channel].source !== null
 }
 
+/**
+ * WAVE 159 (lane 159K2, follow-up 2) — AN E-MAIL CAMPAIGN'S CLAIMS NAME THE CAMPAIGN.
+ *
+ * The campaign sender (lib/marketing/email-campaign-sender.ts) wrote the number of messages the mail provider ACCEPTED into
+ * email_campaigns.delivered_count, and the Command Center read that as "Delivered". A hand-over is not a delivery. The ledger
+ * already tells the two apart per message (a claim opens `pending` at dispatch; only a provider delivery event confirms it), so
+ * the claim for a campaign message now carries the campaign as its entity — and the campaign's delivered number is COUNTED from
+ * its confirmed claims (lib/outcomes/provider-event-fanout.ts rollUpEmailCampaignDelivery), never written by the sender.
+ * PURE. Anything that is not the campaign sender, or a campaign id that is not a uuid (entity_id is a uuid column), keeps the
+ * plain per-message entity it always had.
+ */
+export const EMAIL_CAMPAIGN_CLAIM_ENTITY = "email_campaign" as const
+const CLAIM_ENTITY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+export function emailClaimEntity(p: { systemSource?: string | null; metadata?: Record<string, unknown> | null }): { entityType: string; entityId: string | null } {
+  const campaignId = p.metadata?.campaign_id
+  return p.systemSource === "email_campaign" && typeof campaignId === "string" && CLAIM_ENTITY_UUID.test(campaignId)
+    ? { entityType: EMAIL_CAMPAIGN_CLAIM_ENTITY, entityId: campaignId }
+    : { entityType: "email", entityId: null }
+}
+
 export interface OutcomeClaim {
   channel: OutcomeChannel
   /** The provider's own id for the thing we sent — the correlation key. */

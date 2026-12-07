@@ -267,26 +267,69 @@ export async function acceptCurrentTosAsCurrentUserAction(): Promise<{ ok: boole
 }
 
 /**
- * READER — compliance/legal export. platform_tos_acceptances carries no
- * brokerage_id (it records pre-account, platform-wide consent at signup —
- * schema-snapshot.ts confirms no tenant column), so there is no tenant subset
- * for a tenant compliance_officer to see; this is gated to PLATFORM staff
- * (requirePlatformStaff — superadmin/admin/marketing/support), the only
- * roster with legitimate reach over a table with no tenant boundary.
- * Explicit columns, newest first, capped.
+ * READER — the legal acceptance log. platform_tos_acceptances carries no brokerage_id (it records pre-account, platform-wide
+ * consent at signup — schema-snapshot.ts confirms no tenant column), so the tenant is never on the row: every scope below is
+ * derived from the SESSION, and no argument names a person or a tenant (every export of this file is a public endpoint).
+ *
+ * WAVE 159 (lane 159L follow-up — who may list legal acceptances):
+ *   · "platform" (the default; the ToS Acceptance Log page): PLATFORM staff only (requirePlatformStaff — superadmin/admin/
+ *     marketing/support), every row. The read is RECORDED before anything is returned — one superadmin_audit_log row
+ *     (recordPlatformEvidence: the staff member, the view, how many rows were shown); a refused record shows nothing (fail closed).
+ *   · "mine": the signed-in person's own rows, by the session's own email.
+ *   · "tenant": a tenant administrator's own brokerage (requireBrokerageAdmin — the tenant of the session user's own row or
+ *     administering grant): the rows of the people on that brokerage's roster, never another brokerage's.
+ *   · no session, or a view that is not one of these: nothing.
+ * Explicit columns, newest first, capped (a limit outside 1–1000 reads 200).
+ *
+ * TOMBSTONE (same follow-up): the agreement module was loaded here as `const legal = <condition> ? await import(…) : null`. The
+ * coverage ledger (scripts/os-coverage-ledger.ts parseEdges) binds that shape to the WHOLE module, so this read inherited the
+ * module's template writes and read as a P0 session write with no receipt. It now binds the two functions it calls by name
+ * (loadLegalDocumentState, parseLegalReceiptVersionKey — both read-only); the document state is still loaded only when a receipt
+ * row is present.
  */
-export async function listTosAcceptancesAction(limit = 200): Promise<
+export async function listTosAcceptancesAction(limit = 200, view: "platform" | "mine" | "tenant" = "platform"): Promise<
   { ok: true; servedSha256: string | null; rows: Array<{ id: string; email: string; tos_version: string; document: string | null; ip_address: string | null; user_agent: string | null; accepted_at: string; content_sha256: string | null; fingerprint: TosFingerprint | "earlier_version" }> }
   | { ok: false; error: string }
 > {
-  const guard = await requirePlatformStaff()
-  if (!guard.ok) return { ok: false, error: guard.error }
+  if (view !== "platform" && view !== "mine" && view !== "tenant") return { ok: false, error: "This list does not exist." }
+  const cap = typeof limit === "number" && Number.isInteger(limit) && limit > 0 ? Math.min(limit, 1000) : 200
+  // WHO, from the session FIRST (CLAUDE.md §4 — the gate precedes the service client): platform staff see every row (and are
+  // recorded below); anyone else sees only the emails their session reaches.
+  let staff: { userId: string; email: string } | null = null
+  let sessionUser: { id: string; email: string } | null = null
+  if (view === "platform") {
+    const guard = await requirePlatformStaff()
+    if (!guard.ok) return { ok: false, error: guard.error }
+    staff = { userId: guard.userId, email: guard.email }
+  } else {
+    const supabase = await createClient()
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user?.email) return { ok: false, error: "Not authenticated" }
+    sessionUser = { id: user.id, email: user.email }
+  }
+  const svc = createServiceClient()
+  let emails: string[] | null = null
+  if (sessionUser) {
+    if (view === "mine") emails = [sessionUser.email.trim().toLowerCase()]
+    else {
+      const { requireBrokerageAdmin } = await import("@/lib/auth/require-brokerage-admin")
+      let brokerageId: string
+      try { brokerageId = (await requireBrokerageAdmin(svc, sessionUser.id)).brokerageId }
+      catch (e) { return { ok: false, error: /^Could not resolve/.test((e as Error)?.message ?? "") ? "Your access could not be checked, so nothing is shown. Please try again." : "Only an administrator of your brokerage can list its acceptances." } }
+      const { data: roster, error: rosterErr } = await svc.from("users").select("email").eq("brokerage_id", brokerageId).limit(1001)
+      if (rosterErr) return { ok: false, error: "Your brokerage's people could not be read, so nothing is shown. Please try again." }
+      if ((roster ?? []).length > 1000) return { ok: false, error: "Your brokerage has more people than this list can show at once." }
+      emails = [...new Set(((roster ?? []) as Array<{ email?: string | null }>).map((r) => String(r.email ?? "").trim().toLowerCase()).filter(Boolean))]
+    }
+  }
 
   // WAVE 156 (lane 156O round 3): the evidence a dispute needs — version, accepted-at and the fingerprint of the accepted text,
   // beside the fingerprint of the text served now. Before m1066 the hash column is absent and the log is read without it.
-  const svc = createServiceClient()
   const cols = "id, email, tos_version, ip_address, user_agent, accepted_at"
-  const page = (sel: string) => svc.from("platform_tos_acceptances").select(sel).order("accepted_at", { ascending: false }).limit(Math.min(limit, 1000))
+  const page = (sel: string) => {
+    const all = svc.from("platform_tos_acceptances").select(sel)
+    return (emails ? all.in("email", emails) : all).order("accepted_at", { ascending: false }).limit(cap)
+  }
   let { data, error } = await page(`${cols}, content_sha256`)
   if (error && (error.code === "PGRST204" || error.code === "42703") && /content_sha256/.test(error.message ?? "")) ({ data, error } = await page(cols))
   if (error) return { ok: false, error: error.message }
@@ -294,11 +337,11 @@ export async function listTosAcceptancesAction(limit = 200): Promise<
   // WAVE 159 (lane 159L resumed): a sign-up document receipt (lib/legal/subscription-agreement.ts legalReceiptVersionKey) is
   // classified against THAT document's current version and fingerprint, and shown by its title — never its internal key.
   const raw = (data ?? []) as Array<Record<string, any>>
-  const legal = raw.some((r) => String(r.tos_version ?? "").includes("@")) ? await import("@/lib/legal/subscription-agreement") : null
-  const docState = legal ? await legal.loadLegalDocumentState(svc) : null
+  const { loadLegalDocumentState, parseLegalReceiptVersionKey } = await import("@/lib/legal/subscription-agreement")
+  const docState = raw.some((r) => String(r.tos_version ?? "").includes("@")) ? await loadLegalDocumentState(svc) : null
   const rows = raw.map((r) => {
     const content_sha256 = typeof r.content_sha256 === "string" ? r.content_sha256 : null
-    const receipt = legal ? legal.parseLegalReceiptVersionKey(String(r.tos_version ?? "")) : null
+    const receipt = parseLegalReceiptVersionKey(String(r.tos_version ?? ""))
     const doc = receipt && docState?.ok ? docState.documents.find((d) => d.key === receipt.key) ?? null : null
     const fingerprint: TosFingerprint | "earlier_version" = receipt
       ? (!docState?.ok ? "unreadable" : !doc || doc.versionLabel !== receipt.versionLabel ? "earlier_version" : tosFingerprint({ state: "row", sha256: content_sha256 }, doc.sha256))
@@ -308,5 +351,15 @@ export async function listTosAcceptancesAction(limit = 200): Promise<
     const document = receipt ? `${doc?.title ?? "An earlier legal document"} (version ${receipt.versionLabel})` : null
     return { id: r.id, email: r.email, tos_version: r.tos_version, document, ip_address: r.ip_address ?? null, user_agent: r.user_agent ?? null, accepted_at: r.accepted_at, content_sha256, fingerprint }
   })
+  if (staff) {
+    // The platform-wide read is evidenced BEFORE it is shown: who read it, which list, how many rows. No row is copied into the
+    // record (the acceptances stay on their own table). A refused record refuses the read — "nobody recorded it" never shows.
+    const { recordPlatformEvidence } = await import("@/lib/platform/platform-evidence")
+    const recorded = await recordPlatformEvidence({
+      actorUserId: staff.userId, actorEmail: staff.email, action: "platform_tos.acceptances_listed", targetType: "platform_tos_acceptance", targetId: null,
+      details: { view, rows_shown: rows.length, limit: cap },
+    })
+    if (!recorded.ok) return { ok: false, error: "This read could not be recorded, so nothing is shown. Please try again." }
+  }
   return { ok: true, servedSha256: served.ok ? served.sha256 : null, rows }
 }

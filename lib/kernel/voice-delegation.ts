@@ -112,6 +112,16 @@ export async function contactForSpeaker(
       const { LEAD_DESK_USER_TYPES } = await import("@/lib/auth/lead-visibility")
       const leadDesk = !agentId && LEAD_DESK_USER_TYPES.has(String(userType ?? ""))
       if (!leadDesk) {
+        // WAVE 159 RESUME (owner ruling OC-5): a coordinator or a human ISA works the contacts EXPLICITLY ASSIGNED to them — not
+        // tenant-wide, not refused outright. THE one assignment resolver (lib/auth/agent-work-oversight.ts resolveAssignedWork,
+        // lane 159A0) answers by the contact's id; any other seat is not an assignment seat and keeps the refusal below. A human
+        // ISA's contact assignment needs OWNER SQL m1350 (contacts.isa_user_id): until it is applied the resolver cannot read it
+        // and the speaker is told so in words (owner-held), never shown the contact.
+        const { resolveAssignedWork, assignedWorkIncludes } = await import("@/lib/auth/agent-work-oversight")
+        const asg = await resolveAssignedWork(supabase as never, { userId: input.agentUserId, brokerageId: input.brokerageId, userType })
+        if (asg.ok && assignedWorkIncludes(asg.scope, { kind: "contact", id: input.contactId, brokerageId: input.brokerageId })) return { ok: true, c: c as Record<string, any> }
+        if (!asg.ok && !asg.notAssignedSeat) return { ok: false, spoken: `I won't act on that contact — ${asg.error}` }
+        if (asg.ok) return { ok: false, spoken: "That contact isn't assigned to you — a coordinator or ISA works only the contacts assigned to them." }
         return { ok: false, spoken: agentId
           ? "That contact is worked by another agent, so I won't act on them for you — ask their agent or your broker."
           : "That contact isn't assigned to an agent yet — the brokerage's lead desk works them until they're routed to you." }
@@ -119,6 +129,44 @@ export async function contactForSpeaker(
     }
   }
   return { ok: true, c: c as Record<string, any> }
+}
+
+/**
+ * WAVE 159 (lane 159A0b — the seven tool-call team-command rows lane 159A3 handed over: team_query, area_query, voice_followup,
+ * start_marketing, cut_promo, kernel_proposals, kernel_resolve). THE SPEAKING SEAT'S REACH, read once, for a command that finds
+ * its subject by NAME or ADDRESS or lists a board: the users row pinned to the session tenant and the ONE list rule
+ * (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope — owner tenant-wide, an office broker their offices, a team lead
+ * the teams they lead, an agent their own book, compliance tenant-wide READ ONLY). `mayTalkAbout` is the contact form of the
+ * same answer contactForSpeaker gives one id: the contact's agent in scope, or — a contact with NO agent is the brokerage's
+ * (CLAUDE.md §5) — the lead desk (LEAD_DESK_USER_TYPES). A spoken name is matched only among what it admits, BEFORE anything
+ * about the person is read. Fail closed: a refused read refuses the command.
+ *
+ * WAVE 159 RESUME (owner ruling OC-5): a coordinator / human ISA (list scope kind "assigned") is told about a contact when it
+ * is ASSIGNED to them — judged by the contact's id (`c.id`, which every name lookup passes) — or their own work. When the
+ * scope cannot be resolved the speaker hears why (a human ISA's assignment awaits owner SQL m1350 — owner-held), never a list.
+ */
+export async function speakerReach(
+  supabase: Svc, input: { brokerageId: string; agentUserId: string },
+): Promise<
+  | { ok: true; userType: string | null; scope: import("@/lib/auth/agent-work-oversight").AgentWorkListScope; mayTalkAbout: (c: { agent_id: string | null; id?: string | null }) => boolean }
+  | { ok: false; spoken: string }
+> {
+  if (!input.brokerageId || !input.agentUserId) return { ok: false, spoken: "I couldn't verify your seat, so I won't look that up — try again in a moment." }
+  const { data: me, error } = await supabase.from("users").select("user_type").eq("id", input.agentUserId).eq("brokerage_id", input.brokerageId).maybeSingle()
+  if (error || !me) return { ok: false, spoken: "I couldn't verify your seat, so I won't look that up — try again in a moment." }
+  const userType = (me as { user_type?: string | null }).user_type ?? null
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const ls = await resolveAgentWorkListScope(supabase as never, { userId: input.agentUserId, brokerageId: input.brokerageId, userType })
+  if (!ls.ok) return { ok: false, spoken: `I couldn't confirm whose work you oversee, so I won't look that up — ${ls.error}` }
+  const scope = ls.scope
+  const { LEAD_DESK_USER_TYPES } = await import("@/lib/auth/lead-visibility")
+  const leadDesk = LEAD_DESK_USER_TYPES.has(String(userType ?? ""))
+  return {
+    ok: true, userType, scope,
+    mayTalkAbout: (c) =>
+      agentWorkInListScope(scope, { brokerageId: input.brokerageId, agentId: c.agent_id ?? null, record: c.id ? { kind: "contact", id: c.id } : null })
+      || (!c.agent_id && leadDesk),
+  }
 }
 
 /** "Send them a follow-up" — propose into the gate + approve AS the speaking agent. */
@@ -176,8 +224,19 @@ export async function voiceCutPromo(
   client?: Svc,
 ): Promise<DelegationResult> {
   const supabase = client ?? createServiceClient()
-  const { data: rows } = await supabase.from("listings")
-    .select("id, address, status, agent_id").eq("brokerage_id", input.brokerageId).limit(200)
+  // WAVE 159 (lane 159A0b — tool-call row cut_promo :735). The address was matched against EVERY listing of the tenant, so any
+  // agent's "cut a promo for 44 Birch" queued a paid render (script model, TTS, D-ID) and social drafts on a colleague's listing.
+  // Now the address is matched ONLY among the listings whose agent the speaker reaches (speakerReach — applyAgentWorkListScope,
+  // the one sanctioned spelling), and a seat that may not write (the compliance officer's tenant-wide read) commissions nothing.
+  // Both BEFORE the listing read that picks the target and before the dispatcher. A refused read refuses.
+  const reach = await speakerReach(supabase, { brokerageId: input.brokerageId, agentUserId: input.agentUserId })
+  if (!reach.ok) return { ok: false, spoken: reach.spoken }
+  if (!reach.scope.canWrite) return { ok: false, spoken: "Commissioning a reel is the listing team's call — your seat reviews listings and doesn't order media for them." }
+  const { applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const { data: rows, error: listErr } = await applyAgentWorkListScope(
+    supabase.from("listings").select("id, address, status, agent_id"), reach.scope, { agent: "agent_id" },
+  ).limit(200)
+  if (listErr) return { ok: false, spoken: "I couldn't read your listings just now, so nothing was queued — try again in a moment." }
   const listing = matchListingByAddress(((rows ?? []) as Array<{ id: string; address: string | null; status: string | null; agent_id: string | null }>), input.addressQuery)
   if (!listing) {
     return { ok: false, spoken: `I couldn't find a listing matching "${input.addressQuery}" — give me the street number and name as it appears on the listing.` }

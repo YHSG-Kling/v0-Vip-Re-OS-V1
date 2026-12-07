@@ -47,6 +47,13 @@
  *      (withComplianceWrite); CANARY 6: no ungranted seat approves through any door. ONE channel vocabulary (CLAUDE.md §6):
  *      the catalog's channel words derive from the shell's CHANNEL_LABEL, tombstoned. NO PHANTOM FOLLOW-ON: every "Waits for"
  *      names a trigger whose writer exists (stripped source, positive control).
+ *   §9g FOLLOW-UP 2 — HANDED OVER IS NOT DELIVERED: after a SIMULATED SendGrid hand-over the campaign reads "Handed to the mail
+ *      provider — delivery not confirmed yet" and no delivered number is written; through the REAL SendGrid event webhook, the
+ *      REAL ledger and the REAL roll-up (lib/outcomes/provider-event-fanout.ts rollUpEmailCampaignDelivery) a bounce never counts,
+ *      a delivery event reads "Delivered (provider confirmed)", a replay counts once, another tenant's claim changes nothing.
+ *   §9h FOLLOW-UP 2 — ONE CAMPAIGN-TYPE VOCABULARY: the creators' accepted set IS the generated cache's; every live value is
+ *      accepted, "listing" is refused in words with the list before anything is written (kernel and Studio doors, driven), the
+ *      database's own refusal is read; positive control: the finder sees a hardcoded list that disagrees with the cache.
  * SIMULATED throughout: scripts/in-memory-supabase.ts; no network, no provider, no model, no live database. Writes nothing to the repo.
  */
 import { registerHooks } from "node:module"
@@ -81,21 +88,26 @@ const STUBS: Record<string, string> = {
   "@/lib/supabase/server": `export async function createClient() { const s = ${S}; return { auth: { getUser: async () => ({ data: { user: s.authUser }, error: null }) }, from: (t) => s.db.from(t) } }`,
   // the service client IS the in-memory world (every property passes through — .rpc, .tables); `from` is counted
   "@/lib/supabase/service": `export function createServiceClient() { const s = ${S}; return new Proxy(s.db, { get: (t, k) => k === "from" ? (tb) => { s.svcReads.push(tb); return t.from(tb) } : t[k] }) }`,
-  "@/lib/identity/get-agent-context": `export async function getAgentContext() { return ${S}.ctx }`,
+  "@/lib/identity/get-agent-context": `export async function getAgentContext() { const s = ${S}; s.ctxAsked = (s.ctxAsked || 0) + 1; return s.ctx }`,
   "@/lib/kernel/action-ledger": `export async function ledgerSessionAction(meta, fn) { ${S}.ledger.push(meta); return fn() }`,
 }
 // §9 — stubs bound to ONE importer (the parent module), so no earlier section's graph changes: the provider, the model, the bus
 // and the cron plumbing are SIMULATED; every door, gate, ledger and reader between them is the real code.
 const SIM_NO_MODEL = "throw new Error('SIMULATED: no model in this guard')"
 const SCOPED: Array<[RegExp, string, string]> = [
-  [/\/lib\/marketing\/email-campaign-sender\.ts$/, "@/lib/providers/dispatch", `export async function dispatchEmail(p){ const s = ${S}; s.dispatched.push({ to: p.to, from: p.from, subject: p.subject, campaignId: p.metadata && p.metadata.campaign_id, purpose: p.channelPurpose }); if (s.dispatchMode === "refuse") return { success: false, providerKey: "simulated", error: "SIMULATED provider refusal" }; return { success: true, providerKey: "simulated", messageId: "sim-" + s.dispatched.length } } export async function dispatchSms(){ return { success: false, providerKey: "simulated", error: "not in this guard" } }`],
+  // dispatchMode "sendgrid" (§9g, follow-up 2): the SIMULATED provider reports a SendGrid hand-over, and — exactly as the real
+  // dispatchEmail does for a SendGrid-carried success (pinned from stripped source in §9g) — opens the PENDING outcome claim through
+  // the REAL ledger, naming the entity the REAL emailClaimEntity derives (absent at base → the plain per-message entity).
+  [/\/lib\/marketing\/email-campaign-sender\.ts$/, "@/lib/providers/dispatch", `export async function dispatchEmail(p){ const s = ${S}; const rec = { to: p.to, from: p.from, subject: p.subject, campaignId: p.metadata && p.metadata.campaign_id, purpose: p.channelPurpose, messageId: null }; s.dispatched.push(rec); if (s.dispatchMode === "refuse") return { success: false, providerKey: "simulated", error: "SIMULATED provider refusal" }; if (s.dispatchMode === "sendgrid") { rec.messageId = "sgsim" + s.dispatched.length; const L = await import("@/lib/outcomes/reconciliation-ledger"); const R = await import("@/lib/outcomes/reconciliation"); const e = typeof R.emailClaimEntity === "function" ? R.emailClaimEntity(p) : { entityType: "email", entityId: null }; rec.claim = await L.recordOutcomeClaim({ brokerageId: p.brokerageId, channel: "email", providerRef: rec.messageId, claimedStatus: "processed", ...e, contactId: p.contactId ?? null, leadId: p.leadId ?? null, claimedByManager: "campaign_orchestrator" }); return { success: true, providerKey: "sendgrid", messageId: rec.messageId } } rec.messageId = "sim-" + s.dispatched.length; return { success: true, providerKey: "simulated", messageId: rec.messageId } } export async function dispatchSms(){ return { success: false, providerKey: "simulated", error: "not in this guard" } }`],
   [/\/lib\/marketing\/email-campaign-sender\.ts$/, "@/lib/kernel/notification-engine", `export async function processKernelEvent(e){ ${S}.kernelEvents.push(e); return { ok: true } }`],
   [/\/app\/actions\/email-campaigns\.ts$/, "@/lib/billing/billing-access", "export async function mayUseFeature(){ return { allowed: true, reason: null } }"],
   [/\/app\/actions\/email-campaigns\.ts$/, "@/lib/ai/models", `export async function generateTextRouted(){ ${SIM_NO_MODEL} }`],
   [/\/app\/actions\/email-campaigns\.ts$/, "@/app/actions/ai-content-generation", `export async function generateEmail(){ ${SIM_NO_MODEL} }`],
   [/\/app\/actions\/social-media-automation\.ts$/, "@/lib/ai", `export async function generateAIResponse(){ ${SIM_NO_MODEL} }`],
   [/(\/app\/actions\/social-media-automation\.ts|\/publish-social-posts\/route\.ts)$/, "@/lib/kernel/emit", `export async function emitKernelEvent(e){ const s = ${S}; s.kernelEvents.push(e); return { lifecycleEventId: "sim-" + s.kernelEvents.length, error: null } } export function asWriteResult(r){ return { data: { id: r.lifecycleEventId }, error: null } }`],
-  [/(\/content-command\/route\.ts|\/publish-social-posts\/route\.ts)$/, "next/server", "export const NextResponse = { json: (b, i) => ({ status: (i && i.status) || 200, body: b, json: async () => b }) }"],
+  [/(\/content-command\/route\.ts|\/publish-social-posts\/route\.ts|\/sendgrid-events\/route\.ts)$/, "next/server", "export const NextResponse = { json: (b, i) => ({ status: (i && i.status) || 200, body: b, json: async () => b }) }; export class NextRequest {}"],
+  // §9h: the kernel campaign creator's bus is SIMULATED (the creator, its vocabulary and its insert are real)
+  [/\/lib\/kernel\/marketing\.ts$/, "@/lib/kernel/notification-engine", `export async function processKernelEvent(e){ ${S}.kernelEvents.push(e); return { ok: true } }`],
   [/\/publish-social-posts\/route\.ts$/, "@/app/actions/cron-kernel", "export async function createCronRunContextAction(){ return { success: true, data: { context_id: 'sim-ctx' } } } export async function recordCronStartAction(){ return { success: true } } export async function recordCronSuccessAction(){ return { success: true } } export async function recordCronFailureAction(){ return { success: true } }"],
   [/\/publish-social-posts\/route\.ts$/, "@/lib/cron-auth", "export const verifyCronAuth = () => null"],
   [/\/publish-social-posts\/route\.ts$/, "@/lib/social/publisher", `export async function publishToSocialPlatform(a, l){ const s = ${S}; s.published.push(String((l && l.postId) || 'post')); if (s.publishMode === 'refuse') return { success: false, error: 'SIMULATED provider refusal: the page token expired' }; return { success: true, externalPostId: 'sim-ext-' + s.published.length } }`],
@@ -227,8 +239,11 @@ async function main() {
   const stages: string[] = cat.CATALOG_LIFECYCLE_STAGES ?? []
   check("the lifecycle vocabulary carries every state the brief names (draft, awaiting approval, scheduled, sent, delivered, failed, recovered)", ["draft", "awaiting_approval", "scheduled", "sent", "delivered", "failed", "recovered"].every((s) => stages.includes(s)), stages)
   const emDeliv = row(A, "email_campaigns", EM_DELIV), emAcc = row(A, "email_campaigns", EM_ACC)
-  check("POSITIVE CONTROL: an email the provider counts as delivered (412) reads Delivered", stage(emDeliv) === "delivered" && emDeliv?.lifecycle?.label === "Delivered", emDeliv?.lifecycle)
-  check("an email handed over with NO delivery receipt reads sent — never delivered", emDeliv && stage(emAcc) === "sent", emAcc?.lifecycle)
+  // 159K2 follow-up 2: delivered_count is the mail provider's CONFIRMED count (§9g drives who writes it), and the words say so.
+  check("POSITIVE CONTROL: an email the provider CONFIRMS delivered (412 of 430) reads 'Delivered (provider confirmed)', the evidence quoting the provider's count and the measured opens",
+    stage(emDeliv) === "delivered" && emDeliv?.lifecycle?.label === "Delivered (provider confirmed)" && /delivery events confirm 412 of 430 messages delivered/.test(emDeliv?.lifecycle?.evidence ?? "") && /Opened by 41\.2% of those sent/.test(emDeliv?.lifecycle?.evidence ?? ""), emDeliv?.lifecycle)
+  check("an email handed over with NO delivery event reads 'Handed to the mail provider — delivery not confirmed yet' (stage sent) — never delivered",
+    emDeliv && stage(emAcc) === "sent" && emAcc?.lifecycle?.label === "Handed to the mail provider — delivery not confirmed yet" && /Delivery is not confirmed yet: no delivery event from the mail provider has arrived/.test(emAcc?.lifecycle?.evidence ?? ""), emAcc?.lifecycle)
   const noProof = row(A, "social_posts", SP_NOPROOF)
   check("a post marked published with no platform id is unknown — not delivered", noProof?.status === "outcome_unknown" && stage(noProof) === "unknown", noProof?.lifecycle)
   const rec = row(A, "social_posts", SP_REC), pub = row(A, "social_posts", SP_PUB)
@@ -391,8 +406,17 @@ sender is seeded in the shape logTopicUses writes it (lib/content-intel/performa
 not a platform sync; live there is nothing to read back (LIVE READ 2026-12-07T19:57Z: email_campaigns 0, content_topic_bank 0,
 social_publish_log 0, social_media_analytics 0, 28-day baselines 0, chat_messages 0, compliance send/approve records 0; social_posts
 3 with no publish receipt), so no flow here ran against real data — PASS—CODE (SIMULATED) is the ceiling.
-FINDING (not asserted as correct): lib/marketing/email-campaign-sender.ts writes delivered_count = the number of messages the
-provider ACCEPTED (dispatch success), and the catalog reads delivered_count > 0 as "Delivered" — a hand-over reads as a delivery.`)
+§9g (follow-up 2 — the former FINDING, now held): the sender no longer writes delivered_count; only the provider roll-up does,
+from the SendGrid webhook. BLIND SPOTS: the provider's events are the REAL webhook driven with SIMULATED payloads (no signature
+from SendGrid, no network); the claims are opened by a SIMULATED dispatch that mirrors the real claim block (pinned from stripped
+source), not by dispatchEmail itself; the in-memory client returns rows, not a head count, so the roll-up's count runs through
+its row-count arm here (PostgREST returns the exact head count); only SendGrid-carried messages ever open a claim, so a campaign
+sent from an agent's connected mailbox stays "handed over" — true, and unmeasurable here; the handed-over number is DERIVED from
+the ledger until OWNER SQL PACKET m1360 (NOT APPLIED) gives it a column; live there is nothing to read back (email_campaigns 0).
+§9h: the vocabulary is the generated cache (scripts/check-vocabularies.ts, generated 2026-12-03), not a live read in this run;
+live marketing_campaigns holds 0 rows (LIVE READ 2026-12-07T20:19:24Z), so no stored legacy spelling exists to map; the hardcoded-
+list finder reads string-literal unions and *CAMPAIGN_TYPE(S) arrays on the three creator doors — a list built another way (a
+computed array, a JSX picker) is not judged by it, and the two pickers that still offer refused words are reported, not asserted.`)
   console.log(`\n${passed} passed, ${failed} failed`)
   if (failed) console.log("FAILED:\n  - " + failures.join("\n  - "))
   console.log(failed === 0 ? "WAVE159_K2_PASS" : "WAVE159_K2_FAIL")
@@ -754,7 +778,10 @@ async function section9(cat: any) {
       camRow(ECA).status === "sent" && camRow(ECA).recipient_count === 2 && (wK.tables.newsletter_sends as any[]).filter((n) => n.campaign_id === ECA && n.status === "sent").length === 2 && (G.__W159K2.kernelEvents as any[]).some((e) => /email_campaign_sent/i.test(String(e.event))) && ledger("compliance.campaign.send").length === 1 && sdRow?.status === "executed",
       { status: camRow(ECA).status, recipients: camRow(ECA).recipient_count, sendsRows: (wK.tables.newsletter_sends as any[]).length, events: (G.__W159K2.kernelEvents as any[]).map((e) => e.event), ledger: sdRow?.status })
     const r2 = await rowOf(wK, officer, `email_campaigns:${ECA}`)
-    console.log(`  · FINDING (reported, NOT asserted as correct): after a SIMULATED hand-over of 2 messages the row reads stage '${r2?.lifecycle?.stage}' — the sender writes delivered_count = provider-accepted (lib/marketing/email-campaign-sender.ts), and the catalog reads it as Delivered.`)
+    // follow-up 2 (was a FINDING, now held): the sender no longer writes the accepted count into delivered_count
+    check("HANDED OVER ≠ DELIVERED (red at base) · after the SIMULATED hand-over of 2 messages the Command Center reads 'Handed to the mail provider — delivery not confirmed yet' (stage sent, never Delivered) and the sender wrote NO delivered number",
+      r2?.lifecycle?.stage === "sent" && r2?.lifecycle?.label === "Handed to the mail provider — delivery not confirmed yet" && !((camRow(ECA).delivered_count ?? 0) > 0) && camRow(ECA).recipient_count === 2,
+      { stage: r2?.lifecycle?.stage, label: r2?.lifecycle?.label, delivered_count: camRow(ECA).delivered_count })
     const again = await press(officer, { sourceType: "email_campaigns", sourceId: ECA, action: "compliance_send", expectedVersion: r2?.version ?? null, reason: NOTE })
     check("AT MOST ONCE: the sent campaign is offered nothing, and pressing send again is refused at the door (409) — still 2 messages", (r2?.actions ?? []).length === 0 && again.status === 409 && G.__W159K2.dispatched.length === 2, { actions: r2?.actions?.map((a: any) => a.kind), http: again.status })
     actAs(officer)
@@ -806,6 +833,81 @@ async function section9(cat: any) {
     const ccc = code("app/dashboard/marketing/studio/components/content-command-center.tsx")
     check("…from the Command Center UI: the press sends the version the screen showed and the officer's note, and the note field is labelled (stripped source)",
       /expectedVersion:\s*row\.version \?\? null/.test(ccc) && /reason: kind === "compliance_approve" \|\| kind === "compliance_send" \? complianceNote\.trim\(\) \|\| null : null/.test(ccc) && /htmlFor="ccc-compliance-note"/.test(ccc) && /id="ccc-compliance-note"/.test(ccc))
+
+    // ── §9g (follow-up 2) HANDED OVER IS NOT DELIVERED: the sender records the hand-over; ONLY the mail provider's own delivery
+    //    event raises the delivered number — through the REAL SendGrid event webhook, the REAL ledger and the REAL roll-up ──
+    {
+      const ECD = U(509), FOREIGN_REF = "sgsimforeign1"
+      ;(wK.tables.email_campaigns as any[]).push(camp(ECD, K.agA, K.uA, { campaign_name: "Market minute", approval_status: "approved" }))
+      G.__W159K2.dispatched = []; G.__W159K2.dispatchMode = "sendgrid"
+      const sender = await load("lib/marketing/email-campaign-sender.ts")
+      const sentRes = await quiet9(() => sender.sendCampaignNow(wK, ECD))
+      G.__W159K2.dispatchMode = "ok"
+      const handed = (G.__W159K2.dispatched as any[]).filter((m) => m.campaignId === ECD)
+      const refOf = (to: RegExp) => handed.find((m) => to.test(m.to))?.messageId as string | undefined
+      const ONE = refOf(/reader\.one@/), TWO = refOf(/reader\.two@/)
+      const claims = () => ((wK.tables.outcome_reconciliations ?? []) as any[]).filter((c) => c.entity_id === ECD)
+      const claimOf = (ref: string | undefined) => ((wK.tables.outcome_reconciliations ?? []) as any[]).find((c) => c.provider_ref === ref)
+      const deliveredOf = () => camRow(ECD)?.delivered_count ?? 0
+      const dispatchCode = code("lib/providers/dispatch.ts")
+      check("§9g the SIMULATED provider mirrors the REAL dispatch: a SendGrid-carried success opens its claim with the entity emailClaimEntity derives from the send (stripped source)",
+        /result\.providerKey === "sendgrid"\)[\s\S]{0,900}recordOutcomeClaim\(\{[\s\S]{0,300}\.\.\.emailClaimEntity\(params\)/.test(dispatchCode))
+      let row = await rowOf(wK, seatOf.uA, `email_campaigns:${ECD}`)
+      check("§9g HANDED OVER (red at base) · after a SIMULATED SendGrid hand-over of 2 messages: 'Handed to the mail provider — delivery not confirmed yet' (stage sent, NEVER Delivered), NO delivered number written, and the ledger holds 2 PENDING claims naming THIS campaign in THIS tenant — the derived handed-over count",
+        sentRes?.ok === true && sentRes?.sent === 2 && !!ONE && !!TWO && row?.lifecycle?.stage === "sent" && row?.lifecycle?.label === "Handed to the mail provider — delivery not confirmed yet" && deliveredOf() === 0
+          && claims().length === 2 && claims().every((c) => c.verdict === "pending" && c.entity_type === "email_campaign" && c.brokerage_id === K.bA && c.channel === "email"),
+        { sent: sentRes?.sent ?? sentRes?.error, stage: row?.lifecycle?.stage, label: row?.lifecycle?.label, delivered: deliveredOf(), claims: claims().map((c) => `${c.entity_type}/${c.verdict}`) })
+      // the REAL webhook, as SendGrid calls it (signed by the shared secret; events are an array)
+      const hook = await load("app/api/webhooks/sendgrid-events/route.ts")
+      const secretBefore = process.env.SENDGRID_WEBHOOK_SECRET
+      process.env.SENDGRID_WEBHOOK_SECRET = "sim-webhook-secret"
+      const t0 = Math.floor(Date.parse("2026-12-07T12:00:00Z") / 1000)
+      const post = async (events: any[]) => {
+        const url = "http://app.test/api/webhooks/sendgrid-events?secret=sim-webhook-secret"
+        const req = Object.assign(new Request(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(events) }), { nextUrl: new URL(url) })
+        return quiet9(() => hook.POST(req))
+      }
+      const ev = (kind: string, ref: string | undefined, email: string, dt: number) => ({ event: kind, sg_message_id: `${ref}.filterdrecv-sim-1`, email, timestamp: t0 + dt, sg_event_id: `sim-${kind}-${ref}-${dt}` })
+      try {
+        const bounced = await post([ev("bounce", TWO, "reader.two@harbour-realty.test", 10)])
+        row = await rowOf(wK, seatOf.uA, `email_campaigns:${ECD}`)
+        check("§9g A BOUNCE NEVER DELIVERS · the provider's bounce is recorded on its claim (contradicted), the delivered number stays 0 and the campaign still reads handed over — never Delivered",
+          bounced?.status === 200 && claimOf(TWO)?.verdict === "contradicted" && deliveredOf() === 0 && row?.lifecycle?.stage === "sent", { http: bounced?.status, verdict: claimOf(TWO)?.verdict, delivered: deliveredOf(), stage: row?.lifecycle?.stage })
+        const delivered = await post([ev("delivered", ONE, "reader.one@harbour-realty.test", 20)])
+        row = await rowOf(wK, seatOf.uA, `email_campaigns:${ECD}`)
+        check("§9g A PROVIDER DELIVERY EVENT (red at base) · the claim is confirmed and the delivered number is COUNTED from the confirmed claims: 1 — the Command Center reads 'Delivered (provider confirmed)', 1 of 2",
+          delivered?.status === 200 && claimOf(ONE)?.verdict === "confirmed" && deliveredOf() === 1 && row?.lifecycle?.stage === "delivered" && row?.lifecycle?.label === "Delivered (provider confirmed)" && /confirm 1 of 2 messages delivered/.test(row?.lifecycle?.evidence ?? ""),
+          { http: delivered?.status, verdict: claimOf(ONE)?.verdict, delivered: deliveredOf(), lifecycle: row?.lifecycle })
+        const replay = await post([ev("delivered", ONE, "reader.one@harbour-realty.test", 20), ev("delivered", ONE, "reader.one@harbour-realty.test", 20)])
+        check("§9g REPLAY COUNTS ONCE · the same delivery event sent again (twice in one batch) leaves the delivered number at 1", replay?.status === 200 && deliveredOf() === 1, { delivered: deliveredOf() })
+        const fan = await load("lib/outcomes/provider-event-fanout.ts")
+        const rollUp = (b: string) => (typeof fan.rollUpEmailCampaignDelivery === "function" ? quiet9(() => fan.rollUpEmailCampaignDelivery(wK, { brokerageId: b, campaignId: ECD })) : Promise.resolve({ absent: "rollUpEmailCampaignDelivery is not in this tree" }))
+        const own: any = await rollUp(K.bA)
+        check("POSITIVE CONTROL · the roll-up for the campaign's OWN tenant counts 1 delivered of 2 handed over (the handed-over number DERIVED from the ledger, never stored in delivered_count) and changes exactly one row",
+          own?.ok === true && own?.delivered === 1 && own?.handedOver === 2 && own?.updated === 1 && deliveredOf() === 1, own)
+        // ANOTHER TENANT: a claim owned by tenant B that names tenant A's campaign (a forged or mis-filed entity)
+        ;(wK.tables.outcome_reconciliations as any[]).push({ id: U(560), brokerage_id: K.bB, channel: "email", provider_ref: FOREIGN_REF, claimed_status: "processed", claimed_at: "2026-12-07T11:00:00.000Z", verdict: "pending", truth_source: "sendgrid", entity_type: "email_campaign", entity_id: ECD, contact_id: null, lead_id: null, claimed_by_manager: "campaign_orchestrator", escalated_at: null, provider_reported_at: null })
+        const writesBefore = (wK.writes as any[]).filter((w) => w.table === "email_campaigns").length
+        const foreign = await post([ev("delivered", FOREIGN_REF, "reader.one@harbour-realty.test", 30)])
+        const direct: any = await rollUp(K.bB)
+        check("NEGATIVE · ANOTHER TENANT'S EVENT CHANGES NOTHING · tenant B's confirmed claim naming tenant A's campaign leaves A's delivered number at 1; the roll-up in B's tenant matches no campaign and SAYS so (nothing written)",
+          foreign?.status === 200 && deliveredOf() === 1 && direct?.ok === false && direct?.updated === 0 && /no e-mail campaign of the claim's own tenant/.test(String(direct?.refusal)) && camRow(ECD).brokerage_id === K.bA,
+          { delivered: deliveredOf(), direct, writes: (wK.writes as any[]).filter((w) => w.table === "email_campaigns").length - writesBefore })
+        const stranger = await post([ev("delivered", "sgsimnotours", "nobody@example.test", 40)])
+        check("NEGATIVE · an event for a message this OS never sent opens nothing and counts nothing", stranger?.status === 200 && !claimOf("sgsimnotours") && deliveredOf() === 1)
+      } finally {
+        if (secretBefore === undefined) delete process.env.SENDGRID_WEBHOOK_SECRET; else process.env.SENDGRID_WEBHOOK_SECRET = secretBefore
+      }
+      const senderCode = code("lib/marketing/email-campaign-sender.ts"), fanCode = code("lib/outcomes/provider-event-fanout.ts")
+      const writesDelivered = (src: string) => /\.update\(\{[^}]*\bdelivered_count\s*:/.test(src)
+      check("§9g ONE WRITER · the sender writes NO delivered number; the provider roll-up is the only code that does (stripped source)",
+        !writesDelivered(senderCode) && writesDelivered(fanCode) && ["app/actions/email-campaigns.ts", "lib/marketing/engagement-rollup.ts", "lib/marketing/content-catalog.ts"].every((p) => !writesDelivered(code(p))))
+      check("POSITIVE CONTROL: the same finder sees the base sender's write of the accepted count", writesDelivered(`await svc.from("email_campaigns").update({ status: "sent", recipient_count: recipients, delivered_count: sent }).eq("id", campaignId)`))
+      const packet = raw("supabase/migrations/m1360-an-email-handed-to-the-provider-is-not-a-delivery.sql")
+      check("§9g the accepted number gets its own column by an OWNER SQL PACKET (m1360, NOT APPLIED, with a rollback) — and no code names the column before it exists",
+        /^-- OWNER SQL PACKET — NOT APPLIED — Wave 159\n/.test(packet) && /ADD COLUMN IF NOT EXISTS accepted_count integer/.test(packet) && /-- ═══ ROLLBACK[\s\S]*DROP COLUMN IF EXISTS accepted_count/.test(packet)
+          && ["lib/marketing/email-campaign-sender.ts", "lib/outcomes/provider-event-fanout.ts", "lib/marketing/content-catalog.ts", "app/api/webhooks/sendgrid-events/route.ts"].every((p) => !/\baccepted_count\b/.test(blankStrings(code(p))) && !/["']accepted_count["']/.test(code(p))))
+    }
     G.__W159K2.db = null
   }
 
@@ -984,6 +1086,75 @@ async function section9(cat: any) {
   check("POSITIVE CONTROL: a 'Waits for' naming no real writer is caught as a phantom", phantom(`"Waits for: the brokerage's newsletter robot picks it up"`))
   check("…and the portal question reaches the topic door from BOTH askers' surfaces (the portal tutor and the website widget call considerCustomerQuestion)",
     /considerCustomerQuestion\(/.test(code("lib/education/client-tutor.ts")) && /considerCustomerQuestion\(/.test(code("app/api/widget/message/route.ts")))
+
+  // ── §9h (follow-up 2, found by lane 159I) ONE CAMPAIGN-TYPE VOCABULARY (CLAUDE.md §6): the creators' accepted set IS the
+  //    generated cache's; an unknown spelling is refused in words, with the list, before anything is written ──
+  {
+    const KM = await load("lib/kernel/marketing.ts")
+    const VOC: string[] = [...(((await load("scripts/check-vocabularies.ts")).CHECK_VOCABULARIES?.marketing_campaigns?.campaign_type ?? []) as string[])]
+    check("§9h the kernel creator's accepted set IS the generated vocabulary cache's (same members, same order — derived, never restated)",
+      VOC.length >= 5 && Array.isArray(KM.MARKETING_CAMPAIGN_TYPES) && JSON.stringify([...KM.MARKETING_CAMPAIGN_TYPES]) === JSON.stringify(VOC), { cache: VOC, creator: KM.MARKETING_CAMPAIGN_TYPES ?? "absent" })
+    const wM = memSupabase({ marketing_campaigns: [] }, { uuidIds: true }); G.__W159K2.db = wM
+    const ctx = { userId: K.uA, brokerageId: K.bA }
+    const made: Array<[string, any]> = []
+    for (const v of VOC) made.push([v, await quiet9(() => KM.createMarketingCampaign({ ctx, campaignName: `Campaign of type ${v}`, campaignType: v }))])
+    const stored = (wM.tables.marketing_campaigns as any[]).map((c) => c.campaign_type)
+    check(`§9h EVERY live value (${VOC.length}) is accepted by the kernel creator and stored as itself — one row each`,
+      made.every(([, r]) => r?.success === true && typeof r?.data?.campaignId === "string") && JSON.stringify(stored) === JSON.stringify(VOC), { refused: made.filter(([, r]) => !r?.success).map(([v, r]) => `${v}: ${r?.error}`), stored })
+    const before = (wM.writes as any[]).filter((w) => w.table === "marketing_campaigns").length
+    const listing = await quiet9(() => KM.createMarketingCampaign({ ctx, campaignName: "Open house push", campaignType: "listing" }))
+    const err = String(listing?.error ?? "")
+    check("§9h NEGATIVE (red at base) · 'listing' is refused IN WORDS with the list of every valid type, BEFORE the insert — nothing written",
+      listing?.success === false && /is not a campaign type the database accepts/.test(err) && VOC.every((v) => err.includes(v.replace(/_/g, " "))) && (wM.writes as any[]).filter((w) => w.table === "marketing_campaigns").length === before,
+      { err, writes: (wM.writes as any[]).filter((w) => w.table === "marketing_campaigns").length - before })
+    check("…the refusal a person reads is plain English (no snake_case key, no id)", !leaks(err), err)
+    const blank = await quiet9(() => KM.createMarketingCampaign({ ctx, campaignName: "No type", campaignType: "" }))
+    check("…an EMPTY type is refused too (never stored as a default)", blank?.success === false && /no campaign type was given/.test(String(blank?.error)), blank)
+    // the database's own refusal is READ and said — never folded into a success (CLAUDE.md §3)
+    const refusing = { from: (t: string) => { const q: any = wM.from(t); if (t === "marketing_campaigns") q.insert = () => ({ select: () => ({ single: async () => ({ data: null, error: { message: "new row violates check constraint \"marketing_campaigns_campaign_type_check\"", code: "23514" } }) }) }); return q } }
+    G.__W159K2.db = refusing
+    const dbNo = await quiet9(() => KM.createMarketingCampaign({ ctx, campaignName: "Refused by the database", campaignType: VOC[0] }))
+    G.__W159K2.db = wM
+    check("…a refusal FROM THE DATABASE is read and said ('the database refused it'), never a created campaign", dbNo?.success === false && /the database refused it/.test(String(dbNo?.error)) && !dbNo?.data, dbNo)
+    // the Studio door (the one the pickers call), driven: the same words, before the session is even asked
+    const STUDIO = await load("app/actions/marketing-studio.ts")
+    actAs(seatOf.uA); G.__W159K2.ctxAsked = 0
+    const sListing = await quiet9(() => STUDIO.createCampaign({ campaignName: "Spring listing", campaignType: "listing" }))
+    check("§9h NEGATIVE (red at base) · the Studio's createCampaign refuses 'listing' in the SAME words, before it asks for the session — nothing written",
+      sListing?.success === false && String(sListing?.error) === err && G.__W159K2.ctxAsked === 0 && (wM.writes as any[]).filter((w) => w.table === "marketing_campaigns").length === before, { err: sListing?.error, asked: G.__W159K2.ctxAsked })
+    // ONE MAPPING PLACE — every legacy spelling maps onto a LIVE value (vacuous while the map is empty; the predicate is controlled)
+    const badTargets = (m: Record<string, string>) => Object.entries(m).filter(([, to]) => !VOC.includes(to))
+    check("§9h ONE MAPPING PLACE: lib/kernel/marketing.ts CAMPAIGN_TYPE_LEGACY_SPELLINGS is the only legacy-spelling map, and every target in it is a live value",
+      !!KM.CAMPAIGN_TYPE_LEGACY_SPELLINGS && badTargets(KM.CAMPAIGN_TYPE_LEGACY_SPELLINGS).length === 0, KM.CAMPAIGN_TYPE_LEGACY_SPELLINGS)
+    check("POSITIVE CONTROL: a map onto a word the database refuses is caught", badTargets({ listing: "listing_page" }).length === 1)
+    // the finder: a HARDCODED campaign-type list (a literal union or array) on a creator door that disagrees with the cache
+    const hardcodedLists = (src: string): string[][] => [
+      ...[...src.matchAll(/campaignType\??\s*:\s*((?:"[a-z_]+"\s*\|\s*)+"[a-z_]+")/g)].map((m) => (m[1].match(/"[a-z_]+"/g) ?? []).map((x) => x.slice(1, -1))),
+      ...[...src.matchAll(/\b[A-Z_]*CAMPAIGN_TYPES?\b[^=\n]*=\s*(?:Object\.freeze\()?\[((?:\s*"[a-z_]+"\s*,?)+)\]/g)].map((m) => (m[1].match(/"[a-z_]+"/g) ?? []).map((x) => x.slice(1, -1))),
+    ]
+    const disagrees = (src: string) => hardcodedLists(src).filter((l) => l.some((v) => !VOC.includes(v)))
+    const doors = ["lib/kernel/marketing.ts", "app/actions/marketing-studio.ts", "app/dashboard/marketing/studio/components/ad-os/ad-os-actions.ts"]
+    const found = doors.flatMap((p) => disagrees(code(p)).map((l) => `${p}: ${l.join(" | ")}`))
+    check("§9h NO CREATOR DOOR carries a hardcoded campaign-type list that disagrees with the cache (kernel · Studio · Ad OS — stripped source)", found.length === 0, found)
+    check("POSITIVE CONTROL: the finder sees the base creators' hardcoded list (it disagrees with the cache)", disagrees(`export interface X { campaignType:  "listing" | "brand" | "event" | "seasonal" }`).length === 1)
+    check("…and a list of LIVE words is not flagged (the finder judges the words, not the shape)", disagrees(`type T = { campaignType: "ad" | "video" }`).length === 0 && hardcodedLists(`type T = { campaignType: "ad" | "video" }`).length === 1)
+    // an INSERT that stores the caller's raw word (a ledger `detail` recording what was asked is not a write of the column)
+    const rawTypeInsert = /\.insert\(\{(?:(?!\}\))[\s\S]){0,900}?\bcampaign_type:\s*(?:params|input)\.campaignType/
+    // inside the door's OWN function: its start, then the resolver, then the first session / gate call after the start
+    const asksFirst = (p: string, fn: string, gate: string) => { const c = code(p), f = c.indexOf(fn), r = c.indexOf("resolveMarketingCampaignType(params.campaignType)", f), g = c.indexOf(gate, f); return f >= 0 && r > f && g > r }
+    check("§9h every creator door asks the ONE resolver before it spends or writes: the Studio before the session, the Ad OS door before the compliance gate, and each insert stores the resolver's word (stripped source)",
+      asksFirst("app/actions/marketing-studio.ts", "export async function createCampaign(", "getAgentContext(") && asksFirst("app/dashboard/marketing/studio/components/ad-os/ad-os-actions.ts", "export async function launchListingCampaign(", "runComplianceGate(")
+        && /campaign_type:\s*type\.campaignType/.test(code("app/actions/marketing-studio.ts")) && /campaign_type:\s*type\.campaignType/.test(code("lib/kernel/marketing.ts"))
+        && !doors.some((p) => rawTypeInsert.test(code(p))))
+    check("POSITIVE CONTROL: the raw-insert finder sees the base shape (and not a ledger detail that merely records what was asked)",
+      rawTypeInsert.test(`.from("marketing_campaigns")\n    .insert({\n      brokerage_id: ctx.brokerageId,\n      campaign_name: input.campaignName.trim(),\n      campaign_type: input.campaignType,\n    })`) && !rawTypeInsert.test(`detail: { campaign_type: params.campaignType, listing_id: null }`)
+        && !rawTypeInsert.test(`.insert({ brokerage_id: b }).select("id")\n  detail: { campaign_type: params.campaignType }`))
+    // the pickers that still OFFER refused words — reported, not asserted: they are lane 159S's / the owner's to correct
+    const offered = ["app/dashboard/marketing/studio/marketing-studio-client.tsx", "app/dashboard/marketing/studio/components/ad-os/campaign-launcher-panel.tsx"]
+      .map((p) => [p, [...new Set([...code(p).matchAll(/(?:SelectItem value|value:)\s*=?\s*"(listing|brand|event|seasonal)"/g)].map((m) => m[1]))]] as const).filter(([, v]) => v.length)
+    for (const [p, v] of offered) console.log(`  · FINDING (reported, NOT asserted): ${p} still offers ${v.join(", ")} — none is a live campaign type, so the creators now refuse it in words (before: the database refused it whole).`)
+    G.__W159K2.db = null
+  }
 }
 const managerName = (key: string): string | null => { try { return (G.__W159K2.managers ?? {})[key] ?? null } catch { return null } }
 

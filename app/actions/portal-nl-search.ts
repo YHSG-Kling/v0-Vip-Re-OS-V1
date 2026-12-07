@@ -129,9 +129,11 @@ export async function portalNaturalSearchAction(input: {
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const searched = await ledgerSessionAction({ brokerageId: access.brokerageId, action: "portal.property_search.run", actor: { type: "user", userId: access.userId }, subject: { type: "contact", id: input.contactId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { contact_self: access.isContactSelf } }, async (): Promise<PortalSearchOutcome> => {
   const { searchPropertiesCore } = await import("@/lib/buyer-search/search-engine")
+  // The search's tenant is the contact row's, which was read under the gate's tenant above — the same source the criteria
+  // load and the activity row take it from (one tenant chain: the gate bounds the read, the row carries the stamp).
   const r: any = await searchPropertiesCore({
     contactId: input.contactId,
-    brokerageId: access.brokerageId,
+    brokerageId: (contact as { brokerage_id: string | null }).brokerage_id,
     naturalLanguageQuery: query,
     options: { limit: 8, logSignals: true, criteria: storedCriteria },
   }).catch(() => null)

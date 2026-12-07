@@ -914,6 +914,19 @@ export async function prefillListingFormFromRecord(input: {
     const agentUser = agent.users ?? {}
     const brokerage = agent.brokerage ?? {}
 
+    // WAVE 159 resume (lane 159A1 — owner ruling OC-13, canary 24): the listing agreement names the LOCATION brokerage that
+    // supervises the listing agent — the agent's office — not the parent tenant. The listing read above (the caller's own RLS) is
+    // the gate; the office is then read with the service client inside the agent's own tenant
+    // (lib/brokerage/compliance-identity.ts resolveResponsibleOfficeBrokerage). A tenant with fewer than two offices prints the
+    // tenant exactly as before; a multi-office tenant whose agent has no office is refused — a seller's agreement never guesses.
+    let office: import("@/lib/brokerage/compliance-identity").ResponsibleOfficeBrokerage | null = null
+    if (agent.brokerage_id) {
+      const [{ createServiceClient }, { resolveResponsibleOfficeBrokerage }] = await Promise.all([import("@/lib/supabase/service"), import("@/lib/brokerage/compliance-identity")])
+      const responsible = await resolveResponsibleOfficeBrokerage(createServiceClient() as any, agent.brokerage_id as string, { agentId: (agent.id as string | null) ?? null })
+      if (!responsible.ok) return { success: false, error: responsible.error }
+      office = responsible.office
+    }
+
     const prefillData: ListingFormPrefill = {
       listingId:        listing.id,
       address:          (listing as any).address,
@@ -934,7 +947,7 @@ export async function prefillListingFormFromRecord(input: {
       agentEmail:       agentUser.email,
       agentLicenseNumber: agent.license_number,
       agentLicenseState:  agent.license_state,
-      brokerageName:      brokerage.name,
+      brokerageName:      office ? office.legalName : brokerage.name,
       // The brokerage's OFFICE ADDRESS, composed from the columns the table now
       // actually has. History, because it decides what this line may and may not
       // do: this embed once asked for `brokerages.address` when no such column
@@ -952,9 +965,11 @@ export async function prefillListingFormFromRecord(input: {
       // ", ," is worse than a blank one, so parts that are null are dropped and an
       // address with no parts at all is `undefined`, never "" and never a stray
       // comma. See composeBrokerageAddress above.
-      brokerageAddress:   composeBrokerageAddress(brokerage),
+      // OC-13: the responsible OFFICE's address and license when the agent's tenant has offices (a field the office left blank
+      // falls back to the tenant's and the resolver names it); the tenant's own block otherwise.
+      brokerageAddress:   office?.locationId ? (office.addressLine ?? undefined) : composeBrokerageAddress(brokerage),
       brokeragePhone:     brokerage.phone,
-      brokerageLicense:   brokerage.license_number,
+      brokerageLicense:   office?.locationId ? (office.licenseNumber ?? undefined) : brokerage.license_number,
     }
 
     return { success: true, prefillData }

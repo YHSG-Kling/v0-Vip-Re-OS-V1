@@ -26,6 +26,7 @@ import { generateAIResponse } from "@/lib/ai/models"
 import { runComplianceGate } from "@/lib/kernel/marketing/real-estate-compliance-gate"
 import { createClient } from "@/lib/supabase/server"
 import { recruitCampaignRefusal } from "@/lib/recruiting/stale-recruit-policy"
+import { resolveMarketingCampaignType } from "@/lib/kernel/marketing"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import {
   incrementFeatureUsage,
@@ -108,7 +109,9 @@ export interface CampaignAudienceParams {
 export interface CreateCampaignParams extends CampaignAudienceParams {
   campaignName: string
   // WAVE 159 (159I): "recruitment" left this vocabulary — recruiting is not a customer marketing campaign (createCampaign refuses it).
-  campaignType: "listing" | "brand" | "event" | "seasonal"
+  // 159K2 follow-up 2: one of the live CHECK's words (lib/kernel/marketing.ts MARKETING_CAMPAIGN_TYPES, derived from the generated
+  // vocabulary cache) — createCampaign asks resolveMarketingCampaignType before the session and the insert.
+  campaignType: string
   listingId?: string
   targetAudience?: Record<string, unknown>
   budgetTotal?: number
@@ -234,6 +237,10 @@ export async function createCampaign(params: CreateCampaignParams) {
   // WAVE 159 (159I): the word "recruit" never makes a customer sales campaign — its audience is the consumer contact book.
   const recruitRefusal = recruitCampaignRefusal(params.campaignType)
   if (recruitRefusal) return { success: false, error: recruitRefusal }
+  // ONE VOCABULARY (CLAUDE.md §6, 159K2 follow-up 2): a type the live CHECK refuses is refused HERE, in words with the list,
+  // before the session is asked and before the insert — the database used to refuse it whole with a constraint message.
+  const type = resolveMarketingCampaignType(params.campaignType)
+  if (!type.ok) return { success: false, error: type.error }
   try {
     const { userId, agentId, brokerageId } = await getAgentContext()
     const access = await assertMarketingStudioAccess(userId)
@@ -252,7 +259,7 @@ export async function createCampaign(params: CreateCampaignParams) {
         agent_user_id: userId,
         created_by: userId,
         campaign_name: params.campaignName,
-        campaign_type: params.campaignType,
+        campaign_type: type.campaignType,
         listing_id: params.listingId ?? null,
         target_audience: params.targetAudience ?? {},
         ...audienceColumns(params, "insert"),
@@ -270,13 +277,15 @@ export async function createCampaign(params: CreateCampaignParams) {
       console.error("[v0] Error creating campaign:", error)
       return { success: false, error: error.message }
     }
+    // A resolved insert with no row back is a refusal (CLAUDE.md §3) — never a created campaign.
+    if (!campaign) return { success: false, error: "Campaign not created — the database returned no row for it." }
 
     // Emit kernel event
     await processKernelEvent({
       event: KernelEvent.MARKETING_CAMPAIGN_CREATED,
       brokerageId: brokerageId!,
       entityType: "marketing_campaign",
-      entityId: campaign!.id,
+      entityId: campaign.id,
     }).catch((err) => console.error("[MarketingStudio] Kernel event failed:", err))
 
     await incrementFeatureUsage(userId, "marketing_studio")

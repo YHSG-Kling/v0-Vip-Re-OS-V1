@@ -177,6 +177,7 @@ export async function initiateAIISAEngagement(
     // The tenant's EXISTING setting (ai_isa_settings.is_active), read through the one resolver. Default ON;
     // OFF means no new AI-ISA outbound from this door — for the cron AND for a console force-send, because
     // either one is the AI ISA speaking. Unreadable fails closed. Read BEFORE any draft, claim or dispatch.
+    // (Lane 159A0b had added the same check through resolveLeadSettingsResolution; merged onto this one door.)
     {
       const { readAiIsaSwitch } = await import('@/lib/ai-isa/resolve-isa-settings')
       const isaSwitch = await readAiIsaSwitch({ brokerageId: lead.brokerage_id as string }, supabase)
