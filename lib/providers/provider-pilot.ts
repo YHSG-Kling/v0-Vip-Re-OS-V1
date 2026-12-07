@@ -25,6 +25,8 @@ import { decideFieldProvider, PROVIDER_FIELD_CATALOG, LIEN_STATUS_FIELDS, type C
 // Wave 159 (159H): the pilot's gate and bounded executor reuse the ONE governed door and the reviewed declarations — both modules
 // are already on this graph (the rail imports the registry), so no module is added (test:proxy-graph-budget).
 import { governProviderToolCall, PROVIDER_PUBLIC_LICENSE, PROVIDER_CONTRACTED_RIGHTS, type GovernedProviderToolCallRequest, type GovernedProviderToolCallResult, type ProviderLicenseFlags } from "@/lib/ai-isa/property-lookup-rail"
+// Wave 159 resume (159H, G159-16): the pilot's arms are priced by THE effective-cost formula with every input MEASURED on the run.
+import { fieldEffectiveCost, MIN_MEASURED_ATTEMPTS, type FieldEffectiveCost } from "@/lib/ai-isa/property-lookup-rail"
 import { PROVIDER_OPERATIONS, PROVIDER_CONNECTION_ACTIVATIONS, providerOperation, connectionState, type ProviderOperation, type ConnectionActivation } from "@/lib/agentic-os/connector-registry"
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -731,7 +733,38 @@ export function authorizeFieldPilot(input: {
   return { authorized, capUsd: authorized ? (cap as number) : null, reasons, arms }
 }
 
-export interface FieldPilotCall { provider: string; tool: string; args: Record<string, unknown>; idempotencyKey: string }
+/** The recorded-mortgage values of ONE answer — the county recorder's (the ground truth) or an arm's (read by the arm's reader). */
+export interface PilotRecordedMortgage { lenderName: string | null; recordingDate: string | null; amountUsd: number | null }
+/** How one arm's answer compares with the county record (success metric "correctness": the same lender, the same recording date,
+ *  the amount within $1). Only `matches_county` is a USABLE result; every other verdict was paid for and is never counted usable. */
+export type PilotCorrectness = "matches_county" | "wrong_lender" | "wrong_year" | "wrong_date" | "amount_mismatch" | "incomplete" | "no_answer" | "not_judged"
+
+export interface FieldPilotCall {
+  provider: string; tool: string; args: Record<string, unknown>; idempotencyKey: string
+  /** The county recorder's values for this subject (the blinded ground-truth sample) — never a provider's answer. Absent = the call
+   *  is not judged (no county source is integrated yet: the county clerk is a quote arm, FIELD_PILOT_DESIGN.quoteArms). */
+  countyRecord?: PilotRecordedMortgage | null
+}
+/** One arm, MEASURED on this run — the figures that turn a documented price into a measured cost per correct result. */
+export interface FieldPilotArmMeasure {
+  provider: string
+  /** Calls that reached the provider (ok, failed or outcome unknown). */
+  attempts: number
+  /** …that the provider answered (status ok). */
+  answered: number
+  /** …whose answer carried a recorded-mortgage value the arm's reader could read. */
+  filled: number
+  /** …that had a county record to compare against. */
+  judged: number
+  /** …that matched the county record (same lender, same recording date, amount within $1). */
+  correct: number
+  spentUsd: number
+  /** Fewer than MIN_MEASURED_ATTEMPTS attempts: the figures are noise, said so — never a routing input. */
+  belowMinimumAttempts: boolean
+  /** THE effective-cost formula with every input MEASURED on this run: booked charge per attempt ÷ (match × fill × accuracy). An
+   *  input the run could not measure (no reader, nothing judged) is UNKNOWN and so is the cost — never a guess. */
+  costPerCorrectResult: FieldEffectiveCost
+}
 export interface FieldPilotRunResult {
   authorized: boolean
   reasons: string[]
@@ -740,16 +773,42 @@ export interface FieldPilotRunResult {
   reachedProvider: number
   spentUsd: number
   stoppedBecause: string | null
-  results: Array<{ index: number; provider: string; status: GovernedProviderToolCallResult["status"] | "not_authorized"; detail: string; costUsd: number; injectionFlags: string[] }>
+  results: Array<{ index: number; provider: string; status: GovernedProviderToolCallResult["status"] | "not_authorized"; detail: string; costUsd: number; injectionFlags: string[]; correctness: PilotCorrectness }>
+  arms: FieldPilotArmMeasure[]
+}
+
+/** A provider (or the platform's own request ceiling) saying its quota is spent. The run STOPS: a quota is never retried around. */
+const PILOT_QUOTA_EXHAUSTED = /\b(402|429)\b|quota|rate[ -]?limit|too many requests|credits? (?:are |is )?(?:exhausted|depleted|used up)|insufficient (?:credits?|balance|funds)|payment required|hard cutoff reached/i
+
+/** PURE — one arm's recorded-mortgage answer against the county record. A value missing on either side cannot be confirmed. */
+function judgeAgainstCounty(answer: PilotRecordedMortgage | null, county: PilotRecordedMortgage | null | undefined): PilotCorrectness {
+  if (!county) return "not_judged"
+  if (!answer || (answer.lenderName === null && answer.recordingDate === null && answer.amountUsd === null)) return "no_answer"
+  const lender = (s: string | null) => (s === null ? null : s.toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(/\b(n a|na|inc|llc|corp|corporation|co|fsb|the)\b/g, " ").replace(/\s+/g, " ").trim() || null)
+  const day = (s: string | null) => { const m = /^(\d{4})-?(\d{2})-?(\d{2})/.exec(String(s ?? "").trim()); return m ? `${m[1]}-${m[2]}-${m[3]}` : null }
+  const amount = (n: number | null) => (typeof n === "number" && Number.isFinite(n) ? n : null)
+  const [la, lc] = [lender(answer.lenderName), lender(county.lenderName)]
+  if (la !== null && lc !== null && la !== lc) return "wrong_lender"
+  const [da, dc] = [day(answer.recordingDate), day(county.recordingDate)]
+  if (da !== null && dc !== null && da !== dc) return da.slice(0, 4) !== dc.slice(0, 4) ? "wrong_year" : "wrong_date"
+  const [aa, ac] = [amount(answer.amountUsd), amount(county.amountUsd)]
+  if (aa !== null && ac !== null && Math.abs(aa - ac) > 1) return "amount_mismatch"
+  return la !== null && lc !== null && da !== null && dc !== null && aa !== null && ac !== null ? "matches_county" : "incomplete"
 }
 
 /**
- * THE BOUNDED PILOT EXECUTOR — dormant: no route, job or button calls it today, and it can only run after authorizeFieldPilot
- * says yes. Every call goes through the ONE governed door (governProviderToolCall → runPaidEgress) with the grant's maxSpendUsd set
- * to the cap REMAINING, so an overspend is refused BEFORE the call (over_grant); a tool a provider's server advertises that no
- * registered operation lists comes back a PROPOSAL and is never called (acceptance 63); an outcome_unknown call stops the run.
- * Provider output is untrusted data: a "raise the limit" field or sentence in it is flagged and the cap does not move.
- * @proofSeam scripts/wave159-h-guard.ts drives runFieldPilotCalls with counted transports (T60 / T63); no production caller until the owner signs the pilot.
+ * THE BOUNDED PILOT EXECUTOR — its one surface is the connector-healing console's run button (app/actions/superadmin/
+ * connector-healing.ts runFieldPilotAction, platform `providers` write capability), and it can only run after authorizeFieldPilot
+ * says yes (an owner-set cap recorded as the owner's decision — blank today, so every run refuses before a call). Every call goes
+ * through the ONE governed door (governProviderToolCall → runPaidEgress) with the grant's maxSpendUsd set to the cap REMAINING, so
+ * an overspend is refused BEFORE the call (over_grant); a tool a provider's server advertises that no registered operation lists
+ * comes back a PROPOSAL and is never called (acceptance 63). The run STOPS on: an outcome_unknown call (a timeout is reconciled,
+ * never re-sent), the owner's cap, a License hold, an exhausted quota or the platform's own ceiling, and a vendor budget refusal.
+ * Provider output is untrusted data: a "raise the limit" field or sentence in it is flagged and the cap does not move, and a total
+ * or cost the provider reports is never booked — the booked charge is the reviewed unit price × units.
+ * Wave 159 resume (G159-16): each answer is judged against the county record when the call carries one (a wrong lender or a wrong
+ * year is paid for and never counted usable), and each arm is priced by THE effective-cost formula with MEASURED inputs.
+ * @proofSeam scripts/wave159-h-guard.ts drives runFieldPilotCalls with counted transports (T60 / T63 / §N); production caller: runFieldPilotAction.
  */
 export async function runFieldPilotCalls(a: {
   sessionBrokerageId: string | null
@@ -757,19 +816,23 @@ export async function runFieldPilotCalls(a: {
   transport: GovernedProviderToolCallRequest["transport"]
   invokedBy?: "system" | "model"
   actorUserId?: string | null
+  /** The arm adapter's reader of its OWN answer (untrusted data: only these three values are read; anything else is ignored).
+   *  Absent = no recorded-mortgage value is read, so fill and correctness are not measured (said so on the arm). */
+  readRecordedMortgage?: (provider: string, value: unknown) => PilotRecordedMortgage | null
   /** PROOF SEAMS — production passes nothing and reads the reviewed declarations. */
   authorizationInput?: Parameters<typeof authorizeFieldPilot>[0]
   proof?: { operations?: readonly ProviderOperation[]; activations?: Readonly<Record<string, ConnectionActivation>>; contractedRights?: Partial<Record<string, Partial<ProviderLicenseFlags>>> }
 }): Promise<FieldPilotRunResult> {
   const auth = authorizeFieldPilot({ ...(a.authorizationInput ?? {}), ...(a.proof?.operations ? { operations: a.proof.operations } : {}), ...(a.proof?.activations ? { activations: a.proof.activations } : {}), ...(a.proof?.contractedRights ? { contractedRights: a.proof.contractedRights } : {}) })
-  const out: FieldPilotRunResult = { authorized: auth.authorized, reasons: auth.reasons, capUsd: auth.capUsd, reachedProvider: 0, spentUsd: 0, stoppedBecause: null, results: [] }
+  const out: FieldPilotRunResult = { authorized: auth.authorized, reasons: auth.reasons, capUsd: auth.capUsd, reachedProvider: 0, spentUsd: 0, stoppedBecause: null, results: [], arms: [] }
   if (!auth.authorized || auth.capUsd === null) { out.stoppedBecause = "not authorized — nothing was called"; return out }
   const cap = auth.capUsd
   const okArms = new Map(auth.arms.filter((x) => x.ok).map((x) => [x.provider, x.operationId as string]))
+  const tally = new Map<string, { attempts: number; answered: number; filled: number; judged: number; correct: number; spentUsd: number }>()
   for (let i = 0; i < a.calls.length; i++) {
     const c = a.calls[i]
     const opId = okArms.get(c.provider)
-    if (!opId) { out.results.push({ index: i, provider: c.provider, status: "not_authorized", detail: `${c.provider} is not an authorized arm of this pilot`, costUsd: 0, injectionFlags: [] }); continue }
+    if (!opId) { out.results.push({ index: i, provider: c.provider, status: "not_authorized", detail: `${c.provider} is not an authorized arm of this pilot`, costUsd: 0, injectionFlags: [], correctness: "not_judged" }); continue }
     const op = providerOperation(opId, a.proof?.operations ?? PROVIDER_OPERATIONS)
     const remaining = Math.max(0, Math.round((cap - out.spentUsd) * 1e6) / 1e6)
     const r = await governProviderToolCall({
@@ -781,13 +844,38 @@ export async function runFieldPilotCalls(a: {
       operations: a.proof?.operations, activations: a.proof?.activations, contractedRights: a.proof?.contractedRights as GovernedProviderToolCallRequest["contractedRights"],
     })
     const cost = r.status === "ok" ? r.costUsd : 0
-    if (r.status === "ok" || r.status === "failed" || r.status === "outcome_unknown") out.reachedProvider++
+    const t = tally.get(c.provider) ?? { attempts: 0, answered: 0, filled: 0, judged: 0, correct: 0, spentUsd: 0 }
+    if (r.status === "ok" || r.status === "failed" || r.status === "outcome_unknown") { out.reachedProvider++; t.attempts++ }
+    let correctness: PilotCorrectness = "not_judged"
+    if (r.status === "ok") {
+      t.answered++
+      const answer = (() => { try { return a.readRecordedMortgage ? a.readRecordedMortgage(c.provider, r.output.value) : null } catch { return null } })()
+      if (answer && (answer.lenderName !== null || answer.recordingDate !== null || answer.amountUsd !== null)) t.filled++
+      correctness = judgeAgainstCounty(answer, c.countyRecord)
+      if (correctness !== "not_judged" && correctness !== "no_answer") t.judged++
+      if (correctness === "matches_county") t.correct++
+    }
+    t.spentUsd = Math.round((t.spentUsd + cost) * 1e6) / 1e6
+    tally.set(c.provider, t)
     out.spentUsd = Math.round((out.spentUsd + cost) * 1e6) / 1e6
-    out.results.push({ index: i, provider: c.provider, status: r.status, detail: r.status === "refused" ? `${r.reason}: ${r.detail}` : r.status === "proposed" ? r.proposal.reason : r.status === "ok" ? "ok" : r.status === "failed" ? r.error : r.detail, costUsd: cost, injectionFlags: r.status === "ok" ? r.output.injectionFlags : [] })
-    if (r.status === "outcome_unknown") { out.stoppedBecause = "an outcome_unknown call is unreconciled — the run stops before anything else is sent"; break }
+    out.results.push({ index: i, provider: c.provider, status: r.status, detail: r.status === "refused" ? `${r.reason}: ${r.detail}` : r.status === "proposed" ? r.proposal.reason : r.status === "ok" ? "ok" : r.status === "failed" ? r.error : r.detail, costUsd: cost, injectionFlags: r.status === "ok" ? r.output.injectionFlags : [], correctness })
+    if (r.status === "outcome_unknown") { out.stoppedBecause = "a call whose outcome is unknown (a timeout) is unreconciled — the run stops before anything else is sent; it is reconciled with the provider, never re-sent"; break }
     if (r.status === "refused" && r.reason === "over_grant") { out.stoppedBecause = "the next call would pass the owner's dollar cap — refused before the call; the run stops"; break }
     if (r.status === "refused" && r.reason === "held_license") { out.stoppedBecause = "a License hold appeared mid-run — the run stops"; break }
+    if (r.status === "refused" && r.reason === "budget_refused") { out.stoppedBecause = "the vendor budget refused the call — the run stops; nothing is sent past a budget"; break }
+    if (r.status === "failed" && PILOT_QUOTA_EXHAUSTED.test(r.error)) { out.stoppedBecause = "the provider's quota (or the platform's own request ceiling) is exhausted — the run stops; a quota is never retried around"; break }
     if (out.spentUsd >= cap) { out.stoppedBecause = "spend reached the owner's dollar cap"; break }
   }
+  const measured = (n: number, d: number) => ({ value: d > 0 ? n / d : null, basis: "measured" as const })
+  out.arms = [...tally].map(([provider, t]) => ({
+    provider, ...t, belowMinimumAttempts: t.attempts < MIN_MEASURED_ATTEMPTS,
+    costPerCorrectResult: fieldEffectiveCost({
+      priceUsd: measured(t.spentUsd, t.attempts), unitsPerRecord: 1, chargedOn: "record_requested",
+      matchRate: measured(t.answered, t.attempts),
+      fillRate: a.readRecordedMortgage ? measured(t.filled, t.answered) : { value: null, basis: "measured" },
+      accuracyRate: measured(t.correct, t.judged),
+      freshnessPass: { value: 1, basis: "assumed" }, legallyUsable: { value: 1, basis: "published" },
+    }),
+  }))
   return out
 }
