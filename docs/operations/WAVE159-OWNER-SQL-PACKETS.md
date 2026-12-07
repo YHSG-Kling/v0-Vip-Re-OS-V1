@@ -640,3 +640,403 @@ These are from `RLS-ADJUDICATION.tsv`. They are listed for the security lanes an
 - Their policies are bucket-wide `authenticated`.
 - Row affected: 685.
 - The fix is already OWNER-SQL §N.1 / Step 1 of the Wave 158 sheet.
+
+---
+
+The nine sections below are lane 159B2's (money, deal and reach tables the second review proved open). Each packet file carries
+its full live read, its exact SQL, its exact rollback and its risk in its header; each section here is what the owner needs to
+decide and run it, and cites the file for the rest (one copy of every statement).
+
+**How the live reads were taken (lane 159B2).** One plain `SELECT` per call over `pg_policies`, `pg_class`, `pg_proc`,
+`pg_trigger`, `pg_constraint`, `information_schema` and `COUNT(*)`, on project `hrvaqgvukzxfskkcrwbt`, 2026-12-07 (UTC):
+- LIVE READ 2026-12-07T21:20:09Z — policies on the five money tables.
+- LIVE READ 2026-12-07T21:20:19Z — policies on `vendor_contact_assignments`, `email_campaigns` and the six reach tables.
+- LIVE READ 2026-12-07T21:20:34Z — bodies of the policy helpers (`is_tenant_staff_seat`, `is_tenant_staff`,
+  `is_brokerage_finance_admin`, `current_user_agent_id`, `has_brokerage_access`, `is_compliance_officer_role`, …).
+- LIVE READ 2026-12-07T21:20:43Z — column INSERT/UPDATE privileges of `anon` and `authenticated`.
+- LIVE READ 2026-12-07T21:20:56Z — table grants, RLS enabled/forced, triggers.
+- LIVE READ 2026-12-07T21:21:14Z — row counts (`agent_cap_tracking` 4; every other table here 0).
+- LIVE READ 2026-12-07T21:25:42Z — md5 fingerprints of all 52 policies on these tables.
+- LIVE READ 2026-12-07T21:25:04Z / 21:25:15Z / 21:25:25Z / 21:27:12Z / 21:29:28Z — CHECKs, columns, FKs, CDA defaults.
+- LIVE READ 2026-12-07T21:27:41Z — the contacts self-read rule (`contact_read_self`: `contact_user_id = auth.uid()`).
+- LIVE READ 2026-12-07T21:28:01Z — seats per user_type: 4 contact and 4 vendor seats, 0 of any type linked to a contact.
+- LIVE READ 2026-12-07T21:35:36Z — `agent_voice_profiles` policy, grants, triggers, columns, FKs, count (m1387).
+- LIVE READ 2026-12-07T21:39:31Z — PARSE PROOF: every new USING / WITH CHECK expression of m1378–m1387 evaluated as a read-only
+  `WHERE` on its own table. All parse and resolve their names; with no signed-in user each admits 0 rows (the 4
+  `agent_cap_tracking` rows included). The m1380 trigger body is plpgsql and is not parse-proved by a SELECT.
+
+**Why the register below is headed differently.** Every packet here changes who may WRITE; none adds a column, table or function
+that code names. The §B register (`Code waiting on this packet:`, held by `scripts/wave159-b-guard.ts`) is for uses of
+packet-only SCHEMA and judges each row against one; a row for a door the packet newly refuses would read as STALE there. So the
+session-client doors each packet newly refuses are registered under **Code waiting on this packet (session-client writers it
+newly refuses):**, held by `scripts/wave159-b2-guard.ts` (`test:wave159-b2`): each row's file and exported function must exist,
+and every session-client writer of the table must be either in the register or named in the packet file as kept.
+
+**Why no column REVOKE for `authenticated`.** The grants are TABLE grants (the default every public table has, R-8). Every
+signed-in seat is the one database role `authenticated`, so revoking a column from it binds the finance seat too. The per-seat
+rule is the policy (and, on the CDA, a trigger). `anon` loses INSERT, UPDATE and DELETE outright on each table here.
+
+## Packet — m1378: an agent's cap counter is kept by finance (lane 159B2)
+
+File: `supabase/migrations/m1378-an-agents-cap-counter-is-kept-by-finance.sql` (lane 159B2; R2A-02, P0).
+
+**Who runs it:** the owner. No lane and no integrator applies it.
+
+**Why** (file lines 7–21). An agent, or their team lead, can PATCH `cap_paid_to_date` / `cap_amount` on the agent's own cap row
+through PostgREST. `createCommissionRecord` (`lib/kernel/financial.ts`) then reads the cap as met and pays the agent the
+brokerage's share. 4 rows today.
+
+**BEFORE readback** (file lines 36–39): the four fingerprints (`_delete 53b576d0…`, `_insert abeecf06…`, `_select 8db1e5cb…`,
+`_update c3cefeb9…`); anon UPDATE true; 4 rows. STOP if any differs.
+
+**The change** (file lines 66–80, one transaction): INSERT/UPDATE/DELETE become the finance seat only
+(`is_brokerage_finance_admin()`); WITH CHECK keeps the row's agent inside the writer's tenant; anon loses INSERT/UPDATE/DELETE.
+SELECT unchanged — the agent and team lead still read the cap.
+
+**AFTER readback** (file lines 40–45).
+- **Positive:** `_select` unchanged; the three changed policies name `is_brokerage_finance_admin()` only; the finance doors (service
+  client) still write; row count unchanged.
+- **Negative:** anon UPDATE false; an agent's `PATCH /rest/v1/agent_cap_tracking?agent_id=eq.<own>` returns `[]`; so does a team
+  lead's on a member's row.
+
+**Rollback** (file lines 46–57): exact 2026-12-07 text of the three policies, and the anon grant back.
+
+**Risk.** 7 write sites; 6 service client; 1 session client (below), whose refusal is swallowed today and stays swallowed.
+
+**Code waiting on this packet (session-client writers it newly refuses):**
+
+| File | Exported function | Read or write | What it does after the packet | What must change |
+|---|---|---|---|---|
+| `lib/application/transactions.ts` | `calculateCommissions` | write | an agent or team lead running it has the cap update (line 1411) refused; the try/catch swallows it | move onto the deal-desk service context behind the finance tier (lane 159F1 is doing this) |
+
+**Owner one-liner.** An agent can raise their own cap counter and get paid the brokerage's share early. This packet stops that.
+Until you run it, any agent (or their team lead) can do it through the API.
+
+## Packet — m1380: a CDA is approved and signed by its approvers, not its agent (lane 159B2)
+
+File: `supabase/migrations/m1380-a-cda-is-approved-and-signed-by-its-approvers-not-its-agent.sql` (lane 159B2; R2A-13, P0).
+
+**Who runs it:** the owner. No lane and no integrator applies it.
+
+**Why** (file lines 7–27). The CDA's own agent can PATCH `status='approved'`, `broker_approved_at` and `agent_net` on their CDA;
+`sendCdaToTitleAction` trusts exactly those columns, so the disbursement authorization goes to title without compliance approval or
+a broker signature. 50 columns UPDATE-granted, 0 triggers, 0 rows.
+
+**BEFORE readback** (file lines 56–59): six fingerprints (`_compliance_insert e26dd40f…`, `_compliance_update a6a98e4c…`,
+`_tenant_delete 13d33f71…`, `_tenant_insert 5f85178d…`, `_tenant_select 240c1f6f…`, `_tenant_update 4f450261…`); 0 triggers;
+0 rows.
+
+**The change** (file lines 89–165).
+1. `_tenant_delete`: finance seat only.
+2. `_tenant_insert` / `_tenant_update` WITH CHECK: the deal is the tenant's, and on the agent arm the deal's own agent is the writer.
+3. A BEFORE INSERT OR UPDATE trigger, `closing_disclosure_agreement_approval_is_the_approvers()`. For a signed-in caller who is not
+   an approver (`is_platform_admin()`, `is_brokerage_finance_admin()`, `is_compliance_officer_role()` — the live mirror of
+   `CDA_APPROVE_ROLES`), it refuses (42501): creating a CDA past draft or with approval fields filled; changing any approval,
+   signature-check, override, changes-request, send-to-title or close field, or the agent, tenant or deal; moving status except
+   draftable → `drafting`/`submitted`; changing the money figures once the CDA is decided. The service client is not judged.
+4. anon loses INSERT/UPDATE/DELETE.
+
+**AFTER readback** (file lines 60–64).
+- **Positive:** the compliance and select fingerprints unchanged; the trigger listed; the agent still drafts money figures and
+  submits; a broker still approves and signs.
+- **Negative:** anon UPDATE false; the agent's `PATCH … {"status":"approved","broker_approved_at":…}` is refused 42501, and so is
+  `{"agent_net":1}` on an approved CDA.
+
+**Rollback** (file lines 64–77): drops the trigger and function, restores the three policies' exact text and the anon grant.
+
+**Risk.** 26 write sites; 21 session client (19 in `app/actions/cda-portal.ts`, 2 in `cda-template-field-actions.ts`), 5
+service. The approver doors run as approvers and pass. Two doors an AGENT runs are newly refused (below). A `tc` on the deal desk
+was already refused by today's policy (neither agent arm nor finance) and is unchanged.
+
+**Code waiting on this packet (session-client writers it newly refuses):**
+
+| File | Exported function | Read or write | What it does after the packet | What must change |
+|---|---|---|---|---|
+| `app/actions/cda-portal.ts` | `returnExternallySignedCdaAction` | write | the agent's write of `status='approved'` + `broker_approved_at` (line 2553) is refused 42501; the error is returned | write that one row update on the service client after the door's own gates (agent of the CDA, external-form route, status submitted, signed document filed) |
+| `app/actions/cda-portal.ts` | `runSignatureCheckForCdaAction` | write | when the agent runs the scan, the write of `signature_check_passed` / `missing_docs` (line 1497) is refused 42501; the error is returned | write the scan result on the service client after the desk gate |
+
+**Owner one-liner.** An agent can mark their own commission statement approved and broker-signed and change their payout, and the
+system would send it to title. This packet stops that. Until you run it, the only protection is the screens.
+
+## Packet — m1381: an agent does not mark their own fee paid (lane 159B2)
+
+File: `supabase/migrations/m1381-an-agent-does-not-mark-their-own-fee-paid.sql` (lane 159B2; R2A-14, P1).
+
+**Who runs it:** the owner. No lane and no integrator applies it.
+
+**Why** (file lines 7–22). An agent can PATCH their own brokerage fee charge to `paid`, `waived` or a smaller amount, or delete
+it, around `markChargePaid` / `waiveCharge`. 0 rows.
+
+**BEFORE readback** (file lines 31–34): four fingerprints (`_delete 087a40e8…`, `_insert 0377e8b4…`, `_select 3aad1fad…`,
+`_update ed1a06b4…`); anon UPDATE true; 0 rows.
+
+**The change** (file lines 58–72): INSERT/UPDATE/DELETE finance seat only, the charged agent inside the writer's tenant; anon loses
+writes. SELECT unchanged.
+
+**AFTER readback** (file lines 35–41).
+- **Positive:** `_select` unchanged; the broker's `markChargePaid` still works.
+- **Negative:** anon UPDATE false; the charged agent's `PATCH … {"status":"paid"}` and `DELETE` each return `[]`.
+
+**Rollback** (file lines 42–53): exact text and the anon grant.
+
+**Risk.** None to a working door: 3 write sites, all service client (`app/actions/brokerage-fees.ts:327`, `:354`;
+`lib/billing/brokerage-fee-charges.ts:83`). No session-client writer, so no register rows.
+
+**Owner one-liner.** An agent can mark their own brokerage fee paid or waived. This packet stops that. Until you run it, fees can
+disappear from the books without the broker doing anything.
+
+## Packet — m1382: a commission distribution is written by finance (lane 159B2)
+
+File: `supabase/migrations/m1382-a-commission-distribution-is-written-by-finance.sql` (lane 159B2; R2A-15, P0).
+
+**Who runs it:** the owner. No lane and no integrator applies it.
+
+**Why** (file lines 7–27). The write policies admit `is_tenant_staff()` — agent, ISA, TC, compliance officer and more. Any of
+them can add a referral or team payee to any deal of the tenant, or zero or delete the real payee while it is pending; the CDA
+disburse instruction reads it as a payee. 0 rows.
+
+**BEFORE readback** (file lines 37–41): four fingerprints (`_delete 95c5a9a4…`, `_insert bd7fe3c4…`, `_select 8dc2c265…`,
+`_update e006930b…`); the append-only trigger alone; 0 rows.
+
+**The change** (file lines 71–85): INSERT/UPDATE/DELETE finance seat only; WITH CHECK keeps the deal and the agent inside the
+tenant; anon loses writes. The append-only trigger and SELECT are untouched.
+
+**AFTER readback** (file lines 42–48).
+- **Positive:** `_select` and the trigger unchanged; the finance doors (service client) still write; a broker's session insert onto
+  a deal of the tenant succeeds.
+- **Negative:** anon INSERT false; an agent's, ISA's and TC's `POST` of a referral row is refused 42501; `PATCH` of a pending row
+  returns `[]`.
+
+**Rollback** (file lines 49–60): exact text and the anon grant.
+
+**Risk.** Lane 159F1's writer list (`$S/wave159/reports/159F1-money-writers.md`), three rows re-verified by lane 159B2 (its #1
+`addCommission` on `actingWriteContext` → session `gate.db`; its #4 `markCommissionPaid` on `dealDeskWriteContext` →
+`createServiceClient()` at `lib/application/transactions.ts:3574`; its #18 browser button on `@/lib/supabase/client`): 11 writer
+rows on this table, 9 service client, 2 session client (below).
+
+**Code waiting on this packet (session-client writers it newly refuses):**
+
+| File | Exported function | Read or write | What it does after the packet | What must change |
+|---|---|---|---|---|
+| `lib/application/transactions.ts` | `calculateCommissions` | write | a non-finance seat's insert of the distributions (line 1396) is refused and SWALLOWED (try/catch, "Silent fail") | move onto the deal-desk service context behind the finance tier (lane 159F1) |
+| `app/dashboard/transactions/[id]/cda/cda-workflow-client.tsx` | `default` | write | the browser "mark agent paid" button (line 958), shown to broker, admin and compliance_officer: a compliance officer's click is refused; the error is shown | hide it from compliance_officer, or route it through `lib/commission/payment-tracker.ts` (finance door) |
+
+**Owner one-liner.** Any agent, ISA or coordinator can add themselves as a payee on any deal, or remove the real payee. This
+packet stops that. Until you run it, the disbursement instruction can name a payee nobody in finance approved.
+
+## Packet — m1383: a transaction commission is written by finance (lane 159B2)
+
+File: `supabase/migrations/m1383-a-transaction-commission-is-written-by-finance.sql` (lane 159B2; R2A-08, P1).
+
+**Who runs it:** the owner. No lane and no integrator applies it.
+
+**Why** (file lines 7–21). `trx_agent_transaction_commissions` (FOR ALL) lets the deal's agent write the commission lines, with a
+WITH CHECK that never names the deal; `trx_broker_transaction_commissions` (FOR ALL) lets broker, admin and `tc` write
+tenant-wide. 0 rows.
+
+**BEFORE readback** (file lines 38–40): `trx_agent_… ea9a9e01…` and `trx_broker_… ebd81ef9…`, both ALL; 0 rows.
+
+**The change** (file lines 72–94): both policies are re-created FOR SELECT with their USING text unchanged (every read stays,
+including `tc`'s tenant-wide READ — that is the OC-5 question, not this packet's); three new write policies,
+`transaction_commissions_finance_insert` / `_update` / `_delete`, admit the finance seat on a deal of its tenant; anon loses writes.
+
+**AFTER readback** (file lines 41–48).
+- **Positive:** five policies; the two `trx_*` now SELECT with the same qual; the finance door and a broker's session insert work;
+  the deal's agent still reads the deal's lines.
+- **Negative:** anon INSERT false; the deal's agent's and a `tc`'s `POST` is refused 42501; `PATCH … {"status":"paid"}` returns `[]`.
+
+**Rollback** (file lines 44–61): drops the three new policies and re-creates both FOR ALL policies with the exact 2026-12-07 text;
+the anon grant back.
+
+**Risk.** 159F1's list: 7 writer rows on this table, 5 service, 2 session (below).
+
+**Code waiting on this packet (session-client writers it newly refuses):**
+
+| File | Exported function | Read or write | What it does after the packet | What must change |
+|---|---|---|---|---|
+| `lib/application/transactions.ts` | `addCommission` | write | the deal's agent or a `tc` adding a line (line 1264) is refused 42501; the error is returned | move onto the deal-desk service context behind the finance tier (lane 159F1) |
+| `lib/application/transactions.ts` | `calculateCommissions` | write | the recalculated amount (line 1437) is refused for the same seats; the error is returned | the same (lane 159F1) |
+
+**Owner one-liner.** A deal's agent, or any coordinator, can write and mark paid the commission lines the books reconcile from.
+This packet keeps that with finance. Until you run it, the lines are only as safe as the screen in front of them.
+
+## Packet — m1384: a vendor grant is written by the seat that oversees the contact (lane 159B2)
+
+File: `supabase/migrations/m1384-a-vendor-grant-is-written-by-the-seat-that-oversees-the-contact.sql` (lane 159B2; R2E-03, P1).
+
+**Who runs it:** the owner. No lane and no integrator applies it.
+
+**Why** (file lines 7–23). `vca_tenant_write` (FOR ALL) admits any agent or team lead of the tenant for ANY contact, at any scope
+up to `financial`, around `assertOverseesAgentWork`. 0 rows.
+
+**BEFORE readback** (file lines 37–39): `vca_tenant_read 9bfc9ed3…`, `vca_tenant_write 42f17cc1…`, `vca_vendor_read_own 2b68a86c…`;
+0 rows.
+
+**The change** (file lines 56–64): `vca_tenant_write` keeps name, command and roles; USING and WITH CHECK require the contact to be
+one the caller oversees (broker tier: any tenant contact; team lead: their team's; agent: their own) and the deal (if named) to be
+the tenant's; anon loses writes. The two read policies are untouched.
+
+**AFTER readback** (file lines 40–42).
+- **Positive:** the read policies unchanged; the vendor-access doors still grant and revoke; an agent's REST grant on their own
+  contact succeeds.
+- **Negative:** anon INSERT false; agent A's grant on agent B's contact is refused 42501, and a compliance officer's is refused.
+
+**Rollback** (file lines 43–50): exact text and the anon grant.
+
+**Risk.** None to a working door: 3 write sites, all service client (`app/actions/vendor-contact-access.ts:240`, `:261`, `:343`).
+No register rows.
+
+**Owner one-liner.** Any agent can give a vendor access to any client's file, financials included. This packet limits that to the
+client's own agent, their team lead and the broker. Until you run it, the screen's check is the only check.
+
+## Packet — m1385: a campaign is changed by its owner or its approver (lane 159B2)
+
+File: `supabase/migrations/m1385-a-campaign-is-changed-by-its-owner-or-its-approver.sql` (lane 159B2; R2D-02, P1).
+
+**Who runs it:** the owner. No lane and no integrator applies it.
+
+**Why** (file lines 7–22). UPDATE and DELETE on `email_campaigns` check the tenant only (and admit tenant-less rows to every
+tenant): any seat can schedule, approve, rewrite or delete another agent's campaign through PostgREST. 0 rows, 0 tenant-less.
+
+**BEFORE readback** (file lines 43–45): four fingerprints (`_delete 9d565a7d…`, `_insert df9bcb9b…`, `_select 866e8e87…`,
+`_update 58066b8e…`); 0, 0.
+
+**The change** (file lines 72–83): UPDATE and DELETE require a staff seat that owns the campaign (its agent or its creator), the
+broker tier, the campaign agent's team lead, or — for a campaign with no agent — any staff seat; the tenant-less arm goes; anon
+loses writes. No trigger on `approval_status`: the database holds no mirror of `approverFor` (the C5 decision lets the owner
+approve), and a second resolver would be a second vocabulary.
+
+**AFTER readback** (file lines 46–48).
+- **Positive:** `_insert` and `_select` unchanged; the owner and the broker edit, schedule and delete.
+- **Negative:** anon UPDATE false; agent B's `PATCH`/`DELETE` on agent A's campaign returns `[]`; so do an ISA's and a contact
+  seat's.
+
+**Rollback** (file lines 49–58): exact text and the anon grant.
+
+**Risk.** 21 write sites; 16 service client or inserts; 5 session client in `app/actions/email-campaigns.ts`. Three are registered.
+
+**Code waiting on this packet (session-client writers it newly refuses):**
+
+| File | Exported function | Read or write | What it does after the packet | What must change |
+|---|---|---|---|---|
+| `app/actions/email-campaigns.ts` | `updateEmailCampaign` | write | a roster-granted approver who is neither owner, broker tier nor team lead: the decision write (line 427) matches 0 rows and returns "Update was refused" | write the decision on the service client, as the compliance branch already does |
+| `app/actions/email-campaigns.ts` | `deleteEmailCampaign` | write | a non-overseer's delete (line 478) matches 0 rows and the door still says success | `.select()` the delete, treat 0 rows as refused, and check work reach |
+| `app/actions/email-campaigns.ts` | `scheduleEmailCampaign` | write | a non-overseer's schedule (line 758) matches 0 rows and the door still says success | check work reach, and treat a null row as refused |
+
+**Owner one-liner.** Any seat in the brokerage can schedule, approve or delete another agent's email campaign. This packet stops
+that. Until you run it, a campaign can go to an agent's audience without that agent or their broker doing anything.
+
+## Packet — m1386: a contact or vendor seat does not read listing terms or showings (lane 159B2)
+
+File: `supabase/migrations/m1386-a-contact-or-vendor-seat-does-not-read-listing-terms-or-showings.sql` (lane 159B2; R2E-15, P1).
+
+**Who runs it:** the owner. No lane and no integrator applies it. The showings and open-house tables are lane 159B's m1377.
+
+**Why** (file lines 10–22). On `listing_agreements`, `showing_requests`, `showing_feedback`, `showing_analytics`,
+`calendar_sync_logs` and `calendar_sync_mappings`, SELECT, UPDATE and DELETE are `brokerage_id = tenant` with no seat: a vendor or
+contact seat reads every agreement's commission terms and every showing request and feedback, and can change them. All six empty.
+
+**BEFORE readback** (file lines 37–43). The 24 fingerprints (LIVE READ 2026-12-07T21:25:42Z):
+
+| policy | fp | policy | fp |
+|---|---|---|---|
+| calendar_sync_logs_tenant_delete | 305bfe8eaae24fb9e9f4fc2ff8538446 | showing_analytics_tenant_delete | ea28a936e07d7ef538ffa7bb2689e1d8 |
+| calendar_sync_logs_tenant_insert (kept) | 7b69e389043871c7e00a15cffae9a496 | showing_analytics_tenant_insert (kept) | 2cc70a84d532cf31224d0d091ebfd66e |
+| calendar_sync_logs_tenant_select | 77a530e24f71d2a1541d445918f6af7a | showing_analytics_tenant_select | 37c86f43035844f8d4c856539e0ca29e |
+| calendar_sync_logs_tenant_update | 90f11a427a7328f0b6ee17ea32f91c0f | showing_analytics_tenant_update | 0f431505a0cf147bb744d5beba7414f3 |
+| calendar_sync_mappings_tenant_delete | f0ad6ba3c3d5df93a9d54798bf9589b5 | showing_feedback_tenant_delete | 91256289809492e87475594995e854fd |
+| calendar_sync_mappings_tenant_insert (kept) | b9c7e8e612f6201b71cc1f8626c1a8f6 | showing_feedback_tenant_insert (kept) | acb99667ecd77a07b3511d08f50050c0 |
+| calendar_sync_mappings_tenant_select | e56a1678f575daa85b9a094ec9594ee7 | showing_feedback_tenant_select | cfbfcd45ee6a77e62264277beff5b517 |
+| calendar_sync_mappings_tenant_update | 6ba907cbdd2dc28eb2cfaf0e0508ca33 | showing_feedback_tenant_update | 5bef5e7f06747f49af57058fa3514c5e |
+| listing_agreements_tenant_delete | 19042f3a33e61ef5fe6692c61827f903 | showing_requests_tenant_delete | f7f5452aedf8e9d6b71bd9befd6ed8f7 |
+| listing_agreements_tenant_insert (kept) | 798f76dc49f4d8d1bcfe0be027e78a7f | showing_requests_tenant_insert (kept) | 9dbb02e9d74afed99acca696403b1e09 |
+| listing_agreements_tenant_select | 5d4ab3fd2d1d8b78fe62a67be511a172 | showing_requests_tenant_select | c93ba703b0fc33f21de5e4143d7f445b |
+| listing_agreements_tenant_update | 17781d72c300fc3800fc07af042e13cf | showing_requests_tenant_update | de25a1e1f40313f6df70c30f582c80ef |
+
+**The change** (file lines 84–134): 18 `ALTER POLICY` statements. UPDATE/DELETE on all six, and SELECT on the two calendar tables:
+tenant AND `is_tenant_staff_seat()`. SELECT on the four listing/showing tables: tenant AND (a staff seat OR the contact seat's OWN
+row — the seller's own agreement; the buyer's own showing request; feedback and analytics on the seller's own listing). "Own" uses
+the live `contact_read_self` rule (`contacts.contact_user_id = auth.uid()`). A vendor seat gets no arm. No grant changes.
+
+**AFTER readback** (file lines 44–50).
+- **Positive:** the six `_insert` fingerprints unchanged; every changed policy names `is_tenant_staff_seat()`; an agent reads and
+  updates a showing request; a linked buyer reads their own request; a linked seller reads their own agreement.
+- **Negative:** a vendor seat's `GET …/listing_agreements?select=listing_commission_rate` and `GET …/showing_requests` return
+  `[]`; a contact seat sees no other buyer's request, and its `PATCH` of its own request returns `[]`.
+
+**Rollback** (file lines 51–72): the 18 policies back to `(brokerage_id = current_user_brokerage_id())`.
+
+**Risk.** 0 rows. 36 write sites, 21 session client; every session UPDATE/DELETE sits behind a dashboard (staff) page
+(`app/actions/seller-showings.ts`, `app/actions/showings.ts` `cancelShowing`, `lib/kernel/calendar-sync.ts`); inserts keep their
+policy. Contact-session readers (`app/portal/[contactId]/showings`, `properties`, `calendar`, `calendar.ics`) filter by the
+contact's own id and are kept by the own-row arm once the seat is linked; today's 4 contact seats are unlinked (R-6), and the tables
+are empty. `app/actions/portal-seller.ts` reads terms on the service client. No register rows.
+
+**Owner one-liner.** A vendor or client logged into your brokerage can read every listing's commission terms and every showing
+request. This packet stops that, while a client still sees their own. Until you run it, those terms are visible to them through
+the API.
+
+## Packet — m1387: a voice profile is written only by the person whose voice it is (lane 159B2)
+
+File: `supabase/migrations/m1387-a-voice-profile-is-written-only-by-the-person-whose-voice-it-is.sql` (lane 159B2; seat-gate census).
+
+**Who runs it:** the owner. No lane and no integrator applies it.
+
+**Why** (file lines 7–17). One policy, `avp_brokerage`, FOR ALL, tenant only: any seat can insert, change or delete another
+agent's voice profile; `app/api/elevenlabs/voice-clone/route.ts` writes it on the session client and `lib/voice/sync-voice-id.ts`
+then sets that agent's `agents.voice_id` on the service client. 0 rows.
+
+**BEFORE readback** (file lines 33–35): `avp_brokerage` ALL `bafdd57af2678d670f10b3e2c91f5525`; 0 rows.
+
+**The change** (file lines 66–84): `avp_brokerage` re-created FOR SELECT for staff seats (`is_tenant_staff_seat()`) and a contact
+seat reading its own agent's profile (the contact portal layout reads the agent's D-ID fields); `avp_own_insert` / `_update` /
+`_delete` admit the platform admin or the agent whose profile it is, and WITH CHECK keeps the row on that agent and tenant; anon
+loses writes.
+
+**AFTER readback** (file lines 36–42).
+- **Positive:** four policies; an agent writes their own profile; the D-ID cron and rehost sweep (service client) still write.
+- **Negative:** anon UPDATE false; agent B's `PATCH` of agent A's profile returns `[]` and a `POST` naming agent A is refused
+  42501; a vendor seat's `GET` returns `[]`.
+
+**Rollback** (file lines 43–54): drops the four policies and re-creates `avp_brokerage` FOR ALL with the exact text; anon grant back.
+
+**Risk.** 16 write sites; 6 service client; 10 session client. Own-profile writers keep working (`app/actions/agent-settings.ts`
+`updateAgentSettings`, `app/api/agent/update-video-profile/route.ts`). Newly refused for anyone but that agent (below).
+
+**Code waiting on this packet (session-client writers it newly refuses):**
+
+| File | Exported function | Read or write | What it does after the packet | What must change |
+|---|---|---|---|---|
+| `app/api/elevenlabs/voice-clone/route.ts` | `POST` | write | the update by request-supplied profile id (line 302) matches 0 rows for another agent's profile | lane 159F4 is binding it to the caller's own profile in code |
+| `app/actions/video-voice.ts` | `createVoiceProfile` | write | a caller-supplied `agentId` that is not the caller (lines 195, 211) is refused | bind to the caller's own agent, or say in words why a broker acts for an agent; count the rows |
+| `app/actions/video-voice.ts` | `updateVoiceProfileSamples` | write | another agent's profile (line 284) matches 0 rows | the same |
+| `app/actions/video-voice.ts` | `setDefaultVoiceProfile` | write | another agent's profiles (lines 360, 366) match 0 rows | the same |
+| `app/actions/video-voice.ts` | `startVoiceCloneTraining` | write | another agent's profile (line 473) matches 0 rows | the same |
+
+**Owner one-liner.** Anyone in the brokerage can replace an agent's cloned voice, and the system then speaks as that agent in that
+voice. This packet stops that. Until you run it, an agent's voice is only as safe as the screen.
+
+## Owner question — every agent reads every listing's private terms (lane 159B2, R2E-04; no packet drafted)
+
+LIVE READ 2026-12-07T21:25:32Z (`pg_policies` on `listings`, 15 policies; 3 rows in `listings`):
+- `agent_read_own_listings` (SELECT) is `user_type = 'agent' AND brokerage_id = <the caller's tenant>` — despite its name, every
+  agent reads EVERY listing of the tenant, `commission_rate`, `seller_walkaway_price` and `showing_instructions` included.
+- `broker_read_brokerage_listings`, `broker_update_brokerage_listings`, `broker_delete_brokerage_listings`: broker and
+  broker_owner read, change and delete every listing of the tenant, across offices (OC-2).
+- `tc_read_brokerage_listings`: a TC reads tenant-wide (OC-5 says assigned deals only). `compliance_read_brokerage_listings`:
+  tenant-wide read (OC-4 read-only — consistent). `team_leader_read_team_listings`: led team only (correct).
+- `agent_update_own_listings` / `agent_delete_own_listings` are truly own (`agent_id = the caller's agents.id`).
+
+**What a fix would cost, and what it would break.**
+1. *A column-safe view.* Leave row reach as it is (agents of a tenant do need to see each other's listings for showings and
+   co-op), but stop selecting the three private columns from the table: a `listings_public` view without them, and REVOKE SELECT
+   on those three columns from `authenticated` (with the table SELECT replaced by a column list). Cost: every session-client
+   reader that selects `*` or those columns must move to the view or the service client — the listings table has many readers
+   (not counted here; a lane must census them first). Breaks: any screen that shows an agent their OWN walk-away price through a
+   session `select("*")` until it reads it on the service client after an ownership check.
+2. *A policy by assignment and office.* Agent reads own listings + listings marked shareable; broker by office; TC by assigned
+   deal. Cost: there is no office anchor on `listings` in the database (R-7: 0 policies name a location), so the office half needs
+   a column and a backfill first. Breaks: the agent-side "all brokerage listings" lists, buyer-side showing booking on a
+   colleague's listing, and the broker's cross-office view — each needs a ruling.
+Recommendation: rule first whether agents may see colleagues' listings at all (product), then option 1 for the three private
+columns (small, does not change who sees which listing). Nothing is drafted blind.
