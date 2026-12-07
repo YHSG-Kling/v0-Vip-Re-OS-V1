@@ -1272,6 +1272,7 @@
     "test:wave159-a0": "tsx scripts/wave159-a0-guard.ts",
     "test:wave159-b": "tsx scripts/wave159-b-guard.ts",
     "test:wave159-c": "tsx scripts/wave159-c-guard.ts",
+    "test:wave159-c-mail-notes": "tsx scripts/wave159-c-mail-notes-guard.ts",
     "test:wave159-e1": "tsx scripts/wave159-e1-guard.ts",
     "test:wave159-e2": "tsx scripts/wave159-e2-guard.ts",
     "test:wave159-h": "tsx scripts/wave159-h-guard.ts",

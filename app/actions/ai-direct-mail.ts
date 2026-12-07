@@ -47,6 +47,7 @@ import {
 import { createDirectMailCampaign as fileDirectMailCampaign } from "@/lib/kernel/marketing"
 import type { CampaignPieceType } from "@/lib/direct-mail/piece-type"
 import { requireCallerTenant } from "@/lib/auth/require-caller"
+import { CAMPAIGN_NOTES_SCHEMA, buildCampaignNotesBrief, readCampaignNotesRequest, wordOnlyCampaignNotes } from "@/lib/direct-mail/campaign-notes"
 
 /**
  * WHO THE MODEL SPEND IS BILLED TO — from the SESSION, never from the request.
@@ -88,20 +89,10 @@ export type DirectMailPieceType = CampaignPieceType
 // and print fulfillment integration
 // ============================================
 
-interface MailPiece {
-  type: "postcard_4x6" | "postcard_6x9" | "letter" | "brochure" | "flyer"
-  size: string
-  sides: 1 | 2
-  finish: "matte" | "gloss" | "uncoated"
-}
-
-const MAIL_TYPES: Record<string, MailPiece> = {
-  postcard_4x6: { type: "postcard_4x6", size: "4x6", sides: 2, finish: "gloss" },
-  postcard_6x9: { type: "postcard_6x9", size: "6x9", sides: 2, finish: "gloss" },
-  letter: { type: "letter", size: "8.5x11", sides: 1, finish: "uncoated" },
-  brochure: { type: "brochure", size: "8.5x11", sides: 2, finish: "gloss" },
-  flyer: { type: "flyer", size: "8.5x11", sides: 1, finish: "matte" },
-}
+// TOMBSTONE (wave 159, lane 159C, the mail-notes follow-up): `MailPiece` / `MAIL_TYPES` — a size / sides / finish table for five print
+// pieces — stood here. Its one reader was a local in the ROI predictor (section 4 below) that nothing read; with the predictor
+// gone the table had no reader at all. The print formats a campaign can mail as, and their layouts, are the one format router:
+// lib/direct-mail/mail-piece-rules.ts MAIL_FORMAT_LABELS at :26 and MAIL_LAYOUT_LIBRARY at :87.
 
 const TEMPLATE_TYPES = [
   "just_listed",
@@ -411,90 +402,75 @@ Recommend targeting strategy with reasoning.`,
 }
 
 // ============================================
-// 4. AI ROI PREDICTOR
+// 4. AI CAMPAIGN NOTES — words only
 // ============================================
+/**
+ * A model's notes on a planned mailing, IN WORDS (wave 159, lane 159C, the mail-notes follow-up — owner: "a figure nobody entered is no figure").
+ *
+ * TOMBSTONE — the ROI predictor that stood here is DELETED. It
+ *   · gated on `mayUseFeature(params.agentId, …)` — an entitlement asked about whoever the REQUEST named, so a caller passed
+ *     the gate by naming a seat whose plan allowed direct mail (§4: the seat and the tenant are the session's);
+ *   · priced the send from per-piece print, postage and data constants nobody entered, and returned that total as `costs`;
+ *   · took an `avgHomeValue` that its one caller hard-coded;
+ *   · handed the model "industry benchmarks" for response, lead-to-appointment and appointment-to-close, and asked it for
+ *     estimatedResponseRate, estimatedLeads, estimatedAppointments, estimatedClosings, estimatedGCI, roi and breakEvenPoint
+ *     as numbers — so every dollar, count and rate the dialog showed from here was the model's invention.
+ * Survivors: the send cost and the response rate are read by lib/direct-mail/return-preview.ts mailReturnPreview at :51 (the
+ * cost the agent entered; the agent's own recorded rate, or none). What a model may still say is lib/direct-mail/campaign-notes.ts:
+ * readCampaignNotesRequest at :55, buildCampaignNotesBrief at :70, CAMPAIGN_NOTES_SCHEMA at :32, wordOnlyCampaignNotes at :104.
+ *
+ * THE NAME IS KEPT ON PURPOSE. `aiPredictCampaignROI`, the ledger action `direct_mail.roi_forecast.generate` and the routing
+ * key `direct_mail_roi_forecast` are identifiers other registries key on (scripts/seat-gate-census-ledger.json,
+ * scripts/orphan-export-baseline.json, scripts/ledger-receipts-transaction1-guard.ts, lib/ai/models.ts AI_TASK_ROUTING), and a
+ * metering key that changes mid-month splits one feature's spend across two names. None of the three is shown to a person.
+ *
+ * NO IDENTITY ARGUMENT. `agentId` and `brokerageId` are gone from the signature rather than accepted and ignored: an
+ * identity-shaped argument the body does not read invites the next person to "finish wiring it up" (see
+ * aiAnalyzeCampaignPerformance below, which records the same decision).
+ */
 export async function aiPredictCampaignROI(params: {
-  agentId: string
-  brokerageId: string
-  mailType: string
+  /** The piece the agent chose (the campaign's piece_type vocabulary). */
+  pieceType: string
+  /** The piece count the agent chose. */
   quantity: number
+  /** The audience the agent chose (the dialog's option value). */
   targetSegment: string
-  avgHomeValue: number
 }) {
   try {
-    if (!isValidUUID(params.agentId)) {
-      return { success: false, error: "Invalid agent ID" }
-    }
+    // WHO IS ASKING — the session, and nothing in the request (§4).
+    const ctx = await getAgentContext()
+    if (!ctx.isAuthenticated || !ctx.userId) return { success: false, error: "Not signed in" }
+    if (!ctx.brokerageId) return { success: false, error: "No brokerage on your account" }
 
-    // ── Kernel Gate: canAccessFeature ──
-    const access = await mayUseFeature(params.agentId, "direct_mail")
+    const read = readCampaignNotesRequest(params)
+    if (!read.ok) return { success: false, error: read.error }
+    const request = read.request
+
+    // ── Kernel Gate: the entitlement, asked about the SESSION's seat in the SESSION's tenant — the same tenant the spend below is booked to ──
+    const access = await mayUseFeature(ctx.userId, "direct_mail", { brokerageId: ctx.brokerageId })
     if (!access.allowed) {
       return { success: false, error: access.reason ?? "Direct mail feature not available" }
     }
 
-    const mailPiece = MAIL_TYPES[params.mailType] || MAIL_TYPES.postcard_4x6
-
-    // Cost estimation
-    const printCost = params.quantity * (params.mailType.includes("postcard") ? 0.35 : 0.75)
-    const postageCost = params.quantity * (params.mailType.includes("postcard") ? 0.44 : 0.66)
-    const dataCost = params.quantity * 0.05
-    const totalCost = printCost + postageCost + dataCost
-
-    const spendActor = await ledgerActorForSpend()
-    // WAVE 155 (155R3): ledgerActorForSpend's own contract — "no session, no gate, no call" — was not enforced here: a signed-out
-    // caller got the model call booked to nobody. Refused BEFORE the model runs.
-    if (!spendActor.brokerageId) return { success: false, error: "Unauthorized" }
+    const sessionUserId = ctx.userId, sessionBrokerageId = ctx.brokerageId
     const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
     const { resultFamily } = await import("@/lib/kernel/action-ledger")
-    return resultFamily(await ledgerSessionAction({ brokerageId: spendActor.brokerageId, action: "direct_mail.roi_forecast.generate", actor: { type: "user", userId: spendActor.userId ?? null }, subject: { type: "ai_tool_usage", ref: "direct_mail_roi_forecast" }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { quantity: params.quantity, mail_type: params.mailType } }, async () => {
-    const { object: prediction } = await generateObjectRouted({
-      ...spendActor,
+    return resultFamily(await ledgerSessionAction({ brokerageId: sessionBrokerageId, action: "direct_mail.roi_forecast.generate", actor: { type: "user", userId: sessionUserId }, subject: { type: "ai_tool_usage", ref: "direct_mail_roi_forecast" }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { quantity: request.quantity, mail_type: request.pieceType } }, async () => {
+    const brief = buildCampaignNotesBrief(request)
+    const { object } = await generateObjectRouted({
+      userId: sessionUserId,
+      brokerageId: sessionBrokerageId,
       feature: "direct_mail_roi_forecast",
-      schema: z.object({
-        estimatedResponseRate: z.number(),
-        estimatedLeads: z.number(),
-        estimatedAppointments: z.number(),
-        estimatedClosings: z.number(),
-        estimatedGCI: z.number(),
-        roi: z.number(),
-        breakEvenPoint: z.number(),
-        confidenceLevel: z.enum(["high", "medium", "low"]),
-        assumptions: z.array(z.string()),
-        riskFactors: z.array(z.string()),
-        recommendations: z.array(z.string()),
-      }),
-      prompt: `Predict ROI for direct mail campaign.
-
-Campaign Details:
-- Mail Type: ${params.mailType}
-- Quantity: ${params.quantity}
-- Target: ${params.targetSegment}
-- Avg Home Value: $${params.avgHomeValue.toLocaleString()}
-- Total Cost: $${totalCost.toFixed(2)}
-
-Industry benchmarks:
-- Direct mail response rate: 0.5-2%
-- Lead to appointment: 20-30%
-- Appointment to close: 10-20%
-- Commission: NOT SUPPLIED — do not assume a commission rate; express revenue per closing as "your commission on a $${params.avgHomeValue.toLocaleString()} sale" (wave 157, D02)
-
-Calculate expected outcomes and ROI.`,
+      schema: CAMPAIGN_NOTES_SCHEMA,
+      system: brief.system,
+      prompt: brief.prompt,
     })
 
-    return {
-      success: true,
-      prediction,
-      costs: {
-        print: printCost,
-        postage: postageCost,
-        data: dataCost,
-        total: totalCost,
-        perPiece: totalCost / params.quantity,
-      },
-    }
+    // Only the three lists are read, and each point passes the figure filter: a number the model adds anyway is never returned.
+    return { success: true, notes: wordOnlyCampaignNotes(object, request) }
     }))
   } catch (error) {
-    console.error("[AI Direct Mail] ROI prediction error:", error)
+    console.error("[AI Direct Mail] Campaign notes error:", error)
     return handleError(error, "aiPredictCampaignROI")
   }
 }
