@@ -72,7 +72,7 @@ import "server-only"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { createServiceClient } from "@/lib/supabase/service"
 import { isLeadInLiveDeal } from "./deal-suppression"
-import { hasUsableIdentifier, isCreationEnrichmentTrigger } from "./identifier-guard"
+import { hasUsableIdentifier, readEnrichmentPurchaseHistory, enrichmentRepurchaseRefusal } from "./identifier-guard"
 import { leadEnrichmentIsFresh, leadHasEnrichmentEvidence } from "./lead-freshness"
 // Wave 142 (lane 142D): the inline drain dispatch — pure, the drain itself is imported lazily inside it.
 import { dispatchInlineEnrichmentDrain, type InlineEnrichmentDrain, type InlineDrainDispatch } from "./inline-drain"
@@ -171,6 +171,9 @@ export async function queueLeadEnrichment(params: {
    *  path actually performs. */
   enrichmentType?: string
   freshnessDays?: number
+  /** WAVE 159 (R-06): the users.id of the seat that asked, for `manual_request` ONLY. Without it a manual request is
+   *  treated as automatic and may not re-buy a subject already purchased. The session door gates and ledgers it. */
+  requestedByUserId?: string | null
   supabase?: SupabaseClient<any, any, any>
   /** Wave 142 (lane 142D): the INLINE drain seam — see lib/enrichment/inline-drain.ts (omitted = app-runtime default; false = cron only). */
   inlineDrain?: InlineEnrichmentDrain | false
@@ -220,36 +223,18 @@ export async function queueLeadEnrichment(params: {
       return { queued: false, reason: "live_deal", error: verdict.error }
     }
 
-    const { data: existing, error: existingError } = await supabase
-      .from("lead_enrichment_queue")
-      .select("id")
-      .eq("brokerage_id", brokerageId)
-      .eq("lead_id", leadId)
-      .in("status", ["pending", "processing"])
-      .limit(1)
-      .maybeSingle()
-
-    // A refused read must not be mistaken for "nothing pending" — that inversion
-    // is what turns an idempotency guard into a double-charge.
-    if (existingError) return { queued: false, reason: "error", error: existingError.message }
-    if (existing?.id) return { queued: false, reason: "already_queued" }
-
-    // WAVE 159 (lane 159T, OC-18/19) — ENRICHED ONCE, the lead half of the rule in
-    // contact-enrichment-core.ts queueContactEnrichment (one trigger list: identifier-guard.ts
-    // isCreationEnrichmentTrigger). A creation trigger never buys a second time for the same lead in the
-    // same tenant; a refused read fails closed.
-    if (isCreationEnrichmentTrigger(params.triggerType)) {
-      const { data: bought, error: boughtError } = await supabase
-        .from("lead_enrichment_queue")
-        .select("id")
-        .eq("brokerage_id", brokerageId)
-        .eq("lead_id", leadId)
-        .eq("status", "completed")
-        .limit(1)
-        .maybeSingle()
-      if (boughtError) return { queued: false, reason: "error", error: `enriched-once check: ${boughtError.message}` }
-      if (bought?.id) return { queued: false, reason: "already_enriched" }
-    }
+    // WAVE 159 (lane 159T, R-06) — ONE history read answers both "already in flight" and "already BOUGHT", on
+    // COST evidence (identifier-guard.ts readEnrichmentPurchaseHistory / enrichmentRepurchaseRefusal). It replaces
+    // the pending/processing probe and the `status = 'completed'` probe, which let a CHARGED no-match (left
+    // `pending`/`failed` by the drain) be re-bought by a replay or by the net. A refused read must not be mistaken
+    // for "nothing bought" — it fails CLOSED.
+    const history = await readEnrichmentPurchaseHistory(supabase, {
+      brokerageId, column: "lead_id", subjectId: leadId, enrichmentType: params.enrichmentType ?? "skip_trace",
+    })
+    const refusal = enrichmentRepurchaseRefusal(history, {
+      triggerType: params.triggerType, requestedByUserId: params.requestedByUserId,
+    })
+    if (refusal) return { queued: false, reason: refusal.reason, error: refusal.error }
 
     // ── BACKLOG CAP ────────────────────────────────────────────────────────────
     // Counted over `lead_id`-bearing rows only, so a lead surge cannot be masked

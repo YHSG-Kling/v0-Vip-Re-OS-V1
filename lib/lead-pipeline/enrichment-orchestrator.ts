@@ -1486,12 +1486,27 @@ export async function processEnrichmentQueue(
             errorMessage: batchDataFallbackErrorMessage!,
           })
         }
-        const { nextRetry, isFinal, status } = enrichmentRetryOutcome(entry.retry_count, entry.max_retries ?? MAX_RETRIES, step7Fault)
+        // WAVE 159 (lane 159T, R-06) — A CHARGED NO-MATCH IS NOT RETRIED AUTOMATICALLY, AND ITS CHARGE IS RECORDED.
+        // `cost` is the PeopleData leg only; the Versium / reverse / BatchData legs above add to
+        // batchDataFallbackCost. The row recorded `cost` alone, so a no-match bought from a paid contact leg read
+        // $0 here and the queue writers (identifier-guard.ts enrichmentRepurchaseRefusal, which judges a purchase by
+        // `enrichment_cost > 0`) could not see it had been bought. The row now carries the WHOLE charge. And a no-match
+        // that COST money is terminal on this attempt: the same identifiers asked of the same providers again buys the
+        // same answer again, so each automatic retry would be a fresh charge for nothing. Only a $0 no-match (the
+        // free lane, or a paid leg that was not configured / did not charge) keeps the MAX_RETRIES ladder — its retry
+        // costs $0 unless a paid leg is configured by then, and that first paid answer then terminalizes the row.
+        // A person may still re-buy on purpose: manual_request with a named, commerce-tier requester.
+        const chargedTotal = cost + batchDataFallbackCost
+        const charged = chargedTotal > 0
+        const ladder = enrichmentRetryOutcome(entry.retry_count, entry.max_retries ?? MAX_RETRIES, step7Fault)
+        const { nextRetry, isFinal, status } = charged
+          ? { nextRetry: (entry.retry_count ?? 0) + 1, isFinal: true, status: 'failed' as const }
+          : ladder
         const { error: noMatchMarkErr } = await supabase
           .from('lead_enrichment_queue')
           .update({
             retry_count: nextRetry,
-            enrichment_cost: cost,
+            enrichment_cost: chargedTotal,
             status,
             // The free lane may still have answered its own (place-keyed) questions
             // on this row. Recording that here is NOT a claim the person lookup
@@ -1501,7 +1516,8 @@ export async function processEnrichmentQueue(
               person_enrichment: 'no_match',
               free_osint: free ? freeLaneProfileBlock(free) : null,
             },
-            error_message: `No match found (owner-contact route ${route.providers.join(' → ') || 'none'}: ${route.reason})`
+            error_message: (charged ? `Charged no-match ($${chargedTotal.toFixed(2)}) — not retried automatically. ` : '')
+              + `No match found (owner-contact route ${route.providers.join(' → ') || 'none'}: ${route.reason})`
               + (free ? ` — ${describeFreeLane(free)}` : ''),
           })
           .eq('id', entry.id)
@@ -1513,8 +1529,10 @@ export async function processEnrichmentQueue(
             brokerage_id: brokerageId,
             workflow_name: 'enrichment_processor',
             lead_id: entityType === 'lead' ? entityId : null,
-            error_message: 'No match found in PeopleData after max retries',
-            context_json: JSON.stringify({ entityType, entityId, queueEntryId: entry.id, reason: 'no_match' }),
+            error_message: charged
+              ? 'Charged no-match — terminal on first paid attempt, not retried automatically'
+              : 'No match found in PeopleData after max retries',
+            context_json: JSON.stringify({ entityType, entityId, queueEntryId: entry.id, reason: charged ? 'charged_no_match' : 'no_match', charged_usd: chargedTotal }),
             status: 'open',
             severity: 'low',
           }), { table: 'automation_errors', flow: 'enrichment_final_retry_escalation', brokerageId, reason: 'ops escalation row; the queue row already carries the terminal status and message' })

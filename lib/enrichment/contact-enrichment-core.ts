@@ -65,7 +65,7 @@ import { mergeLifeEvents } from "@/lib/enrichment/life-event-vocabulary"
 import { validateEmail, validatePhone } from "@/lib/contact-validation"
 import { trackVendorUsageService } from "@/lib/vendor-governance/track-vendor-usage"
 import { isContactInLiveDeal, contactsInLiveDeals } from "./deal-suppression"
-import { hasUsableIdentifier, contactPointsToBuy, isCreationEnrichmentTrigger } from "./identifier-guard"
+import { hasUsableIdentifier, contactPointsToBuy, readEnrichmentPurchaseHistory, enrichmentRepurchaseRefusal } from "./identifier-guard"
 // Wave 142 (lane 142D): the inline drain dispatch — pure, the drain itself is imported lazily inside it.
 import { dispatchInlineEnrichmentDrain, type InlineEnrichmentDrain, type InlineDrainDispatch } from "./inline-drain"
 
@@ -218,6 +218,8 @@ export async function queueContactEnrichment(params: {
   enrichmentType?: string
   /** Skip if the contact was enriched within this many days. */
   freshnessDays?: number
+  /** WAVE 159 (R-06): the users.id of the seat that asked, for `manual_request` ONLY — see queueLeadEnrichment. */
+  requestedByUserId?: string | null
   supabase?: SupabaseClient<any, any, any>
   /**
    * Wave 142 (lane 142D): the INLINE drain for the row just written (lib/enrichment/inline-drain.ts) —
@@ -277,38 +279,20 @@ export async function queueContactEnrichment(params: {
     return { queued: false, reason: "live_deal", error: verdict.error }
   }
 
-  const { data: existing, error: existingError } = await supabase
-    .from("lead_enrichment_queue")
-    .select("id")
-    .eq("brokerage_id", brokerageId)
-    .eq("contact_id", contactId)
-    .in("status", ["pending", "processing"])
-    .limit(1)
-    .maybeSingle()
-
-  // A refused read must not be mistaken for "nothing pending" — that inversion
-  // is what turns an idempotency guard into a double-charge.
-  if (existingError) return { queued: false, reason: "error", error: existingError.message }
-  if (existing?.id) return { queued: false, reason: "already_queued" }
-
-  // WAVE 159 (lane 159T, OC-18/19) — ENRICHED ONCE. A CREATION trigger (a form, a landing page, a chat, an
-  // integration, an import, a promotion) buys enrichment for a person ONCE. The guards above stop a second
-  // purchase only while the first is pending or inside the freshness window; a duplicate website submission
-  // or a webhook replay eight days later re-bought it. A COMPLETED row for this contact in this tenant now
-  // refuses the creation path for good; the deliberate REFRESH triggers (deal_ended, idle_hands,
-  // consent_recovery, manual_request) keep the freshness rule. A refused read fails closed (§3).
-  if (isCreationEnrichmentTrigger(params.triggerType)) {
-    const { data: bought, error: boughtError } = await supabase
-      .from("lead_enrichment_queue")
-      .select("id")
-      .eq("brokerage_id", brokerageId)
-      .eq("contact_id", contactId)
-      .eq("status", "completed")
-      .limit(1)
-      .maybeSingle()
-    if (boughtError) return { queued: false, reason: "error", error: `enriched-once check: ${boughtError.message}` }
-    if (bought?.id) return { queued: false, reason: "already_enriched" }
-  }
+  // WAVE 159 (lane 159T, OC-18/19, R-06) — ENRICHED ONCE, on COST evidence. ONE history read answers both "already
+  // in flight" and "already BOUGHT" (identifier-guard.ts readEnrichmentPurchaseHistory / enrichmentRepurchaseRefusal,
+  // the same rule queueLeadEnrichment applies). A creation trigger (a form, a landing page, a chat, an integration,
+  // an import, a promotion) never re-buys a person whose history holds a CHARGED row — whatever its status, so a
+  // paid no-match left `pending`/`failed` by the drain counts — or a completed one; any other automatic trigger is
+  // refused inside ENRICHMENT_REPURCHASE_WINDOW_DAYS; only a named manual_request may re-buy. A refused read fails
+  // CLOSED (§3).
+  const history = await readEnrichmentPurchaseHistory(supabase, {
+    brokerageId, column: "contact_id", subjectId: contactId, enrichmentType: params.enrichmentType ?? "skip_trace",
+  })
+  const refusal = enrichmentRepurchaseRefusal(history, {
+    triggerType: params.triggerType, requestedByUserId: params.requestedByUserId,
+  })
+  if (refusal) return { queued: false, reason: refusal.reason, error: refusal.error }
 
   // ── BACKLOG CAP — the bound on a list/bulk import ──────────────────────────
   // Counted over `contact_id`-bearing rows only, so a 5,000-row import cannot be

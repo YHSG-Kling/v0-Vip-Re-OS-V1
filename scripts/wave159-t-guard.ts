@@ -18,6 +18,13 @@
  * app/actions/contact-enrichment.ts imports the enrichment core, it gets a counter that records every purchase it would make.
  * No live database, no row security, no CHECK, no FK. No clock-derived or random fixture: every id and timestamp is fixed.
  *
+ * R-06 FOLLOW-UP: T20 / T20-E / T21 drive the REAL DRAIN (lib/lead-pipeline/enrichment-orchestrator.ts processEnrichmentQueue),
+ * the real handleLeadCaptured and the real processKernelEvent → reactor. The paid contact-point leg (Versium, runVersiumContactLeg
+ * in lib/ai-isa/property-lookup-rail.ts) is a COUNTED simulation answering a charged no-match / a $0 no-match / a charged match;
+ * PeopleData, BatchData, the reverse trace, the gateway and fetch are counted and never reached. The queue writers are wrapped to
+ * COUNT entry points. Every queue status the writers judge was written by the drain; none is hand-set. The drain itself stamps
+ * real `now` times, so T20-C ages them to step past freshness.
+ *
  * Run:          NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-t-guard.ts
  * Red at base:  W159T_ROOT=<pre-wave tree> NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-t-guard.ts
  */
@@ -49,7 +56,8 @@ const threw = (r: unknown): string | null => (r && typeof r === "object" && "__t
 
 // ── seams (installed BEFORE any product module loads) ───────────────────────────────────────────────────────────────────────
 const G = globalThis as any
-G.__T = { mem: null as MemClient | null, ctx: null as any, events: [] as any[], budgetAllowed: true, sends: 0, purchases: [] as any[] }
+G.__T = { mem: null as MemClient | null, ctx: null as any, events: [] as any[], budgetAllowed: true, sends: 0, purchases: [] as any[],
+  providerCalls: [] as any[], versiumAnswer: "no_match_charged" as "no_match_charged" | "no_match_free" | "match", versiumCost: 0.05, meter: [] as any[], queueCalls: [] as any[], fetches: [] as string[] }
 const S = "globalThis.__T"
 const STUBS: Record<string, string> = {
   "server-only": "export {}",
@@ -72,15 +80,46 @@ function aliasPath(rel: string): string | null {
   for (const c of [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`, `${rel}/index.tsx`]) { const p = join(ROOT, c); if (existsSync(p) && !statSync(p).isDirectory()) return p }
   return null
 }
+// R-06 (follow-up): the REAL drain (lib/lead-pipeline/enrichment-orchestrator.ts processEnrichmentQueue) is driven, with its paid
+// legs SIMULATED and COUNTED. OVERRIDES keep every real export of the module (`export *`) and replace only the named ones —
+// keyed on the resolved REAL file, the 156G pattern. The contact-point leg is the ACTIVE paid provider (Versium); its answer is
+// set per case: a CHARGED no-match, a $0 no-match (leg not configured), or a charged match. The two queue writers are wrapped
+// to COUNT entry points (every call reaches the real writer). No provider is reached: fetch itself is a counted refusal.
+const realUrl = (p: string) => pathToFileURL(join(ROOT, p)).href
+const OVERRIDE: Record<string, string> = {
+  "lib/ai-isa/property-lookup-rail.ts": `export function licensedContactRoute(r){ return { ...r, providers: ['versium'], reason: 'fixture: the active paid provider only' } }
+export async function runVersiumContactLeg(p){ const t = ${S}; const a = t.versiumAnswer; const cost = a === 'no_match_free' ? 0 : t.versiumCost
+  t.providerCalls.push({ provider: 'versium', ref: p?.metadata?.entityId ?? null, cost, answer: a })
+  if (a === 'match') return { answered: true, phones: [], emails: ['found.' + String(p?.metadata?.entityId ?? 'x').slice(-4) + '@example.test'], cost, demographicsProfile: null, fieldProvenance: {}, skipped: null }
+  return { answered: false, phones: [], emails: [], cost, demographicsProfile: null, fieldProvenance: {}, skipped: a === 'no_match_free' ? 'fixture: leg not configured (no charge)' : null } }`,
+  "lib/external/peopledata-client.ts": `export async function skipTraceWithPeopleData(p){ ${S}.providerCalls.push({ provider: 'peopledata', cost: 0 }); return { data: null, cost: 0 } }`,
+  "lib/external/batchdata-client.ts": `export async function skipTraceBatchDataV3Batch(rows){ ${S}.providerCalls.push({ provider: 'batchdata', cost: 0 }); return { matches: [], cost: 0 } }`,
+  "lib/enrichment/reverse-skip-trace.ts": `export async function reverseSkipTracePerson(p){ ${S}.providerCalls.push({ provider: 'batchdata_reverse', cost: 0 }); return { status: 'no_match', provider: null, phones: [], emails: [], person: null, costUsd: 0, reason: 'fixture' } }`,
+  "lib/external/osint-free.ts": "export async function runFreeOsintLane(){ return { lane: 'osint_free', cost: 0, reachable: true, answered: [], facts: { lat: null, lng: null, areaMedianHomeValueZip: null }, connectors: [], unavailable: [] } }",
+  "lib/agentic-os/connector-gateway.ts": `export async function callConnector(req){ ${S}.providerCalls.push({ provider: 'gateway:' + req?.connector, cost: 0 }); return { ok: false, status: 503, data: null, error: 'fixture: no provider' } }; export async function loadProviderHealth(){ return { state: 'healthy', routeAround: false, reason: 'fixture' } }`,
+  "lib/vendor-governance/meter-vendor.ts": `export async function meterVendorSpend(m){ ${S}.meter.push(m); return true }`,
+  "lib/vendor-governance/usage-logger.ts": `export async function logVendorUsage(e){ return { success: true } }`,
+  "lib/enrichment/lead-enrichment-core.ts": `import * as __real from ${JSON.stringify(realUrl("lib/enrichment/lead-enrichment-core.ts"))}
+export async function queueLeadEnrichment(p){ ${S}.queueCalls.push({ side: 'lead', id: p?.leadId, trigger: p?.triggerType }); return __real.queueLeadEnrichment(p) }`,
+  "lib/enrichment/contact-enrichment-core.ts": `import * as __real from ${JSON.stringify(realUrl("lib/enrichment/contact-enrichment-core.ts"))}
+export async function queueContactEnrichment(p){ ${S}.queueCalls.push({ side: 'contact', id: p?.contactId, trigger: p?.triggerType }); return __real.queueContactEnrichment(p) }`,
+}
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
     if (spec === "@/lib/enrichment/contact-enrichment-core" && String(ctx?.parentURL ?? "").endsWith("/app/actions/contact-enrichment.ts")) return { url: dataUrl(SIM_ENRICH), shortCircuit: true }
     if (spec === "@/lib/providers/dispatch" && String(ctx?.parentURL ?? "").endsWith("/app/actions/ai-isa/initiate-engagement.ts")) return { url: dataUrl(SIM_DISPATCH), shortCircuit: true }
     if (STUBS[spec] !== undefined) return { url: dataUrl(STUBS[spec]), shortCircuit: true }
     const a = spec.startsWith("@/") ? aliasPath(spec.slice(2)) : null
-    return a ? { url: pathToFileURL(a).href, shortCircuit: true } : next(spec, ctx)
+    const r = a ? { url: pathToFileURL(a).href, shortCircuit: true } : next(spec, ctx)
+    if (String(ctx?.parentURL ?? "").startsWith("data:")) return r
+    const path = String(r?.url ?? "").split("?")[0]
+    const ov = Object.keys(OVERRIDE).find((k) => path === realUrl(k))
+    if (ov) return { url: dataUrl(`export * from ${JSON.stringify(realUrl(ov))}; ${OVERRIDE[ov]}`), shortCircuit: true }
+    return r
   },
 })
+// No provider is ever reached: any network call is counted and refused.
+globalThis.fetch = (async (u: unknown) => { G.__T.fetches.push(String(u)); throw new Error("fixture: network refused in the guard") }) as typeof fetch
 const load = async (p: string): Promise<any> => { try { return await import(pathToFileURL(join(ROOT, p)).href) } catch (e) { return { __err: String(e).slice(0, 400) } } }
 
 // ── the world: 2 tenants (fixed uuid-shaped ids) ───────────────────────────────────────────────────────────────────────────
@@ -113,7 +152,13 @@ function world(extra: Record<string, Row[]> = {}, refuse?: Record<string, string
   }, { uuidIds: true, stampCreatedAt: true, ...(refuse ? { refuse } : {}) })
 }
 const rows = (t: string) => ((G.__T.mem as MemClient).tables[t] ?? []) as any[]
-const fresh = (extra: Record<string, Row[]> = {}, refuse?: Record<string, string>) => { G.__T.mem = world(extra, refuse); G.__T.events = []; G.__T.sends = 0; G.__T.purchases = []; G.__T.budgetAllowed = true; G.__T.ctx = null }
+const fresh = (extra: Record<string, Row[]> = {}, refuse?: Record<string, string>) => { G.__T.mem = world(extra, refuse); G.__T.events = []; G.__T.sends = 0; G.__T.purchases = []; G.__T.budgetAllowed = true; G.__T.ctx = null; G.__T.providerCalls = []; G.__T.meter = []; G.__T.queueCalls = []; G.__T.fetches = []; G.__T.versiumAnswer = "no_match_charged" }
+// R-06: a lead the paid contact-point leg is ASKED about — a name and a phone, no email (a lead buys an email only).
+const L_N1 = id("d", 11), L_N2 = id("d", 12), L_N3 = id("d", 13), L_E1 = id("d", 14)
+const phoneLead = (lid: string, lifecycle = "unconsented"): Row => ({ id: lid, brokerage_id: BA, first_name: "Robin", last_name: "Vale", email: null, phone: `+1512555${lid.slice(-4)}`, city: "Austin", state: "TX", contact_id: null, agent_id: null, is_active: true, lifecycle_state: lifecycle, created_at: "2026-12-01T11:57:00.000Z", source: "website", last_enriched_at: null, enrichment_profile: {}, enrichment_status: null })
+/** Real money the simulated providers were asked to charge (a $0 call is not a purchase). */
+const purchases = () => (G.__T.providerCalls as any[]).filter((c) => c.cost > 0)
+const daysAgo = (iso: string | null | undefined, d: number) => new Date(new Date(iso ?? Date.now()).getTime() - d * 86_400_000).toISOString()
 const seat = (userId: string, userType: string, brokerageId: string, agentId: string | null = null) => ({ isAuthenticated: true, userId, userType, brokerageId, agentId, isImpersonating: false, impersonatorUserId: null, impersonationMode: null })
 
 async function main() {
@@ -126,7 +171,11 @@ async function main() {
   const enrAct = await load("app/actions/contact-enrichment.ts")
   const stl = await load("lib/ai-isa/speed-to-lead.ts")
   const ini = await load("app/actions/ai-isa/initiate-engagement.ts")
-  for (const [n, m] of Object.entries({ "contact-capture": cap, "contact-enrichment-core": cec, "lead-enrichment-core": lec, "kernel/crm": crm, "actions/contact-enrichment": enrAct, "speed-to-lead": stl, "initiate-engagement": ini })) {
+  const orch = await load("lib/lead-pipeline/enrichment-orchestrator.ts")
+  const lah = await load("lib/kernel/lead-acquisition-handlers.ts")
+  const ne = await load("lib/kernel/notification-engine.ts")
+  const idg = await load("lib/enrichment/identifier-guard.ts")
+  for (const [n, m] of Object.entries({ "contact-capture": cap, "contact-enrichment-core": cec, "lead-enrichment-core": lec, "kernel/crm": crm, "actions/contact-enrichment": enrAct, "speed-to-lead": stl, "initiate-engagement": ini, "enrichment-orchestrator (the real drain)": orch, "lead-acquisition-handlers": lah, "notification-engine": ne })) {
     check(`LOAD ${n} (the real module, from ROOT)`, !m.__err, m.__err)
   }
   const capture = (over: Record<string, unknown>) => quiet(() => cap.captureContact({ brokerageId: BA, agentUserId: U_AG1, source: "website", first_name: "Sam", last_name: "Reed", email: "sam.reed@example.test", phone: null, tcpa_consent: false, ...over } as never, { client: G.__T.mem, effects: { notify: async () => {}, welcome: async () => ({ state: "skipped" }), portalInvite: async () => ({ ok: true }) } } as never))
@@ -260,28 +309,160 @@ async function main() {
     const q = (triggerType: string) => quiet(() => lec.queueLeadEnrichment({ leadId: L_A1, brokerageId: BA, triggerType, supabase: G.__T.mem, inlineDrain: false }))
     const r1 = await q("lead_captured")
     check("T20 POSITIVE — a new lead is queued for enrichment (tenant-scoped row)", (r1 as any)?.queued === true && rows("lead_enrichment_queue").filter((x) => x.lead_id === L_A1 && x.brokerage_id === BA).length === 1, r1)
-    for (const x of rows("lead_enrichment_queue")) x.status = "completed" // the drain bought it (no enrichment stamp landed — a no-match purchase)
-    const r2 = await q("lead_captured")
-    check("T20 NEGATIVE — a REPLAY of the same creation trigger buys nothing twice (already_enriched)", (r2 as any)?.queued === false && (r2 as any)?.reason === "already_enriched" && rows("lead_enrichment_queue").length === 1, { r: r2, rows: rows("lead_enrichment_queue").length })
     G.__T.budgetAllowed = false
     const r3 = await quiet(() => lec.queueLeadEnrichment({ leadId: L_A2, brokerageId: BA, triggerType: "lead_captured", supabase: G.__T.mem, inlineDrain: false }))
     check("T20 the spend ceiling refuses a new purchase over budget (reason budget, no row)", (r3 as any)?.reason === "budget" && !rows("lead_enrichment_queue").some((x) => x.lead_id === L_A2), r3)
   }
 
+  // ── T20 (R-06) · what the REAL DRAIN writes decides "already bought" — every fixture below is produced by the drain ────────
+  // processEnrichmentQueue is driven over the in-memory tenant; the paid contact-point leg (Versium, the active provider) is a
+  // counted simulation answering per case. No status is ever set by hand: the only rows the queue writer judges are the rows the
+  // drain wrote. (Time is moved, once, in T20-C: the drain's own completed_at / last_enriched_at are aged 30 days to step past
+  // the 7-day freshness window — a clock move, not a status.)
+  section("T20 (R-06) — a CHARGED no-match is bought once: the real drain writes the row, the queue writer reads it")
+  const qRow = (lid: string) => rows("lead_enrichment_queue").filter((x) => x.lead_id === lid)
+  const queueLead = (lid: string, triggerType: string, extra: Record<string, unknown> = {}) =>
+    quiet(() => lec.queueLeadEnrichment({ leadId: lid, brokerageId: BA, triggerType, supabase: G.__T.mem, inlineDrain: false, ...extra }))
+  const tick = () => quiet(() => orch.processEnrichmentQueue(BA, { supabase: G.__T.mem }))
+  /** Drains until no row of this lead is pending (at most 6 ticks — MAX_RETRIES is 3). Returns the ticks taken. */
+  const drainUntilSettled = async (lid: string) => { let n = 0; while (n < 6 && qRow(lid).some((x) => x.status === "pending")) { await tick(); n++ } return n }
+  {
+    // ── A · CHARGED NO-MATCH: the provider was paid and found nobody ──────────────────────────────────────────────────────
+    fresh({ leads: [phoneLead(L_N1)] })
+    G.__T.versiumAnswer = "no_match_charged"
+    const a0 = await queueLead(L_N1, "lead_captured")
+    await tick()
+    const afterOne = { ...(qRow(L_N1)[0] ?? {}) }
+    const boughtAfterOne = purchases().length
+    check("T20-A drain: the first tick ASKED the paid provider once and it charged (the simulation is reached)", (a0 as any)?.queued === true && boughtAfterOne === 1, { a0, calls: G.__T.providerCalls })
+    check("T20-A NEGATIVE [pending] — the drain does not leave a CHARGED no-match pending for an automatic retry (terminal 'failed' on the first paid attempt)",
+      afterOne.status === "failed", { status: afterOne.status, retry: afterOne.retry_count, cost: afterOne.enrichment_cost })
+    check("T20-A NEGATIVE [charge recorded] — the row carries the WHOLE charge (the paid contact-point leg, not only PeopleData's $0)",
+      Number(afterOne.enrichment_cost) === G.__T.versiumCost, { cost: afterOne.enrichment_cost })
+    const ticks = await drainUntilSettled(L_N1)
+    check("T20-A NEGATIVE [pending → retries] — later drain ticks buy NOTHING more for this person (one purchase in all)",
+      purchases().length === 1, { purchases: purchases().length, extraTicks: ticks, final: qRow(L_N1).map((x) => `${x.status}:${x.retry_count}:${x.enrichment_cost}`) })
+    const settled = qRow(L_N1)
+    check("T20-A the drain settled the row FAILED (its own terminal state for a no-match)", settled.length === 1 && settled[0].status === "failed", settled.map((x) => x.status))
+    const replay = await queueLead(L_N1, "lead_captured")
+    check("T20-A NEGATIVE [failed] — a REPLAY of the creation trigger after a charged no-match is refused already_enriched (no new row)",
+      (replay as any)?.queued === false && (replay as any)?.reason === "already_enriched" && qRow(L_N1).length === 1, { r: replay, rows: qRow(L_N1).length })
+    const net = await queueLead(L_N1, "lead_net")
+    check("T20-A NEGATIVE [failed] — the nightly NET (lead_net, automatic) does not re-buy it either (inside ENRICHMENT_REPURCHASE_WINDOW_DAYS)",
+      (net as any)?.queued === false && (net as any)?.reason === "already_enriched" && qRow(L_N1).length === 1, { r: net, rows: qRow(L_N1).length })
+    const unnamed = await queueLead(L_N1, "manual_request")
+    check("T20-A NEGATIVE — an ANONYMOUS manual_request (no named requester) is automatic: refused", (unnamed as any)?.queued === false && (unnamed as any)?.reason === "already_enriched", unnamed)
+    await drainUntilSettled(L_N1)
+    check("T20-A after every refused replay the drain has still bought exactly once", purchases().length === 1, purchases().length)
+    const named = await queueLead(L_N1, "manual_request", { requestedByUserId: U_OWN })
+    await drainUntilSettled(L_N1)
+    check("T20-A POSITIVE CONTROL — a NAMED manual_request (the commerce-tier seat, ledgered at the door) MAY re-buy: one more row, one more purchase",
+      (named as any)?.queued === true && qRow(L_N1).length === 2 && purchases().length === 2, { r: named, rows: qRow(L_N1).length, purchases: purchases().length })
+
+    // The REVIEWER'S MUTATION as a positive control: judge the SAME drain-written history by the status label alone (the
+    // first cut: `status = 'completed'`). The verdict flips to "may queue" — so the A-negatives above are red on that code.
+    const failedOnly = settled.map((x) => ({ ...x }))
+    const statusOnly = { kind: "read", live: failedOnly.some((x) => x.status === "pending" || x.status === "processing"), bought: failedOnly.filter((x) => x.status === "completed"), lastBoughtAt: null }
+    const mutated = idg.enrichmentRepurchaseRefusal?.(statusOnly, { triggerType: "lead_captured" })
+    const real = idg.enrichmentRepurchaseRefusal && idg.readEnrichmentPurchaseHistory
+      ? idg.enrichmentRepurchaseRefusal(await idg.readEnrichmentPurchaseHistory({ from: () => ({ select: () => ({ eq: () => ({ eq: async () => ({ data: failedOnly, error: null }) }) }) }) }, { brokerageId: BA, column: "lead_id", subjectId: L_N1, enrichmentType: "skip_trace" }), { triggerType: "lead_captured" })
+      : undefined
+    check("T20-A POSITIVE CONTROL — the reviewer's mutation (bought = status 'completed') reads the drain's charged 'failed' row as NOT bought (would re-buy); cost evidence refuses it",
+      mutated === null && real?.reason === "already_enriched", { mutated, real })
+
+    // ── B · $0 NO-MATCH: no paid leg charged (leg not configured) — the free retry ladder stays ──────────────────────────
+    fresh({ leads: [phoneLead(L_N2)] })
+    G.__T.versiumAnswer = "no_match_free"
+    await queueLead(L_N2, "lead_captured")
+    await tick()
+    const b1 = { ...(qRow(L_N2)[0] ?? {}) }
+    check("T20-B POSITIVE — a $0 no-match keeps the retry ladder (drain wrote pending, retry 1, cost 0, nothing bought)",
+      b1.status === "pending" && b1.retry_count === 1 && Number(b1.enrichment_cost ?? 0) === 0 && purchases().length === 0, { status: b1.status, retry: b1.retry_count, cost: b1.enrichment_cost, purchases: purchases().length })
+    const bReplay = await queueLead(L_N2, "lead_captured")
+    check("T20-B NEGATIVE [pending mid-retry] — a replay while the drain holds the row pending is refused already_queued (no second row) — a PIN, green at base",
+      (bReplay as any)?.queued === false && (bReplay as any)?.reason === "already_queued" && qRow(L_N2).length === 1, bReplay)
+    const bTicks = await drainUntilSettled(L_N2)
+    const bEnd = qRow(L_N2)[0] ?? {}
+    check("T20-B the $0 ladder ends FAILED after MAX_RETRIES and cost $0 in all", bEnd.status === "failed" && purchases().length === 0, { status: bEnd.status, retry: bEnd.retry_count, ticks: bTicks, purchases: purchases().length })
+    const bAfter = await queueLead(L_N2, "lead_net")
+    check("T20-B POSITIVE CONTROL — a FREE (uncharged) failed history does not block the net from asking again (nothing was bought)", (bAfter as any)?.queued === true, bAfter)
+
+    // ── C · CHARGED MATCH: completed ─────────────────────────────────────────────────────────────────────────────────────
+    fresh({ leads: [phoneLead(L_N3)] })
+    G.__T.versiumAnswer = "match"
+    await queueLead(L_N3, "lead_captured")
+    await tick()
+    const c1 = qRow(L_N3)[0] ?? {}
+    check("T20-C drain: a charged MATCH settles completed with its charge recorded", c1.status === "completed" && Number(c1.enrichment_cost) > 0 && purchases().length === 1, { status: c1.status, cost: c1.enrichment_cost, error: c1.error_message })
+    const cReplay = await queueLead(L_N3, "lead_captured")
+    // Inside 7 days the freshness-by-evidence rule refuses first (recently_enriched); either refusal buys nothing.
+    check("T20-C NEGATIVE [completed] — a replay of the creation trigger is refused (no new row) — a PIN, green at base",
+      (cReplay as any)?.queued === false && ["already_enriched", "recently_enriched"].includes((cReplay as any)?.reason) && qRow(L_N3).length === 1, cReplay)
+    // Step past the 7-day freshness window by AGING the drain's own stamps (the clock moves; no status is touched).
+    for (const x of qRow(L_N3)) { x.completed_at = daysAgo(x.completed_at, 30); x.queued_at = daysAgo(x.queued_at, 30) }
+    for (const l of rows("leads").filter((x) => x.id === L_N3)) l.last_enriched_at = daysAgo(l.last_enriched_at, 30)
+    const cNet = await queueLead(L_N3, "lead_net")
+    check("T20-C NEGATIVE [completed] — 30 days on (past freshness), an AUTOMATIC trigger (lead_net) still does not re-buy inside the one window",
+      (cNet as any)?.queued === false && (cNet as any)?.reason === "already_enriched" && qRow(L_N3).length === 1, { r: cNet, rows: qRow(L_N3).length })
+    check("T20-C the window is ONE named constant (identifier-guard.ts ENRICHMENT_REPURCHASE_WINDOW_DAYS)", Number.isInteger(idg.ENRICHMENT_REPURCHASE_WINDOW_DAYS) && idg.ENRICHMENT_REPURCHASE_WINDOW_DAYS > 7, idg.ENRICHMENT_REPURCHASE_WINDOW_DAYS)
+    check("T20-C purchases: exactly one for this person", purchases().length === 1, purchases().length)
+
+    // ── D · an unreadable history FAILS CLOSED ───────────────────────────────────────────────────────────────────────────
+    fresh({ leads: [phoneLead(L_N1)] }, { lead_enrichment_queue: "permission denied (fixture)" })
+    const d = await queueLead(L_N1, "lead_captured")
+    check("T20-D NEGATIVE — an UNREADABLE queue history fails closed: refused 'error', nothing queued, nothing bought", (d as any)?.queued === false && (d as any)?.reason === "error" && purchases().length === 0, d)
+  }
+
+  // ── T20-E (R-06 item 2) · ONE entry point for "a new lead is enriched", driven through the real handler and the real reactor ──
+  section("T20-E (R-06 item 2) — one captured lead: one entry, one row, one purchase; a replay of the event buys nothing")
+  {
+    fresh({ leads: [phoneLead(L_E1, "raw")] })
+    G.__T.versiumAnswer = "no_match_charged"
+    const capOnce = await quiet(() => lah.handleLeadCaptured({ leadId: L_E1, brokerageId: BA }))
+    const entries1 = (G.__T.queueCalls as any[]).filter((c) => c.side === "lead" && c.id === L_E1)
+    check("T20-E NEGATIVE — handleLeadCaptured reaches the queue writer through ONE entry point (the reactor), not two",
+      entries1.length === 1 && entries1[0].trigger === "lead_captured", { threw: threw(capOnce), entries: entries1 })
+    check("T20-E one queue row for the captured lead", qRow(L_E1).length === 1, qRow(L_E1).map((x) => `${x.status}:${x.trigger_type}`))
+    await drainUntilSettled(L_E1)
+    check("T20-E one SIMULATED, COUNTED purchase for the captured lead", purchases().length === 1, G.__T.providerCalls)
+    const capAgain = await quiet(() => lah.handleLeadCaptured({ leadId: L_E1, brokerageId: BA }))
+    await drainUntilSettled(L_E1)
+    check("T20-E NEGATIVE — a REPLAY of the same LEAD_CAPTURED buys nothing (still one row, still one purchase)",
+      qRow(L_E1).length === 1 && purchases().length === 1, { threw: threw(capAgain), rows: qRow(L_E1).map((x) => `${x.status}:${x.enrichment_cost}`), purchases: purchases().length })
+    const led = rows("agent_action_ledger").filter((r) => r.action === "enrichment.lead.enqueue")
+    check("T20-E the surviving entry is the reactor's, under withActionLedger (manager ai_isa receipt)", led.length >= 1, rows("agent_action_ledger").map((r) => r.action))
+    check("T20-E POSITIVE CONTROL — no network was attempted (every provider is the counted simulation)", G.__T.fetches.length === 0, G.__T.fetches.slice(0, 3))
+  }
+
   // ── T21 · a form-created Contact is enriched once; a duplicate submission buys nothing twice ─────────────────────────────
   section("T21 — duplicate website submissions: one Contact, one purchase (owner canary 21)")
   {
+    // R-06: the first submission's row is settled by the REAL DRAIN (a charged no-match from the simulated, counted paid leg) —
+    // never a hand-set status. The capture's notify is the REAL processKernelEvent, so the reactor's CONTACT_CAPTURED branch runs.
     fresh()
-    const sub = () => capture({ source: "website", contact_type: "buyer", email: "dup.sub@example.test", first_name: "Dee", last_name: "Upton" })
+    G.__T.versiumAnswer = "no_match_charged"
+    const sub = () => quiet(() => cap.captureContact({ brokerageId: BA, agentUserId: U_AG1, source: "website", contact_type: "buyer", first_name: "Dee", last_name: "Upton", email: null, phone: "+15125550177", tcpa_consent: false } as never,
+      { client: G.__T.mem, effects: { notify: ne.processKernelEvent, welcome: async () => ({ state: "skipped" }), portalInvite: async () => ({ ok: true }) } } as never))
+    const cRows = (cid: string) => rows("lead_enrichment_queue").filter((x) => x.contact_id === cid)
     const s1 = await sub()
     const cid = (s1 as any)?.contactId
-    check("T21 POSITIVE — the first submission creates the Contact and queues its enrichment", !threw(s1) && rows("lead_enrichment_queue").filter((x) => x.contact_id === cid).length === 1, { threw: threw(s1), q: rows("lead_enrichment_queue").length })
-    for (const x of rows("lead_enrichment_queue")) x.status = "completed"
+    check("T21 POSITIVE — the first submission creates the Contact and queues its enrichment (one row)", !threw(s1) && !!cid && cRows(cid).length === 1, { threw: threw(s1), q: rows("lead_enrichment_queue").map((x) => `${x.contact_id}:${x.trigger_type}`) })
+    const entries = (G.__T.queueCalls as any[]).filter((c) => c.side === "contact" && c.id === cid)
+    console.log(`    note (R-06 item 3): one form submission reached queueContactEnrichment ${entries.length} time(s): ${entries.map((e: any) => e.trigger).join(", ")}`)
+    for (let n = 0; n < 6 && cRows(cid).some((x) => x.status === "pending"); n++) await quiet(() => orch.processEnrichmentQueue(BA, { supabase: G.__T.mem }))
+    const settledC = cRows(cid)
+    check("T21 the REAL drain settled the contact's row (a charged no-match: failed, charge recorded, ONE purchase)",
+      settledC.length === 1 && settledC[0].status === "failed" && Number(settledC[0].enrichment_cost) > 0 && purchases().length === 1,
+      { rows: settledC.map((x) => `${x.status}:${x.retry_count}:${x.enrichment_cost}`), purchases: purchases().length })
     const s2 = await sub()
-    check("T21 the duplicate submission MERGES onto the same Contact", (s2 as any)?.contactId === cid && rows("contacts").filter((c) => c.email === "dup.sub@example.test").length === 1, { threw: threw(s2), r: s2 })
-    check("T21 NEGATIVE — the duplicate submission queues NO second purchase", rows("lead_enrichment_queue").filter((x) => x.contact_id === cid).length === 1, rows("lead_enrichment_queue").map((x) => `${x.contact_id}:${x.status}:${x.trigger_type}`))
-    const refresh = await quiet(() => cec.queueContactEnrichment({ contactId: cid, brokerageId: BA, triggerType: "deal_ended", supabase: G.__T.mem, inlineDrain: false }))
-    check("T21 POSITIVE CONTROL — a deliberate REFRESH trigger (deal_ended) may still queue", (refresh as any)?.queued === true, refresh)
+    check("T21 the duplicate submission MERGES onto the same Contact", (s2 as any)?.contactId === cid && rows("contacts").filter((c) => c.phone === "+15125550177").length === 1, { threw: threw(s2), r: (s2 as any)?.contactId })
+    for (let n = 0; n < 6 && cRows(cid).some((x) => x.status === "pending"); n++) await quiet(() => orch.processEnrichmentQueue(BA, { supabase: G.__T.mem }))
+    check("T21 NEGATIVE — the duplicate submission queues NO second purchase after a CHARGED no-match (one row, one purchase)",
+      cRows(cid).length === 1 && purchases().length === 1, { rows: cRows(cid).map((x) => `${x.status}:${x.trigger_type}:${x.enrichment_cost}`), purchases: purchases().length })
+    const idle = await quiet(() => cec.queueContactEnrichment({ contactId: cid, brokerageId: BA, triggerType: "idle_hands", supabase: G.__T.mem, inlineDrain: false }))
+    check("T21 NEGATIVE — an automatic REFRESH trigger (idle_hands) inside the window does not re-buy the charged no-match", (idle as any)?.queued === false && (idle as any)?.reason === "already_enriched", idle)
+    const refresh = await quiet(() => cec.queueContactEnrichment({ contactId: C_A2, brokerageId: BA, triggerType: "deal_ended", supabase: G.__T.mem, inlineDrain: false }))
+    check("T21 POSITIVE CONTROL — a deliberate REFRESH trigger (deal_ended) still queues a contact with NO purchase in its history", (refresh as any)?.queued === true, refresh)
   }
 
   // ── T22 + service-client caller · no cross-tenant enrichment or spend; an unsupported caller is refused ──────────────────
@@ -331,7 +512,12 @@ async function main() {
   - T18 and T-ID and the T22 queue-writer case are PINS: they were already true at base (see the report); they guard regressions.
   - The social-DM webhooks (twitter / meta-dm / linkedin) create a "Social Lead" stub with no identifier; the queue writer refuses
     such a stub (no_identifier), so they are not wired here. WhatsApp (phone-bearing) was already wired.
-  - The Lead Desk door (lane 159A0b) is not driven here.`)
+  - The Lead Desk door (lane 159A0b) is not driven here.
+  - R-06: the paid legs are SIMULATED at runVersiumContactLeg (the active provider); the real Versium leg's own replay guard (egress
+    idempotency + the 180-day receipt) is not exercised here. A paid leg that charges and then THROWS goes to the drain's catch
+    path, which records no cost on the row — not driven. The contact side has TWO entry points for one form contact (captureContact's
+    enrich effect and the reactor's CONTACT_CAPTURED branch); both reach the one writer and the second buys nothing (T21), but they
+    are not consolidated. enrichLead's commerce-tier re-buy is reasoned, not driven (no session door is driven for leads here).`)
   process.exit(failed === 0 ? 0 : 1)
 }
 main().catch((e) => { console.error(e); console.log(`\n${passed} passed, ${failed + 1} failed\nWAVE159_T_FAIL`); process.exit(1) })
