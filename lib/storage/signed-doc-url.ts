@@ -45,6 +45,30 @@ export const DOC_VIEW_TTL_SECONDS = 5 * 60
 /** A server-side byte fetch that happens immediately after signing (extractors, comparisons). */
 export const DOC_FETCH_TTL_SECONDS = 2 * 60
 
+/**
+ * WAVE 159 RESUME (lane 159A0b — owner ruling OC-9, 2026-12-07, ADDENDUM §E/§K: "A weekly audio-brief signed link expires
+ * after 48 hours (not one hour); no permanent public media URL, revocation invalidates it immediately"). THE ONE CONSTANT for
+ * the weekly brief's listening window. It is NOT a storage-link lifetime and does not raise the ceiling above: the brief's
+ * link is the open DOOR (sign-in required, the recipient only), which re-reads the brief's row on every click and only then
+ * mints a DOC_VIEW_TTL_SECONDS storage link. The window is measured from the row's `metadata.issued_at`; a
+ * `metadata.revoked_at` closes it at once.
+ */
+export const WEEK_REVIEW_AUDIO_LINK_TTL_SECONDS = 48 * 60 * 60
+/** generated_documents.document_type of the weekly audio brief (lib/kernel/week-in-review.ts writes it; no CHECK on the column). */
+export const WEEK_REVIEW_AUDIO_DOCUMENT_TYPE = "week_review_audio"
+
+/** PURE. Is the weekly brief's door open NOW? `issued_at` + the one window, never past `revoked_at`; anything unreadable is closed. */
+export function weekReviewAudioLinkState(row: { metadata?: unknown }, now: Date): "open" | "expired" | "revoked" | "invalid" {
+  const m = (row.metadata ?? null) as { issued_at?: unknown; revoked_at?: unknown } | null
+  if (m && m.revoked_at != null && m.revoked_at !== "") return "revoked"
+  const issued = typeof m?.issued_at === "string" ? Date.parse(m.issued_at) : NaN
+  if (!Number.isFinite(issued)) return "invalid"
+  const t = now.getTime()
+  // An issue time ahead of this clock beyond a small skew is not a window anyone granted (fail closed).
+  if (t < issued - 5 * 60 * 1000) return "invalid"
+  return t - issued < WEEK_REVIEW_AUDIO_LINK_TTL_SECONDS * 1000 ? "open" : "expired"
+}
+
 /** PURE. The lifetime the signer will actually request: positive integer, never above the ceiling (clamped, not trusted). */
 export function clampDocLinkTtl(ttlSeconds: number | null | undefined): number {
   const n = typeof ttlSeconds === "number" && Number.isFinite(ttlSeconds) && ttlSeconds > 0 ? Math.floor(ttlSeconds) : DOC_VIEW_TTL_SECONDS
@@ -417,6 +441,8 @@ type DocumentDoorRow = {
   team_id?: string | null
   location_id?: string | null
   doc_type?: string | null
+  /** generated_documents only — the weekly audio brief is told apart by it (WEEK_REVIEW_AUDIO_DOCUMENT_TYPE). */
+  document_type?: string | null
   metadata?: unknown
 }
 
@@ -489,9 +515,19 @@ async function locateDocumentRows(q: Q, ref: DocumentRef, actor: DocumentDoorAct
  *                click); a row with no deal: their own upload, their own agent row (offers / licenses), their own contact's
  *                document, or the tenant admin roster.
  */
-async function mayOpenDocumentRow(q: Q, row: DocumentDoorRow, actor: DocumentDoorActor, rules: DocumentDoorRules): Promise<{ ok: true; allowed: boolean } | { ok: false; error: string }> {
+async function mayOpenDocumentRow(q: Q, row: DocumentDoorRow, actor: DocumentDoorActor, rules: DocumentDoorRules, now: Date = new Date()): Promise<{ ok: true; allowed: boolean } | { ok: false; error: string }> {
   if (!row.brokerage_id || row.brokerage_id !== actor.brokerageId) return { ok: true, allowed: false }
   const ut = String(actor.userType ?? "").toLowerCase()
+  // WAVE 159 RESUME (lane 159A0b — owner ruling OC-9): THE WEEKLY AUDIO BRIEF speaks one agent's own income (year-to-date GCI,
+  // goal, gap). It opens for its RECIPIENT only — the agent the row names, whose agents row the session holds in this tenant —
+  // and only while weekReviewAudioLinkState says "open" (issued under 48 hours ago, never revoked). No roster seat, deal reader,
+  // contact or share grant opens it (it is on no share purpose), so it is decided here, before every general rule below.
+  if (row.kind === "generated_document" && row.document_type === WEEK_REVIEW_AUDIO_DOCUMENT_TYPE) {
+    if (weekReviewAudioLinkState(row, now) !== "open" || !row.agent_id) return { ok: true, allowed: false }
+    const { data: recipient, error: recipientErr } = await q.from("agents").select("id").eq("id", row.agent_id).eq("user_id", actor.userId).eq("brokerage_id", actor.brokerageId).maybeSingle()
+    if (recipientErr) return { ok: false, error: `the brief's recipient could not be read: ${recipientErr.message}` }
+    return { ok: true, allowed: !!recipient }
+  }
   if (row.kind === "board_packet") {
     if (!rules.tenantAdminUserTypes.has(ut)) return { ok: true, allowed: false }
     return rules.booksReach ? rules.booksReach({ wholeTenant: true }) : { ok: true, allowed: true }
@@ -682,7 +718,7 @@ async function openForSession(deps: DocumentDoorDeps, ref: DocumentRef | null, a
   if (!bound.ok) return { status: 503, reason: bound.error }
   if (!bound.bound) return NOT_AVAILABLE
   for (const row of located.rows) {
-    const may = await mayOpenDocumentRow(deps.db, row, actor, deps.rules)
+    const may = await mayOpenDocumentRow(deps.db, row, actor, deps.rules, deps.now?.() ?? new Date())
     if (!may.ok) return { status: 503, reason: may.error }
     if (!may.allowed) continue
     // 157D: a contact sees an artifact only once its current bytes are approved (never a draft or a superseded edition).

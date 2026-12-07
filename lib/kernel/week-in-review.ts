@@ -201,20 +201,32 @@ export async function runWeekInReview(svc: any, now: Date = new Date()): Promise
             // carries a SIGNED link from the ONE issuer (lib/storage/buckets.ts uploadBufferToBucket → issueBucketObjectUrl),
             // whose lifetime is the document-link ceiling (lib/storage/signed-doc-url.ts DOC_LINK_TTL_CEILING_SECONDS). If it
             // cannot be signed there is no link — never a public fallback; the text brief still lands.
+            //
+            // WAVE 159 RESUME (owner ruling OC-9, 2026-12-07): the link lives 48 HOURS, revocation kills it at once, and it is
+            // never a permanent public URL. A storage signed link cannot be revoked and may not outlive the one-hour ceiling, so
+            // the object is now stored WITHOUT a link (`url` is its docref:// reference) and REGISTERED as a generated_documents
+            // row (agent_id = the recipient, metadata.issued_at = this run). The notification carries the same-origin OPEN DOOR
+            // (lib/storage/signed-doc-url.ts documentOpenHref → /api/documents/open, sign-in required), which on every click
+            // re-reads the row and opens it only for the recipient, only while weekReviewAudioLinkState says "open"
+            // (WEEK_REVIEW_AUDIO_LINK_TTL_SECONDS from issued_at, never after metadata.revoked_at — revokeWeekReviewAudioLink
+            // below). Replaces this lane's one-hour signed link.
             const { uploadBufferToBucket } = await import("@/lib/storage/buckets")
             const { GENERATED_DOCUMENT_BUCKET } = await import("@/lib/storage/document-buckets")
-            const { DOC_LINK_TTL_CEILING_SECONDS } = await import("@/lib/storage/signed-doc-url")
             const put = await uploadBufferToBucket({
               bucket: GENERATED_DOCUMENT_BUCKET,
               path: `week-review/${a.brokerage_id}/${a.id}-${isoWeek}.mp3`,
               buffer: tts.audioBuffer,
               contentType: "audio/mpeg",
               upsert: true,
-              signedTtlSeconds: DOC_LINK_TTL_CEILING_SECONDS,
             })
             if (put.ok) {
-              audioUrl = put.url
-              r.audioRendered += 1
+              const issued = await registerWeekReviewAudio(svc, { brokerageId: a.brokerage_id, agentId: a.id, ref: put.url, isoWeek, now, byteSize: tts.audioBuffer.length })
+              if (issued.ok) {
+                audioUrl = issued.href
+                r.audioRendered += 1
+              } else {
+                console.warn("[week-in-review.ts] the brief's audio was stored but could not be registered — sending the text brief only:", issued.reason)
+              }
             } else {
               console.warn("[week-in-review.ts] the brief's audio was not stored privately — sending the text brief only:", put.error)
             }
@@ -225,8 +237,8 @@ export async function runWeekInReview(svc: any, now: Date = new Date()): Promise
       const { error: notifyError } = await svc.from("notifications").insert({
         user_id: a.user_id, brokerage_id: a.brokerage_id, type: "week_in_review",
         title: "Your week in review — from your AI team",
-        // The signed link is long (it carries its token) and short-lived, so it follows the script instead of eating its 480.
-        body: script.slice(0, 480) + (audioUrl ? ` ▶ Listen (this link works for one hour): ${audioUrl}` : "") + ` [${isoWeek}]`,
+        // The door link follows the script instead of eating its 480; its window is said from the ONE constant.
+        body: script.slice(0, 480) + (audioUrl ? ` ▶ Listen (for you only, for ${await weekReviewAudioWindowHours()} hours): ${audioUrl}` : "") + ` [${isoWeek}]`,
         priority: "medium", channel: "in_app", is_read: false,
       })
       if (notifyError) console.warn("[week-in-review.ts] notifications insert refused — the bell will not ring:", notifyError.message)
@@ -255,4 +267,92 @@ export async function runWeekInReview(svc: any, now: Date = new Date()): Promise
     }
   }
   return r
+}
+
+// ─── WAVE 159 RESUME (lane 159A0b — owner ruling OC-9): the weekly brief's 48-hour, revocable link ──────────────────────────
+// The window is ONE constant (lib/storage/signed-doc-url.ts WEEK_REVIEW_AUDIO_LINK_TTL_SECONDS) and ONE rule
+// (weekReviewAudioLinkState), applied by the ONE open door (openDocumentReference). These two helpers are its writer and its
+// revoker. The door is the reader.
+
+/** The listening window in whole hours, as the notification says it — derived from the one constant, never restated. */
+export async function weekReviewAudioWindowHours(): Promise<number> {
+  const { WEEK_REVIEW_AUDIO_LINK_TTL_SECONDS } = await import("@/lib/storage/signed-doc-url")
+  return Math.round(WEEK_REVIEW_AUDIO_LINK_TTL_SECONDS / 3600)
+}
+
+/**
+ * REGISTER a stored brief: one generated_documents row per (tenant, agent, object), issued NOW. A re-run of the same week
+ * re-issues the same row (a fresh window), never a second row. Returns the same-origin door href, which is the only link that
+ * ever leaves. Every write is read back by count; a refusal means no link (the text brief still lands).
+ */
+export async function registerWeekReviewAudio(
+  svc: any,
+  input: { brokerageId: string; agentId: string; ref: string; isoWeek: string; now: Date; byteSize?: number | null },
+): Promise<{ ok: true; href: string; documentId: string } | { ok: false; reason: string }> {
+  const { parseDocumentRef, toDocumentRef, documentOpenHref, WEEK_REVIEW_AUDIO_DOCUMENT_TYPE, WEEK_REVIEW_AUDIO_LINK_TTL_SECONDS } = await import("@/lib/storage/signed-doc-url")
+  const parsed = parseDocumentRef(input.ref)
+  if (!parsed || parsed.legacy || !input.brokerageId || !input.agentId) return { ok: false, reason: "the stored audio has no private reference" }
+  const canonical = toDocumentRef(parsed.bucket, parsed.path)
+  const href = documentOpenHref(canonical)
+  if (!href) return { ok: false, reason: "the door link could not be built" }
+  const metadata = { source: "week_in_review", iso_week: input.isoWeek, issued_at: input.now.toISOString(), link_window_seconds: WEEK_REVIEW_AUDIO_LINK_TTL_SECONDS, revoked_at: null }
+  const { data: existing, error: readErr } = await svc.from("generated_documents").select("id")
+    .eq("brokerage_id", input.brokerageId).eq("agent_id", input.agentId).eq("document_type", WEEK_REVIEW_AUDIO_DOCUMENT_TYPE).eq("blob_url", canonical).limit(1)
+  if (readErr) return { ok: false, reason: `generated_documents could not be read: ${readErr.message}` }
+  const prior = ((existing ?? []) as Array<{ id: string }>)[0]
+  if (prior) {
+    const { data: upd, error: updErr } = await svc.from("generated_documents").update({ metadata }).eq("id", prior.id).eq("brokerage_id", input.brokerageId).select("id")
+    if (updErr) return { ok: false, reason: `the brief could not be re-issued: ${updErr.message}` }
+    if (!upd || upd.length !== 1) return { ok: false, reason: "the brief's row did not take the re-issue" }
+    return { ok: true, href, documentId: prior.id }
+  }
+  const { data: ins, error: insErr } = await svc.from("generated_documents").insert({
+    brokerage_id: input.brokerageId, agent_id: input.agentId, document_type: WEEK_REVIEW_AUDIO_DOCUMENT_TYPE, blob_url: canonical,
+    file_name: `week-review-${input.isoWeek}.mp3`, file_size: input.byteSize ?? null, metadata,
+  }).select("id").single()
+  if (insErr || !ins) return { ok: false, reason: `the brief could not be registered: ${insErr?.message ?? "no row"}` }
+  return { ok: true, href, documentId: String((ins as { id: string }).id) }
+}
+
+/**
+ * REVOKE the link at once: stamp `metadata.revoked_at` on the recipient's own brief. The door reads it on the very next click,
+ * and a storage link it minted earlier lives DOC_VIEW_TTL_SECONDS at most. Only the RECIPIENT (the agent the row names, held by
+ * this session in this tenant) may revoke it. A row that is not theirs, or not in their tenant, gets the same answer as a
+ * missing one (no oracle). Idempotent: an already-revoked brief stays revoked. The write is counted (CLAUDE.md §3).
+ */
+export async function revokeWeekReviewAudioLink(
+  db: any,
+  actor: { userId: string; actorUserId?: string | null; brokerageId: string | null },
+  rawRef: string,
+  now: Date = new Date(),
+): Promise<{ ok: true; revokedAt: string; already: boolean } | { ok: false; error: string }> {
+  const { parseDocumentRef, toDocumentRef, WEEK_REVIEW_AUDIO_DOCUMENT_TYPE } = await import("@/lib/storage/signed-doc-url")
+  if (!actor.userId || !actor.brokerageId) return { ok: false, error: "Your seat could not be confirmed, so nothing was changed." }
+  const ref = parseDocumentRef(rawRef)
+  if (!ref) return { ok: false, error: "That isn't a weekly brief link." }
+  const canonical = toDocumentRef(ref.bucket, ref.path)
+  const NOT_YOURS = "That weekly brief isn't one you can revoke."
+  const { data: rows, error } = await db.from("generated_documents").select("id, agent_id, metadata")
+    .eq("brokerage_id", actor.brokerageId).eq("document_type", WEEK_REVIEW_AUDIO_DOCUMENT_TYPE).eq("blob_url", canonical).limit(5)
+  if (error) return { ok: false, error: "The brief could not be read, so nothing was changed — try again in a moment." }
+  const found = (rows ?? []) as Array<{ id: string; agent_id: string | null; metadata: Record<string, unknown> | null }>
+  if (found.length === 0) return { ok: false, error: NOT_YOURS }
+  const agentIds = [...new Set(found.map((r) => r.agent_id).filter((x): x is string => !!x))]
+  if (agentIds.length === 0) return { ok: false, error: NOT_YOURS }
+  const { data: mine, error: mineErr } = await db.from("agents").select("id").in("id", agentIds).eq("user_id", actor.userId).eq("brokerage_id", actor.brokerageId)
+  if (mineErr) return { ok: false, error: "Your seat could not be read, so nothing was changed — try again in a moment." }
+  const myAgents = new Set(((mine ?? []) as Array<{ id: string }>).map((a) => a.id))
+  const own = found.filter((r) => !!r.agent_id && myAgents.has(r.agent_id))
+  if (own.length === 0) return { ok: false, error: NOT_YOURS }
+  const open = own.filter((r) => !(r.metadata && r.metadata.revoked_at))
+  if (open.length === 0) return { ok: true, revokedAt: String(own[0].metadata?.revoked_at ?? ""), already: true }
+  const revokedAt = now.toISOString()
+  for (const r of open) {
+    const { data: upd, error: updErr } = await db.from("generated_documents")
+      .update({ metadata: { ...(r.metadata ?? {}), revoked_at: revokedAt, revoked_by: actor.actorUserId ?? actor.userId } })
+      .eq("id", r.id).eq("brokerage_id", actor.brokerageId).select("id")
+    if (updErr) return { ok: false, error: "The link could not be revoked — try again in a moment." }
+    if (!upd || upd.length !== 1) return { ok: false, error: "The link was not revoked — try again in a moment." }
+  }
+  return { ok: true, revokedAt, already: false }
 }

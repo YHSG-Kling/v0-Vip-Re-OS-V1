@@ -23,8 +23,17 @@ import {
   getNotifications,
   markNotificationRead,
   markAllRead,
+  revokeWeekReviewAudioLinkAction,
 } from "@/app/actions/notifications"
 import type { Notification } from "@/app/actions/notifications"
+
+// WAVE 159 RESUME (owner ruling OC-9): the weekly brief carries a 48-hour link to the agent's own audio through the sign-in
+// door (lib/kernel/week-in-review.ts). The bell offers it as "Listen" and lets the recipient revoke it at once.
+const BRIEF_DOOR_LINK = /\/api\/documents\/open\?ref=[^\s"'<>]+/
+function briefAudioLink(n: Notification): string | null {
+  if (n.type !== "week_in_review" || !n.body) return null
+  return BRIEF_DOOR_LINK.exec(n.body)?.[0] ?? null
+}
 
 // ── Type icon map ─────────────────────────────────────────────────────────────
 
@@ -92,6 +101,13 @@ export function NotificationBell() {
   const [open, setOpen] = useState(false)
   const [notifications, setNotifications] = useState<Notification[]>([])
   const [loading, setLoading] = useState(false)
+  // Per-notification outcome of "Revoke link" — what the server said, never assumed.
+  const [revoked, setRevoked] = useState<Record<string, string>>({})
+
+  const handleRevokeBriefLink = async (notification: Notification, link: string) => {
+    const result = await revokeWeekReviewAudioLinkAction(link).catch(() => ({ success: false as const, error: "The link could not be revoked — try again." }))
+    setRevoked((prev) => ({ ...prev, [notification.id]: result.success ? "Link revoked — it no longer opens." : (result.error ?? "The link could not be revoked — try again.") }))
+  }
 
   const unreadCount = notifications.filter((n) => !n.is_read).length
   const displayCount = unreadCount > 99 ? "99+" : String(unreadCount)
@@ -253,6 +269,30 @@ export function NotificationBell() {
                       )}
                     </div>
                   </button>
+                  {(() => {
+                    const link = briefAudioLink(notification)
+                    if (!link) return null
+                    return (
+                      <div className="flex items-center gap-3 px-4 pb-3 pl-11 text-xs">
+                        {revoked[notification.id] ? (
+                          <span className="text-gray-600" role="status">{revoked[notification.id]}</span>
+                        ) : (
+                          <>
+                            <a href={link} target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:text-blue-700 font-medium">
+                              Listen
+                            </a>
+                            <button
+                              type="button"
+                              className="text-gray-600 hover:text-red-700 underline-offset-2 hover:underline"
+                              onClick={() => void handleRevokeBriefLink(notification, link)}
+                            >
+                              Revoke link
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )
+                  })()}
                 </li>
               ))}
             </ul>

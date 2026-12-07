@@ -99,7 +99,8 @@ export async function requirePermission(
   //   · contact            → lib/auth/contact-access.ts assertCanActOnContact (agent: own; team lead: led teams; owner /
   //                          office broker: tenant or office scope; coordinator / compliance: their tenant; staff: read only);
   //   · lead_intelligence  → the same contact gate, on the contact the id names — a contacts id, or a unified_lead_profile id
-  //                          read inside the SESSION tenant and crossed through its contact_id;
+  //                          read inside the SESSION tenant and crossed through its contact_id; a profile whose subject is
+  //                          still a LEAD (lead_id, no contact) → the one lead rule (lib/auth/lead-visibility.ts) on that lead;
   //   · transaction        → lib/transactions/role-guard.ts requireDealDesk (the office-aware deal desk);
   //   · anything else      → refused (no gate is mapped — fail closed, CLAUDE.md §4).
   // `view` / `read` ask the gates for a READ; every other action asks for a WRITE. Every refusal is still the one recorded
@@ -144,12 +145,35 @@ async function decideResourcePermission(
       if (!ctx.isAuthenticated || !ctx.userId) return { ok: false, error: 'Not authenticated' }
       if (ctx.brokerageId) {
         const { createServiceClient } = await import('@/lib/supabase/service')
-        const { data: profile, error: profileError } = await createServiceClient().from('unified_lead_profile')
-          .select('id, contact_id').eq('id', resourceId).eq('brokerage_id', ctx.brokerageId).maybeSingle()
+        const svc = createServiceClient()
+        const { data: profile, error: profileError } = await svc.from('unified_lead_profile')
+          .select('id, contact_id, lead_id').eq('id', resourceId).eq('brokerage_id', ctx.brokerageId).maybeSingle()
         if (profileError) return { ok: false, error: 'The lead profile could not be read — access is held until it can.' }
         if (profile) {
           const cid = (profile as { contact_id?: string | null }).contact_id ?? null
-          if (!cid) return { ok: false, error: 'This lead profile names no contact, so no contact gate can admit it.' }
+          const lid = (profile as { lead_id?: string | null }).lead_id ?? null
+          if (!cid) {
+            // WAVE 159 RESUME (owner rulings OC-15 / OC-17 — REVERSES this lane's earlier "held back" default, which refused
+            // every profile without a contact). A profile whose subject is still a LEAD is the Lead Desk's record: it is judged
+            // by THE lead rule (lib/auth/lead-visibility.ts — the lead-desk seats, a team lead's team rows, platform staff),
+            // on the lead row read inside the SESSION tenant. Agents see contacts only (CLAUDE.md §5), so the lead rule refuses
+            // them. A profile naming neither subject is still refused — there is nothing for any gate to judge.
+            if (!lid) return { ok: false, error: 'This lead profile names neither a contact nor a lead, so no gate can admit it.' }
+            const { resolveLeadVisibility, leadRowInScope } = await import('@/lib/auth/lead-visibility')
+            const vis = await resolveLeadVisibility(svc, { userId: ctx.userId, userType: ctx.userType, brokerageId: ctx.brokerageId })
+            if (!vis.allowed) {
+              return { ok: false, error: vis.status === 'unresolved'
+                ? 'Your Lead Desk access could not be confirmed, so this lead profile is held until it can.'
+                : 'Leads are worked on the Lead Desk, and your seat is not on it.' }
+            }
+            const { data: lead, error: leadError } = await svc.from('leads')
+              .select('id, brokerage_id, agent_id').eq('id', lid).eq('brokerage_id', ctx.brokerageId).maybeSingle()
+            if (leadError) return { ok: false, error: 'The lead could not be read — access is held until it can.' }
+            if (!lead || !leadRowInScope(vis.scope, lead as { brokerage_id?: string | null; agent_id?: string | null })) {
+              return { ok: false, error: 'This lead is not on your Lead Desk.' }
+            }
+            return { ok: true }
+          }
           contactId = cid
         }
       }

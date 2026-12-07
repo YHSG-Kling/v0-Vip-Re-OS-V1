@@ -90,7 +90,9 @@ const BY_URL: Record<string, string> = {
   // A0B-23: the paid promo render behind cut_promo, and the stage engine behind kernel_resolve — counted, never run.
   "lib/video/listing-promo-reactor.ts": `export async function dispatchListingPromoVideo(){ ${S}.promo++; return { ok: true, status: "queued" } }`,
   "lib/transactions/stage-progression.ts": `export async function advanceStage(p){ ${S}.advance++; ${S}.advanced.push(p?.transactionId ?? null); return { success: true, newStage: p?.targetStage ?? null } }`,
-  "lib/storage/buckets.ts": `export async function uploadBufferToBucket(p){ ${S}.upload.push({ bucket: p.bucket, path: p.path, signedTtlSeconds: p.signedTtlSeconds, public: p.public }); return { ok: true, url: "https://signed.example/storage/v1/object/sign/" + p.bucket + "/" + p.path + "?token=fixture" } }`,
+  // The private upload — recorded. Like the real one: a signed link only when a lifetime is asked for, else the object's
+  // docref:// reference (lib/storage/buckets.ts returns toDocumentRef when no signedTtlSeconds is given).
+  "lib/storage/buckets.ts": `export async function uploadBufferToBucket(p){ ${S}.upload.push({ bucket: p.bucket, path: p.path, signedTtlSeconds: p.signedTtlSeconds, public: p.public }); return p.signedTtlSeconds ? { ok: true, url: "https://signed.example/storage/v1/object/sign/" + p.bucket + "/" + p.path + "?token=fixture" } : { ok: true, url: "docref://" + p.bucket + "/" + String(p.path).split("/").map(encodeURIComponent).join("/") } }`,
 }
 const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
@@ -138,6 +140,10 @@ const L_A1 = id("4", 1), L_A2 = id("4", 2), L_B1 = id("4", 3), O_A1 = id("4", 11
 const PLA_A1 = id("4", 21), PLA_A2 = id("4", 22), PLA_B1 = id("4", 23), TT_A1 = id("4", 31), TT_A2 = id("4", 32)
 const P_A1 = id("4", 41), P_A_NOC = id("4", 42), P_B1 = id("4", 43), GS_A = id("4", 51), GAP_A1 = id("4", 61)
 const SIG_A1 = id("4", 71), SIG_A2 = id("4", 72), SIG_B1 = id("4", 73), SEQ_A = id("4", 81), REC_A = id("4", 91)
+// WAVE 159 RESUME — the Lead Desk (OC-15 / OC-17), the voice board (OC-8) and the weekly brief (OC-9).
+const LD_A1 = id("4", 101), LD_A2 = id("4", 102), LD_B1 = id("4", 103), P_A_LEAD = id("4", 44), P_B_LEAD = id("4", 45)
+const DG_A1 = id("4", 111), DG_A2 = id("4", 112), DG_A3 = id("4", 113), DG_A4 = id("4", 114), DG_A5 = id("4", 115), DG_AX = id("4", 116), DG_B1 = id("4", 117)
+const GD_BOOK = id("4", 121), M_LEAD_A1 = id("4", 131), ISA_SET_A = id("4", 141)
 const SMTP_SECRET = "fixture-smtp-SECRET-7731", CRM_SECRET = "fixture-crm-SECRET-4402"
 const T0 = "2026-11-30T12:00:00.000Z"
 
@@ -226,8 +232,10 @@ function world(): MemClient {
     ],
     transaction_tasks: [{ id: TT_A1, brokerage_id: BA, transaction_id: DA1, status: "pending" }, { id: TT_A2, brokerage_id: BA, transaction_id: DA2, status: "pending" }],
     unified_lead_profile: [
-      { id: P_A1, brokerage_id: BA, contact_id: C_A1, lead_status: "new" }, { id: P_A_NOC, brokerage_id: BA, contact_id: null, lead_status: "new" },
+      { id: P_A1, brokerage_id: BA, contact_id: C_A1, lead_status: "new" }, { id: P_A_NOC, brokerage_id: BA, contact_id: null, lead_id: null, lead_status: "new" },
       { id: P_B1, brokerage_id: BB, contact_id: C_B1, lead_status: "new" },
+      // A profile whose subject is still a LEAD (OC-15/OC-17): the Lead Desk's record, judged by the lead rule.
+      { id: P_A_LEAD, brokerage_id: BA, contact_id: null, lead_id: LD_A1, lead_status: "new" }, { id: P_B_LEAD, brokerage_id: BB, contact_id: null, lead_id: LD_B1, lead_status: "new" },
     ],
     global_settings: [{ id: GS_A, brokerage_id: BA, app_name: "Alder Realty", smtp_host: "smtp.example.test", smtp_password: SMTP_SECRET, ghl_api_key: CRM_SECRET }],
     income_forecast_gap_analysis: [{ id: GAP_A1, agent_id: AGA1, ytd_gci_cents: 12_345_600, annual_goal_cents: 30_000_000, projected_year_end_cents: 20_000_000, gap_to_goal_cents: 10_000_000, weighted_30_cents: 1_000_000, computed_at: T0 }],
@@ -264,6 +272,19 @@ async function as<R>(seat: string | null, f: () => Promise<R>): Promise<{ r: R |
 const refused = (x: { r: any; threw: string | null }) => !!x.threw || x.r === null || x.r === false || x.r?.success === false || x.r?.ok === false
 const fn = (m: any, n: string) => (m && typeof m[n] === "function" ? m[n] : null)
 const absent = (what: string) => (AT_BASE ? `ABSENT AT BASE (${what})` : `${what} did not load`)
+/** The Lead Desk's rows (added per section, so no earlier case sees a lead): two of tenant A's unassigned, AI-ISA-owned leads
+ *  (LD_A1 already greeted, LD_A2 not yet) and one of tenant B's. */
+const leadRow = (lid: string, b: string, extra: Row = {}): Row => ({
+  id: lid, brokerage_id: b, agent_id: null, contact_id: null, first_name: "Lia", last_name: "Lead", email: `lia${lid.slice(-3)}@example.test`,
+  phone: null, email_verified: true, email_opt_out: false, direct_mail_opt_out: false, is_active: true, ai_isa_owner: true,
+  lifecycle_state: "unconsented", lead_stage: "new", first_touched_at: null, first_touch_channel: null, ai_outreach_paused: false,
+  dnc_status: null, enrichment_profile: {}, last_enriched_at: null, duplicate_of_lead_id: null, duplicate_of_contact_id: null, created_at: T0, ...extra,
+})
+function seedLeads() {
+  const t = (B.mem as MemClient).tables as Record<string, Row[]>
+  t.leads = [leadRow(LD_A1, BA, { first_touched_at: T0, first_touch_channel: "email" }), leadRow(LD_A2, BA), leadRow(LD_B1, BB)]
+  t.lead_enrichment_queue = []; t.ai_isa_settings = []; t.isa_outreach_log = []; t.lead_conversation_history = []; t.vendor_usage_tracking = []
+}
 
 async function main() {
   console.log(`\nwave159-a0b-guard — the confirmed twelve, the secrets, the candidate rows (modules from ${AT_BASE ? ROOT : "this tree"})`)
@@ -600,8 +621,13 @@ async function main() {
     fresh(); const own = await cmd(U_OWNA, "manager_status", {})
     fresh(); const co = await cmd(U_COA, "manager_status", {})
     fresh(); const lead = await cmd(U_LEADA1, "manager_status", {})
-    check("A0B-16f NEG (candidate row) — the tenant-wide AI board refuses the office-1 broker and a team lead of a two-office tenant", (brk.r as any)?.ok === false && (lead.r as any)?.ok === false, { brk: brk.r, lead: lead.r })
-    check("A0B-16g POS — the tenant owner (grant) and the compliance officer (read) open the board", (own.r as any)?.ok === true && (co.r as any)?.ok === true, { own: own.r ?? own.threw, co: co.r ?? co.threw })
+    // REPLACED (wave 159 resume, owner ruling OC-8). A0B-16f used to assert the board REFUSED the office-1 broker and a team lead
+    // — this lane's earlier safe default, which the owner reversed. The RULE now: every voice seat opens it, cut to its reach
+    // (the cuts themselves are A0B-24's canaries 27/28).
+    check("A0B-16f POS (REPLACED — OC-8) — the office-1 broker and a team lead of a two-office tenant now open the board, cut to their office / team",
+      (brk.r as any)?.ok === true && (brk.r as any)?.data?.scope === "offices" && (lead.r as any)?.ok === true && (lead.r as any)?.data?.scope === "teams", { brk: brk.r ?? brk.threw, lead: lead.r ?? lead.threw })
+    check("A0B-16g POS — the tenant owner (grant) and the compliance officer (read) open the WHOLE board (tenant reach)",
+      (own.r as any)?.ok === true && (own.r as any)?.data?.scope === "tenant" && (co.r as any)?.ok === true && (co.r as any)?.data?.scope === "tenant", { own: own.r ?? own.threw, co: co.r ?? co.threw })
     fresh(); x = await cmd(U_COA, "broker_objective", { objective: "Double listings in Q1" })
     check("A0B-16h NEG — the compliance officer commits no brokerage objective (read-only — refused by the commit gate, in its words)", (x.r as any)?.ok === false && wrote() === 0 && /commits the brokerage/.test(String((x.r as any)?.spoken)), x)
     const route = stripComments(raw("app/api/internal/voice-command/route.ts"))
@@ -697,6 +723,64 @@ async function main() {
       ownerAdv === 1 && ownerDeal === DA2 && B.advance === 1 && B.advanced[0] === DA2 && row("manager_signals", SIG_A2)?.status === "consumed", { owner: said(ownerRes), brk2: said(brk2Res), ownerAdv, advanced: B.advanced })
   }
 
+  // ═══ A0B-24 — OC-8: the voice manager board, open to every voice seat and cut to its reach (owner canaries 27, 28) ═══════
+  section("A0B-24 · OC-8 — manager_status opens to the owner, office brokers, team leads, agents and the lead desk, each cut to their reach (canaries 27, 28)")
+  {
+    const TC = await load("lib/voice/team-commands.ts")
+    check("team-commands loads (A0B-24)", !TC.__err, TC.__err)
+    const dg = (did: string, b: string, status: string, ie: Record<string, unknown>): Row => ({
+      id: did, mission_id: null, brokerage_id: b, requesting_manager: "ai_isa", assigned_manager: "deal_coordinator", requested_capability: "deal.review",
+      objective: "review", input_entities: ie, required_output: null, authority: null, budget: null, spent_usd: 0, spent_tokens: 0, deadline: null,
+      status, result: null, evidence: null, state_changed_at: T0, completed_at: null, created_at: T0, updated_at: T0,
+    })
+    // Tenant A: a deal in office 1 / team 1 (DA1), a deal in office 2 / team 2 (DA2, escalated), an agentless contact (the lead
+    // desk's), a subject-less tenant item, a lead, and an item naming TENANT B's deal; tenant B: its own deal. Two client messages
+    // went out (office 1's and office 2's) for the activity half.
+    const seedBoard = () => {
+      const t = (B.mem as MemClient).tables as Record<string, Row[]>
+      t.manager_delegations = [dg(DG_A1, BA, "REQUESTED", { transactionId: DA1 }), dg(DG_A2, BA, "ESCALATED", { transactionId: DA2 }), dg(DG_A3, BA, "REQUESTED", { contactId: C_A_NONE }),
+        dg(DG_A4, BA, "REQUESTED", {}), dg(DG_A5, BA, "REQUESTED", { leadId: LD_A1 }), dg(DG_AX, BA, "REQUESTED", { transactionId: DB1 }), dg(DG_B1, BB, "REQUESTED", { transactionId: DB1 })]
+      seedLeads()
+      for (const m of t.agent_client_messages) if (m.id === M_A1 || m.id === M_A2 || m.id === M_B1) { m.status = "sent"; m.sent_at = T0 }
+    }
+    // Every table the board asks for is recorded (B.reads), so "no clone, consent, recording or spend was read" is a measurement.
+    const counting = () => { const base = B.db(); return new Proxy(base, { get: (t: any, k) => (k === "from" ? (tb: string) => { B.reads.push(tb); return t.from(tb) } : typeof t[k] === "function" ? t[k].bind(t) : t[k]) }) }
+    const PROTECTED = ["agent_voice_profiles", "agent_voice_consents", "agent_did_consents", "voice_clone_training", "voice_calls", "ai_tool_usage", "vendor_usage_tracking", "meter_readings"]
+    let protectedReads: string[] = []
+    const board = async (seat: string, b: string = BA, params: Record<string, unknown> = {}) => {
+      fresh(); seedBoard()
+      const x = await as(seat, () => TC.dispatchTeamCommand("manager_status", params, { brokerageId: b, agentUserId: seat }, counting()))
+      protectedReads.push(...B.reads.filter((tb: string) => PROTECTED.includes(tb)))
+      return x
+    }
+    const d = (x: { r: any; threw: string | null }) => ({ ok: x.r?.ok, scope: x.r?.data?.scope, open: x.r?.data?.open, attention: x.r?.data?.attention, spoken: x.threw ?? String(x.r?.spoken ?? "").slice(0, 120) })
+    const owner = await board(U_OWNA), co = await board(U_COA), ownerB = await board(U_OWNB, BB)
+    check("A0B-24a POS (canary 27) — the tenant owner opens the WHOLE board: all six of tenant A's open items, the escalated one flagged, tenant B's never counted",
+      owner.r?.ok === true && (owner.r as any)?.data?.scope === "tenant" && (owner.r as any)?.data?.open === 6 && (owner.r as any)?.data?.attention === 1, d(owner))
+    check("A0B-24b POS — the compliance officer reads the whole board (tenant reach, read); tenant B's owner reads only tenant B's one item",
+      (co.r as any)?.data?.open === 6 && (ownerB.r as any)?.ok === true && (ownerB.r as any)?.data?.open === 1, { co: d(co), ownerB: d(ownerB) })
+    const brk1 = await board(U_BRKA1), brk2 = await board(U_BRKA2), lead1 = await board(U_LEADA1), ag1 = await board(U_AGA1), isa = await board(U_ISAA)
+    check("A0B-24c POS (canary 28) — the office-1 broker hears office 1's deal, the agentless contact and the lead (3; the office-2 deal, the subject-less item and the tenant-B id are cut); the office-2 broker admin hears office 2's (3, the escalated one flagged)",
+      (brk1.r as any)?.data?.scope === "offices" && (brk1.r as any)?.data?.open === 3 && (brk1.r as any)?.data?.attention === 0 && (brk2.r as any)?.data?.open === 3 && (brk2.r as any)?.data?.attention === 1, { brk1: d(brk1), brk2: d(brk2) })
+    check("A0B-24d POS (canary 28) — team lead 1 hears team 1's deal and the lead desk's contact (2 — an unassigned lead is the brokerage's, not a team's); agent A1 hears only their own deal (1); the lead desk hears the agentless contact and the lead (2)",
+      (lead1.r as any)?.data?.scope === "teams" && (lead1.r as any)?.data?.open === 2 && (ag1.r as any)?.data?.scope === "own" && (ag1.r as any)?.data?.open === 1 && (isa.r as any)?.ok === true && (isa.r as any)?.data?.open === 2,
+      { lead1: d(lead1), ag1: d(ag1), isa: d(isa) })
+    const ven = await board(U_VENA), con = await board(U_CONA)
+    check("A0B-24e NEG — a vendor and a contact (no oversight of anyone's work) are refused the board, in words", (ven.r as any)?.ok === false && (con.r as any)?.ok === false && /oversees none|couldn't/.test(String((ven.r as any)?.spoken)), { ven: d(ven), con: d(con) })
+    fresh(); seedBoard(); B.refuse = "transactions"
+    const blind = await as(U_BRKA1, () => TC.dispatchTeamCommand("manager_status", {}, { brokerageId: BA, agentUserId: U_BRKA1 }, svc()))
+    check("A0B-24f NEG (fail closed) — when whose deal an item is cannot be read, the office broker's board is REFUSED, not read out unfiltered", (blind.r as any)?.ok === false && (blind.r as any)?.data?.open === undefined, d(blind))
+    const xt = await board(U_OWNB, BA)
+    check("A0B-24g NEG (cross-tenant) — tenant B's owner naming tenant A's brokerage hears nothing of it (their seat is not in that tenant)", (xt.r as any)?.ok === false && (xt.r as any)?.data?.open === undefined, d(xt))
+    const actOwner = await board(U_OWNA, BA, { manager: "sphere of influence" }), actBrk1 = await board(U_BRKA1, BA, { manager: "sphere of influence" }), actAg2 = await board(U_AGA2, BA, { manager: "sphere of influence" })
+    const recent = (x: { r: any }) =>((x.r?.data?.recent ?? []) as Array<{ subject?: { id?: string } }>).map((a) => a.subject?.id ?? null)
+    check("A0B-24h (activity half) — naming a manager: the owner hears both offices' released client messages; the office-1 broker only office 1's (Ann); agent A2 only their own (Bob)",
+      recent(actOwner).length === 2 && recent(actBrk1).length === 1 && recent(actBrk1)[0] === C_A1 && recent(actAg2).length === 1 && recent(actAg2)[0] === C_A2,
+      { owner: recent(actOwner), brk1: recent(actBrk1), ag2: recent(actAg2), err: actOwner.threw ?? (actOwner.r as any)?.spoken?.slice(0, 160) })
+    check("A0B-24i — across every board above, not one voice-clone, consent, recording or spend table was read", protectedReads.length === 0, protectedReads)
+    check("POSITIVE CONTROL — the read finder recognises a protected table", ["manager_delegations", "agent_voice_profiles"].filter((tb) => PROTECTED.includes(tb)).length === 1)
+  }
+
   // ═══ A0B-17..21 — §7.2 secrets ═══════════════════════════════════════════════════════════════════════════════════════════
   section("A0B-17 · §7.2 — getGlobalSettings returns a stored secret to no one ('configured: yes/no')")
   {
@@ -732,9 +816,24 @@ async function main() {
     const F2 = { co: await perm(U_COA, "view", "contact", C_A2), own: await perm(U_AGA1, "view", "contact", C_A1), colleague: await perm(U_AGA1, "view", "contact", C_A2), vendor: await perm(U_VENA, "view", "contact", C_A1) }
     check("A0B-19b family 2 (\"view\",\"contact\" — ai-chat createChatSession) POS: the compliance officer (read), the contact's agent; NEG: a colleague, a vendor",
       F2.co.ok && F2.own.ok && !F2.colleague.ok && !F2.vendor.ok, F2)
-    const F3 = { own: await perm(U_AGA1, "edit", "lead_intelligence", P_A1), colleague: await perm(U_AGA2, "edit", "lead_intelligence", P_A1), noContact: await perm(U_OWNA, "edit", "lead_intelligence", P_A_NOC), foreign: await perm(U_OWNA, "edit", "lead_intelligence", P_B1) }
-    check("A0B-19c family 3 (\"edit\",\"lead_intelligence\", a PROFILE id — updateLeadProfile) POS: the profile's contact's agent; NEG: a colleague, a profile naming no contact, another tenant's profile",
-      F3.own.ok && !F3.colleague.ok && !F3.noContact.ok && !F3.foreign.ok, F3)
+    seedLeads()
+    const F3 = { own: await perm(U_AGA1, "edit", "lead_intelligence", P_A1), colleague: await perm(U_AGA2, "edit", "lead_intelligence", P_A1), noSubject: await perm(U_OWNA, "edit", "lead_intelligence", P_A_NOC), foreign: await perm(U_OWNA, "edit", "lead_intelligence", P_B1) }
+    // REPLACED (wave 159 resume, owner rulings OC-15 / OC-17). A0B-19c used to assert that a profile naming NO CONTACT was refused
+    // to everyone — this lane's earlier "held back" default, which kept the Lead Desk off its own leads' profiles. The RULE now:
+    // a profile with neither subject is still refused; a profile whose subject is a LEAD is the lead rule's (A0B-19i/j).
+    check("A0B-19c family 3 (\"edit\",\"lead_intelligence\", a PROFILE id — updateLeadProfile) POS: the profile's contact's agent; NEG: a colleague, a profile naming NEITHER a contact nor a lead (REPLACED: was 'no contact'), another tenant's profile",
+      F3.own.ok && !F3.colleague.ok && !F3.noSubject.ok && !F3.foreign.ok, F3)
+    const LP = { owner: await perm(U_OWNA, "edit", "lead_intelligence", P_A_LEAD), isa: await perm(U_ISAA, "edit", "lead_intelligence", P_A_LEAD), brk1: await perm(U_BRKA1, "edit", "lead_intelligence", P_A_LEAD),
+      agent: await perm(U_AGA1, "edit", "lead_intelligence", P_A_LEAD), lead1: await perm(U_LEADA1, "edit", "lead_intelligence", P_A_LEAD), co: await perm(U_COA, "edit", "lead_intelligence", P_A_LEAD),
+      foreignOwner: await perm(U_OWNB, "edit", "lead_intelligence", P_A_LEAD), foreignProfile: await perm(U_OWNA, "edit", "lead_intelligence", P_B_LEAD) }
+    check("A0B-19i POS (OC-15/17 — the Lead Desk on a LEAD's profile) — the owner, the AI ISA seat and the office broker (lead-desk seats) are admitted",
+      LP.owner.ok && LP.isa.ok && LP.brk1.ok && LP.owner.audit === 0, { owner: LP.owner, isa: LP.isa, brk1: LP.brk1 })
+    check("A0B-19j NEG — an agent (agents see contacts only), team lead 1 (an unassigned lead is the brokerage's, not a team's), the compliance officer (off the lead desk), tenant B's owner, and tenant A's owner naming tenant B's lead profile are refused — each refusal audited",
+      !LP.agent.ok && !LP.lead1.ok && !LP.co.ok && !LP.foreignOwner.ok && !LP.foreignProfile.ok && LP.agent.audit === 1, { agent: LP.agent, lead1: LP.lead1, co: LP.co, foreignOwner: LP.foreignOwner, foreignProfile: LP.foreignProfile })
+    B.refuse = "leads"
+    const blindLead = await perm(U_OWNA, "edit", "lead_intelligence", P_A_LEAD)
+    B.refuse = null
+    check("A0B-19k NEG (fail closed) — when the lead row cannot be read, the owner is refused, not waved through", !blindLead.ok && /could not be read/.test(String(blindLead.err)), blindLead)
     const F4 = { own: await perm(U_AGA1, "edit", "lead_intelligence", C_A1), colleague: await perm(U_AGA2, "edit", "lead_intelligence", C_A1) }
     check("A0B-19d family 4 (\"edit\",\"lead_intelligence\", a CONTACT id — createUnifiedLeadProfile) POS: the contact's agent; NEG: a colleague", F4.own.ok && !F4.colleague.ok, F4)
     const F5 = { own: await perm(U_AGA1, "edit", "transaction", DA1), colleague: await perm(U_AGA2, "edit", "transaction", DA1), unknown: await perm(U_OWNA, "edit", "listing", L_A1), anon: await perm(null, "view", "contact", C_A1) }
@@ -750,6 +849,10 @@ async function main() {
       check("A0B-19g POS (caller) — updateLeadProfile by the contact's agent writes the triage (temperature 'hot')", row("unified_lead_profile", P_A1)?.temperature === "hot", { x, profile: row("unified_lead_profile", P_A1) })
       fresh(); x = await as(U_AGA2, () => LI.createUnifiedLeadProfile({ contactId: C_A1 }))
       check("A0B-19h NEG (caller) — createUnifiedLeadProfile by a colleague: refused before the model (0 calls) and the write", refused(x) && B.model === 0 && wrote("unified_lead_profile") === 0, { x, model: B.model })
+      fresh(); seedLeads(); x = await as(U_ISAA, () => LI.updateLeadProfile(P_A_LEAD, { temperature: "warm" }))
+      check("A0B-19l POS (caller, OC-17) — the AI ISA seat triages a LEAD's profile on the Lead Desk (temperature 'warm' written)", row("unified_lead_profile", P_A_LEAD)?.temperature === "warm", { x, profile: row("unified_lead_profile", P_A_LEAD) })
+      fresh(); seedLeads(); x = await as(U_AGA1, () => LI.updateLeadProfile(P_A_LEAD, { temperature: "hot" }))
+      check("A0B-19m NEG (caller) — an agent writing a LEAD's profile is refused and nothing is written (agents see contacts only)", refused(x) && wrote("unified_lead_profile") === 0, { x, writes: wrote("unified_lead_profile") })
     }
   }
   section("A0B-20 · §7.2 — authorizeForUser: the user, or someone whose reach covers them, inside the caller's own tenant")
@@ -767,17 +870,173 @@ async function main() {
     const missing = callers.filter(([f, door]) => { const s = stripComments(raw(f)); const i = s.search(new RegExp(`export\\s+async\\s+function\\s+${door}\\b`)); const j = s.indexOf("\nexport ", i + 10); return i < 0 || !/authorizeForUser\(/.test(s.slice(i, j < 0 ? undefined : j)) }).map(([f, d]) => `${f} ${d}`)
     check("A0B-20c — its three callers each still ask it (the payload's user_id is judged by the rule above)", missing.length === 0, missing)
   }
-  section("A0B-21 · §7.2 — runWeekInReview keeps the GCI brief's audio private (signed link, no public URL)")
+  section("A0B-21 · §7.2 + OC-9 — the GCI brief's audio: private, a 48-hour door for its recipient only, revocable at once (canaries 30, 31)")
   {
-    const WR = await load("lib/kernel/week-in-review.ts")
-    check("week-in-review loads", !WR.__err, WR.__err)
-    fresh(); process.env.ELEVENLABS_API_KEY = "fixture-not-a-key"
+    const WR = await load("lib/kernel/week-in-review.ts"), SD = await load("lib/storage/signed-doc-url.ts"), RR = await load("lib/auth/resolve-user-role.ts")
+    check("week-in-review and the document door load", !WR.__err && !SD.__err && !RR.__err, WR.__err ?? SD.__err ?? RR.__err)
+    fresh(); (B.mem as MemClient).tables.generated_documents = []
+    process.env.ELEVENLABS_API_KEY = "fixture-not-a-key"
     const x = await as(null, () => WR.runWeekInReview(svc(), new Date(T0)))
     delete process.env.ELEVENLABS_API_KEY
     const note = T("notifications").find((n) => n.type === "week_in_review")
+    const body = String(note?.body ?? "")
+    const brief = T("generated_documents").find((g) => g.document_type === SD.WEEK_REVIEW_AUDIO_DOCUMENT_TYPE)
+    const href = (/\/api\/documents\/open\?ref=[^\s"'<>]+/.exec(body) ?? [""])[0]
     check("A0B-21a NEG — no PUBLIC storage call and no getPublicUrl: the audio never lands in a public bucket", B.storage.length === 0, { storage: B.storage })
-    check("A0B-21b POS — the audio is stored in the PRIVATE document bucket with a one-hour signed link, and the brief carries it", B.upload.length === 1 && B.upload[0].bucket === "documents" && B.upload[0].signedTtlSeconds === 3600 && /signed\.example/.test(String(note?.body)) && /one hour/.test(String(note?.body)),
-      { x: x.threw ?? (x.r as any), upload: B.upload, body: String(note?.body ?? "").slice(-160) })
+    // REPLACED (wave 159 resume, owner ruling OC-9). A0B-21b used to assert a ONE-HOUR signed storage link in the brief — this
+    // lane's earlier default, which the owner reversed to 48 hours, revocable. The RULE now: no storage link is minted at upload
+    // and none is sent; the brief is registered for its recipient and the notification carries only the sign-in door.
+    const hours = (SD.WEEK_REVIEW_AUDIO_LINK_TTL_SECONDS ?? 0) / 3600
+    check("A0B-21b POS (REPLACED — OC-9) — the audio is stored privately WITHOUT a storage link, registered once for agent A1 in tenant A (issued at this run), and the brief carries only the sign-in door, saying the window from the one constant",
+      B.upload.length === 1 && B.upload[0].bucket === "documents" && B.upload[0].signedTtlSeconds === undefined && !!brief && brief.brokerage_id === BA && brief.agent_id === AGA1
+        && (brief.metadata as any)?.issued_at === T0 && (brief.metadata as any)?.revoked_at === null && !!href && body.includes(`for ${hours} hours`) && !/https?:\/\//.test(body) && !/token=/.test(body),
+      { x: x.threw ?? (x.r as any), upload: B.upload, brief, body: body.slice(-200) })
+    check("A0B-21c — the one window constant is the owner's 48 hours, and no storage-link ceiling was raised to carry it (the 1-hour ceiling stands)", hours === 48 && SD.DOC_LINK_TTL_CEILING_SECONDS === 3600, { hours, ceiling: SD.DOC_LINK_TTL_CEILING_SECONDS })
+
+    // The door, driven: the real openDocumentReference, the real seat / tenant / path checks, permissive general rules (so the brief's
+    // own rule is what decides), a counted signer, and a clock DERIVED from the issue time and the one constant.
+    const issued = Date.parse(T0), W = (SD.WEEK_REVIEW_AUDIO_LINK_TTL_SECONDS ?? 0) * 1000, HOUR = 3_600_000
+    const signs: number[] = []
+    const userTypeOf = (u: string) => String(T("users").find((r) => r.id === u)?.user_type ?? "")
+    const rules = { dealRead: async () => ({ ok: true, read: true }), partnerLane: async () => ({ ok: true, granted: true }), tenantAdminUserTypes: RR.TENANT_ADMIN_USER_TYPES,
+      financeReaderUserTypes: RR.TENANT_ADMIN_USER_TYPES, clientVisibleDealDocument: () => true }
+    const sealer = { seal: (s: string) => "sealed:" + Buffer.from(s).toString("base64"), open: (s: string) => (s.startsWith("sealed:") ? Buffer.from(s.slice(7), "base64").toString() : null), isSealed: (s: string) => s.startsWith("sealed:") }
+    // The door's legacy-URL fallback asks PostgREST `.like()`, which the in-memory client spells `.ilike()` (same % / _ grammar):
+    // a chain-preserving wrapper maps the one onto the other, nothing else changes.
+    const withLike = (c: any): any => {
+      const wrapB = (bld: any): any => new Proxy(bld, { get: (t: any, k) => (k === "like" ? (col: string, p: string) => wrapB(t.ilike(col, p)) : k === "then" ? t.then.bind(t) : typeof t[k] === "function" ? (...a: unknown[]) => { const r = t[k](...a); return r === t ? wrapB(t) : r } : t[k]) })
+      return new Proxy(c, { get: (t: any, k) => (k === "from" ? (tb: string) => wrapB(t.from(tb)) : typeof t[k] === "function" ? t[k].bind(t) : t[k]) })
+    }
+    const open = async (seat: string | null, at: number, b: string = BA, grant?: string) => {
+      const deps = { actor: async () => (seat ? { ok: true, actor: { userId: seat, brokerageId: b, userType: userTypeOf(seat) } } : { ok: false, reason: "unauthenticated" }), db: withLike(svc()), rules, sealer,
+        sign: async (bk: string, p: string, ttl: number) => { signs.push(ttl); return { ok: true, url: `https://signed.example/${bk}/${p}?ttl=${ttl}`, ttlSeconds: ttl } }, now: () => new Date(at) }
+      return (await as(seat, () => SD.openDocumentReference(deps, href, grant))).r as any
+    }
+    const at47 = issued + W - HOUR, at49 = issued + W + HOUR
+    signs.length = 0
+    const r47 = await open(U_AGA1, at47)
+    check("A0B-21d POS (canary 30) — the recipient opens the brief one hour before the window closes (47 h): one 5-minute storage link is minted, nothing longer",
+      r47?.status === 302 && signs.length === 1 && signs[0] === SD.DOC_VIEW_TTL_SECONDS && r47?.ttlSeconds === SD.DOC_VIEW_TTL_SECONDS, { r47, signs })
+    signs.length = 0
+    const r49 = await open(U_AGA1, at49)
+    check("A0B-21e NEG (canary 30) — the same recipient one hour after the window closes (49 h): not available, no link minted", r49?.status === 404 && signs.length === 0, { r49, signs })
+    signs.length = 0
+    const others = { owner: await open(U_OWNA, at47), colleague: await open(U_AGA2, at47), brk1: await open(U_BRKA1, at47), co: await open(U_COA, at47), foreignOwner: await open(U_OWNB, at47, BB), anon: await open(null, at47) }
+    check("A0B-21f NEG — inside the window, nobody but the recipient opens it: the owner, a colleague, the office broker, the compliance officer (owner-private finance is not a roster's), tenant B's owner, and no session (401) — 0 links minted",
+      others.owner?.status === 404 && others.colleague?.status === 404 && others.brk1?.status === 404 && others.co?.status === 404 && others.foreignOwner?.status === 404 && others.anon?.status === 401 && signs.length === 0,
+      Object.fromEntries(Object.entries(others).map(([k, v]) => [k, v?.status])))
+    // A share grant (the only way an outside recipient opens anything) cannot open it: no share purpose lists the brief. Positive
+    // control: the same grant path opens a BOOK row in the same tenant, so the 404 is the brief's rule and not a broken path.
+    const t = (B.mem as MemClient).tables as Record<string, Row[]>
+    const bookRef = SD.toDocumentRef("documents", `${BA}/books/book-1.pdf`)
+    t.generated_documents.push({ id: GD_BOOK, brokerage_id: BA, agent_id: AGA1, document_type: "book", blob_url: bookRef, metadata: {}, transaction_id: null, contact_id: null })
+    const briefRef = SD.parseDocumentRef(href) ? SD.toDocumentRef(SD.parseDocumentRef(href).bucket, SD.parseDocumentRef(href).path) : ""
+    const grants = ["appraiser_packet", "lead_magnet", "market_report", "book", "client_presentation"].map((p) => SD.mintDocumentShareGrant(sealer, { ref: briefRef, purpose: p, brokerageId: BA, rowId: brief?.id ?? "", now: new Date(at47) }))
+    signs.length = 0
+    // One at a time: `as` silences the console for the call's duration, so concurrent calls would leave it silenced.
+    const viaGrant: any[] = []
+    for (const g of grants as any[]) viaGrant.push(g?.ok ? await open(null, at47, BA, g.grant) : { status: "unminted" })
+    const bookGrant = SD.mintDocumentShareGrant(sealer, { ref: bookRef, purpose: "book", brokerageId: BA, rowId: GD_BOOK, now: new Date(at47) })
+    const saveHref = href
+    const bookOpen = await (async () => { const deps = { actor: async () => ({ ok: false, reason: "unauthenticated" }), db: withLike(svc()), rules, sealer, sign: async (bk: string, p: string, ttl: number) => ({ ok: true, url: `https://signed.example/${bk}/${p}`, ttlSeconds: ttl }), now: () => new Date(at47) }
+      return (await as(null, () => SD.openDocumentReference(deps, SD.documentOpenHref(bookRef), (bookGrant as any).grant))).r as any })()
+    check("A0B-21g NEG — every generated-document share grant naming the brief (5 purposes, valid seal, in the window) is refused: 404, no link minted; POSITIVE CONTROL: a book grant opens the book (302)",
+      viaGrant.every((v: any) => v?.status === 404) && signs.length === 0 && bookOpen?.status === 302 && saveHref === href, { viaGrant: viaGrant.map((v: any) => v?.status), book: bookOpen?.status })
+
+    // Revocation: only the recipient, at once, counted; the door refuses on the very next click.
+    const NA = await load("app/actions/notifications.ts")
+    check("notifications actions load", !NA.__err, NA.__err)
+    const writesOnBriefs = () => (B.mem as MemClient).writes.filter((w) => w.table === "generated_documents" && w.matched > 0).length
+    const w0 = writesOnBriefs()
+    const notMine = { colleague: await as(U_AGA2, () => NA.revokeWeekReviewAudioLinkAction(href)), owner: await as(U_OWNA, () => NA.revokeWeekReviewAudioLinkAction(href)), foreign: await as(U_OWNB, () => NA.revokeWeekReviewAudioLinkAction(href)) }
+    check("A0B-21h NEG (canary 31) — a colleague, the tenant owner and tenant B's owner cannot revoke agent A1's brief: refused in the same words as a missing brief, nothing written, the brief still open",
+      Object.values(notMine).every((v) => refused(v)) && writesOnBriefs() === w0 && !(row("generated_documents", brief?.id ?? "")?.metadata as any)?.revoked_at,
+      Object.fromEntries(Object.entries(notMine).map(([k, v]) => [k, (v.r as any)?.error ?? v.threw])))
+    const mine = await as(U_AGA1, () => NA.revokeWeekReviewAudioLinkAction(href))
+    const revokedAt = (row("generated_documents", brief?.id ?? "")?.metadata as any)?.revoked_at
+    signs.length = 0
+    const afterRevoke = await open(U_AGA1, issued + HOUR)
+    check("A0B-21i POS + NEG (canary 31) — the recipient revokes it (one counted write), and one hour into the 48 the door already refuses: 404, no link minted",
+      (mine.r as any)?.success === true && writesOnBriefs() === w0 + 1 && !!revokedAt && afterRevoke?.status === 404 && signs.length === 0, { mine: mine.r ?? mine.threw, revokedAt, afterRevoke, signs })
+    const again = await as(U_AGA1, () => NA.revokeWeekReviewAudioLinkAction(href))
+    check("A0B-21j — revoking again is idempotent (success, no second write)", (again.r as any)?.success === true && writesOnBriefs() === w0 + 1, again.r ?? again.threw)
+    // Re-registering the same week's object re-issues the SAME row (a fresh window), never a second one.
+    const re = (await as(null, () => WR.registerWeekReviewAudio(svc(), { brokerageId: BA, agentId: AGA1, ref: briefRef, isoWeek: "W", now: new Date(issued + 2 * HOUR) }))).r as any
+    check("A0B-21k — a re-run re-issues the same brief row (still one row for that object), never a second copy", re?.ok === true && re.documentId === brief?.id && !!briefRef && T("generated_documents").filter((g) => g.blob_url === briefRef).length === 1, re)
+  }
+
+  // ═══ A0B-25 — OC-17: each new lead is auto-enriched once, tenant-scoped, under the spend ceiling (owner canary 20) ═════════
+  section("A0B-25 · OC-17 — queueLeadEnrichment (the one writer every lead-create door calls): once, idempotent, tenant-scoped, under the ceiling (canary 20)")
+  {
+    const LE = await load("lib/enrichment/lead-enrichment-core.ts")
+    check("lead-enrichment-core loads", !LE.__err, LE.__err)
+    const q = (leadId: string, brokerageId: string) => as(null, () => LE.queueLeadEnrichment({ leadId, brokerageId, triggerType: "lead_captured", inlineDrain: false }))
+    fresh(); seedLeads()
+    const first = await q(LD_A2, BA), second = await q(LD_A2, BA)
+    const rows = T("lead_enrichment_queue").filter((r) => r.lead_id === LD_A2)
+    check("A0B-25a POS (canary 20) — a new lead in tenant A is queued for enrichment once (one pending row, stamped with tenant A)",
+      (first.r as any)?.queued === true && rows.length === 1 && rows[0].brokerage_id === BA && rows[0].status === "pending", { first: first.r ?? first.threw, rows })
+    check("A0B-25b NEG (no second paid pull on replay) — the same lead captured again is refused 'already queued'; still one row", (second.r as any)?.queued === false && (second.r as any)?.reason === "already_queued" && rows.length === 1, second.r ?? second.threw)
+    const cross = await q(LD_A2, BB)
+    check("A0B-25c NEG (no cross-tenant enrichment) — tenant B naming tenant A's lead is refused 'not found'; no row for tenant B", (cross.r as any)?.queued === false && (cross.r as any)?.reason === "not_found" && T("lead_enrichment_queue").filter((r) => r.brokerage_id === BB).length === 0, cross.r ?? cross.threw)
+    fresh(); seedLeads()
+    // Over the ceiling: this month's vendor spend for tenant A far past any tier budget (dated far ahead, so no real clock decides it).
+    ;(B.mem as MemClient).tables.vendor_usage_tracking = [{ id: id("4", 151), brokerage_id: BA, total_cost: 1_000_000, request_metadata: {}, created_at: "2999-01-01T00:00:00.000Z" }]
+    const over = await q(LD_A2, BA), overB = await q(LD_B1, BB)
+    check("A0B-25d NEG (spend ceiling) — tenant A over its vendor budget queues nothing ('budget', 0 rows); tenant B, under its own, still queues its lead (the ceiling is per tenant)",
+      (over.r as any)?.reason === "budget" && T("lead_enrichment_queue").filter((r) => r.brokerage_id === BA).length === 0 && (overB.r as any)?.queued === true, { over: over.r ?? over.threw, overB: overB.r ?? overB.threw })
+    // The create doors call the one writer (comment-stripped source): the raw→lead pipeline's event, and the two direct doors.
+    const doors = [["lib/kernel/event-reactor.ts", /queueLeadEnrichment/], ["lib/kernel/crm.ts", /queueLeadEnrichment/], ["lib/lead-promotion/lead-promoter.ts", /queueLeadEnrichment/]] as const
+    const unhooked = doors.filter(([f, re]) => !re.test(stripComments(raw(f)))).map(([f]) => f)
+    check("A0B-25e — the three lead-create doors each call queueLeadEnrichment (the auto-enrich hook; no second writer)", unhooked.length === 0, unhooked)
+    check("POSITIVE CONTROL — the hook finder does not read a comment as a call", !/queueLeadEnrichment/.test(stripComments("// queueLeadEnrichment(x)\nconst a = 1")))
+  }
+
+  // ═══ A0B-26 — OC-15: the AI ISA works every eligible lead unless the tenant turns it off; OFF stops new ISA outbound ═══════
+  section("A0B-26 · OC-15 — the AI ISA owns eligible leads by default; the tenant's switch OFF stops every new AI-ISA outbound (canaries 19, 59)")
+  {
+    const RS = await load("lib/ai-isa/resolve-isa-settings.ts"), LP = await load("lib/ai-isa/lead-action-plan.ts"), IE = await load("app/actions/ai-isa/initiate-engagement.ts")
+    check("ISA settings, lead plan and the first-touch door load", !RS.__err && !LP.__err && !IE.__err, RS.__err ?? LP.__err ?? IE.__err)
+    const setSwitch = (on: boolean | null) => {
+      const t = (B.mem as MemClient).tables as Record<string, Row[]>
+      t.ai_isa_settings = on === null ? [] : [{ id: ISA_SET_A, owner_type: "brokerage", brokerage_id: BA, team_id: null, agent_id: null, is_active: on, require_broker_approval: false, elevenlabs_voice_id: null, settings: {} }]
+      t.agent_client_messages.push({ id: M_LEAD_A1, brokerage_id: BA, status: "proposed", channel: "email", audience: "lead", recipient_lead_id: LD_A1, recipient_contact_id: null, entity_type: "lead", entity_id: LD_A1, agent_kind: "ai_isa", subject: "Hello", body: "A note from the team.", proposed_at: T0, created_at: T0 })
+    }
+    const NOW = new Date(Date.parse(T0) + 3 * 86_400_000)
+    const world19 = (on: boolean | null) => { fresh(); seedLeads(); setSwitch(on) }
+    // Canary 19 — default ON: no tenant row resolves to the default, and the default works the lead.
+    world19(null)
+    const def = (await as(null, () => RS.resolveIsaSettingsResult({ brokerageId: BA }))).r as any
+    check("A0B-26a POS (canary 19) — a tenant that never touched the switch resolves to the default, and the default is ON (the AI ISA owns its eligible leads)", def?.status === "default" && def?.settings?.enabled === true, def)
+    const advOn = await as(null, () => LP.advanceLeadActionPlans({ brokerageId: BA, now: NOW, supabase: svc() }))
+    check("A0B-26b POS (canary 19) — with the switch at its default the plan sweep WORKS the ISA-owned lead (it is examined; no 'switch is OFF' refusal)",
+      ((advOn.r as any)?.examined ?? 0) >= 1 && !((advOn.r as any)?.warnings ?? []).some((w: string) => /OFF/.test(w)), advOn.r ?? advOn.threw)
+    world19(false)
+    const advOff = await as(null, () => LP.advanceLeadActionPlans({ brokerageId: BA, now: NOW, supabase: svc() }))
+    check("A0B-26c NEG (canary 19) — the tenant turns its AI ISA OFF: the plan sweep examines nothing and says why", ((advOff.r as any)?.examined ?? -1) === 0 && ((advOff.r as any)?.warnings ?? []).some((w: string) => /OFF/.test(w)), advOff.r ?? advOff.threw)
+    // Canary 59 — OFF stops new outbound at every door: the planned touch, and the first touch.
+    world19(false)
+    const relOff = await as(null, () => LP.releaseDueLeadTouches({ brokerageId: BA, now: NOW, supabase: svc(), arbiterDecide: async () => ({ decision: "release_now" }) }))
+    check("A0B-26d NEG (canary 59) — OFF: the due ISA touch is STAGED for a human ('isa_disabled'), never approved or sent (0 approvals, 0 dispatches), still 'proposed'",
+      (relOff.r as any)?.staged === 1 && (relOff.r as any)?.decisions?.[0]?.code === "isa_disabled" && B.acm.length === 0 && B.dispatch === 0 && row("agent_client_messages", M_LEAD_A1)?.status === "proposed", { r: relOff.r ?? relOff.threw, acm: B.acm.length })
+    world19(false)
+    const ftOff = await as(U_ISAA, () => IE.initiateAIISAEngagement(LD_A2))
+    check("A0B-26e NEG (canary 59) — OFF: the first touch (speed-to-lead's and the ISA console's door) refuses 'stop:isa_disabled' before any model, compliance or provider call (0 / 0 / 0) and logs no outreach",
+      (ftOff.r as any)?.reason === "stop:isa_disabled" && B.model === 0 && B.dispatch === 0 && B.compliance === 0 && wrote("isa_outreach_log") === 0, { r: ftOff.r ?? ftOff.threw, model: B.model, dispatch: B.dispatch })
+    world19(true); B.refuse = "ai_isa_settings"
+    const ftBlind = await as(U_ISAA, () => IE.initiateAIISAEngagement(LD_A2))
+    const relBlind = await as(null, () => LP.releaseDueLeadTouches({ brokerageId: BA, now: NOW, supabase: svc(), arbiterDecide: async () => ({ decision: "release_now" }) }))
+    B.refuse = null
+    check("A0B-26f NEG (fail closed) — when the switch cannot be read, the first touch refuses ('stop:isa_settings_unreadable') and the due touch is staged ('settings_unreadable'): 0 sends",
+      (ftBlind.r as any)?.reason === "stop:isa_settings_unreadable" && (relBlind.r as any)?.decisions?.[0]?.code === "settings_unreadable" && B.acm.length === 0 && B.dispatch === 0, { ft: ftBlind.r ?? ftBlind.threw, rel: relBlind.r ?? relBlind.threw })
+    world19(true)
+    const relOn = await as(null, () => LP.releaseDueLeadTouches({ brokerageId: BA, now: NOW, supabase: svc(), arbiterDecide: async () => ({ decision: "release_now" }) }))
+    const ftOn = await as(U_ISAA, () => IE.initiateAIISAEngagement(LD_A2))
+    const relGate = (relOn.r as any)?.decisions?.[0]?.gate ?? (relOn.r as any)?.decisions?.[0]?.code
+    // Past the switch, each door is decided by its NEXT gate (here the content checks stage / stop the fixture's copy) — which
+    // is the point: ON hands the lead to the ordinary gates; it does not by itself send anything.
+    check("A0B-26g POS (canary 59 control) — ON (auto-send allowed): the same due touch passes the master switch (gate 'authorised'), and the first touch passes it too — it goes on to pick its channel (email) and meet the next gate",
+      relGate === "authorised" && (ftOn.r as any)?.channel === "email" && !/^stop:isa_/.test(String((ftOn.r as any)?.reason ?? "")), { rel: relOn.r ?? relOn.threw, ft: ftOn.r ?? ftOn.threw })
   }
 
   // ═══ source rules (comment-stripped) ═════════════════════════════════════════════════════════════════════════════════════
@@ -806,7 +1065,16 @@ async function main() {
   same-name contacts than that is not exercised). The held-send queue loader is a fixture (the filter on it is real). lib/teams/team-scope is a fixture. Grant-admitted seats in tenantAdminRefusal
   are not told apart (a granted lead keeps the grant's admission). The voice route and the three approvals routes' viewer hand-off
   are source checks; the brain's authority check itself is test:voice-command-coverage's. A refused attempt's receipt rows (the
-  denial audit) are counted only for requirePermission. No live readback.`)
+  denial audit) are counted only for requirePermission. No live readback.
+  RESUME (OC-8/9/15/17): the board's protected-table count sees only reads through the client handed to the dispatcher (a module
+  that opens its own service client is not counted). The document door runs with PERMISSIVE general rules (deal read, partner lane,
+  client visibility all yes) so the brief's own rule is what decides; the in-memory client's ilike stands in for PostgREST like; the
+  share-grant sealer is a fixture (base64, no secret). The 47 h / 49 h clock is derived from the issue time and the one constant.
+  Lead enrichment is driven at its one writer (queueLeadEnrichment, inline drain off — no provider runs); the three create doors'
+  hook is a comment-stripped source check, and the provider waterfall the drain will call (lane 159H's entry) is NOT exercised.
+  The AI ISA ON path proves the master switch passes; what the first touch does after it (model, compliance, send) is SIMULATED
+  by the counted seams and not asserted. Contact-side ISA re-engagement (engageContact) does not read the tenant switch — named in
+  the lane report, not changed here.`)
   process.exit(failed ? 1 : 0)
 }
 main().catch((e) => { console.error(e); process.exit(1) })

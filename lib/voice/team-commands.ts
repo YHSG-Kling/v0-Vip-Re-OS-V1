@@ -100,7 +100,11 @@ async function resolveContactId(params: Record<string, unknown>, ctx: TeamComman
  *  only). `mode: "commit"` (an objective, a skill request — each commits the brokerage) also needs a seat that may WRITE, so
  *  the compliance officer reads the board and commits nothing. The users read is pinned to the session tenant. A seat
  *  admitted by a tenant GRANT (resolveTenantAdmin via "grant") keeps the grant's admission (blind spot: a granted lead is not
- *  told from a granted owner here). */
+ *  told from a granted owner here).
+ *
+ *  WAVE 159 RESUME (owner ruling OC-8, 2026-12-07): the READ board (manager_status) no longer comes through here. It is open to
+ *  every voice seat and cut to the seat's reach (boardSubjectJudge below). This gate now serves only the two commands that
+ *  COMMIT the brokerage, broker_objective and run_skill, which stay with the tenant-wide writer. */
 async function tenantAdminRefusal(ctx: TeamCommandCtx, svc: Svc, what: string, mode: "read" | "commit" = "read"): Promise<string | null> {
   const { data: me, error } = await svc.from("users").select("user_type").eq("id", ctx.agentUserId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
   if (error || !me) return `I couldn't verify your role, so I won't open ${what} — try again in a moment.`
@@ -156,6 +160,70 @@ async function proposalsForSpeaker(ctx: TeamCommandCtx, svc: Svc): Promise<
     return !!agentId && agentWorkInListScope(scope, { brokerageId: ctx.brokerageId, agentId })
   })
   return { ok: true, proposals: mine.slice(0, 5), userType: reach.userType, canWrite: scope.canWrite }
+}
+
+/**
+ * WAVE 159 (lane 159A0b — owner ruling OC-8, 2026-12-07, ADDENDUM §E: "Voice manager board: available to brokerage owners,
+ * applicable office brokers, team leads, authorized staff and any role permitted to use voice features within their scope").
+ * This REVERSES the lane's earlier safe default, under which a seat without tenant-wide reach lost the board
+ * (tenantAdminRefusal). Now every voice seat gets the board, cut to its reach by the ONE list rule
+ * (speakerReach → resolveAgentWorkListScope):
+ *   · tenant-wide reach (the owner, a broker of a one-office tenant, the compliance officer's read) → the whole board, as before;
+ *   · an office broker → the items about their office's people and records; a team lead → their team's; an agent → their own;
+ *   · an item is judged by the subject it names (a delegation's subject; an activity row's contact / listing / deal / lead /
+ *     agent). A contact, listing or deal is judged by its agent (agentWorkInListScope); an agentless contact goes to the lead
+ *     desk, as contactForSpeaker judges one. A lead is judged by the lead rule (resolveLeadVisibility → leadRowInScope), and an
+ *     agent by itself;
+ *   · an item that names no subject (a campaign action, a reaper sweep, a tenant objective) is brokerage-wide, so only
+ *     tenant-wide readers see it, and an id that is not this tenant's row is never admitted.
+ * Every read is pinned to the session tenant, and a refused read refuses the board (fail closed). It only reads: nothing here
+ * touches a voice clone, its consent, a recording or spend.
+ */
+type BoardSubject = { type: "contact" | "listing" | "transaction" | "lead" | "agent"; id: string }
+async function boardSubjectJudge(
+  ctx: TeamCommandCtx,
+  svc: Svc,
+  reach: { userType: string | null; scope: import("@/lib/auth/agent-work-oversight").AgentWorkListScope; mayTalkAbout: (c: { agent_id: string | null }) => boolean },
+  subjects: Array<{ type: string; id: string } | null | undefined>,
+): Promise<{ ok: true; admits: (s: { type: string; id: string } | null | undefined) => boolean } | { ok: false; spoken: string }> {
+  const refusal = { ok: false as const, spoken: "I couldn't confirm whose work those items are, so I won't read you the board — try again in a moment." }
+  const idsOf = (type: BoardSubject["type"]) => [...new Set(subjects.filter((s): s is BoardSubject => !!s && s.type === type && !!s.id).map((s) => s.id))]
+  const agentOf = new Map<string, string | null>()
+  for (const [type, table] of [["contact", "contacts"], ["listing", "listings"], ["transaction", "transactions"]] as const) {
+    const want = idsOf(type)
+    if (want.length === 0) continue
+    const { data, error } = await svc.from(table).select("id, agent_id").eq("brokerage_id", ctx.brokerageId).in("id", want)
+    if (error) return refusal
+    for (const r of (data ?? []) as Array<{ id: string; agent_id: string | null }>) agentOf.set(`${type}:${r.id}`, r.agent_id ?? null)
+  }
+  const leadsInReach = new Set<string>()
+  const leadIds = idsOf("lead")
+  if (leadIds.length > 0) {
+    const { resolveLeadVisibility, leadRowInScope } = await import("@/lib/auth/lead-visibility")
+    const lv = await resolveLeadVisibility(svc as never, { userId: ctx.agentUserId, userType: reach.userType, platformRole: null, brokerageId: ctx.brokerageId })
+    if (!lv.allowed && lv.status === "unresolved") return refusal
+    if (lv.allowed) {
+      const { data, error } = await svc.from("leads").select("id, brokerage_id, agent_id").eq("brokerage_id", ctx.brokerageId).in("id", leadIds)
+      if (error) return refusal
+      for (const l of (data ?? []) as Array<{ id: string; brokerage_id: string | null; agent_id: string | null }>) if (leadRowInScope(lv.scope, l)) leadsInReach.add(l.id)
+    }
+  }
+  const { agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const agentInReach = (agentId: string | null) => !!agentId && agentWorkInListScope(reach.scope, { brokerageId: ctx.brokerageId, agentId })
+  return {
+    ok: true,
+    admits: (s) => {
+      if (!s || !s.id) return false
+      if (s.type === "lead") return leadsInReach.has(s.id)
+      // An agents.id: in the speaker's roster of THIS tenant (scope.agentIds holds only this tenant's agents) and in reach.
+      if (s.type === "agent") return reach.scope.agentIds.includes(s.id) && agentInReach(s.id)
+      if (s.type !== "contact" && s.type !== "listing" && s.type !== "transaction") return false
+      const key = `${s.type}:${s.id}`
+      if (!agentOf.has(key)) return false
+      const agentId = agentOf.get(key) ?? null
+      return s.type === "contact" ? reach.mayTalkAbout({ agent_id: agentId }) : agentInReach(agentId)
+    },
+  }
 }
 
 /**
@@ -534,32 +602,50 @@ async function routeTeamCommand(
       return { ok: true, spoken, data: { count: results.length, contactId: resolved.contactId, top: { listing_id: top.listing_id ?? null, city: top.city, price: top.price, source: top.source ?? "platform" } } }
     }
 
-    // ── Wave 138E — THE WHOLE TEAM, 24/7 (lib/voice-admin/assistant-reach.ts). Each reads or commits the
-    //    BROKERAGE's board, so each re-checks the tenant-admin roster here (the run_team_command bridge reaches
-    //    these without the registry's own authority row) and fails closed when the role cannot be read. ──
+    // ── Wave 138E — THE WHOLE TEAM, 24/7 (lib/voice-admin/assistant-reach.ts). broker_objective and run_skill commit the
+    //    BROKERAGE, so each re-checks the tenant-admin roster here (the run_team_command bridge reaches these without the
+    //    registry's own authority row) and fails closed when the role cannot be read. manager_status is a READ, cut to the
+    //    speaker's reach since wave 159 (OC-8), and fails closed the same way when the reach cannot be read. ──
     case "manager_status": {
-      const refusedRole = await tenantAdminRefusal(ctx, svc, "the whole team's board")
-      if (refusedRole) return { ok: false, spoken: refusedRole }
+      // WAVE 159 (lane 159A0b — owner ruling OC-8): open to every voice seat, CUT to the speaker's reach (boardSubjectJudge).
+      // This lane's earlier default (tenantAdminRefusal — a seat without tenant-wide reach lost the board) is REVERSED.
+      const { speakerReach } = await import("@/lib/kernel/voice-delegation")
+      const reach = await speakerReach(svc, ctx)
+      if (!reach.ok) return { ok: false, spoken: reach.spoken }
+      if (reach.scope.kind === "none") return { ok: false, spoken: "The team's board shows the managers' work on the people and deals you oversee, and your seat oversees none — so there's nothing I can read you." }
       const manager = params.manager ? matchManagerInText(String(params.manager)) : null
       if (params.manager && !manager) return { ok: false, spoken: `I don't have a manager called "${String(params.manager)}". Try the ISA, the listing concierge, the ads manager, finance or compliance.` }
-      const { pendingDelegationsFor } = await import("@/lib/kernel/manager-delegation")
+      const wholeTenant = reach.scope.kind === "tenant"
+      const { pendingDelegationsFor, delegationSubjectOf } = await import("@/lib/kernel/manager-delegation")
       const refused: string[] = []
-      const pend = await pendingDelegationsFor(ctx.brokerageId, { assignedManager: manager, limit: 50 }, svc)
+      // A scoped reader's items are a slice of the tenant's, so it reads a wider window before cutting it to their reach.
+      const pend = await pendingDelegationsFor(ctx.brokerageId, { assignedManager: manager, limit: wholeTenant ? 50 : 200 }, svc)
       if (pend.readRefused) refused.push(`open delegations: ${pend.readRefused}`)
+      let pending = pend.pending, attention = pend.attention
+      const { loadManagerActivity } = await import("@/lib/kernel/manager-activity")
+      let activity = manager
+        ? (await loadManagerActivity(ctx.brokerageId, 60, svc, (source, message) => refused.push(`${source}: ${message}`))).filter((a) => a.managerKey === manager)
+        : []
+      if (!wholeTenant) {
+        const judge = await boardSubjectJudge(ctx, svc, reach, [...pending.map((d) => delegationSubjectOf(d.input_entities as Record<string, unknown> | null)), ...activity.map((a) => a.subject)])
+        if (!judge.ok) return { ok: false, spoken: judge.spoken }
+        const mine = (d: { input_entities: unknown }) => judge.admits(delegationSubjectOf(d.input_entities as Record<string, unknown> | null))
+        pending = pending.filter(mine)
+        attention = attention.filter(mine)
+        activity = activity.filter((a) => judge.admits(a.subject))
+      }
+      const scopeData = { scope: reach.scope.kind }
       if (!manager) {
         // The whole bench answers with its DOORS too: per manager, what the asker may speak / ask / request, and
         // any manager the assistant cannot command (with its named reason) — the reach matrix, live on the surface.
-        const reach = assistantReachMatrix()
-        const doors = reach.map((r) => ({ manager: r.manager, speak: r.speak.length, tools: r.tools.length, skills: r.skills.length, exempt: r.exempt }))
-        return { ok: true, spoken: composeTeamStatus(pend.pending, refused), data: { open: pend.pending.length, attention: pend.attention.length, refused, doors, gaps: reachGaps(reach) } }
+        const matrix = assistantReachMatrix()
+        const doors = matrix.map((r) => ({ manager: r.manager, speak: r.speak.length, tools: r.tools.length, skills: r.skills.length, exempt: r.exempt }))
+        return { ok: true, spoken: composeTeamStatus(pending, refused), data: { ...scopeData, open: pending.length, attention: attention.length, refused, doors, gaps: reachGaps(matrix) } }
       }
-      const { loadManagerActivity } = await import("@/lib/kernel/manager-activity")
-      const activity = (await loadManagerActivity(ctx.brokerageId, 60, svc, (source, message) => refused.push(`${source}: ${message}`)))
-        .filter((a) => a.managerKey === manager)
       return {
         ok: true,
-        spoken: composeManagerStatus(manager, pend.pending, activity, refused),
-        data: { manager, open: pend.pending.length, attention: pend.attention.length, recent: activity.slice(0, 5), refused },
+        spoken: composeManagerStatus(manager, pending, activity, refused),
+        data: { ...scopeData, manager, open: pending.length, attention: attention.length, recent: activity.slice(0, 5), refused },
       }
     }
     case "broker_objective": {
