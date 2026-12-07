@@ -34,13 +34,14 @@
 
 import "server-only"
 import { type NextRequest, NextResponse } from "next/server"
-import { createHash, timingSafeEqual } from "node:crypto"
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import { createServiceClient } from "@/lib/supabase/service"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { isPlatformStaffIdentity } from "@/lib/auth/resolve-user-role"
 import { CONTACT_STATUSES, canonicalContactStatus } from "@/lib/contact-promotion/qualification"
 import type { ComplianceGate } from "@/lib/voice/tool-registry"
 import type { AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
+import type { DealDecisionConfirmation, DealDecisionHoldSubject } from "@/lib/voice/deal-decision"
 
 export const runtime = "nodejs"
 
@@ -159,18 +160,24 @@ export async function POST(request: NextRequest) {
   let instruction: ToolInstruction = { tool: toolName, registered: false }
   let dispatchParams: Record<string, unknown> = params
   let governance: ToolGovernance = { decision: "allow", stage: "dispatch" }
+  /** Set ONLY from a deal-decision hold the boundary released (governSpokenConfirm) — never from a model parameter. */
+  let dealRelease: DealDecisionConfirmation | null = null
   {
-    const { getVoiceTool, gatesFor, authorityAllows, VOICE_TOOL_MANAGER } = await import("@/lib/voice/tool-registry")
+    const { getVoiceTool, gatesFor, authorityAllows, VOICE_TOOL_MANAGER, isDealDecisionTool } = await import("@/lib/voice/tool-registry")
     const tool = getVoiceTool(toolName)
     if (!tool) {
       return denyToolCall(supabase, session, toolName, params, instruction, start, "registry",
         `"${toolName.replace(/_/g, " ")}" isn't a registered voice tool, so I can't run it.`)
     }
+    // WAVE 159 (159A3, R-11): the registry's DEAL-DECISION group (an accept / counter / reject / withdraw of a purchase offer)
+    // joins the spoken-confirm hold — read from the row per call (isDealDecisionTool), never a restated list of names.
+    const dealDecision = isDealDecisionTool(toolName)
     instruction = {
       tool: toolName, registered: true, category: tool.category, authority: tool.authority, gates: tool.gates,
       is_outbound: tool.is_outbound, is_telco_initiating: tool.is_telco_initiating, is_nar_regulated: tool.is_nar_regulated,
       manager: (VOICE_TOOL_MANAGER as Readonly<Record<string, string>>)[toolName] ?? null,
-      held_for_spoken_confirm: HELD_FOR_SPOKEN_CONFIRM.has(toolName),
+      held_for_spoken_confirm: HELD_FOR_SPOKEN_CONFIRM.has(toolName) || dealDecision,
+      ...(dealDecision ? { deal_decision: true } : {}),
     }
     const { data: sessionUser, error: sessionUserErr } = await supabase
       .from("users").select("user_type, platform_role, brokerage_id").eq("id", session.user_id).maybeSingle()
@@ -201,10 +208,11 @@ export async function POST(request: NextRequest) {
       const reach = await preflightSubjectReach(params, session, sessionUserType, supabase)
       if (!reach.ok) return denyToolCall(supabase, session, toolName, params, instruction, start, "subject_reach", reach.error)
     }
-    const held = await governSpokenConfirm(supabase, session, toolName, params, new Date(start))
+    const held = await governSpokenConfirm(supabase, session, toolName, params, new Date(start), { dealDecision })
     if (held.decision === "deny") return denyToolCall(supabase, session, toolName, params, instruction, start, "hold", held.reason)
     dispatchParams = held.params
     governance = held.governance
+    dealRelease = held.release ?? null
   }
 
   // ── Dispatch ───────────────────────────────────────────────────────────
@@ -217,11 +225,14 @@ export async function POST(request: NextRequest) {
       // the hold — a racing or replayed confirm of the same read-back can never execute twice (the claim replays instead).
       const { ledgerToolCall, governanceRecord } = await import("@/lib/kernel/action-ledger")
       const contactRef = String(params.contact_id ?? params.buyer_id ?? "").trim()
+      // WAVE 159 (159A3, R-11): a released DEAL-DECISION hold is ledgered against the OFFER it read back, as the speaker's act —
+      // who, which session, the read-back text and the confirmation; what runs is the decision RECORD, never the transition.
+      const offerRef = dealRelease ? { type: "offer", id: dealRelease.offerId } : null
       // WAVE 155 (155B3, directive §B3 / D 152): the boundary's own facts — the tool call is the MODEL's proposal (TOOL_INPUT_TRUST
       // tool_name), and what clears it at this FINANCIAL sink is the speaker's confirm of the hold THIS session persisted (the
       // authorized human, by the existing authority: the registry role gate + the compare-and-set release). ledgerToolCall's sink rule
       // reads only these — never a parameter the model sent.
-      const subjectDep = contactRef ? { type: "contact", id: contactRef, version: null } : { type: "agent_assistant_session", id: session.id, version: null }
+      const subjectDep = offerRef ? { ...offerRef, version: null } : contactRef ? { type: "contact", id: contactRef, version: null } : { type: "agent_assistant_session", id: session.id, version: null }
       const sinkFacts = {
         trustClass: TOOL_INPUT_TRUST.tool_name, approvalBasis: "human_approval",
         dependencies: [subjectDep, { type: "agent_assistant_tool_calls", id: String(governance.released_hold), version: "hold_released" }],
@@ -233,7 +244,7 @@ export async function POST(request: NextRequest) {
       const decision = governanceRecord({
         trustClass: sinkFacts.trustClass, approvalBasis: sinkFacts.approvalBasis, dependencies: sinkFacts.dependencies, verification: sinkFacts.verification,
         plane: "tool_boundary", verdict: "allow", scope: { brokerageId: session.brokerage_id, userId: session.user_id }, actor: { type: "user", id: session.user_id },
-        entity: contactRef ? { type: "contact", id: contactRef, version: null } : { type: "agent_assistant_session", id: session.id, version: null },
+        entity: offerRef ? { ...offerRef, version: null } : contactRef ? { type: "contact", id: contactRef, version: null } : { type: "agent_assistant_session", id: session.id, version: null },
         objective: `spoken ${toolName.replace(/_/g, " ")}`, candidates: [String(instruction.manager ?? "")],
         policyConstraints: [`authority: ${String(instruction.authority ?? "")}`, "declared identity gates passed", "persisted read-back hold released once (compare-and-set)"],
         rationale: "the speaker confirmed exactly the read-back this session persisted, inside the hold window", evidenceRefs: [`agent_assistant_tool_calls:${governance.released_hold}`],
@@ -244,15 +255,24 @@ export async function POST(request: NextRequest) {
         action: `ai.tool.${toolName}`,
         channel: "ai_tool",
         actor: { type: "user", userId: session.user_id, agentId: session.agent_id },
-        subject: contactRef ? { type: "contact", id: contactRef } : { type: "agent_assistant_session", id: session.id },
+        subject: offerRef ?? (contactRef ? { type: "contact", id: contactRef } : { type: "agent_assistant_session", id: session.id }),
         riskClass: "FINANCIAL",
         systemSource: "voice_assistant",
         cycle: `voice_hold:${governance.released_hold}`,
-        reasonDetail: "spoken confirm of a read-back held at the tool boundary",
-        detail: { tool: toolName, hold_id: governance.released_hold, session_id: session.id, governance: decision },
+        reasonDetail: dealRelease
+          ? "the speaker confirmed a deal-decision read-back held at the tool boundary — the decision is recorded; the offer is unchanged until a person clicks"
+          : "spoken confirm of a read-back held at the tool boundary",
+        detail: {
+          tool: toolName, hold_id: governance.released_hold, session_id: session.id, governance: decision,
+          ...(dealRelease ? { deal_decision: {
+            offer_id: dealRelease.offerId, terms: dealRelease.terms, readback: dealRelease.readback,
+            confirmation: { hold_id: dealRelease.holdId, session_id: dealRelease.sessionId, confirmed_by_user_id: session.user_id, confirmed_at: dealRelease.confirmedAt },
+            decided_by: { type: "user", user_id: session.user_id }, outcome: "decision_recorded_awaiting_human_click",
+          } } : {}),
+        },
         trustClass: sinkFacts.trustClass, approvalBasis: sinkFacts.approvalBasis, dependencies: sinkFacts.dependencies,
         sink: { verification: sinkFacts.verification, modelClaims: params },
-      }, () => runTool(toolName, dispatchParams, session, supabase), { client: supabase })
+      }, () => runTool(toolName, dispatchParams, session, supabase, { dealDecisionRelease: dealRelease }), { client: supabase })
     } else {
       result = await runTool(toolName, dispatchParams, session, supabase)
     }
@@ -269,6 +289,26 @@ export async function POST(request: NextRequest) {
       reason: governance.decision === "rewrite" ? governance.reason : "a state change waits for the speaker's own spoken confirm",
       hold: { digest: spokenConfirmDigest(params), expires_at: new Date(start + SPOKEN_CONFIRM_HOLD_TTL_MS).toISOString() },
     }
+  }
+  // WAVE 159 (159A3, R-11): a DEAL-DECISION read-back persists a hold bound to the exact offer and terms the handler RESOLVED
+  // (not to the model's words), to this session (the row's session_id) and this seat (user_id), for DEAL_DECISION_HOLD_TTL_MS.
+  // The model gets a one-time token in its result; the audit row keeps only the token's hash, so the token is never readable
+  // back out of the table. Only that token releases this hold (governSpokenConfirm).
+  let modelResult = result
+  if (instruction.deal_decision && result && typeof result === "object" && result.needs_confirmation === true && result.hold_subject) {
+    const subject = result.hold_subject as DealDecisionHoldSubject
+    const token = randomBytes(12).toString("hex")
+    governance = {
+      decision: "hold", stage: "hold",
+      reason: "a deal decision waits for the speaker's own confirm of exactly this read-back",
+      hold: {
+        digest: createHash("sha256").update(JSON.stringify([toolName, subject.offerId, subject.terms])).digest("hex").slice(0, 32),
+        expires_at: new Date(start + DEAL_DECISION_HOLD_TTL_MS).toISOString(),
+        token_hash: createHash("sha256").update(token).digest("hex"), user_id: session.user_id,
+        offer_id: subject.offerId, terms: subject.terms, readback: subject.readback,
+      },
+    }
+    modelResult = { ...result, confirm_token: token, confirm_with: { tool: toolName, confirm_token: token, offer_id: subject.offerId } }
   }
 
   // WAVE 155 (155R7 request 1, applied by 155S1): a tool decided PER CALL (lib/voice/tool-registry.ts VOICE_TOOL_PER_CALL_OWNER)
@@ -291,7 +331,7 @@ export async function POST(request: NextRequest) {
       brokerage_id: session.brokerage_id,
       session_id: session.id,
       tool_name: toolName,
-      tool_input: params,
+      tool_input: auditedInput(params),
       // The decision and the typed instruction ride the audit row (wave 152, 152I) — replayable: what was asked, what the gate
       // decided, which hold it created or released, what ran.
       // WAVE 153 (153O, typed instruction + taint): the PROPOSED instruction (what the model asked) beside the APPROVED one (what the
@@ -310,7 +350,7 @@ export async function POST(request: NextRequest) {
 
   // ElevenLabs accepts string or object as the tool response; we return the
   // tool's structured result so the LLM can quote details verbatim.
-  return NextResponse.json({ result })
+  return NextResponse.json({ result: modelResult })
 }
 
 // ─── Declared-gate preflight — the registry's `gates` read BEFORE dispatch ─────
@@ -378,6 +418,39 @@ async function preflightDeclaredGates(
     }
   }
   return { ok: true, deferredToHandler }
+}
+
+// ─── The deal-decision group — read back, or record a decision the boundary released (wave 159, 159A3 R-11) ──
+async function runDealDecisionTool(
+  toolName: string,
+  params: Record<string, unknown>,
+  session: SessionRow,
+  supabase: ReturnType<typeof createServiceClient>,
+  release: DealDecisionConfirmation | undefined,
+) {
+  const dd = await import("@/lib/voice/deal-decision")
+  const base = {
+    brokerageId: session.brokerage_id,
+    actorUserId: session.user_id,
+    offerId: release ? release.offerId : params.offer_id ? String(params.offer_id) : null,
+    query: String(params.query ?? params.person_query ?? params.address_query ?? "").trim() || null,
+  }
+  let r: Awaited<ReturnType<typeof dd.voiceAcceptOffer>>
+  if (toolName === "counter_offer") {
+    const { parseSpokenPrice } = await import("@/lib/voice/spoken-values")
+    const raw = params.counter_price ?? params.price
+    r = await dd.voiceCounterOffer({ ...base, counterPrice: raw != null ? parseSpokenPrice(raw as string | number) : null, notes: params.notes ? String(params.notes) : null }, supabase, release)
+  } else if (toolName === "reject_offer") {
+    r = await dd.voiceRejectOffer({ ...base, reason: params.reason ? String(params.reason) : null }, supabase, release)
+  } else if (toolName === "withdraw_offer") {
+    r = await dd.voiceWithdrawOffer({ ...base, reason: params.reason ? String(params.reason) : null }, supabase, release)
+  } else {
+    r = await dd.voiceAcceptOffer(base, supabase, release)
+  }
+  return {
+    ok: r.ok, success: r.ok, spoken: r.spoken, data: r.data ?? null,
+    ...(r.needsConfirmation && r.holdSubject ? { needs_confirmation: true, hold_subject: r.holdSubject } : {}),
+  }
 }
 
 // ─── run_team_command — bridge the voice overlay to the shared team-command router ──
@@ -459,8 +532,17 @@ async function runTool(
   params: Record<string, unknown>,
   session: SessionRow,
   supabase: ReturnType<typeof createServiceClient>,
+  boundary: { dealDecisionRelease?: DealDecisionConfirmation | null } = {},
 ): Promise<any> {
   switch (toolName) {
+    // THE DEAL-DECISION GROUP (wave 159 R-11) — lib/voice/deal-decision.ts: a read-back on the first call, a RECORDED decision
+    // only with the release the boundary built from a hold it persisted (`boundary`, never a model parameter).
+    case "accept_offer":
+    case "reject_offer":
+    case "counter_offer":
+    case "withdraw_offer":
+      return runDealDecisionTool(toolName, params, session, supabase, boundary.dealDecisionRelease ?? undefined)
+
     case "lookup_contact":
       return lookupContact(String(params.query ?? "").trim(), session, supabase)
 
@@ -733,18 +815,9 @@ async function runTool(
     case "kernel_proposals":
     case "kernel_resolve":
     case "ask_guidance":
-    // accept_offer — the spoken DEAL DECISION. Same shared dispatcher; the backend
-    // (lib/voice/deal-decision.ts) lands in the SAME kernel transition as the
-    // compliance-bridge click (acceptOfferConditionally) behind the approvals-queue
-    // guard, and re-checks role authority itself for the run_team_command lane.
-    case "accept_offer":
-    // Round 36 — the rest of the deal-decision family: the kernel commands
-    // (rejectOffer / issueCounterOffer / withdrawOffer) now take an injected
-    // client, so the spoken forms ride the SAME transitions behind the SAME
-    // mirrored guard (lib/voice/deal-decision.ts). No forked writes.
-    case "reject_offer":
-    case "counter_offer":
-    case "withdraw_offer":
+    // TOMBSTONE (wave 159, 159A3 R-11): accept_offer / reject_offer / counter_offer / withdraw_offer rode this shared
+    // dispatcher straight into their kernel transitions on one model call. SURVIVOR: the dedicated deal-decision case at the top
+    // of runTool (runDealDecisionTool), behind the boundary's hold.
     // stage_showing — the canonical BBA-gated requestShowing via its
     // sessionless-caller overload (lib/voice/showing-request.ts). The NAR-2024
     // BBA gate inside the action is absolute and fails closed.
@@ -3032,7 +3105,10 @@ function jsonToolError(message: string) {
 
 /** The tools whose handler reads `params.confirm` before a state change (each flips the buyer-financing gate). A model's own
  *  `confirm: true` is a probabilistic output — it is honoured only against a hold THIS session persisted for exactly these
- *  parameters (test:manager-ownership-matrix holds this set equal to the handlers that read `params.confirm`, stripped source). */
+ *  parameters (test:manager-ownership-matrix holds this set equal to the handlers that read `params.confirm`, stripped source).
+ *  WAVE 159 (159A3, R-11): the hold also governs the registry's DEAL-DECISION group (isDealDecisionTool — read from the registry
+ *  row per call, so it is not restated here); those handlers never read `params.confirm` — the boundary releases them only by
+ *  the read-back's one-time token (governDealDecisionConfirm). */
 const HELD_FOR_SPOKEN_CONFIRM: ReadonlySet<string> = new Set(["lender_confirm_financials", "confirm_buyer_financials"])
 
 /** WAVE 153 (153O, typed instruction + taint): where each input of a tool call comes from. Only the VERIFIED classes decide tenant,
@@ -3044,6 +3120,13 @@ const TOOL_INPUT_TRUST = Object.freeze({
 })
 /** How long a read-back waits for the speaker's "confirm" before it expires and must be read back again. */
 const SPOKEN_CONFIRM_HOLD_TTL_MS = 10 * 60 * 1000
+/** WAVE 159 (159A3, R-11): a DEAL-DECISION read-back is confirmed in the same breath or not at all — two minutes. */
+const DEAL_DECISION_HOLD_TTL_MS = 2 * 60 * 1000
+
+/** The audit rows never keep a deal-decision confirm token in clear (wave 159 R-11) — the hold row keeps only its hash. */
+function auditedInput(params: Record<string, unknown>): Record<string, unknown> {
+  return params && typeof params === "object" && "confirm_token" in params ? { ...params, confirm_token: "[redacted]" } : params
+}
 
 type ToolInstruction = {
   tool: string
@@ -3056,13 +3139,15 @@ type ToolInstruction = {
   is_nar_regulated?: boolean
   manager?: string | null
   held_for_spoken_confirm?: boolean
+  deal_decision?: boolean
 }
 
 type ToolGovernance = {
   decision: "allow" | "deny" | "rewrite" | "hold"
   stage: string
   reason?: string
-  hold?: { digest: string; expires_at: string }
+  /** token_hash … readback: a DEAL-DECISION hold only (wave 159 R-11) — what the read-back resolved and who may confirm it. */
+  hold?: { digest: string; expires_at: string; token_hash?: string; user_id?: string; offer_id?: string; terms?: DealDecisionHoldSubject["terms"]; readback?: string }
   released_hold?: string
 }
 
@@ -3092,7 +3177,9 @@ async function governSpokenConfirm(
   toolName: string,
   params: Record<string, unknown>,
   now: Date,
-): Promise<{ decision: "deny"; reason: string } | { decision: "go"; params: Record<string, unknown>; governance: ToolGovernance }> {
+  opts: { dealDecision: boolean } = { dealDecision: false },
+): Promise<{ decision: "deny"; reason: string } | { decision: "go"; params: Record<string, unknown>; governance: ToolGovernance; release?: DealDecisionConfirmation }> {
+  if (opts.dealDecision) return governDealDecisionConfirm(supabase, session, toolName, params, now)
   if (!HELD_FOR_SPOKEN_CONFIRM.has(toolName) || !confirmRequested(params)) {
     return { decision: "go", params, governance: { decision: "allow", stage: "dispatch" } }
   }
@@ -3130,6 +3217,92 @@ async function governSpokenConfirm(
   return { decision: "go", params, governance: { decision: "allow", stage: "hold_released", released_hold: live.id } }
 }
 
+/**
+ * WAVE 159 (lane 159A3, review R-11) — THE SAME HOLD, for the registry's DEAL-DECISION group (same hold rows on
+ * agent_assistant_tool_calls, same compare-and-set release, same ledgered release in POST). A model never performs a legal act on
+ * its own, so a deal decision is never released by a `confirm: true` or by the model's own words: only by the ONE-TIME TOKEN the
+ * read-back handed out, matched by its hash, on a hold that is
+ *   · this session's (the lookup is pinned to session.id — another session's token finds nothing),
+ *   · this seat's (hold.user_id === the session's user),
+ *   · inside DEAL_DECISION_HOLD_TTL_MS (an expired hold is outside the lookup), and released never before (a replay refuses),
+ * and whose offer and terms are the ones the model restates, if it restates any (another offer, a changed price, reason or note
+ * each refuse). Every refusal here is a DENY — audited, said to the speaker, nothing runs. A call with no confirm at all goes on
+ * to the handler, which only reads the offer back. On release the handler gets the hold's own offer and terms
+ * (DealDecisionConfirmation), never the model's.
+ */
+async function governDealDecisionConfirm(
+  supabase: ReturnType<typeof createServiceClient>,
+  session: SessionRow,
+  toolName: string,
+  params: Record<string, unknown>,
+  now: Date,
+): Promise<{ decision: "deny"; reason: string } | { decision: "go"; params: Record<string, unknown>; governance: ToolGovernance; release?: DealDecisionConfirmation }> {
+  const token = typeof params.confirm_token === "string" ? params.confirm_token.trim() : ""
+  const clean = Object.fromEntries(Object.entries(params).filter(([k]) => k !== "confirm" && k !== "confirm_token"))
+  if (!token && !confirmRequested(params)) {
+    return { decision: "go", params: clean, governance: { decision: "allow", stage: "read_back" } }
+  }
+  const again = "Ask me again and I'll read the offer back."
+  if (!token) return { decision: "deny", reason: `A deal decision is recorded only with the confirmation from its read-back, so nothing was recorded. ${again}` }
+  const floor = new Date(now.getTime() - DEAL_DECISION_HOLD_TTL_MS).toISOString()
+  const { data: rows, error } = await supabase
+    .from("agent_assistant_tool_calls")
+    .select("id, tool_output, ts")
+    .eq("session_id", session.id)
+    .eq("brokerage_id", session.brokerage_id)
+    .eq("tool_name", toolName)
+    .gte("ts", floor)
+    .order("ts", { ascending: false })
+    .limit(25)
+  if (error) return { decision: "deny", reason: `I couldn't verify your confirmation, so nothing was recorded. ${again}` }
+  const tokenHash = createHash("sha256").update(token).digest("hex")
+  const live = ((rows ?? []) as Array<{ id: string; tool_output: Record<string, any> | null }>).find((r) => {
+    const g = r.tool_output?.governance
+    return g?.decision === "hold" && typeof g?.hold?.token_hash === "string" && g.hold.token_hash === tokenHash
+  })
+  if (!live) return { decision: "deny", reason: `That confirmation doesn't match a read-back I gave you in this conversation in the last two minutes, so nothing was recorded. ${again}` }
+  if (live.tool_output?.hold_released_at) return { decision: "deny", reason: "That read-back was already confirmed once, so nothing was recorded again." }
+  const hold = (live.tool_output?.governance?.hold ?? {}) as NonNullable<ToolGovernance["hold"]>
+  if (!hold.offer_id || !hold.terms || !hold.readback || hold.user_id !== session.user_id || !(Date.parse(hold.expires_at) > now.getTime())) {
+    return { decision: "deny", reason: `That confirmation isn't yours to give, or it has expired, so nothing was recorded. ${again}` }
+  }
+  const restatedOffer = String(clean.offer_id ?? "").trim()
+  if (restatedOffer && restatedOffer !== hold.offer_id) {
+    return { decision: "deny", reason: `That confirmation was for a different offer, so nothing was recorded. ${again}` }
+  }
+  const changed = await changedDealTerm(clean, hold.terms)
+  if (changed) return { decision: "deny", reason: `The ${changed} you just gave isn't the one I read back, so nothing was recorded. Ask me again with the new terms and I'll read them back.` }
+  const { data: released, error: releaseErr } = await supabase
+    .from("agent_assistant_tool_calls")
+    .update({ tool_output: { ...(live.tool_output ?? {}), hold_released_at: now.toISOString() } })
+    .eq("id", live.id)
+    .eq("session_id", session.id)
+    .is("tool_output->>hold_released_at", null)
+    .select("id")
+  if (releaseErr) return { decision: "deny", reason: `I couldn't verify your confirmation, so nothing was recorded. ${again}` }
+  if ((released ?? []).length !== 1) return { decision: "deny", reason: "That read-back was already confirmed once, so nothing was recorded again." }
+  return {
+    decision: "go",
+    params: { ...clean, offer_id: hold.offer_id },
+    governance: { decision: "allow", stage: "hold_released", released_hold: live.id },
+    release: { holdId: live.id, sessionId: session.id, offerId: hold.offer_id, terms: hold.terms, readback: hold.readback, confirmedAt: now.toISOString() },
+  }
+}
+
+/** The first term the model RESTATED differently from the read-back (price, counter price, reason, note), or null. */
+async function changedDealTerm(params: Record<string, unknown>, terms: NonNullable<ToolGovernance["hold"]>["terms"]): Promise<string | null> {
+  const said = (v: unknown) => v !== undefined && v !== null && String(v).trim() !== ""
+  const price = params.counter_price ?? params.price
+  if (said(price)) {
+    const { parseSpokenPrice } = await import("@/lib/voice/spoken-values")
+    if (parseSpokenPrice(price as string | number) !== (terms?.counter_price ?? null)) return "price"
+  }
+  const norm = (v: unknown) => String(v ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+  if (said(params.reason) && norm(params.reason) !== norm(terms?.reason)) return "reason"
+  if (said(params.notes) && norm(params.notes) !== norm(terms?.notes)) return "note"
+  return null
+}
+
 /** A refusal is a DECISION: audited with its stage and the typed instruction, then said to the speaker. */
 async function denyToolCall(
   supabase: ReturnType<typeof createServiceClient>,
@@ -3145,7 +3318,7 @@ async function denyToolCall(
     brokerage_id: session.brokerage_id,
     session_id: session.id,
     tool_name: toolName,
-    tool_input: params,
+    tool_input: auditedInput(params),
     tool_output: { governance: { decision: "deny", stage, reason: message, instruction }, instruction_trust: { proposed: { tool: toolName, parameter_keys: Object.keys(params ?? {}).slice(0, 40) }, approved: null, inputs_trust: TOOL_INPUT_TRUST } },
     success: false,
     error_message: message,
