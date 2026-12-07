@@ -1918,16 +1918,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
   },
-  "app/actions/seller-cma.ts::triggerAICompScoring": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "R2E-08 (known door, in repair)"
-  },
-  "app/actions/seller-cma.ts::triggerPricePrediction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "R2E-08 (known door, in repair)"
-  },
   "app/actions/seller-coaching.ts::dismissCoachingCard": {
    "status": "OPEN",
    "rank": "c",
@@ -2740,6 +2730,10 @@
    "status": "OPEN",
    "rank": "e",
    "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  },
+  "app/api/internal/voice-tts/route.ts::POST": {
+   "status": "ADJUDICATED",
+   "evidence": "the service write sits in the SESSIONLESS Simli branch, bound to the live session row (app/api/internal/voice-tts/route.ts:81) and a counted claim of the sha256 of the reply simli-turn issued under that turn id (:90, 159F4 R2C-04); the session branch only resolves the caller's own voice (:134). The census joins the two branches into one export."
   }
  },
  "f": {
@@ -2774,47 +2768,6 @@
   "app/actions/marketing/tenant-screenshots.ts::setTenantScreenshotUsesAction::f::lib/assets/screenshot-capture.ts:setScreenshotUses:marketing_assets": {
    "status": "ADJUDICATED",
    "evidence": "callee pins the tenant conditionally (readQ.eq(\"brokerage_id\", scope.brokerageId)) - lib/assets/screenshot-capture.ts:1410; the census sees only the unconditional chain"
-  },
-  "app/actions/self-book-showing.ts::getBookableSlotsAction::f::lib/kernel/self-book.ts:loadBookableSlots:listings": {
-   "status": "OPEN",
-   "rank": "f",
-   "lane": "next wave (suggested) - showings: contact-vs-listing tenant check (sent to coordinator)",
-   "note": "lib/kernel/self-book.ts:88 reads any listing; bookShowingSlot checks at :180, this read does not"
-  },
-  "app/actions/seller-cma.ts::triggerAICompScoring::f::lib/cma/ai-cma-engine.ts:scoreAllComps:cma_reports": {
-   "status": "OPEN",
-   "rank": "f",
-   "lane": "R2E-08 (known door, in repair)"
-  },
-  "app/actions/seller-cma.ts::triggerAICompScoring::f::lib/cma/ai-cma-engine.ts:scoreAllComps:cma_comparables": {
-   "status": "OPEN",
-   "rank": "f",
-   "lane": "R2E-08 (known door, in repair)"
-  },
-  "app/actions/seller-cma.ts::triggerAICompScoring::f::lib/cma/ai-cma-engine.ts:scoreAllComps:ai_comp_scores": {
-   "status": "OPEN",
-   "rank": "f",
-   "lane": "R2E-08 (known door, in repair)"
-  },
-  "app/actions/seller-cma.ts::triggerPricePrediction::f::lib/pricing/predictive-pricing.ts:generatePricePrediction:listings": {
-   "status": "OPEN",
-   "rank": "f",
-   "lane": "R2E-08 (known door, in repair)"
-  },
-  "app/actions/seller-cma.ts::triggerPricePrediction::f::lib/pricing/predictive-pricing.ts:generatePricePrediction:cma_reports": {
-   "status": "OPEN",
-   "rank": "f",
-   "lane": "R2E-08 (known door, in repair)"
-  },
-  "app/actions/seller-cma.ts::triggerPricePrediction::f::lib/pricing/predictive-pricing.ts:generatePricePrediction:pricing_history": {
-   "status": "OPEN",
-   "rank": "f",
-   "lane": "R2E-08 (known door, in repair)"
-  },
-  "app/actions/seller-cma.ts::triggerPricePrediction::f::lib/pricing/predictive-pricing.ts:generatePricePrediction:ai_comp_scores": {
-   "status": "OPEN",
-   "rank": "f",
-   "lane": "R2E-08 (known door, in repair)"
   },
   "app/actions/superadmin/platform-social.ts::disconnectPlatformSocialAction::f::lib/platform/platform-social.ts:disconnectPlatformChannel:platform_social_accounts": {
    "status": "ADJUDICATED",
