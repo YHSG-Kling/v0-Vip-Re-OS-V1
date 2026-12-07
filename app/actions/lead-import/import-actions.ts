@@ -18,6 +18,7 @@ import { classifyContactType } from '@/lib/contact-types'
 import { LEAD_DESK_USER_TYPES } from '@/lib/auth/lead-visibility'
 import { assertCanActOnContact } from '@/lib/auth/contact-access'
 import { CAPTURE_MERGE_WITHHELD } from '@/lib/contact-pipeline/contact-capture'
+import { staffConsentAttestation } from '@/lib/contact-pipeline/staff-consent-attestation'
 
 /** The receipt action createImportRecord leaves; runImport proves the import's owner by it (tenant + user + import id). */
 const IMPORT_CREATE_ACTION = 'lead_import.import.create'
@@ -42,24 +43,8 @@ function importSeatRefusal(ctx: Awaited<ReturnType<typeof getAgentContext>>): st
   return 'Your seat cannot import contacts. Nothing was read, written or spent.'
 }
 
-/**
- * WAVE 159 (lane 159T, R2B-06) — A CSV CELL IS NOT THE PERSON'S CONSENT. What the file CLAIMED about consent is kept as the
- * importer's note (who imported, which file, the claimed value) beside the unmapped columns; it never sets tcpa_consent, never
- * dates it and never upgrades preferred_channel. A purchased list is never consent under any reading.
- *
- * SEAM FOR LANE 159E1 (named, not built here): 159E1's decidePromotionalContact carries the "staff attestation never unlocks
- * AI-voice / autodialed / promotional contact" basis. When it merges, the integrator wires `claim` below into it as a STAFF
- * ATTESTATION (basis `import_attestation`, the importer's user id, the file, the purchased-list flag) — one basis, one place; this
- * function only records the claim and decides nothing.
- */
-function importedConsentClaim(raw: unknown, who: { userId: string; fileName: string | null; purchasedList: boolean }): { claimed: boolean; note: string | null; claim: { basis: 'import_attestation'; claimedValue: string; importerUserId: string; fileName: string | null; purchasedList: boolean } | null } {
-  const value = typeof raw === 'boolean' ? String(raw) : `${raw ?? ''}`.trim()
-  if (!value) return { claimed: false, note: null, claim: null }
-  // CSV values are STRINGS — `!!"false"` is true. Only an explicit affirmative counts as a CLAIM (still never consent).
-  const claimed = typeof raw === 'boolean' ? raw : ['true', 'yes', 'y', '1'].includes(value.toLowerCase())
-  const note = `[import ${new Date().toISOString().slice(0, 10)}] file ${who.fileName ? `"${who.fileName}"` : '(unnamed)'} imported by user ${who.userId} claimed tcpa_consent="${value.slice(0, 40)}" — recorded as the importer's claim, NOT the person's consent${who.purchasedList ? ' (a purchased list is never consent)' : ''}.`
-  return { claimed, note, claim: { basis: 'import_attestation', claimedValue: value.slice(0, 40), importerUserId: who.userId, fileName: who.fileName, purchasedList: who.purchasedList } }
-}
+// TOMBSTONE (R2B-07): importedConsentClaim — the import's copy of the staff-attestation seam — moved onto the ONE seam,
+// lib/contact-pipeline/staff-consent-attestation.ts staffConsentAttestation (159E1 wires its `claim`; nothing here decides consent).
 
 // Common column names from other CRMs' exports (kvCORE, Follow Up Boss, Lofty/Chime,
 // BoomTown, Zillow, generic spreadsheets) → our canonical field set. Matching is by the
@@ -156,8 +141,8 @@ async function processImportRows(params: {
     const { r, mapped, notes, enums } = prepared[i]
     try {
       const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v : null)
-      // WAVE 159 (R2B-06): the file's consent cell is the IMPORTER'S CLAIM, never consent (importedConsentClaim above).
-      const consentClaim = importedConsentClaim(r.tcpa_consent, { userId: agentUserId, fileName: importRow.file_name ?? null, purchasedList })
+      // WAVE 159 (R2B-06): the file's consent cell is the IMPORTER'S CLAIM, never consent (the ONE seam, staffConsentAttestation).
+      const consentClaim = staffConsentAttestation(r.tcpa_consent, { userId: agentUserId, door: 'import', fileName: importRow.file_name ?? null, purchasedList })
       if (consentClaim.claimed) consentClaimsNotApplied++
 
       // Assemble this row's canonical enum values: tier-1 + tier-2(AI). Each

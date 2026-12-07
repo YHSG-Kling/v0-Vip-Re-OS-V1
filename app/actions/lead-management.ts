@@ -230,10 +230,15 @@ export async function importLeads(leads: Array<Partial<Lead> & { owner_agent_id?
     if (!leads?.length) return { success: false, error: "No leads provided", imported: 0, deduped: 0, unassigned: 0 }
     const gate = await requireLeadDesk()
     if (!gate.ok) return { success: false, error: gate.error, imported: 0, deduped: 0, unassigned: 0 }
-    const { agentId, brokerageId } = await getAgentContext()
+    const { agentId, brokerageId, userId } = await getAgentContext()
     if (!brokerageId) return { success: false, error: "Missing brokerage context", imported: 0, deduped: 0, unassigned: 0 }
-    const result = await serviceImportLeads((agentId ?? null) as any, brokerageId, leads as any)
-    return { success: true, imported: result.imported, deduped: result.deduped, unassigned: result.unassigned }
+    const result = await serviceImportLeads((agentId ?? null) as any, brokerageId, leads as any, userId ?? null)
+    // R2B-07: rows matching a contact this seat cannot edit are withheld (nothing merged) and counted, never named.
+    return {
+      success: true, imported: result.imported, deduped: result.deduped, unassigned: result.unassigned,
+      alreadyInBrokerage: result.alreadyInBrokerage,
+      ...(result.alreadyInBrokerage ? { note: `${result.alreadyInBrokerage} row(s): this person is already in the brokerage, on a record you cannot edit — not merged.` } : {}),
+    }
   } catch (error) {
     return { success: false, error: String(error), imported: 0, deduped: 0, unassigned: 0 }
   }
