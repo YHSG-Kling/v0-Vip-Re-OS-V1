@@ -2,7 +2,7 @@
 
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
-import { assertRowBrokerageOwnership as assertOwnership } from "@/lib/auth/require-caller"
+import { assertRowBrokerageOwnership as assertOwnership, getStaffAgentContext } from "@/lib/auth/require-caller"
 import { getAgentContext } from "@/lib/identity"
 import { SEQUENCE_TYPES } from "@/lib/campaigns/sequence-constants"
 // executeAITool's "generate-plan" handler — the function lives in the copilot's actions since wave 158 (lane 158P).
@@ -91,7 +91,7 @@ export async function executeAITool(toolName: string, inputData: any, context: a
         if (channel !== "email" && channel !== "sms" && channel !== "in_app") return { success: false, error: "Unknown channel" }
         let conversationId = typeof input?.conversationId === "string" ? input.conversationId : ""
         if (!conversationId) {
-          const ctx = await getAgentContext()
+          const ctx = await getStaffAgentContext()
           if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false, error: "Not authenticated" }
           const own = await assertOwnership("contacts", contactId, ctx.brokerageId)
           if (!own.ok) return { success: false, error: own.error }
@@ -151,7 +151,7 @@ export async function executeAITool(toolName: string, inputData: any, context: a
         if (typeof input?.campaignId !== "string" || !input.campaignId) {
           return { success: false, error: "No direct-mail campaign id" }
         }
-        const ctx = await getAgentContext()
+        const ctx = await getStaffAgentContext()
         if (!ctx.isAuthenticated || !ctx.brokerageId || !ctx.userId) {
           return { success: false, error: "Not authenticated" }
         }
@@ -236,7 +236,7 @@ export async function startSmartDrip(
   error?: string
 }> {
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
 
     if (!ctx.isAuthenticated) return { success: false, error: "Not authenticated" }
     if (!ctx.brokerageId) return { success: false, error: "No brokerage context" }
@@ -626,7 +626,7 @@ export async function generateScriptContent(
   error?: string
 }> {
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
 
     if (!ctx.isAuthenticated) return { success: false, error: "Not authenticated" }
     if (!ctx.brokerageId) return { success: false, error: "No brokerage context" }
@@ -793,7 +793,7 @@ export async function retryFailedWorkflow(
 ): Promise<{ success: boolean; retryId?: string; error?: string }> {
   try {
     const supabase = await createClient()
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
 
     if (!ctx.isAuthenticated) return { success: false, error: "Not authenticated" }
     if (!ctx.brokerageId) return { success: false, error: "No brokerage context" }

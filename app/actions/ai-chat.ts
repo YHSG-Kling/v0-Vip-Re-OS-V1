@@ -69,6 +69,7 @@ import { generateTextRouted as generateText } from "@/lib/ai/models"
 import { isValidUUID } from "@/lib/validations"
 import { getAgentContext } from "@/lib/identity"
 import { scanForProhibitedPhrases } from "@/lib/application/compliance-monitoring"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 /** WAVE 155 (lane 155R12): ONE action-ledger receipt per user-initiated write, through the one helper (lib/kernel/action-ledger.ts
  *  ledgerSessionAction) with NO key — recording only, so a second save runs again and leaves a second receipt. Tenant and actor are
@@ -124,7 +125,7 @@ async function callerAgentIdentity(): Promise<
   | { ok: true; agentId: string; brokerageId: string; userId: string }
   | { ok: false; error: string }
 > {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated) return { ok: false, error: "Not signed in" }
   if (!ctx.brokerageId) return { ok: false, error: "No brokerage is attached to this account" }
 

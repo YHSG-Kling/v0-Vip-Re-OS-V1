@@ -8,6 +8,7 @@ import { isValidUUID } from "@/lib/validations"
 import { handleError } from "@/lib/errors"
 import { revalidatePath } from "next/cache"
 import { SPHERE_CONTACT_TYPES } from "@/lib/contact-types"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // Wave 98 (98C): every model call in this file is BOOKED to the SESSION tenant (lib/ai/generate.ts::bookedGenerateObject).
 const generateObject = bookedGenerateObject("ai_client_gifting")
@@ -162,7 +163,7 @@ export async function aiPlanBulkGifting(params: {
   occasion: "holiday" | "client_appreciation" | "anniversary_batch"
   totalBudget: number
 }) {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.agentId) {
     return { success: false, error: "Not authenticated" }
   }

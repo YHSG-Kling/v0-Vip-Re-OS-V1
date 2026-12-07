@@ -8,6 +8,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 import { revalidatePath } from "next/cache"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 /** This tenant's non-listing broadcast videos and their stage (the admin roster sees the tenant's; an agent their own). */
 export async function listStagedVideosAction() {
@@ -94,7 +95,7 @@ export async function stageVideoAction(videoId: string) {
 /** The ASSIGNED approver approves — the session user must be one the authority hierarchy assigned. */
 export async function approveStagedVideoAction(videoId: string) {
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.brokerageId || !ctx.userId) return { success: false as const, error: "Not authenticated" }
     const { approveStagedVideo } = await import("@/lib/video/video-staging")
     const r = await approveStagedVideo(createServiceClient(), { brokerageId: ctx.brokerageId, videoId, approverUserId: ctx.userId })

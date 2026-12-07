@@ -222,7 +222,12 @@ const COMMON: Record<string, Record<string, unknown>> = {
   "next/cache": { revalidatePath: () => {}, revalidateTag: () => {} },
   "next/server": { NextResponse: { json: nextJson } },
   // ── round 6 (lane 155R26) — every seam counted; no provider, no model, no network ──
-  "@/lib/auth/require-caller": { requireCaller: async () => (R.authed ? { ok: true, userId: U, brokerageId: B } : { ok: false, error: "Not authenticated" }) },
+  // wave 159 (159F6): the staff-seat floor's helpers — the fixture seat is staff (agent / admin), so it passes as the wrapped helper does
+  "@/lib/auth/require-caller": {
+    requireCaller: async () => (R.authed ? { ok: true, userId: U, brokerageId: B } : { ok: false, error: "Not authenticated" }),
+    requireStaffCaller: async () => (R.authed ? { ok: true, userId: U, brokerageId: B } : { ok: false, error: "Not authenticated" }),
+    getStaffAgentContext: async () => agentCtx(),
+  },
   "@/lib/property/external-listings-search": { searchExternalListings: async (i: Record<string, unknown>) => { count("searchExternalListings"); R6.routeInputs.push(i); return { listings: [{ externalId: "e1", source: "rentcast", address: "1 Main St", city: "Pace", state: "FL", zip: "32571", price: 300000, bedrooms: 3, bathrooms: 2, squareFeet: 1500, propertyType: "Single Family", daysOnMarket: 4, photoUrl: null, listingType: "sale" }], source: "rentcast", listingType: "sale" } } },
   "@/lib/property-alerts/alert-cadence": { BUYER_LISTING_RECENCY_DAYS: 30 },
   "@/lib/agentic-os/connector-gateway": { callConnector: async () => { count("callConnector"); return { ok: true, status: 200, data: { results: [{ mlsNumber: "direct" }] } } } },

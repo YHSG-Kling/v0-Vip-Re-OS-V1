@@ -10,7 +10,7 @@
  * text too, so the UI shows the brief even when TTS is unavailable.
  */
 
-import { resolveWriteContextForTenant } from "@/lib/platform/acting-context"
+import { requireStaffWriteContextForTenant } from "@/lib/auth/require-caller"
 import { synthesizeSpeech, audioBufferToDataUrl } from "@/lib/voice/elevenlabs-tts"
 import { resolveSelfVoice } from "@/lib/voice/voice-resolver"
 import { elevenLabsModelForLane, withNaturalPauses } from "@/lib/video/realism-profile"
@@ -31,7 +31,7 @@ export interface StandupAudioResult {
 }
 
 export async function generateStandupAudio(opts: { regenerate?: boolean } = {}): Promise<StandupAudioResult> {
-  const ctx = await resolveWriteContextForTenant()
+  const ctx = await requireStaffWriteContextForTenant()
   if (!ctx.ok || !ctx.userId || !ctx.brokerageId) {
     return { success: false, error: "Unauthorized" }
   }

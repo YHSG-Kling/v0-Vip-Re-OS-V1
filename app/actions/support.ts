@@ -56,6 +56,7 @@ import {
   type TicketQueueScope,
 } from "@/lib/support/ticket-scope"
 import { resolveAgentWorkListScope, agentWorkInListScope, applyAgentWorkListScope, type AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // TOMBSTONE (wave 142, lane 142A; §6): `const ADMIN_ROLES = new Set(["broker",
 // "broker_owner", "broker_admin", "admin", "team_lead", "support"])` stood here, and
@@ -316,7 +317,7 @@ async function callerIsTicketSubmitter(
 
 // ─── Agent: reply to my own ticket + read its thread (two-way conversation) ──────
 export async function replyToMyTicket(input: { ticketId: string; body: string }): Promise<{ ok: boolean; error?: string }> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated) return { ok: false, error: "Unauthorized" }
   const svc = createServiceClient()
   const mine = await callerIsTicketSubmitter(svc, input.ticketId, ctx)
@@ -344,7 +345,7 @@ export async function rateMyTicket(input: {
   rating: number
   comment?: string
 }): Promise<{ ok: boolean; error?: string }> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated) return { ok: false, error: "Unauthorized" }
   const svc = createServiceClient()
   const mine = await callerIsTicketSubmitter(svc, input.ticketId, ctx)
@@ -714,7 +715,7 @@ export async function getHelpArticle(
   id: string,
   source: "article" | "kb",
 ): Promise<{ title: string; content: string; category: string | null } | null> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated) return null
   const supabase = await createClient()
 
@@ -746,7 +747,7 @@ export async function voteArticleHelpful(
   id: string,
   helpful: boolean,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated) return { ok: false, error: "Unauthorized" }
   const svc = createServiceClient()
   const col = helpful ? "helpful_count" : "not_helpful_count"

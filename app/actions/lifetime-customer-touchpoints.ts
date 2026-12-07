@@ -1,5 +1,6 @@
 "use server"
 
+import { requireStaffCaller } from "@/lib/auth/require-caller"
 import { createClient } from "@/lib/supabase/server"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { revalidatePath } from "next/cache"
@@ -17,8 +18,16 @@ type TouchpointActorOpts = { agentId?: string; client?: SupabaseClient }
 type AnniversaryOpts = TouchpointActorOpts & { video?: boolean }
 
 async function resolveTouchpointActor(opts: TouchpointActorOpts | undefined) {
+  // wave 159 (159F6): the staff-seat floor for the UI path. A SYSTEM caller is one that hands in a service client (the
+  // cron) — a client cannot cross the HTTP boundary, so only in-process code can take that branch. Without one, the actor
+  // comes from the SESSION and must be a staff seat; a body-supplied agentId is no longer honoured on its own (it used to
+  // skip the session read entirely — CLAUDE.md §4: the tenant comes from the session, never from a parameter).
+  if (!opts?.client) {
+    const seat = await requireStaffCaller()
+    if (!seat.ok) throw new Error(seat.reason === "unauthenticated" ? "Not authenticated" : seat.error)
+  }
   const supabase = opts?.client ?? (await createClient())
-  let agentId = opts?.agentId
+  let agentId = opts?.client ? opts?.agentId : undefined
   if (!agentId) {
     const {
       data: { user },

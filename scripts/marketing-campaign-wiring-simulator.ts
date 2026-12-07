@@ -196,9 +196,10 @@ const CHECKS: Check[] = [
     name: "readiness logging identity comes from the session (getAgentContext), not the caller",
     assert: (s) => {
       const body = fnBody(s, "resolveLoggingIdentity")
-      return body.length > 0 && callsFunction(body, "getAgentContext") && /ctx\.agentId/.test(body)
+      // wave 159 (159F6): getStaffAgentContext is getAgentContext behind the staff-seat floor — still the session
+      return body.length > 0 && (callsFunction(body, "getAgentContext") || callsFunction(body, "getStaffAgentContext")) && /ctx\.agentId/.test(body)
     },
-    mutate: (raw) => replaceOnce(raw, "const ctx = await getAgentContext()\n  if (!ctx.isAuthenticated) return { ok: false, error: \"Unauthorized\" }", "const ctx = { isAuthenticated: true, brokerageId: null, agentId: null, userId: \"\" } as any"),
+    mutate: (raw) => replaceOnce(raw, "const ctx = await getStaffAgentContext()\n  if (!ctx.isAuthenticated) return { ok: false, error: \"Unauthorized\" }", "const ctx = { isAuthenticated: true, brokerageId: null, agentId: null, userId: \"\" } as any"),
   },
   {
     id: "readiness/no-identity-substitution",

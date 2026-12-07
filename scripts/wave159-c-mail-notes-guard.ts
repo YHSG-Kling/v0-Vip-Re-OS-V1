@@ -10,9 +10,12 @@
  * What stands there now returns a model's WORDS — assumptions, risks, recommendations — and nothing else.
  *
  * What runs is the PRODUCT: the real action, loaded with counted seams at its edges (the session, the plan gate, the model call,
- * the receipt), the pure half lib/direct-mail/campaign-notes.ts, and the one figure filter lib/commission/cda-coach-rule.ts.
+ * the receipt), the real staff-seat floor, the pure half lib/direct-mail/campaign-notes.ts, and the one figure filter
+ * lib/commission/cda-coach-rule.ts.
  *   SEAT   the plan gate is asked about the SESSION's seat in the SESSION's tenant; the spend is booked there; a request that
- *          names another agent and another brokerage moves nothing; signed out / no tenant / gate refused → no model call
+ *          names another agent and another brokerage moves nothing; signed out / no tenant / gate refused → no model call;
+ *          a contact or vendor seat is turned away by the staff-seat floor (the REAL lib/auth/require-caller.ts) before
+ *          the gate is asked
  *   ASK    the answer shape handed to the model has no number field; the brief carries no figure but the entered piece count;
  *          a home value in the request changes nothing
  *   BACK   only the model's words come back; a point stating any other figure is left out and counted; a number field the
@@ -54,10 +57,10 @@ const SIGNED_IN = { isAuthenticated: true, userId: SESSION_USER, agentId: SESSIO
 const SIGNED_OUT = { isAuthenticated: false, userId: "", agentId: null, brokerageId: null, teamId: null, userType: "", role: "", isImpersonating: false }
 const ALLOWED = { allowed: true }
 const WORDS_ONLY = { assumptions: ["Owners near a recent sale tend to read a card about it."], risks: ["An old list wastes postage."], recommendations: ["Mail the same list again next month."] }
-interface World { ctx: any; gateAnswer: any; modelAnswer: any; session: number; gate: any[]; model: any[]; ledger: any[] }
-const world: World = ((globalThis as any).__MN = { ctx: SIGNED_IN, gateAnswer: ALLOWED, modelAnswer: WORDS_ONLY, session: 0, gate: [], model: [], ledger: [] })
-function reset(over: Partial<Pick<World, "ctx" | "gateAnswer" | "modelAnswer">> = {}) {
-  Object.assign(world, { ctx: SIGNED_IN, gateAnswer: ALLOWED, modelAnswer: WORDS_ONLY, session: 0, gate: [], model: [], ledger: [] }, over)
+interface World { ctx: any; platformRole: string | null; gateAnswer: any; modelAnswer: any; session: number; gate: any[]; model: any[]; ledger: any[] }
+const world: World = ((globalThis as any).__MN = { ctx: SIGNED_IN, platformRole: null, gateAnswer: ALLOWED, modelAnswer: WORDS_ONLY, session: 0, gate: [], model: [], ledger: [] })
+function reset(over: Partial<Pick<World, "ctx" | "platformRole" | "gateAnswer" | "modelAnswer">> = {}) {
+  Object.assign(world, { ctx: SIGNED_IN, platformRole: null, gateAnswer: ALLOWED, modelAnswer: WORDS_ONLY, session: 0, gate: [], model: [], ledger: [] }, over)
 }
 
 // ── seams (installed BEFORE the product loads). The edges are counted; everything between them is the product. ────────────
@@ -65,7 +68,9 @@ const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
   "next/headers": "export async function headers(){ return new Map() }; export async function cookies(){ return { get(){}, getAll(){ return [] }, set(){}, delete(){} } }",
-  "@/lib/supabase/server": "export async function createClient(){ throw new Error('no database in this guard') }",
+  // THE CALLER'S OWN ROW — the one read the staff-seat floor makes (resolveCallerIdentity: the session user, then their users row).
+  // It answers from the same seated session; any other table is refused loudly, so nothing here can read a database.
+  "@/lib/supabase/server": "export async function createClient(){ const w = globalThis.__MN; const row = async () => ({ data: w.ctx.isAuthenticated ? { brokerage_id: w.ctx.brokerageId, user_type: w.ctx.userType, platform_role: w.platformRole, team_id: null } : null, error: null }); const q = { select(){ return q }, eq(){ return q }, maybeSingle: row, single: row }; return { auth: { getUser: async () => ({ data: { user: w.ctx.isAuthenticated ? { id: w.ctx.userId } : null }, error: null }) }, from(table){ if (table !== 'users') throw new Error('no database in this guard: ' + table); return q } } }",
   "@/lib/supabase/service": "export function createServiceClient(){ throw new Error('no database in this guard') }",
   // THE SESSION — who is asking. Counted.
   "@/lib/identity/get-agent-context": "export const getAgentContext = async () => { globalThis.__MN.session++; return globalThis.__MN.ctx }",
@@ -82,8 +87,8 @@ const BY_SPEC: Record<string, string> = {
   "@/app/actions/direct-mail": "export async function addRecipients(){}; export async function sendCampaign(){}; export async function logResponse(){}",
   "@/lib/kernel/marketing": "export async function createDirectMailCampaign(){ return { success: false } }",
   "@/lib/kernel/agent-identity": "export async function resolveAgentIdInBrokerage(){ return null }",
-  "@/lib/auth/require-caller": "export async function requireCallerTenant(){ return { ok: false } }",
-  "@/lib/platform/acting-context": "export function decideClaimedTenant(){ return { ok: false } }",
+  // NOT a seam: @/lib/auth/require-caller is the REAL file — the staff-seat floor the action reads its session behind.
+  "@/lib/platform/acting-context": "export function decideClaimedTenant(){ return { ok: false } }; export async function resolveWriteContextForTenant(){ return { ok: false, error: 'not in this guard' } }",
   "@/lib/errors": "export function handleError(e){ return { success: false, error: 'threw: ' + String((e && e.message) || e) } }",
   "@/lib/validations": "export const isValidUUID = (v) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v))",
 }
@@ -232,6 +237,27 @@ async function main() {
   const noTenant = await act({ ...ENTERED, ...NAMED })
   check("a session with no brokerage → refused; the request's brokerage is not used in its place (no gate, no model call)",
     noTenant?.success === false && world.gate.length === 0 && world.model.length === 0, { noTenant, gate: world.gate.length, model: world.model.length })
+  // THE STAFF-SEAT FLOOR (lane 159F6). A contact seat and a vendor seat are signed in and carry a brokerage — exactly what
+  // "signed in and has a tenant" admits. The floor is the real code; only the session and the caller's own row are stand-ins.
+  const outside: Array<{ seat: string; result: any; gate: number; model: number; ledger: number }> = []
+  for (const seat of ["contact", "vendor"]) {
+    reset({ ctx: { ...SIGNED_IN, userType: seat, role: seat } })
+    const r = await act({ ...ENTERED, ...NAMED })
+    outside.push({ seat, result: r, gate: world.gate.length, model: world.model.length, ledger: world.ledger.length })
+  }
+  check("a CONTACT seat and a VENDOR seat — signed in, carrying a brokerage — are turned away before the plan gate is asked and before the model is called",
+    outside.every((o) => o.result?.success === false && typeof o.result?.error === "string" && !/^threw: /.test(o.result.error) && o.gate === 0 && o.model === 0 && o.ledger === 0),
+    outside.map((o) => ({ seat: o.seat, result: o.result?.success === false ? o.result.error : o.result?.success, planGateAsked: o.gate, modelCalled: o.model })))
+  check("that refusal is a plain sentence — no stored key, no figure", outside.every((o) => typeof o.result?.error === "string" && !/[a-z]_[a-z]/.test(o.result.error) && !/\d/.test(o.result.error)), outside.map((o) => o.result?.error ?? o.result))
+  const ROSTER = await tryLoad("lib/platform/platform-staff-roster.ts")
+  const aPlatformRole: string | null = Array.isArray(ROSTER.PLATFORM_STAFF_ROLES) ? (ROSTER.PLATFORM_STAFF_ROLES[0] ?? null) : null
+  reset({ ctx: { ...SIGNED_IN, userType: "support", role: "support" }, platformRole: aPlatformRole })
+  const staffOfPlatform = await act({ ...ENTERED, ...NAMED })
+  reset({ ctx: { ...SIGNED_IN, userType: "support", role: "support" }, platformRole: null })
+  const supportNoRole = await act({ ...ENTERED, ...NAMED })
+  check("POSITIVE CONTROL: the floor is deciding on the seat, not refusing everyone but an agent — a platform-staff identity is answered, and the same user type WITHOUT the platform role is not",
+    !!aPlatformRole && staffOfPlatform?.success === true && supportNoRole?.success === false, { platformRoleFromRoster: aPlatformRole, platformStaff: staffOfPlatform?.success ?? staffOfPlatform, sameTypeNoPlatformRole: supportNoRole?.success ?? supportNoRole })
+
   reset({ gateAnswer: { allowed: false, reason: "Direct mail is not part of your plan." } })
   const refused = await act({ ...ENTERED, ...NAMED })
   check("the gate refuses → the action refuses with the gate's reason and the model is not called (fail closed)",
@@ -397,8 +423,11 @@ BLIND SPOTS (stated beside the number):
   · A point that repeats the entered piece count as a bare number is kept WHATEVER it counts: "1,250 leads" passes when the
     agent entered 1,250 pieces. The filter knows which number was entered, not what a sentence says it measures.
   · The plan gate is a seam that records who it was asked about. Its decision table (plan, subscription, trial) is
-    lib/billing's and is held by the billing guards. Whether the session's ROLE may spend is not asked by this action:
-    scripts/seat-gate-census-ledger.json lists this export OPEN (model spend with no seat gate).
+    lib/billing's and is held by the billing guards.
+  · The staff-seat floor is the REAL lib/auth/require-caller.ts getStaffAgentContext, fed a stand-in session and a stand-in
+    users row. Which user types are staff is its partition, held by test:wave159-f6 — here two outside seats and one
+    platform-staff identity are driven, not the whole vocabulary. The floor does not choose AMONG staff seats: any agent,
+    ISA or coordinator seat whose plan allows direct mail may spend here.
   · The model is a seam. No real model was called, so what a real model does with the brief is not measured.
   · NOT CLOSED HERE, same file, same shapes: aiSelectTargetAudience still asks its plan gate about the agent the request
     names (no comparison with the session), reads past campaigns by the same id, and asks the model for a contact count, a

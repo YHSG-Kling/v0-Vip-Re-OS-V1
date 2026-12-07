@@ -1538,7 +1538,7 @@ canary({
   id: "C23", title: "Course pass, open-house count and signed-agreement appointment badges reflect PERSISTED outcomes",
   failure: "a watched-90% claim auto-passes the quiz / earns the certificate, or an event is self-awarded",
   seams: () => ({ override: {
-    "lib/identity/get-agent-context.ts": `export async function getAgentContext(){ return { isAuthenticated: true, agentId: ${JSON.stringify(kAG)}, brokerageId: ${JSON.stringify(kB1)}, userId: ${JSON.stringify(kAGENT)} } }`,
+    "lib/identity/get-agent-context.ts": `export async function getAgentContext(){ return { isAuthenticated: true, agentId: ${JSON.stringify(kAG)}, brokerageId: ${JSON.stringify(kB1)}, userId: ${JSON.stringify(kAGENT)}, userType: "agent" } }`,
     "lib/kernel/index.ts": "export async function processKernelEvent(p){ globalThis.__P.push('events', p); return { success: true } }",
     "lib/kernel/notification-engine.ts": "export async function processKernelEvent(p){ globalThis.__P.push('events', p); return { success: true } }",
   } }),

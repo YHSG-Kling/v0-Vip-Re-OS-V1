@@ -121,7 +121,11 @@ const GATE_MODULE = (f: string) =>
 const RESOLVER_NAME = /^(?:resolve|decide|load|check|verify)\w*(?:Visibility|Desk|Access|Reach|Scope|Seat|Authority|Oversight|Approver|Role)\w*$/
 /** A gate ONE HOP away (outside the gate modules) is recognised by a gate-shaped name OR a reach-shaped one. */
 const HOP_GATE_NAME = /^(?:require|assert|authorize|gate|can|verify|check|ensure)[A-Z_]|^is\w*Admin|Roster|Access|Visibility|Reach|Desk|Approver|Authority|Oversight|Principal/
-const GATE_NAME = /^(?:require|assert|authorize|gate|can)[A-Z_]|^is\w*Admin|Roster/
+/** `^get(?:Staff|Seat)[A-Z]` (wave 159, lane 159F6): a getter whose NAME claims the seat class it returns —
+ *  lib/auth/require-caller.ts getStaffAgentContext() answers a non-staff seat with the unauthenticated shape. It still
+ *  has to pass the closure test below (readsRole) like every other gate-named export; a get-Staff-named reader that
+ *  decides on no role is rejected (controls P16 / P17). `getAgentContext` does not match and stays a session reader. */
+const GATE_NAME = /^(?:require|assert|authorize|gate|can)[A-Z_]|^get(?:Staff|Seat)[A-Z]|^is\w*Admin|Roster/
 /** What a gate's own closure must DECIDE on (read on blankComments output — a role literal is the evidence): a role /
  *  user type / platform role compared or tested for membership, a role-predicate call, a roster Set test, or a reach
  *  relation. SELECTING `user_type` into a return value is not a decision — requireCaller() returns it and is a session
@@ -820,6 +824,16 @@ console.log("\n═══ 1. POSITIVE CONTROLS — the finder still recognises th
   ok("P14 an export with no session read lands in the no-session bucket (never silently gated)", verdict(p14, "app/actions/x.ts::ping")?.bucket === "no-session")
   const p15 = run({ "app/actions/x.ts": `// "use server" — removed in lane 86E\nexport async function ping(id: string) { return { id } }\n` })
   ok("P15 a \"use server\" that survives only in a comment is not a directive — the export is outside the denominator", p15.verdicts.length === 0 && p15.useServerFiles === 0)
+  // P16 / P17 (lane 159F6) — the staff-seat floor's getter is a gate BY THE RULE (name claims the seat class AND the closure
+  // decides on a role); a get-Staff-named reader that decides nothing is not.
+  const FLOOR = `import "server-only"\nimport { getAgentContext } from "@/lib/identity/get-agent-context"\nimport { isCrmContactStaff } from "@/lib/auth/crm-contact-staff"\nexport async function getStaffAgentContext() {\n  const ctx = await getAgentContext()\n  if (!isCrmContactStaff(ctx.userType)) return { ...ctx, isAuthenticated: false, brokerageId: null }\n  return ctx\n}\nexport async function getStaffDirectory() {\n  const ctx = await getAgentContext()\n  return [ctx.userId]\n}\n`
+  const FLOOR_DOOR = (call: string) => `"use server"\nimport { ${call} } from "@/lib/auth/require-caller"\nimport { createServiceClient } from "@/lib/supabase/service"\nexport async function noteContact(id: string) {\n  const ctx = await ${call}()\n  if (!ctx.brokerageId) return { ok: false }\n  return createServiceClient().from("contact_notes").insert({ contact_id: id, brokerage_id: ctx.brokerageId })\n}\n`
+  const p16 = run({ "lib/auth/require-caller.ts": FLOOR, "lib/auth/crm-contact-staff.ts": `export function isCrmContactStaff(t: string) { return t === "agent" }\n`, "app/actions/notes.ts": FLOOR_DOOR("getStaffAgentContext") })
+  ok("P16 getStaffAgentContext (get-Staff-named AND its closure decides on a role) is DERIVED as a gate, and a door that calls it before the service write is gated",
+    p16.gates.some((g) => g.name === "getStaffAgentContext") && verdict(p16, "app/actions/notes.ts::noteContact")?.bucket === "gated", JSON.stringify(verdict(p16, "app/actions/notes.ts::noteContact")?.bucket))
+  const p17 = run({ "lib/auth/require-caller.ts": FLOOR, "lib/auth/crm-contact-staff.ts": `export function isCrmContactStaff(t: string) { return t === "agent" }\n`, "app/actions/notes.ts": FLOOR_DOOR("getStaffDirectory") })
+  ok("P17 a get-Staff-named export whose closure decides on NO role (getStaffDirectory) is REJECTED, and a door behind it is still a finding",
+    p17.rejected.some((g) => g.name === "getStaffDirectory") && !p17.gates.some((g) => g.name === "getStaffDirectory") && verdict(p17, "app/actions/notes.ts::noteContact")?.bucket === "finding")
 }
 
 // ═════════════════════════════════════════════════════════════════════════════════

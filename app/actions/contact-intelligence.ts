@@ -4,6 +4,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { getAgentContext } from "@/lib/identity"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { getLeadScore } from "@/app/actions/ai-auto-response"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 export interface ContactIntelligence {
   // Scores
@@ -158,7 +159,7 @@ export async function setContactAIPilot(params: {
   contactId: string
   level: AIPilotLevel
 }): Promise<{ success: boolean; error?: string; level?: AIPilotLevel }> {
-  const { agentId, brokerageId } = await getAgentContext()
+  const { agentId, brokerageId } = await getStaffAgentContext()
   if (!brokerageId) return { success: false, error: "No brokerage context" }
 
   const enabled = params.level !== "off"

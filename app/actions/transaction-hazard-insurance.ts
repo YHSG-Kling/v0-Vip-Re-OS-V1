@@ -32,7 +32,7 @@
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { revalidatePath } from "next/cache"
-import { requireCallerTenant } from "@/lib/auth/require-caller"
+import { requireCallerTenant, requireStaffCallerTenant } from "@/lib/auth/require-caller"
 import { presentTenantMessage } from "@/lib/errors"
 import { resolveMilestoneIdentity } from "@/lib/transactions/milestone-identity"
 import {
@@ -412,7 +412,7 @@ export interface RecordHazardPolicyInput {
 export async function recordHazardPolicyAction(
   input: RecordHazardPolicyInput,
 ): Promise<{ success: boolean; error?: string }> {
-  const auth = await requireCallerTenant(input.brokerageId)
+  const auth = await requireStaffCallerTenant(input.brokerageId)
   if (!auth.ok) return { success: false, error: auth.error }
 
   const carrier = input.carrier?.trim()

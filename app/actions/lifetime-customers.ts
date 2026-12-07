@@ -15,6 +15,7 @@ import { getRecentLifeChanges } from "@/app/actions/contact-enrichment"
 import { identifyReferralOpportunities } from "@/app/actions/ai-referral-management"
 import { bestEffort } from "@/lib/db/best-effort"
 import { recordLifetimeTouchpointSent } from "@/lib/sphere/lifetime-touchpoint-ledger"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 /**
  * Log a touchpoint for a lifetime customer
@@ -559,12 +560,12 @@ export async function getAISuggestedTouchpoint(contactId: string) {
 // ============================================
 
 export async function scoreSphereEngagement() {
-  const { agentId } = await getAgentContext()
+  const { agentId } = await getStaffAgentContext()
   return aiScoreSphereEngagement({ agentId: agentId ?? "" })
 }
 
 export async function segmentSphere() {
-  const { agentId } = await getAgentContext()
+  const { agentId } = await getStaffAgentContext()
   return aiSegmentSphere({ agentId: agentId ?? "" })
 }
 
@@ -589,7 +590,7 @@ export async function generateTouchpoint(params: {
 }
 
 export async function optimizeReferralAsk(contactId: string) {
-  const { agentId } = await getAgentContext()
+  const { agentId } = await getStaffAgentContext()
   return aiOptimizeReferralAsk({ agentId: agentId ?? "", contactId })
 }
 
@@ -604,7 +605,7 @@ export async function getLifeChangeSignals(daysBack = 7) {
 
 export async function findReferralOpportunities() {
   // WAVE 155 (lane 155S3): SESSION GATE FIRST (see scheduleTouchpoint) — no session / tenant / agents row → refused, no model.
-  const { agentId, brokerageId, userId, isAuthenticated } = await getAgentContext()
+  const { agentId, brokerageId, userId, isAuthenticated } = await getStaffAgentContext()
   const { ledgerSessionAction, resultFamily } = await import("@/lib/kernel/action-ledger")
   const ledgered = async () => {
   return identifyReferralOpportunities(agentId ?? "")

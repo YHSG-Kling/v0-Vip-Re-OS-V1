@@ -46,7 +46,7 @@ import {
 // THE ONE CREATOR (wave 85D). Aliased: this file's own export carries the kernel's name.
 import { createDirectMailCampaign as fileDirectMailCampaign } from "@/lib/kernel/marketing"
 import type { CampaignPieceType } from "@/lib/direct-mail/piece-type"
-import { requireCallerTenant } from "@/lib/auth/require-caller"
+import { getStaffAgentContext, requireStaffCallerTenant } from "@/lib/auth/require-caller"
 import { CAMPAIGN_NOTES_SCHEMA, buildCampaignNotesBrief, readCampaignNotesRequest, wordOnlyCampaignNotes } from "@/lib/direct-mail/campaign-notes"
 
 /**
@@ -67,7 +67,7 @@ import { CAMPAIGN_NOTES_SCHEMA, buildCampaignNotesBrief, readCampaignNotesReques
  * to get free inference: no session, no gate, no call.
  */
 async function ledgerActorForSpend(): Promise<{ userId?: string; brokerageId: string | null }> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { brokerageId: null }
   return { userId: ctx.userId, brokerageId: ctx.brokerageId }
 }
@@ -137,7 +137,7 @@ export async function aiWritePostcardCopy(params: {
     // The tenant is the session's (a different body brokerage is refused) and the
     // author must be the signed-in user (params.agentId is a users.id here — it is
     // read back from `users` below).
-    const tenant = await requireCallerTenant(params.brokerageId)
+    const tenant = await requireStaffCallerTenant(params.brokerageId)
     if (!tenant.ok) return { success: false, error: tenant.error }
     if (params.agentId !== tenant.userId) return { success: false, error: "Forbidden: you can only write copy as yourself." }
     const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
@@ -420,9 +420,9 @@ Recommend targeting strategy with reasoning.`,
  * readCampaignNotesRequest at :55, buildCampaignNotesBrief at :70, CAMPAIGN_NOTES_SCHEMA at :32, wordOnlyCampaignNotes at :104.
  *
  * THE NAME IS KEPT ON PURPOSE. `aiPredictCampaignROI`, the ledger action `direct_mail.roi_forecast.generate` and the routing
- * key `direct_mail_roi_forecast` are identifiers other registries key on (scripts/seat-gate-census-ledger.json,
- * scripts/orphan-export-baseline.json, scripts/ledger-receipts-transaction1-guard.ts, lib/ai/models.ts AI_TASK_ROUTING), and a
- * metering key that changes mid-month splits one feature's spend across two names. None of the three is shown to a person.
+ * key `direct_mail_roi_forecast` are identifiers other registries key on (scripts/orphan-export-baseline.json,
+ * scripts/ledger-receipts-transaction1-guard.ts, lib/ai/models.ts AI_TASK_ROUTING), and a metering key that changes
+ * mid-month splits one feature's spend across two names. None of the three is shown to a person.
  *
  * NO IDENTITY ARGUMENT. `agentId` and `brokerageId` are gone from the signature rather than accepted and ignored: an
  * identity-shaped argument the body does not read invites the next person to "finish wiring it up" (see
@@ -437,9 +437,11 @@ export async function aiPredictCampaignROI(params: {
   targetSegment: string
 }) {
   try {
-    // WHO IS ASKING — the session, and nothing in the request (§4).
-    const ctx = await getAgentContext()
-    if (!ctx.isAuthenticated || !ctx.userId) return { success: false, error: "Not signed in" }
+    // WHO IS ASKING — the session, and nothing in the request (§4), read behind THE STAFF-SEAT FLOOR (lane 159F6,
+    // lib/auth/require-caller.ts getStaffAgentContext): a contact or vendor seat is signed in and carries a brokerage too, and
+    // the floor answers it with the signed-out shape. The sentence is true of both — neither is a signed-in staff seat.
+    const ctx = await getStaffAgentContext()
+    if (!ctx.isAuthenticated || !ctx.userId) return { success: false, error: "Sign in with a brokerage staff account to use this." }
     if (!ctx.brokerageId) return { success: false, error: "No brokerage on your account" }
 
     const read = readCampaignNotesRequest(params)
@@ -965,7 +967,7 @@ export async function getDirectMailAnalytics(params: {
  */
 export async function aiAnalyzeCampaignPerformance() {
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.isAuthenticated) return { success: false, error: "Not signed in" }
     if (!ctx.agentId || !ctx.brokerageId) {
       return { success: false, error: "No agent profile is attached to this account" }

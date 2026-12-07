@@ -1,5 +1,6 @@
 "use server"
 
+import { requireStaffCaller } from "@/lib/auth/require-caller"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 // (the bestEffort import left with the inline timeline insert it wrapped — the line goes through addTimelineEntry now)
 import { createClient } from "@/lib/supabase/server"
@@ -1285,6 +1286,9 @@ export async function createVendorBookingWithKernelEvent(data: {
 
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) throw new Error("Not authenticated")
+  // wave 159 (159F6): the staff-seat floor — a client or vendor seat is refused before any read, write or send
+  const seat = await requireStaffCaller()
+  if (!seat.ok && seat.reason !== "no_brokerage") throw new Error(seat.error)
 
   const { data: profile } = await supabase
     .from("users")

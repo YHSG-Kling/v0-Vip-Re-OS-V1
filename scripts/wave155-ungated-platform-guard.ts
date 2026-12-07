@@ -545,7 +545,7 @@ const GATES: Array<[string, string, RegExp]> = [
   ["app/actions/ai-client-portal.ts", "markResourceCompleted", /requireContactAccess\(/],
   ["app/actions/cma-presentation/cma-generator.ts", "generateCMA", /requireCallerWithAgent\(\)/],
   ["app/actions/seller-equity.ts", "setSellerMortgageBalance", /requireContactAccess\(/],
-  ["app/actions/social/generate-social-post.ts", "generateWeeklyContentPlan", /requireCallerTenant\(params\.brokerageId\)/],
+  ["app/actions/social/generate-social-post.ts", "generateWeeklyContentPlan", /require(?:Staff)?CallerTenant\(params\.brokerageId\)/],
   ["app/actions/lead-governance/govern-lead.ts", "governLead", /resolveLeadVisibility\(/],
   // Wave 159 (159A3): the gate is the ONE reach rule on the magnet's owner (no longer the roster by seat name).
   ["app/actions/lead-magnets-actions.ts", "saveMagnetLandingContentAction", /assertOverseesAgentWork\(/],
