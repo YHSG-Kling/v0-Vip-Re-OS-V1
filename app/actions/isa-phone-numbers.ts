@@ -193,6 +193,22 @@ export async function createIsaPhoneNumber(params: {
     }
   }
 
+  // R2C-12 (wave 159, 159F4) — THE GLOBAL COLLISION GUARD its sibling door has (lib/voice/number-provisioning.ts attachOwnedNumber
+  // GUARD 1), deliberately NOT tenant-scoped: one active number belongs to one workspace. Both stored spellings are checked (this
+  // door writes the last 10 digits; the sibling writes every digit typed), so a number is never registered twice by spelling it
+  // differently. A refused read refuses (fail closed). The carrier ownership proof (GUARD 2) is not added here — ledgered OPEN.
+  {
+    const all = String(params.phoneNumber ?? "").replace(/\D/g, "")
+    if (all.length < 10 || all.length > 15) return { success: false, error: "Enter a valid phone number — nothing was registered." }
+    const spellings = [...new Set([all, all.slice(-10), all.length === 10 ? `1${all}` : all])]
+    const { data: taken, error: takenErr } = await supabase
+      .from("tenant_phone_numbers").select("id, brokerage_id").in("phone_digits", spellings).eq("is_active", true).limit(1)
+    if (takenErr) return { success: false, error: "We could not check that the number is free — nothing was registered. Please try again." }
+    if (taken && taken.length > 0) {
+      return { success: false, error: (taken[0] as { brokerage_id?: string }).brokerage_id === auth.brokerageId ? "That number is already active on your account." : "That number is already in use on this platform — nothing was registered." }
+    }
+  }
+
   // WAVE 155 (lane 155R4, G12): ONE agent_action_ledger receipt per inventory write through ledgerSessionAction
   // (lib/kernel/action-ledger.ts, the one helper) — session user + tenant from requireBrokerageAdmin; the number's last four
   // digits and scope only (never the Twilio SID). NO cycle / idempotencyKey: a re-registration or re-toggle runs and records again.

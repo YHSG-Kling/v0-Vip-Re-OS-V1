@@ -90,7 +90,7 @@ const OVERRIDE: Record<string, string> = {
   "lib/platform/tenant-sso.ts": `export async function registerSsoProvider(p){ ${S}.ssoRegister.push(p); return { configured: true, ok: true, providerId: 'sso-provider-SIMULATED' } }
     export async function removeSsoProvider(){ return { configured: true, ok: true } }
     export async function getProviderStatus(){ return { configured: true, ok: true } }`,
-  "lib/auth/agent-work-oversight.ts": `export async function resolveAgentWorkListScope(_s, c){ return c.userType === 'broker_owner' ? { ok: true, scope: { kind: 'tenant', canWrite: true } } : { ok: true, scope: { kind: 'own', canWrite: true, agentIds: [] } } }`,
+  "lib/auth/agent-work-oversight.ts": `export async function resolveAgentWorkListScope(_s, c){ return c.userType === 'broker_owner' ? { ok: true, scope: { kind: 'tenant', canWrite: true, brokerageId: c.brokerageId } } : { ok: true, scope: { kind: 'none', canWrite: false, brokerageId: c.brokerageId } } }`,
 }
 const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
@@ -778,6 +778,25 @@ async function main() {
     const theirs = await quiet(() => wa.saveWidgetSettings({ agentId: AGENT_A2, enabled: true, position: "left" }))
     check("C3 NEGATIVE naming another agent's id matches nothing and is refused (never reported saved); that agent unchanged",
       theirs?.success === false && (G.__F4.mem.tables.agents as Row[]).find((r) => r.id === AGENT_A2)?.widget_embed_enabled === false, theirs)
+    G.__F4.user = null
+  }
+
+  // ════ §P2 R2C-12 ═══════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("§P2 R2C-12 app/actions/isa-phone-numbers.ts — one active number belongs to one workspace, however it is spelled")
+  const isa = await load("app/actions/isa-phone-numbers.ts")
+  if (typeof isa.createIsaPhoneNumber === "function") {
+    const isaWorld = (): MemClient => memSupabase({
+      users: [{ id: OWNER_USER, brokerage_id: T1, user_type: "broker_owner", platform_role: null }],
+      tenant_phone_numbers: [{ id: "tpn-t2", brokerage_id: T2, phone_number: "+15125550100", phone_digits: "15125550100", is_active: true, scope_type: "brokerage" }],
+      teams: [], agent_action_ledger: [],
+    }, { uuidIds: true, stampCreatedAt: true })
+    const t1Rows = () => (G.__F4.mem.tables.tenant_phone_numbers as Row[]).filter((r) => r.brokerage_id === T1)
+    G.__F4.mem = isaWorld(); G.__F4.user = { id: OWNER_USER, email: "owner@harbor.example" }
+    const e1 = await quiet(() => isa.createIsaPhoneNumber({ scopeType: "brokerage", phoneNumber: "(512) 555-0100", numberSource: "manually_added" }))
+    check("E1 NEGATIVE (R2C-12) another workspace's active number, typed as 10 digits, is refused and nothing is registered", e1?.success === false && t1Rows().length === 0, e1)
+    G.__F4.mem = isaWorld()
+    const e2 = await quiet(() => isa.createIsaPhoneNumber({ scopeType: "brokerage", phoneNumber: "(512) 555-0199", numberSource: "manually_added" }))
+    check("E2 POSITIVE a free number registers once", e2?.success === true && t1Rows().length === 1, e2)
     G.__F4.user = null
   }
 
