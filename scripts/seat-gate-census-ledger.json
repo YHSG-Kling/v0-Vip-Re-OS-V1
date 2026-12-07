@@ -1502,12 +1502,6 @@
    "rank": "e",
    "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
   },
-  "app/actions/multi-persona.ts::submitVendorInvoice": {
-   "status": "OPEN",
-   "rank": "b",
-   "lane": "159F1 (money doors) - R3-01 confirmed by the integrator",
-   "note": "same-tenant seat skips the vendor-grant check: app/actions/multi-persona.ts:2071"
-  },
   "app/actions/negotiation-copilot.ts::negotiationCoPilot": {
    "status": "OPEN",
    "rank": "e",
@@ -1853,16 +1847,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
   },
-  "app/actions/referrals/referral-appreciation.ts::linkReferrerContactAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/referrals/referral-appreciation.ts::recordReferralGiftSentAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
   "app/actions/reporting-kernel.ts::emailReportAction": {
    "status": "OPEN",
    "rank": "d",
@@ -1912,11 +1896,6 @@
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - contact reach: assertAgentOwnsContact"
-  },
-  "app/actions/seller-cma.ts::saveNetSheet": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
   },
   "app/actions/seller-coaching.ts::dismissCoachingCard": {
    "status": "OPEN",
