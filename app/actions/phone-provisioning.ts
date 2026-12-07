@@ -392,6 +392,9 @@ export async function getPhoneAllowanceStatusAction(): Promise<
 > {
   const ctx = await resolveActingContext()
   if (!ctx.ok || !ctx.brokerageId) return { success: false, error: "Unauthorized" }
+  // R2C-17 (wave 159, 159F4): the plan's prices and overage are the brokerage's billing — read by the seats that may buy a
+  // number (isBrokerRole, the same roster as the purchase door below), never by a contact, vendor or lender seat (CLAUDE.md §5).
+  if (!isBrokerRole(ctx.userType)) return { success: false, error: "Only a broker or admin of your brokerage can see the phone plan's billing." }
   const svc = createServiceClient()
   // READ ONLY (wave 155, lane 155R27): the card never pages staff; a refused purchase does (evaluateTenantNumberProvisioning).
   const v = await readTenantNumberProvisioning(svc, ctx.brokerageId)
@@ -437,6 +440,8 @@ export async function getTenantPhoneMeterAction(month?: string): Promise<
 > {
   const ctx = await resolveActingContext()
   if (!ctx.ok || !ctx.brokerageId) return { success: false, error: "Unauthorized" }
+  // R2C-17: the billable overage is the brokerage's billing — the purchasing roster only (see getPhoneAllowanceStatusAction).
+  if (!isBrokerRole(ctx.userType)) return { success: false, error: "Only a broker or admin of your brokerage can see the phone plan's billing." }
   // Refuse a malformed month rather than silently metering the wrong period.
   if (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
     return { success: false, error: "Month must be YYYY-MM." }

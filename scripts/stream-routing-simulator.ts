@@ -236,7 +236,9 @@ console.log("\n[(d) #187 closures — anonymous turns metered, history estimated
   // brokerage from whichever context loaded. Both still fire BEFORE the stream.
   const markerGate = firstCodeHit(did, "if (!markerContactId && !embedSessionId)")
   const sessionGate = firstCodeHit(did, "if (!embedCtx) return NextResponse.json({ error: \"unresolvable session\" }, { status: 403 })")
-  const tenantGate = firstCodeHit(did, "if (!brokerageId) {")
+  // Re-pointed by lane 159F4 (R2C-02, wave 159): the tenant is now the SESSION record's, and a contact from another tenant is
+  // refused on the same line — the gate still fires before the stream, with a 403.
+  const tenantGate = firstCodeHit(did, "if (!brokerageId || (ctx && ctx.brokerageId !== brokerageId)) {")
   check("did/custom-llm: a turn without the context marker is refused with a 4xx BEFORE the stream call",
     markerGate !== -1 && callAt !== -1 && markerGate < callAt &&
     /status: 400/.test(did.slice(markerGate, markerGate + 220)))

@@ -592,7 +592,16 @@ async function main() {
   const cloneRoute = await load("app/api/elevenlabs/voice-clone/route.ts")
   await proveDoor({
     name: "ElevenLabs voice-clone route", count: () => G.__S.calls.elevenlabs, books: "unknown_unit", same: (a, b) => !!a?.elevenlabs_voice_id && a.elevenlabs_voice_id === b?.elevenlabs_voice_id,
-    call: async () => cloneRoute.POST(post({ name: "Ada", sample_audio_urls: ["https://bucket.example.test/s.mp3"], isa_default: true, profile_id: "p-1", training_id: "train-1" })),
+    // Re-pointed by lane 159F4 (R3-02, wave 159): the route now refuses — before any spend — a profile that is not the caller's own
+    // and a sample outside the tenant's own voice-sample storage. The fixture had neither (no p-1 row; an arbitrary bucket URL), so
+    // it seeds the caller's own profile and an own-storage sample; the paid-door rule asserted here is unchanged.
+    call: async (b, db) => {
+      db.tables.agent_voice_profiles = [{ id: "p-1", agent_id: AGENT, brokerage_id: b, elevenlabs_voice_id: null, training_status: "training" }]
+      const prevDb = process.env.NEXT_PUBLIC_SUPABASE_URL
+      process.env.NEXT_PUBLIC_SUPABASE_URL = "https://bucket.example.test"
+      try { return await cloneRoute.POST(post({ name: "Ada", sample_audio_urls: [`https://bucket.example.test/storage/v1/object/public/twin-voice-samples/${b}/isa/s.mp3`], isa_default: true, profile_id: "p-1", training_id: "train-1" })) }
+      finally { if (prevDb === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL; else process.env.NEXT_PUBLIC_SUPABASE_URL = prevDb }
+    },
     replay: () => {},
   })
   const stt = await load("lib/repurpose/transcribe-core.ts")

@@ -86,6 +86,7 @@ import { loadContactMemoryForPrompt, contactMemoryPromptSection, type ContactMem
 import { loadBrandPlaybookContext, type BrandPlaybookContext } from "@/lib/ai-isa/brand-playbook-context"
 import { resolvePlatformLiveSession } from "@/lib/did/platform-live-agent"
 import { CONTACT_CTX_RE, EMBED_CTX_RE, PLATFORM_LIVE_CTX_RE } from "@/lib/did/context-markers"
+import { STALE_AFTER_MS } from "@/lib/did/live-session-metering"
 import { resolvePlatformReceptionContext, buildPlatformReceptionPrompt, platformReceptionTools } from "@/lib/voice/platform-reception"
 import { PLATFORM_PROSPECT_TOOL_GUIDANCE } from "@/lib/platform/prospect-agent-tools"
 
@@ -123,26 +124,54 @@ function checkAuth(request: NextRequest): boolean {
 // while the widget spelt the same markers by hand — the regexes now live beside
 // their builders in lib/did/context-markers.ts:31-48 (one grammar, §6).
 
-function extractMarkers(messages: any[]): { contactId: string | null; embedSessionId: string | null; platformLiveSessionId: string | null; cleaned: any[] } {
-  let contactId: string | null = null
-  let embedSessionId: string | null = null
-  let platformLiveSessionId: string | null = null
+/**
+ * WAVE 159 (159F4 — R2C-02). Markers were scanned ANYWHERE in EVERY message, and a contact marker outranked the embed session,
+ * so a visitor who typed `[[CTX:contactId=<uuid>]]` got another tenant's contact name and deal details, metered to the victim.
+ * Now: (1) only the LEADING run of markers on a user message counts — the shape our widgets and relays write (a marker typed
+ * mid-text, or on any other role, is stripped and ignored); (2) every distinct value is collected, and two different values of
+ * one kind are a conflict the handler refuses; (3) the handler then binds each marker to a SERVER record — an embed marker to
+ * its embed_sessions row (whose own contact_id is the only contact it can reach; a contact marker beside it is ignored), a
+ * contact marker alone to an open, fresh PORTAL live_agent_sessions row the authenticated portal door minted for that contact —
+ * and the tenant is that record's, never the contact row's.
+ */
+const LEADING_CTX_RE = /^\s*\[\[CTX:(contactId|embedSessionId|platformLiveSessionId)=([0-9a-f-]{36})\]\]\s*/i
+function extractMarkers(messages: any[]): { contactIds: string[]; embedSessionIds: string[]; platformLiveSessionIds: string[]; cleaned: any[] } {
+  const contactIds = new Set<string>(), embedSessionIds = new Set<string>(), platformLiveSessionIds = new Set<string>()
   const cleaned = messages.map((m) => {
     if (typeof m?.content !== "string") return m
-    let content = m.content
-    const cMatch = CONTACT_CTX_RE.exec(content)
-    CONTACT_CTX_RE.lastIndex = 0
-    if (cMatch) contactId = contactId ?? cMatch[1]
-    const eMatch = EMBED_CTX_RE.exec(content)
-    EMBED_CTX_RE.lastIndex = 0
-    if (eMatch) embedSessionId = embedSessionId ?? eMatch[1]
-    const pMatch = PLATFORM_LIVE_CTX_RE.exec(content)
-    PLATFORM_LIVE_CTX_RE.lastIndex = 0
-    if (pMatch) platformLiveSessionId = platformLiveSessionId ?? pMatch[1]
+    let content: string = m.content
+    if (m.role === "user") {
+      let match: RegExpExecArray | null
+      while ((match = LEADING_CTX_RE.exec(content)) !== null) {
+        const kind = match[1].toLowerCase(), value = match[2].toLowerCase()
+        if (kind === "contactid") contactIds.add(value)
+        else if (kind === "embedsessionid") embedSessionIds.add(value)
+        else platformLiveSessionIds.add(value)
+        content = content.slice(match[0].length)
+      }
+    }
     content = content.replace(CONTACT_CTX_RE, "").replace(EMBED_CTX_RE, "").replace(PLATFORM_LIVE_CTX_RE, "").trim() || "(continue)"
     return { ...m, content }
   })
-  return { contactId, embedSessionId, platformLiveSessionId, cleaned }
+  return { contactIds: [...contactIds], embedSessionIds: [...embedSessionIds], platformLiveSessionIds: [...platformLiveSessionIds], cleaned }
+}
+
+/** The open, fresh PORTAL live session the authenticated portal door minted for this contact (its tenant), or null. */
+async function portalLiveSessionForContact(contactId: string): Promise<{ brokerageId: string } | null> {
+  const supabase = createServiceClient()
+  const { data: row, error } = await supabase
+    .from("live_agent_sessions")
+    .select("brokerage_id, last_seen_at")
+    .eq("contact_id", contactId)
+    .eq("surface", "portal")
+    .eq("status", "active")
+    .order("last_seen_at", { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (error || !row?.brokerage_id) return null
+  const seen = new Date(String(row.last_seen_at ?? "")).getTime()
+  if (!Number.isFinite(seen) || Date.now() - seen > STALE_AFTER_MS) return null
+  return { brokerageId: row.brokerage_id as string }
 }
 
 // ─── OpenAI-format SSE wrap — ONE writer for both deployments ─────────────────
@@ -461,13 +490,24 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "messages required" }, { status: 400 })
   }
 
-  const { contactId: markerContactId, embedSessionId, platformLiveSessionId, cleaned } = extractMarkers(body.messages)
+  const markers = extractMarkers(body.messages)
+  const { cleaned } = markers
+  // R2C-02: one value per kind; two different contacts / sessions in one conversation is refused, never guessed at.
+  if (markers.contactIds.length > 1 || markers.embedSessionIds.length > 1 || markers.platformLiveSessionIds.length > 1) {
+    return NextResponse.json({ error: "conflicting context markers" }, { status: 400 })
+  }
+  const embedSessionId: string | null = markers.embedSessionIds[0] ?? null
+  const platformLiveSessionId: string | null = markers.platformLiveSessionIds[0] ?? null
+  // With an embed session, the ONLY contact reachable is that session's own (embed_sessions.contact_id, written by
+  // /api/embed/capture) — a contact marker beside it is ignored, whoever typed it.
+  const markerContactId: string | null = embedSessionId ? null : (markers.contactIds[0] ?? null)
+  const anyContactMarker = markers.contactIds.length > 0
 
   // PLATFORM deployment (lane 77B) — its own marker, and ONLY its own: a
   // payload that mixes a platform marker with a tenant marker is refused
   // rather than guessed at.
   if (platformLiveSessionId) {
-    if (markerContactId || embedSessionId) {
+    if (anyContactMarker || embedSessionId) {
       return NextResponse.json({ error: "conflicting context markers" }, { status: 400 })
     }
     return handlePlatformTurn({ liveSessionId: platformLiveSessionId, cleaned, modelLabel: body.model })
@@ -494,12 +534,22 @@ export async function POST(request: NextRequest) {
     resolvedContactId = resolvedContactId ?? embedCtx.contactId
   }
 
+  // R2C-02: a contact marker with no embed session is honoured only beside the server record the authenticated portal door
+  // minted for that contact (an open, fresh portal live session). Its tenant is the session's.
+  let sessionTenant: string | null = embedCtx?.brokerageId ?? null
+  if (!embedSessionId && markerContactId) {
+    const portal = await portalLiveSessionForContact(markerContactId)
+    if (!portal) return NextResponse.json({ error: "unresolvable session" }, { status: 403 })
+    sessionTenant = portal.brokerageId
+  }
+
   if (resolvedContactId) {
     ctx = await loadContactContext(resolvedContactId)
   }
 
-  const brokerageId = ctx?.brokerageId ?? embedCtx?.brokerageId ?? null
-  if (!brokerageId) {
+  // THE TENANT IS THE SESSION'S (R2C-02), never the contact row's; a contact in another tenant is refused.
+  const brokerageId = sessionTenant
+  if (!brokerageId || (ctx && ctx.brokerageId !== brokerageId)) {
     return NextResponse.json({ error: "unresolvable tenant" }, { status: 403 })
   }
   const agentId = ctx?.agentId ?? embedCtx?.agentId ?? null

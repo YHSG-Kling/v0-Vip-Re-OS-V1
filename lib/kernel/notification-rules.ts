@@ -79,7 +79,7 @@ export async function updateNotificationRule(params: {
   const { brokerageId } = await requireBrokerAdmin(params.userId)
   const supabase = createServiceClient()
 
-  const { error } = await supabase
+  const { data: updated, error } = await supabase
     .from("notification_rules")
     .update({
       ...params.updates,
@@ -87,8 +87,12 @@ export async function updateNotificationRule(params: {
     })
     .eq("id", params.ruleId)
     .eq("brokerage_id", brokerageId)
+    .select("id")
 
   if (error) throw error
+  // R2C-15 (wave 159, 159F4; CLAUDE.md §3): an update that matched nothing (another tenant's rule, or one already gone) saved
+  // nothing — it is never reported as saved.
+  if (!Array.isArray(updated) || updated.length !== 1) throw new Error("That notification rule was not found in your brokerage — nothing was changed.")
 }
 
 export async function createNotificationRule(params: {
@@ -135,13 +139,16 @@ export async function deleteNotificationRule(params: {
   const { brokerageId } = await requireBrokerAdmin(params.userId)
   const supabase = createServiceClient()
 
-  const { error } = await supabase
+  const { data: deleted, error } = await supabase
     .from("notification_rules")
     .delete()
     .eq("id", params.ruleId)
     .eq("brokerage_id", brokerageId)
+    .select("id")
 
   if (error) {
     throw error
   }
+  // R2C-15: a delete that matched nothing removed nothing — counted, never reported as done.
+  if (!Array.isArray(deleted) || deleted.length !== 1) throw new Error("That notification rule was not found in your brokerage — nothing was deleted.")
 }
