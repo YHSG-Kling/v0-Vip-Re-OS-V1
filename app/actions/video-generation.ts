@@ -353,9 +353,30 @@ export async function updateScriptApprovalStatus(
   if (callerUserError) {
     throw new Error(`Could not verify your role — approval refused (${callerUserError.message})`)
   }
-  if (!isAdminOrBroker({ user_type: (callerUser as { user_type?: string } | null)?.user_type ?? "" })) {
+  const callerType = (callerUser as { user_type?: string } | null)?.user_type ?? ""
+  if (!isAdminOrBroker({ user_type: callerType })) {
     throw new Error("Only brokers and admins can change a script's approval status")
   }
+
+  // REACH (wave 159, lane 159A4). The roster admitted a team lead and every office broker to approve ANY script of the
+  // tenant — and an approval releases the render (VIDEO_SCRIPT_APPROVED below). The script is judged by its agent
+  // (agent_id → agents), else its author (created_by → users), through the one record rule: a team lead's own team, an
+  // office broker's offices, the compliance reviewer tenant-wide (script review is that seat's documented duty). A script
+  // with neither is tenant work — a tenant-wide seat's. Asked BEFORE the update and the event.
+  const { data: target, error: targetErr } = await supabase
+    .from("video_scripts_library")
+    .select("id, agent_id, created_by")
+    .eq("id", scriptId)
+    .eq("brokerage_id", brokerageId)
+    .maybeSingle()
+  if (targetErr) throw new Error("That script could not be read — approval refused.")
+  if (!target) throw new Error("That script was not found in your brokerage.")
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const owner = (target as { agent_id: string | null }).agent_id
+    ? { agentId: (target as { agent_id: string }).agent_id }
+    : ((target as { created_by: string | null }).created_by ?? { agentId: null })
+  const reach = await assertOverseesAgentWork(supabase, { userId: actorUserId, brokerageId, userType: callerType }, owner, "script")
+  if (!reach.ok) throw new Error(reach.error)
 
   const now = new Date().toISOString()
   const decision: Record<string, unknown> = {
@@ -1798,14 +1819,21 @@ export async function saveVideoTemplate(data: {
   const auth = await requireCaller()
   if (!auth.ok) throw new Error(auth.error)
 
-  const supabase = createServiceClient()
-
-  const { data: callerUser } = await supabase
-    .from("users").select("user_type").eq("id", auth.userId).maybeSingle()
-  const isAdmin = isAdminOrBroker({ user_type: callerUser?.user_type ?? "" })
-  if (!isAdmin) {
-    throw new Error("Forbidden: only brokerage admins can save video templates (global library)")
+  // CROSS-TENANT WRITE (wave 159, lane 159A4, §7.2). "Brokerage admins only" did NOT prevent the pollution the note above
+  // names: the library is GLOBAL, so a broker or team lead of tenant A published a template into EVERY tenant's picker
+  // (getVideoTemplates reads it for all of them). A write to a cross-tenant library is the PLATFORM's — the platform
+  // 'marketing' capability, write, through the one platform gate (lib/platform/require-capability.ts) — and a tenant seat is
+  // refused in words until tenant-owned templates exist: OWNER SQL PACKET
+  // supabase/migrations/m1347-video-templates-tenant-library.sql (NOT APPLIED) adds the tenant column that makes them possible.
+  const { requirePlatformCapability } = await import("@/lib/platform/require-capability")
+  const platform = await requirePlatformCapability("marketing", { requireWrite: true })
+  if (!platform.ok || !platform.userId) {
+    throw new Error("Video templates are a shared library for every brokerage, so only the platform's marketing team can add one. Brokerage-owned templates are not available yet.")
   }
+
+  const supabase = createServiceClient()
+  // TOMBSTONE (wave 159, 159A4): the `isAdminOrBroker` users read that stood here was the tenant-roster gate the platform
+  // capability above replaced — survivor: requirePlatformCapability("marketing", { requireWrite: true }) a few lines up.
 
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return ledgerSessionAction({ brokerageId: auth.brokerageId, action: "marketing.video_template.save", actor: { type: "user", userId: auth.userId }, subject: { type: "video_template" }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { category: data.category, library: "global" } }, async () => {

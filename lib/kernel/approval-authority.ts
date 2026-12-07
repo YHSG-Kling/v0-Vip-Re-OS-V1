@@ -650,6 +650,25 @@ async function rosterReachesAsset(svc: Db, brokerageId: string, userId: string, 
 }
 
 /**
+ * WAVE 159 (lane 159A4): THE C5 DECISION AS A LIST, NARROWED THE WAY requirePublishApprover NARROWS ONE APPROVER. A caller that
+ * needs everyone who may approve (the video staging snapshot and its re-check, lib/video/video-staging.ts) read
+ * permittedUserIds raw, so in a multi-location tenant every office's broker was assigned — and could approve — another office's
+ * agent's video. Each id the decision admits only through the roster (not the owner, not the asking tier's primary) is kept
+ * only when rosterReachesAsset admits it: the same rule, one place. A refused read drops that id (narrower, never wider).
+ */
+export async function permittedApproversInReach(client: Db | undefined, brokerageId: string, decision: Extract<ApproverDecision, { ok: true }>, scope: ApproverScope): Promise<string[]> {
+  const svc = await db(client)
+  const kept: string[] = []
+  for (const id of decision.permittedUserIds) {
+    const viaRosterOnly = !decision.primaryUserIds.includes(id) || decision.tier === "tenant_admin"
+    if (!viaRosterOnly) { kept.push(id); continue }
+    const reach = await rosterReachesAsset(svc, brokerageId, id, scope).catch(() => ({ ok: false as const, reason: "unreadable" }))
+    if (reach.ok) kept.push(id)
+  }
+  return kept
+}
+
+/**
  * D4 — THE ACTING SENDER: an office preparing marketing FOR the brokerage or a team uses that principal's approved brand,
  * sender and return address — never the platform's, never the office's own overrides, never another office's. Requires a
  * delegation with "prepare" (or the seat's own natural authority: the team's lead / an in-scope roster seat). The voice is

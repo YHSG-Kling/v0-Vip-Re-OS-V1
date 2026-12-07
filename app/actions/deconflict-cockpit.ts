@@ -142,6 +142,18 @@ export async function getDeconflictActivity(
     }
   }
 
+  // WAVE 159 (lane 159A4): THE ROSTER IS A ROLE, NOT A REACH. A team lead or an office broker received every suppression row of
+  // the tenant — recipients' email and phone for other teams' and offices' contacts. A tenant seat's read is now the ONE list
+  // scope (lib/auth/agent-work-oversight.ts): narrower than the tenant, only rows whose contact's agent the scope holds.
+  // Resolved before the read; unreadable → unavailable (fail closed).
+  let listScope: import("@/lib/auth/agent-work-oversight").AgentWorkListScope | null = null
+  if (!isPlatform && ctx.brokerageId) {
+    const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listed = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+    if (!listed.ok) return { status: "unavailable", detail: listed.error }
+    if (listed.scope.kind !== "tenant") listScope = listed.scope
+  }
+
   const days = Math.min(Math.max(Math.trunc(windowDays) || 7, 1), 90)
   const sinceIso = new Date(Date.now() - days * 86_400_000).toISOString()
 
@@ -164,7 +176,21 @@ export async function getDeconflictActivity(
     }
   }
 
-  const decisions = (rows ?? []) as DeconflictDecisionRow[]
+  let decisions = (rows ?? []) as DeconflictDecisionRow[]
+  if (listScope && decisions.length > 0) {
+    const contactIds = [...new Set(decisions.map((d) => (d as { contact_id?: string | null }).contact_id).filter((x): x is string => !!x))]
+    const { data: owners, error: ownersErr } = contactIds.length
+      ? await svc.from("contacts").select("id, agent_id").eq("brokerage_id", ctx.brokerageId).in("id", contactIds)
+      : { data: [], error: null }
+    if (ownersErr) return { status: "unavailable", detail: "The contacts behind these decisions could not be read — nothing is shown rather than another team's." }
+    const { agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+    const scope = listScope
+    const ownerOf = new Map(((owners ?? []) as Array<{ id: string; agent_id: string | null }>).map((c) => [c.id, c.agent_id]))
+    decisions = decisions.filter((d) => {
+      const agentId = ownerOf.get((d as { contact_id?: string | null }).contact_id ?? "") ?? null
+      return !!agentId && agentWorkInListScope(scope, { agentId })
+    })
+  }
   if (decisions.length === 0) {
     return {
       status: "empty",

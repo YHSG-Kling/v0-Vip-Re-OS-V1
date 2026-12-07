@@ -16,6 +16,17 @@
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveActingContext, resolveWriteContextForTenant } from "@/lib/platform/acting-context"
 import { isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
+import { assertOverseesAgentWork, resolveAgentWorkListScope, applyAgentWorkListScope } from "@/lib/auth/agent-work-oversight"
+
+/** WAVE 159 (lane 159A4): a charge is marked paid or waived only by a seat whose reach covers the charged agent (the ONE rule —
+ *  an office broker their office's agents, the owner the tenant). Read inside the session tenant first; a refused read refuses. */
+async function requireChargeInReach(svc: ReturnType<typeof createServiceClient>, ctx: { userId: string; brokerageId: string; userType: string }, chargeId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { data: charge, error } = await svc.from("agent_fee_charges").select("agent_id").eq("id", chargeId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: "The charge could not be read — nothing was changed" }
+  if (!charge) return { ok: false, error: "Charge not found in your brokerage" }
+  const reach = await assertOverseesAgentWork(svc, ctx, { agentId: (charge as { agent_id: string | null }).agent_id ?? null }, "charge")
+  return reach.ok ? { ok: true } : { ok: false, error: reach.error }
+}
 
 // ---------------------------------------------------------------------------
 // Types
@@ -237,14 +248,19 @@ export async function listBrokerageCharges(filter?: {
   if (!ctx.ok || !ctx.brokerageId || !isBrokerRole(ctx.userType)) return []
 
   const svc = createServiceClient()
-  let q = svc
+  // WAVE 159 (lane 159A4, reach audit; Q33 "books tenant-wide to the owner, office-filtered for the office broker"): the finance
+  // roster is a list of user types, not a reach — an office-1 broker listed every office's agents' charges. The ONE list scope
+  // (lib/auth/agent-work-oversight.ts) filters the query; a refused scope read refuses the list.
+  const ls = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+  if (!ls.ok) return []
+  let q = applyAgentWorkListScope(svc
     .from("agent_fee_charges")
     .select(`
       id, agent_id, fee_type_id, period_start, period_end,
       amount, currency, status, due_date, paid_at, payment_method, notes,
       brokerage_fee_types(name)
     `)
-    .eq("brokerage_id", ctx.brokerageId)
+    .eq("brokerage_id", ctx.brokerageId), ls.scope, { agent: "agent_id" })
 
   if (filter?.status) q = q.eq("status", filter.status)
   if (filter?.agentId) q = q.eq("agent_id", filter.agentId)
@@ -301,6 +317,10 @@ export async function markChargePaid(params: {
   if (!ctx.ok || !isBrokerRole(ctx.userType)) {
     return { success: false, error: "Unauthorized" }
   }
+  {
+    const inReach = await requireChargeInReach(createServiceClient(), { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, params.chargeId)
+    if (!inReach.ok) return { success: false, error: inReach.error }
+  }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); const act = async (): ReturnType<typeof markChargePaid> => {
   const svc = createServiceClient()
   const { error } = await svc
@@ -323,6 +343,10 @@ export async function waiveCharge(params: {
   const ctx = await resolveWriteContextForTenant()
   if (!ctx.ok || !isBrokerRole(ctx.userType)) {
     return { success: false, error: "Unauthorized" }
+  }
+  {
+    const inReach = await requireChargeInReach(createServiceClient(), { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, params.chargeId)
+    if (!inReach.ok) return { success: false, error: inReach.error }
   }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); const act = async (): ReturnType<typeof waiveCharge> => {
   const svc = createServiceClient()

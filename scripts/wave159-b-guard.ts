@@ -207,6 +207,22 @@ function main() {
   const r6 = raw("docs/operations/WAVE156-R6-DEAL-TABLE-POLICY-PACKET.md")
   check("POSITIVE CONTROL / one vocabulary: the same deal-bound text is the WAVE156 §R.6 packet's own", r6.includes(DEAL_BOUND))
   check("trx_broker_transaction_documents (already deal-bound) is left alone", !!p2 && !/trx_broker_transaction_documents/.test(p2x))
+  // Wave 159 resume, owner correction OC-5 (2026-12-07): a transaction coordinator reaches only the deals explicitly assigned to
+  // it — not tenant-wide, and not refused outright.
+  // RULE: no trx_broker_* statement in Packet 2 lists 'tc' in its tenant-wide seat array, and each statement carries the
+  // assigned-deal arm (transactions.coordinator_id, or a transaction_assignments row, resolving to
+  // transaction_coordinators.user_id = auth.uid()) in USING and again in WITH CHECK. That is the rule
+  // lib/auth/deal-work-ownership.ts applies in code.
+  const brokerStmts = [...p2x.matchAll(/ALTER\s+POLICY\s+trx_broker_\w+\s+ON\s+public\.\w+[\s\S]*?;/gi)].map((m) => m[0])
+  const TENANT_WIDE_TC = /array\[[^\]]*'tc'[^\]]*\]/i
+  const TC_ARM = /current_user_type\(\) = 'tc' and transaction_id in \(select t\.id from public\.transactions t where[^;]*?t\.coordinator_id in \(select c\.id from public\.transaction_coordinators c where c\.user_id = auth\.uid\(\)\)[^;]*?public\.transaction_assignments ta join public\.transaction_coordinators c on c\.id = ta\.coordinator_id where c\.user_id = auth\.uid\(\)/g
+  const tcArms = (s: string) => (s.match(TC_ARM) ?? []).length
+  check("OC-5: Packet 2 gives a tc seat no tenant-wide reach — only its assigned deals, in USING and in WITH CHECK",
+    brokerStmts.length === 2 && brokerStmts.every((s) => !TENANT_WIDE_TC.test(s) && tcArms(s) === 2), brokerStmts.map((s) => ({ tenantWideTc: TENANT_WIDE_TC.test(s), arms: tcArms(s) })))
+  check("POSITIVE CONTROL: the finder sees 'tc' in the live broker array that the rollback restores, and counts no arm when the assignment half is missing",
+    TENANT_WIDE_TC.test("current_user_type() = ANY (ARRAY['broker'::text, 'admin'::text, 'super_admin'::text, 'tc'::text])") &&
+    !TENANT_WIDE_TC.test("array['broker','broker_owner','broker_admin','admin','compliance_officer']") &&
+    tcArms("current_user_type() = 'tc' and transaction_id in (select t.id from public.transactions t where t.coordinator_id in (select c.id from public.transaction_coordinators c where c.user_id = auth.uid()))") === 0)
 
   // ══ §E ═══════════════════════════════════════════════════════════════════
   section("§E THE OWNER'S DOCUMENTS")

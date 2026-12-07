@@ -759,6 +759,7 @@ function round7Static(): void {
 async function round7Driven(): Promise<void> {
   console.log("\n§R7-B — round 7, driven against the in-memory client (no network, no provider, no model)")
   const RUR = await import(pathToFileURL(join(ROOT, "lib/auth/resolve-user-role.ts")).href)
+  const AWO = await import(pathToFileURL(join(ROOT, "lib/auth/agent-work-oversight.ts")).href)
   const roster = RUR.TENANT_ADMIN_USER_TYPES as Set<string>
   const realRole = { BROKERAGE_FINANCE_ADMIN_USER_TYPES: RUR.BROKERAGE_FINANCE_ADMIN_USER_TYPES, isAdminOrBroker: RUR.isAdminOrBroker,
     resolveTenantAdmin: async (_s: unknown, _u: string, p: { user_type?: string | null }) => ({ ok: true, isTenantAdmin: roster.has(String(p?.user_type ?? "")) }) }
@@ -767,6 +768,8 @@ async function round7Driven(): Promise<void> {
     "@/lib/auth/resolve-user-role": realRole,
     // The REAL rule: the roster is read from the brokerage the caller passes (the session's), nothing else.
     "@/lib/onboarding/onboarding-roster": { loadOnboardingRoster: async (_s: unknown, brokerageId: string) => ({ agents: R7.roster.filter((a) => a.brokerageId === brokerageId) }) },
+    // wave 159 (lane 159A4): the REAL list scope — the console keeps only the agents the session seat oversees.
+    "@/lib/auth/agent-work-oversight": { resolveAgentWorkListScope: AWO.resolveAgentWorkListScope, agentWorkInListScope: AWO.agentWorkInListScope },
   }
   FILE_COMMON[`${A}fair-housing-older-persons.ts`] = { "@/lib/auth/resolve-user-role": realRole }
   FILE_COMMON["lib/kernel/reporting.ts"] = { "@/lib/transactions/transaction-status": await import(pathToFileURL(join(ROOT, "lib/transactions/transaction-status.ts")).href) }
@@ -800,7 +803,9 @@ async function round7Driven(): Promise<void> {
     const AG1 = randomUUID(), AG_NOUSER = randomUUID(), AG_OTHER = randomUUID()
     R7.roster = [{ agentId: AG1, userId: U2, percentComplete: 40, brokerageId: B }, { agentId: AG_NOUSER, userId: null, percentComplete: 0, brokerageId: B }, { agentId: AG_OTHER, userId: randomUUID(), percentComplete: 10, brokerageId: B2 }]
     const nudges = () => (R.db.tables.notifications as Row[]).filter((n) => n.type === "onboarding_nudge")
-    fresh({ notifications: [] }); R.authed = true; R.role = "broker"
+    // wave 159 (lane 159A4): the broker's seat sits in the tenant (the list scope reads it); one office → tenant-wide.
+    const seat = () => ({ notifications: [], users: [{ id: U, brokerage_id: B, user_type: "broker" }] })
+    fresh(seat()); R.authed = true; R.role = "broker"
     const r1 = await safe(() => ops.nudgeOnboardingAgentsAction([AG1, AG_NOUSER, AG_OTHER]))
     check("nudge: the in-tenant agent with a user row is notified, the seat with none is skipped, another tenant's agent is invisible — ONE receipt (onboarding.agent_nudge.send, session user + tenant, no key)",
       (r1.v as any)?.success === true && (r1.v as any)?.notified === 1 && (r1.v as any)?.skipped === 1 && nudges().length === 1 && nudges()[0].user_id === U2
@@ -810,6 +815,12 @@ async function round7Driven(): Promise<void> {
     fresh({ notifications: [] }); R.role = "agent"
     const no = await safe(() => ops.nudgeOnboardingAgentsAction([AG1]))
     check("NEGATIVE nudge: an agent seat (not the admin roster) is refused — nothing sent, nothing recorded", (no.v as any)?.success === false && nudges().length === 0 && ledger().length === 0)
+    // wave 159 (lane 159A4): a team lead whose team does not hold the agent is refused BEFORE the receipt is claimed.
+    const T1 = randomUUID()
+    fresh({ notifications: [], users: [{ id: U, brokerage_id: B, user_type: "team_lead" }], teams: [{ id: T1, brokerage_id: B, team_lead_id: U, location_id: null, deleted_at: null }],
+      agents: [{ id: AG1, brokerage_id: B, user_id: U2, team_id: null, location_id: null }] }); R.role = "team_lead"
+    const outside = await safe(() => ops.nudgeOnboardingAgentsAction([AG1]))
+    check("NEGATIVE nudge (wave 159): a team lead nudging an agent outside the team it leads is refused — nothing sent, no receipt claimed", (outside.v as any)?.success === false && nudges().length === 0 && ledger().length === 0, JSON.stringify(outside).slice(0, 200))
     R.role = undefined
   }
 

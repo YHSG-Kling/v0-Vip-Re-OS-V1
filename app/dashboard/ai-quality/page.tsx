@@ -55,6 +55,18 @@ export default async function AIQualityPage() {
 
   const serviceSupabase = createServiceClient()
 
+  // WAVE 159 (lane 159A4): THE ROSTER IS A ROLE, NOT A REACH. A team lead (or one office's broker) saw every agent's feedback
+  // totals and approval rate, by name. The ONE list scope (lib/auth/agent-work-oversight.ts) is resolved before any read: the
+  // per-agent table holds only the agents it reaches (tenant-wide: all). The brokerage's AI-quality trend (not per agent) stays
+  // tenant-level. Unreadable → the page refuses.
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listed = await resolveAgentWorkListScope(serviceSupabase, { userId: user.id, brokerageId, userType: userData.user_type ?? null })
+  if (!listed.ok) {
+    return <RoleGateNotice surface="AI quality" audience="your broker, brokerage admins, team leads and the compliance officer" />
+  }
+  const feedbackScope = listed.scope
+  const inFeedbackScope = (agentId: string | null | undefined) => feedbackScope.kind === "tenant" || (!!agentId && agentWorkInListScope(feedbackScope, { agentId }))
+
   // Calculate this week's Monday
   const now = new Date()
   const dayOfWeek = now.getDay()
@@ -91,9 +103,9 @@ export default async function AIQualityPage() {
 
         if (!feedbackData) return []
 
-        // Group by agent and calculate stats
+        // Group by agent and calculate stats — only the agents the list scope reaches.
         const agentMap = new Map<string, { total: number; positive: number }>()
-        for (const f of feedbackData) {
+        for (const f of feedbackData.filter((x) => inFeedbackScope(x.agent_id))) {
           const existing = agentMap.get(f.agent_id) || { total: 0, positive: 0 }
           existing.total++
           if (f.rating === 1) existing.positive++
@@ -136,7 +148,7 @@ export default async function AIQualityPage() {
         return []
       }
 
-      return data
+      return (Array.isArray(data) ? data : []).filter((row: { agent_id?: string | null }) => inFeedbackScope(row?.agent_id))
     })(),
   ])
 

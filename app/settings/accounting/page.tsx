@@ -74,10 +74,22 @@ export default async function AccountingSettingsPage() {
   // QuickBooks reconciliation (round 37) — read-side: OS ledgers vs the
   // OS-recorded export log for the trailing window. Best-effort: a failed
   // read renders nothing rather than a broken card.
-  const reconciliation = await loadBrokerageQbReconciliation(createServiceClient(), {
-    brokerageId: profile.brokerage_id,
-    ...defaultQbReconciliationPeriod(),
-  }).catch(() => null)
+  //
+  // WAVE 159 (lane 159A4): THE BOOKS ARE TENANT-WIDE ONLY FOR A TENANT-WIDE SEAT. A broker_admin pinned to office 1 of a
+  // multi-office tenant saw this card's totals over EVERY office's agents' closed commissions and the brokerage's expenses.
+  // The ONE list scope (lib/auth/agent-work-oversight.ts) is resolved before the reconciliation is read: tenant-wide → the
+  // card; an office-scoped finance seat → no tenant-wide totals (Q33: "office-filtered broker access" — the office view of
+  // the books is the brokerage financials page). Unreadable → the card is not read.
+  const reconSvc = createServiceClient()
+  const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const booksReach = await resolveAgentWorkListScope(reconSvc, { userId: user.id, brokerageId: profile.brokerage_id, userType: profile.user_type ?? null })
+  const booksTenantWide = booksReach.ok && booksReach.scope.kind === "tenant"
+  const reconciliation = booksTenantWide
+    ? await loadBrokerageQbReconciliation(reconSvc, {
+      brokerageId: profile.brokerage_id,
+      ...defaultQbReconciliationPeriod(),
+    }).catch(() => null)
+    : null
 
   // BROKERAGE MEETINGS (round 39) — the brokerage's own Zoom (scope-aware, exact
   // owner match). Zoom appointments booked by brokerage members host here when
@@ -212,6 +224,15 @@ export default async function AccountingSettingsPage() {
           {/* QuickBooks reconciliation (round 37) — OS ledgers vs OS-recorded
               exports; the card itself states it is not a live QuickBooks pull. */}
           {reconciliation && <QbReconciliationCard recon={reconciliation} />}
+          {!booksTenantWide && (
+            <Card>
+              <CardContent className="p-6 text-sm text-muted-foreground">
+                {booksReach.ok
+                  ? "The reconciliation totals cover every office, so they are shown to the seats that oversee the whole brokerage. Your offices' books are on the brokerage financials page."
+                  : "The reconciliation could not be shown because your office assignment could not be read. Please try again shortly."}
+              </CardContent>
+            </Card>
+          )}
         </TabsContent>
 
         {/* Section 3: Sync History */}

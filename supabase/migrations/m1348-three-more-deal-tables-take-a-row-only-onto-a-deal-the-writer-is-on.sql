@@ -24,12 +24,20 @@
 --   - trx_broker_transaction_documents (92f84699…) is ALREADY deal-bound through document_staff_on_transaction() and is NOT
 --     changed.
 --
--- WHAT THIS CHANGES. The statements are the WAVE156 §R.6 text, applied to three more tables (one vocabulary, CLAUDE.md §6).
+-- WHAT THIS CHANGES. The agent statements are the WAVE156 §R.6 text, applied to three more tables (one vocabulary,
+-- CLAUDE.md §6). The broker statements follow it except for the OC-5 tc arm below.
 --   - The agent policy's WITH CHECK also requires the row's deal to be in the writer's own brokerage and the writer to be an
 --     agent ON it.
 --   - The broker policy (checklist and lenders only) names the deal desk's brokerage tier: broker, broker_owner, broker_admin,
---     admin, compliance_officer and tc. It drops the dead name super_admin, and on write it also requires the deal to be in the
+--     admin and compliance_officer. It drops the dead name super_admin, and on write it also requires the deal to be in the
 --     tenant.
+--   - A `tc` seat is NOT in that tier (owner correction OC-5, 2026-12-07: a transaction coordinator reaches only the deals
+--     explicitly assigned to them — not tenant-wide, not refused outright). A tc reaches a row only when its deal names the tc,
+--     the rule lib/auth/deal-work-ownership.ts already applies in code:
+--       - transactions.coordinator_id → transaction_coordinators.user_id = auth.uid(), or
+--       - a transaction_assignments row → transaction_coordinators.user_id = auth.uid().
+--     Both tables are readable by every seat of their tenant (policies tc_brokerage and tca_brokerage, LR52 2026-12-07), so the
+--     arm can see the caller's own assignment.
 --   - USING is unchanged on every agent policy, so nothing anyone can read today disappears.
 --   - ALTER POLICY keeps each policy's name, command and roles. No row, grant or column is touched.
 --
@@ -39,9 +47,11 @@
 --      AND policyname LIKE 'trx\_%' ORDER BY 1;
 -- AFTER readback (the same SELECT, with with_check):
 --   - The three trx_agent_* with_checks name `transaction_id in (select t.id from public.transactions t where t.brokerage_id = …`.
---   - The two trx_broker_* policies name the six desk seats.
+--   - The two trx_broker_* policies name the five desk seats, and `tc` only inside the assigned-deal arm.
 --   - trx_broker_transaction_documents still reads 92f8469918a08193d54504f9e9f52e33.
 --   - Then, signed in as a contact seat and as a vendor seat of a test tenant, an INSERT into each table must be refused (42501).
+--   - Signed in as a tc seat, an INSERT onto a deal assigned to that tc must succeed. An INSERT onto an unassigned deal of the
+--     same tenant must be refused (42501), and the tc must read no checklist or lender row of an unassigned deal (OC-5).
 -- ROLLBACK (exact; restores the LR29 text):
 --   BEGIN;
 --   ALTER POLICY trx_agent_closing_checklist_items ON public.closing_checklist_items WITH CHECK (brokerage_id = current_user_brokerage_id());
@@ -64,20 +74,27 @@
 --   - A deal-less transaction_documents row (transaction_id NULL) can no longer be inserted by a plain agent through
 --     trx_agent. The broker policy still admits it for the deal desk's admins and tc. LR30 (2026-12-04) counted 0 deal-less
 --     rows, 0 rows on transaction_documents, 1 on transaction_lenders and 0 on closing_checklist_items.
+--   - OC-5: the tc seat loses tenant-wide reach on checklist and lender rows and keeps only its assigned deals. LR52
+--     (2026-12-07) counted 1 tc seat, 0 transaction_coordinators rows, 0 transaction_assignments rows and 0 deals with a
+--     coordinator. So today that seat reaches no checklist or lender row by its own session until a deal is assigned to it.
+--     That is the owner's rule, not a lockout of a legitimate assignment.
+--   - transaction_documents is NOT changed for tc here: trx_broker_transaction_documents goes through
+--     document_staff_on_transaction(). The WAVE156 §R.6 packet still lists `tc` in its broker tier on five more deal tables;
+--     that is the owner's held text and is flagged in docs/operations/WAVE159-OWNER-SQL-PACKETS.md, not edited here.
 
 BEGIN;
 
 ALTER POLICY trx_agent_closing_checklist_items ON public.closing_checklist_items
   WITH CHECK (brokerage_id = current_user_brokerage_id() and transaction_id in (select t.id from public.transactions t where t.brokerage_id = current_user_brokerage_id() and (t.agent_id in (select a.id from public.agents a where a.user_id = auth.uid()) or t.buyer_agent_id in (select a.id from public.agents a where a.user_id = auth.uid()) or t.seller_agent_id in (select a.id from public.agents a where a.user_id = auth.uid()))));
 ALTER POLICY trx_broker_closing_checklist_items ON public.closing_checklist_items
-  USING (brokerage_id = current_user_brokerage_id() and current_user_type() = any (array['broker','broker_owner','broker_admin','admin','compliance_officer','tc']))
-  WITH CHECK (brokerage_id = current_user_brokerage_id() and current_user_type() = any (array['broker','broker_owner','broker_admin','admin','compliance_officer','tc']) and transaction_id in (select t.id from public.transactions t where t.brokerage_id = current_user_brokerage_id()));
+  USING (brokerage_id = current_user_brokerage_id() and (current_user_type() = any (array['broker','broker_owner','broker_admin','admin','compliance_officer']) or (current_user_type() = 'tc' and transaction_id in (select t.id from public.transactions t where t.brokerage_id = current_user_brokerage_id() and (t.coordinator_id in (select c.id from public.transaction_coordinators c where c.user_id = auth.uid()) or t.id in (select ta.transaction_id from public.transaction_assignments ta join public.transaction_coordinators c on c.id = ta.coordinator_id where c.user_id = auth.uid()))))))
+  WITH CHECK (brokerage_id = current_user_brokerage_id() and ((current_user_type() = any (array['broker','broker_owner','broker_admin','admin','compliance_officer']) and transaction_id in (select t.id from public.transactions t where t.brokerage_id = current_user_brokerage_id())) or (current_user_type() = 'tc' and transaction_id in (select t.id from public.transactions t where t.brokerage_id = current_user_brokerage_id() and (t.coordinator_id in (select c.id from public.transaction_coordinators c where c.user_id = auth.uid()) or t.id in (select ta.transaction_id from public.transaction_assignments ta join public.transaction_coordinators c on c.id = ta.coordinator_id where c.user_id = auth.uid()))))));
 
 ALTER POLICY trx_agent_transaction_lenders ON public.transaction_lenders
   WITH CHECK (brokerage_id = current_user_brokerage_id() and transaction_id in (select t.id from public.transactions t where t.brokerage_id = current_user_brokerage_id() and (t.agent_id in (select a.id from public.agents a where a.user_id = auth.uid()) or t.buyer_agent_id in (select a.id from public.agents a where a.user_id = auth.uid()) or t.seller_agent_id in (select a.id from public.agents a where a.user_id = auth.uid()))));
 ALTER POLICY trx_broker_transaction_lenders ON public.transaction_lenders
-  USING (brokerage_id = current_user_brokerage_id() and current_user_type() = any (array['broker','broker_owner','broker_admin','admin','compliance_officer','tc']))
-  WITH CHECK (brokerage_id = current_user_brokerage_id() and current_user_type() = any (array['broker','broker_owner','broker_admin','admin','compliance_officer','tc']) and transaction_id in (select t.id from public.transactions t where t.brokerage_id = current_user_brokerage_id()));
+  USING (brokerage_id = current_user_brokerage_id() and (current_user_type() = any (array['broker','broker_owner','broker_admin','admin','compliance_officer']) or (current_user_type() = 'tc' and transaction_id in (select t.id from public.transactions t where t.brokerage_id = current_user_brokerage_id() and (t.coordinator_id in (select c.id from public.transaction_coordinators c where c.user_id = auth.uid()) or t.id in (select ta.transaction_id from public.transaction_assignments ta join public.transaction_coordinators c on c.id = ta.coordinator_id where c.user_id = auth.uid()))))))
+  WITH CHECK (brokerage_id = current_user_brokerage_id() and ((current_user_type() = any (array['broker','broker_owner','broker_admin','admin','compliance_officer']) and transaction_id in (select t.id from public.transactions t where t.brokerage_id = current_user_brokerage_id())) or (current_user_type() = 'tc' and transaction_id in (select t.id from public.transactions t where t.brokerage_id = current_user_brokerage_id() and (t.coordinator_id in (select c.id from public.transaction_coordinators c where c.user_id = auth.uid()) or t.id in (select ta.transaction_id from public.transaction_assignments ta join public.transaction_coordinators c on c.id = ta.coordinator_id where c.user_id = auth.uid()))))));
 
 ALTER POLICY trx_agent_transaction_documents ON public.transaction_documents
   WITH CHECK (brokerage_id = current_user_brokerage_id() and transaction_id in (select t.id from public.transactions t where t.brokerage_id = current_user_brokerage_id() and (t.agent_id in (select a.id from public.agents a where a.user_id = auth.uid()) or t.buyer_agent_id in (select a.id from public.agents a where a.user_id = auth.uid()) or t.seller_agent_id in (select a.id from public.agents a where a.user_id = auth.uid()))));

@@ -19,7 +19,24 @@ export async function listStagedVideosAction() {
     const res = await listStagedVideos(svc, { brokerageId: ctx.brokerageId })
     if (res.error) return { success: false as const, error: res.error }
     let videos = res.videos
-    if (!isAdminOrBroker({ user_type: ctx.role })) {
+    if (isAdminOrBroker({ user_type: ctx.role })) {
+      // WAVE 159 (lane 159A4): the roster arm is the ONE list scope (lib/auth/agent-work-oversight.ts), not the tenant — a team
+      // lead or an office broker sees the videos of the agents it oversees (and any it was assigned to approve), never every
+      // agent's. Unreadable → refused.
+      const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+      const listed = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.role })
+      if (!listed.ok) return { success: false as const, error: listed.error }
+      if (listed.scope.kind !== "tenant") {
+        const ids = videos.map((v) => v.id)
+        const { data: owners, error: ownersErr } = ids.length
+          ? await svc.from("ai_video_projects").select("id, agent_id").eq("brokerage_id", ctx.brokerageId).in("id", ids)
+          : { data: [], error: null }
+        if (ownersErr) return { success: false as const, error: "Videos could not be read right now." }
+        const ownerOf = new Map(((owners ?? []) as Array<{ id: string; agent_id: string | null }>).map((r) => [r.id, r.agent_id]))
+        const scope = listed.scope
+        videos = videos.filter((v) => v.approverUserIds.includes(ctx.userId) || (ownerOf.get(v.id) ? agentWorkInListScope(scope, { agentId: ownerOf.get(v.id) ?? null }) : false))
+      }
+    } else {
       if (!ctx.agentId) return { success: true as const, videos: videos.filter((v) => v.approverUserIds.includes(ctx.userId)), userId: ctx.userId }
       const { data: own, error: ownErr } = await svc.from("ai_video_projects").select("id").eq("brokerage_id", ctx.brokerageId).eq("agent_id", ctx.agentId)
       if (ownErr) return { success: false as const, error: `videos unreadable: ${ownErr.message}` }
@@ -42,6 +59,19 @@ export async function stageVideoAction(videoId: string) {
       const { data, error } = await svc.from("ai_video_projects").select("agent_id").eq("id", videoId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
       if (error) return { success: false as const, error: `video unreadable: ${error.message}` }
       if (!data || !ctx.agentId || (data as { agent_id?: string | null }).agent_id !== ctx.agentId) return { success: false as const, error: "Forbidden" }
+    } else {
+      // WAVE 159 (lane 159A4): the roster arm stages only a video whose agent sits in its list scope, with write reach —
+      // before the ledger claim and the staging write (which assigns approvers and rings their bell).
+      const { data, error } = await svc.from("ai_video_projects").select("agent_id").eq("id", videoId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+      if (error) return { success: false as const, error: `video unreadable: ${error.message}` }
+      if (!data) return { success: false as const, error: "Forbidden" }
+      const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+      const listed = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.role })
+      if (!listed.ok) return { success: false as const, error: listed.error }
+      const owner = (data as { agent_id?: string | null }).agent_id ?? null
+      if (!listed.scope.canWrite || (listed.scope.kind !== "tenant" && !(owner && agentWorkInListScope(listed.scope, { agentId: owner })))) {
+        return { success: false as const, error: "That video belongs to an agent outside the teams or offices you oversee." }
+      }
     }
     // WAVE 155 (155R17): the receipt — the SESSION's user and tenant; staging is a draft step (the approver releases).
     const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")

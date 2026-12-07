@@ -173,7 +173,7 @@ export default async function RecruitingROIPage() {
   }))
   const recruitingFunnel = await getRecruitingFunnel().catch((e) => ({
     stages: [] as Array<{ key: string; label: string; count: number | null; state: "ok" | "unknown" | "not_permitted" }>, declined: null as number | null,
-    scope: null as "tenant" | "team" | null, teamCount: null as number | null,
+    scope: null as "tenant" | "team" | "office" | null, teamCount: null as number | null,
     blindSpots: [`the recruiting funnel is unavailable: ${e instanceof Error ? e.message : String(e)}`],
   }))
 
@@ -360,7 +360,7 @@ export default async function RecruitingROIPage() {
             <CardHeader className="pb-2">
               <CardTitle className="text-base">Recruiting funnel</CardTitle>
               <CardDescription>
-                Counted from recorded events only{recruitingFunnel.scope === "team" ? " — the recruits of the team you lead" : recruitingFunnel.scope === "tenant" ? " — the whole brokerage" : ""}. A stage that could not be read says so and is never shown as zero; a figure your seat may not read is left out.
+                Counted from recorded events only{recruitingFunnel.scope === "team" ? " — the recruits of the team you lead" : recruitingFunnel.scope === "office" ? " — the recruits of the offices you oversee" : recruitingFunnel.scope === "tenant" ? " — the whole brokerage" : ""}. A stage that could not be read says so and is never shown as zero; a figure your seat may not read is left out.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-1 text-sm">

@@ -117,12 +117,14 @@ export async function resolveStaffLearningContext(
       .eq("allowed", false)
     if ((unresolvedComp ?? 0) >= 1) gapTags.push("unresolved_compliance_events")
 
-    // Open tenant safety findings
-    const { count: openFindings } = await supabase
-      .from("tenant_safety_findings")
-      .select("id", { count: "exact", head: true })
-      .eq("resolved", false)
-    if ((openFindings ?? 0) >= 1) gapTags.push("open_tenant_safety_findings")
+    // TOMBSTONE (wave 159, lane 159A4, §7.2 — CROSS-TENANT READ). An unfiltered count of OPEN tenant_safety_findings stood
+    // here and pushed "open_tenant_safety_findings". That table has NO tenant column: it is the PLATFORM's tenant-isolation
+    // scan (lib/kernel/tenant-guard.ts writes it — rows or tables missing a brokerage_id, across every tenant), so a tenant's
+    // compliance officer was being routed by — and could infer — the state of the whole platform. Owner ruling (recorded at
+    // lib/kernel/manager-registry.ts cross_tenant_read_boundary): "only platform staff and admin should read cross tenant".
+    // There is no tenant-scoped form of the signal to keep. Survivor for the platform's view of the same rows:
+    // lib/platform/os-sentinel.ts (the staff-gated tenant_isolation tile). The tag stays in the authoring vocabulary
+    // (app/dashboard/admin/learning-modules/learning-modules-client.tsx) for a platform-routed module; no tenant seat earns it.
   }
 
   if (role === "team_lead") {
