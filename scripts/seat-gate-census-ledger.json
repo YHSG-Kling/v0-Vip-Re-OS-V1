@@ -144,16 +144,6 @@
    "rank": "e",
    "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
   },
-  "app/actions/ai-showing-management.ts::aiSendShowingConfirmation": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/ai-showing-management.ts::getAIShowingInsights": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
   "app/actions/auth/signup-brokerage.ts::signupBrokerageAction": {
    "status": "OPEN",
    "rank": "c",
@@ -926,11 +916,6 @@
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/api/contacts/send-isa-email/route.ts::POST": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
   },
   "app/api/did/create-avatar/route.ts::POST": {
    "status": "OPEN",
