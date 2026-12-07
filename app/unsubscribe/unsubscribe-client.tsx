@@ -4,6 +4,8 @@ import { useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { CheckCircle, AlertTriangle, Mail, MessageSquare } from 'lucide-react'
+// WAVE 159 (159I, owner OC-27): the software company is VIPAgents.ai — named from the ONE brand constant, never a retired spelling.
+import { DEFAULT_PRODUCT_BRAND } from '@/lib/platform/product-brand'
 
 type Stage = 'confirm' | 'processing' | 'done' | 'error' | 'invalid'
 type Channel = 'email' | 'sms' | 'mail'
@@ -164,7 +166,7 @@ function PageShell({ children }: { children: React.ReactNode }) {
         {children}
       </div>
       <p className="mt-12 text-xs text-muted-foreground">
-        Equal Housing Opportunity &mdash; Powered by VIP Agents AI
+        Equal Housing Opportunity &mdash; Powered by {DEFAULT_PRODUCT_BRAND.companyName}
       </p>
     </main>
   )

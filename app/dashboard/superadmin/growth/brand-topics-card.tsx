@@ -19,7 +19,9 @@ import { setProductBrandAction, addTopicAction, dismissTopicAction, listTopicsAc
 interface LiveAgent { presenterId: string | null; voiceId: string | null; name: string; greeting: string; personality: string | null; demoClipUrl: string | null; didAgentId: string | null }
 // logoUrl (wave 144): the platform's own logo file — a platform book's cover carries it (fetched only from platform storage).
 // postalAddress (wave 159, 159I): the company's postal address — the platform's own marketing email cannot go without it.
-interface Brand { name: string; tagline: string; primaryColor: string; accentColor: string; logoUrl?: string | null; ctaUrl: string; liveAgent: LiveAgent; postalAddress?: string | null }
+// companyName (wave 159, 159I, owner OC-27): the COMPANY that sends the platform's mail (VIPAgents.ai) — separate from the product name,
+// which has not been chosen yet. Both are edited here and nowhere else.
+interface Brand { name: string; companyName?: string; tagline: string; primaryColor: string; accentColor: string; logoUrl?: string | null; ctaUrl: string; liveAgent: LiveAgent; postalAddress?: string | null }
 interface Topic { id: string; source: string; topic: string; url: string | null; status: string }
 
 export function BrandTopicsCard({ initialBrand, initialTopics }: { initialBrand: Brand; initialTopics: Topic[] }) {
@@ -56,6 +58,7 @@ export function BrandTopicsCard({ initialBrand, initialTopics }: { initialBrand:
             <div><Label className="text-xs">Product name</Label><Input className="h-8 text-xs" value={brand.name} onChange={(e) => setBrand({ ...brand, name: e.target.value })} /></div>
             <div><Label className="text-xs">CTA domain</Label><Input className="h-8 text-xs" value={brand.ctaUrl} onChange={(e) => setBrand({ ...brand, ctaUrl: e.target.value })} /></div>
           </div>
+          <div><Label className="text-xs">Company name (who sends the platform&rsquo;s marketing email — printed in its footer)</Label><Input className="h-8 text-xs" value={brand.companyName ?? ''} onChange={(e) => setBrand({ ...brand, companyName: e.target.value })} /></div>
           <div><Label className="text-xs">Tagline</Label><Input className="h-8 text-xs" value={brand.tagline} onChange={(e) => setBrand({ ...brand, tagline: e.target.value })} /></div>
           <div><Label className="text-xs">Logo URL (https, a file in the platform&rsquo;s own storage — platform books carry it)</Label><Input className="h-8 text-xs" value={brand.logoUrl ?? ''} onChange={(e) => setBrand({ ...brand, logoUrl: e.target.value || null })} /></div>
           <div><Label className="text-xs">Company postal address (street, city, state and ZIP — printed in the footer of the platform&rsquo;s marketing email)</Label><Input className="h-8 text-xs" value={brand.postalAddress ?? ''} onChange={(e) => setBrand({ ...brand, postalAddress: e.target.value || null })} /></div>

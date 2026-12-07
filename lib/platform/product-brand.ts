@@ -39,7 +39,19 @@ export interface ProductLiveAgent {
 }
 
 export interface ProductBrand {
+  /**
+   * THE PRODUCT NAME (productName) — the ONE configurable name of the software (owner OC-27, 2026-12-07: "VIPAgents.ai is the
+   * software company; the product has no name yet"). Its default is a neutral placeholder until the owner chooses a name and checks
+   * trademarks and domains; staff set it on the growth board's brand card. Never a subscriber's brand (The Kling Group / AXEN Realty
+   * is ONE subscriber — never a platform default).
+   */
   name: string
+  /**
+   * WAVE 159 (lane 159I, owner OC-27): the software COMPANY that sells the subscriptions and sends the platform's own mail —
+   * VIPAgents.ai. It is the sender identity in the platform's marketing footer, beside `postalAddress`. Optional on the type so a
+   * hand-built brand still type-checks; resolveProductBrand always fills it.
+   */
+  companyName?: string
   tagline: string
   primaryColor: string
   accentColor: string
@@ -77,9 +89,13 @@ export const DEFAULT_PRODUCT_LIVE_AGENT: ProductLiveAgent = {
   didAgentId: null,
 }
 
-export const DEFAULT_PRODUCT_BRAND: ProductBrand = {
-  name: "VIP Agents",
-  tagline: "The AI team that runs the whole business",
+// WAVE 159 (lane 159I, owner OC-27): the product has no name yet, so the default is a NEUTRAL placeholder ("VIP Agents" was the
+// company's name standing in for the product's). The company is VIPAgents.ai. The tagline is the positioning the owner allows —
+// built by people who work in real estate to end the switching between tools — with no performance number.
+export const DEFAULT_PRODUCT_BRAND: ProductBrand & { companyName: string } = {
+  name: "Real Estate OS",
+  companyName: "VIPAgents.ai",
+  tagline: "Built by people who work in real estate, so the whole business runs in one place instead of across disconnected tools",
   primaryColor: "#0F172A",
   accentColor: "#F59E0B",
   logoUrl: null,
@@ -116,6 +132,7 @@ export function resolveProductBrand(raw: any): ProductBrand {
   const r = raw ?? {}
   return {
     name: (typeof r.name === "string" && r.name.trim()) ? r.name.trim().slice(0, 60) : DEFAULT_PRODUCT_BRAND.name,
+    companyName: (typeof r.companyName === "string" && r.companyName.trim().length >= 2) ? r.companyName.trim().replace(/\s+/g, " ").slice(0, 80) : DEFAULT_PRODUCT_BRAND.companyName,
     tagline: (typeof r.tagline === "string" && r.tagline.trim()) ? r.tagline.trim().slice(0, 140) : DEFAULT_PRODUCT_BRAND.tagline,
     primaryColor: HEX.test(r.primaryColor ?? "") ? r.primaryColor : DEFAULT_PRODUCT_BRAND.primaryColor,
     accentColor: HEX.test(r.accentColor ?? "") ? r.accentColor : DEFAULT_PRODUCT_BRAND.accentColor,

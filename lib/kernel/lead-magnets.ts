@@ -1537,7 +1537,8 @@ export async function captureFormSubmission(
               agentId:        form.agent_id ?? undefined,
               systemSource:   "lead_magnet_notify",
               channelPurpose: "transactional",
-              from:           `${DEFAULT_PRODUCT_BRAND.name} <${fromEmail}>`,
+              // WAVE 159 (159I, owner OC-27): the platform address sends as the COMPANY (VIPAgents.ai), never the unnamed product.
+              from:           `${DEFAULT_PRODUCT_BRAND.companyName} <${fromEmail}>`,
               to:             agentEmail,
               subject:        `New lead: ${submitterName} submitted "${magnetName}"`,
               html:           `<p><strong>${submitterName}</strong> just submitted <strong>${magnetName}</strong>.</p>` +

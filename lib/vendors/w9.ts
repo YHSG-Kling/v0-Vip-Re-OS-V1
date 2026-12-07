@@ -212,7 +212,9 @@ export async function maybeSendVendorW9Reminder(
       userId: args.userId ?? undefined,
       systemSource: "vendor_w9_reminder",
       channelPurpose: "transactional",
-      from: `${DEFAULT_PRODUCT_BRAND.name} <${fromEmail}>`,
+      // WAVE 159 (159I, owner OC-27): the sender is a COMPANY, never the unnamed product — the tenant's own configured display
+      // name when it has one, else VIPAgents.ai (the platform address, or a tenant address saved without a name).
+      from: `${resolvedSender.name ?? DEFAULT_PRODUCT_BRAND.companyName} <${fromEmail}>`,
       to: vendor.email,
       subject: expired
         ? "Action needed: your W-9 on file needs an update"

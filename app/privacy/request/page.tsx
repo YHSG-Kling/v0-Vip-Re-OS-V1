@@ -3,7 +3,8 @@ import { CONSENT_WORDING_HELD_LABEL, CONSENT_WORDING_STORE, type ConsentWordingA
 import { PRIVACY_NOTICE_PENDING_LABEL, type PrivacyNoticeResolution } from "@/lib/privacy/privacy-notice-evidence"
 
 export const dynamic = "force-dynamic"
-export const metadata = { title: "Privacy request — VIP RE OS" }
+// WAVE 159 (159I, owner OC-27): the product has no name yet and this page serves every tenant's people — no product name in the title.
+export const metadata = { title: "Privacy request" }
 
 /**
  * WAVE 158 (158J): the page every consent component links to (ConsentBoxes → PRIVACY_NOTICE_HREF, "#notice"). It shows the ONE
