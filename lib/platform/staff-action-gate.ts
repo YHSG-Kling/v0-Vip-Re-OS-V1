@@ -103,8 +103,8 @@ export async function auditStaffAction(
 // staff role is read from users.platform_role only — a tenant `admin` is never staff; a revoked platform_role is refused), then
 // beginPrivilegedStaffAct records WHO, WHICH tenant, WHAT, WHY (a reason is required) and UNTIL WHEN (default 15 minutes, never
 // more than 60) in superadmin_audit_log BEFORE the act. If that audit row cannot be written the act is REFUSED (fail closed).
-// privilegedStaffActLive says whether a recorded act is still inside its window. maskStaffSecret is the one way a provider
-// secret is shown to staff (the last four characters at most).
+// privilegedStaffActLive says whether a recorded act is still inside its window. maskStaffSecret is the one way a stored
+// secret is shown — to staff and to the tenant alike (the last four characters at most; see its doc for the forms).
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
 /** Default and ceiling for a privileged act's window, in minutes. */
@@ -159,9 +159,38 @@ export function privilegedStaffActLive(act: Pick<PrivilegedStaffAct, "expiresAt"
   return Number.isFinite(end) && now.getTime() < end
 }
 
-/** PURE: the only form in which a provider secret is shown to platform staff — never the value, at most its last four. */
-export function maskStaffSecret(value: string | null | undefined): string {
+/** A sealed credential envelope (lib/security/secret-crypto.ts) — what follows it is ciphertext, so its tail means nothing. */
+const SEALED_SECRET_PREFIX = "enc:v1:"
+
+/**
+ * PURE: THE masker (wave 159, lane 159A4 — owner ruling: platform staff see everything, secrets never in clear). The only form in
+ * which a stored secret — a provider key, a token, a webhook signing secret, an OAuth or SSO credential, a BYO Twilio auth token —
+ * is shown to platform staff OR to the tenant who owns it: never the value.
+ *   · "" when nothing is stored (whitespace is nothing);
+ *   · `••••` and the last four characters when the value is long enough (12+) that four give nothing away, otherwise `••••`;
+ *   · `tail: false` — the "configured" form for a password-like field: `••••` and not one character of the value;
+ *   · a sealed envelope (enc:v1:) is always the configured form — its last four are ciphertext;
+ *   · `prefix` — a fixed, public type marker the value starts with (the `whsec_` of a webhook signing secret) stays in front, and
+ *     the tail is judged on what follows it. MERGED here from lib/platform/tenant-webhooks-core.ts maskWebhookSecret (tombstone there).
+ */
+export function maskStaffSecret(value: string | null | undefined, opts: { prefix?: string; tail?: boolean } = {}): string {
   const v = String(value ?? "")
-  if (!v) return ""
-  return v.length >= 12 ? `••••${v.slice(-4)}` : "••••"
+  if (!v.trim()) return ""
+  const keep = opts.prefix && v.startsWith(opts.prefix) ? opts.prefix : ""
+  const rest = v.slice(keep.length)
+  const tail = opts.tail !== false && !v.startsWith(SEALED_SECRET_PREFIX) && rest.length >= 12 ? rest.slice(-4) : ""
+  return `${keep}••••${tail}`
+}
+
+const SECRET_FIELD_NAME = /secret|password|passwd|api_?key|private_?key|signing_?key|partner_?key|integration_?key|token|credential/i
+const NOT_SECRET_FIELD_NAME = /(_at|_type|_url|_count|_id|_expires|_expires_in|_configured|_hint|_last4|_masked)$/i
+
+/**
+ * PURE: does a field NAME hold a secret, for DISPLAY? Fails toward masking: a config blob's `developer_token` (the platform's
+ * Google Ads token the OAuth door copies onto a tenant row) or a form's `partner_key` is masked although no credential reader
+ * treats it as one. (lib/connections/credential-secret.ts CONFIG_SECRET_KEYS stays deliberately CLOSED — that list decides what
+ * is READ as a credential; this one only decides what is never SHOWN.)
+ */
+export function isSecretFieldName(key: string): boolean {
+  return SECRET_FIELD_NAME.test(key) && !NOT_SECRET_FIELD_NAME.test(key)
 }
