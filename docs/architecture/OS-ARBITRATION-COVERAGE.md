@@ -5,7 +5,7 @@
 
 ## 1. Totals (numerator / denominator)
 
-Rows: **3133** — working **3004** · partial **7** · missing **59** · owner-held **63**. Consequential rows: 2769.
+Rows: **3135** — working **3004** · partial **9** · missing **59** · owner-held **63**. Consequential rows: 2771.
 
 | population | rows / scanned |
 |---|---|
@@ -15,14 +15,14 @@ Rows: **3133** — working **3004** · partial **7** · missing **59** · owner-
 | manager_signal | 328 |
 | capability | 11 |
 | assistant_tool | 59 |
-| provider_egress | 6 |
+| provider_egress | 7 |
 | http | 126 |
 | webhook | 28 |
-| server_action | 1987 |
+| server_action | 1988 |
 | server_action (read-only, not rows) | 1205 |
 | capability (catalog-only, not callable — not rows) | 48 |
 | use-server modules scanned | 677 |
-| runtime files scanned | 5530 |
+| runtime files scanned | 5531 |
 
 | trigger kind | rows | working | partial | missing |
 |---|---|---|---|---|
@@ -33,39 +33,39 @@ Rows: **3133** — working **3004** · partial **7** · missing **59** · owner-
 | kernel_event | 361 | 269 | 0 | 54 |
 | manager_signal | 328 | 328 | 0 | 0 |
 | orchestrator_event | 8 | 8 | 0 | 0 |
-| provider_egress | 6 | 6 | 0 | 0 |
-| server_action | 1987 | 1956 | 7 | 0 |
+| provider_egress | 7 | 6 | 1 | 0 |
+| server_action | 1988 | 1956 | 8 | 0 |
 | webhook | 28 | 28 | 0 | 0 |
 
-Missing links across all rows: worker 82 · owner 24 · evidence 9 · trigger 6.
+Missing links across all rows: worker 82 · owner 24 · evidence 10 · trigger 6 · decision 1.
 
 ## 2. Kernel-to-customer map (existing components, by contract step)
 
 | contract step (A1) | existing component (live code) |
 |---|---|
 | OBSERVE (triggers) | `dispatchDueCrons` @ lib/kernel/cron-dispatch.ts:429 · `emitKernelEvent` @ lib/kernel/emit.ts:155 · `publishManagerSignal` @ lib/kernel/manager-signals.ts:71 · `runIngressReconciliation` @ lib/kernel/ingress-reconciliation.ts:288 |
-| IDENTIFY ACTOR / TENANT | `resolveTableManager` @ lib/kernel/manager-registry.ts:3586 · `authorityAllows` @ lib/voice/tool-registry.ts:928 · `requireLenderVendorActor` @ lib/kernel/portal-auth.ts:64 |
+| IDENTIFY ACTOR / TENANT | `resolveTableManager` @ lib/kernel/manager-registry.ts:3586 · `authorityAllows` @ lib/voice/tool-registry.ts:933 · `requireLenderVendorActor` @ lib/kernel/portal-auth.ts:64 |
 | BUILD TYPED ACTION · SELECT MANAGER | `resolveCronManager` @ lib/kernel/manager-registry.ts:3571 · `requestDelegation` @ lib/kernel/manager-delegation.ts:408 · `capabilityOwner` @ lib/agentic-os/capability-ownership.ts:117 |
 | CHECK AUTHORITY / POLICY / BUDGET | `isToolAllowedAtAuthority` @ lib/ai-isa/persona-tool-policy.ts:616 · `autonomyDecision` @ lib/managers/autonomy-gate.ts:91 · `approverFor` @ lib/kernel/approval-authority.ts:118 |
 | COORDINATE OR HOLD | `arbitratePlannedTouch` @ lib/ai-isa/followup-arbiter.ts:1886 · `evaluateApprovalSla` @ lib/kernel/approval-sla.ts:17 |
-| EXECUTE THROUGH ONE WRITER / EGRESS | `dispatchEmail` @ lib/providers/dispatch.ts:420 · `dispatchSms` @ lib/providers/dispatch.ts:421 · `callConnector` @ lib/agentic-os/connector-gateway.ts:246 |
+| EXECUTE THROUGH ONE WRITER / EGRESS | `dispatchEmail` @ lib/providers/dispatch.ts:429 · `dispatchSms` @ lib/providers/dispatch.ts:430 · `callConnector` @ lib/agentic-os/connector-gateway.ts:246 |
 | VERIFY · LEDGER · READER | `withActionLedger` @ lib/kernel/action-ledger.ts:631 · `ledgerToolCall` @ lib/kernel/action-ledger.ts:727 |
-| RECOVER / LEARN | `runIngressReconciliation` @ lib/kernel/ingress-reconciliation.ts:288 · `redispatchSendIntent` @ lib/providers/dispatch.ts:416 |
+| RECOVER / LEARN | `runIngressReconciliation` @ lib/kernel/ingress-reconciliation.ts:288 · `redispatchSendIntent` @ lib/providers/dispatch.ts:425 |
 
 ## 3. The ten planes of A2
 
 | plane | rows | working | partial | missing |
 |---|---|---|---|---|
-| P1 platform · billing · metering | 775 | 759 | 1 | 4 |
+| P1 platform · billing · metering | 776 | 759 | 2 | 4 |
 | P2 tenant provisioning · seats · offices · websites | 352 | 342 | 0 | 3 |
 | P3 command center · NL / voice · tasks · approvals | 747 | 731 | 1 | 14 |
 | P4 raw acquisition · RawData · Raw Lead · Lead | 521 | 502 | 0 | 17 |
-| P5 prospects · contacts · portal · conversation | 915 | 894 | 3 | 7 |
+| P5 prospects · contacts · portal · conversation | 916 | 894 | 4 | 7 |
 | P6 marketing · content · channels · ads | 1007 | 990 | 6 | 2 |
 | P7 listings · shopping agent · MLS / IDX | 556 | 552 | 0 | 2 |
-| P8 offers · transactions · documents · closing | 981 | 966 | 6 | 1 |
+| P8 offers · transactions · documents · closing | 983 | 967 | 7 | 1 |
 | P9 commission · settlement · brokerage finance | 470 | 461 | 0 | 6 |
-| P10 recruiting · gamification · support · ops | 1016 | 989 | 0 | 8 |
+| P10 recruiting · gamification · support · ops | 1017 | 989 | 1 | 8 |
 
 Unclassified rows (no plane matcher): 232.
 
@@ -76,17 +76,17 @@ Unclassified rows (no plane matcher): 232.
 | SaaS subscriber lifecycle | 352 | 346 | 0 | 3 | `server_action:app/actions/admin/subscription-agreement.ts#signSubscriptionAgreementAction` @ app/actions/admin/subscription-agreement.ts:213 |
 | Organization and membership | 120 | 112 | 0 | 6 | `server_action:app/actions/admin/invitations.ts#revokeInvitationAction` @ app/actions/admin/invitations.ts:173 |
 | Tenant website / landing / IDX | 249 | 239 | 1 | 4 | `http:/api/form-wizard/intake-notes` @ app/api/form-wizard/intake-notes/route.ts:20 |
-| Platform provider fabric | 240 | 234 | 0 | 3 | `server_action:app/actions/ai-calendar-management.ts#syncCalendar` @ app/actions/ai-calendar-management.ts:935 |
-| Platform security | 363 | 349 | 0 | 0 | `http:/api/seed/users` @ app/api/seed/users/route.ts:8 |
+| Platform provider fabric | 241 | 234 | 1 | 3 | `server_action:app/actions/ai-calendar-management.ts#syncCalendar` @ app/actions/ai-calendar-management.ts:935 |
+| Platform security | 365 | 350 | 1 | 0 | `http:/api/seed/users` @ app/api/seed/users/route.ts:8 |
 | Kernel supervisor / mission board | 163 | 155 | 0 | 8 | `manager_signal:mission_escalated` @ lib/kernel/signal-registry.ts:34 |
 | Manager-to-manager bus | 903 | 894 | 0 | 4 | `kernel_event:agent_escalated_to_human` @ lib/kernel/event-reactor.ts:2437 |
 | Cron / scheduling / watchers | 285 | 282 | 0 | 3 | `cron:/api/cron/marketing-agent-weekly` @ app/api/cron/marketing-agent-weekly/route.ts:33 |
-| Natural-language and voice command | 311 | 307 | 0 | 4 | `assistant_tool:explain_touches` @ app/api/agent-assistant/tool-call/route.ts:811 |
+| Natural-language and voice command | 311 | 307 | 0 | 4 | `assistant_tool:explain_touches` @ app/api/agent-assistant/tool-call/route.ts:812 |
 | Raw external research | 50 | 42 | 0 | 8 | `capability:vendor:web_research` @ vendor manifest (buildFullActionManifest) |
 | RawData and identity | 87 | 84 | 0 | 2 | `capability:vendor:lead_skip_trace` @ vendor manifest (buildFullActionManifest) |
 | Raw Lead to Lead | 95 | 95 | 0 | 0 | `server_action:app/actions/leads.ts#qualifyLead` @ app/actions/leads.ts:230 |
 | Lead to Contact | 217 | 216 | 0 | 0 | `capability:app:agent_coaching_assign` @ lib/agentic-os/app-capability-registry.ts:229 |
-| Existing Contact / Customer 360 | 528 | 520 | 0 | 7 | `kernel_event:contact_channel_opt_out` @ lib/kernel/event-reactor.ts:1253 |
+| Existing Contact / Customer 360 | 529 | 520 | 1 | 7 | `kernel_event:contact_channel_opt_out` @ lib/kernel/event-reactor.ts:1253 |
 | Conversation / AI ISA | 178 | 177 | 0 | 1 | `server_action:app/actions/ai-communication-hub.ts#markConversationRead` @ app/actions/ai-communication-hub.ts:391 |
 | Consumer portals / stage education, collaboration | 322 | 321 | 0 | 1 | `orchestrator_event:journey.all_tasks_done` @ lib/orchestrator/internal.ts:312 |
 | Shopping Agent / property search | 28 | 27 | 0 | 0 | `kernel_event:buyer_search_configured` @ lib/kernel/event-reactor.ts:260 |
@@ -94,14 +94,14 @@ Unclassified rows (no plane matcher): 232.
 | Content-topic pool | 106 | 106 | 0 | 0 | `server_action:app/actions/content-intel/sources.ts#createContentSource` @ app/actions/content-intel/sources.ts:69 |
 | Brand / asset studio | 314 | 306 | 6 | 0 | `http:/api/did/agents/session/heartbeat` @ app/api/did/agents/session/heartbeat/route.ts:24 |
 | Paid advertising | 167 | 165 | 0 | 2 | `capability:app:ad_campaign_launch` @ lib/agentic-os/app-capability-registry.ts:222 |
-| Outbound channels | 1145 | 1120 | 1 | 4 | `http:/api/admin/qr-codes` @ app/api/admin/qr-codes/route.ts:41 |
+| Outbound channels | 1147 | 1120 | 3 | 4 | `http:/api/admin/qr-codes` @ app/api/admin/qr-codes/route.ts:41 |
 | Campaign bundles / Refurbish / Omnipresence | 70 | 70 | 0 | 0 | `server_action:app/actions/ai-lead-nurturing.ts#aiGenerateDripCampaign` @ app/actions/ai-lead-nurturing.ts:123 |
 | Events and community intelligence | 67 | 65 | 0 | 1 | `server_action:app/actions/open-house-automation.ts#monitorCompetingEvents` @ app/actions/open-house-automation.ts:1634 |
 | Circle learning and top producers | 10 | 10 | 0 | 0 | `server_action:app/actions/events-and-circles.ts#revokeCircleTacticAction` @ app/actions/events-and-circles.ts:153 |
 | Listing lifecycle | 372 | 371 | 0 | 0 | `kernel_event:listing_created` @ lib/kernel/event-fanout.ts:226 |
 | Offers / counters | 446 | 437 | 6 | 1 | `http:/api/approvals/counter` @ app/api/approvals/counter/route.ts:21 |
 | Transaction / deal coordination | 385 | 384 | 0 | 0 | `server_action:app/actions/ai-closing-workflow.ts#aiGenerateClosingChecklist` @ app/actions/ai-closing-workflow.ts:26 |
-| Addenda / document intelligence | 176 | 176 | 0 | 0 | `kernel_event:document_requested` @ lib/kernel/event-fanout.ts:588 |
+| Addenda / document intelligence | 178 | 177 | 1 | 0 | `kernel_event:document_requested` @ lib/kernel/event-fanout.ts:588 |
 | Compliance and CDA | 483 | 476 | 0 | 1 | `http:/api/compliance/flags` @ app/api/compliance/flags/route.ts:30 |
 | Lender / title / insurance | 92 | 92 | 0 | 0 | `kernel_event:appraisal_gap_detected` @ lib/kernel/event-fanout.ts:458 |
 | Commission and settlement | 98 | 94 | 0 | 4 | `manager_signal:agent_crushed_cap` @ lib/kernel/signal-registry.ts:112 |
@@ -109,9 +109,9 @@ Unclassified rows (no plane matcher): 232.
 | ROI and budgets | 24 | 23 | 0 | 1 | `kernel_event:campaign_roi_updated` @ lib/kernel/event-reactor.ts:1046 |
 | Gamification / Academy | 187 | 175 | 0 | 2 | `server_action:app/actions/academy.ts#addTemplateFeedback` @ app/actions/academy.ts:236 |
 | Recruitment / onboarding | 82 | 79 | 0 | 0 | `capability:app:recruit_outreach` @ lib/agentic-os/app-capability-registry.ts:216 |
-| Sphere / lifetime / reviews | 131 | 127 | 0 | 0 | `kernel_event:anniversary_triggered` @ lib/kernel/event-fanout.ts:661 |
+| Sphere / lifetime / reviews | 132 | 127 | 1 | 0 | `kernel_event:anniversary_triggered` @ lib/kernel/event-fanout.ts:661 |
 | Support / education | 22 | 22 | 0 | 0 | `server_action:app/actions/knowledge/search.ts#backfillAllEmbeddings` @ app/actions/knowledge/search.ts:799 |
-| Operations and incidents | 640 | 631 | 0 | 3 | `http:/api/blog/track-share` @ app/api/blog/track-share/route.ts:26 |
+| Operations and incidents | 641 | 631 | 1 | 3 | `http:/api/blog/track-share` @ app/api/blog/track-share/route.ts:26 |
 | Audit / security / production | 24 | 24 | 0 | 0 | `server_action:app/actions/campaign-readiness.ts#batchEvaluateContentReadiness` @ app/actions/campaign-readiness.ts:133 |
 
 ## 5. Human-versus-autonomy decision matrix (driven through the real deciders, SIMULATED inputs)
@@ -151,74 +151,74 @@ Unclassified rows (no plane matcher): 232.
 
 Approval SLA (lib/kernel/approval-sla.ts evaluateApprovalSla, default windows): 0h → ok · 11.9h → ok · 12h → due · 23.9h → due · 24h → breached · 48h → breached; the per-kind rail breaches at 48h. A breach ESCALATES to a person; it never fires the held action.
 
-Deterministic outbound chain (never an LLM): `autonomyGate` @ lib/providers/dispatch.ts:460 → `deconflictGate` @ lib/providers/dispatch.ts:668 → `checkSuppression` @ lib/providers/dispatch.ts:853 → `evaluateOutboundCompliance` @ lib/providers/dispatch.ts:883 → `contentSafetyBackstop` @ lib/providers/dispatch.ts:1018 → `channelRefusalForRecipient` @ lib/providers/dispatch.ts:1178 → `requireConsentForVideoAvatarSource` @ lib/providers/dispatch.ts:2020.
+Deterministic outbound chain (never an LLM): `autonomyGate` @ lib/providers/dispatch.ts:469 → `deconflictGate` @ lib/providers/dispatch.ts:677 → `checkSuppression` @ lib/providers/dispatch.ts:867 → `evaluateOutboundCompliance` @ lib/providers/dispatch.ts:897 → `contentSafetyBackstop` @ lib/providers/dispatch.ts:1032 → `channelRefusalForRecipient` @ lib/providers/dispatch.ts:1296 → `requireConsentForVideoAvatarSource` @ lib/providers/dispatch.ts:2138.
 
-Per row: 944 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 65 rows hold for a human approver on the path; 2070 rows are decided by the signed-in person.
+Per row: 944 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 65 rows hold for a human approver on the path; 2071 rows are decided by the signed-in person.
 
 ## 6. Gap list (ranked by consequence; top 60 — the full set is the JSON)
 
 | # | row | missing | entrypoint | smallest in-place fix |
 |---|---|---|---|---|
 | 1 | `http:/api/voice/relay/plan` | trigger | app/api/voice/relay/plan/route.ts:23 | register the trigger (CRON_REGISTRY row / emitter / publisher / caller) or tombstone the worker naming its survivor |
-| 2 | `http:/api/agentic-os/mcp` | trigger | app/api/agentic-os/mcp/route.ts:90 | register the trigger (CRON_REGISTRY row / emitter / publisher / caller) or tombstone the worker naming its survivor |
-| 3 | `http:/api/v1/[resource]` | trigger | app/api/v1/[resource]/route.ts:11 | register the trigger (CRON_REGISTRY row / emitter / publisher / caller) or tombstone the worker naming its survivor |
-| 4 | `kernel_event:commission_calculated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 5 | `kernel_event:commission_distributed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 6 | `kernel_event:commission_state_recalculated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 7 | `kernel_event:commission_updated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 8 | `kernel_event:expense_created` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 9 | `kernel_event:webhook_subscription_auto_disabled` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 10 | `server_action:app/actions/public/tos-acceptance.ts#listTosAcceptancesAction` | evidence | app/actions/public/tos-acceptance.ts:278 | wrap the consequential write in withActionLedger (lib/kernel/action-ledger.ts) |
-| 11 | `server_action:app/actions/marketing-studio.ts#createDesignAction` | evidence | app/actions/marketing-studio.ts:968 | wrap the consequential write in withActionLedger (lib/kernel/action-ledger.ts) |
-| 12 | `server_action:app/actions/marketing-studio.ts#placeDesignQrAction` | evidence | app/actions/marketing-studio.ts:1017 | wrap the consequential write in withActionLedger (lib/kernel/action-ledger.ts) |
-| 13 | `server_action:app/actions/marketing-studio.ts#requestDesignApprovalAction` | evidence | app/actions/marketing-studio.ts:1003 | wrap the consequential write in withActionLedger (lib/kernel/action-ledger.ts) |
-| 14 | `server_action:app/actions/marketing-studio.ts#saveDesignAction` | evidence | app/actions/marketing-studio.ts:982 | wrap the consequential write in withActionLedger (lib/kernel/action-ledger.ts) |
-| 15 | `server_action:app/actions/marketing-studio.ts#saveDesignAsTemplateAction` | evidence | app/actions/marketing-studio.ts:1010 | wrap the consequential write in withActionLedger (lib/kernel/action-ledger.ts) |
-| 16 | `server_action:app/actions/marketing-studio.ts#saveDesignVersionAction` | evidence | app/actions/marketing-studio.ts:989 | wrap the consequential write in withActionLedger (lib/kernel/action-ledger.ts) |
-| 17 | `http:/api/errors/collect` | trigger | app/api/errors/collect/route.ts:31 | register the trigger (CRON_REGISTRY row / emitter / publisher / caller) or tombstone the worker naming its survivor |
-| 18 | `http:/api/workflow/trigger` | trigger | app/api/workflow/trigger/route.ts:71 | register the trigger (CRON_REGISTRY row / emitter / publisher / caller) or tombstone the worker naming its survivor |
-| 19 | `kernel_event:ad_campaign_created` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 20 | `kernel_event:ad_campaign_launched` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 21 | `kernel_event:brokerage_affiliation_declared` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 22 | `kernel_event:brokerage_archived` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 23 | `kernel_event:brokerage_transfer_cancelled` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 24 | `kernel_event:brokerage_transfer_completed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 25 | `kernel_event:brokerage_transfer_consented` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 26 | `kernel_event:brokerage_transfer_declined` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 27 | `kernel_event:brokerage_transfer_requested` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 28 | `kernel_event:brokerage_transfer_stalled` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 29 | `kernel_event:contact_agent_notified` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 30 | `kernel_event:contact_archived` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 31 | `kernel_event:contact_consented_intake` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 32 | `kernel_event:contact_followup_draft_generated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 33 | `kernel_event:contact_merged` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 34 | `kernel_event:contact_updated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 35 | `kernel_event:custom_domain_connected` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 36 | `kernel_event:custom_domain_error` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 37 | `kernel_event:custom_domain_verified` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 38 | `kernel_event:enrichment_completed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 39 | `kernel_event:manager_delegation_requested` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 40 | `kernel_event:manager_delegation_state_changed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 41 | `kernel_event:mission_created` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 42 | `kernel_event:mission_state_changed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 43 | `kernel_event:next_best_experience_chosen` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 44 | `kernel_event:raw_record_created` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 45 | `kernel_event:raw_record_deduplicated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 46 | `kernel_event:raw_record_enriched` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 47 | `kernel_event:raw_record_identity_gated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 48 | `kernel_event:raw_record_territory_gated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 49 | `kernel_event:raw_record_viability_gated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 50 | `kernel_event:scrape_batch_retried` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 51 | `kernel_event:scrape_source_run_completed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 52 | `kernel_event:scrape_source_run_failed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 53 | `kernel_event:scrape_source_run_started` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 54 | `kernel_event:scraping_budget_exhausted` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 55 | `kernel_event:scraping_cron_completed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 56 | `kernel_event:scraping_cron_failed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 57 | `kernel_event:scraping_cron_started` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 58 | `kernel_event:script_approved` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 59 | `kernel_event:script_rejected` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
-| 60 | `kernel_event:snippet_approved` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 2 | `provider_egress:dispatchPlatformEmail` | decision | lib/providers/dispatch.ts:1194 | call the existing gate on the path (authority / approval / spend / compliance) before the write |
+| 3 | `http:/api/agentic-os/mcp` | trigger | app/api/agentic-os/mcp/route.ts:90 | register the trigger (CRON_REGISTRY row / emitter / publisher / caller) or tombstone the worker naming its survivor |
+| 4 | `http:/api/v1/[resource]` | trigger | app/api/v1/[resource]/route.ts:11 | register the trigger (CRON_REGISTRY row / emitter / publisher / caller) or tombstone the worker naming its survivor |
+| 5 | `kernel_event:commission_calculated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 6 | `kernel_event:commission_distributed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 7 | `kernel_event:commission_state_recalculated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 8 | `kernel_event:commission_updated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 9 | `kernel_event:expense_created` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 10 | `kernel_event:webhook_subscription_auto_disabled` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 11 | `server_action:app/actions/public/tos-acceptance.ts#listTosAcceptancesAction` | evidence | app/actions/public/tos-acceptance.ts:278 | wrap the consequential write in withActionLedger (lib/kernel/action-ledger.ts) |
+| 12 | `server_action:app/actions/marketing-studio.ts#createDesignAction` | evidence | app/actions/marketing-studio.ts:973 | wrap the consequential write in withActionLedger (lib/kernel/action-ledger.ts) |
+| 13 | `server_action:app/actions/marketing-studio.ts#placeDesignQrAction` | evidence | app/actions/marketing-studio.ts:1022 | wrap the consequential write in withActionLedger (lib/kernel/action-ledger.ts) |
+| 14 | `server_action:app/actions/marketing-studio.ts#requestDesignApprovalAction` | evidence | app/actions/marketing-studio.ts:1008 | wrap the consequential write in withActionLedger (lib/kernel/action-ledger.ts) |
+| 15 | `server_action:app/actions/marketing-studio.ts#saveDesignAction` | evidence | app/actions/marketing-studio.ts:987 | wrap the consequential write in withActionLedger (lib/kernel/action-ledger.ts) |
+| 16 | `server_action:app/actions/marketing-studio.ts#saveDesignAsTemplateAction` | evidence | app/actions/marketing-studio.ts:1015 | wrap the consequential write in withActionLedger (lib/kernel/action-ledger.ts) |
+| 17 | `server_action:app/actions/marketing-studio.ts#saveDesignVersionAction` | evidence | app/actions/marketing-studio.ts:994 | wrap the consequential write in withActionLedger (lib/kernel/action-ledger.ts) |
+| 18 | `server_action:app/actions/notifications.ts#revokeWeekReviewAudioLinkAction` | evidence | app/actions/notifications.ts:146 | wrap the consequential write in withActionLedger (lib/kernel/action-ledger.ts) |
+| 19 | `http:/api/errors/collect` | trigger | app/api/errors/collect/route.ts:31 | register the trigger (CRON_REGISTRY row / emitter / publisher / caller) or tombstone the worker naming its survivor |
+| 20 | `http:/api/workflow/trigger` | trigger | app/api/workflow/trigger/route.ts:71 | register the trigger (CRON_REGISTRY row / emitter / publisher / caller) or tombstone the worker naming its survivor |
+| 21 | `kernel_event:ad_campaign_created` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 22 | `kernel_event:ad_campaign_launched` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 23 | `kernel_event:brokerage_affiliation_declared` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 24 | `kernel_event:brokerage_archived` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 25 | `kernel_event:brokerage_transfer_cancelled` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 26 | `kernel_event:brokerage_transfer_completed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 27 | `kernel_event:brokerage_transfer_consented` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 28 | `kernel_event:brokerage_transfer_declined` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 29 | `kernel_event:brokerage_transfer_requested` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 30 | `kernel_event:brokerage_transfer_stalled` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 31 | `kernel_event:contact_agent_notified` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 32 | `kernel_event:contact_archived` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 33 | `kernel_event:contact_consented_intake` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 34 | `kernel_event:contact_followup_draft_generated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 35 | `kernel_event:contact_merged` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 36 | `kernel_event:contact_updated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 37 | `kernel_event:custom_domain_connected` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 38 | `kernel_event:custom_domain_error` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 39 | `kernel_event:custom_domain_verified` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 40 | `kernel_event:enrichment_completed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 41 | `kernel_event:manager_delegation_requested` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 42 | `kernel_event:manager_delegation_state_changed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 43 | `kernel_event:mission_created` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 44 | `kernel_event:mission_state_changed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 45 | `kernel_event:next_best_experience_chosen` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 46 | `kernel_event:raw_record_created` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 47 | `kernel_event:raw_record_deduplicated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 48 | `kernel_event:raw_record_enriched` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 49 | `kernel_event:raw_record_identity_gated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 50 | `kernel_event:raw_record_territory_gated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 51 | `kernel_event:raw_record_viability_gated` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 52 | `kernel_event:scrape_batch_retried` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 53 | `kernel_event:scrape_source_run_completed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 54 | `kernel_event:scrape_source_run_failed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 55 | `kernel_event:scrape_source_run_started` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 56 | `kernel_event:scraping_budget_exhausted` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 57 | `kernel_event:scraping_cron_completed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 58 | `kernel_event:scraping_cron_failed` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 59 | `kernel_event:scraping_cron_started` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
+| 60 | `kernel_event:script_approved` | worker | lib/kernel/events.ts | bind the executor (handler / SIGNAL_HANDLERS entry / capability executor) or retire the registry row |
 
 ## 7. Per-plane rows (state ≠ working; working rows are in the JSON)
 
@@ -289,7 +289,7 @@ Per row: 944 rows start without a person (cron / event / signal / webhook), of w
 | `kernel_event:unknown_sender_identified_as_lead` | missing | worker | unresolved: it writes no table, and no registry names an own | unresolved: no authority / approval / spend / compliance / arbiter cal | lib/kernel/events.ts |
 | `server_action:app/actions/lead-intelligence.ts#resolveIdentity` | owner-held | trigger | data_steward | session actor (requireCaller @ app/actions/lead-intelligence.ts:2510) | app/actions/lead-intelligence.ts:2508 |
 
-### P5 prospects · contacts · portal · conversation — 13 not working
+### P5 prospects · contacts · portal · conversation — 14 not working
 
 | row | state | missing | manager | decision owner | entrypoint |
 |---|---|---|---|---|---|
@@ -305,6 +305,7 @@ Per row: 944 rows start without a person (cron / event / signal / webhook), of w
 | `kernel_event:seller_declined` | owner-held | worker | unresolved: it writes no table, and no registry names an own | unresolved: no authority / approval / spend / compliance / arbiter cal | lib/kernel/events.ts |
 | `kernel_event:tour_eligible` | owner-held | worker | unresolved: it writes no table, and no registry names an own | unresolved: no authority / approval / spend / compliance / arbiter cal | lib/kernel/events.ts |
 | `kernel_event:tour_planned` | owner-held | worker | unresolved: it writes no table, and no registry names an own | unresolved: no authority / approval / spend / compliance / arbiter cal | lib/kernel/events.ts |
+| `provider_egress:dispatchPlatformEmail` | partial | decision | per-call: managerForDispatch(managerKey, systemSource) in li | unresolved: no authority / approval / spend / compliance / arbiter cal | lib/providers/dispatch.ts:1194 |
 | `server_action:app/actions/buyer-lifecycle-core.ts#executeBuyerStateTransition` | owner-held | owner | unresolved: it writes only carriers / unstewarded tables (li | session actor (createClient() from "@/lib/supabase/server" @ lib/kerne | app/actions/buyer-lifecycle-core.ts:98 |
 
 ### P6 marketing · content · channels · ads — 8 not working
@@ -327,7 +328,7 @@ Per row: 944 rows start without a person (cron / event / signal / webhook), of w
 | `http:/api/agentic-os/mcp` | missing | trigger | campaign_orchestrator | session actor (createClient() from "@/lib/supabase/server" @ lib/kerne | app/api/agentic-os/mcp/route.ts:90 |
 | `kernel_event:property_recommended` | owner-held | worker | unresolved: it writes no table, and no registry names an own | unresolved: no authority / approval / spend / compliance / arbiter cal | lib/kernel/events.ts |
 
-### P8 offers · transactions · documents · closing — 14 not working
+### P8 offers · transactions · documents · closing — 15 not working
 
 | row | state | missing | manager | decision owner | entrypoint |
 |---|---|---|---|---|---|
@@ -338,12 +339,13 @@ Per row: 944 rows start without a person (cron / event / signal / webhook), of w
 | `server_action:app/actions/buyer-offers.ts#startOfferDraft` | owner-held | owner | unresolved: it writes only carriers / unstewarded tables (li | session actor (auth.getUser @ lib/portal/require-contact-access.ts:119 | app/actions/buyer-offers.ts:120 |
 | `server_action:app/actions/content-compliance.ts#batchEvaluate` | owner-held | owner | unresolved: it writes only carriers / unstewarded tables (co | session actor (createClient() from "@/lib/supabase/server" @ lib/compl | app/actions/content-compliance.ts:198 |
 | `server_action:app/actions/content-compliance.ts#evaluateCompliance` | owner-held | owner | unresolved: it writes only carriers / unstewarded tables (co | session actor (createClient() from "@/lib/supabase/server" @ lib/compl | app/actions/content-compliance.ts:32 |
-| `server_action:app/actions/marketing-studio.ts#createDesignAction` | partial | evidence | asset_manager | session actor (getAgentContext @ app/actions/marketing-studio.ts:953) | app/actions/marketing-studio.ts:968 |
-| `server_action:app/actions/marketing-studio.ts#placeDesignQrAction` | partial | evidence | asset_manager | session actor (getAgentContext @ app/actions/marketing-studio.ts:953) | app/actions/marketing-studio.ts:1017 |
-| `server_action:app/actions/marketing-studio.ts#requestDesignApprovalAction` | partial | evidence | asset_manager | session actor (getAgentContext @ app/actions/marketing-studio.ts:953) | app/actions/marketing-studio.ts:1003 |
-| `server_action:app/actions/marketing-studio.ts#saveDesignAction` | partial | evidence | asset_manager | session actor (getAgentContext @ app/actions/marketing-studio.ts:953) | app/actions/marketing-studio.ts:982 |
-| `server_action:app/actions/marketing-studio.ts#saveDesignAsTemplateAction` | partial | evidence | asset_manager | session actor (getAgentContext @ app/actions/marketing-studio.ts:953) | app/actions/marketing-studio.ts:1010 |
-| `server_action:app/actions/marketing-studio.ts#saveDesignVersionAction` | partial | evidence | asset_manager | session actor (getAgentContext @ app/actions/marketing-studio.ts:953) | app/actions/marketing-studio.ts:989 |
+| `server_action:app/actions/marketing-studio.ts#createDesignAction` | partial | evidence | asset_manager | session actor (getAgentContext @ app/actions/marketing-studio.ts:958) | app/actions/marketing-studio.ts:973 |
+| `server_action:app/actions/marketing-studio.ts#placeDesignQrAction` | partial | evidence | asset_manager | session actor (getAgentContext @ app/actions/marketing-studio.ts:958) | app/actions/marketing-studio.ts:1022 |
+| `server_action:app/actions/marketing-studio.ts#requestDesignApprovalAction` | partial | evidence | asset_manager | session actor (getAgentContext @ app/actions/marketing-studio.ts:958) | app/actions/marketing-studio.ts:1008 |
+| `server_action:app/actions/marketing-studio.ts#saveDesignAction` | partial | evidence | asset_manager | session actor (getAgentContext @ app/actions/marketing-studio.ts:958) | app/actions/marketing-studio.ts:987 |
+| `server_action:app/actions/marketing-studio.ts#saveDesignAsTemplateAction` | partial | evidence | asset_manager | session actor (getAgentContext @ app/actions/marketing-studio.ts:958) | app/actions/marketing-studio.ts:1015 |
+| `server_action:app/actions/marketing-studio.ts#saveDesignVersionAction` | partial | evidence | asset_manager | session actor (getAgentContext @ app/actions/marketing-studio.ts:958) | app/actions/marketing-studio.ts:994 |
+| `server_action:app/actions/notifications.ts#revokeWeekReviewAudioLinkAction` | partial | evidence | deal_coordinator | session actor (getAgentContext @ lib/platform/acting-context.ts:214) | app/actions/notifications.ts:146 |
 | `server_action:app/actions/social/generate-social-post.ts#generateContextualDraft` | owner-held | owner | unresolved: it writes only carriers / unstewarded tables (co | session actor (createClient() from "@/lib/supabase/server" @ lib/kerne | app/actions/social/generate-social-post.ts:516 |
 
 ### P9 commission · settlement · brokerage finance — 9 not working
@@ -405,22 +407,24 @@ Per row: 944 rows start without a person (cron / event / signal / webhook), of w
 
 An ADDITIONAL column: it never changes a verdict above and never widens the baseline. Rules: `classify()` and `GROUPS` in the generator; the checked-in summary is `docs/architecture/os-arbitration-gap-groups.json`.
 
-Open rows: OWNER_HELD **63** · DECLARATIVE_READ_ONLY **54** · EXECUTABLE_GAP **7** · SIMULATED_ONLY **4** · UNKNOWN **1**.
+Open rows: OWNER_HELD **63** · DECLARATIVE_READ_ONLY **54** · EXECUTABLE_GAP **9** · SIMULATED_ONLY **4** · UNKNOWN **1**.
 
 | domain (directive B2) | EXECUTABLE_GAP | DECLARATIVE_READ_ONLY | LEGACY_ORPHAN | SIMULATED_ONLY | OWNER_HELD | UNKNOWN |
 |---|---|---|---|---|---|---|
 | acquisition | 0 | 16 | 0 | 0 | 2 | 0 |
-| customer-facing | 0 | 6 | 0 | 1 | 8 | 0 |
+| customer-facing | 1 | 6 | 0 | 1 | 8 | 0 |
 | education | 0 | 0 | 0 | 1 | 3 | 0 |
 | finance | 0 | 5 | 0 | 1 | 3 | 0 |
 | marketing | 0 | 2 | 0 | 0 | 6 | 0 |
 | platform | 1 | 25 | 0 | 1 | 30 | 0 |
 | recovery | 0 | 0 | 0 | 0 | 3 | 1 |
-| transaction | 6 | 0 | 0 | 0 | 8 | 0 |
+| transaction | 7 | 0 | 0 | 0 | 8 | 0 |
 
 | root-cause group | rows | risk | leverage point | fix |
 |---|---|---|---|---|
+| `G10-public-no-decision` public / internal endpoints with no session and no decision on the path (tracking beacons, embeds, intake uploads) | 1 | P0 1 | lib/widget/resolve-widget-tenant.ts:67 resolveWidgetTenant; lib/usage/check-cap.ts:49 checkUsageCap | resolve the tenant fail-closed from the tenant's own opt-in (resolveWidgetTenant pattern) and cap spend (checkUsageCap) before the write; a rate limit alone is not a decision |
 | `G12-session-write-unledgered-P0` P0 user-initiated writes decided by the signed-in session that leave no action-ledger receipt | 7 | P0 7 | lib/kernel/action-ledger.ts:631 withActionLedger | per MODULE (not per export): resolve the ActionContext once where the module already resolves its session, and wrap each mutating export's write in withActionLedger (three-segment action name) — the module list with rows |
+| `G12-session-write-unledgered-P1` P1 user-initiated writes decided by the signed-in session that leave no action-ledger receipt | 1 | P1 1 | lib/kernel/action-ledger.ts:631 withActionLedger | per MODULE (not per export): resolve the ActionContext once where the module already resolves its session, and wrap each mutating export's write in withActionLedger (three-segment action name) — the module list with rows |
 
 | residue | rows | evidence class |
 |---|---|---|
@@ -431,6 +435,6 @@ Open rows: OWNER_HELD **63** · DECLARATIVE_READ_ONLY **54** · EXECUTABLE_GAP *
 | UNKNOWN | 1 | 1× http: the caller may be outside the repo (provider console, external client, another scheduler) — unreferenced is not dead (CLAUDE.md §1) |
 
 - **evidenceCreditedByAnEventsDomainTable**: 0 rows — a record-suffixed table that runtime code REWRITES (a domain table: calendar_events, open_house_events, voice_calls …) taken as evidence — 0 by construction since lane 155R16 (isLogTable); a non-zero count means the predicate was bypassed
-- **evidenceCreditedByAnAppendOnlySuffixTable**: 92 rows — evidence is a write to a record-suffixed table that is not a log BY NAME but that no runtime code rewrites (append-only: compliance_events, contact_consent_events, usage_events …). Taken as a ledger by rule; a gate's own ledger (compliance_events) evidences the decision on the path, not the action's outcome
+- **evidenceCreditedByAnAppendOnlySuffixTable**: 91 rows — evidence is a write to a record-suffixed table that is not a log BY NAME but that no runtime code rewrites (append-only: compliance_events, contact_consent_events, usage_events …). Taken as a ledger by rule; a gate's own ledger (compliance_events) evidences the decision on the path, not the action's outcome
 - **autonomousConsequentialWithoutRecovery**: 323 rows — recovery is REPORTED per row but is not a judged link (ECC agent-architecture-audit layer 12 cross-check): a failed autonomous run with no retry / sweep / escalation on its path
 
