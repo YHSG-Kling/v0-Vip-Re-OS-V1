@@ -763,15 +763,20 @@ export const voiceTools: Record<string, VoiceTool> = {
   // ── The whole team, 24/7 (wave 138E — lib/voice-admin/assistant-reach.ts) ──
   //    Each backend re-checks the tenant-admin roster ITSELF (resolveTenantAdmin) — the
   //    run_team_command bridge reaches these without this row's authority check.
+  // WAVE 159 RESUME (lane 159A0b — owner ruling OC-8, 2026-12-07): the board is open to every seat the voice assistant
+  // serves (the voice session is the voice-access gate — app/actions/voice-access.ts), and the backend cuts it to the
+  // speaker's reach with the ONE list rule. It was "admin" (tenant-admin roster) and the backend then demanded tenant-wide
+  // reach, so an office broker, a team lead and an agent lost it. A read ("report"), so any_authenticated is allowed by
+  // lib/voice/voice-coverage.ts (only an ACTING tool may not be).
   manager_status: {
     name: "manager_status",
     category: "report",
-    authority: "admin",
+    authority: "any_authenticated",
     gates: [],
     is_outbound: false,
     is_telco_initiating: false,
     is_nar_regulated: false,
-    description: "'What is the ads manager working on — and why?' One manager's open delegations (pendingDelegationsFor) and its latest completed work WITH the rationale (loadManagerActivity), plus what you may ask it; no manager named → the whole bench's open work. Brokerage-wide, so tenant-admin only. Read-only.",
+    description: "'What is the ads manager working on — and why?' One manager's open delegations (pendingDelegationsFor) and its latest completed work WITH the rationale (loadManagerActivity), plus what you may ask it; no manager named → the whole bench's open work. Cut to the speaker's reach (lib/auth/agent-work-oversight.ts): the owner hears the whole tenant, an office broker their office, a team lead their team, an agent their own; a seat that oversees nobody's work is refused. Read-only.",
   },
   broker_objective: {
     name: "broker_objective",

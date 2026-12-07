@@ -44,7 +44,7 @@ import { TENANT_ADMIN_USER_TYPES } from "../lib/auth/resolve-user-role"
 import { publishVideoCoordinationSignals } from "../lib/kernel/video-coordination"
 import { mintGovernedQr, editQrDestination, type QrActor } from "../lib/marketing/qr-governance"
 import { loadDealWorkAccess } from "../lib/auth/deal-work-ownership"
-import { BROKERAGE_FINANCE_ADMIN_USER_TYPES } from "../lib/auth/resolve-user-role"
+import { BROKERAGE_FINANCE_ADMIN_USER_TYPES, AGENT_ACTION_APPROVER_USER_TYPES } from "../lib/auth/resolve-user-role"
 import { mentionsFigure, figureFinderControl } from "./figure-absence"
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
@@ -209,10 +209,26 @@ function censusSection() {
 
   const catalogSrc = stripComments(src("lib/marketing/content-catalog.ts"))
   const doorSrc = stripComments(src("app/actions/command-center.ts"))
-  const mirror = /COMMAND_CENTER_APPROVER_TYPES[^=]*=\s*new Set\(\[([^\]]*)\]\)/.exec(catalogSrc)?.[1]
-  const door = /async function requireApprover[\s\S]{0,1600}?if \(!\[([^\]]*)\]\.includes\(role\)\)/.exec(doorSrc)?.[1]
-  const norm = (x?: string) => (x ?? "").replace(/["'\s]/g, "").split(",").filter(Boolean).sort().join()
-  check("the approver mirror equals the Command Center door's own seat list (no button the writer always refuses)", !!mirror && !!door && norm(mirror) === norm(door), `catalog=${norm(mirror)} door=${norm(door)}`)
+  // REPLACED (wave 159 resume, lane 159A0b): this check used to find TWO hand-typed copies of the approver seats (a literal
+  // Set in the catalog, a literal `[...].includes(role)` in the door) and compare them. That form is what the roster ruling
+  // removed (CLAUDE.md §4: the roster is never copied), so pinning it was pinning a waypoint. The RULE is unchanged and now
+  // holds by construction: the door's gate and the catalog's approve button read the ONE derived constant
+  // AGENT_ACTION_APPROVER_USER_TYPES (lib/auth/resolve-user-role.ts), and neither file keeps a hand-typed seat list.
+  // The control below proves the check still flags the old two-copy shape and a door reading a different set.
+  const ONE_APPROVER_SET = "AGENT_ACTION_APPROVER_USER_TYPES"
+  const doorGate = /async function requireApprover[\s\S]{0,2400}?if \(!(\w+)\.has\(role\)\)/.exec(doorSrc)?.[1]
+  const catalogGate = /const approver = (\w+)\.has\(viewer\.userType\)/.exec(catalogSrc)?.[1]
+  const typedSeatList = (s: string) =>
+    /new Set\(\[\s*["'](?:admin|broker|broker_owner)["']/.test(s) || /\[\s*["'](?:admin|broker|broker_owner)["'][^\]]*\]\.includes\(role\)/.test(s)
+  const readsOneSet = (door?: string, catalog?: string) => !!door && door === catalog && door === ONE_APPROVER_SET
+  check("the approver mirror equals the Command Center door's own seat list (no button the writer always refuses)",
+    readsOneSet(doorGate, catalogGate) && !typedSeatList(doorSrc) && !typedSeatList(catalogSrc), `door=${doorGate} catalog=${catalogGate}`)
+  check("CONTROL: the approver check flags a hand-typed seat list (both old copies) and a door reading a different set than the buttons",
+    typedSeatList(`const X: ReadonlySet<string> = new Set(["admin", "broker", "broker_owner"])`) &&
+      typedSeatList(`if (!["admin", "broker", "broker_owner"].includes(role))`) && !readsOneSet("OTHER_SET", ONE_APPROVER_SET))
+  check("the one approver set sits inside the brokerage-money tier (derived by subtraction — no seat outside BROKERAGE_FINANCE_ADMIN_USER_TYPES)",
+    AGENT_ACTION_APPROVER_USER_TYPES.size > 0 && [...AGENT_ACTION_APPROVER_USER_TYPES].every((t) => BROKERAGE_FINANCE_ADMIN_USER_TYPES.has(t)),
+    [...AGENT_ACTION_APPROVER_USER_TYPES].join(","))
 
   const reg = stripComments(src("lib/marketing/campaign-registry.ts"))
   const route = stripComments(src("app/api/marketing/content-command/route.ts"))
