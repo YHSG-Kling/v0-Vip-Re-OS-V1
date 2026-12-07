@@ -305,7 +305,7 @@ export const WAVE149J_DISPOSITIONS: Record<string, Disposition> = {
   "144H-SO-05": ca("missing-code", "lane149Z", "Community / event (topic) videos have no ruling-4 staging door of their own."),
   "144H-OL-02": cl(["app/actions/lead-magnets-actions.ts#context?:"], "startBookProjectAction accepts the publication context (the lib validates it)"),
   "144H-OL-03": ca("handed-to-lane", "lane149D", "BookProjectPanel / KdpPublishingPanel rendering of research evidence and humanized-review state — lane 149D's lead-magnet UI."),
-  "144H-OL-05": cl(["app/components/layout/app-shell.tsx#href=\"/legal\"", "app/sitemap.ts#/legal", "app/get-started/trial-funnel-form.tsx#href=\"/legal\""]),
+  "144H-OL-05": cl(["app/components/layout/app-shell.tsx#href=\"/legal\"", "app/sitemap.ts#/legal", "app/get-started/trial-funnel-form.tsx#href={d.href}"]), // wave 159 (lane 159L): the sign-up links EACH legal document beside its box; the bare /legal link became per-document links
   "144H-OL-06": cl(["app/dashboard/campaigns/ads/ctv-lane.tsx#tc.creative_source"]),
   "144H-OL-07": cl(["lib/platform/product-brand.ts#logoUrl: string | null"]),
   "144H-OL-08": ca("owner-decision", "owner", "Same as 144H-SO-03 — the house-tenant resolver waits on the owner naming the house tenant (no is_demo row live)."),

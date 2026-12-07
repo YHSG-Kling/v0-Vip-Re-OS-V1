@@ -217,6 +217,7 @@ None of these is proven by a green build. Each needs the owner, and each was **n
 - Every query from LR45 to LR54 is recorded verbatim, with its timestamp and result, in **Appendix B**.
 - LR55 and LR56 (18:48 and 18:51 UTC) are also in Appendix B. They read the BEFORE state of the other lanes' Packets 3–6 for `WAVE159-OWNER-SQL-PACKETS.md`. LR55 again found 0 migration rows after m1346.
 - LR57 (19:07 UTC) is also in Appendix B. It found that `contacts.tc_user_id` is a writer-less read: the column exists, but no public function, policy or trigger names it, and 0 of 4 contacts carry a coordinator. Wave 159 closes it in code.
+- LR58–LR60 (19:25 UTC) are also in Appendix B. They read the BEFORE state of Packets 7–9 (m1353, m1354, m1372). The tables those packets touch are all empty, LR58 again found 0 migration rows after m1346, and none of the three packets' changes is live.
 
 **What changed since 2026-12-04: nothing on the database side.**
 - Every §R.6 and m1348 policy fingerprint equals its 2026-12-04 value (LR46 against LR04 and LR29).
@@ -892,3 +893,39 @@ Result:
 - Contacts: 4 in total; **0** carry a coordinator (`tc_user_id IS NOT NULL`).
 - **Finding:** a WRITER-LESS READ. Code reads `contacts.tc_user_id` (for example `lib/auth/agent-work-oversight.ts`, `resolveAssignedWork`, the coordinator branch). No function, trigger or policy writes it, and no row carries a value. So every coordinator's assigned-contact list is empty today. Wave 159 closes it in code: lane A0 adds the one write door, assigning a coordinator or a human ISA to a contact. The ISA branch of that door is a registered pending WRITE under Packet 4 (m1350) of `WAVE159-OWNER-SQL-PACKETS.md`.
 - This read cannot see a write made from code, such as a service-client UPDATE. Lane 159B checked the code on head `c84c59cd3`: every mention of `tc_user_id` in `app/` and `lib/` is a read (`select` / `eq`) or prose. That includes the readers in `representation-review.ts`, `representation-gate.ts`, `notification-engine.ts`, `approval-authority.ts` and `agent-work-oversight.ts`. The one other key named `tc_user_id`, in `lib/esign/addendum-signature-request.ts:1333`, is a field inside a proposal's JSON `attention` object, not a write to the contacts column.
+- **Closed in code on head `f20fff17d`.** Lane A0's `contactHelperAssignmentAction` (`app/actions/contact-reassignment.ts`) is now the one writer of `contacts.tc_user_id`, and the ISA write is registered under Packet 4. The live count stays 0 until someone assigns a coordinator.
+
+## LR58 — LIVE READ 2026-12-07T19:25:41Z (BEFORE state for Packet 7, m1353: the contract-type CHECK, the receipts table's triggers, function, rows, row security and policies; counts and names only)
+```sql
+SELECT to_char(now() AT TIME ZONE 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS read_at, current_user AS reader, (SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'platform_contract_templates_contract_type_check') AS contract_type_check, (SELECT count(*) FROM public.platform_contract_templates) AS templates_rows, (SELECT coalesce(string_agg(contract_type || '=' || n, ', ' ORDER BY contract_type), '') FROM (SELECT contract_type, count(*) AS n FROM public.platform_contract_templates GROUP BY contract_type) s) AS templates_by_type, (SELECT coalesce(string_agg(tgname::text, ', ' ORDER BY tgname), '') FROM pg_trigger WHERE tgrelid = 'public.platform_tos_acceptances'::regclass AND NOT tgisinternal) AS tos_triggers, (SELECT count(*) FROM pg_proc p JOIN pg_namespace ns ON ns.oid = p.pronamespace WHERE ns.nspname = 'public' AND p.proname = 'platform_tos_acceptances_document_receipt_is_final') AS receipt_function_present, (SELECT count(*) FROM public.platform_tos_acceptances) AS tos_rows, (SELECT count(*) FROM public.platform_tos_acceptances WHERE position('@' IN tos_version) > 0) AS tos_document_receipt_rows, (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.platform_tos_acceptances'::regclass) AS tos_rls_on, (SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename = 'platform_tos_acceptances') AS tos_policies, (SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'platform_tos_acceptances') AS tos_columns, (SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version > '20261203134223') AS migrations_after_m1346
+```
+Result: reader `postgres`.
+- `platform_contract_templates_contract_type_check` = `CHECK ((contract_type = ANY (ARRAY['subscription_agreement'::text, 'privacy_notice'::text, 'consent_wording'::text])))`.
+- `platform_contract_templates`: 0 rows, so the by-type census is empty.
+- `platform_tos_acceptances`: 7 columns, 0 rows, 0 document receipts (a `tos_version` containing `@`). Row security is ON with 0 policies.
+- Non-internal triggers on `platform_tos_acceptances`: none. Function `platform_tos_acceptances_document_receipt_is_final`: 0.
+- schema_migrations rows after m1346: **0**.
+
+## LR59 — LIVE READ 2026-12-07T19:25:51Z (BEFORE state for Packet 8, m1354: the three new indexes, the file's three pre-flight duplicate checks as group COUNTS, the row counts, and the m179 unique index)
+```sql
+SELECT to_char(now() AT TIME ZONE 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS read_at, (SELECT count(*) FROM pg_indexes WHERE schemaname = 'public' AND indexname IN ('presentation_sections_one_part_per_chapter_reel', 'listing_presentations_one_released_series_per_appointment', 'remotion_renders_one_live_meeting_reel_per_presentation')) AS packet_indexes_present, (SELECT count(*) FROM public.presentation_sections) AS sections_rows, (SELECT count(*) FROM public.presentation_sections WHERE body->'chapter_video'->>'ai_video_project_id' IS NOT NULL) AS sections_with_chapter_reel, (SELECT count(*) FROM (SELECT 1 FROM public.presentation_sections WHERE body->'chapter_video'->>'ai_video_project_id' IS NOT NULL GROUP BY body->'chapter_video'->>'ai_video_project_id' HAVING count(*) > 1) s) AS preflight1_duplicate_groups, (SELECT count(*) FROM public.listing_presentations) AS presentations_rows, (SELECT count(*) FROM public.listing_presentations WHERE appointment_id IS NOT NULL AND delivery_approved_at IS NOT NULL) AS released_with_appointment, (SELECT count(*) FROM (SELECT 1 FROM public.listing_presentations WHERE appointment_id IS NOT NULL AND delivery_approved_at IS NOT NULL GROUP BY brokerage_id, appointment_id, coalesce(presentation_type, 'listing') HAVING count(*) > 1) s) AS preflight2_duplicate_groups, (SELECT count(*) FROM public.remotion_composition_renders) AS renders_rows, (SELECT count(*) FROM public.remotion_composition_renders WHERE entity_type = 'listing_presentation' AND composition_id = 'CMAReel' AND render_status IN ('queued', 'rendering', 'succeeded')) AS live_meeting_cma_reels, (SELECT count(*) FROM (SELECT 1 FROM public.remotion_composition_renders WHERE entity_type = 'listing_presentation' AND composition_id = 'CMAReel' AND render_status IN ('queued', 'rendering', 'succeeded') GROUP BY brokerage_id, entity_id HAVING count(*) > 1) s) AS preflight3_duplicate_groups, (SELECT count(*) FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'presentation_sections' AND indexdef ILIKE '%UNIQUE%' AND indexdef ILIKE '%presentation_id%' AND indexdef ILIKE '%section_key%') AS m179_unique_section_index
+```
+Result:
+- Packet indexes present: **0** of 3.
+- Pre-flight duplicate groups: **0 / 0 / 0**.
+- Row counts:
+  - `presentation_sections`: 0 rows, 0 with a chapter reel.
+  - `listing_presentations`: 0 rows, 0 released with an appointment.
+  - `remotion_composition_renders`: 0 rows, 0 live meeting CMA reels.
+- The m179 UNIQUE (presentation_id, section_key) index: present, 1.
+- Every column the packet's index predicates name exists: the read names each one, and a missing column would have refused it (42703).
+
+## LR60 — LIVE READ 2026-12-07T19:25:54Z (BEFORE state for Packet 9, m1372: the approval-status CHECK, the column's default and nullability, and a status census)
+```sql
+SELECT to_char(now() AT TIME ZONE 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS read_at, (SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'marketing_assets_approval_status_check') AS approval_status_check, (SELECT column_default FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'marketing_assets' AND column_name = 'approval_status') AS approval_status_default, (SELECT is_nullable FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'marketing_assets' AND column_name = 'approval_status') AS approval_status_nullable, (SELECT count(*) FROM public.marketing_assets) AS assets_rows, (SELECT coalesce(string_agg(coalesce(approval_status, 'NULL') || '=' || n, ', ' ORDER BY approval_status), '') FROM (SELECT approval_status, count(*) AS n FROM public.marketing_assets GROUP BY approval_status) s) AS assets_by_status, (SELECT count(*) FROM pg_constraint WHERE conrelid = 'public.marketing_assets'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) ILIKE '%approval_status%') AS checks_naming_approval_status
+```
+Result:
+- `marketing_assets_approval_status_check` = `CHECK ((approval_status = ANY (ARRAY['pending'::text, 'approved'::text, 'rejected'::text])))`.
+- Default `'draft'::text`, NOT NULL. The default is a value the CHECK refuses: an INSERT that leaves the column out is refused (23514).
+- `marketing_assets`: 0 rows, so the status census is empty.
+- CHECKs that name `approval_status`: 1.
