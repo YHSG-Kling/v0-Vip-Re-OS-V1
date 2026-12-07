@@ -28,6 +28,14 @@
  * correct_contact_record and move_controlled_stage — at the kernel and through their doors (updateContact,
  * advanceTransactionStage); and lane A3's OC-5 claim about loadDealWorkAccess, driven (BARE-TC).
  *
+ * §8 (coordinator follow-up, owner OC-4/5/6): THE CONTACT EDIT DOOR. updateContact ran no record gate and spread any key into a
+ * service-client UPDATE. Driven through the real exports (updateContact, setContactDormancy, archiveContact, getContactEditAccess):
+ * own contact written / another agent's refused; unassigned coordinator and ISA refused, assigned ones only their seat's fields; team
+ * lead off-team, office broker off-office, another tenant refused; a forbidden or unknown key refuses the WHOLE write; the compliance
+ * officer refused at the ordinary door and pointed to Correct record; the officer's correction (reason + version) written with its
+ * receipt on the contact's audit trail (the flight recorder), refused without a reason, on a stale version, and for an agent; a
+ * 0-row update told in words. Each negative has its positive control beside it.
+ *
  * Run:          NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-a0-guard.ts
  * Red at base:  W159A0_ROOT=<pre-wave tree> NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-a0-guard.ts
  */
@@ -1050,6 +1058,173 @@ async function main() {
       check("§7 BARE-TC READERS — five doors that read loadDealWorkAccess (Closing Disclosure status and report, review notes, the lender's insurance requirement, the health rescan) each REFUSE the coordinator with no row, the one whose row is inactive, and the active coordinator on a deal not assigned to it — in their own words, nothing written",
         leaks.length === 0, leaks)
       check("§7 BARE-TC READERS POSITIVE CONTROL — the active coordinator on its ASSIGNED deal is not refused by any of the five access gates (a later input check may still answer)", controls.length === 0, controls)
+    }
+
+    // ═══ §8 — THE CONTACT EDIT DOOR (coordinator follow-up; owner rulings OC-4 / OC-5 / OC-6) ═══════════════════════════════════════
+    // updateContact ran only the act-as seam and a brokerage check, then spread ANY key the client sent into a service-client UPDATE
+    // pinned to the tenant (and to the agent only for an agent seat): a coordinator, an ISA or a portal contact rewrote another agent's
+    // contact — its agent, its tenant, its consent. Now the ONE reach primitive (lib/auth/contact-access.ts assertCanActOnContact) and
+    // a CLOSED field list per seat class (authorizeContactEdit) answer before the write; the compliance officer writes only through
+    // withComplianceWrite. Every case drives the REAL "use server" exports over a fresh in-memory world with the session seam.
+    section("§8 · the contact edit door — reach, the field list per seat, the officer's correction (updateContact, setContactDormancy, archiveContact, getContactEditAccess)")
+    {
+      const dorm = fn(CT, "setContactDormancy"), arch = fn(CT, "archiveContact"), probe = fn(CT, "getContactEditAccess")
+      const CA = await load("lib/auth/contact-access.ts")
+      check("§8 the doors and the field rule load (setContactDormancy, archiveContact, getContactEditAccess; lib/auth/contact-access.ts authorizeContactEdit)",
+        !!dorm && !!arch && !!probe && !!fn(CA, "authorizeContactEdit"), { ct: CT.__err, ca: CA.__err, probe: !!probe, rule: !!fn(CA, "authorizeContactEdit") })
+      type Drive = { r: any; wrote: number; after: Row }
+      const edit = async (w: MemClient, s: Seat, cid: string, updates: Record<string, unknown>, corr?: Record<string, unknown>): Promise<Drive> => {
+        const m = w.writes.length
+        const r = await signedIn(w, s, () => call(upd, cid, updates, corr))
+        return { r, wrote: wroteTo(w, "contacts", m), after: { ...contactOf(w, cid) } }
+      }
+      const refusedClean = (d: { r: any; wrote: number }) => d.r?.success === false && ENGLISH(d.r.error) && d.wrote === 0
+      check("§8 POSITIVE CONTROL — the refusal judge flags a column name in the words, a write that happened, and a success",
+        !refusedClean({ r: { success: false, error: "Could not find the agent_id column" }, wrote: 0 }) && !refusedClean({ r: { success: false, error: "Nothing was changed." }, wrote: 1 })
+        && !refusedClean({ r: { success: true }, wrote: 0 }) && refusedClean({ r: { success: false, error: "Nothing was changed." }, wrote: 0 }))
+
+      // U1 — OC-6: an agent has FULL rights over THEIR contacts and none over another agent's.
+      {
+        const w = fresh()
+        const other = await edit(w, AG2S, C_A1, { last_name: "Twostone" })
+        check("§8 U1 DENIED — agent 2 edits agent 1's contact: refused in plain English, 0 contact writes, the row unchanged",
+          refusedClean(other) && other.after.last_name === "One", { r: other.r, wrote: other.wrote })
+        const own = await edit(w, AG1S, C_A1, { last_name: "Onestone", notes: "Prefers mornings", buyer_stage: "BUYER_SEARCHING" })
+        check("§8 U1 POSITIVE CONTROL — the contact's own agent edits the same contact (a name, notes, the buyer stage): written",
+          own.r?.success === true && own.after.last_name === "Onestone" && own.after.buyer_stage === "BUYER_SEARCHING", own.r)
+      }
+      // U2 — OC-5: a coordinator / human ISA reaches ONLY the contacts assigned to them.
+      {
+        const w = fresh()
+        const before = JSON.stringify(rowsOf(w, "contacts"))
+        const tcOff = await edit(w, TC2_SEAT, C_A1, { phone: "+15125550111" })
+        const tcOther = await edit(w, TC, C_A2, { phone: "+15125550112" })
+        const isaOff = await edit(w, ISA, C_A1, { notes: "Called twice" })
+        check("§8 U2 DENIED — an unassigned coordinator; the active coordinator on a contact not assigned to them; the human ISA on a contact not assigned to them: each refused in plain English, 0 contact writes",
+          [tcOff, tcOther, isaOff].every(refusedClean) && JSON.stringify(rowsOf(w, "contacts")) === before, [tcOff, tcOther, isaOff].map((d) => [d.r, d.wrote]))
+        const tcOwn = await edit(w, TC, C_A1, { phone: "+15125550113" })
+        const isaOwn = await edit(w, ISA, C_A2, { notes: "Prefers texts after five" })
+        check("§8 U2 POSITIVE CONTROL — the same coordinator on the contact assigned to them (tc_user_id), the same ISA on theirs (isa_user_id — OWNER SQL m1350's column, present in this SIMULATED world): written",
+          tcOwn.r?.success === true && tcOwn.after.phone === "+15125550113" && isaOwn.r?.success === true && isaOwn.after.notes === "Prefers texts after five", [tcOwn.r, isaOwn.r])
+      }
+      // U3 — the ASSIGNED seat's own list: how to reach the person and the notes; never the contact's pipeline.
+      {
+        const w = fresh()
+        const before = JSON.stringify(rowsOf(w, "contacts"))
+        const stage = await edit(w, TC, C_A1, { buyer_stage: "BUYER_SEARCHING" })
+        const mixed = await edit(w, TC, C_A1, { phone: "+15125550114", status: "inactive" })
+        check("§8 U3 DENIED — the ASSIGNED coordinator asks for a field outside their seat's list (the buyer stage; a phone WITH a status): the WHOLE write refused in words that name what the seat may change — the phone is not written either",
+          refusedClean(stage) && refusedClean(mixed) && /coordinator or ISA/.test(String(mixed.r?.error)) && /phone/.test(String(mixed.r?.error)) && JSON.stringify(rowsOf(w, "contacts")) === before, [stage.r, mixed.r])
+        const ok = await edit(w, TC, C_A1, { phone: "+15125550114", notes: "Inspection on Tuesday" })
+        check("§8 U3 POSITIVE CONTROL — the same coordinator, the same contact, only their seat's fields (phone, notes): written",
+          ok.r?.success === true && ok.after.phone === "+15125550114" && ok.after.notes === "Inspection on Tuesday", ok.r)
+      }
+      // U4 — a team lead their team's; an office broker their office's; nobody another tenant's.
+      {
+        const w = fresh()
+        const before = JSON.stringify(rowsOf(w, "contacts"))
+        const offTeam = await edit(w, LEAD2, C_A1, { notes: "x" }), offOffice = await edit(w, BRK1, C_A2, { notes: "x" })
+        const otherOwner = await edit(w, OWNB, C_A1, { notes: "x" }), otherAgent = await edit(w, AGB, C_A1, { notes: "x" })
+        check("§8 U4 DENIED — the team-2 lead on a team-1 contact; the office-1 broker on an office-2 contact; tenant B's owner and tenant B's agent on a tenant-A contact: each refused in plain English, 0 contact writes",
+          [offTeam, offOffice, otherOwner, otherAgent].every(refusedClean) && JSON.stringify(rowsOf(w, "contacts")) === before, [offTeam, offOffice, otherOwner, otherAgent].map((d) => [d.r, d.wrote]))
+        const team = await edit(w, LEAD1, C_A1, { notes: "Team note" }), office = await edit(w, BRK1, C_A3, { notes: "Office note" }), tenant = await edit(w, OWN, C_A2, { notes: "Owner note" })
+        check("§8 U4 POSITIVE CONTROLS — the team-1 lead on their team's contact, the office-1 broker on an office-1 contact, the tenant owner (tenant grant) on an office-2 contact: each written",
+          team.r?.success === true && team.after.notes === "Team note" && office.r?.success === true && office.after.notes === "Office note" && tenant.r?.success === true && tenant.after.notes === "Owner note", [team.r, office.r, tenant.r])
+      }
+      // U5 — the CLOSED field list: identity, ownership, assignment, consent, suppression and type columns each have their own door.
+      {
+        const w = fresh()
+        const before = JSON.stringify(rowsOf(w, "contacts"))
+        const asks: Record<string, Record<string, unknown>> = {
+          owner: { last_name: "Onestone", agent_id: AGA2 }, brokerage: { last_name: "Onestone", brokerage_id: BB }, consent: { last_name: "Onestone", tcpa_consent: true },
+          optOut: { sms_opt_out: false }, contactType: { contact_type: "buyer" }, persona: { contact_persona: "investor" }, assignment: { tc_user_id: U_TCA2 },
+          madeUp: { last_name: "Onestone", favourite_colour: "teal" }, nothing: {},
+        }
+        const got: Record<string, Drive> = {}
+        for (const [k, u] of Object.entries(asks)) got[k] = await edit(w, AG1S, C_A1, u)
+        const wrong = Object.entries(got).filter(([, d]) => !refusedClean(d)).map(([k, d]) => ({ k, r: d.r, wrote: d.wrote }))
+        check("§8 U5 DENIED — the contact's OWN agent asks, beside an allowed field, for its owner (agent), its brokerage, a consent flag, an opt-out, the contact type, the persona, an assignment, a made-up column, or nothing at all: the WHOLE write refused in words (the allowed last name is not written either), 0 contact writes — never silently dropped, never a swallowed schema refusal",
+          wrong.length === 0 && JSON.stringify(rowsOf(w, "contacts")) === before, wrong)
+        check("§8 U5 each refusal names where the change belongs (Reassign · the consent controls · the type control) — never a column name",
+          /Reassign/.test(String(got.owner.r?.error)) && /consent/.test(String(got.consent.r?.error)) && /type/.test(String(got.contactType.r?.error)) && /assignment/.test(String(got.assignment.r?.error)),
+          [got.owner.r?.error, got.consent.r?.error, got.contactType.r?.error, got.assignment.r?.error])
+        const ctl = await edit(w, AG1S, C_A1, { last_name: "Onestone" })
+        check("§8 U5 POSITIVE CONTROL — the same agent, the same contact, the allowed field alone: written", ctl.r?.success === true && ctl.after.last_name === "Onestone", ctl.r)
+      }
+      // U6 — the compliance officer through the ORDINARY door: refused and pointed to the act (OC-4: compliance writes only through withComplianceWrite).
+      {
+        const w = fresh()
+        const n = ledgerLen(w)
+        const d = await edit(w, CO2, C_A1, { first_name: "Averie" })
+        const rows = audit(w, "compliance.contact.correct", n)
+        const dz = await signedIn(w, CO2, () => call(dorm, C_A1, true)), az = await signedIn(w, CO2, () => call(arch, C_A1))
+        check("§8 U6 DENIED — a compliance officer through the ORDINARY edit (no correction sent): refused and pointed to Correct record (a written reason and the version), 0 contact writes, the attempt on the audit trail (ONE failed compliance.contact.correct row); Mark dormant and Archive refuse the officer too",
+          refusedClean(d) && /Correct record/.test(String(d.r?.error)) && /reason/.test(String(d.r?.error)) && rows.length === 1 && rows[0].status === "failed"
+          && dz?.success === false && /Correct record/.test(String(dz.error)) && az?.success === false && ENGLISH(az.error) && !contactOf(w, C_A1).deleted_at, { d: d.r, rows: rows.length, dz, az })
+      }
+      // O — ITEM 2: the officer's correction path the contact screen now drives (a reason, the version it read).
+      {
+        const w = fresh()
+        const before = JSON.stringify(rowsOf(w, "contacts"))
+        const noReason = await edit(w, CO2, C_A1, { first_name: "Averie" }, { expectedVersion: V0, reason: "   " })
+        const stale = await edit(w, CO2, C_A1, { first_name: "Averie" }, { expectedVersion: VSTALE, reason: WHY })
+        const agentPath = await edit(w, AG1S, C_A1, { first_name: "Averie" }, { expectedVersion: V0, reason: WHY })
+        check("§8 O1 DENIED — the officer's correction with no reason; with a stale version (the words say it changed and to reload); the contact's own agent using the officer's path: each refused in plain English, 0 contact writes",
+          refusedClean(noReason) && refusedClean(stale) && /changed/.test(String(stale.r?.error)) && /reload/i.test(String(stale.r?.error)) && refusedClean(agentPath) && /Only a compliance officer/.test(String(agentPath.r?.error))
+          && JSON.stringify(rowsOf(w, "contacts")) === before, [noReason.r, stale.r, agentPath.r])
+        const m = ledgerLen(w)
+        const pos = await edit(w, CO2, C_A1, { first_name: "Averie", legal_first_name: "Averie", preferred_language: "es" }, { expectedVersion: V0, reason: WHY })
+        const row = audit(w, "compliance.contact.correct", m).find((r) => r.status === "executed")
+        const det = (row?.detail ?? {}) as Row
+        check("§8 O1 POSITIVE — the officer granted office 1, a reason and the version on screen: written; ONE executed compliance.contact.correct row on the CONTACT (subject type 'contact' — the audit trail's spelling) naming the officer, the reason, the fields, the rule that permitted it and the grant; the receipt comes back in words",
+          pos.r?.success === true && pos.after.first_name === "Averie" && pos.after.legal_first_name === "Averie" && !!row && row.subject_type === "contact" && row.subject_id === C_A1 && row.actor_user_id === U_COA2
+          && /misspelled/.test(String(row.reason_detail)) && det.policy === "Compliance correction of a contact record" && typeof det.grant_basis === "string" && sameSet((det.fields ?? []) as string[], ["first_name", "legal_first_name", "preferred_language"])
+          && pos.r?.receipt?.policy === "Compliance correction of a contact record" && ENGLISH(pos.r?.receipt?.grant) && /misspelled/.test(String(pos.r?.receipt?.reason)),
+          { r: pos.r, row: row ? { subject_type: row.subject_type, status: row.status, detail: row.detail } : null })
+        const FR = await load("app/actions/flight-recorder.ts")
+        const chain = await signedIn(w, CO2, () => call(fn(FR, "getEntityCausalChain"), { entityType: "contact", entityId: C_A1 }))
+        const link = chain?.ok ? (chain.chain as any[]).find((l) => l.name === "compliance.contact.correct" && l.status === "executed") : null
+        check("§8 O2 — the receipt is on the record's AUDIT TRAIL: the flight recorder (getEntityCausalChain, the officer's session, entity contact) shows the correction with who (actor), why (reasonDetail), what changed (fields) and which rule permitted it (policy)",
+          !!link && link.actor === U_COA2 && /misspelled/.test(String(link.reasonDetail)) && link.detail?.policy === "Compliance correction of a contact record" && sameSet((link.detail?.fields ?? []) as string[], ["first_name", "legal_first_name", "preferred_language"]),
+          chain?.ok ? (chain.chain as any[]).map((l) => [l.kind, l.name, l.status]).slice(0, 8) : { chain, err: FR.__err })
+        check("§8 O2 POSITIVE CONTROL — the same trail, read for ANOTHER contact (agent 3's, no correction on it), shows no correction",
+          await signedIn(w, OWN, () => call(fn(FR, "getEntityCausalChain"), { entityType: "contact", entityId: C_A3 })).then((c: any) => c?.ok === true && !(c.chain as any[]).some((l) => l.name === "compliance.contact.correct")))
+      }
+      // P — the probe the screen asks so no control is inert.
+      {
+        const w = fresh()
+        const m = w.writes.length
+        const pr = (s: Seat, cid: string): Promise<any> => signedIn(w, s, () => call(probe, cid))
+        const agent = await pr(AG1S, C_A1), tcA = await pr(TC, C_A1), officer = await pr(CO2, C_A1)
+        const nones = [await pr(TC2_SEAT, C_A1), await pr(ISA, C_A1), await pr(CO2, C_A2), await pr(COB, C_A1), await pr(VEN, C_A1), await pr(LEAD2, C_A1), await pr(AG2S, C_A1)]
+        check("§8 P1 — the probe gives each seat the ONE control it may use: the agent 'edit' (status and buyer stage among the fields); the assigned coordinator 'edit' WITHOUT status or buyer stage; the officer in grant 'correct' with the version on record and the values to edit; and 'none' (with why, in words) for an unassigned coordinator, an unassigned ISA, the officer outside their grant, another tenant's officer, a vendor, another team's lead, another agent — writing nothing",
+          agent?.mode === "edit" && agent.fields.includes("status") && agent.fields.includes("buyer_stage")
+          && tcA?.mode === "edit" && tcA.fields.includes("phone") && !tcA.fields.includes("status") && !tcA.fields.includes("buyer_stage")
+          && officer?.mode === "correct" && officer.version === V0 && officer.values?.first_name === "Avery" && officer.fields.includes("legal_first_name") && !officer.fields.includes("agent_id") && ENGLISH(officer.grant)
+          && nones.every((r) => r?.success === true && r.mode === "none" && ENGLISH(r.why)) && w.writes.slice(m).filter((x) => x.op !== "select").length === 0,
+          { agent, tcA, officer: officer && { mode: officer.mode, version: officer.version, grant: officer.grant }, nones: nones.map((r) => r && [r.mode, r.why]) })
+      }
+      // D — Mark dormant and Archive: the same gap (the kernel pinned only an agent seat), the same rule.
+      {
+        const w = fresh()
+        const before = JSON.stringify(rowsOf(w, "contacts"))
+        const tries = [await signedIn(w, TC2_SEAT, () => call(dorm, C_A1, true)), await signedIn(w, TC, () => call(dorm, C_A1, true)), await signedIn(w, AG2S, () => call(dorm, C_A1, true)),
+          await signedIn(w, TC2_SEAT, () => call(arch, C_A1)), await signedIn(w, TC, () => call(arch, C_A1)), await signedIn(w, AG2S, () => call(arch, C_A1))]
+        check("§8 D1 DENIED — Mark dormant and Archive by an unassigned coordinator, by the ASSIGNED coordinator (a contact's status and its removal are its record seat's), and by another agent: each refused in plain English, the contacts unchanged",
+          tries.every((r) => r?.success === false && ENGLISH(r.error)) && JSON.stringify(rowsOf(w, "contacts")) === before, tries)
+        const dOk = await signedIn(w, AG1S, () => call(dorm, C_A1, true)), aOk = await signedIn(w, AG3S, () => call(arch, C_A3))
+        check("§8 D1 POSITIVE CONTROL — the contact's own agent marks it dormant (status inactive); agent 3 archives their own contact (deleted_at stamped)",
+          dOk?.success === true && contactOf(w, C_A1).status === "inactive" && aOk?.success === true && !!contactOf(w, C_A3).deleted_at, [dOk, aOk])
+      }
+      // Z — a reachable contact whose UPDATE matches no row is a refusal the caller is told about (CLAUDE.md §3).
+      {
+        const w = fresh((s) => { s.contacts.find((x) => x.id === C_A1)!.deleted_at = "2026-12-01T00:00:00.000Z" })
+        const z = await edit(w, AG1S, C_A1, { last_name: "Onestone" })
+        check("§8 Z1 — the contact's own agent edits a contact archived since the screen opened: the UPDATE matches NO row, and the caller is told in words that nothing changed (never a success, never the bare 'not found' that hides why)",
+          z.r?.success === false && /not changed/.test(String(z.r?.error)) && /archived/.test(String(z.r?.error)) && ENGLISH(z.r?.error), z.r)
+        const live = await edit(fresh(), AG1S, C_A1, { last_name: "Onestone" })
+        check("§8 Z1 POSITIVE CONTROL — the same edit on the contact before it was archived: written", live.r?.success === true && live.after.last_name === "Onestone", live.r)
+      }
     }
   }
 

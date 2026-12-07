@@ -103,7 +103,7 @@
 //     queries means without editing any of them — CLAUDE.md §6's defect exactly.
 //
 // `deleted_at` is also already this repository's ONE spelling of soft-delete
-// (§6). The survivor pattern is `archiveContactRecord` at lib/kernel/crm.ts:936:
+// (§6). The survivor pattern is `archiveContactRecord` at lib/kernel/crm.ts:1229:
 // `.update({ deleted_at: now, updated_at: now })`, guarded `.is("deleted_at",
 // null)` so a second archive is a no-op rather than a lie, and `.select()`ed so
 // a zero-row update cannot report success. Three further writers spell it the
@@ -478,7 +478,7 @@ function describeArchiveFailure(out: ListingArchiveOutcome): string | null {
     case "not-found-or-already-archived":
       // Deliberately does not distinguish "does not exist" from "not yours" —
       // that difference is an id-enumeration oracle across tenants. Same reason
-      // as lib/kernel/crm.ts:977.
+      // as lib/kernel/crm.ts:1270.
       return "Listing not found, already archived, or not yours to archive."
     case "update-refused":
       return `This listing could not be archived (${out.updateError}).`
@@ -588,7 +588,7 @@ export async function archiveListing(
   // `.select()` because a zero-row UPDATE is NOT an error in PostgREST — it
   // resolves, empty, byte-identical to an update that worked (§3). That is the
   // trap that made archiveContactRecord write an audit trail for an archive that
-  // never happened; see lib/kernel/crm.ts:960.
+  // never happened; see lib/kernel/crm.ts:1253.
   //
   // `status` and `lifecycle_stage` are READ BACK, not written. The record keeps
   // saying what it really was, and the outcome carries the proof.

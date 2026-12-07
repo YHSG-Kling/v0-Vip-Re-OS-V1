@@ -191,9 +191,9 @@ export async function syncSuppressionState(
 //
 // ── THE SURVIVOR, AT file:line ─────────────────────────────────────────────
 //
-//     lib/kernel/compliance/check-suppression.ts:275  addSuppression()
+//     lib/kernel/compliance/check-suppression.ts:578  addSuppression()
 //
-// which lib/kernel/crm.ts:1178 already designates as the only writer of this
+// which lib/kernel/crm.ts:8 already designates as the only writer of this
 // table. It supplies all four required columns, maps the channel through the
 // live CHECK vocabulary, ALSO writes the contact's own opt-out flags and a
 // `contact_consent_events` audit row, and returns an AddSuppressionResult whose
