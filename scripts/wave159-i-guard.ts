@@ -28,11 +28,12 @@
  * RED AT BASE: W159I_ROOT=<base tree>. Never writes inside the repo. Ends `N passed, M failed`, WAVE159_I_PASS / _FAIL, BLIND SPOTS.
  */
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
-import { join } from "node:path"
+import { join, relative } from "node:path"
 import { pathToFileURL } from "node:url"
 import { registerHooks } from "node:module"
 import { randomUUID, createHmac } from "node:crypto"
 import { stripComments } from "./strip-comments"
+import { runtimeFiles } from "./runtime-roots"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
 
 const ROOT = process.env.W159I_ROOT || process.cwd()
@@ -116,8 +117,54 @@ const rows = (m: MemClient, t: string) => (m.tables[t] ?? []) as Row[]
 /** Plain English: no snake_case key and no UUID reaches a person. */
 const CODE_TOKEN = /\b[a-z]+_[a-z0-9_]+\b|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-/
 const TENANT_TABLES = /^(contacts|leads|agents|users|brokerages|brokerage_settings|transactions|listings|offers|conversations|marketing_campaigns|contact_suppression_list|agent_action_ledger|recruits|contact_\w+|lead_\w+)$/
-/** A subscriber's brand (OC-27: The Kling Group / AXEN Realty is ONE subscriber) and the retired platform names. Not the video model "Kling". */
-const SUBSCRIBER_OR_OLD_NAME = /the kling group|\baxen\b|vip agents|vip re os/i
+/**
+ * A subscriber's brand (OC-27: The Kling Group / AXEN Realty is ONE subscriber) and the retired platform names in EVERY spelling —
+ * "VIP Agents" (with a separator; "VIPAgents.ai" is the company's own spelling), "VIP RE OS" / "VIP Re OS" / "VIP-RE-OS" /
+ * "VipReOS" / "vipreos", "VIP Real Estate OS". Case-insensitive (the 159I first census was case-sensitive and missed "VIP Re OS"
+ * on the consumer chat widget and "VIP AGENTS" in the registry). Not the video model "Kling".
+ */
+const SUBSCRIBER_OR_OLD_NAME = /\bthe kling group\b|\baxen\b|\bvip[\s_-]+agents\b|\bvip[\s_-]*re[\s_-]*os|\bvip real estate os\b/i
+/**
+ * THE CLOSED LIST of retired-name strings that stay in CODE, each an identifier a third party or persisted state keys on, with the
+ * requirement that forbids renaming it. Checked BOTH WAYS by the OC-27 whole-tree census: a hit not on this list is a leak, and an
+ * entry whose literal is gone from its file (or no longer matches) is stale and fails too — the list can only shrink truthfully.
+ */
+const RETIRED_NAME_EXCEPTIONS: ReadonlyArray<{ file: string; literal: string; why: string }> = [
+  { file: "lib/ai-isa/listing-appointment.ts", literal: "@vip-re-os`", why: "calendar invite UID suffix — RFC 5545 §3.8.4.7: a UID is persistent for the event's life, so an update or cancel of an invite already in an attendee's calendar must carry the same UID (scripts/listing-appointment-simulator.ts pins it)" },
+  { file: "lib/assets/screenshot-capture.ts", literal: "VipReOS-DemoStillBot/1.0", why: "crawler User-Agent product token — RFC 9309 §2.2.1: site operators' robots.txt groups match on it; renaming escapes every rule already written for it (scripts/screenshot-capture-guard.ts pins it)" },
+  { file: "lib/content-intel/local-intel.ts", literal: "VipReOS-LocalIntel/1.0", why: "crawler User-Agent product token — RFC 9309 §2.2.1 robots.txt matching (scripts/local-intel-guard.ts pins it)" },
+  { file: "lib/content-intel/reddit-scraper.ts", literal: "VipReOS-ContentIntel/1.0", why: "Reddit API rules: a unique, descriptive User-Agent identifies and rate-limits the client; plus RFC 9309 robots matching" },
+  { file: "lib/content-intel/rss-scraper.ts", literal: "VipReOS-ContentIntel/1.0", why: "crawler User-Agent product token — RFC 9309 §2.2.1 robots.txt matching by feed publishers" },
+  { file: "lib/providers/scrape-checkpoint.ts", literal: "VipReOS-AcquisitionBot", why: "the robots.txt token the acquisition crawler honours — RFC 9309 §2.2.1 (scripts/scraper-simulator.ts pins it)" },
+  { file: "lib/auth/provision-isa-actor.ts", literal: "@vipreos.internal", why: "persisted identity — the address of every live AI-ISA system actor (LIVE READ 2026-12-07: 2 of 2); never shown, never mailed (.internal is non-routable); a new spelling would split one actor class across two domains" },
+  { file: "lib/tools/visitor-id.ts", literal: "vip-re-os.tools.visitor-id", why: "persisted browser storage key — renaming orphans every returning visitor's id (attribution continuity); never shown" },
+  { file: "lib/providers/mailing-cass-gate.ts", literal: "\"vip agents\"", why: "a DETECTOR's specimen, not a print — the direct-mail sender gate refuses this name as a tenant's return address (scripts/direct-mail-rendering-guard.ts holds the tokens)" },
+]
+/**
+ * Integrator-owned lines carrying a retired name, with the exact replacement handed to the integrator (159I was authorised to edit
+ * ONE line of lib/kernel/manager-registry.ts — :1439 — and did). Checked both ways like the exceptions: once the integrator
+ * applies the edit, the entry goes stale and must be deleted in the same commit.
+ */
+const RETIRED_NAME_AWAITING_INTEGRATOR: ReadonlyArray<{ file: string; literal: string; why: string }> = [
+  { file: "lib/kernel/manager-registry.ts", literal: "market VIP AGENTS ITSELF on the company's social channels", why: "integrator-owned; replace with \"market the company ITSELF on the company's social channels\"" },
+  { file: "lib/kernel/manager-registry.ts", literal: "the platform markets VIP AGENTS ITSELF", why: "integrator-owned; replace with \"the platform markets the company ITSELF\"" },
+]
+/** The census rule as one function, so the real tree and the synthetic controls are judged by the same code. */
+function judgeRetiredNames(files: ReadonlyArray<{ rel: string; code: string }>, allowed: ReadonlyArray<{ file: string; literal: string }>): { hits: number; leaks: string[]; stale: string[] } {
+  const leaks: string[] = []
+  let hits = 0
+  const byFile = new Map(files.map((f) => [f.rel, f.code]))
+  for (const f of files) {
+    if (!SUBSCRIBER_OR_OLD_NAME.test(f.code)) continue
+    f.code.split("\n").forEach((line, i) => {
+      if (!SUBSCRIBER_OR_OLD_NAME.test(line)) return
+      hits++
+      if (!allowed.some((a) => a.file === f.rel && line.includes(a.literal))) leaks.push(`${f.rel}:${i + 1}  ${line.trim().slice(0, 120)}`)
+    })
+  }
+  const stale = allowed.filter((a) => !(byFile.get(a.file) ?? "").split("\n").some((l) => l.includes(a.literal) && SUBSCRIBER_OR_OLD_NAME.test(l))).map((a) => `${a.file}: ${a.literal}`)
+  return { hits, leaks, stale }
+}
 /** Records every table a client is asked for (reads and writes), and passes the call to the in-memory world. */
 const recorder = (m: MemClient) => { const seen = new Set<string>(); const client = Object.assign(Object.create(m), { from: (t: string) => { seen.add(t); return m.from(t) } }); return { seen, client } }
 /** superadmin_audit_log's LIVE CHECK superadmin_audit_log_system_actor_named (LIVE READ 2026-12-07): (actor_user_id IS NOT NULL) OR (actor_email LIKE 'system:%'). */
@@ -184,6 +231,36 @@ async function main() {
     check("OC-27 the direct-mail sender gate refuses the platform's name as a tenant's return address — the company, the default product name — and still admits a tenant whose name merely starts with the same letters",
       dec("VIPAgents.ai Support")?.code === "platform_address" && dec(`${D0?.name ?? "x"} Support`)?.code === "platform_address" && dec("Real Estate Oswego Group") === null && dec("Harbor Realty") === null,
       { company: dec("VIPAgents.ai Support"), product: dec(`${D0?.name} Support`), oswego: dec("Real Estate Oswego Group") })
+
+    // ── THE WHOLE TREE (159I brand sweep): every runtime .ts/.tsx file (scripts/runtime-roots.ts runtimeFiles — app/, lib/,
+    // remotion/, services/ … and the root files), STRIPPED source (a tombstone naming a retired name is not a print). Names live
+    // inside strings and JSX text, so strings are NOT blanked; a detector's specimen is on the closed exception list instead.
+    const tree = runtimeFiles(ROOT).map((f: string) => ({ rel: relative(ROOT, f), code: stripComments(readFileSync(f, "utf8")) }))
+    const census = judgeRetiredNames(tree, [...RETIRED_NAME_EXCEPTIONS, ...RETIRED_NAME_AWAITING_INTEGRATOR])
+    console.log(`  · whole-tree census: ${tree.length} runtime files read; ${census.hits} retired-name lines, ${RETIRED_NAME_EXCEPTIONS.length} documented external identifiers + ${RETIRED_NAME_AWAITING_INTEGRATOR.length} awaiting the integrator`)
+    check(`OC-27 NEGATIVE (whole tree) no runtime file prints a retired platform name or a subscriber's brand outside the closed exception list (stripped source, ${tree.length} files) — ${census.leaks.length} found`,
+      tree.length > 1000 && census.leaks.length === 0, census.leaks)
+    check(`OC-27 the exception list is CLOSED both ways — every entry's literal is still in its file and still a retired name (a fixed one must leave the list) — ${census.stale.length} stale`,
+      census.stale.length === 0, census.stale)
+    // POSITIVE CONTROLS (CLAUDE.md §2): the same judge on planted files — it sees a quoted and a JSX-text print, not a comment,
+    // not the company's own spelling, not the video model; it flags an unlisted hit and a stale exception.
+    const planted = judgeRetiredNames([
+      { rel: "app/x.tsx", code: stripComments(`const t = "Powered by VIP Re OS"\n// VIP Agents lived here\nconst c = "VIPAgents.ai"\nconst k = "the Kling video model"`) },
+      { rel: "app/y.tsx", code: stripComments(`export const P = () => <p>VIP AGENTS</p>`) },
+      { rel: "lib/z.ts", code: stripComments(`const ua = "VipReOS-Bot/1.0"`) },
+    ], [{ file: "lib/z.ts", literal: "VipReOS-Bot/1.0" }, { file: "lib/gone.ts", literal: "VipReOS-Gone" }])
+    check("…POSITIVE CONTROL the census flags a quoted print and a JSX-text print, ignores a comment, the company's spelling and the video model, admits a listed identifier, and reports a stale entry",
+      planted.hits === 3 && planted.leaks.length === 2 && planted.leaks[0].startsWith("app/x.tsx:1") && planted.leaks[1].startsWith("app/y.tsx:1") && planted.stale.length === 1 && planted.stale[0].startsWith("lib/gone.ts"), planted)
+
+    // Who a mail is FROM, by meaning (159I brand sweep, item 2) — read on stripped source (not driven: a blind spot, published).
+    const alertSrc = code("lib/property-alerts/alert-notifier.ts")
+    check("OC-27 a property alert (the TENANT's mail to its buyer) goes under the tenant's brand — its configured sender name, else the brokerage's own name — and is HELD with a reason when neither is on file; never the platform's product name (stripped source)",
+      !/product-brand|DEFAULT_PRODUCT_BRAND/.test(alertSrc) && /\.from\("brokerages"\)\.select\("name"\)/.test(alertSrc) && /if \(!fromName\) throw new Error\("held:/.test(alertSrc))
+    check("…POSITIVE CONTROL the alert finder sees the old product-name fallback",
+      /product-brand|DEFAULT_PRODUCT_BRAND/.test(stripComments(`const fromName = resolvedSender.name ?? (await import("@/lib/platform/product-brand")).DEFAULT_PRODUCT_BRAND.name`)))
+    const vp = code("app/actions/vendor-payments.ts")
+    check("OC-27 both vendor-payment mails are sent as the COMPANY by its one spelling, never as the product (stripped source)",
+      (vp.match(/from: `\$\{PLATFORM_CONTROLLER_NAME\} </g) ?? []).length === 2 && !/DEFAULT_PRODUCT_BRAND/.test(vp), (vp.match(/from: `[^`]*`/g) ?? []))
   }
 
   // ═══ T57 ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -860,7 +937,14 @@ async function main() {
     and staff see the count. No capture door collects details.business_mailing_address yet, so live there are no proposals.
   · The reader rule for platform_prospects is a census of \`.from("platform_prospects")\` in app/ and lib/; a read through an rpc, a view
     or a dynamically built table name is not seen. The ISA census covers lib/ai-isa and app/actions/ai-isa only.
-  · Tenant campaign ownership is the existing stuck-campaign reaper's (campaign_orchestrator); this guard covers the platform campaigns.`)
+  · Tenant campaign ownership is the existing stuck-campaign reaper's (campaign_orchestrator); this guard covers the platform campaigns.
+  · The OC-27 whole-tree census reads runtime .ts/.tsx only (scripts/runtime-roots.ts runtimeFiles): a retired name in a .js/.json/.md
+    asset, in public/, in a database row or in a provider console is not seen. It matches the retired SPELLINGS listed at
+    SUBSCRIBER_OR_OLD_NAME; another subscriber's brand would need adding there. The company spelled by hand ("VIPAgents" without the
+    constant) is not judged here. Client-rendered surfaces (login, password reset, demo login, the app sidebar) show the product
+    name's DEFAULT — a stored rename reaches server-rendered surfaces (page titles, email) but not these until a server parent hands
+    them the name. The live global_settings.app_name column DEFAULT is still the retired 'VIP Real Estate OS' (LIVE READ; owner SQL
+    in the 159I report). Who a property alert and a vendor-payment mail are FROM is checked on stripped source, not driven.`)
   process.exit(failed === 0 ? 0 : 1)
 }
 

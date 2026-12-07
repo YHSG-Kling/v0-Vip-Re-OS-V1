@@ -241,7 +241,7 @@ export function DevelopersClient(props: Props) {
               <label className="block text-sm font-medium text-gray-700">Endpoint URL</label>
               <input
                 value={newUrl} onChange={(e) => setNewUrl(e.target.value)}
-                placeholder="https://example.com/webhooks/vip-re-os"
+                placeholder="https://example.com/webhooks/incoming"
                 className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
               />
             </div>

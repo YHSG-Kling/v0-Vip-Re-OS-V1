@@ -132,7 +132,7 @@ export async function pushTeamPnlToQuickBooks(
           {
             Amount: gross,
             DetailType: "SalesItemLineDetail",
-            Description: `Team commission income — ${row.period_label} (VIP RE OS team P&L)`,
+            Description: `Team commission income — ${row.period_label} (team P&L)`,
             SalesItemLineDetail: { ItemRef: { value: "1" } },
           },
         ],

@@ -271,7 +271,7 @@ export function SubscriptionContractsManager({
           <div className="rounded border p-4 space-y-3">
             <input
               className="w-full border rounded px-3 py-2 text-sm"
-              placeholder="Contract name (e.g. VIP RE OS Subscription Agreement)"
+              placeholder="Contract name (e.g. Subscription Agreement)"
               value={editing.name}
               onChange={(e) => setEditing({ ...editing, name: e.target.value })}
             />

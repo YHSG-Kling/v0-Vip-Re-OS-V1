@@ -38,7 +38,9 @@ export interface WidgetScope {
 // row (e.g. not signed in, or not an admin/broker). The settings pages that use
 // this render read-only defaults in that case rather than erroring.
 const DEFAULT_GLOBAL_SETTINGS = {
-  app_name: 'VIP Agents AI',
+  // WAVE 159 (159I, owner OC-27): app_name is the TENANT's client-facing name (lib/kernel/global-settings.ts seeds it from the
+  // brokerage's own name). With no session there is no tenant to name — empty, never the platform's or a subscriber's name.
+  app_name: '',
   app_logo_url: null,
   primary_color: '#2563eb',
   secondary_color: '#1e40af',

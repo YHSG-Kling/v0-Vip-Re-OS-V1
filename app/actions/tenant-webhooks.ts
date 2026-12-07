@@ -345,7 +345,7 @@ export async function sendWebhookTestPing(id: string): Promise<
     entity_type: "webhook_subscription",
     entity_id: (sub as { id: string }).id,
     event_type: "ping",
-    metadata: { note: "Test ping from the VIP-RE-OS Developers settings page." },
+    metadata: { note: "Test ping from the Developers settings page." },
     created_at: new Date().toISOString(),
   })
   const post = await postSignedWebhook({

@@ -6,7 +6,7 @@ import SnippetsPageClient from "./snippets-page-client"
 import { ensureAgentContextInPlace } from "@/lib/identity/ensure-agent-context"
 
 export const metadata = {
-  title: "Video Snippets | VIP Re OS",
+  title: "Video Snippets", // the root layout appends the configured product name
   description: "Create and manage platform-optimized video clips",
 }
 

@@ -5,7 +5,7 @@ import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { createClient } from "@/lib/supabase/server"
 
 export const metadata = {
-  title: "Podcast Studio | VIP Agents AI",
+  title: "Podcast Studio", // the root layout appends the configured product name
   description: "AI-powered podcast creation and distribution for real estate agents",
 }
 
