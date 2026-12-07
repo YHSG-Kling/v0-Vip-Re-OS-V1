@@ -13,7 +13,7 @@ import { handleError } from "@/lib/errors"
 import { revalidatePath } from "next/cache"
 import { dispatchEmail, dispatchSms } from "@/lib/providers/dispatch"
 import { checkSuppression } from "@/lib/kernel/compliance/check-suppression"
-import { requireCallerWithAgent as requireCaller } from "@/lib/auth/require-caller"
+import { requireCallerWithAgent as requireCaller, requireStaffCallerWithAgent } from "@/lib/auth/require-caller"
 
 // Wave 98 (98C): every model call in this file is BOOKED to the SESSION tenant (lib/ai/generate.ts::bookedGenerateObject).
 const generateObject = bookedGenerateObject("ai_communication_hub")
@@ -61,7 +61,7 @@ export async function sendMessage(params: {
   attachmentUrls?: string[]
 }) {
   try {
-    const auth = await requireCaller()
+    const auth = await requireStaffCallerWithAgent()
     if (!auth.ok) return { success: false, error: auth.error }
     if (!auth.agentId) return { success: false, error: "Caller is not an agent" }
 
@@ -457,7 +457,7 @@ export async function analyzeMessageSentiment(params: {
 }) {
   try {
     // Auth gate — burns paid AI inference
-    const auth = await requireCaller()
+    const auth = await requireStaffCallerWithAgent()
     if (!auth.ok) return { success: false, error: auth.error }
 
     const { object: analysis } = await generateObject({
@@ -497,7 +497,7 @@ export async function generateSmartResponse(params: {
   includeNextSteps?: boolean
 }) {
   // Auth gate — paid AI inference + contact PII access
-  const auth = await requireCaller()
+  const auth = await requireStaffCallerWithAgent()
   if (!auth.ok) return { success: false, error: auth.error }
   // NOT `?? auth.userId` (m360) — brand_voice_profile and messages are both
   // agents-class, so the substitution read an empty voice profile and an empty
@@ -626,7 +626,7 @@ export async function analyzeConversationHealth(params: {
   contactId: string
   agentId?: string  // ignored — derived from session
 }) {
-  const auth = await requireCaller()
+  const auth = await requireStaffCallerWithAgent()
   if (!auth.ok) return { success: false, error: auth.error, health: null }
 
   const supabase = await createClient()
@@ -710,7 +710,7 @@ export async function prioritizeInbox(params: {
   agentId?: string  // ignored — derived from session
   limit?: number
 }) {
-  const auth = await requireCaller()
+  const auth = await requireStaffCallerWithAgent()
   if (!auth.ok) return { success: false, error: auth.error, prioritizedMessages: [] }
   if (!auth.agentId) return { success: true, prioritizedMessages: [], message: "Caller is not an agent" }
   const effAgentId = auth.agentId
@@ -783,7 +783,7 @@ export async function generateCommunicationSummary(params: {
   agentId?: string  // ignored — derived from session
   timeframe?: "week" | "month" | "all"
 }) {
-  const auth = await requireCaller()
+  const auth = await requireStaffCallerWithAgent()
   if (!auth.ok) return { success: false, error: auth.error }
   return ledgered(auth, { action: "communication.summary.generate", subject: { type: "contact", id: params.contactId }, riskClass: "LOW_RISK_WRITE", detail: { timeframe: params.timeframe ?? null } }, async () => {
 

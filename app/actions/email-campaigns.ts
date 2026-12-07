@@ -1,5 +1,6 @@
 "use server"
 
+import { requireStaffCaller } from "@/lib/auth/require-caller"
 /**
  * app/actions/email-campaigns.ts
  * ─────────────────────────────────────────────────────────────────────────────
@@ -348,6 +349,9 @@ export async function updateEmailCampaign(
       return { success: false, error: "Invalid campaign ID" }
     }
 
+    // wave 159 (159F6 pass 2): the staff-seat floor — a client or vendor seat is refused before any read, write, send or spend
+    const seat = await requireStaffCaller()
+    if (!seat.ok) return { success: false, error: seat.error }
     const auth = await requireCaller()
     if (!auth.ok) return { success: false, error: auth.error }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
@@ -521,6 +525,9 @@ export async function deleteEmailCampaign(campaignId: string) {
 
 export async function aiComposeEmail(params: AiComposeEmailParams) {
   try {
+    // wave 159 (159F6 pass 2): the staff-seat floor — a client or vendor seat is refused before any read, write, send or spend
+    const seat = await requireStaffCaller()
+    if (!seat.ok) return { success: false, error: seat.error }
     const auth = await requireCaller()
     if (!auth.ok) return { success: false, error: auth.error }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
@@ -618,6 +625,9 @@ export async function sendEmailCampaign(
       return { success: false, error: "Invalid campaign ID" }
     }
 
+    // wave 159 (159F6 pass 2): the staff-seat floor — a client or vendor seat is refused before any read, write, send or spend
+    const seat = await requireStaffCaller()
+    if (!seat.ok) return { success: false, error: seat.error }
     const auth = await requireCaller()
     if (!auth.ok) return { success: false, error: auth.error }
 

@@ -15,6 +15,7 @@ import { handleError } from "@/lib/errors"
 import { z } from "zod"
 import { mayUseFeature } from "@/lib/billing/billing-access"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 import { checkBrandCompliance } from "@/lib/kernel/brand-compliance"
 import { KernelEvent } from "@/lib/kernel/events"
 import { processKernelEvent } from "@/lib/kernel/notification-engine"
@@ -53,7 +54,7 @@ export async function aiGenerateSubjectLines(params: {
   includeEmoji?: boolean
 }) {
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.isAuthenticated || !ctx.brokerageId) {
       return { success: false, error: "Unauthorized" }
     }
@@ -203,7 +204,7 @@ export async function aiWriteNewsletterContent(params: {
   // prompt, postcheckScript on the issue) and ended the per-section `.catch(() => allowed)`
   // fail-open. This door keeps what only a "use server" door can do: verify the SESSION.
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.isAuthenticated || !ctx.userId || !ctx.brokerageId) {
       return { success: false, error: "Unauthorized" }
     }
@@ -234,7 +235,7 @@ export async function aiOptimizeSendTime(params: {
   historicalData?: any[]
 }) {
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.isAuthenticated || !ctx.brokerageId) {
       return { success: false, error: "Unauthorized" }
     }
@@ -305,7 +306,7 @@ export async function aiPersonalizeNewsletter(params: {
   contactId: string
 }) {
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.isAuthenticated || !ctx.brokerageId) {
       return { success: false, error: "Unauthorized" }
     }
@@ -511,7 +512,7 @@ export async function createNewsletterCampaign(params: {
 // ============================================
 export async function sendNewsletter(params: { newsletterId: string; agentId?: string /* ignored — derived from session */; brokerageId?: string /* ignored — derived from session */ }) {
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.isAuthenticated || !ctx.brokerageId) {
       return { success: false, error: "Unauthorized" }
     }
@@ -885,7 +886,7 @@ export async function getNewsletterAnalytics(params: { newsletterId: string; age
 // ============================================
 export async function aiAnalyzeNewsletterPerformance(params: { agentId?: string /* ignored — derived from session */; brokerageId?: string /* ignored — derived from session */; newsletterId?: string }) {
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.isAuthenticated || !ctx.brokerageId) {
       return { success: false, error: "Unauthorized" }
     }

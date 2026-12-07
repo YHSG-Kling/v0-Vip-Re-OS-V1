@@ -1,5 +1,6 @@
 "use server"
 
+import { requireStaffCaller } from "@/lib/auth/require-caller"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { revalidatePath } from "next/cache"
@@ -299,6 +300,9 @@ export async function generateIdentityPreview(input: {
   formalityLevel: string
 }): Promise<{ success: boolean; preview?: string; error?: string }> {
   // Auth gate — preview burns paid AI inference
+  // wave 159 (159F6 pass 2): the staff-seat floor — a client or vendor seat is refused before any read, write, send or spend
+  const seat = await requireStaffCaller()
+  if (!seat.ok) return { success: false, error: seat.error }
   const auth = await requireCaller()
   if (!auth.ok) return { success: false, error: auth.error }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
@@ -332,6 +336,9 @@ export async function generateIdentityPreview(input: {
 export async function generateAssistantFaceOptionsAction(): Promise<
   { success: true; options: Array<{ key: string; imageUrl: string }> } | { success: false; error: string }
 > {
+  // wave 159 (159F6 pass 2): the staff-seat floor — a client or vendor seat is refused before any read, write, send or spend
+  const seat = await requireStaffCaller()
+  if (!seat.ok) return { success: false, error: seat.error }
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { success: false, error: "Unauthenticated" }
@@ -357,6 +364,9 @@ export async function generateAssistantFaceOptionsAction(): Promise<
 export async function previewAssistantVoiceAction(voiceId: string): Promise<
   { success: true; audioDataUrl: string } | { success: false; error: string }
 > {
+  // wave 159 (159F6 pass 2): the staff-seat floor — a client or vendor seat is refused before any read, write, send or spend
+  const seat = await requireStaffCaller()
+  if (!seat.ok) return { success: false, error: seat.error }
   const auth = await requireCaller()
   if (!auth.ok) return { success: false, error: auth.error }
   if (!voiceId || voiceId.length > 64) return { success: false, error: "Invalid voice" }

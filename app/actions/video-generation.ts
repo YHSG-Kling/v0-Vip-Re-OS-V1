@@ -4,7 +4,7 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { toLibraryScriptType } from "@/app/types/video-generation"
 import { createServiceClient } from "@/lib/supabase/service"
 import { revalidatePath } from "next/cache"
-import { requireCaller } from "@/lib/auth/require-caller"
+import { requireCaller, requireStaffCaller } from "@/lib/auth/require-caller"
 // TOMBSTONE (dead-import tranche): `callConnector`
 // (lib/agentic-os/connector-gateway.ts) was imported here and never called —
 // this file makes no outbound HTTP of its own. The provider call for its render
@@ -202,7 +202,7 @@ export async function saveVideoScript(data: {
   aiGenerated?: boolean
   createdBy?: string  // ignored — derived from session
 }) {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) throw new Error(auth.error)
   const brokerageId = auth.brokerageId
   const createdBy = auth.userId
@@ -585,7 +585,7 @@ export async function createScriptVariation(data: {
     throw new Error("Invalid script library ID")
   }
 
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) throw new Error(auth.error)
   const brokerageId = auth.brokerageId
   const createdBy = auth.userId
@@ -690,7 +690,7 @@ export async function recordVideoEngagementEvent(data: {
     throw new Error(`Invalid event type: ${data.eventType}`)
   }
 
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) throw new Error(auth.error)
 
   const supabase = createServiceClient()
@@ -1318,7 +1318,7 @@ export async function generateVideoScript(params: {
 }) {
   // Auth gate — this function burns paid Claude inference under our API
   // key. Previously open: any caller could trigger script generation.
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   // ── THE TIER GATE ──────────────────────────────────────────────────────────
@@ -1538,7 +1538,7 @@ export async function generateVideoFromScript(params: {
   userId?: string  // ignored — derived from session
 }) {
   // Auth gate — the provider call burns paid credits under our key.
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   // ── THE TIER GATE, ON THE PAID RENDER ──────────────────────────────────────

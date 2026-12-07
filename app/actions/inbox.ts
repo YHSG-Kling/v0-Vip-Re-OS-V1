@@ -27,7 +27,7 @@
  */
 
 import { createClient } from "@/lib/supabase/server"
-import { requireCaller } from "@/lib/auth/require-caller"
+import { requireCaller, requireStaffCaller } from "@/lib/auth/require-caller"
 import { isCrmContactStaff } from "@/lib/auth/crm-contact-staff"
 import { buildActorContext } from "@/lib/kernel/actor-context"
 import {
@@ -453,6 +453,9 @@ export async function convertLeadFromInbox(params: { leadId: string }): Promise<
   error?: string
 }> {
   try {
+    // wave 159 (159F6 pass 2): the staff-seat floor — a client or vendor seat is refused before any read, write, send or spend
+    const seat = await requireStaffCaller()
+    if (!seat.ok) return { success: false, error: seat.error }
     const actorContext = await resolveActorContext()
     const supabase = await createClient()
 

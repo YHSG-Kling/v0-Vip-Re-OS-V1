@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { isValidUUID } from "@/lib/validations"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 import { priceImprovementLabel } from "@/lib/listings/price-improvement-label"
 // TOMBSTONE (dead-import tranche): `callConnector` was imported here and never
 // called. Every outbound provider request on this lane already goes through the
@@ -88,7 +89,7 @@ export async function triggerAiVoiceCall(params: {
 }) {
   const { contactId, triggerEvent, customMessage } = params
 
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { success: false, error: "Unauthorized" }
   }
