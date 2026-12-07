@@ -27,7 +27,7 @@ import { runAiCma } from "@/lib/cma/ai-cma-orchestrator"
 import { getStateForms } from "@/lib/state-forms/registry"
 import { generateListingDescriptions, DEFAULT_LISTING_DESCRIPTION_STYLE, type ListingDescriptionStyle } from "@/lib/listings/listing-description-core"
 import { resolveAgentIdInBrokerage } from "@/lib/kernel/agent-identity"
-import { buildSellerNetOptions, resolveSellerCommissionTerm, type SellerCommissionTerm, type SellerNetOption, type SellerNetOptionsInput, type SettlementFigure } from "@/lib/offers/net-sheet-calc"
+import { buildSellerNetOptions, estimateDateToday, resolveSellerCommissionTerm, type SellerCommissionTerm, type SellerNetOption, type SellerNetOptionsInput, type SettlementFigure } from "@/lib/offers/net-sheet-calc"
 
 /**
  * THE DECK'S DESCRIPTION STYLE IS THE AGENT'S PICK (owner, wave 87: "listing
@@ -225,7 +225,7 @@ export function computeNetSheet(
   range: NetSheetPriceRange,
   state: string,
   commissionTerm: NetSheetCommission,
-  opts: { county?: string | null; known?: SellerNetOptionsInput["known"] } = {},
+  opts: { county?: string | null; known?: SellerNetOptionsInput["known"]; asOf?: string | null } = {},
 ): NetSheetRow[] {
   const set = buildSellerNetOptions({
     prices: [
@@ -234,6 +234,10 @@ export function computeNetSheet(
       { pricePoint: "aspirational", price: range.high, source: "the CMA's high value" },
     ],
     state, county: opts.county ?? null, commission: commissionTerm, known: opts.known,
+    // WAVE 159 (lane 159C, G159-06 "the same engine"): the agent packet's net sheet carries THE ONE ENGINE's estimated closing cost on
+    // every option (option.estimate — lib/offers/net-sheet-calc.ts estimateClosingCosts), as the CMA tab and the portal calculator do.
+    // The date is read here, at the edge, unless the caller names one.
+    estimate: { asOf: opts.asOf ?? estimateDateToday() },
   })
   return set.options.map((o) => {
     const fig = (k: string) => o.lines.find((l) => l.key === k)?.figure

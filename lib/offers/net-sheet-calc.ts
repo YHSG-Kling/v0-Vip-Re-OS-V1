@@ -10,11 +10,11 @@
 import { calcNetToSeller } from "@/lib/offers/offer-math"
 import {
   citedSourceFor, applyPerUnitRule, closingCostRuleFor, applyClosingCostFormula, recordingFeeFor, jurisdictionLadder, jurisdictionPart,
-  CLOSING_COST_RULES, RECORDING_PAGE_ASSUMPTION, ASSUMED_CLOSING_WINDOW_DAYS, closingCostReviewReason, TITLE_REGIME_WORDS,
+  CLOSING_COST_RULES, RECORDING_PAGE_ASSUMPTION, ASSUMED_CLOSING_WINDOW_DAYS, closingCostReviewReason, TITLE_REGIME_WORDS, RULE_TABLE_REFRESH_DAYS,
   type ClosingCostRule, type ClosingCostRuleLine, type RuleConfidence, type RulePayer,
 } from "@/lib/calculators/rate-sources"
-import { getRegionalConventions, normalizeStateCode, REGIONAL_CONVENTION_CITATION, type CustomaryPayer, type RegionalConventions } from "@/lib/offers/regional-closing-costs"
-import { prorateTax, type TaxProrationInput } from "@/lib/offers/seller-closing-costs"
+import { buyerShareFactor, getRegionalConventions, normalizeStateCode, REGIONAL_CONVENTION_CITATION, sellerShareFactor, type CustomaryPayer, type RegionalConventions } from "@/lib/offers/regional-closing-costs"
+// prorateTax + its types now live at the END of this file (wave 159, 159C, G159-06 — moved from seller-closing-costs.ts).
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -1178,6 +1178,7 @@ const minConf = (...cs: RuleConfidence[]): RuleConfidence => cs.reduce((a, b) =>
 const fromRegional = (p: CustomaryPayer): RulePayer => (p === "none" ? "seller" : p)
 const PAYER_SIDES: Record<RulePayer, EstimateSide[]> = { seller: ["seller"], buyer: ["buyer"], split: ["seller", "buyer"], each: ["seller", "buyer"], varies: ["seller", "buyer"] }
 const VARIES_WHY = "who pays varies by contract — the low end has the other side paying it; the base and high count it against this side"
+const VARIES_CUSTOM_WHY = "who pays varies by local custom — the regional convention puts the seller at half to all of it and the buyer at none to half; the contract decides"
 
 /** Each side's share of a whole-line amount under a payer custom (a half is rounded to the cent on the seller, the buyer takes the rest). */
 function shareOut(payer: RulePayer, a: MoneyRange): { seller: MoneyRange; buyer: MoneyRange } {
@@ -1190,6 +1191,15 @@ function shareOut(payer: RulePayer, a: MoneyRange): { seller: MoneyRange; buyer:
   }
   const v = { low: 0, base: a.base, high: a.high }
   return { seller: v, buyer: v }
+}
+/** The share when WHO PAYS comes from the regional convention, not a cited row. A "varies" custom takes the convention's own reviewed
+ *  widths (lib/offers/regional-closing-costs.ts sellerShareFactor / buyerShareFactor — the seller half to all, the buyer none to half),
+ *  so the two sides never double-claim or drop a cost between them; every other custom is shareOut. Wave 159, lane 159C, G159-06: the
+ *  seller and buyer breakdowns priced owner's title with these factors before they moved onto this engine — merged here first. */
+function shareOutByCustom(p: CustomaryPayer, a: MoneyRange): { seller: MoneyRange; buyer: MoneyRange } {
+  if (p !== "varies") return shareOut(fromRegional(p), a)
+  const part = (f: { low: number; high: number }): MoneyRange => ({ low: c2(a.low * f.low), base: c2((a.base * (f.low + f.high)) / 2), high: c2(a.high * f.high) })
+  return { seller: part(sellerShareFactor(p)), buyer: part(buyerShareFactor(p)) }
 }
 const ruleSource = (r: ClosingCostRule): EstimateSource => ({ name: r.label, citation: r.citation, url: r.url, retrievedOn: r.retrievedOn, effectiveDate: r.effectiveDate, jurisdiction: r.jurisdiction })
 const regionalSource = (conv: RegionalConventions): EstimateSource => ({ name: `${conv.stateName} regional default (the reviewed regional convention — not an industry standard)`, citation: REGIONAL_CONVENTION_CITATION, url: null, retrievedOn: null, effectiveDate: null, jurisdiction: `US-${conv.state}` })
@@ -1391,25 +1401,27 @@ export function estimateClosingCosts(input: ClosingCostEstimateInput): ClosingCo
       if (prem) {
         const amt = applyClosingCostFormula(prem.formula, price)
         const payer: RulePayer = payerRule?.payer ?? prem.payer ?? (conv ? fromRegional(conv.ownerTitlePayer) : "varies")
+        const byCustom = !payerRule?.payer && !prem.payer && !!conv
         const payerConf: RuleConfidence = payerRule?.payerConfidence ?? prem.payerConfidence ?? "low"
         if (amt == null) unavailable("ownerTitle", prem.label, payer, "Title premium not computable here for this amount — the title company's figure is needed", prem.caveats, ruleSource(prem), sideList(payer))
         else {
-          const sh = shareOut(payer, flat(amt))
+          const sh = byCustom && conv ? shareOutByCustom(conv.ownerTitlePayer, flat(amt)) : shareOut(payer, flat(amt))
           // Who pays the owner's policy is COUNTY CUSTOM, so both sheets print the line (the other side's reads "Paid by … by custom"),
           // and a low-confidence custom (sources conflict) carries a badge saying the agent confirms it.
           push(dropSeller({ key: "ownerTitle", label: "Owner's title insurance", category: "rate_dependent", tier: ruleTier(prem), confidence: minConf(prem.confidence, payerConf), payer,
             payerNote: payerRule?.payerBasis ?? prem.payerBasis ?? PAYER_WORDS[payer], seller: sh.seller, buyer: sh.buyer, source: ruleSource(prem),
-            badge: countyGap ? "County needed — who pays the owner's policy is county custom" : payerConf === "low" ? "Who pays needs confirming — sources conflict on this county's custom; the contract decides" : null, rangeWhy: payer === "varies" ? VARIES_WHY : null,
+            badge: countyGap ? "County needed — who pays the owner's policy is county custom" : payerConf === "low" ? "Who pays needs confirming — sources conflict on this county's custom; the contract decides" : null, rangeWhy: payer === "varies" ? (byCustom ? VARIES_CUSTOM_WHY : VARIES_WHY) : null,
             note: `${prem.label}. ${prem.caveats}${payerRule ? ` Payer: ${payerRule.caveats}` : ""}${regimeNote}`, sides: sideList("each") }))
         }
       } else if (conv) {
         // The payer: a county / state custom row when one exists (it outranks the regional convention), else the convention, labelled.
         const payer: RulePayer = payerRule?.payer ?? fromRegional(conv.ownerTitlePayer)
+        const byCustom = !payerRule?.payer
         const band: MoneyRange = { low: c2((price * conv.ownerTitleLowPct) / 100), base: c2((price * (conv.ownerTitleLowPct + conv.ownerTitleHighPct)) / 200), high: c2((price * conv.ownerTitleHighPct) / 100) }
-        const sh = shareOut(payer, band)
+        const sh = byCustom ? shareOutByCustom(conv.ownerTitlePayer, band) : shareOut(payer, band)
         push(dropSeller({ key: "ownerTitle", label: `Owner's title insurance (${conv.stateName} regional default)`, category: "rate_dependent", tier: "regional_default", confidence: "low", payer,
           payerNote: payerRule?.payerBasis ?? `the ${conv.stateName} regional convention (labelled)`, seller: sh.seller, buyer: sh.buyer, source: regionalSource(conv), badge: "No promulgated rate on file — the title company's quote is needed",
-          rangeWhy: `a regional band of ${conv.ownerTitleLowPct}% to ${conv.ownerTitleHighPct}% of the price${payer === "varies" ? `; ${VARIES_WHY}` : ""}`, note: `${conv.titleNote}${regimeNote}`, sides: sideList("each") }))
+          rangeWhy: `a regional band of ${conv.ownerTitleLowPct}% to ${conv.ownerTitleHighPct}% of the price${payer === "varies" ? `; ${byCustom ? VARIES_CUSTOM_WHY : VARIES_WHY}` : ""}`, note: `${conv.titleNote}${regimeNote}`, sides: sideList("each") }))
       } else unavailable("ownerTitle", "Owner's title insurance", "varies", "Property state needed", "Without the state no rule applies.", null, sideList("varies"))
     }
   }
@@ -1577,8 +1589,8 @@ export function estimateClosingCosts(input: ClosingCostEstimateInput): ClosingCo
   const payoffsKnown = Array.isArray(input.payoffs)
   const bal = input.recordedBalance && okAmt(input.recordedBalance.amount) && String(input.recordedBalance.source ?? "").trim() ? input.recordedBalance : null
   if (!payoffsKnown) unavailable("mortgagePayoff", "Mortgage payoff", "seller",
-    bal ? `Payoff statement needed — the recorded mortgage balance of ${estimateUsd(bal.amount)} (${bal.source}) is a balance, not a payoff, and is not used as one` : "Payoff statement needed — a payoff is never estimated from the loan amount, equity or a lien",
-    bal ? "A recorded balance leaves out the interest to the payoff date, fees and escrow, so it is shown for reference only. Request the payoff statement from each lender." : "Request the payoff statement from each lender.", null, ["seller"])
+    bal ? `Payoff statement needed — the mortgage amount on record, ${estimateUsd(bal.amount)} (${bal.source}), is not today's loan balance and never the payoff, and is not used as one` : "Payoff statement needed — a payoff is never estimated from the loan amount, equity or a lien",
+    bal ? "A mortgage amount on record can be the original principal; today's balance differs, and the payoff adds interest to the payoff date, fees and escrow — so it is shown for reference only. Only the servicer's payoff statement is the payoff: request it from each servicer." : "Request the payoff statement from each lender.", null, ["seller"])
   else if ((input.payoffs as ReadonlyArray<{ amount: number; source: string }>).length === 0) push({ key: "mortgagePayoff", label: "Mortgage payoff — none (owned free and clear)", category: "known_fixed", tier: "entered", confidence: "high", payer: "seller",
     payerNote: "the seller", seller: ZERO, buyer: ZERO, sides: ["seller"], source: null, badge: null, rangeWhy: null, note: "No lien to pay off, as stated." })
   else (input.payoffs as ReadonlyArray<{ amount: number; source: string }>).forEach((p, i, all) => {
@@ -1586,6 +1598,20 @@ export function estimateClosingCosts(input: ClosingCostEstimateInput): ClosingCo
     push({ key: "mortgagePayoff", label: all.length > 1 ? `Mortgage payoff (lien ${i + 1} of ${all.length})` : "Mortgage payoff", category: "known_fixed", tier: "document_on_file", confidence: "high", payer: "seller", payerNote: "the seller",
       seller: flat(p.amount), buyer: ZERO, sides: ["seller"], source: { name: p.source, citation: null, url: null, retrievedOn: null, effectiveDate: null, jurisdiction: null }, badge: null, rangeWhy: null, note: "From the payoff statement." })
   })
+
+  // ── STALE RULE TABLE → REFRESH, NOT CERTAINTY (owner 2026-12-07, G159-06) ──────────────────────────────────────────────────
+  // A line priced from a cited row read more than RULE_TABLE_REFRESH_DAYS before the estimate date keeps its figure for
+  // reference but drops to LOW confidence with "Refresh needed", so the side is NEEDS_AGENT_REVIEW — never a confident number.
+  if (asOfDay != null) {
+    for (const l of lines) {
+      if (l.tier !== "state_rule" && l.tier !== "county_rule" && l.tier !== "municipality_rule") continue
+      const readDay = dayOf(l.source?.retrievedOn)
+      if (readDay == null || asOfDay - readDay <= RULE_TABLE_REFRESH_DAYS) continue
+      const stale = `Refresh needed — this rule was read on ${l.source?.retrievedOn}, more than ${RULE_TABLE_REFRESH_DAYS} days before ${input.asOf}; confirm the current rate before relying on it`
+      l.confidence = "low"
+      l.badge = l.badge ? `${stale}. ${l.badge}` : stale
+    }
+  }
 
   // ── TOTALS, PROCEEDS, REVIEW ──────────────────────────────────────────────────────────────────────────────────────────────
   const short = (l: EstimatedCostLine) => ESTIMATE_SHORT_NAME[l.key] ?? l.label
@@ -1713,7 +1739,7 @@ export function estimatePanelRows(est: ClosingCostEstimate, side: EstimateSide):
       paidBy: PAYER_TEXT[l.payer],
       basis: `${TIER_TEXT[l.tier].charAt(0).toUpperCase()}${TIER_TEXT[l.tier].slice(1)}`,
       confidence: `${CONF_TEXT[l.confidence]} confidence`,
-      source: l.source ? [l.source.name, l.source.citation, l.source.retrievedOn ? `read ${l.source.retrievedOn}` : null, l.source.effectiveDate ? `effective ${l.source.effectiveDate}` : null].filter(Boolean).join(" — ") : "—",
+      source: estimateSourceText(l.source) || "—",
       badge: l.badge,
     }
   })
@@ -1733,6 +1759,21 @@ export function estimatePanelRows(est: ClosingCostEstimate, side: EstimateSide):
   }
 }
 
+/**
+ * PURE. A line's provenance in words — the rule's name, its citation, the date it was read and its effective date — the ONE spelling
+ * every surface prints beside an engine figure (estimatePanelRows here; the seller and buyer breakdowns in
+ * lib/offers/seller-closing-costs.ts and lib/offers/buyer-closing-costs.ts, which print this engine's lines since wave 159, G159-06).
+ * "" when the line has no source.
+ */
+export function estimateSourceText(src: EstimateSource | null): string {
+  return src ? [src.name, src.citation, src.retrievedOn ? `read ${src.retrievedOn}` : null, src.effectiveDate ? `effective ${src.effectiveDate}` : null].filter(Boolean).join(" — ") : ""
+}
+
+/** PURE. Today's calendar date (UTC, YYYY-MM-DD) — the estimate date a breakdown uses when its caller names none. */
+export function estimateDateToday(): string {
+  return new Date().toISOString().slice(0, 10)
+}
+
 // ── A PAYOFF IS TYPED FROM THE LENDER'S PAYOFF STATEMENT — OR IT IS NOT PROVIDED (wave 159, lane 159C, acceptance 61) ─────────
 // The one reader of a payoff a person typed. Blank, a word, or a negative is NOT PROVIDED (null) — never 0, never "fully paid off":
 // the sheet then says "Payoff statement needed" and every total is BEFORE the payoff. Only a typed 0 means "no mortgage".
@@ -1744,7 +1785,130 @@ export function payoffFigureFromInput(raw: unknown): number | null {
   if (!/^\d+(\.\d{1,2})?$/.test(t)) return null
   return Math.round(Number(t) * 100) / 100
 }
-/** PURE. The words beside a RECORDED / estimated mortgage balance — it is shown for reference and never used as the payoff. */
+/**
+ * PURE. The words beside a mortgage figure ON RECORD (a recorded mortgage's amount, a saved sheet's balance, an estimate) — shown
+ * for reference, never used as the payoff. Owner (2026-12-07, G159-06): a recorded mortgage principal is NOT today's loan balance
+ * and NEVER the payoff; only the servicer's payoff statement is a verified payoff.
+ */
 export function recordedBalanceLabel(amount: number): string {
-  return `Recorded mortgage balance ${estimateUsd(amount)} — a balance, not a payoff statement; it is not used as the payoff.`
+  return `Mortgage amount on record ${estimateUsd(amount)} — not today's loan balance and never the payoff; only the servicer's payoff statement is the payoff.`
+}
+
+// ── PROPERTY-TAX PRORATION — the ONE proration math (lane 144D's, wave 144), every convention an INPUT ─────────────────────
+// TOMBSTONE / MOVE (wave 159, lane 159C, G159-06 "the same engine"): this block stood in lib/offers/seller-closing-costs.ts. It moved
+// here, unchanged, so the seller closing-cost estimator can call THIS engine (estimateClosingCosts) without an import cycle;
+// seller-closing-costs.ts re-exports prorateTax and its types, so its importers (lib/transactions/tax-proration.ts) are unchanged.
+// What varies by jurisdiction — arrears or advance, the tax period's start, the day count, who owns the closing day — is a
+// required input supplied by the settlement agent's instruction or an approved jurisdiction rule; nothing is defaulted.
+export type TaxPaymentTiming = "arrears" | "advance"
+export type ProrationDayBasis = "actual_365" | "actual_actual" | "banker_360"
+export type ClosingDayOwner = "buyer" | "seller"
+
+export interface TaxProrationInput {
+  /** The tax bill for the WHOLE tax period, in dollars (the tax record / the title's figure). */
+  annualTax: number
+  /** The tax period's first day (YYYY-MM-DD). */
+  periodStart: string
+  timing: TaxPaymentTiming
+  /** YYYY-MM-DD — the closing date, inside the tax period. */
+  closeDate: string
+  closingDayOwner: ClosingDayOwner
+  dayBasis: ProrationDayBasis
+  /** Where the convention came from — the settlement agent's instruction, or the approved jurisdiction rule's citation. */
+  source: string
+}
+
+export type TaxProrationResult =
+  | {
+      ok: true
+      /** arrears → the seller credits the buyer; advance → the buyer reimburses the seller. */
+      direction: "seller_credits_buyer" | "buyer_reimburses_seller"
+      amount: number
+      sellerDays: number
+      totalDays: number
+      note: string
+    }
+  | { ok: false; pending: true; missing: string[] }
+
+const YMD_RE = /^(\d{4})-(\d{2})-(\d{2})$/
+
+function ymdParts(s: unknown): { y: number; m: number; d: number } | null {
+  if (typeof s !== "string") return null
+  const m = YMD_RE.exec(s.slice(0, 10))
+  if (!m) return null
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3])
+  const dim = [31, (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1]
+  return mo >= 1 && mo <= 12 && d >= 1 && d <= (dim ?? 0) ? { y, m: mo, d } : null
+}
+
+/** Whole days from a to b (b − a), on UTC calendar dates — no local-time drift. */
+const dayIndex = (p: { y: number; m: number; d: number }) => Math.round(Date.UTC(p.y, p.m - 1, p.d) / 86_400_000)
+
+/** 30/360 (US) day count from a to b. */
+function days360(a: { y: number; m: number; d: number }, b: { y: number; m: number; d: number }): number {
+  const d1 = Math.min(a.d, 30)
+  const d2 = b.d === 31 && d1 === 30 ? 30 : b.d
+  return (b.y - a.y) * 360 + (b.m - a.m) * 30 + (d2 - d1)
+}
+
+/**
+ * PURE — the property-tax proration for a deal, from the deal's own convention. Rounded to the cent once, at the end.
+ * The seller owns the days from the period start up to the closing (through the closing day when the seller owns it).
+ * Reached through estimateClosingCosts (at every day of a closing window) and estimateSellerClosingCosts({ taxProration }).
+ */
+export function prorateTax(input: Partial<TaxProrationInput> | null | undefined): TaxProrationResult {
+  const i = input ?? {}
+  const missing: string[] = []
+  const annualTax = Number(i.annualTax)
+  if (!(Number.isFinite(annualTax) && annualTax > 0)) missing.push("the tax bill for the period")
+  const start = ymdParts(i.periodStart)
+  if (!start) missing.push("the tax period's start date")
+  if (i.timing !== "arrears" && i.timing !== "advance") missing.push("whether the jurisdiction collects in arrears or in advance")
+  const close = ymdParts(i.closeDate)
+  if (!close) missing.push("the closing date")
+  if (i.closingDayOwner !== "buyer" && i.closingDayOwner !== "seller") missing.push("who owns the closing day")
+  if (i.dayBasis !== "actual_365" && i.dayBasis !== "actual_actual" && i.dayBasis !== "banker_360") missing.push("the day-count basis")
+  if (!String(i.source ?? "").trim()) missing.push("the source of the convention (the settlement agent's instruction or the approved jurisdiction rule)")
+  if (missing.length > 0 || !start || !close) return { ok: false, pending: true, missing }
+
+  const end = { y: start.y + 1, m: start.m, d: start.d }
+  const startIdx = dayIndex(start)
+  const endIdx = dayIndex(end) // exclusive: the next period's first day
+  const closeIdx = dayIndex(close)
+  if (closeIdx < startIdx || closeIdx >= endIdx) return { ok: false, pending: true, missing: ["a closing date inside the stated tax period"] }
+
+  // The seller's last owned day: the day before closing when the buyer owns the closing day, else the closing day itself.
+  const sellerLastIdx = i.closingDayOwner === "buyer" ? closeIdx - 1 : closeIdx
+  let sellerDays: number
+  let totalDays: number
+  if (i.dayBasis === "banker_360") {
+    totalDays = 360
+    const lastDate = new Date((sellerLastIdx + 1) * 86_400_000) // the day AFTER the seller's last day = the count's end
+    const after = { y: lastDate.getUTCFullYear(), m: lastDate.getUTCMonth() + 1, d: lastDate.getUTCDate() }
+    sellerDays = Math.max(0, Math.min(360, days360(start, after)))
+  } else {
+    totalDays = i.dayBasis === "actual_365" ? 365 : endIdx - startIdx
+    sellerDays = Math.max(0, Math.min(totalDays, sellerLastIdx - startIdx + 1))
+  }
+  const cents = (n: number) => Math.round(n * 100) / 100
+  if (i.timing === "arrears") {
+    const amount = cents((annualTax * sellerDays) / totalDays)
+    return {
+      ok: true,
+      direction: "seller_credits_buyer",
+      amount,
+      sellerDays,
+      totalDays,
+      note: `taxes are paid in arrears here, so the seller credits the buyer for the seller's ${sellerDays} of ${totalDays} days of the $${annualTax.toLocaleString("en-US")} bill (${i.dayBasis}; the ${i.closingDayOwner} owns the closing day) — ${String(i.source).trim()}`,
+    }
+  }
+  const amount = cents((annualTax * (totalDays - sellerDays)) / totalDays)
+  return {
+    ok: true,
+    direction: "buyer_reimburses_seller",
+    amount,
+    sellerDays,
+    totalDays,
+    note: `taxes are paid in advance here, so the buyer reimburses the seller for the buyer's ${totalDays - sellerDays} of ${totalDays} days of the $${annualTax.toLocaleString("en-US")} bill the seller prepaid (${i.dayBasis}; the ${i.closingDayOwner} owns the closing day) — ${String(i.source).trim()}`,
+  }
 }

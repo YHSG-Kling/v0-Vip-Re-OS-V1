@@ -913,6 +913,14 @@ export const RECORDING_PAGE_ASSUMPTION = Object.freeze({
 /** With no contract and no dates entered, the closing window the date-dependent lines span — an ASSUMPTION, always printed. */
 export const ASSUMED_CLOSING_WINDOW_DAYS = Object.freeze({ from: 30, to: 60 })
 
+/**
+ * A rule row older than this (days between its read date and the estimate date) is STALE: the estimate does not give a
+ * confident number from it — the line drops to low confidence with "Refresh needed", and the side is NEEDS_AGENT_REVIEW
+ * (owner, 2026-12-07, G159-06: "stale fee tables trigger refresh rather than false certainty"). A POLICY, not a rate: one
+ * year, because state and county rates change at most yearly by statute or ordinance and every row here names its read date.
+ */
+export const RULE_TABLE_REFRESH_DAYS = 365
+
 /** PURE. "Miami-Dade County" / "Dade" / "santa rosa" → "MIAMI-DADE" / "MIAMI-DADE" / "SANTA-ROSA"; blank → null. Never from a ZIP. */
 export function jurisdictionPart(raw: string | null | undefined): string | null {
   const t = String(raw ?? "").trim().toUpperCase().replace(/\b(COUNTY|PARISH|CITY OF|CITY|TOWNSHIP|BOROUGH)\b/g, " ").replace(/[^A-Z0-9]+/g, "-").replace(/^-+|-+$/g, "")

@@ -54,7 +54,9 @@ export function commandCenterRoleShape(input: {
   return "brokerage"
 }
 
-export function commandCenterRoleShapeLabel(shape: CommandCenterRoleShape): string {
+// Module-private (wave 159, 159C, orphan-export category C): nothing outside this panel names it, so it is not exported; the
+// panel's role chip below prints through it.
+function commandCenterRoleShapeLabel(shape: CommandCenterRoleShape): string {
   return ROLE_SHAPE[shape].label
 }
 
@@ -184,7 +186,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
           <p className="mt-1 max-w-3xl text-sm text-muted-foreground" role="status">{headline}</p>
         </div>
         <p className="inline-flex min-h-touch items-center gap-2 rounded-full border border-border bg-card px-3 text-sm text-foreground shadow-panel">
-          <span className="font-semibold">{role.label}</span>
+          <span className="font-semibold">{commandCenterRoleShapeLabel(shape)}</span>
           <span aria-hidden="true" className="text-muted-foreground">·</span>
           <span className="text-muted-foreground">{scopeLabel}</span>
         </p>

@@ -84,9 +84,13 @@ function estimateLayer() {
   const est = estimateBuyerClosingCosts({ purchasePrice: 500_000, loanAmount: 400_000, sellerCredit: 5_000, interestRatePct: 6.5, loanSourceNote: "per your lender's loan terms on file (Acme)", state: "TX" })
   check("state resolves: regionState=TX, regionLabel names Texas conventions",
     est.regionState === "TX" && est.regionLabel === "regional estimate — Texas conventions")
-  check("every regional line carries the sourceLabel 'regional estimate — Texas conventions'",
-    est.lines.filter((l) => l.source === "regional_estimate").length >= 3
-    && est.lines.filter((l) => l.source === "regional_estimate").every((l) => l.sourceLabel === "regional estimate — Texas conventions"))
+  // RESTATED (wave 159, lane 159C, G159-06 "the same engine"): the buyer breakdown prints THE ONE ENGINE's buyer share — a cited rule
+  // where one exists (Texas' promulgated owner's premium), the regional convention where none does — at the same strength.
+  check("every regional line carries the sourceLabel 'regional estimate — Texas conventions', every cited line its citation and read date (≥ 3 such lines, ≥ 1 of each)",
+    est.lines.filter((l) => l.source === "regional_estimate" || l.source === "cited_rule").length >= 3
+    && est.lines.some((l) => l.source === "regional_estimate") && est.lines.some((l) => l.source === "cited_rule")
+    && est.lines.filter((l) => l.source === "regional_estimate").every((l) => l.sourceLabel === "regional estimate — Texas conventions")
+    && est.lines.filter((l) => l.source === "cited_rule").every((l) => /read \d{4}-\d{2}-\d{2}/.test(l.sourceLabel ?? "")))
   // RESTATED (wave 156, lane 156H, round 4): lender fees used to be a 0.5%–1%-of-the-loan band LABELED with the lender's name —
   // a band wearing the record's provenance. They are now PENDING the lender's Loan Estimate; the real rate still prices interest.
   check("LENDER-FACT PRECEDENCE: prepaid interest rides the real rate on record; lender fees are PENDING the Loan Estimate (no band wears the lender's name)",
@@ -106,8 +110,13 @@ function estimateLayer() {
   // Delaware split transfer tax actually lands on the buyer side.
   const de = estimateBuyerClosingCosts({ purchasePrice: 400_000, loanAmount: 300_000, sellerCredit: 0, state: "Delaware" })
   const deTransfer = de.lines.find((l) => l.label === "Recording & transfer charges")!
-  check("DE (full name input): buyer's half of the 4% transfer tax ≈ $8k lands in the line",
-    de.regionState === "DE" && deTransfer.low >= 8000 && deTransfer.high >= 8000 && /split 50\/50/.test(deTransfer.note ?? ""))
+  // RESTATED (wave 159, lane 159C, G159-06): 30 Del. C. § 5402 — the STATE's 2.5% split half each lands in the line (400,000 × 2.5% ÷ 2 =
+  // $5,000, plus the $100–$300 recording band = $5,100–$5,300); the county / town 1.5% needs the town, so it is its own PENDING line and
+  // the summed line says it is BEFORE it — never folded into a guessed 4%.
+  check("DE (full name input): buyer's half of the 2.5% STATE transfer tax ($5,000) lands in the line; the county / town share is PENDING and named",
+    de.regionState === "DE" && deTransfer.low === 5_100 && deTransfer.high === 5_300 && /split 50\/50/.test(deTransfer.note ?? "")
+    && /BEFORE Delaware county \/ town realty transfer tax/.test(deTransfer.note ?? "")
+    && de.lines.some((l) => /county \/ town realty transfer tax/.test(l.label) && l.pending === true))
 
   // Attorney-state settlement line renames itself honestly.
   const ma = estimateBuyerClosingCosts({ purchasePrice: 600_000, loanAmount: 480_000, sellerCredit: 0, state: "MA" })
@@ -170,7 +179,8 @@ function aiBoundsLayer() {
 
   const lenderLine = est.lines.find((l) => l.label.startsWith("Prepaid interest"))!
   const refusals = applyAiRefinements(est.lines, [
-    { label: "Prepaid interest (~15 days)", low: 1, high: 2, reason: "trust me" },
+    // RESTATED (wave 159, 159C): the line's name is the engine's now — closing date to month end (it was a flat "~15 days").
+    { label: "Prepaid interest (closing date to month end)", low: 1, high: 2, reason: "trust me" },
     { label: "Settlement / escrow fee", reason: "   " },
     { label: "Nonexistent line", reason: "x" },
   ], conv)
