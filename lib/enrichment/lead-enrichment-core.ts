@@ -21,7 +21,7 @@
 //      pipeline. THE ONLY LIVE DOOR. It emits RAW_RECORD_PROMOTED, so the kernel
 //      event bus covers it (lib/kernel/event-reactor.ts, D-septies) exactly as
 //      CONTACT_CREATED covers the contact side.
-//   2. lib/kernel/crm.ts:431  createLeadOnlyRecordForAcquisitionSource — emits
+//   2. lib/kernel/crm.ts:556  createLeadOnlyRecordForAcquisitionSource — emits
 //      nothing. Hooked DIRECTLY.
 //   3. lib/lead-promotion/lead-promoter.ts:82  promoteRawRecordToLead — emits
 //      nothing. Hooked DIRECTLY.

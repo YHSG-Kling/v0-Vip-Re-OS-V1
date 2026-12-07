@@ -57,7 +57,7 @@ const RETIRED: Retired[] = [
   { file: "app/actions/listings.ts", name: "createListing", survivor: "app/actions/listings-kernel.ts:139", survivorName: "createListingWithSellerContact", caller: "app/components/form-wizard/FormWizard.tsx" },
   { file: "app/actions/orchestrator.ts", name: "emitEvent", survivor: "lib/orchestrator/internal.ts:372", survivorName: "emitEventFromCron", caller: "app/actions/listing-media.ts" },
   { file: "app/actions/ai-generate.ts", name: "generateAIText", survivor: "lib/ai/generate.ts:64", survivorName: "generateAIText", caller: "app/actions/neighborhood-reports.ts" },
-  { file: "app/actions/ai-generate.ts", name: "generateChatResponse", survivor: "app/api/internal/ai-chat/route.ts:381", survivorName: "POST", caller: "app/components/shared/internal-ai-assistant.tsx", callerNeedle: "/api/internal/ai-chat" },
+  { file: "app/actions/ai-generate.ts", name: "generateChatResponse", survivor: "app/api/internal/ai-chat/route.ts:392", survivorName: "POST", caller: "app/components/shared/internal-ai-assistant.tsx", callerNeedle: "/api/internal/ai-chat" },
   { file: "app/actions/workflows.ts", name: "sendMessage", survivor: "app/actions/ai-communication-hub.ts:54", survivorName: "sendMessage", caller: "app/dashboard/communications/communications-os-client.tsx" },
   // Wave 157 (lane 157O.3, owner D25 / W157-40): retired onto the appointment survivor after the parity probe read AT PARITY.
   { file: "app/actions/listing-lifecycle.ts", name: "scheduleListingAppointment", survivor: "app/actions/ai-calendar-management.ts:97", survivorName: "createAppointment", caller: "app/crm/components/listing-consultation-scheduler.tsx" },

@@ -345,12 +345,12 @@ export async function addGHLContactNote(contactId: string, note: string, credent
 //
 // `getGHLContactNotes(contactId)` — DELETED.
 // SURVIVOR: the `contact_notes` table is the OS's store of record for notes —
-// app/actions/contacts.ts:374 is the canonical writer (its own header says so)
+// app/actions/contacts.ts:595 is the canonical writer (its own header says so)
 // and app/crm/page.tsx:605 reads it for the contact timeline
 // (app/actions/crm.ts:221 reads it too).
 //
 // `addGHLContactNote` above stays because it MIRRORS an OS note outward
-// (wave 157: app/actions/contacts.ts:559 addContactNote writes locally, then lib/crm/sync.ts:487 syncContactNoteToCRM mirrors it on
+// (wave 157: app/actions/contacts.ts:595 addContactNote writes locally, then lib/crm/sync.ts:487 syncContactNoteToCRM mirrors it on
 // the tenant's own credential — the communications.ts namesake that used to do both is retired). Reading notes
 // back the other way would make GHL an authority over a table the OS owns, and
 // no surface asked for it. Nothing needed merging — the read that exists reads

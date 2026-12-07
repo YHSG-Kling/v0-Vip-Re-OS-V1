@@ -1374,6 +1374,8 @@ export interface ChainLink {
   detail?: Record<string, unknown> | null
   /** 102D — which policy permitted: `policy_key@version` (LAW 5). */
   policyRef?: string | null
+  /** WAVE 159 (lane 159A0): the row's WHY in the actor's own words (reason_detail) — a compliance correction's written reason. */
+  reasonDetail?: string | null
   /** WAVE 153 (153H, directive H3): which of decided / attempted / provider_accepted / completed this row proves. */
   phase?: ActionPhase
   /** WAVE 153 (153H): the governance verb (ALLOW / DENY / REWRITE / HOLD / DELEGATE / RESCHEDULE / ESCALATE / CANCEL) the row reads as. */
@@ -1412,7 +1414,7 @@ export function assembleCausalChain(events: ChainEvent[], actions: ChainAction[]
     ...actions.map((a): ChainLink => ({
       kind: "action", id: a.id, at: a.created_at, name: a.action,
       causationId: a.causation_id ?? null, correlationId: a.correlation_id ?? null,
-      status: a.status, reasonCode: a.reason_code, outcome: a.outcome ?? null,
+      status: a.status, reasonCode: a.reason_code, reasonDetail: a.reason_detail ?? null, outcome: a.outcome ?? null,
       settledAt: a.settled_at ?? null, error: a.error ?? null,
       actor: a.actor_manager_key ?? a.actor_agent_id ?? a.actor_user_id ?? null,
       costUsd: a.cost_usd == null ? null : Number(a.cost_usd), riskClass: a.risk_class ?? null,

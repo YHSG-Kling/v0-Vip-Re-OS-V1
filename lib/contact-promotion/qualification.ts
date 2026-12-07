@@ -20,8 +20,8 @@
  * Three separate CREATE paths accept a caller-supplied status and write it
  * straight to `contacts.status`:
  *
- *   lib/kernel/crm.ts:326                           direct intake + CRM manual add
- *   lib/kernel/crm.ts:285                           the same path's dedup-MERGE branch
+ *   lib/kernel/crm.ts:361                           direct intake + CRM manual add
+ *   lib/kernel/crm.ts:202                           the dedup-MERGE command (intake no longer reaches it)
  *   lib/services/contact-management.service.ts:143  the CRM manual-add service
  *   lib/application/lead-application-service.ts:448 the CSV/bulk import row
  *
@@ -64,7 +64,7 @@ export const QUALIFIED_CONTACT_STATUS = "qualified"
  * (scripts/strip-comments.ts, §2) 2026-08-31:
  *
  *   'new'       DEFAULT; app/actions/seller-open-house.ts:770,
- *               app/api/open-house/attend/route.ts:94, lib/kernel/crm.ts:326,
+ *               app/api/open-house/attend/route.ts:94, lib/kernel/crm.ts:361,
  *               lib/application/lead-application-service.ts:437 (import fallback),
  *               lib/kernel/lead-magnets.ts:439 (was 'lead' — merged, see below)
  *   'contacted' CRM manual-add dialog (app/crm/page.tsx) via the crm.ts create
@@ -205,7 +205,7 @@ export function canonicalContactStatus(raw: string | null | undefined): ContactS
  * than trust it:
  *
  *   'new'       the column DEFAULT, plus app/actions/seller-open-house.ts:770,
- *               app/api/open-house/attend/route.ts:94, lib/kernel/crm.ts:326,
+ *               app/api/open-house/attend/route.ts:94, lib/kernel/crm.ts:361,
  *               lib/application/lead-application-service.ts:437 (import fallback),
  *               and lib/kernel/lead-magnets.ts:439 (wrote 'lead' until 2026-08-31;
  *               merged onto 'new' — a lead-magnet capture is a NEW contact, and
