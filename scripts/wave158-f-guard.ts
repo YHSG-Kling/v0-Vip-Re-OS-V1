@@ -56,6 +56,9 @@ const O_SIGNED = id(), O_NONE = id()
 const TX1 = id()
 // follow-up: a listing whose EXECUTED agreement states a TOTAL rate (it carries the buyer-broker share) and a deal on it.
 const L_TOTAL = id(), TX2 = id(), CMA_ROW = id()
+// WAVE 159 (159D, R2E census): the draft listing's seller contact — saveNetSheet now derives the contact from the listing and
+// refuses one that is not its seller, and admits only the listing's agent (or a seat with reach).
+const C_SELL = id()
 
 // ── seams (installed BEFORE any product module loads) ────────────────────────────────────────────────────────────────────
 const G = globalThis as any
@@ -142,7 +145,7 @@ function world(): MemClient {
     brokerages: [{ id: B1, state: "FL" }, { id: B2, state: "TX" }],
     listings: [
       { id: L_SIGNED, brokerage_id: B1, state: "FL", commission_rate: 6 },
-      { id: L_DRAFT, brokerage_id: B1, state: "FL", commission_rate: 6 },
+      { id: L_DRAFT, brokerage_id: B1, state: "FL", commission_rate: 6, agent_id: A_AGENT, seller_contact_id: C_SELL },
       { id: L_NONE, brokerage_id: B1, state: "TX", commission_rate: null },
       { id: L_TOTAL, brokerage_id: B1, state: "FL", commission_rate: null },
     ],
@@ -153,7 +156,7 @@ function world(): MemClient {
       { id: id(), brokerage_id: B1, listing_id: L_TOTAL, listing_commission_rate: null, buyer_commission_rate: null, total_commission_rate: 5, commission_is_flat_fee: false, commission_flat_amount: null, fully_executed_at: EXECUTED, created_at: EXECUTED },
     ],
     cma_reports: [{ id: CMA_ROW, brokerage_id: B1, listing_id: L_DRAFT, recommended_price: CMA.mid, price_range_low: CMA.low, price_range_high: CMA.high, created_at: EXECUTED }],
-    net_sheet_calculations: [], activities: [],
+    net_sheet_calculations: [], activities: [], contacts: [{ id: C_SELL, brokerage_id: B1 }],
     offers: [
       { id: O_SIGNED, brokerage_id: B1, listing_id: L_SIGNED, offer_price: 500000, status: "pending" },
       { id: O_NONE, brokerage_id: B1, listing_id: L_NONE, offer_price: 500000, status: "pending" },
@@ -438,7 +441,7 @@ async function main() {
   // DRIVEN: the saved sheet (app/actions/seller-cma.ts saveNetSheet) — no quote, no payoff, a CMA on file.
   const SC = await tryLoad("app/actions/seller-cma.ts")
   fresh(U_AGENT)
-  const saved = await drive(() => SC.saveNetSheet({ listingId: L_DRAFT, contactId: id(), salePrice: 600000, listingCommissionRate: 3 }))
+  const saved = await drive(() => SC.saveNetSheet({ listingId: L_DRAFT, contactId: C_SELL, salePrice: 600000, listingCommissionRate: 3 }))
   const row = (G.__F.mem?.tables?.net_sheet_calculations ?? [])[0]
   check("FU4 DOOR — saving a sheet with no closing quote and no payoff stores both as NULL (not 0), and the total's label says BEFORE mortgage payoff",
     saved.r?.success === true && !!row && row.closing_costs === null && row.mortgage_payoff_amount === null && /BEFORE[^"]*mortgage payoff/.test(text(row.scenarios)), saved.r ?? saved.threw)

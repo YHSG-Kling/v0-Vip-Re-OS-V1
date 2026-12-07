@@ -1058,14 +1058,40 @@ async function main() {
     check("A0B-21h NEG (canary 31) — a colleague, the tenant owner and tenant B's owner cannot revoke agent A1's brief: refused in the same words as a missing brief, nothing written, the brief still open",
       Object.values(notMine).every((v) => refused(v)) && writesOnBriefs() === w0 && !(row("generated_documents", brief?.id ?? "")?.metadata as any)?.revoked_at,
       Object.fromEntries(Object.entries(notMine).map(([k, v]) => [k, (v.r as any)?.error ?? v.threw])))
+    // LAW 5 evidence (follow-up): the revoke runs under withActionLedger. A refused attempt did nothing, so no row claims it.
+    const REVOKE_ACTION = "document.week_review_link.revoke"
+    const revokeRows = (docId?: string) => T("agent_action_ledger").filter((l) => l.action === REVOKE_ACTION && (!docId || l.subject_id === docId))
+    check("A0B-21s NEG (evidence) — the three refused revokes (colleague, tenant owner, tenant B's owner) leave NO ledger row claiming a revoke",
+      revokeRows().length === 0, revokeRows())
     const mine = await as(U_AGA1, () => NA.revokeWeekReviewAudioLinkAction(href))
     const revokedAt = (row("generated_documents", brief?.id ?? "")?.metadata as any)?.revoked_at
     signs.length = 0
     const afterRevoke = await open(U_AGA1, issued + HOUR)
     check("A0B-21i POS + NEG (canary 31) — the recipient revokes it (one counted write), and one hour into the 48 the door already refuses: 404, no link minted",
       (mine.r as any)?.success === true && writesOnBriefs() === w0 + 1 && !!revokedAt && afterRevoke?.status === 404 && signs.length === 0, { mine: mine.r ?? mine.threw, revokedAt, afterRevoke, signs })
+    // The recipient's revoke left ONE ledger row: who (the session's own human, no acting-as), which brief (the document id —
+    // never the URL or its token), which rule (OC-9), what happened (executed / revoked), claimed once per brief.
+    const lr = revokeRows(brief?.id ?? "")
+    const l0 = (lr[0] ?? {}) as Row
+    const det = (l0.detail ?? {}) as Record<string, unknown>
+    const l0Snap = JSON.stringify(l0)
+    const leakText = JSON.stringify(revokeRows())
+    const briefPath = SD.parseDocumentRef(href)?.path ?? "\u0000"
+    check("A0B-21t POS (evidence) — the recipient's revoke leaves exactly ONE ledger row: actor = the session's human (user, agent A1), subject = the brief's document id, rule = the recipient revokes their own link (OC-9), outcome executed / revoked; the row carries no URL, path or token",
+      revokeRows().length === 1 && lr.length === 1 && l0.brokerage_id === BA && l0.actor_type === "user" && l0.actor_user_id === U_AGA1 && l0.actor_agent_id === AGA1
+        && l0.subject_type === "generated_document" && l0.subject_id === brief?.id && (l0.subject_ref ?? null) === null
+        && l0.status === "executed" && l0.outcome === "revoked" && l0.reason_code === "HUMAN_REQUESTED"
+        && /OC-9/.test(String(det.permitted_by ?? "")) && det.session_user_id === U_AGA1 && det.acting_as === false && det.document_id === brief?.id
+        && !!l0.idempotency_key && String(l0.idempotency_key).includes(String(brief?.id ?? "?"))
+        && !leakText.includes(briefPath) && !/docref|\/api\/documents\/open|week-review\//.test(leakText),
+      { rows: revokeRows() })
     const again = await as(U_AGA1, () => NA.revokeWeekReviewAudioLinkAction(href))
     check("A0B-21j — revoking again is idempotent (success, no second write)", (again.r as any)?.success === true && writesOnBriefs() === w0 + 1, again.r ?? again.threw)
+    const lr2 = revokeRows()
+    check("A0B-21u (evidence) — the second revoke REPLAYS the claimed row: still ONE ledger row, unchanged (executed / revoked, one attempt), and the brief's revoked_at did not move",
+      lr2.length === 1 && !!l0.id && JSON.stringify(lr2[0]) === l0Snap && lr2[0].status === "executed" && lr2[0].outcome === "revoked"
+        && (row("generated_documents", brief?.id ?? "")?.metadata as any)?.revoked_at === revokedAt,
+      { rows: lr2, revokedAt: (row("generated_documents", brief?.id ?? "")?.metadata as any)?.revoked_at })
     // ═══ R-12 (independent review, HYPOTHESIS — driven): a revoked brief must never come back, for another 48 hours or ever ═══
     // REPLACED A0B-21k. It asserted that re-registering the same week's object RE-ISSUES the same row with a fresh window, and it
     // did so right after the recipient had REVOKED that row — so it pinned the defect R-12 names (the UPDATE wrote
@@ -1224,6 +1250,50 @@ async function main() {
       regBody.length > 0 && !UPDATE.test(regBody) && !UPSERT_ON.test(wr)
         && UPDATE.test(`await svc.from("generated_documents").update({ metadata }).eq("id", prior.id)`) && UPSERT_ON.test(`uploadBufferToBucket({ upsert: true })`),
       { hasUpdate: /\.update\(/.test(regBody), upsertTrue: /upsert:\s*true/.test(wr) })
+
+    // ── The revoke's evidence when a staff member acts as the recipient, and when the ledger refuses (CLAUDE.md §1 law 5) ──
+    const briefFixture = (gid: string, tok: string) => {
+      const ref = SD.toDocumentRef("documents", `week-review/${BA}/${AGA1}-W-${tok}.mp3`)
+      tb.generated_documents.push({ id: gid, brokerage_id: BA, agent_id: AGA1, document_type: SD.WEEK_REVIEW_AUDIO_DOCUMENT_TYPE, blob_url: ref,
+        created_at: new Date(rerunAt).toISOString(), metadata: { source: "week_in_review", issued_at: new Date(rerunAt).toISOString(), revoked_at: null }, transaction_id: null, contact_id: null })
+      return SD.documentOpenHref(ref)
+    }
+    const GD_ACT = id("4", 163), hrefAct = briefFixture(GD_ACT, "b".repeat(32))
+    const act = (await as(null, () => WR.revokeWeekReviewAudioLink(svc(), { userId: U_AGA1, actorUserId: U_STAFF, brokerageId: BA }, hrefAct, new Date(rerunAt + HOUR)))).r as any
+    const la = revokeRows(GD_ACT)
+    const ad = (la[0]?.detail ?? {}) as Record<string, unknown>
+    signs.length = 0
+    const actOpen = await open(U_AGA1, rerunAt + 2 * HOUR, BA, undefined, hrefAct)
+    check("A0B-21v POS (evidence, acting-as) — a staff member acting as the recipient revokes: the ledger row's actor is the REAL staff member (no agent id), with the session user and acting_as in detail; the brief records the staff member as revoked_by; the link is dead (404)",
+      act?.ok === true && act?.ledgered === true && la.length === 1 && la[0].actor_user_id === U_STAFF && (la[0].actor_agent_id ?? null) === null
+        && ad.session_user_id === U_AGA1 && ad.acting_as === true && la[0].status === "executed" && la[0].outcome === "revoked"
+        && (row("generated_documents", GD_ACT)?.metadata as any)?.revoked_by === U_STAFF && actOpen?.status === 404 && signs.length === 0,
+      { act, rows: la, meta: row("generated_documents", GD_ACT)?.metadata, actOpen: actOpen?.status })
+
+    // DECIDED: a ledger that refuses does NOT keep the link alive. The revoke only removes access to the requester's own brief and
+    // is idempotent (re-read; an already-revoked brief is left as it is; R-12 made revocation terminal), so it is applied and
+    // reported done, and the missing ledger row is said on the brief itself (who, when, which rule, why the ledger has no row).
+    const GD_LR = id("4", 164), hrefLr = briefFixture(GD_LR, "c".repeat(32))
+    B.refuse = "agent_action_ledger"
+    const lrRes = await as(U_AGA1, () => NA.revokeWeekReviewAudioLinkAction(hrefLr))
+    B.refuse = null
+    const lrMeta = { ...((row("generated_documents", GD_LR)?.metadata ?? {}) as Record<string, unknown>) }
+    signs.length = 0
+    const lrOpen = await open(U_AGA1, rerunAt + 2 * HOUR, BA, undefined, hrefLr)
+    check("A0B-21w (ledger refused — the revoke still happens) — the recipient's revoke is applied and reported done; no ledger row is claimed; the brief itself records who revoked, the rule (OC-9) and that the ledger did not record it; the link is dead (404, no link minted)",
+      (lrRes.r as any)?.success === true && revokeRows(GD_LR).length === 0 && !!lrMeta.revoked_at && lrMeta.revoked_by === U_AGA1 && /OC-9/.test(String(lrMeta.revoked_rule ?? ""))
+        && /ledger did not record/.test(String(lrMeta.revoke_unledgered ?? "")) && lrOpen?.status === 404 && signs.length === 0,
+      { r: lrRes.r ?? lrRes.threw, meta: lrMeta, rows: revokeRows(GD_LR), lrOpen: lrOpen?.status })
+    // Idempotent and safe to keep: once the ledger answers, a retry claims the row, finds the brief already revoked, writes nothing
+    // to the brief and settles the row skipped / already_revoked — the evidence catches up, the brief is unchanged.
+    const w1 = writesOnBriefs()
+    const lrAgain = await as(U_AGA1, () => NA.revokeWeekReviewAudioLinkAction(hrefLr))
+    const lrRows = revokeRows(GD_LR)
+    check("A0B-21w2 (the ledger answers again) — the retry claims ONE row and settles it skipped / already_revoked; the brief is not written again (its record is unchanged)",
+      (lrAgain.r as any)?.success === true && lrRows.length === 1 && lrRows[0].status === "skipped" && lrRows[0].outcome === "already_revoked"
+        && writesOnBriefs() === w1 && JSON.stringify(row("generated_documents", GD_LR)?.metadata) === JSON.stringify(lrMeta),
+      { r: lrAgain.r ?? lrAgain.threw, rows: lrRows, meta: row("generated_documents", GD_LR)?.metadata })
+    tb.generated_documents = tb.generated_documents.filter((g) => g.id !== GD_ACT && g.id !== GD_LR)
   }
 
   // ═══ A0B-25 — OC-17: each new lead is auto-enriched once, tenant-scoped, under the spend ceiling (owner canary 20) ═════════

@@ -42,6 +42,7 @@ import { CONTACT_STATUSES, canonicalContactStatus } from "@/lib/contact-promotio
 import type { ComplianceGate } from "@/lib/voice/tool-registry"
 import type { AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
 import type { DealDecisionConfirmation, DealDecisionHoldSubject } from "@/lib/voice/deal-decision"
+import { storedImpact } from "@/lib/finance/commission-leak-policy"
 
 export const runtime = "nodejs"
 
@@ -2575,15 +2576,19 @@ async function getMorningBriefing(
   const lines = top.map((item, i) => {
     const lead = top.length > 1 ? `${i + 1}. ` : ""
     const detail = item.detail ? ` — ${item.detail}` : ""
+    // The figure is spoken WITH its basis ("based on your 4 closed deals"); an item with no figure says so.
     const impact = item.impactDollars && item.impactDollars > 0
-      ? ` Worth roughly $${Math.round(item.impactDollars).toLocaleString()}.`
-      : ""
+      ? ` Worth roughly $${Math.round(item.impactDollars).toLocaleString()}${item.impactNote ? `, ${item.impactNote}` : ""}.`
+      : item.impactNote ? ` ${item.impactNote}.` : ""
     return `${lead}${item.title}${detail}.${impact}`
   })
 
-  const totalImpactSentence = queue.totalImpactSum > 1000
+  const unestimated = queue.unestimatedCount ?? 0
+  const totalImpactSentence = (queue.totalImpactSum > 1000
     ? ` Total potential impact on the full queue is around $${Math.round(queue.totalImpactSum).toLocaleString()}.`
-    : ""
+    : "") + (unestimated > 0
+    ? ` ${unestimated === 1 ? "One item has" : `${unestimated} items have`} no impact estimate — no commission recorded${queue.totalImpactSum > 1000 ? ", so the total leaves them out" : ""}.`
+    : "")
 
   const spoken_summary = `${opener} ${lines.join(" ")}${totalImpactSentence} Which one do you want to start with?`
 
@@ -2599,10 +2604,12 @@ async function getMorningBriefing(
       transaction_id: t.transactionId,
       listing_id:    t.listingId,
       impact_dollars: t.impactDollars,
+      impact_note:   t.impactNote ?? null,
       priority:      t.priority,
       resolve_href:  t.resolveHref,
     })),
     total_impact_sum: queue.totalImpactSum,
+    unestimated_count: queue.unestimatedCount ?? 0,
     count_by_source:  queue.countBySource,
     spoken_summary,
   }
@@ -3035,13 +3042,19 @@ async function getIncomeTruth(
       ? `You're at $${ytd.toLocaleString()} GCI year-to-date, projecting $${projected.toLocaleString()} against a $${goal.toLocaleString()} goal — a $${gap.toLocaleString()} gap.`
       : `You're at $${ytd.toLocaleString()} GCI year-to-date and projecting $${projected.toLocaleString()} — on pace for your $${(goal ?? 0).toLocaleString()} goal.`
 
-  const top = ((actions ?? []) as Array<{ action_title: string; estimated_gci_impact_cents: number | null }>).slice(0, 3)
+  // Every action's money through the ONE reader (lib/finance/commission-leak-policy.ts storedImpact): a figure is
+  // spoken with its basis, a missing one as "Impact not estimated — no commission recorded", never as $0.
+  type ActionRow = { action_rank: number | null; action_title: string | null; action_description: string | null; estimated_gci_impact_cents: number | null; priority_score: number | null; status: string | null }
+  const readable = ((actions ?? []) as ActionRow[]).map((a) => {
+    const impact = storedImpact(a.estimated_gci_impact_cents, a.action_description)
+    return { ...a, action_description: impact.description, estimated_gci_impact_cents: impact.dollars != null ? a.estimated_gci_impact_cents : null, impact: impact.words }
+  })
+  const top = readable.slice(0, 3)
   const actionLine = top.length === 0
     ? " No open recommended actions this week."
-    : ` This week's top ${top.length === 1 ? "action" : "actions"}: ${top.map((a, i) => {
-        const impact = dollars(a.estimated_gci_impact_cents)
-        return `${top.length > 1 ? `${i + 1}. ` : ""}${a.action_title}${impact ? ` (worth about $${impact.toLocaleString()})` : ""}`
-      }).join(". ")}.`
+    : ` This week's top ${top.length === 1 ? "action" : "actions"}: ${top.map((a, i) =>
+        `${top.length > 1 ? `${i + 1}. ` : ""}${a.action_title} (${a.impact})`,
+      ).join(". ")}.`
 
   return {
     success: true,
@@ -3053,7 +3066,8 @@ async function getIncomeTruth(
       gap_to_goal_cents: s.gap_to_goal_cents,
       gap_to_goal_pct: s.gap_to_goal_pct,
     },
-    actions: actions ?? [],
+    // Read through storedImpact: a not-estimated row carries null cents and the words, so the assistant never reads 0 as $0.
+    actions: readable,
     spoken_summary: `${gapLine}${actionLine}`,
   }
 }

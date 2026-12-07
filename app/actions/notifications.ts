@@ -142,7 +142,9 @@ export async function markAllRead(): Promise<{
 // WAVE 159 RESUME (lane 159A0b — owner ruling OC-9: "revocation invalidates it immediately"). The weekly brief's notification
 // carries the open-door link to the agent's own audio (lib/kernel/week-in-review.ts registerWeekReviewAudio); this is the bell's
 // "Revoke link". The act-as write seam gates first (read_only refused); the revoker then admits only the brief's RECIPIENT in
-// the session tenant, so the service client it writes on is reached after the gate, and its one update is counted.
+// the session tenant, so the service client it writes on is reached after the gate, and its one update is counted. Each revoke
+// leaves evidence (CLAUDE.md §1 law 5): the revoker runs it under withActionLedger, claimed once per brief, naming the
+// accountable human (the real staff actor when acting-as), the document id, the rule (OC-9) and the outcome.
 export async function revokeWeekReviewAudioLinkAction(
   ref: string,
 ): Promise<{ success: boolean; error?: string }> {

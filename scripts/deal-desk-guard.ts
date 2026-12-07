@@ -1021,6 +1021,20 @@ async function sectionF() {
   check("predictAndManageDeadlines passes the file's one gate (the deal desk, §G) BEFORE the model is reached and before any deadline is written, returns its refusal, and inserts on a service client opened only after it, with the deal and the session's tenant",
     scopeAt >= 0 && modelAt > scopeAt && insertAt > scopeAt && /if\s*\(\s*!\s*scope\.ok\s*\)\s*return/.test(pd) && pd.indexOf("if (!scope.ok) return") < modelAt
     && /await svc\.from\("transaction_deadlines"\)\.insert\(/.test(pd) && /const svc = \(await import\("@\/lib\/supabase\/service"\)\)\.createServiceClient\(\)/.test(pd) && pd.indexOf("const svc = ") > pd.indexOf("if (!scope.ok) return") && /brokerage_id:\s*scope\.brokerageId/.test(pd), { scopeAt, modelAt, insertAt })
+  // WAVE 159 (integrator, from lane 159A2's census of sends): the party e-mail escapes the sender's text. It used to put `body`
+  // into the HTML as typed — a pasted tag or link reached a party to the deal as markup under the brokerage's name.
+  const stc = coord.slice(Math.max(0, coord.indexOf("export async function sendTransactionCommunication(")), coord.indexOf("\nexport async function ", coord.indexOf("export async function sendTransactionCommunication(") + 10))
+  const htmlLines = stc.split("\n").filter((l) => /^\s*html:/.test(l))
+  const rawBodyInHtml = (fn: string) => fn.split("\n").filter((l) => /^\s*html:/.test(l)).some((l) => /\bbody\b/.test(l.replace(/escapeHtmlFull\(body\)/g, "")))
+  const { escapeHtmlFull } = await import("../lib/format/html")
+  const hostile = `<img src=x onerror="alert(1)">\n<a href='https://evil.test'>wire here</a> & more`
+  const escaped = escapeHtmlFull(hostile).replace(/\n/g, "<br />")
+  check("sendTransactionCommunication e-mails the sender's text ESCAPED: the one html line is escapeHtmlFull(body) with only its own line breaks as markup, and a hostile body comes out with no tag, no attribute quote and no link of its own",
+    htmlLines.length === 1 && /html:\s*escapeHtmlFull\(body\)\.replace\(\/\\n\/g, "<br \/>"\)/.test(htmlLines[0]) && !rawBodyInHtml(stc)
+    && !/<(?!br \/>)/.test(escaped) && !/["']/.test(escaped.replace(/&quot;|&#39;/g, "")) && escaped.includes("&lt;img") && escaped.split("<br />").length === 2,
+    { htmlLines, escaped })
+  check("POSITIVE CONTROL — the unescaped line this door used to have is caught; an escaped line in a comment-free function is not",
+    rawBodyInHtml(`      html: body.replace(/\\n/g, "<br />"),`) && !rawBodyInHtml(`      html: escapeHtmlFull(body).replace(/\\n/g, "<br />"),`))
   const closing = stripComments(raw("app/actions/ai-closing-workflow.ts")), vm = stripComments(raw("app/actions/vendor-marketplace.ts"))
   check("the AI closing analysis and the vendor booking write no timeline row themselves any more — both hand the line to the ONE timeline writer, which asks the deal desk for that deal",
     !/\.from\(\s*"transaction_timeline"\s*\)/.test(closing) && /\baddTimelineEntry\s*\(/.test(closing) && !/\.from\(\s*"transaction_timeline"\s*\)/.test(vm) && /\baddTimelineEntry\s*\(/.test(vm))
