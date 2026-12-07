@@ -7,7 +7,7 @@ import { inviteTenantMember, seatSubjectForEmail } from "@/lib/kernel/users"
 import { emitUserProvisionedEvent } from "@/lib/kernel/users"
 import { KernelEvent } from "@/lib/kernel/events"
 import type { UserDomainRole } from "@/lib/kernel/users"
-import { tierAllowsRole, roleRefusalReason, seatableUserTypes } from "@/lib/kernel/tier-role-matrix"
+import { tierAllowsRole, roleRefusalReason, seatableUserTypes, inviteRoleRefusal } from "@/lib/kernel/tier-role-matrix"
 import { CHECK_VOCABULARIES } from "@/scripts/check-vocabularies"
 import { seatGate, setLicensedProducerExemption } from "@/lib/kernel/seat-usage"
 import { LICENSED_SEAT_ROLES } from "@/lib/kernel/tier-role-matrix"
@@ -52,21 +52,9 @@ export interface InviteUserResult {
   seatDecision?: import("@/lib/kernel/tier-role-matrix").SeatDecision
 }
 
-// Roles a team lead is allowed to assign (never admin/broker).
-// 'lender' removed (owner ruling: lender is a vendor CATEGORY, not a user type).
-// tierAllowsRole below already refused it — see roleRefusalReason in
-// lib/kernel/tier-role-matrix.ts — so this entry was a second spelling of a value
-// that could not be invited, and the kind of leftover that gets copied forward.
-// 'isa' removed (lane 88B2, owner wave 88: "Isa is a system ai ai isa.") — a human cannot be
-// invited as the ISA; seatableUserTypes below already refuses it (SYSTEM_AI_USER_TYPES).
-const BROKERAGE_ASSIGNABLE_ROLES = new Set([
-  "agent", "tc", "team_lead", "compliance_officer", "vendor",
-])
-
-// Roles only platform staff can assign. Tenant admins/brokers CAN invite
-// admin/broker peers — always pinned to their OWN brokerage (see scope
-// resolution below), so this is intra-tenant delegation, not escalation.
-const SUPERADMIN_ONLY_ROLES = new Set(["superadmin"])
+// TOMBSTONE (wave 159, lane 159X3): BROKERAGE_ASSIGNABLE_ROLES (what a team lead may assign — never admin/broker; 'lender' and
+// 'isa' were already out) and SUPERADMIN_ONLY_ROLES moved, unchanged, to the ONE role rule both invitation doors ask —
+// lib/kernel/tier-role-matrix.ts inviteRoleRefusal (this create door and the resend door, app/actions/admin/invitations.ts).
 
 export async function inviteUser(params: InviteUserParams): Promise<InviteUserResult> {
   // ── 1. Authenticate caller ────────────────────────────────────────────────
@@ -89,22 +77,11 @@ export async function inviteUser(params: InviteUserParams): Promise<InviteUserRe
   // Only admin, broker, broker_owner, broker_admin and team_lead can invite —
   // the tenant roster MINUS compliance_officer, because an invite consumes a
   // billed seat (see the import comment above).
-  if (!isTenantCommerceAdmin({ user_type: callerType })) {
-    return { success: false, error: "Forbidden: insufficient privileges to invite users" }
-  }
-
-  // ── 3. Role boundary checks ───────────────────────────────────────────────
+  // ── 3. Role boundary checks — THE ONE rule (lib/kernel/tier-role-matrix.ts inviteRoleRefusal): the commerce-admin roster, the
+  //    platform-staff role only from platform staff, a team lead only within the brokerage-assignable roles.
   const requestedRole = params.userType as UserDomainRole
-
-  // Prevent non-superadmins from granting the platform-staff role
-  if (!callerIsPlatformSuperadmin && SUPERADMIN_ONLY_ROLES.has(requestedRole)) {
-    return { success: false, error: `Forbidden: cannot assign role '${requestedRole}'` }
-  }
-
-  // Team leads can only invite within brokerage-assignable roles
-  if (callerType === "team_lead" && !BROKERAGE_ASSIGNABLE_ROLES.has(requestedRole)) {
-    return { success: false, error: `Forbidden: team leads cannot assign role '${requestedRole}'` }
-  }
+  const roleRefused = inviteRoleRefusal({ callerType, callerIsCommerceAdmin: isTenantCommerceAdmin({ user_type: callerType }), callerIsPlatformSuperadmin, requestedRole })
+  if (roleRefused) return { success: false, error: roleRefused }
 
   // ── 4. Resolve brokerage scope ────────────────────────────────────────────
   // Non-superadmin: always scoped to caller's brokerage

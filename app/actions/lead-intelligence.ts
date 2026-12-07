@@ -66,6 +66,7 @@ import { ingestRawSourceBatch } from "@/lib/kernel/scraping"
 import { collectError } from "@/lib/errors/collect-error"
 import type { NormalizedScrapedRecord } from "@/lib/lead-pipeline/raw-record-types"
 import { canonicalLifeEventType, mergeLifeEvents } from "@/lib/enrichment/life-event-vocabulary"
+import { secretsEqual } from "@/lib/security/constant-time" // R2C-14 rest (159X3): the ONE constant-time compare
 
 // Previously every function in this file (except `trackBehavior`, which is
 // a legitimate public visitor-tracking pixel) was unauthenticated. Some
@@ -154,7 +155,7 @@ async function requireCallerOrCron(opts: { internalSecret?: string; brokerageId?
   | { ok: false; error: string }
 > {
   const cronSecret = process.env.CRON_SECRET
-  const isTrustedInternal = !!cronSecret && !!opts.internalSecret && opts.internalSecret === cronSecret
+  const isTrustedInternal = !!cronSecret && !!opts.internalSecret && secretsEqual(opts.internalSecret, cronSecret)
   if (isTrustedInternal) {
     if (!isValidUUID(opts.brokerageId)) {
       return { ok: false, error: "A cron-actor call must name the brokerageId it is running for" }

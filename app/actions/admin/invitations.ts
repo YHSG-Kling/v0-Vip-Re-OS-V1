@@ -66,6 +66,25 @@ async function requireInvitationInReach(svc: ReturnType<typeof createServiceClie
   return reach.allows(inv as { invited_by: string | null; team_id: string | null }, "write") ? { ok: true } : { ok: false, error: "This invitation belongs to a team outside your oversight" }
 }
 
+/** The create door's role rule over a stored invitation: its user_type, asked of this caller. A read that is refused refuses. */
+async function resendRoleRefusal(svc: ReturnType<typeof createServiceClient>, auth: { userId: string; brokerageId: string; userType: string }, invitationId: string): Promise<string | null> {
+  const { data: inv, error } = await svc.from("user_invitations").select("user_type").eq("id", invitationId).eq("brokerage_id", auth.brokerageId).maybeSingle()
+  if (error) return "The invitation could not be read — nothing was sent"
+  if (!inv) return "Invitation not found in your workspace"
+  const { data: me, error: meErr } = await svc.from("users").select("platform_role").eq("id", auth.userId).maybeSingle()
+  if (meErr) return "Your seat could not be read — nothing was sent"
+  const [{ inviteRoleRefusal }, { isTenantCommerceAdmin }, { isPlatformSuperadminIdentity }] = await Promise.all([
+    import("@/lib/kernel/tier-role-matrix"), import("@/lib/auth/resolve-user-role"), import("@/lib/platform/platform-staff-roster"),
+  ])
+  const refused = inviteRoleRefusal({
+    callerType: auth.userType,
+    callerIsCommerceAdmin: isTenantCommerceAdmin({ user_type: auth.userType }),
+    callerIsPlatformSuperadmin: isPlatformSuperadminIdentity(auth.userType, (me as { platform_role?: string | null } | null)?.platform_role ?? null),
+    requestedRole: String((inv as { user_type?: string | null }).user_type ?? ""),
+  })
+  return refused ? `${refused} — this invitation can be re-sent by a workspace admin who may invite that role.` : null
+}
+
 export interface InvitationRow {
   id:               string
   email:            string
@@ -148,6 +167,12 @@ export async function resendInvitationAction(
   const svc = createServiceClient()
   const inReach = await requireInvitationInReach(svc, auth, invitationId)
   if (!inReach.ok) return inReach
+  // 159B / 159X3: THE SAME ROLE RULE THE CREATE DOOR RUNS (lib/kernel/tier-role-matrix.ts inviteRoleRefusal) — a resend re-seats
+  // the invitee, so who may invite that role is asked again, on the invitation's stored type, before anything is dispatched.
+  {
+    const refused = await resendRoleRefusal(svc, auth, invitationId)
+    if (refused) return { ok: false, error: refused }
+  }
   const r = await redispatchInvitation(svc, { invitationId, brokerageId: auth.brokerageId, actorUserId: auth.userId })
   if (!r.ok) return { ok: false, error: r.error, dispatched: r.dispatched }
   // Audit on the tenant activity rail — same shape inviteUser writes

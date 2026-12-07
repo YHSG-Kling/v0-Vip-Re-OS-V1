@@ -4,6 +4,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { getAgentContext } from '@/lib/identity/get-agent-context'
 import { collectError } from '@/lib/errors/collect-error'
 import { engageContact, type ISAEngagementReason } from './engage-contact'
+import { secretsEqual } from '@/lib/security/constant-time' // R2C-14 rest (159X3): the ONE constant-time compare
 
 /**
  * initiateAIISAContactEngagement
@@ -69,7 +70,7 @@ export async function initiateAIISAContactEngagement(
     const ctx = await getAgentContext()
     const hasSession = ctx.isAuthenticated && !!ctx.brokerageId
     const cronSecret = process.env.CRON_SECRET
-    const isTrustedInternal = !hasSession && !!cronSecret && !!opts?.internalSecret && opts.internalSecret === cronSecret
+    const isTrustedInternal = !hasSession && !!cronSecret && !!opts?.internalSecret && secretsEqual(opts.internalSecret, cronSecret)
     if (!hasSession && !isTrustedInternal) {
       return { success: false, reason: 'Unauthorized' }
     }

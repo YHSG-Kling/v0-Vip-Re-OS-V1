@@ -48,7 +48,10 @@ export interface InboundCallContext {
 
 /** Resolve the tenant + reception identity from the CALLED number (To). */
 export async function resolveInboundContext(svc: any, toNumber: string): Promise<InboundCallContext | null> {
-  const digits = toNumber.replace(/\D/g, "")
+  // R2C-12 rest (159X3): the ONE stored spelling (lib/ads/connectors/pii.ts normalizePhoneE164), as every writer stores it.
+  const { normalizePhoneE164 } = await import("@/lib/ads/connectors/pii")
+  const digits = normalizePhoneE164(toNumber)
+  if (!digits) return null
   const { data: num } = await svc.from("tenant_phone_numbers")
     .select("id, brokerage_id, agent_user_id")
     .eq("phone_digits", digits).eq("is_active", true).maybeSingle()

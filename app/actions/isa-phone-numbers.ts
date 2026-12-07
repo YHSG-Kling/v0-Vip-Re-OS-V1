@@ -33,6 +33,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { revalidatePath } from "next/cache"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 import { resolveAgentWorkListScope, agentWorkInListScope, type AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
+import { normalizePhoneE164 } from "@/lib/ads/connectors/pii"
 
 async function requireBrokerageAdmin(): Promise<
   | { ok: true; userId: string; brokerageId: string; userType: string }
@@ -111,8 +112,13 @@ export interface PhoneNumberRow {
   created_at: string
 }
 
+// R2C-12 rest (wave 159, lane 159X3; CLAUDE.md §6): ONE SPELLING of a stored number. This door wrote the last 10 digits while the
+// purchase / attach doors wrote every digit typed and the inbound resolvers (lib/voice/twilio-voice.ts, lib/voice/sms-inbound.ts)
+// matched the 11 digits Twilio sends — so a number registered here never routed. TOMBSTONE: the local `digitsOf` (slice(-10)) is
+// gone. SURVIVOR: lib/ads/connectors/pii.ts normalizePhoneE164 (country code + number, no '+'), applied on every write and every
+// lookup of tenant_phone_numbers.phone_digits. null = not a plausible number.
 function digitsOf(phone: string): string {
-  return phone.replace(/\D/g, "").slice(-10)
+  return normalizePhoneE164(phone) ?? ""
 }
 
 export async function listIsaPhoneNumbers(
@@ -198,11 +204,11 @@ export async function createIsaPhoneNumber(params: {
   // door writes the last 10 digits; the sibling writes every digit typed), so a number is never registered twice by spelling it
   // differently. A refused read refuses (fail closed). The carrier ownership proof (GUARD 2) is not added here — ledgered OPEN.
   {
-    const all = String(params.phoneNumber ?? "").replace(/\D/g, "")
-    if (all.length < 10 || all.length > 15) return { success: false, error: "Enter a valid phone number — nothing was registered." }
-    const spellings = [...new Set([all, all.slice(-10), all.length === 10 ? `1${all}` : all])]
+    // R2C-12 rest (159X3): the one stored spelling (digitsOf above) is the one looked up — no second list of spellings.
+    const stored = digitsOf(String(params.phoneNumber ?? ""))
+    if (!stored) return { success: false, error: "Enter a valid phone number — nothing was registered." }
     const { data: taken, error: takenErr } = await supabase
-      .from("tenant_phone_numbers").select("id, brokerage_id").in("phone_digits", spellings).eq("is_active", true).limit(1)
+      .from("tenant_phone_numbers").select("id, brokerage_id").eq("phone_digits", stored).eq("is_active", true).limit(1)
     if (takenErr) return { success: false, error: "We could not check that the number is free — nothing was registered. Please try again." }
     if (taken && taken.length > 0) {
       return { success: false, error: (taken[0] as { brokerage_id?: string }).brokerage_id === auth.brokerageId ? "That number is already active on your account." : "That number is already in use on this platform — nothing was registered." }

@@ -63,6 +63,7 @@ import {
   buyerSignatureEstablishedBy,
   buyerSignatureRefusal,
 } from "@/lib/buyer-offer/buyer-signature-evidence"
+import { secretsEqual } from "@/lib/security/constant-time" // R2C-14 rest (159X3): the ONE constant-time compare
 
 export interface SubmitToComplianceParams {
   offerId: string
@@ -115,7 +116,7 @@ export async function submitOfferToCompliance(
   //     a credential; the value must match.
   const caller = await requireCallerTenant()
   const cronSecret = process.env.CRON_SECRET
-  const presentedInternal = !!cronSecret && !!internalSecret && internalSecret === cronSecret
+  const presentedInternal = !!cronSecret && !!internalSecret && secretsEqual(internalSecret, cronSecret)
   if (!caller.ok && !presentedInternal) {
     return { success: false, error: "Unauthorized — submitting to compliance needs a signed-in member of the offer's brokerage" }
   }
