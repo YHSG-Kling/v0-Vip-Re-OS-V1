@@ -399,12 +399,11 @@ async function main(): Promise<void> {
     const callers: Array<[string, RegExp]> = [
       ["lib/esign/addendum-signature-request.ts", /decideDealDesk\(\{[^}]*act:\s*"deal"/],
       ["app/actions/buyer-offer/record-contract-addendum.ts", /decideDealDesk\(\{[^}]*act:\s*"deal"/],
-      ["app/actions/transaction-inspections.ts", /decideDealDesk\(\{[^}]*act:\s*"deal"/],
       ["app/actions/ai-financial-management.ts", /requireDealDesk\(params\.transactionId,\s*undefined,\s*\{\s*act:\s*"deal"\s*\}\)/],
     ]
     const missing = callers.filter(([f, re]) => !re.test(code(f))).map(([f]) => f)
     const finAct = (code("app/actions/ai-financial-management.ts").match(/requireDealDesk\(params\.transactionId,\s*undefined,\s*\{\s*act:\s*"deal"\s*\}\)/g) ?? []).length
-    check("X2-05d the party / money callers ask act \"deal\" (the e-sign addendum, the recorded addendum, earnest money, the commission and the deposit) — comment-stripped; red at base",
+    check("X2-05d the party / money callers ask act \"deal\" (the e-sign addendum, the recorded addendum, the commission and the deposit; earnest money stays a review act — test:deal-desk pins it, OWNER QUESTION) — comment-stripped; red at base",
       missing.length === 0 && finAct >= 2, { missing, finAct })
     check("X2-05d POSITIVE CONTROL — the finder refuses a desk call with no act", !callers[0][1].test(`await decideDealDesk({ userId, role, brokerageId, transactionId })`) && callers[0][1].test(`await decideDealDesk({ userId, role, brokerageId, transactionId, act: "deal" })`))
   }
