@@ -659,7 +659,7 @@ export function mayActivate(o: ProviderOperation): { ok: boolean; reason: string
 }
 
 // TOMBSTONE (wave 158 158D second follow-up): `operationForMcpTool` (referenced nowhere) is retired. Survivor: the governed door's
-// allowlist check, preflightGovernedProviderCall at lib/ai-isa/property-lookup-rail.ts:3495. That check runs a tool only if it is on
+// allowlist check, preflightGovernedProviderCall at lib/ai-isa/property-lookup-rail.ts:3506. That check runs a tool only if it is on
 // the operation the CALLER names, and returns a proposal otherwise. The duplicate resolved by provider and took the first row, but
 // rows share tools (check_dnc_status is on batchdata:copilot_tools AND batchdata:persona_dnc_tools), so it would have borrowed
 // the wrong row's price, ceiling and manager. The surfaces filter discovery against their own row: lib/external/rentcast-ai-tools.ts:93,

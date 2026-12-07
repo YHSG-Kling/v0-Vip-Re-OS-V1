@@ -383,9 +383,9 @@ export async function getRecentCommunications(contactId: string, limit = 20) {
 }
 
 // TOMBSTONE (wave 157, lane 157O.3 — CLAUDE.md §1 case 1, D25 merge-before-retire, W157-39): addContactNote({ contactId, note,
-// category }) lived here — the unused NAMESAKE of the canonical note writer. SURVIVOR: app/actions/contacts.ts:595 addContactNote
+// category }) lived here — the unused NAMESAKE of the canonical note writer. SURVIVOR: app/actions/contacts.ts:607 addContactNote
 // (the CRM note box app/crm/page.tsx and the voice assistant call it). MERGED ONTO THE SURVIVOR FIRST, every unique capability:
-//   · the external-CRM mirror (syncContactToGHL + addGHLContactNote) → lib/crm/sync.ts:487 syncContactNoteToCRM, called by the
+//   · the external-CRM mirror (syncContactToGHL + addGHLContactNote) → lib/crm/sync.ts:502 syncContactNoteToCRM, called by the
 //     survivor after its insert — now on the TENANT's own GHL credential (this path used the PLATFORM env credential, so a tenant's
 //     note bodies went to the product's own GHL location), never for a private note, with one receipt per note
 //     (contact.note.crm_sync, at most once; a timeout is `unknown`, reconciled before any re-push);

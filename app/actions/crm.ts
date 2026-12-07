@@ -54,7 +54,7 @@ import { bestEffort } from "@/lib/db/best-effort"
 
 // ── DELETED: updateContact (wave 57, Task B duplicates round 2) ────────────
 //
-// SURVIVOR: app/actions/contacts.ts:368 updateContact (session-derived
+// SURVIVOR: app/actions/contacts.ts:380 updateContact (session-derived
 // tenancy, delegates to lib/kernel/crm.ts updateContactRecord).
 //
 // This was a thin re-export of lib/services/contact-management.service.ts's
@@ -66,7 +66,7 @@ import { bestEffort } from "@/lib/db/best-effort"
 
 // ── DELETED: createContact (wave 56, lane OC, Task C duplicates sweep) ──────
 //
-// SURVIVOR: app/actions/contacts.ts:211 createContact (delegates to
+// SURVIVOR: app/actions/contacts.ts:230 createContact (delegates to
 // createContactManually in lib/kernel/crm.ts).
 //
 // This was a SECOND, THINNER parallel implementation. It delegated to
@@ -439,7 +439,7 @@ export async function findDuplicateContacts(contactId: string): Promise<
 // whether a note should ALSO sync to GHL is a product decision recorded in lane 144I notes, not made here.)
 // UPDATED (wave 157, lane 157X3): that survivor was itself retired in wave 157 (lane 157O.3, tombstone at
 // app/actions/communications.ts:382) after its GHL mirror and tenant proof were merged onto the one note writer.
-// CURRENT SURVIVOR: app/actions/contacts.ts:595 addContactNote (the mirror: lib/crm/sync.ts:487 syncContactNoteToCRM).
+// CURRENT SURVIVOR: app/actions/contacts.ts:607 addContactNote (the mirror: lib/crm/sync.ts:502 syncContactNoteToCRM).
 
 /**
  * Record an explicit FUTURE-INTENT re-contact date on a contact.
