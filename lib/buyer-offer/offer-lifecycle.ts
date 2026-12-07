@@ -132,6 +132,9 @@ export const OFFER_AUDIT_EVENT = {
   COUNTER_SELLER_SIGNED:      "buyer.offer.counter.seller_signed",
   COUNTER_FULLY_EXECUTED:     "buyer.offer.counter.fully_executed",
   COUNTER_EXTERNAL_RECEIVED:  "buyer.offer.counter.external_received",
+  /** A deal decision (accept / counter / reject / withdraw) the agent SPOKE and confirmed against a read-back — recorded, not
+   *  performed: the offer is unchanged until a person makes the click (lib/voice/deal-decision.ts, wave 159 R-11). */
+  VOICE_DECISION_RECORDED:    "buyer.offer.voice_decision.recorded",
   /** Bookkeeping the lifecycle tracker writes about itself. */
   LIFECYCLE:                  "buyer.offer.lifecycle",
   TERMINAL:                   "buyer.offer.terminal",

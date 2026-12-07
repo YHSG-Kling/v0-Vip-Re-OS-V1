@@ -1147,6 +1147,12 @@ export function lateResultDisposition(i: {
   if (o.humanEngagedAt && after(o.humanEngagedAt)) return { disposition: "stale_human_owns", reason: "a person on the team answered after the fallback — the AI does not compete" }
   if (i.fallbackAnswered || after(o.lastOutboundAt)) return { disposition: "stale_answered", reason: "the person was already answered (the fallback or a newer reply) — the late result would be a duplicate" }
   if (after(o.lastInboundAt)) return { disposition: "stale_newer_inbound", reason: "they wrote again after the fallback — that newer message gets its own fresh evaluation" }
+  // WAVE 159 (lane 159J, gate G159-20 — "a pending obligation cannot disappear just because the model returned no action"). The
+  // fallback's send FAILED and nobody has answered them: the obligation is still owed whatever the late model said. Before this, a
+  // late answer that named no usable option settled the obligation as stale_refused — the person stayed unanswered and nothing
+  // redrove it, while ANY usable late answer (even one agreeing with the failed fallback) re-arbitrated. The re-arbitration never
+  // executes the late answer; it is a fresh evaluation on the newest transcript, once per inbound (its own cycle).
+  if (!i.lateOptionId && i.fallbackDispatchFailed) return { disposition: "re_arbitrate", reason: "the fallback's send did not go, nobody has answered them, and the late model offered no usable action — the obligation still stands: a fresh evaluation on the newest transcript (consent, ownership and the at-most-once send key re-checked)" }
   if (!i.lateOptionId) return { disposition: "stale_refused", reason: "the late answer would have been refused by the closed menu's validator" }
   if (i.lateOptionId === i.fallbackOptionId && !i.fallbackDispatchFailed) return { disposition: "stale_same_as_fallback", reason: "the late answer agrees with the fallback that already ran" }
   return { disposition: "re_arbitrate", reason: i.fallbackDispatchFailed ? `the fallback's send did not go and nobody has answered them — a fresh evaluation on the newest transcript (consent, ownership and the at-most-once send key re-checked)` : `nobody has answered them and the late judgment (${i.lateOptionId}) differs from the fallback (${i.fallbackOptionId}) — a fresh evaluation on the newest transcript` }
