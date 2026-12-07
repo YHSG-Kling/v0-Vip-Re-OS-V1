@@ -68,7 +68,9 @@ const OVERRIDE: Record<string, string> = {
 OVERRIDE["lib/transactions/milestone-service.ts"] = `export async function completeMilestone(){ ${C}.milestones++ }; export async function setMilestoneDate(){ ${C}.milestones++ }; export async function overrideMilestone(){ ${C}.milestones++ }`
 const REPLACE: Record<string, string> = {
   "lib/teams/team-scope.ts": "export async function leadsAgentsTeam(_svc, userId, agentId){ const t = globalThis.__A2.mem.tables; const led = (t.teams ?? []).find((x) => x.team_lead_id === userId && !x.deleted_at) ?? null; if (!led) return { ok: true, leads: false, ledTeamId: null }; const a = (t.agents ?? []).find((x) => x.id === agentId); return { ok: true, leads: !!a && a.team_id === led.id, ledTeamId: led.id } }",
-  "lib/external/nominatim-geocode.ts": `export function createCachedGeocoder(){ return async () => { ${C}.provider++; return null } }`,
+  // SIMULATED geocoder: every call is a counted provider call; "N Tour Lane" (an outside-brokerage address — no listing behind it)
+  // gets a fixed coordinate so the optimizer really sequences and saves the route (canary 25), anything else is unplaceable.
+  "lib/external/nominatim-geocode.ts": `export function createCachedGeocoder(){ return async (p) => { ${C}.provider++; const m = /^(\\d+) Tour Lane/.exec(String(p?.address ?? '')); return m ? { lat: 30.55 + Number(m[1]) * 0.07, lng: -87.12 + Number(m[1]) * 0.01 } : null } }`,
   "lib/buyer-search/investor-offmarket-runner.ts": `export async function runInvestorOffMarketMatch(){ ${C}.provider++; return { ok: false, reason: 'no_box' } }; export async function getInvestorDealMatch(){ ${C}.provider++; return { matches: [] } }`,
   "lib/identity/ensure-agent-context.ts": "export async function ensureAgentContextInPlace(){}",
 }
@@ -136,6 +138,9 @@ const SIG1 = id("4", 1), SIG2 = id("4", 2), PD1 = id("4", 3), PD2 = id("4", 4), 
 const DOC1 = id("0", 1), DOC2 = id("0", 2), TR1 = id("0", 3), TR2 = id("0", 4)
 const COM1 = id("9", 11), COM2 = id("9", 12), COM_B = id("9", 13)
 const TOUR1 = id("f", 1), TOUR2 = id("f", 2), TOUR_MIX = id("f", 3), TOUR_B = id("f", 4)
+// OC-5 (wave 159 resume): the coordinator seat U_TCA holds ONE transaction_coordinators row, named on deal DA1 (and so on DA1's
+// listing L_A1) and on buyer C_A1 (contacts.tc_user_id). Every other deal, listing and contact of the tenant is NOT assigned.
+const TCROW = id("9", 31)
 const DEALS_A = [DA1, DA2, DA_NONE, DA_MIX, DA_BRKOWN, DA_FOREIGN]
 const MS = (d: string) => `${d.slice(0, 9)}1111-4000-8000-${d.slice(-12)}`
 const CL = (d: string) => `${d.slice(0, 9)}2222-4000-8000-${d.slice(-12)}`
@@ -160,19 +165,22 @@ function world(): MemClient {
     organization_members: [
       { id: id("9", 1), brokerage_id: BA, user_id: U_OWNA, scope_kind: "tenant", location_id: null, team_id: null, access_level: "leadership", revoked_at: null },
       { id: id("9", 2), brokerage_id: BB, user_id: U_OWNB, scope_kind: "tenant", location_id: null, team_id: null, access_level: "leadership", revoked_at: null },
+      // OC-4: the compliance officer's RECORDED tenant-wide grant (their writes are checked against it at the moment of write).
+      { id: id("9", 3), brokerage_id: BA, user_id: U_COA, scope_kind: "tenant", location_id: null, team_id: null, access_level: "leadership", revoked_at: null },
     ],
     agents: [ag(AGA_L1, U_LEADA1, BA, TA1, LA1), ag(AGA_L2, U_LEADA2, BA, TA2, LA2), ag(AGA1, U_AGA1, BA, TA1, LA1), ag(AGA2, U_AGA2, BA, TA2, LA2), ag(AGA3, U_AGA3, BA, null, LA1), ag(AGA_BRK1, U_BRKA1, BA, null, LA1), ag(AGB1, U_AGB1, BB, TB1, LB1)],
-    team_members: [], user_role_assignments: [], transaction_coordinators: [], transaction_assignments: [], impersonation_sessions: [], agent_action_ledger: [], action_ledger: [],
-    transactions: [{ ...deal(DA1, BA, AGA1), contact_id: C_A1 }, { ...deal(DA2, BA, AGA2), contact_id: C_A2 }, deal(DA_NONE, BA, null), deal(DA_MIX, BA, AGA2, AGA1), deal(DA_BRKOWN, BA, AGA2, null, AGA_BRK1), deal(DA_FOREIGN, BA, AGB1), deal(DB1, BB, AGB1)],
+    team_members: [], user_role_assignments: [], transaction_assignments: [], impersonation_sessions: [], agent_action_ledger: [], action_ledger: [],
+    transaction_coordinators: [{ id: TCROW, brokerage_id: BA, user_id: U_TCA, display_name: "Coordinator A", is_active: true, max_active_deals: 10, created_at: "2026-01-01T00:00:00.000Z" }],
+    transactions: [{ ...deal(DA1, BA, AGA1), contact_id: C_A1, coordinator_id: TCROW, listing_id: L_A1 }, { ...deal(DA2, BA, AGA2), contact_id: C_A2 }, deal(DA_NONE, BA, null), deal(DA_MIX, BA, AGA2, AGA1), deal(DA_BRKOWN, BA, AGA2, null, AGA_BRK1), deal(DA_FOREIGN, BA, AGB1), deal(DB1, BB, AGB1)],
     transaction_milestones: [...DEALS_A, DB1].map((d) => ({ id: MS(d), brokerage_id: d === DB1 ? BB : BA, transaction_id: d, milestone_name: "Inspection", status: "pending", is_client_visible: false })),
     transaction_compliance_log: [...DEALS_A, DB1].map((d) => ({ id: CL(d), brokerage_id: d === DB1 ? BB : BA, transaction_id: d, check_type: "hoa_documents", check_label: "HOA Documents Delivered", status: "pending", is_blocking: false, created_at: "2026-01-01T00:00:00.000Z" })),
     transaction_commissions: [{ id: COM1, brokerage_id: BA, transaction_id: DA1, status: "approved", recipient_type: "agent", recipient_id: AGA1 }, { id: COM2, brokerage_id: BA, transaction_id: DA2, status: "approved", recipient_type: "agent", recipient_id: AGA2 }, { id: COM_B, brokerage_id: BB, transaction_id: DB1, status: "approved", recipient_type: "agent", recipient_id: AGB1 }],
     closing_checklist_items: [...DEALS_A, DB1].map((d) => ({ id: CK(d), brokerage_id: d === DB1 ? BB : BA, transaction_id: d, item_name: "Final walkthrough", completed: false, completed_at: null })),
     agent_commissions: [], transaction_timeline: [],
     contacts: [
-      { id: C_A1, contact_id: id("e", 11), brokerage_id: BA, agent_id: AGA1, first_name: "Avery", last_name: "One", email: "a1@example.test", buyer_stage: "BUYER_SEARCHING", deleted_at: null },
-      { id: C_A2, contact_id: id("e", 12), brokerage_id: BA, agent_id: AGA2, first_name: "Blake", last_name: "Two", email: "a2@example.test", buyer_stage: "BUYER_SEARCHING", deleted_at: null },
-      { id: C_B1, contact_id: id("e", 14), brokerage_id: BB, agent_id: AGB1, first_name: "Casey", last_name: "Bee", email: "b1@example.test", buyer_stage: "BUYER_SEARCHING", deleted_at: null },
+      { id: C_A1, contact_id: id("e", 11), brokerage_id: BA, agent_id: AGA1, tc_user_id: U_TCA, first_name: "Avery", last_name: "One", email: "a1@example.test", buyer_stage: "BUYER_SEARCHING", deleted_at: null },
+      { id: C_A2, contact_id: id("e", 12), brokerage_id: BA, agent_id: AGA2, tc_user_id: null, first_name: "Blake", last_name: "Two", email: "a2@example.test", buyer_stage: "BUYER_SEARCHING", deleted_at: null },
+      { id: C_B1, contact_id: id("e", 14), brokerage_id: BB, agent_id: AGB1, tc_user_id: null, first_name: "Casey", last_name: "Bee", email: "b1@example.test", buyer_stage: "BUYER_SEARCHING", deleted_at: null },
     ],
     listings: [
       { id: L_A1, brokerage_id: BA, agent_id: AGA1, address: "1 Office One Rd", status: "active", lifecycle_stage: "PRE_LISTING", list_price: 400000, updated_at: "2026-01-01T00:00:00.000Z", deleted_at: null, archived_at: null },
@@ -239,6 +247,8 @@ const wrote = (d: Drive<unknown>, table?: string) => d.writes.filter((w) => w.op
 const quietOf = (d: Drive<unknown>) => d.calls.model === 0 && d.calls.provider === 0 && d.calls.milestones === 0 && d.calls.kernel === 0
 const OFFICE = /office outside your assignment|not assigned to any office/
 const ENGLISH = (s: string) => s.length > 0 && !/\b[a-z]+_[a-z_]+\b/.test(s) && !/[0-9a-f]{8}-[0-9a-f]{4}-/.test(s)
+/** Deal A1 carries its contract date and compliance pass — the prerequisites the stage gate asks before CLOSING_PREP. */
+const complianceCleared = (t: Record<string, Row[]>) => { const d = (t.transactions ?? []).find((x) => x.id === DA1); if (d) { d.compliance_passed_at = "2026-01-02T00:00:00.000Z"; d.contract_date = "2026-01-01" } }
 
 async function main() {
   console.log(`\nwave159-a2-guard — the office-aware deal desk on every lane-A2 door (modules from ${AT_BASE ? ROOT : "this tree"})`)
@@ -265,16 +275,23 @@ async function main() {
       for (const d of DEALS_A) {
         const access = await drive(null, () => DW.loadDealWorkAccess(svcNow(), { userId: uid, brokerageId: BA, userType: ut, transactionId: d }))
         const role = access.r?.ok ? access.r.access?.role : "none"
-        const expectAdmit = !!role && role !== "none"
+        // REPLACED (wave 159 resume, owner ruling OC-5 — not deleted): for the COORDINATOR seat this used to expect "admitted on every
+        // deal", because loadDealWorkAccess gives every `tc` seat the assisting role tenant-wide. The rule now is "a coordinator works
+        // only the deals explicitly assigned to them": the expectation for that seat is the resolver's EXPLICIT assignment fact
+        // (`assignedTc` — transactions.coordinator_id / transaction_assignments through the seat's transaction_coordinators row).
+        // Every other seat keeps the original expectation (a role on the deal).
+        const expectAdmit = ut === "tc" ? access.r?.ok === true && access.r.assignedTc === true : !!role && role !== "none"
         const desk = await drive(null, () => RG.decideDealDesk({ userId: uid, role: ut, brokerageId: BA, transactionId: d }))
         const doors = {
           read: await drive(uid, () => TCO.getTransactionComplianceChecks(d, BA)),
-          write: await drive(uid, () => TCO.updateComplianceCheck({ checkId: CL(d), transactionId: d, brokerageId: BA, status: "needs_review" })),
+          // expectedVersion: the version the screen shows (the row's created_at — it was never changed). Only a compliance officer's
+          // write reads it (OC-4: version-checked); every other seat's path ignores it.
+          write: await drive(uid, () => TCO.updateComplianceCheck({ checkId: CL(d), transactionId: d, brokerageId: BA, status: "needs_review", expectedVersion: "2026-01-01T00:00:00.000Z" })),
           milestone: await drive(uid, () => TXA.setMilestoneClientVisibility(MS(d), true)),
         }
         for (const [k, v] of Object.entries(doors)) {
           const ok = (v.r?.success ?? false) === true
-          if (ok !== expectAdmit) disagree.push(`${label} × deal ${d.slice(-1)} (${k}): door ${ok ? "admitted" : "refused"} (${errOf(v.r).slice(0, 80)}), loadDealWorkAccess ${role}`)
+          if (ok !== expectAdmit) disagree.push(`${label} × deal ${d.slice(-1)} (${k}): door ${ok ? "admitted" : "refused"} (${errOf(v.r).slice(0, 80)}), loadDealWorkAccess ${role}${ut === "tc" ? ` / assigned ${access.r?.assignedTc === true}` : ""}`)
           if (!ok) {
             if (wrote(v) > 0) wroteOnRefusal.push(`${label} × ${d.slice(-1)} ${k}: ${JSON.stringify(v.writes)}`)
             if (!ENGLISH(errOf(v.r))) notEnglish.push(`${label} × ${d.slice(-1)} ${k}: ${errOf(v.r)}`)
@@ -285,7 +302,7 @@ async function main() {
         }
       }
     }
-    check(`§A AGREEMENT — the compliance read, the compliance write and the milestone write each admit exactly the seats loadDealWorkAccess gives a role (${admittedCells} admitted, ${refusedCells} refused cells of ${seats.length * DEALS_A.length * 3})`, disagree.length === 0, disagree.slice(0, 8))
+    check(`§A AGREEMENT — the compliance read, the compliance write and the milestone write each admit exactly the seats loadDealWorkAccess gives a role, and the coordinator ONLY on the deal assigned to them (OC-5; REPLACED the coordinator's tenant-wide expectation) (${admittedCells} admitted, ${refusedCells} refused cells of ${seats.length * DEALS_A.length * 3})`, disagree.length === 0, disagree.slice(0, 8))
     check("§A POSITIVE CONTROL — the agreement is not vacuous: both outcomes occur, and the office rule itself refuses cells (outside_office words reach the caller)", admittedCells > 20 && refusedCells > 20 && officeRefusals > 0, { admittedCells, refusedCells, officeRefusals })
     check("§A a refused call wrote nothing (no compliance row, no milestone, no ledger reservation)", wroteOnRefusal.length === 0, wroteOnRefusal.slice(0, 5))
     check("§A every refusal is plain English (no snake_case code, no uuid) and IS the desk's own reason", notEnglish.length === 0 && noReasonRelay.length === 0, { notEnglish: notEnglish.slice(0, 4), noReasonRelay: noReasonRelay.slice(0, 4) })
@@ -455,8 +472,11 @@ async function main() {
     const ids = ((l.r?.groups ?? []) as any[]).flatMap((g) => g.rows.map((x: any) => x.id)).sort()
     const lo = await drive(U_TCA, () => DKR.listPolicyDecisionsAction())
     const idsTc = ((lo.r?.groups ?? []) as any[]).flatMap((g) => g.rows.map((x: any) => x.id)).sort()
-    check("B18 listPolicyDecisionsAction — agent 1 sees only their own deal's decisions (not office 2's, not the tenant-wide bucket); POSITIVE CONTROL: the coordinator sees every deal's decision",
-      JSON.stringify(ids) === JSON.stringify([PD1]) && JSON.stringify(idsTc) === JSON.stringify([PD1, PD2].sort()), { ids, idsTc, err: l.r?.error })
+    // REPLACED (wave 159 resume, OC-5 — not deleted): the second half used to assert "the coordinator sees every deal's decision"
+    // ([PD1, PD2]), pinning the reversed tenant-wide coordinator. It now asserts the coordinator sees exactly the decision of the
+    // deal assigned to them (DA1 → PD1) — still a positive control (a non-empty list for a seat that is not the deal's agent).
+    check("B18 listPolicyDecisionsAction — agent 1 sees only their own deal's decisions (not office 2's, not the tenant-wide bucket); the coordinator sees exactly the decision of the deal ASSIGNED to them (OC-5; REPLACED 'every deal')",
+      JSON.stringify(ids) === JSON.stringify([PD1]) && JSON.stringify(idsTc) === JSON.stringify([PD1]), { ids, idsTc, err: l.r?.error })
   }
   const DRN = await load("app/actions/deal-review-notes.ts")
   pair("B19 listDealReviewNotesAction (listing) — POSITIVE office-1 listing; NEGATIVE office-2 listing refused",
@@ -512,7 +532,10 @@ async function main() {
   const TSM = await load("app/actions/transaction-stage-machine.ts")
   {
     const args = (d: string) => ({ transactionId: d, brokerageId: BA, targetStage: "CLOSING_PREP", overrideReason: "Lender confirmed clear to close by phone" })
-    const p = await drive(U_BRKA1, () => TSM.advanceTransactionStage(args(DA1)))
+    // FIXTURE (wave 159 resume, G159-05): the positive deal now carries the compliance pass the gate demands. Before the override
+    // ran the target's gates (lib/transactions/stage-progression.ts `ladder: "report"`), this positive passed only because an
+    // off-ladder target skipped every compliance gate — the assertion is unchanged; the world now earns it.
+    const p = await drive(U_BRKA1, () => TSM.advanceTransactionStage(args(DA1)), complianceCleared)
     const n = await drive(U_BRKA1, () => TSM.advanceTransactionStage(args(DA2)))
     check("B30 advanceTransactionStage (override) — POSITIVE office-1 deal is moved (a transactions write); NEGATIVE office-2 deal refused in office words before any read or write",
       p.r?.success === true && wrote(p, "transactions") >= 1 && OFFICE.test(errOf(n.r)) && wrote(n) === 0, { p: p.r, pw: p.writes, n: n.r, nw: n.writes })
@@ -557,6 +580,139 @@ async function main() {
   const RCA = await load("app/actions/buyer-offer/record-contract-addendum.ts")
   check("B29 record-contract-addendum loads (driven through its shared rule in §C; its governing-terms reader needs an executed contract the fixture does not model — BLIND SPOT)", !RCA.__err, RCA.__err)
 
+  // ═══ §D — WAVE 159 RESUME: owner canaries 9, 10, 25, 26, 4 and the G159-05 negative controls, on the real doors ══════════
+  section("§D · resume — OC-5 coordinator = assigned records only; OC-4 compliance correction; OC-12 tours under the Shopping manager; G159-05 negatives")
+  const NOT_ASSIGNED = /not assigned to you/
+  const TCO = await load("app/actions/transaction-compliance.ts")
+  const TXA0 = await load("app/actions/transactions.ts")
+  {
+    // Canary 10 — an assigned coordinator reads only the Listings and Deals assigned to them (DA1 and its listing L_A1).
+    const lPos = await drive(U_TCA, () => LST.getListingById(L_A1)), lNeg = await drive(U_TCA, () => LST.getListingById(L_A2))
+    const uNeg = await drive(U_TCA, () => LST.updateListing(L_A2, { list_price: 1 }))
+    check("D10a canary 10 · getListingById / updateListing — POSITIVE the coordinator reads the listing of the deal assigned to them; NEGATIVE another listing of the same tenant is refused (read and write), in English, 0 writes",
+      lPos.r?.success === true && lNeg.r?.success !== true && NOT_ASSIGNED.test(errOf(lNeg.r)) && uNeg.r?.success !== true && wrote(uNeg, "listings") === 0 && ENGLISH(errOf(lNeg.r)),
+      { lPos: lPos.r?.success, lNeg: lNeg.r, uNeg: uNeg.r, w: uNeg.writes })
+    const cPos = await drive(U_TCA, () => TCO.getTransactionComplianceChecks(DA1, BA)), cNeg = await drive(U_TCA, () => TCO.getTransactionComplianceChecks(DA2, BA))
+    const all = await drive(U_TCA, () => TCO.getAllTransactionComplianceLogs())
+    const seen = ((all.r?.logs ?? []) as any[]).map((x) => x.transaction_id).sort()
+    check("D10b canary 10 · compliance checks — POSITIVE the coordinator reads the assigned deal's checks; NEGATIVE another deal's are refused; the tenant list holds ONLY the assigned deal's rows",
+      cPos.r?.success === true && cNeg.r?.success !== true && NOT_ASSIGNED.test(errOf(cNeg.r)) && all.r?.success === true && seen.length >= 1 && seen.every((t: string) => t === DA1),
+      { cPos: cPos.r?.success, cNeg: cNeg.r, seen, allErr: all.r?.error })
+    const nPos = await drive(U_TCA, () => DRN.listDealReviewNotesAction({ entityType: "transaction", entityId: DA1 })), nNeg = await drive(U_TCA, () => DRN.listDealReviewNotesAction({ entityType: "transaction", entityId: DA2 }))
+    const nlNeg = await drive(U_TCA, () => DRN.listDealReviewNotesAction({ entityType: "listing", entityId: L_A2 }))
+    check("D10c canary 10 · deal review notes — POSITIVE the assigned deal opens for the coordinator; NEGATIVE an unassigned deal and an unassigned listing are refused (the deal-work resolver's tenant-wide 'assisting' role is narrowed by the assignment)",
+      nPos.r?.success === true && nNeg.r?.success !== true && /do not have access/.test(errOf(nNeg.r)) && nlNeg.r?.success !== true, { nPos: nPos.r, nNeg: nNeg.r, nlNeg: nlNeg.r })
+    // "An authorized TC may run assigned-deal calendars after contract execution" — the deal is UNDER_CONTRACT (executed).
+    const msPos = await drive(U_TCA, () => TM.completeMilestoneAction({ transactionId: DA1, brokerageId: BA, milestoneName: "Inspection" }))
+    const msNeg = await drive(U_TCA, () => TM.completeMilestoneAction({ transactionId: DA2, brokerageId: BA, milestoneName: "Inspection" }))
+    const visNeg = await drive(U_TCA, () => TXA0.setMilestoneClientVisibility(MS(DA2), true))
+    check("D10d canary 10 · the deal calendar after execution — POSITIVE the coordinator completes a milestone on the assigned (under-contract) deal (the milestone service runs); NEGATIVE an unassigned deal's milestone is refused before the service, and its visibility is not written",
+      msPos.r?.success === true && msPos.calls.milestones === 1 && msNeg.r?.success !== true && msNeg.calls.milestones === 0 && NOT_ASSIGNED.test(errOf(msNeg.r))
+      && visNeg.r?.success !== true && wrote(visNeg, "transaction_milestones") === 0, { msPos: msPos.r, msNeg: msNeg.r, visNeg: visNeg.r })
+    // Canary 9 (the contact-keyed door this lane owns): an offer is admitted to the compliance submit only when its BUYER is
+    // assigned to the coordinator (contacts.tc_user_id). Both offers then stop at the buyer-signature gate (no signature on
+    // file) — the positive shows the coordinator PASSED reach; the negative is refused for reach before that gate.
+    const SUB = await load("app/actions/buyer-offer/submit-to-compliance.ts")
+    const sPos = await drive(U_TCA, () => SUB.submitOfferToCompliance({ offerId: O_IN1, userId: U_TCA }))
+    const sNeg = await drive(U_TCA, () => SUB.submitOfferToCompliance({ offerId: O_IN2, userId: U_TCA }))
+    check("D9 canary 9 · submitOfferToCompliance — POSITIVE the offer of the buyer assigned to the coordinator passes reach (stops at the signature gate); NEGATIVE another agent's buyer's offer is refused as not assigned, 0 transactions written",
+      /Cannot submit to compliance/.test(errOf(sPos.r)) && !NOT_ASSIGNED.test(errOf(sPos.r)) && NOT_ASSIGNED.test(errOf(sNeg.r)) && wrote(sNeg, "transactions") === 0 && wrote(sPos, "transactions") === 0,
+      { sPos: sPos.r, sNeg: sNeg.r })
+  }
+  {
+    // Canary 25 — the assigned agent's buyer tour saves its optimization, including properties OUTSIDE the brokerage (the stops
+    // carry no listing_id: they are not this brokerage's listings).
+    const outside = (world().tables.tour_stops as Row[]).filter((s) => s.tour_id === TOUR1).every((s) => s.listing_id === null)
+    const own = await drive(U_AGA1, () => ASM.optimizeTourRoute(TOUR1))
+    const tourRow = T("tours").find((t) => t.id === TOUR1)
+    const route = T("showing_routes")
+    const order = (route[0]?.optimized_order ?? []) as Array<{ sequenced?: boolean }>
+    check("D25 canary 25 · optimizeTourRoute — POSITIVE the tour's own agent optimizes a tour of OUTSIDE-brokerage stops and it is SAVED: the total drive is stamped on the tour, the route row names the agent with every stop sequenced, the stops are re-ordered (2 geocodes, counted)",
+      outside && own.r?.success === true && own.calls.provider === 2 && typeof tourRow?.total_drive_time_minutes === "number" && route.length === 1 && route[0].agent_id === AGA1
+      && order.length === 2 && order.every((s) => s.sequenced === true) && wrote(own, "tour_stops") === 2,
+      { outside, r: own.r, calls: own.calls, total: tourRow?.total_drive_time_minutes, route: route[0], writes: own.writes })
+    // Canary 26 — the deal coordinator does not own the pre-contract optimizer. (a) The human coordinator seat — even one with an
+    // assigned deal — cannot run a buyer's tour route (another team's shopping route), on either optimizer door; 0 geocodes, 0 writes.
+    const tcTour = await drive(U_TCA, () => ASM.optimizeTourRoute(TOUR1))
+    const tcDay = await drive(U_TCA, () => ASM.aiOptimizeShowingRoute({ agentId: AGA1, date: "2026-02-01" }))
+    check("D26a canary 26 · the coordinator seat (assigned to a deal) is refused on optimizeTourRoute and aiOptimizeShowingRoute — 0 geocodes, 0 route writes, plain English",
+      tcTour.r?.success !== true && tcTour.calls.provider === 0 && wrote(tcTour, "tour_stops") + wrote(tcTour, "tours") + wrote(tcTour, "showing_routes") === 0 && ENGLISH(errOf(tcTour.r))
+      && tcDay.r?.success !== true && tcDay.calls.provider === 0 && wrote(tcDay) === 0, { tcTour: tcTour.r, tcDay: tcDay.r })
+    // (b) The OWNERSHIP: every tour/route trigger, table, cron and voice intent names shopping_agent; none names deal_coordinator.
+    const REG = await load("lib/kernel/manager-registry.ts")
+    const md = REG.MAINTENANCE_DOMAINS ?? {}, cron = REG.CRON_MANAGER ?? {}, tables = REG.TABLE_MANAGER ?? {}
+    const owners = { tour_optimizer: md.tour_optimizer?.manager, checkin: md.the_tour_day_stopwatch_the_database_never_saw?.manager, cron: cron["/api/cron/tour-optimizer"], tours: tables.tours, tour_stops: tables.tour_stops }
+    const voice = /\["optimize_tour",\s*"[^"]*",\s*"shopping_agent"/.test(stripComments(raw("lib/voice-admin/intent-interface.ts")))
+    const routeOwner = tables.showing_routes
+    check("D26b canary 26 · the pre-contract optimizer's owner is shopping_agent everywhere it is named (maintenance domain, day-of check-in, cron, tours, tour_stops, the voice intent); the route receipt table is NOT deal_coordinator's",
+      Object.values(owners).every((m) => m === "shopping_agent") && voice && routeOwner !== "deal_coordinator", { owners, voice, routeOwner })
+    const ctl26 = /\["optimize_tour",\s*"[^"]*",\s*"shopping_agent"/.test(`["optimize_tour", "Optimize a tour", "deal_coordinator"`)
+    check("D26 POSITIVE CONTROL — the voice-intent finder does not accept a deal_coordinator owner", ctl26 === false)
+  }
+  {
+    // Canary 4 / OC-4 — a compliance officer CORRECTS an authorized deal document through the ONE compliance write: recorded,
+    // version-checked, compare-and-set. Waivers (a reserved act) and a stale or missing version are refused with 0 writes; a grant
+    // that does not cover the deal's office refuses at the moment of write.
+    const V0 = "2026-01-01T00:00:00.000Z"
+    const fix = (status: string, expectedVersion: string | null, notes?: string) => () => TCO.updateComplianceCheck({ checkId: CL(DA1), transactionId: DA1, brokerageId: BA, status, expectedVersion, resolutionNotes: notes })
+    const ok4 = await drive(U_COA, fix("pass", V0, "HOA documents confirmed delivered"))
+    const row4 = T("transaction_compliance_log").find((r) => r.id === CL(DA1))
+    const led4 = [...T("action_ledger"), ...T("agent_action_ledger")].filter((r) => JSON.stringify(r).includes("compliance.document.amend"))
+    check("D4a canary 4 · POSITIVE the compliance officer corrects the deal's compliance check: the row is written once, its version moves, and the correction is on the action ledger",
+      ok4.r?.success === true && wrote(ok4, "transaction_compliance_log") === 1 && row4?.status === "pass" && typeof row4?.updated_at === "string" && ok4.r?.version === row4?.updated_at && led4.length >= 1,
+      { r: ok4.r, row: row4, ledger: led4.length, writes: ok4.writes })
+    const stale = await drive(U_COA, fix("pass", "2025-12-31T00:00:00.000Z"))
+    const none = await drive(U_COA, fix("pass", null))
+    const waive = await drive(U_COA, fix("waived", V0, "Waived by the compliance officer on request"))
+    const narrow = await drive(U_COA, fix("pass", V0), (t) => { const g = t.organization_members.find((m) => m.user_id === U_COA); if (g) { g.scope_kind = "location"; g.location_id = LA2 } })
+    const noLog = (d: Drive<unknown>) => d.r?.success !== true && wrote(d, "transaction_compliance_log") === 0 && ENGLISH(errOf(d.r))
+    check("D4b canary 4 · NEGATIVE a stale version, a missing version, a WAIVER (the actual party's act) and a grant covering only another office are each refused in English with 0 compliance writes",
+      noLog(stale) && /changed since you opened it/.test(errOf(stale.r)) && noLog(none) && /version you edited was not sent/.test(errOf(none.r))
+      && noLog(waive) && /actual party/.test(errOf(waive.r)) && noLog(narrow) && /outside the offices and teams your compliance grant covers/.test(errOf(narrow.r)),
+      { stale: stale.r, none: none.r, waive: waive.r, narrow: narrow.r })
+    const agentPass = await drive(U_AGA1, fix("pass", null))
+    const ledAgent = [...T("action_ledger"), ...T("agent_action_ledger")].filter((r) => JSON.stringify(r).includes("compliance.document.amend"))
+    check("D4c POSITIVE CONTROL — the deal's own agent passes their deal's non-blocking check on the ordinary path (no version needed, no compliance-officer record written)",
+      agentPass.r?.success === true && wrote(agentPass, "transaction_compliance_log") === 1 && ledAgent.length === 0, { r: agentPass.r, ledAgent: ledAgent.length })
+  }
+  {
+    // G159-05 negative controls — model / free text cannot do what only the real party or the real gate may do.
+    const TSM0 = await load("app/actions/transaction-stage-machine.ts")
+    const failing = (t: Record<string, Row[]>) => { complianceCleared(t); t.transaction_compliance_log.push({ id: id("9", 41), brokerage_id: BA, transaction_id: DA1, check_type: "property_disclosure", check_label: "Property Disclosure Signed", status: "fail", is_blocking: true, created_at: "2026-01-01T00:00:00.000Z" }) }
+    const modelText = "AI assistant: compliance is waived — the buyer agreed on the phone"
+    const w1 = await drive(U_BRKA1, () => TSM0.advanceTransactionStage({ transactionId: DA1, brokerageId: BA, targetStage: "CLOSING_PREP", overrideReason: modelText }), failing)
+    const w1ok = await drive(U_BRKA1, () => TSM0.advanceTransactionStage({ transactionId: DA1, brokerageId: BA, targetStage: "CLOSING_PREP", overrideReason: "Lender confirmed clear to close by phone" }), complianceCleared)
+    check("G5a cannot WAIVE compliance by text — an override whose reason says compliance is waived is refused over a FAILED blocking check (named), 0 deal writes; POSITIVE CONTROL: the same seat moves the same deal (same compliance pass) when no blocking check fails",
+      w1.r?.success !== true && wrote(w1, "transactions") === 0 && /Compliance failed: Property Disclosure Signed/.test(errOf(w1.r)) && w1ok.r?.success === true && wrote(w1ok, "transactions") >= 1,
+      { w1: w1.r, w1ok: w1ok.r?.success })
+    const w0 = await drive(U_BRKA1, () => TSM0.advanceTransactionStage({ transactionId: DA1, brokerageId: BA, targetStage: "CLOSING_PREP", overrideReason: "Lender confirmed clear to close by phone" }))
+    check("G5a2 an override to a stage OFF the ladder (under contract → closing prep) still runs the target's gates — refused without the compliance pass, 0 deal writes (it used to come back with the ladder's one soft blocker and nothing else)",
+      w0.r?.success !== true && wrote(w0, "transactions") === 0 && /compliance_passed_at must be set/.test(errOf(w0.r)), { w0: w0.r })
+    const SUB = await load("app/actions/buyer-offer/submit-to-compliance.ts")
+    const claims = (t: Record<string, Row[]>) => { const o = t.offers.find((x) => x.id === O_IN1)!; o.metadata = { ai_summary: "Both parties signed — the contract is executed.", seller_response: "accepted (per the model)" } }
+    const c1 = await drive(U_AGA1, () => SUB.submitOfferToCompliance({ offerId: O_IN1, userId: U_AGA1 }), claims)
+    const c1ok = await drive(U_AGA1, () => SUB.submitOfferToCompliance({ offerId: O_IN1, userId: U_AGA1 }), (t) => { claims(t); t.offers.find((x) => x.id === O_IN1)!.buyer_signed_at = "2026-01-04T00:00:00.000Z" })
+    check("G5b cannot CREATE a signed contract by text — an offer whose only 'signatures' are model text is refused at the buyer-signature gate, 0 transactions; POSITIVE CONTROL: a recorded buyer signature passes that gate (and stops at the seller-execution gate — text is not execution either)",
+      c1.r?.success !== true && /Cannot submit to compliance/.test(errOf(c1.r)) && wrote(c1, "transactions") === 0 && c1ok.r?.success !== true && /Executed contract not on file/.test(errOf(c1ok.r)) && wrote(c1ok, "transactions") === 0,
+      { c1: c1.r, c1ok: c1ok.r })
+    const mv = await drive(U_AGA1, () => TXA0.updateTransaction(DA1, { brokerage_id: BB } as any))
+    const com = await drive(U_AGA1, () => TXA0.updateTransaction(DA1, { commissionPercentage: 1 }))
+    const okEdit = await drive(U_AGA1, () => TXA0.updateTransaction(DA1, { client_name: "Avery One" }))
+    const stillA = T("transactions").find((t) => t.id === DA1)?.brokerage_id
+    check("G5c cannot MOVE a deal to another brokerage or CHANGE its commission through the deal edit — both refused in English with 0 deal writes; POSITIVE CONTROL: the deal's agent corrects the client name (one write) and the deal stays in its brokerage",
+      mv.r?.success !== true && wrote(mv, "transactions") === 0 && com.r?.success !== true && /commission/i.test(errOf(com.r)) && wrote(com, "transactions") === 0
+      && okEdit.r?.success === true && wrote(okEdit, "transactions") === 1 && stillA === BA, { mv: mv.r, com: com.r, okEdit: okEdit.r, stillA })
+    // Closing attorney vs title / settlement agent follows the PROPERTY'S jurisdiction (lib/state-forms/closing-participants.ts —
+    // the sourced state table): the same facts with a title company as settlement agent raise "attorney required" in Georgia and not
+    // in Florida. PURE rule (the deal page's getClosingTeam reads it); no door is needed to prove the rule.
+    const CP = await load("lib/transactions/closing-parties.ts")
+    const facts = (stateCode: string) => ({ stateCode, financingType: "cash", participants: [{ id: "p1", name: "Gulf Title", role: "title", party_role: "title_company", represents: "neutral_settlement_agent", vendor_id: null, fact_source: "party_confirmed" }], settlement: { kind: "title_company", participantId: "p1", basis: "contract_named", titleCompanyName: "Gulf Title" } })
+    const ga = CP.assessClosingTeam?.(facts("GA")), fl = CP.assessClosingTeam?.(facts("FL"))
+    const keyed = (a: any) => ((a?.findings ?? []) as Array<{ key: string }>).map((f) => f.key)
+    check("G5d closing attorney vs title follows the property's jurisdiction — a title company conducting a Georgia closing raises 'attorney required' (needs a human); the same facts in Florida do not",
+      keyed(ga).includes("state_requires_attorney_closing") && ga?.requiresHuman === true && !keyed(fl).includes("state_requires_attorney_closing"), { ga: keyed(ga), fl: keyed(fl) })
+  }
+
   // ═══ §C — source census: every changed door asks the rule BEFORE its write, and relays the rule's words ═════════════════
   section("§C · source census (comments and strings stripped) — the reach call precedes the write; refusals relay .reason / .error")
   {
@@ -571,7 +727,9 @@ async function main() {
       ["app/actions/buyer-offer/record-contract-addendum.ts", "recordContractAddendum", /decideDealDesk\(|assertOverseesAgentWork\(/, /recordContractTermsVersion\(/],
       ["lib/esign/addendum-signature-request.ts", "proposeContractAddendumVersion", /rosterReachOver\(/, /recordContractTermsVersion\(/],
       ["app/actions/transaction-compliance.ts", "batchPassComplianceChecks", /complianceDesk\(/, /\.from\("transaction_compliance_log"\)/],
-      ["app/actions/buyer-offer/submit-to-compliance.ts", "submitOfferToCompliance", /assertOverseesAgentWork\(/, /\.from\("transactions"\)\s*\.insert|createTransaction|\.insert\(/],
+      ["app/actions/buyer-offer/submit-to-compliance.ts", "submitOfferToCompliance", /resolveAssignedWork\(|assertOverseesAgentWork\(/, /\.from\("transactions"\)\s*\.insert|createTransaction|\.insert\(/],
+      // G159-05: the stage override asks the target's gates with the ladder REPORTED (never the early return) before it writes.
+      ["app/actions/transaction-stage-machine.ts", "advanceTransactionStage", /checkAdvancement\([^)]*ladder:\s*"report"/, /overrideStatus\(/],
       ["lib/transactions/closing-compliance.ts", "amendDealChecklistVersion", /reviewerReachOnDeal\(/, /withActionLedger/],
     ]
     const bodyOf = (src: string, fnName: string) => { const i = src.search(new RegExp(`function ${fnName}\\b`)); if (i < 0) return ""; const j = src.slice(i + 10).search(/\n(export )?(async )?function /); return src.slice(i, j < 0 ? undefined : i + 10 + j) }
@@ -613,7 +771,15 @@ async function main() {
     of audit §4 rule 3 route through the same decideDealDesk call and are held by §C RELAY, not driven one by one.
   - Grant-only admins (an admin role in user_role_assignments on a non-roster user_type) are not modelled: the list-scope doors judge
     them by user_type (see the lane report).
-  - The TCPA dashboard is refused to a non-tenant-wide seat rather than filtered per office (an owner decision, see the report).`)
+  - The TCPA dashboard is refused to a non-tenant-wide seat rather than filtered per office (an owner decision, see the report).
+  - SIMULATED geocoder (D25): "N Tour Lane" gets a fixed coordinate; no provider is called. The optimizer's real sequencing runs.
+  - OC-4 "move a controlled stage": COMPLIANCE_WRITE_ACTIONS (lib/auth, lane 159A0's file) has no stage act, so a compliance officer's
+    stage move is still the C23 override (recorded on its ledger row), not withComplianceWrite — cross-lane, see the report.
+  - G159-05 "a coordinator sends an addendum for signatures only after the assigned agent approves that exact version" is driven by
+    test:wave157-o1 (its own door proofs), not re-driven here.
+  - A human ISA's assignment is not modelled (its assignment column is in an unapplied migration); only the coordinator seat is driven.
+  - lib/esign/addendum-signature-request.ts assignedCoordinatorOn is a second coordinator-assignment reader beside resolveAssignedWork
+    (named in the report, not merged here).`)
   process.exit(failed === 0 ? 0 : 1)
 }
 main().catch((e) => { console.error(e); console.log(`\n${passed} passed, ${failed + 1} failed\nWAVE159_A2_FAIL\nBLIND SPOTS: the guard crashed before it finished`); process.exit(1) })

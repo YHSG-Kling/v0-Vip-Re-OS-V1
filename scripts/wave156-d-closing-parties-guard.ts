@@ -344,7 +344,17 @@ async function sectionC(act: any) {
   check("the deal's own agent is admitted (positive control for the desk)", own.r?.success === true, own.r)
 
   // settlement agent
+  // WAVE 159 resume (owner ruling OC-5): a coordinator works ONLY the deals assigned to them. REPLACED (not deleted): this section
+  // drove an UNASSIGNED coordinator admitted tenant-wide — which also let the attorney-mismatch NEGATIVE below pass for the wrong
+  // reason (refused as "not assigned", not as a mismatch). The coordinator is now ASSIGNED to TX_GA; the unassigned one is a negative.
   m = as(U_TC)
+  {
+    const unassignedCard = await drive(() => act.getClosingTeamAction(TX_GA))
+    check("NEG (OC-5) the coordinator NOT assigned to the deal cannot read its Closing Team card (not assigned to you)", unassignedCard.r?.success === false && /not assigned to you/.test(String(unassignedCard.r?.error ?? "")), unassignedCard.r)
+  }
+  m = as(U_TC)
+  m.tables.transaction_coordinators = [{ id: u("9", 59), brokerage_id: B1, user_id: U_TC, is_active: true }]
+  m.tables.transaction_assignments = [{ id: u("9", 60), brokerage_id: B1, transaction_id: TX_GA, coordinator_id: u("9", 59) }]
   await drive(() => act.recordClosingPartyAction({ transaction_id: TX_GA, party_role: "title_company", name: "Peach Title" }))
   const titleRow = T(m, "transaction_participants").find((p) => p.party_role === "title_company")
   const mismatch = await drive(() => act.setSettlementAgentAction(TX_GA, { participantId: titleRow?.id ?? u("0", 2), kind: "attorney", basis: "contract_named" }))
