@@ -156,7 +156,8 @@ public release. A complete green branch may still be NOT READY for public subscr
   nothing about the database**. The database read is lane 159B's of 2026-12-07 (LR50): 0 migration-history rows newer than
   m1346, so none of these packets has been run. Registers OI-04, OI-05, OI-23, OI-24, OI-25 and OI-26.
   `test:wave159-o` fails unless every such file has its status line below and the line's state matches the file's own first
-  line. **Two files share the number m1347** (register EN-03); each has its own line naming its file.
+  line. No two Wave 159 files share a number: the video-templates packet first filed as m1347 was renumbered m1351 on
+  2026-12-07 (register EN-03, closed).
 - **Who:** the owner, or platform-owner execution with the owner's explicit approval recorded first, in the Supabase SQL editor
   of project `hrvaqgvukzxfskkcrwbt`. No lane, agent or integrator runs a packet.
 - **Before:** for each file, the BEFORE in its sub-list below. If any value differs, STOP.
@@ -169,14 +170,14 @@ public release. A complete green branch may still be NOT READY for public subscr
 - **Risk and cost:** no spend. Until a packet runs, the code that needs it refuses or degrades in words, as each line says.
 - **Unblocks:** the doors below. Running a packet is not a release state.
 
-- m1347 status: NOT APPLIED — `m1347-an-opt-out-keeps-its-origin-and-is-never-erased.sql` (159B, Packet 1; readback R-5); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`; shares its number with the video-templates file below
+- m1347 status: NOT APPLIED — `m1347-an-opt-out-keeps-its-origin-and-is-never-erased.sql` (159B, Packet 1; readback R-5); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
   - What it does: the platform do-not-contact list keeps where each opt-out came from, immutably, and can never be deleted
     from or truncated. The m1346 foreign key is kept.
   - BEFORE: WAVE159-OWNER-SQL-PACKETS.md Packet 1 "Before" (LR50: the two origin columns and the two functions absent; 0 rows).
   - AFTER: Packet 1 "After". Positive: an opt-out recorded through tenant A keeps its origin after tenant A's brokerage row is
     removed. Negative: a delete or a truncate of the list is REFUSED, for tenant A's seat and tenant B's alike.
   - ROLLBACK: Packet 1 "Rollback".
-- m1347 status: NOT APPLIED — `m1347-video-templates-tenant-library.sql` (159A4; register OI-23); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`; shares its number with the opt-out packet above and is to be renumbered m1351 before any run (EN-03)
+- m1351 status: NOT APPLIED — `m1351-video-templates-tenant-library.sql` (159A4; register OI-23); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
   - What it does: a brokerage can own its video templates (`video_templates.brokerage_id`, empty = the platform's shared library).
   - BEFORE: the file's own header: the column is absent and every template is platform-wide.
   - AFTER: the file's own header. Positive: tenant A writes a template it alone reads. Negative: tenant B neither reads nor

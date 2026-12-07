@@ -46,7 +46,7 @@ Nothing here was read from the live database by lane 159O. The live facts are la
 | OI-20 | 159H | The provider pilot: Versium terms in writing, PropertyRadar partner rights, county recorder feeds, and the pilot's dollar cap ($250 is a recommendation only). | No paid call; every provider door without a recorded contract refuses. | Medium / Versium $0.05 a record, PropertyRadar Solo $119 a month (published, read 2026-12-04) | OPEN |
 | OI-21 | 159C | Pending: the 159C follow-up report had not arrived when this register was copied. PASS 2 fills this row. | — | unknown | OPEN |
 | OI-22 | 159A4 | May an office broker run the coordinated-posting settings for their own office? | Refused to the office broker. | Low / none | OPEN |
-| OI-23 | 159A4 | Approve and run the video-templates tenant-library packet (filed as m1347, to be renumbered m1351). | Template writes stay platform-only. | Low / none | OPEN |
+| OI-23 | 159A4 | Approve and run the video-templates tenant-library packet (m1351). | Template writes stay platform-only. | Low / none | OPEN |
 | OI-24 | 159A0 | Approve and run m1349 — every owner of record holds a recorded tenant leadership grant (OC-1). | 0 rows would be written today (no live owner of record without a grant on 2026-12-07); new tenants record the grant in code. | Medium / none | OPEN |
 | OI-25 | 159A0 | Approve and run m1350 — a human ISA is assigned a Contact by name (OC-5). | A human ISA is refused in words until it runs. | Medium / none | OPEN |
 | OI-26 | 159T | Approve and run m1361 — the contact type is one of four, and the AI ISA defaults ON for new settings rows (OC-14, OC-15). | The live database still accepts eight contact types; the code reads the four. | Medium / none | OPEN |
@@ -60,7 +60,7 @@ Nothing here was read from the live database by lane 159O. The live facts are la
 | OI-34 | carried (Wave 158 step 14) | The public release decision. | NOT MET. | — | OPEN |
 | EN-01 | 159A4 | MX-4 waits for the assigned-TC rule of 159A0 (a TC off the deal can update a Contact through the copilot); the revoked-staff-grant negative test is NOT RUN. | Held in code. | Medium / none | ENGINEERING |
 | EN-02 | 159T | 159T could not type-check its changes (out of memory at 3 GB); the integrator's whole-project type-check covers it. Social DM stubs (Twitter / Meta / LinkedIn) are not wired to enrichment. | — | Low / none | ENGINEERING |
-| EN-03 | 159A4 | Two files share the number m1347 (159B's opt-out packet and 159A4's video-templates packet). The video-templates file is to be renumbered m1351 before any apply. | Neither file is applied (no migration-history row for either, read 2026-12-07). | Low / none | ENGINEERING |
+| EN-03 | 159A4 | Two files shared the number m1347 (159B's opt-out packet and 159A4's video-templates packet). CLOSED 2026-12-07: the video-templates file is m1351; every Wave 159 packet has its own number (the integrator holds the allocation). | Neither file is applied (no migration-history row for either, read 2026-12-07). | Low / none | ENGINEERING |
 | IN-01 | 159E1 | 4 of 4 live contacts flagged `tcpa_consent` hold no consent record (seed data, read 2026-12-07). After the fix they are unreachable by automated call or text until evidence exists — the intended outcome. | Unreachable by automated call / text. | — | INFORMATION |
 
 ## Resolved by the owner on 2026-12-07 (ADDENDUM / RESUME-BRIEF OC numbers)
