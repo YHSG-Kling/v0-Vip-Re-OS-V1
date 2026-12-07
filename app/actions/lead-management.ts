@@ -181,8 +181,14 @@ export async function enrichLead(leadId: string) {
     if (!gate.ok) return { success: false, error: gate.error }
     const inScope = await leadIsInScope(gate.scope, leadId)
     if (!inScope.ok) return { success: false, error: inScope.error }
-    const { agentId, brokerageId, userId } = await getAgentContext()
+    const { agentId, brokerageId, userId, userType } = await getAgentContext()
     if (!brokerageId) return { success: false, error: "Missing brokerage context" }
+    // WAVE 159 (lane 159T, R-06): a manual request may RE-BUY a lead already purchased only when the asking seat may
+    // obligate the brokerage to pay (isTenantCommerceAdmin — the one commerce tier) AND it is named. Any other lead-desk
+    // seat's request is treated as automatic by the queue (identifier-guard.ts enrichmentRepurchaseRefusal). The
+    // receipt below records who asked and whether a re-buy was permitted.
+    const { isTenantCommerceAdmin } = await import("@/lib/auth/resolve-user-role")
+    const mayRebuy = !!userId && isTenantCommerceAdmin({ user_type: userType })
     // WAVE 155 (lane 155R4, G12): ONE agent_action_ledger receipt (ledgerSessionAction, lib/kernel/action-ledger.ts — the one
     // helper): session user + tenant, the lead's opaque id only (Leads belong to the brokerage; no identity in a receipt). No key.
     // WAVE 155 (lane 155S3, the truth fix): the request goes through the ONE governed enrichment queue (lib/enrichment/
@@ -190,8 +196,8 @@ export async function enrichLead(leadId: string) {
     // queued / already queued / recently enriched are honest successes; every other refusal (no identifier, live deal, budget,
     // backlog, not found, error) is reported as a failure with its reason. The receipt records the door, not a guessed status.
     const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-    return await ledgerSessionAction({ brokerageId, action: "lead.enrichment.mark", actor: { type: "user", userId }, subject: { type: "lead", id: leadId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { door: "lead_enrichment_queue" } }, async (): Promise<{ success: boolean; enrichment?: string; error?: string }> => {
-    const outcome = await serviceEnrichLead(agentId ?? null, brokerageId, leadId)
+    return await ledgerSessionAction({ brokerageId, action: "lead.enrichment.mark", actor: { type: "user", userId }, subject: { type: "lead", id: leadId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { door: "lead_enrichment_queue", requested_by: userId, rebuy_permitted: mayRebuy } }, async (): Promise<{ success: boolean; enrichment?: string; error?: string }> => {
+    const outcome = await serviceEnrichLead(agentId ?? null, brokerageId, leadId, mayRebuy ? userId : null)
     if (outcome.status === "refused") return { success: false, enrichment: outcome.reason, error: `Enrichment not requested: ${outcome.reason}${outcome.error ? ` (${outcome.error})` : ""}` }
     return { success: true, enrichment: outcome.status }
     })

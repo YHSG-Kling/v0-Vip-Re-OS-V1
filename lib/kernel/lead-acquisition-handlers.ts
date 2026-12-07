@@ -123,22 +123,21 @@ export async function handleLeadCaptured(params: {
   //
   // MERGED, not deleted: the capability — "a captured lead gets enriched" — is
   // exactly what the survivor does, and it does it with every guard.
-  // Survivor: lib/enrichment/lead-enrichment-core.ts:queueLeadEnrichment.
   //
-  // Awaited (not voided) because this handler is already the async lifecycle
-  // path and the writer never throws; the SLA row below must still be written
-  // whatever the queue decides.
-  try {
-    const { queueLeadEnrichment } = await import('@/lib/enrichment/lead-enrichment-core')
-    await queueLeadEnrichment({
-      leadId,
-      brokerageId,
-      triggerType: 'lead_captured',
-      supabase,
-    })
-  } catch (err) {
-    console.error('[lead-acquisition] lead enrichment enqueue failed:', err)
-  }
+  // TOMBSTONE (wave 159, lane 159T, R-06 item 2): this handler then ALSO called
+  // queueLeadEnrichment({ triggerType: 'lead_captured' }) directly AND emitted
+  // LEAD_CAPTURED below, which the reactor enqueues a second time — two entry
+  // points for one "a new lead is enriched". The direct call is removed; the ONE
+  // entry point is the reactor's LEAD_CREATE_EVENTS branch, under withActionLedger
+  // (manager ai_isa): SURVIVOR lib/kernel/event-reactor.ts:524
+  // (`queueLeadEnrichment({ … triggerType: "lead_captured" … })`), reached through
+  // processKernelEvent → dispatchKernelEvent from the emit below.
+  //
+  // When the reactor is skipped (a platform halt / tenant pause stops
+  // dispatchKernelEvent, or it throws and is swallowed) nothing is enqueued HERE;
+  // lead creation does not depend on it — every write above and the SLA row below
+  // happen first, unconditionally — and the cron net (lead-enrichment-core.ts
+  // listLeadsNeedingEnrichment, trigger `lead_net`) collects the un-enriched lead.
 
   const targetAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
   await sentinelWrite(supabase, supabase.from('lead_sla_tracking').insert({
