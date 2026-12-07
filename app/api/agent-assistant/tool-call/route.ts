@@ -3274,7 +3274,7 @@ async function preflightSubjectReach(
   const offerId = idOf("offer_id"), bbaId = idOf("bba_id"), toAgentId = idOf("to_agent_id")
   if (!contactIds.length && !listingIds.length && !documentIds.length && !offerId && !bbaId && !toAgentId) return { ok: true }
 
-  const { assertOverseesAgentWork, assertWorksAgentRecord } = await import("@/lib/auth/agent-work-oversight")
+  const { assertOverseesAgentWork, assertWorksAgentRecord, assignedSeatOf } = await import("@/lib/auth/agent-work-oversight")
   const viewer = { userId: session.user_id, brokerageId: session.brokerage_id, userType }
   const oversees = async (agentId: string | null, what: string): Promise<ReachPreflight> => {
     const r = await assertOverseesAgentWork(supabase as never, viewer, { agentId }, what)
@@ -3316,6 +3316,10 @@ async function preflightSubjectReach(
       const { loadDealWorkAccess } = await import("@/lib/auth/deal-work-ownership")
       const deal = await loadDealWorkAccess(supabase as never, { userId: session.user_id, brokerageId: session.brokerage_id, userType, transactionId: doc.transaction_id })
       r = deal.ok && deal.access.capabilities.read ? { ok: true } : { ok: false, error: deal.ok ? "That document belongs to a deal you don't work on." : "I couldn't verify you work on that document's deal, so I won't continue." }
+      // OC-5 (wave 159 resume, lane 159A3): a coordinator / human ISA works only a deal EXPLICITLY assigned to it. The deal gate
+      // still lets a bare `tc` seat assist every deal of the tenant (its `assisting_tc` role — lane 159A2's gate, CROSS-LANE);
+      // this door narrows on top of it with the gate's own explicit-assignment fact (`assignedTc`). An ISA has no deal assignment.
+      if (r.ok && assignedSeatOf(userType) && !(deal.ok && deal.assignedTc)) r = { ok: false, error: "That document belongs to a deal that isn't assigned to you." }
     } else r = await oversees(null, "document")
     if (!r.ok) return r
   }
