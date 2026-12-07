@@ -19,9 +19,7 @@ type WriterResult = { ok: boolean; error?: string | null }
 const asResult = (r: any): WriterResult => ({ ok: !!(r?.ok ?? r?.success), error: r?.error ?? r?.message ?? null })
 
 /** One entry per canonical writer — the guard holds each module / export equal to CATALOG_ACTION_WRITERS. */
-// `who` is the SESSION's seat (getAgentContext → resolveCatalogViewer), with the service client the door already holds.
-type Who = { userId: string; brokerageId: string; userType: string; svc: any }
-const CATALOG_WRITER_CALLS: Record<Exclude<CatalogWriterId, "route_omnipresence_run">, (a: any, who: Who) => Promise<WriterResult>> = {
+const CATALOG_WRITER_CALLS: Record<Exclude<CatalogWriterId, "route_omnipresence_run">, (a: any, who: { userId: string; brokerageId: string }) => Promise<WriterResult>> = {
   approve_asset: async (a) => asResult(await (await import("@/app/actions/marketing-studio")).approveAsset(a.id)),
   reject_asset: async (a) => asResult(await (await import("@/app/actions/marketing-studio")).rejectAsset(a.id, a.reason ?? undefined)),
   create_topic_asset: async (a) => asResult(await (await import("@/app/actions/marketing-studio")).createAsset({ assetType: a.assetType, assetName: a.assetName, sourceTable: a.sourceTable, sourceId: a.sourceId, previewText: a.previewText })),
@@ -62,10 +60,10 @@ const CATALOG_WRITER_CALLS: Record<Exclude<CatalogWriterId, "route_omnipresence_
     return asResult(await changeQrLifecycle({ qrCodeId: a.qrCodeId, action: "retire", reason: a.reason }, { brokerageId: ctx.brokerageId, userId: ctx.userId, agentId: ctx.agentId ?? null, userType: ctx.userType }))
   },
   archive_bundle: async (a) => asResult(await (await import("@/app/actions/campaign-bundles")).deactivateCampaignBundle(a.bundleId)),
-  // wave 159 (159K2, canary 5): the compliance officer's recorded approve / send — the seat, the grant and the version are
-  // re-checked inside (withComplianceWrite); the tenant and the seat are the session's, never the body's
-  compliance_approve_campaign: async (a, who) => asResult(await (await import("@/lib/marketing/email-campaign-sender")).complianceCampaignWrite(who.svc, who, { campaignId: a.campaignId, act: "approve", expectedVersion: a.expectedVersion, reason: a.reason })),
-  compliance_send_campaign: async (a, who) => asResult(await (await import("@/lib/marketing/email-campaign-sender")).complianceCampaignWrite(who.svc, who, { campaignId: a.campaignId, act: "send", expectedVersion: a.expectedVersion, reason: a.reason })),
+  // wave 159 (159K2, canary 5): the compliance officer's recorded approve / send through the campaign's EXISTING doors (lane
+  // 159A3) — each resolves the seat and tenant from the SESSION and re-checks the grant and the version (withComplianceWrite)
+  compliance_approve_campaign: async (a) => asResult(await (await import("@/app/actions/email-campaigns")).updateEmailCampaign(a.campaignId, "", { approvalStatus: "approved", expectedVersion: a.expectedVersion ?? null, reason: a.reason ?? null })),
+  compliance_send_campaign: async (a) => asResult(await (await import("@/app/actions/email-campaigns")).sendEmailCampaign(a.campaignId, undefined, undefined, { expectedVersion: a.expectedVersion ?? null, reason: a.reason ?? null })),
 }
 
 /** Same-origin only (a cookie-authenticated POST): the browser's Origin must name this host. No Origin ⇒ refused (fail closed). */
@@ -92,7 +90,7 @@ export async function POST(req: NextRequest) {
   const plan = planContentAction(before.rows[0] ?? null, input)
   if (!plan.ok) return NextResponse.json({ success: false, error: plan.error }, { status: 409 })
   if (plan.writer === "route_omnipresence_run") return NextResponse.json({ success: false, error: "That action isn't available for this item right now." }, { status: 409 })
-  const res = await CATALOG_WRITER_CALLS[plan.writer](plan.args, { userId: viewer.userId, brokerageId: viewer.brokerageId, userType: viewer.userType, svc: db })
+  const res = await CATALOG_WRITER_CALLS[plan.writer](plan.args, { userId: viewer.userId, brokerageId: viewer.brokerageId })
   // READBACK: the status shown after the click is the canonical row's, re-read — never the button's optimism.
   const after = await readContentCatalog(db, viewer, { sourceType: input.sourceType, sourceId: input.sourceId, perSourceLimit: 1 })
   return NextResponse.json({ success: res.ok, error: res.ok ? undefined : res.error ?? "That didn't go through.", status: after.rows[0]?.status ?? null, row: after.rows[0] ?? null })

@@ -33,6 +33,7 @@ import { join, dirname } from "node:path"
 import { tmpdir } from "node:os"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { memSupabase } from "./in-memory-supabase"
+import { stripComments } from "./strip-comments"
 
 const HERE = join(dirname(fileURLToPath(import.meta.url)), "..")
 const ROOT = process.env.W159K2_ROOT || HERE
@@ -215,11 +216,13 @@ const BROWSER_STUBS: Record<string, string> = {
     export const getCampaignRegistry = async () => later({ success: true, items: [] })
     export const grantMarketingDelegation = refused, revokeMarketingDelegation = refused, registerCampaignSource = refused
     export const confirmAgentMarketingDelegation = refused, setDelegatedMarketingReview = refused`,
+  // every export of the "use server" module is stubbed as a refusal, its NAMES read from the module's stripped source — so a lane
+  // that adds an action the studio imports (159S's Design Studio did) cannot break the bundle; one read answers with an empty list
   "@/app/actions/marketing-studio": `
     const refused = async () => ({ success: false, error: "Component render — nothing is saved." })
     export const getDelegatedMarketingWork = async () => ({ success: true, canPrepareFor: [], asPrincipal: [], asTeamLead: [], asOversight: [] })
-    export const approveAsset = refused, createAsset = refused, editDelegatedMarketingAsset = refused, queueDelegatedNewsletterSendAction = refused
-    export const rejectAsset = refused, requestDelegatedMarketingEdits = refused, scheduleDelegatedMarketingPost = refused, submitDelegatedMarketingAsset = refused`,
+    ${[...new Set([...stripComments(existsSync(join(ROOT, "app/actions/marketing-studio.ts")) ? readFileSync(join(ROOT, "app/actions/marketing-studio.ts"), "utf8") : "")
+      .matchAll(/export\s+async\s+function\s+([A-Za-z_$][\w$]*)/g)].map((m) => m[1]))].filter((n) => n !== "getDelegatedMarketingWork").map((n) => `export const ${n} = refused`).join("\n    ")}`,
   "@/app/actions/lead-magnets-actions": `export const createLeadMagnetAction = async () => ({ success: false, error: "Component render — nothing is saved." })`,
   "next/link": `import { createElement } from "react"; export default function Link({ href, children, prefetch, replace, scroll, shallow, passHref, legacyBehavior, ...rest }) { return createElement("a", { ...rest, href: typeof href === "string" ? href : String(href?.pathname ?? "") }, children) }`,
   "next/navigation": `export const usePathname = () => "/dashboard/marketing/studio"; export const useRouter = () => ({ push() {}, replace() {}, refresh() {}, prefetch() {} }); export const useSearchParams = () => new URLSearchParams("tab=command")`,
