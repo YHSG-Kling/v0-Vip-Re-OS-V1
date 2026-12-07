@@ -422,8 +422,44 @@ const SIGNATURE_RE = new RegExp(`${SIGNATURE_CALL_RE.source}|\\bprocess\\.env\\.
 //     link decided; the holder proves the grant. A token lookup with no expiry, or no refusal, is not one.
 const EXPIRY_RE = /\bnew\s+Date\s*\(\s*[\w$.?]*expires_at\s*\)|\b[\w$.?]*expires_at\b\s*(?:[<>]=?|\)\s*[<>])/
 const REFUSAL_RE = /\bif\s*\(\s*!\s*[\w$.]+\s*\)\s*(?:\{\s*)?return\b/
-/** PURE (over string-blanked source) — the fail-closed internal shared-secret refusal, or null. */
-function internalSecretAt(ids: string): { token: string; index: number } | null {
+// (3) WAVE 159 (integrator, after lane 159E1's review fix R-07) — A SIGNED PER-CALL PURPOSE TOKEN. /api/voice/twilio/whisper used
+//     to compare ONE platform-wide secret with timingSafeEqual in its own file (a decision this census credited); the fix replaced
+//     it with a token that binds the tenant, the call, the conference and the number rung, and expires in minutes — a STRONGER
+//     door the census could not see, so the repair read as a NEW P0 gap. The shape, fail-closed BY CODE:
+//     `const c = await verifyXToken(…)` immediately followed by `if (!c) return …`, where verifyXToken is the ONE signer's
+//     verifier (lib/security/secret-crypto.ts verifyPurposeToken) or a lib/ export whose OWN body calls it — DERIVED
+//     (purposeTokenVerifiers), never a retyped list. A verifier call with no refusal on its result, and a function merely NAMED
+//     like one, are not doors (controls: section G5).
+let purposeVerifiers: Set<string> | null = null
+/** DERIVED — the one purpose-token verifier, and every lib/ export whose own body calls it. */
+function purposeTokenVerifiers(): Set<string> {
+  if (purposeVerifiers) return purposeVerifiers
+  const out = new Set<string>(["verifyPurposeToken"])
+  for (const file of FILES) {
+    if (!file.startsWith("lib/")) continue
+    const raw = rawOf(file)
+    if (!raw.includes("verifyPurposeToken")) continue
+    const src = blankStrings(blankComments(raw))
+    for (const m of src.matchAll(/\bexport\s+(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/g)) {
+      const close = matchParen(src, m.index! + m[0].length - 1)
+      // the body's brace is the first `{` that follows a `)` … `>`/identifier run on the signature line — skip a `{` that opens
+      // an inline return TYPE by taking the LAST top-level `{` before the first statement: the span to the matching brace of the
+      // first `{` after the signature that is followed by a newline.
+      const open = src.slice(close).search(/\{\s*\n/)
+      if (open < 0) continue
+      const at = close + open
+      if (/\bverifyPurposeToken\s*\(/.test(src.slice(at, matchBrace(src, at) + 1))) out.add(m[1])
+    }
+  }
+  return (purposeVerifiers = out)
+}
+/** PURE (over string-blanked source) — the fail-closed internal shared-secret refusal, or the signed purpose-token door, or null. */
+function internalSecretAt(ids: string, verifiers: Set<string> = purposeTokenVerifiers()): { token: string; index: number } | null {
+  for (const d of ids.matchAll(/\b(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:await\s+)?([A-Za-z_$][\w$]*)\s*\(/g)) {
+    if (!verifiers.has(d[2])) continue
+    const close = matchParen(ids, d.index! + d[0].length - 1)
+    if (new RegExp(`^\\s*;?\\s*if\\s*\\(\\s*!\\s*${reEsc(d[1])}\\s*\\)\\s*(?:\\{\\s*)?return\\b`).test(ids.slice(close + 1, close + 240))) return { token: `signed per-call purpose token (${d[2]})`, index: d.index! }
+  }
   const cron = /\b(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*verifyCronAuth\s*\([^;\n]*\)\s*;?\s*\n?\s*if\s*\(\s*\1\s*\)\s*(?:\{\s*)?return\b/.exec(ids)
   if (cron) return { token: "verifyCronAuth (fail-closed CRON_SECRET)", index: cron.index }
   for (const d of ids.matchAll(/\b(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*process\.env\.([A-Z0-9_]*(?:SECRET|TOKEN)[A-Z0-9_]*)\b/g)) {
@@ -3226,6 +3262,17 @@ async function main(): Promise<void> {
     const readOnly = `const s = process.env.X_SECRET\nconsole.log(Boolean(s))`
     check("G5 POSITIVE: a fail-closed bearer comparison and `verifyCronAuth` + early return are internal-caller doors — NEGATIVE: a fail-OPEN check (the shape lane 86G removed), an equality test and a bare secret read are not",
       !!internalSecretAt(blankStrings(bearer)) && !!internalSecretAt(blankStrings(cronOk)) && !internalSecretAt(blankStrings(failOpen)) && !internalSecretAt(blankStrings(equality)) && !internalSecretAt(blankStrings(readOnly)))
+    // WAVE 159 — the signed per-call purpose token (shape 3). The verifier set is DERIVED from the code; the controls plant one.
+    const planted = new Set(["verifyPurposeToken", "verifyPlantedToken"])
+    const tokenOk = `const claims = await verifyPlantedToken(url.searchParams.get("token"), to)\nif (!claims) {\n  return new Response(null, { status: 404 })\n}`
+    const tokenUnchecked = `const claims = await verifyPlantedToken(url.searchParams.get("token"), to)\nconsole.log(claims)`
+    const tokenOtherName = `const claims = await verifyLookalikeToken(url.searchParams.get("token"))\nif (!claims) return new Response(null, { status: 404 })`
+    check("G5 POSITIVE: a signed purpose-token verification whose result is refused when absent is an internal-caller door — NEGATIVE: the same call with no refusal on its result, and a function merely named like a verifier, are not",
+      !!internalSecretAt(blankStrings(tokenOk), planted) && !internalSecretAt(blankStrings(tokenUnchecked), planted) && !internalSecretAt(blankStrings(tokenOtherName), planted))
+    const derived = purposeTokenVerifiers()
+    check("G5 the purpose-token verifiers are DERIVED from the one signer: every derived name's defining lib/ body calls verifyPurposeToken, a session helper is not one, and the derivation is not empty beyond the root",
+      derived.has("verifyPurposeToken") && derived.size > 1 && !derived.has("getAgentContext") && !derived.has("signPurposeToken"),
+      [...derived].join(", "))
     const httpRow = (internalAt: string | null) => { const f = emptyFacts(); f.writes.set("deals", `${FX}:5`); f.evidence.push({ token: "withActionLedger", at: `${FX}:5` }); if (internalAt) f.internal = { token: "fail-closed shared secret X_SECRET", at: internalAt }; return finish({ id: "planted:g5", kind: "http", entry: `${FX}:3`, action: "POST /x", source_event: "x", trigger: "t", worker: "w", owner: "deal_coordinator", facts: f }) }
     check("G5 POSITIVE: an http route whose OWN file refuses without the secret is decided by the internal caller — NEGATIVE: the same route with the check only in another module, or with no check, stays red (missing decision)",
       !httpRow(`${FX}:4`).missing.includes("decision") && httpRow("lib/elsewhere.ts:9").missing.includes("decision") && httpRow(null).missing.includes("decision"))

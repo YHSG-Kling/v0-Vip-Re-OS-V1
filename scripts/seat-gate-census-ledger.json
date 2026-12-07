@@ -972,11 +972,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
   },
-  "app/actions/copilot.ts::executeCopilotTask": {
-   "status": "OPEN",
-   "rank": "d",
-   "lane": "next wave (suggested) - seat triage"
-  },
   "app/actions/copilot.ts::generateCopilotPlan": {
    "status": "OPEN",
    "rank": "e",
@@ -1722,6 +1717,10 @@
    "rank": "c",
    "lane": "next wave (suggested) - seat triage"
   },
+  "app/actions/public/tos-acceptance.ts::recordTosAcceptanceAction": {
+   "status": "ADJUDICATED",
+   "evidence": "public pre-account sign-up door: no seat exists yet, so there is no seat to judge - capped by decidePublicDoor before any write, and the session is read ONLY to refuse a stranger accepting for an e-mail that already has an account (the session's own e-mail must equal it) - app/actions/public/tos-acceptance.ts:62"
+  },
   "app/actions/push-subscriptions.ts::subscribePush": {
    "status": "OPEN",
    "rank": "c",
@@ -2293,11 +2292,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
   },
-  "app/actions/voice-call-bridge.ts::initiateWhisperBridge": {
-   "status": "OPEN",
-   "rank": "d",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
   "app/actions/voice-call-bridge.ts::triggerAiVoiceCall": {
    "status": "OPEN",
    "rank": "d",
@@ -2403,6 +2397,10 @@
    "status": "OPEN",
    "rank": "e",
    "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
+  },
+  "app/api/internal/voice-tts/route.ts::POST": {
+   "status": "ADJUDICATED",
+   "evidence": "the service write sits in the SESSIONLESS Simli branch, bound to the live session row (app/api/internal/voice-tts/route.ts:81) and a counted claim of the sha256 of the reply simli-turn issued under that turn id (:90, 159F4 R2C-04); the session branch only resolves the caller's own voice (:134). The census joins the two branches into one export."
   },
   "app/api/listings/[listingId]/upload-document/route.ts::POST": {
    "status": "OPEN",
@@ -2604,10 +2602,6 @@
    "status": "OPEN",
    "rank": "e",
    "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/api/internal/voice-tts/route.ts::POST": {
-   "status": "ADJUDICATED",
-   "evidence": "the service write sits in the SESSIONLESS Simli branch, bound to the live session row (app/api/internal/voice-tts/route.ts:81) and a counted claim of the sha256 of the reply simli-turn issued under that turn id (:90, 159F4 R2C-04); the session branch only resolves the caller's own voice (:134). The census joins the two branches into one export."
   }
  },
  "f": {
