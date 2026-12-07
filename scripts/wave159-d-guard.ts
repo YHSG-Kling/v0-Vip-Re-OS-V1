@@ -489,6 +489,36 @@ async function main() {
     check("T44 NEGATIVE — a cascade with no licence never blanks the printed one, and never abbreviates it", none.licenseLine === raw.licenseLine && !/\bLic\b|Licence/.test(JSON.stringify([agent, office, none])), none)
     check("T44 — the kit's default brand asks the ONE cascade (resolveBrandContext) — no second licence resolver (stripped source)", /resolveBrandContext\(/.test(code("lib/listing-presentation/meeting-kit.ts")) && /mergeKitBrand\(/.test(code("lib/listing-presentation/meeting-kit.ts")))
   }
+  // DRIVEN: the kit's default brand on a world — the cascade prints a team only when it is NAMED, so the kit must name the agent's own
+  // team (seen on the rendered pack: no team printed). Another tenant's team id on the agent row never prints that tenant's team.
+  if (!fn(kit, "resolveMeetingKitBrand")) check("T44 POSITIVE — the kit's default brand can be driven (absent at base)", false)
+  else {
+    const TEAM_OWN = u("7", 1), TEAM_OTHER = u("7", 2)
+    const brandWorld = (teamId: string | null) => memSupabase({
+      brokerages: [{ id: B1, name: "Harbour & Co.", license_number: "BK3001", license_state: "FL", primary_color: "#1f3a5f" }, { id: B2, name: "Second Realty" }],
+      users: [{ id: U_AGENT, brokerage_id: B1, user_type: "agent", first_name: "Dana", last_name: "Reyes", email: "dana@harbour.test", phone: null, location_id: null }],
+      agents: [{ id: A1, user_id: U_AGENT, brokerage_id: B1, team_id: teamId, license_number: "SL0012345", license_state: "FL", location_id: null, is_active: true }],
+      teams: [{ id: TEAM_OWN, brokerage_id: B1, name: "The Reyes Team" }, { id: TEAM_OTHER, brokerage_id: B2, name: "Second Realty Stars" }],
+      locations: [], global_settings: [], brokerage_brand_settings: [], brand_voice_profile: [], agent_licenses: [], organization_members: [],
+    }, { uuidIds: true })
+    const was = G.__W159D.mem
+    const brandOf = async (teamId: string | null) => { const w = brandWorld(teamId); G.__W159D.mem = w; try { return (await drive(() => kit.resolveMeetingKitBrand(joined(w), B1, U_AGENT))).r } finally { G.__W159D.mem = was } }
+    const own = await brandOf(TEAM_OWN), other = await brandOf(TEAM_OTHER), solo = await brandOf(null)
+    check("T44 POSITIVE (red at base) — driven: the agent's own team is printed beside the brokerage of record, with the cascade's 'License #'", own?.brokerageName === "The Reyes Team · Harbour & Co." && own?.licenseLine === "License #SL0012345 (FL)", own)
+    check("T44 NEGATIVE — driven: another tenant's team id on the agent row prints NO team (the cascade's tenant pin holds)", other?.brokerageName === "Harbour & Co." && !JSON.stringify(other ?? {}).includes("Second Realty"), other)
+    check("[control] driven: an agent on no team prints the brokerage alone, licence still from the cascade", solo?.brokerageName === "Harbour & Co." && solo?.licenseLine === "License #SL0012345 (FL)", solo)
+  }
+  // The net sheet's commission line is plain English (seen on the rendered deck and net sheet: "not_on_file" under every row).
+  const pd = await tryLoad("lib/documents/presentation-deck.ts")
+  if (!fn(pd, "commissionBasisOf")) check("T44 — the deck's commission label reader exists", false)
+  else {
+    const KEY = /^[a-z]+(?:_[a-z]+)+$/
+    const stored = { commissionBasis: "not_on_file" }
+    check("[control] the code-token finder sees a stored basis key and is blind to a basis in words", KEY.test(stored.commissionBasis) && !KEY.test("not on file") && !KEY.test("term on file"))
+    check("T44 NEGATIVE (red at base) — a stored basis KEY never reaches the page: 'not_on_file' is said 'not on file'", pd.commissionBasisOf(stored) === "not on file", pd.commissionBasisOf(stored))
+    check("T44 NEGATIVE — an example rate's key prints the calculator's own label, never the key", pd.commissionBasisOf({ commissionBasis: "scenario_not_agreed", commissionLabel: "5% — an example Dana Reyes entered, not an agreed rate" }) === "5% — an example Dana Reyes entered, not an agreed rate")
+    check("T44 POSITIVE — a basis already written in words is printed as given (the rule is not a blanket rewrite)", pd.commissionBasisOf({ commissionBasis: "term on file" }) === "term on file" && pd.commissionBasisOf({}) === null)
+  }
 
   console.log(`\n${passed} passed, ${failed} failed`)
   console.log(failed === 0 ? "WAVE159_D_PASS" : "WAVE159_D_FAIL")

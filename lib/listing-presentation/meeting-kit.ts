@@ -1289,15 +1289,20 @@ async function db(client?: Db): Promise<Db> {
   const { createServiceClient } = await import("@/lib/supabase/service")
   return createServiceClient() as unknown as Db
 }
-const defaultBrand: NonNullable<MeetingKitDeps["brandResolver"]> = async (svc, brokerageId, agentUserId) => {
+export const resolveMeetingKitBrand: NonNullable<MeetingKitDeps["brandResolver"]> = async (svc, brokerageId, agentUserId) => {
   const { resolvePdfBrand } = await import("@/lib/documents/client-document-producer")
   const raw = await resolvePdfBrand(svc as never, { brokerageId, agentUserId })
   // WAVE 159 (159D — integrator cross-lane from 159L: "apply resolveBrandContext (office tier) for licence lines and team names on
   // every rendered artifact"). The ONE brand cascade decides the License # (agent > office > brokerage) and the team; a cascade that
   // cannot be read leaves the PDF brand as it was, said in the log — never a guessed licence.
   try {
+    // The cascade prints a team only when it is NAMED (resolve-brand-context reads teams by teamId), so the agent's own team is
+    // read here, tenant-pinned; a refused read is said and the piece prints the brokerage alone — never another tenant's team.
+    const { data: ag, error: agErr } = await svc.from("agents").select("team_id").eq("user_id", agentUserId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (agErr) console.error(`[meeting-kit] the agent's team could not be read for ${brokerageId} — no team is printed: ${agErr.message}`)
+    const teamId = typeof (ag as { team_id?: unknown } | null)?.team_id === "string" ? String((ag as { team_id: string }).team_id) : null
     const { resolveBrandContext } = await import("@/lib/branding/resolve-brand-context")
-    return mergeKitBrand(raw, await resolveBrandContext({ brokerageId, agentUserId }))
+    return mergeKitBrand(raw, await resolveBrandContext({ brokerageId, agentUserId, teamId }))
   } catch (e) {
     console.error(`[meeting-kit] the brand cascade could not be read for ${brokerageId} — the brokerage brand is printed: ${e instanceof Error ? e.message : String(e)}`)
     return raw
@@ -1376,7 +1381,7 @@ export async function assembleMeetingKit(input: AssembleInput, deps: MeetingKitD
     const loaded = await loadMeetingKitFacts(svc, { brokerageId: input.brokerageId, ...subj }, { intake: deps.intake, now: deps.now })
     if (!loaded.ok) return loaded
     const f = loaded.facts
-    const rawBrand = await (deps.brandResolver ?? defaultBrand)(svc, input.brokerageId, f.principalUserId)
+    const rawBrand = await (deps.brandResolver ?? resolveMeetingKitBrand)(svc, input.brokerageId, f.principalUserId)
     const brand: ClientPdfBrand = { ...rawBrand, licenseLine: kitLicenseLine(rawBrand.licenseLine) }
     const font = deps.font !== undefined ? deps.font : await loadPrintFont()
     const principalAgentId = await agentIdOf(svc, input.brokerageId, f.principalUserId)
@@ -1642,7 +1647,7 @@ export async function readMeetingKit(input: { brokerageId: string; actorUserId: 
     if (!who.ok) return { ok: false, error: who.reason }
     const loaded = await loadMeetingKitFacts(svc, { brokerageId: input.brokerageId, ...subj }, { intake: deps.intake, now: deps.now })
     if (!loaded.ok) return loaded
-    const rawBrand = await (deps.brandResolver ?? defaultBrand)(svc, input.brokerageId, subj.principalUserId)
+    const rawBrand = await (deps.brandResolver ?? resolveMeetingKitBrand)(svc, input.brokerageId, subj.principalUserId)
     const brand: ClientPdfBrand = { ...rawBrand, licenseLine: kitLicenseLine(rawBrand.licenseLine) }
     const readiness = await meetingKitReadinessFromFacts(svc, loaded.facts, { now: deps.now, brand })
     const meetingReel = await readMeetingReel(svc, { brokerageId: input.brokerageId, presentationId: readiness.presentationId })
@@ -1741,7 +1746,7 @@ export async function sweepMeetingKitReadiness(deps: MeetingKitDeps & { limit?: 
       if (!loaded.ok) { out.errors.push(`${p.id}: ${loaded.error}`); continue }
       if (loaded.facts.appointment.status === "cancelled") { out.cancelled++; continue }
       out.checked++
-      const rawBrand = await (deps.brandResolver ?? defaultBrand)(svc, p.brokerage_id, subj.principalUserId)
+      const rawBrand = await (deps.brandResolver ?? resolveMeetingKitBrand)(svc, p.brokerage_id, subj.principalUserId)
       const brand: ClientPdfBrand = { ...rawBrand, licenseLine: kitLicenseLine(rawBrand.licenseLine) }
       let r = await meetingKitReadinessFromFacts(svc, loaded.facts, { now, brand })
       const todo = r.pieces.filter((x) => x.status === "missing" || x.status === "stale").map((x) => x.piece)
