@@ -154,14 +154,21 @@ public release. A complete green branch may still be NOT READY for public subscr
 - **Live today:** the list of files comes from **reading the directory** `supabase/migrations/` for files whose first line names
   Wave 159, or whose number is above the last migration applied live (m1346, applied live 2026-12-03, per the readback). A directory read **says
   nothing about the database**. The database read is lane 159B's of 2026-12-07 (LR50): 0 migration-history rows newer than
-  m1346, so none of these packets has been run. Registers OI-04, OI-05, OI-23, OI-24, OI-25 and OI-26.
-  `test:wave159-o` fails unless every such file has its status line below and the line's state matches the file's own first
-  line. No two Wave 159 files share a number: the video-templates packet first filed as m1347 was renumbered m1351 on
-  2026-12-07 (register EN-03, closed).
+  m1346, so none of these packets had been run on that date. There are 30 files today; each has its own line below, and the
+  integrator's allocation of numbers is in the lane report (no two files share a number; the video-templates packet first
+  filed as m1347 is m1351, register EN-03, closed). `test:wave159-o` fails unless every such file has its status line below and
+  the line's state matches the file's own first line; a packet a later lane brings turns it red until its line is added.
+  **Apply order, safest first:** (1) the database locks that stop one signed-in person rewriting their own role, split, vendor
+  or money rows, in this order: m1373, m1374, m1376, m1370, m1371, m1380, m1382, m1378, m1387, m1379; (2) the narrower reach and
+  money locks: m1381, m1383, m1384, m1385, m1386, m1377, m1347, m1348; (3) packets with a dependency: m1349 before m1375, then
+  m1350, m1361, m1351, m1365; m1369 only after the reads named in Packet 19 move to the service path; (4) feature packets that
+  change no reach: m1372, m1354, m1355, m1360; (5) m1353 last, and only after counsel approves the exact words (step 9). Each
+  line's "Needs first" names its own dependency. Registers: every OI-SEC row, OI-04, OI-05, OI-19, OI-23 to OI-26, OI-A0-2, OI-A1-1,
+  OI-D-2, OI-K2-1, OI-L-1, OI-S-1 and OI-V-1 (the register says which packet each belongs to).
 - **Who:** the owner, or platform-owner execution with the owner's explicit approval recorded first, in the Supabase SQL editor
   of project `hrvaqgvukzxfskkcrwbt`. No lane, agent or integrator runs a packet.
 - **Before:** for each file, the BEFORE in its sub-list below. If any value differs, STOP.
-- **Do:** run the packet, then its AFTER read, and save both results. Replace the packet's first line with
+- **Do:** run one packet at a time in the order above, then its AFTER read, and save both results. Replace the packet's first line with
   `-- OWNER APPROVED AND APPLIED <date> — <who> — <where the saved result is> — Wave 159` (WAVE159-OWNER-SQL-PACKETS.md, "How
   a packet becomes live"), and tell the integrator, who updates the status line below and regenerates the schema caches.
 - **After:** Positive: per file below. Negative: per file below, each with two tenants (tenant A and tenant B) where the packet
@@ -170,45 +177,186 @@ public release. A complete green branch may still be NOT READY for public subscr
 - **Risk and cost:** no spend. Until a packet runs, the code that needs it refuses or degrades in words, as each line says.
 - **Unblocks:** the doors below. Running a packet is not a release state.
 
-- m1347 status: NOT APPLIED — `m1347-an-opt-out-keeps-its-origin-and-is-never-erased.sql` (159B, Packet 1; readback R-5); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
-  - What it does: the platform do-not-contact list keeps where each opt-out came from, immutably, and can never be deleted
-    from or truncated. The m1346 foreign key is kept.
+- m1373 status: NOT APPLIED — `m1373-a-user-cannot-rewrite-their-own-role-tenant-or-office.sql` (159B finding A, P0; register OI-SEC-1; readback LR61, LR73, LR79); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: a signed-in user can no longer rewrite their own account row's role, tenant, office, team or platform-staff marker straight through the database; those columns are changed by the server only, and the identity-repointing function stops answering a browser.
+  - Needs first: none; run first.
+  - BEFORE: the file's BEFORE and WAVE159-OWNER-SQL-PACKETS.md Packet 13 (LR61: the row policy and the table-wide update grant are open to anon and authenticated).
+  - AFTER: Positive: a test user still updates their own first name; the server (service role) still changes role, team and status. Negative: the same test user setting their own `user_type` to `admin` is REFUSED (42501), and a public sign-up of a new e-mail that asks for `admin` and a tenant lands as a plain contact with no tenant. Run each as tenant A's seat and as tenant B's seat.
+  - ROLLBACK: the file's own ROLLBACK (restores the LR61, LR73 and LR79 state), WAVE159-OWNER-SQL-PACKETS.md Packet 13 "Rollback".
+- m1374 status: NOT APPLIED — `m1374-an-agent-cannot-rewrite-their-own-split-fees-team-or-office.sql` (159B finding B, P0; register OI-SEC-2; readback LR61, LR65, LR66, LR73); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: an agent can no longer rewrite their own commission split, desk, transaction, technology or E and O fees, autopay, brokerage, team or office; contact seats can no longer insert an agent row.
+  - Needs first: none.
+  - BEFORE: the file's BEFORE and WAVE159-OWNER-SQL-PACKETS.md Packet 14.
+  - AFTER: Positive: a test agent still updates their own bio; the server still changes the split. Negative: the same agent setting `commission_split` to 100 is REFUSED (42501), and a contact seat inserting an agent row is REFUSED. Run each for tenant A's seat and tenant B's seat.
+  - ROLLBACK: the file's own ROLLBACK (restores the LR61 and LR73 state), Packet 14 "Rollback".
+- m1376 status: NOT APPLIED — `m1376-a-vendor-row-is-changed-only-by-tenant-staff.sql` (159B finding R2E-01, P0; register OI-SEC-4 and OI-SEC-14; readback LR72 to LR86); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: a vendor row is changed or deleted only by tenant staff, and a vendor or client seat can no longer give itself a wider access level, expiry, status, category or brokerage by editing its own row.
+  - Needs first: none.
+  - BEFORE: the file's BEFORE and WAVE159-OWNER-SQL-PACKETS.md Packet 16 (0 vendors held the paid tenant-wide level on 2026-12-07).
+  - AFTER: Positive: a test agent of the vendor's tenant still edits a vendor's notes; the server still changes its access level. Negative: the vendor's own seat setting its `access_level` is REFUSED (42501), a client-portal seat deleting a vendor matches 0 rows, and a seat of tenant B changes nothing in tenant A's vendors.
+  - ROLLBACK: the file's own ROLLBACK (restores the LR83 and LR84 state), Packet 16 "Rollback".
+- m1370 status: NOT APPLIED — `m1370-a-lead-score-is-moved-only-by-staff-of-the-contacts-tenant.sql` (159B catalog sweep, P0; register OI-SEC-19; readback LR82, LR89, LR92); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: the lead-score function stops answering the public and anonymous roles; a signed-in seat can move a score only for a contact of its own tenant.
+  - Needs first: none.
+  - BEFORE: the file's BEFORE and WAVE159-OWNER-SQL-PACKETS.md Packet 20 (LR92: the function is open to every role, with no tenant check).
+  - AFTER: Positive: a test agent of tenant A moves tenant A's contact score by one; the server still calls it. Negative: an anonymous caller is REFUSED (42501), a seat of tenant B moving tenant A's contact is REFUSED, and a client or vendor seat is REFUSED.
+  - ROLLBACK: the file's own ROLLBACK (restores the LR92 state), Packet 20 "Rollback".
+- m1371 status: NOT APPLIED — `m1371-an-invitation-never-seats-someone-above-what-its-inviter-may-assign.sql` (159B catalog sweep, P0 role; register OI-SEC-20 and OI-B-1; readback LR90, LR93); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: an invitation row can never seat someone above what its inviter may assign: a team lead is bounded to the invite roles the product allows, and `superadmin` is never inviteable.
+  - Needs first: none.
+  - BEFORE: the file's BEFORE and WAVE159-OWNER-SQL-PACKETS.md Packet 21 (0 invitations on 2026-12-07).
+  - AFTER: Positive: a test team lead of tenant A invites an `agent`; a test admin invites a `broker`; the server's own invite door still writes its row. Negative: the team lead inviting `admin` is REFUSED (42501), inviting as another user is REFUSED, and the admin inviting `superadmin` is REFUSED. Run each for tenant A and tenant B.
+  - ROLLBACK: the file's own ROLLBACK (restores the LR93 text), Packet 21 "Rollback".
+- m1380 status: NOT APPLIED — `m1380-a-cda-is-approved-and-signed-by-its-approvers-not-its-agent.sql` (159B2 R2A-13; register OI-SEC-7); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: an agent can no longer mark their own closing disbursement form approved or broker-signed, or change its payout figures once approved; only the approvers do.
+  - Needs first: none; the code's send-to-title check already refuses a self-approved form.
+  - BEFORE: the file's BEFORE readback and WAVE159-OWNER-SQL-PACKETS.md Packet — m1380.
+  - AFTER: Positive: the deal's agent still drafts and submits a form; a broker still approves and signs it. Negative: the agent setting `status` to approved on their own form is REFUSED (42501), and so is changing `agent_net` on an approved form. Run each for tenant A's agent and tenant B's agent.
+  - ROLLBACK: the file's own ROLLBACK (restores the 2026-12-07 text), that packet's "Rollback".
+- m1382 status: NOT APPLIED — `m1382-a-commission-distribution-is-written-by-finance.sql` (159B2 R2A-15; register OI-SEC-8); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: who gets paid and how much on a deal is written by finance only, no longer by any agent, ISA or coordinator.
+  - Needs first: none.
+  - BEFORE: the file's BEFORE readback and WAVE159-OWNER-SQL-PACKETS.md Packet — m1382.
+  - AFTER: Positive: the finance doors still write distributions; a broker's own session still adds one to a deal of its tenant. Negative: an agent, an ISA and a coordinator each posting a distribution are REFUSED (42501), and changing a pending row matches 0 rows. Run each in tenant A and tenant B.
+  - ROLLBACK: the file's own ROLLBACK (restores the 2026-12-07 text), that packet's "Rollback".
+- m1378 status: NOT APPLIED — `m1378-an-agents-cap-counter-is-kept-by-finance.sql` (159B2 R2A-02; register OI-SEC-6); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: an agent's commission-cap counter is changed by finance only, no longer by the agent or their team lead.
+  - Needs first: none.
+  - BEFORE: the file's BEFORE readback and WAVE159-OWNER-SQL-PACKETS.md Packet — m1378 (4 rows on 2026-12-07).
+  - AFTER: Positive: the three changed policies name the finance check and the row count equals the BEFORE count; the finance door still updates a counter. Negative: an agent setting their own `cap_paid_to_date` to 999999 matches 0 rows, and a team lead on a member's row matches 0 rows; anonymous holds no update right.
+  - ROLLBACK: the file's own ROLLBACK (restores the 2026-12-07 text), that packet's "Rollback".
+- m1387 status: NOT APPLIED — `m1387-a-voice-profile-is-written-only-by-the-person-whose-voice-it-is.sql` (159B2 R3-02; register OI-SEC-16); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: a voice profile is written only by the agent whose voice it is; tenant staff read it but can no longer write another agent's.
+  - Needs first: none.
+  - BEFORE: the file's BEFORE readback and WAVE159-OWNER-SQL-PACKETS.md Packet — m1387.
+  - AFTER: Positive: an agent creates, updates and defaults their own profile; the render cron still updates rows. Negative: agent B updating or inserting agent A's profile is REFUSED, and a vendor seat reads 0 rows. Run it in tenant A and tenant B.
+  - ROLLBACK: the file's own ROLLBACK (restores the 2026-12-07 text), that packet's "Rollback".
+- m1379 status: NOT APPLIED — `m1379-a-stop-or-consent-flag-is-written-only-by-the-consent-door.sql` (159B from 159A0's P0; register OI-A0-2); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: a stop-calling or consent flag is changed only by the server's consent door; a signed-in or anonymous browser can no longer clear a person's own STOP.
+  - Needs first: lane 159A0's server doors, which the file's header says are on the integration branch; without them the ISA hold toggle and the resume button are refused in words.
+  - BEFORE: the file's BEFORE and WAVE159-OWNER-SQL-PACKETS.md Packet 18 (LR78).
+  - AFTER: Positive: a test agent still edits a contact's notes and re-saves the same flag value; the server's consent door still sets or clears a flag. Negative: the same agent clearing a flag whose value is true is REFUSED (42501), setting `tcpa_consent` to true is REFUSED, and an ISA clearing a lead's text opt-out is REFUSED.
+  - ROLLBACK: the file's own ROLLBACK (restores the LR78 state), Packet 18 "Rollback".
+- m1381 status: NOT APPLIED — `m1381-an-agent-does-not-mark-their-own-fee-paid.sql` (159B2 R2A-14; register OI-SEC-9); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: an agent can no longer mark their own brokerage fee paid, waived or smaller; the broker's finance door does.
+  - Needs first: none.
+  - BEFORE: the file's BEFORE readback and WAVE159-OWNER-SQL-PACKETS.md Packet — m1381.
+  - AFTER: Positive: the broker's mark-paid door still marks a charge paid. Negative: the charged agent setting `status` to paid matches 0 rows, and deleting the charge matches 0 rows. Run each for tenant A's agent and tenant B's agent.
+  - ROLLBACK: the file's own ROLLBACK (restores the 2026-12-07 text), that packet's "Rollback".
+- m1383 status: NOT APPLIED — `m1383-a-transaction-commission-is-written-by-finance.sql` (159B2 R2A-08; register OI-SEC-10 and OI-SEC-22); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: a deal's commission lines are written by finance only; the deal's agent and a coordinator keep reading them.
+  - Needs first: none.
+  - BEFORE: the file's BEFORE readback and WAVE159-OWNER-SQL-PACKETS.md Packet — m1383.
+  - AFTER: Positive: the finance door still marks a commission paid, and the deal's agent still reads the deal's lines. Negative: the deal's agent and a coordinator posting a commission line are REFUSED (42501), and changing a line's status matches 0 rows.
+  - ROLLBACK: the file's own ROLLBACK (restores the 2026-12-07 text), that packet's "Rollback".
+- m1384 status: NOT APPLIED — `m1384-a-vendor-grant-is-written-by-the-seat-that-oversees-the-contact.sql` (159B2 R2E-03; register OI-SEC-11); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: a vendor's grant to a contact is written only by the seat that oversees that contact, no longer by any agent, team lead or broker for any contact of the brokerage.
+  - Needs first: none.
+  - BEFORE: the file's BEFORE readback and WAVE159-OWNER-SQL-PACKETS.md Packet — m1384.
+  - AFTER: Positive: the vendor-access doors still grant and revoke, and an agent's own insert for their own contact succeeds. Negative: agent A granting a vendor access to agent B's contact is REFUSED (42501), and a compliance officer doing so is REFUSED.
+  - ROLLBACK: the file's own ROLLBACK (restores the 2026-12-07 text), that packet's "Rollback".
+- m1385 status: NOT APPLIED — `m1385-a-campaign-is-changed-by-its-owner-or-its-approver.sql` (159B2 R2D-02; register OI-SEC-12); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: an e-mail campaign is changed or deleted only by its owner or the seats that oversee them.
+  - Needs first: none.
+  - BEFORE: the file's BEFORE readback and WAVE159-OWNER-SQL-PACKETS.md Packet — m1385.
+  - AFTER: Positive: the owner agent edits, schedules and deletes their own campaign; a broker does the same for an agent's. Negative: agent B (not on agent A's team) setting another agent's campaign to approved matches 0 rows, and deleting it matches 0 rows; the same for an ISA and a contact seat.
+  - ROLLBACK: the file's own ROLLBACK (restores the 2026-12-07 text), that packet's "Rollback".
+- m1386 status: NOT APPLIED — `m1386-a-contact-or-vendor-seat-does-not-read-listing-terms-or-showings.sql` (159B2 R2E-15; register OI-SEC-13); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: a vendor or client seat no longer reads listing commission terms or other people's showing data; a linked buyer or seller still reads its own.
+  - Needs first: none; it does not touch the four tables of m1377.
+  - BEFORE: the file's BEFORE readback and WAVE159-OWNER-SQL-PACKETS.md Packet — m1386.
+  - AFTER: Positive: an agent of the tenant reads and updates showing requests and reads the listing agreement; a linked buyer reads its own request. Negative: a vendor seat reading the commission rate gets 0 rows, and a contact seat reading another buyer's request gets none.
+  - ROLLBACK: the file's own ROLLBACK (restores the 2026-12-07 text), that packet's "Rollback".
+- m1377 status: NOT APPLIED — `m1377-a-showing-or-open-house-row-never-leaves-its-tenant.sql` (159B finding R2E-02, P1 latent; register OI-SEC-5; readback LR75 to LR86); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: a showing or open-house row can no longer be re-pointed to another tenant or to no tenant, and only the right seats read it (visitor names, e-mails and phones).
+  - Needs first: none.
+  - BEFORE: the file's BEFORE and WAVE159-OWNER-SQL-PACKETS.md Packet 17 (0 rows on 2026-12-07).
+  - AFTER: Positive: a test agent of the tenant reads and updates a showing the service wrote; the linked client-portal seat reads its own. Negative: the agent setting `brokerage_id` to empty is REFUSED (42501); a vendor seat reads 0 attendees; a coordinator not assigned reads 0; an agent of tenant B reads 0 of tenant A's rows.
+  - ROLLBACK: the file's own ROLLBACK (restores the LR84 text), Packet 17 "Rollback".
+- m1347 status: NOT APPLIED — `m1347-an-opt-out-keeps-its-origin-and-is-never-erased.sql` (159B Packet 1; readback R-5; register OI-05); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: the platform do-not-contact list keeps where each opt-out came from, immutably, and can never be deleted from or truncated. The m1346 foreign key is kept.
+  - Needs first: none.
   - BEFORE: WAVE159-OWNER-SQL-PACKETS.md Packet 1 "Before" (LR50: the two origin columns and the two functions absent; 0 rows).
-  - AFTER: Packet 1 "After". Positive: an opt-out recorded through tenant A keeps its origin after tenant A's brokerage row is
-    removed. Negative: a delete or a truncate of the list is REFUSED, for tenant A's seat and tenant B's alike.
-  - ROLLBACK: Packet 1 "Rollback".
-- m1351 status: NOT APPLIED — `m1351-video-templates-tenant-library.sql` (159A4; register OI-23); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
-  - What it does: a brokerage can own its video templates (`video_templates.brokerage_id`, empty = the platform's shared library).
-  - BEFORE: the file's own header: the column is absent and every template is platform-wide.
-  - AFTER: the file's own header. Positive: tenant A writes a template it alone reads. Negative: tenant B neither reads nor
-    writes tenant A's template.
-  - ROLLBACK: the file's own rollback (drop the column; the platform library is unchanged).
-- m1348 status: NOT APPLIED — `m1348-three-more-deal-tables-take-a-row-only-onto-a-deal-the-writer-is-on.sql` (159B, Packet 2; readback R-4; register OI-04); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
-  - What it does: the §R.6 fix on the three deal tables outside the WAVE156 packet (`closing_checklist_items`,
-    `transaction_lenders`, `transaction_documents`), with the assigned-deal arm for a coordinator (OC-5).
-  - BEFORE: Packet 2 "Before" (LR46 fingerprints; LR51: 0 / 1 / 0 rows).
-  - AFTER: Packet 2 "After". Positive: an agent on the deal writes a row on it. Negative: tenant B's seat, and a coordinator not
-    assigned to the deal, are REFUSED on tenant A's deal.
-  - ROLLBACK: Packet 2 "Rollback".
+  - AFTER: Positive: an opt-out recorded through tenant A keeps its origin after tenant A's brokerage row is removed. Negative: a delete or a truncate of the list is REFUSED, for tenant A's seat and tenant B's alike.
+  - ROLLBACK: WAVE159-OWNER-SQL-PACKETS.md Packet 1 "Rollback".
+- m1348 status: NOT APPLIED — `m1348-three-more-deal-tables-take-a-row-only-onto-a-deal-the-writer-is-on.sql` (159B Packet 2; readback R-4; register OI-04); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: the §R.6 fix on the three deal tables outside the WAVE156 packet (`closing_checklist_items`, `transaction_lenders`, `transaction_documents`), with the assigned-deal arm for a coordinator (OC-5).
+  - Needs first: none.
+  - BEFORE: WAVE159-OWNER-SQL-PACKETS.md Packet 2 "Before" (LR46 fingerprints; LR51: 0 / 1 / 0 rows).
+  - AFTER: Positive: an agent on the deal writes a row on it. Negative: tenant B's seat, and a coordinator not assigned to the deal, are REFUSED on tenant A's deal.
+  - ROLLBACK: WAVE159-OWNER-SQL-PACKETS.md Packet 2 "Rollback".
 - m1349 status: NOT APPLIED — `m1349-every-owner-of-record-holds-a-recorded-tenant-leadership-grant.sql` (159A0, OC-1; register OI-24); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
   - What it does: every owner of record holds a recorded tenant leadership grant (a validated backfill).
-  - BEFORE: the file's own BEFORE (expected effect today: 0 rows).
-  - AFTER: the file's READBACK. Positive: an owner of record of tenant A reads every office of tenant A. Negative: a seat that
-    merely claims the owner type with no owner-of-record evidence gets no grant, and nobody gains reach into tenant B.
-  - ROLLBACK: the file's own ROLLBACK (removes only the grant rows this packet wrote, by their evidence markers).
+  - Needs first: none; m1375 needs it first.
+  - BEFORE: the file's own BEFORE and WAVE159-OWNER-SQL-PACKETS.md Packet 3 (expected effect today: 0 rows).
+  - AFTER: Positive: an owner of record of tenant A reads every office of tenant A. Negative: a seat that merely claims the owner type with no owner-of-record evidence gets no grant, and nobody gains reach into tenant B.
+  - ROLLBACK: the file's own ROLLBACK (removes only the grant rows this packet wrote, by their evidence markers), Packet 3 "Rollback".
+- m1375 status: NOT APPLIED — `m1375-contacts-reach-follows-assignment-and-office.sql` (159B finding C, P1; owner rulings OC-5 and OC-2; register OI-SEC-3); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: the contact rules follow assignment and office instead of seat type: a coordinator reads only contacts assigned to it, and an office broker reads and changes only its own office's contacts.
+  - Needs first: m1349 first (hard: step 0 of the file refuses otherwise).
+  - BEFORE: the file's BEFORE and WAVE159-OWNER-SQL-PACKETS.md Packet 15. Step 0 of the file refuses to run unless m1349 is already in place.
+  - AFTER: Positive: in a single-office tenant a broker reads every contact of the tenant; a coordinator reads the one contact assigned to it. Negative: a coordinator with no assigned contact reads 0; a broker pinned to office A reads 0 of office B's contacts in a two-office tenant; a seat typed `broker_owner` with no recorded grant is held to its own office.
+  - ROLLBACK: the file's own ROLLBACK (restores the LR69 text), Packet 15 "Rollback".
 - m1350 status: NOT APPLIED — `m1350-a-human-isa-is-assigned-a-contact-by-name.sql` (159A0, OC-5; register OI-25); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
   - What it does: a human ISA is assigned a Contact by name, in the same tenant only.
-  - BEFORE: the column is absent; a human ISA is refused in words.
-  - AFTER: Positive: an ISA of tenant A assigned to a tenant A Contact reads it. Negative: assigning a tenant B Contact to a
-    tenant A ISA is REFUSED by the same-tenant trigger, and an unassigned ISA reads nothing.
-  - ROLLBACK: the file's own ROLLBACK.
+  - Needs first: none.
+  - BEFORE: the file's own BEFORE and WAVE159-OWNER-SQL-PACKETS.md Packet 4 (the column is absent; a human ISA is refused in words).
+  - AFTER: Positive: an ISA of tenant A assigned to a tenant A Contact reads it. Negative: assigning a tenant B Contact to a tenant A ISA is REFUSED by the same-tenant trigger, and an unassigned ISA reads nothing.
+  - ROLLBACK: the file's own ROLLBACK, Packet 4 "Rollback".
 - m1361 status: NOT APPLIED — `m1361-contact-type-is-one-of-four.sql` (159T, OC-14 and OC-15; register OI-26); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
-  - What it does: the contact type is one of Buyer, Seller, Buyer and Seller, Lifetime Customer; every other value becomes a
-    persona with the original kept; the AI ISA defaults ON for new settings rows.
-  - BEFORE: the file's BEFORE (the live database accepts eight contact types, read 2026-12-07 by lane 159T).
-  - AFTER: the file's AFTER. Positive: tenant A's Contact typed `buyer` saves. Negative: a Contact typed `investor` is REFUSED
-    by the CHECK in tenant A and tenant B alike, and its earlier value reads back as a persona.
-  - ROLLBACK: the file's ROLLBACK (restores the earlier CHECK and the kept values).
+  - What it does: the contact type is one of Buyer, Seller, Buyer and Seller, Lifetime Customer; every other value becomes a persona with the original kept; the AI ISA defaults ON for new settings rows.
+  - Needs first: none.
+  - BEFORE: the file's BEFORE and WAVE159-OWNER-SQL-PACKETS.md Packet 6 (the database accepts eight contact types, read 2026-12-07 by lane 159T).
+  - AFTER: Positive: tenant A's Contact typed `buyer` saves. Negative: a Contact typed `investor` is REFUSED by the CHECK in tenant A and tenant B alike, and its earlier value reads back as a persona.
+  - ROLLBACK: the file's ROLLBACK (restores the earlier CHECK and the kept values), Packet 6 "Rollback". Regenerate the vocabulary cache once it runs.
+- m1351 status: NOT APPLIED — `m1351-video-templates-tenant-library.sql` (159A4; register OI-23); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: a brokerage can own its video templates (`video_templates.brokerage_id`, empty means the platform's shared library).
+  - Needs first: none.
+  - BEFORE: the file's header and WAVE159-OWNER-SQL-PACKETS.md Packet 5 (LR55: no `brokerage_id`, 5 rows).
+  - AFTER: Positive: the column reads back and the row count equals the BEFORE count; every existing row stays in the shared library. Negative: an insert naming a brokerage that does not exist is REFUSED (23503); once the code follow-up ships, tenant B does not list tenant A's template.
+  - ROLLBACK: the exact inverse in WAVE159-OWNER-SQL-PACKETS.md Packet 5 "Rollback". (the file carries none).
+- m1365 status: NOT APPLIED — `m1365-a-vendor-and-a-representation-agreement-record-their-responsible-office.sql` (159A1, OC-10 and OC-13; register OI-A1-1 and OI-F1-1); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: a vendor records the office that sponsors it, and a buyer or seller representation agreement records the location responsible for it; the office must belong to the same tenant.
+  - Needs first: none; until it runs only owner and finance seats see or pay any vendor.
+  - BEFORE: the file's own BEFORE and WAVE159-OWNER-SQL-PACKETS.md Packet 10 (expected backfill effect today: 0 rows).
+  - AFTER: Positive: the sponsored-vendor and named-agreement counts read back; the count of vendors whose office belongs to another tenant is 0. Negative: pointing a vendor or an agreement at another tenant's office is REFUSED (23514), checked with tenant A's vendor and tenant B's office.
+  - ROLLBACK: the file's own ROLLBACK (exact inverse), Packet 10 "Rollback".
+- m1369 status: NOT APPLIED — `m1369-a-stored-secret-is-not-readable-by-a-signed-in-browser.sql` (159A4; register OI-SEC-17); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: 24 stored provider-secret columns on nine tables stop being readable by a signed-in browser; only server code (service role) reads them.
+  - Needs first: the 13 older session-client reads named in Packet 19 moved to the service path, or the owner accepting them failing.
+  - BEFORE: the file's three BEFORE queries and WAVE159-OWNER-SQL-PACKETS.md Packet 19 (all nine tables held 0 rows on 2026-12-07).
+  - AFTER: Positive: the server still reads the secret columns through its own gate. Negative: a browser seat of tenant A asking for `api_key` is REFUSED (42501), and so is `select *` on those nine tables; tenant B's seat likewise.
+  - ROLLBACK: the file's ROLLBACK (exact inverse; the table grant returns), Packet 19 "Rollback".
+- m1372 status: NOT APPLIED — `m1372-a-marketing-asset-may-be-a-draft.sql` (159S, OC-29; register OI-S-1); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: a marketing asset's approval status may be `draft`, which the column's own default already names but its CHECK refuses.
+  - Needs first: none.
+  - BEFORE: the file's two VERIFY queries and WAVE159-OWNER-SQL-PACKETS.md Packet 9 (LR60: three values, default `draft`, 0 rows).
+  - AFTER: Positive: an insert that leaves the status out is accepted and stored as `draft`. Negative: a status of `archived` is REFUSED (23514), in tenant A and tenant B alike.
+  - ROLLBACK: the exact inverse in WAVE159-OWNER-SQL-PACKETS.md Packet 9 "Rollback". (only while no row holds `draft`). Regenerate the vocabulary cache once it runs.
+- m1354 status: NOT APPLIED — `m1354-one-presell-reel-per-section-and-appointment.sql` (159D; register OI-D-2); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: one pre-sell reel per section and appointment: three unique indexes make a racing second insert a database refusal instead of a read.
+  - Needs first: none.
+  - BEFORE: the file's three pre-flight queries and WAVE159-OWNER-SQL-PACKETS.md Packet 8 (LR59: 0 duplicates, all three tables empty).
+  - AFTER: Positive: a meeting reel whose earlier reel failed can be inserted; a buyer consultation and a listing presentation for one appointment can both exist. Negative: a second part carrying the same chapter reel, a second released presentation of one kind for one appointment, and a second queued meeting reel are each REFUSED (23505).
+  - ROLLBACK: the exact inverse in WAVE159-OWNER-SQL-PACKETS.md Packet 8 "Rollback". (drops the three indexes; no row is lost).
+- m1355 status: NOT APPLIED — `m1355-the-full-presentation-is-a-registered-composition.sql` (159V, G159-08; register OI-V-1); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: the full listing presentation becomes a registered composition, so the render door stops answering `composition_not_registered`.
+  - Needs first: none; paid rendering also needs step 10 and step 12.
+  - BEFORE: the file's header and WAVE159-OWNER-SQL-PACKETS.md Packet 11 (LR70: 0 matching rows of 34).
+  - AFTER: Positive: the row reads back as presentation, horizontal, 16530 frames, active, and the registry count is 35. Negative: queueing for a listing with an unapproved chapter is still REFUSED with the planner's reasons; nothing renders until the owner also settles the render host (step 12).
+  - ROLLBACK: the single-row inverse in WAVE159-OWNER-SQL-PACKETS.md Packet 11 "Rollback".
+- m1360 status: NOT APPLIED — `m1360-an-email-handed-to-the-provider-is-not-a-delivery.sql` (159K2; register OI-K2-1); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: email_campaigns gets a column for the number the mail provider accepted, so that number never again lives in the delivered count.
+  - Needs first: none.
+  - BEFORE: the file's BEFORE and WAVE159-OWNER-SQL-PACKETS.md Packet 12 (LR71: the column is absent, 0 campaigns).
+  - AFTER: Positive: the column reads back as a nullable integer and no campaign claims more confirmed deliveries than the ledger holds. Negative: setting the accepted count to -1 is REFUSED (23514), tested with a tenant A campaign and again with a tenant B campaign.
+  - ROLLBACK: the file's commented ROLLBACK (drops the CHECK and the column), Packet 12 "Rollback".
+- m1353 status: NOT APPLIED — `m1353-platform-legal-document-set-approval-types.sql` (159L, G159-R3; register OI-19 and OI-L-1); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: each subscriber legal document can carry its own recorded approval, and a document receipt is never rewritten. Running it approves nothing.
+  - Needs first: licensed counsel approving the exact words (step 9); legal documents stay OWNER-HELD until then.
+  - BEFORE: the file's BEFORE readback and WAVE159-OWNER-SQL-PACKETS.md Packet 7 (three values and no trigger; STOP if either differs).
+  - AFTER: Positive: the CHECK lists thirteen values and the one receipt trigger reads back. Negative: rewriting a stored receipt is REFUSED, for tenant A's and tenant B's receipts alike.
+  - ROLLBACK: the file's own ROLLBACK (the CHECK part only while no row uses a new value), Packet 7 "Rollback". Regenerate the vocabulary cache once it runs.
 
 ## Step 7 — database hardening found by the 2026-12-07 readback (no packet yet)
 
@@ -372,6 +520,29 @@ public release. A complete green branch may still be NOT READY for public subscr
 
 ---
 
+## Where each open register item is handled
+
+`WAVE159-OWNER-ITEMS.md` is the register. Its OPEN rows are all named here, each at the step that settles it. A row names the owner's
+decision or action; the step says how, with its read-back. Engineering rows (EN-…) and information rows (IN-…) are not steps.
+
+| Step | Register rows it settles |
+|---|---|
+| 1 | OI-01 |
+| 2 | OI-02 |
+| 3 | OI-03 |
+| 4 | OI-06 |
+| 5 | OI-09 |
+| 6 — packets, one status line each | OI-SEC-1, OI-SEC-2, OI-SEC-3, OI-SEC-4, OI-SEC-5, OI-SEC-6, OI-SEC-7, OI-SEC-8, OI-SEC-9, OI-SEC-10, OI-SEC-11, OI-SEC-12, OI-SEC-13, OI-SEC-14, OI-SEC-16, OI-SEC-17, OI-SEC-19, OI-SEC-20, OI-SEC-22; OI-04, OI-05, OI-23, OI-24, OI-25, OI-26; OI-A0-2, OI-A1-1, OI-D-2, OI-K2-1, OI-S-1, OI-V-1; OI-L-1 (m1353 waits on counsel) |
+| 7 — hardening with no packet yet | OI-07, OI-08, OI-SEC-15, OI-SEC-18, OI-SEC-21, OI-SEC-23, OI-SEC-24, OI-A2-4, OI-F6-1 |
+| 8 | OI-13, OI-29 |
+| 9 — counsel | OI-19, OI-28, OI-30, OI-L-2, OI-E1-2, OI-X3-2 |
+| 10 — providers, contracts, caps | OI-11, OI-18, OI-20, OI-D-1, OI-F3-1, OI-F4-1, OI-F5-1, OI-T-1, OI-X3-1 |
+| 11 — decisions the code holds today | OI-12, OI-14, OI-15, OI-16, OI-17, OI-21, OI-22, OI-A0-1, OI-A1-2, OI-A2-1, OI-A2-3, OI-A3-1, OI-A3-2, OI-B-1, OI-C-1, OI-E1-1, OI-E1-3, OI-F1-1, OI-F1-2, OI-F2-1, OI-F2-2, OI-F2-3, OI-F3-2, OI-F4-2, OI-F4-3, OI-F5-2, OI-F5-4, OI-G-1, OI-I-1, OI-I-3, OI-K3-1, OI-R3-1, OI-Q-1, OI-Q-2, OI-Q-3, OI-Q-4, OI-VOICE-1 |
+| 12 — environment, sender, build, render | OI-31, OI-A2-5, OI-E2-1, OI-I-2 |
+| 13 | OI-32 |
+| 14 | OI-10, OI-27, OI-33 |
+| 15 | OI-34 |
+
 ## The Wave 159 release gates (GATES.md G159-R1 … R5) — where each is decided
 
 | Gate | Release state | Steps | State today |
@@ -440,7 +611,7 @@ says so in its "Today" cell.
 | **Security.** Twelve defects the audit of 2026-12-03 confirmed in the code, outside the reach question: three writes across tenants, two reads across tenants, the brokerage's net shown to any signed-in member, and six more (final report, section 9; the audit's own files were given to the owner and are not in the repository) | the owner's audit request | nothing was changed; every one is open | fix the three cross-tenant writes and the two cross-tenant reads first, then the money doors with no role check, each with a positive and a negative control | high: the cross-tenant items need only two tenants, and the database held two on 2026-12-03 |
 | **Security.** 381 audited rows where a door admits by user type and then acts on another team's or another office's record. They wait on five rulings: are the books per office (90 rows); is the support desk tenant-wide (5); which of the two deal rules decides (26); are routing rules, territories and training modules a team's records; may any agent act on any contact or deal (at least 20) | the owner's audit request | no door was changed | books tenant-wide; support desk tenant-wide; the deal rule that asks the office; a team's records; no. Then fix the rest cluster by cluster, each row confirmed as it is fixed | the cross-office rows reach nobody until a tenant has two active offices (none did on 2026-12-03); the cross-team rows may be reachable now |
 | Does the owner accept the six additive migrations the integrator applied on 2026-12-03 (m1201, m1202, m1241, m1261, m1291, m1346)? | integrator | applied and read back without the owner's prior approval, under CLAUDE.md §3 and the Wave 157 precedent (step 5). m1346 is on a table older than this wave (the do-not-contact list) and carries a choice the owner may make differently: `ON DELETE SET NULL`, or no foreign key at all | accept after the owner's own re-read; each has its rollback in the Wave 158 sheet's step 6 (this sheet's step 5) | until accepted, six schema changes are live on the integrator's word alone |
-| Reddit handle → a real identity through PeopleDataLabs (OI-12) | 159G | no identity is attached from a handle (the 159G follow-up's safe default); Reddit stays as a research source (OC-25) | keep: a person signal needs the person's own words; the precise question is in the 159G report | a guessed identity attached to the wrong person |
+| Reddit handle → a real identity through PeopleDataLabs (OI-12) | 159G | a vendor match is STORED only at the vendor's top confidence tier, labelled "inferred" and never marked verified; outreach to an address known only by that inference is HELD (policy `identity_inferred_outreach`, `lib/kernel/compliance/check-suppression.ts` line 411; owner switch `IDENTITY_INFERRED_OUTREACH_POLICY`, `lib/lead-pipeline/social-identity-resolve.ts` line 124); a staff member's own manual send to such an address is refused too, because the gate cannot tell manual from automated; Reddit stays as a research source (OC-25) and the vendor path is dormant (off, never metered) | keep: a person signal needs the person's own words, so contact waits until the person identifies themselves. The owner's question: may a match be stored at all, and only at the top tier, labelled inferred? | an inferred identity attached to the wrong person and contacted |
 | The TCPA dashboard's reach; grant-only administrators and deal mobility (OI-14) | 159A2 | the narrower reading | PASS 2 names the proposal from the final 159A2 report | — |
 | A tenant with no plan tier (OI-15) | 159A0b | refused the tiered features (fail closed), no longer treated as solo | name the default tier for an untiered tenant | an untiered tenant cannot use a tiered feature |
 | Money decisions and the partners-meeting side effect (OI-16) | 159A1 | the narrower reading; OC-2, OC-10 and OC-11 answer the office billing, vendor earnings and accountant questions | PASS 2 lists only what the rulings leave open | — |
