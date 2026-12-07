@@ -330,7 +330,8 @@ async function main(): Promise<void> {
     const callers: Array<[string, string]> = [
       ["app/actions/seller-listing/listing-agreement-amendment.ts", amend],
       ["app/actions/buyer-offer/outside-offer-loop.ts", stripComments(raw("app/actions/buyer-offer/outside-offer-loop.ts"))],
-      ["app/actions/buyer-offer/submit-to-compliance.ts", stripComments(raw("app/actions/buyer-offer/submit-to-compliance.ts"))],
+      // submit-to-compliance is NOT converted: it is the compliance checkpoint itself (test:wave158-a §J drives the destination's
+      // compliance officer running it) — OWNER-HELD in the 159F2 report.
       ["app/actions/buyer-offer/record-contract-addendum.ts", stripComments(raw("app/actions/buyer-offer/record-contract-addendum.ts"))],
       ["app/actions/listing-lifecycle.ts", stripComments(raw("app/actions/listing-lifecycle.ts"))],
       ["app/actions/ai-showing-management.ts", stripComments(raw("app/actions/ai-showing-management.ts"))],
@@ -339,7 +340,7 @@ async function main(): Promise<void> {
     const DEAL_CALL = /assert(OverseesAgentWork|WorksAgentRecord)\([^;]*\{ act: "deal" \},?\s*\)/
     const control = DEAL_CALL.test(`assertOverseesAgentWork(svc, v, { agentId: a }, "listing", { act: "deal" })`) && !DEAL_CALL.test(`assertOverseesAgentWork(svc, v, { agentId: a }, "listing")`) && !DEAL_CALL.test(stripComments(`// assertOverseesAgentWork(svc, v, o, "x", { act: "deal" })\nconst x = 1`))
     const missing = callers.filter(([, s]) => !DEAL_CALL.test(s)).map(([f]) => f)
-    check("F12 (stripped source, with a POSITIVE CONTROL that a comment never counts) — the converted deal callers each pass act \"deal\": the listing-agreement amendment, the outside-offer loop, submit-to-compliance, the no-deal addendum branch, the review request / portal visibility, the tour edit, the assistant's NAR-form staging gate",
+    check("F12 (stripped source, with a POSITIVE CONTROL that a comment never counts) — the converted deal callers each pass act \"deal\": the listing-agreement amendment, the outside-offer loop, the no-deal addendum branch, the review request / portal visibility, the tour edit, the assistant's NAR-form staging gate",
       control && missing.length === 0, { control, missing })
   }
 
@@ -457,6 +458,34 @@ async function main(): Promise<void> {
     const t1 = await asSeat(AG1, () => AS.updateTour(TR1, { status: "completed", notes: "went well" }))
     check("F23 POSITIVE — agent 1 completes their own tour (status and notes written, one counted write)",
       t1?.success === true && T("tours").find((r) => r.id === TR1)?.status === "completed" && touched(m1, "tours") === 1, t1)
+  }
+
+  // ═══ §9 — a REFUSED compliance correction whose audit row the ledger also refuses (coordinator item 2, wave 159) ════════════
+  section("§9 · F24–F25 — withComplianceWrite: a refused correction with a refused audit row returns the same refusal, logs the loss ONCE, writes nothing")
+  {
+    const W = await load("lib/auth/agent-work-oversight.ts")
+    check("the oversight module loads", !W.__err, W.__err)
+    const req = { act: "correct_contact_record", target: { kind: "contact", contactId: "c0000000-0000-4000-8000-0000000000f9" }, record: { table: "contacts", id: "c0000000-0000-4000-8000-0000000000f9" }, expectedVersion: "1", currentVersion: "1", reason: "", fields: ["email"] }
+    const viewer = { userId: U_COA, brokerageId: BA, userType: "compliance_officer" }
+    /** Runs `f` with console.error / warn / log captured; returns the result and the "[compliance-write]" lines.
+     * @proofSeam */
+    const captured = async (f: () => Promise<unknown>): Promise<{ r: any; lost: string[] }> => {
+      const e = console.error, w = console.warn, l = console.log
+      const lines: string[] = []
+      console.error = (...a: unknown[]): void => { lines.push(a.map(String).join(" ")) }; console.warn = () => {}; console.log = () => {}
+      try { return { r: await f(), lost: lines.filter((s) => s.includes("[compliance-write]")) } } catch (x) { return { r: { __threw: String((x as Error)?.message ?? x) }, lost: lines.filter((s) => s.includes("[compliance-write]")) } } finally { console.error = e; console.warn = w; console.log = l }
+    }
+    fresh(); G.__F2.refuseTable = "agent_action_ledger"; const m = mark()
+    let runs = 0
+    const a = await captured(() => W.withComplianceWrite(G.__F2.db(), viewer, req, async () => { runs++; return { rows: 1, result: null } }))
+    const rowsWritten = (G.__F2.mem as MemClient).writes.slice(m).filter((w) => w.matched > 0).length
+    check("F24 NEGATIVE (coordinator item 2; the loss was SILENT before) — a compliance correction with no reason, the action ledger refusing its audit row: the SAME refusal (reason_missing) is returned, the audit row's loss is logged exactly ONCE, the door's write never runs, ZERO rows written",
+      a.r?.ok === false && a.r?.code === "reason_missing" && a.lost.length === 1 && runs === 0 && rowsWritten === 0, { r: a.r, lost: a.lost, runs, rowsWritten })
+    fresh(); const m1 = mark(); runs = 0
+    const b = await captured(() => W.withComplianceWrite(G.__F2.db(), viewer, req, async () => { runs++; return { rows: 1, result: null } }))
+    const audit = (G.__F2.mem as MemClient).writes.slice(m1).filter((w) => w.table === "agent_action_ledger" && w.op === "insert").length
+    check("F25 POSITIVE (control) — the same refused correction with the ledger readable: the same refusal, ONE audit row written, NO loss logged, the door's write never runs",
+      b.r?.ok === false && b.r?.code === "reason_missing" && audit === 1 && b.lost.length === 0 && runs === 0, { r: b.r, lost: b.lost, audit, runs })
   }
 
   console.log(`\nBLIND SPOTS: SIMULATED — no live database, no row security, no CHECK, no live readback. The fake projects no embed: the showing

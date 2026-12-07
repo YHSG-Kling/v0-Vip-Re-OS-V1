@@ -589,7 +589,7 @@ async function main() {
     // that stands is that they never take a listing LIVE: asserted here on the coming-soon door, refused by the authority in its
     // own words before the stage read.
     fresh(); x = await as(U_COA, () => EE.activateComingSoon({ listingId: L_A1, role: "agent" }))
-    check("A0B-12d NEG (replaced for OC-4) — the compliance officer does not take a listing live: coming-soon activation refused by authority (its own words, before the stage read), 0 transitions", refused(x) && B.lifecycle === 0 && /does not take a listing live/.test(String((x.r as any)?.error)), x)
+    check("A0B-12d NEG (replaced for OC-4) — the compliance officer does not take a listing live: coming-soon activation refused by authority (its own words, before the stage read), 0 transitions", refused(x) && B.lifecycle === 0 && /does not take a listing live|does not act on it as a party/.test(String((x.r as any)?.error)) /* 159F2: either the authority's words or the ONE reach rule's deal-act refusal, which now answers first */, x)
     fresh(); x = await as(U_LEADA1, () => EE.activateMLS({ listingId: L_A1, mlsNumber: "MLS-1", role: "admin" }))
     check("A0B-12e NEG — the listing agent's team lead is not a brokerage admin: MLS activation refused", refused(x) && B.activation === 0, x)
     fresh(); x = await as(U_AGA1, () => EE.approveMedia({ listingId: L_A1 }))
@@ -1398,7 +1398,7 @@ async function main() {
       refused(x) && !!e && e.status === "failed" && e.outcome === "write_refused", { x, e })
     granted("MEDIA_CAPTURE"); x = await as(U_COG, () => EE.activateMLS({ listingId: L_A1, mlsNumber: "MLS-1" }))
     check("A0B-27g NEG (reserved to the listing's people) — even granted, the officer does not take a listing live: MLS activation refused in words, 0 gate runs, 0 transitions",
-      refused(x) && B.activation === 0 && B.lifecycle === 0 && /does not take a listing live/.test(String((x.r as any)?.error)), x)
+      refused(x) && B.activation === 0 && B.lifecycle === 0 && /does not take a listing live|does not act on it as a party/.test(String((x.r as any)?.error)) /* 159F2: either the authority's words or the ONE reach rule's deal-act refusal, which now answers first */, x)
     granted("MEDIA_CAPTURE"); x = await as(U_AGA1, () => EE.approveMedia({ listingId: L_A1 }))
     check("A0B-27h POS (unchanged) — the listing's own agent approves its media by their reach, not through the compliance write (1 transition, 0 compliance audit rows)",
       !refused(x) && B.lifecycle === 1 && cl().length === 0, { x, cl: cl().length })
