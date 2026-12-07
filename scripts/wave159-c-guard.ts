@@ -34,6 +34,11 @@
  *       price × 3% are DRIVEN on the in-memory database (recorded → that revenue; none / DEFAULT 0 → $0 and counted; funded is
  *       closed; an open deal is neither), every surface says the count in words, the revenue forecast's 2.5% fallback is gone, the
  *       tree sweep for the shape lists every hit, and the dead 2% closing-cost percent is tombstoned onto the engine
+ *   FU3 (follow-up 3, 2026-12-07) AN IMPACT FIGURE IS ONE SOMEBODY ENTERED: the ONE ladder (lib/finance/commission-leak-policy.ts
+ *       impactFigure — recorded → entered estimate → entered % × price → the agent's OWN median over 3+ closed deals → no figure,
+ *       in words) is driven pure, through loadOwnCommissionHistory on the in-memory database (another agent's and another tenant's
+ *       deals never feed it), through recommendActionsForAgent (the income engine) and composeAgentActionQueue (the action queue),
+ *       through composeWeekInReviewScript; the surfaces read it through storedImpact; the sweep sees the money-literal shapes
  *
  * RED AT BASE: W159C_ROOT=<base tree> runs the same checks against the pre-wave tree.
  * Writes nothing (no file output at all). BLIND SPOTS: printed at the end.
@@ -594,6 +599,7 @@ async function main() {
   check("…POSITIVE CONTROL: the row comparator sees a PDF row whose amount differs from the panel's", ok(phlPanel) && phlPanel.rows.length > 0 && !phlPanel.rows.every((r: any, i: number) => (i === 0 ? [r.label, `${r.amount} `] : phlTable[i])?.[1] === r.amount))
 
   await followUp2()
+  await followUp3()
 
   console.log("\n──────────────────────────────────────────────────")
   if (fails.length) { console.log("FAILURES:"); for (const f of fails) console.log(`  - ${f}`) }
@@ -634,9 +640,20 @@ BLIND SPOTS (stated, not hidden):
     in 2999. THE SWEEP sees a 3 / 2.5 / 6 % rate written as "* 0.0x" or "0.0x *", a commission- or GCI-named constant, a "?? / ||"
     fallback rate, and the phrases "assumed commission" / "default commission rate", over app, lib, services, hooks, contexts,
     constants, workflows, remotion, supabase/functions, plugins, tools and types (scripts/ and e2e/ excluded). It does NOT see
-    "* 3 / 100", a rate held in a variable with another name, or other rates (5 %, 2 %); the income engine's fixed $3,500 referral
-    and $8,000-per-listing figures are outside its pattern. Two hits are OPEN (agent-facing action-queue / income-engine estimates
-    priced at list price × 2.5%) — listed above and in the lane report, not fixed by this lane.
+    "* 3 / 100", a rate held in a variable with another name, or other rates (5 %, 2 %).
+  · FU3: THE MONEY-LITERAL SWEEP (same roots, comment- and string-blanked source) sees a 4+-digit literal (1234 or 1_234) as the
+    "|| / ??" fallback of a commission / GCI read, assigned to a *gci* / *impact* / *commission* key or name, or dividing /
+    multiplying a gap / gci / commission / listings figure. It does NOT see a 3-digit dollar figure (500), a figure held in a
+    variable with another name (const AVG = 8000; x * AVG), a figure on the line after the read, or a literal in a JSON / SQL file.
+    Millisecond constants (86_400_000, 3_600_000, 60_000, 24_000, 1_000) are excluded by value. Three hits are OPEN (the mail
+    campaign ROI preview's invented averages; the lifetime-value scorer's assumed $8,500 per referral) — listed above, queued.
+  · FU3: recommendActionsForAgent and composeAgentActionQueue run on the in-memory database, which does not model RLS or project
+    the income-gap row's contacts embed (so a contact name is not judged here). The composer reads the clock for ages and the
+    seven-day NPV window (it takes no asOf): its fixture's touchpoint is due 2000-01-01, and only clock-free values (dollars, notes,
+    the no-figure impact score, counts) are asserted — never an urgency or a priority that depends on the run date. The surfaces
+    (the queue card, the voice briefing and income answer, the weekly e-mail, the income-truth page, the week-in-review proposal)
+    are read from stripped SOURCE, not rendered; composeWeekInReviewScript is driven. The commission plan rows
+    (agent_commission_profiles) carry a SPLIT of the commission, not a rate on the price, so they are not a rung of the ladder.
 `)
   process.exit(failed === 0 ? 0 : 1)
 }
@@ -705,6 +722,17 @@ const SWEEP_ROOTS = ["app", "lib", "services", "hooks", "contexts", "constants",
 const RATE_TIMES = /\*\s*0?\.0(?:3|25|6)(?!\d)|(?<![\d.])0?\.0(?:3|25|6)\s*\*/g
 const RATE_NAMED = /(?:commission|gci)\w*\s*(?:[:=]|\?\?|\|\|)\s*0?\.\d+|(?:\?\?|\|\|)\s*0?\.0(?:3|25|6)(?!\d)/gi
 const RATE_WORDS = /assumed[\s_-]*commission|default[\s_-]*commission[\s_-]*rate/gi
+// FU3 (follow-up 3) — the three MONEY-LITERAL shapes the income engine used (an invented dollar or cents figure, not a rate):
+//   fallback   a 4+-digit literal as the `||` / `??` fallback of a commission / GCI read     `commission_amount … || 800_000`
+//   named      a 4+-digit literal assigned to a *gci* / *impact* / *commission* key or name  `estimated_gci_impact_cents: 350_000`
+//   perdeal    a 4+-digit literal dividing or multiplying a gap / gci / commission / listings figure   `gapDollars / 8000`
+// Time constants in milliseconds (86_400_000, 3_600_000, 60_000, 24_000, 1_000) are not money and are excluded. A hit's key is
+// canonical — "<shape> <operator or name> <number>" — so the reviewed list names the figure, not the surrounding text.
+const MONEY_BIG = String.raw`(?:\d{1,3}(?:_\d{3})+|\d{4,})(?![\d_.])`
+const NOT_TIME = String.raw`(?!86_?400_?000\b|3_?600_?000\b|60_?000\b|1_?000\b|24_?000\b)`
+const MONEY_FALLBACK = new RegExp(String.raw`(?:commission|gci)[^\n;]*?(\|\||\?\?)\s*${NOT_TIME}(${MONEY_BIG})`, "gi")
+const MONEY_NAMED = new RegExp(String.raw`\b(\w*(?:gci|impact|commission)\w*)\s*(?::|=(?![=>]))\s*[^\n,;]*?\b${NOT_TIME}(${MONEY_BIG})`, "gi")
+const MONEY_PER_DEAL = new RegExp(String.raw`\b\w*(?:gap|gci|commission|listings?)\w*\b[^\n;]*?([*/])\s*${NOT_TIME}(${MONEY_BIG})`, "gi")
 function sweepHits(raw: string): Array<{ line: number; match: string }> {
   const out: Array<{ line: number; match: string }> = []
   const noStrings = blankStrings(raw), noComments = blankComments(raw)
@@ -712,6 +740,11 @@ function sweepHits(raw: string): Array<{ line: number; match: string }> {
     re.lastIndex = 0
     let m: RegExpExecArray | null
     while ((m = re.exec(text))) out.push({ line: text.slice(0, m.index).split("\n").length, match: m[0].replace(/\s+/g, " ") })
+  }
+  for (const [re, kind] of [[MONEY_FALLBACK, "fallback"], [MONEY_NAMED, "named"], [MONEY_PER_DEAL, "perdeal"]] as const) {
+    re.lastIndex = 0
+    let m: RegExpExecArray | null
+    while ((m = re.exec(noStrings))) out.push({ line: noStrings.slice(0, m.index).split("\n").length, match: `${kind} ${m[1]} ${m[2]}` })
   }
   return out
 }
@@ -731,8 +764,20 @@ const SWEEP_REVIEWED: Array<{ file: string; match: string; n: number; verdict: "
   { file: "lib/kernel/broker-objectives.ts", match: "gci: 0.1", n: 2, verdict: "legitimate", why: "relevance weight of the GCI signal in an objective map, not a rate or money" },
   { file: "lib/kernel/appraisal-negotiation.ts", match: "* 0.03", n: 1, verdict: "legitimate", why: "economics.expectedValueUsd is read only by the model router (lib/ai/models.ts shouldUseExpensiveReasoning) to pick a model tier; never shown, stored as revenue, or invoiced" },
   { file: "lib/offers/offer-strategy-advisor.ts", match: "* 0.025", n: 1, verdict: "legitimate", why: "economics.expectedValueUsd — the same model-routing value hint, never shown or summed as money" },
-  { file: "lib/agent-action-queue/composer.ts", match: "* 0.025", n: 1, verdict: "OPEN", why: "an at-risk listing's 'impact' dollars = list price × 2.5% (agent action queue ranking + the dollars shown on the item) — the same invented-commission shape, AGENT-facing; not fixed here (needs the listing agreement's recorded rate), reported and queued" },
-  { file: "lib/income-engine/action-recommender.ts", match: "* 0.025", n: 1, verdict: "OPEN", why: "estimated_gci_impact_cents = list price × 2.5% (income-truth page, weekly digest, voice) — the same shape, AGENT-facing; not fixed here, reported and queued" },
+  // (FU3 closed the two OPEN hits that stood here on 2026-12-07 — lib/agent-action-queue/composer.ts and
+  //  lib/income-engine/action-recommender.ts "* 0.025"; both files are now in FIXED and must not match at all.)
+  // ── FU3 money-literal shapes (2026-12-07), reviewed one by one ──
+  { file: "app/dashboard/campaigns/mail/components/create-campaign-dialog.tsx", match: "fallback ?? 12000", n: 1, verdict: "OPEN", why: "the mail-campaign ROI preview's average commission per audience segment (AVG_COMMISSION_BY_SEGMENT, invented averages) falling back to $12,000 — agent-facing; a projection screen, not this lane's two files; reported and queued" },
+  { file: "app/dashboard/campaigns/mail/components/create-campaign-dialog.tsx", match: "named avgCommission 12000", n: 1, verdict: "OPEN", why: "the same line read by the named shape — one figure, two shapes" },
+  { file: "lib/lifetime-customer-npv/scorer.ts", match: "named FALLBACK_AVG_REFERRAL_GCI 8500", n: 1, verdict: "OPEN", why: "the lifetime-value scorer prices every referral at an assumed $8,500 (no caller passes the agent's own figure); FU3 stopped using those dollars as an action's impact in the income engine and the action queue, but the scorer still writes npv_dollars and the gap's sphere slice from it — reported and queued" },
+  { file: "app/dashboard/financials/components/planning/business-planning-panel.tsx", match: "perdeal / 10000", n: 1, verdict: "legitimate", why: "rounds a suggested annual target (the agent's own YTD GCI × 1.2) up to the next $10,000 in an editable field — a rounding step on their own figure, not an assumed commission" },
+  { file: "lib/income-engine/gap-analyzer.ts", match: "perdeal * 10000", n: 1, verdict: "legitimate", why: "gap as a percent to two decimals (× 10000 ÷ 100), not money" },
+  { file: "lib/kernel/transactions.ts", match: "perdeal * 10000", n: 1, verdict: "legitimate", why: "the agent's split as a percent to two decimals (× 10000 ÷ 100) of RECORDED amounts, not money" },
+  { file: "lib/wealth-advisor/scan-opportunities.ts", match: "perdeal / 10000", n: 1, verdict: "legitimate", why: "a rate gap in basis points converted to a fraction, not a commission" },
+  { file: "lib/platform/demo-tenant.ts", match: "named estimated_commission 14760", n: 1, verdict: "legitimate", why: "the labelled demo tenant's seed deal: an estimate ENTERED on a demo record (shown only inside the demo tenant), not a fallback" },
+  { file: "lib/platform/demo-tenant.ts", match: "named estimated_commission 18450", n: 1, verdict: "legitimate", why: "demo tenant seed deal (an entered estimate on a demo record)" },
+  { file: "lib/platform/demo-tenant.ts", match: "named estimated_commission 16170", n: 1, verdict: "legitimate", why: "demo tenant seed deal (an entered estimate on a demo record)" },
+  { file: "lib/platform/demo-tenant.ts", match: "named estimated_commission 21750", n: 1, verdict: "legitimate", why: "demo tenant seed deal (an entered estimate on a demo record)" },
 ]
 
 async function followUp2() {
@@ -819,8 +864,22 @@ async function followUp2() {
   ].join("\n")
   const ctl = sweepHits(CONTROL)
   check("sweep POSITIVE CONTROL: the finder sees all five live shapes (times, rate-first, fallback, named constant, the words) and misses the comment, the string and a 0.3 factor", ctl.length === 5 && [1, 2, 3, 4, 5].every((l) => ctl.some((h) => h.line === l)), ctl)
-  const FIXED = ["app/actions/source-analytics.ts", "lib/kernel/reporting.ts", "lib/financials/revenue-projection.ts"]
-  check("the five fixed folds and the forecast no longer match the shape at all (stripped source)", FIXED.every((f) => existsSync(join(ROOT, f)) && sweepHits(raw(f)).length === 0), FIXED.map((f) => [f, sweepHits(raw(f))]))
+  // FU3: one positive control PER money-literal shape, each line built to hit exactly its own shape, then the misses.
+  const MONEY_CONTROL = [
+    "const g = Math.round(Number(tx.commission_amount ?? 0) * 100) || 800_000", // 1 fallback || 800_000
+    "const row = { estimated_gci_impact_cents: 350_000 }",                      // 2 named estimated_gci_impact_cents 350_000
+    "const n = Math.max(1, Math.ceil(gapDollars / 8000))",                      // 3 perdeal / 8000
+    "const total = listingsNeeded * 800_000",                                   // 4 perdeal * 800_000
+    "// const g = tx.commission_amount || 800_000 in a comment",                // miss — comment
+    "const s = \"estimated_gci_impact_cents: 350_000\"",                        // miss — inside a string
+    "const commissionWindowMs = 86_400_000",                                    // miss — a day in milliseconds
+    "const gciPct = commission_rate * 100",                                     // miss — a percent conversion, not a 4+-digit figure
+  ].join("\n")
+  const mctl = sweepHits(MONEY_CONTROL)
+  const wantMoney: Array<[number, string]> = [[1, "fallback || 800_000"], [2, "named estimated_gci_impact_cents 350_000"], [3, "perdeal / 8000"], [4, "perdeal * 800_000"]]
+  check("FU3 sweep POSITIVE CONTROL: each money-literal shape is seen on its own line with its canonical key (|| 800_000 beside a commission read; 350_000 assigned to a gci/impact key; gap ÷ 8000; listings × 800_000) — and the comment, the string, a millisecond day and a ×100 percent are missed", mctl.length === 4 && wantMoney.every(([l, k]) => mctl.some((h) => h.line === l && h.match === k)), mctl)
+  const FIXED = ["app/actions/source-analytics.ts", "lib/kernel/reporting.ts", "lib/financials/revenue-projection.ts", "lib/agent-action-queue/composer.ts", "lib/income-engine/action-recommender.ts", "lib/finance/commission-leak-policy.ts"]
+  check("the five fixed folds, the forecast, the action queue, the income engine and the ladder no longer match ANY shape — rate or money literal (stripped source)", FIXED.every((f) => existsSync(join(ROOT, f)) && sweepHits(raw(f)).length === 0), FIXED.map((f) => [f, sweepHits(raw(f))]))
   const counted = new Map<string, number>()
   for (const h of found) counted.set(`${h.file}|${h.match}`, (counted.get(`${h.file}|${h.match}`) ?? 0) + 1)
   const unreviewed = found.filter((h) => { const r = SWEEP_REVIEWED.find((x) => x.file === h.file && x.match === h.match); return !r || (counted.get(`${h.file}|${h.match}`) ?? 0) > r.n })
@@ -837,6 +896,224 @@ async function followUp2() {
   const stone = /TOMBSTONE[\s\S]{0,900}closing_cost_percent[\s\S]{0,900}SURVIVOR: estimateClosingCosts at lib\/offers\/net-sheet-calc\.ts:(\d+)/.exec(settingsRaw)
   const engineLine = stone ? (raw("lib/offers/net-sheet-calc.ts").split("\n")[Number(stone[1]) - 1] ?? "") : ""
   check("…its TOMBSTONE names the survivor at file:line, and that line IS the engine's declaration (derived, not pinned)", !!stone && /export function estimateClosingCosts\s*\(/.test(engineLine), { line: stone?.[1], text: engineLine.slice(0, 80) })
+}
+
+// ═══ FU3 — follow-up 3 (2026-12-07): AN IMPACT FIGURE IS ONE SOMEBODY ENTERED ══════════════════════════════════════════════════════
+// The income engine (lib/income-engine/action-recommender.ts) priced an action with an $8,000 fallback, $6,000 / $4,000 per buyer,
+// $3,500 per referral, list price × 2.5% and gap ÷ $8,000; the action queue (lib/agent-action-queue/composer.ts) priced an at-risk
+// listing at list price × 2.5%. Both now read THE ONE LADDER. Driven here: the ladder itself, the history read on the in-memory
+// database, both producers on the in-memory database (fixed asOf for the engine; clock-free values only for the queue), the spoken
+// week-in-review, and the surfaces' reads from stripped source.
+const F3_ASOF = new Date("2026-12-04T12:00:00.000Z")
+const F3_DAY = (n: number) => new Date(F3_ASOF.getTime() + n * 86_400_000).toISOString().slice(0, 10)
+const F3_OTHER_B = randomUUID()
+const F3_AGENT = randomUUID(), F3_AGENT_USER = randomUUID(), F3_OTHER_AGENT = randomUUID()
+const F3 = { rec: randomUUID(), pct: randomUUID(), est: randomUUID(), none: randomUUID(), foreign: randomUUID(), lRate: randomUUID(), lNone: randomUUID(), lOther: randomUUID(), sphere: randomUUID() }
+/** Every deal in the world: the agent's four open deals, their own closed deals (`own`), and the NOISE that must never feed
+ *  their history — another agent in the same tenant (5 closed × $100,000), the same agent id in another tenant (3 closed × $50,000),
+ *  an own open deal with a recorded commission (not closed), and an own closed deal at the DEFAULT 0 (nothing recorded). */
+function f3Transactions(own: number[]) {
+  const open = (id: string, facts: Record<string, unknown>) => ({ id, brokerage_id: SESSION_B, agent_id: F3_AGENT, status: "under_contract", stage: "UNDER_CONTRACT", estimated_close_date: F3_DAY(20), property_address: `${id.slice(0, 4)} Fixture St`, purchase_price: 400000, commission_amount: 0, estimated_commission: null, commission_percentage: null, close_date: null, contact_id: null, ...facts })
+  const closed = (agent: string, brokerage: string, amount: number, i: number, status = "closed") => ({ id: randomUUID(), brokerage_id: brokerage, agent_id: agent, status, stage: "CLOSED", estimated_close_date: null, property_address: `${i} Closed Ct`, purchase_price: 300000, commission_amount: amount, estimated_commission: null, commission_percentage: null, close_date: F3_DAY(-10 - i), contact_id: null })
+  return [
+    open(F3.rec, { commission_amount: 7000 }),
+    open(F3.pct, { commission_percentage: 2.5 }),
+    open(F3.est, { estimated_commission: 8000 }),
+    open(F3.none, {}),
+    ...own.map((a, i) => closed(F3_AGENT, SESSION_B, a, i, i === 0 ? "funded" : "closed")),
+    ...[0, 1, 2, 3, 4].map((i) => closed(F3_OTHER_AGENT, SESSION_B, 100000, 20 + i)),
+    ...[0, 1, 2].map((i) => closed(F3_AGENT, F3_OTHER_B, 50000, 30 + i)),
+    { ...open(randomUUID(), { commission_amount: 70000 }), estimated_close_date: null },
+    closed(F3_AGENT, SESSION_B, 0, 40),
+    { ...open(F3.foreign, { commission_amount: 9999 }), agent_id: F3_OTHER_AGENT },
+  ]
+}
+function f3World(own: number[], extra: Record<string, any[]> = {}) {
+  const listing = (id: string, brokerage: string, rate: number | null, price: number, address: string) => ({ id, brokerage_id: brokerage, agent_id: F3_AGENT, status: "active", go_live_date: F3_DAY(-60), last_price_change_at: null, list_price: price, commission_rate: rate, address })
+  return memSupabase({
+    transactions: f3Transactions(own),
+    listings: [listing(F3.lRate, SESSION_B, 3, 500000, "1 Rate St"), listing(F3.lNone, SESSION_B, null, 500000, "2 Unpriced St"), listing(F3.lOther, F3_OTHER_B, 3, 900000, "3 Other Tenant St")],
+    contacts: [],
+    ...extra,
+  }, { uuidIds: true }) as any
+}
+
+async function followUp3() {
+  section("FU3 — an impact figure is one somebody entered: the ONE ladder, the income engine, the action queue, the surfaces")
+  const CLP = await tryLoad("lib/finance/commission-leak-policy.ts")
+  const has = ["dealCommissionFigure", "impactFigure", "loadOwnCommissionHistory", "impactSentence", "storedImpact", "impactBasisWords"].every((k) => typeof CLP[k] === "function") && typeof CLP.IMPACT_NOT_ESTIMATED === "string"
+  check("THE ONE LADDER exists beside the one reading of a recorded commission (lib/finance/commission-leak-policy.ts impactFigure, loadOwnCommissionHistory, storedImpact)", has)
+  // The words are pinned here as the owner-facing sentence (not read from the module), so the producers below are judged even in a
+  // tree without the ladder (RED AT BASE drives the old engine and queue, not just a missing export).
+  const NOT = "Impact not estimated — no commission recorded"
+  check("the words for no figure are plain English, carry no number, and are the module's one constant", CLP.IMPACT_NOT_ESTIMATED === NOT && !/\d/.test(NOT))
+  const MIN = (CLP.OWN_HISTORY_MIN_DEALS as number | undefined) ?? 3
+  check(`the minimum own history is named and is 3 (a median of fewer is one deal or the average of two)`, CLP.OWN_HISTORY_MIN_DEALS === 3)
+
+  if (has) {
+    // ── the ladder, pure ──
+    const d = CLP.dealCommissionFigure, imp = CLP.impactFigure
+    const same = (f: any, amount: number, basis: string, deals?: number) => !!f && sameCents(f.amount, amount) && f.basis === basis && (deals === undefined || f.deals === deals)
+    // Rung 4 has ONE door (loadOwnCommissionHistory; the median helper is internal): drive it with a client that returns exactly
+    // these amounts as the seat's own closed deals.
+    const ownRows = (amounts: unknown[]) => ({ from: () => { const rows = amounts.map((a) => ({ commission_amount: a, status: "closed", agent_id: F3_AGENT, brokerage_id: SESSION_B })); const b: any = { select: () => b, eq: () => b, in: () => b, order: () => b, limit: () => b, then: (res: any, rej: any) => Promise.resolve({ data: rows, error: null }).then(res, rej) }; return b } })
+    const ohOf = (amounts: unknown[]) => CLP.loadOwnCommissionHistory(ownRows(amounts), { agentId: F3_AGENT, brokerageId: SESSION_B })
+    const [oh2, oh3, oh4, ohZero] = await Promise.all([ohOf([4000, 6000]), ohOf([9000, 4000, 6000]), ohOf([4000, 6000, 8000, 10000]), ohOf([0, null, 4000, 6000])])
+    check("rung 1 RECORDED: a deal's recorded commission is that figure", same(d({ commission_amount: 5000, estimated_commission: 9000, commission_percent: 3, price: 400000 }), 5000, "recorded"))
+    check("rung 2 ENTERED ESTIMATE: an estimate behind the DEFAULT-0 recorded amount is read (0 is not a recorded commission)", same(d({ commission_amount: 0, estimated_commission: 8000 }), 8000, "entered_estimate"))
+    check("rung 3 ENTERED % × PRICE: 2.5 (a percent) × $400,000 = $10,000", same(d({ commission_amount: 0, commission_percent: 2.5, price: 400000 }), 10000, "entered_rate"))
+    check("…NEGATIVE: a price with no rate entered is NO figure (never price × an assumed rate); a rate above 100 % or a rate with no price is refused", d({ price: 400000 }) === null && d({ commission_percent: 250, price: 400000 }) === null && d({ commission_percent: 3 }) === null && d({ commission_amount: 0, estimated_commission: 0 }) === null && d(null) === null)
+    check(`rung 4 OWN HISTORY: two recorded closed deals are too few (null); three give their median, labelled with the count (an even count takes the middle two)`, oh2 === null && same(oh3, 6000, "own_history", 3) && same(oh4, 7000, "own_history", 4), { oh2, oh3, oh4 })
+    check("…the history counts RECORDED amounts only: DEFAULT 0 and null are not deals with a commission (so [0, null, 4000, 6000] is too few)", ohZero === null, ohZero)
+    check("the whole ladder: the deal's own record wins over history; history stands in only for a deal with none; nothing → null", same(imp({ commission_amount: 5000 }, oh3), 5000, "recorded") && same(imp({ price: 400000 }, oh3), 6000, "own_history", 3) && imp(null, null) === null && imp({ price: 400000 }, null) === null)
+    check("…NEGATIVE: a history object under the minimum is refused even when handed in directly (no forged 2-deal median)", imp(null, { amount: 6000, basis: "own_history", deals: 2 }) === null)
+    check("the ONE sentence: a figure says its basis ('based on your 3 closed deals'); none says the words", CLP.impactSentence(oh3) === "Impact about $6,000 — based on your 3 closed deals." && CLP.impactSentence(null) === `${NOT}.` && CLP.impactSentence(d({ commission_amount: 0, commission_percent: 2.5, price: 400000 })) === "Impact about $10,000 — the commission rate entered × the price.")
+    const rt = CLP.storedImpact(600000, "Call the buyer. Impact about $6,000 — based on your 3 closed deals.")
+    const rtNone = CLP.storedImpact(0, `Call the buyer. ${NOT}.`)
+    const legacy = CLP.storedImpact(350000, "Client closed within 90d. Send personal thank-you + 3-name referral ask.")
+    check("storedImpact round trip: the stored figure reads back as dollars WITH its basis, and the description loses the sentence", rt.dollars === 6000 && rt.words === "about $6,000 — based on your 3 closed deals" && rt.note === "based on your 3 closed deals" && rt.description === "Call the buyer.", rt)
+    check("…0 cents (the column DEFAULT) reads back as not estimated, never $0", rtNone.dollars === null && rtNone.words === NOT && rtNone.description === "Call the buyer.", rtNone)
+    check("…FAIL CLOSED: a positive figure stored WITHOUT a basis sentence (a row written before this rule — the old $3,500 referral) is shown as not estimated, never as money", legacy.dollars === null && legacy.words === NOT && legacy.description === "Client closed within 90d. Send personal thank-you + 3-name referral ask.", legacy)
+
+    // ── the history read, on the in-memory database ──
+    const hist = (own: number[], seat: { agentId: string | null; brokerageId: string | null }) => CLP.loadOwnCommissionHistory(f3World(own), seat)
+    const h3 = await hist([4000, 6000, 9000], { agentId: F3_AGENT, brokerageId: SESSION_B })
+    const h2 = await hist([4000, 6000], { agentId: F3_AGENT, brokerageId: SESSION_B })
+    check("history POSITIVE: three own closed deals (one FUNDED — the canonical closed column) → median $6,000 over 3 deals", same(h3, 6000, "own_history", 3), h3)
+    check("history NEGATIVE: two own closed deals → no history — although another agent in the SAME tenant has 5 closed deals at $100,000 and the same agent id has 3 at $50,000 in ANOTHER tenant, an own open deal has $70,000 recorded, and an own closed deal sits at the DEFAULT 0", h2 === null, h2)
+    const hOther = await hist([4000, 6000], { agentId: F3_OTHER_AGENT, brokerageId: SESSION_B })
+    const hOtherTenant = await hist([4000, 6000], { agentId: F3_AGENT, brokerageId: F3_OTHER_B })
+    check("…POSITIVE CONTROL: the noise IS readable — pinned to the other agent it is their $100,000 over 5; pinned to the other tenant it is $50,000 over 3 (so the negative is the pin, not an unreadable fixture)", same(hOther, 100000, "own_history", 5) && same(hOtherTenant, 50000, "own_history", 3), { hOther, hOtherTenant })
+    check("…FAIL CLOSED: no agent or no tenant on the seat → no history read at all", (await hist([4000, 6000, 9000], { agentId: null, brokerageId: SESSION_B })) === null && (await hist([4000, 6000, 9000], { agentId: F3_AGENT, brokerageId: null })) === null)
+    const allRows = f3Transactions([4000, 6000])
+    const loose = { from: () => { const b: any = { select: () => b, eq: () => b, in: () => b, order: () => b, limit: () => b, then: (res: any, rej: any) => Promise.resolve({ data: allRows, error: null }).then(res, rej) }; return b } }
+    check("…a LOOSER client that ignores every filter still cannot let another agent's or tenant's deal in (the rows are re-checked after the read)", (await CLP.loadOwnCommissionHistory(loose, { agentId: F3_AGENT, brokerageId: SESSION_B })) === null)
+  }
+
+  // ── the income engine, driven (fixed asOf) ──
+  const AR = await tryLoad("lib/income-engine/action-recommender.ts")
+  const G = globalThis as any
+  const gap = { gap_to_goal_cents: 20000 * 100 }
+  const sphere = [{ id: randomUUID(), contact_id: F3.sphere, agent_id: F3_AGENT, brokerage_id: SESSION_B, npv_score: 80, npv_dollars: 51000, tier: "gold", recommended_action: "check-in call", recommended_cadence: "monthly", next_touchpoint_due: F3_DAY(2), score_delta: 0, computed_at: "2026-12-01T00:00:00.000Z" }]
+  const recommend = async (own: number[]) => {
+    if (typeof AR.recommendActionsForAgent !== "function") return { __threw: "recommendActionsForAgent absent" }
+    G.__C159.client = f3World(own, { lifetime_customer_npv_scores: sphere })
+    try { return await quiet(() => AR.recommendActionsForAgent({ agentId: F3_AGENT, agentUserId: F3_AGENT_USER, brokerageId: SESSION_B, gap, maxActions: 50, asOf: F3_ASOF })) } catch (e) { return { __threw: (e as Error)?.message } } finally { G.__C159.client = null }
+  }
+  const withH: any = await recommend([4000, 6000, 9000])
+  const noH: any = await recommend([4000, 6000])
+  const arOk = Array.isArray(withH) && Array.isArray(noH)
+  check("the income engine runs on the in-memory database at a fixed asOf (both worlds)", arOk, { withH: withH?.__threw, noH: noH?.__threw })
+  if (arOk) {
+    const by = (rows: any[], cat: string, key: "transaction_id" | "listing_id" | null, id?: string) => rows.filter((a) => a.action_category === cat && (key === null || a[key] === id))
+    const one = (rows: any[], cat: string, key: "transaction_id" | "listing_id" | null, id?: string) => { const xs = by(rows, cat, key, id); return xs.length === 1 ? xs[0] : null }
+    const cents = (a: any, c: number, basis: string | null) => !!a && a.estimated_gci_impact_cents === c && a.impact_basis === basis
+    const ends = (a: any, s: string) => !!a && typeof a.action_description === "string" && a.action_description.endsWith(s)
+    const brief = (rows: any[]) => rows.map((a) => [a.action_category, a.estimated_gci_impact_cents, a.impact_basis, a.action_description?.slice(-70)])
+    for (const [label, rows] of [["with 3 closed deals", withH], ["with 2 closed deals", noH]] as const) {
+      check(`engine (${label}) — RECORDED: the deal with $7,000 recorded is priced at exactly that, and says so`, cents(one(rows, "negotiation_close", "transaction_id", F3.rec), 700000, "recorded") && ends(one(rows, "negotiation_close", "transaction_id", F3.rec), "Impact about $7,000 — the commission recorded on this deal."), brief(rows))
+      check(`engine (${label}) — ENTERED %: 2.5 % × $400,000 on the deal → $10,000; the listing's entered 3 % × $500,000 → $15,000`, cents(one(rows, "negotiation_close", "transaction_id", F3.pct), 1000000, "entered_rate") && cents(one(rows, "pricing_correction", "listing_id", F3.lRate), 1500000, "entered_rate") && ends(one(rows, "pricing_correction", "listing_id", F3.lRate), "Impact about $15,000 — the commission rate entered × the price."), brief(rows))
+      check(`engine (${label}) — ENTERED ESTIMATE behind the DEFAULT-0 amount → $8,000`, cents(one(rows, "negotiation_close", "transaction_id", F3.est), 800000, "entered_estimate"), brief(rows))
+      check(`engine (${label}) — the other tenant's listing (same agent id) is never read, priced or shown`, by(rows, "pricing_correction", "listing_id", F3.lOther).length === 0 && rows.every((a: any) => !String(a.action_description).includes("$27,000")), brief(rows))
+      check(`engine (${label}) — the sphere touch carries NO dollars: the lifetime-value $51,000 is not a recorded commission and is not in the words`, cents(one(rows, "sphere_nurture", null), 0, null) && ends(one(rows, "sphere_nurture", null), `${NOT}.`) && !String(one(rows, "sphere_nurture", null)?.action_description).includes("51,000"), brief(rows))
+      check(`engine (${label}) — EVERY action's money reads back through storedImpact exactly (figure ↔ basis sentence; 0 ↔ the words)`, has && rows.length >= 8 && rows.every((a: any) => { const s = CLP.storedImpact(a.estimated_gci_impact_cents, a.action_description); return a.estimated_gci_impact_cents > 0 ? s.dollars === Math.round(a.estimated_gci_impact_cents / 100) && s.note !== NOT : s.dollars === null && s.words === NOT }), brief(rows))
+    }
+    // Referral asks: one per own deal CLOSED (status closed, not funded) in the last 90 days in this tenant — with three own deals
+    // that is two (the first is funded) plus the own DEFAULT-0 closed deal = 3; with two own deals, 1 + 1 = 2.
+    check("engine HISTORY ≥ 3 — the deal with nothing entered, the unpriced listing and each referral ask get the agent's OWN median, labelled 'based on your 3 closed deals'", cents(one(withH, "negotiation_close", "transaction_id", F3.none), 600000, "own_history") && ends(one(withH, "negotiation_close", "transaction_id", F3.none), "Impact about $6,000 — based on your 3 closed deals.") && cents(one(withH, "pricing_correction", "listing_id", F3.lNone), 600000, "own_history") && by(withH, "referral_ask", null).length === 3 && by(withH, "referral_ask", null).every((a: any) => cents(a, 600000, "own_history")), brief(withH))
+    const acqW = one(withH, "listing_acquisition", null), acqN = one(noH, "listing_acquisition", null)
+    check("engine HISTORY ≥ 3 — the $20,000 gap is counted from the agent's own median: 4 listings at $6,000, impact capped at the gap, labelled", !!acqW && acqW.action_title === "Win 4 new listings to close $20,000 gap" && cents(acqW, 2000000, "own_history") && String(acqW.action_description).includes("4 listings at your middle recorded commission of $6,000 each") && ends(acqW, "Impact about $20,000 — based on your 3 closed deals."), acqW)
+    check("engine NONE — the deal with nothing entered and the unpriced listing get NO figure (0 cents, no basis) and the words; the actions still rank and show", cents(one(noH, "negotiation_close", "transaction_id", F3.none), 0, null) && ends(one(noH, "negotiation_close", "transaction_id", F3.none), `${NOT}.`) && cents(one(noH, "pricing_correction", "listing_id", F3.lNone), 0, null) && by(noH, "referral_ask", null).length === 2 && by(noH, "referral_ask", null).every((a: any) => cents(a, 0, null) && ends(a, `${NOT}.`)), brief(noH))
+    check("engine NONE — the gap action still fires but counts NO listings (no invented $8,000 per listing) and says why, in words", !!acqN && acqN.action_title === "Win new listings to close $20,000 gap" && !/\d+ new listing/.test(acqN.action_title) && cents(acqN, 0, null) && String(acqN.action_description).includes(`How many listings close the gap is not counted — fewer than ${MIN} of your closed deals have a commission recorded.`) && !/8,000|8000/.test(String(acqN.action_description)), acqN)
+    const nNone = one(noH, "negotiation_close", "transaction_id", F3.none), nRec = one(noH, "negotiation_close", "transaction_id", F3.rec), wNone = one(withH, "negotiation_close", "transaction_id", F3.none)
+    check("engine RANKING treats unknown EXPLICITLY: the unpriced deal's priority equals the priced deal's beside it and its own priority with a figure — never 0-so-last", !!nNone && !!nRec && !!wNone && nNone.priority_score === nRec.priority_score && nNone.priority_score === wNone.priority_score && nNone.priority_score > 0, { nNone: nNone?.priority_score, nRec: nRec?.priority_score, wNone: wNone?.priority_score })
+    check("engine ISOLATION — the other agent's $100,000 deals and the other tenant's $50,000 deals never price an action (no action anywhere carries $100,000 or $50,000, and the other agent's open deal is never an action)", [...withH, ...noH].every((a: any) => a.estimated_gci_impact_cents !== 10000000 && a.estimated_gci_impact_cents !== 5000000 && a.transaction_id !== F3.foreign) && [...withH, ...noH].every((a: any) => !/\$100,000|\$50,000/.test(String(a.action_description))), brief([...withH, ...noH]))
+    // Closed deals are addressed "<n> Closed Ct": own 0–2 and 40, the other agent's 20–24, the other tenant's 30–32.
+    const referralTitles = (rows: any[]) => by(rows, "referral_ask", null).map((a: any) => String(a.action_title))
+    check("…and the same agent id's closed deals in ANOTHER tenant (30–32 Closed Ct) and the other agent's (20–24) never become a referral ask; POSITIVE CONTROL: the agent's own recent closes (1, 2 and 40 Closed Ct) do", [...referralTitles(withH), ...referralTitles(noH)].every((t) => !/\b(?:2[0-4]|3[0-2]) Closed Ct\b/.test(t)) && ["1 Closed Ct", "2 Closed Ct", "40 Closed Ct"].every((a) => referralTitles(withH).some((t) => t.endsWith(a))), { withH: referralTitles(withH), noH: referralTitles(noH) })
+  }
+
+  // ── the action queue, driven (clock-free values only) ──
+  const CMP = await tryLoad("lib/agent-action-queue/composer.ts")
+  const queueWorld = (own: number[]) => f3World(own, {
+    portal_event_stream: [
+      { id: randomUUID(), brokerage_id: SESSION_B, agent_action_required: true, agent_action_status: "open", transaction_id: F3.rec, contact_id: null, listing_id: null, event_type: "buyer_question", agent_copy: "Buyer asked about the closing date", agent_action_label: "Reply to the buyer", severity: "high", occurred_at: "2026-12-01T00:00:00.000Z" },
+      { id: randomUUID(), brokerage_id: SESSION_B, agent_action_required: true, agent_action_status: "open", transaction_id: F3.foreign, contact_id: null, listing_id: null, event_type: "buyer_question", agent_copy: "Another agent's buyer asked", agent_action_label: "Reply", severity: "high", occurred_at: "2026-12-01T00:00:00.000Z" },
+    ],
+    proactive_interventions: [
+      { id: "dh-est", brokerage_id: SESSION_B, resolved: false, transaction_id: F3.est, issue_detected: "Appraisal gap on the estimate-only deal", severity: "high", ai_recommendation: "Ask the lender for the appraisal.", created_at: "2026-12-01T00:00:00.000Z" },
+      { id: "dh-none", brokerage_id: SESSION_B, resolved: false, transaction_id: F3.none, issue_detected: "Inspection repair dispute on the unpriced deal", severity: "high", ai_recommendation: "Call the listing agent.", created_at: "2026-12-01T00:00:00.000Z" },
+      { id: "dh-foreign", brokerage_id: SESSION_B, resolved: false, transaction_id: F3.foreign, issue_detected: "Another agent's deal", severity: "critical", ai_recommendation: null, created_at: "2026-12-01T00:00:00.000Z" },
+    ],
+    listing_health_interventions: [
+      { id: "lh-rate", brokerage_id: SESSION_B, agent_id: F3_AGENT, resolved: false, listing_id: F3.lRate, issue_detected: "Showings dropped on the rated listing", severity: "medium", ai_recommendation: "Refresh the photos.", category: "engagement", created_at: "2026-12-01T00:00:00.000Z" },
+      { id: "lh-none", brokerage_id: SESSION_B, agent_id: F3_AGENT, resolved: false, listing_id: F3.lNone, issue_detected: "Showings dropped on the unpriced listing", severity: "medium", ai_recommendation: "Refresh the photos.", category: "engagement", created_at: "2026-12-01T00:00:00.000Z" },
+    ],
+    lifetime_customer_npv_scores: [{ ...sphere[0], next_touchpoint_due: "2000-01-01" }],
+    income_gap_recommended_actions: [
+      { id: "ig-priced", agent_id: F3_AGENT, brokerage_id: SESSION_B, status: "open", action_category: "negotiation_close", action_title: "Drive 10 Main St to close", action_description: "Verify financing. Impact about $7,000 — the commission recorded on this deal.", action_rank: 1, contact_id: null, transaction_id: F3.rec, listing_id: null, estimated_gci_impact_cents: 700000, estimated_effort_hours: 1, confidence_score: 85, impact_score: 90, urgency_score: 70, priority_score: 80, due_by: null, created_at: "2026-12-01T00:00:00.000Z" },
+      { id: "ig-legacy", agent_id: F3_AGENT, brokerage_id: SESSION_B, status: "open", action_category: "referral_ask", action_title: "Ask for referral — 5 Oak Ave", action_description: "Client closed within 90d. Send personal thank-you.", action_rank: 2, contact_id: null, transaction_id: null, listing_id: null, estimated_gci_impact_cents: 350000, estimated_effort_hours: 0.25, confidence_score: 55, impact_score: 70, urgency_score: 60, priority_score: 60, due_by: null, created_at: "2026-12-01T00:00:00.000Z" },
+    ],
+  })
+  const compose = async (own: number[]) => typeof CMP.composeAgentActionQueue === "function"
+    ? await quiet(() => CMP.composeAgentActionQueue(queueWorld(own), { agentUserId: F3_AGENT_USER, agentsId: F3_AGENT, brokerageId: SESSION_B, limit: 50 })).catch((e: Error) => ({ __threw: e.message }))
+    : { __threw: "composeAgentActionQueue absent" }
+  const qN: any = await compose([4000, 6000]), qW: any = await compose([4000, 6000, 9000])
+  const qOk = ok(qN) && Array.isArray(qN.items) && ok(qW) && Array.isArray(qW.items)
+  check("the action queue composes on the in-memory database (both worlds)", qOk, { qN: qN?.__threw, qW: qW?.__threw })
+  if (qOk) {
+    const item = (q: any, source: string, pick: (i: any) => boolean) => { const xs = q.items.filter((i: any) => i.source === source && pick(i)); return xs.length === 1 ? xs[0] : null }
+    const money = (i: any, dollars: number | null, note: string | null) => !!i && i.impactDollars === dollars && (i.impactNote ?? null) === note
+    const qb = (q: any) => q.items.map((i: any) => [i.source, i.id?.slice?.(0, 9), i.impactDollars, i.impactNote, i.impactScore])
+    check("queue — RECORDED: an event on the agent's own deal with $7,000 recorded carries $7,000 and its basis", money(item(qN, "portal_event", (i) => i.transactionId === F3.rec), 7000, "the commission recorded on this deal"), qb(qN))
+    check("queue — THEIR OWN MONEY ONLY: an event on ANOTHER agent's deal ($9,999 recorded) carries no dollars and no note; that agent's deal-health item never reaches this queue", money(item(qN, "portal_event", (i) => i.transactionId === F3.foreign), null, null) && !qN.items.some((i: any) => i.id === "dh-foreign") && !qN.items.some((i: any) => i.impactDollars === 9999), qb(qN))
+    check("queue — ENTERED ESTIMATE: the deal-health item on the estimate-only deal is priced from it (the old `commission_amount ?? estimate` read stopped at the DEFAULT 0): $8,000 × 0.7 (high) = $5,600", money(item(qN, "deal_health", (i) => i.id === "dh-est"), 5600, "the commission estimate entered on this deal"), qb(qN))
+    check("queue — ENTERED %: the at-risk listing with 3 % entered: $500,000 × 3 % × 0.4 (medium) = $6,000, said as the entered rate (not list price × 2.5 %)", money(item(qN, "listing_health", (i) => i.id === "lh-rate"), 6000, "the commission rate entered × the price"), qb(qN))
+    const dN = item(qN, "deal_health", (i) => i.id === "dh-none"), lN = item(qN, "listing_health", (i) => i.id === "lh-none")
+    check("queue — NONE: the unpriced deal and the unpriced listing carry NO dollars and the words; their impact score is the severity rule, said in code (40 for high, 27.5 for medium) — not a silent 0", money(dN, null, NOT) && money(lN, null, NOT) && dN.impactScore === 40 && lN.impactScore === 27.5, qb(qN))
+    check("queue — the lifetime-value touch carries no dollars (the $51,000 is not a recorded commission) and says so", money(item(qN, "lifetime_npv", () => true), null, NOT) && !qN.items.some((i: any) => i.impactDollars === 51000), qb(qN))
+    check("queue — stored income actions read back through storedImpact: the priced row is $7,000 with its basis and a clean detail; the legacy $3,500 row with no basis sentence is NOT money", money(item(qN, "income_gap", (i) => i.id === "ig-priced"), 7000, "the commission recorded on this deal") && item(qN, "income_gap", (i) => i.id === "ig-priced")?.detail === "Verify financing." && money(item(qN, "income_gap", (i) => i.id === "ig-legacy"), null, NOT) && item(qN, "income_gap", (i) => i.id === "ig-legacy")?.detail === "Client closed within 90d. Send personal thank-you.", qb(qN))
+    check("queue — the TOTAL counts only figures somebody entered ($7,000 + $5,600 + $6,000 + $7,000 = $25,600) and says how many it leaves out (4: the unpriced deal, the unpriced listing, the touch, the legacy row)", qN.totalImpactSum === 25600 && qN.unestimatedCount === 4, { total: qN.totalImpactSum, unestimated: qN.unestimatedCount })
+    check("queue HISTORY ≥ 3 — the unpriced deal and listing take the agent's own $6,000 median (× 0.7 = $4,200; × 0.4 = $2,400), labelled; the total grows by exactly that and the unestimated count drops to 2", money(item(qW, "deal_health", (i) => i.id === "dh-none"), 4200, "based on your 3 closed deals") && money(item(qW, "listing_health", (i) => i.id === "lh-none"), 2400, "based on your 3 closed deals") && qW.totalImpactSum === 25600 + 4200 + 2400 && qW.unestimatedCount === 2, qb(qW))
+    check("…POSITIVE CONTROL: the queue saw every seeded source (2 events, 2 own deal-health, 2 listing-health, 1 touch, 2 income actions)", qN.countBySource.portal_event === 2 && qN.countBySource.deal_health === 2 && qN.countBySource.listing_health === 2 && qN.countBySource.lifetime_npv === 1 && qN.countBySource.income_gap === 2, qN.countBySource)
+  }
+
+  // ── the spoken week-in-review, driven ──
+  const WIR = await tryLoad("lib/kernel/week-in-review.ts")
+  const script = typeof WIR.composeWeekInReviewScript === "function" ? attempt(() => WIR.composeWeekInReviewScript({ firstName: "Ana", ytdGciCents: null, annualGoalCents: null, projectedYearEndCents: null, gapToGoalCents: null, weighted30Cents: null, actions: [
+    { title: "Drive 10 Main St to close", description: "Verify financing. Impact about $7,000 — the commission recorded on this deal.", impactCents: 700000 },
+    { title: "Ask for referral — 5 Oak Ave", description: "Client closed within 90d.", impactCents: 350000 },
+    { title: "Win new listings to close $20,000 gap", description: `Call past clients. ${NOT}.`, impactCents: 0 },
+  ] })) : { __threw: "composeWeekInReviewScript absent" }
+  check("week-in-review (spoken): a figure is said WITH its basis; the legacy $3,500 and the 0-cent row are said as 'Impact not estimated — no commission recorded'", typeof script === "string" && script.includes("1. Drive 10 Main St to close — worth about $7,000 — the commission recorded on this deal.") && script.includes(`2. Ask for referral — 5 Oak Ave — ${NOT}.`) && script.includes(`3. Win new listings to close $20,000 gap — ${NOT}.`) && !script.includes("3,500"), script)
+
+  // ── the surfaces read the money through the ONE reader (stripped source) ──
+  const SURF3: Array<[string, RegExp[], RegExp[]]> = [
+    ["app/dashboard/agent/components/agent-action-queue-card.tsx", [/\bitem\.impactNote\b/, /\.unestimatedCount\b/, /no impact estimate — no commission recorded/], []],
+    ["app/api/agent-assistant/tool-call/route.ts", [/storedImpact\(\s*a\.estimated_gci_impact_cents\s*,\s*a\.action_description\s*\)/, /\bitem\.impactNote\b/, /unestimated_count:\s*queue\.unestimatedCount/], [/dollars\(\s*a\.estimated_gci_impact_cents\s*\)/]],
+    ["app/api/cron/weekly-income-digest/route.ts", [/storedImpact\(\s*a\.impactCents\s*,\s*a\.description\s*\)/], [/fmtCents\(\s*a\.impactCents\s*\)/]],
+    ["app/dashboard/income-truth/page.tsx", [/storedImpact\(\s*row\.estimated_gci_impact_cents\s*,\s*row\.action_description\s*\)/], [/fmtCents\(\s*a\.estimated_gci_impact_cents\s*\)/]],
+    ["lib/kernel/week-in-review.ts", [/storedImpact\(\s*a\.impactCents\s*,\s*a\.description\s*\)/, /storedImpact\(\s*top\.estimated_gci_impact_cents\s*,\s*top\.action_description\s*\)/], []],
+  ]
+  for (const [f, must, mustNot] of SURF3) {
+    const c = code(f)
+    check(`${f} reads every impact through the one reader and prints the words (stripped source: ${must.length} required read${must.length === 1 ? "" : "s"}${mustNot.length ? `, ${mustNot.length} retired one gone` : ""})`, c.length > 0 && must.every((re) => re.test(c)) && mustNot.every((re) => !re.test(c)), { missing: must.filter((re) => !re.test(c)).map(String), stillThere: mustNot.filter((re) => re.test(c)).map(String) })
+  }
+  check("…POSITIVE CONTROL: the surface finder misses a read named only in a comment, and sees a live one", !/storedImpact\(\s*a\.impactCents\s*,\s*a\.description\s*\)/.test(stripComments("// storedImpact(a.impactCents, a.description)\nconst x = 1\n")) && /storedImpact\(\s*a\.impactCents\s*,\s*a\.description\s*\)/.test(stripComments("const i = storedImpact(a.impactCents, a.description)\n")))
+  // Tree-wide: no surface turns the stored cents into dollars on its own (every reader goes through storedImpact).
+  const DIRECT = /\b(?:estimated_gci_impact_cents|impactCents)\b[^\n;]{0,24}\/\s*100\b(?!\d)/
+  const direct: string[] = []
+  const walk3 = (dir: string) => {
+    for (const n of readdirSync(join(ROOT, dir))) {
+      if (n === "node_modules" || n.startsWith(".")) continue
+      const rel = `${dir}/${n}`
+      if (statSync(join(ROOT, rel)).isDirectory()) walk3(rel)
+      else if (/\.(ts|tsx)$/.test(n) && !n.endsWith(".d.ts") && DIRECT.test(blankStrings(raw(rel)))) direct.push(rel)
+    }
+  }
+  for (const r of ["app", "lib"]) if (existsSync(join(ROOT, r))) walk3(r)
+  check(`no file under app/ or lib/ divides the stored impact cents into dollars itself (every reader goes through storedImpact) — ${direct.length} found`, direct.length === 0, direct)
+  check("…POSITIVE CONTROL: that finder sees the retired composer read and misses it in a comment or a string", DIRECT.test(blankStrings("const d = Math.round(Number(r.estimated_gci_impact_cents ?? 0) / 100)")) && !DIRECT.test(blankStrings("// Number(r.estimated_gci_impact_cents ?? 0) / 100\nconst s = \"impactCents / 100\"\n")))
 }
 
 main().catch((e) => { console.error(e); console.log(`${passed} passed, ${failed + 1} failed`); console.log("WAVE159_C_FAIL"); process.exit(1) })

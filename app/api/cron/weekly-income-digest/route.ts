@@ -35,6 +35,7 @@ import {
 import { computeAndPersistGapAction } from "@/app/actions/income-engine"
 import { sendEmail } from "@/lib/providers/messaging"
 import { verifyCronAuth } from "@/lib/cron-auth"
+import { storedImpact } from "@/lib/finance/commission-leak-policy"
 
 export const dynamic = "force-dynamic"
 export const maxDuration = 600   // 10 minutes — many agents possible
@@ -98,17 +99,19 @@ function buildDigestHtml(params: {
   const actionsHtml = params.actions.length === 0
     ? `<p style="color:#64748b;">No specific actions surfaced this week. Add contacts and listings to your pipeline to generate recommendations.</p>`
     : `<table style="width:100%;border-collapse:collapse;margin-top:12px;">
-         ${params.actions.map(a => `
+         ${params.actions.map(a => ({ ...a, impact: storedImpact(a.impactCents, a.description) })).map(a => `
            <tr>
              <td style="vertical-align:top;padding:12px 8px;border-bottom:1px solid #e2e8f0;width:30px;font-weight:bold;color:#1e40af;">#${a.rank}</td>
              <td style="vertical-align:top;padding:12px 8px;border-bottom:1px solid #e2e8f0;">
                <div style="font-weight:600;font-size:14px;">${a.title}</div>
                <div style="color:#64748b;font-size:12px;margin-top:4px;">
                  <span style="background:#e0f2fe;color:#075985;padding:2px 6px;border-radius:4px;margin-right:6px;">${CATEGORY_LABELS[a.category] ?? a.category}</span>
-                 ${a.description ?? ""}
+                 ${a.impact.description ?? ""}
                </div>
                <div style="font-size:12px;margin-top:6px;">
-                 <span style="color:#15803d;font-weight:600;">+${fmtCents(a.impactCents)} expected</span>
+                 ${a.impact.dollars != null
+                   ? `<span style="color:#15803d;font-weight:600;">Impact ${a.impact.words}</span>`
+                   : `<span style="color:#b45309;font-weight:600;">${a.impact.words}</span>`}
                  <span style="color:#64748b;margin-left:12px;">${a.effortHours}h effort</span>
                  ${a.dueBy ? `<span style="color:#b45309;margin-left:12px;">Due ${new Date(a.dueBy).toLocaleDateString()}</span>` : ""}
                </div>
