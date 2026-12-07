@@ -45,7 +45,7 @@ const raw = (f: string) => { const p = join(ROOT, f); return existsSync(p) ? rea
 
 // ── seams (installed BEFORE any product module loads) ───────────────────────────────────────────────────────────────────────
 const G = globalThis as any
-G.__A2 = { mem: null as MemClient | null, seat: null as string | null, refuse: null as string | null, calls: { model: 0, provider: 0, milestones: 0, kernel: 0 } }
+G.__A2 = { mem: null as MemClient | null, seat: null as string | null, refuse: null as string | null, calls: { model: 0, provider: 0, milestones: 0, kernel: 0 }, emails: [] as Array<Record<string, any>> }
 G.__A2.base = () => {
   const m = G.__A2.mem as MemClient
   const client: any = Object.assign(m, { auth: { getUser: async () => ({ data: { user: G.__A2.seat ? { id: G.__A2.seat, email: "seat@example.test", user_metadata: {} } : null }, error: null }) } })
@@ -66,6 +66,13 @@ const OVERRIDE: Record<string, string> = {
   "lib/kernel/transactions.ts": `export async function emitClientFriendlyUpdateCommand(p){ ${C}.kernel++; globalThis.__A2.lastEmit = p; return { success: true } }`,
 }
 OVERRIDE["lib/transactions/milestone-service.ts"] = `export async function completeMilestone(){ ${C}.milestones++ }; export async function setMilestoneDate(){ ${C}.milestones++ }; export async function overrideMilestone(){ ${C}.milestones++ }`
+// R2A-01 (§R): the e-mail provider is SIMULATED and COUNTED — every dispatchEmail is captured (to / subject / html) and nothing leaves.
+OVERRIDE["lib/providers/dispatch.ts"] = "export async function dispatchEmail(p){ const e = globalThis.__A2.emails; e.push(p); return { success: true, providerKey: 'simulated_email', messageId: 'sim-' + e.length } }"
+// R2A-01 (§R): the closing-file re-check (lane 153D's final compliance check) is SIMULATED as passed — it is not the rule under test
+// here (scripts/closing-readiness-guard.ts holds its order on this door); a release refused by it would hide the rules that are.
+OVERRIDE["lib/transactions/final-compliance-check.ts"] = "export async function runFinalComplianceCheck(){ return { passed: true, blockers: [] } }"
+// R2A-13 (§R): the broker's e-sign transport is SIMULATED and COUNTED — the signing door is driven, no e-sign provider is reached.
+OVERRIDE["lib/transactions/cda-esign.ts"] = "export async function dispatchCdaSignerEsign(){ globalThis.__A2.esign = (globalThis.__A2.esign ?? 0) + 1; return { mode: 'in_app', provider: null, reason: 'simulated', dispatched: false } }"
 const REPLACE: Record<string, string> = {
   "lib/teams/team-scope.ts": "export async function leadsAgentsTeam(_svc, userId, agentId){ const t = globalThis.__A2.mem.tables; const led = (t.teams ?? []).find((x) => x.team_lead_id === userId && !x.deleted_at) ?? null; if (!led) return { ok: true, leads: false, ledTeamId: null }; const a = (t.agents ?? []).find((x) => x.id === agentId); return { ok: true, leads: !!a && a.team_id === led.id, ledTeamId: led.id } }",
   // SIMULATED geocoder: every call is a counted provider call; "N Tour Lane" (an outside-brokerage address — no listing behind it)
@@ -228,17 +235,17 @@ function world(): MemClient {
   }, { uuidIds: true })
 }
 
-type Drive<R> = { r: any; writes: Array<{ table: string; op: string; matched: number }>; calls: { model: number; provider: number; milestones: number; kernel: number } } & { _?: R }
-/** Fresh world, the seat signed in, the call made quietly; what it wrote and called is returned beside its result. */
+type Drive<R> = { r: any; writes: Array<{ table: string; op: string; matched: number }>; calls: { model: number; provider: number; milestones: number; kernel: number }; emails: Array<Record<string, any>> } & { _?: R }
+/** Fresh world, the seat signed in, the call made quietly; what it wrote, called and e-mailed is returned beside its result. */
 async function drive<R>(seatUserId: string | null, f: () => Promise<R>, prep?: (tables: Record<string, Row[]>) => void): Promise<Drive<R>> {
-  G.__A2.mem = world(); G.__A2.seat = seatUserId; G.__A2.refuse = null; G.__A2.calls = { model: 0, provider: 0, milestones: 0, kernel: 0 }
+  G.__A2.mem = world(); G.__A2.seat = seatUserId; G.__A2.refuse = null; G.__A2.calls = { model: 0, provider: 0, milestones: 0, kernel: 0 }; G.__A2.emails = []; G.__A2.esign = 0
   if (prep) prep((G.__A2.mem as MemClient).tables)
   const e = console.error, w = console.warn, l = console.log, i = console.info
   console.error = () => {}; console.warn = () => {}; console.log = () => {}; console.info = () => {}
   let r: any
   try { r = await f() } catch (x) { r = { __threw: String((x as Error)?.message ?? x).slice(0, 300) } } finally { console.error = e; console.warn = w; console.log = l; console.info = i }
   const writes = ((G.__A2.mem as MemClient).writes ?? []).map((x: any) => ({ table: x.table, op: x.op, matched: x.matched }))
-  return { r, writes, calls: { ...G.__A2.calls } }
+  return { r, writes, calls: { ...G.__A2.calls }, emails: [...G.__A2.emails] }
 }
 const T = (t: string): Row[] => ((G.__A2.mem as MemClient).tables[t] ?? []) as Row[]
 const svcNow = () => G.__A2.base()
@@ -713,6 +720,240 @@ async function main() {
       keyed(ga).includes("state_requires_attorney_closing") && ga?.requiresHuman === true && !keyed(fl).includes("state_requires_attorney_closing"), { ga: keyed(ga), fl: keyed(fl) })
   }
 
+  // ═══ §R — R2A-01 (P0): releasing a broker-signed disbursement authorization to the closing agent ══════════════════════════
+  // The door e-mailed the authorization to an address the CALLER supplied, under the caller's subject, with the caller's raw HTML
+  // above the figures, and any seat on the deal desk could call it. Driven on the real door (app/actions/cda-portal.ts
+  // sendCdaToTitleAction) with the e-mail provider SIMULATED and counted.
+  section("§R · R2A-01 / R2A-13 / R2A-15 — who releases the disbursement authorization, to which address, with what content, on what evidence")
+  {
+    const CDA = await load("app/actions/cda-portal.ts")
+    check("§R the CDA doors load", typeof CDA.sendCdaToTitleAction === "function" && typeof CDA.requestPreliminaryCdCorrectionAction === "function", CDA.__err)
+    const CDA_A1 = id("4", 11), CDA_A2 = id("4", 12), CDA_BRK = id("4", 13), CDA_B1 = id("4", 14)
+    const TITLE_A1 = "closer@gulf-title.example"
+    // R2A-13 / R2A-15: THE APPROVER'S RECORD — the rows the approving and signing doors leave on agent_action_ledger (executed, the
+    // terms approved / signed in cents, the payees signed). `mode` shapes CDA_A1's record only; every other CDA keeps a genuine one.
+    type EvMode = "genuine" | "none" | "approve_only" | "agent_approved" | "agent_signed"
+    const TERMS = { revision_number: 2, gross_cents: 1200000, agent_net_cents: 840000, brokerage_net_cents: 360000 }
+    let ledN = 0
+    const ledgerRow = (b: string, action: string, actor: string, cid: string, detail: Row, at: string): Row => ({ id: id("4", 100 + (++ledN)), brokerage_id: b, action, status: "executed",
+      actor_type: "user", actor_user_id: actor, subject_type: "closing_disclosure_agreement", subject_id: cid, created_at: at, detail })
+    const approveRow = (b: string, actor: string, cid: string, terms: Row = TERMS) => ledgerRow(b, "closing.cda.approve", actor, cid, { approved_terms: terms }, "2026-01-04T00:00:00.000Z")
+    const signRow = (b: string, actor: string, cid: string, payees: Row[] = [], terms: Row = TERMS) => ledgerRow(b, "closing.cda.broker_sign", actor, cid, { signed_terms: { terms, payees } }, "2026-01-05T00:00:00.000Z")
+    const releaseWorld = (t: Record<string, Row[]>, mode: EvMode = "genuine") => {
+      const cda = (cid: string, did: string, b: string, agent: string): Row => ({ id: cid, transaction_id: did, brokerage_id: b, agent_id: agent, status: "approved", compliance_approved_at: "2026-01-04T00:00:00.000Z", broker_approved_at: "2026-01-05T00:00:00.000Z",
+        gross_commission: 12000, agent_net: 8400, brokerage_net: 3600, sent_to_title_at: null, sent_to_title_recipient: null, sent_to_title_method: null, generated_pdf_url: null, generated_pdf_at: "2026-01-05T00:00:00.000Z",
+        revision_number: 2, calculation_version: "v3", field_values: { preliminary_statement: { status: "pending_review", version: 1, document_id: null, received_at: "2026-01-03T00:00:00.000Z" } }, updated_at: "2026-01-05T00:00:00.000Z" })
+      t.closing_disclosure_agreement = [cda(CDA_A1, DA1, BA, AGA1), cda(CDA_A2, DA2, BA, AGA2), cda(CDA_BRK, DA_BRKOWN, BA, AGA2), cda(CDA_B1, DB1, BB, AGB1)]
+      const a1: Row[] = mode === "none" ? [] : mode === "approve_only" ? [approveRow(BA, U_COA, CDA_A1)]
+        : mode === "agent_approved" ? [approveRow(BA, U_AGA1, CDA_A1), signRow(BA, U_OWNA, CDA_A1)]
+        : mode === "agent_signed" ? [approveRow(BA, U_COA, CDA_A1), signRow(BA, U_AGA1, CDA_A1)]
+        : [approveRow(BA, U_COA, CDA_A1), signRow(BA, U_OWNA, CDA_A1)]
+      t.agent_action_ledger = [...a1, approveRow(BA, U_COA, CDA_A2), signRow(BA, U_OWNA, CDA_A2), approveRow(BA, U_COA, CDA_BRK), signRow(BA, U_OWNA, CDA_BRK), approveRow(BB, U_OWNB, CDA_B1), signRow(BB, U_OWNB, CDA_B1)]
+      const tte = (n: number, did: string, b: string, email: string): Row => ({ id: id("4", 20 + n), transaction_id: did, brokerage_id: b, title_company_name: "Gulf Title", title_officer_name: "Pat Closer", title_officer_email: email,
+        title_company_email: "office@gulf-title.example", escrow_officer_email: null, escrow_officer_name: null, updated_at: "2026-01-04T00:00:00.000Z" })
+      t.transaction_title_escrow = [tte(1, DA1, BA, TITLE_A1), tte(2, DA2, BA, "closer2@gulf-title.example"), tte(3, DA_BRKOWN, BA, "closer3@gulf-title.example"), tte(4, DB1, BB, "closer-b@bay-title.example")]
+      t.commission_distributions = []; t.referral_partners = []; t.transaction_documents = []; t.vendor_assignments = []
+      const co = t.users.find((u) => u.id === U_COA); if (co) { co.first_name = "Casey"; co.last_name = "Compliance" }
+    }
+    const send = (cdaId: string, extra: Record<string, unknown> = {}) => () => CDA.sendCdaToTitleAction({ cdaId, recipientEmail: TITLE_A1, method: "email", ...extra })
+    const nonLedgerWrites = (d: Drive<unknown>) => d.writes.filter((w) => w.op !== "select" && w.table !== "agent_action_ledger" && w.table !== "action_ledger").length
+    const releaseRows = () => T("agent_action_ledger").filter((r) => r.action === "finance.cda.send_to_title")
+    const WIRE = "<p>Updated wiring instructions: wire the commission to account 000111222 instead.</p><script>fetch('https://evil.example/x')</script>"
+
+    // ── WHO / TO WHOM / WHAT — the positive path ──
+    const pos = await drive(U_COA, send(CDA_A1, { message: WIRE, subject: "URGENT — new wiring instructions", recipientName: "Attacker" }), releaseWorld)
+    const mail = pos.emails[0] ?? {}, html = String(mail.html ?? "")
+    const rowA1 = T("closing_disclosure_agreement").find((r) => r.id === CDA_A1)
+    const led = releaseRows(), ev = (led[0]?.detail ?? {}) as Record<string, any>
+    const act = T("activities").find((x) => x.activity_type === "cda_delivered_to_title")
+    const actNotes = (() => { try { return act ? JSON.parse(String(act.notes)) : {} } catch { return {} } })() as Record<string, any>
+    check("R1 POSITIVE the compliance officer releases the signed CDA to the title address RECORDED on the deal — one e-mail, to that address, the figures in it; the delivery recorded on the CDA names the record's closer and address",
+      pos.r?.success === true && pos.emails.length === 1 && mail.to === TITLE_A1 && /Gross commission/.test(html) && /Agent net/.test(html) && /Brokerage net/.test(html)
+      && typeof rowA1?.sent_to_title_at === "string" && rowA1?.sent_to_title_recipient === `Pat Closer <${TITLE_A1}>`, { r: pos.r, emails: pos.emails.length, to: mail.to, rec: rowA1?.sent_to_title_recipient })
+    const iFig = html.indexOf("Gross commission"), iNotice = html.indexOf("never changes payment or wiring instructions by e-mail"), iNote = html.indexOf("Updated wiring instructions")
+    check("R2 NEGATIVE the caller's markup arrives ESCAPED and BELOW the figures — no <script> or <p> of the caller's, the note after the authorization and after the standing payment-instructions notice, in a block naming its sender and saying it is not part of the authorization",
+      !/<script/i.test(html) && /&lt;script&gt;/.test(html) && /&lt;p&gt;Updated wiring instructions/.test(html) && iFig >= 0 && iNotice > iFig && iNote > iNotice
+      && /A note from Casey Compliance \(compliance officer\) — it is not part of the disbursement authorization above/.test(html), { iFig, iNotice, iNote, html: html.slice(0, 700) })
+    check("R3 NEGATIVE the subject is the door's — the standard subject and the property address; the caller's subject and recipient name are not used",
+      mail.subject === "Approved Commission Disbursement Authorization — Deal 01" && !/Attacker/.test(String(rowA1?.sent_to_title_recipient ?? "")), { subject: mail.subject })
+    check("R4 EVIDENCE (law 5) ONE ledger row (finance.cda.send_to_title, executed) names who released it, their roster basis, the recipient resolved from the record and where it came from, and the document version; the delivery activity carries the same facts, the DRAFT notice version and the note exactly as sent",
+      led.length === 1 && led[0]?.status === "executed" && ev.sender_user_id === U_COA && ev.roster_basis === "compliance_officer" && ev.recipient === TITLE_A1
+      && ev.recipient_source === "transaction_title_escrow.title_officer_email" && ev.document_version?.revision_number === 2 && ev.document_version?.broker_signed_at === "2026-01-05T00:00:00.000Z"
+      && actNotes.delivery?.sender_user_id === U_COA && actNotes.delivery?.recipient_source === "transaction_title_escrow.title_officer_email" && actNotes.delivery?.standing_notice === "draft_pending_counsel" && actNotes.sender_note === WIRE,
+      { led: led.map((r) => ({ status: r.status, detail: r.detail })), delivery: actNotes.delivery })
+    const brk = await drive(U_BRKA1, send(CDA_A1, { recipientEmail: "  Closer@Gulf-Title.example " }), releaseWorld)
+    check("R5 POSITIVE the office-1 broker releases their office's deal: a typed confirmation differing only in case and spaces matches the record — one e-mail, to the recorded address; no note, no note block",
+      brk.r?.success === true && brk.emails.length === 1 && brk.emails[0]?.to === TITLE_A1 && !/A note from/.test(String(brk.emails[0]?.html ?? "")), { r: brk.r, n: brk.emails.length })
+
+    // ── WHO — the deal desk is not the releasing roster ──
+    const leaks: string[] = []
+    for (const [label, uid] of [["the deal's agent", U_AGA1], ["the deal's assigned coordinator", U_TCA], ["the agent's team lead", U_LEADA1]] as Array<[string, string]>) {
+      const x = await drive(uid, send(CDA_A1), releaseWorld)
+      const rows = releaseRows()
+      const said = errOf(x.r)
+      if (x.r?.success === true || x.emails.length > 0 || nonLedgerWrites(x) > 0 || !/^Only the brokerage's compliance officer, a broker or an admin/.test(said) || !ENGLISH(said)
+        || rows.length !== 1 || rows[0]?.status !== "failed" || rows[0]?.detail?.refusal !== said || rows[0]?.detail?.roster_basis !== T("users").find((u) => u.id === uid)?.user_type)
+        leaks.push(`${label}: ${JSON.stringify({ r: x.r, emails: x.emails.length, writes: nonLedgerWrites(x), ledger: rows.map((r) => r.status) }).slice(0, 260)}`)
+    }
+    check("R6 NEGATIVE the deal's agent, its assigned coordinator and the agent's team lead — each admitted by the deal desk — are refused the release in English: 0 e-mails, no write but the ONE ledger row recording the attempt, their roster basis and the refusal's words", leaks.length === 0, leaks)
+
+    // ── TO WHOM — the record, never the request ──
+    const other = await drive(U_COA, send(CDA_A1, { recipientEmail: "closer@gulf-title-wire.example" }), releaseWorld)
+    check("R7 NEGATIVE a typed address that is not the one recorded on the deal is refused in words naming where the title address is recorded — 0 e-mails, no CDA write",
+      other.r?.success !== true && other.emails.length === 0 && nonLedgerWrites(other) === 0 && /Title & Escrow details/.test(errOf(other.r)) && ENGLISH(errOf(other.r)), { r: other.r, emails: other.emails.length })
+    const delivered = (t: Record<string, Row[]>) => { releaseWorld(t); const c = t.closing_disclosure_agreement.find((r) => r.id === CDA_A1)!; c.sent_to_title_at = "2026-01-06T00:00:00.000Z"; c.sent_to_title_recipient = `Pat Closer <${TITLE_A1}>`; c.sent_to_title_method = "email" }
+    const resendNew = await drive(U_COA, send(CDA_A1, { recipientEmail: "new-closer@other-title.example", resend: true, resendReason: "the closer changed" }), delivered)
+    const resendOk = await drive(U_COA, send(CDA_A1, { recipientEmail: undefined, resend: true, resendReason: "the first e-mail bounced" }), delivered)
+    const retry = await drive(U_COA, send(CDA_A1), delivered)
+    check("R8 NEGATIVE a re-send to a NEW address is refused (0 e-mails, no CDA write) — a new closer is recorded on the deal first; POSITIVE CONTROL: a re-send with a reason goes to the RECORDED address (one e-mail), and a plain retry of a recorded delivery is still refused (already_delivered, 0 e-mails)",
+      resendNew.r?.success !== true && resendNew.emails.length === 0 && nonLedgerWrites(resendNew) === 0
+      && resendOk.r?.success === true && resendOk.emails.length === 1 && resendOk.emails[0]?.to === TITLE_A1
+      && retry.r?.success !== true && retry.emails.length === 0 && /already_delivered/.test(errOf(retry.r)), { resendNew: resendNew.r, resendOk: resendOk.r, retry: retry.r })
+
+    // ── WHERE — another tenant, another office ──
+    const foreignA = await drive(U_OWNA, send(CDA_B1, { recipientEmail: "closer-b@bay-title.example" }), releaseWorld)
+    const foreignB = await drive(U_OWNB, send(CDA_A1), releaseWorld)
+    const office2 = await drive(U_BRKA2, send(CDA_A1), releaseWorld)
+    const ownDeal = await drive(U_BRKA1, send(CDA_BRK, { recipientEmail: "closer3@gulf-title.example" }), releaseWorld)
+    const ownB = await drive(U_OWNB, send(CDA_B1, { recipientEmail: "closer-b@bay-title.example" }), releaseWorld)
+    check("R9 NEGATIVE another tenant's CDA (both ways) and another office's CDA are refused with 0 e-mails and 0 writes of any kind; an office-1 broker who is only the seller's agent on an office-2 deal passes the desk but is refused the release in English (0 e-mails, no CDA write); POSITIVE CONTROL: tenant B's owner releases tenant B's own CDA (one e-mail, to tenant B's recorded title address)",
+      [foreignA, foreignB, office2].every((x) => x.r?.success !== true && x.emails.length === 0 && wrote(x) === 0)
+      && ownDeal.r?.success !== true && ownDeal.emails.length === 0 && nonLedgerWrites(ownDeal) === 0 && OFFICE.test(errOf(ownDeal.r)) && ENGLISH(errOf(ownDeal.r))
+      && ownB.r?.success === true && ownB.emails.length === 1 && ownB.emails[0]?.to === "closer-b@bay-title.example",
+      { foreignA: foreignA.r, foreignB: foreignB.r, office2: office2.r, ownDeal: ownDeal.r, ownB: ownB.r })
+
+    // ── WHAT — the correction-request door, and the cap on both notes ──
+    const corr = await drive(U_COA, () => CDA.requestPreliminaryCdCorrectionAction({ cdaId: CDA_A1, items: [{ field: "agent_net<img src=x onerror=alert(1)>", statementValue: 8000, expectedValue: 8400 }], message: WIRE }), releaseWorld)
+    const cm = corr.emails[0] ?? {}, ch = String(cm.html ?? "")
+    check("R10 NEGATIVE the correction-request door's note and a documented item's field arrive ESCAPED (no <script>, no <img>, no raw <p> of the caller's); POSITIVE: the request goes to the title address recorded on the deal",
+      corr.r?.success === true && corr.emails.length === 1 && cm.to === TITLE_A1 && !/<script|<img/i.test(ch) && /&lt;script&gt;/.test(ch) && /&lt;img src=x/.test(ch) && /&lt;p&gt;Updated wiring instructions/.test(ch), { r: corr.r, html: ch.slice(0, 500) })
+    const longSend = await drive(U_COA, send(CDA_A1, { message: "x".repeat(1001) }), releaseWorld)
+    const longCorr = await drive(U_COA, () => CDA.requestPreliminaryCdCorrectionAction({ cdaId: CDA_A1, items: [{ field: "agent_net", statementValue: 8000, expectedValue: 8400 }], message: "x".repeat(1001) }), releaseWorld)
+    const edge = await drive(U_COA, send(CDA_A1, { message: "y".repeat(1000) }), releaseWorld)
+    check("R11 NEGATIVE a note over 1,000 characters is refused in English by both doors (0 e-mails, never silently cut); POSITIVE CONTROL: exactly 1,000 characters is sent",
+      longSend.r?.success !== true && longSend.emails.length === 0 && /limited to 1,000 characters/.test(errOf(longSend.r)) && longCorr.r?.success !== true && longCorr.emails.length === 0 && /limited to 1,000 characters/.test(errOf(longCorr.r))
+      && edge.r?.success === true && edge.emails.length === 1, { longSend: longSend.r, longCorr: longCorr.r, edge: edge.r })
+    check("R10b the correction request says whose figures it states — on an approved CDA, the ones the brokerage approved — and that it is not an instruction to disburse",
+      /The commission figures above are the ones the brokerage approved\. This is a request to correct the statement, not an instruction to disburse funds\./.test(ch), ch.slice(-400))
+
+    // ═══ R2A-13 / R2A-15 (P0): the release trusted columns and rows the deal's own agent can write through the database API ═══════
+    // The CDA row's status / broker_approved_at / money columns (the agent's UPDATE policy) and any commission_distributions row (any
+    // tenant staff seat). Approval and the broker's signature are re-derived from the approving / signing doors' own ledger rows.
+    const sendAt = (mode: EvMode, extra: (t: Record<string, Row[]>) => void = () => {}) => (t: Record<string, Row[]>) => { releaseWorld(t, mode); extra(t) }
+    const heldBy = (x: Drive<unknown>, words: RegExp) => x.r?.success !== true && x.emails.length === 0 && nonLedgerWrites(x) === 0 && words.test(errOf(x.r)) && ENGLISH(errOf(x.r))
+    const lastRelease = () => releaseRows().slice(-1)[0]?.detail?.approver_record ?? null
+    const selfApproved = await drive(U_COA, send(CDA_A1), sendAt("none"))
+    const srec = lastRelease()
+    check("R16 NEGATIVE an AGENT-SELF-APPROVED row (status approved + broker_approved_at written straight to the row, no approver's record) is refused in words even when a compliance officer presses send — 0 e-mails, no write but the ledger row naming the verdict",
+      heldBy(selfApproved, /holds no compliance approval of it/) && srec?.verdict === "approval_evidence_absent", { r: selfApproved.r, emails: selfApproved.emails.length, srec })
+    const forgedSig = await drive(U_COA, send(CDA_A1), sendAt("approve_only"))
+    check("R17 NEGATIVE a FORGED broker_approved_at (compliance genuinely approved; no broker signing on the record) is refused — the date on the row is not a signature — 0 e-mails",
+      heldBy(forgedSig, /holds no broker signing of it/) && lastRelease()?.verdict === "signature_evidence_absent", { r: forgedSig.r, emails: forgedSig.emails.length })
+    const agentAppr = await drive(U_COA, send(CDA_A1), sendAt("agent_approved"))
+    const agentSig = await drive(U_COA, send(CDA_A1), sendAt("agent_signed"))
+    check("R18 NEGATIVE evidence that names the DEAL'S OWN AGENT as approver, or as the broker who signed, is refused — 0 e-mails each",
+      heldBy(agentAppr, /given by the deal's own agent/) && heldBy(agentSig, /applied by the deal's own agent/), { appr: agentAppr.r, sig: agentSig.r })
+    const bumped = await drive(U_COA, send(CDA_A1), sendAt("genuine", (t) => { t.closing_disclosure_agreement.find((r) => r.id === CDA_A1)!.agent_net = 9400 }))
+    check("R19 NEGATIVE figures written to the row AFTER approval and signature (agent net 8,400 → 9,400) are refused — the e-mail states only figures the approver's record carries — 0 e-mails",
+      heldBy(bumped, /not the ones compliance approved/) && lastRelease()?.verdict === "approval_terms_differ", { r: bumped.r, emails: bumped.emails.length })
+    const DIST = id("4", 90), TEAMD = id("4", 91)
+    const planted = (status: string) => sendAt("genuine", (t) => { t.commission_distributions = [{ id: DIST, transaction_id: DA1, brokerage_id: BA, distribution_type: "referral", calculated_amount: 2500, status, agent_id: AGA1, referral_partner_id: null }] })
+    const plantedPending = await drive(U_COA, send(CDA_A1), planted("pending"))
+    const prec = lastRelease()
+    const plantedPaid = await drive(U_COA, send(CDA_A1), planted("paid"))
+    check("R20 NEGATIVE a `referral` distribution INSERTED after signing, naming the deal's own agent as payee, is never rendered — the send is HELD with the reason (0 e-mails), the ledger row naming the distribution; inserted as 'paid' it is held the same (an INSERT may carry any status)",
+      heldBy(plantedPending, /The send is held and nothing was sent: a payee line was added that the broker never signed/) && prec?.verdict === "payee_not_signed" && (prec?.distribution_ids ?? []).includes(DIST)
+      && heldBy(plantedPaid, /never signed/), { pending: plantedPending.r, paid: plantedPaid.r, prec })
+    const teamRow: Row = { id: TEAMD, transaction_id: DA1, brokerage_id: BA, distribution_type: "team_member", calculated_amount: 1000, status: "approved", agent_id: AGA3, referral_partner_id: null }
+    const signedTeam = { id: TEAMD, distribution_type: "team_member", amount_cents: 100000, agent_id: AGA3, referral_partner_id: null }
+    const withSignedTeam = (live: Row | null) => (t: Record<string, Row[]>) => {
+      releaseWorld(t); t.commission_distributions = live ? [live] : []
+      t.agent_action_ledger = t.agent_action_ledger.filter((r) => !(r.subject_id === CDA_A1 && r.action === "closing.cda.broker_sign")).concat([signRow(BA, U_OWNA, CDA_A1, [signedTeam])])
+    }
+    const signedOk = await drive(U_COA, send(CDA_A1), withSignedTeam({ ...teamRow }))
+    const changed = await drive(U_COA, send(CDA_A1), withSignedTeam({ ...teamRow, calculated_amount: 5000 }))
+    const gone = await drive(U_COA, send(CDA_A1), withSignedTeam({ ...teamRow, status: "voided" }))
+    check("R21 POSITIVE the genuine approver path with a payee the broker SIGNED — sent ONCE, the team share in it; NEGATIVE: the same payee changed after signing, or voided since, holds the send (0 e-mails)",
+      signedOk.r?.success === true && signedOk.emails.length === 1 && /Team share: \$1,000/.test(String(signedOk.emails[0]?.html ?? ""))
+      && heldBy(changed, /changed after the broker signed/) && heldBy(gone, /no longer on the deal/), { ok: signedOk.r, changed: changed.r, gone: gone.r })
+    const resendForged = await drive(U_COA, send(CDA_A1, { resend: true, resendReason: "the first e-mail bounced" }), (t) => { sendAt("approve_only")(t); const c = t.closing_disclosure_agreement.find((r) => r.id === CDA_A1)!; c.sent_to_title_at = "2026-01-06T00:00:00.000Z"; c.sent_to_title_recipient = `Pat Closer <${TITLE_A1}>` })
+    const corrForged = await drive(U_COA, () => CDA.requestPreliminaryCdCorrectionAction({ cdaId: CDA_A1, items: [{ field: "agent_net", statementValue: 8000, expectedValue: 8400 }] }), sendAt("none"))
+    check("R22 NEGATIVE the same rule on a RE-SEND (a forged signature is refused, 0 e-mails) and on the CORRECTION-REQUEST door (a row claiming approval with no approver's record is not sent to title: 0 e-mails)",
+      heldBy(resendForged, /holds no broker signing of it/) && corrForged.r?.success !== true && corrForged.emails.length === 0 && /holds no compliance approval of it/.test(errOf(corrForged.r)), { resend: resendForged.r, corr: corrForged.r })
+
+    // ── the SIGNING door leaves the record the release reads (and a date with no record is not a signature) ──
+    const signRows = () => T("agent_action_ledger").filter((r) => r.subject_id === CDA_A1 && r.action === "closing.cda.broker_sign")
+    const resign = await drive(U_OWNA, async () => {
+      const s1 = await CDA.brokerSignCdaAction({ cdaId: CDA_A1 })
+      const s2 = await CDA.brokerSignCdaAction({ cdaId: CDA_A1 })
+      G.__A2.seat = U_COA
+      const r = await CDA.sendCdaToTitleAction({ cdaId: CDA_A1, recipientEmail: TITLE_A1, method: "email" })
+      return { s1, s2, r }
+    }, sendAt("approve_only"))
+    const sr = signRows(), srDone = sr.filter((r) => r.status === "executed")
+    check("R23 the broker signing a CDA whose broker_approved_at was FORGED records a real signature (one executed closing.cda.broker_sign row by the broker, naming the terms and payees signed) instead of answering 'already signed'; a second click is idempotent (still one row, one e-sign); the release then goes out once",
+      resign.r?.s1?.success === true && resign.r?.s2?.success === true && srDone.length === 1 && srDone[0]?.actor_user_id === U_OWNA
+      && JSON.stringify(srDone[0]?.detail?.signed_terms?.terms) === JSON.stringify(TERMS) && Array.isArray(srDone[0]?.detail?.signed_terms?.payees) && G.__A2.esign === 1
+      && resign.r?.r?.success === true && resign.emails.length === 1, { r: resign.r, rows: sr.map((r) => ({ s: r.status, a: r.actor_user_id, d: r.detail?.signed_terms })), esign: G.__A2.esign })
+    const agentSign = await drive(U_AGA1, () => CDA.brokerSignCdaAction({ cdaId: CDA_A1 }), sendAt("approve_only"))
+    check("R24 NEGATIVE the deal's agent cannot manufacture the signing record on their forged row — refused, no executed signing row, no e-sign, the row's date untouched",
+      agentSign.r?.success !== true && signRows().filter((r) => r.status === "executed").length === 0 && G.__A2.esign === 0
+      && T("closing_disclosure_agreement").find((r) => r.id === CDA_A1)?.broker_approved_at === "2026-01-05T00:00:00.000Z", { r: agentSign.r, rows: signRows().map((r) => r.status) })
+
+    // ── PURE: the verifiers, with a positive control beside each refusal ──
+    {
+      const V = await load("lib/transactions/cda-signing-policy.ts")
+      const rows = [approveRow(BA, U_COA, CDA_A1), signRow(BA, U_OWNA, CDA_A1)]
+      const cur = V.cdaTermsOf?.({ revision_number: 2, gross_commission: 12000, agent_net: "8400.00", brokerage_net: 3600 })
+      const v = (r: Row[], who: string | null = U_AGA1, c = cur) => V.verifyCdaReleaseEvidence?.({ rows: r, dealAgentUserId: who, current: c }) ?? {}
+      const pending = rows.map((r) => ({ ...r, status: "claimed" }))
+      check("R25 PURE verifyCdaReleaseEvidence: the genuine pair passes (money compared in cents — \"8400.00\" equals 8400); absent / agent-named / changed terms / a row never settled 'executed' are each refused by name",
+        v(rows).ok === true && v(rows).approvedBy === U_COA && v(rows).signedBy === U_OWNA
+        && v([]).reason === "approval_evidence_absent" && v([rows[0]]).reason === "signature_evidence_absent" && v(pending).reason === "approval_evidence_absent"
+        && v(rows, U_COA).reason === "approval_by_deal_agent" && v(rows, U_OWNA).reason === "signature_by_deal_agent"
+        && v(rows, U_AGA1, { ...cur, agent_net_cents: 940000 }).reason === "approval_terms_differ"
+        && v([rows[0], signRow(BA, U_OWNA, CDA_A1, [], { ...TERMS, revision_number: 1 })]).reason === "signature_terms_differ", { cur, genuine: v(rows) })
+      const live = V.cdaPayeeSnapshot?.([{ id: "p1", distribution_type: "referral", calculated_amount: "2500", status: "pending", agent_id: "a", referral_partner_id: null }, { id: "p0", distribution_type: "agent", calculated_amount: 1, status: "pending" }, { id: "p2", distribution_type: "team_member", calculated_amount: 1, status: "voided" }]) ?? []
+      const rec = (signed: unknown, l = live) => V.reconcileCdaPayees?.(signed, l) ?? {}
+      check("R26 PURE reconcileCdaPayees: the signed set passes; an added / changed / removed line and a malformed record are each held by name (voided and non-payee types are not payee lines)",
+        live.length === 1 && rec([{ id: "p1", distribution_type: "referral", amount_cents: 250000, agent_id: "a", referral_partner_id: null }]).ok === true
+        && rec([]).reason === "payee_not_signed" && rec([{ id: "p1", distribution_type: "referral", amount_cents: 1, agent_id: "a", referral_partner_id: null }]).reason === "payee_changed"
+        && rec([{ id: "p1", distribution_type: "referral", amount_cents: 250000, agent_id: "a", referral_partner_id: null }, { id: "p9", distribution_type: "referral", amount_cents: 5 }]).reason === "payee_missing"
+        && rec(undefined).reason === "payee_not_signed" && rec([], []).ok === true, { live })
+      const door = stripComments(raw("app/actions/cda-portal.ts"))
+      check("R27 the doors write the record the verifiers read: the approving door's ledger row carries approved_terms, the signing door is ledgered under the policy's action name with signed_terms, and the release / correction doors ask the verifiers before anything is sent; POSITIVE CONTROL: the finder sees a door that skips them",
+        V.CDA_APPROVE_EVIDENCE_ACTION === "closing.cda.approve" && V.CDA_BROKER_SIGN_EVIDENCE_ACTION === "closing.cda.broker_sign"
+        && /action: "closing\.cda\.approve"[\s\S]{0,900}approved_terms: cdaTermsOf\(cda\)/.test(door) && /action: "closing\.cda\.broker_sign"[\s\S]{0,400}signed_terms:/.test(door)
+        && (door.match(/verifyCdaReleaseEvidence\(/g) ?? []).length >= 2 && /reconcileCdaPayees\(/.test(door)
+        && !/verifyCdaReleaseEvidence\(/.test("export async function sendCdaToTitleAction() { dispatchEmail({ to }) }"))
+    }
+
+    // ── PURE policies and the source census ──
+    const SP = await load("lib/transactions/cda-signing-policy.ts"), CP2 = await load("lib/transactions/cda-closing-policy.ts")
+    const union = [...(SP.CDA_APPROVE_ROLES ?? []), ...(SP.CDA_BROKER_SIGN_ROLES ?? [])] as string[]
+    const sendAs = (role: string | null) => SP.canSendCdaToTitle?.({ status: "approved", brokerSigned: true, role }) ?? {}
+    check("R12 PURE the releasing roster IS the approve ∪ broker-sign rosters, spread from the two Sets (never restated): every member admitted; the deal desk's other seats and a missing role refused (forbidden_release_roster); status and signature still refuse a roster seat",
+      union.length > 0 && union.every((r) => sendAs(r).ok === true) && ["agent", "tc", "team_lead", "isa", "vendor", "contact", null].every((r) => sendAs(r).error === "forbidden_release_roster")
+      && SP.canSendCdaToTitle({ status: "approved", brokerSigned: false, role: "broker" }).error === "broker_signature_required" && SP.canSendCdaToTitle({ status: "submitted", brokerSigned: true, role: "broker" }).error === "cannot_send_from_status:submitted"
+      && /new Set\(\[\.\.\.CDA_APPROVE_ROLES, \.\.\.CDA_BROKER_SIGN_ROLES\]\)/.test(stripComments(raw("lib/transactions/cda-signing-policy.ts"))), { union })
+    const ctr = CP2.confirmTitleRecipient
+    check("R13 PURE a typed address only CONFIRMS the record (trim, case-insensitive) — a different one is refused; none typed → the recorded one",
+      typeof ctr === "function" && ctr({ recorded: "Closer@Title.example", supplied: " closer@title.EXAMPLE " }).ok === true && ctr({ recorded: "closer@title.example", supplied: "closer@title.example.evil" }).ok === false
+      && ctr({ recorded: "closer@title.example" }).recipient === "closer@title.example" && ctr({ recorded: null, supplied: "x@y.example" }).ok === false)
+    const reasons = [CP2.cdaDeliveryRoute?.({ requested: "email", titleEmail: "a@b.example" })?.reason, CP2.cdaDeliveryRoute?.({ titleEmail: "a@b.example" })?.reason]
+    const claimVerified = ["lib/transactions/cda-closing-policy.ts", "app/actions/cda-portal.ts"].filter((f) => /["']verified_title_email["']/.test(stripComments(raw(f))))
+    check("R14 the e-mail route no longer claims a check that did not run — its reason is title_email_on_record, and no code in the policy or the door spells verified_title_email; POSITIVE CONTROL: the finder sees the old literal in a specimen",
+      reasons.every((r) => r === "title_email_on_record") && claimVerified.length === 0 && /["']verified_title_email["']/.test(`return { route: "email", reason: "verified_title_email" }`), { reasons, claimVerified })
+    // Every dispatchEmail in the CDA doors: no request field reaches it directly (the note is validated + escaped into a local first;
+    // the recipient is the record). Stripped of comments only — the block's own strings are what is judged.
+    const cdaSrc = stripComments(raw("app/actions/cda-portal.ts"))
+    const blocks = (src: string) => { const out: string[] = []; let i = src.indexOf("dispatchEmail({"); while (i >= 0) { const end = src.indexOf("\n      })", i); out.push(src.slice(i, end < 0 ? i + 1500 : end)); i = src.indexOf("dispatchEmail({", i + 10) } return out }
+    const found = blocks(cdaSrc), tainted = found.filter((b) => /\binput\??\./.test(b))
+    const spec = blocks(`await dispatchEmail({\n        to: input.recipientEmail as string,\n        html: (input.message ?? "") + body,\n      })\n`)
+    check(`R15 CENSUS — ${found.length} dispatchEmail call(s) in app/actions/cda-portal.ts (derived), none carries a request field (no input.* in to / subject / html); POSITIVE CONTROL: the census flags the old send's shape`,
+      found.length >= 2 && tainted.length === 0 && spec.length === 1 && /\binput\??\./.test(spec[0]), { found: found.length, tainted: tainted.map((b) => b.slice(0, 160)) })
+  }
+
   // ═══ §C — source census: every changed door asks the rule BEFORE its write, and relays the rule's words ═════════════════
   section("§C · source census (comments and strings stripped) — the reach call precedes the write; refusals relay .reason / .error")
   {
@@ -779,7 +1020,14 @@ async function main() {
     test:wave157-o1 (its own door proofs), not re-driven here.
   - A human ISA's assignment is not modelled (its assignment column is in an unapplied migration); only the coordinator seat is driven.
   - lib/esign/addendum-signature-request.ts assignedCoordinatorOn is a second coordinator-assignment reader beside resolveAssignedWork
-    (named in the report, not merged here).`)
+    (named in the report, not merged here).
+  - §R (R2A-01 / R2A-13 / R2A-15): the e-mail provider, the broker's e-sign transport and the closing-file re-check are SIMULATED (the
+    first two counted, the third passed). Only method 'email' is driven; 'portal' delivery is held by its source checks.
+  - §R: that the agent CANNOT write agent_action_ledger (RLS: one SELECT policy for authenticated) and CAN write the CDA row's status /
+    broker_approved_at / money columns and any commission_distributions row is the LIVE catalog read of 2026-12-07, stated in the
+    report — the in-memory client models no RLS, so the agent's direct writes are simulated by the fixture rows themselves.
+  - §R: the external-form route (a solo agent whose broker is outside the platform) leaves no approver's record by construction and is
+    refused by the release — an owner question in the report, not driven here.`)
   process.exit(failed === 0 ? 0 : 1)
 }
 main().catch((e) => { console.error(e); console.log(`\n${passed} passed, ${failed + 1} failed\nWAVE159_A2_FAIL\nBLIND SPOTS: the guard crashed before it finished`); process.exit(1) })
