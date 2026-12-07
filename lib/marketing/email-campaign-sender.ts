@@ -372,3 +372,87 @@ export async function runScheduledEmailCampaigns(svc: Svc): Promise<{ campaignsS
   }
   return out
 }
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// THE COMPLIANCE OFFICER APPROVES, THEN SENDS (wave 159, lane 159K2 — canary 5; owner ruling OC-4: "Compliance officers may …
+// approve and send campaigns … through recorded role-based writes with version checks"). The Content Command Center's two
+// compliance buttons on an email campaign land HERE, beside the campaign's one sender, through the ONE recorded compliance write
+// (lib/auth/agent-work-oversight.ts withComplianceWrite, lane 159A0): the seat must be a compliance officer; the campaign is read
+// pinned to the SESSION tenant and placed inside the officer's CURRENT grant (its agent's office); the version the officer saw
+// must be the row's current updated_at; an action-ledger row is claimed BEFORE the write (keyed on act, campaign and version —
+// at most once) and settled with the outcome; the write is a compare-and-set on updated_at, and anything but one row is a
+// conflict, never a success.
+//   · approve — stamps approval_status = 'approved'.
+//   · send    — requires that approval ON RECORD, bumps the version (the compare-and-set), then hands the campaign to
+//               sendCampaignNow above: the same final copy check, 'sending' claim, consent-gated dispatchEmail and receipts as
+//               every other send. A refused send settles the ledger row as failed; the campaign keeps its prior status (the
+//               sender restores it) and a fresh version, so the officer reloads and sends again once the cause is fixed.
+// Any other seat is refused by name (not_compliance_seat) before anything is read or written — no ungranted bypass (canary 6).
+// The tenant and the seat come from the caller's SESSION (the door's getAgentContext), never from a request body.
+export type ComplianceCampaignAct = "approve" | "send"
+export interface ComplianceCampaignResult {
+  ok: boolean
+  /** the compliance write's refusal code (lib/auth/agent-work-oversight.ts ComplianceWriteRefusal), or null on success */
+  code: string | null
+  error: string | null
+  act: ComplianceCampaignAct
+  /** the campaign as READ BACK after the write — never the request's optimism */
+  approvalStatus: string | null
+  status: string | null
+  version: string | null
+  send: CampaignSendResult | null
+}
+type ComplianceCampaignRow = { id: string; brokerage_id: string; agent_id: string | null; created_by: string | null; approval_status: string | null; status: string | null; updated_at: string | null }
+
+export async function complianceCampaignWrite(
+  svc: Svc,
+  viewer: { userId: string; brokerageId: string; userType?: string | null },
+  input: { campaignId: string; act: ComplianceCampaignAct; expectedVersion: string | null | undefined; reason?: string | null },
+  deps: { send?: (svc: Svc, campaignId: string) => Promise<CampaignSendResult>; now?: () => Date } = {},
+): Promise<ComplianceCampaignResult> {
+  const act: ComplianceCampaignAct = input?.act === "send" ? "send" : "approve"
+  const out = (r: Partial<ComplianceCampaignResult>): ComplianceCampaignResult =>
+    ({ ok: false, code: null, error: null, act, approvalStatus: null, status: null, version: null, send: null, ...r })
+  if (!svc || !viewer?.userId || !viewer?.brokerageId || !input?.campaignId) return out({ code: "not_compliance_seat", error: "Your seat could not be confirmed." })
+  const read = () => svc.from("email_campaigns").select("id, brokerage_id, agent_id, created_by, approval_status, status, updated_at")
+    .eq("id", input.campaignId).eq("brokerage_id", viewer.brokerageId).maybeSingle()
+  const first = await read()
+  if (first.error) return out({ code: "unreadable", error: "The campaign could not be read — nothing was changed." })
+  const row = first.data as ComplianceCampaignRow | null
+  if (!row) return out({ code: "not_found", error: "That campaign is not in your brokerage." })
+  // WHERE the campaign sits: its agent (an agents.id — crossed to a person inside the tenant by the compliance write), else the
+  // person who composed it (a users.id), else the tenant itself (a tenant-wide grant is then required).
+  const target = row.agent_id ? { kind: "agent_work" as const, owner: { agentId: row.agent_id } }
+    : row.created_by ? { kind: "agent_work" as const, owner: row.created_by } : { kind: "tenant" as const }
+  const { withComplianceWrite } = await import("@/lib/auth/agent-work-oversight")
+  let sent: CampaignSendResult | null = null
+  const res = await withComplianceWrite(
+    svc, { userId: viewer.userId, brokerageId: viewer.brokerageId, userType: viewer.userType ?? null },
+    { act: act === "send" ? "send_campaign" : "approve_campaign", target, record: { table: "email_campaigns", id: row.id },
+      expectedVersion: input.expectedVersion, currentVersion: row.updated_at, reason: input.reason ?? null },
+    async ({ expectedVersion }): Promise<{ rows: number; result: null } | { error: string }> => {
+      if (row.status === "sent" || row.status === "sending" || row.status === "cancelled") return { error: `Nothing was changed — the campaign is already ${row.status === "cancelled" ? "cancelled" : row.status === "sent" ? "sent" : "sending"}.` }
+      const next = (deps.now?.() ?? new Date()).toISOString()
+      if (act === "approve") {
+        if (row.approval_status === "approved") return { error: "Nothing was changed — the campaign is already approved." }
+        const { data, error } = await svc.from("email_campaigns").update({ approval_status: "approved", updated_at: next })
+          .eq("id", row.id).eq("brokerage_id", viewer.brokerageId).eq("updated_at", expectedVersion).select("id")
+        if (error) return { error: `Not approved — the change was refused (${error.message}).` }
+        return { rows: ((data ?? []) as unknown[]).length, result: null }
+      }
+      if (row.approval_status !== "approved") return { error: "Not sent — the campaign is not approved. Approve it first." }
+      const { data, error } = await svc.from("email_campaigns").update({ updated_at: next })
+        .eq("id", row.id).eq("brokerage_id", viewer.brokerageId).eq("updated_at", expectedVersion).eq("approval_status", "approved").select("id")
+      if (error) return { error: `Not sent — the change was refused (${error.message}).` }
+      const rows = ((data ?? []) as unknown[]).length
+      if (rows !== 1) return { rows, result: null }
+      sent = await (deps.send ?? sendCampaignNow)(svc, row.id)
+      if (!sent.ok) return { error: sent.error ?? "Not sent." }
+      return { rows: 1, result: null }
+    },
+  )
+  // READBACK: what the officer sees next is the campaign's own row, re-read under the same tenant pin.
+  const after = await read()
+  const a = (after.error ? null : after.data) as ComplianceCampaignRow | null
+  return out({ ok: res.ok, code: res.ok ? null : res.code, error: res.ok ? null : res.error, approvalStatus: a?.approval_status ?? null, status: a?.status ?? null, version: a?.updated_at ?? null, send: sent })
+}
