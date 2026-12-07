@@ -289,7 +289,7 @@ export async function generateCmaReport(svc: any, input: GenerateCmaReportInput)
     }
 
     // ── 3. Market conditions — the market_data read ──────────────────────────
-    const marketTrends = await analyzeMarketTrends(params, supabase)
+    const marketTrends = await analyzeMarketTrends(params, supabase, cmaBrokerageId)
 
     // ── 4. Pricing strategy, BOUNDED BY THE COMPS ────────────────────────────
     const cmaSpendActor = { brokerageId: cmaBrokerageId, userId: user.id }
@@ -620,10 +620,17 @@ async function persistComparables(
 
 /**
  * Analyze market trends for the area
+ *
+ * TENANT-PINNED (wave 159, lane 159D — the R2E census follow-up, ADJUDICATED as tenant-owned, not shared reference data):
+ * market_data.brokerage_id is NOT NULL with a foreign key to brokerages (scripts/schema-fk-map.ts; live information_schema
+ * 2026-12-07), so every row is one brokerage's own licensed feed reading — the presentation reader
+ * (lib/listing-presentation/generate-ai-presentation.ts) and lib/market-reports/research.ts already pin it. This read ran on the
+ * SERVICE client by city and state alone, so one tenant's CMA was priced with another tenant's licensed figures.
  */
 async function analyzeMarketTrends(
   params: CMAParams,
-  supabase: any
+  supabase: any,
+  brokerageId: string
 ): Promise<MarketTrends> {
   // COLUMNS NAMED EXPLICITLY (verified against scripts/schema-snapshot.ts). The
   // `select("*")` this replaced is how the invented values below hid: nothing
@@ -638,6 +645,7 @@ async function analyzeMarketTrends(
     .select(
       "avg_days_on_market, median_sale_price, active_listings, months_of_inventory, market_type, price_trend_pct_1yr, data_date",
     )
+    .eq("brokerage_id", brokerageId)
     .eq("city", params.propertyCity)
     .eq("state", params.propertyState)
     .order("data_date", { ascending: false })

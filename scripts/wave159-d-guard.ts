@@ -1083,6 +1083,10 @@ async function main() {
         { id: AG_OWN, user_id: U_OWN, brokerage_id: TA, team_id: null },
         { id: AG_PEER, user_id: U_PEER, brokerage_id: TA, team_id: null },
         { id: AG_B, user_id: U_BOWNER, brokerage_id: TB, team_id: null },
+        // A former agent now seated as a VENDOR, and one now seated as a CONTACT — each keeps their agents row. The old net-sheet
+        // door refused a vendor only when it had no agents row (by accident); these two prove the SEAT is what is asked now.
+        { id: u("e", 84), user_id: U_VEND, brokerage_id: TA, team_id: null },
+        { id: u("e", 85), user_id: U_BUYERC, brokerage_id: TA, team_id: null },
       ],
       listings: [
         { id: L_A, brokerage_id: TA, agent_id: AG_OWN, seller_contact_id: CT_A, contact_id: null, address: "12 Example Oak Street", city: "Pace", state: "FL", property_type: "single_family", bedrooms: 3, bathrooms: 2, square_feet: 1850, list_price: 450000, lifecycle_stage: "pre_listing", status: "draft" },
@@ -1250,6 +1254,66 @@ async function main() {
       // The vendor stays refused after the signature — an executed agreement is the SELLER's, not every seat's.
       const vE = await read(U_VEND, () => SC.loadNetSheetPageData(L_A))
       check("R2E-15a NEGATIVE — after the signature the vendor seat is still refused (an executed agreement is the seller's own, not the tenant's every seat)", refused(vE), vE.r ?? vE.threw)
+    }
+
+    // ═══ R2E census follow-up — the two remaining WRITE doors in seller-cma.ts (net sheet, price alert) and the CMA's market read ═══
+    section("R2E census follow-up · saveNetSheet and resolvePriceTrendAlert — a staff seat with reach over THIS listing; the seller contact derived; figures validated; rows counted")
+    if (!fn(SC, "saveNetSheet") || !fn(SC, "resolvePriceTrendAlert")) check("R2E census — the two write doors are loadable (app/actions/seller-cma.ts)", false)
+    else {
+      const AL_A = u("5", 81), AL_B = u("5", 82), L_B = u("7", 83)
+      rw.tables.price_trend_alerts = rw.tables.price_trend_alerts ?? []
+      rw.tables.price_trend_alerts.push(
+        { id: AL_A, brokerage_id: TA, listing_id: L_A, alert_type: "price_too_high", severity: "medium", message: "The list price sits above the predicted price.", recommended_action: null, is_resolved: false, resolved_at: null },
+        { id: AL_B, brokerage_id: TB, listing_id: L_B, alert_type: "market_shift", severity: "low", message: "Another brokerage's alert.", recommended_action: null, is_resolved: false, resolved_at: null },
+      )
+      const sheets = () => (rw.tables.net_sheet_calculations ?? []).length
+      const write = async (userId: string | null, f: () => Promise<any>) => { const s0 = snap(), n0 = sheets(); const r = await as(userId, f); return { r: r.r, threw: r.threw, changed: snap() !== s0, rows: sheets() - n0 } }
+      const ok0 = (x: { r: any; changed: boolean }) => x.r?.success !== true && !x.changed
+      const NS = (contactId: string, extra: Record<string, unknown> = {}) => () => SC.saveNetSheet({ listingId: L_A, contactId, salePrice: 445000, closingCosts: 4100, ...extra })
+      // NEGATIVES — net sheet.
+      const nV = await write(U_VEND, NS("")), nC = await write(U_BUYERC, NS(CT_B)), nP = await write(U_PEER, NS(CT_A))
+      check("R2E census NEGATIVE (red at head 81cbac4a8) — saveNetSheet refuses a VENDOR seat and a CONTACT seat of the same tenant (each with a lingering agents row): no sheet, 0 rows anywhere",
+        ok0(nV) && ok0(nC) && /staff/i.test(String(nV.r?.error)) && /staff/i.test(String(nC.r?.error)), { v: nV.r ?? nV.threw, c: nC.r ?? nC.threw })
+      check("R2E census NEGATIVE (red at head 81cbac4a8) — saveNetSheet refuses a same-tenant agent without reach over the listing (the one listing reach rule): 0 rows",
+        ok0(nP) && /listing's agent/i.test(String(nP.r?.error)), nP.r ?? nP.threw)
+      const nX = await write(U_BOWNER, NS(CT_A)), nComp = await write(U_COMP, NS(CT_A)), nAnon = await write(null, NS(CT_A))
+      check("R2E census NEGATIVE — saveNetSheet refuses another tenant's owner on this listing ('not found'), the compliance officer (reviews, does not write) and no session: 0 rows",
+        ok0(nX) && /not found/i.test(String(nX.r?.error)) && ok0(nComp) && /compliance officer/i.test(String(nComp.r?.error)) && ok0(nAnon), { x: nX.r, comp: nComp.r, anon: nAnon.r })
+      const nWrongC = await write(U_OWN, NS(CT_B)), nNeg = await write(U_OWN, NS("", { closingCosts: -25000 })), nRate = await write(U_OWN, NS("", { listingCommissionRate: 250 }))
+      check("R2E census NEGATIVE (red at head 81cbac4a8) — even the listing's own agent cannot name a contact who is not THIS listing's seller, nor save a negative closing cost (it would RAISE the seller's net) or a 250% rate: 0 rows",
+        ok0(nWrongC) && /not this listing's seller/i.test(String(nWrongC.r?.error)) && ok0(nNeg) && /closing-cost quote/i.test(String(nNeg.r?.error)) && ok0(nRate) && /percentage/i.test(String(nRate.r?.error)), { wrongContact: nWrongC.r, negative: nNeg.r, rate: nRate.r })
+      // POSITIVE — the listing's own agent; the contact is derived from the listing, the commission from the EXECUTED agreement.
+      const nOwn = await write(U_OWN, NS("", { listingCommissionRate: 3 }))
+      const saved = (rw.tables.net_sheet_calculations ?? []).find((s) => s.id === nOwn.r?.netSheetId)
+      // The signed rate is DERIVED by the kernel's own rule from the executed agreement (total less the recorded concession) — not pinned here.
+      const NSC = await tryLoad("lib/offers/net-sheet-calc.ts")
+      const signedPct = fn(NSC, "signedCommissionFromAgreement") ? NSC.signedCommissionFromAgreement(rw.tables.listing_agreements.find((a) => a.id === AGR_A), 445000)?.ratePct : undefined
+      check("R2E census POSITIVE — the listing's own agent saves ONE sheet: stamped with the listing's tenant and listing, the contact DERIVED as the listing's seller, its agent row, and the commission the kernel computes from the EXECUTED agreement (the typed 3% ignored)",
+        nOwn.r?.success === true && nOwn.rows === 1 && !!saved && saved.brokerage_id === TA && saved.listing_id === L_A && saved.contact_id === CT_A && saved.agent_id === AG_OWN && typeof signedPct === "number" && signedPct !== 3 && saved.listing_commission_rate === signedPct, { r: nOwn.r ?? nOwn.threw, signedPct, rate: saved?.listing_commission_rate })
+      // NEGATIVES — price alert.
+      const open = () => rw.tables.price_trend_alerts.filter((a) => a.is_resolved === false).map((a) => a.id).sort().join(",")
+      const before = open()
+      const aV = await write(U_VEND, () => SC.resolvePriceTrendAlert(AL_A)), aC = await write(U_BUYERC, () => SC.resolvePriceTrendAlert(AL_A)), aS = await write(U_PORTAL, () => SC.resolvePriceTrendAlert(AL_A))
+      check("R2E census NEGATIVE (red at head 81cbac4a8) — resolvePriceTrendAlert refuses a VENDOR seat, a CONTACT seat and even the listing's own SELLER (a staff act): the alert stays open, 0 rows",
+        ok0(aV) && ok0(aC) && ok0(aS) && /staff/i.test(String(aV.r?.error)) && open() === before, { v: aV.r ?? aV.threw, c: aC.r ?? aC.threw, s: aS.r ?? aS.threw })
+      const aP = await write(U_PEER, () => SC.resolvePriceTrendAlert(AL_A))
+      check("R2E census NEGATIVE (red at head 81cbac4a8) — a same-tenant agent without reach over the alert's listing cannot resolve it: 0 rows",
+        ok0(aP) && /listing's agent/i.test(String(aP.r?.error)) && open() === before, aP.r ?? aP.threw)
+      const aX = await write(U_OWN, () => SC.resolvePriceTrendAlert(AL_B)), aXB = await write(U_BOWNER, () => SC.resolvePriceTrendAlert(AL_A)), aComp = await write(U_COMP, () => SC.resolvePriceTrendAlert(AL_A))
+      check("R2E census NEGATIVE — another tenant's alert id is 'Alert not found' (both directions) and the compliance officer does not resolve: 0 rows",
+        ok0(aX) && /not found/i.test(String(aX.r?.error)) && ok0(aXB) && /not found/i.test(String(aXB.r?.error)) && ok0(aComp) && open() === before, { x: aX.r, xb: aXB.r, comp: aComp.r })
+      // POSITIVE — the listing's own agent resolves exactly its alert; the other brokerage's alert is untouched.
+      const aOwn = await write(U_OWN, () => SC.resolvePriceTrendAlert(AL_A))
+      const rowA = rw.tables.price_trend_alerts.find((a) => a.id === AL_A), rowB = rw.tables.price_trend_alerts.find((a) => a.id === AL_B)
+      check("R2E census POSITIVE — the listing's own agent resolves ITS alert (one row, counted) and another brokerage's alert stays open",
+        aOwn.r?.success === true && rowA?.is_resolved === true && !!rowA?.resolved_at && rowB?.is_resolved === false, { r: aOwn.r ?? aOwn.threw, rowA, rowB })
+      // The CMA report's market read — market_data is tenant-OWNED (brokerage_id NOT NULL → brokerages), so it is pinned.
+      const mk = src("lib/cma/ai-cma-report.ts")
+      const mkStart = mk.indexOf("async function analyzeMarketTrends"), mkBody = mkStart < 0 ? "" : mk.slice(mkStart, mk.indexOf("\n}\n", mkStart))
+      const mdAt = mkBody.indexOf('.from("market_data")'), mdRead = mdAt < 0 ? "" : mkBody.slice(mdAt, mkBody.indexOf(".limit(", mdAt) + 1)
+      check("[control] the market-read finder sees the market_data query inside analyzeMarketTrends (it is not blind)", /"market_data"/.test(mdRead) && /"city"/.test(mdRead))
+      check("R2E census — generateCmaReport's market_data read is pinned to the report's tenant (market_data.brokerage_id is NOT NULL, foreign key to brokerages: tenant-owned, not shared reference data), and the call passes the verified tenant",
+        /\.eq\("brokerage_id", brokerageId\)/.test(mdRead) && /analyzeMarketTrends\(params, supabase, cmaBrokerageId\)/.test(mk) && /"market_data":\s*\{\s*"brokerage_id":\s*"brokerages"/.test(readFileSync(join(ROOT, "scripts/schema-fk-map.ts"), "utf8")), mdRead.slice(0, 300))
     }
     G.__W159D.mem = wasMem
   }
