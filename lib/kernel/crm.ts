@@ -125,7 +125,7 @@ export interface DeduplicateResult {
 /* `SuppressionStateParams` was the input type of `applyContactSuppressionState`
  * and went with it (tombstone at COMMAND 14). The live shape is the inline
  * parameter object of `addSuppression`,
- * lib/kernel/compliance/check-suppression.ts:263. */
+ * lib/kernel/compliance/check-suppression.ts:578. */
 
 export interface CRMResult {
   success: boolean
@@ -1480,7 +1480,7 @@ export async function generateContactFollowupDraft(params: {
 /* ─────────────────────────────────────────────────────────────────────────────
  * TOMBSTONE — `applyContactSuppressionState` was DELETED as a DUPLICATE.
  *
- * SURVIVOR: `addSuppression` at lib/kernel/compliance/check-suppression.ts:263.
+ * SURVIVOR: `addSuppression` at lib/kernel/compliance/check-suppression.ts:578.
  *
  * It is the survivor because it is the one that RUNS. `applyContactSuppressionState`
  * had ZERO callers: `grep -rn applyContactSuppressionState` over app/ lib/

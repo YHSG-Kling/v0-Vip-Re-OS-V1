@@ -21,6 +21,7 @@ import {
   exportReportPdf,
   emailReport,
 } from "@/lib/kernel/reporting"
+import { closedWithoutCommissionNote } from "@/lib/finance/commission-leak-policy"
 // TOMBSTONE: GenerateTeamPerformanceInput, GenerateFinancialSummaryInput,
 // ExportReportCsvInput, ExportReportPdfInput and EmailReportInput were imported
 // here and never used — the four actions below that could have used them take no
@@ -296,7 +297,8 @@ export async function emailReportAction(opts: {
     const result = await generateSourcePerformanceReport({ ctx, dateFrom })
     if (result.success && result.data) {
       const d = result.data
-      summary += `Source Performance\nTotal Sources: ${d.summary.total_sources}\nTotal Revenue: $${d.summary.total_revenue.toLocaleString()}`
+      const uncounted = closedWithoutCommissionNote(d.summary.closed_without_commission)
+      summary += `Source Performance\nTotal Sources: ${d.summary.total_sources}\nTotal Revenue (recorded commission): $${d.summary.total_revenue.toLocaleString()}${uncounted ? `\n${uncounted}` : ""}`
     }
   } else if (reportType === "campaign") {
     const result = await generateCampaignROIReport({ ctx, dateFrom })

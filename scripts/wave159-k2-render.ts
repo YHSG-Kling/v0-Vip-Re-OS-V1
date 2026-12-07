@@ -13,7 +13,7 @@
  *   calculator studios that share the Command tab, a real session, the database, the document door (its links are answered
  *   here by placeholder images), any write (every write door answers "Component render — nothing is saved").
  *
- * SCENARIOS (each one a BEFORE/AFTER pair at 1440, 834 and 390 px): overview · a playable video · a printable PDF · a video
+ * SCENARIOS (each one a BEFORE/AFTER pair at 1440, 820 and 390 px — 834 until follow-up 2): overview · a playable video · a printable PDF · a video
  *   not rendered yet · a recovered post · an empty workspace · a failed load (no session) · a platform staff member ·
  *   (wave 159 resume, G159-13) a property alert whose person the REAL arbiter decided on — the decision row is written by the
  *   REAL ledger before the read (the model is SIMULATED), and the panel must show it as decision · channel · timing ·
@@ -166,7 +166,11 @@ async function prepareDecision(db: any) {
   const out = await arb.arbitratePlannedTouch(db, { brokerageId: "bA", planner: "saved_home_nudge", subject: { type: "contact", id: CP }, now: new Date(), options: [{ id: "alert_email", kind: "communication", channels: ["email"], why: ["property_alert_match"] }], planned: "alert_email", moment: { key: "property_alert_match", intent: "property alert match" }, policy, nextAction }, { decide: says })
   if (!out?.recorded) throw new Error(`the arbiter did not record its decision: ${JSON.stringify(out?.ledgerError ?? out).slice(0, 200)}`)
 }
-type PageFacts = { text: string; sw: number; iw: number; video: { src: string | null; controls: boolean } | null; pdf: string | null; platformStrip: boolean; smallTargets: string[]; decision: string | null }
+type PageFacts = { text: string; sw: number; iw: number; video: { src: string | null; controls: boolean } | null; pdf: string | null; platformStrip: boolean; smallTargets: string[]; decision: string | null
+  /** "Approval and next steps": which rendering is visible at this width (cards below md, the scrolling table from md up). */
+  decisions: { n: number; cards: boolean; table: boolean; cardsName: string | null; caption: string | null; tableScrollX: string | null; stepHeights: number[] } | null
+  /** the innermost elements whose right edge crosses the viewport (empty when nothing scrolls sideways) */
+  overflowers: string[] }
 const SEATS: Record<string, { brokerageId: string; userType: string; agentId: string | null }> = {
   uA: { brokerageId: "bA", userType: "agent", agentId: "agA" }, uE: { brokerageId: "bE", userType: "agent", agentId: "agE" }, uStaff: { brokerageId: "bA", userType: "broker_owner", agentId: null },
 }
@@ -198,7 +202,10 @@ const SCENARIOS: Scenario[] = [
       ["the piece reads as an artifact ('Property alert email') and its purpose ('Property alert') is shown", /Property alert email/.test(f.text) && /Property alert\b/.test(f.text)],
     ] },
 ]
-const WIDTHS: Array<[number, number]> = [[1440, 900], [834, 1112], [390, 844]]
+// 1440 desktop · 820 tablet (just above md = 768) · 390 phone — the widths the coordinator names for this screen (follow-up 2).
+const WIDTHS: Array<[number, number]> = [[1440, 900], [820, 1180], [390, 844]]
+const MD = 768
+let decisionsSeen = 0
 const SNAKE = /\b[a-z]+(?:_[a-z0-9]+)+\b/
 const UUIDISH = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
 const BANNER = "Component render, not a live app — SIMULATED (fake) data"
@@ -289,6 +296,9 @@ async function main() {
   const cssPath = join(ROOT, "app/globals.css")
   const compiler = await (tw as any).compile(readFileSync(cssPath, "utf8"), { base: dirname(cssPath), onDependency: () => {} })
   const candidates = new Set<string>(jsText.match(/[^\s"'`{}();,<>\\]+/g) ?? [])
+  // follow-up 2: that split cuts arbitrary values at "(" "," ")" — lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] was never
+  // compiled, so every render stacked the lg two-column layout the app really shows. A whitespace/quote-only pass keeps them whole.
+  for (const t of jsText.match(/[^\s"'`\\]+\]/g) ?? []) if (t.includes("[")) candidates.add(t.slice(t.search(/[a-z!-]/i)))
   candidates.add("min-h-touch"); candidates.add("text-held") // probes: does the TREE's stylesheet define the tokens (whatever the component uses)
   const css = compiler.build([...candidates])
   writeFileSync(join(WORK, "k2.css"), css)
@@ -349,23 +359,50 @@ async function main() {
             .map((el) => ({ t: (el.textContent ?? el.getAttribute("aria-label") ?? "").trim().slice(0, 40), h: Math.round(el.getBoundingClientRect().height), w: Math.round(el.getBoundingClientRect().width) }))
             .filter((x) => x.h < 24 || x.w < 24).map((x) => `${x.t} (${x.w}×${x.h})`)
           const dc = root.querySelector('[data-testid="ccc-arbiter-choice"]') as HTMLElement | null
+          // no NAMED function in here: tsx's keep-names wraps one in __name, which the page does not have
+          const sec = root.querySelector('section[aria-labelledby="ccc-decisions"]')
+          const cards = sec?.querySelector("ol") ?? null
+          const table = sec?.querySelector("table") ?? null
+          const [cardsShown, tableShown] = [cards, table].map((el) => !!el && (el as HTMLElement).offsetParent !== null && (el as HTMLElement).getBoundingClientRect().height > 0)
+          const decisions = sec && (cards || table) ? {
+            n: Math.max(cards?.querySelectorAll(":scope > li").length ?? 0, table?.querySelectorAll("tbody > tr").length ?? 0),
+            cards: cardsShown, table: tableShown, cardsName: cards?.getAttribute("aria-label") ?? null,
+            caption: table?.querySelector("caption")?.textContent ?? null,
+            tableScrollX: table?.parentElement ? getComputedStyle(table.parentElement).overflowX : null,
+            stepHeights: [...sec.querySelectorAll("button")].filter((b) => (b as HTMLElement).offsetParent !== null && b.getBoundingClientRect().height > 0).map((b) => Math.round(b.getBoundingClientRect().height)),
+          } : null
+          // when the page scrolls sideways, NAME what crosses the right edge (the innermost offenders), so a failure explains itself
+          const overflowers = se.scrollWidth > window.innerWidth ? [...document.body.querySelectorAll("*")]
+            .filter((el) => el.getBoundingClientRect().right > window.innerWidth + 1 && ![...el.children].some((c) => c.getBoundingClientRect().right > window.innerWidth + 1))
+            .slice(0, 5).map((el) => `${el.tagName.toLowerCase()}.${String((el as HTMLElement).className ?? "").split(/\s+/).slice(0, 6).join(".")} right=${Math.round(el.getBoundingClientRect().right)} "${(el.textContent ?? "").trim().slice(0, 40)}"`) : []
           return { text: root.innerText, sw: se.scrollWidth, iw: window.innerWidth, video: v ? { src: v.getAttribute("src"), controls: v.controls } : null, pdf: pdf?.getAttribute("href") ?? null,
-            platformStrip: /Platform staff only/.test(root.innerText), smallTargets: small, decision: dc ? dc.innerText : null }
+            platformStrip: /Platform staff only/.test(root.innerText), smallTargets: small, decision: dc ? dc.innerText : null, decisions, overflowers }
         })
         const file = join(OUT, `${LABEL}-${s.key}-${w}.png`)
         await page.screenshot({ path: file, fullPage: true })
         shots.push(file)
         const tag = `${LABEL} ${s.key} @${w}`
         check(`${tag} — rendered with no page error`, errors.length === 0, errors)
-        check(`${tag} — no sideways scroll (scrollWidth ${facts.sw} ≤ ${facts.iw})`, facts.sw <= facts.iw, facts.sw)
+        check(`${tag} — no sideways scroll (scrollWidth ${facts.sw} ≤ ${facts.iw})`, facts.sw <= facts.iw, { scrollWidth: facts.sw, crossesTheEdge: facts.overflowers })
         const leaks = facts.text.split("\n").filter((l) => SNAKE.test(l) || UUIDISH.test(l))
         check(`${tag} — no snake_case key or uuid in the visible text`, leaks.length === 0, leaks.slice(0, 4))
         check(`${tag} — every visible control is at least 24×24 px (WCAG 2.2 target size)`, facts.smallTargets.length === 0, facts.smallTargets.slice(0, 6))
+        if (facts.decisions && facts.decisions.n > 0) {
+          // follow-up 2 (ui-wiring-census B1 / R1): ONE list, TWO renderings — cards below md, the table in a scroll container from md up
+          const d = facts.decisions
+          decisionsSeen++
+          check(`${tag} — "Approval and next steps" shows ${w < MD ? "the phone cards, never the table" : "the table inside a horizontal scroll container, never the cards"} (${d.n} decisions)`,
+            w < MD ? d.cards && !d.table : d.table && !d.cards && /^(auto|scroll)$/.test(d.tableScrollX ?? ""), d)
+          check(`${tag} — both renderings carry the same accessible name (the cards' label is the table's caption)`, !!d.cardsName && d.cardsName === d.caption, { cardsName: d.cardsName, caption: d.caption })
+          check(`${tag} — every visible next-step control there is a ≥44 px touch target`, d.stepHeights.length === d.n && d.stepHeights.every((h) => h >= 44), d.stepHeights)
+        }
         if (w === 1440) for (const [name, ok, detail] of s.expect(facts)) check(`${tag} — ${name}`, ok, detail)
         await ctx.close()
       }
     }
   } finally { await browser.close() }
+  // POSITIVE CONTROL for the layout checks above: they are vacuous unless some scenario actually has decisions at every width
+  check(`${LABEL} — the decisions layout was judged at all three widths in at least one scenario (not vacuous)`, decisionsSeen >= WIDTHS.length, decisionsSeen)
 
   console.log(`\n  · ${shots.length} screenshots → ${OUT} (${LABEL}-<scenario>-<width>.png)`)
   console.log(`\nNOT RUN (said plainly): Next.js; the studio shell and the PDF / calculator studios that share the Command tab; a signed-in

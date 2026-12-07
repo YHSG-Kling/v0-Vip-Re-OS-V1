@@ -95,12 +95,14 @@ export interface FinancialDefaults {
   pmi_rate: number
   /** LTV threshold below which PMI is not required (e.g. 0.80 = 80%) */
   pmi_threshold_percent: number
-  /**
-   * Default closing cost as a percentage of sale price (e.g. 0.02 = 2%).
-   * Used by the net sheet calculator when the caller does not supply a fixed dollar amount.
-   * Brokerage-configurable — defaults to 2%.
-   */
-  closing_cost_percent: number
+  // TOMBSTONE (wave 159, lane 159C follow-up 2): `closing_cost_percent` — a closing cost priced as a flat percent of the
+  // sale price, defaulted to 0.02 below — was removed from this type and from DEFAULT_SETTINGS. Its one reader,
+  // getFinancialDefaults (this file), has no caller anywhere in app/, lib/ or scripts/ (static or dynamic import, the
+  // @/lib/brokerage barrel — imported by nothing since wave 158P — or a same-origin self-call), the net sheet stopped
+  // reading it in 158F (app/actions/cma-presentation/net-sheet-calculator.ts tombstone), and no brokerage has stored one
+  // (live read 2026-12-07: 0 global_settings rows). A percent that prices closing costs must not survive as a fallback.
+  // SURVIVOR: estimateClosingCosts at lib/offers/net-sheet-calc.ts:1218 — every closing-cost line from its own cited
+  // county / state rule, with a range and its source, never a flat percent.
 }
 
 export interface BrokerageSettings {
@@ -223,7 +225,7 @@ const DEFAULT_SETTINGS: BrokerageSettings = {
     default_moving_cost: 2000,
     pmi_rate: 0.005,
     pmi_threshold_percent: 0.80,
-    closing_cost_percent: 0.02,
+    // closing_cost_percent (0.02) removed — see the TOMBSTONE on FinancialDefaults above; survivor estimateClosingCosts.
   },
 
   // Voice stays principal/agent-scoped until management opts staff roles in.
@@ -486,7 +488,11 @@ export async function getPipelineSettings(
   return (await getBrokerageSettings(brokerageId)).pipeline_settings
 }
 
-/** Financial calculation defaults for calculators, net sheets, and projections */
+/**
+ * Financial calculation defaults. NO CALLER (wave 159, lane 159C follow-up 2: no static or dynamic import, no barrel
+ * importer, no self-call), and it no longer carries a closing-cost percent (see the FinancialDefaults tombstone). Retiring
+ * the export itself is a census change in scripts/orphan-export-baseline.json — the integrator's re-baseline, not a lane's.
+ */
 export async function getFinancialDefaults(
   brokerageId: string
 ): Promise<FinancialDefaults> {

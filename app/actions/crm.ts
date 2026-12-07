@@ -54,7 +54,7 @@ import { bestEffort } from "@/lib/db/best-effort"
 
 // ── DELETED: updateContact (wave 57, Task B duplicates round 2) ────────────
 //
-// SURVIVOR: app/actions/contacts.ts:333 updateContact (session-derived
+// SURVIVOR: app/actions/contacts.ts:368 updateContact (session-derived
 // tenancy, delegates to lib/kernel/crm.ts updateContactRecord).
 //
 // This was a thin re-export of lib/services/contact-management.service.ts's

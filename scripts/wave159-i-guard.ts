@@ -219,7 +219,9 @@ async function main() {
     G.__I.agentCtxAsked = 0
     const sRec = await drive(() => STUDIO.createCampaign({ campaignName: "Join us", campaignType: "recruitment" }))
     const askedAfterRec = G.__I.agentCtxAsked
-    const sCtl = await drive(() => STUDIO.createCampaign({ campaignName: "Spring listing", campaignType: "listing" }))
+    // 159K2 follow-up 2: the control sends a word the live CHECK accepts — "listing" never was one (scripts/check-vocabularies.ts),
+    // and both creators now refuse it in words before the session (lib/kernel/marketing.ts resolveMarketingCampaignType).
+    const sCtl = await drive(() => STUDIO.createCampaign({ campaignName: "Spring listing", campaignType: "listing_bundle" }))
     check("T57 NEGATIVE (red at base) Marketing Studio refuses a recruitment campaign before it asks for a session",
       (sRec.r as Row)?.success === false && /Recruiting is not a customer marketing campaign/.test(String((sRec.r as Row)?.error)) && askedAfterRec === 0, { sRec, askedAfterRec })
     check("…POSITIVE CONTROL a listing campaign passes that check and reaches the session (asked once)", G.__I.agentCtxAsked === 1, { asked: G.__I.agentCtxAsked, sCtl: sCtl.threw ?? sCtl.r })
@@ -227,7 +229,7 @@ async function main() {
     const ctx = { userId: U_BROKER, brokerageId: B }
     const kRec = await drive(() => KMKT.createMarketingCampaign({ ctx, campaignName: "Recruit agents", campaignType: "recruitment" }))
     const kWrites = km.writes.filter((w) => w.table === "marketing_campaigns").length
-    await drive(() => KMKT.createMarketingCampaign({ ctx, campaignName: "Open house push", campaignType: "listing" }))
+    await drive(() => KMKT.createMarketingCampaign({ ctx, campaignName: "Open house push", campaignType: "listing_bundle" }))
     check("T57 NEGATIVE (red at base) the kernel campaign creator refuses recruitment and writes nothing",
       (kRec.r as Row)?.success === false && /Recruiting is not a customer marketing campaign/.test(String((kRec.r as Row)?.error)) && kWrites === 0, { kRec, kWrites })
     check("…POSITIVE CONTROL a listing campaign reaches the insert", km.writes.filter((w) => w.table === "marketing_campaigns").length === 1)
@@ -399,7 +401,7 @@ async function main() {
     const preview = await readinessOf({ env: { ...READY_ENV, VERCEL_ENV: "preview" } })
     check("T58 READINESS NEGATIVE a preview deployment is not the production site", preview?.ready === false)
     const today = memSupabase({ platform_contract_templates: [], platform_settings: [{ id: id(), product_brand: {} }] }, { uuidIds: true }); G.__I.mem = today
-    const live = typeof LOOP.resolvePlatformSendReadiness === "function" ? await quiet(() => LOOP.resolvePlatformSendReadiness(today, { env: {} })) : null
+    const live: Row | null = typeof LOOP.resolvePlatformSendReadiness === "function" ? await quiet(() => LOOP.resolvePlatformSendReadiness(today, { env: {} })) : null
     check("T58 TODAY the live checklist HOLDS: the opt-in wording awaits approval, no approved notice is live, no postal address, no sender — said in English",
       live?.ready === false && ["opt_in_wording", "privacy_notice", "postal_address", "sender"].every((k) => live.checks.find((c: Row) => c.key === k)?.ok === false)
       && /^Real sends are held until: /.test(live.summary) && !CODE_TOKEN.test(`${live.summary} ${live.checks.map((c: Row) => `${c.label} ${c.detail}`).join(" ")}`), live)
@@ -458,7 +460,7 @@ async function main() {
     check("T58 …and both rung QUERIES exclude the platform opt-out before a row is read (159E2's filter, stripped source)",
       (ladderSrc.match(/\.is\("details->email_opt_out", null\)/g) ?? []).length === 2, (ladderSrc.match(/\.is\("details->email_opt_out", null\)/g) ?? []).length)
     keepAudit(m)
-    const view = typeof LOOP.loadPlatformMarketingLoop === "function" ? await quiet(() => LOOP.loadPlatformMarketingLoop(m, NOW)) : null
+    const view: Row | null = typeof LOOP.loadPlatformMarketingLoop === "function" ? await quiet(() => LOOP.loadPlatformMarketingLoop(m, NOW)) : null
     const shown = view ? [...view.stages.flatMap((x: Row) => [x.label, x.detail, x.owner, x.runBy]), view.readiness.summary, view.channelRule, ...view.readiness.checks.flatMap((c: Row) => [c.label, c.detail]), ...view.campaigns.flatMap((c: Row) => [c.name, c.stage, c.owner ?? "", c.runner ?? "", c.problem ?? ""])].join(" | ") : ""
     check("T58 POSITIVE (absent at base) the growth board's loop shows plan → asset → review → send / publish → receipt → lead intake → sales follow-up, each ACCOUNTABLE to the Platform Sentinel with who does the work, the hold, and this week's held run",
       !!view && view.stages.map((x: Row) => x.key).join() === "plan,asset,review,publish,receipt,intake,followup" && view.stages.every((x: Row) => x.owner === "Platform Sentinel" && String(x.runBy).length > 3)

@@ -397,7 +397,11 @@ export interface ApproveArtifactDeps {
   onBoxKitPieceApproved?: (svc: Db, brokerageId: string, rec: ArtifactRecord) => Promise<{ promoted: boolean; note: string }>
 }
 
-/** WAVE 159 (159K3): the approval door's hand-off to the booking chain's order step (listing-appt-prep reenterBoxKitAfterApproval). */
+/**
+ * WAVE 159 (159K3): the approval door's hand-off to the booking chain's order step (listing-appt-prep reenterBoxKitAfterApproval).
+ *
+ * @proofSeam scripts/wave159-k3-guard.ts drives the re-entry rule directly; the production caller is the producer in this file.
+ */
 export async function reenterBoxKitOrder(svc: Db, brokerageId: string, rec: ArtifactRecord, opts: { now?: Date; provider?: import("@/lib/listing-presentation/presell-policy").BoxKitProvider } = {}): Promise<{ promoted: boolean; note: string }> {
   const presentationId = typeof rec.detail?.presentation_id === "string" ? rec.detail.presentation_id : null
   const kitVersion = typeof rec.detail?.kit_version === "string" ? rec.detail.kit_version : null

@@ -2802,8 +2802,16 @@ async function main() {
     }
     // ── ROUND 36: BOTH SIDES OF THE TABLE, MONEY BOOKS EVERYWHERE, THE FULL ARGUMENT, THE FALLEN SESSION WALL ──
     {
+      // Wave 159 (lane 159C follow-up 2): the seller share is CALLED by the one engine (lib/offers/net-sheet-calc.ts
+      // shareOutByCustom). lib/offers/seller-closing-costs.ts now names sellerShareFactor only in prose and in the TOMBSTONE that
+      // records the move, so a raw `.includes` there was satisfied by a comment (CLAUDE.md §2: a tombstone is not a call site).
+      // The finder reads STRIPPED source and looks for a CALL; the control proves it still sees one and misses a comment.
+      const callsSellerShareFactor = (text: string) => /\bsellerShareFactor\s*\(/.test(stripComments(text))
+      check("ROUND 36 control — the sellerShareFactor call finder sees a live call and MISSES a file that names it only in comments",
+        callsSellerShareFactor("const seller = part(sellerShareFactor(p))\n")
+        && !callsSellerShareFactor("// TOMBSTONE: the transfer tax × sellerShareFactor(payer) moved to the engine\n/* sellerShareFactor(p) */\nexport const kept = 1\n"))
       check("ROUND 36 — SEVEN OWNER DIRECTIVES. (1) SELLER CLOSING COSTS: sellerShareFactor complements the buyer shares across all 51 regions; commission NEVER assumed (the deal's records or absent), payoff honest-pending; KEEP-ONE with the canonical net sheet (its closing-cost section derives from the regional model, manual override preserved); ONE accuracy ledger two sides — l79 side discriminator, UNIQUE per transaction+document+side, seller lines graded off settlement statements. (2) SIX-RAIL AUDIT: ai_predictions gets its real outcome writer, win_probability gets FROZEN snapshots (captureWinProbabilitySnapshot — no more hindsight), content outcomes measured on the weekly cron; the rest keep documented verdicts. (3) ACCURACY-DRIVEN AUTONOMY: the ONE dispatch gate consults loadAccuracyHoldForManager before honoring an explicit 'autonomous' posture — held to the approval queue with the measured reason, halts never overridden, fail-open on infra. (4) BOOKS AT EVERY LEVEL: one scope-aware accounting layer (platform | brokerage | team | agent | vendor) — the platform's own books use a DISTINCT storage key tenant aliases can never resolve; team P&L + agent commission exports push to the CONNECTED scope's QuickBooks with honest sync markers; Stripe-for-teams/agents recorded as honest not-offered verdicts. (5) DELIBERATION COMPLETELY BUILT OUT: the arguable-overlap roster (price-reduction timing, appraisal-gap response, budget shifts, recruiting terms, vendor selection, channel allocation + the original three) each with a live emitter + grounded loaders; ONE bounded rebuttal round; THE PRINCIPAL'S CALL override recorded on the same ledger and counted in teamwork. (6) VOICE PHASE 2: client-param overloads with the cookie default preserved — reject/counter/withdraw offers, promote lead (round-33 scope policy holds), reassign, in-app broadcast, BBA-gated showing requests all speakable through the same transitions. (7) ZERO PHANTOM TOOLS: registry↔dispatcher parity both directions",
-        src("lib/offers/seller-closing-costs.ts").includes("sellerShareFactor")
+        callsSellerShareFactor(src("lib/offers/net-sheet-calc.ts"))
         && src("lib/offers/closing-cost-accuracy.ts").includes('side: "seller"')
         && src("scripts/schema-snapshot.ts").includes('"side"')
         && src("lib/analytics/ai-prediction-outcomes.ts").includes("captureWinProbabilitySnapshot")

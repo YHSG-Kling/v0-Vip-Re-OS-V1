@@ -427,6 +427,97 @@ async function sectionBrands() {
 }
 
 // ═══ §W WIRING — the doors, the one mount point, the catalog ═══════════════════════════════════════════════════════════════
+// ═══ §L LAW 5 — EVERY SESSION DOOR'S ACT LEAVES ITS EVIDENCE ROW ═════════════════════════════════════════════════════════
+async function sectionLedger() {
+  section("L · law 5: each of the six session-write doors leaves exactly ONE evidence row naming the seat and the session tenant; autosaves coalesce; another tenant → refused, 0 rows; a refusing ledger refuses the act")
+  const { S } = await modules()
+  const w = await world()
+  const A = actor(UA, BA)
+  const led = () => ((w.db.tables as any).agent_action_ledger ?? []) as any[]
+  const T0 = new Date("2026-12-07T19:00:00Z")
+  const at = (min: number) => new Date(T0.getTime() + min * 60000)
+  const one = (label: string, action: string, subject: string, before: number) => {
+    const rs = led().filter((r) => r.action === action && r.subject_id === subject)
+    const fresh = led().length - before
+    check(`${label}: exactly one evidence row (${action}) naming the session seat and tenant, the rule that permitted it, settled executed`,
+      fresh === 1 && rs.length === 1 && rs[0].actor_user_id === UA && rs[0].brokerage_id === BA && rs[0].subject_type === "marketing_assets" && rs[0].detail?.seat?.user_id === UA && rs[0].detail?.tenant_source === "session" && /openDesignRow/.test(rs[0].detail?.permitted_by ?? "") && rs[0].status === "executed",
+      { fresh, rows: rs.map((r) => ({ status: r.status, actor: r.actor_user_id, brokerage: r.brokerage_id, outcome: r.outcome })) })
+  }
+  // POSITIVE CONTROL: the finder recognises an evidence row (a planted one, removed again) — a finder that saw nothing would pass "0 rows"
+  ;(w.db.tables as any).agent_action_ledger = [{ action: "marketing.design.create", subject_id: "planted", actor_user_id: UA, brokerage_id: BA }]
+  check("POSITIVE CONTROL: the row finder sees a planted evidence row", led().filter((r) => r.action === "marketing.design.create" && r.subject_id === "planted").length === 1)
+  ;(w.db.tables as any).agent_action_ledger = []
+
+  let n = led().length
+  const c = await S.createDesign(A, { templateId: "fp-flyer-feature" }, w.deps({ now: at(0) }))
+  check("create works", c.ok, c)
+  if (!c.ok) return
+  one("createDesignAction", "marketing.design.create", c.id, n)
+  const doc0 = (await S.readDesign(A, c.id, w.deps())).doc
+  const edit = (doc: any, words: string) => { const d = JSON.parse(JSON.stringify(doc)); d.pages[0].layers.find((l: any) => l.kind === "text").text = words; return d }
+  n = led().length
+  const s1 = await S.saveDesign(A, { id: c.id, doc: edit(doc0, "FIRST EDIT"), baseRevision: 1 }, w.deps({ now: at(1) }))
+  one("saveDesignAction (the save that opens an editing session)", "marketing.design.edit_session", c.id, n)
+  n = led().length
+  const s2 = await S.saveDesign(A, { id: c.id, doc: edit(s1.doc, "SECOND EDIT"), baseRevision: 2 }, w.deps({ now: at(2) }))
+  const s3 = await S.saveDesign(A, { id: c.id, doc: edit(s2.doc, "THIRD EDIT"), baseRevision: 3 }, w.deps({ now: at(3) }))
+  check("AUTOSAVE RULE: two more saves inside the open session write 0 ledger rows; the design row counts them (edit_session.saves = 3)", s2.ok && s3.ok && led().length === n && rowOf(w.db, c.id)?.metadata?.design?.edit_session?.saves === 3, { s2: s2.ok, s3: s3.ok, rows: led().length - n, session: rowOf(w.db, c.id)?.metadata?.design?.edit_session })
+  n = led().length
+  const s4 = await S.saveDesign(A, { id: c.id, doc: edit(s3.doc, "AFTER A BREAK"), baseRevision: 4 }, w.deps({ now: at(40) }))
+  check("AUTOSAVE RULE: a save more than 30 minutes after the last one opens a NEW session — one more row", s4.ok && led().filter((r) => r.action === "marketing.design.edit_session" && r.subject_id === c.id).length === 2 && led().length === n + 1, { rows: led().length - n })
+  n = led().length
+  const v = await S.saveDesignVersion(A, { id: c.id, name: "First proof" }, w.deps({ now: at(41) }))
+  check("version save works", v.ok, v)
+  one("saveDesignVersionAction", "marketing.design.version_save", c.id, n)
+  n = led().length
+  const ap = await S.requestDesignApproval(A, { id: c.id, note: "ready" }, w.deps({ now: at(42) }))
+  check("approval request works", ap.ok, ap)
+  one("requestDesignApprovalAction", "marketing.design.approval_request", c.id, n)
+  n = led().length
+  const tp = await S.saveDesignAsTemplate(A, { id: c.id, name: "Harbor open house" }, w.deps({ now: at(43) }))
+  check("template publish works", tp.ok, tp)
+  one("saveDesignAsTemplateAction", "marketing.design.template_publish", c.id, n)
+  const cur = (await S.readDesign(A, c.id, w.deps())) as any
+  const qi = cur.doc.pages.findIndex((p: any) => p.layers.some((l: any) => l.kind === "qr"))
+  const ql = qi >= 0 ? cur.doc.pages[qi].layers.find((l: any) => l.kind === "qr") : null
+  n = led().length
+  const q = ql ? await S.placeDesignQr(A, { id: c.id, pageIndex: qi, layerId: ql.id, destinationUrl: "https://harborline.example/open-house" }, w.deps({ now: at(44) })) : { ok: false, error: "no QR layer" }
+  check("QR placement works (and its own save opens no second session row)", q.ok, q)
+  one("placeDesignQrAction", "marketing.design.qr_place", c.id, n)
+
+  // NEGATIVE — another tenant's seat names this design (and this tenant's template): every door refuses, and NO row is written
+  const B = actor(UB, BB)
+  n = led().length
+  const tries = [
+    await S.createDesign(B, { templateId: tp.ok ? tp.templateId : "none" }, w.deps({ now: at(50) })),
+    await S.saveDesign(B, { id: c.id, doc: cur.doc, baseRevision: cur.revision }, w.deps({ now: at(50) })),
+    await S.saveDesignVersion(B, { id: c.id, name: "theirs" }, w.deps({ now: at(50) })),
+    await S.requestDesignApproval(B, { id: c.id }, w.deps({ now: at(50) })),
+    await S.saveDesignAsTemplate(B, { id: c.id, name: "theirs" }, w.deps({ now: at(50) })),
+    await S.placeDesignQr(B, { id: c.id, pageIndex: Math.max(0, qi), layerId: ql?.id ?? "x", destinationUrl: "https://x.example/" }, w.deps({ now: at(50) })),
+  ]
+  check("NEGATIVE · another tenant's seat: all six doors refuse this tenant's design / template, and 0 evidence rows are written", tries.every((t: any) => t.ok === false) && led().length === n, { refused: tries.map((t: any) => t.ok === false), rows: led().length - n })
+
+  // FAIL CLOSED — a ledger that refuses the claim refuses the act: nothing changes, and the person is told why
+  const down = new Proxy(w.db as any, { get(t, p) { if (p === "from") return (tbl: string) => (tbl === "agent_action_ledger" ? { insert: () => ({ select: () => ({ single: async () => ({ data: null, error: { code: "XX000", message: "planted: the ledger is down" } }) }) }) } : t.from(tbl)); const x = t[p]; return typeof x === "function" ? x.bind(t) : x } })
+  const before = JSON.stringify(rowOf(w.db, c.id)?.metadata?.design?.versions?.length)
+  const assets = w.db.tables.marketing_assets.length
+  const fv = await S.saveDesignVersion(A, { id: c.id, name: "blocked" }, w.deps({ client: down, now: at(60) }))
+  const fa = await S.requestDesignApproval(A, { id: c.id }, w.deps({ client: down, now: at(60) }))
+  const ft = await S.saveDesignAsTemplate(A, { id: c.id, name: "Blocked template" }, w.deps({ client: down, now: at(60) }))
+  const fq = ql ? await S.placeDesignQr(A, { id: c.id, pageIndex: qi, layerId: ql.id, destinationUrl: "https://harborline.example/blocked" }, w.deps({ client: down, now: at(60) })) : { ok: true }
+  const fc = await S.createDesign(A, { templateId: "fp-flyer-feature" }, w.deps({ client: down, now: at(60) }))
+  check("FAIL CLOSED: with the ledger refusing, version / approval request / template / QR / create each REFUSE out loud and change nothing",
+    [fv, fa, ft, fq, fc].every((r: any) => r.ok === false && /evidence record/.test(r.error)) && JSON.stringify(rowOf(w.db, c.id)?.metadata?.design?.versions?.length) === before && w.db.tables.marketing_assets.length === assets,
+    [fv, fa, ft, fq, fc].map((r: any) => r.ok ? "ok" : r.error))
+  const now0 = (await S.readDesign(A, c.id, w.deps())) as any
+  const fs = await S.saveDesign(A, { id: c.id, doc: edit(now0.doc, "NEW SESSION BLOCKED"), baseRevision: now0.revision }, w.deps({ client: down, now: at(200) }))
+  check("FAIL CLOSED: a save that would OPEN a session refuses out loud with the ledger down (the revision does not move)", fs.ok === false && /evidence record/.test(fs.error) && rowOf(w.db, c.id)?.metadata?.design?.revision === now0.revision, fs)
+  const lastAt = Date.parse(rowOf(w.db, c.id)?.metadata?.design?.edit_session?.last_at)
+  const fin = await S.saveDesign(A, { id: c.id, doc: edit(now0.doc, "INSIDE THE SESSION"), baseRevision: now0.revision }, w.deps({ client: down, now: new Date(lastAt + 60000) }))
+  check("a save INSIDE an open session never touches the ledger, so a ledger outage cannot fail it", fin.ok === true, fin)
+}
+
 async function sectionWiring() {
   section("W · the session doors, the one mount point, the Command Center")
   const act = codeKeepStrings("app/actions/marketing-studio.ts")
@@ -457,7 +548,7 @@ async function sectionWiring() {
 
 async function main() {
   console.log(`WAVE 159S — the first-party Design Studio (root: ${ROOT === process.cwd() ? "worktree" : ROOT})`)
-  for (const [name, fn] of [["T", sectionTemplates], ["R", sectionRoundTrip], ["N", sectionNegatives], ["V", sectionVendor], ["B", sectionBrands], ["W", sectionWiring]] as const) {
+  for (const [name, fn] of [["T", sectionTemplates], ["R", sectionRoundTrip], ["N", sectionNegatives], ["V", sectionVendor], ["B", sectionBrands], ["L", sectionLedger], ["W", sectionWiring]] as const) {
     try { await fn() } catch (e) { check(`§${name} could not run: ${(e as Error)?.message ?? e}`, false) }
   }
   check("the proof made no network request", G.__S.net.length === 0, G.__S.net)

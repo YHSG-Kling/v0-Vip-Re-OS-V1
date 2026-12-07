@@ -759,7 +759,44 @@ export async function authorizeComplianceWrite(
   }
   if (req.expectedVersion === null || req.expectedVersion === undefined || String(req.expectedVersion) === "") return no("version_missing", "The version you edited was not sent — reload the record and make the change again.")
   // (The version is compared once the record is placed: another tenant's record is "not in your brokerage", never "changed".)
+  const placed = await placeInGrant(svc, viewer, req.target)
+  if (!placed.ok) return placed
+  if (String(req.expectedVersion) !== String(req.currentVersion ?? "")) return no("version_conflict", "The record changed since you opened it — reload it and make the change again.")
+  // In scope: the record's OWN gates last (an out-of-scope officer never learns them). A correction never passes one — a failed
+  // blocking compliance check holds a stage move however the reason is worded.
+  const held = (req.blockedBy ?? []).map((x) => String(x ?? "").trim()).filter(Boolean)
+  if (held.length > 0) return no("blocked", `This change is held by the record's own checks — clear them first: ${held.join("; ")}`)
+  return { ok: true, basis: placed.basis, action, expectedVersion: String(req.expectedVersion) }
+}
 
+/**
+ * PROBE — no write, no audit row (wave 159 resume follow-up, lane 159A0). May the SESSION's compliance officer make this
+ * CORRECTION act on this record under their CURRENT grant, and which fields may it change? The contact screen shows its Correct
+ * control only on a yes (no inert control). The same seat test and the same placement-and-grant rule (placeInGrant) that
+ * authorizeComplianceWrite asks; the reason, the version and the record's own gates stay the write's to judge.
+ */
+export async function complianceCorrectionReach(
+  svc: Svc,
+  viewer: { userId: string; brokerageId: string; userType: string | null | undefined },
+  act: ComplianceWriteAct,
+  target: ComplianceWriteTarget,
+): Promise<{ ok: true; basis: string; fields: readonly string[] } | ComplianceRefused> {
+  if (!viewer.userId || !viewer.brokerageId) return { ok: false, code: "not_compliance_seat", error: "Your seat could not be confirmed." }
+  if (toCanonicalRole(String(viewer.userType ?? "")) !== "compliance_officer") return { ok: false, code: "not_compliance_seat", error: "Only a compliance officer makes a compliance correction." }
+  const fields = (COMPLIANCE_CORRECTION_FIELDS as Record<string, readonly string[] | undefined>)[act]
+  if (!fields) return { ok: false, code: "unknown_act", error: "That is not a compliance correction." }
+  const placed = await placeInGrant(svc, viewer, target)
+  return placed.ok ? { ok: true, basis: placed.basis, fields } : placed
+}
+
+/** THE ONE placement-and-grant rule of a compliance write: the record placed INSIDE the session tenant, judged against the
+ *  officer's CURRENT grant scope (read on this call). Asked by authorizeComplianceWrite (before the version) and by the probe. */
+async function placeInGrant(
+  svc: Svc,
+  viewer: { userId: string; brokerageId: string; userType: string | null | undefined },
+  t: ComplianceWriteTarget,
+): Promise<{ ok: true; basis: string } | ComplianceRefused> {
+  const no = (code: ComplianceWriteRefusal, error: string): ComplianceRefused => ({ ok: false, code, error })
   const b = viewer.brokerageId
   const me = await svc.from("users").select("id").eq("id", viewer.userId).eq("brokerage_id", b).maybeSingle()
   if (me.error) return no("unreadable", "Your seat could not be read — the change is held until it can.")
@@ -767,7 +804,6 @@ export async function authorizeComplianceWrite(
 
   // Place the record INSIDE the session tenant (every read pinned; a record of another tenant is "not found").
   let place: { locationId: string | null; teamId: string | null } | null = null
-  const t = req.target
   if (t.kind === "office") {
     const { data, error } = await svc.from("locations").select("id").eq("id", t.locationId).eq("brokerage_id", b).maybeSingle()
     if (error) return no("unreadable", "The office could not be read — the change is held until it can.")
@@ -830,12 +866,22 @@ export async function authorizeComplianceWrite(
   const inScope = gate.scope.kind === "tenant" || (!!place && recordInScope(gate.scope, { locationId: place.locationId, teamId: place.teamId, ownWork: false }))
   if (!inScope && !place) return no("outside_scope", "A tenant-wide compliance change needs a tenant-wide compliance grant — the tenant owner can record it in Settings → Offices.")
   if (!inScope) return no("outside_scope", "This record sits outside the offices and teams your compliance grant covers — the tenant owner can extend it in Settings → Offices.")
-  if (String(req.expectedVersion) !== String(req.currentVersion ?? "")) return no("version_conflict", "The record changed since you opened it — reload it and make the change again.")
-  // In scope: the record's OWN gates last (an out-of-scope officer never learns them). A correction never passes one — a failed
-  // blocking compliance check holds a stage move however the reason is worded.
-  const held = (req.blockedBy ?? []).map((x) => String(x ?? "").trim()).filter(Boolean)
-  if (held.length > 0) return no("blocked", `This change is held by the record's own checks — clear them first: ${held.join("; ")}`)
-  return { ok: true, basis, action, expectedVersion: String(req.expectedVersion) }
+  return { ok: true, basis }
+}
+
+/** The action ledger's subject is the ENTITY, never the table a door writes (CLAUDE.md §6: 163 writers spell a contact "contact"
+ *  and 89 a deal "transaction"; the flight recorder — the record's audit trail — reads them so). A correction recorded under
+ *  "contacts" was invisible on its own contact's trail. Other tables keep their name. */
+const LEDGER_SUBJECT_OF_TABLE: Readonly<Record<string, string>> = { contacts: "contact", transactions: "transaction" }
+const ledgerSubjectOf = (r: { table: string; id: string }) => ({ type: LEDGER_SUBJECT_OF_TABLE[r.table] ?? r.table, id: r.id })
+/** Which rule permitted the write, in plain words — kept on its audit row so the trail says it without a lookup. */
+const COMPLIANCE_ACT_POLICY: Readonly<Record<ComplianceWriteAct, string>> = {
+  correct_document: "Compliance correction of a document",
+  amend_compliance_document: "Compliance amendment of a compliance document",
+  approve_campaign: "Compliance approval of a campaign",
+  send_campaign: "Compliance send of an approved campaign",
+  correct_contact_record: "Compliance correction of a contact record",
+  move_controlled_stage: "Compliance correction of a deal's stage",
 }
 
 /**
@@ -859,11 +905,11 @@ export async function withComplianceWrite<T>(
       await withActionLedger<ComplianceRefused>(
         {
           brokerageId: viewer.brokerageId, action: COMPLIANCE_WRITE_ACTIONS[req.act as ComplianceWriteAct], actor: { type: "user", userId: viewer.userId },
-          subject: { type: req.record.table, id: req.record.id }, reasonCode: "HUMAN_REQUESTED",
+          subject: ledgerSubjectOf(req.record), reasonCode: "HUMAN_REQUESTED",
           reasonDetail: String(req.reason ?? "").trim().slice(0, 500) || null,
           idempotencyKey: null,
           riskClass: "LOW_RISK_WRITE",
-          detail: { compliance_act: req.act, target: req.target.kind, fields: req.fields ?? [], refused: auth.code, ...(req.detail ?? {}) },
+          detail: { compliance_act: req.act, policy: COMPLIANCE_ACT_POLICY[req.act as ComplianceWriteAct], target: req.target.kind, fields: req.fields ?? [], refused: auth.code, ...(req.detail ?? {}) },
         },
         async () => auth,
         { settle: (r) => ({ status: "failed", outcome: r.code, error: r.error }), replay: () => auth },
@@ -877,12 +923,14 @@ export async function withComplianceWrite<T>(
   return withActionLedger<Out>(
     {
       brokerageId: viewer.brokerageId, action: auth.action, actor: { type: "user", userId: viewer.userId },
-      subject: { type: req.record.table, id: req.record.id }, reasonCode: "HUMAN_REQUESTED",
+      subject: ledgerSubjectOf(req.record), reasonCode: "HUMAN_REQUESTED",
       reasonDetail: (req.reason ?? "").trim().slice(0, 500) || null,
       idempotencyKey: `compliance:${req.act}:${req.record.table}:${req.record.id}:v${auth.expectedVersion}`,
       riskClass: req.act === "send_campaign" ? "COMMUNICATION" : "LOW_RISK_WRITE", approvalBasis: auth.basis,
       dependencies: [{ type: req.record.table, id: req.record.id, version: auth.expectedVersion }],
-      detail: { compliance_act: req.act, target: req.target.kind, ...(correction ? { fields: req.fields ?? [] } : {}), ...(req.detail ?? {}) },
+      // The receipt the record's audit trail shows: who (the actor), why (reason_detail), what changed (fields), which rule
+      // permitted it (policy) under which grant (grant_basis — the officer's scope as read on this call).
+      detail: { compliance_act: req.act, policy: COMPLIANCE_ACT_POLICY[req.act as ComplianceWriteAct], grant_basis: auth.basis, target: req.target.kind, ...(correction ? { fields: req.fields ?? [] } : {}), ...(req.detail ?? {}) },
     },
     async () => {
       const w = await write({ expectedVersion: auth.expectedVersion })

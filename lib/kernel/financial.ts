@@ -2316,18 +2316,18 @@ export function statementSharesOf(settings: unknown): StoredStatementShare[] {
   const out: StoredStatementShare[] = []
   for (const raw of list) {
     if (!raw || typeof raw !== "object") continue
-    const r = raw as Record<string, unknown>
-    const email = normalEmail(r.recipient_email)
-    if (typeof r.id !== "string" || !r.id || !validEmail(email) || typeof r.granted_by_user_id !== "string" || !r.granted_by_user_id) continue
-    if (typeof r.opted_in_at !== "string" || !r.opted_in_at || (r.status !== "active" && r.status !== "revoked")) continue
+    const rawShare = raw as Record<string, unknown>
+    const email = normalEmail(rawShare.recipient_email)
+    if (typeof rawShare.id !== "string" || !rawShare.id || !validEmail(email) || typeof rawShare.granted_by_user_id !== "string" || !rawShare.granted_by_user_id) continue
+    if (typeof rawShare.opted_in_at !== "string" || !rawShare.opted_in_at || (rawShare.status !== "active" && rawShare.status !== "revoked")) continue
     out.push({
-      id: r.id, recipient_email: email,
-      report_types: Array.isArray(r.report_types) ? (r.report_types as unknown[]).map(String) : [],
-      scope_version: Number.isInteger(r.scope_version) ? (r.scope_version as number) : 1,
-      status: r.status, granted_by_user_id: r.granted_by_user_id, opted_in_at: r.opted_in_at,
-      recipient_confirmed_at: typeof r.recipient_confirmed_at === "string" ? r.recipient_confirmed_at : r.opted_in_at,
-      revoked_at: typeof r.revoked_at === "string" ? r.revoked_at : null,
-      revoked_by_user_id: typeof r.revoked_by_user_id === "string" ? r.revoked_by_user_id : null,
+      id: rawShare.id, recipient_email: email,
+      report_types: Array.isArray(rawShare.report_types) ? (rawShare.report_types as unknown[]).map(String) : [],
+      scope_version: Number.isInteger(rawShare.scope_version) ? (rawShare.scope_version as number) : 1,
+      status: rawShare.status, granted_by_user_id: rawShare.granted_by_user_id, opted_in_at: rawShare.opted_in_at,
+      recipient_confirmed_at: typeof rawShare.recipient_confirmed_at === "string" ? rawShare.recipient_confirmed_at : rawShare.opted_in_at,
+      revoked_at: typeof rawShare.revoked_at === "string" ? rawShare.revoked_at : null,
+      revoked_by_user_id: typeof rawShare.revoked_by_user_id === "string" ? rawShare.revoked_by_user_id : null,
     })
   }
   return out
@@ -2387,7 +2387,7 @@ export async function grantFinancialReportShare(input: {
     }
     const read = await readStatementShares(supabase, ctx.brokerageId)
     if (!read.ok) return { success: false, error: `${read.error} — nothing was shared.` }
-    const liveNow = read.shares.find((s) => s.status === "active" && s.recipient_email === email)
+    const liveNow = read.shares.find((share) => share.status === "active" && share.recipient_email === email)
     if (liveNow) return { success: false, error: `This address already has an active share (version ${liveNow.scope_version}) — revoke it first to change what it covers.` }
 
     const now = new Date().toISOString()
@@ -2410,7 +2410,7 @@ export async function grantFinancialReportShare(input: {
         const got: { refusal: string | null; share: StoredStatementShare | null } = { refusal: null, share: null }
         const w = await mergeBrokerageSettings(supabase, ctx.brokerageId, (current) => {
           const shares = statementSharesOf(current)
-          const live = shares.find((s) => s.status === "active" && s.recipient_email === email)
+          const live = shares.find((share) => share.status === "active" && share.recipient_email === email)
           if (live) { got.refusal = `This address already has an active share (version ${live.scope_version}) — revoke it first to change what it covers.`; got.share = null; return {} }
           const share: StoredStatementShare = {
             id: shareId, recipient_email: email, report_types: types,
@@ -2449,7 +2449,7 @@ export async function revokeFinancialReportShare(input: { ctx: FinancialActorCon
     const read = await readStatementShares(supabase, ctx.brokerageId)
     if (!read.ok) return { success: false, error: `${read.error} — nothing was changed.` }
     const NOT_FOUND = "No active share by that id in your brokerage — nothing was changed."
-    const target = read.shares.find((s) => s.id === input.grantId && s.status === "active")
+    const target = read.shares.find((share) => share.id === input.grantId && share.status === "active")
     if (!target) return { success: false, error: NOT_FOUND }
 
     const now = new Date().toISOString()
@@ -2470,9 +2470,9 @@ export async function revokeFinancialReportShare(input: { ctx: FinancialActorCon
         const got: { found: boolean } = { found: false }
         const w = await mergeBrokerageSettings(supabase, ctx.brokerageId, (current) => {
           const shares = statementSharesOf(current)
-          got.found = shares.some((s) => s.id === target.id && s.status === "active")
+          got.found = shares.some((share) => share.id === target.id && share.status === "active")
           if (!got.found) return {}
-          return { [FINANCIAL_STATEMENT_SHARES_KEY]: { shares: shares.map((s) => (s.id === target.id ? { ...s, status: "revoked", revoked_at: now, revoked_by_user_id: ctx.userId } : s)) } }
+          return { [FINANCIAL_STATEMENT_SHARES_KEY]: { shares: shares.map((share) => (share.id === target.id ? { ...share, status: "revoked", revoked_at: now, revoked_by_user_id: ctx.userId } : share)) } }
         }, { policy: { type: "user", userId: ctx.userId, reason: `statement share with ${target.recipient_email} revoked` } })
         if (!w.ok) return { ok: false, error: `The share was not revoked: ${w.error}` }
         if (!got.found) return { ok: false, error: NOT_FOUND }
@@ -2555,8 +2555,8 @@ export async function emailFinancialReport(
       if (!auth.ok) return { success: false, error: `${outside[0]} is outside your brokerage. ${auth.error} Nothing was sent.` }
       const read = await readStatementShares(supabase, ctx.brokerageId)
       if (!read.ok) return { success: false, error: `${read.error} — nothing was sent.` }
-      for (const s of read.shares) {
-        if (s.status === "active" && s.report_types.includes(reportType) && outside.includes(s.recipient_email)) shareFor.set(s.recipient_email, s)
+      for (const share of read.shares) {
+        if (share.status === "active" && share.report_types.includes(reportType) && outside.includes(share.recipient_email)) shareFor.set(share.recipient_email, share)
       }
       const ungranted = outside.filter((e) => !shareFor.has(e))
       if (ungranted.length > 0) {

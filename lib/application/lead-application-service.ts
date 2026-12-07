@@ -268,15 +268,19 @@ export async function serviceGetLead(agentId: string, brokerageId: string, id: s
  */
 export type LeadEnrichRequestOutcome =
   | { status: "queued" }
-  | { status: "already_queued" | "recently_enriched" }
+  | { status: "already_queued" | "recently_enriched" | "already_enriched" }
   | { status: "refused"; reason: string; error?: string }
 
-export async function serviceEnrichLead(_agentId: string | null, brokerageId: string, leadId: string): Promise<LeadEnrichRequestOutcome> {
+// WAVE 159 (lane 159T, R-06): `requestedByUserId` is the named seat that may re-buy a lead already purchased — passed
+// ONLY by enrichLead after its commerce-tier check and inside its ledger receipt. Null = the request is treated as
+// automatic and an already-bought lead is refused `already_enriched` (an honest "nothing to do", not a failure).
+export async function serviceEnrichLead(_agentId: string | null, brokerageId: string, leadId: string, requestedByUserId: string | null = null): Promise<LeadEnrichRequestOutcome> {
   const { queueLeadEnrichment } = await import("@/lib/enrichment/lead-enrichment-core")
-  const outcome = await queueLeadEnrichment({ leadId, brokerageId, triggerType: "manual_request" })
+  const outcome = await queueLeadEnrichment({ leadId, brokerageId, triggerType: "manual_request", requestedByUserId })
   revalidatePath("/leads")
   if (outcome.queued) return { status: "queued" }
   if (outcome.reason === "already_queued" || outcome.reason === "recently_enriched") return { status: outcome.reason }
+  if (outcome.reason === "already_enriched") return { status: "already_enriched" }
   return { status: "refused", reason: outcome.reason ?? "error", error: outcome.error }
 }
 
