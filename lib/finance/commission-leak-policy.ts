@@ -18,8 +18,11 @@
 // agent's OWN recorded history (median, OWN_HISTORY_MIN_DEALS or more) → otherwise NO figure, in
 // words (IMPACT_NOT_ESTIMATED). The revenue forecast (lib/financials/revenue-projection.ts
 // estimateGci) reads the first three rungs from here; the income engine's ranked actions and the
-// agent action queue read all of it. The only read here is loadOwnCommissionHistory, which takes
-// the caller's client and is pinned to the seat's agent AND tenant.
+// agent action queue read all of it. The reads here are loadOwnCommissionHistory and
+// loadOwnMailResponseRate; each takes the caller's client and is pinned to the seat's agent AND tenant.
+//
+// And the ONE estimator of what a mail send might bring back (follow-up 4): campaignReturn, at the foot
+// of this file — the same rung 4 × the agent's own RECORDED response rate, or no figure and the reason.
 
 import { PIPELINE_COLUMN_STATUSES } from "@/lib/transactions/transaction-status"
 
@@ -219,4 +222,179 @@ export function classifyCommissionLeak(input: CommissionLeakInput): CommissionLe
 
   const graceMs = COMMISSION_LEAK_GRACE_DAYS * 24 * 60 * 60 * 1000
   return input.now.getTime() - closed > graceMs ? "escalate" : "keep"
+}
+
+// ─── THE CAMPAIGN RETURN (wave 159, lane 159C follow-up 4): what a mail send might bring back ─────────────────────
+//
+// THE ONE ESTIMATOR of a send's return shown to an agent. Both of its inputs are RECORDED, and both are the agent's own:
+//   · what a response is counted at — rung 4 of the ladder above, the agent's OWN median recorded commission
+//     (loadOwnCommissionHistory; OWN_HISTORY_MIN_DEALS or more), said as "based on your N closed deals";
+//   · how many respond — the responses logged against pieces the agent actually mailed (loadOwnMailResponseRate;
+//     MAIL_RATE_MIN_PIECES or more).
+// Either one missing → NO revenue and NO return on cost, and the reason in plain English. The send cost is the caller's
+// (entered, or the print provider's quoted price); it is compared with, never produced here. Nobody records how many
+// responses become a closing, so the figure is "if each expected response closes" and the sentence says exactly that.
+// Proof: scripts/wave159-c-guard.ts (FU4).
+
+/** The fewest pieces an agent must have mailed before the responses recorded on them stand as a RATE. Below 100 pieces a
+ *  single response moves the rate by more than a whole percentage point — that is one person, not a rate. */
+export const MAIL_RATE_MIN_PIECES = 100
+/** How many of the agent's most recently created mailed campaigns the rate reads. */
+const MAIL_RATE_WINDOW = 100
+/** Responses are read a page at a time (a read returns at most this many rows); past the last page the count is refused. */
+const MAIL_RESPONSE_PAGE = 1000
+const MAIL_RESPONSE_PAGES = 20
+
+/** What is ON RECORD about the agent's own past mail: counts, never a rate nobody recorded. */
+export interface RecordedMailResponses {
+  /** direct_mail_responses rows logged against the campaigns counted. */
+  responses: number
+  /** Pieces actually mailed on those campaigns (the sum of direct_mail_campaigns.pieces_mailed). */
+  pieces: number
+  /** How many mailed campaigns the two counts come from. */
+  campaigns: number
+}
+
+const wholeCount = (v: unknown): number | null => (typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null)
+
+/**
+ * The agent's OWN recorded mail results: their campaigns in THIS tenant with pieces mailed, and the responses logged
+ * against exactly those campaigns. Agent and tenant come from the caller's session; either missing → null (fail closed).
+ * Rows are re-checked after each read, so a looser client can never let another agent's or tenant's mail in. Null also
+ * when a read is refused, when nothing has been mailed, or when the responses run past the last page (a count that
+ * cannot be finished is not a count).
+ */
+export async function loadOwnMailResponseRate(
+  db: { from(table: string): any },
+  seat: { agentId: string | null | undefined; brokerageId: string | null | undefined },
+): Promise<RecordedMailResponses | null> {
+  const { agentId, brokerageId } = seat
+  if (!agentId || !brokerageId) return null
+  const { data: sent, error } = await db
+    .from("direct_mail_campaigns")
+    .select("id, agent_id, brokerage_id, pieces_mailed, created_at")
+    .eq("agent_id", agentId)
+    .eq("brokerage_id", brokerageId)
+    .gt("pieces_mailed", 0)
+    .order("created_at", { ascending: false })
+    .limit(MAIL_RATE_WINDOW)
+  if (error || !Array.isArray(sent)) return null
+  const mine = (sent as Array<{ id: string; agent_id: string | null; brokerage_id: string | null; pieces_mailed: unknown }>)
+    .filter((c) => c.agent_id === agentId && c.brokerage_id === brokerageId && (wholeCount(c.pieces_mailed) ?? 0) > 0)
+  if (mine.length === 0) return null
+  const ids = new Set(mine.map((c) => c.id))
+  let responses = 0
+  for (let page = 0; ; page++) {
+    if (page === MAIL_RESPONSE_PAGES) return null
+    const { data: logged, error: refused } = await db
+      .from("direct_mail_responses")
+      .select("id, campaign_id, brokerage_id")
+      .eq("brokerage_id", brokerageId)
+      .in("campaign_id", [...ids])
+      .order("id", { ascending: true })
+      .range(page * MAIL_RESPONSE_PAGE, (page + 1) * MAIL_RESPONSE_PAGE - 1)
+    if (refused || !Array.isArray(logged)) return null
+    responses += (logged as Array<{ campaign_id: string | null; brokerage_id: string | null }>)
+      .filter((r) => r.brokerage_id === brokerageId && r.campaign_id != null && ids.has(r.campaign_id)).length
+    if (logged.length < MAIL_RESPONSE_PAGE) break
+  }
+  return { responses, pieces: mine.reduce((sum, c) => sum + (wholeCount(c.pieces_mailed) ?? 0), 0), campaigns: mine.length }
+}
+
+/** What the server reads for the seat and hands to the surface that shows a send's return (both the agent's own, or null). */
+export interface CampaignReturnBasis {
+  history: CommissionFigure | null
+  responseRate: RecordedMailResponses | null
+}
+
+/** The first words of every "no figure" answer about a send's return. */
+export const RETURN_NOT_ESTIMATED = "Return not estimated"
+/** Why, when the agent's own commission history cannot price a response. */
+export const RETURN_NO_COMMISSION = "no commission recorded"
+/** Why, when the agent's own past mail does not make a response rate. */
+export const RETURN_NO_RESPONSE_RATE = "no past response rate recorded"
+
+export interface CampaignReturn {
+  /** Projected revenue in dollars, or null = not estimated. Never 0 and never a made-up number. */
+  revenue: number | null
+  /** Return on the send cost in percent; null when there is no revenue figure or no send cost to compare it with. */
+  roiPercent: number | null
+  /** The agent's recorded rate as a fraction (responses ÷ pieces mailed); null when their past mail does not make one. */
+  responseRate: number | null
+  /** Whole responses this send expects at that rate; null when there is no rate or no piece count. */
+  expectedResponses: number | null
+  /** The sentence to print: the figure with BOTH of its bases, or RETURN_NOT_ESTIMATED and what is missing. */
+  words: string
+  /** One plain-English sentence per missing input, saying what it would take. Empty when there is a figure. */
+  why: string[]
+}
+
+const plural = (n: number, one: string, many: string) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`
+
+/** Where the rate came from, in plain English: "12 responses recorded on 1,000 pieces you mailed". */
+function mailRateBasisWords(r: RecordedMailResponses): string {
+  return `${plural(r.responses, "response", "responses")} recorded on ${plural(r.pieces, "piece", "pieces")} you mailed`
+}
+
+/**
+ * THE PROJECTION. revenue = (whole responses this send expects at the agent's recorded rate) × (the agent's own median
+ * recorded commission). A history under OWN_HISTORY_MIN_DEALS, or one that is not the agent's own, is refused by the
+ * ladder itself (impactFigure) even when handed in directly. No figure → revenue, roiPercent are null and `words` /
+ * `why` say what is missing; a recorded rate and the responses it expects are still returned (they are counts, not money).
+ */
+export function campaignReturn(input: {
+  /** How many pieces this send mails. */
+  pieces: unknown
+  /** Dollars the send costs — entered by the agent or quoted by the print provider. Only compared with. */
+  sendCost?: unknown
+  history: CommissionFigure | null | undefined
+  responseRate: RecordedMailResponses | null | undefined
+}): CampaignReturn {
+  const per = impactFigure(null, input.history)
+  const perResponse = per ? recordedCommission(per.amount) : null
+  const rec = input.responseRate
+  const responses = rec ? wholeCount(rec.responses) : null
+  const mailed = rec ? wholeCount(rec.pieces) : null
+  const why: string[] = []
+  const missing: string[] = []
+  if (!per || perResponse == null) {
+    missing.push(RETURN_NO_COMMISSION)
+    why.push(`It takes a commission recorded on at least ${OWN_HISTORY_MIN_DEALS} of your closed deals.`)
+  }
+  let rate: number | null = null
+  if (!rec || responses == null || mailed == null || mailed === 0) {
+    why.push(`A response rate needs at least ${MAIL_RATE_MIN_PIECES} pieces you mailed, with responses recorded on them.`)
+  } else if (mailed < MAIL_RATE_MIN_PIECES) {
+    why.push(`You have mailed ${plural(mailed, "piece", "pieces")}; a response rate needs at least ${MAIL_RATE_MIN_PIECES}.`)
+  } else if (responses === 0) {
+    why.push(`No responses are recorded on the ${plural(mailed, "piece", "pieces")} you mailed.`)
+  } else if (responses > mailed) {
+    why.push(`More responses than pieces mailed are on record (${responses.toLocaleString("en-US")} on ${mailed.toLocaleString("en-US")}), so they do not make a rate.`)
+  } else {
+    rate = responses / mailed
+  }
+  if (rate == null) missing.push(RETURN_NO_RESPONSE_RATE)
+  const pieces = wholeCount(typeof input.pieces === "string" && input.pieces.trim() !== "" ? Number(input.pieces) : input.pieces)
+  const expectedResponses = rate != null && pieces != null ? Math.round(pieces * rate) : null
+  const none = (words: string): CampaignReturn => ({ revenue: null, roiPercent: null, responseRate: rate, expectedResponses, words, why })
+  if (missing.length > 0) return none(`${RETURN_NOT_ESTIMATED} — ${missing.join(" and ")}`)
+  if (expectedResponses == null) {
+    why.push("How many pieces this send mails is not set.")
+    return none(`${RETURN_NOT_ESTIMATED} — no piece count for this send`)
+  }
+  if (expectedResponses === 0) {
+    why.push(`At your recorded rate (${mailRateBasisWords(rec!)}), ${plural(pieces!, "piece", "pieces")} expect less than one response.`)
+    return none(`${RETURN_NOT_ESTIMATED} — less than one response expected`)
+  }
+  const revenue = expectedResponses * perResponse!
+  const cost = recordedCommission(input.sendCost)
+  const each = expectedResponses === 1 ? "the 1 expected response closes" : `each of the ${expectedResponses.toLocaleString("en-US")} expected responses closes`
+  return {
+    revenue,
+    roiPercent: cost != null ? ((revenue - cost) / cost) * 100 : null,
+    responseRate: rate,
+    expectedResponses,
+    words: `About ${usdWords(revenue)} if ${each} — ${impactBasisWords(per!)} and ${mailRateBasisWords(rec!)}`,
+    why: [],
+  }
 }

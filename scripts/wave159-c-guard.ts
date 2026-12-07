@@ -39,6 +39,12 @@
  *       in words) is driven pure, through loadOwnCommissionHistory on the in-memory database (another agent's and another tenant's
  *       deals never feed it), through recommendActionsForAgent (the income engine) and composeAgentActionQueue (the action queue),
  *       through composeWeekInReviewScript; the surfaces read it through storedImpact; the sweep sees the money-literal shapes
+ *   FU4 (follow-up 4, 2026-12-07) A SEND'S RETURN IS BUILT FROM WHAT IS ON RECORD: the mail-campaign dialog's two invented tables
+ *       (an "average commission" and a response rate per audience segment) and its `?? 12000` fallback are gone. THE ONE estimator
+ *       (lib/finance/commission-leak-policy.ts campaignReturn — the agent's OWN median commission over 3+ closed deals × the whole
+ *       responses their OWN recorded mail results expect, or no figure and the reason in words) is driven pure, through
+ *       loadOwnMailResponseRate and loadOwnCommissionHistory on the in-memory database (another agent's and another tenant's
+ *       mail and deals never feed it), and the dialog, the page that reads for it, the tombstone and the sweep are read from source
  *
  * RED AT BASE: W159C_ROOT=<base tree> runs the same checks against the pre-wave tree.
  * Writes nothing (no file output at all). BLIND SPOTS: printed at the end.
@@ -600,6 +606,7 @@ async function main() {
 
   await followUp2()
   await followUp3()
+  await followUp4()
 
   console.log("\n──────────────────────────────────────────────────")
   if (fails.length) { console.log("FAILURES:"); for (const f of fails) console.log(`  - ${f}`) }
@@ -645,8 +652,9 @@ BLIND SPOTS (stated, not hidden):
     "|| / ??" fallback of a commission / GCI read, assigned to a *gci* / *impact* / *commission* key or name, or dividing /
     multiplying a gap / gci / commission / listings figure. It does NOT see a 3-digit dollar figure (500), a figure held in a
     variable with another name (const AVG = 8000; x * AVG), a figure on the line after the read, or a literal in a JSON / SQL file.
-    Millisecond constants (86_400_000, 3_600_000, 60_000, 24_000, 1_000) are excluded by value. Three hits are OPEN (the mail
-    campaign ROI preview's invented averages; the lifetime-value scorer's assumed $8,500 per referral) — listed above, queued.
+    Millisecond constants (86_400_000, 3_600_000, 60_000, 24_000, 1_000) are excluded by value. Every hit still OPEN is printed
+    above with its reason (FU4 closed the two on the mail-campaign dialog; the lifetime-value scorer's assumed $8,500 per referral
+    stands, queued).
   · FU3: recommendActionsForAgent and composeAgentActionQueue run on the in-memory database, which does not model RLS or project
     the income-gap row's contacts embed (so a contact name is not judged here). The composer reads the clock for ages and the
     seven-day NPV window (it takes no asOf): its fixture's touchpoint is due 2000-01-01, and only clock-free values (dollars, notes,
@@ -654,6 +662,18 @@ BLIND SPOTS (stated, not hidden):
     (the queue card, the voice briefing and income answer, the weekly e-mail, the income-truth page, the week-in-review proposal)
     are read from stripped SOURCE, not rendered; composeWeekInReviewScript is driven. The commission plan rows
     (agent_commission_profiles) carry a SPLIT of the commission, not a rate on the price, so they are not a rung of the ladder.
+  · FU4: campaignReturn and both loaders are DRIVEN; the dialog (a client component), the dashboard that passes the basis down
+    and the page that reads it are read from stripped SOURCE, not rendered — and the page's read runs on the SESSION client, so
+    what row-level security lets an agent read of their own deals and mail is not judged here (the in-memory database admits
+    every row; a refused read is driven and gives "not estimated", never a figure). The figure is "if each expected response
+    closes": NOBODY RECORDS how many responses become a closing, so that is said in the sentence, not measured. The rate is ONE
+    rate across every piece type and audience the agent has mailed (no per-segment rate — the invented one was per segment); a
+    response is a row in direct_mail_responses, so one person scanning twice is two. The minimum of 100 pieces mailed is a policy
+    constant (MAIL_RATE_MIN_PIECES), asserted by name, not derived from data. The tenant's rate is NOT used as a fallback.
+    NOT CLOSED HERE: the dialog still calls app/actions/ai-direct-mail.ts aiPredictCampaignROI for its "AI response forecast" and
+    shows that model's response-rate and lead GUESSES, labelled as guesses; the model's GCI, ROI and cost are no longer held or
+    shown, but the action still computes them from a $500,000 home value the dialog hard-codes. The source check below sees the
+    names estimatedGCI / roi / costs in the dialog's code; it does not see a model figure that arrives under another name.
 `)
   process.exit(failed === 0 ? 0 : 1)
 }
@@ -767,8 +787,9 @@ const SWEEP_REVIEWED: Array<{ file: string; match: string; n: number; verdict: "
   // (FU3 closed the two OPEN hits that stood here on 2026-12-07 — lib/agent-action-queue/composer.ts and
   //  lib/income-engine/action-recommender.ts "* 0.025"; both files are now in FIXED and must not match at all.)
   // ── FU3 money-literal shapes (2026-12-07), reviewed one by one ──
-  { file: "app/dashboard/campaigns/mail/components/create-campaign-dialog.tsx", match: "fallback ?? 12000", n: 1, verdict: "OPEN", why: "the mail-campaign ROI preview's average commission per audience segment (AVG_COMMISSION_BY_SEGMENT, invented averages) falling back to $12,000 — agent-facing; a projection screen, not this lane's two files; reported and queued" },
-  { file: "app/dashboard/campaigns/mail/components/create-campaign-dialog.tsx", match: "named avgCommission 12000", n: 1, verdict: "OPEN", why: "the same line read by the named shape — one figure, two shapes" },
+  // (FU4 closed the two OPEN hits that stood here on 2026-12-07 — app/dashboard/campaigns/mail/components/create-campaign-dialog.tsx
+  //  "fallback ?? 12000" and "named avgCommission 12000", one figure read by two shapes: the mail-campaign ROI preview's invented
+  //  average commission per audience segment. The file is now in FIXED and must not match at all.)
   { file: "lib/lifetime-customer-npv/scorer.ts", match: "named FALLBACK_AVG_REFERRAL_GCI 8500", n: 1, verdict: "OPEN", why: "the lifetime-value scorer prices every referral at an assumed $8,500 (no caller passes the agent's own figure); FU3 stopped using those dollars as an action's impact in the income engine and the action queue, but the scorer still writes npv_dollars and the gap's sphere slice from it — reported and queued" },
   { file: "app/dashboard/financials/components/planning/business-planning-panel.tsx", match: "perdeal / 10000", n: 1, verdict: "legitimate", why: "rounds a suggested annual target (the agent's own YTD GCI × 1.2) up to the next $10,000 in an editable field — a rounding step on their own figure, not an assumed commission" },
   { file: "lib/income-engine/gap-analyzer.ts", match: "perdeal * 10000", n: 1, verdict: "legitimate", why: "gap as a percent to two decimals (× 10000 ÷ 100), not money" },
@@ -878,8 +899,8 @@ async function followUp2() {
   const mctl = sweepHits(MONEY_CONTROL)
   const wantMoney: Array<[number, string]> = [[1, "fallback || 800_000"], [2, "named estimated_gci_impact_cents 350_000"], [3, "perdeal / 8000"], [4, "perdeal * 800_000"]]
   check("FU3 sweep POSITIVE CONTROL: each money-literal shape is seen on its own line with its canonical key (|| 800_000 beside a commission read; 350_000 assigned to a gci/impact key; gap ÷ 8000; listings × 800_000) — and the comment, the string, a millisecond day and a ×100 percent are missed", mctl.length === 4 && wantMoney.every(([l, k]) => mctl.some((h) => h.line === l && h.match === k)), mctl)
-  const FIXED = ["app/actions/source-analytics.ts", "lib/kernel/reporting.ts", "lib/financials/revenue-projection.ts", "lib/agent-action-queue/composer.ts", "lib/income-engine/action-recommender.ts", "lib/finance/commission-leak-policy.ts"]
-  check("the five fixed folds, the forecast, the action queue, the income engine and the ladder no longer match ANY shape — rate or money literal (stripped source)", FIXED.every((f) => existsSync(join(ROOT, f)) && sweepHits(raw(f)).length === 0), FIXED.map((f) => [f, sweepHits(raw(f))]))
+  const FIXED = ["app/actions/source-analytics.ts", "lib/kernel/reporting.ts", "lib/financials/revenue-projection.ts", "lib/agent-action-queue/composer.ts", "lib/income-engine/action-recommender.ts", "lib/finance/commission-leak-policy.ts", "app/dashboard/campaigns/mail/components/create-campaign-dialog.tsx"]
+  check("the five fixed folds, the forecast, the action queue, the income engine, the ladder and the mail-campaign dialog no longer match ANY shape — rate or money literal (stripped source)", FIXED.every((f) => existsSync(join(ROOT, f)) && sweepHits(raw(f)).length === 0), FIXED.map((f) => [f, sweepHits(raw(f))]))
   const counted = new Map<string, number>()
   for (const h of found) counted.set(`${h.file}|${h.match}`, (counted.get(`${h.file}|${h.match}`) ?? 0) + 1)
   const unreviewed = found.filter((h) => { const r = SWEEP_REVIEWED.find((x) => x.file === h.file && x.match === h.match); return !r || (counted.get(`${h.file}|${h.match}`) ?? 0) > r.n })
@@ -1114,6 +1135,157 @@ async function followUp3() {
   for (const r of ["app", "lib"]) if (existsSync(join(ROOT, r))) walk3(r)
   check(`no file under app/ or lib/ divides the stored impact cents into dollars itself (every reader goes through storedImpact) — ${direct.length} found`, direct.length === 0, direct)
   check("…POSITIVE CONTROL: that finder sees the retired composer read and misses it in a comment or a string", DIRECT.test(blankStrings("const d = Math.round(Number(r.estimated_gci_impact_cents ?? 0) / 100)")) && !DIRECT.test(blankStrings("// Number(r.estimated_gci_impact_cents ?? 0) / 100\nconst s = \"impactCents / 100\"\n")))
+}
+
+// ═══ FU4 — follow-up 4 (2026-12-07): A SEND'S RETURN IS BUILT FROM WHAT IS ON RECORD ═══════════════════════════════════════════════
+// The mail-campaign dialog (app/dashboard/campaigns/mail/components/create-campaign-dialog.tsx) priced its ROI preview from two
+// hard-coded tables — an "average commission" per audience segment ($10,000 to $18,000, `?? 12000` behind it) and a response rate
+// per segment (0.8 % to 3.5 %) — and printed responses × that average as "projected revenue". It now reads THE ONE estimator,
+// campaignReturn. Driven here: the estimator pure (every figure below is derived by hand beside its check), the recorded mail
+// results on the in-memory database, both loaders into the estimator end to end, and the surfaces from stripped source.
+const F4 = { a: randomUUID(), b: randomUUID(), unmailed: randomUUID(), noCount: randomUUID(), otherAgent: randomUUID(), otherTenant: randomUUID() }
+/** The agent's two mailed campaigns (600 + 400 pieces) with `own` responses split across them, and the NOISE that must never
+ *  feed their rate: a campaign of theirs that never mailed (3 responses on it), one with no piece count, another agent's campaign
+ *  in the same tenant (5,000 pieces, 400 responses), the same agent id's campaign in another tenant (2,000 pieces, 300
+ *  responses), and 2 responses filed under another tenant against the agent's own campaign. */
+function f4Mail(own: number, piecesA = 600, piecesB = 400): Record<string, any[]> {
+  const camp = (id: string, agent: string, brokerage: string, pieces: number | null, day: number) => ({ id, agent_id: agent, brokerage_id: brokerage, pieces_mailed: pieces, status: pieces ? "mailed" : "planning", campaign_name: `Fixture ${id.slice(0, 4)}`, created_at: `2026-11-${String(10 + day).padStart(2, "0")}T12:00:00.000Z` })
+  const resp = (campaign: string, brokerage: string, n: number) => Array.from({ length: n }, () => ({ id: randomUUID(), campaign_id: campaign, brokerage_id: brokerage, response_type: "qr_scan", created_at: "2026-11-25T12:00:00.000Z" }))
+  const onA = Math.ceil(own / 2)
+  return {
+    direct_mail_campaigns: [camp(F4.a, F3_AGENT, SESSION_B, piecesA, 1), camp(F4.b, F3_AGENT, SESSION_B, piecesB, 2), camp(F4.unmailed, F3_AGENT, SESSION_B, 0, 3), camp(F4.noCount, F3_AGENT, SESSION_B, null, 4), camp(F4.otherAgent, F3_OTHER_AGENT, SESSION_B, 5000, 5), camp(F4.otherTenant, F3_AGENT, F3_OTHER_B, 2000, 6)],
+    direct_mail_responses: [...resp(F4.a, SESSION_B, onA), ...resp(F4.b, SESSION_B, own - onA), ...resp(F4.unmailed, SESSION_B, 3), ...resp(F4.otherAgent, SESSION_B, 400), ...resp(F4.otherTenant, F3_OTHER_B, 300), ...resp(F4.a, F3_OTHER_B, 2)],
+  }
+}
+
+async function followUp4() {
+  section("FU4 — a send's return is built from what is on record: the ONE estimator, the recorded mail results, the dialog")
+  const CLP = await tryLoad("lib/finance/commission-leak-policy.ts")
+  const has = typeof CLP.campaignReturn === "function" && typeof CLP.loadOwnMailResponseRate === "function" && typeof CLP.loadOwnCommissionHistory === "function"
+  check("THE ONE ESTIMATOR of a send's return exists beside the ladder it reads (lib/finance/commission-leak-policy.ts campaignReturn, loadOwnMailResponseRate)", has)
+  // The words are pinned here as the agent-facing sentences (not read from the module), like FU3's.
+  const NO_COMMISSION = "Return not estimated — no commission recorded"
+  const NO_RATE = "Return not estimated — no past response rate recorded"
+  check("the words for no figure are plain English, carry no number, and are built from the module's constants", has && `${CLP.RETURN_NOT_ESTIMATED} — ${CLP.RETURN_NO_COMMISSION}` === NO_COMMISSION && `${CLP.RETURN_NOT_ESTIMATED} — ${CLP.RETURN_NO_RESPONSE_RATE}` === NO_RATE && !/\d/.test(NO_COMMISSION + NO_RATE))
+  check("the fewest pieces mailed before recorded responses stand as a rate is named and is 100 (below it one response is more than a whole point)", CLP.MAIL_RATE_MIN_PIECES === 100)
+
+  const DIALOG = "app/dashboard/campaigns/mail/components/create-campaign-dialog.tsx", PAGE = "app/dashboard/campaigns/mail/page.tsx", DASH = "app/dashboard/campaigns/mail/mail-dashboard.tsx"
+  if (has) {
+    const cr = (input: Record<string, unknown>) => attempt(() => CLP.campaignReturn(input)) as any
+    const H3 = { amount: 6000, basis: "own_history", deals: 3 }   // the median of $4,000 / $6,000 / $9,000
+    const H4 = { amount: 7000, basis: "own_history", deals: 4 }   // the middle two of $4,000 / $6,000 / $8,000 / $10,000
+    const R = { responses: 12, pieces: 1000, campaigns: 2 }       // 12 ÷ 1,000 = 1.2 %
+    const SEND = { pieces: 500, sendCost: 395 }                   // 500 pieces × $0.79
+    const noMoney = (r: any) => ok(r) && r.revenue === null && r.roiPercent === null && !/\$\s?\d/.test(`${r.words} ${(r.why ?? []).join(" ")}`)
+
+    // ── the projection, pure ──
+    // 500 × 1.2 % = 6 responses; 6 × $6,000 = $36,000; (36,000 − 395) ÷ 395 = 90.1392… → 9,013.92 %.
+    const p3 = cr({ ...SEND, history: H3, responseRate: R })
+    check("HISTORY ≥ 3 — POSITIVE: 500 pieces at the recorded 1.2 % expect 6 responses; 6 × the agent's own $6,000 median = $36,000, and the return on the $395.00 send cost is 9,013.92 %", ok(p3) && sameCents(p3.revenue, 36000) && p3.expectedResponses === 6 && sameCents(p3.responseRate * 100, 1.2) && sameCents(p3.roiPercent, 9013.92) && p3.why.length === 0, p3)
+    check("…and the sentence says BOTH bases and what the figure assumes: 'based on your 3 closed deals', the recorded responses, and 'if each … closes'", ok(p3) && p3.words === "About $36,000 if each of the 6 expected responses closes — based on your 3 closed deals and 12 responses recorded on 1,000 pieces you mailed", p3?.words)
+    // The count in the label is the history's own: 4 deals at a $7,000 median → 6 × 7,000 = $42,000; 1,000 pieces → 12 × 6,000 = $72,000.
+    const p4 = cr({ ...SEND, history: H4, responseRate: R }), pBig = cr({ pieces: 1000, sendCost: 790, history: H3, responseRate: R })
+    check("…POSITIVE CONTROL: the figure MOVES with what is on record — a 4-deal $7,000 median gives $42,000 'based on your 4 closed deals'; 1,000 pieces give 12 responses and $72,000", ok(p4) && sameCents(p4.revenue, 42000) && /based on your 4 closed deals/.test(p4.words) && ok(pBig) && pBig.expectedResponses === 12 && sameCents(pBig.revenue, 72000), { p4, pBig })
+    // One response: 100 pieces × 1.2 % = 1.2 → 1; 1 × $6,000 = $6,000. One recorded response on 100 pieces: 500 × 1 % = 5.
+    const pOne = cr({ pieces: 100, sendCost: 79, history: H3, responseRate: R }), pSingular = cr({ ...SEND, history: H3, responseRate: { responses: 1, pieces: 100, campaigns: 1 } })
+    check("…singulars are said as singulars: 'the 1 expected response closes', '1 response recorded on 100 pieces'", ok(pOne) && sameCents(pOne.revenue, 6000) && /if the 1 expected response closes — /.test(pOne.words) && ok(pSingular) && sameCents(pSingular.revenue, 30000) && /and 1 response recorded on 100 pieces you mailed$/.test(pSingular.words), { pOne: pOne?.words, pSingular: pSingular?.words })
+
+    const noH = cr({ ...SEND, history: null, responseRate: R })
+    check("NONE — NEGATIVE (red at base): no commission history → NO revenue and NO return on cost, and the words 'Return not estimated — no commission recorded' with what it takes", noMoney(noH) && noH.words === NO_COMMISSION && noH.why.length === 1 && noH.why[0] === "It takes a commission recorded on at least 3 of your closed deals.", noH)
+    // What the deleted tables would have printed for this send (homeowners: 500 × 1.2 % = 6 × $15,000 = $90,000; the fallback $12,000).
+    const noHText = JSON.stringify(noH)
+    check("…and none of the deleted tables' figures is anywhere in that answer ($90,000 for this send, the $15,000 average, the $12,000 fallback)", ok(noH) && figureFinderControl() && !["90000", "90,000", "15000", "15,000", "12000", "12,000"].some((f) => mentionsFigure(noHText, f)), noHText)
+    check("…the recorded rate and the responses it expects are still returned — they are counts, not money (1.2 %, 6 responses)", ok(noH) && sameCents(noH.responseRate * 100, 1.2) && noH.expectedResponses === 6, noH)
+    check("…POSITIVE CONTROL: the SAME send with the 3-deal history IS priced, so the negative is the missing history and not a dead function", ok(p3) && p3.revenue === 36000 && ok(noH) && noH.revenue === null)
+    const forged2 = cr({ ...SEND, history: { amount: 6000, basis: "own_history", deals: 2 }, responseRate: R })
+    const notOwn = cr({ ...SEND, history: { amount: 6000, basis: "recorded" }, responseRate: R })
+    const badAmount = cr({ ...SEND, history: { amount: 0, basis: "own_history", deals: 3 }, responseRate: R })
+    check("NONE — a history under 3 deals, a figure that is not the agent's own history, or a history at $0 is refused even when handed in directly (no forged median)", [forged2, notOwn, badAmount].every((r) => noMoney(r) && r.words === NO_COMMISSION), { forged2, notOwn, badAmount })
+
+    const noR = cr({ ...SEND, history: H3, responseRate: null })
+    check("NO RATE — NEGATIVE: a 3-deal history with no recorded mail results → no figure and 'Return not estimated — no past response rate recorded'", noMoney(noR) && noR.words === NO_RATE && noR.responseRate === null && noR.expectedResponses === null && noR.why.length === 1 && noR.why[0] === "A response rate needs at least 100 pieces you mailed, with responses recorded on them.", noR)
+    const few = cr({ ...SEND, history: H3, responseRate: { responses: 2, pieces: 40, campaigns: 1 } })
+    const zero = cr({ ...SEND, history: H3, responseRate: { responses: 0, pieces: 5000, campaigns: 3 } })
+    const over = cr({ ...SEND, history: H3, responseRate: { responses: 130, pieces: 120, campaigns: 1 } })
+    check("NO RATE — 2 responses on 40 pieces is too few pieces (a 5 % 'rate' from 40 pieces prices nothing); 0 responses on 5,000 is not a 0 % rate and never $0; more responses than pieces is refused — each says why", [few, zero, over].every((r) => noMoney(r) && r.words === NO_RATE && r.responseRate === null) && few.why[0] === "You have mailed 40 pieces; a response rate needs at least 100." && zero.why[0] === "No responses are recorded on the 5,000 pieces you mailed." && /^More responses than pieces mailed are on record \(130 on 120\)/.test(over.why[0]), { few, zero, over })
+    const neither = cr({ ...SEND, history: null, responseRate: null })
+    check("NEITHER — both are missing → both are named, commission first, and each has its own sentence", noMoney(neither) && neither.words === "Return not estimated — no commission recorded and no past response rate recorded" && neither.why.length === 2, neither)
+    // 12 on 20,000 = 0.06 %; 500 × 0.06 % = 0.3 → 0 responses.
+    const under = cr({ ...SEND, history: H3, responseRate: { responses: 12, pieces: 20000, campaigns: 4 } })
+    check("UNDER ONE — a recorded rate that expects less than one response from this send is no figure ('less than one response expected'), never a $0 revenue or a −100 % return", noMoney(under) && under.words === "Return not estimated — less than one response expected" && under.expectedResponses === 0 && /500 pieces expect less than one response\.$/.test(under.why[0] ?? ""), under)
+    const noCost = cr({ pieces: 500, history: H3, responseRate: R }), zeroCost = cr({ pieces: 500, sendCost: 0, history: H3, responseRate: R })
+    check("NO SEND COST — the revenue stands ($36,000) and the return on cost is absent (nothing to compare with), never ÷ 0", [noCost, zeroCost].every((r) => ok(r) && sameCents(r.revenue, 36000) && r.roiPercent === null), { noCost, zeroCost })
+    const noPieces = cr({ sendCost: 395, history: H3, responseRate: R })
+    check("NO PIECE COUNT — a send with no quantity is not priced", noMoney(noPieces) && noPieces.words === "Return not estimated — no piece count for this send", noPieces)
+
+    // ── the recorded mail results, on the in-memory database ──
+    const rateOf = (world: Record<string, any[]>, seat: { agentId: string | null; brokerageId: string | null }, opts: Record<string, unknown> = {}) => CLP.loadOwnMailResponseRate(memSupabase(world, { uuidIds: true, ...opts }) as any, seat)
+    const SEAT = { agentId: F3_AGENT, brokerageId: SESSION_B }
+    const is = (r: any, responses: number, pieces: number, campaigns: number) => !!r && r.responses === responses && r.pieces === pieces && r.campaigns === campaigns
+    const r12 = await rateOf(f4Mail(12), SEAT)
+    check("mail results POSITIVE: the agent's two mailed campaigns (600 + 400 pieces) with 12 responses → 12 on 1,000 over 2 campaigns", is(r12, 12, 1000, 2), r12)
+    check("mail results NEGATIVE — none of the noise is in it: their never-mailed campaign's 3 responses, the campaign with no piece count, another agent's 400 on 5,000 in the SAME tenant, the same agent id's 300 on 2,000 in ANOTHER tenant, and 2 responses filed under another tenant against their own campaign", is(r12, 12, 1000, 2) && r12.responses !== 12 + 3 && r12.responses !== 12 + 2 && r12.pieces !== 6000 && r12.pieces !== 3000, r12)
+    const rOther = await rateOf(f4Mail(12), { agentId: F3_OTHER_AGENT, brokerageId: SESSION_B }), rOtherTenant = await rateOf(f4Mail(12), { agentId: F3_AGENT, brokerageId: F3_OTHER_B })
+    check("…POSITIVE CONTROL: the noise IS readable — pinned to the other agent it is their 400 on 5,000; pinned to the other tenant it is 300 on 2,000 (so the negative is the pin, not an unreadable fixture)", is(rOther, 400, 5000, 1) && is(rOtherTenant, 300, 2000, 1), { rOther, rOtherTenant })
+    check("…FAIL CLOSED: no agent or no tenant on the seat → no mail results read at all", (await rateOf(f4Mail(12), { agentId: null, brokerageId: SESSION_B })) === null && (await rateOf(f4Mail(12), { agentId: F3_AGENT, brokerageId: null })) === null)
+    const all = f4Mail(12)
+    const looseRows = (rows: any[]) => { const b: any = { select: () => b, eq: () => b, gt: () => b, in: () => b, order: () => b, limit: () => b, range: (from: number) => { b.rows = from === 0 ? rows : []; return b }, rows, then: (res: any, rej: any) => Promise.resolve({ data: b.rows, error: null }).then(res, rej) }; return b }
+    const loose = { from: (t: string) => looseRows(all[t] ?? []) }
+    check("…a LOOSER client that ignores every filter still cannot let another agent's or tenant's mail in (the rows are re-checked after each read)", is(await CLP.loadOwnMailResponseRate(loose, SEAT), 12, 1000, 2))
+    const refused = await rateOf(f4Mail(12), SEAT, { refuse: { direct_mail_responses: "permission denied for table direct_mail_responses" } })
+    const refusedCampaigns = await rateOf(f4Mail(12), SEAT, { refuse: { direct_mail_campaigns: "permission denied for table direct_mail_campaigns" } })
+    check("…a REFUSED read is no result (null) — never '0 responses on 1,000 pieces', which would read as a recorded fact", refused === null && refusedCampaigns === null, { refused, refusedCampaigns })
+    const unmailedOnly = f4Mail(0); unmailedOnly.direct_mail_campaigns = unmailedOnly.direct_mail_campaigns.filter((c) => c.id !== F4.a && c.id !== F4.b)
+    check("…nothing mailed yet → no result (their unmailed campaign's 3 responses do not make a rate)", (await rateOf(unmailedOnly, SEAT)) === null)
+    // 1,500 responses on 3,000 + 400 pieces: more than one read returns (a page is 1,000 rows), so the count must cross the page.
+    const r1500 = await rateOf(f4Mail(1500, 3000, 400), SEAT)
+    check("…a count LARGER THAN ONE PAGE is finished, not cut at the first 1,000 rows: 1,500 responses on 3,400 pieces", is(r1500, 1500, 3400, 2), r1500)
+
+    // ── both loaders into the estimator, end to end ──
+    const endToEnd = async (own: number[], responses: number) => {
+      const db = f3World(own, f4Mail(responses))
+      const [history, responseRate] = await Promise.all([CLP.loadOwnCommissionHistory(db, SEAT), CLP.loadOwnMailResponseRate(db, SEAT)])
+      return { history, responseRate, out: cr({ ...SEND, history, responseRate }) }
+    }
+    const e3 = await endToEnd([4000, 6000, 9000], 12), e2 = await endToEnd([4000, 6000], 12), e3none = await endToEnd([4000, 6000, 9000], 0)
+    check("END TO END — HISTORY ≥ 3: three own closed deals and 12 responses on 1,000 own pieces → $36,000, 'based on your 3 closed deals'", ok(e3.out) && sameCents(e3.out.revenue, 36000) && /based on your 3 closed deals and 12 responses recorded on 1,000 pieces you mailed$/.test(e3.out.words), e3)
+    check("END TO END — NONE: two own closed deals → no figure and the words — although another agent in the SAME tenant has 5 closed deals at $100,000 and 400 responses on 5,000 pieces, and the same agent id has 3 deals at $50,000 in ANOTHER tenant", e2.history === null && noMoney(e2.out) && e2.out.words === NO_COMMISSION && !/100,000|50,000/.test(JSON.stringify(e2.out)), e2)
+    check("END TO END — NO RESPONSES: three own closed deals but no response recorded on the 1,000 pieces → no figure, and the count is said", is(e3none.responseRate, 0, 1000, 2) && noMoney(e3none.out) && e3none.out.words === NO_RATE && e3none.out.why[0] === "No responses are recorded on the 1,000 pieces you mailed.", e3none)
+  }
+
+  // ── the surfaces (stripped source) ──
+  const dlg = code(DIALOG), dlgRaw = raw(DIALOG)
+  // The retired shapes: the two tables, their fallbacks, the arithmetic, and the model-authored money the AI panel printed.
+  const RETIRED: Array<[string, RegExp]> = [
+    ["the average-commission table", /\bAVG_COMMISSION_BY_SEGMENT\b/], ["the response-rate table", /\bEST_RESPONSE_RATE_BY_SEGMENT\b/],
+    ["the $12,000 fallback", /\?\?\s*12_?000\b/], ["the 1 % fallback", /\?\?\s*0?\.01\b/], ["responses × an average", /\bprojectedRevenue\b|\bestimatedResponses\s*\*\s*avgCommission\b/],
+    ["a model-authored GCI", /\bestimatedGCI\b/], ["a model-authored ROI", /\broiPrediction\b|\bprediction\.roi\b|\.roi\s*[.>)]/], ["a cost nobody entered", /\bcosts\.total\b|\bprediction\.costs\b|\bcosts:\s*result\.costs\b/],
+  ]
+  // The lines this lane deleted, verbatim, as the specimen; then the same names inside a tombstone comment.
+  const SPECIMEN = [
+    "const AVG_COMMISSION_BY_SEGMENT: Record<AudienceSegment, number> = { homeowners: 15000 }",
+    "const EST_RESPONSE_RATE_BY_SEGMENT: Record<AudienceSegment, number> = { homeowners: 0.012 }",
+    "const avgCommission = AVG_COMMISSION_BY_SEGMENT[formData.audienceSegment] ?? 12000",
+    "const responseRate = EST_RESPONSE_RATE_BY_SEGMENT[formData.audienceSegment] ?? 0.01",
+    "const projectedRevenue = estimatedResponses * avgCommission",
+    "Est. GCI: ${roiPrediction.estimatedGCI?.toLocaleString()}",
+    "{roiPrediction.roi > 0 ? \"+\" : \"\"}{roiPrediction.roi.toFixed(0)}%",
+    "Total cost: ${roiPrediction.costs.total.toFixed(2)}; setRoiPrediction({ ...result.prediction, costs: result.costs })",
+  ].join("\n")
+  const TOMB = "// TOMBSTONE: AVG_COMMISSION_BY_SEGMENT ?? 12000, EST_RESPONSE_RATE_BY_SEGMENT ?? 0.01, projectedRevenue, estimatedGCI, roiPrediction.roi, costs.total\nconst x = 1\n"
+  check(`…POSITIVE CONTROL: the finder sees all ${RETIRED.length} retired shapes in the deleted lines, and none of them inside a tombstone comment`, RETIRED.every(([, re]) => re.test(stripComments(SPECIMEN))) && RETIRED.every(([, re]) => !re.test(stripComments(TOMB))), RETIRED.filter(([, re]) => !re.test(stripComments(SPECIMEN))).map(([n]) => n))
+  const stillThere = RETIRED.filter(([, re]) => re.test(dlg)).map(([n]) => n)
+  check(`the dialog's code holds none of them (red at base): no invented table, no fallback, no responses × an average, and no model-authored GCI, ROI or cost — ${stillThere.length} found`, dlg.length > 0 && stillThere.length === 0, stillThere)
+  check("the dialog builds its return from THE ONE estimator, fed only by the basis it is handed (campaignReturn({ … history: returnBasis…, responseRate: returnBasis… })), and prints the estimator's own words and reasons", /import\s*\{[^}]*\bcampaignReturn\b[^}]*\}\s*from\s*"@\/lib\/finance\/commission-leak-policy"/.test(dlg) && /campaignReturn\(\{[^}]*\bhistory:\s*returnBasis\b[^}]*\bresponseRate:\s*returnBasis\b[^}]*\}\)/.test(dlg) && /\{projection\.words\}/.test(dlg) && /projection\.why\.map\(/.test(dlg))
+  check("the dialog prints revenue and return on cost ONLY from the estimator's figures, each behind a null test (projection.revenue !== null, projection.roiPercent !== null)", /projection\.revenue\s*!==\s*null/.test(dlg) && /projection\.roiPercent\s*!==\s*null\s*&&/.test(dlg))
+  check("the dialog (a client component) does not read the history itself — no loader call and no deals or mail-results query in it", !/\bloadOwn(?:CommissionHistory|MailResponseRate)\s*\(/.test(dlg) && !/\.from\(\s*["'`](?:transactions|direct_mail_campaigns|direct_mail_responses)["'`]\s*\)/.test(dlg))
+  check("…POSITIVE CONTROL: that finder sees a client-side read and misses one named only in a comment", /\.from\(\s*["'`](?:transactions|direct_mail_campaigns|direct_mail_responses)["'`]\s*\)/.test(stripComments(`const q = supabase.from("transactions").select("commission_amount")`)) && !/\.from\(\s*["'`](?:transactions|direct_mail_campaigns|direct_mail_responses)["'`]\s*\)/.test(stripComments(`// supabase.from("transactions")\nconst x = 1\n`)))
+  const pg = code(PAGE), dash = code(DASH)
+  check("the page reads BOTH halves on the server through the two loaders, for a seat whose agent and tenant are the SESSION's (ctx.agentId, ctx.brokerageId), on the server client", /from\s*"@\/lib\/supabase\/server"/.test(pg) && /const\s+brokerageId\s*=\s*ctx\.brokerageId\b/.test(pg) && /const\s+seat\s*=\s*\{\s*agentId:\s*ctx\.agentId\s*,\s*brokerageId\s*\}/.test(pg) && /loadOwnCommissionHistory\(\s*supabase\s*,\s*seat\s*\)/.test(pg) && /loadOwnMailResponseRate\(\s*supabase\s*,\s*seat\s*\)/.test(pg) && !/\bsearchParams\b|\bparams\b/.test(pg))
+  check("…and hands the result down as returnBasis: page → dashboard → dialog", /<MailDashboard\b[^>]*\breturnBasis=\{returnBasis\}/.test(pg) && /<CreateCampaignDialog\b[^>]*\breturnBasis=\{returnBasis\}/.test(dash))
+  const stone = /TOMBSTONE[\s\S]{0,400}AVG_COMMISSION_BY_SEGMENT[\s\S]{0,400}EST_RESPONSE_RATE_BY_SEGMENT[\s\S]{0,1400}SURVIVOR: campaignReturn at lib\/finance\/commission-leak-policy\.ts:(\d+)/.exec(dlgRaw)
+  const survivorLine = stone ? (raw("lib/finance/commission-leak-policy.ts").split("\n")[Number(stone[1]) - 1] ?? "") : ""
+  check("the deleted tables' TOMBSTONE names the survivor at file:line, and that line IS the estimator's declaration (derived, not pinned)", !!stone && /^export function campaignReturn\s*\(/.test(survivorLine), { line: stone?.[1], text: survivorLine.slice(0, 80) })
 }
 
 main().catch((e) => { console.error(e); console.log(`${passed} passed, ${failed + 1} failed`); console.log("WAVE159_C_FAIL"); process.exit(1) })

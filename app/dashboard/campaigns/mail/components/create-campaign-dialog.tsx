@@ -33,6 +33,7 @@ import {
   createDirectMailCampaign,
 } from "@/app/actions/ai-direct-mail"
 import { MailPiecePreview, type DirectMailPieceType } from "./mail-piece-preview"
+import { campaignReturn, type CampaignReturnBasis } from "@/lib/finance/commission-leak-policy"
 
 import { createClient } from "@/lib/supabase/client"
 
@@ -40,6 +41,9 @@ interface CreateCampaignDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   onCreated: () => void
+  /** The seat's OWN commission history and recorded mail responses, read on the server with the agent and tenant from
+   *  the session (app/dashboard/campaigns/mail/page.tsx). The estimated return is built from these and nothing else. */
+  returnBasis: CampaignReturnBasis
 }
 
 const TEMPLATE_TYPE_OPTIONS = [
@@ -75,31 +79,18 @@ export type AudienceSegment =
   | "geographic_farm"
   | "new_movers"
 
-// Average commission assumptions for ROI calculation
-const AVG_COMMISSION_BY_SEGMENT: Record<AudienceSegment, number> = {
-  homeowners: 15000,
-  renters: 10000,
-  fsbo: 18000,
-  expired: 16000,
-  divorce_probate: 14000,
-  investors: 12000,
-  lifetime_customers: 15000,
-  geographic_farm: 13000,
-  new_movers: 10000,
-}
-
-// Estimated response rates per segment
-const EST_RESPONSE_RATE_BY_SEGMENT: Record<AudienceSegment, number> = {
-  homeowners: 0.012,
-  renters: 0.008,
-  fsbo: 0.025,
-  expired: 0.022,
-  divorce_probate: 0.018,
-  investors: 0.015,
-  lifetime_customers: 0.035,
-  geographic_farm: 0.01,
-  new_movers: 0.014,
-}
+// TOMBSTONE (§1 orphan doctrine; owner ruling, wave 159 lane 159C follow-up 4, 2026-12-07: no money figure nobody
+// entered is shown to an agent). Two hard-coded tables stood here and priced this dialog's ROI preview:
+//   · AVG_COMMISSION_BY_SEGMENT — an invented "average commission" per audience segment ($10,000 to $18,000), read
+//     with a further `?? 12000` fallback;
+//   · EST_RESPONSE_RATE_BY_SEGMENT — an invented response rate per segment (0.8 % to 3.5 %), read with `?? 0.01`.
+// From them the preview printed a "projected revenue" (responses × that average) and an ROI. Nobody entered any of it.
+// Both tables, both fallbacks and that arithmetic are DELETED, and so is the model-authored "Est. GCI" / "AI ROI" /
+// "Total cost" the AI panel printed beside them (a model's figures on a home value nobody entered). What a response is
+// counted at is now the agent's OWN median recorded commission, and the rate is the one recorded on their OWN past
+// mail — both read on the server (app/dashboard/campaigns/mail/page.tsx) and handed in as `returnBasis`. Either one
+// missing → no revenue and no return on cost, and the reason in words.
+// SURVIVOR: campaignReturn at lib/finance/commission-leak-policy.ts:345
 
 // TOMBSTONE (§1 orphan doctrine, wave 58 carried item, 2026-09-11):
 // sanitizeCssColor used to live here — never called, since this dialog has
@@ -113,6 +104,7 @@ export function CreateCampaignDialog({
   open,
   onOpenChange,
   onCreated,
+  returnBasis,
 }: CreateCampaignDialogProps) {
   const [creating, setCreating] = useState(false)
   const [agentId, setAgentId] = useState("")
@@ -125,7 +117,9 @@ export function CreateCampaignDialog({
   const [aiRoiLoading, setAiRoiLoading] = useState(false)
   const [aiCopyGenerated, setAiCopyGenerated] = useState(false)
   const [aiDesignSuggestion, setAiDesignSuggestion] = useState<any>(null)
-  const [roiPrediction, setRoiPrediction] = useState<any>(null)
+  // The model's response forecast. ONLY its counts are kept — the action also returns a GCI, an ROI and a cost built on
+  // figures nobody entered, and none of those is held here or shown (the return is campaignReturn's, below).
+  const [aiForecast, setAiForecast] = useState<{ estimatedResponseRate: number; estimatedLeads: number; confidenceLevel: string | null } | null>(null)
   // Print-ready render (the real Lob-bound front/back images).
   const [printLoading, setPrintLoading] = useState(false)
   const [printPreview, setPrintPreview] = useState<{ frontUrl?: string; backUrl?: string } | null>(null)
@@ -268,7 +262,7 @@ export function CreateCampaignDialog({
     }
   }
 
-  async function handlePredictROI() {
+  async function handleAiForecast() {
     if (!agentId || !brokerageId) {
       toast.error("Session not loaded yet, please wait.")
       return
@@ -283,14 +277,20 @@ export function CreateCampaignDialog({
         targetSegment: formData.audienceSegment,
         avgHomeValue: 500000,
       })
-      if (result.success && result.prediction) {
-        setRoiPrediction({ ...result.prediction, costs: result.costs })
-        toast.success("ROI prediction ready")
+      // A model wrote this object: read the two counts by name and check they are numbers, and take nothing else from it.
+      const guess = (result.success ? result.prediction : null) as { estimatedResponseRate?: unknown; estimatedLeads?: unknown; confidenceLevel?: unknown } | null | undefined
+      if (guess && typeof guess.estimatedResponseRate === "number" && typeof guess.estimatedLeads === "number") {
+        setAiForecast({
+          estimatedResponseRate: guess.estimatedResponseRate,
+          estimatedLeads: guess.estimatedLeads,
+          confidenceLevel: typeof guess.confidenceLevel === "string" ? guess.confidenceLevel : null,
+        })
+        toast.success("Response forecast ready")
       } else {
-        toast.error((result as any).error ?? "ROI prediction failed")
+        toast.error((result as any).error ?? "Response forecast failed")
       }
     } catch {
-      toast.error("ROI prediction failed")
+      toast.error("Response forecast failed")
     } finally {
       setAiRoiLoading(false)
     }
@@ -349,7 +349,7 @@ export function CreateCampaignDialog({
         })
         setAiCopyGenerated(false)
         setAiDesignSuggestion(null)
-        setRoiPrediction(null)
+        setAiForecast(null)
         onCreated()
       } else {
         toast.error((result as any).error ?? "Failed to create campaign")
@@ -361,13 +361,17 @@ export function CreateCampaignDialog({
     }
   }
 
-  // ── Static ROI calculation ─────────────────────────────────────────────────
+  // ── The estimated return: THE ONE estimator (lib/finance/commission-leak-policy.ts campaignReturn) ─────────────────
+  // The send cost is the quantity × the cost per piece in the field above. Revenue and return on cost exist only when
+  // the agent's own commission history AND their own recorded response rate do; otherwise `projection.words` says why.
   const totalCost = formData.quantity * formData.perPieceCost
-  const responseRate = EST_RESPONSE_RATE_BY_SEGMENT[formData.audienceSegment] ?? 0.01
-  const avgCommission = AVG_COMMISSION_BY_SEGMENT[formData.audienceSegment] ?? 12000
-  const estimatedResponses = Math.round(formData.quantity * responseRate)
-  const projectedRevenue = estimatedResponses * avgCommission
-  const staticROI = totalCost > 0 ? ((projectedRevenue - totalCost) / totalCost) * 100 : 0
+  const projection = campaignReturn({
+    pieces: formData.quantity,
+    sendCost: totalCost,
+    history: returnBasis?.history ?? null,
+    responseRate: returnBasis?.responseRate ?? null,
+  })
+  const percent = (fraction: number) => `${(fraction * 100).toFixed(1)}%`
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -727,15 +731,15 @@ export function CreateCampaignDialog({
               />
             </div>
 
-            {/* ROI Prediction */}
+            {/* Estimated return — a figure only from what is on record for this agent; otherwise the reason, in words */}
             <div className="grid gap-2">
               <div className="flex items-center justify-between">
-                <Label className="text-sm font-medium">ROI Prediction</Label>
+                <Label className="text-sm font-medium">Estimated Return</Label>
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={handlePredictROI}
+                  onClick={handleAiForecast}
                   disabled={aiRoiLoading}
                 >
                   {aiRoiLoading ? (
@@ -743,65 +747,73 @@ export function CreateCampaignDialog({
                   ) : (
                     <TrendingUp className="h-3.5 w-3.5 mr-1.5" />
                   )}
-                  AI Predict ROI
+                  AI Response Forecast
                 </Button>
               </div>
-              {roiPrediction ? (
+              <div className="rounded-lg border bg-muted/50 p-3 space-y-2">
+                {projection.revenue !== null && projection.responseRate !== null ? (
+                  <>
+                    <div className={`grid gap-3 text-center ${projection.roiPercent !== null ? "grid-cols-3" : "grid-cols-2"}`}>
+                      <div>
+                        <p className="text-base font-bold text-primary">{percent(projection.responseRate)}</p>
+                        <p className="text-xs text-muted-foreground">Your recorded response rate</p>
+                      </div>
+                      <div>
+                        <p className="text-base font-bold">{projection.expectedResponses?.toLocaleString()}</p>
+                        <p className="text-xs text-muted-foreground">Expected responses</p>
+                      </div>
+                      {projection.roiPercent !== null && (
+                        <div>
+                          <p className={`text-base font-bold ${projection.roiPercent >= 0 ? "text-green-700" : "text-destructive"}`}>
+                            {projection.roiPercent > 0 ? "+" : ""}{projection.roiPercent.toFixed(0)}%
+                          </p>
+                          <p className="text-xs text-muted-foreground">Return on cost</p>
+                        </div>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted-foreground text-center">{projection.words}</p>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-sm font-medium">{projection.words}</p>
+                    {projection.why.map((reason) => (
+                      <p key={reason} className="text-xs text-muted-foreground">{reason}</p>
+                    ))}
+                    {projection.responseRate !== null && (projection.expectedResponses ?? 0) > 0 && (
+                      <p className="text-xs text-muted-foreground">
+                        At your recorded response rate ({percent(projection.responseRate)}) this send expects about{" "}
+                        {projection.expectedResponses?.toLocaleString()} {projection.expectedResponses === 1 ? "response" : "responses"}.
+                      </p>
+                    )}
+                  </>
+                )}
+                <p className="text-xs text-muted-foreground">
+                  Send cost ${totalCost.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} —{" "}
+                  {formData.quantity.toLocaleString()} pieces at the cost per piece above.
+                </p>
+              </div>
+              {aiForecast && (
                 <div className="rounded-lg border bg-muted/50 p-3 space-y-2">
-                  <div className="grid grid-cols-3 gap-3 text-center">
+                  <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">AI response forecast</p>
+                  <div className="grid grid-cols-2 gap-3 text-center">
                     <div>
-                      <p className="text-lg font-bold text-primary">
-                        {(roiPrediction.estimatedResponseRate * 100).toFixed(1)}%
-                      </p>
-                      <p className="text-xs text-muted-foreground">Response Rate</p>
+                      <p className="text-lg font-bold text-primary">{percent(aiForecast.estimatedResponseRate)}</p>
+                      <p className="text-xs text-muted-foreground">Response rate (AI guess)</p>
                     </div>
                     <div>
-                      <p className="text-lg font-bold">{roiPrediction.estimatedLeads}</p>
-                      <p className="text-xs text-muted-foreground">Est. Leads</p>
-                    </div>
-                    <div>
-                      <p className="text-lg font-bold text-green-700">
-                        {roiPrediction.roi > 0 ? "+" : ""}{roiPrediction.roi.toFixed(0)}%
-                      </p>
-                      <p className="text-xs text-muted-foreground">AI ROI</p>
+                      <p className="text-lg font-bold">{aiForecast.estimatedLeads}</p>
+                      <p className="text-xs text-muted-foreground">Leads (AI guess)</p>
                     </div>
                   </div>
-                  {roiPrediction.costs && (
-                    <p className="text-xs text-muted-foreground text-center">
-                      Total cost: ${roiPrediction.costs.total.toFixed(2)} — Est. GCI: ${roiPrediction.estimatedGCI?.toLocaleString() ?? "—"}
-                    </p>
-                  )}
-                  <Badge variant="outline" className="text-xs">
-                    Confidence: {roiPrediction.confidenceLevel}
-                  </Badge>
-                </div>
-              ) : (
-                <div className="rounded-lg border bg-muted/50 p-3 space-y-1">
-                  <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Estimated ROI</p>
-                  <div className="grid grid-cols-3 gap-3 text-center mt-1">
-                    <div>
-                      <p className="text-base font-bold text-primary">
-                        {(responseRate * 100).toFixed(1)}%
-                      </p>
-                      <p className="text-xs text-muted-foreground">Est. Response</p>
-                    </div>
-                    <div>
-                      <p className="text-base font-bold">{estimatedResponses}</p>
-                      <p className="text-xs text-muted-foreground">Est. Responses</p>
-                    </div>
-                    <div>
-                      <p className={`text-base font-bold ${staticROI >= 0 ? "text-green-700" : "text-destructive"}`}>
-                        {staticROI > 0 ? "+" : ""}{staticROI.toFixed(0)}%
-                      </p>
-                      <p className="text-xs text-muted-foreground">Est. ROI</p>
-                    </div>
-                  </div>
-                  <p className="text-xs text-muted-foreground text-center">
-                    ${totalCost.toFixed(2)} cost — ${projectedRevenue.toLocaleString()} projected revenue
-                  </p>
                   <p className="text-[10px] text-muted-foreground text-center">
-                    Based on industry benchmarks · Click AI Predict ROI for detailed analysis
+                    A model&apos;s guess from general direct-mail benchmarks — not your recorded results, and not used for the
+                    estimated return above.
                   </p>
+                  {aiForecast.confidenceLevel && (
+                    <Badge variant="outline" className="text-xs">
+                      Confidence: {aiForecast.confidenceLevel}
+                    </Badge>
+                  )}
                 </div>
               )}
             </div>

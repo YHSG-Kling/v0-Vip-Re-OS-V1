@@ -11,6 +11,7 @@ import { TrackingTab } from "./components/tracking-tab"
 import { ResponsesTab } from "./components/responses-tab"
 import { AnalyticsTab } from "./components/analytics-tab"
 import { CreateCampaignDialog } from "./components/create-campaign-dialog"
+import type { CampaignReturnBasis } from "@/lib/finance/commission-leak-policy"
 import {
   getMailCampaigns,
   getRecipients,
@@ -82,9 +83,12 @@ export interface Response {
 
 interface MailDashboardProps {
   brokerageId: string
+  /** The seat's own commission history and recorded mail responses, read on the server (page.tsx) for the create
+   *  dialog's estimated return. Either half may be null — the dialog then shows no figure and says why. */
+  returnBasis: CampaignReturnBasis
 }
 
-export function MailDashboard({ brokerageId }: MailDashboardProps) {
+export function MailDashboard({ brokerageId, returnBasis }: MailDashboardProps) {
   const [campaigns, setCampaigns] = useState<Campaign[]>([])
   const [recipients, setRecipients] = useState<Recipient[]>([])
   const [tracking, setTracking] = useState<TrackingRecord[]>([])
@@ -300,6 +304,7 @@ export function MailDashboard({ brokerageId }: MailDashboardProps) {
         open={isCreateDialogOpen}
         onOpenChange={setIsCreateDialogOpen}
         onCreated={handleCampaignCreated}
+        returnBasis={returnBasis}
       />
     </div>
   )
