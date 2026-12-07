@@ -969,7 +969,9 @@ export async function sendReviewRequestService(requestId: string, platform: stri
 
   const { data: request, error: requestError } = await supabase
     .from("review_requests")
-    .select("*, contact:contacts(*), transaction:listings(*)")
+    // review_requests carries no listing or transaction reference (FKs: agents, brokerages, contacts), so the former
+    // `transaction:listings(*)` embed was refused whole (PGRST200); `request.transaction` below is therefore absent, as the data is.
+    .select("*, contact:contacts(*)")
     .eq("id", requestId)
     .maybeSingle()
 

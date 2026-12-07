@@ -338,13 +338,20 @@ export async function notifyNewMatches(params: {
 
     // Get high-score matches from today
     const today = new Date().toISOString().split("T")[0]
-    const { data: newMatches } = await supabase
+    // property_matches has no foreign key to listings (its FKs: brokerages, contacts), so the former `listings(*)` embed was
+    // refused whole (PGRST200) and the unread error read as "no matches today". Only the COUNT is used below.
+    const { data: newMatches, error: newMatchesError } = await supabase
       .from("property_matches")
-      .select("*, listings(*)")
+      .select("id")
       .eq("contact_id", params.contactId)
       .eq("brokerage_id", ctx.brokerageId)
       .gte("match_score", threshold)
       .gte("generated_at", today)
+
+    if (newMatchesError) {
+      console.error("[notifyNewMatches] property_matches read failed:", newMatchesError.message)
+      return { success: false, error: "Could not read today's property matches" }
+    }
 
     if (!newMatches || newMatches.length === 0) {
       return { success: true, notified: false, message: "No high-score matches today" }

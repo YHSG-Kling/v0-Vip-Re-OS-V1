@@ -1257,7 +1257,9 @@ export async function getApprovedContentLibraryService(filters?: {
 
   let query = supabase
     .from("approved_content_library")
-    .select("*, activities(*)")
+    // approved_content_library has no foreign key to activities (its FKs: brokerages, users), so the former `activities(*)`
+    // embed was refused whole (PGRST200) and the error branch below answered [] for everyone.
+    .select("*")
     .eq("is_active", true)
 
   if (filters?.category) {
