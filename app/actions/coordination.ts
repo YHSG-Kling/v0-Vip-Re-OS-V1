@@ -23,6 +23,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { requireCaller } from "@/lib/auth/require-caller"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 import { resolveAgentWorkListScope, agentWorkInListScope, type AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
+import { tenantScope } from "@/lib/kernel/tenant-scope"
 import {
   getActiveSessions as routerActiveSessions,
   getAgentMetrics as routerAgentMetrics,
@@ -133,6 +134,6 @@ export async function clearHumanOverride(params: {
   // The router's update named entity_type + entity_id only — the SESSION tenant now pins it (an entity id another tenant's
   // session also carried was cleared there too).
   const lr = await ledgerSessionAction({ brokerageId: gate.brokerageId, action: "coordination.human_override.clear", actor: { type: "user", userId: gate.userId }, subject: { type: "coordination_entity", ref: `${params.entityType}:${params.entityId}` }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { entity_type: params.entityType } }, () =>
-  routerClearHumanOverride({ entityType: params.entityType, entityId: params.entityId, brokerageId: gate.brokerageId }))
+  routerClearHumanOverride({ entityType: params.entityType, entityId: params.entityId, scope: tenantScope(gate.brokerageId, "clearHumanOverride") }))
   return "message" in lr ? lr : { success: false, message: lr.error ?? "This change was not recorded — nothing was changed" }
 }

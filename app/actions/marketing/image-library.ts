@@ -233,13 +233,17 @@ export async function removeLibraryImageAction(id: string): Promise<{ ok: boolea
       if (!mayRemove) return { ok: false, error: "Only the person who saved this image, or a leader over their work, can remove it." }
     }
   }
-  const rowTenant = (row as { visibility_scope?: string }).visibility_scope === "platform" ? null : (row as { brokerage_id?: string | null }).brokerage_id ?? null
+  // The delete's tenant is a DISCRIMINATOR, never an absent id (lib/kernel/tenant-scope.ts): a platform row is every
+  // tenant's only because platform marketing staff were proven above; a tenant row REFUSES a missing brokerage.
+  const { tenantScope, platformScope, applyTenantScope, scopeBrokerageId } = await import("@/lib/kernel/tenant-scope")
+  const scope = (row as { visibility_scope?: string }).visibility_scope === "platform"
+    ? platformScope("a platform library image, removed by platform marketing staff (isPlatformMarketing checked above)")
+    : tenantScope((row as { brokerage_id?: string | null }).brokerage_id, "removeLibraryImageAction")
+  const rowTenant = scopeBrokerageId(scope)
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const ledgered = async (): Promise<Awaited<ReturnType<typeof removeLibraryImageAction>>> => {
   // Tenant-pinned for a tenant row and COUNTED (CLAUDE.md §3: a delete that matches nothing also resolves).
-  let del = svc.from("marketing_assets").delete().eq("id", id)
-  if (rowTenant) del = del.eq("brokerage_id", rowTenant)
-  const { data: removed, error } = await del.select("id")
+  const { data: removed, error } = await applyTenantScope(svc.from("marketing_assets").delete().eq("id", id) as any, scope).select("id")
   if (error) return { ok: false, error: error.message }
   return (removed?.length ?? 0) === 0 ? { ok: false, error: "That image was already gone — nothing was removed." } : { ok: true }
   }

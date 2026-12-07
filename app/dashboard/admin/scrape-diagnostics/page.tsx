@@ -81,9 +81,14 @@ export default async function ScrapeDiagnosticsPage() {
   }
 
   // Delegate all data loading to the kernel command
+  // WHOSE diagnostics, said out loud (lib/kernel/tenant-scope.ts): the platform's global view only for the proven platform
+  // superadmin above; every other admitted seat reads its own session tenant (proved non-null above).
+  const { platformScope, tenantScope } = await import("@/lib/kernel/tenant-scope")
   const diagnostics = await loadScrapingDiagnostics({
-    brokerageId: isSuperadmin ? undefined : brokerageId,
-    limit:       100,
+    scope: isSuperadmin
+      ? platformScope("scrape diagnostics — platform superadmin (isPlatformSuperadminIdentity, both identity columns)")
+      : tenantScope(brokerageId, "scrape diagnostics"),
+    limit: 100,
   })
 
   // Per-actor Apify health written by /api/cron/actor-health (platform-owned;

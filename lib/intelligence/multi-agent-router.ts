@@ -14,6 +14,7 @@ import "server-only"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 
 import { createServiceClient } from '@/lib/supabase/service'
+import { applyTenantScope, type TenantScope } from '@/lib/kernel/tenant-scope'
 import { KernelEvent } from '@/lib/kernel/events'
 import { AGENT_REGISTRY, type AgentType, type AgentCapability } from './agent-registry'
 
@@ -461,18 +462,21 @@ export async function endAgentSession(params: {
 export async function clearHumanOverride(params: {
   entityType: string
   entityId: string
-  /** wave 159 (159A4): the SESSION tenant the dashboard door proved — pins the update. The internal route names none. */
-  brokerageId?: string
+  /** wave 159 (159A4): WHOSE sessions the update reaches, said out loud (lib/kernel/tenant-scope.ts) — the dashboard door
+   *  passes tenantScope(the SESSION tenant it proved); the secret-gated internal route passes platformScope(its reason).
+   *  An absent tenant can no longer decay into "every tenant's session carrying this entity id". */
+  scope: TenantScope
 }): Promise<{ success: boolean; message: string }> {
   const supabase = createServiceClient()
 
-  let clear = supabase
-    .from('agent_state_machine')
-    .update({ human_override: false })
-    .eq('entity_type', params.entityType)
-    .eq('entity_id', params.entityId)
-  if (params.brokerageId) clear = clear.eq('brokerage_id', params.brokerageId)
-  const { error } = await clear
+  const { error } = await applyTenantScope(
+    supabase
+      .from('agent_state_machine')
+      .update({ human_override: false })
+      .eq('entity_type', params.entityType)
+      .eq('entity_id', params.entityId) as any,
+    params.scope,
+  )
 
   if (error) {
     return { success: false, message: error.message }

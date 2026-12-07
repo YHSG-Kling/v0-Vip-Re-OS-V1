@@ -22,6 +22,7 @@
 // 8. Always use maybeSingle(), never single().
 
 import { createServiceClient } from '@/lib/supabase/service'
+import { applyTenantScope, scopeBrokerageId, type TenantScope } from '@/lib/kernel/tenant-scope'
 import { KernelEvent } from '@/lib/kernel/events'
 import { sentinelWrite } from '@/lib/kernel/write-sentinel'
 import { recordMatchesTerritory, recencyWindowForSource, sourceRightsFor } from '@/lib/lead-pipeline/source-intent-map'
@@ -280,7 +281,10 @@ export interface GateResult {
 
 
 export interface ScrapingDiagnosticsParams {
-  brokerageId?: string   // if null, superadmin global view
+  /** WHOSE diagnostics, said out loud (lib/kernel/tenant-scope.ts): tenantScope(the session tenant), or platformScope(reason)
+   *  for a caller that PROVED platform authority. Wave 159 (159A4): this was `brokerageId?: string` — "if null, superadmin
+   *  global view" — so a missing tenant read as the platform's view of every tenant. */
+  scope: TenantScope
   limit?: number
 }
 
@@ -1429,10 +1433,12 @@ export async function gateRawRecordToLead(
 // Single kernel call — no ad-hoc queries in pages or client components.
 
 export async function loadScrapingDiagnostics(
-  params: ScrapingDiagnosticsParams = {},
+  params: ScrapingDiagnosticsParams,
 ): Promise<ScrapingDiagnosticsData> {
   const supabase = createServiceClient()
   const limit = params.limit ?? 50
+  // The tenant, when the scope names one; null ONLY for a platformScope the caller wrote down.
+  const tenant = scopeBrokerageId(params.scope)
 
   // The tenant disjunction is applied while the chain is still a FILTER builder.
   // `.or()` is declared on PostgrestFilterBuilder; `.order()` / `.limit()` return
@@ -1442,8 +1448,8 @@ export async function loadScrapingDiagnostics(
     .from('cron_execution_logs')
     .select('id, cron_name, cron_path, status, duration_ms, records_processed, error_message, started_at, completed_at')
 
-  const cronQuery = (params.brokerageId
-    ? cronBase.or(`brokerage_id.is.null,brokerage_id.eq.${params.brokerageId}`)
+  const cronQuery = (tenant
+    ? cronBase.or(`brokerage_id.is.null,brokerage_id.eq.${tenant}`)
     : cronBase)
     .order('started_at', { ascending: false })
     .limit(30)
@@ -1455,8 +1461,7 @@ export async function loadScrapingDiagnostics(
   // (webhook URLs). Each read below is now pinned to the tenant IN THE QUERY when one is named (`.eq` — these rows are
   // tenant-owned; unlike cron sweeps there is no untenanted platform row to keep). BatchData subscriptions carry no
   // brokerage column: they are pinned through the tenant's OWN market ids, read first (a refused read → none, said).
-  // `brokerageId` undefined remains the platform superadmin's global view — the page refuses any other seat without one.
-  const tenant = params.brokerageId ?? null
+  // The global view is a platformScope the page writes down for a proven platform superadmin — never an absent tenant.
   let tenantMarketIds: string[] | null = null
   let tenantMarketReadError: string | null = null
   if (tenant) {
@@ -1464,7 +1469,7 @@ export async function loadScrapingDiagnostics(
     if (ownMarketsErr) tenantMarketReadError = ownMarketsErr.message
     tenantMarketIds = ((ownMarkets ?? []) as Array<{ id: string }>).map((m) => m.id)
   }
-  const pin = <Q,>(q: Q): Q => (tenant ? ((q as unknown as { eq: (c: string, v: string) => unknown }).eq('brokerage_id', tenant) as unknown as Q) : q)
+  const pin = <Q,>(q: Q): Q => applyTenantScope(q as any, params.scope) as Q
   const NO_MARKET = '00000000-0000-0000-0000-000000000000'
   const smartSearchBase = supabase
     .from('batchdata_smart_search_subscriptions')
@@ -1517,10 +1522,10 @@ export async function loadScrapingDiagnostics(
     //
     //     (brokerage_id IS NULL) OR (brokerage_id = current_user_brokerage_id())
     //
-    // `params.brokerageId` is undefined ONLY for a platform admin — the single
-    // caller, app/dashboard/admin/scrape-diagnostics/page.tsx, passes
-    // `userType === "superadmin" ? undefined : brokerageId` behind an
-    // admin/broker/superadmin gate. So: a superadmin sees every tenant's runs; a
+    // `tenant` is null ONLY for a platformScope — the single caller,
+    // app/dashboard/admin/scrape-diagnostics/page.tsx, writes one down for a
+    // proven platform superadmin and a tenantScope for every other seat it
+    // admits. So: a superadmin sees every tenant's runs; a
     // broker sees their OWN tenant's runs plus the untenanted platform sweeps,
     // and never another tenant's job names or failure messages.
     //
@@ -1563,11 +1568,15 @@ export async function loadScrapingDiagnostics(
   collect('smartSearchSubscriptions', smartSearchResult)
   collect('failedBatches',  failedBatchesResult)
   // The tenant's own market ids pin the BatchData read — a refused read there shows NO subscriptions and says why.
-  if (tenantMarketReadError) collect('tenantMarkets', { error: { message: tenantMarketReadError } })
+  // (Read BEFORE the parallel batch, so it is reported here rather than counted among the batch's reads.)
+  if (tenantMarketReadError) {
+    console.error(`[scraping-diagnostics] tenantMarkets read FAILED: ${tenantMarketReadError}`)
+    readErrors.push({ dimension: 'tenantMarkets', message: tenantMarketReadError })
+  }
 
   // Apply brokerage filter to executions if provided
   const executions = ((executionsResult.data ?? []) as any[]).filter(
-    e => !params.brokerageId || e.brokerage_id === params.brokerageId,
+    e => !tenant || e.brokerage_id === tenant,
   )
 
   // Aggregate funnel from raw records

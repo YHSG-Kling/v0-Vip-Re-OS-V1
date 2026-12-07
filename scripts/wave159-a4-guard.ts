@@ -1,0 +1,586 @@
+#!/usr/bin/env tsx
+/**
+ * scripts/wave159-a4-guard.ts — WAVE 159 · LANE 159A4: staff, admin, support, training, vendor, marketing-action and
+ * notification fan-out doors. One root cause runs through the lane: THE ROSTER IS A ROLE, NOT A REACH — a tenant-admin seat
+ * (a team lead, one office's broker) was admitted to every agent's records because of its title. Each door now asks the ONE
+ * list scope (lib/auth/agent-work-oversight.ts) or the ONE contact gate (lib/auth/contact-access.ts assertCanActOnContact)
+ * before any service read, model call, write or dispatch. This guard DRIVES a representative door of each gate over the
+ * in-memory database (scripts/in-memory-supabase.ts), loaded from W159A4_ROOT (default: this tree), so the SAME file run
+ * against the pre-wave tree shows each negative case ADMITTED there (the driven negative control the brief asks for).
+ *
+ * The world: 2 tenants × 2 offices × 2 teams. Tenant A seats: owner (a recorded tenant leadership grant), office-1 broker,
+ * office-2 broker admin, two team leads, three agents (team 1, team 2, no team — the last also holds a pinned team_lead GRANT),
+ * compliance officer, coordinator (tc), vendor, contact. Tenant B: owner, broker, team lead, agent. Every negative sits beside a
+ * positive control; every refused case COUNTS the calls that matter (writes, the model, the provider binding, the engagement
+ * engine, the signer) and shows they never happened. No clock, no random id, no sleep: ids are fixed, times are fixed stamps.
+ *
+ * Stubbed (counted, never a product edit — the seams are listed in STUBS / AUTO_STUBS / FILE_STUBS below): server-only;
+ * next/cache; next/headers; lib/supabase/service + lib/supabase/server (the in-memory client; the "session" is G.__A4.as); the
+ * model, the ledger, the reply drafter, the engagement engine, the lead-assignment kernel, the phone binding, the provider tool
+ * builders. Everything else is the real module. SIMULATED: no live database, no row security, no CHECK or FK, no network.
+ *
+ * Run:          NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-a4-guard.ts
+ * Red at base:  W159A4_ROOT=<pre-wave tree> NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-a4-guard.ts
+ */
+import { registerHooks } from "node:module"
+import { readFileSync, existsSync, statSync } from "node:fs"
+import { pathToFileURL, fileURLToPath } from "node:url"
+import { join, relative } from "node:path"
+import { stripComments, blankStrings } from "./strip-comments"
+import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
+
+const ROOT = process.env.W159A4_ROOT || process.cwd()
+const AT_BASE = ROOT !== process.cwd()
+let passed = 0, failed = 0
+const fails: string[] = []
+/** Case ids whose NEGATIVE half was ADMITTED (the defect reproduced) — the base run prints these as its negative control. */
+const admitted: string[] = []
+function check(name: string, ok: boolean, detail?: unknown) {
+  if (ok) { passed++; console.log(`  ✓ ${name}`) }
+  else { failed++; fails.push(name); console.log(`  ✗ ${name}${detail === undefined ? "" : ` — ${String(typeof detail === "string" ? detail : JSON.stringify(detail)).slice(0, 500)}`}`) }
+}
+/** A NEGATIVE case: `refusedOk` must hold on this tree; when it does not, the case id is recorded as ADMITTED. */
+function negative(caseId: string, name: string, refusedOk: boolean, detail?: unknown) {
+  if (!refusedOk) admitted.push(caseId)
+  check(`${caseId} NEGATIVE: ${name}`, refusedOk, detail)
+}
+const section = (s: string) => console.log(`\n═══ ${s} ═══`)
+const raw = (f: string) => { const p = join(ROOT, f); return existsSync(p) ? readFileSync(p, "utf8") : "" }
+/** Comment-stripped AND string-blanked source — a tombstone or a fixture string is never a call site (CLAUDE.md §2). */
+const code = (f: string) => blankStrings(stripComments(raw(f)))
+
+// ── seams (installed BEFORE any product module loads) ───────────────────────────────────────────────────────────────────────
+const G = globalThis as any
+G.__A4 = { mem: null as MemClient | null, as: null as string | null, hits: [] as Array<{ mod: string; fn: string; args: unknown[] }>, ret: {} as Record<string, unknown>, signed: 0, captured: null as any }
+G.__A4.db = () => G.__A4.mem as MemClient
+G.__A4.hit = (mod: string, fn: string, args: unknown[]) => {
+  G.__A4.hits.push({ mod, fn, args })
+  const r = G.__A4.ret[`${mod}#${fn}`] ?? G.__A4.ret[`*#${fn}`]
+  return typeof r === "function" ? r(...args) : r
+}
+const hits = (fn: string) => (G.__A4.hits as Array<{ fn: string }>).filter((h) => h.fn === fn).length
+const S = "globalThis.__A4"
+const STUBS: Record<string, string> = {
+  "server-only": "export {}",
+  "next/cache": "export function revalidatePath(){} export function revalidateTag(){} export function unstable_noStore(){} export const unstable_cache = (fn) => fn",
+  "next/headers": "export async function cookies(){ return { get(){ return undefined }, getAll(){ return [] }, set(){}, delete(){} } } export async function headers(){ return new Map() }",
+  "@/lib/supabase/service": `export function createServiceClient(){ return ${S}.db() }`,
+  "@/lib/supabase/server": `function withAuth(){ const db = ${S}.db(); return new Proxy(db, { get: (t, k) => k === "auth" ? { getUser: async () => ({ data: { user: ${S}.as ? { id: ${S}.as, email: null, user_metadata: {}, app_metadata: {} } : null }, error: null }), getSession: async () => ({ data: { session: null }, error: null }) } : t[k] }) }
+    export async function createClient(){ return withAuth() } export { createClient as createServerClient }`,
+}
+/** Modules replaced by a COUNTING stand-in whose export list is read from the real file (so every importer links). */
+const AUTO_STUBS = [
+  "@/lib/ai/models", "@/lib/kernel/action-ledger", "@/lib/kernel/tenant-config-reads", "@/lib/external/batchdata-ai-tools",
+  "@/lib/external/rentcast-ai-tools", "@/lib/ai-isa/brand-voice-prompt", "@/lib/ai-isa/brand-playbook-context",
+  "@/lib/kernel/conversation-memory", "@/lib/ai-isa/customer-context-tools", "@/lib/ai-isa/user-type-tools",
+  "@/lib/ai-reply-coach/reply-draft-core", "@/lib/kernel/lead-acquisition-handlers", "@/lib/voice/inbound-number-binding",
+  "@/lib/errors/collect-error", "@/lib/ai-isa/stale-contact-detector", "@/lib/billing/billing-access",
+]
+/** The same, keyed by the FILE (reached through a relative import too): the contact engagement engine. */
+const FILE_STUBS = ["app/actions/ai-isa/engage-contact.ts"]
+function exportNames(file: string): string[] {
+  const src = stripComments(readFileSync(file, "utf8"))
+  const names = new Set<string>()
+  for (const m of src.matchAll(/export\s+(?:async\s+)?(?:function\*?|const|let|var|class)\s+([A-Za-z_$][\w$]*)/g)) names.add(m[1])
+  for (const m of src.matchAll(/export\s*\{([^}]*)\}/g)) for (const part of m[1].split(",")) { const n = part.trim().split(/\s+as\s+/).pop()?.trim(); if (n && !/^type\s/.test(part.trim())) names.add(n) }
+  return [...names]
+}
+const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
+function aliasPath(rel: string): string | null {
+  for (const c of [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`, `${rel}/index.tsx`]) { const p = join(ROOT, c); if (existsSync(p) && !statSync(p).isDirectory()) return p }
+  return null
+}
+const autoCache: Record<string, string> = {}
+function stubFor(label: string, realFile: string): string {
+  if (autoCache[label]) return autoCache[label]
+  const lines = exportNames(realFile).map((n) => `export const ${n} = (...a) => ${S}.hit(${JSON.stringify(label)}, ${JSON.stringify(n)}, a)`)
+  autoCache[label] = lines.join("\n") + "\nexport default {}"
+  return autoCache[label]
+}
+const fileStubOf = (url: string): string | null => {
+  if (!url.startsWith("file:")) return null
+  const rel = relative(ROOT, fileURLToPath(url)).split("\\").join("/")
+  return FILE_STUBS.includes(rel) ? rel : null
+}
+registerHooks({
+  resolve(spec: string, ctx: any, next: any) {
+    if (STUBS[spec] !== undefined) return { url: dataUrl(STUBS[spec]), shortCircuit: true }
+    if (AUTO_STUBS.includes(spec)) { const real = aliasPath(spec.slice(2)); if (real) return { url: dataUrl(stubFor(spec, real)), shortCircuit: true } }
+    const a = spec.startsWith("@/") ? aliasPath(spec.slice(2)) : null
+    const resolved = a ? { url: pathToFileURL(a).href, shortCircuit: true } : next(spec, ctx)
+    const fs = fileStubOf(resolved.url)
+    return fs ? { url: dataUrl(stubFor(fs, join(ROOT, fs))), shortCircuit: true } : resolved
+  },
+})
+const load = async (p: string): Promise<any> => { try { return await import(pathToFileURL(join(ROOT, p)).href) } catch (e) { return { __err: String((e as Error)?.stack ?? e).slice(0, 900) } } }
+const quiet = async <T,>(f: () => Promise<T>): Promise<T | { __threw: string }> => {
+  const e = console.error, w = console.warn, l = console.log, i = console.info
+  console.error = () => {}; console.warn = () => {}; console.log = () => {}; console.info = () => {}
+  try { return await f() } catch (x) { return { __threw: String((x as Error)?.message ?? x) } } finally { console.error = e; console.warn = w; console.log = l; console.info = i }
+}
+
+// ── the world: 2 tenants × 2 offices × 2 teams (fixed uuid-shaped ids) ───────────────────────────────────────────────────────
+const id = (p: string, n: number) => `${p.repeat(8).slice(0, 8)}-0000-4000-8000-${String(n).padStart(12, "0")}`
+const BA = id("1", 1), BB = id("1", 2)
+const LA1 = id("2", 1), LA2 = id("2", 2), LB1 = id("2", 3), LB2 = id("2", 4)
+const TA1 = id("3", 1), TA2 = id("3", 2), TB1 = id("3", 3), TB2 = id("3", 4)
+const U = {
+  OWNA: id("a", 1), BRKA1: id("a", 3), BRKA2: id("a", 4), LEADA1: id("a", 5), LEADA2: id("a", 6),
+  AGA1: id("a", 7), AGA2: id("a", 8), AGA3: id("a", 9), COA: id("a", 10), TCA: id("a", 12), VENA: id("a", 13), CONA: id("a", 14),
+  OWNB: id("b", 1), BRKB1: id("b", 2), LEADB1: id("b", 3), AGB1: id("b", 4),
+}
+const AG = { LA1: id("c", 1), LA2: id("c", 2), A1: id("c", 3), A2: id("c", 4), A3: id("c", 5), BRKA1: id("c", 6), B1: id("c", 7), LB1: id("c", 8), OWN: id("c", 9), CO: id("c", 10), TC: id("c", 11) }
+const C = { A1: id("e", 1), A1B: id("e", 2), A2: id("e", 3), A3: id("e", 4), B1: id("e", 5) }
+const TX = { A1: id("d", 1), A2: id("d", 2), B1: id("d", 3) }
+const LEAD = { POOL: id("4", 1), A1: id("4", 2) }
+const FC = { A1: id("6", 1), A2: id("6", 2), B1: id("6", 3) }
+const DOC = { A1: id("7", 1), A2: id("7", 2) }
+const DOC_PATH = { A1: `${BA}/contacts/${C.A1}/inspection.pdf`, A2: `${BA}/contacts/${C.A2}/inspection.pdf` }
+const OLD = "2020-01-01T00:00:00.000Z", FAR = "2999-01-01T00:00:00.000Z"
+
+function world(docRef: (path: string) => string): MemClient {
+  const usr = (uid: string, b: string, t: string, location_id: string | null = null, team_id: string | null = null): Row =>
+    ({ id: uid, brokerage_id: b, user_type: t, platform_role: null, location_id, team_id, first_name: t, last_name: "Seat", email: null })
+  const ag = (aid: string, uid: string, b: string, team_id: string | null, location_id: string | null): Row => ({ id: aid, user_id: uid, brokerage_id: b, team_id, location_id, is_active: true, ytd_gci: 1000, ytd_transactions: 1 })
+  const contact = (cid: string, b: string, agent_id: string | null, last: string, team_id: string | null, location_id: string | null): Row =>
+    ({ id: cid, contact_id: cid, brokerage_id: b, agent_id, team_id, location_id, first_name: "Pat", last_name: last, email: `${last.toLowerCase()}@example.test`, phone: null, contact_type: "buyer", contact_persona: null, status: "active", last_contacted_at: OLD, contact_user_id: null })
+  const tx = (tid: string, b: string, agent_id: string): Row => ({ id: tid, brokerage_id: b, agent_id, deal_name: `Deal ${tid.slice(-2)}`, status: "active", stage: "inspection", close_date: FAR, purchase_price: 500000, health_score: 80 })
+  const doc = (did: string, cid: string, uploader: string, path: string): Row => ({ id: did, brokerage_id: BA, transaction_id: null, contact_id: cid, uploaded_by: uploader, client_visible: false, document_url: docRef(path) })
+  return memSupabase({
+    brokerages: [{ id: BA, plan_tier: "multi_location", name: "Alpha Realty", status: "active" }, { id: BB, plan_tier: "multi_location", name: "Beta Homes", status: "active" }],
+    locations: [
+      { id: LA1, brokerage_id: BA, status: "active", name: "Office one" }, { id: LA2, brokerage_id: BA, status: "active", name: "Office two" },
+      { id: LB1, brokerage_id: BB, status: "active", name: "B one" }, { id: LB2, brokerage_id: BB, status: "active", name: "B two" },
+    ],
+    teams: [
+      { id: TA1, brokerage_id: BA, location_id: LA1, team_lead_id: U.LEADA1, deleted_at: null, name: "Team one" }, { id: TA2, brokerage_id: BA, location_id: LA2, team_lead_id: U.LEADA2, deleted_at: null, name: "Team two" },
+      { id: TB1, brokerage_id: BB, location_id: LB1, team_lead_id: U.LEADB1, deleted_at: null, name: "B team" }, { id: TB2, brokerage_id: BB, location_id: LB2, team_lead_id: null, deleted_at: null, name: "B team two" },
+    ],
+    users: [
+      usr(U.OWNA, BA, "broker_owner"), usr(U.BRKA1, BA, "broker", LA1), usr(U.BRKA2, BA, "broker_admin", LA2),
+      usr(U.LEADA1, BA, "team_lead"), usr(U.LEADA2, BA, "team_lead"), usr(U.AGA1, BA, "agent", LA1, TA1), usr(U.AGA2, BA, "agent", LA2, TA2),
+      usr(U.AGA3, BA, "agent", LA1), usr(U.COA, BA, "compliance_officer"), usr(U.TCA, BA, "tc"), usr(U.VENA, BA, "vendor"), usr(U.CONA, BA, "contact"),
+      usr(U.OWNB, BB, "broker_owner"), usr(U.BRKB1, BB, "broker", LB1), usr(U.LEADB1, BB, "team_lead"), usr(U.AGB1, BB, "agent", LB1, TB1),
+    ],
+    organization_members: [
+      { id: id("9", 1), brokerage_id: BA, user_id: U.OWNA, scope_kind: "tenant", location_id: null, team_id: null, access_level: "leadership", revoked_at: null },
+      { id: id("9", 2), brokerage_id: BB, user_id: U.OWNB, scope_kind: "tenant", location_id: null, team_id: null, access_level: "leadership", revoked_at: null },
+    ],
+    agents: [
+      ag(AG.LA1, U.LEADA1, BA, TA1, LA1), ag(AG.LA2, U.LEADA2, BA, TA2, LA2), ag(AG.A1, U.AGA1, BA, TA1, LA1), ag(AG.A2, U.AGA2, BA, TA2, LA2),
+      ag(AG.A3, U.AGA3, BA, null, LA1), ag(AG.BRKA1, U.BRKA1, BA, null, LA1), ag(AG.OWN, U.OWNA, BA, null, null), ag(AG.CO, U.COA, BA, null, null),
+      ag(AG.TC, U.TCA, BA, null, LA1), ag(AG.B1, U.AGB1, BB, TB1, LB1), ag(AG.LB1, U.LEADB1, BB, TB1, LB1),
+    ],
+    // Agent A3 (user_type `agent`) holds a team_lead GRANT pinned to tenant A — the coordinated-posting finding's seat.
+    user_role_assignments: [{ id: id("8", 1), user_id: U.AGA3, brokerage_id: BA, role: "team_lead", vendor_id: null, agent_id: AG.A3 }],
+    team_members: [], transaction_coordinators: [], transaction_assignments: [],
+    contacts: [
+      contact(C.A1, BA, AG.A1, "Garcia", TA1, LA1), contact(C.A1B, BA, AG.A1, "Garcia-Lopez", TA1, LA1), contact(C.A2, BA, AG.A2, "Garcia", TA2, LA2),
+      contact(C.A3, BA, AG.A3, "Nguyen", null, LA1), contact(C.B1, BB, AG.B1, "Garcia", TB1, LB1),
+    ],
+    transactions: [tx(TX.A1, BA, AG.A1), tx(TX.A2, BA, AG.A2), tx(TX.B1, BB, AG.B1)],
+    leads: [
+      { id: LEAD.POOL, brokerage_id: BA, agent_id: null, is_active: true, created_at: OLD, first_name: "Pool", last_name: "Lead", email: "pool@example.test", phone: null, lead_stage: "qualified", lifecycle_state: "consented", lead_score: 70, source: "web" },
+      { id: LEAD.A1, brokerage_id: BA, agent_id: AG.A1, is_active: true, created_at: OLD, first_name: "Lee", last_name: "Lead", email: "lee@example.test", phone: null, lead_stage: "new", lifecycle_state: "new", lead_score: 10, source: "web" },
+    ],
+    fraud_incident_cases: [
+      { id: FC.A1, brokerage_id: BA, reporter_user_id: U.AGA1, status: "submitted", created_at: "2026-01-02T00:00:00.000Z" },
+      { id: FC.A2, brokerage_id: BA, reporter_user_id: U.AGA2, status: "submitted", created_at: "2026-01-03T00:00:00.000Z" },
+      { id: FC.B1, brokerage_id: BB, reporter_user_id: U.AGB1, status: "submitted", created_at: "2026-01-04T00:00:00.000Z" },
+    ],
+    client_documents: [doc(DOC.A1, C.A1, U.AGA1, DOC_PATH.A1), doc(DOC.A2, C.A2, U.AGA2, DOC_PATH.A2)],
+    conversations: [{ id: id("5", 1), brokerage_id: BA, contact_id: C.A1, type: "sms", last_message_at: FAR }, { id: id("5", 2), brokerage_id: BA, contact_id: C.A2, type: "sms", last_message_at: FAR }],
+    messages: [], chat_sessions: [], chat_messages: [], client_portal_messages: [], activities: [], tasks: [], lifecycle_events: [],
+    ai_identity_profiles: [], global_settings: [], vendors: [{ id: id("8", 9), brokerage_id: BA, user_id: U.VENA, name: "Fixture Inspections", category: "inspector", is_active: true }],
+  }, { uuidIds: true })
+}
+
+/** The counted seams' default answers: the ledger RUNS the step it wraps; the drafter, the engine and the kernel succeed — so a
+ *  POSITIVE case shows the door reaching them, and a NEGATIVE case shows it never did. */
+const DEFAULT_RET: Record<string, unknown> = {
+  "@/lib/kernel/action-ledger#withActionLedger": (_c: unknown, run: () => unknown) => run(),
+  "@/lib/kernel/action-ledger#ledgerSessionAction": (_c: unknown, run: () => unknown) => run(),
+  "@/lib/kernel/action-ledger#ledgerToolCall": (_c: unknown, run: () => unknown) => run(),
+  "@/lib/kernel/action-ledger#governanceRecord": () => ({}),
+  "@/lib/kernel/tenant-config-reads#evaluateTenantOutbound": async () => ({ allowed: true, violations: [] }),
+  "@/lib/billing/billing-access#mayUseFeature": async () => ({ allowed: true }),
+  "@/lib/ai/models#streamTextRouted": async (opts: any) => { G.__A4.captured = opts; return { toUIMessageStreamResponse: () => new Response("ok", { status: 200 }) } },
+  "@/lib/external/batchdata-ai-tools#batchDataMcpTools": async () => ({}),
+  "@/lib/external/rentcast-ai-tools#rentCastMcpTools": async () => ({}),
+  "@/lib/ai-isa/brand-voice-prompt#loadBrandVoicePrompt": async () => ({ assistantName: "Alex", personaLabel: null, tone: null, formalityLevel: null }),
+  "@/lib/ai-isa/brand-playbook-context#loadBrandPlaybookContext": async () => null,
+  "@/lib/kernel/conversation-memory#loadContactMemoryForPrompt": async () => null,
+  "@/lib/kernel/conversation-memory#contactMemoryPromptSection": () => "",
+  "@/lib/ai-isa/customer-context-tools#writeFollowUpActivity": async () => ({ success: true, activityId: "activity-fixture", scheduledAt: FAR }),
+  "@/lib/ai-isa/customer-context-tools#buildCustomerFreeTools": async () => ({}),
+  "@/lib/ai-isa/user-type-tools#buildUserTypeSeatTools": () => ({}),
+  "@/lib/ai-reply-coach/reply-draft-core#generateAIReplyDraftForTenant": async () => ({ success: true, draftId: "draft-fixture", draftBody: "Thanks — yes, Tuesday works." }),
+  "@/lib/kernel/lead-acquisition-handlers#handleLeadAssigned": async () => ({ ok: true }),
+  "@/lib/voice/inbound-number-binding#applyInboundCallBinding": async () => ({ ok: true, applied: false }),
+  "@/lib/errors/collect-error#collectError": async () => undefined,
+  "@/lib/ai-isa/stale-contact-detector#detectStaleContacts": async () => [],
+  "app/actions/ai-isa/engage-contact.ts#engageContact": async () => ({ success: true, channel: "email" }),
+  "app/actions/ai-isa/engage-contact.ts#toggleContactAIISA": async () => ({ success: true }),
+}
+let sduMod: any = null
+const reset = () => {
+  const ref = (p: string) => (sduMod && typeof sduMod.toDocumentRef === "function" ? sduMod.toDocumentRef("documents", p) : `documents/${p}`)
+  const m = world(ref) as any
+  const from0 = m.from.bind(m)
+  // The in-memory client has no case-sensitive `.like`; the door's legacy-URL lookup is answered with its `.ilike`.
+  m.from = (t: string) => { const b = from0(t); if (typeof b.like !== "function") b.like = (c: string, p: string) => b.ilike(c, p); return b }
+  m.storage = { from: (bucket: string) => ({
+    list: async () => ({ data: [], error: null }),
+    upload: async (p: string) => ({ data: { path: p }, error: null }),
+    createSignedUrl: async (p: string) => { G.__A4.signed++; return { data: { signedUrl: `https://signed.example.test/${bucket}/${p}?t=1` }, error: null } },
+    getPublicUrl: (p: string) => ({ data: { publicUrl: `https://public.example.test/${bucket}/${p}` } }),
+  }) }
+  G.__A4.mem = m; G.__A4.hits = []; G.__A4.ret = { ...DEFAULT_RET }; G.__A4.as = null; G.__A4.signed = 0; G.__A4.captured = null
+}
+const T = (t: string): Row[] => ((G.__A4.mem as MemClient).tables[t] ?? [])
+const writes = (t: string, op?: string) => (G.__A4.mem as MemClient).writes.filter((w) => w.table === t && (!op || w.op === op) && w.matched > 0).length
+const as = (uid: string | null) => { G.__A4.as = uid }
+
+// ═══ §CH — the staff copilot: app/api/internal/ai-chat/route.ts POST (its tools are the model's arms) ════════════════════════
+async function chat(uid: string): Promise<{ status: number; system: string; tools: Record<string, any> | null; err?: string }> {
+  const mod = await load("app/api/internal/ai-chat/route.ts")
+  if (mod.__err) return { status: 0, system: "", tools: null, err: mod.__err }
+  as(uid); G.__A4.captured = null
+  const req = { headers: new Map<string, string>(), json: async () => ({ messages: [{ id: "m1", role: "user", parts: [{ type: "text", text: "Help me with my book." }] }] }) }
+  const res: any = await quiet(() => mod.POST(req as never))
+  if (res?.__threw) return { status: 0, system: "", tools: null, err: res.__threw }
+  const cap = G.__A4.captured
+  return { status: Number(res?.status ?? 0), system: String(cap?.system ?? ""), tools: (cap?.tools ?? null) as Record<string, any> | null }
+}
+async function tool(uid: string, name: string, input: Record<string, unknown>): Promise<any> {
+  const c = await chat(uid)
+  const t = c.tools?.[name]
+  if (!t?.execute) return { __missing: `${name} not mounted (${c.err ?? c.status})` }
+  return quiet(() => t.execute(input, { toolCallId: "call-fixture", messages: [] }))
+}
+
+async function sectionChat() {
+  section("§CH · app/api/internal/ai-chat/route.ts — the copilot's contact tools, its search and its broker context (DRIVEN, SIMULATED)")
+  reset()
+  const probe = await chat(U.AGA1)
+  check("CH-0 the copilot route loads and mounts the staff toolkit for an agent (the model seam captured its tools)", !!probe.tools?.update_contact_status && !!probe.tools?.lookup_contact, probe.err ?? probe.status)
+
+  reset()
+  let r = await tool(U.LEADA1, "update_contact_status", { contact_id: C.A1, status: "inactive", notes: null })
+  check("CH-1 POSITIVE: team lead A1 marks a client of their own team's agent — ONE contact write", r?.success === true && writes("contacts", "update") === 1, { r, w: writes("contacts", "update") })
+  reset()
+  r = await tool(U.LEADA1, "update_contact_status", { contact_id: C.A2, status: "inactive", notes: null })
+  negative("CH-1", "team lead A1 marking a client of TEAM 2 is refused — ZERO contact writes, the row untouched",
+    r?.success !== true && writes("contacts", "update") === 0 && T("contacts").find((c) => c.id === C.A2)?.status === "active", { r, w: writes("contacts", "update") })
+
+  reset()
+  r = await tool(U.BRKA1, "send_portal_message", { contact_id: C.A1, message_body: "Your inspection is booked for Tuesday." })
+  check("CH-2 POSITIVE: the office-1 broker messages an office-1 client — ONE portal message written", r?.success === true && T("client_portal_messages").length === 1, { r, n: T("client_portal_messages").length })
+  reset()
+  r = await tool(U.BRKA1, "send_portal_message", { contact_id: C.A2, message_body: "Following up on the house." })
+  negative("CH-2", "the office-1 broker messaging an OFFICE-2 client is refused — ZERO portal messages, ZERO ledger runs",
+    r?.success !== true && T("client_portal_messages").length === 0 && hits("withActionLedger") === 0, { r, n: T("client_portal_messages").length, ledger: hits("withActionLedger") })
+
+  reset()
+  r = await tool(U.AGA1, "draft_ai_reply", { contact_id: C.A1 })
+  check("CH-3 POSITIVE: agent A1 drafts a reply to their own client — the drafter (the model) runs ONCE", r?.success === true && hits("generateAIReplyDraftForTenant") === 1, { r, drafts: hits("generateAIReplyDraftForTenant") })
+  reset()
+  r = await tool(U.LEADA1, "draft_ai_reply", { contact_id: C.A2 })
+  negative("CH-3", "team lead A1 drafting for a TEAM-2 client is refused — the drafter (the model) runs ZERO times", r?.success !== true && hits("generateAIReplyDraftForTenant") === 0, { r, drafts: hits("generateAIReplyDraftForTenant") })
+
+  reset()
+  r = await tool(U.LEADA1, "schedule_follow_up", { contact_id: C.A1, activity_type: "call", scheduled_at: FAR, notes: null, title: "Call Pat" })
+  check("CH-4 POSITIVE: team lead A1 schedules a follow-up with a team-1 client — the activity writer runs ONCE", r?.success === true && hits("writeFollowUpActivity") === 1, { r })
+  reset()
+  r = await tool(U.LEADA1, "schedule_follow_up", { contact_id: C.A2, activity_type: "call", scheduled_at: FAR, notes: null, title: "Call Pat" })
+  negative("CH-4", "team lead A1 scheduling against a TEAM-2 client is refused — the activity writer runs ZERO times", r?.success !== true && hits("writeFollowUpActivity") === 0, { r })
+
+  reset()
+  r = await tool(U.LEADA1, "log_activity", { contact_id: C.A2, transaction_id: null, activity_type: "call", title: "Talked", notes: "Left a message" })
+  negative("CH-5", "team lead A1 logging an activity against a TEAM-2 client is refused — ZERO activity rows", r?.success !== true && T("activities").length === 0, { r, n: T("activities").length })
+  reset()
+  r = await tool(U.LEADA1, "log_activity", { contact_id: C.A1, transaction_id: null, activity_type: "call", title: "Talked", notes: "Left a message" })
+  check("CH-5 POSITIVE: the same log against a team-1 client writes ONE activity row", r?.success === true && T("activities").length === 1, { r })
+
+  reset()
+  r = await tool(U.LEADA1, "lookup_contact", { query: "Garcia" })
+  const leadFound = ((r?.matches ?? []) as Array<{ contact_id: string }>).map((m) => m.contact_id)
+  check("CH-6 POSITIVE: team lead A1's search finds team 1's Garcias", leadFound.includes(C.A1) && leadFound.includes(C.A1B), { leadFound, r })
+  negative("CH-6", "team lead A1's search never lists TEAM 2's Garcia (same tenant) or tenant B's", !leadFound.includes(C.A2) && !leadFound.includes(C.B1), { leadFound })
+  reset()
+  r = await tool(U.OWNA, "lookup_contact", { query: "Garcia" })
+  const ownFound = ((r?.matches ?? []) as Array<{ contact_id: string }>).map((m) => m.contact_id)
+  check("CH-7 POSITIVE: the tenant owner's search covers both offices and never tenant B", ownFound.includes(C.A1) && ownFound.includes(C.A2) && !ownFound.includes(C.B1), { ownFound })
+  reset()
+  r = await tool(U.TCA, "lookup_contact", { query: "Garcia" })
+  const tcFound = ((r?.matches ?? []) as Array<{ contact_id: string }>).map((m) => m.contact_id)
+  negative("CH-8", "a coordinator (tc) with no clients of their own lists no other agent's Garcia through the copilot search", !tcFound.includes(C.A1) && !tcFound.includes(C.A2), { tcFound })
+
+  reset()
+  const brk = await chat(U.BRKA1)
+  check("CH-9 POSITIVE: the office-1 broker's context carries office 1's deal", brk.system.includes(TX.A1), brk.err ?? brk.status)
+  negative("CH-9", "the office-1 broker's context carries NO office-2 agent and NO office-2 deal (was: every agent's GCI and every open deal of the tenant)",
+    brk.system.length > 0 && !brk.system.includes(TX.A2) && !brk.system.includes(AG.A2), { hasTxA2: brk.system.includes(TX.A2), hasAgA2: brk.system.includes(AG.A2) })
+  reset()
+  const own = await chat(U.OWNA)
+  check("CH-10 POSITIVE: the owner's context carries both offices' deals and never tenant B's", own.system.includes(TX.A1) && own.system.includes(TX.A2) && !own.system.includes(TX.B1), own.err ?? own.status)
+}
+
+// ═══ §ST — the stale queue (handed over by 159A3): reengageStaleContact, loadStaleQueue, claimStaleLead ════════════════════
+async function sectionStale() {
+  section("§ST · app/dashboard/stale/actions.ts + app/actions/ai-isa/initiate-contact-engagement.ts (DRIVEN; the engine is a counted seam)")
+  const st = await load("app/dashboard/stale/actions.ts")
+  if (st.__err) { check("the stale actions load", false, st.__err); return }
+  reset(); as(U.AGA2)
+  let r: any = await quiet(() => st.reengageStaleContact(C.A2))
+  check("ST-1 POSITIVE: agent A2 re-engages their own stale client — the engagement engine runs ONCE", r?.success === true && hits("engageContact") === 1, { r, engine: hits("engageContact") })
+  reset(); as(U.LEADA1)
+  r = await quiet(() => st.reengageStaleContact(C.A2))
+  negative("ST-1", "team lead A1 re-engaging a TEAM-2 client is refused — the engagement engine (a call, a voice drop, an SMS, an email) runs ZERO times", r?.success !== true && hits("engageContact") === 0, { r, engine: hits("engageContact") })
+  reset(); as(U.AGA1)
+  r = await quiet(() => st.reengageStaleContact(C.A2))
+  negative("ST-2", "agent A1 re-engaging ANOTHER agent's client is refused — ZERO engine runs", r?.success !== true && hits("engageContact") === 0, { r })
+
+  reset(); as(U.OWNA)
+  let q: any = await quiet(() => st.loadStaleQueue())
+  check("ST-3 POSITIVE: the owner (the lead desk, brokerage scope) sees the brokerage's unassigned stale lead", q?.data?.isBroker === true && (q?.data?.unassignedStaleLeads ?? []).some((l: any) => l.id === LEAD.POOL), q)
+  reset(); as(U.COA)
+  q = await quiet(() => st.loadStaleQueue())
+  negative("ST-3", "the compliance officer (NOT on the lead desk, CLAUDE.md §4/§5) sees NO unassigned lead and no broker view", !!q?.data && q.data.isBroker === false && (q.data.unassignedStaleLeads ?? []).length === 0, q)
+  reset(); as(U.LEADA1)
+  q = await quiet(() => st.loadStaleQueue())
+  negative("ST-4", "team lead A1 of a multi-team tenant does not hold the brokerage's unassigned pool", !!q?.data && (q.data.unassignedStaleLeads ?? []).length === 0, q)
+
+  reset(); as(U.OWNA)
+  r = await quiet(() => st.claimStaleLead(LEAD.POOL))
+  check("ST-5 POSITIVE: the owner assigns the qualified pool lead — the assignment kernel runs ONCE", r?.success === true && hits("handleLeadAssigned") === 1, { r })
+  reset(); as(U.COA)
+  r = await quiet(() => st.claimStaleLead(LEAD.POOL))
+  negative("ST-5", "the compliance officer claiming the pool lead is refused — the assignment kernel runs ZERO times", r?.success !== true && hits("handleLeadAssigned") === 0, { r })
+}
+
+// ═══ §AI — the assistant identity: app/actions/ai-identity.ts saveAIIdentityProfile + the widget's saveAIIdentity ══════════
+const profile = (scopeType: string, scopeId: string, extra: Record<string, unknown> = {}) => ({
+  scopeType, scopeId, assistantName: "Nova", personaLabel: "Assistant", tone: "warm", formalityLevel: "formal",
+  objectionLibrary: [], faqKnowledge: [], prohibitedLanguage: [], escalationRules: {}, followupStyle: "gentle", ...extra,
+})
+async function sectionIdentity() {
+  section("§AI · app/actions/ai-identity.ts saveAIIdentityProfile + app/dashboard/settings/widget/actions.ts saveAIIdentity (DRIVEN)")
+  const ai = await load("app/actions/ai-identity.ts")
+  if (ai.__err) { check("ai-identity loads", false, ai.__err); return }
+  const saved = () => T("ai_identity_profiles").length
+  reset(); as(U.OWNA)
+  let r: any = await quiet(() => ai.saveAIIdentityProfile(profile("brokerage", BA, { aiAnswerCalls: true })))
+  check("AI-1 POSITIVE: the owner sets the brokerage's assistant and switches on the AI receptionist — ONE profile, ONE phone binding", r?.success === true && saved() === 1 && hits("applyInboundCallBinding") === 1, { r, saved: saved(), binding: hits("applyInboundCallBinding") })
+  reset(); as(U.AGA1)
+  r = await quiet(() => ai.saveAIIdentityProfile(profile("brokerage", BA, { aiAnswerCalls: true })))
+  negative("AI-1", "an AGENT rewriting the BROKERAGE's assistant (and its receptionist) is refused — ZERO profiles, ZERO phone bindings", r?.success !== true && saved() === 0 && hits("applyInboundCallBinding") === 0, { r, saved: saved() })
+  reset(); as(U.BRKA1)
+  r = await quiet(() => ai.saveAIIdentityProfile(profile("brokerage", BA)))
+  negative("AI-2", "the office-1 broker of a multi-office tenant setting the brokerage's assistant is refused — ZERO profiles", r?.success !== true && saved() === 0, { r })
+  reset(); as(U.LEADA1)
+  r = await quiet(() => ai.saveAIIdentityProfile(profile("team", TA1)))
+  check("AI-3 POSITIVE: team lead A1 sets team 1's assistant — ONE profile", r?.success === true && saved() === 1, { r })
+  reset(); as(U.LEADA1)
+  r = await quiet(() => ai.saveAIIdentityProfile(profile("team", TA2)))
+  negative("AI-3", "team lead A1 setting TEAM 2's assistant is refused — ZERO profiles", r?.success !== true && saved() === 0, { r })
+  reset(); as(U.AGA1)
+  r = await quiet(() => ai.saveAIIdentityProfile(profile("agent", AG.A1)))
+  check("AI-4 POSITIVE: agent A1 sets their own assistant — ONE profile", r?.success === true && saved() === 1, { r })
+  reset(); as(U.AGA1)
+  r = await quiet(() => ai.saveAIIdentityProfile(profile("agent", AG.A2)))
+  negative("AI-4", "agent A1 setting ANOTHER agent's assistant is refused — ZERO profiles", r?.success !== true && saved() === 0, { r })
+  reset(); as(U.BRKA1)
+  r = await quiet(() => ai.saveAIIdentityProfile(profile("agent", AG.A3)))
+  check("AI-5 POSITIVE: the office-1 broker sets an office-1 agent's assistant — ONE profile", r?.success === true && saved() === 1, { r })
+  reset(); as(U.BRKA1)
+  r = await quiet(() => ai.saveAIIdentityProfile(profile("agent", AG.A2)))
+  negative("AI-5", "the office-1 broker setting an OFFICE-2 agent's assistant is refused — ZERO profiles", r?.success !== true && saved() === 0, { r })
+  reset(); as(U.VENA)
+  r = await quiet(() => ai.saveAIIdentityProfile(profile("brokerage", BA)))
+  check("AI-6 (both trees): a vendor seat never saves an assistant — ZERO profiles", r?.success !== true && saved() === 0, { r })
+
+  const wd = await load("app/dashboard/settings/widget/actions.ts")
+  if (wd.__err) { check("the widget actions load", false, wd.__err); return }
+  const widget = (agentId: string | null) => wd.saveAIIdentity({ identityId: null, agentId, brokerageId: BA, assistantName: "Nova", personaLabel: "Assistant", tone: "warm", formalityLevel: "formal", welcomeMessage: "Hi!", followupStyle: "gentle" })
+  reset(); as(U.LEADA1)
+  r = await quiet(() => widget(AG.A1))
+  check("AI-7 POSITIVE: team lead A1 sets a team-1 agent's widget assistant — ONE profile", r?.success === true && saved() === 1, { r })
+  reset(); as(U.LEADA1)
+  r = await quiet(() => widget(AG.A2))
+  negative("AI-7", "team lead A1 setting a TEAM-2 agent's widget assistant is refused — ZERO profiles", r?.success !== true && saved() === 0, { r })
+  reset(); as(U.LEADA1)
+  r = await quiet(() => widget(null))
+  negative("AI-8", "team lead A1 setting the BROKERAGE's widget assistant in a multi-team tenant is refused — ZERO profiles", r?.success !== true && saved() === 0, { r })
+}
+
+// ═══ §CO — coordinated posting: lib/social/coordinated-posting.ts coordinatedViewer (handed over by 159A3) ═══════════════════
+async function sectionCoordinated() {
+  section("§CO · lib/social/coordinated-posting.ts coordinatedViewer — who administers the workspace's coordinated posts (DRIVEN)")
+  const cp = await load("lib/social/coordinated-posting.ts")
+  if (cp.__err) { check("coordinated-posting loads", false, cp.__err); return }
+  const view = async (uid: string, userType: string) => quiet(() => cp.coordinatedViewer(G.__A4.db(), { userId: uid, brokerageId: BA, userType }))
+  reset()
+  let v: any = await view(U.OWNA, "broker_owner")
+  check("CO-1 POSITIVE: the owner (tenant-wide write reach) administers the workspace", v?.ok === true && v.isAdmin === true, v)
+  reset()
+  v = await view(U.AGA3, "agent")
+  negative("CO-1", "an AGENT holding a team_lead GRANT is NOT a workspace administrator (was: the grant passed the roster and the user_type subtraction missed it)", v?.ok === true && v.isAdmin === false, v)
+  reset()
+  v = await view(U.BRKA1, "broker")
+  negative("CO-2", "the office-1 broker of a multi-office tenant does not administer every office's channels", v?.ok === true && v.isAdmin === false, v)
+  check("CO-2 POSITIVE: the office-1 broker is offered office 1 — and only office 1 — for an office reach", v?.ok === true && Array.isArray(v.officeIds) && v.officeIds.length === 1 && v.officeIds[0] === LA1, v)
+  reset()
+  v = await view(U.LEADA1, "team_lead")
+  check("CO-3 (both trees): team lead A1 leads team 1, not the workspace", v?.ok === true && v.isAdmin === false && JSON.stringify(v.ledTeamIds) === JSON.stringify([TA1]), v)
+  reset()
+  v = await view(U.COA, "compliance_officer")
+  check("CO-4 (both trees): the compliance officer reviews; never a workspace administrator", v?.ok === true && v.isAdmin === false, v)
+}
+
+// ═══ §DO — the document door: app/api/documents/open/route.ts (the roster arm asks the staff list scope) ═════════════════════
+async function sectionDocuments() {
+  section("§DO · app/api/documents/open/route.ts — a roster seat opens another agent's document only inside its reach (DRIVEN; the signer is counted)")
+  sduMod = await load("lib/storage/signed-doc-url.ts")
+  const route = await load("app/api/documents/open/route.ts")
+  if (route.__err || sduMod.__err) { check("the document door loads", false, { route: route.__err, sdu: sduMod.__err }); return }
+  const open = async (uid: string, path: string) => {
+    as(uid)
+    const ref = sduMod.toDocumentRef("documents", path)
+    const res: any = await quiet(() => route.GET(new Request(`https://app.example.test/api/documents/open?ref=${encodeURIComponent(ref)}`)))
+    const s = Number(res?.status ?? 0), loc = String(res?.headers?.get?.("location") ?? "")
+    return s === 302 && !loc.startsWith("https://signed.example.test/") ? -302 : s
+  }
+  reset()
+  let s = await open(U.LEADA2, DOC_PATH.A2)
+  check("DO-1 POSITIVE: team lead A2 opens a document of a team-2 client (302 to a signed link)", s === 302 && G.__A4.signed === 1, { s, signed: G.__A4.signed })
+  reset()
+  s = await open(U.LEADA1, DOC_PATH.A2)
+  negative("DO-1", "team lead A1 opening a TEAM-2 client's document is the door's 404 — ZERO signed links", s === 404 && G.__A4.signed === 0, { s, signed: G.__A4.signed })
+  reset()
+  s = await open(U.BRKA1, DOC_PATH.A2)
+  negative("DO-2", "the office-1 broker opening an OFFICE-2 client's document is the door's 404 — ZERO signed links", s === 404 && G.__A4.signed === 0, { s, signed: G.__A4.signed })
+  reset()
+  s = await open(U.BRKA1, DOC_PATH.A1)
+  check("DO-2 POSITIVE: the office-1 broker opens an office-1 client's document", s === 302, s)
+  reset()
+  s = await open(U.OWNA, DOC_PATH.A2)
+  check("DO-3 POSITIVE: the owner opens either office's document", s === 302, s)
+  reset()
+  s = await open(U.CONA, DOC_PATH.A2)
+  check("DO-4 (both trees): a consumer seat not linked to the client never opens the document", s !== 302 && G.__A4.signed === 0, s)
+}
+
+// ═══ §FR — the fraud network's case list: lib/fraud-network/network.ts listCases ═════════════════════════════════════════════
+async function sectionFraud() {
+  section("§FR · lib/fraud-network/network.ts listCases — a reviewer lists the cases of the people it oversees (DRIVEN)")
+  const fn = await load("lib/fraud-network/network.ts")
+  if (fn.__err) { check("the fraud network loads", false, fn.__err); return }
+  const list = async (uid: string, userType: string, agentId: string | null) => {
+    const r: any = await quiet(() => fn.listCases(G.__A4.db(), { kind: "tenant", userId: uid, brokerageId: BA, userType, agentId }))
+    return { r, ids: ((r?.cases ?? []) as Array<{ id: string }>).map((c) => c.id) }
+  }
+  reset()
+  let x = await list(U.OWNA, "broker_owner", AG.OWN)
+  check("FR-1 POSITIVE: the owner lists both offices' cases and never tenant B's", x.ids.includes(FC.A1) && x.ids.includes(FC.A2) && !x.ids.includes(FC.B1), x)
+  reset()
+  x = await list(U.BRKA1, "broker", AG.BRKA1)
+  check("FR-2 POSITIVE: the office-1 broker lists an office-1 agent's case", x.ids.includes(FC.A1), x)
+  negative("FR-2", "the office-1 broker never lists an OFFICE-2 agent's case", !x.ids.includes(FC.A2), x)
+  reset()
+  x = await list(U.AGA1, "agent", AG.A1)
+  check("FR-3 (both trees): an agent lists only their own case", JSON.stringify(x.ids) === JSON.stringify([FC.A1]), x)
+}
+
+// ═══ §PS — the marketing policy tiers: lib/identity/policy-scope.ts resolvePolicyScopeAccess (six marketing doors) ═════════
+async function sectionPolicy() {
+  section("§PS · lib/identity/policy-scope.ts resolvePolicyScopeAccess — the brokerage tier is the whole tenant's (DRIVEN)")
+  const ps = await load("lib/identity/policy-scope.ts")
+  if (ps.__err) { check("policy-scope loads", false, ps.__err); return }
+  reset(); as(U.OWNA)
+  let a: any = await quiet(() => ps.resolvePolicyScopeAccess())
+  check("PS-1 POSITIVE: the owner edits the brokerage tier", a?.canEditBrokerage === true, a)
+  reset(); as(U.BRKA1)
+  a = await quiet(() => ps.resolvePolicyScopeAccess())
+  negative("PS-1", "the office-1 broker of a multi-office tenant does not edit the BROKERAGE tier (every office's marketing policy)", a?.canEditBrokerage === false, a)
+  negative("PS-2", "the office-1 broker's team tier never offers an office-2 team", Array.isArray(a?.teamScopeIds) && !a.teamScopeIds.includes(TA2), a)
+  check("PS-2 POSITIVE: the office-1 broker's team tier offers office 1's team", Array.isArray(a?.teamScopeIds) && a.teamScopeIds.includes(TA1), a)
+}
+
+// ═══ §SC — source rules (comment-stripped, string-blanked), each with a positive control ════════════════════════════════════
+function chatToolBlocks(src: string): Array<{ name: string; body: string }> {
+  const out: Array<{ name: string; body: string }> = []
+  for (const m of src.matchAll(/\n {4}(\w+): tool\(\{/g)) {
+    const at = m.index ?? 0
+    const end = src.indexOf("\n    }),", at)
+    out.push({ name: m[1], body: src.slice(at, end < 0 ? undefined : end) })
+  }
+  return out
+}
+/** A contact tool that reaches a write, a model or a stager without passing deskContactForTool first. */
+const CONTACT_EFFECTS = /\.insert\s*\(|\.update\s*\(|insertPortalMessage\s*\(|writeFollowUpActivity\s*\(|generateAIReplyDraftForTenant\s*\(|stageListingFromVoice\s*\(|stageOfferFromVoice\s*\(/
+function ungatedContactTools(src: string): string[] {
+  return chatToolBlocks(src).filter((b) => {
+    const exec = b.body.indexOf("execute:")
+    if (exec < 0 || !/contact_id\s*:\s*z\./.test(b.body)) return false
+    const tail = b.body.slice(exec)
+    const effect = tail.search(CONTACT_EFFECTS)
+    if (effect < 0) return false
+    const gate = tail.search(/\bdeskContactForTool\s*\(\s*contact_id\b/)
+    return gate < 0 || gate > effect || /contactId:\s*contact_id\b|contact_id:\s*contact_id\b|\.eq\(\s*"id"\s*,\s*contact_id\s*\)/.test(tail)
+  }).map((b) => b.name)
+}
+function sectionSource() {
+  section("§SC · source rules (stripped source; each finder proven on a planted specimen)")
+  const chat = blankStrings(stripComments(raw("app/api/internal/ai-chat/route.ts")).replace(/"[^"\n]*"/g, (s) => s))
+  const chatSrc = stripComments(raw("app/api/internal/ai-chat/route.ts"))
+  const bad = ungatedContactTools(chatSrc)
+  const contactTools = chatToolBlocks(chatSrc).filter((b) => /contact_id\s*:\s*z\./.test(b.body)).map((b) => b.name)
+  negative("SC-1", `every copilot tool that takes a contact id passes deskContactForTool before its write / model / stager and uses the ADMITTED id (${contactTools.length} contact tools)`,
+    contactTools.length >= 8 && bad.length === 0, { bad, contactTools })
+  const planted = `\n    poke: tool({\n      inputSchema: z.object({ contact_id: z.string() }),\n      execute: async ({ contact_id }) => {\n        await service.from("contacts").update({ status: "x" }).eq("id", contact_id)\n      },\n    }),\n`
+  check("SC-1 POSITIVE CONTROL: the finder flags a planted contact tool that writes the model's id ungated", ungatedContactTools(planted).includes("poke"))
+  void chat
+
+  const eng = stripComments(raw("app/actions/ai-isa/initiate-contact-engagement.ts"))
+  const gateBeforeEngine = (s: string) => { const g = s.search(/assertCanActOnContact\s*\(\s*contactId/), e = s.search(/\bengageContact\s*\(\s*\{/); return g >= 0 && e > g }
+  negative("SC-2", "initiateAIISAContactEngagement asks the ONE contact gate (assertCanActOnContact, write intent) of a session caller before the engagement engine", gateBeforeEngine(eng))
+  check("SC-2 POSITIVE CONTROL: the rule fails a planted wrapper that engages on the tenant pin alone", !gateBeforeEngine(`const ctx = await getAgentContext()\nconst result = await engageContact({ contactId })`))
+
+  const cp = code("lib/social/coordinated-posting.ts")
+  const viewerAt = cp.indexOf("export async function coordinatedViewer")
+  const viewer = viewerAt < 0 ? "" : cp.slice(viewerAt, cp.indexOf("\n}\n", viewerAt))
+  const roleOnly = (s: string) => /isAdmin:\s*admin\.isTenantAdmin\s*&&/.test(s) || !/resolveAgentWorkListScope\s*\(/.test(s)
+  negative("SC-3", "coordinatedViewer derives isAdmin from the seat's list scope, never from the roster answer minus two user_type spellings", viewer.length > 0 && !roleOnly(viewer))
+  check("SC-3 POSITIVE CONTROL: the rule fails the base shape", roleOnly(`return { ok: true, isAdmin: admin.isTenantAdmin && t !== "team_lead", ledTeamIds }`))
+}
+
+async function main() {
+  console.log(`WAVE 159 · LANE 159A4 — ROOT=${AT_BASE ? ROOT : "(this tree)"}`)
+  await sectionDocuments()
+  await sectionChat()
+  await sectionStale()
+  await sectionIdentity()
+  await sectionCoordinated()
+  await sectionFraud()
+  await sectionPolicy()
+  sectionSource()
+
+  console.log("\n" + "─".repeat(78))
+  if (AT_BASE) console.log(`NEGATIVE CONTROL (base): ${admitted.length} negative case(s) ADMITTED at base — ${admitted.join(", ") || "none"}`)
+  else console.log(`negative cases admitted on this tree: ${admitted.length ? admitted.join(", ") : "none"}`)
+  if (fails.length) { console.log("FAILURES:"); for (const f of fails) console.log(`  - ${f}`) }
+  console.log(`${passed} passed, ${failed} failed`)
+  console.log(failed === 0 ? "WAVE159_A4_PASS" : "WAVE159_A4_FAIL")
+  console.log("BLIND SPOTS:")
+  for (const b of BLIND_SPOTS) console.log(`  · ${b}`)
+  process.exit(failed === 0 ? 0 : 1)
+}
+const BLIND_SPOTS: string[] = [
+  "SIMULATED: the in-memory database has no row security, CHECK, FK or trigger; every product module ran against it through the service-client seam.",
+  "Counted seams, not exercised: the model (streamTextRouted, the reply drafter), the ledger (it RUNS the step it wraps), the engagement engine, the lead-assignment kernel, the phone binding, the provider tool builders.",
+  "Driven ONE door per gate: the lane's other doors share a driven door's helper (the list scope, the contact gate, approver narrowing, the record scope for fan-outs) and are covered by the existing guards named in the report (customer1, platform2, round5, wave156-j, canaries, notification-fanout), not re-driven here.",
+  "Not driven: the copilot's advance_listing_stage / advance_transaction_stage (tenant-pinned here; their server actions hold the deal and listing desks), the fraud topic pool, the accounting page's connection and sync panels, the approval-queue aggregator's generic decisions — listed in the report as owner questions or cross-lane.",
+  "Owner-held, asserted as built: a compliance officer reads tenant-wide and writes nowhere here; the canonical contact gate still lets a compliance officer write a contact (lib/auth/contact-access.ts BROKERAGE_ROLES) — an owner question (Q31).",
+]
+main()
