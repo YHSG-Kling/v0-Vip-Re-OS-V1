@@ -681,7 +681,9 @@ export async function getTopConversionCandidates(limit = 10) {
 
   const { data, error } = await supabase
     .from("predictive_lead_scores")
-    .select("*, leads(*), contacts(*)")
+    // predictive_lead_scores has ONE foreign key besides the tenant (lead_id -> leads); the former `contacts(*)` embed had no
+    // path (PGRST200) and PostgREST refuses the whole read, so this answered [] for everyone. Nothing reads `.contacts`.
+    .select("*, leads(*)")
     .eq("brokerage_id", readerBrokerageId)
     .order("conversion_probability", { ascending: false })
     .limit(limit)

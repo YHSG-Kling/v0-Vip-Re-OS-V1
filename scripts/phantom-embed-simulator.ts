@@ -528,4 +528,6 @@ async function main() {
   if (fail > 0) { console.log(" ❌ PHANTOM_EMBED_FAIL"); process.exit(1) }
   console.log(" ✅ PHANTOM_EMBED_PASS — the vendor ranking varies on real columns and the memory-video gate can fire")
 }
-main()
+// Run only when invoked directly: scripts/embed-join-path-census.ts imports fkPairExists /
+// resolveRelation from this file, and importing must not execute the whole simulator.
+if (process.argv[1] && /phantom-embed-simulator(\.ts)?$/.test(process.argv[1])) main()
