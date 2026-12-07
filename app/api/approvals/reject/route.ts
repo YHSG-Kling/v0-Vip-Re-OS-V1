@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server"
 import { requireAuth } from "@/lib/kernel/api-auth"
 import { NextResponse } from "next/server"
 import { cascadeReject } from "@/lib/kernel/approval-queue-aggregator"
+import { updateEmailCampaign } from "@/app/actions/email-campaigns"
 
 /**
  * Reject endpoint — cascades to the right source table based on the
@@ -34,6 +35,10 @@ export async function POST(request: Request) {
       reviewerUserId: auth.userId,
       notes: reason,
       viewer: { userId: auth.userId, userType: auth.userType },
+      // OC-4 (wave 159 resume): the item state the reviewer saw — the version a compliance officer's decision applies to.
+      expectedVersion: typeof body.version === "string" ? body.version : null,
+      // A campaign (`em:`) is decided at its own door (lane 159A3's); this session route hands it in — see the approve route.
+      campaignDoor: updateEmailCampaign,
     })
 
     if (!result.success) {

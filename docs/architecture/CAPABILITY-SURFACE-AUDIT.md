@@ -179,7 +179,7 @@ Owner ruling 9 (2026-10-31): *"Build the missing capabilities and the ones that 
 | `app/actions/buyer-offer/track-offer-lifecycle.ts` | 102 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
 | `app/actions/buyer-offers.ts` | 83 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
 | `app/actions/collaborative-search.ts` | 62, 203, 257, 300, 320, 345, 375, 440, 512, 647 | server | not configured | implemented-missing-owner-config | code | platform env COLLABORATIVE_SEARCH_ENABLED | kept: honest configuration copy (derived) |
-| `app/actions/command-center.ts` | 358 | server | not configured | implemented-missing-owner-config | allow-list | the platform's letter / postcard mail templates are not configured, so a pre-listing postal kit cannot be printed; the presell settings panel lists it under what is still needed (wave 157, lane 157M.3 — the kit is OFF by default) | kept: the settings panel IS the configuration surface, and nothing is ordered while it reads this |
+| `app/actions/command-center.ts` | 376 | server | not configured | implemented-missing-owner-config | allow-list | the platform's letter / postcard mail templates are not configured, so a pre-listing postal kit cannot be printed; the presell settings panel lists it under what is still needed (wave 157, lane 157M.3 — the kit is OFF by default) | kept: the settings panel IS the configuration surface, and nothing is ordered while it reads this |
 | `app/actions/contact-quick-actions.ts` | 109 | server | not configured | implemented-missing-owner-config | code | platform env LOB_API_KEY | kept: honest configuration copy (derived) |
 | `app/actions/crm-connect.ts` | 122 | server | not configured | implemented-missing-owner-config | allow-list | secret storage (SECRETS_ENCRYPTION_KEY) is not configured, so an API secret cannot be stored safely | kept: honest refusal |
 | `app/actions/data-health.ts` | 134, 360 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
@@ -317,7 +317,7 @@ A fallback naming an APPLIED migration fires only on a database missing it — d
 | `app/actions/content-studio.ts:117` | m872 | applied |
 | `app/actions/fair-housing-older-persons.ts:60` | m846 | applied |
 | `app/actions/lead-intelligence.ts:1078` | m629 | applied |
-| `app/actions/seller-listing/execution-engine.ts:1145` | m856 | applied |
+| `app/actions/seller-listing/execution-engine.ts:1202` | m856 | applied |
 | `app/actions/transactions/tax-proration.ts:79` | m873 | applied |
 | `app/actions/vendor-portfolio.ts:35` | m906 | applied |
 | `app/actions/vendor-w9.ts:172` | m275 | applied |

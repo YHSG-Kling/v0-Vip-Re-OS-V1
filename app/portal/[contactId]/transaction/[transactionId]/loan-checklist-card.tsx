@@ -11,8 +11,9 @@ import { useEffect, useState } from "react"
 import Link from "next/link"
 import { Card } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
-import { CheckCircle2, Circle, Landmark, GraduationCap } from "lucide-react"
+import { CheckCircle2, Circle, Landmark, GraduationCap, Handshake } from "lucide-react"
 import { loadBuyerLoanChecklist, type BuyerLoanChecklist } from "@/app/actions/portal-loan-checklist"
+import type { RepresentationStatus } from "@/lib/kernel/compliance/active-representation"
 
 export function LoanChecklistCard({ contactId, transactionId }: { contactId: string; transactionId: string }) {
   const [data, setData] = useState<BuyerLoanChecklist | null>(null)
@@ -74,6 +75,51 @@ export function LoanChecklistCard({ contactId, transactionId }: { contactId: str
           </span>
         </div>
       ) : null}
+    </Card>
+  )
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// WAVE 159 (lane 159K3, CM-17-01): THE RELATIONSHIP CARD on the consumer deal view. It sits in this module (the deal view's
+// own card file, already loaded by the page) rather than a new file: the app-reachable module budget takes no new module.
+// It renders what loadClientDashboard returns as `relationship` (lib/kernel/compliance/active-representation.ts
+// readRepresentationStatus) and invents nothing: each recorded agreement with the location brokerage it is tied to,
+// "Not recorded" in words when there is none, "could not be read" when the read was refused. Words only; no action.
+// ─────────────────────────────────────────────────────────────────────────────
+export function RelationshipCard({ relationship }: { relationship: RepresentationStatus | null | undefined }) {
+  const r: RepresentationStatus = relationship ?? {
+    kind: "unavailable",
+    label: "Could not be read",
+    detail: "Your relationship details could not be read right now. Ask your agent; nothing here is assumed.",
+  }
+  return (
+    <Card className="p-6" aria-labelledby="relationship-card-title">
+      <h2 id="relationship-card-title" className="text-xl font-semibold mb-3 flex items-center gap-2">
+        <Handshake className="w-5 h-5" aria-hidden="true" />
+        Your relationship with the brokerage
+      </h2>
+      {r.kind === "recorded" ? (
+        <ul className="space-y-3">
+          {r.lines.map((line) => (
+            <li key={line.side} className="rounded-lg bg-muted/50 p-3 text-sm" data-relationship-side={line.side}>
+              <p className="font-medium">{line.label}</p>
+              <p className="text-muted-foreground">
+                {line.office
+                  ? `With ${line.office.name}${line.office.licenseState ? ` (licensed in ${line.office.licenseState}${line.office.licenseNumber ? `, license ${line.office.licenseNumber}` : ""})` : ""}`
+                  : "Office: not recorded"}
+              </p>
+              <p className="text-muted-foreground">
+                {line.signedAt ? `Signed ${new Date(line.signedAt).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" })}` : "Date signed: not recorded"}
+              </p>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <div className="rounded-lg bg-muted/50 p-3 text-sm" data-relationship-kind={r.kind}>
+          <p className="font-medium">{r.label}</p>
+          <p className="text-muted-foreground">{r.detail}</p>
+        </div>
+      )}
     </Card>
   )
 }

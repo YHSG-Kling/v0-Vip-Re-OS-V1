@@ -39,6 +39,10 @@ import { decideCronRun } from "@/lib/kernel/cron-logging"
 import { createServiceClient } from "@/lib/supabase/service"
 import { apifyToken } from "@/lib/env/aliases"
 import { runApifyScrape, apifySocialIdeas } from "@/lib/content-intel/apify-scraper"
+import { rowOwnerScope, rowOwnerBrokerageId, applyRowOwnerScope, type RowOwnerScope } from "@/lib/kernel/tenant-scope"
+
+/** Why the platform owns a source row with no brokerage_id (lib/kernel/tenant-scope.ts rowOwnerScope's named branch). */
+const PLATFORM_SOURCE = "a platform Apify topic source (brokerage_id IS NULL) — the platform's own, shared topic pool"
 
 export const dynamic = "force-dynamic"
 export const maxDuration = 300
@@ -95,7 +99,15 @@ export async function GET(req: NextRequest) {
   const { resolveActivePullGate } = await import("@/lib/lead-pipeline/scrape-territories")
   const pullGate = await resolveActivePullGate(svc)
   for (const s of (sources ?? []) as SourceRow[]) {
-    if (s.brokerage_id && !pullGate.check({ brokerageId: s.brokerage_id }).allowed) continue
+    // WAVE 159 (159G): THE SOURCE ROW'S OWN OWNER, read first. It is a tenant, or the platform's own source (brokerage_id IS
+    // NULL, the named branch). A blank or missing value is REFUSED here, before any pull, actor run, read or write. It never
+    // falls through to the platform's rows.
+    let owner: RowOwnerScope
+    try { owner = rowOwnerScope(s.brokerage_id, "content-intel-apify source", PLATFORM_SOURCE) } catch (e) {
+      results.push({ source_id: s.id, actor: String(s.source_config?.actor ?? ""), status: "refused", fetched: 0, inserted: 0, merged: 0, excluded: 0, held: 0, reason: (e as Error).message, resolution: "Marketing → Content intelligence → Sources: the source row names no tenant — fix or remove it" })
+      continue
+    }
+    if (owner.kind === "tenant" && !pullGate.check({ brokerageId: owner.brokerageId }).allowed) continue
     const cfg = s.source_config ?? {}
     const actor = cfg.actor
     const input = cfg.input
@@ -109,11 +121,12 @@ export async function GET(req: NextRequest) {
     // Budget BEFORE any call — idea actors only (their per-item price is documented); no budget recorded → no call.
     const overBudget = apifyIdeaBudgetProblem(cfg)
     if (overBudget) { results.push({ ...row, status: "held_budget", reason: overBudget, resolution: RESOLUTION }); continue }
-    if (!s.brokerage_id && ideaActor) { results.push({ ...row, status: "held_rights", reason: "an idea source is per tenant — a platform-wide Facebook source is not run", resolution: RESOLUTION }); continue }
+    if (owner.kind === "platform_owned" && ideaActor) { results.push({ ...row, status: "held_rights", reason: "an idea source is per tenant — a platform-wide Facebook source is not run", resolution: RESOLUTION }); continue }
     // THE ONE SOURCE-RIGHTS GATE for an idea actor — every start URL, against the tenant's RECORDED authorizations, before the run.
-    if (ideaActor && s.brokerage_id) {
-      if (!authsByTenant.has(s.brokerage_id)) authsByTenant.set(s.brokerage_id, await (await import("@/lib/intent/movement-signals")).loadSourceAuthorizations(svc as never, s.brokerage_id))
-      const auths = authsByTenant.get(s.brokerage_id)!
+    if (ideaActor && owner.kind === "tenant") {
+      const tenantId = owner.brokerageId
+      if (!authsByTenant.has(tenantId)) authsByTenant.set(tenantId, await (await import("@/lib/intent/movement-signals")).loadSourceAuthorizations(svc as never, tenantId))
+      const auths = authsByTenant.get(tenantId)!
       const rights = ideaCollectionRightsDecision({ sourceKey: ideaSourceRightsKey({ actor }), targets: apifyIdeaTargets(input), authorizations: auths.authorizations, now: new Date() })
       if (!rights.allowed) { results.push({ ...row, status: "held_rights", reason: `${auths.error ? `source authorizations unreadable (${auths.error}) — ` : ""}${rights.reason}`, resolution: "Settings → Integrations → Lead sources: a tenant admin records the source authorization (basis, reference, logged-out check), or switch the source off", next_legal_source: rights.nextLegalSource }); continue }
     }
@@ -134,8 +147,8 @@ export async function GET(req: NextRequest) {
         // lane 154C PARTIAL 4). Ideas only: no ad wording, engagement NULL. The page id matches the tenant's own watchlist
         // (competitor_brokerages.facebook_page_id) when it can; page_id itself is not a competitor_ads column and is dropped.
         const mirror = n?.competitorAds ?? []
-        if (mirror.length && s.brokerage_id) {
-          const { data: watch, error: watchErr } = await svc.from("competitor_brokerages").select("id, facebook_page_id").eq("brokerage_id", s.brokerage_id).in("facebook_page_id", [...new Set(mirror.map((m) => m.page_id))])
+        if (mirror.length && owner.kind === "tenant") {
+          const { data: watch, error: watchErr } = await svc.from("competitor_brokerages").select("id, facebook_page_id").eq("brokerage_id", owner.brokerageId).in("facebook_page_id", [...new Set(mirror.map((m) => m.page_id))])
           if (watchErr) row.reason = `${row.reason ? `${row.reason}; ` : ""}watchlist read refused (competitor_id left empty): ${watchErr.message}`
           const byPage = new Map(((watch ?? []) as Array<{ id: string; facebook_page_id: string | null }>).map((w) => [String(w.facebook_page_id), w.id]))
           // NOT an upsert: the live unique index uq_competitor_ads_source_provider_id is PARTIAL (WHERE provider_ad_id IS NOT
@@ -143,7 +156,7 @@ export async function GET(req: NextRequest) {
           // tenant's row. Read this ad's row first; update it only when it is THIS tenant's; insert when absent; when another
           // tenant holds it, say so (owner SQL in the lane notes makes the key per tenant).
           const problems: string[] = []
-          const brokerageId = s.brokerage_id
+          const brokerageId = owner.brokerageId
           const writeMirror = async (): Promise<void> => {
           for (const { page_id, ...m } of mirror) {
             const rowOut = { ...m, brokerage_id: brokerageId, competitor_id: byPage.get(page_id) ?? null }
@@ -183,14 +196,15 @@ export async function GET(req: NextRequest) {
         row.held += n.held
       }
       // Replays and duplicate actor results are ONE observation at the intake (its dedup + observation keys).
-      const r = await intakeTopicIdeas(svc, { brokerageId: s.brokerage_id, ideas, now })
+      const r = await intakeTopicIdeas(svc, { brokerageId: rowOwnerBrokerageId(owner), ideas, now })
       row.inserted = r.inserted
       row.merged = r.merged
       row.excluded += r.excluded.length
       if (!r.ok) { row.status = "partial"; row.reason = r.refused ?? r.errors.slice(0, 3).join("; ") }
-      // Tenant-pinned and COUNTED (wave 159, 159G security pass): an update that matches nothing also resolves.
+      // Pinned to the source row's own owner (applyRowOwnerScope: the tenant, or IS NULL for the platform's own source) and
+      // COUNTED (wave 159, 159G): an update that matches nothing also resolves.
       const lastRunQ = svc.from("content_topic_sources").update({ last_run_at: now.toISOString() }).eq("id", s.id)
-      const { data: lastRunRows, error: lastRunErr } = await (s.brokerage_id ? lastRunQ.eq("brokerage_id", s.brokerage_id) : lastRunQ.is("brokerage_id", null)).select("id")
+      const { data: lastRunRows, error: lastRunErr } = await applyRowOwnerScope(lastRunQ, owner).select("id")
       if (lastRunErr || (lastRunRows ?? []).length !== 1) { row.status = "partial"; row.reason = `${row.reason ? `${row.reason}; ` : ""}last_run_at not recorded: ${lastRunErr?.message ?? `${(lastRunRows ?? []).length} rows matched`}` }
     } catch (e) {
       row.status = "failed"

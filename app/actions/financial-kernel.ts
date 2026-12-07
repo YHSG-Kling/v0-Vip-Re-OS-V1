@@ -621,3 +621,37 @@ export async function emailFinancialReportAction(
     return { success: false, error: String(error) }
   }
 }
+
+// WAVE 159 resume (lane 159A1 — owner ruling OC-11, canaries 34/35): the outside accountant's statement share. The person is the
+// SESSION's (getFinancialActorContext); the kernel decides the authority (lib/kernel/financial.ts grantFinancialReportShare /
+// revokeFinancialReportShare / listFinancialReportShares). A share records the explicit opt-in, the address typed twice, the
+// scope and its version; revoking it ends future sends. There is no default recipient: every send still names its recipients.
+export async function grantFinancialReportShareAction(input: { optIn: boolean; recipientEmail: string; confirmRecipientEmail: string; reportTypes: string[] }) {
+  try {
+    const ctx = await getFinancialActorContext()
+    const { grantFinancialReportShare } = await import("@/lib/kernel/financial")
+    return await grantFinancialReportShare({ ...input, ctx })
+  } catch (error) {
+    return { success: false as const, error: String(error) }
+  }
+}
+
+export async function revokeFinancialReportShareAction(grantId: string) {
+  try {
+    const ctx = await getFinancialActorContext()
+    const { revokeFinancialReportShare } = await import("@/lib/kernel/financial")
+    return await revokeFinancialReportShare({ ctx, grantId })
+  } catch (error) {
+    return { success: false as const, error: String(error) }
+  }
+}
+
+export async function listFinancialReportSharesAction() {
+  try {
+    const ctx = await getFinancialActorContext()
+    const { listFinancialReportShares } = await import("@/lib/kernel/financial")
+    return await listFinancialReportShares({ ctx })
+  } catch (error) {
+    return { success: false as const, error: String(error) }
+  }
+}

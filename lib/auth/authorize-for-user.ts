@@ -83,13 +83,16 @@ export async function authorizeForUser(
   // stamps THEIR tenant from user_id), booked onto their calendar or planned their day. Now, for anyone but the user:
   //   · the request must NAME the user it acts for (a blank target is refused — it is the case a payload must not be trusted on);
   //   · the caller's own tenant must be known, and the named user must sit IN it (a tenant predicate on the read);
-  //   · the compliance officer reads every seat's work and acts for none (Q33: compliance is read-only; these doors write);
+  //   · the compliance officer acts AS no one: owner ruling OC-4 (wave 159 resume) lets them correct, approve and send within
+  //     their granted scope, but each such write is THEIR OWN recorded, version-checked compliance write
+  //     (lib/auth/agent-work-oversight.ts withComplianceWrite) — never an automation run, a booking or a day plan in another
+  //     seat's name, which is what these doors do;
   //   · the ONE reach rule decides the rest (lib/auth/agent-work-oversight.ts assertOverseesAgentWork, users.id form): a team
   //     lead for the agents of the teams they lead, an office broker for their offices, the owner tenant-wide.
   // Gate first, then the service client (CLAUDE.md §4): the reads below run only after the session and the roster are known.
   if (!targetUserId) return { ok: false, error: "Forbidden: the request did not name the user it acts for" }
   if (!callerBrokerageId) return { ok: false, error: "Forbidden: your account is not linked to a brokerage" }
-  if (callerType === "compliance_officer") return { ok: false, error: "Forbidden: compliance reviews other seats' work and does not act for them" }
+  if (callerType === "compliance_officer") return { ok: false, error: "Forbidden: a compliance officer corrects, approves and sends in their own name, and does not act as another seat" }
   const { createServiceClient } = await import("@/lib/supabase/service")
   const svc = createServiceClient()
   const { data: target, error: targetError } = await svc.from("users").select("id").eq("id", targetUserId).eq("brokerage_id", callerBrokerageId).maybeSingle()

@@ -56,6 +56,31 @@ export interface ManagerActivityEntry {
   /** The human who approved this action (marketing/asset/ads *_actions.approved_by),
    *  when the row was human-approved rather than auto-resolved. */
   approvedByUserId?: string | null
+  /** WAVE 159 (lane 159A0b, owner ruling OC-8 — the voice manager board is open to office brokers for THEIR office, team
+   *  leads for THEIR team and every voice seat for its own work): the person or record the row is ABOUT, when its store
+   *  names one (a signal's contact / entity, a client message's recipient / entity), so a scoped reader can judge it by the
+   *  one reach rule. null = the row names no subject (a campaign action, a reaper sweep): brokerage-wide work, which only a
+   *  tenant-wide reader is shown. */
+  subject?: ManagerActivitySubject | null
+}
+
+export type ManagerActivitySubject = { type: "contact" | "listing" | "transaction" | "lead" | "agent"; id: string }
+
+const SUBJECT_TYPES: Readonly<Record<string, ManagerActivitySubject["type"]>> = {
+  contact: "contact", contacts: "contact", listing: "listing", listings: "listing",
+  transaction: "transaction", transactions: "transaction", deal: "transaction", lead: "lead", leads: "lead", agent: "agent",
+}
+
+/** PURE. The subject a row names — a specific id column first, then its (entity_type, entity_id) pair; anything else → null. */
+export function activitySubjectOf(r: { contact_id?: unknown; recipient_contact_id?: unknown; recipient_lead_id?: unknown; entity_type?: unknown; entity_id?: unknown }): ManagerActivitySubject | null {
+  const id = (v: unknown) => (typeof v === "string" && v ? v : null)
+  const contact = id(r.contact_id) ?? id(r.recipient_contact_id)
+  if (contact) return { type: "contact", id: contact }
+  const lead = id(r.recipient_lead_id)
+  if (lead) return { type: "lead", id: lead }
+  const t = typeof r.entity_type === "string" ? SUBJECT_TYPES[r.entity_type.toLowerCase()] : undefined
+  const e = id(r.entity_id)
+  return t && e ? { type: t, id: e } : null
 }
 
 function labelFor(key: string): string {
@@ -90,7 +115,7 @@ export async function loadManagerActivity(
   const [signalsRes, marketingRes, assetRes, adsRes, clientMsgRes, reaperRes] = await Promise.all([
     supabase
       .from("manager_signals")
-      .select("id, to_manager, from_manager, signal_type, message, consumed_action, consumed_at, created_at")
+      .select("id, to_manager, from_manager, signal_type, message, consumed_action, consumed_at, created_at, contact_id, entity_type, entity_id")
       .eq("brokerage_id", brokerageId)
       .eq("status", "consumed")
       .order("consumed_at", { ascending: false })
@@ -118,7 +143,7 @@ export async function loadManagerActivity(
       .limit(limit),
     supabase
       .from("agent_client_messages")
-      .select("id, agent_kind, channel, subject, outreach_reason, rationale, status, approved_at, sent_at")
+      .select("id, agent_kind, channel, subject, outreach_reason, rationale, status, approved_at, sent_at, recipient_contact_id, recipient_lead_id, entity_type, entity_id")
       .eq("brokerage_id", brokerageId)
       .in("status", ["sent", "failed"])
       .order("proposed_at", { ascending: false })
@@ -153,6 +178,7 @@ export async function loadManagerActivity(
       detail: r.message ?? null,
       status: "done",
       whenISO: r.consumed_at ?? r.created_at,
+      subject: activitySubjectOf(r),
     })
   }
 
@@ -198,6 +224,7 @@ export async function loadManagerActivity(
       detail: r.rationale ?? null,
       status: failed ? "failed" : "sent",
       whenISO: r.sent_at ?? r.approved_at,
+      subject: activitySubjectOf(r),
     })
   }
 

@@ -180,6 +180,10 @@ export interface InvoiceResult {
 }
 
 export interface VendorEarningsSummary {
+  /** WAVE 159 resume (159A1, OC-10): why nothing is shown, in words — a refusal or a blind read, never a silent zero. */
+  error?: string
+  /** Whose view this is: the vendor's own, the sponsoring office's, or a tenant-wide books seat's. */
+  viewedAs?: "vendor" | "sponsoring_office" | "tenant"
   grossTotal: number
   netTotal: number
   pendingAmount: number
@@ -1192,34 +1196,55 @@ async function releaseClaimedEarnings(
 export async function getVendorEarningsSummary(
   vendorId: string
 ): Promise<VendorEarningsSummary> {
-  // Allow either the vendor themselves (portal session) or the brokerage's
-  // commerce tier in the same brokerage as the vendor.
+  // Allow either the vendor themselves (portal session) or the brokerage seats the OC-10 rule below admits.
   // WAVE 159 (lane 159A1 — reach audit §7.2 "getVendorEarningsSummary: no gate"): the tenant arm admitted ANY signed-in member
   // of the vendor's brokerage — an agent, an isa, a coordinator, a contact seat — to the vendor's gross and net earnings, its
-  // invoices and its payouts (CLAUDE.md §5: a vendor's money is the vendor's and the brokerage's books', nobody else's). It is
-  // now the seats that may pay a vendor — the same tier initiateVendorPayout's requester gate asks (isTenantCommerceAdmin).
+  // invoices and its payouts (CLAUDE.md §5: a vendor's money is the vendor's and the brokerage's books', nobody else's). It was
+  // then narrowed to the commerce tier (isTenantCommerceAdmin); the resume's OC-10 rule below replaces that tier.
+  //
+  // WAVE 159 resume (lane 159A1 — owner ruling OC-10, canaries 32/33): "vendor earnings are visible at the SPONSORING office;
+  // owner/finance see the tenant aggregate; the vendor sees only their own; an unrelated office sees nothing." The brokerage arm
+  // is no longer "any commerce seat of the tenant": it is lane 159A0's office-billing rule (lib/auth/agent-work-oversight.ts
+  // assertOfficeBillingReach, act "read") asked of the vendor's SPONSORING office (lib/vendors/vendor-scope.ts
+  // readVendorSponsorOffices — vendors.sponsor_location_id, m1365). A tenant-wide books seat reads every vendor; an office broker
+  // reads only a vendor their office sponsors; a sponsor that is not recorded (m1365 not applied, or the inviter had no office)
+  // is the tenant account's — owner / finance only. A team lead is not a books seat (m472) and reads none. Every read's error
+  // is read; a refusal or a blind read says so in `error`, never a silent zero.
+  const nothing = (error: string): VendorEarningsSummary => ({
+    error, grossTotal: 0, netTotal: 0, pendingAmount: 0, availableAmount: 0, paidOutAmount: 0, invoices: [], payouts: [],
+  })
   let brokerageId: string | null = null
+  let viewedAs: VendorEarningsSummary["viewedAs"] = undefined
   try {
     const actor = await requireVendorActor(vendorId)
     brokerageId = actor.brokerageId
+    viewedAs = "vendor"
   } catch {
     const ctx = await resolveActingContext()
-    if (ctx.ok && ctx.brokerageId && isTenantCommerceAdmin({ user_type: ctx.userType }) &&
-        await verifyVendorInCallerBrokerage(vendorId, ctx.brokerageId)) {
-      brokerageId = ctx.brokerageId
+    if (!ctx.ok || !ctx.brokerageId) return nothing("Sign in to see this vendor's earnings.")
+    if (!(await verifyVendorInCallerBrokerage(vendorId, ctx.brokerageId))) return nothing("This vendor is not one of your brokerage's vendors.")
+    const sponsorSvc = createServiceClient()
+    const { readVendorSponsorOffices } = await import("@/lib/vendors/vendor-scope")
+    const sponsor = await readVendorSponsorOffices(sponsorSvc, ctx.brokerageId, [vendorId])
+    if (!sponsor.ok) return nothing(`${sponsor.error} Nothing is shown until it can be.`)
+    const sponsorOffice = sponsor.byVendor.get(vendorId) ?? null
+    const { assertOfficeBillingReach } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOfficeBillingReach(sponsorSvc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { locationId: sponsorOffice, act: "read" })
+    if (!reach.ok) {
+      if ("unreadable" in reach && reach.unreadable) return nothing(reach.error)
+      return nothing(sponsorOffice
+        ? "This vendor is sponsored by an office outside your assignment — its earnings are shown to that office's broker and to the tenant owner or finance."
+        : "This vendor's sponsoring office is not recorded — its earnings are shown to the tenant owner or finance only.")
     }
+    brokerageId = ctx.brokerageId
+    viewedAs = reach.tenantWide ? "tenant" : "sponsoring_office"
   }
 
-  if (!brokerageId) {
-    return {
-      grossTotal: 0, netTotal: 0, pendingAmount: 0, availableAmount: 0, paidOutAmount: 0,
-      invoices: [], payouts: [],
-    }
-  }
+  if (!brokerageId) return nothing("This vendor's earnings could not be opened.")
 
   const svc = createServiceClient()
 
-  const [{ data: earnings }, { data: invoices }, { data: payouts }] =
+  const [{ data: earnings, error: earningsErr }, { data: invoices, error: invoicesErr }, { data: payouts, error: payoutsErr }] =
     await Promise.all([
       svc
         .from("vendor_earnings")
@@ -1252,6 +1277,9 @@ export async function getVendorEarningsSummary(
         .order("initiated_at", { ascending: false }),
     ])
 
+  // A refused read is not "no earnings": say so (CLAUDE.md §3 — supabase-js resolves refusals).
+  if (earningsErr || invoicesErr || payoutsErr) return nothing("This vendor's earnings could not be read right now — nothing is shown until they can be.")
+
   const earningsData = earnings ?? []
   const grossTotal = earningsData.reduce((s: number, e: any) => s + (e.gross_amount ?? 0), 0)
   const netTotal = earningsData.reduce((s: number, e: any) => s + (e.net_amount ?? 0), 0)
@@ -1260,6 +1288,7 @@ export async function getVendorEarningsSummary(
   const paidOutAmount = earningsData.filter((e: any) => e.status === "paid_out").reduce((s: number, e: any) => s + e.net_amount, 0)
 
   return {
+    viewedAs,
     grossTotal,
     netTotal,
     pendingAmount,

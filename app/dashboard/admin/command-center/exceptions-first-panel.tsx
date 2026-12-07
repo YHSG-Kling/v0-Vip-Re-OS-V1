@@ -105,7 +105,7 @@ const CATEGORY_WORDS: Readonly<Record<ExceptionCategoryKey, { why: string; sourc
 const CODE_TOKEN = /\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b|\b[a-z]+[A-Z][A-Za-z0-9]*\b|\b\w+\.\w+\(/
 
 /** PURE — the kernel's sentence when it is plain English, else this file's English for the category. */
-export function plainOr(text: string | null | undefined, fallback: string): string {
+function plainOr(text: string | null | undefined, fallback: string): string {
   const t = (text ?? "").trim()
   return t && !CODE_TOKEN.test(t) ? t : fallback
 }
@@ -119,7 +119,7 @@ function usd(cents: number): string {
 }
 
 /** PURE — how long something has waited, in words ("2 days", "5 hours"); null when unknown. */
-export function waitingFor(oldestAt: string | null, now: Date): string | null {
+function waitingFor(oldestAt: string | null, now: Date): string | null {
   if (!oldestAt) return null
   const t = Date.parse(oldestAt)
   if (Number.isNaN(t)) return null

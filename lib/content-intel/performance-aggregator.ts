@@ -17,7 +17,11 @@
  */
 import "server-only"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
+import { rowOwnerScope, applyRowOwnerScope, type RowOwnerScope } from "@/lib/kernel/tenant-scope"
 import { createServiceClient } from "@/lib/supabase/service"
+
+/** Why the platform owns a topic row with no brokerage_id (lib/kernel/tenant-scope.ts rowOwnerScope's named branch). */
+const PLATFORM_TOPIC = "a platform topic (brokerage_id IS NULL) — shared by design; it keeps every tenant's same-tenant credit"
 import { isCampaignPersona } from "@/lib/campaigns/contact-sources"
 import {
   TOPIC_VIDEO_ASSET_TYPE, TOPIC_VIDEO_PERSONA_KEY, scoreTopicVideoPersona, type TopicVideoOutcome,
@@ -231,17 +235,24 @@ export async function aggregatePerformance(): Promise<{ topics_updated: number; 
   // tenant is read once; a tenant's topic is scored only from that tenant's use rows and written under that tenant; a PLATFORM
   // topic (brokerage_id null) is shared by design and keeps every tenant's same-tenant credit. A refused read scores nothing
   // this pass (fail closed: no score is written from rows whose ownership was not read); a topic that is not found is skipped.
-  const topicTenant = new Map<string, string | null>()
+  // The owner is read through lib/kernel/tenant-scope.ts rowOwnerScope. It is a tenant, or the platform's own topic (brokerage_id
+  // IS NULL, the named branch). A blank or missing value is REFUSED, so that topic is neither scored nor written. It never falls
+  // through to the platform's rows.
+  const topicOwner = new Map<string, { scope: RowOwnerScope } | { refused: string }>()
   const { data: topicRows, error: topicErr } = await svc.from("content_topic_bank").select("id, brokerage_id").in("id", Array.from(topicToAssets.keys()))
   if (topicErr) console.error("[performance-aggregator] content_topic_bank tenant read refused — no topic score written this pass:", topicErr.message)
-  for (const r of (topicRows ?? []) as Array<{ id: string; brokerage_id: string | null }>) topicTenant.set(r.id, r.brokerage_id ?? null)
+  for (const r of (topicRows ?? []) as Array<{ id: string; brokerage_id?: unknown }>) {
+    try { topicOwner.set(r.id, { scope: rowOwnerScope(r.brokerage_id, "performance-aggregator topic", PLATFORM_TOPIC) }) } catch (e) { topicOwner.set(r.id, { refused: (e as Error).message }) }
+  }
 
   // Now score every topic — pure-data lookups against the pre-fetched maps.
   let updated = 0
   for (const [topicId, allAssets] of topicToAssets) {
-    if (topicErr || !topicTenant.has(topicId)) continue
-    const owner = topicTenant.get(topicId) ?? null
-    const assets = owner ? allAssets.filter((a) => a.brokerage_id === owner) : allAssets
+    const held = topicErr ? undefined : topicOwner.get(topicId)
+    if (!held) continue
+    if ("refused" in held) { console.error(`[performance-aggregator] topic ${topicId} not scored — ${held.refused}`); continue }
+    const owner = held.scope
+    const assets = owner.kind === "tenant" ? allAssets.filter((a) => a.brokerage_id === owner.brokerageId) : allAssets
     const score = scoreTopicFromMaps(assets, {
       campaignRates,
       videoLedgerToCampaign,
@@ -255,7 +266,7 @@ export async function aggregatePerformance(): Promise<{ topics_updated: number; 
       const scoreQ = svc.from("content_topic_bank")
         .update({ performance_score: Math.max(0, Math.min(30, Math.round(score))) })
         .eq("id", topicId)
-      await sentinelWrite(svc, owner ? scoreQ.eq("brokerage_id", owner) : scoreQ.is("brokerage_id", null), { table: "content_topic_bank", flow: "content_topic_bank_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
+      await sentinelWrite(svc, applyRowOwnerScope(scoreQ, owner), { table: "content_topic_bank", flow: "content_topic_bank_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
       updated++
     } catch (e) {
       console.error(`[performance-aggregator] update score failed for topic ${topicId}:`, (e as Error).message)
