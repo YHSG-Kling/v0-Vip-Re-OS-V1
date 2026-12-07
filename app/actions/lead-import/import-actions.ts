@@ -13,6 +13,53 @@ import { getAgentContext } from '@/lib/identity/get-agent-context'
 // WAVE 159 (lane 159T, OC-14): the ONE contact-type mapping — an imported "Investor" / "PCS" / "Relocation" column carries
 // its PERSONA onto the contact (the type itself is decided by captureContact's same mapping; one of the four or not set).
 import { classifyContactType } from '@/lib/contact-types'
+// WAVE 159 (lane 159T, R2B-06): the seat gate derives from the EXISTING rosters (never a restated list) and the merge reach is the
+// ONE contact reach primitive.
+import { LEAD_DESK_USER_TYPES } from '@/lib/auth/lead-visibility'
+import { assertCanActOnContact } from '@/lib/auth/contact-access'
+import { CAPTURE_MERGE_WITHHELD } from '@/lib/contact-pipeline/contact-capture'
+
+/** The receipt action createImportRecord leaves; runImport proves the import's owner by it (tenant + user + import id). */
+const IMPORT_CREATE_ACTION = 'lead_import.import.create'
+
+/**
+ * WAVE 159 (lane 159T, R2B-06 — P0) — WHO MAY IMPORT. Both exports below are PUBLIC HTTP ENDPOINTS ('use server'); they used to
+ * admit any session whose context carried a tenant — a client-portal seat, a vendor seat — which then created contacts in the tenant,
+ * merged onto ANY agent's contact, and spent AI on every call. The seat must be tenant staff that may add contacts:
+ *   · the lead desk / admin tier — LEAD_DESK_USER_TYPES (lib/auth/lead-visibility.ts: the tenant admin roster minus
+ *     compliance_officer, plus isa) — for a brokerage's lists;
+ *   · an agent with an agents row — for THEIR OWN contacts (the import's owner hint is their agents.id, and a dedupe match on a
+ *     contact outside their reach is never written — see runImport).
+ * Never a contact, vendor or lender seat; a compliance officer is not an importer; a read-only impersonation never writes.
+ * OWNER-HELD: "may an agent import at all, or only the lead desk?" — the safe default above admits an agent for their own book.
+ */
+function importSeatRefusal(ctx: Awaited<ReturnType<typeof getAgentContext>>): string | null {
+  if (!ctx.isAuthenticated || !ctx.userId || !ctx.brokerageId) return 'Unauthorized'
+  if (ctx.isImpersonating && ctx.impersonationMode !== 'full') return 'A read-only support session cannot import.'
+  const t = String(ctx.userType ?? '').trim().toLowerCase()
+  if (LEAD_DESK_USER_TYPES.has(t)) return null
+  if (t === 'agent' && ctx.agentId) return null
+  return 'Your seat cannot import contacts. Nothing was read, written or spent.'
+}
+
+/**
+ * WAVE 159 (lane 159T, R2B-06) — A CSV CELL IS NOT THE PERSON'S CONSENT. What the file CLAIMED about consent is kept as the
+ * importer's note (who imported, which file, the claimed value) beside the unmapped columns; it never sets tcpa_consent, never
+ * dates it and never upgrades preferred_channel. A purchased list is never consent under any reading.
+ *
+ * SEAM FOR LANE 159E1 (named, not built here): 159E1's decidePromotionalContact carries the "staff attestation never unlocks
+ * AI-voice / autodialed / promotional contact" basis. When it merges, the integrator wires `claim` below into it as a STAFF
+ * ATTESTATION (basis `import_attestation`, the importer's user id, the file, the purchased-list flag) — one basis, one place; this
+ * function only records the claim and decides nothing.
+ */
+function importedConsentClaim(raw: unknown, who: { userId: string; fileName: string | null; purchasedList: boolean }): { claimed: boolean; note: string | null; claim: { basis: 'import_attestation'; claimedValue: string; importerUserId: string; fileName: string | null; purchasedList: boolean } | null } {
+  const value = typeof raw === 'boolean' ? String(raw) : `${raw ?? ''}`.trim()
+  if (!value) return { claimed: false, note: null, claim: null }
+  // CSV values are STRINGS — `!!"false"` is true. Only an explicit affirmative counts as a CLAIM (still never consent).
+  const claimed = typeof raw === 'boolean' ? raw : ['true', 'yes', 'y', '1'].includes(value.toLowerCase())
+  const note = `[import ${new Date().toISOString().slice(0, 10)}] file ${who.fileName ? `"${who.fileName}"` : '(unnamed)'} imported by user ${who.userId} claimed tcpa_consent="${value.slice(0, 40)}" — recorded as the importer's claim, NOT the person's consent${who.purchasedList ? ' (a purchased list is never consent)' : ''}.`
+  return { claimed, note, claim: { basis: 'import_attestation', claimedValue: value.slice(0, 40), importerUserId: who.userId, fileName: who.fileName, purchasedList: who.purchasedList } }
+}
 
 // Common column names from other CRMs' exports (kvCORE, Follow Up Boss, Lofty/Chime,
 // BoomTown, Zillow, generic spreadsheets) → our canonical field set. Matching is by the
@@ -55,36 +102,15 @@ const IMPORT_FIELD_ALIASES: Record<string, string> = {
 // (§4: tenant from the SESSION). Lowered to module-private so the parameters
 // cannot be re-trusted by a future caller that is not this file.
 async function processImportRows(params: {
-  brokerageId?: string  // ignored — derived from session
-  agentUserId?: string | null  // ignored — derived from session
+  /** WAVE 159 (R2B-06): the VERIFIED seat and the CLAIMED import — runImport gated both before calling; never a body value. */
+  verified: { brokerageId: string; userId: string; importerAgentId: string | null; importRow: { total_rows: number | null; list_cost_usd: number | string | null; file_name: string | null } }
   importId: string
   rows: Record<string, unknown>[]
-}): Promise<{ created: number; merged: number; failed: number }> {
-  // Auth gate — was previously trusting caller-supplied brokerageId, letting
-  // any signed-in user bulk-create contacts in any brokerage.
-  const ctx = await getAgentContext()
-  if (!ctx.isAuthenticated || !ctx.brokerageId) {
-    return { created: 0, merged: 0, failed: params.rows.length }
-  }
-  const brokerageId = ctx.brokerageId
-  // ctx.agentId is agents.id from the auth context — the importer's owner
-  // hint. resolveAgentForContact uses it as the precedence-1 ownerAgentId.
-  const importerAgentId = ctx.agentId ?? null
-  const agentUserId = ctx.userId
+}): Promise<ImportResult> {
+  const { brokerageId, importerAgentId, importRow } = params.verified
+  const agentUserId = params.verified.userId
 
   const supabase = createServiceClient()
-
-  // Verify the import row belongs to caller's brokerage — and read what the tenant
-  // PAID for the list (m678 lead_imports.list_cost_usd, lane 89E) so each imported
-  // row carries its share as tenant-paid spend.
-  const { data: importRow } = await supabase
-    .from('lead_imports')
-    .select('brokerage_id, total_rows, list_cost_usd')
-    .eq('id', params.importId)
-    .maybeSingle()
-  if (!importRow || importRow.brokerage_id !== brokerageId) {
-    return { created: 0, merged: 0, failed: params.rows.length }
-  }
   const { purchasedListShareUsd, stampPurchasedListCost } = await import('@/lib/lead-import/list-cost-stamp')
   const listShareUsd = purchasedListShareUsd(
     (importRow as { list_cost_usd?: number | string | null }).list_cost_usd == null
@@ -96,6 +122,9 @@ async function processImportRows(params: {
   let created = 0
   let merged = 0
   let failed = 0
+  let alreadyInBrokerage = 0
+  let consentClaimsNotApplied = 0
+  const purchasedList = (importRow as { list_cost_usd?: number | string | null }).list_cost_usd != null
   const errorDetails: { row: number; error: string }[] = []
 
   // ── Pre-pass (Data Steward) ────────────────────────────────────────────────
@@ -127,11 +156,9 @@ async function processImportRows(params: {
     const { r, mapped, notes, enums } = prepared[i]
     try {
       const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v : null)
-      // CSV values are STRINGS — `!!"false"` is true, which would FABRICATE TCPA consent
-      // for any non-empty cell. Only an explicit affirmative counts as imported consent.
-      const importedConsent = typeof r.tcpa_consent === 'boolean'
-        ? r.tcpa_consent
-        : ['true', 'yes', 'y', '1'].includes(`${r.tcpa_consent ?? ''}`.trim().toLowerCase())
+      // WAVE 159 (R2B-06): the file's consent cell is the IMPORTER'S CLAIM, never consent (importedConsentClaim above).
+      const consentClaim = importedConsentClaim(r.tcpa_consent, { userId: agentUserId, fileName: importRow.file_name ?? null, purchasedList })
+      if (consentClaim.claimed) consentClaimsNotApplied++
 
       // Assemble this row's canonical enum values: tier-1 + tier-2(AI). Each
       // transformed value gets an audit line; each still-unresolved value is kept
@@ -147,7 +174,7 @@ async function processImportRows(params: {
           auditLines.push(`${u.field}: imported value "${u.raw}" did not match our definitions (preserved here)`)
         }
       }
-      const combinedNotes = [notes, ...auditLines].filter(Boolean).join('\n')
+      const combinedNotes = [notes, ...auditLines, consentClaim.note].filter(Boolean).join('\n')
       const channel = enumValues.preferred_channel as 'phone' | 'email' | 'sms' | undefined
 
       const { action, contactId } = await captureContact({
@@ -174,9 +201,16 @@ async function processImportRows(params: {
         lender_status: enumValues.lender_status ?? null,
         preferred_channel: channel ?? null,
         notes: combinedNotes || null,
-        tcpa_consent: importedConsent,
-        tcpa_consent_date: importedConsent ? new Date().toISOString() : null,
+        // WAVE 159 (R2B-06): an import NEVER sets consent — not on create, not on merge (the merge path upgrades consent and
+        // preferred_channel only when the capture carries tcpa_consent: true, which an import now never does).
+        tcpa_consent: false,
+        tcpa_consent_date: null,
         rawPayload: r,
+      }, {
+        // MERGE REACH (R2B-06): a dedupe match the importer may not WRITE (another agent's, another team's / office's contact —
+        // the ONE reach primitive, assertCanActOnContact intent "write") is NOT merged: the capture throws CAPTURE_MERGE_WITHHELD
+        // before touching it, and the row is counted as already in the brokerage — no field of that contact comes back.
+        mayMerge: async (existingContactId: string) => (await assertCanActOnContact(existingContactId, { intent: 'write' })).ok,
       })
       if (action === 'created') created++
       else merged++
@@ -188,6 +222,10 @@ async function processImportRows(params: {
       })
       if (!stamped.ok) errorDetails.push({ row: i + 1, error: `contact ${action}; list cost not recorded: ${stamped.error}` })
     } catch (err) {
+      if ((err as { code?: string } | null)?.code === CAPTURE_MERGE_WITHHELD) {
+        alreadyInBrokerage++
+        continue
+      }
       failed++
       errorDetails.push({
         row: i + 1,
@@ -201,6 +239,8 @@ async function processImportRows(params: {
     .update({
       created_count: created,
       merged_count: merged,
+      // R2B-06: a row matching a contact the importer may not write is SKIPPED (counted, never merged, nothing echoed).
+      skipped_count: alreadyInBrokerage,
       failed_count: failed,
       error_details: errorDetails.length > 0 ? errorDetails : null,
       status: 'completed',
@@ -220,12 +260,20 @@ async function processImportRows(params: {
       created,
       merged,
       failed,
+      already_in_brokerage: alreadyInBrokerage,
       total: params.rows.length,
     },
   })
 
-  return { created, merged, failed }
+  return {
+    created, merged, failed, alreadyInBrokerage, consentClaimsNotApplied,
+    consentNote: consentClaimsNotApplied > 0 || purchasedList
+      ? `${consentClaimsNotApplied} row(s) claimed consent; an import never records consent (kept as your note on the contact)${purchasedList ? '. This is a purchased list: a purchased list is never consent.' : '.'}`
+      : null,
+  }
 }
+
+type ImportResult = { created: number; merged: number; failed: number; alreadyInBrokerage?: number; consentClaimsNotApplied?: number; consentNote?: string | null; error?: string }
 
 // ─── createImportRecord ────────────────────────────────────────────────────────
 
@@ -242,7 +290,15 @@ export async function createImportRecord(params: {
   const { data: { user }, error: authError } = await supabase.auth.getUser()
   if (authError || !user) throw new Error('Unauthorized')
 
-  const { agentId, brokerageId } = await getAgentContext()
+  // WAVE 159 (R2B-06): GATE FIRST — before any read, write or spend (importSeatRefusal above). Tenant from the session.
+  const ctx = await getAgentContext()
+  const refusal = importSeatRefusal(ctx)
+  if (refusal || ctx.userId !== user.id) throw new Error(refusal ?? 'Unauthorized')
+  const { agentId } = ctx
+  const brokerageId = ctx.brokerageId as string
+  // The import's id is minted HERE so its creation receipt names it (subject lead_import/<id>) — runImport proves the owner by it.
+  const importId = crypto.randomUUID()
+  if (!(Number.isInteger(params.totalRows) && params.totalRows > 0)) throw new Error('An import needs a positive row count')
 
   const listCost = typeof params.listCostUsd === 'number' && Number.isFinite(params.listCostUsd) ? params.listCostUsd : null
   if (listCost !== null && listCost < 0) throw new Error('A purchased list cost cannot be negative')
@@ -254,13 +310,14 @@ export async function createImportRecord(params: {
   // import. A refusal (malformed name) throws, this export's own failure idiom. No session tenant → unrecorded, as before.
   const { ledgerSessionAction } = await import('@/lib/kernel/action-ledger')
   const ran = { v: false }
-  const receipt = brokerageId ? await ledgerSessionAction({ brokerageId, action: 'lead_import.import.create', actor: { type: 'user', userId: user.id }, subject: { type: 'lead_import' }, riskClass: listCost === null ? 'LOW_RISK_WRITE' : 'FINANCIAL', reasonCode: 'HUMAN_REQUESTED', detail: { total_rows: params.totalRows, list_cost_usd: listCost, mapped_fields: Object.keys(params.fieldMap ?? {}).length } }, async () => { ran.v = true; return insertImportRecord() }) : await insertImportRecord()
-  if (brokerageId && !ran.v) throw new Error((receipt as { error?: string }).error ?? 'The import was not recorded and did not start.')
+  const receipt = await ledgerSessionAction({ brokerageId, action: 'lead_import.import.create', actor: { type: 'user', userId: user.id }, subject: { type: 'lead_import', id: importId }, riskClass: listCost === null ? 'LOW_RISK_WRITE' : 'FINANCIAL', reasonCode: 'HUMAN_REQUESTED', detail: { total_rows: params.totalRows, list_cost_usd: listCost, mapped_fields: Object.keys(params.fieldMap ?? {}).length } }, async () => { ran.v = true; return insertImportRecord() })
+  if (!ran.v) throw new Error((receipt as { error?: string }).error ?? 'The import was not recorded and did not start.')
   return receipt as { importId: string }
   async function insertImportRecord(): Promise<{ importId: string }> {
   const { data, error } = await serviceClient
     .from('lead_imports')
     .insert({
+      id: importId,
       brokerage_id: brokerageId,
       agent_id: agentId,
       file_name: params.fileName,
@@ -271,7 +328,8 @@ export async function createImportRecord(params: {
       merged_count: 0,
       skipped_count: 0,
       failed_count: 0,
-      status: 'processing',
+      // R2B-06: created OPEN ('pending'); runImport claims it ('processing') exactly once, and 'completed' is final.
+      status: 'pending',
     })
     .select('id')
     .single()
@@ -288,13 +346,40 @@ export async function runImport(params: {
   importId: string
   rows: Record<string, unknown>[]
   fieldMap: Record<string, string>
-}): Promise<{ created: number; merged: number; failed: number }> {
+}): Promise<ImportResult> {
   const supabase = await createClient()
   const { data: { user }, error: authError } = await supabase.auth.getUser()
   if (authError || !user) throw new Error('Unauthorized')
 
-  const { brokerageId } = await getAgentContext()
-  if (!brokerageId) throw new Error("Missing brokerage context")
+  // WAVE 159 (R2B-06): GATE FIRST — nothing is read, written or spent for a seat that may not import.
+  const ctx = await getAgentContext()
+  const seatRefusal = importSeatRefusal(ctx)
+  const none = (error: string): ImportResult => ({ created: 0, merged: 0, failed: params.rows?.length ?? 0, error })
+  if (seatRefusal || ctx.userId !== user.id) return none(seatRefusal ?? 'Unauthorized')
+  const brokerageId = ctx.brokerageId as string
+  const svc = createServiceClient()
+
+  // THE IMPORT IS THIS TENANT'S AND THIS USER'S, AND STILL OPEN. Tenant on the row; the owner by the creation receipt
+  // (agent_action_ledger: action lead_import.import.create, subject this import, actor this user, same tenant); open = 'pending'.
+  const { data: importRow, error: importErr } = await svc.from('lead_imports')
+    .select('id, brokerage_id, status, total_rows, list_cost_usd, file_name')
+    .eq('id', params.importId).eq('brokerage_id', brokerageId).maybeSingle()
+  if (importErr) return none(`The import could not be read: ${importErr.message}`)
+  if (!importRow) return none('No such import in your brokerage.')
+  const { data: owner, error: ownerErr } = await svc.from('agent_action_ledger').select('id')
+    .eq('brokerage_id', brokerageId).eq('action', IMPORT_CREATE_ACTION).eq('subject_id', params.importId).eq('actor_user_id', ctx.userId)
+    .limit(1)
+  if (ownerErr) return none(`The import's owner could not be proven: ${ownerErr.message}`)
+  if (!Array.isArray(owner) || owner.length === 0) return none('That import was started by someone else.')
+  if (importRow.status !== 'pending') return none('That import already ran (or is running). Nothing was written.')
+  if (!Array.isArray(params.rows) || params.rows.length === 0) return none('No rows to import.')
+  if (params.rows.length > Number(importRow.total_rows ?? 0)) return none(`The file has ${params.rows.length} rows; this import was opened for ${importRow.total_rows ?? 0}. Nothing was written.`)
+  // CLAIM the run exactly once (pending → processing, COUNTED): a retry or a concurrent second call finds nothing to claim, so
+  // the batched AI match below runs once per import, never again.
+  const { data: claimed, error: claimErr } = await svc.from('lead_imports').update({ status: 'processing' })
+    .eq('id', params.importId).eq('brokerage_id', brokerageId).eq('status', 'pending').select('id')
+  if (claimErr) return none(`The import could not be started: ${claimErr.message}`)
+  if (!Array.isArray(claimed) || claimed.length !== 1) return none('That import already ran (or is running). Nothing was written.')
 
   // Remap rows using the user-defined field map. Columns the user did NOT map are
   // passed through under their original CSV header — the Data Steward ingress rule
@@ -315,7 +400,7 @@ export async function runImport(params: {
   })
 
   return processImportRows({
-    brokerageId,
+    verified: { brokerageId, userId: ctx.userId, importerAgentId: ctx.agentId ?? null, importRow: { total_rows: importRow.total_rows ?? null, list_cost_usd: importRow.list_cost_usd ?? null, file_name: importRow.file_name ?? null } },
     importId: params.importId,
     rows: remapped,
   })

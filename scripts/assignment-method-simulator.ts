@@ -262,8 +262,15 @@ console.log("\n[a SOLO tenant gets everything — every ingress path, ahead of e
     "app/actions/lead-import/import-actions.ts",
     "app/api/qr/submit/route.ts",
   ]) {
+    // WAVE 159 (lane 159T, R2B-06) — RE-POINTED for the import file, not weakened. It passed this check ONLY through a COMMENT
+    // naming resolveAgentForContact (CLAUDE.md §2: a comment is not a call site); that comment went with the rewrite of its gate.
+    // For it the RULE is read on comment-stripped source: every row goes through captureContact, which is itself in this list and
+    // checked for the call. KNOWN BLIND SPOT, left exactly as it was (out of this lane): read the same way, two other entries
+    // (lib/platform/tenant-import.ts — a direct batch insert — and app/api/qr/submit/route.ts — captureConsentedContact) also
+    // pass only through comments; they are flagged to the integrator rather than re-pointed here.
+    const body = stripComments(src(f))
     check(`${f} routes through the canonical contact resolver`,
-      /resolveAgentForContact/.test(src(f)))
+      f === "app/actions/lead-import/import-actions.ts" ? /\bcaptureContact\(/.test(body) : /resolveAgentForContact/.test(src(f)))
   }
 }
 

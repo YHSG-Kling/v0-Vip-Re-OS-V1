@@ -59,7 +59,9 @@ const G = globalThis as any
 G.__T = { mem: null as MemClient | null, ctx: null as any, events: [] as any[], budgetAllowed: true, sends: 0, purchases: [] as any[],
   providerCalls: [] as any[], versiumAnswer: "no_match_charged" as "no_match_charged" | "no_match_free" | "match" | "charge_then_throw", throwInProcessing: false, versiumCost: 0.05, meter: [] as any[], queueCalls: [] as any[], fetches: [] as string[],
   // R-06 round 3: the DIRECT contact door's PeopleData answer ("none" = a $0 no-match, "match" = charged, "throw" = charged then threw).
-  pdlAnswer: "match" as "none" | "match" | "throw", versiumCalls: [] as any[] }
+  pdlAnswer: "match" as "none" | "match" | "throw", versiumCalls: [] as any[],
+  // R2B-06: the import's batched AI value match — SIMULATED and COUNTED (a call that carries unresolved values is a spend).
+  aiCalls: [] as any[] }
 const S = "globalThis.__T"
 const STUBS: Record<string, string> = {
   "server-only": "export {}",
@@ -114,6 +116,7 @@ export class PeopleDataClient { async enrich(d){ const t = ${S}; const a = t.pdl
   // R-06 round 2: result processing that THROWS after a charge (the first thing the drain does with a Versium hit is scrub its phones).
   "lib/compliance/phone-scrub-runner.ts": `import * as __real from ${JSON.stringify(realUrl("lib/compliance/phone-scrub-runner.ts"))}
 export async function scrubPhonesForPatch(n, o){ if (${S}.throwInProcessing) throw new Error('fixture: result processing threw after the charge'); return __real.scrubPhonesForPatch(n, o) }`,
+  "lib/data-steward/ai-value-matcher.ts": `export async function aiMatchEnumValues(u, c){ if (Array.isArray(u) && u.length > 0) ${S}.aiCalls.push({ n: u.length, brokerageId: c?.brokerageId }); return {} }`,
   "lib/vendor-governance/meter-vendor.ts": `export async function meterVendorSpend(m){ ${S}.meter.push(m); return true }`,
   "lib/vendor-governance/usage-logger.ts": `export async function logVendorUsage(e){ return { success: true } }`,
   "lib/enrichment/lead-enrichment-core.ts": `import * as __real from ${JSON.stringify(realUrl("lib/enrichment/lead-enrichment-core.ts"))}
@@ -170,7 +173,7 @@ function world(extra: Record<string, Row[]> = {}, refuse?: Record<string, string
   }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]] }, ...(refuse ? { refuse } : {}) })
 }
 const rows = (t: string) => ((G.__T.mem as MemClient).tables[t] ?? []) as any[]
-const fresh = (extra: Record<string, Row[]> = {}, refuse?: Record<string, string>) => { G.__T.mem = world(extra, refuse); G.__T.events = []; G.__T.sends = 0; G.__T.purchases = []; G.__T.budgetAllowed = true; G.__T.ctx = null; G.__T.providerCalls = []; G.__T.meter = []; G.__T.queueCalls = []; G.__T.fetches = []; G.__T.versiumAnswer = "no_match_charged"; G.__T.throwInProcessing = false; G.__T.pdlAnswer = "match"; G.__T.versiumCalls = [] }
+const fresh = (extra: Record<string, Row[]> = {}, refuse?: Record<string, string>) => { G.__T.mem = world(extra, refuse); G.__T.events = []; G.__T.sends = 0; G.__T.purchases = []; G.__T.budgetAllowed = true; G.__T.ctx = null; G.__T.providerCalls = []; G.__T.meter = []; G.__T.queueCalls = []; G.__T.fetches = []; G.__T.versiumAnswer = "no_match_charged"; G.__T.throwInProcessing = false; G.__T.pdlAnswer = "match"; G.__T.versiumCalls = []; G.__T.aiCalls = [] }
 // R-06: a lead the paid contact-point leg is ASKED about — a name and a phone, no email (a lead buys an email only).
 const L_N1 = id("d", 11), L_N2 = id("d", 12), L_N3 = id("d", 13), L_E1 = id("d", 14)
 const phoneLead = (lid: string, lifecycle = "unconsented"): Row => ({ id: lid, brokerage_id: BA, first_name: "Robin", last_name: "Vale", email: null, phone: `+1512555${lid.slice(-4)}`, city: "Austin", state: "TX", contact_id: null, agent_id: null, is_active: true, lifecycle_state: lifecycle, created_at: "2026-12-01T11:57:00.000Z", source: "website", last_enriched_at: null, enrichment_profile: {}, enrichment_status: null })
@@ -196,6 +199,8 @@ async function main() {
   const lmAct = await load("app/actions/lead-management.ts")
   const egressMod = await load("lib/vendor-governance/paid-egress.ts")
   const rail = await load("lib/ai-isa/property-lookup-rail.ts")
+  const imp = await load("app/actions/lead-import/import-actions.ts")
+  check("LOAD actions/lead-import/import-actions (the real module, from ROOT)", !imp.__err, imp.__err)
   for (const [n, m] of Object.entries({ "contact-capture": cap, "contact-enrichment-core": cec, "lead-enrichment-core": lec, "kernel/crm": crm, "actions/contact-enrichment": enrAct, "speed-to-lead": stl, "initiate-engagement": ini, "enrichment-orchestrator (the real drain)": orch, "lead-acquisition-handlers": lah, "notification-engine": ne, "actions/lead-management": lmAct, "paid-egress (159H's spend receipts)": egressMod })) {
     check(`LOAD ${n} (the real module, from ROOT)`, !m.__err, m.__err)
   }
@@ -691,6 +696,93 @@ async function main() {
     fresh()
     const x = await quiet(() => cec.enrichContactRecord({ contactId: C_B1, brokerageId: BA, trigger: "manual", forceRefresh: true, requestedByUserId: U_OWN, supabase: G.__T.mem }))
     check("R3-3 NEGATIVE — ANOTHER TENANT's contact is refused before any reservation or purchase", (x as any)?.success === false && (x as any)?.skipped === "not_found" && purchases().length === 0 && ledger("enrichment.contact.direct_enrich").length === 0, { x, purchases: purchases().length })
+  }
+
+  // ── R2B-06 (P0) · the import: who may import, a CSV cell is not consent, a merge stays inside the importer's reach ─────────
+  section("R2B-06 — the contact import: only staff that may add contacts; a CSV 'yes' is never consent; no merge outside reach")
+  {
+    const U_ISA = id("a", 8)
+    const FIELD_MAP = { Email: "email", First: "first_name", Last: "last_name", Consent: "tcpa_consent", Type: "contact_type", Mobile: "phone" }
+    const row = (email: string, consent = "yes", first = "Nia", last = "Cole") => ({ Email: email, First: first, Last: last, Consent: consent, Type: "Zorblax", Mobile: "" })
+    const seed = () => fresh({ users: [
+      { id: U_AG1, brokerage_id: BA, user_type: "agent", platform_role: null }, { id: U_AG2, brokerage_id: BA, user_type: "agent", platform_role: null },
+      { id: U_VEN, brokerage_id: BA, user_type: "vendor", platform_role: null }, { id: U_CON, brokerage_id: BA, user_type: "contact", platform_role: null },
+      { id: U_OWN, brokerage_id: BA, user_type: "broker_owner", platform_role: null }, { id: U_ISA, brokerage_id: BA, user_type: "isa", platform_role: null },
+      { id: U_AGB, brokerage_id: BB, user_type: "broker_owner", platform_role: null },
+    ] })
+    const as = (ctx: any) => { G.__T.ctx = ctx }
+    const open = async (ctx: any, totalRows = 3) => { as(ctx); return quiet(() => imp.createImportRecord({ fileName: "spring-list.csv", totalRows, fieldMap: FIELD_MAP })) }
+    const run = async (ctx: any, importId: string, rows: any[]) => { as(ctx); return quiet(() => imp.runImport({ importId, rows, fieldMap: FIELD_MAP })) }
+    const owner = seat(U_OWN, "broker_owner", BA), agent1 = seat(U_AG1, "agent", BA, AG1)
+    const nContacts = () => rows("contacts").length
+    const snap = (cid: string) => JSON.stringify(rows("contacts").find((c) => c.id === cid) ?? null)
+
+    // NEGATIVE · a contact seat and a vendor seat: refused at both doors, 0 writes, 0 AI
+    for (const [label, ctx] of [["a CONTACT-PORTAL seat", seat(U_CON, "contact", BA)], ["a VENDOR seat", seat(U_VEN, "vendor", BA)]] as const) {
+      seed()
+      const c0 = nContacts()
+      const made = await open(ctx)
+      check(`R2B-06 NEGATIVE — ${label} calling createImportRecord is refused: no import row, no receipt`,
+        !!threw(made) && rows("lead_imports").length === 0 && rows("agent_action_ledger").filter((r) => r.action === "lead_import.import.create").length === 0, { made, imports: rows("lead_imports").length })
+      const legit = await open(owner)
+      const legitId = (legit as any)?.importId
+      const ran = await run(ctx, legitId, [row("new.person@example.test")])
+      check(`R2B-06 NEGATIVE — ${label} calling runImport is refused: 0 contacts written, 0 AI calls, the import still open`,
+        !!legitId && nContacts() === c0 && G.__T.aiCalls.length === 0 && ((ran as any)?.created ?? 0) === 0 && rows("lead_imports").find((r) => r.id === legitId)?.status === "pending",
+        { ran, contacts: nContacts() - c0, ai: G.__T.aiCalls.length, status: rows("lead_imports").find((r) => r.id === legitId)?.status })
+    }
+
+    // NEGATIVE · the reviewer's exact input: another agent's existing contact's e-mail + Consent "yes"
+    seed()
+    const before = snap(C_A2)
+    const m1 = await open(agent1, 1)
+    const r1 = await run(agent1, (m1 as any)?.importId, [row("pat.a2@example.test", "yes", "Pat", "Quill")])
+    check("R2B-06 NEGATIVE — the reviewer's input (a colleague's contact's e-mail + consent 'yes') leaves that contact UNCHANGED: tcpa_consent, date, preferred_channel, every field",
+      !threw(r1) && snap(C_A2) === before, { r1, before: JSON.parse(before), after: JSON.parse(snap(C_A2)) })
+    check("R2B-06 the match is COUNTED as already in the brokerage, never merged, and nothing of the other contact is echoed back",
+      (r1 as any)?.alreadyInBrokerage === 1 && (r1 as any)?.merged === 0 && !JSON.stringify(r1).includes(C_A2) && !JSON.stringify(r1).includes("Quill"), r1)
+
+    // NEGATIVE · consent "yes" on a NEW contact → created, tcpa_consent false, the claim kept as the importer's note
+    seed()
+    const m2 = await open(agent1, 1)
+    const r2 = await run(agent1, (m2 as any)?.importId, [row("brand.new@example.test", "yes")])
+    const nc = rows("contacts").find((c) => c.email === "brand.new@example.test")
+    check("R2B-06 NEGATIVE — consent 'yes' on a NEW contact creates it with tcpa_consent FALSE (no date) — a CSV cell is not the person's consent",
+      (r2 as any)?.created === 1 && !!nc && nc.tcpa_consent !== true && !nc.tcpa_consent_date, { r2, tcpa: nc?.tcpa_consent, date: nc?.tcpa_consent_date })
+    check("R2B-06 the file's claim is kept as the importer's note (who, which file, the claimed value) and the result says consent was not applied",
+      /imported by user [0-9a-f-]+ claimed tcpa_consent="yes"/.test(String(nc?.notes ?? "")) && /spring-list\.csv/.test(String(nc?.notes ?? "")) && (r2 as any)?.consentClaimsNotApplied === 1, { notes: nc?.notes, r2 })
+
+    // NEGATIVE · another tenant's import id, another user's import id, an oversize file
+    seed()
+    const other = await open(seat(U_AGB, "broker_owner", BB), 1)
+    const xt = await run(agent1, (other as any)?.importId, [row("x1@example.test")])
+    const ownersImport = await open(owner, 1)
+    const xu = await run(agent1, (ownersImport as any)?.importId, [row("x2@example.test")])
+    const mine = await open(agent1, 1)
+    const big = await run(agent1, (mine as any)?.importId, [row("x3@example.test"), row("x4@example.test")])
+    check("R2B-06 NEGATIVE — ANOTHER TENANT's import id is refused (0 written, 0 AI)", ((xt as any)?.created ?? 0) === 0 && !!(xt as any)?.error && !rows("contacts").some((c) => c.email === "x1@example.test"), xt)
+    check("R2B-06 NEGATIVE — ANOTHER USER's import id in the same tenant is refused (0 written, 0 AI)", ((xu as any)?.created ?? 0) === 0 && !!(xu as any)?.error && !rows("contacts").some((c) => c.email === "x2@example.test"), xu)
+    check("R2B-06 NEGATIVE — more rows than the import was opened for is refused (0 written)", ((big as any)?.created ?? 0) === 0 && !!(big as any)?.error && !rows("contacts").some((c) => /x[34]@/.test(String(c.email))), big)
+    check("R2B-06 NEGATIVE — none of the refusals above spent AI", G.__T.aiCalls.length === 0, G.__T.aiCalls)
+
+    // POSITIVE · an agent imports two new own contacts and merges one of their own; REPLAY of the finished import buys/writes nothing
+    seed()
+    const m3 = await open(agent1, 3)
+    const r3 = await run(agent1, (m3 as any)?.importId, [row("own.one@example.test", "no", "Ona", "One"), row("own.two@example.test", "", "Tia", "Two"), row("pat.a1@example.test", "yes", "Pat", "Quill")])
+    const a1 = rows("contacts").find((c) => c.id === C_A1)
+    check("R2B-06 POSITIVE — an agent imports two NEW contacts (owned by them) and MERGES one of their OWN — the merge carries no consent upgrade",
+      (r3 as any)?.created === 2 && (r3 as any)?.merged === 1 && rows("contacts").filter((c) => /own\.(one|two)@/.test(String(c.email))).every((c) => c.agent_id === AG1) && a1?.tcpa_consent !== true,
+      { r3, owners: rows("contacts").filter((c) => /own\./.test(String(c.email))).map((c) => c.agent_id), a1: a1?.tcpa_consent })
+    check("R2B-06 POSITIVE — the batched AI value match ran ONCE for the import (unresolved 'Zorblax'), on this tenant", G.__T.aiCalls.length === 1 && G.__T.aiCalls[0].brokerageId === BA, G.__T.aiCalls)
+    const cBefore = JSON.stringify(rows("contacts"))
+    const replay = await run(agent1, (m3 as any)?.importId, [row("own.three@example.test")])
+    check("R2B-06 NEGATIVE — a REPLAY of the finished import buys no AI and writes nothing", G.__T.aiCalls.length === 1 && JSON.stringify(rows("contacts")) === cBefore && !!(replay as any)?.error, replay)
+
+    // POSITIVE · the lead desk imports a list
+    seed()
+    const m4 = await open(seat(U_ISA, "isa", BA), 2)
+    const r4 = await run(seat(U_ISA, "isa", BA), (m4 as any)?.importId, [row("desk.one@example.test", "yes", "Dee", "One"), row("desk.two@example.test", "no", "Dan", "Two")])
+    check("R2B-06 POSITIVE — the lead desk (isa) imports a list: both rows created, neither consented", (r4 as any)?.created === 2 && rows("contacts").filter((c) => /desk\./.test(String(c.email))).every((c) => c.tcpa_consent !== true), r4)
   }
 
   // ── T22 + service-client caller · no cross-tenant enrichment or spend; an unsupported caller is refused ──────────────────

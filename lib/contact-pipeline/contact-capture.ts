@@ -268,7 +268,17 @@ export interface CaptureContactEffects {
 export interface CaptureContactOptions {
   client?: CaptureClient
   effects?: CaptureContactEffects
+  /**
+   * WAVE 159 (lane 159T, R2B-06): the CALLER's write reach over a dedupe match. Omitted = every match merges (the public doors,
+   * whose capture IS the person). A bulk door acting for a SEAT (the import) passes the one reach primitive; a `false` answer
+   * refuses the merge before the matched contact is touched, by throwing an error whose `code` is CAPTURE_MERGE_WITHHELD — the
+   * caller counts it and echoes nothing of the other contact.
+   */
+  mayMerge?: (existingContactId: string) => Promise<boolean>
 }
+
+/** The `code` on the error captureContact throws when `mayMerge` withholds a merge (nothing was written). */
+export const CAPTURE_MERGE_WITHHELD = 'capture_merge_withheld'
 
 export interface CaptureContactResult {
   contactId: string
@@ -611,6 +621,10 @@ export async function captureContact(
 
   // ── MERGE path ───────────────────────────────────────────────────────────
   if (bestId !== null && bestScore >= DEDUP_THRESHOLD) {
+    // R2B-06: a caller without write reach over the match does not merge onto it (fail closed: a reach check that throws withholds).
+    if (opts.mayMerge && !(await opts.mayMerge(bestId).catch(() => false))) {
+      throw Object.assign(new Error('This person is already in the brokerage, on a record you cannot edit — not merged.'), { code: CAPTURE_MERGE_WITHHELD })
+    }
     const existing = candidates.find((x) => x.id === bestId)
 
     // Resolve agent to assign on merge if existing contact has none.
