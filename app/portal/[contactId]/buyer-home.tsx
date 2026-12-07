@@ -556,7 +556,7 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
             authored learning_modules whose gated_until_milestone matches
             the contact's current milestone (or any earlier one). Locked
             previews show what unlocks next. Hides on empty. */}
-        <MilestoneEducationPanel contactId={contactId} />
+        <MilestoneEducationPanel contactId={contactId} view="buyer" />
         <EducationTutorCard contactId={contactId} />
 
         {/* What This Means — persona-aware */}

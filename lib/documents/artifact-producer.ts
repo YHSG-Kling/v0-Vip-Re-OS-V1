@@ -392,6 +392,19 @@ export interface ApproveArtifactDeps {
   authorize?: ArtifactAuthorizer
   /** After a book edition is approved: make it the PDF the book's existing delivery spine ships. Default: promoteBookEdition. */
   promote?: (svc: Db, brokerageId: string, rec: ArtifactRecord, documentId: string) => Promise<{ promoted: boolean; note: string }>
+  /** After a seller box-kit piece is approved: re-enter the chain's order step. Default: reenterBoxKitOrder (the proof hands in a
+   *  counted SIMULATED provider through the same function). */
+  onBoxKitPieceApproved?: (svc: Db, brokerageId: string, rec: ArtifactRecord) => Promise<{ promoted: boolean; note: string }>
+}
+
+/** WAVE 159 (159K3): the approval door's hand-off to the booking chain's order step (listing-appt-prep reenterBoxKitAfterApproval). */
+export async function reenterBoxKitOrder(svc: Db, brokerageId: string, rec: ArtifactRecord, opts: { now?: Date; provider?: import("@/lib/listing-presentation/presell-policy").BoxKitProvider } = {}): Promise<{ promoted: boolean; note: string }> {
+  const presentationId = typeof rec.detail?.presentation_id === "string" ? rec.detail.presentation_id : null
+  const kitVersion = typeof rec.detail?.kit_version === "string" ? rec.detail.kit_version : null
+  if (!presentationId || !kitVersion) return { promoted: false, note: "this piece names no plan or kit version" }
+  const { reenterBoxKitAfterApproval } = await import("@/lib/workflow-orchestrator/chains/listing-appt-prep")
+  const r = await reenterBoxKitAfterApproval(svc as never, { brokerageId, presentationId, kitVersion, now: opts.now, provider: opts.provider })
+  return { promoted: r.reentered && r.mode === "ship", note: r.reason }
 }
 export type ApproveArtifactResult = { ok: true; record: ArtifactRecord; reused: boolean; promoted: { promoted: boolean; note: string } | null } | { ok: false; held?: boolean; error: string }
 
@@ -428,7 +441,11 @@ export async function approveArtifact(input: ApproveArtifactInput, deps: Approve
       { client: svc as never, now: deps.now },
     )
     if (err) return { ok: false, error: err }
-    const promoted = record.kind === "book_edition" ? await (deps.promote ?? promoteBookEdition)(svc, input.brokerageId, next, input.documentId).catch((e) => ({ promoted: false, note: (e as Error)?.message ?? String(e) })) : null
+    const promoted = record.kind === "book_edition" ? await (deps.promote ?? promoteBookEdition)(svc, input.brokerageId, next, input.documentId).catch((e) => ({ promoted: false, note: (e as Error)?.message ?? String(e) }))
+      // WAVE 159 (159K3): approving a box-kit piece re-enters the booking chain's order step; on the seventh approval of the
+      // current kit version the approved files go to the order (paid print still needs a contracted provider + a per-kit budget).
+      : record.kind === "seller_box_kit_piece" ? await (deps.onBoxKitPieceApproved ?? reenterBoxKitOrder)(svc, input.brokerageId, next).catch((e) => ({ promoted: false, note: (e as Error)?.message ?? String(e) }))
+      : null
     return { ok: true, record: next, reused: false, promoted }
   } catch (e) {
     return { ok: false, error: (e as Error)?.message ?? String(e) }
