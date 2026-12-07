@@ -135,6 +135,8 @@ export default function ContentCommandCenter() {
   const [busy, setBusy] = useState<CatalogActionKind | null>(null)
   const [actionMessage, setActionMessage] = useState<string | null>(null)
   const [qrTarget, setQrTarget] = useState("")
+  // 159K2 (canary 5): the compliance officer's note, recorded with an approve / send on the action ledger
+  const [complianceNote, setComplianceNote] = useState("")
   type Linkable = Awaited<ReturnType<typeof listLinkableCampaigns>>
   type Platform = Awaited<ReturnType<typeof getPlatformMarketingSummary>>
   const [linkable, setLinkable] = useState<Linkable | null>(null)
@@ -197,7 +199,7 @@ export default function ContentCommandCenter() {
   const stripStages = stages.filter((s) => MAIN_STAGES.includes(s.stage) || (stageCount.get(s.stage) ?? 0) > 0)
 
   function choose(r: CatalogRow) {
-    setSelectedKey(r.key); setActionMessage(null); setQrTarget(r.qrLinks[0]?.targetUrl ?? ""); setLinkTo("")
+    setSelectedKey(r.key); setActionMessage(null); setQrTarget(r.qrLinks[0]?.targetUrl ?? ""); setLinkTo(""); setComplianceNote("")
     requestAnimationFrame(() => detailHeading.current?.focus())
   }
 
@@ -208,7 +210,9 @@ export default function ContentCommandCenter() {
     try {
       const resp = await fetch(CONTENT_COMMAND_DOOR, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sourceType: row.sourceType, sourceId: row.sourceId, action: kind, targetUrl: kind === "change_qr_destination" ? qrTarget : null }),
+        // expectedVersion: the version this screen showed — a compliance approve / send refuses if the campaign changed since
+        body: JSON.stringify({ sourceType: row.sourceType, sourceId: row.sourceId, action: kind, targetUrl: kind === "change_qr_destination" ? qrTarget : null,
+          expectedVersion: row.version ?? null, reason: kind === "compliance_approve" || kind === "compliance_send" ? complianceNote.trim() || null : null }),
       })
       res = await resp.json()
     } catch {
@@ -507,6 +511,12 @@ export default function ContentCommandCenter() {
                     <div>
                       <label htmlFor="ccc-qr" className="text-xs font-medium">New destination (the printed code stays the same)</label>
                       <Input id="ccc-qr" className="mt-1 min-h-touch" value={qrTarget} onChange={(e) => setQrTarget(e.target.value)} placeholder="https://" />
+                    </div>
+                  ) : null}
+                  {selected.actions.some((a) => a.kind === "compliance_approve" || a.kind === "compliance_send") ? (
+                    <div>
+                      <label htmlFor="ccc-compliance-note" className="text-xs font-medium">Compliance note (kept on the record with your approval or send)</label>
+                      <Input id="ccc-compliance-note" className="mt-1 min-h-touch" value={complianceNote} maxLength={500} onChange={(e) => setComplianceNote(e.target.value)} placeholder="Optional — what you checked" />
                     </div>
                   ) : null}
                   <div className="flex flex-wrap gap-2">

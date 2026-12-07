@@ -14,10 +14,10 @@ export const SEVERITY_LABEL: Readonly<Record<string, string>> = {
   critical: "Critical", high: "High", medium: "Medium", low: "Low", info: "For your information", warning: "Warning", error: "Error",
 }
 
-export const CHANNEL_LABEL: Readonly<Record<string, string>> = {
-  email: "Email", sms: "Text message", text: "Text message", mms: "Picture message", voice: "Phone call", call: "Phone call",
-  in_app: "In-app message", portal: "Client portal", push: "Push notification", direct_mail: "Direct mail", postcard: "Postcard",
-  social: "Social post", whatsapp: "WhatsApp", voicemail: "Voicemail", ringless_voicemail: "Ringless voicemail",
+export const CHANNEL_LABEL: Readonly<Record<string, string>> = { // THE ONE channel vocabulary — lib/marketing/content-catalog.ts CATALOG_CHANNEL_LABEL derives from it (159K2, CLAUDE.md §6)
+  email: "Email", sms: "Text message", text: "Text message", mms: "Picture message", voice: "Phone call", call: "Phone call", voice_call: "Phone call", website: "Website",
+  in_app: "In-app message", in_app_task: "Task", portal: "Client portal", push: "Push notification", direct_mail: "Direct mail", print_mail: "Direct mail", postcard: "Postcard",
+  social: "Social media", whatsapp: "WhatsApp", voicemail: "Voicemail", ringless_voicemail: "Ringless voicemail", podcast_feed: "Podcast feed", paid_ads: "Paid ads",
 }
 
 export const STATUS_LABEL: Readonly<Record<string, string>> = {

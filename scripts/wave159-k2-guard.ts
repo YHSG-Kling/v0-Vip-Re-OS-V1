@@ -38,12 +38,22 @@
  *      artifact + channel + timing + accountable manager + the next REAL trigger, suppression across every channel, and nothing
  *      promised where no decision is on record. NEGATIVE CONTROLS: wrong recipient, missing unsubscribe, unapproved paid media,
  *      stale event, duplicate replay, cross-tenant share, fabricated ROI — each with its positive control.
+ *   §9 THE 159K2 FOLLOW-UP (G159-13 closed by code): the three triggers left undriven, each event → decision → content →
+ *      approval → provider (SIMULATED) → receipt → response → next-action-or-recover through the REAL doors — (A) a REPEATED
+ *      PORTAL QUESTION crossing the 3-asker floor into an education piece; (B) a HOT TREND from lane 159G's topic pool, refused
+ *      once by the platform and recovered through the retry door; (C) MEASURED PERFORMANCE against the tenant's own 28-day
+ *      baseline re-arbitrating the next step (a winner refreshed once, never a refresh of a refresh). CANARY 5's SEND half: a
+ *      compliance officer approves AND sends an authorized campaign from the Command Center through lane 159A3's doors
+ *      (withComplianceWrite); CANARY 6: no ungranted seat approves through any door. ONE channel vocabulary (CLAUDE.md §6):
+ *      the catalog's channel words derive from the shell's CHANNEL_LABEL, tombstoned. NO PHANTOM FOLLOW-ON: every "Waits for"
+ *      names a trigger whose writer exists (stripped source, positive control).
  * SIMULATED throughout: scripts/in-memory-supabase.ts; no network, no provider, no model, no live database. Writes nothing to the repo.
  */
 import { registerHooks } from "node:module"
 import { readFileSync, existsSync, statSync } from "node:fs"
 import { join, dirname } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
+import { randomUUID } from "node:crypto"
 import { stripComments, blankStrings } from "./strip-comments"
 import { memSupabase } from "./in-memory-supabase"
 
@@ -59,22 +69,51 @@ const section = (t: string) => console.log(`\n[${t}]`)
 
 // ── module seams: `@/` resolves inside ROOT; the session / clients / ledger are the in-memory fakes below ──
 const G = globalThis as any
-G.__W159K2 = { db: null, svcReads: [] as string[], ctx: null, authUser: null, ledger: [] as any[] }
+G.__W159K2 = { db: null, svcReads: [] as string[], ctx: null, authUser: null, ledger: [] as any[],
+  // §9 (SIMULATED provider + bus): every e-mail the sender handed to "the provider", every social publish, every kernel event
+  dispatched: [] as any[], dispatchMode: "ok", published: [] as string[], publishMode: "ok", kernelEvents: [] as any[], modelCalls: 0 }
 const S = "globalThis.__W159K2"
 const dataUrl = (code: string) => `data:text/javascript,${encodeURIComponent(code)}`
 const STUBS: Record<string, string> = {
   "server-only": "export{}",
+  "next/cache": "export function revalidatePath(){} export function revalidateTag(){} export function unstable_noStore(){} export const unstable_cache = (fn) => fn",
+  "next/headers": "export async function cookies(){ return { get(){ return undefined }, getAll(){ return [] }, set(){}, delete(){} } } export async function headers(){ return new Map() }",
   "@/lib/supabase/server": `export async function createClient() { const s = ${S}; return { auth: { getUser: async () => ({ data: { user: s.authUser }, error: null }) }, from: (t) => s.db.from(t) } }`,
-  "@/lib/supabase/service": `export function createServiceClient() { const s = ${S}; return { from: (t) => { s.svcReads.push(t); return s.db.from(t) } } }`,
+  // the service client IS the in-memory world (every property passes through — .rpc, .tables); `from` is counted
+  "@/lib/supabase/service": `export function createServiceClient() { const s = ${S}; return new Proxy(s.db, { get: (t, k) => k === "from" ? (tb) => { s.svcReads.push(tb); return t.from(tb) } : t[k] }) }`,
   "@/lib/identity/get-agent-context": `export async function getAgentContext() { return ${S}.ctx }`,
   "@/lib/kernel/action-ledger": `export async function ledgerSessionAction(meta, fn) { ${S}.ledger.push(meta); return fn() }`,
 }
+// §9 — stubs bound to ONE importer (the parent module), so no earlier section's graph changes: the provider, the model, the bus
+// and the cron plumbing are SIMULATED; every door, gate, ledger and reader between them is the real code.
+const SIM_NO_MODEL = "throw new Error('SIMULATED: no model in this guard')"
+const SCOPED: Array<[RegExp, string, string]> = [
+  [/\/lib\/marketing\/email-campaign-sender\.ts$/, "@/lib/providers/dispatch", `export async function dispatchEmail(p){ const s = ${S}; s.dispatched.push({ to: p.to, from: p.from, subject: p.subject, campaignId: p.metadata && p.metadata.campaign_id, purpose: p.channelPurpose }); if (s.dispatchMode === "refuse") return { success: false, providerKey: "simulated", error: "SIMULATED provider refusal" }; return { success: true, providerKey: "simulated", messageId: "sim-" + s.dispatched.length } } export async function dispatchSms(){ return { success: false, providerKey: "simulated", error: "not in this guard" } }`],
+  [/\/lib\/marketing\/email-campaign-sender\.ts$/, "@/lib/kernel/notification-engine", `export async function processKernelEvent(e){ ${S}.kernelEvents.push(e); return { ok: true } }`],
+  [/\/app\/actions\/email-campaigns\.ts$/, "@/lib/billing/billing-access", "export async function mayUseFeature(){ return { allowed: true, reason: null } }"],
+  [/\/app\/actions\/email-campaigns\.ts$/, "@/lib/ai/models", `export async function generateTextRouted(){ ${SIM_NO_MODEL} }`],
+  [/\/app\/actions\/email-campaigns\.ts$/, "@/app/actions/ai-content-generation", `export async function generateEmail(){ ${SIM_NO_MODEL} }`],
+  [/\/app\/actions\/social-media-automation\.ts$/, "@/lib/ai", `export async function generateAIResponse(){ ${SIM_NO_MODEL} }`],
+  [/(\/app\/actions\/social-media-automation\.ts|\/publish-social-posts\/route\.ts)$/, "@/lib/kernel/emit", `export async function emitKernelEvent(e){ const s = ${S}; s.kernelEvents.push(e); return { lifecycleEventId: "sim-" + s.kernelEvents.length, error: null } } export function asWriteResult(r){ return { data: { id: r.lifecycleEventId }, error: null } }`],
+  [/(\/content-command\/route\.ts|\/publish-social-posts\/route\.ts)$/, "next/server", "export const NextResponse = { json: (b, i) => ({ status: (i && i.status) || 200, body: b, json: async () => b }) }"],
+  [/\/publish-social-posts\/route\.ts$/, "@/app/actions/cron-kernel", "export async function createCronRunContextAction(){ return { success: true, data: { context_id: 'sim-ctx' } } } export async function recordCronStartAction(){ return { success: true } } export async function recordCronSuccessAction(){ return { success: true } } export async function recordCronFailureAction(){ return { success: true } }"],
+  [/\/publish-social-posts\/route\.ts$/, "@/lib/cron-auth", "export const verifyCronAuth = () => null"],
+  [/\/publish-social-posts\/route\.ts$/, "@/lib/social/publisher", `export async function publishToSocialPlatform(a, l){ const s = ${S}; s.published.push(String((l && l.postId) || 'post')); if (s.publishMode === 'refuse') return { success: false, error: 'SIMULATED provider refusal: the page token expired' }; return { success: true, externalPostId: 'sim-ext-' + s.published.length } }`],
+  [/\/publish-social-posts\/route\.ts$/, "@/lib/kernel/brand-compliance", "export async function checkBrandCompliance(){ return { passed: true, violations: [] } }"],
+  [/\/publish-social-posts\/route\.ts$/, "@/lib/social/assemble-disclosures", "export async function assembleSocialDisclosures(){ return { lines: [] } } export function appendDisclosures(c){ return c }"],
+  [/\/publish-social-posts\/route\.ts$/, "@/lib/security/secret-crypto", "export function decryptSecret(v){ return v } export function decryptSecretFields(o){ return o }"],
+  [/\/publish-social-posts\/route\.ts$/, "@/lib/video/youtube-publish", "export async function sweepYouTubeBackfill(){ return { queued: 0, tenants: 0, notes: [] } } export async function resolveYouTubePrivacy(){ return { ok: true, privacyStatus: 'private', detail: '' } } export async function recordYouTubePublishOnAsset(){ return { ok: true } }"],
+  [/\/publish-social-posts\/route\.ts$/, "@/lib/agents/asset-manager-actions", "export async function runApprovedTopicMediaJobs(){ return { commissioned: 0, alreadyStaged: 0, held: [], errors: [] } }"],
+  [/\/publish-social-posts\/route\.ts$/, "@/lib/marketing/humanize-final", "export async function recordDoorPublication(){ return { ok: true } }"],
+]
 function aliasPath(rel: string): string | null {
   for (const c of [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`, `${rel}/index.tsx`]) { const p = join(ROOT, c); if (existsSync(p) && !statSync(p).isDirectory()) return p }
   return null
 }
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
+    const parent = String(ctx?.parentURL ?? "")
+    for (const [p, s, c] of SCOPED) if (s === spec && p.test(parent)) return { url: dataUrl(c), shortCircuit: true }
     // §8 drives the REAL action ledger (the arbiter records its decisions through it); only the campaign registry's session ledger
     // (§6) is the counted fake.
     if (spec === "@/lib/kernel/action-ledger" && !/\/lib\/marketing\/campaign-registry\.ts$/.test(String(ctx?.parentURL ?? ""))) { const a = aliasPath("lib/kernel/action-ledger"); if (a) return next(pathToFileURL(a).href, ctx) }
@@ -334,13 +373,26 @@ async function main() {
     /plainLabel\(STATUS_LABEL,/.test(studio) && !/const STUDIO_WORDS\b/.test(studio) && /TOMBSTONE[\s\S]{0,300}plain-label\.ts:34/.test(studioRaw))
 
   await section8(cat)
+  await section9(cat)
 
   console.log(`
 BLIND SPOTS (published): the reader is driven over an in-memory tenant (scripts/in-memory-supabase.ts), not the live database;
 only the sources seeded here (email, social + publish log, mail, video, assets, ledger, signals) are exercised for stages — the
 other catalog sources reach the RULE check only through their own mapping at read time; a provider that records a failure
 somewhere other than a receipt the catalog reads (e.g. a webhook table the catalog does not join) cannot produce "recovered";
-the UI checks read stripped source, not a rendered page — the rendered proof is scripts/wave159-k2-render.ts (screenshots).`)
+the UI checks read stripped source, not a rendered page — the rendered proof is scripts/wave159-k2-render.ts (screenshots).
+§9 (SIMULATED — the ceiling is PASS—CODE): the e-mail provider (dispatchEmail), the social publisher, the model, the kernel bus,
+the cron plumbing (run context, auth, disclosures, brand check, token decryption, YouTube, topic media, the cron's publication
+record — the sender's humanize-final preflight runs REAL) and the billing entitlement
+on the campaign send are stand-ins — the consent gate inside dispatchEmail is NOT exercised here (its own guards hold it); the
+customer-question READER is replayed by a seam over in-memory chat rows because the in-memory client does not join the
+chat_sessions!inner embed (its select + filters are pinned from stripped source instead); the office claim that names a topic's
+sender is seeded in the shape logTopicUses writes it (lib/content-intel/performance-aggregator.ts), not produced by a picker run; "measured" engagement is a seeded social_media_analytics row + baseline row,
+not a platform sync; live there is nothing to read back (LIVE READ 2026-12-07T19:57Z: email_campaigns 0, content_topic_bank 0,
+social_publish_log 0, social_media_analytics 0, 28-day baselines 0, chat_messages 0, compliance send/approve records 0; social_posts
+3 with no publish receipt), so no flow here ran against real data — PASS—CODE (SIMULATED) is the ceiling.
+FINDING (not asserted as correct): lib/marketing/email-campaign-sender.ts writes delivered_count = the number of messages the
+provider ACCEPTED (dispatch success), and the catalog reads delivered_count > 0 as "Delivered" — a hand-over reads as a delivery.`)
   console.log(`\n${passed} passed, ${failed} failed`)
   if (failed) console.log("FAILED:\n  - " + failures.join("\n  - "))
   console.log(failed === 0 ? "WAVE159_K2_PASS" : "WAVE159_K2_FAIL")
@@ -517,7 +569,7 @@ async function section8(cat: any) {
   check("SUPPRESSION is visible on the choice: the channel the decision could not use is named with why (texts: no consent)", (ac?.heldChannels ?? []).some((h: string) => /^Text message: no texting consent/.test(h)), ac?.heldChannels)
   check("THE ARBITER'S CHOICE (lifetime touch + review request) names the Sphere of Influence manager and waits for a REPLY", [lifeRow, reviewRow].every((r) => /Waits for: the person replies/.test(r?.arbiterChoice?.next ?? "") && r?.arbiterChoice?.managerLabel === managerName("sphere_of_influence")), [lifeRow?.arbiterChoice, reviewRow?.arbiterChoice])
   const haltRow = r8("lifetime_customer_touchpoints", U(94))
-  check("SUPPRESSION ACROSS ALL CHANNELS shows on the opted-out person's piece: 'Stop this series', every channel named, nothing promised", haltRow?.arbiterChoice?.verb === "Stop this series" && ["Email", "Text message", "Printed mail", "Phone call"].every((w) => (haltRow?.arbiterChoice?.heldChannels ?? []).some((h: string) => h.startsWith(w))) && /Nothing follows/.test(haltRow?.arbiterChoice?.next ?? ""), haltRow?.arbiterChoice)
+  check("SUPPRESSION ACROSS ALL CHANNELS shows on the opted-out person's piece: 'Stop this series', every channel named, nothing promised", haltRow?.arbiterChoice?.verb === "Stop this series" && ["Email", "Text message", "Direct mail", "Phone call"].every((w) => (haltRow?.arbiterChoice?.heldChannels ?? []).some((h: string) => h.startsWith(w))) && /Nothing follows/.test(haltRow?.arbiterChoice?.next ?? ""), haltRow?.arbiterChoice)
   check("NO PHANTOM FOLLOW-ON: a piece whose person has no recorded decision carries NO choice (the UI says nothing is promised)", r8("lifetime_customer_touchpoints", LTX)?.arbiterChoice === null)
   // WHICH DECISION: the arbiter also records its choice with the PIECE as subject (followup-arbiter.ts "WHY THIS PIECE"); that
   // row wins, and a piece with no row of its own falls back to its person's latest decision — labelled so, never passed off as its own.
@@ -541,6 +593,397 @@ async function section8(cat: any) {
   const adRow = (A8.rows as any[]).find((r) => r.key === `ad_creative_variations:${AD}`)
   check("NEGATIVE · UNAPPROVED PAID MEDIA in the Command Center: the pending ad reads Awaiting approval and is offered no send, publish or spend action", adRow?.lifecycle?.stage === "awaiting_approval" && !(adRow?.actions ?? []).some((a: any) => /send|publish|launch|spend/i.test(`${a.kind} ${a.label}`)), adRow ? { stage: adRow.lifecycle.stage, actions: adRow.actions.map((a: any) => a.kind) } : "no ad row")
   G.__W159K2.db = null
+}
+
+// ══ §9 · THE 159K2 FOLLOW-UP — the three undriven triggers end to end, canary 5's SEND half + canary 6, and ONE channel vocabulary ══
+const quiet9 = async (fn: () => Promise<any>): Promise<any> => { const w = console.warn, l = console.log, e = console.error, i = console.info; console.warn = console.log = console.error = console.info = () => {}; try { return await fn() } finally { console.warn = w; console.log = l; console.error = e; console.info = i } }
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+// uuid-shaped ids throughout (the doors validate them)
+const K = {
+  bA: U(421), bB: U(422), uA: U(401), uOther: U(402), uAdmin: U(403), uComp: U(404), uComp2: U(405), uCompB: U(406), uB: U(407),
+  agA: U(411), agOther: U(412), agB: U(413), ACC: U(431), MS: U(432), L1: U(441), L2: U(442),
+}
+type Seat = { userId: string; agentId: string | null; brokerageId: string; userType: string }
+const seatOf: Record<string, Seat> = {
+  uA: { userId: K.uA, agentId: K.agA, brokerageId: K.bA, userType: "agent" },
+  uOther: { userId: K.uOther, agentId: K.agOther, brokerageId: K.bA, userType: "agent" },
+  uAdmin: { userId: K.uAdmin, agentId: null, brokerageId: K.bA, userType: "broker_owner" },
+  uComp: { userId: K.uComp, agentId: null, brokerageId: K.bA, userType: "compliance_officer" },
+  uComp2: { userId: K.uComp2, agentId: null, brokerageId: K.bA, userType: "compliance_officer" },
+  uCompB: { userId: K.uCompB, agentId: null, brokerageId: K.bB, userType: "compliance_officer" },
+  uB: { userId: K.uB, agentId: K.agB, brokerageId: K.bB, userType: "agent" },
+}
+/** the session IS this seat (getAgentContext and the server client's auth user — never a body field) */
+const actAs = (s: Seat) => { G.__W159K2.ctx = { isAuthenticated: true, ...s }; G.__W159K2.authUser = { id: s.userId, email: null, user_metadata: {}, app_metadata: {} } }
+const person9 = (id: string, b: string, userType: string, extra: Record<string, unknown> = {}) =>
+  ({ id, brokerage_id: b, user_type: userType, status: "active", deleted_at: null, platform_role: null, location_id: null, team_id: null, first_name: userType === "agent" ? "Avery" : "Robin", last_name: "Seat", email: null, ...extra })
+const LEDGER_OPTS = { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]] } }
+
+/** ONE office tenant with a connected Facebook page (the topic-loop flows A–C) */
+function flowWorld() {
+  return memSupabase({
+    subscriptions: [{ brokerage_id: K.bA, status: "active" }, { brokerage_id: K.bB, status: "active" }],
+    brokerages: [{ id: K.bA, plan_tier: "brokerage", status: "active", state: "fl", name: "Harbour Realty" }, { id: K.bB, plan_tier: "brokerage", status: "active", state: "fl", name: "Other Realty" }],
+    users: [person9(K.uA, K.bA, "agent", { first_name: "Avery", last_name: "Brooks", email: "avery@harbour-realty.test" }), person9(K.uB, K.bB, "agent", { first_name: "Casey", last_name: "Nguyen" })],
+    agents: [{ id: K.agA, user_id: K.uA, brokerage_id: K.bA, team_id: null, location_id: null, is_active: true }, { id: K.agB, user_id: K.uB, brokerage_id: K.bB, team_id: null, location_id: null, is_active: true }],
+    social_media_accounts: [{ id: K.ACC, brokerage_id: K.bA, agent_id: K.agA, user_id: K.uA, platform: "facebook", is_active: true, access_token: "sim-token", account_id: "fb-page-901", account_name: "Avery Brooks, Realtor" }],
+    content_topic_sources: [{ id: K.MS, brokerage_id: K.bA, source_type: "manual", is_active: true, label: "guard", source_config: {} }],
+    content_topic_bank: [], content_topic_uses: [], social_posts: [], repurposed_content_log: [], notifications: [], social_publish_log: [], social_engagement_tracking: [],
+    social_media_analytics: [], social_post_baselines_28d: [], chat_sessions: [], chat_messages: [], tasks: [], lifecycle_events: [],
+    agent_action_ledger: [], brokerage_settings: [], locations: [], teams: [], organization_members: [], team_members: [], user_role_assignments: [],
+  }, LEDGER_OPTS as never)
+}
+
+async function section9(cat: any) {
+  section("§9 · 159K2 FOLLOW-UP — the three undriven triggers end to end; canary 5 SENDS, canary 6; one channel vocabulary (SIMULATED provider)")
+  const managerOk = managerName("campaign_orchestrator")
+  const route = await load("app/api/marketing/content-command/route.ts")
+  const cron = await load("app/api/cron/publish-social-posts/route.ts")
+  const sma = await load("app/actions/social-media-automation.ts")
+  const rr = await load("lib/repurpose/refurbish-run.ts")
+  const intake = (await load("lib/content-intel/topic-intake.ts")).intakeTopicIdeas
+  const wq = await load("lib/customer-intelligence/website-question-topics.ts")
+  const plain = await load("app/components/layout/plain-label.ts")
+  /** the Command Center action door, exactly as the browser calls it (same origin, JSON body) — the session is the seat's */
+  const press = async (s: Seat, body: Record<string, unknown>): Promise<{ status: number; body: any }> => {
+    actAs(s)
+    const res = await quiet9(() => route.POST(new Request("http://app.test/api/marketing/content-command", { method: "POST", headers: { origin: "http://app.test", "x-forwarded-host": "app.test", "content-type": "application/json" }, body: JSON.stringify(body) })))
+    return { status: res?.status ?? 0, body: res?.body ?? null }
+  }
+  const rowOf = async (w: any, s: Seat, key: string): Promise<any> => {
+    const v = await cat.resolveCatalogViewer(w, { userId: s.userId, brokerageId: s.brokerageId, userType: s.userType })
+    const [table, id] = key.split(":")
+    const r = await cat.readContentCatalog(w, v, { sourceType: table, sourceId: id, perSourceLimit: 5 })
+    return (r.rows as any[]).find((x) => x.key === key) ?? null
+  }
+  const tick = async (mode: "ok" | "refuse") => { G.__W159K2.publishMode = mode; return quiet9(() => cron.GET(new Request("http://app.test/api/cron/publish-social-posts"))) }
+  const seams = (draft: string) => ({
+    generate: async () => { G.__W159K2.modelCalls++; return draft },
+    entitle: async () => ({ allowed: true, reason: "SIMULATED entitlement" }),
+    voice: async () => ({ voiceBriefText: "Warm, plain and local; signs as Avery.", voiceVersion: "sim-voice-1", themFirstText: "Answer the reader's own question first." }),
+    compliance: async () => ({ allowed: true, reason: null }),
+    countUse: async () => {},
+  })
+  const words = (r: any) => [r?.arbiterChoice?.verb, r?.arbiterChoice?.made, ...(r?.arbiterChoice?.channels ?? []), r?.arbiterChoice?.timing, r?.arbiterChoice?.managerLabel, r?.arbiterChoice?.because, r?.arbiterChoice?.next, r?.lifecycle?.label, r?.lifecycle?.evidence, r?.lastDecision?.summary].filter(Boolean)
+  const NEXT = {
+    approval: /^Waits for: a person allowed to approve it approves it/, measure: /^Waits for: the daily analytics sync measures it against your own 28-day baseline/,
+    measureRefresh: /^Waits for: the daily analytics sync measures it — a refresh is never refreshed again/, recover: /^Waits for: a person retries it/,
+  }
+
+  // ── §9a ONE VOCABULARY (CLAUDE.md §6): K1's shell map is the survivor; the catalog's is derived from it ──
+  const CL = plain.CHANNEL_LABEL as Record<string, string>, CCL = cat.CATALOG_CHANNEL_LABEL as Record<string, string>
+  check("§9a ONE VOCABULARY: every catalog channel reads the SAME word as the shell's CHANNEL_LABEL (one map, the other derived)",
+    (cat.CATALOG_CHANNELS as string[]).every((c) => !CL[c] || CCL[c] === CL[c]) && (cat.CATALOG_CHANNELS as string[]).filter((c) => CL[c]).length >= 8, (cat.CATALOG_CHANNELS as string[]).filter((c) => CL[c] && CCL[c] !== CL[c]))
+  check("…the two spellings that differed now read one way: printed and direct mail are 'Direct mail', social is 'Social media'",
+    CL.print_mail === "Direct mail" && CL.direct_mail === "Direct mail" && CCL.print_mail === "Direct mail" && CCL.social === "Social media" && CL.social === "Social media")
+  const literalChannelMap = (src: string) => /\b(?:print_mail|direct_mail|social)\s*:\s*"(?:Printed mail|Direct mail|Social post|Social media)"/.test(src)
+  const catCode = code("lib/marketing/content-catalog.ts")
+  check("…the catalog holds NO literal channel-word map of its own (stripped source)", !literalChannelMap(catCode))
+  check("POSITIVE CONTROL: the same finder catches a literal channel map (the base specimen)", literalChannelMap(`const CATALOG_CHANNEL_LABEL = { email: "Email", print_mail: "Printed mail", social: "Social post" }`))
+  const plainRaw = raw("app/components/layout/plain-label.ts")
+  check("…the catalog's TOMBSTONE names the survivor at file:line, and that line IS the CHANNEL_LABEL declaration",
+    /TOMBSTONE[\s\S]{0,400}app\/components\/layout\/plain-label\.ts:17 CHANNEL_LABEL/.test(raw("lib/marketing/content-catalog.ts")) && /^export const CHANNEL_LABEL\b/.test(plainRaw.split("\n")[16] ?? ""), (plainRaw.split("\n")[16] ?? "").slice(0, 60))
+  check("…the derivation reads the survivor (CHANNEL_LABEL[c]) — the catalog imports it, never restates it", /CATALOG_CHANNELS\.map\(\(c\) => \[c, CHANNEL_LABEL\[c\]/.test(catCode) && /import\s*\{[^}]*\bCHANNEL_LABEL\b[^}]*\}\s*from\s*"@\/app\/components\/layout\/plain-label"/.test(catCode))
+  const oldWords = /"(?:Printed mail|Social post)"/
+  const spelled = ["lib/marketing/content-catalog.ts", "app/components/layout/plain-label.ts", "app/dashboard/marketing/studio/marketing-studio-client.tsx", "app/dashboard/marketing/studio/components/content-command-center.tsx"]
+    .filter((p) => { const c = code(p); return /CHANNEL|channel/.test(c) && /"Printed mail"/.test(c) })
+  check("…no surface still spells a channel 'Printed mail' (catalog, shell, studio, Command Center — stripped source)", spelled.length === 0 && !Object.values(CL).some((v) => oldWords.test(`"${v}"`)) && !Object.values(CCL).some((v) => oldWords.test(`"${v}"`)), spelled)
+  check("POSITIVE CONTROL: the finder sees the retired spelling where it is written", oldWords.test(`{ print_mail: "Printed mail" }`))
+  check("…the studio's channel picker reads its words through the ONE map (plainLabel(CHANNEL_LABEL, …))", /plainLabel\(CHANNEL_LABEL, "direct_mail"\)/.test(code("app/dashboard/marketing/studio/marketing-studio-client.tsx")) && /plainLabel\(CHANNEL_LABEL, "social"\)/.test(code("app/dashboard/marketing/studio/marketing-studio-client.tsx")))
+
+  // ── §9b CANARY 5 (SENDS) + CANARY 6 — the compliance officer approves AND sends from the Command Center, through lane 159A3's doors ──
+  {
+    const ECA = U(501), ECO = U(502), ECR = U(503), ECX = U(504), SEG = U(505), C9 = U(506), V0 = "2026-12-01T10:00:00.000Z"
+    const camp = (id: string, agentId: string, by: string, extra: Record<string, unknown> = {}) => ({ id, brokerage_id: K.bA, agent_id: agentId, created_by: by, campaign_name: "Spring market note", subject_line: "Three things to check before you list", content: "<p>Three things to check before you list this spring: the roof's age, the last utility bills, and this month's nearby sales.</p>", status: "draft", approval_status: "pending", updated_at: V0, created_at: "2026-11-30T10:00:00.000Z", template_id: null, audience_segment_id: null, ...extra })
+    const wK = memSupabase({
+      brokerages: [{ id: K.bA, plan_tier: "multi_location", status: "active", name: "Harbour Realty" }, { id: K.bB, plan_tier: "multi_location", status: "active", name: "Other Realty" }],
+      locations: [{ id: K.L1, brokerage_id: K.bA, status: "active", managing_broker_user_id: null, name: "North office" }, { id: K.L2, brokerage_id: K.bA, status: "active", managing_broker_user_id: null, name: "South office" }],
+      users: [
+        person9(K.uA, K.bA, "agent", { location_id: K.L1, first_name: "Avery", last_name: "Brooks", email: "avery@harbour-realty.test" }),
+        person9(K.uOther, K.bA, "agent", { location_id: K.L2, first_name: "Sam", last_name: "Rivera" }),
+        person9(K.uAdmin, K.bA, "broker_owner", { first_name: "Jordan", last_name: "Lee" }),
+        person9(K.uComp, K.bA, "compliance_officer", { first_name: "Robin", last_name: "Cho" }),
+        person9(K.uComp2, K.bA, "compliance_officer", { first_name: "Dana", last_name: "Park" }),
+        person9(K.uCompB, K.bB, "compliance_officer", { first_name: "Lee", last_name: "Ortiz" }),
+      ],
+      organization_members: [
+        { id: U(511), brokerage_id: K.bA, user_id: K.uAdmin, scope_kind: "tenant", location_id: null, team_id: null, access_level: "leadership", revoked_at: null },
+        { id: U(512), brokerage_id: K.bA, user_id: K.uComp, scope_kind: "location", location_id: K.L1, team_id: null, access_level: "leadership", revoked_at: null },
+        { id: U(513), brokerage_id: K.bA, user_id: K.uComp2, scope_kind: "location", location_id: K.L1, team_id: null, access_level: "leadership", revoked_at: "2026-12-02T00:00:00.000Z" },
+        { id: U(514), brokerage_id: K.bB, user_id: K.uCompB, scope_kind: "tenant", location_id: null, team_id: null, access_level: "leadership", revoked_at: null },
+      ],
+      agents: [{ id: K.agA, user_id: K.uA, brokerage_id: K.bA, team_id: null, location_id: K.L1, is_active: true }, { id: K.agOther, user_id: K.uOther, brokerage_id: K.bA, team_id: null, location_id: K.L2, is_active: true }],
+      teams: [], team_members: [], user_role_assignments: [], transaction_coordinators: [], transaction_assignments: [],
+      email_campaigns: [camp(ECA, K.agA, K.uA), camp(ECO, K.agOther, K.uOther), camp(ECR, K.agA, K.uA, { campaign_name: "Segment note", audience_segment_id: SEG }), camp(ECX, K.agA, K.uA, { campaign_name: "Open house invite" })],
+      newsletter_subscribers: [
+        { id: U(521), brokerage_id: K.bA, agent_id: K.agA, email: "reader.one@harbour-realty.test", contact_id: U(531), status: "subscribed" },
+        { id: U(522), brokerage_id: K.bA, agent_id: K.agA, email: "reader.two@harbour-realty.test", contact_id: U(532), status: "subscribed" },
+        { id: U(523), brokerage_id: K.bA, agent_id: K.agA, email: "gone@harbour-realty.test", contact_id: U(533), status: "unsubscribed" },
+      ],
+      contact_segments: [], contacts: [], newsletter_sends: [], email_sends: [], email_templates: [], notifications: [], lifecycle_events: [],
+      agent_action_ledger: [], brokerage_settings: [], subscriptions: [{ brokerage_id: K.bA, status: "active" }],
+    }, LEDGER_OPTS as never)
+    G.__W159K2.db = wK
+    G.__W159K2.dispatched = []; G.__W159K2.kernelEvents = []
+    const ec = await load("app/actions/email-campaigns.ts")
+    const camRow = (id: string) => (wK.tables.email_campaigns as any[]).find((c) => c.id === id)
+    const ledger = (action: string) => (wK.tables.agent_action_ledger as any[]).filter((r) => r.action === action)
+    const campaignWrites = () => (wK.writes as any[]).filter((w) => w.table === "email_campaigns" && w.op !== "insert").length
+    const officer = seatOf.uComp
+    const NOTE = "Copy reviewed: fair-housing wording, the sender line and the unsubscribe footer"
+    let r0 = await rowOf(wK, officer, `email_campaigns:${ECA}`)
+    check("CANARY 5 · the compliance officer (office grant, North office) sees the North agent's campaign in the Command Center and is offered APPROVE — not send, nothing else",
+      !!r0 && (r0.actions as any[]).map((a) => a.kind).join() === "compliance_approve" && r0.version === V0, r0 ? { actions: r0.actions.map((a: any) => a.kind), version: r0.version, stage: r0.lifecycle?.stage } : "row not visible")
+    const ap = await press(officer, { sourceType: "email_campaigns", sourceId: ECA, action: "compliance_approve", expectedVersion: r0?.version ?? null, reason: NOTE })
+    const apRow = ledger("compliance.campaign.approve")[0]
+    check("CANARY 5 · APPROVE through the Command Center door → lane 159A3's updateEmailCampaign → withComplianceWrite: approved, the version moved, ONE recorded compliance row (executed) carrying the grant it relied on and the officer's note",
+      ap.status === 200 && ap.body?.success === true && camRow(ECA).approval_status === "approved" && camRow(ECA).updated_at !== V0 && ledger("compliance.campaign.approve").length === 1 && apRow?.status === "executed" && /office leadership grant/.test(JSON.stringify(apRow)) && JSON.stringify(apRow).includes("unsubscribe footer"),
+      { http: ap.status, body: ap.body?.error ?? ap.body?.success, approval: camRow(ECA).approval_status, ledger: apRow ? { status: apRow.status, basis: JSON.stringify(apRow).match(/office leadership grant[^"]*/)?.[0] ?? null } : null })
+    const r1 = await rowOf(wK, officer, `email_campaigns:${ECA}`)
+    check("…the READBACK now offers SEND (an authorized campaign) at the NEW version — and approve is gone", (r1?.actions as any[] ?? []).map((a) => a.kind).join() === "compliance_send" && r1?.version === camRow(ECA).updated_at, r1?.actions?.map((a: any) => a.kind))
+    const stale = await press(officer, { sourceType: "email_campaigns", sourceId: ECA, action: "compliance_send", expectedVersion: V0, reason: NOTE })
+    check("NEGATIVE · STALE VERSION: a send at the version BEFORE the approval is refused by the door — ZERO messages handed to the provider, still a draft, no send record",
+      stale.body?.success === false && G.__W159K2.dispatched.length === 0 && camRow(ECA).status === "draft" && ledger("compliance.campaign.send").length === 0, { body: stale.body?.error, sent: G.__W159K2.dispatched.length })
+    const sd = await press(officer, { sourceType: "email_campaigns", sourceId: ECA, action: "compliance_send", expectedVersion: r1?.version ?? null, reason: NOTE })
+    const sends = G.__W159K2.dispatched as any[]
+    const sdRow = ledger("compliance.campaign.send")[0]
+    check("CANARY 5 · SEND through the Command Center door → sendEmailCampaign → withComplianceWrite → the ONE sender: 2 messages to the 2 SUBSCRIBED readers (the unsubscribed one gets none), from the agent's own address — SIMULATED provider",
+      sd.status === 200 && sd.body?.success === true && sends.length === 2 && sends.every((m) => m.from === "avery@harbour-realty.test" && m.campaignId === ECA && m.purpose === "campaign") && !sends.some((m) => /gone@/.test(m.to)),
+      { http: sd.status, err: sd.body?.error, sends: sends.map((m) => `${m.to} ← ${m.from}`) })
+    check("RECEIPT · the campaign reads sent (2 recipients), one send row per subscriber-contact, the sent event on the bus, and ONE executed compliance send record",
+      camRow(ECA).status === "sent" && camRow(ECA).recipient_count === 2 && (wK.tables.newsletter_sends as any[]).filter((n) => n.campaign_id === ECA && n.status === "sent").length === 2 && (G.__W159K2.kernelEvents as any[]).some((e) => /email_campaign_sent/i.test(String(e.event))) && ledger("compliance.campaign.send").length === 1 && sdRow?.status === "executed",
+      { status: camRow(ECA).status, recipients: camRow(ECA).recipient_count, sendsRows: (wK.tables.newsletter_sends as any[]).length, events: (G.__W159K2.kernelEvents as any[]).map((e) => e.event), ledger: sdRow?.status })
+    const r2 = await rowOf(wK, officer, `email_campaigns:${ECA}`)
+    console.log(`  · FINDING (reported, NOT asserted as correct): after a SIMULATED hand-over of 2 messages the row reads stage '${r2?.lifecycle?.stage}' — the sender writes delivered_count = provider-accepted (lib/marketing/email-campaign-sender.ts), and the catalog reads it as Delivered.`)
+    const again = await press(officer, { sourceType: "email_campaigns", sourceId: ECA, action: "compliance_send", expectedVersion: r2?.version ?? null, reason: NOTE })
+    check("AT MOST ONCE: the sent campaign is offered nothing, and pressing send again is refused at the door (409) — still 2 messages", (r2?.actions ?? []).length === 0 && again.status === 409 && G.__W159K2.dispatched.length === 2, { actions: r2?.actions?.map((a: any) => a.kind), http: again.status })
+    actAs(officer)
+    const early = await quiet9(() => ec.sendEmailCampaign(ECX, undefined, undefined, { expectedVersion: V0, reason: NOTE }))
+    check("NEGATIVE · the officer cannot SEND a campaign nobody approved ('an authorized campaign' only) — refused, ZERO messages", early?.success === false && /not been approved/.test(String(early?.error)) && G.__W159K2.dispatched.length === 2, early)
+    // canary 6 — nobody else is offered the compliance write, and a seat without the grant cannot approve by calling the door
+    const agentRow = await rowOf(wK, seatOf.uA, `email_campaigns:${ECX}`), ownerRow = await rowOf(wK, seatOf.uAdmin, `email_campaigns:${ECX}`)
+    const noCompliance = (r: any) => !!r && !(r.actions as any[]).some((a) => /^compliance_/.test(a.kind))
+    const agentPress = await press(seatOf.uA, { sourceType: "email_campaigns", sourceId: ECX, action: "compliance_approve", expectedVersion: V0 })
+    const ownerPress = await press(seatOf.uAdmin, { sourceType: "email_campaigns", sourceId: ECX, action: "compliance_approve", expectedVersion: V0 })
+    check("CANARY 6 · the campaign's own agent and the brokerage owner are NOT offered the compliance approve, and pressing it anyway is refused (409) — still pending",
+      noCompliance(agentRow) && noCompliance(ownerRow) && agentPress.status === 409 && ownerPress.status === 409 && camRow(ECX).approval_status === "pending", { agent: agentRow?.actions?.map((a: any) => a.kind), owner: ownerRow?.actions?.map((a: any) => a.kind), http: [agentPress.status, ownerPress.status] })
+    const w0 = campaignWrites()
+    actAs(seatOf.uOther)
+    const bypass = await quiet9(() => ec.updateEmailCampaign(ECX, "", { approvalStatus: "approved", expectedVersion: V0, reason: "looks fine" }))
+    check("CANARY 6 · NO UNGRANTED BYPASS: another agent (South office, no grant) calling the approval door directly is refused — still pending, ZERO campaign writes",
+      bypass?.success === false && camRow(ECX).approval_status === "pending" && campaignWrites() === w0, bypass)
+    const outside = await press(officer, { sourceType: "email_campaigns", sourceId: ECO, action: "compliance_approve", expectedVersion: V0 })
+    actAs(officer)
+    const outsideDoor = await quiet9(() => ec.updateEmailCampaign(ECO, "", { approvalStatus: "approved", expectedVersion: V0, reason: NOTE }))
+    check("NEGATIVE · OUTSIDE THE GRANT: the North-office officer cannot approve a South-office agent's campaign — not shown to them (409), and the door itself refuses it — still pending",
+      outside.status === 409 && outsideDoor?.success === false && /outside the offices/.test(String(outsideDoor?.error)) && camRow(ECO).approval_status === "pending", { http: outside.status, door: outsideDoor?.error })
+    actAs(seatOf.uComp2)
+    const revoked = await quiet9(() => ec.updateEmailCampaign(ECX, "", { approvalStatus: "approved", expectedVersion: V0, reason: NOTE }))
+    actAs(seatOf.uCompB)
+    const foreign = await quiet9(() => ec.updateEmailCampaign(ECX, "", { approvalStatus: "approved", expectedVersion: V0, reason: NOTE }))
+    const foreignPress = await press(seatOf.uCompB, { sourceType: "email_campaigns", sourceId: ECX, action: "compliance_approve", expectedVersion: V0 })
+    actAs(officer)
+    const noVersion = await quiet9(() => ec.updateEmailCampaign(ECX, "", { approvalStatus: "approved", expectedVersion: null, reason: NOTE }))
+    check("NEGATIVE · a REVOKED grant, ANOTHER workspace's officer (door and Command Center) and a MISSING version are each refused — the campaign is still pending",
+      revoked?.success === false && foreign?.success === false && /Forbidden/.test(String(foreign?.error)) && foreignPress.status === 409 && noVersion?.success === false && /version you edited was not sent/.test(String(noVersion?.error)) && camRow(ECX).approval_status === "pending",
+      { revoked: revoked?.error, foreign: foreign?.error, http: foreignPress.status, noVersion: noVersion?.error })
+    // RECOVER — an authorized send that FAILS (an empty audience) is recorded failed and restored; the cause fixed, the send goes through
+    const rr0 = await rowOf(wK, officer, `email_campaigns:${ECR}`)
+    await press(officer, { sourceType: "email_campaigns", sourceId: ECR, action: "compliance_approve", expectedVersion: rr0?.version ?? null, reason: NOTE })
+    const rr1 = await rowOf(wK, officer, `email_campaigns:${ECR}`)
+    const fail = await press(officer, { sourceType: "email_campaigns", sourceId: ECR, action: "compliance_send", expectedVersion: rr1?.version ?? null, reason: NOTE })
+    const failRow = ledger("compliance.campaign.send").find((r) => r.subject_id === ECR)
+    check("RECOVER (1/2) · the send to an EMPTY segment fails: the door says why, the campaign returns to draft (approved), the compliance send record reads FAILED, nothing handed to the provider",
+      fail.body?.success === false && /No contacts in the target segment/.test(String(fail.body?.error)) && camRow(ECR).status === "draft" && camRow(ECR).approval_status === "approved" && failRow?.status === "failed" && G.__W159K2.dispatched.length === 2,
+      { err: fail.body?.error, status: camRow(ECR).status, ledger: failRow?.status })
+    ;(wK.tables.contacts as any[]).push({ id: C9, contact_id: U(507), brokerage_id: K.bA, agent_id: K.agA, email: "segment.reader@harbour-realty.test" })
+    ;(wK.tables.contact_segments as any[]).push({ id: U(508), segment_id: SEG, brokerage_id: K.bA, contact_id: C9, removed_at: null })
+    const rr2 = await rowOf(wK, officer, `email_campaigns:${ECR}`)
+    const ok2 = await press(officer, { sourceType: "email_campaigns", sourceId: ECR, action: "compliance_send", expectedVersion: rr2?.version ?? null, reason: NOTE })
+    check("RECOVER (2/2) · the cause fixed (a member in the segment), the officer reloads and sends at the CURRENT version: one message, sent, a second executed record (a new version, never a replay of the refusal)",
+      ok2.body?.success === true && G.__W159K2.dispatched.length === 3 && (G.__W159K2.dispatched as any[])[2]?.to === "segment.reader@harbour-realty.test" && camRow(ECR).status === "sent" && ledger("compliance.campaign.send").filter((r) => r.subject_id === ECR).map((r) => r.status).sort().join() === "executed,failed",
+      { err: ok2.body?.error, sent: G.__W159K2.dispatched.length, ledger: ledger("compliance.campaign.send").filter((r) => r.subject_id === ECR).map((r) => r.status) })
+    const ccc = code("app/dashboard/marketing/studio/components/content-command-center.tsx")
+    check("…from the Command Center UI: the press sends the version the screen showed and the officer's note, and the note field is labelled (stripped source)",
+      /expectedVersion:\s*row\.version \?\? null/.test(ccc) && /reason: kind === "compliance_approve" \|\| kind === "compliance_send" \? complianceNote\.trim\(\) \|\| null : null/.test(ccc) && /htmlFor="ccc-compliance-note"/.test(ccc) && /id="ccc-compliance-note"/.test(ccc))
+    G.__W159K2.db = null
+  }
+
+  // ── §9c FLOW A · A REPEATED PORTAL QUESTION → an education piece ──
+  {
+    const wA = flowWorld(); G.__W159K2.db = wA
+    const now = new Date()
+    const hoursAgo = (h: number) => new Date(now.getTime() - h * 3_600_000).toISOString()
+    const ask = (sid: string, b: string, type: string, contactId: string | null, text: string, h: number) => {
+      if (!(wA.tables.chat_sessions as any[]).some((x) => x.id === sid)) (wA.tables.chat_sessions as any[]).push({ id: sid, brokerage_id: b, session_type: type, contact_id: contactId })
+      ;(wA.tables.chat_messages as any[]).push({ id: randomUUID(), session_id: sid, role: "user", content: text, created_at: hoursAgo(h) })
+    }
+    // the reader's seam: the SAME join and filters the default reader asks PostgREST for (pinned from stripped source below)
+    const readQuestions = async (_db: unknown, a: { brokerageId: string; since: string }) => {
+      const sess = new Map((wA.tables.chat_sessions as any[]).map((x) => [x.id, x]))
+      return { rows: (wA.tables.chat_messages as any[]).filter((m) => m.role === "user" && m.created_at >= a.since).map((m) => ({ m, s: sess.get(m.session_id) }))
+        .filter(({ s }) => s && s.brokerage_id === a.brokerageId && ["website_widget", "portal_widget"].includes(s.session_type))
+        .map(({ m, s }) => ({ askerKey: s.contact_id ? `c:${s.contact_id}` : `s:${m.session_id}`, content: m.content ?? "", createdAt: m.created_at, channel: s.session_type === "portal_widget" ? "portal" as const : "website" as const })) }
+    }
+    const wqCode = code("lib/customer-intelligence/website-question-topics.ts")
+    check("FLOW A · the replayed reader matches the default reader's query (chat_messages ⋈ chat_sessions!inner, role user, tenant, website + portal widgets)",
+      /from\("chat_messages"\)[\s\S]{0,200}chat_sessions!inner\(brokerage_id, session_type, contact_id\)[\s\S]{0,200}\.eq\("role", "user"\)\.eq\("chat_sessions\.brokerage_id", a\.brokerageId\)\.in\("chat_sessions\.session_type"/.test(wqCode) && /CUSTOMER_QUESTION_SESSION_TYPES = \["website_widget", "portal_widget"\]/.test(wqCode))
+    const consider = (text: string) => quiet9(() => wq.considerCustomerQuestion(wA, { brokerageId: K.bA, text, now }, { readQuestions }))
+    const C1 = randomUUID(), C2 = randomUUID(), CB = randomUUID(), S1 = randomUUID(), S2 = randomUUID(), S3 = randomUUID(), SB = randomUUID()
+    const Q1 = "Does the builder warranty cover the roof on a new construction home?", Q2 = "How long is a typical new construction warranty?", Q3 = "What does the builder's warranty not cover?"
+    ask(S1, K.bA, "portal_widget", C1, Q1, 30); ask(S2, K.bA, "portal_widget", C2, Q2, 20); ask(SB, K.bB, "portal_widget", CB, Q1, 10)
+    const below = await consider(Q2)
+    check("FLOW A · EVENT: two of this tenant's portal askers (another workspace's asker NOT counted) are BELOW the privacy floor — nothing is stored", below?.status === "below_floor" && below?.askers === 2 && (wA.tables.content_topic_bank as any[]).length === 0, below)
+    const ind = await consider("Does the builder warranty on our new construction home at 412 Oak Street cover the roof?")
+    check("NEGATIVE · a question about one person's own home is answered one-to-one and never counted or published", ind?.status === "individual" && (wA.tables.content_topic_bank as any[]).length === 0, ind)
+    ask(S3, K.bA, "website_widget", null, Q3, 5)
+    const sub = await consider(Q3)
+    const topics = () => (wA.tables.content_topic_bank as any[]).filter((t) => t.brokerage_id === K.bA)
+    const topic = topics()[0]
+    check("FLOW A · DECISION (intake): the THIRD distinct asker crosses the floor — ONE pool topic, first-party, measured by distinct askers",
+      sub?.status === "submitted" && sub?.askers === 3 && sub?.inserted === 1 && topics().length === 1 && topic?.raw_data?.intake?.source_kind === "website_question" && topic?.raw_data?.popularity_evidence_type === "measured", { sub, n: topics().length })
+    const topicJson = JSON.stringify(topic ?? {})
+    check("…the topic stores NO asker identity and NO asker's wording (only the reworded consumer FAQ)", ![Q1, Q2, Q3, C1, C2, S3].some((x) => topicJson.includes(x)) && /builder warranty cover/.test(String(topic?.topic_title)))
+    const replay = await consider(Q3)
+    check("NEGATIVE · DUPLICATE REPLAY: the same question again merges into the same topic (no second topic)", replay?.status === "submitted" && replay?.inserted === 0 && replay?.merged >= 1 && topics().length === 1, replay)
+    // the office claim names the accountable sender (m357: written by lib/content-intel/performance-aggregator.ts logTopicUses
+    // with agent_id; read by topic-bank.ts and by refurbish-run's sender resolution)
+    ;(wA.tables.content_topic_uses as any[]).push({ id: randomUUID(), topic_id: topic?.id, brokerage_id: K.bA, agent_id: K.agA, asset_type: "marketing_plan_item", asset_id: null, used_at: hoursAgo(1) })
+    const DRAFT_Q = "Newly built homes come with paperwork worth reading twice. Keep the builder's booklet, list the structure and systems it names with the years each is protected, and book an independent inspection before the eleven-month walk-through. #NewConstruction"
+    const start = await quiet9(() => rr.startTopicRefurbish(wA, { brokerageId: K.bA, topicId: topic?.id, now, territory: "none" }, { creative: seams(DRAFT_Q) }))
+    const postsOf = (topicId: string) => (wA.tables.social_posts as any[]).filter((p) => p.post_brief?.topic_id === topicId)
+    const post = postsOf(topic?.id)[0]
+    check("FLOW A · CONTENT: first-party material starts WITHOUT a territory — ONE original draft in the agent's voice, PENDING approval, the trigger on its brief",
+      start?.started === true && start?.trigger === "first_party_question" && postsOf(topic?.id).length === 1 && post?.status === "draft" && post?.approval_status === "pending" && post?.post_brief?.trigger === "first_party_question" && post?.content === DRAFT_Q.replace(/(^|\s)#[\p{L}0-9_]+/gu, "").replace(/\s{2,}/g, " ").trim(),
+      { start: start ? { route: start.route, trigger: start.trigger, reason: String(start.reason).slice(0, 160) } : null, post: post ? { status: post.status, approval: post.approval_status } : null })
+    const dup = await quiet9(() => rr.startTopicRefurbish(wA, { brokerageId: K.bA, topicId: topic?.id, now, territory: "none" }, { creative: seams(DRAFT_Q) }))
+    const cross = await quiet9(() => rr.startTopicRefurbish(wA, { brokerageId: K.bB, topicId: topic?.id, now, territory: "none" }, { creative: seams(DRAFT_Q) }))
+    check("NEGATIVE · DUPLICATE REPLAY and CROSS-TENANT: the same start again is a recorded duplicate (still one draft); another workspace naming this topic's id is held — 'not in this tenant'",
+      dup?.duplicate === true && postsOf(topic?.id).length === 1 && cross?.route === "hold" && /not in this tenant/.test(String(cross?.reason)), { dup: dup?.duplicate, cross: cross?.reason })
+    let row = await rowOf(wA, seatOf.uA, `social_posts:${post?.id}`)
+    check("FLOW A · the Command Center shows it: Awaiting approval · because several of your own customers asked · Make a social post · accountable: Campaign Orchestrator · next: a person approves it",
+      row?.lifecycle?.stage === "awaiting_approval" && row?.arbiterChoice?.because === "Several of your own customers asked the same question" && row?.arbiterChoice?.verb === "Make" && row?.arbiterChoice?.managerLabel === managerOk && NEXT.approval.test(row?.arbiterChoice?.next ?? "") && (row?.actions as any[]).some((a) => a.kind === "approve"),
+      { stage: row?.lifecycle?.stage, choice: row?.arbiterChoice })
+    const ap = await press(seatOf.uA, { sourceType: "social_posts", sourceId: post?.id, action: "approve" })
+    check("FLOW A · APPROVAL through the Command Center door → approveSocialPost (the permitted approver; recorded): approved and scheduled", ap.body?.success === true && post?.approval_status === "approved" && post?.status === "scheduled" && post?.approved_by === K.uA, { http: ap.status, err: ap.body?.error })
+    const n0 = G.__W159K2.published.length
+    await tick("ok")
+    check("FLOW A · PROVIDER (SIMULATED) → RECEIPT: the real publish cron hands it to the publisher once and records the platform's id — published, a publish-log receipt", G.__W159K2.published.length === n0 + 1 && post?.status === "published" && /^sim-ext-/.test(String(post?.external_post_id)) && (wA.tables.social_publish_log as any[]).some((l) => l.social_post_id === post?.id && l.publish_status === "published"), { status: post?.status, err: post?.error_message })
+    row = await rowOf(wA, seatOf.uA, `social_posts:${post?.id}`)
+    check("FLOW A · RESPONSE → NEXT: the Command Center reads it Published from the receipt, its decision now waits for the daily MEASUREMENT (a real writer), and the last decision reads 'Approved for publishing'",
+      row?.lifecycle?.stage === "delivered" && row?.lifecycle?.label === "Published" && NEXT.measure.test(row?.arbiterChoice?.next ?? "") && /platform receipt is on record/.test(row?.arbiterChoice?.timing ?? "") && /^Approved for publishing/.test(row?.lastDecision?.summary ?? ""),
+      { stage: row?.lifecycle, next: row?.arbiterChoice?.next, last: row?.lastDecision?.summary })
+    const leakA = words(row).filter(leaks)
+    check("…every word of it is plain English (no key, no id)", leakA.length === 0, leakA)
+    G.__W159K2.db = null
+  }
+
+  // ── §9d FLOW B · A HOT TREND from the topic pool → refused once by the platform → recovered ──
+  {
+    const wB = flowWorld(); G.__W159K2.db = wB
+    const now = new Date()
+    const trend = (title: string, evidence: Record<string, unknown>, key: string) => ({ sourceKind: "google_trends", sourceId: K.MS, title, categories: ["finance"], geo: { city: "Milton", state: "FL", label: "Santa Rosa County" }, observedAt: now.toISOString(), evidence, rights: "licensed", brief: { observation_key: key, consumer_question: "How do I read my property tax notice and when can I appeal?" } })
+    const inT = await quiet9(() => intake(wB, { brokerageId: K.bA, ideas: [trend("Property tax notices in Santa Rosa County", { kind: "measured", metric: "interest_over_time", value: 68, unit: "score_0_100" }, "trend-tax-1")], now }))
+    const inU = await quiet9(() => intake(wB, { brokerageId: K.bA, ideas: [trend("Flood maps being redrawn near Milton", { kind: "unknown" }, "trend-flood-1")], now }))
+    const T = inT?.rows?.[0]?.id, TU = inU?.rows?.[0]?.id
+    check("FLOW B · EVENT: a MEASURED search trend and an UNMEASURED one land in the topic pool through the one intake (lane 159G's pool)", !!T && !!TU && (wB.tables.content_topic_bank as any[]).length === 2, { inT: inT?.inserted, inU: inU?.inserted, refusedT: inT?.refused, exT: inT?.excluded, exU: inU?.excluded })
+    const ledgerFor = (id: string) => (wB.tables.agent_action_ledger as any[]).filter((r) => r.subject_id === id)
+    const noTerritory = await quiet9(() => rr.startTopicRefurbish(wB, { brokerageId: K.bA, topicId: T, now, territory: "none" }, { creative: seams("x") }))
+    check("NEGATIVE · a third-party trend with NO acquisition territory is HELD before anything is recorded or drafted", noTerritory?.route === "hold" && /third-party/.test(String(noTerritory?.reason)) && ledgerFor(T).length === 0 && (wB.tables.social_posts as any[]).length === 0, noTerritory)
+    const research = await quiet9(() => rr.startTopicRefurbish(wB, { brokerageId: K.bA, topicId: TU, now }, { creative: seams("x") }))
+    const late = await quiet9(() => rr.startTopicRefurbish(wB, { brokerageId: K.bA, topicId: T, now: new Date(now.getTime() + 400 * 86_400_000) }, { creative: seams("x") }))
+    check("NEGATIVE · an UNMEASURED trend goes to research (recorded, nothing drafted); a trend past its freshness window is CLOSED, never published late",
+      research?.route === "research" && research?.started === false && ledgerFor(TU).length === 1 && late?.route === "close" && (wB.tables.social_posts as any[]).length === 0, { research: research?.route, late: late?.route })
+    const tuRow = await rowOf(wB, seatOf.uA, `content_topic_bank:${TU}`)
+    check("…the Command Center says so on the topic: Research first — nothing follows until its popularity is measured (no phantom next step)",
+      tuRow?.arbiterChoice?.verb === "Research first" && /^Nothing follows/.test(tuRow?.arbiterChoice?.next ?? ""), tuRow ? tuRow.arbiterChoice : "topic row not visible")
+    const DRAFT_T = "Your tax bill is two numbers multiplied: the assessed value and the millage your city and schools set. Here is how to read the notice, when the appeal window opens and which exemptions to ask about. #PropertyTax"
+    // the office claim (m357, logTopicUses) — the same seeded claim as flow A
+    ;(wB.tables.content_topic_uses as any[]).push({ id: randomUUID(), topic_id: T, brokerage_id: K.bA, agent_id: K.agA, asset_type: "marketing_plan_item", asset_id: null, used_at: new Date(now.getTime() - 3_600_000).toISOString() })
+    const go = await quiet9(() => rr.startTopicRefurbish(wB, { brokerageId: K.bA, topicId: T, now }, { creative: seams(DRAFT_T) }))
+    const post = (wB.tables.social_posts as any[]).find((p) => p.post_brief?.topic_id === T)
+    check("FLOW B · DECISION → CONTENT: inside its territory the measured trend starts (google_trend) — ONE original draft, pending approval", go?.started === true && go?.trigger === "google_trend" && post?.approval_status === "pending" && post?.post_brief?.trigger === "google_trend", go ? { route: go.route, reason: String(go.reason).slice(0, 160) } : null)
+    let row = await rowOf(wB, seatOf.uA, `social_posts:${post?.id}`)
+    check("…the Command Center shows it as made because 'A measured local search trend', waiting for approval", row?.arbiterChoice?.because === "A measured local search trend" && row?.lifecycle?.stage === "awaiting_approval" && NEXT.approval.test(row?.arbiterChoice?.next ?? ""), row?.arbiterChoice)
+    await press(seatOf.uA, { sourceType: "social_posts", sourceId: post?.id, action: "approve" })
+    await tick("refuse")
+    row = await rowOf(wB, seatOf.uA, `social_posts:${post?.id}`)
+    check("FLOW B · PROVIDER REFUSED (SIMULATED): failed with the platform's reason; the Command Center reads Failed, offers no approve, and its next step is the RETRY (a real writer: retryFailedPost)",
+      post?.status === "failed" && /token expired/.test(String(post?.error_message)) && row?.lifecycle?.stage === "failed" && !(row?.actions as any[]).some((a) => a.kind === "approve") && NEXT.recover.test(row?.arbiterChoice?.next ?? "") && /refused it/.test(row?.arbiterChoice?.timing ?? ""),
+      { status: post?.status, stage: row?.lifecycle?.stage, next: row?.arbiterChoice?.next })
+    actAs(seatOf.uB)
+    const foreign = await quiet9(() => sma.retryFailedPost(post?.id, K.uB))
+    check("NEGATIVE · a person of ANOTHER workspace cannot retry it (the session's tenant pins the write) — still failed", foreign?.success === false && post?.status === "failed", foreign)
+    actAs(seatOf.uA)
+    const retry = await quiet9(() => sma.retryFailedPost(post?.id, K.uA))
+    row = await rowOf(wB, seatOf.uA, `social_posts:${post?.id}`)
+    check("FLOW B · RECOVER (1/2): the agent retries it — it goes back to the approval gate (never re-sent unapproved): Awaiting approval, next: a person approves it",
+      retry?.success === true && post?.status === "scheduled" && post?.approval_status === "pending" && row?.lifecycle?.stage === "awaiting_approval" && NEXT.approval.test(row?.arbiterChoice?.next ?? ""), { retry: retry?.error ?? "ok", stage: row?.lifecycle?.stage })
+    await sleep(25)
+    await press(seatOf.uA, { sourceType: "social_posts", sourceId: post?.id, action: "approve" })
+    await tick("ok")
+    row = await rowOf(wB, seatOf.uA, `social_posts:${post?.id}`)
+    check("FLOW B · RECOVER (2/2): re-approved and published — the Command Center reads RECOVERED from the dated receipts (a failure, then a later platform id), and next waits for the measurement",
+      post?.status === "published" && row?.lifecycle?.stage === "recovered" && /First it failed/.test(row?.lifecycle?.evidence ?? "") && NEXT.measure.test(row?.arbiterChoice?.next ?? ""), { status: post?.status, lifecycle: row?.lifecycle })
+    G.__W159K2.db = null
+  }
+
+  // ── §9e FLOW C · MEASURED CAMPAIGN PERFORMANCE re-arbitrates the next step ──
+  {
+    const wC = flowWorld(); G.__W159K2.db = wC
+    const now = new Date()
+    const daysAgo = (d: number) => new Date(now.getTime() - d * 86_400_000).toISOString()
+    const SPA = U(601), SPB = U(602)
+    const pub = (id: string, content: string, ext: string) => ({ id, brokerage_id: K.bA, agent_id: K.agA, user_id: K.uA, social_account_id: K.ACC, platform: "facebook", post_type: "custom", content, media_urls: [], hashtags: [], status: "published", approval_status: "approved", external_post_id: ext, published_at: daysAgo(3), created_at: daysAgo(3), updated_at: daysAgo(3), ai_generated: false, post_brief: null })
+    ;(wC.tables.social_posts as any[]).push(pub(SPA, "Three quick checks before you list: fix the gutters, repaint the front door, and price from this month's sales. #HomeSelling", "fb-901-a"), pub(SPB, "Open house this Sunday from one to three. #OpenHouse", "fb-901-b"))
+    const unmeasured = await quiet9(() => rr.produceOwnContentWinnerTopics(wC, K.bA, { now }))
+    check("FLOW C · NEGATIVE: two delivered posts with NO measurement are UNKNOWN — no winner is invented, nothing filed", unmeasured?.status === "unknown" && unmeasured?.winners === 0 && (wC.tables.content_topic_bank as any[]).length === 0, unmeasured?.reason)
+    ;(wC.tables.social_post_baselines_28d as any[]).push({ brokerage_id: K.bA, platform: "facebook", post_type: "custom", posts_measured: 8, engagement_rate: 0.02 })
+    const exposed = { exposed: { impressions: true, engagements: true } }
+    ;(wC.tables.social_media_analytics as any[]).push({ id: randomUUID(), brokerage_id: K.bA, post_id: SPA, platform: "facebook", impressions: 1200, engagements: 80, measured_at: daysAgo(1), metadata: exposed }, { id: randomUUID(), brokerage_id: K.bA, post_id: SPB, platform: "facebook", impressions: 900, engagements: 9, measured_at: daysAgo(1), metadata: exposed })
+    let measured: any = null
+    const DRAFT_W = "Listing soon? Walk your street the way a buyer would, note the first three things you notice, and handle those before the photos. Small fixes read as care. #SellingTips"
+    const pass = await quiet9(() => rr.runTopicRefurbishPass(wC, K.bA, { now, territory: "none" }, { creative: seams(DRAFT_W), winners: async (s: unknown, b: string, o: { now?: Date }) => (measured = await rr.produceOwnContentWinnerTopics(s, b, o)) }))
+    const vA = measured?.verdicts?.find((v: any) => v.postId === SPA), vB = measured?.verdicts?.find((v: any) => v.postId === SPB)
+    const pool = (wC.tables.content_topic_bank as any[])
+    check("FLOW C · EVENT → DECISION: MEASURED against the tenant's own 28-day baseline, the 6.7% post (3.3× the 2% baseline) is a winner and the 1% post is not — ONE refresh topic, for the winner only",
+      measured?.status === "measured" && vA?.start === true && vB?.start === false && pool.some((t) => t.raw_data?.dedup_key === `own_winner:${SPA}`) && !pool.some((t) => t.raw_data?.dedup_key === `own_winner:${SPB}`), { verdicts: measured?.verdicts, pool: pool.map((t) => t.raw_data?.dedup_key) })
+    const refresh = (wC.tables.social_posts as any[]).find((p) => p.post_brief?.trigger === "own_winner")
+    check("FLOW C · CONTENT: the same pass starts the winner (first-party — no territory) and files ONE original refresh in the author's voice, pending approval", pass?.started === 1 && refresh?.approval_status === "pending" && refresh?.post_brief?.sender_basis === "brand_owner" && refresh?.content !== (wC.tables.social_posts as any[]).find((p) => p.id === SPA)?.content, { pass: pass ? { started: pass.started, held: pass.held, errors: pass.errors } : null })
+    let row = await rowOf(wC, seatOf.uA, `social_posts:${refresh?.id}`)
+    check("…the Command Center: made because 'Your own post beat your 28-day baseline'; next: approval — and a refresh is never refreshed again",
+      row?.arbiterChoice?.because === "Your own post beat your 28-day baseline" && /a refresh is never refreshed again/.test(row?.arbiterChoice?.next ?? "") && row?.arbiterChoice?.managerLabel === managerOk, row?.arbiterChoice)
+    await press(seatOf.uA, { sourceType: "social_posts", sourceId: refresh?.id, action: "approve" })
+    await tick("ok")
+    row = await rowOf(wC, seatOf.uA, `social_posts:${refresh?.id}`)
+    check("FLOW C · APPROVAL → PROVIDER (SIMULATED) → RECEIPT: published with the platform's id; the Command Center's next step is the measurement — and nothing more is made from a refresh",
+      refresh?.status === "published" && row?.lifecycle?.stage === "delivered" && NEXT.measureRefresh.test(row?.arbiterChoice?.next ?? ""), { status: refresh?.status, next: row?.arbiterChoice?.next })
+    ;(wC.tables.social_media_analytics as any[]).push({ id: randomUUID(), brokerage_id: K.bA, post_id: refresh?.id, platform: "facebook", impressions: 2000, engagements: 300, measured_at: now.toISOString(), metadata: exposed })
+    const second = await quiet9(() => rr.produceOwnContentWinnerTopics(wC, K.bA, { now }))
+    const vR = second?.verdicts?.find((v: any) => v.postId === refresh?.id), vA2 = second?.verdicts?.find((v: any) => v.postId === SPA)
+    check("FLOW C · RESPONSE → RE-ARBITRATION: the refresh MEASURES as a 15% post and is still NOT re-filed ('a refresh of a refresh is never re-filed'); POSITIVE CONTROL: the original winner is still judged by its measurement",
+      vR?.start === false && /a refresh of a refresh is never re-filed/.test(String(vR?.reason)) && vA2?.start === true && !(wC.tables.content_topic_bank as any[]).some((t) => t.raw_data?.dedup_key === `own_winner:${refresh?.id}`), { refresh: vR, original: vA2?.start })
+    G.__W159K2.db = null
+  }
+
+  // ── §9f NO PHANTOM FOLLOW-ON: every "then" the topic loop shows names a trigger with a real writer (stripped source) ──
+  const smaCode = code("app/actions/social-media-automation.ts"), dispatch = code("lib/kernel/cron-dispatch.ts"), rrCode = code("lib/repurpose/refurbish-run.ts")
+  const writers: Array<[RegExp, boolean, string]> = [
+    [/one original draft in the sender's voice/, /path: "\/api\/cron\/local-intel"/.test(dispatch) && /runFirstPartyTopicSweep\(/.test(code("app/api/cron/local-intel/route.ts")) && /\(deps\.pass \?\? runTopicRefurbishPass\)\(svc, b,/.test(rrCode) && /async function fileDraftPost\([\s\S]{0,1200}\.from\("social_posts"\)\.insert\(/.test(rrCode), "the daily topic sweep → runTopicRefurbishPass → fileDraftPost (social_posts)"],
+    [/then waits for a person allowed to approve it/,/export async function approveSocialPost\(/.test(smaCode), "approveSocialPost"],
+    [/a person allowed to approve it approves it/, /export async function approveSocialPost\(/.test(smaCode), "approveSocialPost"],
+    [/publishes at its scheduled time|the publish cron sends it/, /path: "\/api\/cron\/publish-social-posts"/.test(dispatch) && existsSync(join(ROOT, "app/api/cron/publish-social-posts/route.ts")), "the publish cron"],
+    [/the daily analytics sync measures it/, /path: "\/api\/cron\/social-analytics-sync"/.test(dispatch) && /\.from\("social_media_analytics"\)[\s\S]{0,120}\.(?:insert|update|upsert)\(/.test(code("lib/social/analytics-sync.ts")) && /analytics-sync/.test(code("app/api/cron/social-analytics-sync/route.ts")), "the analytics sync → social_media_analytics"],
+    [/a measured winner starts one refreshed original/, /path: "\/api\/cron\/local-intel"/.test(dispatch) && /runFirstPartyTopicSweep\(/.test(code("app/api/cron/local-intel/route.ts")) && /produceOwnContentWinnerTopics\)\(svc, brokerageId/.test(code("lib/repurpose/refurbish-run.ts")), "the daily topic sweep → produceOwnContentWinnerTopics"],
+    [/a person retries it/, /export async function retryFailedPost\(/.test(smaCode), "retryFailedPost"],
+  ]
+  const nextTexts = catCode.match(/const TOPIC_LOOP_NEXT = \{[\s\S]*?\} as const/)?.[0]?.match(/"Waits for:[^"]+"/g) ?? []
+  const phantom = (t: string) => !writers.some(([re]) => re.test(t)) || writers.some(([re, ok]) => re.test(t) && !ok)
+  check("§9f NO PHANTOM FOLLOW-ON: every 'Waits for' the topic loop can show names a trigger whose writer exists (approve door · publish cron · analytics sync · topic sweep · retry door)",
+    nextTexts.length >= 6 && nextTexts.every((t) => !phantom(t)) && writers.every(([, ok]) => ok), { texts: nextTexts.length, phantom: nextTexts.filter(phantom), missing: writers.filter(([, ok]) => !ok).map(([, , n]) => n) })
+  check("POSITIVE CONTROL: a 'Waits for' naming no real writer is caught as a phantom", phantom(`"Waits for: the brokerage's newsletter robot picks it up"`))
+  check("…and the portal question reaches the topic door from BOTH askers' surfaces (the portal tutor and the website widget call considerCustomerQuestion)",
+    /considerCustomerQuestion\(/.test(code("lib/education/client-tutor.ts")) && /considerCustomerQuestion\(/.test(code("app/api/widget/message/route.ts")))
 }
 const managerName = (key: string): string | null => { try { return (G.__W159K2.managers ?? {})[key] ?? null } catch { return null } }
 

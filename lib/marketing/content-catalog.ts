@@ -25,6 +25,8 @@ import {
 } from "@/lib/kernel/approval-authority"
 import { documentOpenHref } from "@/lib/storage/signed-doc-url"
 import { MANAGERS, PLATFORM_MANAGERS } from "@/lib/kernel/manager-registry"
+import { CHANNEL_LABEL } from "@/app/components/layout/plain-label"
+import { toCanonicalRole } from "@/lib/security/types"
 
 type Db = SupabaseClient<any, any, any>
 type Row = Record<string, any>
@@ -125,6 +127,12 @@ function humanizeKey(key: string | null | undefined): string {
   if (!t || /^[0-9a-f]{8}-[0-9a-f]{4}/i.test(t)) return "unknown"
   return t.charAt(0).toUpperCase() + t.slice(1)
 }
+/** WAVE 159 (159K2, canary 5): the compliance officer's recorded writes (lib/auth/agent-work-oversight.ts) in words. */
+const LEDGER_ACTION_WORDS: Readonly<Record<string, string>> = {
+  "compliance.campaign.approve": "Compliance approval", "compliance.campaign.send": "Compliance send",
+  // the social post's own approval door (app/actions/social-media-automation.ts approveSocialPost / rejectSocialPost)
+  "social.post.approve": "Approved for publishing", "social.post.reject": "Rejected",
+}
 /** The English name of a manager key (MANAGERS / PLATFORM_MANAGERS — the one registry); null for no key. */
 function managerLabelOf(key: string | null | undefined): string | null {
   if (!key) return null
@@ -168,10 +176,13 @@ export const CATALOG_ARTIFACT_LABEL: Record<CatalogArtifact, string> = {
   lead_magnet: "Lead magnet", secured_document: "Secured document", calculator: "Calculator",
   slide_deck: "Slide deck", presentation_chapter: "Presentation chapter", review_ask: "Review request message", property_alert_digest: "Property alert email",
 }
-export const CATALOG_CHANNEL_LABEL: Record<CatalogChannel, string> = {
-  email: "Email", sms: "Text message", voice_call: "Phone call", portal: "Client portal", website: "Website", social: "Social media",
-  print_mail: "Printed mail", push: "Push notification", in_app_task: "Task", podcast_feed: "Podcast feed", paid_ads: "Paid ads",
-}
+// TOMBSTONE (wave 159, 159K2 — CLAUDE.md §6 one vocabulary): this file's own channel word map (literal, 11 entries) spelled two
+// channels apart from the shell's ("Printed mail" vs "Direct mail", "Social media" vs "Social post"). MERGED onto the survivor
+// app/components/layout/plain-label.ts:17 CHANNEL_LABEL (it now carries every catalog channel key, "Direct mail" and
+// "Social media"); this map is DERIVED from it, so the catalog and the shell cannot spell a channel two ways again.
+export const CATALOG_CHANNEL_LABEL: Readonly<Record<CatalogChannel, string>> = Object.freeze(
+  Object.fromEntries(CATALOG_CHANNELS.map((c) => [c, CHANNEL_LABEL[c] ?? humanizeKey(c)])) as Record<CatalogChannel, string>,
+)
 /** WAVE 159 (159K2): each campaign purpose (lib/providers/campaign-purpose.ts CAMPAIGN_PURPOSES) as a person reads it. */
 const CAMPAIGN_PURPOSE_LABEL: Record<CampaignPurpose, string> = {
   lifetime_touchpoint: "Past-client touch after closing", review_request: "Review request", property_alert: "Property alert",
@@ -274,6 +285,64 @@ export function describeArbiterChoice(d: Row, about: "piece" | "person" = "perso
 const isPieceDecision = (x: Row): boolean => {
   const det = (x.detail ?? null) as Row | null
   return !!det && !!det.decided_for && (det.next_action as Row | undefined)?.contract === "next_action/v1"
+}
+
+/** WAVE 159 (159K2 follow-up, G159-13): THE TOPIC LOOP's decisions read as the same choice block. The rows are the Campaign
+ *  Orchestrator's own (lib/repurpose/refurbish-run.ts): the starter's opportunity (subject = the pool topic, detail.opportunity)
+ *  and the creative step's outcome (subject = the post it filed, detail.creative). The three triggers the owner names ride it —
+ *  a question several of the tenant's own customers asked (first_party_question), a measured search trend (google_trend) and a
+ *  post of the tenant's own that MEASURED above its 28-day baseline (own_winner). Every "then" below names a trigger that has a
+ *  real writer: a permitted approver approves (app/actions/social-media-automation.ts approveSocialPost); the publish cron sends it
+ *  at its time (app/api/cron/publish-social-posts); the daily analytics sync measures it (lib/social/analytics-sync.ts) and the
+ *  daily topic sweep turns a measured winner into ONE refreshed original (produceOwnContentWinnerTopics) — never a refresh of a
+ *  refresh. A held step says why and promises nothing. */
+const TOPIC_TRIGGER_WORDS: Readonly<Record<string, string>> = {
+  first_party_question: "Several of your own customers asked the same question", google_trend: "A measured local search trend",
+  public_chatter: "A public local conversation, reworded", competitor_watch: "A competitor on your watchlist",
+  own_winner: "Your own post beat your 28-day baseline", own_underperformer: "Your own post fell below your 28-day baseline",
+}
+const TOPIC_LOOP_NEXT = {
+  draft: "Waits for: one original draft in the sender's voice — it then waits for a person allowed to approve it",
+  approval: "Waits for: a person allowed to approve it approves it — it then publishes at its scheduled time, and its measured result against your own 28-day baseline can start one refreshed original",
+  approvalRefresh: "Waits for: a person allowed to approve it approves it — it then publishes at its scheduled time; its result is measured, and a refresh is never refreshed again",
+  // once the platform's receipt is on record, the next step is the measurement (lib/social/analytics-sync.ts, the daily sync)
+  measure: "Waits for: the daily analytics sync measures it against your own 28-day baseline — a measured winner starts one refreshed original",
+  measureRefresh: "Waits for: the daily analytics sync measures it — a refresh is never refreshed again, so nothing more is made from it",
+  // a refused publish is recovered by a person (app/actions/social-media-automation.ts retryFailedPost), never blindly re-sent
+  recover: "Waits for: a person retries it — it then needs approval again, and the publish cron sends it at its time",
+} as const
+const isTopicLoopDecision = (x: Row): boolean => {
+  const det = (x.detail ?? null) as Row | null
+  if (!det || !String(x.action ?? "").startsWith("marketing.decision.")) return false
+  return !!s((det.creative as Row | undefined)?.trigger) || !!s((det.opportunity as Row | undefined)?.trigger)
+}
+/** PURE. A topic-loop ledger row → the choice in words (the same shape the arbiter's rows read as). `pieceStatus` is the piece's
+ *  status as READ NOW: once its platform receipt is on record the next step is the measurement; once its publish failed, the retry. */
+export function describeTopicLoopDecision(d: Row, about: "piece" | "person" = "piece", pieceStatus: CatalogStatus | null = null): CatalogArbiterChoice {
+  const det = (d.detail ?? {}) as Row
+  const c = (det.creative ?? null) as Row | null
+  const o = (det.opportunity ?? null) as Row | null
+  const trig = s(c?.trigger) ?? s(o?.trigger)
+  const route = s(c?.route) ?? s(o?.route)
+  const outcome = s(c?.outcome)
+  const filed = !!c && outcome === "pending_approval"
+  const opening = !c && !!o && route !== "research"
+  const research = !c && route === "research"
+  const next = filed && pieceStatus === "posted" ? (trig === "own_winner" ? TOPIC_LOOP_NEXT.measureRefresh : TOPIC_LOOP_NEXT.measure)
+    : filed && pieceStatus === "failed" ? TOPIC_LOOP_NEXT.recover
+    : filed ? (trig === "own_winner" ? TOPIC_LOOP_NEXT.approvalRefresh : TOPIC_LOOP_NEXT.approval)
+    : opening ? TOPIC_LOOP_NEXT.draft
+    : research ? "Nothing follows: its popularity is not measured yet, so nothing is made until it is researched"
+    : `Nothing follows: this step was held (${plainWhy(outcome ?? "held").toLowerCase()}) — nothing was drafted or spent`
+  return {
+    verb: filed || opening ? "Make" : research ? "Research first" : "Do nothing",
+    made: filed || opening ? ARBITER_FORMAT.social_post : null,
+    channels: filed || opening ? describeChannels(["social"], []) : [],
+    timing: filed && pieceStatus === "posted" ? "published — its platform receipt is on record" : filed && pieceStatus === "failed" ? "not published — the platform refused it" : filed ? "at its scheduled time, once a person approves it" : opening ? "after the draft is approved" : "not scheduled",
+    managerLabel: managerLabelOf("campaign_orchestrator"),
+    because: trig ? TOPIC_TRIGGER_WORDS[trig] ?? humanizeKey(trig) : null,
+    next, nextOnRecord: true, heldChannels: [], decidedBy: "A fixed rule", decidedAt: s(d.created_at), about,
+  }
 }
 
 /** WAVE 159 (159K2): how a person previews the piece — a video PLAYS, a PDF OPENS, or the row says plainly why not. The href is
@@ -561,8 +630,9 @@ export const CONTENT_CATALOG_SOURCES: readonly CatalogSource[] = [
         receipts: receipt("platform_post", r.external_post_id, r.published_at), engagement: jsonMetrics(r.engagement_data), link: "/dashboard/social" }
     } },
   { table: "email_campaigns", family: "email", owner: { column: "created_by", kind: "user" }, orderColumn: "created_at", campaignColumn: "marketing_campaign_id", artifacts: ["email_campaign"],
-    columns: ["id", "created_by", "campaign_name", "subject_line", "status", "approval_status", "send_date", "sent_at", "delivered_count", "recipient_count", "open_rate", "click_rate", "marketing_campaign_id", "created_at"],
-    map: (r) => ({ title: s(r.campaign_name) ?? s(r.subject_line), artifactType: "email_campaign", artifact: "email_campaign", channels: ["email"], rawStatus: [s(r.status), s(r.approval_status)].filter(Boolean).join(" / ") || null,
+    // updated_at is the row's VERSION (159K2, canary 5): a compliance officer's approve / send is a compare-and-set on it
+    columns: ["id", "created_by", "campaign_name", "subject_line", "status", "approval_status", "send_date", "sent_at", "delivered_count", "recipient_count", "open_rate", "click_rate", "marketing_campaign_id", "created_at", "updated_at"],
+    map: (r) => ({ title: s(r.campaign_name) ?? s(r.subject_line), artifactType: "email_campaign", artifact: "email_campaign", channels: ["email"], rawStatus: [s(r.status), s(r.approval_status)].filter(Boolean).join(" / ") || null, version: s(r.updated_at),
       status: r.status === "failed" ? "failed" : r.status === "cancelled" ? "cancelled" : r.status === "scheduled" || r.status === "sending" ? "queued" : r.status === "paused" ? "ready"
         : r.status === "sent" ? ((n(r.delivered_count) ?? 0) > 0 ? "delivered" : "accepted") : r.status === "draft" ? approval(r.approval_status, "draft") : "outcome_unknown",
       preview: clip(r.subject_line), scheduledAt: s(r.send_date), campaignId: s(r.marketing_campaign_id), creatorUserId: s(r.created_by), mime: "text/html",
@@ -878,6 +948,9 @@ export type CatalogActionKind =
   | "approve" | "reject" | "publish" | "create_variant" | "route_omnipresence" | "route_refurbish" | "send_personal_email"
   | "assign_task" | "render_avatar_clip" | "prepare_direct_mail" | "release_direct_mail" | "hold_research"
   | "accept_proposal" | "decline_proposal" | "change_qr_destination" | "archive"
+  // WAVE 159 (159K2, canary 5 — owner ruling OC-4): a compliance officer approves, then sends, an email campaign through the
+  // recorded compliance write (lib/auth/agent-work-oversight.ts withComplianceWrite) — offered to that seat only
+  | "compliance_approve" | "compliance_send"
 
 /** The EXISTING canonical writers — the guard proves campaign-registry's door imports exactly these. */
 export const CATALOG_ACTION_WRITERS = {
@@ -904,6 +977,10 @@ export const CATALOG_ACTION_WRITERS = {
   reject_ad_creative: { module: "lib/ads/ad-creator.ts", exportName: "rejectCreativeVariation" },
   archive_qr: { module: "lib/marketing/qr-governance.ts", exportName: "changeQrLifecycle" },
   archive_bundle: { module: "app/actions/campaign-bundles.ts", exportName: "deactivateCampaignBundle" },
+  // wave 159 (159K2, canary 5): the email campaign's EXISTING doors (lane 159A3) — each runs the compliance officer's recorded,
+  // version-checked write (withComplianceWrite approve_campaign / send_campaign) and hands a send to the ONE sender
+  compliance_approve_campaign: { module: "app/actions/email-campaigns.ts", exportName: "updateEmailCampaign" },
+  compliance_send_campaign: { module: "app/actions/email-campaigns.ts", exportName: "sendEmailCampaign" },
 } as const
 export type CatalogWriterId = keyof typeof CATALOG_ACTION_WRITERS
 
@@ -1325,7 +1402,7 @@ export async function readContentCatalog(db: Db, viewer: CatalogViewer, filters:
   const decisionSummary = (d: CatalogDecision): string => {
     const who = !d.by ? null : isManagerKey(d.by) ? managerLabelOf(d.by) : creatorName.get(d.by) ?? (humanizeKey(d.by) === "unknown" ? "a person in your workspace" : humanizeKey(d.by))
     const day = fmtDay(d.at)
-    return `${humanizeKey(d.what)}${d.outcome ? ` — ${humanizeKey(d.outcome).toLowerCase()}` : ""}${who ? `, by ${who}` : ""}${day ? `, ${day}` : ""}`
+    return `${LEDGER_ACTION_WORDS[d.what] ?? humanizeKey(d.what)}${d.outcome ? ` — ${humanizeKey(d.outcome).toLowerCase()}` : ""}${who ? `, by ${who}` : ""}${day ? `, ${day}` : ""}`
   }
 
   const rows: CatalogRow[] = []
@@ -1398,11 +1475,14 @@ export async function readContentCatalog(db: Db, viewer: CatalogViewer, filters:
       : null
     // THE ARBITER'S CHOICE: the decision about THIS piece when one is on record, else the latest about its person (said which).
     const pieceDecision = myLedger.find(isPieceDecision)
+    // the topic loop's own row about THIS post (159K2 follow-up): a question, a trend or a measured winner that made it
+    const topicDecision = pieceDecision ? null : myLedger.find(isTopicLoopDecision)
     const arbiterChoice: CatalogArbiterChoice | null = pieceDecision ? describeArbiterChoice(pieceDecision, "piece")
+      : topicDecision ? describeTopicLoopDecision(topicDecision, "piece", status)
       : m.contactId && decisionByPerson.has(m.contactId) ? describeArbiterChoice(decisionByPerson.get(m.contactId)!, "person") : null
     if (lastDecision) {
       // the arbiter's own row reads as its choice in words, never as its ledger key ("followup decision send touch")
-      const own = led && isPieceDecision(led) ? describeArbiterChoice(led, "piece") : null
+      const own = led && isPieceDecision(led) ? describeArbiterChoice(led, "piece") : led && isTopicLoopDecision(led) ? describeTopicLoopDecision(led, "piece", status) : null
       lastDecision.summary = own ? `${own.verb}${own.made ? ` · ${own.made}` : ""}, by ${managerLabelOf(s(led.actor_manager_key) ?? "ai_isa")}${fmtDay(lastDecision.at) ? `, ${fmtDay(lastDecision.at)}` : ""}` : decisionSummary(lastDecision)
     }
     const openMsg = myMessages.find((x) => x.status === "proposed")
@@ -1550,6 +1630,19 @@ function offerActions(row: CatalogRow, viewer: CatalogViewer, r: Row): { actions
     case "qr_codes":
       if (row.status !== "cancelled") { add("change_qr_destination", "Change where it lands (same printed code)", "change_qr_destination"); add("archive", "Retire this code", "archive_qr") }
       break
+    case "email_campaigns": {
+      // WAVE 159 (159K2, canary 5 — owner ruling OC-4): the compliance officer APPROVES, then SENDS, through the recorded
+      // compliance write (app/actions/email-campaigns.ts updateEmailCampaign / sendEmailCampaign → withComplianceWrite, which
+      // re-checks the seat, the record's place in the officer's CURRENT grant and the version). Offered to that seat ONLY: any
+      // other seat is offered neither (canary 6 — no ungranted bypass), and the door refuses it if asked anyway.
+      if (toCanonicalRole(viewer.userType as never) !== "compliance_officer") break
+      const st = s(r.status) ?? "", approved = s(r.approval_status) === "approved"
+      if (st === "sent" || st === "sending" || st === "cancelled") break
+      if (!row.version) { blocked.push({ kind: approved ? "compliance_send" : "compliance_approve", reason: "this campaign's version could not be read — reload it before approving or sending" }); break }
+      if (!approved) add("compliance_approve", "Approve as compliance officer", "compliance_approve_campaign")
+      else add("compliance_send", "Send now as compliance officer", "compliance_send_campaign")
+      break
+    }
   }
   if (row.nextAction?.door && row.nextAction.door.queue !== "client_message") {
     if (approver) { add("accept_proposal", `Accept: ${row.nextAction.action}`, "approve_queue"); add("decline_proposal", "Decide to do nothing", "reject_queue") }
@@ -1559,7 +1652,9 @@ function offerActions(row: CatalogRow, viewer: CatalogViewer, r: Row): { actions
   return { actions, blocked }
 }
 
-export type ContentActionInput = { sourceType: string; sourceId: string; action: CatalogActionKind; targetUrl?: string | null; reason?: string | null }
+export type ContentActionInput = { sourceType: string; sourceId: string; action: CatalogActionKind; targetUrl?: string | null; reason?: string | null
+  /** the row's version as the person saw it (CatalogRow.version) — a compliance write is a compare-and-set on it */
+  expectedVersion?: string | null }
 export type ContentActionPlan =
   | { ok: true; writer: CatalogWriterId; args: Record<string, unknown> }
   | { ok: false; error: string }
@@ -1589,6 +1684,9 @@ export function planContentAction(row: CatalogRow | null, input: ContentActionIn
     case "archive_bundle": return { ok: true, writer: offer.writer, args: { bundleId: id } }
     case "publish_podcast": return { ok: true, writer: offer.writer, args: { episodeId: id, channels: row.rawChannels } }
     case "release_direct_mail": return { ok: true, writer: offer.writer, args: { campaignId: id } }
+    // the version the person SAW is passed through untouched (never the re-read row's): a change in between is a conflict
+    case "compliance_approve_campaign": case "compliance_send_campaign":
+      return { ok: true, writer: offer.writer, args: { campaignId: id, expectedVersion: typeof input.expectedVersion === "string" ? input.expectedVersion : null, reason: typeof input.reason === "string" ? input.reason.slice(0, 500) : null } }
     case "prepare_direct_mail": return { ok: true, writer: offer.writer, args: { campaignName: `Postcard · ${title}`.slice(0, 120), targetAudience: row.audience ?? "sphere", quantity: 1, copyText: row.preview ?? title } }
     case "render_avatar_clip": return { ok: true, writer: offer.writer, args: { topicId: id, title, audience: row.audience ?? "homeowners and buyers in my market", goal: row.preview ?? title, host: "avatar" } }
     case "create_topic_asset": return { ok: true, writer: offer.writer, args: { assetType: "graphic", assetName: `Image · ${title}`.slice(0, 120), sourceTable: "content_topic_bank", sourceId: id, previewText: row.preview ?? undefined } }
