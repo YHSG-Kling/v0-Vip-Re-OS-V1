@@ -216,6 +216,7 @@ None of these is proven by a green build. Each needs the owner, and each was **n
 - LR32–LR44 (17:47–17:53 UTC) are the schema reads behind the live schema digest. They are listed in §8.4.
 - Every query from LR45 to LR54 is recorded verbatim, with its timestamp and result, in **Appendix B**.
 - LR55 and LR56 (18:48 and 18:51 UTC) are also in Appendix B. They read the BEFORE state of the other lanes' Packets 3–6 for `WAVE159-OWNER-SQL-PACKETS.md`. LR55 again found 0 migration rows after m1346.
+- LR57 (19:07 UTC) is also in Appendix B. It found that `contacts.tc_user_id` is a writer-less read: the column exists, but no public function, policy or trigger names it, and 0 of 4 contacts carry a coordinator. Wave 159 closes it in code.
 
 **What changed since 2026-12-04: nothing on the database side.**
 - Every §R.6 and m1348 policy fingerprint equals its 2026-12-04 value (LR46 against LR04 and LR29).
@@ -879,3 +880,15 @@ Result:
 - **video_templates**
   - `id` is uuid, default `gen_random_uuid()`.
   - `is_active` defaults to `true`.
+
+## LR57 — LIVE READ 2026-12-07T19:07:10Z (`contacts.tc_user_id`: the column, every public function and policy that names it, the triggers on contacts, and how many contacts carry a coordinator; counts and names only)
+```sql
+WITH col AS (SELECT count(*)::int AS n, coalesce(max(data_type), '') AS data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'contacts' AND column_name = 'tc_user_id'), fns AS (SELECT count(*)::int AS n FROM pg_proc p JOIN pg_namespace ns ON ns.oid = p.pronamespace WHERE ns.nspname = 'public' AND p.prosrc ILIKE '%tc_user_id%'), pols AS (SELECT count(*)::int AS n FROM pg_policies WHERE schemaname = 'public' AND (coalesce(qual, '') ILIKE '%tc_user_id%' OR coalesce(with_check, '') ILIKE '%tc_user_id%')), trg AS (SELECT count(*)::int AS n, coalesce(string_agg(t.tgname::text || ' -> ' || t.tgfoid::regproc::text, ', ' ORDER BY t.tgname), '') AS names FROM pg_trigger t WHERE t.tgrelid = 'public.contacts'::regclass AND NOT t.tgisinternal), cnt AS (SELECT count(*)::int AS total, count(*) FILTER (WHERE tc_user_id IS NOT NULL)::int AS with_coordinator FROM public.contacts) SELECT to_char(now() AT TIME ZONE 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS read_at, col.n AS tc_user_id_column, col.data_type, fns.n AS public_functions_naming_tc_user_id, pols.n AS public_policies_naming_tc_user_id, trg.n AS non_internal_triggers_on_contacts, trg.names AS trigger_names, cnt.total AS contacts_total, cnt.with_coordinator AS contacts_with_tc_user_id FROM col, fns, pols, trg, cnt
+```
+Result:
+- `contacts.tc_user_id` exists: 1 column, `uuid`.
+- Public functions whose source names `tc_user_id`: **0**. Public policies whose USING or WITH CHECK names it: **0**.
+- Non-internal triggers on `contacts`: **1**, `trg_contacts_emit_agent_assigned` → `emit_contact_agent_assigned`. That trigger function does not name `tc_user_id`, because the function count above is 0.
+- Contacts: 4 in total; **0** carry a coordinator (`tc_user_id IS NOT NULL`).
+- **Finding:** a WRITER-LESS READ. Code reads `contacts.tc_user_id` (for example `lib/auth/agent-work-oversight.ts`, `resolveAssignedWork`, the coordinator branch). No function, trigger or policy writes it, and no row carries a value. So every coordinator's assigned-contact list is empty today. Wave 159 closes it in code: lane A0 adds the one write door, assigning a coordinator or a human ISA to a contact. The ISA branch of that door is a registered pending WRITE under Packet 4 (m1350) of `WAVE159-OWNER-SQL-PACKETS.md`.
+- This read cannot see a write made from code, such as a service-client UPDATE. Lane 159B checked the code on head `c84c59cd3`: every mention of `tc_user_id` in `app/` and `lib/` is a read (`select` / `eq`) or prose. That includes the readers in `representation-review.ts`, `representation-gate.ts`, `notification-engine.ts`, `approval-authority.ts` and `agent-work-oversight.ts`. The one other key named `tc_user_id`, in `lib/esign/addendum-signature-request.ts:1333`, is a field inside a proposal's JSON `attention` object, not a write to the contacts column.

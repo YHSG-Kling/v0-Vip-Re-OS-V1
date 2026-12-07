@@ -5,7 +5,7 @@
 - **Who runs it:** the owner, or platform-owner execution with the owner's explicit approval recorded first, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`.
 - **What a lane did:** lane 159B only READ the live database, through catalog SELECTs and counts. Every query and every result is in `WAVE159-LIVE-SECURITY-READBACK.md`:
   - Appendix A: LR01–LR31, 2026-12-04.
-  - Appendix B: LR45–LR56, 2026-12-07.
+  - Appendix B: LR45–LR57, 2026-12-07.
 - **Who wrote the packets:**
   - Packets 1 and 2: lane 159B.
   - Packets 3–6: other lanes (A0, A4 and T).
@@ -16,7 +16,18 @@
 - **The guard that holds this:** `scripts/wave159-b-guard.ts` fails when:
   - a staged packet loses its `-- OWNER SQL PACKET — NOT APPLIED — Wave 159` header;
   - a migration newer than the last one applied live carries neither that header nor an owner-approval stamp;
-  - any code in `app/`, `lib/`, `components/`, `hooks/` or `supabase/functions/` names a table, column or function that exists only in a packet.
+  - any code in `app/`, `lib/`, `components/`, `hooks/` or `supabase/functions/` names a table, column or function that exists only in a packet, unless that use is a row under **Code waiting on this packet:** in the packet's own section (below).
+
+**Code waiting on a packet.** Code may use a packet's schema before the owner runs it only when the refusal is read and relayed in words. Such code works before and after the packet; the harm is a refusal that is SWALLOWED (a read that fails a whole list, or a write PostgREST refuses entirely). Each such use is one row in a table under **Code waiting on this packet:** in that packet's section:
+- the file, the exported function, read or write, and the packet-only schema it names;
+- the proof: a guard key in `package.json` and the id of the assertion that drives the absent-column answer through that function (42703 for a read, PGRST204 for a write) and shows the refusal is relayed.
+
+The guard fails on:
+- a use with no row;
+- a row whose code is gone;
+- a row whose schema is already in `scripts/schema-snapshot.ts` — the packet was applied, so delete the row;
+- a row whose guard key or assertion id is missing;
+- a row under a packet whose first line no longer says NOT APPLIED.
 
 **How a packet becomes live.**
 1. The owner runs the BEFORE readback. If any value differs from the expectation, STOP.
@@ -31,7 +42,7 @@
 | 2 | `supabase/migrations/m1348-three-more-deal-tables-take-a-row-only-onto-a-deal-the-writer-is-on.sql` | Applies the §R.6 fix to the three deal tables OUTSIDE the WAVE156 packet: `closing_checklist_items`, `transaction_lenders`, `transaction_documents`. | 0 (policies only; LR30: 0 / 1 / 0 rows) | Low. A plain agent loses deal-less `transaction_documents` inserts (0 such rows today). |
 | 3 | `supabase/migrations/m1349-every-owner-of-record-holds-a-recorded-tenant-leadership-grant.sql` (A0, OC-1) | Records a tenant `leadership` grant in `organization_members` for every existing owner of record. | 0 (LR55: would-insert 0, would-upgrade 0) | Low. It is data only. The rollback is keyed on the packet's own evidence markers. |
 | 4 | `supabase/migrations/m1350-a-human-isa-is-assigned-a-contact-by-name.sql` (A0, OC-5) | Adds `contacts.isa_user_id`, with a same-tenant trigger. | 0 (additive column) | Low. See the trigger note under Packet 4. |
-| 5 | m1351 — on this head the file is `supabase/migrations/m1347-video-templates-tenant-library.sql`. A4's lane renames it to `m1351-video-templates-tenant-library.sql`. | Adds a nullable owner column, `video_templates.brokerage_id`. | 0 (LR55: 5 rows, all stay NULL) | Low. No rollback is written in the file; the rollback is in Packet 5. |
+| 5 | `supabase/migrations/m1351-video-templates-tenant-library.sql` (A4) | Adds a nullable owner column, `video_templates.brokerage_id`. | 0 (LR55: 5 rows, all stay NULL) | Low. No rollback is written in the file; the rollback is in Packet 5. |
 | 6 | `supabase/migrations/m1361-contact-type-is-one-of-four.sql` (T) | Tightens `contacts_contact_type_check` to four values or NULL, and sets the AI ISA switch to default ON. | 0 (LR55 census: buyer 2, seller 1, lifetime_customer 1) | Low. The CHECK change needs the vocabulary cache regenerated afterwards. |
 
 The Wave 158 migrations that are already live are NOT packets here. Their acceptance and their exact rollback SQL are in `WAVE159-LIVE-SECURITY-READBACK.md` §3.
@@ -247,11 +258,17 @@ File: `supabase/migrations/m1350-a-human-isa-is-assigned-a-contact-by-name.sql`.
 
 **Rollback** (cited): the file's ROLLBACK (lines 42–48) drops the trigger, function, index and column. Dropping the column loses every assignment recorded since.
 
-**Code already reads this column.** `lib/auth/agent-work-oversight.ts:267` reads `contacts.isa_user_id` and relies on the 42703 refusal to fail closed. `scripts/wave159-b-guard.ts` §B reports it as a use of packet-only schema, against the rule "code must not reference a column absent from `scripts/schema-snapshot.ts`". The integrator rules on it, with lane A0.
+**Code waiting on this packet:**
+
+| File | Exported function | Read or write | Packet-only schema | Guard key | Assertion id | What the assertion drives |
+|---|---|---|---|---|---|---|
+| `lib/auth/agent-work-oversight.ts` | `resolveAssignedWork` | read | `contacts.isa_user_id` | `test:wave159-a0` | `CANARY 11 DENIED` | It drives an ISA seat through `resolveAssignedWork` on today's live schema, built with `missingColumns: { contacts: ["isa_user_id"] }`. The read gets 42703. The assertion requires `ok: false` with "not recorded yet": the refusal is relayed in words and no contact is listed. Verified 2026-12-07 by lane 159B: the guard ran 82 passed, 0 failed. |
+
+Until the owner runs this packet, an ISA seat sees no assigned contacts and is told why. After the packet is applied and the caches are regenerated, the read returns that ISA's assigned contacts, and this row goes STALE and must be deleted.
 
 ## Packet 5 — m1351: a brokerage can own its video templates (lane A4)
 
-**File:** on this head it is still `supabase/migrations/m1347-video-templates-tenant-library.sql`. A4's lane renames it to `supabase/migrations/m1351-video-templates-tenant-library.sql` (allocation `$S/wave159/MIGRATION-NUMBERS.md`), because m1347 is Packet 1.
+File: `supabase/migrations/m1351-video-templates-tenant-library.sql`.
 
 **Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it.
 
