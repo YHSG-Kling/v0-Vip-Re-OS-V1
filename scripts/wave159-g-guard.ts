@@ -716,6 +716,15 @@ async function main() {
       { label: "community question asked on the site", topic: qTopic, territory: "none" },
       { label: "search trend", topic: sTopic, territory: "active" },
     ]
+    // The arbiter's two other picks, on the same pooled rows: a MEASURED topic seen in enough DISTINCT observations earns
+    // Omnipresence; a competitor concept earns Refurbish (an original piece) and never Omnipresence, however measured.
+    const minObs = Number(ti?.TOPIC_ROUTE_POLICY?.omnipresenceMinObservations ?? NaN)
+    const widely = sTopic ? { ...sTopic, raw_data: { ...sTopic.raw_data, independent_observations: minObs } } : undefined
+    const fewer = sTopic ? { ...sTopic, raw_data: { ...sTopic.raw_data, independent_observations: minObs - 1 } } : undefined
+    const rival = sTopic ? { ...sTopic, raw_data: { ...sTopic.raw_data, independent_observations: minObs + 5, intake: { ...sTopic.raw_data?.intake, source_kind: "meta_ad_creative" } } } : undefined
+    check("G159-17 · the arbiter picks OMNIPRESENCE for a measured topic seen in enough distinct observations (POSITIVE CONTROL: one fewer stays education)",
+      Number.isFinite(minObs) && educ(widely)?.route === "omnipresence" && educ(fewer)?.route === "newsletter", { minObs, widely: educ(widely)?.route, fewer: educ(fewer)?.route })
+    check("G159-17 · the arbiter picks REFURBISH for a competitor concept (an original piece) — never Omnipresence, however often it was seen", educ(rival)?.route === "refurbish", educ(rival)?.why)
     const posts: Row[] = []
     for (const ex of examples) {
       const t = ex.topic
