@@ -129,6 +129,21 @@ export async function inviteUser(params: InviteUserParams): Promise<InviteUserRe
   }
   const service = createServiceClient()
 
+  // WAVE 159 (lane 159A4, reach audit): a team lead's lead link lives on teams.team_lead_id, so users.team_id is often NULL and
+  // the line above fell through to params.teamId — a team lead seated an invitee (even a team_lead, anchoring them as that team's
+  // lead) on ANOTHER team. The team an invitee is seated on must be in the caller's reach: the ONE list scope
+  // (lib/auth/agent-work-oversight.ts — its lead; the broker of the team's office; the tenant owner). Platform staff excepted.
+  if (resolvedTeamId && !callerIsPlatformSuperadmin) {
+    const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+    const ls = await resolveAgentWorkListScope(service, { userId: user.id, brokerageId: resolvedBrokerageId, userType: callerType })
+    if (!ls.ok) return { success: false, error: ls.error }
+    const { data: team, error: teamErr } = await service.from("teams").select("id, location_id").eq("id", resolvedTeamId).eq("brokerage_id", resolvedBrokerageId).maybeSingle()
+    if (teamErr) return { success: false, error: "That team could not be read — nobody was invited." }
+    if (!team) return { success: false, error: "That team is not in your brokerage." }
+    const inReach = ls.scope.kind === "tenant" || agentWorkInListScope(ls.scope, { teamId: resolvedTeamId, locationId: (team as { location_id: string | null }).location_id ?? null })
+    if (!inReach || !ls.scope.canWrite) return { success: false, error: "That team is outside your oversight — invite to a team you lead or oversee." }
+  }
+
   // ── 4b. Tier-aware role matrix (composes WITH the caller-role checks above) ─
   // The tenant's plan tier bounds which roles may be seated at all: solo = one
   // seat (partners only), team adds team structure, brokerage/multi_location add

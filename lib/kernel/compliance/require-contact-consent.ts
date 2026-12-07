@@ -379,6 +379,21 @@ export interface ConsentScopeRow {
   consent_text?: string | null
   consent_text_version?: string | null
   consent_text_hash?: string | null
+  /** The m889 evidence pointer. Since wave 159 (159E1) a phone grant records the number it covers here (CONSENT_PHONE_COVERED_KEY). */
+  evidence?: Record<string, unknown> | null
+}
+
+/**
+ * WAVE 159 (159E1, gate G159-14, owner OC-22): "Each consent stores wording version, time, source and the phone it covers." The
+ * version, time and source already have columns (consent_text_version, captured_at, consent_source / source_url); the number has
+ * none, so a phone grant records it on the row's existing `evidence` object under this key — ten digits, never a display form.
+ */
+export const CONSENT_PHONE_COVERED_KEY = 'phone_covered'
+
+/** PURE — the ten-digit form a consent row records and a send is matched on (a leading US 1 dropped); null when it is not one. */
+export function consentPhoneDigits(phone: string | null | undefined): string | null {
+  const d = String(phone ?? '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '')
+  return d.length === 10 ? d : null
 }
 
 export interface ConsentScope {
@@ -496,8 +511,12 @@ export async function consentScopeFor(svc: ConsentClient, target: { brokerageId:
 //     · a store that cannot be read stops it (fail closed: nobody checked never reads as checked and fine).
 //   PURPOSE — applies to a send that SAYS it is promotional (purpose 'campaign'): a recorded consent naming the channel must
 //     cover the marketing purpose. A service-delivery box ("contact me about my request") never covers a campaign, and a
-//     representation agreement is never read as one (lib/kernel/compliance/active-representation.ts). A pre-scope (legacy) row or
-//     no row DEFERS to the express-written-consent flag the TCPA gate already requires — the record says nothing it did not record.
+//     representation agreement is never read as one (lib/kernel/compliance/active-representation.ts). A pre-scope (legacy) row
+//     DEFERS to the express-written-consent flag the TCPA gate already requires — the record says nothing it did not record.
+//   EVIDENCE (wave 159, 159E1, gate G159-14, owner canary 56) — the legacy `contacts.tcpa_consent` Boolean authorizes NOTHING by
+//     itself. Every decision names its `evidence`: a recorded consent row for the channel (consented, and — when the row records
+//     the number it covers — covering THIS number), or a standing privacy acceptance for texts and calls. A promotional text or
+//     call with neither is `no_evidence`; the TCPA gate refuses every non-transactional text or call whose decision has none.
 //   ARTIFICIAL VOICE — a call in an AI or cloned voice is an "artificial voice" call (FCC 24-17). When the governing consent row
 //     for voice is a scoped row whose wording does not name an artificial or prerecorded voice, the AI call is refused: consent to
 //     a person's call is not consent to an AI's. (Whether "prerecorded" alone covers an AI voice is a counsel question — it is
@@ -508,7 +527,10 @@ export async function consentScopeFor(svc: ConsentClient, target: { brokerageId:
 
 export type PromotionalDecisionBasis =
   | 'consent_record' | 'deferred_to_tcpa_flag' | 'privacy_consent_revoked' | 'all_channels_opted_out' | 'withdrawn' | 'channel_opt_out'
-  | 'purpose_not_covered' | 'artificial_voice_not_consented' | 'unreadable' | 'not_promotional'
+  | 'purpose_not_covered' | 'artificial_voice_not_consented' | 'unreadable' | 'not_promotional' | 'no_evidence'
+
+/** What a decision rests on beyond the legacy flag: a recorded consent row, or a standing privacy acceptance for texts and calls. */
+export type ConsentEvidenceKind = 'consent_record' | 'privacy_acceptance'
 
 /** What the privacy store said, in the shape the decision needs (privacy-notice-evidence.ts PrivacyConsentState, narrowed). */
 export type PrivacyStanding =
@@ -527,6 +549,8 @@ export interface PromotionalContactDecision {
   consentTextHash: string | null
   /** The privacy acceptance's standing for texts and calls (`tcpa_consent`) and its notice version when one stands. */
   privacy: { state: PrivacyStanding['state']; version: string | null; consentId: string | null }
+  /** Wave 159 (159E1): the record this decision rests on beyond the legacy flag — null means the flag would be all there is. */
+  evidence: ConsentEvidenceKind | null
 }
 
 const ARTIFICIAL_VOICE_NAMED = /\bartificial\b|\bprerecorded\b|\bpre-recorded\b|\bai[- ]generated\b|\bai voice\b|\bcloned voice\b/i
@@ -538,6 +562,8 @@ export function decidePromotionalContact(input: {
   purpose?: ConsentPurpose
   promotional: boolean
   artificialVoice?: boolean
+  /** Wave 159 (159E1): the number this text or call goes to — a row that records the number it covers must cover this one. */
+  phone?: string | null
   scope: ConsentScope
   privacy: PrivacyStanding
 }): PromotionalContactDecision {
@@ -546,8 +572,9 @@ export function decidePromotionalContact(input: {
     version: input.privacy.state === 'consented' ? input.privacy.version : null,
     consentId: input.privacy.state === 'consented' || input.privacy.state === 'revoked' ? input.privacy.consentId : null,
   }
+  let evidence: ConsentEvidenceKind | null = null
   const out = (allowed: boolean, basis: PromotionalDecisionBasis, reason: string, row?: ConsentScopeRow | null): PromotionalContactDecision => ({
-    allowed, basis, reason, privacy,
+    allowed, basis, reason, privacy, evidence,
     consentEventId: row?.id ?? null, consentTextVersion: row?.consent_text_version ?? null, consentTextHash: row?.consent_text_hash ?? null,
   })
   const phoneChannel = input.channel === 'sms' || input.channel === 'voice'
@@ -563,6 +590,16 @@ export function decidePromotionalContact(input: {
   if (answer.basis === 'withdrawn') return out(false, 'withdrawn', answer.reason, row)
   if (answer.basis === 'unreadable') return out(false, 'unreadable', answer.reason)
 
+  // ── EVIDENCE (wave 159, 159E1) — what stands behind this decision other than the legacy flag ──
+  const bound = row?.evidence && typeof row.evidence === 'object' ? (row.evidence as Record<string, unknown>)[CONSENT_PHONE_COVERED_KEY] : undefined
+  const boundDigits = typeof bound === 'string' ? consentPhoneDigits(bound) : null
+  // A row that records its number covers only that number; a pre-159 row records none and is judged on the row alone. A reader
+  // that names no number (a planner choosing a channel) is answered on the record; the TCPA gate always names the number it dials.
+  const sendNumberNamed = typeof input.phone === 'string' && input.phone.trim() !== ''
+  const otherNumber = phoneChannel && sendNumberNamed && boundDigits !== null && boundDigits !== consentPhoneDigits(input.phone)
+  if (row && row.consented === true && !otherNumber) evidence = 'consent_record'
+  else if (phoneChannel && input.privacy.state === 'consented') evidence = 'privacy_acceptance'
+
   // ── ARTIFICIAL VOICE (calls only) ──
   if (input.artificialVoice === true && input.channel === 'voice') {
     const governing = input.scope.rows.find((r) => r.consented !== false && canonicalConsentChannels(r.channels ?? []).includes('voice')) ?? null
@@ -575,6 +612,11 @@ export function decidePromotionalContact(input: {
 
   // ── PURPOSE (promotional sends) ──
   if (answer.basis === 'purpose_not_covered') return out(false, 'purpose_not_covered', answer.reason, row)
+  if (phoneChannel && !evidence) {
+    return out(false, 'no_evidence', otherNumber
+      ? `consent ${row?.id ?? ''} covers a different phone number than this one — it is not permission to text or call this number`
+      : `${answer.reason} — a consent flag on the contact is not a consent record, and by itself it authorizes no promotional text or call`, row)
+  }
   if (answer.allowed) return out(true, 'consent_record', answer.reason, row)
   return out(true, 'deferred_to_tcpa_flag', `${answer.reason} — the express-written-consent flag decides`, row)
 }
@@ -587,7 +629,7 @@ type PrivacyReader = (svc: ConsentClient, subject: { contactId: string; brokerag
  */
 export async function readPromotionalContactDecision(
   svc: ConsentClient,
-  input: { brokerageId: string; contactId: string; channel: ConsentChannel; purpose?: ConsentPurpose; promotional: boolean; artificialVoice?: boolean },
+  input: { brokerageId: string; contactId: string; channel: ConsentChannel; purpose?: ConsentPurpose; promotional: boolean; artificialVoice?: boolean; phone?: string | null },
 ): Promise<PromotionalContactDecision> {
   const scope = await consentScopeFor(svc, { brokerageId: input.brokerageId, contactId: input.contactId })
   let privacy: PrivacyStanding

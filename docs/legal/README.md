@@ -44,6 +44,26 @@ A second set of drafts fills what the six packets leave out: consumer-facing ter
 | W159-16 | `drafts/v2026-12-04/16-DMCA-COPYRIGHT-AND-ACCEPTABLE-USE.md` | Copyright takedown and acceptable use additions |
 | W159-17 | `drafts/v2026-12-04/17-AGENCY-RELATIONSHIP-AND-E-SIGN-DELEGATION.md` | Relationship status and e-sign delegation |
 
+## Subscriber legal document set (`drafts/v2026-12-07/`) — HELD for licensed counsel
+
+The documents a person sees and accepts when signing up for the software, written for a nationwide multi-tenant service with AI managers. VIPAgents.ai is the company; the product name is a setting, so the texts say "the Service". Each file carries the same three header lines and a `Version:` line (`v2026-12-07-draft`), a Document key, a clause map and the block of public text between PUBLIC TEXT markers. No application code reads this folder: the public blocks reach the product only through the generated module `lib/legal/platform-legal-texts.generated.ts` (written by `scripts/generate-platform-legal-texts.ts`). Outside production the sign-up and the legal page run on these drafts, labeled as not binding; in production nothing here is offered or binding until counsel approves the exact words. Release gate G159-R3 remains NOT MET. The publication procedure (before, do, after, rollback) is section 4 of the index. The proof is `scripts/wave159-l-guard.ts`.
+
+| ID | File | What it is |
+|---|---|---|
+| SUB-00 | `drafts/v2026-12-07/00-INDEX-PUBLICATION-STATUS-AND-FLIP-PROCEDURE.md` | Index, publication status, how the words reach the product, the publication procedure, owner decisions |
+| SUB-01 | `drafts/v2026-12-07/01-PLATFORM-TERMS-OF-SERVICE.md` | Platform terms of service |
+| SUB-02 | `drafts/v2026-12-07/02-SUBSCRIPTION-AGREEMENT-AND-AUTO-RENEWAL-TERMS.md` | Subscription agreement with automatic-renewal and cancellation terms |
+| SUB-03 | `drafts/v2026-12-07/03-PLATFORM-PRIVACY-NOTICE.md` | Privacy notice for subscribers and their users (VIPAgents.ai responsible) |
+| SUB-04 | `drafts/v2026-12-07/04-CONSUMER-PRIVACY-NOTICE-TEMPLATE.md` | Consumer privacy notice template a brokerage adopts (the brokerage responsible) |
+| SUB-05 | `drafts/v2026-12-07/05-COOKIE-NOTICE.md` | Cookie notice, including browser privacy signals |
+| SUB-06 | `drafts/v2026-12-07/06-DATA-PROCESSING-ADDENDUM.md` | Data processing addendum (the brokerage controls its clients' data; VIPAgents.ai processes it) |
+| SUB-07 | `drafts/v2026-12-07/07-AI-VOICE-CLONE-AND-LIKENESS-RULES.md` | AI, voice-clone and likeness rules |
+| SUB-08 | `drafts/v2026-12-07/08-ACCEPTABLE-USE-POLICY.md` | Acceptable use policy |
+| SUB-09 | `drafts/v2026-12-07/09-CALLING-AND-TEXTING-CONSENT-TERMS.md` | Calling and texting consent terms, including artificial and AI voice |
+| SUB-10 | `drafts/v2026-12-07/10-FAIR-HOUSING-STATEMENT.md` | Fair housing statement |
+| SUB-11 | `drafts/v2026-12-07/11-PROPERTY-ESTIMATE-NET-SHEET-AND-AVM-DISCLAIMERS.md` | Property estimate, net sheet and automated valuation labels |
+| SUB-12 | `drafts/v2026-12-07/12-ELECTRONIC-RECORDS-AND-SIGNATURE-CONSENT.md` | Electronic records and signature consent |
+
 The owner and attorney delivery packet — cover memorandum, decision table, placeholders, state checklist, risk summary, redline ledger, status, sign-off sheet, publication procedure and the example tenant-facing packet — is `docs/operations/LEGAL-REVIEW-PACKET.md`.
 
 ## Conventions used in every packet

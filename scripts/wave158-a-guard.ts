@@ -124,7 +124,7 @@ function world(): MemClient {
     teams: [], team_members: [], user_role_assignments: [], transaction_assignments: [],
     transaction_coordinators: [{ id: TC1, brokerage_id: BA, user_id: U_TC1, is_active: true, display_name: "Tia" }, { id: TCB, brokerage_id: BB, user_id: U_TCB, is_active: true, display_name: "Bay TC" }],
     contacts: [
-      { id: C1, brokerage_id: BA, agent_id: AG1, team_id: null, location_id: L1, first_name: "Bea", last_name: "Buyer", email: "bea@mail.example" },
+      { id: C1, brokerage_id: BA, agent_id: AG1, team_id: null, location_id: L1, tc_user_id: U_STAFF1, first_name: "Bea", last_name: "Buyer", email: "bea@mail.example" },
       { id: C1_SELL, brokerage_id: BA, agent_id: AG1, team_id: null, location_id: L1, first_name: "Sam", last_name: "Seller", email: "sam@mail.example" },
       { id: C2, brokerage_id: BA, agent_id: AG2, team_id: null, location_id: L2, first_name: "Cy", last_name: "Client", email: "cy@mail.example" },
       { id: C0, brokerage_id: BA, agent_id: null, team_id: null, location_id: null, first_name: "Una", last_name: "Assigned", email: null },
@@ -232,7 +232,10 @@ async function main() {
   section("§B T02 — off-office, off-tenant and delegated-staff attacks are denied")
   check("T02 NEGATIVE — another tenant's admin is refused this tenant's Contact and holds no role on its deal", (await contact(U_XA, C1)).ok === false && (await deal(U_XA, D1))?.access?.role === "none")
   const staffOwn = await contact(U_STAFF1, C1), staffOther = await contact(U_STAFF1, C2)
-  check("T02 DELEGATED STAFF — an office-1 staff member (member grant) acts on office 1's Contact (positive) and is refused office 2's (negative)", staffOwn.ok === true && staffOther.ok === false, { staffOwn, staffOther })
+  // WAVE 159 RESUME (lane 159A3, owner ruling OC-5): a coordinator works ONLY the Contacts explicitly assigned to them — the
+  // positive half REPLACES the office-membership admission it pinned (C1 is assigned to U_STAFF1 by contacts.tc_user_id);
+  // the negative half stands (office 2's Contact is not assigned to them).
+  check("T02 DELEGATED STAFF — an office-1 coordinator acts on the Contact ASSIGNED to them (positive) and is refused office 2's unassigned Contact (negative)", staffOwn.ok === true && staffOther.ok === false, { staffOwn, staffOther })
   const heldLoc = memSupabase(db().tables, { refuse: { locations: "permission denied for table locations" } })
   const heldC = await contact(U_OWN, C1, heldLoc), heldD = await deal(U_BRK1, D3, heldLoc)
   check("T02 FAIL CLOSED — when the offices cannot be read, even the owner's Contact and the office broker's deal are held (positive twins in §A)", heldC.ok === false && /could not be read/.test(heldC.error ?? "") && heldD?.ok === false, { heldC, heldD })

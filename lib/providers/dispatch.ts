@@ -51,7 +51,7 @@ import { assembleEmail } from "@/lib/kernel/communications/assemble-email"
 import { evaluateOutboundCompliance } from "@/lib/kernel/communication-compliance"
 import { checkSuppression } from "@/lib/kernel/compliance/check-suppression"
 import type { ConsentPurpose } from "@/lib/kernel/compliance/require-contact-consent"
-import { CAMPAIGN_PURPOSE_RULES, campaignPurposeFor, classifyEmailPrimaryPurpose, type CampaignPurpose, type EmailPrimaryPurpose } from "./campaign-purpose"
+import { CAMPAIGN_PURPOSE_RULES, campaignPurposeFor, classifyEmailPrimaryPurpose, emailPublisherFor, type CampaignPurpose, type EmailPrimaryPurpose, type EmailPublisher } from "./campaign-purpose"
 import { evaluateDeconflict, type DeconflictChannel } from "@/lib/kernel/deconflict"
 import { DECONFLICT_GATE_KEY } from "@/lib/campaign-sequences/deferral-policy"
 import { createServiceClient } from "@/lib/supabase/service"
@@ -254,7 +254,8 @@ function gateNextTrigger(r: DispatchResult): { kind: string; at?: string | null;
   if (loser) return loser
   if (r.providerKey === "compliance_gate" || r.providerKey === "consent_purpose_gate" || r.providerKey === "lead_channel_gate") return { kind: "event", event: "consent_recorded", detail: "a recorded consent / opt-in for this channel" }
   if (r.providerKey === "content_safety_gate" || r.providerKey === "autonomy_gate") return { kind: "human", detail: "a person revises or approves the message" }
-  if (r.providerKey === "marketing_footer_gate") return { kind: "human", detail: "the brokerage's business name, postal address and License # are on file and the recipient has a working unsubscribe link" }
+  if (r.providerKey === "marketing_footer_gate") return { kind: "human", detail: "the sender's business name and postal address (and, for a brokerage, its License #) are on file and the recipient has a working unsubscribe link" }
+  if (r.providerKey === "platform_publisher_gate") return { kind: "human", detail: "a member of the platform's staff sends it, to a prospective subscriber rather than a brokerage's contact or lead" }
   return { kind: "re_evaluate", detail: "the next send re-runs every gate on fresh facts" }
 }
 
@@ -775,21 +776,68 @@ export interface DispatchEmailParams extends DispatchActorContext {
   promotionalContent?: boolean
 }
 
-// 159E2: the PRIMARY purpose decides the footer, the opt-out reach and the duplicate key — classified before anything runs.
-// ONE inference (channelPurposeFor) feeds it; the classifier adds what the inference could not see (lib/providers/campaign-purpose.ts).
+// 159E2: the PRIMARY purpose decides the footer (unsubscribe, sender, postal address, advertisement label, License #), the
+// opt-out reach and the duplicate key — classified before anything runs. dispatchEmail runs the ONE channel-purpose inference
+// (channelPurposeFor — the same one dispatchSms uses) and hands it here; the classifier adds only what that inference cannot
+// see (lib/providers/campaign-purpose.ts: the transactional registry, a marked promotional block). No second spelling.
 // A helper, not inline, so dispatchEmail's head stays the forwarder + the action-ledger wrapper (action-ledger-guard and
 // notification-fanout-simulator read that head; inlining this block pushed the wrapper out of their window).
-function emailPrimaryPurposeOf(params: DispatchEmailParams): EmailPrimaryPurpose {
+function emailPrimaryPurposeOf(params: DispatchEmailParams, inferred: ChannelPurpose): EmailPrimaryPurpose {
   return classifyEmailPrimaryPurpose({
-    channelPurpose: params.channelPurpose, inferred: channelPurposeFor(params), campaignPurpose: params.campaignPurpose,
+    channelPurpose: params.channelPurpose, inferred, campaignPurpose: params.campaignPurpose,
     systemSource: params.systemSource, html: params.html, promotionalContent: params.promotionalContent,
   })
+}
+
+/**
+ * WAVE 159 (lane 159E2 resume — owner ruling OC-21): THE PUBLISHER'S DOOR. A send whose systemSource is the platform's own
+ * (campaign-purpose.ts PLATFORM_EMAIL_SOURCES) is VIPAgents.ai's email, whichever brokerage carries it as a delivery key. Refused,
+ * failing closed:
+ *   · a platform email to a recipient named as a brokerage's CONTACT or LEAD — the platform mails prospective subscribers, never a
+ *     tenant's people;
+ *   · a platform email from an actor who is not platform staff (users.platform_role, the one roster) — a tenant cannot publish as
+ *     the platform; an unreadable role is a refusal;
+ *   · a platform MARKETING email to an address that unsubscribed from the platform's email (platform_prospects.details.email_opt_out,
+ *     the platform's own opt-out — lib/platform/prospect-capture.ts); an unreadable record is a refusal.
+ * And the converse bypass: platform STAFF sending a marketing email to a bare address under a tenant label is held to the same
+ * platform opt-out — changing the publisher label does not side-step it. A tenant's OWN mail is not bound by the platform's opt-out
+ * (a different sender — the two systems never read each other's people); its own opt-outs bind whoever sends (checkSuppression).
+ */
+async function emailPublisherRefusal(params: DispatchEmailParams, purpose: EmailPrimaryPurpose, publisher: EmailPublisher): Promise<DispatchResult | null> {
+  const refuse = (error: string, providerKey = "platform_publisher_gate"): DispatchResult => ({ success: false, providerKey, error })
+  if (publisher === "platform" && (params.contactId || params.leadId)) return refuse("Not sent: the platform's own email goes to a prospective subscriber, never to a brokerage's contact or lead.")
+  if (publisher === "tenant" && (!purpose.commercial || params.contactId || params.leadId)) return null
+  const svc = createServiceClient()
+  const actorIsStaff = async (): Promise<boolean | null> => {
+    if (!params.userId) return false
+    const { data, error } = await svc.from("users").select("platform_role").eq("id", params.userId).maybeSingle()
+    if (error) { console.error(`[Dispatch] platform role read refused for ${params.userId}: ${error.message}`); return null }
+    const { isPlatformStaffRole } = await import("@/lib/platform/platform-staff-roster")
+    return isPlatformStaffRole((data as { platform_role?: string | null } | null)?.platform_role ?? null)
+  }
+  if (publisher === "platform") {
+    const staff = await actorIsStaff()
+    if (staff === null) return refuse("Not sent: we could not confirm the sender is on the platform's staff. Try again in a moment.")
+    if (!staff) return refuse("Not sent: only the platform's own staff can send the platform's email.")
+    if (!purpose.commercial) return null
+  }
+  const { readProspectEmailOptOut } = await import("@/lib/platform/prospect-capture")
+  const optedOut = await readProspectEmailOptOut(svc, params.to)
+  if (optedOut === false) return null
+  if (publisher === "tenant") {
+    const staff = await actorIsStaff()
+    if (staff === false) return null
+    if (staff === null) return refuse("Not sent: we could not confirm who is sending this marketing email. Try again in a moment.")
+  }
+  return optedOut === null
+    ? refuse("Not sent: we could not read whether this person unsubscribed from the platform's email. Try again in a moment.")
+    : refuse("Outbound blocked: this person unsubscribed from the platform's marketing email.", "compliance_gate")
 }
 
 export async function dispatchEmail(params: DispatchEmailParams): Promise<DispatchResult> {
   // 155R8: a stated origin passes the sink rule first; the dispatcher then re-enters with the SAME params (a forwarder — the WHY is the caller's).
   if (params.origin) { const forwarded: DispatchEmailParams = { ...params, origin: null }; return originAtSink(params, "email", () => dispatchEmail(forwarded)) }
-  const purpose = emailPrimaryPurposeOf(params)
+  const purpose = emailPrimaryPurposeOf(params, channelPurposeFor(params))
   return withActionLedger(ledgerContextFor("comms.email.send", "email", params, params.to, emailIntent(params, purpose)), async () => {
   // The body runs inside the action ledger (claim → gates + send → settle). Not re-indented on purpose.
   // ── AUTONOMY GATE: hold an autonomous send from a manager outside its trust boundary ──
@@ -797,9 +845,7 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
   if (autonomyHeld) return autonomyHeld
   // ── COMPLIANCE GATE: Check if contact is eligible for outbound ───────────────
   if (params.contactId || params.leadId) {
-    const supabase = await createServiceClient()
     const recipientId = params.contactId || params.leadId
-    const table = params.contactId ? "contacts" : "leads"
 
     // Final straggler gate (1/2): comprehensive suppression check — contact flags
     // (email_unsubscribed + legacy email_opt_out) AND contact_suppression_list,
@@ -822,6 +868,9 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
       }
     }
 
+    // Declared at their first use (159E2): the recipient read below is the first thing that needs the client or the table.
+    const supabase = await createServiceClient()
+    const table = params.contactId ? "contacts" : "leads"
     const { data: recipient, error: recipientError } = await supabase
       .from(table)
       .select("*")
@@ -889,6 +938,12 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
     }
   }
 
+  // ── 159E2 (resume — OC-21): WHOSE email this is, and the platform publisher's door (emailPublisherRefusal) — after every
+  // recipient opt-out above (which binds whoever publishes), before the provider is chosen or the body assembled ──────────────
+  const publisher = emailPublisherFor(params)
+  const publisherRefused = await emailPublisherRefusal(params, purpose, publisher)
+  if (publisherRefused) return publisherRefused
+
   const { providerKey } = await resolveProvider({
     providerType: "email",
     actorContext: {
@@ -934,6 +989,8 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
     // consent purpose (CAMPAIGN_PURPOSE_RULES), else the broad real-estate grant.
     consentPurpose: (() => { const typed = campaignPurposeFor(params); return typed ? CAMPAIGN_PURPOSE_RULES[typed].consentPurpose : "real_estate_services" })(),
     channelPurpose,
+    // 159E2 (resume — OC-21): the platform's own email carries the platform's identity, never the delivery brokerage's.
+    publisher,
   }).catch((e: unknown) => {
     console.error(`[Dispatch] email assembly failed (${purpose.commercial ? "marketing send refused" : "raw body sent"}): ${e instanceof Error ? e.message : String(e)}`)
     return null
@@ -947,7 +1004,7 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
   if (purpose.commercial && (!built || built.footer.missing.length > 0)) {
     const lacking = built ? built.footer.missing.join("; ") : "the email footer could not be built"
     console.warn(`[Dispatch] marketing email refused for ${params.to}: ${lacking}`)
-    return { success: false, providerKey: "marketing_footer_gate", error: `Not sent: a marketing email must carry a working unsubscribe link, the sender's name, its postal address and its License # — missing ${lacking}.` }
+    return { success: false, providerKey: "marketing_footer_gate", error: `Not sent: a marketing email must carry a working unsubscribe link, the sender's name and postal address${publisher === "platform" ? "" : ", and the brokerage's License #"} — missing ${lacking}.` }
   }
   const assembled = built ?? {
     html:                 params.html ?? "",

@@ -30,7 +30,8 @@
 import { createHash } from "node:crypto"
 import { readPublicStatement } from "@/lib/acquisition-plays/public-statement"
 import { intakeTopicIdeas, classifyTopicExclusion, rewordedNearCopyProblem, personalDataProblem, consumerValueSentences, type TopicIdea, type TopicIntakeResult } from "./topic-intake"
-import { ruleDerivedTopic } from "./topic-themes"
+import { ruleDerivedTopic, discoveryRowForAuthorizationKey, nextLegalTopicSource } from "./topic-themes"
+import { sourceRightsDecision, sourceNeverAuthorizable, type SourceAuthorization } from "@/lib/intent/movement-source-registry"
 
 type Db = { from: (table: string) => any }
 
@@ -272,6 +273,77 @@ export function apifyIdeaBudgetProblem(cfg: { actor?: string; input?: Record<str
   const estimate = price.start + price.perItem * limit
   if (estimate > budget) return `held: estimated $${estimate.toFixed(4)} exceeds the $${budget} per-run budget`
   return null
+}
+
+// ── WAVE 159 (lane 159G, acceptance 62 — "no unauthorized Nextdoor/Facebook scrape") ─────────────────────────────────────
+// WHAT WAS WRONG: the topic path's two collection doors stood OUTSIDE the one source-rights gate wave 158B built for the lead
+// path. content-intel-community fetched Nextdoor post pages under an "owner accepted risk, topics only" basis (W154 R1/R2), and
+// content-intel-apify ran the Facebook-group and Ad Library actors whenever a tenant TYPED a rights string that was not
+// "unknown" — "Actor existence is not source authorization", and a typed string is not either. The W159 directive supersedes
+// R1/R2 for these platforms ("never scrape unauthorized membership-only or protected channels").
+// WHAT IS TRUE NOW: every target either door would touch is decided by lib/intent/movement-source-registry.ts
+// sourceRightsDecision (public, proven logged out, a RECORDED authorization naming who, when and on what basis) and
+// sourceNeverAuthorizable (a manual-only source — Nextdoor's terms row — can never be opened). A refused target costs ZERO
+// provider calls, and the refusal names the next legal source on the discovery ladder (topic-themes.ts TOPIC_DISCOVERY_LADDER),
+// which runs on its own schedule — content intelligence is never blocked because one platform is unavailable.
+
+/** The gate key each idea actor answers to (one spelling — SOURCE_AUTHORIZATION_REQUIRED's). */
+const IDEA_ACTOR_RIGHTS_KEY: Readonly<Record<ApifyIdeaActor, string>> = Object.freeze({
+  "apify/facebook-groups-scraper": "facebook_group",
+  "apify/facebook-ads-scraper": "meta_ad_library",
+})
+/** The gate key a community post URL answers to (the only community host the topic door knows; any other host is refused). */
+const COMMUNITY_POST_RIGHTS_KEY_BY_HOST: Readonly<Record<string, string>> = Object.freeze({ "nextdoor.com": "nextdoor_intent" })
+
+/** PURE — which gate key a collection target answers to; null = no key, which the decision below refuses (fail closed). */
+export function ideaSourceRightsKey(target: { actor: string | null | undefined } | { communityPostUrl: string }): string | null {
+  if ("actor" in target) { const a = apifyIdeaActorFor(target.actor); return a ? IDEA_ACTOR_RIGHTS_KEY[a] : null }
+  try { const host = new URL(target.communityPostUrl).hostname.toLowerCase().replace(/^(www|m)\./, ""); return COMMUNITY_POST_RIGHTS_KEY_BY_HOST[host] ?? null } catch { return null }
+}
+
+export interface IdeaCollectionRightsVerdict {
+  allowed: boolean
+  sourceKey: string | null
+  allowedTargets: string[]
+  refused: Array<{ target: string; code: string; reason: string }>
+  /** Plain English — what a person reads in the run report. */
+  reason: string
+  /** The legal source that runs instead (its label and where it runs), when this one is held. */
+  nextLegalSource: { key: string; label: string; runs: string } | null
+}
+
+/**
+ * PURE — THE TOPIC DOORS' USE OF THE ONE GATE. Every target is decided by sourceRightsDecision; the verdict is `allowed` only
+ * when EVERY target is (an actor run takes all its start URLs at once, so one refused target holds the run — fail closed).
+ */
+export function ideaCollectionRightsDecision(a: { sourceKey: string | null; targets: readonly string[]; authorizations: readonly SourceAuthorization[]; now: Date }): IdeaCollectionRightsVerdict {
+  const row = a.sourceKey ? discoveryRowForAuthorizationKey(a.sourceKey) : null
+  const next = row ? nextLegalTopicSource(row.key) : nextLegalTopicSource("nextdoor")
+  const nextLegalSource = next ? { key: next.key, label: next.label, runs: next.cron ? `on its own schedule (${next.cron})` : "from the content intelligence page" } : null
+  const held = (code: string, reason: string): IdeaCollectionRightsVerdict => ({
+    allowed: false, sourceKey: a.sourceKey, allowedTargets: [], nextLegalSource,
+    refused: (a.targets.length ? a.targets : ["(none)"]).map((target) => ({ target, code, reason })),
+    reason: `${reason}${nextLegalSource ? ` — instead: ${nextLegalSource.label}, which runs ${nextLegalSource.runs}` : ""}`,
+  })
+  if (!a.sourceKey) return held("no_rights_key", "this door does not know which source authorization covers the target — refused (fail closed)")
+  const never = sourceNeverAuthorizable(a.sourceKey)
+  if (never) return held("never_authorizable", never)
+  if (a.targets.length === 0) return held("no_target", "the source names no target to check — refused (fail closed)")
+  const allowedTargets: string[] = []
+  const refused: IdeaCollectionRightsVerdict["refused"] = []
+  for (const target of a.targets) {
+    const d = sourceRightsDecision({ sourceKey: a.sourceKey, target, authorizations: a.authorizations, now: a.now })
+    if (d.allowed) allowedTargets.push(target)
+    else refused.push({ target, code: d.code, reason: d.reason })
+  }
+  if (refused.length) return { ...held(refused[0].code, `${refused.length} of ${a.targets.length} target(s) not authorized: ${refused[0].reason}`), refused, allowedTargets }
+  return { allowed: true, sourceKey: a.sourceKey, allowedTargets, refused: [], reason: `every target is public and authorized (${a.sourceKey})`, nextLegalSource: null }
+}
+
+/** PURE — the start URLs an actor input names (strings or { url } objects); nothing else is a target. */
+export function apifyIdeaTargets(input: Record<string, unknown> | null | undefined): string[] {
+  const raw = Array.isArray(input?.startUrls) ? (input!.startUrls as unknown[]) : []
+  return raw.map((u) => (typeof u === "string" ? u : u && typeof u === "object" && typeof (u as { url?: unknown }).url === "string" ? (u as { url: string }).url : "")).map((s) => s.trim()).filter(Boolean)
 }
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null)

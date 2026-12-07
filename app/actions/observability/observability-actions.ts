@@ -2,11 +2,7 @@
 'use server'
 
 import { createClient } from '@/lib/supabase/server'
-import {
-  listAutomationErrors,
-  listCalendarSyncLogs,
-  getObservabilityDashboard,
-} from '@/lib/kernel'
+import { listAutomationErrors, listCalendarSyncLogs, getObservabilityDashboard } from '@/lib/kernel/observability'
 // ONE VOCABULARY (§6) for "p95 over a sorted-ascending latency array" — the
 // same pure helper the agent_assistant_tool_calls reader uses, rather than a
 // second spelling of the same rank math here.

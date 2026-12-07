@@ -944,6 +944,94 @@ export async function scheduleDelegatedMarketingPost(assetId: string, input: { p
   return scheduleDelegatedSocialPost(door.svc, door.actor, assetId, input)
 }
 
+// ─── DESIGN STUDIO (wave 159, lane 159S — OC-29, G159-11) ─────────────────────
+// The editor's doors (lib/design-studio/design-store.ts). Each one: session → studio feature gate → the verified actor (tenant
+// from the session, never a body) → the service client only AFTER that gate. A design is a marketing_assets row, so its
+// approval is the EXISTING approveAsset door above — there is no second approver here.
+
+async function designDoor(): Promise<{ ok: true; deps: import("@/lib/design-studio/design-store").DesignDeps; actor: import("@/lib/design-studio/design-store").DesignActor } | { ok: false; error: string }> {
+  const { userId, brokerageId, userType, agentId } = await getAgentContext()
+  if (!userId || !brokerageId) return { ok: false, error: "Your workspace couldn't be confirmed. Sign in again." }
+  const access = await assertMarketingStudioAccess(userId)
+  if (!access.allowed) return { ok: false, error: access.reason ?? "Access to Marketing Studio denied" }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  return { ok: true, deps: { client: createServiceClient() as never }, actor: { userId, brokerageId, userType: userType ?? null, agentId: agentId ?? null } }
+}
+
+export async function loadDesignStudioAction() {
+  const door = await designDoor()
+  if (!door.ok) return { ok: false as const, error: door.error }
+  const { loadDesignStudio } = await import("@/lib/design-studio/design-store")
+  return loadDesignStudio(door.actor, door.deps)
+}
+
+export async function createDesignAction(templateId: string) {
+  const door = await designDoor()
+  if (!door.ok) return { ok: false as const, error: door.error }
+  const { createDesign } = await import("@/lib/design-studio/design-store")
+  return createDesign(door.actor, { templateId }, door.deps)
+}
+
+export async function readDesignAction(designId: string) {
+  const door = await designDoor()
+  if (!door.ok) return { ok: false as const, error: door.error }
+  const { readDesign } = await import("@/lib/design-studio/design-store")
+  return readDesign(door.actor, designId, door.deps)
+}
+
+export async function saveDesignAction(designId: string, doc: unknown, baseRevision: number) {
+  const door = await designDoor()
+  if (!door.ok) return { ok: false as const, error: door.error }
+  const { saveDesign } = await import("@/lib/design-studio/design-store")
+  return saveDesign(door.actor, { id: designId, doc, baseRevision }, door.deps)
+}
+
+export async function saveDesignVersionAction(designId: string, name: string) {
+  const door = await designDoor()
+  if (!door.ok) return { ok: false as const, error: door.error }
+  const { saveDesignVersion } = await import("@/lib/design-studio/design-store")
+  return saveDesignVersion(door.actor, { id: designId, name }, door.deps)
+}
+
+export async function readDesignVersionAction(designId: string, n: number) {
+  const door = await designDoor()
+  if (!door.ok) return { ok: false as const, error: door.error }
+  const { readDesignVersion } = await import("@/lib/design-studio/design-store")
+  return readDesignVersion(door.actor, { id: designId, n }, door.deps)
+}
+
+export async function requestDesignApprovalAction(designId: string, note?: string) {
+  const door = await designDoor()
+  if (!door.ok) return { ok: false as const, error: door.error }
+  const { requestDesignApproval } = await import("@/lib/design-studio/design-store")
+  return requestDesignApproval(door.actor, { id: designId, note }, door.deps)
+}
+
+export async function saveDesignAsTemplateAction(designId: string, name: string) {
+  const door = await designDoor()
+  if (!door.ok) return { ok: false as const, error: door.error }
+  const { saveDesignAsTemplate } = await import("@/lib/design-studio/design-store")
+  return saveDesignAsTemplate(door.actor, { id: designId, name }, door.deps)
+}
+
+export async function placeDesignQrAction(designId: string, pageIndex: number, layerId: string, destinationUrl: string) {
+  const door = await designDoor()
+  if (!door.ok) return { ok: false as const, error: door.error }
+  const { placeDesignQr } = await import("@/lib/design-studio/design-store")
+  return placeDesignQr(door.actor, { id: designId, pageIndex, layerId, destinationUrl }, door.deps)
+}
+
+/** Export the SAVED design. Bytes come back as base64 for an immediate download; the stored copy is recorded on the row. */
+export async function exportDesignAction(designId: string, format: "pdf" | "png", expectRevision: number, pageIndex?: number) {
+  const door = await designDoor()
+  if (!door.ok) return { ok: false as const, error: door.error }
+  const { exportDesign } = await import("@/lib/design-studio/design-store")
+  const r = await exportDesign(door.actor, { id: designId, format, expectRevision, pageIndex }, door.deps)
+  if (!r.ok) return r
+  const { bytes, ...rest } = r
+  return { ...rest, base64: Buffer.from(bytes).toString("base64") }
+}
+
 // ─── QR LINKING (delegated to qr-asset-linker) ────────────────────────────────
 
 // getQrCodePerformance was an ORPHAN EXPORT: the only reader of qr_scan_events' per-code detail

@@ -643,7 +643,9 @@ export interface RequestBrokerageTransferInput {
 
 export type RequestBrokerageTransferResult =
   | { ok: true; request: TransferRequestRow; notified: { subject: boolean } }
-  | { ok: false; error: string }
+  /** `subjectSide` (wave 159, 159A4): the refusal is about WHO the email belongs to — a door facing a browser answers all of
+   *  these with one sentence (app/actions/brokerage-transfer.ts), so the rail is not an account-enumeration oracle. */
+  | { ok: false; error: string; subjectSide?: true }
 
 export async function requestBrokerageTransfer(svc: any, input: RequestBrokerageTransferInput, deps: BrokerageTransferDeps = {}): Promise<RequestBrokerageTransferResult> {
   const targetId = String(input.targetBrokerageId ?? "")
@@ -657,39 +659,43 @@ export async function requestBrokerageTransfer(svc: any, input: RequestBrokerage
   if (!target.row || target.row.deleted_at) return { ok: false, error: "Your brokerage record could not be found." }
   if (!ADOPTING_STATUSES.has(String(target.row.status ?? ""))) return { ok: false, error: `Your brokerage is '${target.row.status}' — only an active brokerage can adopt a workspace.` }
   if (target.row.plan_tier === "solo_agent") return { ok: false, error: "A solo workspace cannot adopt another workspace — the adopting side must be a team, brokerage or multi-location tenant." }
+  // The ADOPTING side's own checks run BEFORE the account is looked up (wave 159, 159A4): a plan or billing refusal that
+  // arrived only after the email had passed every subject check told the caller the email was a valid independent owner.
+  const tierAllows = deps.tierAllowsRole ?? (await import("@/lib/kernel/tier-role-matrix")).tierAllowsRole
+  if (!tierAllows(target.row.plan_tier, input.targetRole)) return { ok: false, error: `Your ${String(target.row.plan_tier ?? "").replace(/_/g, " ")} plan does not seat a ${input.targetRole.replace(/_/g, " ")}.` }
+  const afford = deps.mayUseAndAfford ?? (await import("@/lib/billing/billing-access")).mayUseAndAfford
+  const access = await afford({ brokerageId: targetId, capability: "app.access", client: svc })
+  if (!access.allowed) return { ok: false, error: `Your subscription cannot take on a workspace right now (${access.reason}).` }
 
   const { data: subjectRow, error: subjectErr } = await svc.from("users").select("id, email, brokerage_id, user_type, platform_role, first_name, last_name").eq("email", email).maybeSingle()
   if (subjectErr) return { ok: false, error: `Could not look the account up: ${subjectErr.message}` }
   const subject = subjectRow as { id: string; brokerage_id: string | null; user_type: string | null; platform_role: string | null; first_name: string | null; last_name: string | null } | null
-  if (!subject) return { ok: false, error: "No account with that email — the agent must be an independent subscriber on the platform to be adopted." }
-  if (subject.platform_role) return { ok: false, error: "That account is platform staff, not a subscriber." }
+  if (!subject) return { ok: false, subjectSide: true, error: "No account with that email — the agent must be an independent subscriber on the platform to be adopted." }
+  if (subject.platform_role) return { ok: false, subjectSide: true, error: "That account is platform staff, not a subscriber." }
   const sourceId = subject.brokerage_id
-  if (!sourceId) return { ok: false, error: "That account holds no workspace — invite them as a user instead (Settings → Users)." }
+  if (!sourceId) return { ok: false, subjectSide: true, error: "That account holds no workspace — invite them as a user instead (Settings → Users)." }
   if (sourceId === targetId) return { ok: false, error: "That account is already a member of your brokerage." }
 
   const source = await readBrokerage(svc, sourceId)
   if (source.error) return { ok: false, error: `Could not read the independent workspace: ${source.error}` }
-  if (!source.row || source.row.deleted_at) return { ok: false, error: "The independent workspace could not be found." }
-  if (source.row.archived_at || source.row.status === "archived") return { ok: false, error: "That workspace is already archived." }
-  if (!isIndependentSubscriberTier(source.row.plan_tier)) return { ok: false, error: `That account belongs to a ${String(source.row.plan_tier ?? "").replace(/_/g, " ")} tenant, not an independent solo/team subscription — a brokerage's member cannot be adopted away; they must leave it first.` }
-  if (!TENANT_ADMIN_USER_TYPES.has(String(subject.user_type ?? ""))) return { ok: false, error: "That account is not the owner of its workspace — only the independent workspace's owner can consent to a transfer." }
+  if (!source.row || source.row.deleted_at) return { ok: false, subjectSide: true, error: "The independent workspace could not be found." }
+  if (source.row.archived_at || source.row.status === "archived") return { ok: false, subjectSide: true, error: "That workspace is already archived." }
+  if (!isIndependentSubscriberTier(source.row.plan_tier)) return { ok: false, subjectSide: true, error: `That account belongs to a ${String(source.row.plan_tier ?? "").replace(/_/g, " ")} tenant, not an independent solo/team subscription — a brokerage's member cannot be adopted away; they must leave it first.` }
+  if (!TENANT_ADMIN_USER_TYPES.has(String(subject.user_type ?? ""))) return { ok: false, subjectSide: true, error: "That account is not the owner of its workspace — only the independent workspace's owner can consent to a transfer." }
 
   // One open request per source tenant (the m765 partial unique index says the same).
   const { data: open, error: openErr } = await svc.from("brokerage_transfer_requests").select("id, brokerage_id, status").eq("source_brokerage_id", sourceId).in("status", [...OPEN_TRANSFER_STATUSES]).limit(1)
   if (openErr) return { ok: false, error: `Could not check for an open request: ${openErr.message}` }
   if ((open ?? []).length) {
     const o = (open as Array<{ brokerage_id: string; status: string }>)[0]
-    return { ok: false, error: o.brokerage_id === targetId ? `A request for this workspace is already ${o.status}.` : "That workspace already has an open adoption request with another brokerage." }
+    return o.brokerage_id === targetId
+      ? { ok: false, error: `A request for this workspace is already ${o.status}.` }
+      : { ok: false, subjectSide: true, error: "That workspace already has an open adoption request with another brokerage." }
   }
 
-  const tierAllows = deps.tierAllowsRole ?? (await import("@/lib/kernel/tier-role-matrix")).tierAllowsRole
-  if (!tierAllows(target.row.plan_tier, input.targetRole)) return { ok: false, error: `Your ${String(target.row.plan_tier ?? "").replace(/_/g, " ")} plan does not seat a ${input.targetRole.replace(/_/g, " ")}.` }
   const gate = deps.seatGate ?? (await import("@/lib/kernel/seat-usage")).seatGate
   const seat = await gate(svc, targetId, input.targetRole, { subjectUserId: subject.id })
   if (!seat.allowed) return { ok: false, error: seat.message ?? `Seat check refused (${seat.reason}).` }
-  const afford = deps.mayUseAndAfford ?? (await import("@/lib/billing/billing-access")).mayUseAndAfford
-  const access = await afford({ brokerageId: targetId, capability: "app.access", client: svc })
-  if (!access.allowed) return { ok: false, error: `Your subscription cannot take on a workspace right now (${access.reason}).` }
 
   // C34 placement target — verified INSIDE the adopting tenant (never another tenant's office or team).
   const locId = input.targetLocationId ? String(input.targetLocationId) : null

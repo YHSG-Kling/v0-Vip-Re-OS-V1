@@ -12,12 +12,13 @@ type Channel = 'email' | 'sms' | 'mail'
  * WAVE 159 (159E2): which kind of recipient a signed link names — read from the link's own (unsecret) payload only to decide
  * which choices to OFFER. The route verifies the signature; nothing here is trusted for the write.
  */
-function signedKind(s: string | null): 'c' | 'l' | 'e' | null {
+function signedKind(s: string | null): 'c' | 'l' | 'e' | 'p' | null {
   if (!s) return null
   try {
     const payload = s.slice(0, s.lastIndexOf('.')).replace(/-/g, '+').replace(/_/g, '/')
     const k = (JSON.parse(atob(payload)) as { k?: unknown }).k
-    return k === 'c' || k === 'l' || k === 'e' ? k : null
+    // 'p' (159E2 resume): the platform's own email to a prospective subscriber — an address, so email is the only choice offered.
+    return k === 'c' || k === 'l' || k === 'e' || k === 'p' ? k : null
   } catch {
     return null
   }

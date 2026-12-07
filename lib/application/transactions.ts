@@ -3544,6 +3544,14 @@ async function dealDeskWriteContext(target: { transactionId: string } | { table:
     const { decideDealDesk } = await import("@/lib/transactions/role-guard")
     const desk = await decideDealDesk({ userId: seam.userId, role: seam.userType ?? "", brokerageId: seam.brokerageId, transactionId })
     if (!desk.allowed) return { ok: false, error: desk.reason }
+    // OC-5 (owner, wave 159 resume): a coordinator writes only on the deals explicitly ASSIGNED to them — the ONE assignment
+    // resolver (lib/auth/agent-work-oversight.ts assertAssignedWork) decides, never "any deal of the tenant". Fail closed.
+    const { toCanonicalRole } = await import("@/lib/security/types")
+    if (toCanonicalRole(String(seam.userType ?? "")) === "tc") {
+      const { assertAssignedWork } = await import("@/lib/auth/agent-work-oversight")
+      const assigned = await assertAssignedWork(db, { userId: seam.userId, brokerageId: seam.brokerageId, userType: seam.userType }, { kind: "deal", id: transactionId })
+      if (!assigned.ok) return { ok: false, error: assigned.error }
+    }
     return { ok: true, db, transactionId, brokerageId: seam.brokerageId, userId: seam.userId, actorUserId: seam.actorUserId ?? seam.userId, userType: seam.userType ?? "" }
   } catch {
     return { ok: false, error: "Unauthorized" }

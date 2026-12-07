@@ -29,7 +29,7 @@ import {
 } from "@/lib/kernel/tenant-policy"
 import type { AIISASettings } from "@/lib/ai-isa/settings-types"
 
-type AdminGate = { ok: true; brokerageId: string; userId: string } | { ok: false; error: string }
+type AdminGate = { ok: true; brokerageId: string; userId: string; userType: string } | { ok: false; error: string }
 
 async function requirePolicyAdmin(): Promise<AdminGate> {
   const caller = await requireCallerTenant()
@@ -37,19 +37,73 @@ async function requirePolicyAdmin(): Promise<AdminGate> {
   if (!isTenantAdminGrantRole(caller.userType)) {
     return { ok: false, error: "Only a broker, owner, admin, team lead or compliance officer can see or revert operating policy." }
   }
-  return { ok: true, brokerageId: caller.brokerageId, userId: caller.userId }
+  return { ok: true, brokerageId: caller.brokerageId, userId: caller.userId, userType: String(caller.userType ?? "") }
+}
+
+// ── WAVE 159 (lane 159A4, reach audit — 3 rows) ────────────────────────────────────────────────────────────────────────────
+// The roster gate above is a list of user types, not a reach. A team lead read and REVERTED another team's (or another team's
+// agent's) AI ISA settings — `ai_isa_settings:agent:<id>` went straight to writeIsaSettings on the service client — and any roster
+// seat, a compliance officer included, re-applied brokerage-wide settings. Now, from the ONE list scope
+// (lib/auth/agent-work-oversight.ts, Q33):
+//   · a key that names a TEAM or an AGENT (ISA settings, a cadence policy, a routing rule's team and agents) is in reach when that
+//     team / agent is (its lead; the broker of its office; the tenant owner) — to read its history and to revert it;
+//   · a TENANT key (settings, columns, managers, the brokerage's ISA, the brokerage cadence) stays readable to the roster, and is
+//     REVERTED only by a tenant-wide seat that may write (a compliance officer reads, never re-applies — Q31);
+//   · a routing-rule or required-document revert still runs through its own writer's gate as well.
+type PolicyReach = { scope: import("@/lib/auth/agent-work-oversight").AgentWorkListScope; teamIn: (teamId: string | null | undefined) => boolean }
+async function policyReach(gate: { userId: string; brokerageId: string; userType: string }): Promise<{ ok: true; reach: PolicyReach } | { ok: false; error: string }> {
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const svc = createServiceClient()
+  const ls = await resolveAgentWorkListScope(svc, gate)
+  if (!ls.ok) return { ok: false, error: ls.error }
+  const { data, error } = await svc.from("teams").select("id, location_id").eq("brokerage_id", gate.brokerageId)
+  if (error) return { ok: false, error: "Your brokerage's teams could not be read — operating policy is held until they can." }
+  const office = new Map(((data ?? []) as Array<{ id: string; location_id: string | null }>).map((t) => [t.id, t.location_id ?? null]))
+  const scope = ls.scope
+  return { ok: true, reach: { scope, teamIn: (teamId) => scope.kind === "tenant" || (!!teamId && agentWorkInListScope(scope, { teamId, locationId: office.get(teamId) ?? null })) } }
+}
+/** Is a key (and, for a routing rule, the value it carries) in reach? `write` also needs a seat that may write. */
+function keyInReach(r: PolicyReach, policyKey: string, value: unknown, mode: "read" | "write"): boolean {
+  if (mode === "write" && !r.scope.canWrite) return false
+  if (r.scope.kind === "tenant") return true
+  const p = parsePolicyKey(policyKey)
+  if (!p) return false
+  const agentIn = (id: string | null | undefined) => !!id && (r.scope.agentIds.includes(id) || r.scope.userIds.includes(id))
+  if (p.kind === "isa" && p.ownerType !== "brokerage") return p.ownerType === "team" ? r.teamIn(p.ownerId) : agentIn(p.ownerId)
+  if (p.kind === "cadence" && p.scopeType !== "brokerage") return p.scopeType === "team" ? r.teamIn(p.scopeId) : agentIn(p.scopeId)
+  if (p.kind === "rule") {
+    const v = (value ?? null) as { team_id?: string | null; agent_ids?: unknown } | null
+    if (!v) return mode === "read" ? false : true // a deleted rule's revert re-runs the writer's own reach gate
+    const ids = Array.isArray(v.agent_ids) ? (v.agent_ids as unknown[]).filter((x): x is string => typeof x === "string") : []
+    return !!v.team_id && r.teamIn(v.team_id) && ids.every((a) => r.scope.agentIds.includes(a))
+  }
+  // A tenant key: the roster reads it; only a tenant-wide seat re-applies it.
+  return mode === "read"
 }
 
 export async function getTenantOperatingConstitution(): Promise<ConstitutionResult> {
   const gate = await requirePolicyAdmin()
   if (!gate.ok) return { ok: false, error: gate.error }
-  return buildTenantOperatingConstitution(createServiceClient(), gate.brokerageId)
+  const pr = await policyReach(gate)
+  if (!pr.ok) return { ok: false, error: pr.error }
+  const built = await buildTenantOperatingConstitution(createServiceClient(), gate.brokerageId)
+  if (!built.ok || pr.reach.scope.kind === "tenant") return built
+  return { ...built, entries: built.entries.filter((e) => keyInReach(pr.reach, e.policyKey, e.value, "read")) }
 }
 
 export async function policyHistory(policyKey: string): Promise<PolicyHistoryResult> {
   const gate = await requirePolicyAdmin()
   if (!gate.ok) return { ok: false, error: gate.error }
-  return loadPolicyHistory(createServiceClient(), gate.brokerageId, String(policyKey ?? ""))
+  const pr = await policyReach(gate)
+  if (!pr.ok) return { ok: false, error: pr.error }
+  const key = String(policyKey ?? "")
+  const hist = await loadPolicyHistory(createServiceClient(), gate.brokerageId, key)
+  if (!hist.ok || pr.reach.scope.kind === "tenant") return hist
+  // A routing rule is judged on every version it ever held (a rule once pointed at another team stays out of reach).
+  const p = parsePolicyKey(key)
+  const visible = p?.kind === "rule" ? hist.rows.every((row) => row.value === null || keyInReach(pr.reach, key, row.value, "read")) && hist.rows.some((row) => row.value !== null) : keyInReach(pr.reach, key, null, "read")
+  if (!visible) return { ok: false, error: "That policy belongs to a team or agent outside your oversight." }
+  return hist
 }
 
 export async function revertPolicy(
@@ -75,6 +129,13 @@ export async function revertPolicy(
   if (!target) return { ok: false, error: `Version ${version} of ${policyKey} does not exist for this brokerage.` }
 
   const value = (target as { value: unknown }).value
+  {
+    const pr = await policyReach(gate)
+    if (!pr.ok) return { ok: false, error: pr.error }
+    if (!keyInReach(pr.reach, policyKey, value, "write")) {
+      return { ok: false, error: pr.reach.scope.canWrite ? "That policy reaches a team or agent outside your oversight — the tenant owner can revert it." : "Your seat can read operating policy but not revert it." }
+    }
+  }
   // Already the latest version's value → nothing to re-apply (every policy writer is versioned,
   // so the latest version IS the live value; the survivor writer would append nothing anyway).
   const before = await loadPolicyHistory(svc, gate.brokerageId, policyKey)

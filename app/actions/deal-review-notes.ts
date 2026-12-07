@@ -19,6 +19,7 @@
 import { revalidatePath } from "next/cache"
 import { createServiceClient } from "@/lib/supabase/service"
 import { requireCallerTenant } from "@/lib/auth/require-caller"
+import { toCanonicalRole } from "@/lib/security/types"
 import { presentTenantMessage } from "@/lib/errors"
 
 type Result<T = Record<string, never>> = ({ success: true } & T) | { success: false; error: string }
@@ -32,9 +33,22 @@ function refuse(what: string, saved = false): { success: false; error: string } 
 /** The stage-aware access of the session user on a listing or a transaction (the same rule for both). */
 async function entityAccess(svc: Svc, auth: { userId: string; brokerageId: string; userType: string | null }, entityType: "transaction" | "listing", entityId: string) {
   const { loadDealWorkAccess, resolveDealWork } = await import("@/lib/auth/deal-work-ownership")
+  // OC-5 (owner, wave 159 resume): a coordinator "assists" only on a record explicitly ASSIGNED to them. The deal-work resolver
+  // gives every `tc` seat the assisting role on every record of the tenant; the ONE assignment resolver
+  // (lib/auth/agent-work-oversight.ts assertAssignedWork) narrows it here — unassigned reads as no access, unreadable refuses.
+  const narrowCoordinator = async <A extends { role: string }>(access: A, kind: "deal" | "listing"): Promise<{ ok: true; access: A | ReturnType<typeof resolveDealWork> } | { ok: false }> => {
+    if (access.role !== "assisting_tc" || toCanonicalRole(String(auth.userType ?? "")) !== "tc") return { ok: true, access }
+    const { assertAssignedWork } = await import("@/lib/auth/agent-work-oversight")
+    const assigned = await assertAssignedWork(svc, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }, { kind, id: entityId })
+    if (assigned.ok) return { ok: true, access }
+    if (assigned.unreadable) return { ok: false }
+    return { ok: true, access: resolveDealWork({ sameTenant: false, userType: auth.userType, grantedRoles: [], isOwningAgent: false, isAssignedTc: false, isTeamLeadOfDealAgent: false, dealStatus: null, dealStage: null }) }
+  }
   if (entityType === "transaction") {
     const r = await loadDealWorkAccess(svc, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType, transactionId: entityId })
-    return r.ok ? { ok: true as const, access: r.access, agentId: r.deal.agentId } : { ok: false as const }
+    if (!r.ok) return { ok: false as const }
+    const n = await narrowCoordinator(r.access, "deal")
+    return n.ok ? { ok: true as const, access: n.access, agentId: r.deal.agentId } : { ok: false as const }
   }
   const { data: listing, error } = await svc.from("listings").select("id, agent_id, status, lifecycle_stage").eq("id", entityId).eq("brokerage_id", auth.brokerageId).maybeSingle()
   if (error) return { ok: false as const }
@@ -67,7 +81,8 @@ async function entityAccess(svc: Svc, auth: { userId: string; brokerageId: strin
     // a live listing reads as an active engagement; a closed / withdrawn one as finished (lib/enrichment/deal-vocabulary.ts)
     dealStatus: l && isListingLive(l) ? "active" : "closed", dealStage: null,
   })
-  return { ok: true as const, access, agentId: l?.agent_id ?? null }
+  const n = await narrowCoordinator(access, "listing")
+  return n.ok ? { ok: true as const, access: n.access, agentId: l?.agent_id ?? null } : { ok: false as const }
 }
 
 /** Record a compliance REVIEW NOTE or a FLAG on a listing or a transaction. */

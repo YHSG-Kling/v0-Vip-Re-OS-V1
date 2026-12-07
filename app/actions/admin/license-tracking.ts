@@ -27,6 +27,33 @@ import { licenseNeedsManualReview, manualReviewOutcome } from "@/lib/onboarding/
 // service account outright.
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 import { isPlatformSuperadminIdentity } from "@/lib/platform/platform-staff-roster"
+import { assertOverseesAgentWork, resolveAgentWorkListScope, agentWorkInListScope, type AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
+
+// WAVE 159 (lane 159A4, reach audit — 6 rows): the roster gate above is a list of user types, not a reach. A team lead (or an
+// office-1 broker) received every agent's license number, expiry and E&O certificate, logged CE on another team's agent and
+// deleted another team's module. Every door now asks the ONE reach rule (lib/auth/agent-work-oversight.ts) BEFORE its service
+// read or write: an agent's record → assertOverseesAgentWork; a list → resolveAgentWorkListScope; a training module →
+// its team (a team-less module is the tenant's curriculum: visible to every admitted seat, changed only by a tenant-wide one).
+// Platform staff keep their cross-tenant view (isSuperadmin, both identity columns).
+type LicenseAuth = { userId: string; brokerageId: string; userType: string; isSuperadmin: boolean }
+async function agentInReach(service: ReturnType<typeof createServiceClient>, auth: LicenseAuth, agentId: string | null | undefined, what: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (auth.isSuperadmin) return { ok: true }
+  const r = await assertOverseesAgentWork(service, auth, { agentId: agentId ?? null }, what)
+  return r.ok ? { ok: true } : { ok: false, error: r.error }
+}
+async function teamOffices(service: ReturnType<typeof createServiceClient>, brokerageId: string): Promise<{ ok: true; office: Map<string, string | null> } | { ok: false; error: string }> {
+  const { data, error } = await service.from("teams").select("id, location_id").eq("brokerage_id", brokerageId)
+  if (error) return { ok: false, error: "Your brokerage's teams could not be read — this is held until they can." }
+  return { ok: true, office: new Map(((data ?? []) as Array<{ id: string; location_id: string | null }>).map((t) => [t.id, t.location_id ?? null])) }
+}
+/** A training module in reach: a team module when its team (or the team's office) is in scope; the tenant curriculum (no team)
+ *  to READ for every admitted seat, to CHANGE only for a tenant-wide seat that may write. */
+function moduleInReach(scope: AgentWorkListScope, office: Map<string, string | null>, teamId: string | null, mode: "read" | "write"): boolean {
+  if (mode === "write" && !scope.canWrite) return false
+  if (scope.kind === "tenant") return true
+  if (!teamId) return mode === "read"
+  return agentWorkInListScope(scope, { teamId, locationId: office.get(teamId) ?? null })
+}
 
 async function requireAdminInBrokerage(): Promise<
   | { ok: true; userId: string; brokerageId: string; userType: string; isSuperadmin: boolean }
@@ -102,7 +129,16 @@ export async function getBrokerageAgentLicenseStatuses(
 
   const brokerageId = auth.isSuperadmin && _brokerageId ? _brokerageId : auth.brokerageId
 
-  const { data: agents, error } = await service
+  // The agents this seat oversees (platform staff: the tenant they asked for). A refused scope read refuses the list.
+  let inScopeUserIds: string[] | null = null
+  if (!auth.isSuperadmin) {
+    const ls = await resolveAgentWorkListScope(service, auth)
+    if (!ls.ok) return { agents: [], error: ls.error }
+    if (ls.scope.kind !== "tenant") inScopeUserIds = ls.scope.kind === "none" || ls.scope.kind === "lead_desk" ? [] : ls.scope.userIds
+  }
+  if (inScopeUserIds && inScopeUserIds.length === 0) return { agents: [] }
+
+  let agentsQuery = service
     .from("users")
     .select(`
       id,
@@ -131,7 +167,8 @@ export async function getBrokerageAgentLicenseStatuses(
     `)
     .eq("brokerage_id", brokerageId)
     .eq("user_type", "agent")
-    .order("last_name")
+  if (inScopeUserIds) agentsQuery = agentsQuery.in("id", inScopeUserIds)
+  const { data: agents, error } = await agentsQuery.order("last_name")
 
   if (error) return { agents: [], error: error.message }
 
@@ -248,6 +285,8 @@ export async function reviewLicenseManually(input: {
   if (!auth.isSuperadmin && lic.brokerage_id !== auth.brokerageId) {
     return { success: false, error: "Forbidden" }
   }
+  const licReach = await agentInReach(service, auth, lic.agent_id, "license")
+  if (!licReach.ok) return { success: false, error: licReach.error }
 
   const outcome = manualReviewOutcome(input.decision)
   const passed = outcome.verified
@@ -336,6 +375,8 @@ export async function logCeCompletion(input: CECompletionInput): Promise<{
   if (!auth.isSuperadmin && agent.brokerage_id !== auth.brokerageId) {
     return { success: false, error: "Forbidden" }
   }
+  const ceReach = await agentInReach(service, auth, input.agentId, "agent's CE record")
+  if (!ceReach.ok) return { success: false, error: ceReach.error }
 
   const { data: completion, error } = await service
     .from("agent_ce_completions")
@@ -417,6 +458,7 @@ export async function listCeCompletions(agentId: string): Promise<Array<{
     .maybeSingle()
   if (!agent) return []
   if (!auth.isSuperadmin && agent.brokerage_id !== auth.brokerageId) return []
+  if (!(await agentInReach(service, auth, agentId, "agent's CE record")).ok) return []
 
   const { data } = await service
     .from("agent_ce_completions")
@@ -455,14 +497,22 @@ export async function getEducationModules(
 
   const service = createServiceClient()
 
+  const ls = await resolveAgentWorkListScope(service, auth)
+  if (!ls.ok) return { modules: [], error: ls.error }
+  const teams = await teamOffices(service, auth.brokerageId)
+  if (!teams.ok) return { modules: [], error: teams.error }
+
   const { data, error } = await service
     .from("learning_modules")
-    .select("id, title, description:summary, target_roles:audience_roles, required, content_body:body, quiz_questions, created_at")
+    .select("id, title, description:summary, target_roles:audience_roles, required, content_body:body, quiz_questions, created_at, team_id")
     .eq("brokerage_id", auth.brokerageId)
     .order("created_at", { ascending: false })
 
   if (error) return { modules: [], error: error.message }
-  return { modules: (data ?? []) as EducationModule[] }
+  const visible = ((data ?? []) as Array<EducationModule & { team_id?: string | null }>)
+    .filter((m) => moduleInReach(ls.scope, teams.office, m.team_id ?? null, "read"))
+    .map(({ team_id: _team, ...m }) => m)
+  return { modules: visible as EducationModule[] }
 }
 
 export async function createEducationModule(params: {
@@ -513,12 +563,21 @@ export async function deleteEducationModule(moduleId: string): Promise<{ success
   // Verify the module belongs to caller's brokerage before deleting
   const { data: existing } = await service
     .from("learning_modules")
-    .select("brokerage_id")
+    .select("brokerage_id, team_id")
     .eq("id", moduleId)
     .maybeSingle()
   if (!existing) return { success: false, error: "Module not found" }
   if (!auth.isSuperadmin && existing.brokerage_id !== auth.brokerageId) {
     return { success: false, error: "Forbidden" }
+  }
+  if (!auth.isSuperadmin) {
+    const ls = await resolveAgentWorkListScope(service, auth)
+    if (!ls.ok) return { success: false, error: ls.error }
+    const teams = await teamOffices(service, auth.brokerageId)
+    if (!teams.ok) return { success: false, error: teams.error }
+    if (!moduleInReach(ls.scope, teams.office, (existing as { team_id?: string | null }).team_id ?? null, "write")) {
+      return { success: false, error: (existing as { team_id?: string | null }).team_id ? "That module belongs to a team outside your oversight" : "Only the tenant owner can remove a brokerage-wide module" }
+    }
   }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return ledgerSessionAction({ brokerageId: auth.brokerageId, action: "education.learning_module.delete", actor: { type: "user", userId: auth.userId }, subject: { type: "learning_module", id: moduleId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { surface: "license_tracking", cross_tenant_by_platform_staff: existing.brokerage_id !== auth.brokerageId } }, async () => {

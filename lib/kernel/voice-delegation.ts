@@ -506,20 +506,41 @@ interface ClosingsAtRiskResult {
   skippedNoChain: number
 }
 
-/** "What closings are at risk this week?" — read-only scan of live deals' critical paths. */
+/** "What closings are at risk this week?" — read-only scan of live deals' critical paths.
+ *  WAVE 159 resume (lane 159A3): `agentIds` is the SPEAKER's reach (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope
+ *  agentIds — agents.id values). When given, the scan reads ONLY the deals any side of which (agent, buyer agent, seller agent)
+ *  is one of those agents — the filter runs in the read, before any milestone is read or a word is spoken (it used to run in the
+ *  voice route after the whole tenant had been scanned). `dealIds` adds the deals explicitly ASSIGNED to the speaker (a
+ *  coordinator — OC-5: resolveAgentWorkListScope kind "assigned", `assigned.dealIds`). Both omitted/null = the speaker's reach
+ *  is the whole tenant; a reach that names no agent and no deal = no deal. A refused read is reported (`ok: false`), never
+ *  spoken as "none at risk". */
 export async function voiceClosingsAtRisk(
-  input: { brokerageId: string; now?: Date },
+  input: { brokerageId: string; now?: Date; agentIds?: string[] | null; dealIds?: string[] | null },
   client?: Svc,
 ): Promise<ClosingsAtRiskResult> {
   const supabase = client ?? createServiceClient()
   const now = input.now ?? new Date()
+  const narrowed = input.agentIds != null || input.dealIds != null
+  const reachTerms: string[] = []
+  if (input.agentIds?.length) {
+    const ids = input.agentIds.join(",")
+    reachTerms.push(`agent_id.in.(${ids})`, `buyer_agent_id.in.(${ids})`, `seller_agent_id.in.(${ids})`)
+  }
+  if (input.dealIds?.length) reachTerms.push(`id.in.(${input.dealIds.join(",")})`)
+  if (narrowed && reachTerms.length === 0) {
+    return { ok: true, spoken: composeClosingsAtRiskSpoken([], 0), deals: [], scanned: 0, skippedNoChain: 0 }
+  }
 
-  const { data: txns } = await supabase.from("transactions")
+  let txnQuery = supabase.from("transactions")
     .select("id, deal_name, property_address, status, deleted_at")
     .eq("brokerage_id", input.brokerageId)
     .in("status", LIVE_TXN_STATUSES_FOR_RISK)
     .is("deleted_at", null)
-    .limit(200)
+  if (narrowed) txnQuery = txnQuery.or(reachTerms.join(","))
+  const { data: txns, error: txnErr } = await txnQuery.limit(200)
+  if (txnErr) {
+    return { ok: false, spoken: "I couldn't read your closings just now — try again in a moment.", deals: [], scanned: 0, skippedNoChain: 0 }
+  }
   const txnRows = (txns ?? []) as any[]
 
   const deals: AtRiskDeal[] = []

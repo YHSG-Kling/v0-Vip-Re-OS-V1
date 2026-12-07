@@ -54,11 +54,8 @@ export function commandCenterRoleShape(input: {
   return "brokerage"
 }
 
-// Module-private (wave 159, 159C, orphan-export category C): nothing outside this panel names it, so it is not exported; the
-// panel's role chip below prints through it.
-function commandCenterRoleShapeLabel(shape: CommandCenterRoleShape): string {
-  return ROLE_SHAPE[shape].label
-}
+// TOMBSTONE (wave 159, integration): `commandCenterRoleShapeLabel` was removed — it had no caller. The role's label and lens
+// are read in ONE place, `ROLE_SHAPE[shape]` inside the panel below (search `const role = ROLE_SHAPE[shape]`).
 
 /** PURE — the drill-down choices this viewer may be OFFERED, cut to the 159A0 list scope. FAIL CLOSED: a refused scope
  *  (null) offers nothing but the viewer's own default view; a tenant-wide scope keeps every option; a narrower scope keeps
@@ -186,7 +183,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
           <p className="mt-1 max-w-3xl text-sm text-muted-foreground" role="status">{headline}</p>
         </div>
         <p className="inline-flex min-h-touch items-center gap-2 rounded-full border border-border bg-card px-3 text-sm text-foreground shadow-panel">
-          <span className="font-semibold">{commandCenterRoleShapeLabel(shape)}</span>
+          <span className="font-semibold">{role.label}</span>
           <span aria-hidden="true" className="text-muted-foreground">·</span>
           <span className="text-muted-foreground">{scopeLabel}</span>
         </p>

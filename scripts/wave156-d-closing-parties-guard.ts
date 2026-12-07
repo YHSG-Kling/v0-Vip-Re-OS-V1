@@ -86,7 +86,8 @@ function world(): MemClient {
     ],
     agents: [{ id: AG_A, user_id: U_AGENT, brokerage_id: B1 }, { id: AG_X, user_id: U_X, brokerage_id: B2 }, { id: AG_B, user_id: U_OFFDEAL, brokerage_id: B1 }],
     transactions: [
-      { id: TX_GA, brokerage_id: B1, agent_id: AG_A, contact_id: C1, deleted_at: null, status: "under_contract", stage: "CLOSING_PREP", property_state: "GA", financing_type: "conventional", deal_type: "buyer", created_at: "2026-09-01T00:00:00Z" },
+      // WAVE 159 RESUME (lane 159A0, owner ruling OC-5): the coordinator works only the deals ASSIGNED to it — TX_GA names its row.
+      { id: TX_GA, brokerage_id: B1, agent_id: AG_A, contact_id: C1, deleted_at: null, status: "under_contract", stage: "CLOSING_PREP", property_state: "GA", financing_type: "conventional", deal_type: "buyer", created_at: "2026-09-01T00:00:00Z", coordinator_id: u("f", 30) },
       { id: TX_NY, brokerage_id: B1, agent_id: AG_A, status: "under_contract", property_state: "NY", financing_type: "conventional", deal_type: "seller", created_at: "2026-09-01T00:00:00Z" },
       { id: TX_CASH, brokerage_id: B1, agent_id: AG_A, status: "under_contract", property_state: "TX", financing_type: "cash", deal_type: "buyer", created_at: "2026-09-01T00:00:00Z" },
       { id: TX_CLOSED, brokerage_id: B1, agent_id: AG_A, status: "closed", stage: "CLOSED", property_state: "NC", financing_type: "conventional", deal_type: "buyer", created_at: "2026-06-01T00:00:00Z" },
@@ -115,7 +116,7 @@ function world(): MemClient {
       { id: DOC_SIGNED, brokerage_id: B1, transaction_id: TX_GA, classification: "addendum", signature_completeness: { signatures: [{ signer_role: "buyer", signed: true }, { signer_role: "seller", signed: true }] }, extracted_fields: {} },
       { id: DOC_UNSIGNED, brokerage_id: B1, transaction_id: TX_GA, classification: "addendum", signature_completeness: { signatures: [{ signer_role: "buyer", signed: true }] }, extracted_fields: {} },
     ], notifications: [], commission_distributions: [], agent_commissions: [], commission_adjustments: [], trid_disclosure_receipts: [], contract_term_versions: [],
-    offers: [], document_field_extractions: [], transaction_coordinators: [], transaction_milestones: [], contact_memory: [], tasks: [],
+    offers: [], document_field_extractions: [], transaction_coordinators: [{ id: u("f", 30), brokerage_id: B1, user_id: U_TC, is_active: true }], transaction_assignments: [], transaction_milestones: [], contact_memory: [], tasks: [],
     closing_disclosure_agreement_revisions: [], transaction_vendor_services: [], brokerage_settings: [],
     trid_timeline: [], transaction_compliance_log: [], teams: [], lifecycle_events: [], policy_decisions: [], transaction_lenders: [],
   }, { uuidIds: true })
@@ -344,7 +345,17 @@ async function sectionC(act: any) {
   check("the deal's own agent is admitted (positive control for the desk)", own.r?.success === true, own.r)
 
   // settlement agent
+  // WAVE 159 resume (owner ruling OC-5): a coordinator works ONLY the deals assigned to them. REPLACED (not deleted): this section
+  // drove an UNASSIGNED coordinator admitted tenant-wide — which also let the attorney-mismatch NEGATIVE below pass for the wrong
+  // reason (refused as "not assigned", not as a mismatch). The coordinator is now ASSIGNED to TX_GA; the unassigned one is a negative.
   m = as(U_TC)
+  {
+    const unassignedCard = await drive(() => act.getClosingTeamAction(TX_GA))
+    check("NEG (OC-5) the coordinator NOT assigned to the deal cannot read its Closing Team card (not assigned to you)", unassignedCard.r?.success === false && /not assigned to you/.test(String(unassignedCard.r?.error ?? "")), unassignedCard.r)
+  }
+  m = as(U_TC)
+  m.tables.transaction_coordinators = [{ id: u("9", 59), brokerage_id: B1, user_id: U_TC, is_active: true }]
+  m.tables.transaction_assignments = [{ id: u("9", 60), brokerage_id: B1, transaction_id: TX_GA, coordinator_id: u("9", 59) }]
   await drive(() => act.recordClosingPartyAction({ transaction_id: TX_GA, party_role: "title_company", name: "Peach Title" }))
   const titleRow = T(m, "transaction_participants").find((p) => p.party_role === "title_company")
   const mismatch = await drive(() => act.setSettlementAgentAction(TX_GA, { participantId: titleRow?.id ?? u("0", 2), kind: "attorney", basis: "contract_named" }))

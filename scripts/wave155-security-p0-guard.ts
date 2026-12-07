@@ -89,10 +89,19 @@ const STUB_BY_SPEC: Record<string, string> = {
   "@/lib/deal-health/health-scorer": "export const calculateDealHealth = async () => { globalThis.__S1.calls.deal++; return { overallScore: 71, riskLevel: 'healthy', scoreDelta: null } }",
   "@/lib/listing-health/health-scorer": "export const calculateListingHealth = async () => { globalThis.__S1.calls.listing++; return { overallScore: 64, riskLevel: 'watch', scoreDelta: null } }",
 }
+// wave 159 (159P): run-scrape-test now imports BatchDataClient from its defining module, @/lib/external/batchdata-client, not
+// the lib/external barrel. The SAME paid-call seam is served to that one importer, so every other module in this graph still
+// gets the real batchdata-client exactly as before (keyed on importer + specifier, never on the specifier alone).
+const STUB_FOR_IMPORTER: Array<{ importer: string; spec: string; src: string }> = [
+  { importer: "/app/actions/admin/run-scrape-test.ts", spec: "@/lib/external/batchdata-client", src: STUB_BY_SPEC["@/lib/external"] },
+]
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
     const stub = STUB_BY_SPEC[spec]
     if (stub !== undefined) return { url: `data:text/javascript,${encodeURIComponent(stub)}`, shortCircuit: true }
+    const parent = String(ctx?.parentURL ?? "")
+    const scoped = STUB_FOR_IMPORTER.find((s) => s.spec === spec && parent.endsWith(s.importer))
+    if (scoped) return { url: `data:text/javascript,${encodeURIComponent(scoped.src)}`, shortCircuit: true }
     return next(spec, ctx)
   },
 })

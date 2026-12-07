@@ -77,12 +77,16 @@ interface ComplianceLog {
   resolved_at: string | null
   failure_reason: string | null
   created_at: string
+  updated_at?: string | null
   transaction?: {
     property_address: string
     stage: string
     agent_id: string
   }
 }
+
+/** wave 159 (OC-4): the version a compliance officer edits — the check's last change, else its creation (the server's own rule). */
+const versionOfLog = (l: ComplianceLog): string | null => l.updated_at ?? l.created_at ?? null
 
 interface TridViolation {
   type: string
@@ -214,12 +218,13 @@ export function TransactionComplianceTab({ initialLogs }: TransactionComplianceT
         status: reviewStatus,
         resolutionNotes: resolutionNotes || undefined,
         failureReason: failureReason || undefined,
+        expectedVersion: versionOfLog(selectedLog),
       })
       if (result.success) {
         setLogs((prev) =>
           prev.map((l) =>
             l.id === selectedLog.id
-              ? { ...l, status: reviewStatus, failure_reason: failureReason || null }
+              ? { ...l, status: reviewStatus, failure_reason: failureReason || null, updated_at: result.version ?? l.updated_at }
               : l
           )
         )
@@ -242,10 +247,11 @@ export function TransactionComplianceTab({ initialLogs }: TransactionComplianceT
       brokerageId: escalateLog.brokerage_id,
       status: "needs_review",
       resolutionNotes: "Escalated for senior review",
+      expectedVersion: versionOfLog(escalateLog),
     })
     if (result.success) {
       setLogs((prev) =>
-        prev.map((l) => (l.id === escalateLog.id ? { ...l, status: "needs_review" } : l))
+        prev.map((l) => (l.id === escalateLog.id ? { ...l, status: "needs_review", updated_at: result.version ?? l.updated_at } : l))
       )
       toast.success("Check escalated for review")
       router.refresh()
@@ -262,9 +268,10 @@ export function TransactionComplianceTab({ initialLogs }: TransactionComplianceT
         transactionId: log.transaction_id,
         brokerageId: log.brokerage_id,
         status: "pass",
+        expectedVersion: versionOfLog(log),
       })
       if (result.success) {
-        setLogs((prev) => prev.map((l) => (l.id === log.id ? { ...l, status: "pass" } : l)))
+        setLogs((prev) => prev.map((l) => (l.id === log.id ? { ...l, status: "pass", updated_at: result.version ?? l.updated_at } : l)))
         setSelectedIds((prev) => { const s = new Set(prev); s.delete(log.id); return s })
         toast.success("Check marked as passed")
       } else {
@@ -431,6 +438,8 @@ export function TransactionComplianceTab({ initialLogs }: TransactionComplianceT
         transactionId,
         checkIds,
         brokerageId,
+        // wave 159 (OC-4): the version of each check as this screen shows it — a compliance officer's pass is version-checked
+        expectedVersions: Object.fromEntries(checkIds.map((id) => { const l = logs.find((x) => x.id === id); return [id, l ? versionOfLog(l) : null] })),
       })
       if (result.success) totalPassed += result.updated
       else checkIds.forEach((id) => notPassed.add(id))

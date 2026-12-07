@@ -22,6 +22,7 @@
  * unit-tested; materialize/attach/deliver use the service client. Not
  * server-only — never import from a client component.
  */
+import { createHash } from "node:crypto"
 import { createServiceClient } from "@/lib/supabase/service"
 import {
   redactPriceAmounts, scrubSuggestedPriceKeys, containsPriceAmount, buildSellerSafeCma,
@@ -259,7 +260,8 @@ export function planPresentationSections(input: PlanInput): PlannedSection[] {
   })
 }
 
-/** The plan-state a section row carries on body.plan: "scheduled" | "not_in_runway" | "withdrawn_cancelled" (one vocabulary, §6). */
+/** The plan-state a section row carries on body.plan: "scheduled" | "not_in_runway" | "withdrawn_cancelled" | HELD_NEEDS_SELLER_FACTS
+ *  (one vocabulary, §6). */
 function sectionPlanState(body: Record<string, unknown> | null | undefined): string | null {
   const p = body && typeof body === "object" ? (body as Record<string, unknown>).plan : null
   return p && typeof p === "object" ? String((p as Record<string, unknown>).state ?? "") || null : null
@@ -279,6 +281,78 @@ export interface ReplanResult {
   stopped?: string
   /** Outstanding rows withdrawn (with the stop reason) instead of being re-planned. */
   withdrawn?: number
+  /** WAVE 159 (159D, owner canary 45): chapter clips whose recorded words name the EARLIER appointment day, unlinked (kept on the
+   *  row as chapter_video_superseded, the agent told) so they never ride after the move. */
+  staleClips?: number
+}
+
+/**
+ * WAVE 159 (159D, owner canary 45) — PURE. Do these recorded words name the appointment's day ("March 15", "Mar. 15th", "15 March",
+ * "3/15"), or its weekday when the meeting moved to a different weekday? Read in the booking's own time zone (UTC when unknown).
+ * A clip that does is stale after a reschedule — it would tell the seller the wrong day.
+ */
+export function scriptNamesAppointmentDay(script: string | null | undefined, previousAt: string, nextAt: string, timeZone: string | null): boolean {
+  const d = new Date(previousAt), n = new Date(nextAt)
+  if (!script || !Number.isFinite(d.getTime())) return false
+  const fmt = (o: Intl.DateTimeFormatOptions, at: Date) => {
+    try { return new Intl.DateTimeFormat("en-US", { ...o, timeZone: timeZone || "UTC" }).format(at) } catch { return new Intl.DateTimeFormat("en-US", { ...o, timeZone: "UTC" }).format(at) }
+  }
+  const month = fmt({ month: "long" }, d), m3 = month.slice(0, 3), day = fmt({ day: "numeric" }, d), mNum = fmt({ month: "numeric" }, d)
+  const ord = `${day}(?:st|nd|rd|th)?`
+  const forms = [`\\b(?:${month}|${m3}\\.?)\\s+${ord}\\b`, `\\b${ord}\\s+(?:of\\s+)?(?:${month}|${m3})\\b`, `\\b${mNum}/${day}\\b`]
+  const weekday = fmt({ weekday: "long" }, d)
+  if (Number.isFinite(n.getTime()) && fmt({ weekday: "long" }, n) !== weekday) forms.push(`\\b${weekday}\\b`)
+  return new RegExp(forms.join("|"), "i").test(script)
+}
+
+// ── WAVE 159 (159D, resume item 3 — "every pre-sell chapter is delivered before the appointment with quiet hours and receipts") ──
+// Measured at a695bfb14: the drip sent a part the moment it fell due, whatever the hour where the seller lives — the planner spaces
+// the parts evenly across the runway, so a part could fall due at 3 a.m. and go then. The SEND WINDOW is the tenant's own follow-up
+// policy (lib/ai-isa/followup-policy.ts guardrails.quietHours — clamped inside the legal 8–21, never a second setting), read in the
+// SELLER's own time zone (contacts.time_zone, else the booking's calendar_events.timezone_name). A part due outside it waits for the
+// window to open (its row says the new time) and its receipt records the window it went in.
+
+/** PURE: the local hour (fractional) of an instant in an IANA zone; null when the name is not a zone. */
+function localHourIn(ms: number, zone: string): number | null {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "numeric", hourCycle: "h23" }).formatToParts(new Date(ms))
+    const h = Number(parts.find((p) => p.type === "hour")?.value), m = Number(parts.find((p) => p.type === "minute")?.value)
+    return Number.isFinite(h) && Number.isFinite(m) ? (h % 24) + m / 60 : null
+  } catch { return null }
+}
+
+/**
+ * WAVE 159 (159D) — PURE. Is the send window open at `at` in the seller's zone? Open → `open: true`. Closed → `open: false` and the
+ * first quarter-hour at which it opens (searched two days ahead). A name that is not a time zone → `open: null` with the reason
+ * (the caller says so on the receipt; nothing is guessed).
+ */
+export function sendWindowVerdict(at: Date, zone: string, window: { startHour: number; endHour: number }): { open: true; localHour: number } | { open: false; localHour: number; opensAt: string } | { open: null; reason: string } {
+  const h = localHourIn(at.getTime(), zone)
+  if (h === null) return { open: null, reason: `the seller's time zone on file ("${zone}") is not a time zone` }
+  const inside = (x: number) => x >= window.startHour && x < window.endHour
+  if (inside(h)) return { open: true, localHour: h }
+  const q = 15 * 60_000
+  let t = Math.ceil((at.getTime() + 1) / q) * q
+  for (let i = 0; i < 4 * 48; i++, t += q) { const x = localHourIn(t, zone); if (x !== null && inside(x)) return { open: false, localHour: h, opensAt: new Date(t).toISOString() } }
+  return { open: null, reason: "the send window does not open in the next two days" }
+}
+
+/** The seller's time zone — contacts.time_zone, else the booking's calendar_events.timezone_name (tenant-pinned). A refused read
+ *  is unreadable (the part is held: fail closed); nothing on file is `unknown` (said on the receipt). */
+async function readSellerZone(supabase: ReturnType<typeof createServiceClient>, s: { brokerage_id: string; contact_id: string | null }, appointmentId: string | null): Promise<{ kind: "zone"; zone: string; source: "contact" | "booking" } | { kind: "unknown" } | { kind: "unreadable"; reason: string }> {
+  if (s.contact_id) {
+    const { data, error } = await supabase.from("contacts").select("id, time_zone").eq("id", s.contact_id).eq("brokerage_id", s.brokerage_id).maybeSingle()
+    if (error) return { kind: "unreadable", reason: `the seller's time zone could not be read (${error.message})` }
+    const z = (data as { time_zone?: string | null } | null)?.time_zone
+    if (typeof z === "string" && z.trim()) return { kind: "zone", zone: z.trim(), source: "contact" }
+  }
+  if (appointmentId) {
+    const { data, error } = await supabase.from("calendar_events").select("id, timezone_name").eq("id", appointmentId).eq("brokerage_id", s.brokerage_id).maybeSingle()
+    if (error) return { kind: "unreadable", reason: `the booking's time zone could not be read (${error.message})` }
+    const z = (data as { timezone_name?: string | null } | null)?.timezone_name
+    if (typeof z === "string" && z.trim()) return { kind: "zone", zone: z.trim(), source: "booking" }
+  }
+  return { kind: "unknown" }
 }
 
 /** WAVE 158 (158E second follow-up, T10) — PURE: a row that carries ANY trace of a send (delivered_at, or an e-mail attempt on its
@@ -329,7 +403,7 @@ export async function replanOutstandingSections(
   const supabase = client ?? createServiceClient()
   const now = opts.now ?? new Date()
   const { data: pres, error: presErr } = await supabase
-    .from("listing_presentations").select("id, brokerage_id, contact_id, appointment_id").eq("id", presentationId).maybeSingle()
+    .from("listing_presentations").select("id, brokerage_id, contact_id, appointment_id, appointment_at, agent_user_id").eq("id", presentationId).maybeSingle()
   if (presErr) return { ok: false, replanned: 0, preserved: 0, withheld: 0, runway: null, error: presErr.message }
   if (!pres?.brokerage_id) return { ok: false, replanned: 0, preserved: 0, withheld: 0, runway: null, error: "presentation not found" }
 
@@ -343,7 +417,9 @@ export async function replanOutstandingSections(
   const all = (rows ?? []) as Row[]
   // WAVE 157 (157M.3): a touch HELD FOR THE AGENT (the seller replied, or the agent took over) is the agent's to resume — not re-planned here.
   // WAVE 158 (158E second follow-up, T10): a touch with ANY trace of a send is never re-planned, whatever its status reads.
-  const outstanding = all.filter((r) => (r.status === "scheduled" || r.status === "pending") && sectionPlanState(r.body) !== "withdrawn_cancelled" && !isHeldForAgentSection(r.body) && !sectionWasSent(r))
+  // WAVE 159 (159D): a part the shorter packet holds for the seller's answers is not scheduled by a reschedule either — only
+  // rebuildStaleSections releases it, once the creativity gate passes.
+  const outstanding = all.filter((r) => (r.status === "scheduled" || r.status === "pending") && sectionPlanState(r.body) !== "withdrawn_cancelled" && sectionPlanState(r.body) !== HELD_NEEDS_SELLER_FACTS && !isHeldForAgentSection(r.body) && !sectionWasSent(r))
   const preserved = all.length - outstanding.length
 
   // WAVE 158 (158E second follow-up, T10): a cancelled booking's or an opted-out seller's touches are NOT re-planned — they are
@@ -354,6 +430,42 @@ export async function replanOutstandingSections(
     const w = await withdrawOutstandingSections(presentationId, stop.reason, supabase, { now })
     if (!w.ok) return { ok: false, replanned: 0, preserved, withheld: 0, runway: null, stopped: stop.reason, error: `not re-planned (${stop.reason}), but the withdraw failed: ${w.error}` }
     return { ok: true, replanned: 0, preserved, withheld: 0, runway: null, stopped: stop.reason, withdrawn: w.withdrawn }
+  }
+
+  // WAVE 159 (159D, owner canary 45 — "reschedule re-arbitrates, with no stale clips"): before anything moves, a chapter clip whose
+  // recorded words name the EARLIER appointment day is unlinked from its unsent part (kept as chapter_video_superseded with the
+  // reason, the agent told) — the part re-plans and goes out without it. A clip that names no day keeps riding. Fail closed: words
+  // that cannot be read re-plan nothing.
+  const p0 = pres as { brokerage_id: string; appointment_id?: string | null; appointment_at?: string | null; agent_user_id?: string | null; contact_id?: string | null }
+  let staleClips = 0
+  const linked = outstanding.filter((r) => readChapterVideoLink(r.body))
+  if (p0.appointment_at && linked.length && new Date(p0.appointment_at).getTime() !== new Date(appointmentAt).getTime()) {
+    let zone: string | null = null
+    if (p0.appointment_id) {
+      const { data: ev, error: evErr } = await supabase.from("calendar_events").select("id, timezone_name").eq("id", p0.appointment_id).eq("brokerage_id", p0.brokerage_id).maybeSingle()
+      if (evErr) return { ok: false, replanned: 0, preserved, withheld: 0, runway: null, error: `not re-planned: the booking's time zone could not be read (${evErr.message})` }
+      zone = (ev as { timezone_name?: string | null } | null)?.timezone_name ?? null
+    }
+    const ids = linked.map((r) => readChapterVideoLink(r.body)!.ai_video_project_id)
+    const { data: vids, error: vErr } = await supabase.from("ai_video_projects").select("id, script_content").in("id", ids).eq("brokerage_id", p0.brokerage_id)
+    if (vErr) return { ok: false, replanned: 0, preserved, withheld: 0, runway: null, error: `not re-planned: the chapter clips' words could not be read (${vErr.message})` }
+    const words = new Map(((vids ?? []) as Array<{ id: string; script_content?: string | null }>).map((v) => [v.id, v.script_content ?? ""]))
+    for (const r of linked) {
+      const link = readChapterVideoLink(r.body)!
+      if (!scriptNamesAppointmentDay(words.get(link.ai_video_project_id), p0.appointment_at, appointmentAt, zone)) continue
+      const { chapter_video: cv, ...rest } = (r.body ?? {}) as Record<string, unknown>
+      r.body = { ...rest, chapter_video_superseded: { ...(cv as Record<string, unknown>), superseded_at: now.toISOString(), reason: "the clip names the earlier appointment day" } }
+      staleClips++
+    }
+    if (staleClips && p0.agent_user_id) {
+      const { error: nErr } = await supabase.from("notifications").insert({
+        brokerage_id: p0.brokerage_id, user_id: p0.agent_user_id, contact_id: p0.contact_id ?? null, type: PRESELL_REBUILT_NOTIFICATION_TYPE,
+        title: `${staleClips} chapter clip${staleClips === 1 ? "" : "s"} named the old appointment day`,
+        body: `The appointment moved, and ${staleClips === 1 ? "one recorded clip says" : `${staleClips} recorded clips say`} the earlier day, so ${staleClips === 1 ? "it" : "they"} will not be sent; the parts go out without ${staleClips === 1 ? "it" : "them"}. Record ${staleClips === 1 ? "it" : "them"} again to send ${staleClips === 1 ? "it" : "them"}.`,
+        entity_type: "listing_presentation", entity_id: presentationId, priority: "high", channel: "in_app",
+      })
+      if (nErr) console.error(`[section-drip] the agent was not told about the stale clips on ${presentationId}: ${nErr.message}`)
+    }
   }
 
   const { error: apptErr } = await supabase.from("listing_presentations").update({ appointment_at: new Date(appointmentAt).toISOString() }).eq("id", presentationId)
@@ -384,7 +496,7 @@ export async function replanOutstandingSections(
     // A row that left 'scheduled'/'pending' between the read and this write was SENT in between — it is preserved, not counted.
     if (Array.isArray(upd) && upd.length === 1) { replanned++; if (p.status === "pending") withheld++ }
   }
-  return { ok: true, replanned, preserved, withheld, runway }
+  return { ok: true, replanned, preserved, withheld, runway, ...(staleClips ? { staleClips } : {}) }
 }
 
 /** WAVE 158 (158E, T11): read the booking's recorded short-notice acknowledgement (calendar_events.metadata.lead_time_policy).
@@ -589,6 +701,19 @@ export interface SectionEmailInput {
   /** WAVE 158 (158E): the seller-prep items built on THIS seller's answers (body.seller_prep) — rendered as "built on what you
    *  told us". Absent on every other touch. */
   sellerPrep?: { basis: string; items: Array<{ title: string; why: string }> } | null
+  /** WAVE 159 (159D, acceptance 38): the words of the video that rides this touch — its narration script — printed under the link so a
+   *  seller who cannot or will not play it still gets it (the accessible transcript). Redacted and price-checked like every other line. */
+  transcript?: string | null
+}
+
+/** WAVE 159 (159D) — PURE. The transcript block's plain-text form, bounded (a long script is cut at a sentence, and says so). */
+function transcriptText(t: string | null | undefined): string | null {
+  const v = typeof t === "string" ? redactPriceAmounts(t).replace(/\s+/g, " ").trim() : ""
+  if (v.length < 20) return null
+  if (v.length <= 2400) return v
+  const cut = v.slice(0, 2400)
+  const end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("? "), cut.lastIndexOf("! "))
+  return `${end > 600 ? cut.slice(0, end + 1) : cut} (The full words are on your plan page.)`
 }
 
 /** The seller-prep plan carried on a section body (planPresentationSections), or null. */
@@ -651,6 +776,10 @@ export function composeSectionEmail(input: SectionEmailInput): ComposedSectionEm
       ? `<p style="margin:16px 0"><a href="${escapeAttr(input.reel.videoUrl)}" style="color:#0F172A;font-weight:600">▶ Watch the short video on ${escapeHtml(title.toLowerCase())}</a></p>`
       : videoThumbnailEmbed(input.reel.videoUrl, input.reel.thumbnailUrl)
     : ""
+  // THE TRANSCRIPT (wave 159, 159D) — only beside a video that actually rides (a card or a text touch has no words to transcribe).
+  const words = input.reel ? transcriptText(input.transcript) : null
+  const transcriptHtml = words ? `<p style="margin:16px 0 4px;font-weight:600">The words of this video</p><p style="margin:0 0 16px;color:#334155;font-size:14px">${escapeHtml(words)}</p>` : ""
+  const transcriptPlain = words ? `\nThe words of this video:\n${words}\n` : ""
   const approach = buyer ? "your home search" : addr
   const lede = input.reel
     ? `I recorded a short video on <strong>${escapeHtml(title.toLowerCase())}</strong> so you can see how I'll approach ${escapeHtml(approach)} before we ever sit down together.`
@@ -659,7 +788,7 @@ export function composeSectionEmail(input: SectionEmailInput): ComposedSectionEm
   const html = `<!doctype html><html><body style="font-family:Helvetica,Arial,sans-serif;color:#0F172A;line-height:1.5">
   <p style="color:#64748B;font-size:13px;margin:0 0 12px">Part ${input.step} of ${input.totalSteps} · before ${meeting}</p>
   <p>Hi,</p>
-  <p>${lede}</p>${embed}${prepHtml}
+  <p>${lede}</p>${embed}${transcriptHtml}${prepHtml}
   ${note ? `<p style="background:#F8FAFC;border-left:3px solid #F59E0B;padding:10px 14px;margin:16px 0">${escapeHtml(note)}</p>` : ""}
   <p><a href="${escapeAttr(input.portalUrl)}" style="display:inline-block;background:#F59E0B;color:#0F172A;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:600">${buyer ? "See your plan" : "See the full plan"}</a></p>
   <p>More on the way before we meet.</p>
@@ -672,6 +801,7 @@ export function composeSectionEmail(input: SectionEmailInput): ComposedSectionEm
     (input.reel
       ? `I recorded a short video on ${title.toLowerCase()} so you can see how I'll approach ${approach} before we ever sit down together.\n\nWatch it: ${input.reel.videoUrl}\n`
       : `Here's the next piece of ${buyer ? "your plan" : `the plan for ${addr}`}: ${title.toLowerCase()}.\n`) +
+    transcriptPlain +
     prepText +
     (note ? `\n${note}\n` : "") +
     `\n${buyer ? "See your plan" : "See the full plan"}: ${input.portalUrl}\n\nMore on the way before we meet.\n\n— ${input.agentName}\n${input.brokerageName}`
@@ -731,6 +861,27 @@ export interface MaterializeResult {
    * but "best-effort" is no longer a `catch {}` that erases what went wrong.
    */
   productionError?: string
+  /** WAVE 159 (159D): the creativity gate's verdict for a listing deck ("shorter" → the caller files the missing-information
+   *  request); absent for a buyer deck or a presentation with no seller on it. */
+  creativity?: import("@/lib/cma/seller-upgrades").SellerInsightVerdict
+  /** WAVE 159 (159D): the packet version every planned part was stamped with, and the deck it belongs to. */
+  packet?: { version: string; deck: "buyer_consultation" | "listing" }
+}
+
+/** WAVE 159 (159D): the parts of the SHORTER high-value set — each stands on facts held without the seller's own story. */
+export const SHORTER_PACKET_SECTION_KEYS: readonly string[] = Object.freeze(["intro", "market", "cma", "process", "closing"])
+/** WAVE 159 (159D): body.plan.state of a part the shorter packet holds until the seller's answers arrive (one vocabulary, §6). */
+export const HELD_NEEDS_SELLER_FACTS = "held_needs_seller_facts"
+
+/**
+ * WAVE 159 (159D) — PURE. THE VERSION OF THE PACKET a part is built from: a short fingerprint of the deck as stored (slide_deck),
+ * the subject type and the seller's intake answers. A rebuilt deck or a CORRECTED answer moves it; a delivery stamp, an approval or
+ * a schedule change does not (none of them is read). Key order inside JSON objects is normalised so a re-serialisation is not a
+ * new version.
+ */
+export function presentationPacketVersion(src: { presentationType: string | null; slideDeck: unknown; intakeAnswers: unknown }): string {
+  const norm = (v: unknown): unknown => Array.isArray(v) ? v.map(norm) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v as object).sort().map((k) => [k, norm((v as Record<string, unknown>)[k])])) : v
+  return createHash("sha256").update(JSON.stringify(norm({ t: src.presentationType ?? "listing", d: src.slideDeck ?? null, i: src.intakeAnswers ?? null }))).digest("hex").slice(0, 16)
 }
 
 /**
@@ -798,11 +949,25 @@ export async function materializePresentationSections(
 
   const { data: presRow, error } = await supabase
     .from("listing_presentations")
-    .select("id, brokerage_id, contact_id, appointment_at, appointment_id, cma_narrative, cma_low_value, cma_mid_value, cma_high_value, slide_deck")
+    .select("id, brokerage_id, contact_id, appointment_at, appointment_id, cma_narrative, cma_low_value, cma_mid_value, cma_high_value, slide_deck, presentation_type")
     .eq("id", presentationId)
     .maybeSingle()
   if (error || !presRow) return { ok: false, inserted: 0, error: error?.message ?? "presentation not found" }
   if (!presRow.brokerage_id) return { ok: false, inserted: 0, error: "presentation has no brokerage_id" }
+
+  // ROUTED BY THE ROW, NOT THE CALLER (wave 159, lane 159D — acceptance 45: "automated routing checked by subject type and deck
+  // version, not a fragile name string"). Measured at a695bfb14: the buyer branch below ran only when the CALLER passed
+  // presentationType 'buyer_consultation'; three callers (the booking chain, the presentation builder, the marketing agent) pass
+  // nothing, so a buyer consultation reaching any of them got the seller's seven parts AND the seller market-analysis reel. The
+  // row's own presentation_type now decides; a caller that disagrees with it is said and overruled.
+  const { isBuyerConsultationType } = await import("./presell-policy")
+  const buyerDeck = isBuyerConsultationType((presRow as { presentation_type?: string | null }).presentation_type)
+  if (opts.presentationType !== undefined && isBuyerConsultationType(opts.presentationType) !== buyerDeck) {
+    console.error(`[section-drip] presentation ${presentationId}: the caller asked for a ${isBuyerConsultationType(opts.presentationType) ? "buyer" : "listing"} deck but the row is a ${buyerDeck ? "buyer consultation" : "listing presentation"} — the row decides`)
+  }
+  let sections = opts.sections
+  if (buyerDeck && !sections) sections = (await import("@/lib/buyer-consultation/consultation-render")).BUYER_SECTION_SEQUENCE
+  opts = { ...opts, sections, presentationType: buyerDeck ? "buyer_consultation" : ((presRow as { presentation_type?: string | null }).presentation_type ?? null) }
 
   // THE SELLER-SAFE COPY, FIRST (wired 2026-09-03). Everything a section body
   // is derived from below is read off `pres`, and `pres` is the presentation
@@ -820,23 +985,61 @@ export async function materializePresentationSections(
   const appointmentAt = pres.appointment_at ?? null
   // WAVE 158 (158E): the seller-prep touch is built on what THIS seller told us — the ONE read of their facts (listing deck only).
   let sellerPrep: PlanInput["sellerPrep"] = null
-  if (opts.presentationType !== "buyer_consultation" && pres.contact_id) {
-    const { readSellerIntakeFacts, sellerPrepRecommendations } = await import("@/lib/cma/seller-upgrades")
+  let creativity: import("@/lib/cma/seller-upgrades").SellerInsightVerdict | null = null
+  let intakeAnswers: unknown = null
+  let heldForFacts: SectionSpec[] = []
+  if (!buyerDeck && pres.contact_id) {
+    const { readSellerIntakeFacts, sellerPrepRecommendations, arbitrateSellerInsights } = await import("@/lib/cma/seller-upgrades")
     const facts = await readSellerIntakeFacts({ brokerageId, contactId: pres.contact_id as string }, supabase)
     for (const u of facts.unreadable) console.error(`[section-drip] seller facts for ${presentationId} unreadable: ${u}`)
     sellerPrep = sellerPrepRecommendations(facts)
+    intakeAnswers = facts.answers
+    // THE CREATIVITY GATE (wave 159, 159D — directive: "the arbiter must refuse generic filler"). Fewer than three different,
+    // evidenced insights about THIS seller → the shorter, high-value set (the parts that stand on facts we hold: the introduction,
+    // the market, the questions that would shape the plan, the process and the meeting) and a missing-information request the
+    // caller files for the agent. Never the full seven parts padded with generic copy. The market fact is price-free by construction.
+    // A market read that fails is SAID and counts as no market insight — it never fails the materialization.
+    let mk: Awaited<ReturnType<typeof import("./section-render").premeetingMarketFacts>> = null
+    try {
+      const { premeetingMarketFacts } = await import("./section-render")
+      mk = await premeetingMarketFacts(presentationId, supabase)
+    } catch (e) {
+      console.error(`[section-drip] presentation ${presentationId}: market facts for the creativity gate unreadable (${e instanceof Error ? e.message : String(e)}) — no market insight counted`)
+    }
+    creativity =arbitrateSellerInsights(facts, { market: mk ? { comparableCount: mk.comparableCount, medianDaysOnMarket: mk.medianDaysOnMarket, source: mk.attribution || "recorded sales in the agent's market analysis" } : null })
+    if (creativity.verdict === "shorter") {
+      const full = sections ?? SECTION_SEQUENCE
+      sections = full.filter((s) => SHORTER_PACKET_SECTION_KEYS.includes(s.key))
+      heldForFacts = full.filter((s) => !SHORTER_PACKET_SECTION_KEYS.includes(s.key))
+    }
   }
+  const packetVersion = presentationPacketVersion({ presentationType: opts.presentationType ?? null, slideDeck: (presRow as { slide_deck?: unknown }).slide_deck ?? null, intakeAnswers })
   const shortNoticeAcknowledged = await readShortNoticeAcknowledged(supabase, brokerageId, (presRow as { appointment_id?: string | null }).appointment_id ?? null)
-  const planned = planPresentationSections({
+  const plannedRaw = planPresentationSections({
     sellerPrep,
     shortNoticeAcknowledged,
     presentationId,
     brokerageId,
     contactId:       pres.contact_id ?? null,
     appointmentAt,
-    sections:        opts.sections,
+    sections,
     marketNarrative: pres.cma_narrative ?? null,
   })
+  // THE PACKET STAMP (wave 159, 159D — "same exact active presentation version", "corrected answer re-render", "no stale links"):
+  // every part carries the version of the packet it was built from and which deck it belongs to. The sender compares it with the
+  // ACTIVE version before anything leaves (deliverDueSections) and rebuilds a stale part instead of sending it.
+  // THE PARTS THE SHORTER PACKET HOLDS stay on the plan as 'pending' rows that say why and what is missing — never sent, never
+  // padded with generic copy. When the seller's answers arrive the packet version moves, the sender rebuilds, and
+  // rebuildStaleSections releases them onto the remaining runway once the gate passes.
+  const heldAt = appointmentAt && Number.isFinite(new Date(appointmentAt).getTime()) ? new Date(Math.max(Date.now(), new Date(appointmentAt).getTime() - 12 * 3_600_000)).toISOString() : new Date().toISOString()
+  for (const s of heldForFacts) {
+    plannedRaw.push({
+      presentation_id: presentationId, brokerage_id: brokerageId, contact_id: pres.contact_id ?? null, section_key: s.key, section_order: plannedRaw.length, title: s.title,
+      body: scrubSuggestedPriceKeys({ ...s.body, plan: { state: HELD_NEEDS_SELLER_FACTS, reason: "fewer than three different, evidenced things about this seller — this part waits for their answers", missing: (creativity?.missing ?? []).slice(0, 6) } }) as Record<string, unknown>,
+      channel: plannedRaw[0]?.channel ?? "both", price_withheld: true, status: "pending", scheduled_for: heldAt,
+    })
+  }
+  const planned = plannedRaw.map((p) => ({ ...p, body: { ...p.body, packet:{ version: packetVersion, deck: buyerDeck ? "buyer_consultation" : "listing", built_at: new Date().toISOString(), ...(creativity ? { creativity: { verdict: creativity.verdict, insights: creativity.insights.length, kinds: creativity.insights.map((i) => i.kind), rule: creativity.rule } } : {}) } } }))
 
   const { data: inserted, error: insErr } = await supabase
     .from("presentation_sections")
@@ -911,6 +1114,8 @@ export async function materializePresentationSections(
   return {
     ok: true,
     inserted: inserted?.length ?? 0,
+    packet: { version: packetVersion, deck: buyerDeck ? "buyer_consultation" : "listing" },
+    ...(creativity ? { creativity } : {}),
     ...(render ? { render } : {}),
     ...(narration ? { narration } : {}),
     ...(meetingReel ? { meetingReel } : {}),
@@ -1163,6 +1368,14 @@ export interface DeliverResult {
   notReleasable:   number
   entitlementRefused: number
   stopUnreadable:  number
+  /** WAVE 159 (159D): parts held because they were built from an older packet (and rebuilt from the active one instead). */
+  staleRebuilt?:   number
+  /** WAVE 159 (159D): parts held because their deck stamp disagrees with the presentation's subject type (a seller part on a buyer
+   *  consultation, or the reverse) — never sent. */
+  wrongDeck?:      number
+  /** WAVE 159 (159D, resume item 3): due parts that fell outside the tenant's send window in the seller's zone — moved to the moment
+   *  the window opens (never sent at night, never dropped). */
+  heldQuietHours?: number
   error?:        string
 }
 
@@ -1174,6 +1387,148 @@ export interface DeliverResult {
  * whole timetable exists to land before the appointment.
  */
 const REEL_WAIT_HOURS = 3
+
+// ── WAVE 159 (lane 159D): THE ACTIVE PACKET and the rebuild of a part built from an older one ────────────────────────────────
+// Directive pre-send checks: "same exact active presentation version", "corrected answer re-render", "no stale links". Measured at
+// a695bfb14: a part was rendered once at materialize and sent days later from whatever it held — a rebuilt deck or a seller's
+// corrected answer never reached the parts still waiting, and a chapter reel recorded from the old deck rode out anyway.
+type ActivePacket = { ok: true; version: string; deck: "buyer_consultation" | "listing" } | { ok: false; reason: string }
+
+/** The ACTIVE packet version of a presentation, tenant-pinned: the deck as stored now and the seller's answers now. A refused read is
+ *  never "unchanged" — the caller holds the part (fail closed). Exported for the box kit (box-kit-pieces.ts): the printed QR's
+ *  version and the link reader's "current" are this one number, so a corrected answer makes an old printed code stale. */
+export async function readActivePacket(supabase: ReturnType<typeof createServiceClient>, presentationId: string, brokerageId: string): Promise<ActivePacket> {
+  const { data: p, error } = await supabase.from("listing_presentations").select("id, brokerage_id, contact_id, slide_deck, presentation_type").eq("id", presentationId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (error) return { ok: false, reason: `the presentation could not be read (${error.message})` }
+  if (!p) return { ok: false, reason: "the presentation is not in this workspace" }
+  const { isBuyerConsultationType } = await import("./presell-policy")
+  const buyer = isBuyerConsultationType((p as { presentation_type?: string | null }).presentation_type)
+  let answers: unknown = null
+  if (!buyer && (p as { contact_id?: string | null }).contact_id) {
+    const { readSellerIntakeFacts } = await import("@/lib/cma/seller-upgrades")
+    const f = await readSellerIntakeFacts({ brokerageId, contactId: (p as { contact_id: string }).contact_id }, supabase)
+    const refused = f.unreadable.filter((u) => u.startsWith("seller intake"))
+    if (refused.length) return { ok: false, reason: `the seller's answers could not be read (${refused.join("; ")})` }
+    answers = f.answers
+  }
+  return { ok: true, version: presentationPacketVersion({ presentationType: buyer ? "buyer_consultation" : ((p as { presentation_type?: string | null }).presentation_type ?? null), slideDeck: (p as { slide_deck?: unknown }).slide_deck ?? null, intakeAnswers: answers }), deck: buyer ? "buyer_consultation" : "listing" }
+}
+
+type DuplicateSeries = { kind: "unique" } | { kind: "duplicate"; reason: string } | { kind: "unreadable"; reason: string }
+
+/** Another RELEASED presentation of the same deck kind for the same appointment that has already delivered a part? Tenant-pinned;
+ *  a refused read holds (fail closed). The DB key that will make this structural is the OWNER SQL PACKET m1354. */
+async function readDuplicateSeries(supabase: ReturnType<typeof createServiceClient>, s: DueSectionRow, appointmentId: string): Promise<DuplicateSeries> {
+  const { data: mine, error: mErr } = await supabase.from("listing_presentations").select("id, presentation_type").eq("id", s.presentation_id).eq("brokerage_id", s.brokerage_id).maybeSingle()
+  if (mErr) return { kind: "unreadable", reason: mErr.message }
+  const { data: others, error } = await supabase.from("listing_presentations").select("id, presentation_type, delivery_approved_at").eq("brokerage_id", s.brokerage_id).eq("appointment_id", appointmentId).neq("id", s.presentation_id).not("delivery_approved_at", "is", null)
+  if (error) return { kind: "unreadable", reason: error.message }
+  const { isBuyerConsultationType } = await import("./presell-policy")
+  const myBuyer = isBuyerConsultationType((mine as { presentation_type?: string | null } | null)?.presentation_type)
+  const same = ((others ?? []) as Array<{ id: string; presentation_type: string | null }>).filter((o) => isBuyerConsultationType(o.presentation_type) === myBuyer).map((o) => o.id)
+  if (!same.length) return { kind: "unique" }
+  const { data: sent, error: sErr } = await supabase.from("presentation_sections").select("id, presentation_id").eq("brokerage_id", s.brokerage_id).in("presentation_id", same).not("delivered_at", "is", null).limit(1)
+  if (sErr) return { kind: "unreadable", reason: sErr.message }
+  return (sent ?? []).length ? { kind: "duplicate", reason: "another released series for this same appointment has already started — one series per appointment" } : { kind: "unique" }
+}
+
+export interface RebuildStaleResult { ok: boolean; rebuilt: number; chapterLinksDropped: number; released: number; activeVersion: string | null; error?: string; render?: RenderSectionsResult; productionError?: string }
+
+/** The notification an agent gets when parts waiting to go out were rebuilt from a newer packet (a corrected answer, a rebuilt deck). */
+export const PRESELL_REBUILT_NOTIFICATION_TYPE = "prelisting_presell_rebuilt"
+
+/**
+ * WAVE 159 (159D): REBUILD THE PARTS THAT HAVE NOT GONE OUT from the ACTIVE packet. Each unsent part stamped with another version
+ * gets the new stamp, the seller-prep items recomputed from the seller's answers as they stand now, its render link cleared (the
+ * old render is never sent — no stale link), and a chapter reel recorded from the older packet unlinked (kept on the row as
+ * `chapter_video_superseded`, said to the agent — never silently dropped). Then the deck's own producer renders every part that has
+ * no render (idempotent). A part already sent is never touched. Tenant-pinned on every read and write; counted updates.
+ * Callers: deliverDueSections (a stale part comes due) and the booking chain after a corrected answer.
+ */
+export async function rebuildStaleSections(presentationId: string, client?: ReturnType<typeof createServiceClient>, opts: { now?: Date } = {}): Promise<RebuildStaleResult> {
+  const supabase = client ?? createServiceClient()
+  const now = opts.now ?? new Date()
+  const none = (error: string): RebuildStaleResult => ({ ok: false, rebuilt: 0, chapterLinksDropped: 0, released: 0, activeVersion: null, error })
+  const { data: pres, error } = await supabase.from("listing_presentations").select("id, brokerage_id, contact_id, agent_user_id, property_address, appointment_at").eq("id", presentationId).maybeSingle()
+  if (error || !pres?.brokerage_id) return none(error?.message ?? "presentation not found")
+  const brokerageId = pres.brokerage_id as string
+  const active = await readActivePacket(supabase, presentationId, brokerageId)
+  if (!active.ok) return none(active.reason)
+  const { data: rows, error: rErr } = await supabase.from("presentation_sections").select("id, status, section_key, title, body, delivered_at").eq("presentation_id", presentationId).eq("brokerage_id", brokerageId).in("status", ["scheduled", "pending"])
+  if (rErr) return none(`the waiting parts could not be read (${rErr.message})`)
+  let prep: { basis: string; items: Array<{ title: string; why: string; basis: string }> } | null = null
+  let facts: import("@/lib/cma/seller-upgrades").SellerIntakeFacts | null = null
+  if (active.deck === "listing" && pres.contact_id) {
+    const { readSellerIntakeFacts, sellerPrepRecommendations } = await import("@/lib/cma/seller-upgrades")
+    facts = await readSellerIntakeFacts({ brokerageId, contactId: pres.contact_id as string }, supabase)
+    const plan = sellerPrepRecommendations(facts, { now })
+    prep = { basis: plan.basis, items: plan.items.slice(0, 8).map((it) => ({ title: redactPriceAmounts(it.title), why: redactPriceAmounts(it.why), basis: redactPriceAmounts(it.basis) })) }
+  }
+  let rebuilt = 0, dropped = 0
+  const titles: string[] = []
+  type WaitingRow = { id: string; status: string; section_key: string; title: string | null; body: Record<string, unknown> | null; delivered_at: string | null }
+  const bodies = new Map<string, Record<string, unknown>>()
+  for (const r of (rows ?? []) as WaitingRow[]) {
+    if (sectionWasSent(r)) continue
+    const body = { ...(r.body ?? {}) } as Record<string, unknown>
+    const packet = (body.packet && typeof body.packet === "object" ? body.packet : {}) as Record<string, unknown>
+    if (packet.version === active.version) continue
+    body.packet = { ...packet, version: active.version, deck: active.deck, rebuilt_at: now.toISOString(), rebuilt_from: typeof packet.version === "string" ? packet.version : null }
+    if (prep && "seller_prep" in body) body.seller_prep = prep
+    if (body.chapter_video) { body.chapter_video_superseded = { ...(body.chapter_video as Record<string, unknown>), reason: "recorded from an earlier version of the plan" }; delete body.chapter_video; dropped++ }
+    const { data: up, error: uErr } = await supabase.from("presentation_sections").update({ body, render_id: null }).eq("id", r.id).eq("brokerage_id", brokerageId).eq("status", r.status).select("id")
+    if (uErr) { console.error(`[section-drip] part ${r.id} could not be rebuilt (${uErr.message}) — it stays held`); continue }
+    if (Array.isArray(up) && up.length === 1) { rebuilt++; titles.push(r.title ?? r.section_key); bodies.set(r.id, body) }
+  }
+  // THE HELD PARTS COME BACK when the seller's answers now carry three different, evidenced insights (the creativity gate passes):
+  // the hold is lifted and the outstanding parts are re-planned onto the remaining runway by the ONE re-planner. Never before.
+  let released = 0
+  const held = ((rows ?? []) as WaitingRow[]).filter((r) => !sectionWasSent(r) && sectionPlanState(bodies.get(r.id) ?? r.body) === HELD_NEEDS_SELLER_FACTS)
+  if (facts && held.length) {
+    const { arbitrateSellerInsights } = await import("@/lib/cma/seller-upgrades")
+    let mk: Awaited<ReturnType<typeof import("./section-render").premeetingMarketFacts>> = null
+    try { mk = await (await import("./section-render")).premeetingMarketFacts(presentationId, supabase) } catch (e) { console.error(`[section-drip] market facts unreadable for ${presentationId} (${e instanceof Error ? e.message : String(e)})`) }
+    const verdict = arbitrateSellerInsights(facts, { now, market: mk ? { comparableCount: mk.comparableCount, medianDaysOnMarket: mk.medianDaysOnMarket, source: mk.attribution || "recorded sales in the agent's market analysis" } : null })
+    if (verdict.verdict === "full") {
+      for (const r of held) {
+        const { plan: _hold, ...rest } = (bodies.get(r.id) ?? r.body ?? {}) as Record<string, unknown>
+        const { data: up, error: uErr } = await supabase.from("presentation_sections").update({ body: rest, render_id: null }).eq("id", r.id).eq("brokerage_id", brokerageId).eq("status", "pending").select("id")
+        if (uErr) { console.error(`[section-drip] held part ${r.id} could not be released (${uErr.message}) — it stays held`); continue }
+        if (Array.isArray(up) && up.length === 1) { released++; titles.push(r.title ?? r.section_key) }
+      }
+      if (released > 0) {
+        if (pres.appointment_at) {
+          const rp = await replanOutstandingSections(presentationId, String(pres.appointment_at), supabase, { now })
+          if (!rp.ok) console.error(`[section-drip] the released parts of ${presentationId} were not re-planned: ${rp.error}`)
+        } else {
+          const { error: sErr } = await supabase.from("presentation_sections").update({ status: "scheduled", scheduled_for: now.toISOString() }).eq("presentation_id", presentationId).eq("brokerage_id", brokerageId).eq("status", "pending").in("id", held.map((h) => h.id))
+          if (sErr) console.error(`[section-drip] the released parts of ${presentationId} were not scheduled: ${sErr.message}`)
+        }
+      }
+    }
+  }
+  let render: RenderSectionsResult | undefined
+  let productionError: string | undefined
+  if (rebuilt > 0 || released > 0) {
+    try {
+      if (active.deck === "buyer_consultation") await (await import("@/lib/buyer-consultation/consultation-render")).renderBuyerConsultationSlides(presentationId, supabase)
+      else {
+        render = await (await import("./section-render")).renderSectionsForPresentation(presentationId, supabase)
+        await (await import("./section-narration-orchestrator")).narratePresentationSections(presentationId, supabase)
+      }
+    } catch (e) { productionError = e instanceof Error ? e.message : String(e) }
+    if (pres.agent_user_id) {
+      const { error: nErr } = await supabase.from("notifications").insert({
+        brokerage_id: brokerageId, user_id: pres.agent_user_id, contact_id: pres.contact_id ?? null, type: PRESELL_REBUILT_NOTIFICATION_TYPE,
+        title: `${rebuilt} pre-meeting part${rebuilt === 1 ? " was" : "s were"} rebuilt from the latest answers`,
+        body: `The seller's answers or the presentation changed, so ${Array.from(new Set(titles)).join(", ")} will go out from the current version — never the old one.${released ? ` ${released} part${released === 1 ? "" : "s"} held for the seller's answers ${released === 1 ? "is" : "are"} now back on the plan.` : ""}${dropped ? ` ${dropped} avatar clip${dropped === 1 ? " was" : "s were"} recorded from the earlier version and will not be sent; record ${dropped === 1 ? "it" : "them"} again to send ${dropped === 1 ? "it" : "them"}.` : ""}${productionError ? ` The new versions could not be rendered yet (${productionError}); the parts go out as cards until they are.` : ""}`,
+        entity_type: "listing_presentation", entity_id: presentationId, priority: dropped ? "high" : "medium", channel: "in_app",
+      })
+      if (nErr) console.error(`[section-drip] the agent was not told about the rebuild of ${presentationId}: ${nErr.message}`)
+    }
+  }
+  return { ok: true, rebuilt, chapterLinksDropped: dropped, released, activeVersion: active.version, ...(render ? { render } : {}), ...(productionError ? { productionError } : {}) }
+}
 
 interface DueSectionRow {
   id:              string
@@ -1245,7 +1600,13 @@ export async function deliverDueSections(
     delivered: 0, considered: 0, portalPosted: 0, emailsSent: 0, emailsFailed: 0,
     waitingOnReel: 0, heldByArbiter: 0, lastDeliveredAt: null, stalledPresentations: 0,
     heldForApproval: 0, alternates: 0, withdrawn: 0, heldForAgent: 0, notReleasable: 0, entitlementRefused: 0, stopUnreadable: 0,
+    staleRebuilt: 0, wrongDeck: 0, heldQuietHours: 0,
   }
+  const zoneByPresentation = new Map<string, Awaited<ReturnType<typeof readSellerZone>>>()
+  const windowByBrokerage = new Map<string, { startHour: number; endHour: number }>()
+  const activePacketByPresentation = new Map<string, ActivePacket>()
+  const rebuiltPresentations = new Set<string>()
+  const duplicateByPresentation = new Map<string, DuplicateSeries>()
 
   // GATE 2: a section is delivered only after a human RELEASED its presentation
   // (listing_presentations.delivery_approved_at). An inner join + not-null filter
@@ -1330,6 +1691,36 @@ export async function deliverDueSections(
     const planState = sectionPlanState(s.body)
     if (planState !== null && planState !== "scheduled") { result.notReleasable++; continue }
 
+    // THE SAME EXACT ACTIVE PACKET (wave 159, 159D). A part stamped at materialize is compared with the presentation's ACTIVE packet
+    // (deck as stored now + the seller's answers now). A different deck kind never goes (a seller part on a buyer consultation); an
+    // older version is rebuilt from the active one — never sent — and goes on a later tick from the new render. A refused read holds
+    // the part (fail closed). A part with no stamp predates wave 159 and is judged by the checks it always had (said in the guard).
+    // ONE SERIES PER APPOINTMENT (wave 159, 159D — "one reel per section and appointment"). Until the owner applies the unique key
+    // (supabase/migrations/m1354, OWNER SQL PACKET), the sender enforces it: when ANOTHER released presentation of the same deck
+    // kind for the same appointment has already delivered parts, this one's parts never go (counted as not releasable, said).
+    if (pj?.appointment_id) {
+      if (!duplicateByPresentation.has(s.presentation_id)) duplicateByPresentation.set(s.presentation_id, await readDuplicateSeries(supabase, s, pj.appointment_id))
+      const dup = duplicateByPresentation.get(s.presentation_id)!
+      if (dup.kind === "unreadable") { result.stopUnreadable++; continue }
+      if (dup.kind === "duplicate") { console.error(`[section-drip] section ${s.id} held — ${dup.reason}`); result.notReleasable++; continue }
+    }
+    const stamp = (s.body as Record<string, any> | null)?.packet
+    if (stamp && typeof stamp === "object" && typeof stamp.version === "string") {
+      if (!activePacketByPresentation.has(s.presentation_id)) activePacketByPresentation.set(s.presentation_id, await readActivePacket(supabase, s.presentation_id, s.brokerage_id))
+      const active = activePacketByPresentation.get(s.presentation_id)!
+      if (!active.ok) { console.error(`[section-drip] section ${s.id} held — ${active.reason}`); result.stopUnreadable++; continue }
+      if (stamp.deck !== active.deck) { console.error(`[section-drip] section ${s.id} belongs to a ${stamp.deck === "buyer_consultation" ? "buyer consultation" : "listing"} deck but its presentation is a ${active.deck === "buyer_consultation" ? "buyer consultation" : "listing presentation"} — never sent`); result.wrongDeck = (result.wrongDeck ?? 0) + 1; continue }
+      if (stamp.version !== active.version) {
+        if (!rebuiltPresentations.has(s.presentation_id)) {
+          rebuiltPresentations.add(s.presentation_id)
+          const rb = await rebuildStaleSections(s.presentation_id, supabase, { now })
+          if (!rb.ok) console.error(`[section-drip] presentation ${s.presentation_id} — parts from an older version are held and could not be rebuilt: ${rb.error}`)
+        }
+        result.staleRebuilt = (result.staleRebuilt ?? 0) + 1
+        continue
+      }
+    }
+
     if (!presCache.has(s.presentation_id)) presCache.set(s.presentation_id, await loadPresentationContext(s.presentation_id, supabase))
     const ctx0 = presCache.get(s.presentation_id) ?? null
 
@@ -1368,6 +1759,28 @@ export async function deliverDueSections(
     if (!policyByBrokerage.has(s.brokerage_id)) policyByBrokerage.set(s.brokerage_id, (await loadPresellPolicy(supabase, s.brokerage_id)).policy)
     const policy = policyByBrokerage.get(s.brokerage_id)!
     if (!reviewedByPresentation.has(s.presentation_id)) reviewedByPresentation.set(s.presentation_id, await readReviewedLikenessRenders(supabase, s))
+
+    // QUIET HOURS (wave 159, 159D — resume item 3). The tenant's send window, in the seller's own zone. Closed → the part's row
+    // moves to the moment it opens (counted, never sent at night, never dropped). A refused zone read holds (fail closed). No zone
+    // on file → not checked, and the receipt says so rather than claiming a window it could not read.
+    if (!zoneByPresentation.has(s.presentation_id)) zoneByPresentation.set(s.presentation_id, await readSellerZone(supabase, s, pj?.appointment_id ?? null))
+    const zone = zoneByPresentation.get(s.presentation_id)!
+    if (zone.kind === "unreadable") { console.error(`[section-drip] section ${s.id} held — ${zone.reason}`); result.stopUnreadable++; continue }
+    let sendWindow: Record<string, unknown> = { checked: false, reason: "the seller's time zone is not on file (contact or booking) — the send window could not be read in it" }
+    if (zone.kind === "zone") {
+      if (!windowByBrokerage.has(s.brokerage_id)) windowByBrokerage.set(s.brokerage_id, (await (await import("@/lib/ai-isa/followup-policy")).loadFollowupPolicy(supabase as never, s.brokerage_id)).policy.guardrails.quietHours)
+      const win = windowByBrokerage.get(s.brokerage_id)!
+      const v = sendWindowVerdict(now, zone.zone, win)
+      if (v.open === false) {
+        const { data: moved, error: mvErr } = await supabase.from("presentation_sections").update({ scheduled_for: v.opensAt }).eq("id", s.id).eq("status", "scheduled").select("id")
+        if (mvErr || !Array.isArray(moved) || moved.length !== 1) console.error(`[section-drip] section ${s.id} is outside the send window but its new time did not land (${mvErr?.message ?? "matched no row"}) — it stays due and waits for the window`)
+        result.heldQuietHours = (result.heldQuietHours ?? 0) + 1
+        continue
+      }
+      sendWindow = v.open === true
+        ? { checked: true, zone: zone.zone, zone_source: zone.source, start_hour: win.startHour, end_hour: win.endHour, local_hour: Math.floor(v.localHour) }
+        : { checked: false, reason: v.reason }
+    }
 
     // ── WHAT RIDES THIS TOUCH (W157-46 / W157-53 / F7 / F8) ────────────────────────────────────────────────────────────────
     // Each candidate video (the chapter reel, the section's own card) is resolved by THE resolver (resolvePlayableVideo — sent
@@ -1433,7 +1846,7 @@ export async function deliverDueSections(
     if (!wantsEmail) continue
 
     // ── EMAIL ───────────────────────────────────────────────────────────────
-    let outcome: { ok: boolean; to?: string | null; messageId?: string | null; error?: string; reel?: string }
+    let outcome: { ok: boolean; to?: string | null; messageId?: string | null; error?: string; reel?: string; transcript?: TranscriptReceipt; portalUrl?: string | null }
     if (!s.contact_id) {
       outcome = { ok: false, error: "section has no contact_id — nobody to email" }
     } else {
@@ -1450,6 +1863,11 @@ export async function deliverDueSections(
     const wentWithAlternate = video?.decision.action === "send_alternate"
     if (outcome.ok && wentWithAlternate) result.alternates++
 
+    // THE NEXT TRIGGER (wave 159, 159D — "every send has durable per-section receipt and next trigger"): read back what this
+    // presentation still has waiting, so the receipt names the next part and when it is planned, or says this was the LAST part
+    // before the appointment (a terminal outcome), or that the remaining parts are held. A refused read is said, never "none".
+    const nextTrigger = await readNextTrigger(supabase, s, appointmentAt)
+
     // Record the outcome ON THE ROW. The row is already 'delivered' (see the
     // header) — without this, a failed touch would be indistinguishable from a
     // successful one forever. The `video` block says what rode the touch, and a
@@ -1465,6 +1883,13 @@ export async function deliverDueSections(
             to:           outcome.to ?? null,
             message_id:   outcome.messageId ?? null,
             error:        outcome.ok ? null : (outcome.error ?? "unknown"),
+            // WAVE 159 (159D): the packet version this part was sent from, the page its button opened, the transcript, what comes next.
+            packet_version: typeof (s.body as Record<string, any> | null)?.packet?.version === "string" ? (s.body as Record<string, any>).packet.version : null,
+            portal_url:   outcome.ok ? (outcome.portalUrl ?? null) : null,
+            transcript:   outcome.ok ? (outcome.transcript ?? { included: false, reason: "no video rode this touch" }) : null,
+            next_trigger: nextTrigger,
+            // WAVE 159 (159D, resume item 3): the send window this part went in, in the seller's zone (or why it was not read).
+            send_window:  sendWindow,
             reel:         outcome.reel ?? (reel.state === "ready" ? reel.source : "none"),
             video: video ? {
               state:          !outcome.ok ? "not_sent" : video.decision.action === "send_reel" ? "reel_sent" : "alternate_sent",
@@ -1855,6 +2280,55 @@ async function readDripStall(
   return { lastDeliveredAt, stalledPresentations }
 }
 
+// ── WAVE 159 (lane 159D): the receipt's transcript and next trigger ───────────────────────────────────────────────────────────
+
+/** What the receipt says about the words of the video that rode a touch. */
+export interface TranscriptReceipt { included: boolean; reason: string | null; captions: boolean | null; source: "chapter_script" | "narration_script" | "caption_script" | null }
+
+/**
+ * The words of the video riding this touch, read tenant-pinned from where its producer stored them: a chapter reel's script
+ * (ai_video_projects.script_content, with its captions flag) or a section render's narration (remotion_composition_renders
+ * input_props.narrationScript, else the caption script it burns in). Null text = none could be read, with the reason.
+ */
+async function readTouchTranscript(supabase: ReturnType<typeof createServiceClient>, s: DueSectionRow, reel: SectionReel): Promise<{ text: string | null; receipt: TranscriptReceipt }> {
+  const miss = (reason: string): { text: null; receipt: TranscriptReceipt } => ({ text: null, receipt: { included: false, reason, captions: null, source: null } })
+  if (reel.state !== "ready") return miss("no video rode this touch")
+  if (reel.source === "ai_video_project") {
+    const link = readChapterVideoLink(s.body)
+    if (!link) return miss("the chapter reel's record is not linked on the part")
+    const { data, error } = await supabase.from("ai_video_projects").select("script_content, captions_enabled").eq("id", link.ai_video_project_id).eq("brokerage_id", s.brokerage_id).maybeSingle()
+    if (error) return miss(`the chapter script could not be read (${error.message})`)
+    const text = typeof (data as { script_content?: unknown } | null)?.script_content === "string" ? String((data as { script_content: string }).script_content) : null
+    if (!text?.trim()) return miss("the chapter reel has no stored script")
+    return { text, receipt: { included: true, reason: null, captions: (data as { captions_enabled?: boolean | null }).captions_enabled ?? null, source: "chapter_script" } }
+  }
+  if (!s.render_id) return miss("the part's render is not linked")
+  const { data, error } = await supabase.from("remotion_composition_renders").select("input_props").eq("id", s.render_id).eq("brokerage_id", s.brokerage_id).maybeSingle()
+  if (error) return miss(`the narration could not be read (${error.message})`)
+  const props = ((data as { input_props?: Record<string, unknown> | null } | null)?.input_props ?? {}) as Record<string, unknown>
+  const narration = typeof props.narrationScript === "string" && props.narrationScript.trim() ? props.narrationScript : null
+  const caption = typeof props.captionScript === "string" && props.captionScript.trim() ? props.captionScript : null
+  if (!narration && !caption) return miss("the render has no narration or caption script")
+  return { text: (narration ?? caption)!, receipt: { included: true, reason: null, captions: Array.isArray(props.captionsCues) ? (props.captionsCues as unknown[]).length > 0 : caption !== null, source: narration ? "narration_script" : "caption_script" } }
+}
+
+/** What the receipt names as the presentation's next step after this part. */
+export type NextTrigger =
+  | { kind: "next_part"; section_key: string; title: string | null; scheduled_for: string | null }
+  | { kind: "terminal"; outcome: "last_part_before_appointment" | "last_part_no_appointment"; appointment_at: string | null }
+  | { kind: "held_parts"; held: number; reason: string }
+  | { kind: "unknown"; reason: string }
+
+async function readNextTrigger(supabase: ReturnType<typeof createServiceClient>, s: DueSectionRow, appointmentAt: string | null): Promise<NextTrigger> {
+  const { data, error } = await supabase.from("presentation_sections").select("id, section_key, title, status, scheduled_for, section_order").eq("presentation_id", s.presentation_id).eq("brokerage_id", s.brokerage_id).in("status", ["scheduled", "pending"]).order("scheduled_for", { ascending: true })
+  if (error) return { kind: "unknown", reason: `the waiting parts could not be read (${error.message})` }
+  const waiting = ((data ?? []) as Array<{ id: string; section_key: string; title: string | null; status: string; scheduled_for: string | null }>).filter((r) => r.id !== s.id)
+  const next = waiting.find((r) => r.status === "scheduled")
+  if (next) return { kind: "next_part", section_key: next.section_key, title: next.title, scheduled_for: next.scheduled_for }
+  if (waiting.length) return { kind: "held_parts", held: waiting.length, reason: "the remaining parts are kept on the plan but not scheduled (no runway, a stale version or a person holding them)" }
+  return { kind: "terminal", outcome: appointmentAt ? "last_part_before_appointment" : "last_part_no_appointment", appointment_at: appointmentAt }
+}
+
 /** Resolve everything a section email needs from its presentation, once per presentation. */
 async function loadPresentationContext(
   presentationId: string,
@@ -1910,7 +2384,7 @@ async function sendSectionEmail(
   ctx: PresentationContext,
   reel: SectionReel,
   supabase: ReturnType<typeof createServiceClient>,
-): Promise<{ ok: boolean; to?: string | null; messageId?: string | null; error?: string; reel?: string }> {
+): Promise<{ ok: boolean; to?: string | null; messageId?: string | null; error?: string; reel?: string; transcript?: TranscriptReceipt; portalUrl?: string | null }> {
   if (!s.contact_id) return { ok: false, error: "section has no contact_id" }
 
   const { data: contact, error: cErr } = await supabase
@@ -1923,12 +2397,17 @@ async function sendSectionEmail(
   if (!appUrl) {
     return { ok: false, to, error: "NEXT_PUBLIC_APP_URL is not configured — refusing to email a portal link that resolves nowhere" }
   }
-  const isBuyerDeck = ctx.presentationType === "buyer_consultation"
+  const { isBuyerConsultationType, sellerDigitalPacketUrl } = await import("./presell-policy")
+  const isBuyerDeck = isBuyerConsultationType(ctx.presentationType)
   // A buyer deck's "plan" lives on the buyer's own journey portal, not the
-  // seller's listing-plan page.
+  // seller's listing-plan page. The seller's button opens THE seller packet — the same address the printed QR and the box kit's QR
+  // resolve to (presell-policy sellerDigitalPacketUrl, wave 159).
   const portalUrl = isBuyerDeck
     ? `${appUrl.replace(/\/$/, "")}/portal/${s.contact_id}/journey`
-    : `${appUrl.replace(/\/$/, "")}/portal/listing-plan/${s.presentation_id}`
+    : sellerDigitalPacketUrl(appUrl, s.presentation_id)
+  if (!portalUrl) return { ok: false, to, error: "NEXT_PUBLIC_APP_URL is not a web address — refusing to email a plan link that resolves nowhere" }
+  // THE WORDS OF THE VIDEO (wave 159, 159D — acceptance 38): the transcript rides with the video; its absence is on the receipt.
+  const tr = await readTouchTranscript(supabase, s, reel)
 
   let bodyNote = typeof (s.body ?? {})["note"] === "string" ? String((s.body as Record<string, unknown>).note) : null
   // F14 (wave 157, lanes 157M.2 + 157M.3): the seller's MARKET touch states the SAME verified local facts in the SAME brand voice
@@ -1966,6 +2445,7 @@ async function sendSectionEmail(
       note:            bodyNote,
       presentationType: ctx.presentationType,
       sellerPrep:      readSellerPrepBody(s.body),
+      transcript:      tr.text,
     })
   } catch (e) {
     // The composer REFUSED (a price amount survived redaction). Recorded on the
@@ -2021,6 +2501,8 @@ async function sendSectionEmail(
       messageId: res.messageId ?? null,
       error:     res.success ? undefined : (res.error ?? `refused by ${res.providerKey}`),
       reel:      reel.state === "ready" ? reel.source : "none",
+      transcript: tr.receipt.included && !email.text.includes("The words of this video") ? { ...tr.receipt, included: false, reason: "the script was too short to print" } : tr.receipt,
+      portalUrl,
     }
   } catch (e) {
     return { ok: false, to, error: (e as Error).message, reel: reel.state === "ready" ? reel.source : "none" }

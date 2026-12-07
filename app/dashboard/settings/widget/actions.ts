@@ -111,15 +111,37 @@ export async function saveAIIdentity({
 
   const service = createServiceClient()
 
+  // WAVE 159 (lane 159A4): THE ROSTER IS A ROLE, NOT A REACH. A team lead (or another office's broker) rewrote the assistant
+  // persona that speaks for ANOTHER team's agent, and set the brokerage's own. The admin arm now asks the ONE list scope
+  // (lib/auth/agent-work-oversight.ts) with write reach: the brokerage's assistant needs the tenant-wide scope; an agent's
+  // needs that agent inside the caller's teams or offices. The agent's own seat still sets their own. Before any write.
+  const adminReach = async (): Promise<{ ok: true; tenantWide: boolean; holds: (agentId: string) => boolean } | { ok: false; error: string }> => {
+    const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listed = await resolveAgentWorkListScope(service, { userId: caller.userId, brokerageId, userType: caller.userType })
+    if (!listed.ok) return { ok: false, error: listed.error }
+    if (!listed.scope.canWrite) return { ok: false, error: "Your seat can review assistants but cannot change them." }
+    const scope = listed.scope
+    return { ok: true, tenantWide: scope.kind === "tenant", holds: (id) => agentWorkInListScope(scope, { agentId: id }) }
+  }
+
   if (!agentId) {
     if (!isAdmin) return { success: false, error: "Only a brokerage admin can set the brokerage's assistant." }
+    const reach = await adminReach()
+    if (!reach.ok) return { success: false, error: reach.error }
+    if (!reach.tenantWide) return { success: false, error: "Only an admin who oversees the whole brokerage can set the brokerage's assistant." }
   } else {
     const { data: agentRow, error: agentErr } = await service
       .from("agents").select("id, user_id").eq("id", agentId).eq("brokerage_id", brokerageId).maybeSingle()
     if (agentErr) return { success: false, error: `Could not verify the agent: ${agentErr.message}` }
     if (!agentRow) return { success: false, error: "Agent not found in your brokerage." }
-    if (!isAdmin && (agentRow as { user_id?: string | null }).user_id !== caller.userId) {
+    const isOwnAgent = (agentRow as { user_id?: string | null }).user_id === caller.userId
+    if (!isAdmin && !isOwnAgent) {
       return { success: false, error: "You can only set your own assistant." }
+    }
+    if (isAdmin && !isOwnAgent) {
+      const reach = await adminReach()
+      if (!reach.ok) return { success: false, error: reach.error }
+      if (!reach.tenantWide && !reach.holds(agentId)) return { success: false, error: "That agent is outside the teams or offices you oversee." }
     }
   }
 
@@ -140,12 +162,15 @@ export async function saveAIIdentity({
   let error
 
   if (identityId) {
-    // Update existing
+    // Update existing — pinned to the SCOPE just authorized (wave 159, 159A4): by id alone, any seat could name another
+    // agent's identity row and re-point it at their own scope, taking that agent's assistant away.
     const res = await service
       .from("ai_identity_profiles")
       .update(payload)
       .eq("id", identityId)
       .eq("brokerage_id", brokerageId)
+      .eq("scope_type", payload.scope_type)
+      .eq("scope_id", payload.scope_id)
       .select("id")
     error = res.error
     // §3: an UPDATE that matched nothing also resolves — count it.

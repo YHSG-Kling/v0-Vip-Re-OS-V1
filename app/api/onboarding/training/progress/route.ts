@@ -8,7 +8,8 @@
 import { NextRequest, NextResponse } from "next/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
-import { KernelEvent, processKernelEvent } from "@/lib/kernel"
+import { KernelEvent } from "@/lib/kernel/events"
+import { processKernelEvent } from "@/lib/kernel/notification-engine"
 
 // In-memory rate limiting (per-instance)
 // In production, use Redis via Upstash for distributed rate limiting

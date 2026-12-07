@@ -909,6 +909,11 @@ canary({
         src(6, T2, { actor: "apify/facebook-ads-scraper", input: adsInput, rights: "public_read_reworded", max_run_usd: 1 }),
       ],
       content_topic_bank: [], competitor_brokerages: [], competitor_ads: [], agent_action_ledger: [], raw_scraped_leads: [], leads: [], contacts: [],
+      // WAVE 159 (lane 159G, acceptance 62): "authorized" now means what the ONE source-rights gate reads — a RECORDED Ad Library
+      // authorization in the tenant's settings (lib/intent/movement-signals.ts loadSourceAuthorizations), not the typed
+      // `rights` string alone. Fixture only; no assertion changed. The logged-out check is dated by the run's own clock because
+      // the route decides with `new Date()` (a proof older than 30 days reads as unknown).
+      brokerage_settings: [{ brokerage_id: T1, settings: { source_authorizations: [{ id: "w154-l7a-adlib", sourceKey: "meta_ad_library", scope: "facebook.com/ads/library", basis: "official_api_contract", reference: "canary specimen contract", visibility: "public_logged_out", visibilityCheckedAt: new Date().toISOString(), audienceLabel: "Meta Ad Library", recordedBy: { userId: "w154-admin", seat: "broker", via: "session" }, recordedAt: new Date().toISOString() }] } }],
     })
     const runs: Array<{ actor: string }> = []
     G.__W154.apify = async (a: { actor: string }) => { runs.push({ actor: a.actor }); return { ok: true, called: true, error: null, items: [

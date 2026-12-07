@@ -10,6 +10,7 @@ import { assignTierToListing } from "@/lib/listings/tier-assigner"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { resolveActingContext, READ_ONLY_ACTING_ERROR } from "@/lib/platform/acting-context"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
+import { toCanonicalRole } from "@/lib/security/types"
 import { archiveListing as archiveListingRecord, unarchiveListing as unarchiveListingRecord } from "@/lib/kernel/listing-archive"
 import { KernelEvent } from "@/lib/kernel/events"
 import { emitKernelEvent } from "@/lib/kernel/emit"
@@ -58,8 +59,8 @@ async function requireCaller(): Promise<
  * tenant and stopped there — ANY seat of the tenant (an agent on another agent's listing, a broker of another office, a vendor
  * seat) could read the seller's contact details, edit the price or archive the listing. The reach is now the ONE oversight rule
  * over the listing's agent (lib/auth/agent-work-oversight.ts: the listing's own agent; the team lead of their team; an office
- * admin of their office; the owner and the compliance officer tenant-wide), and a transaction coordinator works every listing of
- * the tenant as the deal desk lets them work every deal. Asked with the EFFECTIVE seat (a grant walks the account and never
+ * admin of their office; the owner and the compliance officer tenant-wide), and a transaction coordinator works the listings of
+ * the deals explicitly ASSIGNED to them (OC-5). Asked with the EFFECTIVE seat (a grant walks the account and never
  * exceeds it) BEFORE the door's own read or write. Fail closed; the refusal is English.
  */
 async function requireListingReach(auth: { userId: string; brokerageId: string; userType: string }, listingId: string): Promise<{ ok: true } | { ok: false; error: string }> {
@@ -67,7 +68,13 @@ async function requireListingReach(auth: { userId: string; brokerageId: string; 
   const { data: row, error } = await svc.from("listings").select("id, agent_id").eq("id", listingId).eq("brokerage_id", auth.brokerageId).maybeSingle()
   if (error) return { ok: false, error: "Could not verify this listing. Nothing was changed." }
   if (!row) return { ok: false, error: "Listing not found" }
-  if (auth.userType === "tc") return { ok: true }
+  // OC-5 (owner, wave 159 resume — REVERSED: this line used to let a coordinator work EVERY listing of the tenant): a coordinator
+  // works only the listings of the deals explicitly assigned to them, decided by the ONE assignment resolver. Fail closed.
+  if (toCanonicalRole(auth.userType) === "tc") {
+    const { assertAssignedWork } = await import("@/lib/auth/agent-work-oversight")
+    const assigned = await assertAssignedWork(svc, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }, { kind: "listing", id: listingId })
+    return assigned.ok ? { ok: true } : { ok: false, error: assigned.error }
+  }
   const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
   const reach = await assertOverseesAgentWork(svc, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }, { agentId: (row as { agent_id?: string | null }).agent_id ?? null }, "listing")
   return reach.ok ? { ok: true } : { ok: false, error: reach.error }
