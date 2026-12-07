@@ -472,33 +472,39 @@ async function main() {
   // ══ §I T55 — first-party tracking: QR scans ══════════════════════════════════════════════════════════════════════════════
   section("§I T55 — postcard QR scans reach their topic as distinct human visitors of the campaign's own tenant")
   {
+    // Driven ONLY through the scheduled door (aggregatePerformance); the distinct-visitor counter is module-private. The rule is
+    // proven by EQUALITY, never by a hardcoded score: the noisy world must score exactly like a clean world of the same 9
+    // visitors, and a clean world with MORE visitors must score differently (so the equality is not a flat, blind score).
     const TQ = id(), TQ2 = id(), DM = id(), QR = id()
-    const scans: Row[] = []
-    // traffic_class is the live CHECK's vocabulary (scripts/check-vocabularies.ts: bot / human_likely / repeat).
-    for (let i = 0; i < 9; i++) for (let k = 0; k <= i % 3; k++) scans.push({ id: id(), qr_code_id: QR, brokerage_id: B1, visitor_key: `v${i}`, traffic_class: k === 0 ? "human_likely" : "repeat" })
-    for (let i = 0; i < 50; i++) scans.push({ id: id(), qr_code_id: QR, brokerage_id: B1, visitor_key: `bot${i}`, traffic_class: "bot" })
-    for (let i = 0; i < 30; i++) scans.push({ id: id(), qr_code_id: QR, brokerage_id: B2, visitor_key: `x${i}`, traffic_class: "human_likely" })
-    for (let i = 0; i < 5; i++) scans.push({ id: id(), qr_code_id: QR, brokerage_id: B1, visitor_key: null, traffic_class: "human_likely" })
-    const w = world({
-      content_topic_uses: [
-        { id: id(), topic_id: TQ, asset_type: "direct_mail_postcard", asset_id: DM, brokerage_id: B1, used_at: iso(0) },
-        // ANOTHER tenant's use row naming B1's campaign (a forged / mis-filed claim) must earn that tenant's topic nothing.
-        { id: id(), topic_id: TQ2, asset_type: "direct_mail_postcard", asset_id: DM, brokerage_id: B2, used_at: iso(0) },
-      ],
-      direct_mail_campaigns: [{ id: DM, brokerage_id: B1, qr_code_id: QR }],
-      qr_scan_events: scans,
-      content_topic_bank: [{ id: TQ, brokerage_id: B1, topic_title: "Roof permits in Pace", performance_score: 0 }, { id: TQ2, brokerage_id: B2, topic_title: "Roof permits in Milton", performance_score: 0 }],
-    })
     const agg = await load("lib/content-intel/performance-aggregator.ts").catch(() => null)
-    const distinct = fn(agg, "distinctQrVisitorsByCampaign")
-    const m = distinct ? await quiet(() => distinct(w, [DM])) : null
-    check("T55 · the postcard's scans count as 9 DISTINCT human visitors: repeats once, bots / visitorless / other-tenant scans excluded", m instanceof Map && m.get(DM) === 9, m instanceof Map ? Object.fromEntries(m) : absent("distinctQrVisitorsByCampaign"))
-    const { threw } = await drive(async () => agg.aggregatePerformance())
-    const score = (w.tables.content_topic_bank as Row[]).find((r) => r.id === TQ)?.performance_score
-    check("T55 · the scheduled aggregator folds those visitors into the topic's performance score (it read no scan before)", !threw && typeof score === "number" && score > 0, { threw, score })
-    const score2 = (w.tables.content_topic_bank as Row[]).find((r) => r.id === TQ2)?.performance_score
-    check("T55 NEGATIVE · another tenant's use row naming the campaign earns its topic NOTHING (the positive control is the score above)", !threw && score2 === 0 && typeof score === "number" && score > 0, { score, score2 })
-    check("T55 · counts only: the aggregator wrote no visitor key anywhere (POSITIVE CONTROL: the same finder sees it in the scans read)", !JSON.stringify(w.writes).includes("\"v1\"") && JSON.stringify(w.tables.qr_scan_events).includes("\"v1\""))
+    // traffic_class is the live CHECK's vocabulary (scripts/check-vocabularies.ts: bot / human_likely / repeat).
+    const clean = (n: number) => Array.from({ length: n }, (_, i) => ({ id: id(), qr_code_id: QR, brokerage_id: B1, visitor_key: `v${i}`, traffic_class: "human_likely" }))
+    const noisy: Row[] = []
+    for (let i = 0; i < 9; i++) for (let k = 0; k <= i % 3; k++) noisy.push({ id: id(), qr_code_id: QR, brokerage_id: B1, visitor_key: `v${i}`, traffic_class: k === 0 ? "human_likely" : "repeat" })
+    for (let i = 0; i < 50; i++) noisy.push({ id: id(), qr_code_id: QR, brokerage_id: B1, visitor_key: `bot${i}`, traffic_class: "bot" })
+    for (let i = 0; i < 30; i++) noisy.push({ id: id(), qr_code_id: QR, brokerage_id: B2, visitor_key: `x${i}`, traffic_class: "human_likely" })
+    for (let i = 0; i < 5; i++) noisy.push({ id: id(), qr_code_id: QR, brokerage_id: B1, visitor_key: null, traffic_class: "human_likely" })
+    const run = async (scans: Row[]) => {
+      const w = world({
+        content_topic_uses: [
+          { id: id(), topic_id: TQ, asset_type: "direct_mail_postcard", asset_id: DM, brokerage_id: B1, used_at: iso(0) },
+          // ANOTHER tenant's use row naming B1's campaign (a forged / mis-filed claim) must earn that tenant's topic nothing.
+          { id: id(), topic_id: TQ2, asset_type: "direct_mail_postcard", asset_id: DM, brokerage_id: B2, used_at: iso(0) },
+        ],
+        direct_mail_campaigns: [{ id: DM, brokerage_id: B1, qr_code_id: QR }],
+        qr_scan_events: scans,
+        content_topic_bank: [{ id: TQ, brokerage_id: B1, topic_title: "Roof permits in Pace", performance_score: 0 }, { id: TQ2, brokerage_id: B2, topic_title: "Roof permits in Milton", performance_score: 0 }],
+      })
+      const { threw } = agg?.aggregatePerformance ? await drive(async () => agg.aggregatePerformance()) : { threw: absent("aggregatePerformance") }
+      const scoreOf = (t: string) => (w.tables.content_topic_bank as Row[]).find((r) => r.id === t)?.performance_score
+      return { w, threw, score: scoreOf(TQ), foreign: scoreOf(TQ2) }
+    }
+    const n = await run(noisy), c9 = await run(clean(9)), c40 = await run(clean(40))
+    check("T55 · the scheduled aggregator folds the postcard's QR visitors into the topic's performance score (it read no scan before)", !n.threw && typeof n.score === "number" && n.score > 0, { threw: n.threw, score: n.score })
+    check("T55 · repeats count once and bot, visitorless and other-tenant scans add NOTHING: the noisy postcard scores exactly like 9 clean visitors", !n.threw && !c9.threw && typeof n.score === "number" && n.score > 0 && n.score === c9.score, { noisy: n.score, clean9: c9.score })
+    check("T55 POSITIVE CONTROL · the score is not flat: 40 clean visitors score differently from 9", typeof c9.score === "number" && typeof c40.score === "number" && c40.score !== c9.score, { clean9: c9.score, clean40: c40.score })
+    check("T55 NEGATIVE · another tenant's use row naming the campaign earns its topic NOTHING (the positive control is the score above)", !n.threw && n.foreign === 0 && typeof n.score === "number" && n.score > 0, { score: n.score, foreign: n.foreign })
+    check("T55 · counts only: the aggregator wrote no visitor key anywhere (POSITIVE CONTROL: the same finder sees it in the scans read)", !JSON.stringify(n.w.writes).includes("\"v1\"") && JSON.stringify(n.w.tables.qr_scan_events).includes("\"v1\""))
   }
 
   // ══ §J T55 — the four "them first" treatments ════════════════════════════════════════════════════════════════════════════

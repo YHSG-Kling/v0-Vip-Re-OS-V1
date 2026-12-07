@@ -777,9 +777,10 @@ function scoreTopicFromMaps(
  * WAVE 159 (159G): direct_mail_campaigns.id → DISTINCT non-bot QR visitors on that piece's minted code, every scan pinned to the
  * campaign's own tenant (a scan row of another tenant on the same code id is not counted). `tenantOut` receives each campaign's
  * tenant so the scorer credits a topic only through a use row of that same tenant. A refused read is LOGGED and counts
- * nothing (the topic simply earns no QR points this run) — never an invented figure.
+ * nothing (the topic simply earns no QR points this run) — never an invented figure. Module-private: its one caller is
+ * aggregatePerformance above, and scripts/wave159-g-guard.ts §I proves it through that scheduled door.
  */
-export async function distinctQrVisitorsByCampaign(svc: { from: (t: string) => any }, campaignIds: readonly string[], tenantOut?: Map<string, string | null>): Promise<Map<string, number>> {
+async function distinctQrVisitorsByCampaign(svc: { from: (t: string) => any }, campaignIds: readonly string[], tenantOut?: Map<string, string | null>): Promise<Map<string, number>> {
   const out = new Map<string, number>()
   if (campaignIds.length === 0) return out
   const { data: camps, error: campErr } = await svc.from("direct_mail_campaigns").select("id, brokerage_id, qr_code_id").in("id", [...campaignIds])
