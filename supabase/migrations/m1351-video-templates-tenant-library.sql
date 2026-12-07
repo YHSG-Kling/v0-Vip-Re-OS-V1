@@ -1,6 +1,6 @@
 -- OWNER SQL PACKET — NOT APPLIED — Wave 159
 --
--- m1347 — A BROKERAGE CAN OWN ITS VIDEO TEMPLATES (lane 159A4, §7.2 "a global video_templates insert").
+-- m1351 — A BROKERAGE CAN OWN ITS VIDEO TEMPLATES (lane 159A4, §7.2 "a global video_templates insert").
 --
 -- public.video_templates has no tenant column: every row is in every tenant's template picker
 -- (app/actions/video-generation.ts getVideoTemplates; app/actions/listing-media.ts getVideoTemplates). Until wave 159 any
@@ -25,4 +25,4 @@ create index if not exists video_templates_brokerage_id_idx
   where brokerage_id is not null;
 
 comment on column public.video_templates.brokerage_id is
-  'NULL = the platform''s shared template library (every tenant reads it; only platform marketing writes it). A value = that brokerage''s own template (wave 159, m1347).';
+  'NULL = the platform''s shared template library (every tenant reads it; only platform marketing writes it). A value = that brokerage''s own template (wave 159, m1351).';
