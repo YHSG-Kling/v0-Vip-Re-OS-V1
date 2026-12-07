@@ -49,7 +49,7 @@ G.__B = {
   mem: null as MemClient | null, seat: null as string | null, refuse: null as string | null,
   model: 0, dispatch: 0, ledger: [] as string[], compliance: 0, acm: [] as unknown[][], rcm: [] as unknown[][], acmStub: true,
   structure: 0, isa: 0, lifecycle: 0, activation: 0, reopen: 0, reconfirm: 0, search: 0, upload: [] as Row[], storage: [] as string[],
-  heldItems: null as Row[] | null,
+  heldItems: null as Row[] | null, promo: 0, advance: 0, advanced: [] as unknown[], reads: [] as string[],
 }
 const B = G.__B
 /** The service client: the in-memory database, or the same client with ONE table refused (a refused read — CLAUDE.md §3). */
@@ -87,6 +87,9 @@ const BY_URL: Record<string, string> = {
   "lib/listings/listing-compliance-loop.ts": `export async function runListingComplianceLoop(){ return { ok: true } }`,
   "lib/buyer-search/search-engine.ts": `export async function searchPropertiesCore(p){ ${S}.search++; ${S}.searchTenant = p?.brokerageId ?? "absent"; return { success: false, error: "fixture: search reached" } }`,
   "lib/voice/elevenlabs-tts.ts": `export async function synthesizeSpeech(){ return { success: true, audioBuffer: Buffer.from("fixture-audio") } }`,
+  // A0B-23: the paid promo render behind cut_promo, and the stage engine behind kernel_resolve — counted, never run.
+  "lib/video/listing-promo-reactor.ts": `export async function dispatchListingPromoVideo(){ ${S}.promo++; return { ok: true, status: "queued" } }`,
+  "lib/transactions/stage-progression.ts": `export async function advanceStage(p){ ${S}.advance++; ${S}.advanced.push(p?.transactionId ?? null); return { success: true, newStage: p?.targetStage ?? null } }`,
   "lib/storage/buckets.ts": `export async function uploadBufferToBucket(p){ ${S}.upload.push({ bucket: p.bucket, path: p.path, signedTtlSeconds: p.signedTtlSeconds, public: p.public }); return { ok: true, url: "https://signed.example/storage/v1/object/sign/" + p.bucket + "/" + p.path + "?token=fixture" } }`,
 }
 const BY_SPEC: Record<string, string> = {
@@ -134,6 +137,7 @@ const EM_A1 = id("f", 1), EM_A2 = id("f", 2), EM_B1 = id("f", 3), NL_A2 = id("f"
 const L_A1 = id("4", 1), L_A2 = id("4", 2), L_B1 = id("4", 3), O_A1 = id("4", 11), O_A2 = id("4", 12), O_B1 = id("4", 13)
 const PLA_A1 = id("4", 21), PLA_A2 = id("4", 22), PLA_B1 = id("4", 23), TT_A1 = id("4", 31), TT_A2 = id("4", 32)
 const P_A1 = id("4", 41), P_A_NOC = id("4", 42), P_B1 = id("4", 43), GS_A = id("4", 51), GAP_A1 = id("4", 61)
+const SIG_A1 = id("4", 71), SIG_A2 = id("4", 72), SIG_B1 = id("4", 73), SEQ_A = id("4", 81), REC_A = id("4", 91)
 const SMTP_SECRET = "fixture-smtp-SECRET-7731", CRM_SECRET = "fixture-crm-SECRET-4402"
 const T0 = "2026-11-30T12:00:00.000Z"
 
@@ -243,6 +247,7 @@ function fresh(): MemClient {
   m.storage = { from: bucket, getBucket: async (b: string) => ({ data: { id: b, public: false }, error: null }) }
   B.mem = m; B.refuse = null; B.model = 0; B.dispatch = 0; B.ledger = []; B.compliance = 0; B.acm = []; B.rcm = []; B.acmStub = true
   B.structure = 0; B.isa = 0; B.lifecycle = 0; B.activation = 0; B.reopen = 0; B.reconfirm = 0; B.search = 0; B.upload = []; B.storage = []; B.heldItems = null
+  B.promo = 0; B.advance = 0; B.advanced = []; B.reads = []
   return m as MemClient
 }
 const T = (t: string): Row[] => ((B.mem as MemClient).tables[t] ?? []) as Row[]
@@ -605,6 +610,93 @@ async function main() {
     check("A0B-16j — the spoken equity report names the speaking seat (agentUserId: user.id) so its contact read is reach-judged", /voiceSendEquityReport\(\{\s*brokerageId,\s*agentUserId:\s*user\.id,/.test(route))
   }
 
+  // ═══ A0B-23 — the seven tool-call team-command rows 159A3 handed over (app/api/agent-assistant/tool-call/route.ts :729-737) ═══
+  section("A0B-23 · tool-call team commands — a NAME, an ADDRESS or a board is resolved only inside the speaker's tenant AND reach (lib/voice/team-commands.ts)")
+  {
+    const TC = await load("lib/voice/team-commands.ts")
+    check("team-commands loads (A0B-23)", !TC.__err, TC.__err)
+    // The client handed to the dispatcher COUNTS every table it is asked for, so "the dossier was never read" is a measurement.
+    const counting = () => { const base = B.db(); return new Proxy(base, { get: (t: any, k) => (k === "from" ? (tb: string) => { B.reads.push(tb); return t.from(tb) } : typeof t[k] === "function" ? t[k].bind(t) : t[k]) }) }
+    const cmd = (seat: string, name: string, params: Record<string, unknown>) => as(seat, () => TC.dispatchTeamCommand(name, params, { brokerageId: BA, agentUserId: seat }, counting()))
+    const DOSSIER = ["saved_properties", "tours", "showings", "ai_isa_calls", "marketing_campaign_touchpoints", "recruits"]
+    const dossierRead = () => B.reads.filter((t: string) => DOSSIER.includes(t))
+    const said = (x: { r: any }) => String(x.r?.spoken ?? "")
+    const seed = () => {
+      const t = (B.mem as MemClient).tables as Record<string, Row[]>
+      t.recruits = [{ id: REC_A, brokerage_id: BA, first_name: "Ann", last_name: "Recruit" }]
+      t.campaign_sequences = [{ id: SEQ_A, brokerage_id: BA, name: "Nurture", is_active: true, sequence_type: "nurture" }]
+      t.sequence_enrollments = []
+      for (const d of t.transactions) d.property_address = d.id === DA1 ? "1 Alder Way" : d.id === DA2 ? "2 Alder Way" : "9 Birch St"
+      for (const l of t.listings) l.city = l.brokerage_id === BA ? "Pace" : "Destin"
+      t.manager_signals = [
+        { id: SIG_A1, brokerage_id: BA, signal_type: "deadline_conflict_finding", status: "open", message: "m", payload: { transaction_id: DA1, deadline_type: "inspection", proposed_date: "2026-12-10", current_date: "2026-12-08" }, created_at: "2026-11-30T09:00:00.000Z" },
+        { id: SIG_A2, brokerage_id: BA, signal_type: "stage_advance_candidate", status: "open", message: "m", payload: { transaction_id: DA2, to_stage: "CLEAR_TO_CLOSE" }, created_at: "2026-11-30T10:00:00.000Z" },
+        { id: SIG_B1, brokerage_id: BB, signal_type: "stage_advance_candidate", status: "open", message: "m", payload: { transaction_id: DB1, to_stage: "CLEAR_TO_CLOSE" }, created_at: "2026-11-30T11:00:00.000Z" },
+      ]
+      t.transaction_deadlines = []; t.policy_decisions = []
+    }
+    const go = () => { fresh(); seed() }
+
+    // team_query (:729) — the whole dossier of a person found by name
+    go(); let x = await cmd(U_AGA1, "team_query", { person_query: "Bob" })
+    check("A0B-23a NEG (team_query, a colleague's client) — agent A1 asking about agent A2's client by name hears nothing about them: not named, no contact id, and NONE of the dossier tables is read",
+      !said(x).includes("Bob Client") && (x.r as any)?.data?.contactId == null && dossierRead().length === 0, { x: x.r ?? x.threw, dossier: dossierRead() })
+    go(); x = await cmd(U_BRKA1, "team_query", { person_query: "Bob" })
+    check("A0B-23b NEG (team_query, cross-office) — the office-1 broker asking about an office-2 client by name hears nothing about them", !said(x).includes("Bob Client") && (x.r as any)?.data?.contactId == null && dossierRead().length === 0, { x: x.r ?? x.threw, dossier: dossierRead() })
+    go(); x = await cmd(U_AGA1, "team_query", { person_query: "Ann" })
+    check("A0B-23c NEG (team_query, the talent pipeline) — an agent asking about their own client is NOT told a recruit shares the name (the recruits table is never read for an agent)",
+      (x.r as any)?.data?.contactId === C_A1 && !/recruit/i.test(said(x)) && !B.reads.includes("recruits"), { x: x.r ?? x.threw, reads: B.reads })
+    go(); const own = await cmd(U_AGA1, "team_query", { person_query: "Ann" }); const brk = await cmd(U_BRKA1, "team_query", { person_query: "Ann" })
+    go(); const owner = await cmd(U_OWNA, "team_query", { person_query: "Bob" }); const ownerAnn = await cmd(U_OWNA, "team_query", { person_query: "Ann" })
+    go(); const lead2 = await cmd(U_LEADA2, "team_query", { person_query: "Bob" }); const isa = await cmd(U_ISAA, "team_query", { person_query: "Dee" })
+    check("A0B-23d POS (team_query) — the agent's own client, the office-1 broker's office-1 client, the owner over an office-2 client (and the recruit line), team lead 2 over team 2's client, the lead desk over an unassigned lead",
+      (own.r as any)?.data?.contactId === C_A1 && said(own).includes("Ann Client") && (brk.r as any)?.data?.contactId === C_A1 && (owner.r as any)?.data?.contactId === C_A2
+        && /recruit/i.test(said(ownerAnn)) && (lead2.r as any)?.data?.contactId === C_A2 && (isa.r as any)?.data?.contactId === C_A_NONE,
+      { own: own.r ?? own.threw, brk: (brk.r as any)?.data?.contactId, owner: (owner.r as any)?.data?.contactId, ownerAnn: said(ownerAnn).slice(-160), lead2: (lead2.r as any)?.data?.contactId, isa: (isa.r as any)?.data?.contactId ?? isa.threw })
+
+    // voice_followup (:733) / start_marketing (:734) — a person found by NAME, then acted on
+    go(); x = await cmd(U_AGA1, "voice_followup", { person_query: "Bob", dictation: "Checking in" })
+    check("A0B-23e NEG (voice_followup by name) — a follow-up to a colleague's client named aloud: nothing proposed, nothing approved or sent, and the person's dossier is never read",
+      (x.r as any)?.ok === false && wrote("agent_client_messages") === 0 && B.acm.length === 0 && B.dispatch === 0 && dossierRead().length === 0, { x: x.r ?? x.threw, writes: wrote("agent_client_messages"), acm: B.acm.length, dossier: dossierRead() })
+    go(); x = await cmd(U_AGA1, "voice_followup", { person_query: "Ann", dictation: "Checking in" })
+    check("A0B-23f POS (voice_followup by name) — the agent's own client named aloud: the follow-up is proposed and approved as the agent (1 approval), with no dossier read", B.acm.length === 1 && dossierRead().length === 0, { x: x.r ?? x.threw, acm: B.acm.length, dossier: dossierRead() })
+    go(); x = await cmd(U_AGA1, "start_marketing", { person_query: "Bob" })
+    check("A0B-23g NEG (start_marketing by name) — a colleague's client named aloud is never enrolled (0 enrollment writes) and never read about", (x.r as any)?.ok === false && wrote("sequence_enrollments") === 0 && dossierRead().length === 0, { x: x.r ?? x.threw, writes: wrote("sequence_enrollments"), dossier: dossierRead() })
+    go(); x = await cmd(U_AGA1, "start_marketing", { person_query: "Ann" })
+    check("A0B-23h POS (start_marketing by name) — the agent's own client is enrolled once", wrote("sequence_enrollments") === 1 && T("sequence_enrollments")[0]?.contact_id === C_A1, { x: x.r ?? x.threw, enrollments: T("sequence_enrollments") })
+
+    // cut_promo (:735) — a listing found by ADDRESS, then a paid render
+    go(); x = await cmd(U_AGA1, "cut_promo", { address_query: "2 Alder Way" }); const brkPromo = await cmd(U_BRKA1, "cut_promo", { address_query: "2 Alder Way" }); const coPromo = await cmd(U_COA, "cut_promo", { address_query: "1 Alder Way" })
+    check("A0B-23i NEG (cut_promo) — agent A1 and the office-1 broker naming an office-2 agent's listing, and the compliance officer naming any listing, queue NO render (0 dispatches)",
+      (x.r as any)?.ok === false && (brkPromo.r as any)?.ok === false && (coPromo.r as any)?.ok === false && B.promo === 0, { a1: said(x), brk: said(brkPromo), co: said(coPromo), promo: B.promo })
+    go(); const ownPromo = await cmd(U_AGA1, "cut_promo", { address_query: "1 Alder Way" }); const ownerPromo = await cmd(U_OWNA, "cut_promo", { address_query: "2 Alder Way" })
+    check("A0B-23j POS (cut_promo) — the agent's own listing and the owner on an office-2 listing each queue one render (2 dispatches)", (ownPromo.r as any)?.ok === true && (ownerPromo.r as any)?.ok === true && B.promo === 2, { own: said(ownPromo), owner: said(ownerPromo), promo: B.promo })
+
+    // area_query (:730) — FALSE POSITIVE: three counts of the brokerage's own advertised work
+    go(); x = await cmd(U_AGA1, "area_query", { area_query: "1 Alder" })
+    const areaOut = JSON.stringify(x.r ?? {})
+    check("A0B-23k (area_query — FALSE POSITIVE, documented) — the answer is counts of the tenant's own advertised listings: it names no listing, address, agent, contact or deal, and counts nothing of another tenant",
+      (x.r as any)?.ok === true && /2 active listings in Pace/.test(said(x)) && ![L_A1, L_A2, L_B1, AGA1, AGA2, C_A1, C_A2, DA1, DA2, "Alder Way", "Birch"].some((v) => areaOut.includes(v)), { x: x.r ?? x.threw })
+
+    // kernel_proposals (:736) / kernel_resolve (:737) — the document kernel's proposals board, and deciding one by rank
+    go(); x = await cmd(U_AGA1, "kernel_proposals", {})
+    check("A0B-23l NEG (kernel_proposals) — agent A1 hears ONLY the proposal on their own deal (1), never a colleague's deal or its address", (x.r as any)?.data?.count === 1 && !said(x).includes("2 Alder Way") && said(x).includes("1 Alder Way"), { x: x.r ?? x.threw })
+    go(); const ownerList = await cmd(U_OWNA, "kernel_proposals", {}); const brk1List = await cmd(U_BRKA1, "kernel_proposals", {}); const lead2List = await cmd(U_LEADA2, "kernel_proposals", {})
+    check("A0B-23m POS (kernel_proposals) — the owner hears both of the tenant's (never tenant B's), the office-1 broker office 1's, team lead 2 team 2's",
+      (ownerList.r as any)?.data?.count === 2 && !said(ownerList).includes("Birch") && (brk1List.r as any)?.data?.count === 1 && said(brk1List).includes("1 Alder Way") && (lead2List.r as any)?.data?.count === 1 && said(lead2List).includes("2 Alder Way"),
+      { owner: (ownerList.r as any)?.data, brk1: (brk1List.r as any)?.data, lead2: (lead2List.r as any)?.data })
+    go(); const d1 = await cmd(U_AGA1, "kernel_resolve", { ordinal: 1, decision: "decline" }); const d2 = await cmd(U_AGA1, "kernel_resolve", { ordinal: 2, decision: "decline" })
+    check("A0B-23n NEG (kernel_resolve) — agent A1's 'decline number one / two' never reaches the colleague's stage proposal: it stays open, the stage engine is never run",
+      row("manager_signals", SIG_A2)?.status === "open" && B.advance === 0, { d1: said(d1), d2: said(d2), sigA2: row("manager_signals", SIG_A2)?.status, advance: B.advance })
+    go(); x = await cmd(U_COA, "kernel_resolve", { ordinal: 1, decision: "approve" })
+    check("A0B-23o NEG (kernel_resolve) — the compliance officer (read-only) decides nothing: no stage advance, every proposal still open", (x.r as any)?.ok === false && B.advance === 0 && T("manager_signals").every((s) => s.status === "open"), { x: x.r ?? x.threw, advance: B.advance })
+    go(); const ownerRes = await cmd(U_OWNA, "kernel_resolve", { ordinal: 1, decision: "approve" })
+    const ownerAdv = B.advance, ownerDeal = B.advanced[0]
+    go(); const brk2Res = await cmd(U_BRKA2, "kernel_resolve", { ordinal: 1, decision: "approve" })
+    check("A0B-23p POS (kernel_resolve) — the owner and the office-2 broker admin each approve the office-2 stage proposal: the stage engine runs once on that deal",
+      ownerAdv === 1 && ownerDeal === DA2 && B.advance === 1 && B.advanced[0] === DA2 && row("manager_signals", SIG_A2)?.status === "consumed", { owner: said(ownerRes), brk2: said(brk2Res), ownerAdv, advanced: B.advanced })
+  }
+
   // ═══ A0B-17..21 — §7.2 secrets ═══════════════════════════════════════════════════════════════════════════════════════════
   section("A0B-17 · §7.2 — getGlobalSettings returns a stored secret to no one ('configured: yes/no')")
   {
@@ -709,8 +801,9 @@ async function main() {
   console.log(`BLIND SPOTS: in-memory database (no row security, CHECK or FK; select("…", { count }) is not counted) — SIMULATED. Stubbed
   backends are COUNTED, not run: the model, dispatch, the action-ledger reservation (passed through), the compliance ledger, the
   client-message send (while the door is under test), the CDA correction/re-confirm bodies, the commission structure, the ISA
-  policy resolution, the lifecycle transition, the MLS activation gate, the buyer search, TTS and the private upload. The held-send
-  queue loader is a fixture (the filter on it is real). lib/teams/team-scope is a fixture. Grant-admitted seats in tenantAdminRefusal
+  policy resolution, the lifecycle transition, the MLS activation gate, the buyer search, TTS, the private upload, the listing reel
+  dispatch and the deal-stage advance. The spoken name lookup filters a window of up to 200 name matches by reach (a tenant with more
+  same-name contacts than that is not exercised). The held-send queue loader is a fixture (the filter on it is real). lib/teams/team-scope is a fixture. Grant-admitted seats in tenantAdminRefusal
   are not told apart (a granted lead keeps the grant's admission). The voice route and the three approvals routes' viewer hand-off
   are source checks; the brain's authority check itself is test:voice-command-coverage's. A refused attempt's receipt rows (the
   denial audit) are counted only for requirePermission. No live readback.`)
