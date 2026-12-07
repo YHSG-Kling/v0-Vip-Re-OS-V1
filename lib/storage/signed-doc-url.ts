@@ -50,23 +50,50 @@ export const DOC_FETCH_TTL_SECONDS = 2 * 60
  * after 48 hours (not one hour); no permanent public media URL, revocation invalidates it immediately"). THE ONE CONSTANT for
  * the weekly brief's listening window. It is NOT a storage-link lifetime and does not raise the ceiling above: the brief's
  * link is the open DOOR (sign-in required, the recipient only), which re-reads the brief's row on every click and only then
- * mints a DOC_VIEW_TTL_SECONDS storage link. The window is measured from the row's `metadata.issued_at`; a
- * `metadata.revoked_at` closes it at once.
+ * mints a DOC_VIEW_TTL_SECONDS storage link (R-12: never past the window's close). The window is measured from the record's
+ * ORIGINAL issue (the earlier of `metadata.issued_at` and the row's `created_at`); a `metadata.revoked_at` closes it at once,
+ * for good — a record is never re-issued, and a closed record naming an object keeps that object closed at the door.
  */
 export const WEEK_REVIEW_AUDIO_LINK_TTL_SECONDS = 48 * 60 * 60
 /** generated_documents.document_type of the weekly audio brief (lib/kernel/week-in-review.ts writes it; no CHECK on the column). */
 export const WEEK_REVIEW_AUDIO_DOCUMENT_TYPE = "week_review_audio"
 
-/** PURE. Is the weekly brief's door open NOW? `issued_at` + the one window, never past `revoked_at`; anything unreadable is closed. */
-export function weekReviewAudioLinkState(row: { metadata?: unknown }, now: Date): "open" | "expired" | "revoked" | "invalid" {
+/**
+ * PURE. The ORIGINAL issue time of the record (ms), or NaN. R-12: the window runs from when the record was issued, and nothing
+ * written later can move it forward — so it is the EARLIER of `metadata.issued_at` (which the record must carry) and the row's
+ * own `created_at` (the insert's database default), when the door read it.
+ */
+function weekReviewAudioIssuedAt(row: { metadata?: unknown; created_at?: unknown }): number {
+  const m = (row.metadata ?? null) as { issued_at?: unknown } | null
+  const issued = typeof m?.issued_at === "string" ? Date.parse(m.issued_at) : NaN
+  if (!Number.isFinite(issued)) return NaN
+  const created = typeof row.created_at === "string" ? Date.parse(row.created_at) : NaN
+  return Number.isFinite(created) ? Math.min(issued, created) : issued
+}
+
+/**
+ * PURE. Is the weekly brief's door open NOW? The original issue + the one window, never past `revoked_at`; anything unreadable
+ * is closed. Module-private (R-12): the door below is its one reader, and the proofs drive it THROUGH the door.
+ */
+function weekReviewAudioLinkState(row: { metadata?: unknown; created_at?: unknown }, now: Date): "open" | "expired" | "revoked" | "invalid" {
   const m = (row.metadata ?? null) as { issued_at?: unknown; revoked_at?: unknown } | null
   if (m && m.revoked_at != null && m.revoked_at !== "") return "revoked"
-  const issued = typeof m?.issued_at === "string" ? Date.parse(m.issued_at) : NaN
+  const issued = weekReviewAudioIssuedAt(row)
   if (!Number.isFinite(issued)) return "invalid"
   const t = now.getTime()
   // An issue time ahead of this clock beyond a small skew is not a window anyone granted (fail closed).
   if (t < issued - 5 * 60 * 1000) return "invalid"
   return t - issued < WEEK_REVIEW_AUDIO_LINK_TTL_SECONDS * 1000 ? "open" : "expired"
+}
+
+/**
+ * PURE. The whole seconds left in an OPEN brief's window (0 when it is not open). R-12: the storage link the door mints for the
+ * brief lives the usual DOC_VIEW_TTL_SECONDS, but never past the close of the 48-hour window.
+ */
+function weekReviewAudioSecondsLeft(row: { metadata?: unknown; created_at?: unknown }, now: Date): number {
+  if (weekReviewAudioLinkState(row, now) !== "open") return 0
+  const left = weekReviewAudioIssuedAt(row) + WEEK_REVIEW_AUDIO_LINK_TTL_SECONDS * 1000 - now.getTime()
+  return Math.max(0, Math.floor(left / 1000))
 }
 
 /** PURE. The lifetime the signer will actually request: positive integer, never above the ceiling (clamped, not trusted). */
@@ -404,7 +431,7 @@ export const DOCUMENT_DOOR_KINDS = [
   { kind: "agent_license", table: "agent_licenses", column: "document_url", select: "id, brokerage_id, agent_id" },
   { kind: "agent_eo_certificate", table: "agent_licenses", column: "eo_certificate_url", select: "id, brokerage_id, agent_id" },
   { kind: "document", table: "documents", column: "storage_url", select: "id, brokerage_id, transaction_id, contact_id" },
-  { kind: "generated_document", table: "generated_documents", column: "blob_url", select: "id, brokerage_id, transaction_id, contact_id, agent_id, document_type, metadata" },
+  { kind: "generated_document", table: "generated_documents", column: "blob_url", select: "id, brokerage_id, transaction_id, contact_id, agent_id, document_type, metadata, created_at" },
   { kind: "personal_video", table: "ai_video_projects", column: "video_url", select: "id, brokerage_id, contact_id, agent_id" },
   { kind: "personal_video_thumbnail", table: "ai_video_projects", column: "thumbnail_url", select: "id, brokerage_id, contact_id, agent_id" },
   /** The weekly seller update reel (lib/agents/seller-update-reel-producer.ts) copies its render's output here — personal when addressed to the seller. */
@@ -444,6 +471,8 @@ type DocumentDoorRow = {
   /** generated_documents only — the weekly audio brief is told apart by it (WEEK_REVIEW_AUDIO_DOCUMENT_TYPE). */
   document_type?: string | null
   metadata?: unknown
+  /** generated_documents only — the insert's own time; the weekly brief's window never starts after it (R-12). */
+  created_at?: string | null
 }
 
 /** The existing access rules, injected by the route (lib/auth/deal-work-ownership.ts, lib/kernel/portal-auth.ts). */
@@ -756,15 +785,26 @@ async function openForSession(deps: DocumentDoorDeps, ref: DocumentRef | null, a
   const bound = await pathBoundToTenant(deps.db, ref.path, actor.brokerageId)
   if (!bound.ok) return { status: 503, reason: bound.error }
   if (!bound.bound) return NOT_AVAILABLE
+  const now = deps.now?.() ?? new Date()
+  // R-12 (wave 159 independent review; owner ruling OC-9): a weekly audio brief that is REVOKED or EXPIRED closes the OBJECT it
+  // names for good. The loop below opens on the FIRST row that admits the actor, so a second, open record naming the same
+  // object (a re-issue, any other writer) would otherwise bring a revoked link back. One closed brief record → nothing opens.
+  if (located.rows.some((r) => r.kind === "generated_document" && r.document_type === WEEK_REVIEW_AUDIO_DOCUMENT_TYPE && weekReviewAudioLinkState(r, now) !== "open")) {
+    return NOT_AVAILABLE
+  }
   for (const row of located.rows) {
-    const may = await mayOpenDocumentRow(deps.db, row, actor, deps.rules, deps.now?.() ?? new Date())
+    const may = await mayOpenDocumentRow(deps.db, row, actor, deps.rules, now)
     if (!may.ok) return { status: 503, reason: may.error }
     if (!may.allowed) continue
     // 157D: a contact sees an artifact only once its current bytes are approved (never a draft or a superseded edition).
     if (actor.userType === "contact" && row.kind === "generated_document" && !artifactReleasedToOutsiders(row)) continue
-    const signed = await deps.sign(ref.bucket, ref.path, DOC_VIEW_TTL_SECONDS)
+    // R-12: the brief's storage link never outlives its 48-hour window (the usual 5 minutes, or the seconds left if fewer).
+    const ttl = row.kind === "generated_document" && row.document_type === WEEK_REVIEW_AUDIO_DOCUMENT_TYPE
+      ? Math.max(1, Math.min(DOC_VIEW_TTL_SECONDS, weekReviewAudioSecondsLeft(row, now)))
+      : DOC_VIEW_TTL_SECONDS
+    const signed = await deps.sign(ref.bucket, ref.path, ttl)
     if (!signed.ok) return { status: 503, reason: signed.reason }
-    return { status: 302, location: signed.url, ttlSeconds: signed.ttlSeconds ?? DOC_VIEW_TTL_SECONDS, kind: row.kind, opened: { rowId: row.id, brokerageId: actor.brokerageId, via: "session", contactId: row.contact_id ?? null, recipientKey: `user:${actor.userId}`, userType: actor.userType, isArtifact: isArtifactRow(row) } }
+    return { status: 302, location: signed.url, ttlSeconds: signed.ttlSeconds ?? ttl, kind: row.kind, opened: { rowId: row.id, brokerageId: actor.brokerageId, via: "session", contactId: row.contact_id ?? null, recipientKey: `user:${actor.userId}`, userType: actor.userType, isArtifact: isArtifactRow(row) } }
   }
   return NOT_AVAILABLE
 }
