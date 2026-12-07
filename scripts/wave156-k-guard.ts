@@ -252,7 +252,7 @@ async function sectionC() {
   const fresh = () => {
     const m = intakeWorld()
     T(m, "recruits").push(
-      { id: R_JOINED_NEW, brokerage_id: B1, first_name: "New", last_name: "Hire", email: "newhire@x.test", status: "joined", provisioned: false },
+      { id: R_JOINED_NEW, brokerage_id: B1, first_name: "New", last_name: "Hire", email: "newhire@x.test", status: "joined", provisioned: false, license_state: "TX" }, // W159 (159I): a seat now needs the License state on file
       { id: R_JOINED_SUSP, brokerage_id: B1, first_name: "Sus", last_name: "Pended", email: "suspended@alpha.test", status: "joined", provisioned: false },
       { id: R_OFFER, brokerage_id: B1, first_name: "Off", last_name: "Er", email: "offer@x.test", status: "offer_extended", provisioned: false },
     )

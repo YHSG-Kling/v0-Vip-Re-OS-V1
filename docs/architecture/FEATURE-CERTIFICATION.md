@@ -109,20 +109,20 @@ Wave 143, lane 143J. Live census read-only on 2026-10-23 (project hrvaqgvukzxfsk
 | ghosted_reengagement | R07 | CERTIFIED | 0 |
 | lead_assignment_auto | R06 | CERTIFIED | 0 |
 | lead_scoring | R06 | CERTIFIED | 3 |
-| buyer_education | R25 | CERTIFIED | 9 |
+| buyer_education | R25 | CERTIFIED | 10 |
 | isa_reengagement_approval | R07 | CERTIFIED | 0 |
 | lifetime_learning_portal | R25 | CERTIFIED | 0 |
 | seller_education | R25 | CERTIFIED | 3 |
 | cma_presentation | R01 | CERTIFIED | 1 |
 | listing_lifecycle | R01 | CERTIFIED | 0 |
-| listing_media | R01 | CERTIFIED | 27 |
+| listing_media | R01 | CERTIFIED | 30 |
 | prelisting_repairs | R01 | CERTIFIED | 0 |
 | ad_creator | R14 | NOT CONFIGURED | 4 |
 | ads_audiences | R14 | NOT CONFIGURED | 2 |
 | ads_campaigns | R14 | NOT CONFIGURED | 1 |
 | competitor_monitor | R14 | NOT CONFIGURED | 1 |
 | content_performance_predictor | R14 | NOT CONFIGURED | 1 |
-| direct_mail | R12 | NOT CONFIGURED | 130 |
+| direct_mail | R12 | NOT CONFIGURED | 131 |
 | email_campaigns | R11 | NOT CONFIGURED | 13 |
 | listing_marketing_tiers | R01 | CERTIFIED | 2 |
 | marketing_studio | R19 | CERTIFIED | 3 |
@@ -138,7 +138,7 @@ Wave 143, lane 143J. Live census read-only on 2026-10-23 (project hrvaqgvukzxfsk
 | integration_setup | R24 | CERTIFIED | 0 |
 | training_library | R24 | CERTIFIED | 1 |
 | training_progress | R24 | CERTIFIED | 1 |
-| brokerage_settings | R23 | CERTIFIED | 70 |
+| brokerage_settings | R23 | CERTIFIED | 71 |
 | multi_location_settings | R23 | CERTIFIED | 0 |
 | provider_override | R23 | CERTIFIED | 1 |
 | team_management | R23 | CERTIFIED | 2 |

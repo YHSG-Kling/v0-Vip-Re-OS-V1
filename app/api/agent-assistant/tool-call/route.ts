@@ -761,7 +761,8 @@ async function runTool(
     case "broadcast_announcement":
     // Wave 138E — the whole team, 24/7 (lib/voice-admin/assistant-reach.ts): manager_status ("what is the
     // ads manager working on, and why"), broker_objective (the Missions card's kernel path) and run_skill
-    // (runSkill — a request a human accepts). Registry authority 'admin' AND each backend re-checks it.
+    // (runSkill — a request a human accepts). Registry authority 'admin' AND each backend re-checks it — except
+    // manager_status since the wave-159 resume (owner ruling OC-8): any voice seat, cut to its reach in the backend.
     case "manager_status":
     case "broker_objective":
     case "run_skill":

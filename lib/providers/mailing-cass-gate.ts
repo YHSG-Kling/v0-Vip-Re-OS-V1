@@ -157,6 +157,10 @@ type SenderAddressDecision =
  *  ("VIP Agents", lib/platform/product-brand.ts DEFAULT_PRODUCT_BRAND) — spelled here without the import so this
  *  module keeps its zero-edge footprint; scripts/direct-mail-rendering-guard.ts holds the two in agreement. */
 const PLATFORM_SENDER_NAME_TOKENS = ["vip agents", "vipagents"] as const
+/** WAVE 159 (lane 159I, owner OC-27): the company is VIPAgents.ai (caught by "vipagents" above) and the product's default name is
+ *  now the neutral "Real Estate OS" (DEFAULT_PRODUCT_BRAND.name). That phrase is generic, so it is matched as WHOLE WORDS — a
+ *  tenant named "Real Estate Oswego" is not the platform. scripts/direct-mail-rendering-guard.ts derives its check from the default. */
+const PLATFORM_SENDER_NAME_WORDS: readonly RegExp[] = [/\breal estate os\b/]
 
 /** Lob deliverability buckets a return address may stand with (help.lob.com US verification deliverability). */
 const SENDER_DELIVERABLE = new Set(["deliverable", "deliverable_unnecessary_unit", "deliverable_incorrect_unit", "deliverable_missing_unit"])
@@ -177,6 +181,7 @@ function isPlatformSenderAddress(candidate: SenderAddress | string | null | unde
   }
   const name = norm(candidate.name)
   if (PLATFORM_SENDER_NAME_TOKENS.some((t) => name.includes(t))) return true
+  if (PLATFORM_SENDER_NAME_WORDS.some((re) => re.test(name))) return true
   const pid = (env.platformLobAddressId ?? "").trim()
   return !!pid && candidate.addressId === pid
 }

@@ -43,7 +43,9 @@ const ALLOWLIST: Record<string, { cls: Class; why: string }> = {
   // no longer touches the raw senders at all.
   "lib/voice/twilio-voice.ts":                  { cls: "gated-inline", why: "confirmation card for a booking/RSVP the caller THEMSELVES made on a live AI call (transactional per TCPA — same class as the showing-lifecycle reminder; DNC/quiet-hours/opt-out enforced inside sendSMS; best-effort, one per outcome)" },
   "lib/billing/dunning.ts":                     { cls: "b2b-transactional", why: "dunning email to the TENANT billing admin (the platform own customer, past-due recovery, not consumer marketing; SendGrid-gated, one step per episode via platform_dunning_events)" },
-  "lib/platform/prospect-followup.ts":          { cls: "b2b-transactional", why: "the platform's own speed-to-lead to a B2B prospect who RAISED THEIR HAND (site form / phone reception / consented capture — never a cold consumer); platform suppression list enforced as a hard boundary; intro + exactly ONE day-3 nudge ('ignore this and we won't keep nudging'), then permanent silence; failed sends never fake a contacted stamp; every send audited to superadmin_audit_log" },
+  // wave 159, lane 159I — REMOVED (routed through the gate): lib/platform/prospect-followup.ts now sends every intro and nudge
+  // through lib/providers/dispatch.ts dispatchPlatformEmail (the platform scope of THE gate — platform suppression list, the
+  // platform opt-out, the B2B footer with a signed unsubscribe link, the readiness hold). It no longer touches the raw senders.
   "app/actions/superadmin/tenant-message.ts":   { cls: "b2b-transactional", why: "direct staff→tenant-admin message (round 31; support WRITE capability gated) — the platform emailing ITS OWN customer's broker/admin bench, never a consumer; platform suppression list checked before send; canonical sendEmail with success only on provider acceptance; audited to superadmin_audit_log (subject + target, never the body) and mirrored to in-app notifications" },
   // app/actions/lender-status-request.ts — RETIRED from this allowlist (lane
   // 78D): it now sends through dispatchEmail/dispatchSms (the ONE governed

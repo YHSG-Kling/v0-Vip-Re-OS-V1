@@ -53,7 +53,7 @@ const RETIRED: Retired[] = [
   { file: "app/actions/social-publishing.ts", name: "deleteSocialPost", survivor: "app/actions/social-media-automation.ts:1308", survivorName: "deleteSocialPost", caller: "app/dashboard/social/social-dashboard-client.tsx" },
   { file: "app/actions/social-publishing.ts", name: "updateSocialPost", survivor: "app/actions/social-media-automation.ts:1360", survivorName: "updateSocialPost", caller: "app/dashboard/social/components/post-composer-dialog.tsx" },
   { file: "app/actions/open-house-automation.ts", name: "scheduleOpenHouse", survivor: "app/actions/open-house.ts:93", survivorName: "createOpenHouse", caller: "app/dashboard/open-houses/open-houses-client.tsx" },
-  { file: "app/actions/crm.ts", name: "deleteContact", survivor: "app/actions/contacts.ts:507", survivorName: "archiveContact", caller: "app/crm/page.tsx" },
+  { file: "app/actions/crm.ts", name: "deleteContact", survivor: "app/actions/contacts.ts:543", survivorName: "archiveContact", caller: "app/crm/page.tsx" },
   { file: "app/actions/listings.ts", name: "createListing", survivor: "app/actions/listings-kernel.ts:139", survivorName: "createListingWithSellerContact", caller: "app/components/form-wizard/FormWizard.tsx" },
   { file: "app/actions/orchestrator.ts", name: "emitEvent", survivor: "lib/orchestrator/internal.ts:372", survivorName: "emitEventFromCron", caller: "app/actions/listing-media.ts" },
   { file: "app/actions/ai-generate.ts", name: "generateAIText", survivor: "lib/ai/generate.ts:64", survivorName: "generateAIText", caller: "app/actions/neighborhood-reports.ts" },
