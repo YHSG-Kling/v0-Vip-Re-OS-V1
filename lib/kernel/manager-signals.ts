@@ -167,6 +167,31 @@ async function proposeLeadIntroPostcard(
 export type SignalHandler = (signal: ManagerSignal, ctx: { brokerageId: string; supabase: Svc }) => Promise<string | null>
 
 /**
+ * THE MANAGERS OF ONE RECORD (wave 159, lane 159A4, §7.2). Seven handlers below picked "users of this tenant whose
+ * user_type is on a roster, limit(n)" — unordered, blind to offices: one office's broker heard about another office's
+ * agent, and the right one could fall past the cut. Each still reads its own role tier (the WHOLE roster now — the cut
+ * happens after the scope), and hands it to the ONE record scope (lib/kernel/org-recipients.ts scopeOrgRecipients) with
+ * the record the signal is about, so a multi-office tenant's alert reaches that record's office broker and the
+ * tenant-wide seats, in a stable order. A refused roster read is logged and notifies nobody. No solo fallback: none of
+ * these handlers had one, and a note about one agent must never fan out to the other agents.
+ */
+async function orgManagersOf(
+  ctx: { brokerageId: string; supabase: Svc },
+  roster: { data: unknown; error: { message: string } | null },
+  record: import("@/lib/kernel/org-recipients").OrgRecipientRecord | null,
+  opts: { limit?: number; entity?: { type: string; id: string | null | undefined } } = {},
+): Promise<Array<{ id: string }>> {
+  if (roster.error) { console.error(`[manager-signals] manager roster unreadable for ${ctx.brokerageId} — nobody notified: ${roster.error.message}`); return [] }
+  const { scopeOrgRecipients, orgRecipientRecordForEntity } = await import("@/lib/kernel/org-recipients")
+  const rec = record ?? (opts.entity ? await orgRecipientRecordForEntity(ctx.supabase, ctx.brokerageId, opts.entity.type, opts.entity.id) : null)
+  const ids = await scopeOrgRecipients(ctx.supabase, ctx.brokerageId, (roster.data ?? []) as Array<{ id: string }>, { record: rec, limit: opts.limit ?? 10 })
+  return ids.map((id) => ({ id }))
+}
+/** The whole roster of one role tier, with the columns the record scope reads (the cut happens after the scope). */
+const MANAGER_ROSTER_COLUMNS = "id, user_type, location_id, created_at"
+const MANAGER_ROSTER_CAP = 500
+
+/**
  * THE CONTACT REELS' HALF OF THE situational_reel LEARNING LOOP (wave 84E, CLAUDE.md §6).
  *
  * Both contact reels (asset_manager:contact_reel_handoff, the seller-conversion reel) claim
@@ -860,15 +885,17 @@ export const SIGNAL_HANDLERS: Record<string, SignalHandler> = {
     } catch { /* best-effort — the milestone still lands */ }
     // Celebrate to the brokerage managers — or the solo agent when there's no separate broker (tier-safe).
     const { resolveOrgRecipients } = await import("@/lib/kernel/org-recipients")
-    const mgrIds = await resolveOrgRecipients(ctx.supabase, ctx.brokerageId)
+    const mgrIds = await resolveOrgRecipients(ctx.supabase, ctx.brokerageId, { record: { agentId } })
     for (const mId of mgrIds) {
       const m = { id: mId }
-      await ctx.supabase.from("notifications").insert({
+      // The bell's refusal is READ (CLAUDE.md §3): a lost celebration is logged, never silent.
+      const { error: bellError } = await ctx.supabase.from("notifications").insert({
         user_id: m.id, brokerage_id: ctx.brokerageId, type: "recruiting_milestone",
         title: "A recruited agent just closed their first deal 🎉",
         body: signal.message, entity_type: "recruit", entity_id: signal.entityId,
         priority: "medium", is_read: false,
       })
+      if (bellError) console.error(`[manager-signals] recruiting milestone bell not written for ${m.id}: ${bellError.message}`)
     }
     return `recorded first-production datapoint${commission > 0 ? ` ($${Math.round(commission).toLocaleString()} GCI)` : ""} + celebrated to the broker`
   },
@@ -883,9 +910,8 @@ export const SIGNAL_HANDLERS: Record<string, SignalHandler> = {
   "recruiting_manager:agent_crushed_cap": async (signal, ctx) => {
     const agentId = (signal.payload?.agent_id as string | undefined) ?? null
     if (!agentId) return null
-    const { data: mgrs } = await ctx.supabase.from("users").select("id")
-      .eq("brokerage_id", ctx.brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(10)
-    const managerIds = (mgrs ?? []) as Array<{ id: string }>
+    const managerIds = await orgManagersOf(ctx, await ctx.supabase.from("users").select(MANAGER_ROSTER_COLUMNS)
+      .eq("brokerage_id", ctx.brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(MANAGER_ROSTER_CAP), { agentId })
     if (managerIds.length === 0) return "no broker/admin to surface the recruiting proof to"
     let notified = 0
     for (const m of managerIds) {
@@ -907,9 +933,8 @@ export const SIGNAL_HANDLERS: Record<string, SignalHandler> = {
   "recruiting_manager:agent_stalling": async (signal, ctx) => {
     const agentId = (signal.payload?.agent_id as string | undefined) ?? null
     if (!agentId) return null
-    const { data: mgrs } = await ctx.supabase.from("users").select("id")
-      .eq("brokerage_id", ctx.brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(10)
-    const managerIds = (mgrs ?? []) as Array<{ id: string }>
+    const managerIds = await orgManagersOf(ctx, await ctx.supabase.from("users").select(MANAGER_ROSTER_COLUMNS)
+      .eq("brokerage_id", ctx.brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(MANAGER_ROSTER_CAP), { agentId })
     if (managerIds.length === 0) return "no broker/admin to route the coaching prompt to"
     let notified = 0
     for (const m of managerIds) {
@@ -1159,10 +1184,10 @@ export const SIGNAL_HANDLERS: Record<string, SignalHandler> = {
       })
       if (!error) notified += 1
     }
-    // Brokerage managers (broker/admin) — so a failure surfaces to the people who own it.
-    const { data: mgrs } = await ctx.supabase.from("users").select("id")
-      .eq("brokerage_id", ctx.brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(10)
-    for (const m of (mgrs ?? []) as Array<{ id: string }>) {
+    // Brokerage managers (broker/admin) — so a failure surfaces to the people who own it: the video's agent's office.
+    const mgrs = await orgManagersOf(ctx, await ctx.supabase.from("users").select(MANAGER_ROSTER_COLUMNS)
+      .eq("brokerage_id", ctx.brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(MANAGER_ROSTER_CAP), rawAgentRef ? { agentId: rawAgentRef } : null)
+    for (const m of mgrs) {
       const { error } = await ctx.supabase.from("notifications").insert({
         user_id: m.id, brokerage_id: ctx.brokerageId, type: "video_compliance_failed",
         title: "Video render failed compliance",
@@ -2499,11 +2524,11 @@ export const SIGNAL_HANDLERS: Record<string, SignalHandler> = {
     const daysStr = daysUnder != null ? `${daysUnder} days under contract` : ""
     const confStr = `${Math.round(confidence * 100)}% confidence`
 
-    // Notify broker/admins so the coaching prompt reaches the people who develop agents.
-    const { data: mgrs } = await ctx.supabase.from("users").select("id")
-      .eq("brokerage_id", ctx.brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(10)
+    // Notify broker/admins so the coaching prompt reaches the people who develop agents — the failed deal's office.
+    const mgrs = await orgManagersOf(ctx, await ctx.supabase.from("users").select(MANAGER_ROSTER_COLUMNS)
+      .eq("brokerage_id", ctx.brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(MANAGER_ROSTER_CAP), null, { entity: { type: "transaction", id: signal.entityId } })
     let notified = 0
-    for (const m of (mgrs ?? []) as Array<{ id: string }>) {
+    for (const m of mgrs) {
       const { error } = await ctx.supabase.from("notifications").insert({
         user_id: m.id, brokerage_id: ctx.brokerageId, type: "deal_autopsy",
         title: `Deal autopsy: ${reason.replace(/_/g, " ")} — ${priceStr}`,
@@ -3676,9 +3701,9 @@ export const SIGNAL_HANDLERS: Record<string, SignalHandler> = {
   // No single agent owns this — surfaced to broker/admin, mirroring recruiting_manager:
   // agent_crushed_cap / agent_stalling's broker/admin rail above.
   "campaign_orchestrator:competitor_content_alerted": async (signal, ctx) => {
-    const { data: mgrs } = await ctx.supabase.from("users").select("id")
-      .eq("brokerage_id", ctx.brokerageId).in("user_type", [...TENANT_ADMIN_USER_TYPES]).limit(10)
-    const ids = ((mgrs ?? []) as { id: string }[]).map((m) => m.id)
+    // A tenant-level alert (no record): in a multi-office tenant, the tenant-wide seats (lib/kernel/org-recipients.ts).
+    const ids = (await orgManagersOf(ctx, await ctx.supabase.from("users").select(MANAGER_ROSTER_COLUMNS)
+      .eq("brokerage_id", ctx.brokerageId).in("user_type", [...TENANT_ADMIN_USER_TYPES]).limit(MANAGER_ROSTER_CAP), null)).map((m) => m.id)
     if (ids.length === 0) return "a competitor content alert fired but no broker/admin seat to notify"
     const rows = ids.map((id) => ({
       user_id: id, brokerage_id: ctx.brokerageId, type: "competitor_content_alerted",
@@ -3783,10 +3808,9 @@ export const SIGNAL_HANDLERS: Record<string, SignalHandler> = {
     const { data: campaign } = await ctx.supabase.from("direct_mail_campaigns")
       .select("campaign_name, quantity, per_piece_cost").eq("id", campaignId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
     const c = campaign as { campaign_name?: string | null; quantity?: number | null; per_piece_cost?: number | null } | null
-    const { BROKERAGE_FINANCE_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
-    const { data: admins } = await ctx.supabase.from("users").select("id")
-      .eq("brokerage_id", ctx.brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(25)
-    const ids = ((admins ?? []) as { id: string }[]).map((a) => a.id)
+    // The brokerage's books: tenant-wide finance seats (Q33) — in a multi-office tenant, the tenant-wide seats only.
+    const ids = (await orgManagersOf(ctx, await ctx.supabase.from("users").select(MANAGER_ROSTER_COLUMNS)
+      .eq("brokerage_id", ctx.brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(MANAGER_ROSTER_CAP), null, { limit: 25 })).map((a) => a.id)
     if (ids.length === 0) return "direct mail was sent — no finance admin seat to notify"
     const spend = c?.quantity && c?.per_piece_cost ? Math.round(c.quantity * c.per_piece_cost * 100) / 100 : null
     const rows = ids.map((id) => ({
@@ -3824,9 +3848,10 @@ export const SIGNAL_HANDLERS: Record<string, SignalHandler> = {
   // onboarding — no single target agent (entityId is the brokerage, not the agent), so
   // broker/admin is notified their new agent is ready for personalized content.
   "campaign_orchestrator:brand_setup_completed": async (signal, ctx) => {
-    const { data: mgrs } = await ctx.supabase.from("users").select("id")
-      .eq("brokerage_id", ctx.brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(10)
-    const ids = ((mgrs ?? []) as { id: string }[]).map((m) => m.id)
+    // The new agent's office when the payload names the agent; otherwise the tenant-wide seats.
+    const setupAgentId = (signal.payload?.agent_id as string | undefined) ?? null
+    const ids = (await orgManagersOf(ctx, await ctx.supabase.from("users").select(MANAGER_ROSTER_COLUMNS)
+      .eq("brokerage_id", ctx.brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(MANAGER_ROSTER_CAP), setupAgentId ? { agentId: setupAgentId } : null)).map((m) => m.id)
     if (ids.length === 0) return "brand setup completed — no broker/admin seat to notify"
     const rows = ids.map((id) => ({
       user_id: id, brokerage_id: ctx.brokerageId, type: "brand_setup_completed",

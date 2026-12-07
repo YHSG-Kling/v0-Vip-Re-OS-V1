@@ -237,7 +237,8 @@ export async function createContact(contactData: {
   zip_code?: string
   // `investor` removed 2026-08-31 (owner: "investor is a persona and not a
   // contact type") — file investors as buyer + contact_persona='investor' (m589).
-  contact_type?: "buyer" | "seller" | "both"
+  // WAVE 159 (lane 159T, OC-14): the four types — Lifetime Customer was missing from this writer.
+  contact_type?: "buyer" | "seller" | "both" | "lifetime_customer"
   status?: string
   contact_persona?: string
   notes?: string

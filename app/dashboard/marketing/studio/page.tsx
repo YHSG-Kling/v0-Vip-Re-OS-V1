@@ -12,16 +12,20 @@ export const metadata = {
 
 const VALID_TABS = [
   "ad-os", "overview", "campaigns", "assets", "calendar",
-  "newsletters", "registry", "qr", "mail", "blog",
+  "newsletters", "qr", "mail", "blog",
   "podcast", "omnichannel", "ops", "lab", "command",
 ] as const
+// Wave 159 (159K2): a retired tab's old link lands on the tab that absorbed it. The Registry tab was merged into the Command
+// Center ("Link to a campaign"), so a bookmarked ?tab=registry opens the Command tab instead of falling back to the overview.
+const RETIRED_TABS: Partial<Record<string, (typeof VALID_TABS)[number]>> = { registry: "command" }
 
 function normalizeTab(raw: string | string[] | undefined): string {
   const candidate = Array.isArray(raw) ? raw[0] : raw
   if (typeof candidate === "string" && (VALID_TABS as readonly string[]).includes(candidate)) {
     return candidate
   }
-  return "overview"
+  const absorbedBy = typeof candidate === "string" && Object.prototype.hasOwnProperty.call(RETIRED_TABS, candidate) ? RETIRED_TABS[candidate] : undefined
+  return absorbedBy ?? "overview"
 }
 
 // `?campaign=<uuid>` is MINTED by the ops panel on this very page

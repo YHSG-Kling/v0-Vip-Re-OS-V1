@@ -28,6 +28,9 @@ import { join } from "node:path"
 import { createRequire, register } from "node:module"
 import { stripComments } from "./strip-comments"
 import { memSupabase, type MemClient, type MemOptions, type Row } from "./in-memory-supabase"
+// The ONE list scope, REAL (wave 159, 159A4 — acquisition-plan judges a territory by it): loaded before the stub hooks so its own
+// reads run against the in-memory client exactly as in production.
+import { resolveAgentWorkListScope as realListScope, agentWorkInListScope as realInListScope } from "../lib/auth/agent-work-oversight"
 
 let pass = 0, fail = 0
 const fails: string[] = []
@@ -184,6 +187,7 @@ const OVERRIDE: Record<string, Record<string, unknown>> = {
   },
   "@/lib/auth/require-caller": { requireCallerTenant: caller, requireCaller: caller, requireTenantAdminOrSoloOwner: caller },
   "@/lib/auth/require-brokerage-admin": { requireBrokerageAdmin: async () => ({ brokerageId: BRK, userType: "admin" }) },
+  "@/lib/auth/agent-work-oversight": { resolveAgentWorkListScope: realListScope, agentWorkInListScope: realInListScope },
   "@/lib/platform/acting-context": {
     resolveWriteContext: async () => ({ ok: true, userId: UID, agentId: AG, brokerageId: BRK, userType: "broker", isImpersonating: false, impersonatorUserId: null, actorUserId: UID, db: MEM }),
     resolveActingContext: async () => ({ ok: true, userId: UID, agentId: AG, brokerageId: BRK, actorUserId: UID, db: MEM }),
@@ -293,7 +297,7 @@ const CASES: Case[] = [
     seed: () => ({ property_alerts: [{ id: AL, contact_id: C, brokerage_id: BRK, agent_user_id: UID }], users: [{ id: UID, brokerage_id: BRK }] }),
     failOpts: { missingColumns: { property_alerts: ["paused_by"] } }, action: "buyer.property_alert.pause", subject: ["property_alert", AL], risk: "LOW_RISK_WRITE", ran: writesTo("property_alerts") },
   { file: `${A}acquisition-plan.ts`, fn: "proposeAcquisitionPlan", args: () => [{ territoryId: T, budgetUsd: 250 }],
-    seed: () => ({ lead_scraping_markets: [{ id: T, brokerage_id: BRK, name: "North", city: "Pace", state: "FL", enabled_sources: [], zip_codes: [] }], raw_scraped_leads: [], batchdata_incremental_search_state: [], acquisition_plans: [] }),
+    seed: () => ({ users: [{ id: UID, brokerage_id: BRK, user_type: "admin" }], lead_scraping_markets: [{ id: T, brokerage_id: BRK, name: "North", city: "Pace", state: "FL", enabled_sources: [], zip_codes: [] }], raw_scraped_leads: [], batchdata_incremental_search_state: [], acquisition_plans: [] }),
     failOpts: { refuse: { acquisition_plans: "denied (simulated)" } }, action: "acquisition.plan.propose", subject: ["lead_scraping_market", T], risk: "LOW_RISK_WRITE", ran: writesTo("acquisition_plans") },
   { file: `${A}investor-buybox-preview.ts`, fn: "getInvestorBuyboxPreviewForListing", args: () => [{ listingId: L }],
     seed: () => ({ listings: [{ id: L, brokerage_id: BRK, address: "1 Main", city: "Pace", state: "FL", zip: "32571" }] }),

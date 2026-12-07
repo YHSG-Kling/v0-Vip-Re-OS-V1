@@ -71,7 +71,10 @@ const STUBS: Record<string, string> = {
   "@/lib/agents/asset-manager-actions": "export async function runApprovedTopicMediaJobs(){ return { commissioned: 0, alreadyStaged: 0, held: [], errors: [] } }",
   "@/lib/kernel/tenant-scope": "export function platformScope(){ return {} }",
   "@/lib/marketing/humanize-final": `export async function recordDoorPublication(_s, i){ ${S}.catalog.push(i); return { ok: true } }`,
-  "@/lib/kernel/resolve-user-office": "export async function resolveViewerHierarchy(){ return { ok: true, scope: { kind: 'brokerage' }, tier: null } }",
+  // Only resolveViewerHierarchy is stood in for; every other export is the REAL module (wave 159: the reach rules — the list scope
+  // coordinatedViewer asks, the record scope the cron's notifications ask — import its office helpers). A local export shadows the
+  // star re-export of the same name.
+  "@/lib/kernel/resolve-user-office": `export * from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/kernel/resolve-user-office.ts")).href)}; export async function resolveViewerHierarchy(){ return { ok: true, scope: { kind: 'brokerage' }, tier: null } }`,
   "@/lib/providers/meta/client": `export async function graphPost(token, path, body){ const s = ${S}; s.calls.push({ kind: 'graphPost', token, path: path.join('/'), body }); if (s.mode === 'timeout' && (!s.timeoutToken || s.timeoutToken === token)) return { ok: false, status: null, data: null, error: 'ETIMEDOUT: Graph did not answer' }; s.seq++; return { ok: true, status: 200, data: { id: 'fbpost-' + s.seq }, error: null } }
 export async function graphGet(token, path, params){ const s = ${S}; s.calls.push({ kind: 'graphGet', token, path: path.join('/'), body: params }); const pages = s.metaPages[token];
   if (path.join('/') === 'me/accounts') return pages ? { ok: true, status: 200, data: { data: pages }, error: null } : { ok: false, status: 400, data: null, error: 'Invalid OAuth access token' };

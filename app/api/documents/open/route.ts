@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { openDocumentReference, signDocumentLink, DOCUMENT_OPEN_PATH } from "@/lib/storage/signed-doc-url"
 import { loadDealWorkAccess } from "@/lib/auth/deal-work-ownership"
+import { resolveAgentWorkListScope, agentWorkInListScope } from "@/lib/auth/agent-work-oversight"
 import { TENANT_ADMIN_USER_TYPES, BROKERAGE_FINANCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import { resolveExternalPartnerIdentity, externalPartnerTransactionLane } from "@/lib/kernel/portal-auth"
 import { isClientVisibleDealDocument } from "@/lib/kernel/deal-document-visibility"
@@ -60,10 +61,20 @@ export async function GET(req: Request) {
         tenantAdminUserTypes: TENANT_ADMIN_USER_TYPES,
         financeReaderUserTypes: new Set([...BROKERAGE_FINANCE_ADMIN_USER_TYPES, "compliance_officer"]),
         clientVisibleDealDocument: isClientVisibleDealDocument,
+        // WAVE 159 (lane 159A4): the roster arm's REACH — the ONE list scope of the session seat, never the role alone.
+        staffScope: async () => {
+          const listed = await resolveAgentWorkListScope(svc as never, { userId, brokerageId, userType })
+          if (!listed.ok) return { ok: false, error: listed.error }
+          const scope = listed.scope
+          return {
+            ok: true,
+            tenantWide: scope.kind === "tenant",
+            holds: (o) => (!!o.agentId && agentWorkInListScope(scope, { agentId: o.agentId })) || (!!o.userId && agentWorkInListScope(scope, { userId: o.userId })),
+          }
+        },
         // WAVE 159 (lane 159A1, Q33): WHOSE books this seat reads — lane 159A0's list scope for the session seat (the board packet
         // needs the whole tenant; a receipt needs its expense's agent / team / office inside the scope). A refused read is a 503.
         booksReach: async (owner) => {
-          const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
           const r = await resolveAgentWorkListScope(svc as never, { userId, brokerageId, userType })
           if (!r.ok) return { ok: false, error: r.error }
           if ("wholeTenant" in owner || (!owner.agentId && !owner.teamId && !owner.locationId)) return { ok: true, allowed: r.scope.kind === "tenant" }

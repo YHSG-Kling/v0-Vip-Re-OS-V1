@@ -29,7 +29,7 @@ import type { z } from "zod"
 //   · generateAIText → survivor lib/ai/generate.ts:64 generateAIText, which server code imports directly per this file's own IMPORT
 //     RULES (app/actions/neighborhood-reports.ts:7 import, :342 call; lib/ads/ad-creative-engine.ts:162; the narration modules).
 //   · generateChatResponse (a fixed "user is viewing property …" chat template) → the product's chat responders: the staff assistant
-//     app/api/internal/ai-chat/route.ts:366 POST (app/components/shared/internal-ai-assistant.tsx:596 transport) and the website
+//     app/api/internal/ai-chat/route.ts:381 POST (app/components/shared/internal-ai-assistant.tsx:596 transport) and the website
 //     visitor chat app/api/widget/message/route.ts:42 POST.
 // Both wrappers were public model-spending doors (gated in 155S2, which named retirement the integrator's census call). Nothing merged.
 

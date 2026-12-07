@@ -167,11 +167,15 @@ export type ApproverResolver = (req: ApproverRequest, svc: Db) => Promise<Approv
  * are relied on; the answer is read defensively.
  */
 const defaultApproverFor: ApproverResolver = async (req, svc) => {
-  const { approverFor } = await import("@/lib/kernel/approval-authority")
-  const d = (await approverFor({ brokerageId: req.brokerageId, assetKind: req.assetKind, scope: req.scope, client: svc })) as unknown as {
+  const { approverFor, permittedApproversInReach } = await import("@/lib/kernel/approval-authority")
+  const decision = await approverFor({ brokerageId: req.brokerageId, assetKind: req.assetKind, scope: req.scope, client: svc })
+  const d = decision as unknown as {
     ok: boolean; permittedUserIds?: string[]; primaryUserIds?: string[]; basis?: string; reason?: string
   }
-  const permitted = Array.isArray(d.permittedUserIds) ? d.permittedUserIds.filter((x) => typeof x === "string" && x) : []
+  // WAVE 159 (lane 159A4): the roster seats are narrowed to those whose office / team reaches the video's agent — the rule
+  // requirePublishApprover applies to one approver — so another office's broker is neither assigned nor admitted.
+  const inReach = decision.ok ? await permittedApproversInReach(svc, req.brokerageId, decision, req.scope) : []
+  const permitted = inReach.filter((x) => typeof x === "string" && x)
   if (!d.ok || permitted.length === 0) return { ok: false, userIds: [], basis: `approverFor:${d.basis ?? "refused"}`, reason: d.reason ?? "the authority hierarchy named nobody" }
   const primary = (Array.isArray(d.primaryUserIds) ? d.primaryUserIds : []).filter((x) => permitted.includes(x))
   return { ok: true, userIds: permitted, primaryUserIds: primary.length ? primary : permitted, basis: `approverFor:${d.basis ?? "c5"}` }

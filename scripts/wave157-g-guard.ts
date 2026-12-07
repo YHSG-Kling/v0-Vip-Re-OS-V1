@@ -101,7 +101,8 @@ const OVERRIDE: Record<string, string> = {
 const REPLACE: Record<string, string> = {
   "lib/providers/elevenlabs/client.ts": `export async function convertSpeech(){ globalThis.__G.el++; return { ok: true, status: 200, data: new Uint8Array([7,7,7]) } }
     export async function convertSpeechWithTimestamps(){ globalThis.__G.el++; return { ok: true, status: 200, data: { audioBase64: 'BwcH', alignment: null } } }
-    export async function listVoices(){ return { ok: true, status: 200, data: [] } }`,
+    export async function listVoices(){ return { ok: true, status: 200, data: [] } }
+    export function elevenLabsVoiceDeleter(){ return null }`,
   "lib/kernel/api-auth.ts": "export async function requireAuth(){ const a = globalThis.__G.auth; return a ? { ok: true, ...a } : { ok: false, response: new Response('no session', { status: 401 }) } }",
   "lib/video/verbal-disclosure.ts": "export async function applyBrokerageVerbalDisclosure(_s, a){ return { renderScript: a.script, captionsEnabled: false, stampError: null } }",
   "lib/video/video-render-hold.ts": "export async function evaluateVideoRenderHold(){ return { hold: false } }; export async function stampProjectComplianceHold(){ return { ok: true } }; export function holdErrorMessage(){ return '' }",

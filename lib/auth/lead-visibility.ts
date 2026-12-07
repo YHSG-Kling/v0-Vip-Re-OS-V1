@@ -630,9 +630,13 @@ export async function leadDeskRecipientUserIds(
       for (const t of (teams ?? []) as Array<{ team_lead_id: string | null }>) if (t.team_lead_id) out.add(t.team_lead_id)
     }
   }
+  // Ordered (wave 159, lane 159A4, §7.2): limit(n) over an UNORDERED list paged an arbitrary n seats, a different n from one
+  // run to the next. The lead desk is brokerage-wide by ruling (leads belong to the BROKERAGE), so there is no office to
+  // narrow to here — only a stable cut: the longest-standing seats first.
   const { data, error } = await svc.from("users").select("id")
     .eq("brokerage_id", brokerageId)
     .in("user_type", [...HUMAN_BROKERAGE_WIDE_LEAD_USER_TYPES])
+    .order("created_at", { ascending: true })
     .limit(opts.limit ?? 10)
   if (error) {
     console.warn("[lead-visibility] lead-desk recipients unreadable:", error.message)

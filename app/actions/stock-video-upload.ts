@@ -169,7 +169,7 @@ export async function deleteStockClip(assetId: string): Promise<{ success: boole
   // Reported separately so a real failure is not mislabeled as a missing row.
   const { data: clip, error: readErr } = await svc
     .from("video_assets")
-    .select("created_by, brokerage_id")
+    .select("created_by, brokerage_id, agent_id, team_id")
     .eq("id", assetId)
     .maybeSingle()
   if (readErr) return { success: false, error: "Could not verify this clip" }
@@ -178,21 +178,39 @@ export async function deleteStockClip(assetId: string): Promise<{ success: boole
   const isOwner = clip.created_by === user.id
   let isAdmin = false
   if (!isOwner) {
-    const { data: profile } = await svc
+    const { data: profile, error: profileErr } = await svc
       .from("users")
       .select("user_type, brokerage_id")
       .eq("id", user.id)
       .maybeSingle()
+    if (profileErr) return { success: false, error: "Could not verify your seat" }
     // TRUE ADMIN GATE — same repoint as the upload gate above.
-    isAdmin = isAdminOrBroker({ user_type: profile?.user_type }) && profile?.brokerage_id === clip.brokerage_id
+    isAdmin = isAdminOrBroker({ user_type: profile?.user_type }) && !!clip.brokerage_id && profile?.brokerage_id === clip.brokerage_id
+    // WAVE 159 (lane 159A4): THE ROSTER IS A ROLE, NOT A REACH. A team lead or an office broker hard-deleted any clip of the
+    // tenant (another team's, an agent's private clip). The admin arm now needs the ONE list scope with write reach
+    // (lib/auth/agent-work-oversight.ts) and the clip's owner — its uploader, agent or team — inside it; a clip that names
+    // none of them is the brokerage's own and needs the tenant-wide scope. Before the receipt and the delete.
+    if (isAdmin) {
+      const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+      const listed = await resolveAgentWorkListScope(svc, { userId: user.id, brokerageId: clip.brokerage_id as string, userType: (profile?.user_type as string | null) ?? null })
+      if (!listed.ok) return { success: false, error: listed.error }
+      const c = clip as { created_by?: string | null; agent_id?: string | null; team_id?: string | null }
+      const owned = !!(c.created_by || c.agent_id || c.team_id)
+      isAdmin = listed.scope.canWrite && (listed.scope.kind === "tenant" || (owned && (
+        (!!c.created_by && agentWorkInListScope(listed.scope, { userId: c.created_by }))
+        || (!!c.agent_id && agentWorkInListScope(listed.scope, { agentId: c.agent_id }))
+        || (!c.created_by && !c.agent_id && !!c.team_id && agentWorkInListScope(listed.scope, { teamId: c.team_id })))))
+    }
   }
   if (!isOwner && !isAdmin) {
-    return { success: false, error: "Only the uploader or a broker/admin can delete this clip" }
+    return { success: false, error: "Only the uploader or a broker/admin who oversees this clip can delete it" }
   }
 
   const remove = async (): Promise<{ success: boolean; error?: string }> => {
-  const { error } = await svc.from("video_assets").delete().eq("id", assetId)
+  // COUNTED (CLAUDE.md §3): a delete that matches nothing resolves clean — the count says whether the clip went.
+  const { data: gone, error } = await svc.from("video_assets").delete().eq("id", assetId).select("id")
   if (error) return { success: false, error: error.message }
+  if ((gone ?? []).length !== 1) return { success: false, error: "That clip was already removed." }
   return { success: true }
   }
   // WAVE 155 (155R14): the receipt — tenant = the clip's (the uploader's own, or an admin proven in that brokerage); none → as before.

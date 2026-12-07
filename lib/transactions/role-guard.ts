@@ -30,9 +30,11 @@ export type DealDeskRefusal =
   | "no_assigned_agent" | "agent_unreadable" | "team_unreadable" | "not_your_deal"
   // wave 159 (lane 159A0): an office admin whose office scope does not hold the deal, or whose scope could not be read.
   | "outside_office" | "office_unreadable"
+  // wave 159 resume (lane 159A0, owner ruling OC-5): a coordinator the deal is not assigned to, or whose assignment could not be read.
+  | "not_assigned" | "assignment_unreadable"
 
 export type DealDeskDecision =
-  | { allowed: true; tier: "brokerage" | "deal"; via: "seat" | "own_deal" | "led_team" }
+  | { allowed: true; tier: "brokerage" | "deal"; via: "seat" | "own_deal" | "led_team" | "assigned" }
   | { allowed: false; code: DealDeskRefusal; reason: string }
 
 /**
@@ -51,8 +53,8 @@ export type DealDeskDecision =
  *
  * THE RULE (unchanged from lane 93A; the tiers are lib/auth/resolve-user-role.ts stageTransitionTier, derived from
  * TENANT_ADMIN_USER_TYPES — never a retyped list):
- *   "brokerage" — broker / broker_owner / broker_admin / admin / compliance_officer, and the coordinator (`tc`): any deal of
- *                 the tenant.
+ *   "brokerage" — broker / broker_owner / broker_admin / admin / compliance_officer: any deal of the tenant (office-aware
+ *                 since wave 159, below). The coordinator (`tc`) is graded here but works only the deals ASSIGNED to it (OC-5).
  *   "deal"      — an agent on the deal (any side — agents.id through agents.user_id, never users.id), and a team lead for their
  *                 own deals and the deals of the team they LEAD (teams.team_lead_id).
  *   refused     — every other seat (vendor, contact, isa, support, system) and a missing user_type. FAILS CLOSED.
@@ -65,8 +67,16 @@ export type DealDeskDecision =
  * first side — the agent loadDealWorkAccess places the deal by): a tenant leadership grant (the tenant owner) or a tenant with
  * fewer than two active offices stays tenant-wide; otherwise the deal must sit in an office / team their recorded grant names.
  * Outside it, they may still work it as its agent or as its agent's team lead (the deal tier below); a scope that cannot be
- * read REFUSES. Kept tenant-wide, as loadDealWorkAccess keeps them: the compliance officer (the reviewer of the whole tenant)
- * and the coordinator (loadDealWorkAccess's assisting_tc). The signature is unchanged — no caller is edited.
+ * read REFUSES. Kept tenant-wide, as loadDealWorkAccess keeps it: the compliance officer (the reviewer of the whole tenant).
+ * The signature is unchanged — no caller is edited.
+ *
+ * WAVE 159 RESUME (lane 159A0 — owner ruling OC-5, ADDENDUM §E: "A named transaction coordinator … may read/work the Contacts,
+ * Listings and Deals explicitly assigned to them, no adjacent team/office"; GATES G159-02 negative control "TC off deal").
+ * The coordinator (`tc`, any legacy spelling) was admitted on EVERY deal of the tenant by seat alone. It now works only a deal
+ * ASSIGNED to it — transactions.coordinator_id or a transaction_assignments row naming one of its ACTIVE
+ * transaction_coordinators rows — through the ONE assignment primitive, lib/auth/agent-work-oversight.ts assertAssignedWork
+ * (via "assigned", tier "deal"). Not assigned: it may still work the deal as its agent or its agent's team lead (the deal tier
+ * below), else `not_assigned`. An assignment that cannot be read REFUSES (`assignment_unreadable`).
  *
  * Every read is error-checked and a refused read REFUSES (§3/§4). Runs on the service client AFTER the session is known.
  */
@@ -90,12 +100,19 @@ export async function decideDealDesk(context: RoleContext): Promise<DealDeskDeci
   const t = transaction as { agent_id: string | null; buyer_agent_id: string | null; seller_agent_id: string | null }
   const dealAgentIds = agentsOnDeal(t)
 
-  // "brokerage" tier — the coordinator tenant-wide; the roster's seats through the ONE reach rule (office-aware, wave 159).
+  // "brokerage" tier — the coordinator on the deals ASSIGNED to it (OC-5); the roster's seats through the ONE reach rule
+  // (office-aware, wave 159).
   let outsideOffice: string | null = null
-  if (tier === "brokerage") {
+  let notAssigned: string | null = null
+  if (tier === "brokerage" && toCanonicalRole(String(context.role ?? "").trim().toLowerCase()) === "tc") {
+    const { assertAssignedWork } = await import("@/lib/auth/agent-work-oversight")
+    const assigned = await assertAssignedWork(supabase, { userId: context.userId, brokerageId: context.brokerageId, userType: String(context.role ?? "").trim().toLowerCase() }, { kind: "deal", id: context.transactionId })
+    if (assigned.ok) return { allowed: true, tier: "deal", via: "assigned" }
+    if (assigned.unreadable) return no("assignment_unreadable", assigned.error)
+    notAssigned = assigned.error
+  } else if (tier === "brokerage") {
     const raw = String(context.role ?? "").trim().toLowerCase()
     const canonical = toCanonicalRole(raw)
-    if (canonical === "tc") return { allowed: true, tier, via: "seat" }
     const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
     const seat = TENANT_ADMIN_USER_TYPES.has(raw) ? raw : (canonical ?? raw)
     const viewer = { userId: context.userId, brokerageId: context.brokerageId, userType: seat }
@@ -110,6 +127,7 @@ export async function decideDealDesk(context: RoleContext): Promise<DealDeskDeci
 
   // "deal" tier — own deal first (agents.id via agents.user_id, never users.id).
   if (dealAgentIds.length === 0) {
+    if (notAssigned) return no("not_assigned", notAssigned)
     return outsideOffice ? no("outside_office", outsideOffice) : no("no_assigned_agent", "This transaction has no assigned agent — a broker or coordinator works it")
   }
   const { data: ownAgents, error: agentError } = await supabase
@@ -132,15 +150,17 @@ export async function decideDealDesk(context: RoleContext): Promise<DealDeskDeci
     if (!led.ledTeamId) break // leads no team: no later agent can match
     if (led.leads) return { allowed: true, tier: "deal", via: "led_team" }
   }
+  if (notAssigned) return no("not_assigned", notAssigned)
   if (outsideOffice) return no("outside_office", outsideOffice)
   return no("not_your_deal", "Not your deal — you can work on your own transactions and your team's")
 }
 
-/** The stage machine's own wording for the three refusals a person can act on; every other refusal is relayed as decided. */
+/** The stage machine's own wording for the refusals a person can act on; every other refusal is relayed as decided. */
 const STAGE_REFUSAL: Partial<Record<DealDeskRefusal, string>> = {
   role_none: "Your role cannot move transaction stages",
   no_assigned_agent: "This transaction has no assigned agent — a broker or coordinator moves it",
   not_your_deal: "Not your deal — you can move your own transactions and your team's",
+  not_assigned: "This transaction is not assigned to you — a coordinator moves only the transactions assigned to them",
 }
 
 /**

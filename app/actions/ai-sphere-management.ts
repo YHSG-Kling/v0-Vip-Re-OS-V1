@@ -147,6 +147,17 @@ export async function aiGenerateTouchpoint(params: {
   if (params.agentId !== ctx.agentId) {
     const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
     if (!TENANT_ADMIN_USER_TYPES.has(ctx.userType)) return { success: false, error: "Forbidden: a touchpoint is drafted for your own agent record" }
+    // WAVE 159 (lane 159A4): THE ROSTER IS A ROLE, NOT A REACH. A team lead or an office broker drafted (model call over the
+    // contact's deals, activities and notes) and scheduled a touchpoint on ANY agent's book. Another agent's id is now honoured
+    // only inside the caller's list scope with write reach (lib/auth/agent-work-oversight.ts) — before the ledger, the
+    // contact read, the model and the calendar write.
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listed = await resolveAgentWorkListScope(createServiceClient(), { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+    if (!listed.ok) return { success: false, error: listed.error }
+    if (!listed.scope.canWrite || !agentWorkInListScope(listed.scope, { agentId: params.agentId })) {
+      return { success: false, error: "That agent is outside the teams or offices you oversee." }
+    }
   }
 
   // THE BODY MOVED (§1 — one core, two doors): lib/sphere-resonance/touchpoint-

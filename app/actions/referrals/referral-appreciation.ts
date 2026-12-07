@@ -62,18 +62,41 @@ export async function setReferralAppreciationSettingAction(input: {
   }
 
   const svc = createServiceClient()
+  // WAVE 159 (lane 159A4): THE ROLE LADDER IS A ROLE, NOT A REACH. Any team_lead seat set ANY team's appreciation, and an office
+  // broker set the brokerage default, any team's and any agent's. Each scope now asks the ONE list scope
+  // (lib/auth/agent-work-oversight.ts), with write reach: the brokerage default needs the tenant-wide scope; a team needs that
+  // team (or its office) inside the scope; another agent's setting needs that agent inside it. Before the settings write.
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const reachScope = async () => {
+    const listed = await resolveAgentWorkListScope(svc, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType })
+    return listed.ok && listed.scope.canWrite ? listed.scope : null
+  }
   // Resolve WHERE the entry goes first (async lookups), then merge it BY KEY onto the settings the
   // database holds at write time (86C, version-checked): the old read ignored its refusal and
   // rewrote the whole object, so a concurrent save of any other key was lost.
   let teamId: string | null = null
   let targetAgent: string | null = null
-  if (input.scope === "team") {
+  if (input.scope === "brokerage") {
+    const scope = await reachScope()
+    if (!scope || scope.kind !== "tenant") return { ok: false, error: "The brokerage default is set by a seat that oversees every office." }
+  } else if (input.scope === "team") {
     teamId = input.teamId ?? caller.teamId
     if (!teamId) return { ok: false, error: "teamId required for team scope" }
-  } else if (input.scope !== "brokerage") {
-    // agent scope — an agent may only set their own; broker/admin may set anyone's.
+    const scope = await reachScope()
+    if (!scope) return { ok: false, error: "Your seat cannot set a team's appreciation right now." }
+    const { data: team, error: teamErr } = await svc.from("teams").select("id, location_id").eq("id", teamId).eq("brokerage_id", caller.brokerageId).maybeSingle()
+    if (teamErr) return { ok: false, error: "That team could not be read right now." }
+    if (!team || !agentWorkInListScope(scope, { teamId: (team as { id: string }).id, locationId: (team as { location_id: string | null }).location_id ?? null })) {
+      return { ok: false, error: "That team is outside the teams or offices you oversee." }
+    }
+  } else {
+    // agent scope — an agent may only set their own; broker/admin may set another's inside their list scope.
     const agentId = BROKERAGE_SCOPE_ROLES.has(caller.userType) ? (input.agentId ?? null) : null
-    targetAgent = agentId ?? (await resolveOwnAgentId(svc, caller.userId))
+    if (agentId) {
+      const scope = await reachScope()
+      if (!scope || !agentWorkInListScope(scope, { agentId })) return { ok: false, error: "That agent is outside the teams or offices you oversee." }
+    }
+    targetAgent = agentId ?? (await resolveOwnAgentId(svc, caller.userId, caller.brokerageId))
     if (!targetAgent) return { ok: false, error: "No agent record to scope the setting to" }
   }
 
@@ -90,8 +113,10 @@ export async function setReferralAppreciationSettingAction(input: {
   return { ok: true, resolved: resolveAppreciationSetting({ [input.scope]: entry } as any) }
 }
 
-async function resolveOwnAgentId(svc: any, userId: string): Promise<string | null> {
-  const { data } = await svc.from("agents").select("id").eq("user_id", userId).maybeSingle()
+async function resolveOwnAgentId(svc: any, userId: string, brokerageId: string): Promise<string | null> {
+  // Tenant-pinned (a user can hold agents rows in several brokerages) and the refusal READ — an unreadable row is no row.
+  const { data, error } = await svc.from("agents").select("id").eq("user_id", userId).eq("brokerage_id", brokerageId).limit(1).maybeSingle()
+  if (error) return null
   return (data as any)?.id ?? null
 }
 

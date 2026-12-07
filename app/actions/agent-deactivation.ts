@@ -8,6 +8,8 @@
 
 import { createServiceClient } from '@/lib/supabase/service'
 import { getAgentContext } from '@/lib/identity/get-agent-context'
+import { TENANT_ADMIN_USER_TYPES } from '@/lib/auth/resolve-user-role'
+import { resolveAgentWorkListScope, agentWorkInListScope } from '@/lib/auth/agent-work-oversight'
 import {
   planAgentDeactivation,
   executeAgentDeactivation,
@@ -25,14 +27,30 @@ import {
   type RevertBookTransferResult,
 } from '@/lib/agents/agent-books'
 
-const ADMIN_ROLES = new Set(['broker', 'broker_owner', 'broker_admin', 'admin', 'superadmin'])
+// WAVE 159 (159A4, handed over by 159M). The gate was a hand-copied list — broker, broker_owner, broker_admin, admin and
+// `superadmin` (a user_type no live row has; platform staff live in platform_role, CLAUDE.md §4) — and it was a ROLE, not a
+// REACH: an office broker of a multi-office tenant deactivated, and moved the whole book of, ANY agent of ANY office. The seats
+// now DERIVE from the roster by named subtraction (the team lead and the compliance officer never ran a deactivation here), and
+// every agent a call names — the departing agent, the successor, a transfer's two agents — must sit inside the seat's ONE list
+// scope (lib/auth/agent-work-oversight.ts) with write authority: the owner tenant-wide, an office broker their own offices.
+const DEACTIVATION_SEATS: ReadonlySet<string> = new Set(
+  [...TENANT_ADMIN_USER_TYPES].filter((t) => t !== 'team_lead' && t !== 'compliance_officer'),
+)
 
 async function requireAdmin() {
   const ctx = await getAgentContext()
-  if (!ctx.isAuthenticated || !ctx.brokerageId) return { ok: false as const, reason: 'Unauthorized' }
-  if (!ADMIN_ROLES.has(ctx.role)) return { ok: false as const, reason: 'Forbidden — admin only' }
-  return { ok: true as const, brokerageId: ctx.brokerageId, actorUserId: ctx.userId }
+  if (!ctx.isAuthenticated || !ctx.brokerageId || !ctx.userId) return { ok: false as const, reason: 'Unauthorized' }
+  if (!DEACTIVATION_SEATS.has(ctx.userType)) return { ok: false as const, reason: 'Forbidden — admin only' }
+  const listed = await resolveAgentWorkListScope(createServiceClient(), { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+  if (!listed.ok) return { ok: false as const, reason: listed.error }
+  if (!listed.scope.canWrite) return { ok: false as const, reason: 'Forbidden — admin only' }
+  const scope = listed.scope
+  /** Every named agent must be one this seat oversees — fail closed on a blank id. */
+  const reaches = (...agentIds: Array<string | null | undefined>) =>
+    agentIds.every((id) => !!id && agentWorkInListScope(scope, { brokerageId: ctx.brokerageId, agentId: String(id) }))
+  return { ok: true as const, brokerageId: ctx.brokerageId, actorUserId: ctx.userId, scope, reaches }
 }
+const OUT_OF_REACH = 'That agent is outside the offices or teams you oversee — nothing was changed.'
 
 /**
  * WAVE 159 (159M): the provider deletion calls a departing agent's likeness needs — the platform ElevenLabs account's
@@ -60,6 +78,7 @@ export async function previewAgentDeactivation(
 ): Promise<{ ok: true; plan: DeactivationPlan } | { ok: false; reason: string }> {
   const auth = await requireAdmin()
   if (!auth.ok) return { ok: false, reason: auth.reason }
+  if (!auth.reaches(agentId)) return { ok: false, reason: OUT_OF_REACH }
   const svc = createServiceClient()
   const userId = await resolveAgentUserId(svc, auth.brokerageId, agentId)
   const plan = await planAgentDeactivation(svc, { brokerageId: auth.brokerageId, agentId, userId })
@@ -75,6 +94,8 @@ export async function deactivateAgent(input: {
 }): Promise<{ ok: true; result: DeactivationResult } | { ok: false; reason: string }> {
   const auth = await requireAdmin()
   if (!auth.ok) return { ok: false, reason: auth.reason }
+  // The departing agent AND the successor the book moves to (when one is named) — before the offer, a read or a write.
+  if (!auth.reaches(input?.agentId) || (input?.successorAgentId != null && !auth.reaches(input.successorAgentId))) return { ok: false, reason: OUT_OF_REACH }
   const svc = createServiceClient()
   const userId = await resolveAgentUserId(svc, auth.brokerageId, input.agentId)
   // WAVE 157 (lane 157E, ruling 2 — "deliberate removal of an included team/agent"): removing a seat the brokerage paid for is
@@ -123,6 +144,7 @@ export async function reassignAgentBooksAction(input: {
 }): Promise<{ ok: true; result: ReassignAgentBooksResult } | { ok: false; reason: string }> {
   const auth = await requireAdmin()
   if (!auth.ok) return { ok: false, reason: auth.reason }
+  if (!auth.reaches(input?.fromAgentId, input?.toAgentId)) return { ok: false, reason: OUT_OF_REACH }
   const result = await reassignAgentBooks(createServiceClient(), {
     brokerageId: auth.brokerageId,
     fromAgentId: String(input?.fromAgentId ?? ''),
@@ -145,14 +167,22 @@ export async function listBookTransfersAction(): Promise<{ ok: true; transfers: 
   if (!auth.ok) return { ok: false, reason: auth.reason }
   const res = await listBookTransfers(createServiceClient(), auth.brokerageId)
   if (!res.ok) return { ok: false, reason: res.error ?? 'transfers could not be read' }
-  return { ok: true, transfers: res.transfers }
+  // An office broker sees the transfers whose two agents both sit in the offices they oversee; the owner sees every one.
+  return { ok: true, transfers: res.transfers.filter((t) => auth.reaches(t.fromAgentId, t.toAgentId)) }
 }
 
 /** Revert an open temporary transfer early (the sweep would revert it at its end date). */
 export async function revertBookTransferAction(transferId: string): Promise<{ ok: true; result: RevertBookTransferResult } | { ok: false; reason: string }> {
   const auth = await requireAdmin()
   if (!auth.ok) return { ok: false, reason: auth.reason }
-  const result = await revertBookTransfer(createServiceClient(), {
+  const svc = createServiceClient()
+  // The transfer's two agents must both be this seat's (read pinned to the session tenant; a refused read refuses).
+  const { data: tr, error: trErr } = await svc.from('agent_book_transfers').select('from_agent_id, to_agent_id')
+    .eq('id', String(transferId ?? '')).eq('brokerage_id', auth.brokerageId).maybeSingle()
+  if (trErr) return { ok: false, reason: 'The transfer could not be read — nothing reverted.' }
+  const pair = tr as { from_agent_id: string | null; to_agent_id: string | null } | null
+  if (pair && !auth.reaches(pair.from_agent_id, pair.to_agent_id)) return { ok: false, reason: OUT_OF_REACH }
+  const result = await revertBookTransfer(svc, {
     brokerageId: auth.brokerageId, transferId: String(transferId ?? ''), actorUserId: auth.actorUserId,
   })
   if (!result.ok) return { ok: false, reason: result.error ?? 'revert refused' }
