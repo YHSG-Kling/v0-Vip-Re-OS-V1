@@ -82,6 +82,38 @@ export async function editRule(
   if (!r.success) throw new Error(r.error ?? "The notification rule change was not recorded")
 }
 
+// ─── THE ACTIVE TOGGLE ────────────────────────────────────────────────────────────────────────────────────────────────────
+// MERGED (orphan doctrine §1.1, CLAUDE.md §6, architectural law 2 "one canonical path"; wave 159, lane 159P).
+// app/actions/settings/update-notification-rules.ts was a second writer file for the same rule: editRule above restricted to
+// is_active, through the same seam (resolveWriteContext, the EFFECTIVE user id into the kernel, read_only refused first) and
+// the same kernel write (updateNotificationRule). The file is deleted; its one export lives here, body unchanged, because
+// what it records differs and the record is an output: the toggle's receipt is "tenant.notification_rule.toggle" with
+// { is_active }, where an edit's is "tenant.notification_rule.update" with the field names, and the toggle answers
+// { data: { ok: true } } where an edit answers nothing. Its one caller, app/components/settings/NotificationRulesForm.tsx,
+// imports it from here.
+// Parity: scripts/wave159-p-guard.ts §7 drives the toggle and an edit through this file and reads back each receipt;
+// scripts/ledger-receipts-visible-guard.ts drives the toggle's receipt on the canary database.
+export async function updateNotificationRules(
+  id: string,
+  updates: { is_active?: boolean }
+) {
+  const ctx = await resolveWriteContext()
+  if (!ctx.ok) {
+    throw new Error(ctx.error)
+  }
+
+  // WAVE 155 (lane 155R19): ONE receipt (the acting human, the SESSION tenant) for the toggle.
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const r = await ledgerSessionAction({ brokerageId: ctx.brokerageId ?? "", action: "tenant.notification_rule.toggle", actor: { type: "user", userId: ctx.actorUserId }, subject: { type: "notification_rule", id }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { is_active: updates.is_active ?? null } }, async (): Promise<{ success: boolean; error?: string }> => { await updateNotificationRule({
+    userId: ctx.userId,
+    ruleId: id,
+    updates: { is_active: updates.is_active },
+  }); return { success: true } })
+  if (!r.success) throw new Error(r.error ?? "The notification rule change was not recorded")
+
+  return { data: { ok: true } }
+}
+
 export async function removeRule(ruleId: string): Promise<void> {
   const ctx = await resolveWriteContext()
   if (!ctx.ok) {

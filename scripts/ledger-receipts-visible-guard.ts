@@ -97,7 +97,7 @@ const WRAPPED: Record<string, string> = {
   "app/actions/settings/manage-notification-rules.ts#editRule": "tenant.notification_rule.update",
   "app/actions/settings/manage-notification-rules.ts#removeRule": "tenant.notification_rule.delete",
   "app/actions/settings/update-global-settings.ts#updateGlobalSettings": "tenant.global_settings.update",
-  "app/actions/settings/update-notification-rules.ts#updateNotificationRules": "tenant.notification_rule.toggle",
+  "app/actions/settings/manage-notification-rules.ts#updateNotificationRules": "tenant.notification_rule.toggle", // wave 159 (159P): merged here
 }
 /** A row whose write is reached THROUGH another export / function that carries the receipt (row → [file#fn, its action]). */
 const DELEGATE: Record<string, [string, string]> = {
@@ -292,7 +292,7 @@ const DRIVERS: Driver[] = [
     seed: { client_documents: [] }, patch: okStorage, call: (m) => m.uploadFinancialVerificationDocument({ contactId: C, fileName: "preapproval.pdf", contentType: "application/pdf", base64: Buffer.from("%PDF-1.4 canary").toString("base64"), docCategory: "pre_approval_letter" }), failCol: { client_documents: ["doc_category"] } },
   { module: "app/actions/settings/manage-notification-rules.ts", label: "createRule", action: "tenant.notification_rule.create", risk: "LOW_RISK_WRITE", subject: "",
     seed: { notification_rules: [] }, call: (m) => m.createRule({ rule_name: "Hot lead", trigger_event: "lead_created", notification_type: "email", recipient_role: "agent", is_active: true }), failCol: { notification_rules: ["rule_name"] } },
-  { module: "app/actions/settings/update-notification-rules.ts", label: "updateNotificationRules", action: "tenant.notification_rule.toggle", risk: "LOW_RISK_WRITE", subject: X,
+  { module: "app/actions/settings/manage-notification-rules.ts", label: "updateNotificationRules", action: "tenant.notification_rule.toggle", risk: "LOW_RISK_WRITE", subject: X,
     seed: { notification_rules: [{ id: X, brokerage_id: B, rule_name: "Hot lead", trigger_event: "lead_created", notification_type: "email", recipient_role: "agent", is_active: true }] }, call: (m) => m.updateNotificationRules(X, { is_active: false }), failCol: { notification_rules: ["is_active"] } },
   { module: "app/actions/onboarding/onboarding-steps-admin-actions.ts", label: "createBrokerageStep", action: "onboarding.brokerage_step.create", risk: "LOW_RISK_WRITE", subject: "",
     seed: { onboarding_steps: [] }, call: (m) => m.createBrokerageStep({ day_number: 1, step_order: 1, step_key: `k-${Math.random().toString(36).slice(2, 8)}`, step_name: "Read the handbook", category: "training", required: true }), failCol: { onboarding_steps: ["step_name"] } },

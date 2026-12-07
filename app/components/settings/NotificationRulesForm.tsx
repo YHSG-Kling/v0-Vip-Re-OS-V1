@@ -1,8 +1,8 @@
 'use client'
 
 import { useState } from "react"
-import { createRule, editRule, removeRule } from "@/app/actions/settings/manage-notification-rules"
-import { updateNotificationRules as toggleRule } from "@/app/actions/settings/update-notification-rules"
+// wave 159 (159P): the toggle (update-notification-rules.ts) merged into manage-notification-rules.ts beside editRule.
+import { createRule, editRule, removeRule, updateNotificationRules as toggleRule } from "@/app/actions/settings/manage-notification-rules"
 import type { NotificationRuleRow } from "@/lib/kernel"
 import { SettingsCard } from "./SettingsCard"
 

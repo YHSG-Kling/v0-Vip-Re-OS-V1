@@ -330,7 +330,7 @@ function main() {
     ["app/actions/settings/integrations.ts", "upsertPlatformCredential"],
     ["app/actions/settings/listing-task-templates.ts", "updateListingTaskTemplate"],
     ["app/actions/settings/manage-notification-rules.ts", "createRule"],
-    ["app/actions/settings/update-notification-rules.ts", "updateNotificationRules"],
+    ["app/actions/settings/manage-notification-rules.ts", "updateNotificationRules"], // wave 159 (159P): update-notification-rules.ts merged here
     ["app/actions/settings/provider-settings-actions.ts", "saveProviderOverride"],
     ["app/actions/settings/reputation-preferences.ts", "saveReputationPreferences"],
     ["app/actions/settings/revenue-share-setting.ts", "setRevenueShareEnabled"],
