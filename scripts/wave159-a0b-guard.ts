@@ -48,7 +48,7 @@ const G = globalThis as any
 G.__B = {
   mem: null as MemClient | null, seat: null as string | null, refuse: null as string | null,
   model: 0, dispatch: 0, ledger: [] as string[], compliance: 0, acm: [] as unknown[][], rcm: [] as unknown[][], acmStub: true,
-  structure: 0, isa: 0, lifecycle: 0, activation: 0, reopen: 0, reconfirm: 0, search: 0, upload: [] as Row[], storage: [] as string[],
+  structure: 0, isa: 0, lifecycle: 0, activation: 0, reopen: 0, reconfirm: 0, search: 0, upload: [] as Row[], storage: [] as string[], objects: new Set<string>(),
   heldItems: null as Row[] | null, promo: 0, advance: 0, advanced: [] as unknown[], reads: [] as string[],
 }
 const B = G.__B
@@ -92,8 +92,9 @@ const BY_URL: Record<string, string> = {
   "lib/video/listing-promo-reactor.ts": `export async function dispatchListingPromoVideo(){ ${S}.promo++; return { ok: true, status: "queued" } }`,
   "lib/transactions/stage-progression.ts": `export async function advanceStage(p){ ${S}.advance++; ${S}.advanced.push(p?.transactionId ?? null); return { success: true, newStage: p?.targetStage ?? null } }`,
   // The private upload — recorded. Like the real one: a signed link only when a lifetime is asked for, else the object's
-  // docref:// reference (lib/storage/buckets.ts returns toDocumentRef when no signedTtlSeconds is given).
-  "lib/storage/buckets.ts": `export async function uploadBufferToBucket(p){ ${S}.upload.push({ bucket: p.bucket, path: p.path, signedTtlSeconds: p.signedTtlSeconds, public: p.public }); return p.signedTtlSeconds ? { ok: true, url: "https://signed.example/storage/v1/object/sign/" + p.bucket + "/" + p.path + "?token=fixture" } : { ok: true, url: "docref://" + p.bucket + "/" + String(p.path).split("/").map(encodeURIComponent).join("/") } }`,
+  // docref:// reference (lib/storage/buckets.ts returns toDocumentRef when no signedTtlSeconds is given). Like Storage, an
+  // upload with upsert OFF onto an object that already exists is refused (R-12): the object is never overwritten.
+  "lib/storage/buckets.ts": `export async function uploadBufferToBucket(p){ const k = String(p.bucket) + "/" + String(p.path); const clash = p.upsert === false && ${S}.objects.has(k); ${S}.upload.push({ bucket: p.bucket, path: p.path, signedTtlSeconds: p.signedTtlSeconds, public: p.public, upsert: p.upsert, stored: !clash }); if (clash) return { ok: false, error: "The resource already exists (fixture: upsert off)" }; ${S}.objects.add(k); return p.signedTtlSeconds ? { ok: true, url: "https://signed.example/storage/v1/object/sign/" + p.bucket + "/" + p.path + "?token=fixture" } : { ok: true, url: "docref://" + p.bucket + "/" + String(p.path).split("/").map(encodeURIComponent).join("/") } }`,
 }
 const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
@@ -258,7 +259,7 @@ function fresh(): MemClient {
   })
   m.storage = { from: bucket, getBucket: async (b: string) => ({ data: { id: b, public: false }, error: null }) }
   B.mem = m; B.refuse = null; B.model = 0; B.dispatch = 0; B.ledger = []; B.compliance = 0; B.acm = []; B.rcm = []; B.acmStub = true
-  B.structure = 0; B.isa = 0; B.lifecycle = 0; B.activation = 0; B.reopen = 0; B.reconfirm = 0; B.search = 0; B.upload = []; B.storage = []; B.heldItems = null
+  B.structure = 0; B.isa = 0; B.lifecycle = 0; B.activation = 0; B.reopen = 0; B.reconfirm = 0; B.search = 0; B.upload = []; B.storage = []; B.objects = new Set(); B.heldItems = null
   B.promo = 0; B.advance = 0; B.advanced = []; B.reads = []; B.lifecycleOk = false
   return m as MemClient
 }
@@ -1012,10 +1013,10 @@ async function main() {
       const wrapB = (bld: any): any => new Proxy(bld, { get: (t: any, k) => (k === "like" ? (col: string, p: string) => wrapB(t.ilike(col, p)) : k === "then" ? t.then.bind(t) : typeof t[k] === "function" ? (...a: unknown[]) => { const r = t[k](...a); return r === t ? wrapB(t) : r } : t[k]) })
       return new Proxy(c, { get: (t: any, k) => (k === "from" ? (tb: string) => wrapB(t.from(tb)) : typeof t[k] === "function" ? t[k].bind(t) : t[k]) })
     }
-    const open = async (seat: string | null, at: number, b: string = BA, grant?: string) => {
+    const open = async (seat: string | null, at: number, b: string = BA, grant?: string, h: string = href) => {
       const deps = { actor: async () => (seat ? { ok: true, actor: { userId: seat, brokerageId: b, userType: userTypeOf(seat) } } : { ok: false, reason: "unauthenticated" }), db: withLike(svc()), rules, sealer,
         sign: async (bk: string, p: string, ttl: number) => { signs.push(ttl); return { ok: true, url: `https://signed.example/${bk}/${p}?ttl=${ttl}`, ttlSeconds: ttl } }, now: () => new Date(at) }
-      return (await as(seat, () => SD.openDocumentReference(deps, href, grant))).r as any
+      return (await as(seat, () => SD.openDocumentReference(deps, h, grant))).r as any
     }
     const at47 = issued + W - HOUR, at49 = issued + W + HOUR
     signs.length = 0
@@ -1065,9 +1066,164 @@ async function main() {
       (mine.r as any)?.success === true && writesOnBriefs() === w0 + 1 && !!revokedAt && afterRevoke?.status === 404 && signs.length === 0, { mine: mine.r ?? mine.threw, revokedAt, afterRevoke, signs })
     const again = await as(U_AGA1, () => NA.revokeWeekReviewAudioLinkAction(href))
     check("A0B-21j — revoking again is idempotent (success, no second write)", (again.r as any)?.success === true && writesOnBriefs() === w0 + 1, again.r ?? again.threw)
-    // Re-registering the same week's object re-issues the SAME row (a fresh window), never a second one.
-    const re = (await as(null, () => WR.registerWeekReviewAudio(svc(), { brokerageId: BA, agentId: AGA1, ref: briefRef, isoWeek: "W", now: new Date(issued + 2 * HOUR) }))).r as any
-    check("A0B-21k — a re-run re-issues the same brief row (still one row for that object), never a second copy", re?.ok === true && re.documentId === brief?.id && !!briefRef && T("generated_documents").filter((g) => g.blob_url === briefRef).length === 1, re)
+    // ═══ R-12 (independent review, HYPOTHESIS — driven): a revoked brief must never come back, for another 48 hours or ever ═══
+    // REPLACED A0B-21k. It asserted that re-registering the same week's object RE-ISSUES the same row with a fresh window, and it
+    // did so right after the recipient had REVOKED that row — so it pinned the defect R-12 names (the UPDATE wrote
+    // `revoked_at: null` and a new `issued_at`). The rule now (OC-9): revocation is terminal for the issued link; a re-issue is a
+    // NEW record on a NEW object (new id, new 48-hour window), and no write touches an issued record's revoked_at or issued_at.
+    // Driven through the real RUN (the register is module-private): the week's notification — the run's skip key — is MISSING
+    // (its insert was refused, or it was deleted) and the run comes round again. To land the re-run on the SAME object the
+    // revoked record names, the run's token generator is pinned to that issue's token for the one run.
+    const tb = (B.mem as MemClient).tables as Record<string, Row[]>
+    const tokenOf = (r: string) => (/-([0-9a-f]{32})\.mp3$/.exec(SD.parseDocumentRef(r)?.path ?? "") ?? [])[1] ?? ""
+    const asUuid = (t: string) => `${t.slice(0, 8)}-${t.slice(8, 12)}-${t.slice(12, 16)}-${t.slice(16, 20)}-${t.slice(20)}`
+    const rerunOnto = async (at: number, token: string | null) => {
+      tb.notifications = (tb.notifications ?? []).filter((n) => n.type !== "week_in_review")
+      const c = globalThis.crypto as any
+      const orig = c.randomUUID
+      if (token) c.randomUUID = () => asUuid(token)
+      process.env.ELEVENLABS_API_KEY = "fixture-not-a-key"
+      try { return await as(null, () => WR.runWeekInReview(svc(), new Date(at))) } finally { delete process.env.ELEVENLABS_API_KEY; c.randomUUID = orig }
+    }
+    const noteBody = () => String(T("notifications").find((n) => n.type === "week_in_review")?.body ?? "")
+    const metaNow = () => JSON.stringify(row("generated_documents", brief?.id ?? "")?.metadata ?? null)
+    const namingOld = () => T("generated_documents").filter((g) => g.blob_url === briefRef).length
+    const oldMeta = metaNow()
+    const oldPath = SD.parseDocumentRef(briefRef)?.path ?? ""
+    // (a) the object is still stored: Storage refuses the overwrite (upsert off), so the run sends the text brief only.
+    B.upload = []
+    const reA = await rerunOnto(issued + 2 * HOUR, tokenOf(briefRef))
+    const upA = B.upload[0] ?? {}
+    const bodyA = noteBody()
+    signs.length = 0
+    const reOpenA = await open(U_AGA1, issued + 2 * HOUR + 60_000)
+    check("A0B-21k NEG (REPLACED — R-12) — a re-run forced onto the SAME issued object: Storage refuses the overwrite (upsert off) and the run sends the text brief only (no listen link); the revoked record keeps its revoked_at and ORIGINAL issued_at, no second row names it, and its URL stays dead (404, no link minted)",
+      !!oldPath && upA.path === oldPath && upA.stored === false && bodyA.length > 0 && !/\/api\/documents\/open/.test(bodyA)
+        && metaNow() === oldMeta && namingOld() === 1 && reOpenA?.status === 404 && signs.length === 0,
+      { reA: reA.threw ?? (reA.r as any), upA, bodyA: bodyA.slice(-160), meta: metaNow(), reOpenA: reOpenA?.status, signs })
+    // (b) the object is gone from storage (a clean-up removed it) and a re-run lands on that name again: the upload goes through
+    // and the REGISTER refuses — a record already names the object, and no write re-issues an issued record.
+    B.objects.delete(`documents/${oldPath}`)
+    B.upload = []
+    const reB = await rerunOnto(issued + 2 * HOUR + 10 * 60_000, tokenOf(briefRef))
+    const upB = B.upload[0] ?? {}
+    const bodyB = noteBody()
+    signs.length = 0
+    const reOpenB = await open(U_AGA1, issued + 2 * HOUR + 11 * 60_000)
+    check("A0B-21k2 NEG (R-12) — the same with the object gone from storage, so the upload goes through: the REGISTER refuses (a record already names that object) — text brief only, the revoked record unchanged, one row naming it, its URL dead (404, no link minted)",
+      upB.path === oldPath && upB.stored === true && bodyB.length > 0 && !/\/api\/documents\/open/.test(bodyB)
+        && metaNow() === oldMeta && namingOld() === 1 && reOpenB?.status === 404 && signs.length === 0,
+      { reB: reB.threw ?? (reB.r as any), upB, bodyB: bodyB.slice(-160), meta: metaNow(), reOpenB: reOpenB?.status, signs })
+
+    // The run's own re-issue path, unforced: three hours after the first issue the run comes round again with the notification
+    // missing. Real runWeekInReview, real register, real door.
+    const rerunAt = issued + 3 * HOUR
+    B.upload = []
+    const rerun = await rerunOnto(rerunAt, null)
+    const rerunUploads = [...B.upload]
+    const body2 = String(T("notifications").find((n) => n.type === "week_in_review")?.body ?? "")
+    const href2 = (/\/api\/documents\/open\?ref=[^\s"'<>]+/.exec(body2) ?? [""])[0]
+    const ref2 = SD.parseDocumentRef(href2) ? SD.toDocumentRef(SD.parseDocumentRef(href2).bucket, SD.parseDocumentRef(href2).path) : ""
+    const briefs = T("generated_documents").filter((g) => g.document_type === SD.WEEK_REVIEW_AUDIO_DOCUMENT_TYPE && g.agent_id === AGA1)
+    const brief2 = briefs.find((g) => g.id !== brief?.id)
+    const oldNow = row("generated_documents", brief?.id ?? "")
+    signs.length = 0
+    const oldAfter = await open(U_AGA1, rerunAt + HOUR)
+    const oldSigns = signs.length
+    signs.length = 0
+    const newAfter = await open(U_AGA1, rerunAt + HOUR, BA, undefined, href2)
+    check("A0B-21l NEG (R-12, the hypothesis driven) — issue → revoke → the run's re-issue path: the REVOKED link stays dead an hour after the re-run (404, no link minted); the old record keeps revoked_at and its original issued_at",
+      oldAfter?.status === 404 && oldSigns === 0 && !!(oldNow?.metadata as any)?.revoked_at && (oldNow?.metadata as any)?.issued_at === T0,
+      { oldAfter: oldAfter?.status, oldSigns, oldMeta: oldNow?.metadata, rerun: rerun.threw ?? (rerun.r as any) })
+    check("A0B-21l POS — the re-run issues a NEW record on a NEW object (new id, its own reference, issued at the re-run, not revoked) and its link opens for the recipient (302)",
+      !!brief2 && brief2.id !== brief?.id && !!ref2 && ref2 !== briefRef && brief2.blob_url === ref2 && (brief2.metadata as any)?.issued_at === new Date(rerunAt).toISOString()
+        && !(brief2.metadata as any)?.revoked_at && newAfter?.status === 302 && briefs.length === 2,
+      { brief2, ref2, briefRef, newAfter: newAfter?.status, n: briefs.length })
+    signs.length = 0
+    const others2 = { colleague: await open(U_AGA2, rerunAt + HOUR, BA, undefined, href2), owner: await open(U_OWNA, rerunAt + HOUR, BA, undefined, href2), brk1: await open(U_BRKA1, rerunAt + HOUR, BA, undefined, href2), foreignOwner: await open(U_OWNB, rerunAt + HOUR, BB, undefined, href2), anon: await open(null, rerunAt + HOUR, BA, undefined, href2) }
+    check("A0B-21l NEG — a second listener on the NEW link is refused: a colleague, the tenant owner, the office broker, tenant B's owner (404) and no session (401) — 0 links minted",
+      others2.colleague?.status === 404 && others2.owner?.status === 404 && others2.brk1?.status === 404 && others2.foreignOwner?.status === 404 && others2.anon?.status === 401 && signs.length === 0,
+      Object.fromEntries(Object.entries(others2).map(([k, v]) => [k, v?.status])))
+
+    // The NEW record's window runs from ITS OWN original issue, by the one constant — and a later register cannot move it.
+    const W2 = (SD.WEEK_REVIEW_AUDIO_LINK_TTL_SECONDS ?? 0) * 1000
+    const n47 = await open(U_AGA1, rerunAt + W2 - HOUR, BA, undefined, href2)
+    // Just before the close, a run lands on the new object's name again (object cleaned out of storage, so the upload goes
+    // through and the register is what answers): it must not extend the window.
+    B.objects.delete(`documents/${SD.parseDocumentRef(ref2)?.path ?? ""}`)
+    const ext = await rerunOnto(rerunAt + W2 - 30 * 60_000, tokenOf(ref2))
+    const extBody = noteBody()
+    const n49 = await open(U_AGA1, rerunAt + W2 + HOUR, BA, undefined, href2)
+    check("A0B-21m — the new link opens at 47 h of ITS issue and is refused at 49 h; a run landing on it again just before the close is refused at the register (text brief only) and does not move its issued_at (no extension)",
+      n47?.status === 302 && !/\/api\/documents\/open/.test(extBody) && extBody.length > 0 && (row("generated_documents", brief2?.id ?? "")?.metadata as any)?.issued_at === new Date(rerunAt).toISOString()
+        && T("generated_documents").filter((g) => g.blob_url === ref2).length === 1 && n49?.status === 404,
+      { n47: n47?.status, ext: ext.threw ?? (ext.r as any), extBody: extBody.slice(-160), n49: n49?.status })
+
+    // Cannot be guessed or extended: the object name carries a per-issue random token, the door URL carries no signature to
+    // replay, and the storage link the door mints never outlives the 48-hour window (clamped to the seconds left).
+    const guessed = SD.documentOpenHref(SD.toDocumentRef("documents", `week-review/${BA}/${AGA1}-${(oldNow?.metadata as any)?.iso_week ?? ""}.mp3`))
+    signs.length = 0
+    const guessOpen = await open(U_AGA1, rerunAt + HOUR, BA, undefined, guessed)
+    const guessSigns = signs.length
+    signs.length = 0
+    const lastMinute = await open(U_AGA1, rerunAt + W2 - 60_000, BA, undefined, href2)
+    const tenBefore = await open(U_AGA1, rerunAt + W2 - 10 * 60_000, BA, undefined, href2)
+    check("A0B-21n — the URL cannot be guessed or extended: each issue's object carries its own 128-bit token (two issues, two tokens); the predictable name (tenant / agent / week) opens nothing; the door URL carries no signature, token or expiry to replay; a link minted 60 s before the close lives 60 s, one minted 10 minutes before lives the usual 5 minutes",
+      tokenOf(briefRef).length === 32 && tokenOf(ref2).length === 32 && tokenOf(briefRef) !== tokenOf(ref2) && guessOpen?.status === 404 && guessSigns === 0
+        && !/token=|signature=|[?&](exp|sig|expires)=/i.test(href2) && lastMinute?.status === 302 && signs[0] === 60 && tenBefore?.status === 302 && signs[1] === SD.DOC_VIEW_TTL_SECONDS,
+      { briefRef, ref2, guessOpen: guessOpen?.status, href2, signs })
+
+    // Revocation is terminal for the OBJECT the URL names: even if some other writer put a second, open row on the revoked
+    // object, the door does not re-open it. Positive control: that same open row, alone, opens (so the 404 is the revocation).
+    const GD_DUP = id("4", 161)
+    tb.generated_documents.push({ id: GD_DUP, brokerage_id: BA, agent_id: AGA1, document_type: SD.WEEK_REVIEW_AUDIO_DOCUMENT_TYPE, blob_url: briefRef,
+      metadata: { source: "week_in_review", issued_at: new Date(rerunAt).toISOString(), revoked_at: null }, transaction_id: null, contact_id: null })
+    signs.length = 0
+    const dupOpen = await open(U_AGA1, rerunAt + HOUR)
+    const dupSigns = signs.length
+    const revokedRow = tb.generated_documents.find((g) => g.id === brief?.id)
+    tb.generated_documents = tb.generated_documents.filter((g) => g.id !== brief?.id)
+    const dupAlone = await open(U_AGA1, rerunAt + HOUR)
+    if (revokedRow) tb.generated_documents.push(revokedRow)
+    tb.generated_documents = tb.generated_documents.filter((g) => g.id !== GD_DUP)
+    check("A0B-21o NEG (+ positive control) — a second OPEN row on the revoked object does not re-open it (404, no link minted); the same row with no revoked record beside it opens (302)",
+      dupOpen?.status === 404 && dupSigns === 0 && dupAlone?.status === 302, { dupOpen: dupOpen?.status, dupSigns, dupAlone: dupAlone?.status })
+
+    // Where the bytes live: the PRIVATE `documents` bucket (live: public = false; no storage policy names it — LIVE READ in the
+    // report), under week-review/<tenant>/, one object per issue, never overwritten — never the public media bucket.
+    const up = rerunUploads[0] ?? {}
+    check("A0B-21p — the re-run stored its bytes in the private document bucket under week-review/<tenant>/, as a NEW object (upsert off — a revoked object is never overwritten), with no storage link and no public flag; no public storage call",
+      rerunUploads.length === 1 && up.stored === true && up.bucket === "documents" && up.public === undefined && up.upsert === false && up.signedTtlSeconds === undefined
+        && String(up.path ?? "").startsWith(`week-review/${BA}/${AGA1}-`) && /-[0-9a-f]{32}\.mp3$/.test(String(up.path ?? "")) && B.storage.length === 0,
+      { upload: rerunUploads, storage: B.storage })
+    // The window runs from the ORIGINAL issue, driven through the real door: a record inserted at T0 (created_at) whose
+    // metadata.issued_at some later writer moved forward 24 h still closes 48 h after its insert. Positive control: the same
+    // record with no insert time beside it reads the moved value and opens at that hour (so the 404 is the original-issue rule).
+    const GD_MOVED = id("4", 162)
+    const movedRef = SD.toDocumentRef("documents", `week-review/${BA}/${AGA1}-W-${"a".repeat(32)}.mp3`)
+    const movedHref = SD.documentOpenHref(movedRef)
+    const movedMeta = { source: "week_in_review", issued_at: new Date(issued + 24 * HOUR).toISOString(), revoked_at: null }
+    tb.generated_documents.push({ id: GD_MOVED, brokerage_id: BA, agent_id: AGA1, document_type: SD.WEEK_REVIEW_AUDIO_DOCUMENT_TYPE, blob_url: movedRef,
+      created_at: T0, metadata: movedMeta, transaction_id: null, contact_id: null })
+    const mv47 = await open(U_AGA1, issued + W - HOUR, BA, undefined, movedHref)
+    signs.length = 0
+    const mv49 = await open(U_AGA1, issued + W + HOUR, BA, undefined, movedHref)
+    const mv49Signs = signs.length
+    const movedRow = tb.generated_documents.find((g) => g.id === GD_MOVED)
+    if (movedRow) delete movedRow.created_at
+    const mv49NoInsert = await open(U_AGA1, issued + W + HOUR, BA, undefined, movedHref)
+    tb.generated_documents = tb.generated_documents.filter((g) => g.id !== GD_MOVED)
+    check("A0B-21q — the window is measured from the record's ORIGINAL issue (the earlier of issued_at and its insert time) by the one constant, at the real door: an issued_at moved forward does not extend it (302 at 47 h of the insert, 404 and no link at 49 h); POSITIVE CONTROL: without the insert time the moved value opens at 49 h",
+      mv47?.status === 302 && mv49?.status === 404 && mv49Signs === 0 && mv49NoInsert?.status === 302,
+      { mv47: mv47?.status, mv49: mv49?.status, mv49Signs, mv49NoInsert: mv49NoInsert?.status })    // Source: no write in the register touches an existing record; positive control on the retired re-issue.
+    const wr = stripComments(raw("lib/kernel/week-in-review.ts"))
+    const regStart = wr.search(/\basync function registerWeekReviewAudio\b/), regEnd = wr.search(/\bexport async function revokeWeekReviewAudioLink\b/)
+    const regBody = regStart >= 0 && regEnd > regStart ? wr.slice(regStart, regEnd) : ""
+    const UPDATE = /\.update\(/, UPSERT_ON = /upsert:\s*true/
+    check("A0B-21r SOURCE (+ positive control) — registerWeekReviewAudio is insert-only (no .update) and the run uploads with upsert off; the same finders see the retired re-issue and the retired overwrite",
+      regBody.length > 0 && !UPDATE.test(regBody) && !UPSERT_ON.test(wr)
+        && UPDATE.test(`await svc.from("generated_documents").update({ metadata }).eq("id", prior.id)`) && UPSERT_ON.test(`uploadBufferToBucket({ upsert: true })`),
+      { hasUpdate: /\.update\(/.test(regBody), upsertTrue: /upsert:\s*true/.test(wr) })
   }
 
   // ═══ A0B-25 — OC-17: each new lead is auto-enriched once, tenant-scoped, under the spend ceiling (owner canary 20) ═════════

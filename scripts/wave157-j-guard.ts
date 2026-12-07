@@ -621,9 +621,20 @@ async function sectionE() {
     sent.r?.ok === true && sent.r.sent === 2 && G.__J.dispatched.length === 2 && sends.length === 2 && sends.every((r: Row) => !!r.provider_message_id && r.status === "sent"), { sent: sent.r ?? sent.threw, dispatched: G.__J.dispatched.length, sends })
   const sentAgain = await drive(() => sender.sendCampaignNow(nm, CS))
   check("W157-35 NEGATIVE · the same campaign is never sent twice (refused, no second dispatch)", sentAgain.r?.ok === false && G.__J.dispatched.length === 2, sentAgain.r)
+  // 159K2 follow-up 3 — a HAND-OVER is not a DELIVERY. Right after the send the provider has accepted both messages (message id +
+  // sent) and confirmed nothing: the brief must say "sent, delivery not yet confirmed", never a delivered number.
+  const handed = await drive(() => ti.buildTerritoryIntelligenceBrief(nm, NB, { now: NOWD, includeCost: true }))
+  const handedCh = handed.r?.cost?.deliveredByChannel ?? {}
+  check("W157-35 NEGATIVE (159K2 FU3) · a newsletter the provider only ACCEPTED (message id + sent, no delivery confirmation yet) is NOT counted delivered — it reads \"sent, delivery not yet confirmed\"",
+    handedCh.newsletter_campaign?.delivered === 0 && handedCh.newsletter_campaign?.sentNotConfirmed === 1 && /sent, delivery not yet confirmed/.test(String(handed.r?.cost?.deliveryBasis)), { handedCh, basis: handed.r?.cost?.deliveryBasis ?? handed.threw })
+  // The provider's DELIVERED event for the first message arrives: the confirmed claim lib/outcomes/reconciliation.ts ingestProviderTruth
+  // leaves on the outcome ledger. Dispatch is a counted seam here, so the claim is written as the dispatcher opens it and the webhook
+  // confirms it (email_campaign entity, the campaign id, the provider's message id).
+  const claimed = await nm.from("outcome_reconciliations").insert({ brokerage_id: NB, channel: "email", entity_type: "email_campaign", entity_id: CS, provider_ref: sends[0]?.provider_message_id ?? null, verdict: "confirmed" })
+  if (claimed?.error) check("W157-35 fixture · the confirmed delivery claim was written", false, claimed.error)
   const brief = await drive(() => ti.buildTerritoryIntelligenceBrief(nm, NB, { now: NOWD, includeCost: true }))
   const byCh = brief.r?.cost?.deliveredByChannel ?? {}
-  check("W157-35 POSITIVE · 157K counts the SENT newsletter as delivered (provider message id + sent) and the PUBLISHED video post (external id)",
+  check("W157-35 POSITIVE · 157K counts the newsletter the provider CONFIRMED delivered (a confirmed claim for its message) and the PUBLISHED video post (external id)",
     byCh.newsletter_campaign?.delivered === 1 && byCh.social_post?.delivered === 1, { byCh, basis: brief.r?.cost?.deliveryBasis ?? brief.threw })
   check("W157-35 NEGATIVE (a draft counted as delivered) · the unsent draft campaign and the unpublished video are linked but NOT delivered (2 linked → 1 delivered on each channel)",
     byCh.newsletter_campaign?.linked === 2 && byCh.social_post?.linked === 2, byCh)

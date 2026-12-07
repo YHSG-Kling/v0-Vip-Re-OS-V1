@@ -164,6 +164,10 @@ registerHooks({
   resolve(spec: string, ctx: any, next: any) {
     if (BY_SPEC[spec] !== undefined) return { url: dataUrl(BY_SPEC[spec]), shortCircuit: true }
     if (VOICE_DOOR_STUBS[spec] !== undefined && /seller-listing\/execution-engine|actions\/seller-cma/.test(String(ctx?.parentURL ?? ""))) return { url: dataUrl(VOICE_DOOR_STUBS[spec]), shortCircuit: true }
+    // WAVE 159 (159D, R2E-15a): seller-cma's loaders now ask THE session resolver and the portal rule (lib/auth/require-caller.ts,
+    // lib/portal/require-contact-access.ts) — they build the session client themselves, so the same session stub reaches them
+    // and the REAL gate runs (U_AGENT, the listing's agent, passes the one listing reach rule).
+    if (spec === "@/lib/supabase/server" && /auth\/require-caller|portal\/require-contact-access/.test(String(ctx?.parentURL ?? ""))) return { url: dataUrl(VOICE_DOOR_STUBS[spec]), shortCircuit: true }
     // SECOND FOLLOW-UP: the agent's intake desk (copilot actions — the session is U_AGENT) and the seller's public token door
     // (home-value — its booking / capture imports are not on the intake path, so they are stubbed for that module only).
     if (spec === "@/lib/supabase/server" && /actions\/(listing-appointment-copilot|home-value)/.test(String(ctx?.parentURL ?? ""))) return { url: dataUrl(VOICE_DOOR_STUBS[spec]), shortCircuit: true }
@@ -212,7 +216,8 @@ function world(): MemClient {
       ev(E_ACK, C6, { metadata: { lead_time_policy: { mode: "short_notice", full_programme_available: false, short_notice: { acknowledged_by_user_id: U_AGENT, initiated_by: "seller", reason: "seller travels next week", acknowledged_at: iso(-1) } } } }),
       ev(E_T10C, C7), ev(E_T10O, C8), ev(E_PEND, C9), ev(E_FAIL, C10), ev(E_UNR, C11), ev(E_UNR2, C12),
     ],
-    listings: [{ id: L1, brokerage_id: B1, status: "draft" }, { id: L_SOLD, brokerage_id: B1, status: "sold" }, { id: L_OK, brokerage_id: B1, status: "draft" }],
+    // L1 names its agent (A1 = U_AGENT's agents row): the CMA loaders now pass only the listing's agent or a seat with reach (159D, R2E-15a).
+    listings: [{ id: L1, brokerage_id: B1, status: "draft", agent_id: A1 }, { id: L_SOLD, brokerage_id: B1, status: "sold" }, { id: L_OK, brokerage_id: B1, status: "draft" }],
     listing_presentations: [
       pres(P_SOLD, C2, E_SOLD, 192), pres(P_DEC, C3, E_DEC, 192), pres(P_OK, C4, E_OK, 192), pres(P_STALE, C5, E_STALE, 192),
       pres(P_RES, C1, E1, 192), pres(P_SHORT, C6, E_SHORT, 48), pres(P_ACK, C6, E_ACK, 48), pres(P_NARR, C1, null, 192),

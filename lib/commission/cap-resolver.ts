@@ -843,6 +843,168 @@ export async function resolveCapCycleForDeal(
   }
 }
 
+// ══ THE CAP POSITION, DERIVED FROM WHAT FINANCE POSTED (wave 159, lane 159A1 — review finding R2A-02) ════════════════════
+//
+// LIVE FACT (catalog read 2026-12-07T21:06Z; owner packet m1378, not applied): agent_cap_tracking accepts an UPDATE/INSERT from
+// the agent's own seat and from the team lead of the agent's team — cap_amount and cap_paid_to_date included. The commission
+// kernel (lib/kernel/financial.ts createCommissionRecord) and the CDA's capped verdict (app/actions/cda-portal.ts) decided
+// "capped" on that counter alone, so a forged counter paid the agent the brokerage's share on the next deal finance recorded,
+// and a CDA paying 100% passed the contract check. The position is now DERIVED at the moment it is used, from rows no agent or
+// team lead can write, and compared with the counter:
+//   · THE CYCLE — resolveCapCycleForDeal above (the ONE cycle reader: the ledger window containing the deal's date, an overlap
+//     refused). Its start is clipped to one year before its end: the window columns are agent-writable too, and a widened
+//     window would sweep more deals in.
+//   · PAID TO DATE — the brokerage share actually taken from this agent's agent_commissions in the cycle (gross × (100 − split)
+//     / 100, less the share the kernel already waived as capped, commission_splits.metadata.capped_amount). Both tables accept
+//     writes only from the brokerage's finance admins (m427/m472; catalog reads 21:06Z and 21:13Z). commission_distributions
+//     (tenant staff insert) and commission_calculations (the agent inserts its own) are NOT counted — they are not evidence.
+//   · THE CAP AMOUNT — the agent's recorded commission terms (pickCapAmount: an active, effective agent_commission_profiles row,
+//     else brokerages.default_cap_amount, which only finance writes). With no recorded terms the amount on the cycle row is
+//     UNVERIFIED: it shows progress, and never waives the brokerage's share. (agent_commission_profiles also accepts writes from
+//     the team lead of the agent's team — the same finding one table over; owner-held.)
+// Every read's error is read: an unreadable ledger REFUSES — never "no rows = cap not started", never "cap reached" on the
+// counter alone. A disagreement is never silently corrected here: the caller computes on the derived position and records it.
+
+export interface CapPositionDiscrepancy {
+  kind: "paid_to_date" | "cap_amount" | "cap_amount_unverified" | "window"
+  stored: number | string | null
+  recorded: number | string | null
+  words: string
+}
+
+export interface CapPosition {
+  /** The cycle row (agent_cap_tracking.id) the counter lives on; null = no cycle row covers the date (no counter to move). */
+  trackingId: string | null
+  window: { start: string; end: string } | null
+  /** The cap amount APPLIED (dollars), or null for no cap. */
+  capAmount: number | null
+  capAmountSource: "agent_profile" | "brokerage_default" | "ledger_unverified" | "none"
+  storedCapAmount: number | null
+  storedPaidToDate: number | null
+  derivedPaidToDate: number
+  commissionsCounted: number
+  /** True only when the POSTED records reach a cap amount the recorded terms state. */
+  capReached: boolean
+  discrepancies: CapPositionDiscrepancy[]
+}
+
+export type CapPositionRead = { ok: true; position: CapPosition } | { ok: false; error: string }
+
+const capMoney = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+
+/** PURE — the judgement, with nothing read in it. Cents in, so a float never decides "reached". */
+export function judgeCapPosition(input: {
+  trackingId: string | null
+  window: { start: string; end: string } | null
+  windowClippedFrom: string | null
+  storedCapAmount: number | null
+  storedPaidToDate: number | null
+  recorded: { capAmount: number | null; source: "agent_profile" | "brokerage_default" | "none" }
+  derivedPaidCents: number
+  commissionsCounted: number
+}): CapPosition {
+  const derived = input.derivedPaidCents / 100
+  const base = {
+    trackingId: input.trackingId, window: input.window, storedCapAmount: input.storedCapAmount, storedPaidToDate: input.storedPaidToDate,
+    derivedPaidToDate: derived, commissionsCounted: input.commissionsCounted,
+  }
+  if (!input.trackingId || !input.window) {
+    // No cycle row covers the date: there is no counter to trust or forge, and nothing is waived (the kernel's rule before this).
+    return { ...base, capAmount: input.recorded.capAmount, capAmountSource: input.recorded.source, capReached: false, discrepancies: [] }
+  }
+  const cents = (n: number | null) => (n === null || !Number.isFinite(n) ? null : Math.round(n * 100))
+  const recordedCents = cents(input.recorded.capAmount)
+  const storedCapCents = cents(input.storedCapAmount)
+  const verified = recordedCents !== null
+  const appliedCents = verified ? recordedCents : storedCapCents
+  const discrepancies: CapPositionDiscrepancy[] = []
+  if (input.windowClippedFrom) {
+    discrepancies.push({ kind: "window", stored: input.windowClippedFrom, recorded: input.window.start,
+      words: `The cap cycle on file starts ${input.windowClippedFrom}, more than a year before it ends (${input.window.end}); only the last year (from ${input.window.start}) was counted.` })
+  }
+  const storedPaidCents = cents(input.storedPaidToDate) ?? 0
+  if (Math.abs(storedPaidCents - input.derivedPaidCents) > 1) {
+    const stored = storedPaidCents / 100
+    discrepancies.push({ kind: "paid_to_date", stored, recorded: derived,
+      words: storedPaidCents > input.derivedPaidCents
+        ? `The cap counter says ${capMoney(stored)} of brokerage share has been paid this cycle, but the posted commission records support only ${capMoney(derived)}.`
+        : `The cap counter says ${capMoney(stored)} of brokerage share has been paid this cycle, but the posted commission records show ${capMoney(derived)} — the counter is behind them.` })
+  }
+  if (verified && storedCapCents !== null && storedCapCents !== recordedCents) {
+    discrepancies.push({ kind: "cap_amount", stored: storedCapCents / 100, recorded: recordedCents / 100,
+      words: `The cap cycle on file says the cap is ${capMoney(storedCapCents / 100)}, but the agent's recorded commission terms say ${capMoney(recordedCents / 100)} — the recorded terms were applied.` })
+  }
+  const reachedOnRecords = appliedCents !== null && appliedCents > 0 && input.derivedPaidCents >= appliedCents
+  if (reachedOnRecords && !verified) {
+    discrepancies.push({ kind: "cap_amount_unverified", stored: (storedCapCents ?? 0) / 100, recorded: null,
+      words: `The posted records reach the ${capMoney((storedCapCents ?? 0) / 100)} cap on file, but that amount is not on the agent's recorded commission terms (no commission-profile cap, no brokerage default), so the brokerage's share was not waived. Record the cap on the agent's commission terms to apply it.` })
+  }
+  return {
+    ...base,
+    capAmount: appliedCents === null ? null : appliedCents / 100,
+    capAmountSource: verified ? (input.recorded.source as "agent_profile" | "brokerage_default") : appliedCents === null ? "none" : "ledger_unverified",
+    capReached: reachedOnRecords && verified,
+    discrepancies,
+  }
+}
+
+/** THE CAP POSITION for an agent on a date, derived from the posted records (see the section header). READS ONLY. Tenant-pinned
+ *  on every read; a refused read refuses. The record being filed is not yet posted, so it is not in the count. */
+export async function deriveCapPosition(db: SupabaseClient, args: { brokerageId: string; agentId: string; asOf: string }): Promise<CapPositionRead> {
+  const asOf = parseCapDate(args.asOf)
+  if (!args.brokerageId || !args.agentId || !asOf) return { ok: false, error: "The agent, the brokerage or the deal's date could not be confirmed, so the cap position is unknown." }
+  const blind = (what: string, message: string) => ({ ok: false as const, error: `${what} could not be read (${message}) — the agent's cap position is unknown, so nothing was decided on it.` })
+  const [profRes, brkRes] = await Promise.all([
+    db.from("agent_commission_profiles").select("cap_amount, is_active, effective_date").eq("brokerage_id", args.brokerageId).eq("agent_id", args.agentId),
+    db.from("brokerages").select("default_cap_amount").eq("id", args.brokerageId).maybeSingle(),
+  ])
+  if (profRes.error) return blind("The agent's recorded commission terms", profRes.error.message)
+  if (brkRes.error) return blind("The brokerage's default cap", brkRes.error.message)
+  const picked = pickCapAmount({ profiles: (profRes.data ?? []) as CommissionProfileCapRow[], brokerageDefaultCap: (brkRes.data as { default_cap_amount?: unknown } | null)?.default_cap_amount ?? null, today: asOf })
+  const recorded = { capAmount: picked.capAmount, source: (picked.source === "explicit" ? "none" : picked.source) as "agent_profile" | "brokerage_default" | "none" }
+
+  const cycle = await resolveCapCycleForDeal(db, { agentId: args.agentId, brokerageId: args.brokerageId, asOf, terms: recorded.source === "agent_profile" ? { cap_amount: recorded.capAmount } : null })
+  if (!cycle.ok) return { ok: false, error: `${cycle.error} — the agent's cap position is unknown, so nothing was decided on it.` }
+  const c = cycle.cycle
+  if (!c || !c.trackingId) {
+    return { ok: true, position: judgeCapPosition({ trackingId: null, window: null, windowClippedFrom: null, storedCapAmount: null, storedPaidToDate: null, recorded, derivedPaidCents: 0, commissionsCounted: 0 }) }
+  }
+  const { data: rowData, error: rowErr } = await db.from("agent_cap_tracking").select("cap_amount").eq("id", c.trackingId).eq("brokerage_id", args.brokerageId).maybeSingle()
+  if (rowErr) return blind("The agent's cap cycle", rowErr.message)
+  const storedCapAmount = numOrNull((rowData as { cap_amount?: unknown } | null)?.cap_amount)
+  const end = c.end
+  const yearBefore = `${Number(end.slice(0, 4)) - 1}${end.slice(4)}`
+  const clipped = c.start < yearBefore
+  const start = clipped ? yearBefore : c.start
+
+  const { data: comms, error: comErr } = await db.from("agent_commissions").select("id, close_date, gross_commission, agent_split_percent")
+    .eq("brokerage_id", args.brokerageId).eq("agent_id", args.agentId).gte("close_date", start)
+  if (comErr) return blind("The agent's posted commissions", comErr.message)
+  const inCycle = ((comms ?? []) as Array<{ id: string; close_date: string | null; gross_commission: unknown; agent_split_percent: unknown }>)
+    .filter((r) => { const d = String(r.close_date ?? "").slice(0, 10); return d.length === 10 && d >= start && d <= end })
+  const waived = new Map<string, number>()
+  if (inCycle.length > 0) {
+    const { data: splits, error: splitErr } = await db.from("commission_splits").select("commission_id, metadata")
+      .eq("brokerage_id", args.brokerageId).in("commission_id", inCycle.map((r) => r.id))
+    if (splitErr) return blind("The posted commission splits", splitErr.message)
+    for (const s of (splits ?? []) as Array<{ commission_id: string | null; metadata: { capped_amount?: unknown } | null }>) {
+      const w = numOrNull(s.metadata?.capped_amount)
+      if (s.commission_id && w !== null && w > 0) waived.set(s.commission_id, Math.max(waived.get(s.commission_id) ?? 0, Math.round(w * 100)))
+    }
+  }
+  let derivedPaidCents = 0
+  for (const r of inCycle) {
+    const gross = numOrNull(r.gross_commission), split = numOrNull(r.agent_split_percent)
+    if (gross === null || split === null) continue
+    derivedPaidCents += Math.max(0, Math.round(gross * (100 - split)) - (waived.get(r.id) ?? 0))
+  }
+  return { ok: true, position: judgeCapPosition({
+    trackingId: c.trackingId, window: { start, end }, windowClippedFrom: clipped ? c.start : null,
+    storedCapAmount, storedPaidToDate: c.paidToDateRaw === null ? null : numOrNull(c.paidToDateRaw),
+    recorded, derivedPaidCents, commissionsCounted: inCycle.length,
+  }) }
+}
+
 export interface SplitCapPlan {
   brokerageFinalCents: number
   agentBonusCents: number

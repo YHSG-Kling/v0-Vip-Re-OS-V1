@@ -404,12 +404,31 @@ export async function dispatchKernelEvent(params: DispatchKernelEventParams): Pr
     if (isCreate) {
       try {
         const { queueContactEnrichment } = await import("@/lib/enrichment/contact-enrichment-core")
-        await queueContactEnrichment({
+        const triggerType = params.event === KernelEvent.CONTACT_CREATED ? "contact_created" : "contact_captured"
+        const enqueue = () => queueContactEnrichment({
           contactId:   params.entityId,
-          brokerageId: params.brokerageId,
-          triggerType: params.event === KernelEvent.CONTACT_CREATED ? "contact_created" : "contact_captured",
+          brokerageId: params.brokerageId as string,
+          triggerType,
           supabase:    svc,
         })
+        // WAVE 159 (lane 159T, R-06 round 3 — law 5): the SAME receipt the lead branch below leaves (WAVE 155, lane 155R6), on the
+        // same path (withActionLedger), for the contact side: who/what initiated (the capture event and its source), why
+        // (auto-enrichment of a new contact — owner rulings OC-20/OC-21), which policy permitted the spend it leads to
+        // (resource_allocation: the enrichment rail's purchase gate), the tenant. ONE receipt per created contact: the idempotency
+        // key is tenant + contact + action + "create", so a replayed CONTACT_CAPTURED (or a CONTACT_CREATED for the same person)
+        // finds the receipt and enqueues nothing. A REFUSED claim keeps the lead branch's behavior: the enqueue still runs (its
+        // writer gates spend itself), unreceipted, and the refusal is logged.
+        const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+        const meta = (params.metadata ?? {}) as Record<string, unknown>
+        await withActionLedger<Awaited<ReturnType<typeof queueContactEnrichment>>>({
+          brokerageId: params.brokerageId, action: "enrichment.contact.enqueue",
+          actor: { type: "manager", managerKey: "data_steward" }, subject: { type: "contact", id: params.entityId },
+          cycle: "create", riskClass: "LOW_RISK_WRITE", systemSource: "event_reactor", policyKey: "resource_allocation",
+          detail: { event: params.event, trigger_type: triggerType, source: typeof meta.source === "string" ? meta.source : null, why: "auto_enrich_new_contact", owner_rulings: ["OC-20", "OC-21"] },
+        }, enqueue, {
+          settle: (r) => r.queued ? { status: "executed", outcome: "queued" } : r.error ? { status: "failed", outcome: r.reason ?? "refused", error: r.error } : { status: "skipped", outcome: r.reason ?? "not_queued" },
+          replay: (claim) => { if (claim.kind === "refused") { console.error("[event-reactor] contact enrichment receipt refused — enqueued unreceipted:", claim.error); void enqueue().catch(() => null) } return { queued: false } },
+        }, { client: svc })
       } catch (err) {
         console.error("[event-reactor] contact enrichment enqueue failed:", err)
       }

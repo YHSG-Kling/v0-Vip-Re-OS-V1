@@ -409,7 +409,9 @@ async function s5() {
 }
 
 // ═══ §6 ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════
-const DEFAULTS = { app_name: "VIP Agents AI", app_logo_url: null, primary_color: "#2563eb", secondary_color: "#1e40af", font_family: "Inter", fiscal_year_start: 1, timezone: "America/New_York", date_format: "MM/DD/YYYY", currency_symbol: "$", email_notifications_enabled: true, sms_notifications_enabled: false, push_notifications_enabled: false }
+// 159I (owner OC-27): app_name is the TENANT's name — with no session there is none, so the default is empty (it was the retired
+// platform name "VIP Agents AI"). Still compared word for word.
+const DEFAULTS = { app_name: "", app_logo_url: null, primary_color: "#2563eb", secondary_color: "#1e40af", font_family: "Inter", fiscal_year_start: 1, timezone: "America/New_York", date_format: "MM/DD/YYYY", currency_symbol: "$", email_notifications_enabled: true, sms_notifications_enabled: false, push_notifications_enabled: false }
 async function s6() {
   section("§6 · the global-settings READ has one home (app/actions/settings/global-settings-actions.ts) — seam + kernel SIMULATED")
   const F = "app/actions/settings/global-settings-actions.ts"

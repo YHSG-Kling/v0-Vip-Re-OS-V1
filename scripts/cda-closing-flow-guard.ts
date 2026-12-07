@@ -143,7 +143,7 @@ async function main() {
   check("SWEPT: reaper-net carries cda_deadline → reapCdaDeadlines; the reaper escalates to the brokerage admins AND the finance bus, idempotent per CDA + state", /domain: "cda_deadline"/.test(code("lib/intelligence/reaper-net.ts")) && /reapCdaDeadlines\(/.test(code("lib/intelligence/reaper-net.ts")) && /notifyBrokerageAdmins\(/.test(reaper) && /publishManagerSignal\(/.test(reaper) && /cda_deadline_at_risk/.test(reaper) && /\.eq\("is_read", false\)/.test(reaper))
 
   // ── E · DELIVERY ───────────────────────────────────────────────────────────────────────────
-  console.log("\n[E · delivery: portal inbox on the deal team, else the verified email; never twice]")
+  console.log("\n[E · delivery: portal inbox on the deal team, else the title e-mail recorded on the deal; never twice]")
   check("ROUTE: title on the deal team → portal; else a valid email → email; neither → none with the reason; a requested route the facts cannot honour is refused by name",
     cdaDeliveryRoute({ titlePortalUserId: "u-title" }).route === "portal" && cdaDeliveryRoute({ titleEmail: "closer@title.test" }).route === "email" && cdaDeliveryRoute({}).reason === "no_title_recipient"
     && cdaDeliveryRoute({ requested: "portal" }).reason === "title_not_on_deal_team" && cdaDeliveryRoute({ requested: "email", titleEmail: "not-an-email" }).reason === "title_email_missing_or_invalid" && cdaDeliveryRoute({ titlePortalUserId: "u", titleEmail: "a@b.co" }).route === "portal")

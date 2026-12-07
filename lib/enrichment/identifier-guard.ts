@@ -168,7 +168,10 @@ export async function readEnrichmentPurchaseHistory(
     if (!Array.isArray(receipts)) return { kind: "unreadable", error: "provider-spend receipts read returned no rows array" }
     const paidReceipts = (receipts as Array<{ id: string; status: string | null; outcome?: string | null; cost_usd: number | string | null; detail: Record<string, unknown> | null; settled_at: string | null; created_at: string | null }>)
       .filter((r) => !!r.detail && typeof r.detail === "object" && typeof (r.detail as Record<string, unknown>).vendor === "string")
-      .filter((r) => (r.status === "executed" && Number(r.cost_usd ?? 0) > 0) || r.status === "proposed" || r.status === "unknown" || (r.status === "failed" && r.outcome === "threw"))
+      // R-06 round 3: money on the receipt is spend WHATEVER its status — a settled cost (a pass that charged and then failed to
+      // save is settled `failed` WITH its cost) or a charge attached as the provider answered (detail.charged_usd, the direct
+      // contact door's per-leg evidence, which a later throw does not erase).
+      .filter((r) => Number(r.cost_usd ?? 0) > 0 || Number((r.detail as Record<string, unknown>).charged_usd ?? 0) > 0 || r.status === "proposed" || r.status === "unknown" || (r.status === "failed" && r.outcome === "threw"))
     for (const r of paidReceipts) stamps.push(new Date((r.settled_at ?? r.created_at) as string).getTime())
 
     const bought: Array<{ id: string }> = [...queueBought, ...paidReceipts]

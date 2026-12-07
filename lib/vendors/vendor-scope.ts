@@ -303,3 +303,64 @@ export async function recordVendorSponsorOffice(
   }
   return ((written ?? []) as unknown[]).length > 0 ? { ok: true, outcome: "recorded", locationId: office.locationId } : { ok: true, outcome: "already_sponsored", locationId: null }
 }
+
+// ─── WHO MAY SET A VENDOR'S CONTACT ACCESS LEVEL (wave 159, lane 159A1 — review finding R2E-06) ──────────────────────────────
+// The gate was the tenant-admin roster alone, with no reach: a team lead, an office broker or a compliance officer could open the
+// WHOLE tenant's contacts (name, e-mail, phone) to an outside vendor. OWNER RULE: "tenant-wide vendor access is a tenant-owner-
+// of-record act (and the tenant finance/commerce tier only if your existing sponsoring-office rule already says so); an office
+// broker may set a vendor's access only for the office that sponsors the vendor and never to a tenant-wide level; a team lead for
+// their team only; a compliance officer never." No second resolver — this composes the ones already here:
+//   · TENANT-WIDE (the paid bench-wide level): the sponsoring-office rule asked of the tenant's own account — lib/auth/
+//     agent-work-oversight.ts assertOfficeBillingReach with `locationId: null`, which admits a books seat (never a team lead, m472)
+//     only with the TENANT record scope (the owner of record, a tenant leadership grant, or a tenant with fewer than two active
+//     offices — the rule getVendorEarningsSummary already applies). An office broker of a multi-office tenant is refused.
+//   · ONE VENDOR'S ACCESS, NOT TENANT-WIDE (closing door 2): the same rule asked of the vendor's SPONSORING office
+//     (readVendorSponsorOffices — an unrecorded sponsor is the tenant account's, so an office broker is refused until it is).
+//   · A TEAM LEAD: the vendor their own team brought or owns (vendors.invited_by_team_id / team_id = the team resolveVendorActorScope
+//     says they lead); never tenant-wide.
+//   · A COMPLIANCE OFFICER: never — setting a vendor's reach is neither a compliance correction nor a campaign act.
+// Fail closed: every refused read refuses, in words.
+
+export type VendorAccessLevelReach =
+  | { ok: true; basis: string; scope: "tenant" | "sponsoring_office" | "team" }
+  | { ok: false; error: string; unreadable?: true }
+
+export async function assertVendorAccessLevelReach(
+  svc: ServiceClient,
+  viewer: { userId: string; brokerageId: string; userType: string | null | undefined },
+  req: { vendorId: string; tenantWide: boolean },
+): Promise<VendorAccessLevelReach> {
+  if (!viewer.userId || !viewer.brokerageId || !req.vendorId) return { ok: false, error: "Your seat or the vendor could not be confirmed." }
+  const { toCanonicalRole } = await import("@/lib/security/types")
+  const seat = String(viewer.userType ?? "").toLowerCase()
+  const role = toCanonicalRole(seat)
+  if (role === "compliance_officer") {
+    return { ok: false, error: "A compliance officer does not set a vendor's contact access — the tenant owner, finance, or the vendor's sponsoring office or team does." }
+  }
+  if (role === "team_lead") {
+    if (req.tenantWide) return { ok: false, error: "A team lead sets contact access only for their own team's vendors — never bench-wide across the brokerage. Ask the tenant owner or finance." }
+    const actor = await resolveVendorActorScope(svc, { userId: viewer.userId, userType: "team_lead", brokerageId: viewer.brokerageId })
+    if (!actor.ledTeamId) return { ok: false, error: "Your team could not be confirmed, so this vendor's access was not changed." }
+    const { data: v, error } = await svc.from("vendors").select("invited_by_team_id, team_id").eq("id", req.vendorId).eq("brokerage_id", viewer.brokerageId).maybeSingle()
+    if (error) return { ok: false, error: "The vendor's team could not be read — nothing was changed.", unreadable: true }
+    const row = v as { invited_by_team_id?: string | null; team_id?: string | null } | null
+    if (row && (row.invited_by_team_id === actor.ledTeamId || row.team_id === actor.ledTeamId)) return { ok: true, basis: "team lead — a vendor their team brought or owns", scope: "team" }
+    return { ok: false, error: "This vendor is not your team's — its access is set by the office that sponsors it, the tenant owner or finance." }
+  }
+  let sponsorOffice: string | null = null
+  if (!req.tenantWide) {
+    const sponsor = await readVendorSponsorOffices(svc, viewer.brokerageId, [req.vendorId])
+    if (!sponsor.ok) return { ok: false, error: `${sponsor.error} Nothing was changed.`, unreadable: true }
+    sponsorOffice = sponsor.byVendor.get(req.vendorId) ?? null
+  }
+  const { assertOfficeBillingReach } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertOfficeBillingReach(svc, { userId: viewer.userId, brokerageId: viewer.brokerageId, userType: seat }, { locationId: sponsorOffice, act: "read" })
+  if (!reach.ok) {
+    if ("unreadable" in reach && reach.unreadable) return { ok: false, error: `${reach.error} Nothing was changed.`, unreadable: true }
+    if (req.tenantWide) return { ok: false, error: "Bench-wide contact access opens every client in the brokerage to an outside vendor — only the tenant owner or finance sets it. An office broker sets access only for a vendor their office sponsors." }
+    return { ok: false, error: sponsorOffice
+      ? "This vendor is sponsored by an office outside your assignment — its access is set by that office's broker, the tenant owner or finance."
+      : "This vendor's sponsoring office is not recorded — its access is set by the tenant owner or finance only." }
+  }
+  return { ok: true, basis: reach.basis, scope: reach.tenantWide ? "tenant" : "sponsoring_office" }
+}

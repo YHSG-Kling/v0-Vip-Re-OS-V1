@@ -260,10 +260,13 @@ export function SimliFaceSession({
         return
       }
       if (!turnRes.ok) throw new TurnRefused(`brain relay failed (${turnRes.status})`, turnRes.status)
-      const { reply } = (await turnRes.json()) as { reply?: string }
+      const { reply, speechTurnId } = (await turnRes.json()) as { reply?: string; speechTurnId?: string | null }
       const replyText = (reply ?? "").trim()
       if (!replyText) { setStatus("ready"); return }
       setMessages((m) => [...m, { role: "agent", text: replyText }])
+      // R2C-04 (wave 159, 159F4): the voice leg speaks only the reply the turn door issued, under its turn id. With no id the
+      // reply stays on screen as text, never a second, unbound speech request.
+      if (!speechTurnId) { setStatus("ready"); return }
 
       // PCM16 mono 16kHz — the SAME ElevenLabs voice clone every other
       // surface speaks in. liveSessionId (lane 63B) lets the route resolve
@@ -274,7 +277,7 @@ export function SimliFaceSession({
       const ttsRes = await fetch("/api/internal/voice-tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: replyText, format: "pcm_16000", liveSessionId }),
+        body: JSON.stringify({ text: replyText, format: "pcm_16000", liveSessionId, speechTurnId }),
       })
       if (!ttsRes.ok || !ttsRes.body) {
         // Read the refusal reason by name (never silent) — census: route-response-field.

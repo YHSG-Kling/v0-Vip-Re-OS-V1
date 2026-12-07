@@ -303,12 +303,27 @@ export async function syncContactToCRM(
       agentUserId = (agentRow?.user_id as string | null) ?? null
     }
     const conn = await resolveScopedConnection(providerKey, { agentUserId, brokerageId, agentId: payload.agentId }).catch(() => null)
+    // WAVE 159 (159I, OC-27): the lead source the TENANT's own CRM shows. A caller that named one keeps it; otherwise it is the
+    // brokerage's own name (brokerages.name — the tenant's brand). Never the platform's name and never a code token ("kernel"
+    // was sent here). The name unreadable or unset → no source label at all (the CRM shows its own default). A push with no
+    // request scope (a cron or reactor caller, where the session client cannot be built) also sends no label — the label is
+    // cosmetic, so it never blocks the push that worked before it existed.
+    let tenantLabel: string | undefined
+    if (!payload.source && brokerageId) {
+      try {
+        const labelDb = await createClient()
+        const { data: b, error: bErr } = await labelDb.from("brokerages").select("name").eq("id", brokerageId).maybeSingle()
+        if (!bErr) tenantLabel = String((b as { name?: string | null } | null)?.name ?? "").trim() || undefined
+      } catch {
+        tenantLabel = undefined
+      }
+    }
     const contact = {
       firstName: payload.firstName,
       lastName: payload.lastName,
       email: payload.email,
       phone: payload.phone,
-      source: payload.source ?? "kernel",
+      source: payload.source ?? tenantLabel,
       tags: payload.tags ?? [],
     }
     // The tenant's own CRM: every gateway call is booked to the tenant (api_response_logs).

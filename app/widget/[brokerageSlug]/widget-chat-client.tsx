@@ -5,6 +5,8 @@ import { useChat } from '@ai-sdk/react'
 import { DefaultChatTransport } from 'ai'
 // C15 (wave 148, lane 148B): the ONE consent component — this widget no longer renders its own consent checkbox.
 import { AutomatedAssistantNotice, ConsentBoxes, useConsentBoxes } from '@/app/components/forms/ConsentBoxes'
+// WAVE 159 (159I, OC-27): "Powered by" credits the COMPANY by its one spelling (as the unsubscribe pages do), never "VIP Re OS".
+import { PLATFORM_CONTROLLER_NAME } from '@/lib/kernel/compliance/consent-component'
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -386,8 +388,8 @@ export function WidgetChatClient({
       </footer>
 
       {/* Powered-by */}
-      <div className="widget-powered-by" aria-label="Powered by VIP Re OS">
-        Powered by VIP Re OS
+      <div className="widget-powered-by" aria-label={`Powered by ${PLATFORM_CONTROLLER_NAME}`}>
+        Powered by {PLATFORM_CONTROLLER_NAME}
       </div>
 
       <style>{`

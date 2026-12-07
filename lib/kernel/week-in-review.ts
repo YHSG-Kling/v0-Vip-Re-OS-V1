@@ -213,14 +213,22 @@ export async function runWeekInReview(svc: any, now: Date = new Date()): Promise
             // re-reads the row and opens it only for the recipient, only while weekReviewAudioLinkState says "open"
             // (WEEK_REVIEW_AUDIO_LINK_TTL_SECONDS from issued_at, never after metadata.revoked_at — revokeWeekReviewAudioLink
             // below). Replaces this lane's one-hour signed link.
+            //
+            // R-12 (wave 159 independent review): ONE OBJECT PER ISSUE. The object used to be named by tenant / agent / week
+            // and overwritten (upsert), and registerWeekReviewAudio then RE-ISSUED its record — `revoked_at: null`, a fresh
+            // `issued_at` — so a re-run of the week (its notification missing: insert refused, or deleted) brought a REVOKED
+            // link back for another 48 hours. Now each issue stores a NEW object, named with its own 128-bit random token and
+            // never overwritten (upsert off), and registers a NEW record with its own window. A revoked or expired link names
+            // the old object and stays dead, and no link can be derived from the tenant, the agent and the week.
             const { uploadBufferToBucket } = await import("@/lib/storage/buckets")
             const { GENERATED_DOCUMENT_BUCKET } = await import("@/lib/storage/document-buckets")
+            const issueToken = crypto.randomUUID().replace(/-/g, "")
             const put = await uploadBufferToBucket({
               bucket: GENERATED_DOCUMENT_BUCKET,
-              path: `week-review/${a.brokerage_id}/${a.id}-${isoWeek}.mp3`,
+              path: `week-review/${a.brokerage_id}/${a.id}-${isoWeek}-${issueToken}.mp3`,
               buffer: tts.audioBuffer,
               contentType: "audio/mpeg",
-              upsert: true,
+              upsert: false,
             })
             if (put.ok) {
               const issued = await registerWeekReviewAudio(svc, { brokerageId: a.brokerage_id, agentId: a.id, ref: put.url, isoWeek, now, byteSize: tts.audioBuffer.length })
@@ -279,18 +287,24 @@ export async function runWeekInReview(svc: any, now: Date = new Date()): Promise
 // (weekReviewAudioLinkState), applied by the ONE open door (openDocumentReference). These two helpers are its writer and its
 // revoker. The door is the reader.
 
-/** The listening window in whole hours, as the notification says it — derived from the one constant, never restated. */
-export async function weekReviewAudioWindowHours(): Promise<number> {
+/** The listening window in whole hours, as the notification says it — derived from the one constant, never restated. Module-private: the run above is its one caller. */
+async function weekReviewAudioWindowHours(): Promise<number> {
   const { WEEK_REVIEW_AUDIO_LINK_TTL_SECONDS } = await import("@/lib/storage/signed-doc-url")
   return Math.round(WEEK_REVIEW_AUDIO_LINK_TTL_SECONDS / 3600)
 }
 
 /**
- * REGISTER a stored brief: one generated_documents row per (tenant, agent, object), issued NOW. A re-run of the same week
- * re-issues the same row (a fresh window), never a second row. Returns the same-origin door href, which is the only link that
- * ever leaves. Every write is read back by count; a refusal means no link (the text brief still lands).
+ * REGISTER a stored brief: one generated_documents row per (tenant, agent, object), issued NOW, INSERT ONLY. Returns the
+ * same-origin door href, which is the only link that ever leaves. A refusal means no link (the text brief still lands).
+ *
+ * R-12 (wave 159 independent review; owner ruling OC-9 — "a revoked or expired link never works again"): an issued record is
+ * never re-issued. This used to UPDATE an existing row's metadata to `revoked_at: null` and a fresh `issued_at`, so a re-run
+ * of the week reopened a revoked link for another 48 hours. If ANY record already names this object — open, expired or
+ * revoked — the register is refused and nothing is written: no write here ever clears `revoked_at` or moves `issued_at`. A
+ * re-issue is a NEW object (runWeekInReview names each one with its own token) and so a NEW record with its own window.
+ * Module-private: runWeekInReview is its one caller, and the proofs drive it through the run.
  */
-export async function registerWeekReviewAudio(
+async function registerWeekReviewAudio(
   svc: any,
   input: { brokerageId: string; agentId: string; ref: string; isoWeek: string; now: Date; byteSize?: number | null },
 ): Promise<{ ok: true; href: string; documentId: string } | { ok: false; reason: string }> {
@@ -301,15 +315,12 @@ export async function registerWeekReviewAudio(
   const href = documentOpenHref(canonical)
   if (!href) return { ok: false, reason: "the door link could not be built" }
   const metadata = { source: "week_in_review", iso_week: input.isoWeek, issued_at: input.now.toISOString(), link_window_seconds: WEEK_REVIEW_AUDIO_LINK_TTL_SECONDS, revoked_at: null }
+  // ANY record of this tenant naming this object counts (whatever its agent or type): the door judges every row that names it.
   const { data: existing, error: readErr } = await svc.from("generated_documents").select("id")
-    .eq("brokerage_id", input.brokerageId).eq("agent_id", input.agentId).eq("document_type", WEEK_REVIEW_AUDIO_DOCUMENT_TYPE).eq("blob_url", canonical).limit(1)
+    .eq("brokerage_id", input.brokerageId).eq("blob_url", canonical).limit(1)
   if (readErr) return { ok: false, reason: `generated_documents could not be read: ${readErr.message}` }
-  const prior = ((existing ?? []) as Array<{ id: string }>)[0]
-  if (prior) {
-    const { data: upd, error: updErr } = await svc.from("generated_documents").update({ metadata }).eq("id", prior.id).eq("brokerage_id", input.brokerageId).select("id")
-    if (updErr) return { ok: false, reason: `the brief could not be re-issued: ${updErr.message}` }
-    if (!upd || upd.length !== 1) return { ok: false, reason: "the brief's row did not take the re-issue" }
-    return { ok: true, href, documentId: prior.id }
+  if (((existing ?? []) as Array<{ id: string }>).length > 0) {
+    return { ok: false, reason: "this brief's link was already issued; an issued link is never re-issued (a revoked or expired one stays closed)" }
   }
   const { data: ins, error: insErr } = await svc.from("generated_documents").insert({
     brokerage_id: input.brokerageId, agent_id: input.agentId, document_type: WEEK_REVIEW_AUDIO_DOCUMENT_TYPE, blob_url: canonical,

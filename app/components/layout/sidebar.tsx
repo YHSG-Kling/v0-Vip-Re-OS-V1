@@ -9,6 +9,9 @@ import type { UserContext } from '@/app/types/roles'
 import { ChevronDown } from 'lucide-react'
 import * as Icons from 'lucide-react'
 import { groupNavigationByJourney } from '@/app/config/navigation-config'
+// WAVE 159 (159I, OC-27): the app header names the product by its ONE configurable name (the neutral default — a client
+// component), never the retired "VIP Agents".
+import { DEFAULT_PRODUCT_BRAND } from '@/lib/platform/product-brand'
 
 interface SidebarProps {
   navigation: NavigationConfig
@@ -152,10 +155,10 @@ export function Sidebar({ navigation, userContext, badgeCounts = {} }: SidebarPr
     <nav aria-label="Main" className="flex h-full w-full flex-col bg-sidebar text-sidebar-foreground">
       <div className="flex items-center gap-3 px-5 pb-4 pt-5">
         <span aria-hidden="true" className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand-cyan text-base font-bold text-primary-foreground">
-          V
+          {DEFAULT_PRODUCT_BRAND.name.charAt(0)}
         </span>
         <div className="min-w-0">
-          <p className="truncate text-sm font-semibold text-sidebar-accent-foreground">VIP Agents</p>
+          <p className="truncate text-sm font-semibold text-sidebar-accent-foreground">{DEFAULT_PRODUCT_BRAND.name}</p>
           {name && <p className="truncate text-xs text-sidebar-muted-foreground">{name}</p>}
         </div>
       </div>
