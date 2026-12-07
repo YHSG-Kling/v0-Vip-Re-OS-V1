@@ -566,7 +566,7 @@ export async function recordCommissionDepositReceivedAction(
     const { data: deal, error: dealErr } = await svc.from("transactions").select("id, agent_id").eq("id", input.transactionId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
     if (dealErr) return { success: false as const, error: "The deal could not be read — nothing was recorded." }
     if (!deal) return { success: false as const, error: "That deal is not in your brokerage." }
-    const reach = await assertBooksReach(svc, ctx, { pinned: true, agentId: (deal as { agent_id?: string | null }).agent_id ?? null }, "deal")
+    const reach = await assertBooksReach(svc, ctx, { pinned: true, agentId: (deal as { agent_id?: string | null }).agent_id ?? null }, "deal", { act: "deal" })
     if (!reach.ok) return { success: false as const, error: reach.error }
     const res = await recordCommissionDepositReceived(svc, {
       transactionId: input.transactionId,

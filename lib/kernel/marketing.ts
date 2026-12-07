@@ -1429,12 +1429,39 @@ export async function previewQrAsset(params: {
   isActive:   boolean
   expiresAt:  string | null
 }>> {
+  // WAVE 159 (lane 159X2, X2-03 — handed on by 159F3): this filtered by the tenant the CALLER passed and nothing else, so any
+  // caller of the kernel function (the bridge gated itself; nothing made the next caller do the same) returned any code's scan
+  // and lead counts. The gate now lives HERE, for every caller: the SESSION seat (getAgentContext) must sit in the tenant named,
+  // and the code's owner — its agent, or its creator when no agent is named — must be inside the ONE list scope
+  // (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope / agentWorkInListScope: own work, led teams, overseen offices,
+  // the tenant owner; a vendor or contact seat sees none). Asked BEFORE the code's figures are read. Fail closed, in words.
+  const { getAgentContext } = await import("@/lib/identity/get-agent-context")
+  const qrSeat = await getAgentContext()
+  if (!qrSeat.isAuthenticated || !qrSeat.userId) return { success: false, error: "Please sign in again." }
+  if (!qrSeat.brokerageId || qrSeat.brokerageId !== params.brokerageId) return { success: false, error: "QR code not found." }
   const supabase = await createServiceClient()
+  const { data: qrOwner, error: qrOwnerErr } = await supabase
+    .from("qr_codes")
+    .select("agent_id, created_by_user_id")
+    .eq("id", params.qrCodeId)
+    .eq("brokerage_id", qrSeat.brokerageId)
+    .maybeSingle()
+  if (qrOwnerErr) return { success: false, error: "The QR code could not be read right now." }
+  if (!qrOwner) return { success: false, error: "QR code not found." }
+  {
+    const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+    const qrScope = await resolveAgentWorkListScope(supabase as never, { userId: qrSeat.userId, brokerageId: qrSeat.brokerageId, userType: qrSeat.userType })
+    if (!qrScope.ok) return { success: false, error: qrScope.error }
+    const owner = qrOwner as { agent_id: string | null; created_by_user_id: string | null }
+    if (!agentWorkInListScope(qrScope.scope, { brokerageId: qrSeat.brokerageId, agentId: owner.agent_id, userId: owner.agent_id ? null : owner.created_by_user_id })) {
+      return { success: false, error: "This QR code belongs to an agent outside your oversight." }
+    }
+  }
   const { data, error } = await supabase
     .from("qr_codes")
     .select("label, slug, target_url, purpose, scan_count, lead_count, is_active, expires_at")
     .eq("id", params.qrCodeId)
-    .eq("brokerage_id", params.brokerageId)
+    .eq("brokerage_id", qrSeat.brokerageId)
     .maybeSingle()
 
   if (error || !data) return { success: false, error: "QR code not found." }

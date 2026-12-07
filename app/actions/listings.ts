@@ -63,7 +63,9 @@ async function requireCaller(): Promise<
  * the deals explicitly ASSIGNED to them (OC-5). Asked with the EFFECTIVE seat (a grant walks the account and never
  * exceeds it) BEFORE the door's own read or write. Fail closed; the refusal is English.
  */
-async function requireListingReach(auth: { userId: string; brokerageId: string; userType: string }, listingId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+// WAVE 159 (lane 159X2, X2-04 — 159F2's ask): `act` "deal" for a party act on the listing (archive / unarchive) — the compliance
+// officer's tenant-wide REVIEW reach does not take a listing off or put it back on the market. Reads and edits stay "review".
+async function requireListingReach(auth: { userId: string; brokerageId: string; userType: string }, listingId: string, act: "review" | "deal" = "review"): Promise<{ ok: true } | { ok: false; error: string }> {
   const svc = createServiceClient()
   const { data: row, error } = await svc.from("listings").select("id, agent_id").eq("id", listingId).eq("brokerage_id", auth.brokerageId).maybeSingle()
   if (error) return { ok: false, error: "Could not verify this listing. Nothing was changed." }
@@ -76,7 +78,7 @@ async function requireListingReach(auth: { userId: string; brokerageId: string; 
     return assigned.ok ? { ok: true } : { ok: false, error: assigned.error }
   }
   const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
-  const reach = await assertOverseesAgentWork(svc, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }, { agentId: (row as { agent_id?: string | null }).agent_id ?? null }, "listing")
+  const reach = await assertOverseesAgentWork(svc, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }, { agentId: (row as { agent_id?: string | null }).agent_id ?? null }, "listing", { act })
   return reach.ok ? { ok: true } : { ok: false, error: reach.error }
 }
 
@@ -450,7 +452,7 @@ export async function archiveListing(listingId: string) {
     // Gate first, THEN the service client (CLAUDE.md §4). The tenant comes from
     // the session; `listingId` is a parameter and is therefore not trusted until
     // this read ties it to that tenant.
-    const reach = await requireListingReach(auth, listingId)
+    const reach = await requireListingReach(auth, listingId, "deal")
     if (!reach.ok) return { success: false, error: reach.error }
     const supabase = createServiceClient()
 
@@ -531,7 +533,7 @@ export async function unarchiveListing(listingId: string) {
     const auth = await requireCaller()
     if (!auth.ok) return { success: false, error: auth.error }
     if (auth.readOnly) return { success: false, error: READ_ONLY_ACTING_ERROR }
-    const reach = await requireListingReach(auth, listingId)
+    const reach = await requireListingReach(auth, listingId, "deal")
     if (!reach.ok) return { success: false, error: reach.error }
 
     const supabase = createServiceClient()

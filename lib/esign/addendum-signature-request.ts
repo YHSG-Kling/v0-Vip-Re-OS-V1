@@ -364,12 +364,12 @@ async function assignedCoordinatorOn(svc: Svc, actor: AddendumActor, transaction
 async function rosterReachOver(svc: Svc, actor: AddendumActor, ctx: { transactionId: string | null | undefined; agentId: string | null | undefined }): Promise<{ ok: true } | Fail> {
   if (ctx.transactionId) {
     const { decideDealDesk } = await import("@/lib/transactions/role-guard")
-    const desk = await decideDealDesk({ userId: actor.userId, role: lower(actor.userType), brokerageId: actor.brokerageId, transactionId: ctx.transactionId })
+    /* X2-05 (lane 159X2): a party act — the compliance officer's review reach is refused (code "compliance_review") */ const desk = await decideDealDesk({ userId: actor.userId, role: lower(actor.userType), brokerageId: actor.brokerageId, transactionId: ctx.transactionId, act: "deal" })
     if (desk.allowed) return { ok: true }
     return fail(desk.code === "deal_unreadable" || desk.code === "agent_unreadable" || desk.code === "team_unreadable" || desk.code === "office_unreadable" ? "unreadable" : "forbidden", desk.reason)
   }
   const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
-  const reach = await assertOverseesAgentWork(svc as any, { userId: actor.userId, brokerageId: actor.brokerageId, userType: actor.userType }, { agentId: ctx.agentId ?? null }, "contract")
+  const reach = await assertOverseesAgentWork(svc as any, { userId: actor.userId, brokerageId: actor.brokerageId, userType: actor.userType }, { agentId: ctx.agentId ?? null }, "contract", { act: "deal" })
   return reach.ok ? { ok: true } : fail(reach.unreadable ? "unreadable" : "forbidden", reach.error)
 }
 

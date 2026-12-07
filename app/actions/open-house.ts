@@ -742,6 +742,8 @@ export async function getOpenHouseFeedback(openHouseId: string): Promise<{
 export async function sendOpenHouseInvites(openHouseId: string): Promise<{
   success: boolean
   sent?: number
+  /** WAVE 159 (lane 159X2, X2-06): invitations the dispatcher did NOT send (refused by consent / suppression, no address, …). */
+  notSent?: number
   error?: string
 }> {
   try {
@@ -792,9 +794,19 @@ export async function sendOpenHouseInvites(openHouseId: string): Promise<{
 
     if (ctx.agentId) {
       contactsQuery = contactsQuery.eq("agent_id", ctx.agentId)
+    } else {
+      // WAVE 159 (lane 159X2, X2-06 / R2E-13): a seat with no agents row used to invite EVERY buyer of the tenant. Its list is now
+      // the ONE list scope (lib/auth/agent-work-oversight.ts: led teams, overseen offices, the tenant owner); a seat that oversees
+      // nobody's contacts (vendor, contact, the lead desk) is refused in words, never handed the tenant.
+      const { resolveAgentWorkListScope, applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+      const ls = await resolveAgentWorkListScope(service as never, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+      if (!ls.ok) return { success: false, error: ls.error }
+      if (ls.scope.kind === "none" || ls.scope.kind === "lead_desk") return { success: false, error: "Your seat does not invite contacts — the contacts' agents or their broker do." }
+      contactsQuery = applyAgentWorkListScope(contactsQuery, ls.scope, { agent: "agent_id", record: "contact" })
     }
 
-    const { data: contacts } = await contactsQuery
+    const { data: contacts, error: contactsError } = await contactsQuery
+    if (contactsError) return { success: false, error: "The buyers to invite could not be read — nothing was sent." }
 
     if (!contacts || contacts.length === 0) return { success: true, sent: 0 }
 
@@ -818,14 +830,20 @@ export async function sendOpenHouseInvites(openHouseId: string): Promise<{
     // `agent_id` stays the CALLER's: it records who sent the invitation, which
     // is a different question from which tenant owns it, and `agents.id` and
     // `brokerages.id` are disjoint id spaces that must never be bridged.
+    //
+    // WAVE 159 (lane 159X2, X2-06 / R2E-13): STAGED IS NOT SENT. Every row used to be written with sent_at = now() and the door
+    // returned `sent: contacts.length` — with NO send anywhere (the event analytics then counted "invites sent" that never left).
+    // Rows are now staged 'queued' with no sent_at; each is handed to THE invitation sender (lib/communications/send-invitation.ts
+    // sendOpenHouseInvitation → lib/providers/dispatch.ts: consent, suppression, DNC, quiet hours, de-confliction), and a row reads
+    // 'sent' (with its provider message id) ONLY when the dispatcher returned one. `sent` counts those; `notSent` the rest.
     const invitations = contacts.map((c) => ({
       event_id: openHouseId,
       contact_id: c.id,
       brokerage_id: event.brokerage_id,
       agent_id: ctx.agentId,
       channel: "email",
-      status: "pending",
-      sent_at: new Date().toISOString(),
+      status: "queued",
+      sent_at: null,
     }))
 
     const { error: upsertError } = await service
@@ -836,18 +854,57 @@ export async function sendOpenHouseInvites(openHouseId: string): Promise<{
       return { success: false, error: upsertError.message }
     }
 
-    // Update event status
-    const { error: statusError } = await service
-      .from("open_house_events")
-      .update({ status: "marketing" })
-      .eq("id", openHouseId)
-    if (statusError) {
-      // Non-fatal — invites were sent, just status flag failed
-      console.warn("[sendOpenHouseInvites] status update failed:", statusError.message)
+    // The staged rows still waiting to go (a contact already sent to for this event is not sent to twice).
+    const { data: staged, error: stagedError } = await service
+      .from("open_house_invitations")
+      .select("id, contact_id")
+      .eq("event_id", openHouseId)
+      .eq("brokerage_id", event.brokerage_id)
+      .eq("channel", "email")
+      .eq("status", "queued")
+      .in("contact_id", contacts.map((c) => c.id))
+    if (stagedError) return { success: false, error: "The staged invitations could not be read — nothing was sent." }
+
+    const { sendOpenHouseInvitation } = await import("@/lib/communications/send-invitation")
+    let delivered = 0
+    let firstRefusal: string | null = null
+    const stagedRows = (staged ?? []) as Array<{ id: string; contact_id: string }>
+    for (const row of stagedRows) {
+      const res = await sendOpenHouseInvitation({ contactId: row.contact_id, eventId: openHouseId, method: "email", invitationId: row.id })
+      const messageId = res.success ? (res.email?.messageId ?? null) : null
+      if (!messageId) {
+        firstRefusal = firstRefusal ?? (res.email?.error ?? res.error ?? "The e-mail provider did not accept the invitation.")
+        continue
+      }
+      const { data: marked, error: markErr } = await service
+        .from("open_house_invitations")
+        .update({ status: "sent", sent_at: new Date().toISOString(), message_id: messageId })
+        .eq("id", row.id)
+        .eq("brokerage_id", event.brokerage_id)
+        .select("id")
+      if (markErr || !marked?.length) console.error("[sendOpenHouseInvites] invitation sent but NOT marked sent:", markErr?.message ?? "zero rows")
+      delivered++
+    }
+    const notSent = stagedRows.length - delivered
+
+    // Update event status — only once at least one invitation actually left.
+    if (delivered > 0) {
+      const { error: statusError } = await service
+        .from("open_house_events")
+        .update({ status: "marketing" })
+        .eq("id", openHouseId)
+        .eq("brokerage_id", event.brokerage_id)
+      if (statusError) {
+        // Non-fatal — invites were sent, just status flag failed
+        console.warn("[sendOpenHouseInvites] status update failed:", statusError.message)
+      }
     }
 
     revalidatePath("/dashboard/open-houses")
-    return { success: true, sent: contacts.length }
+    if (stagedRows.length > 0 && delivered === 0) {
+      return { success: false, sent: 0, notSent, error: `No invitation was sent: ${firstRefusal ?? "the e-mail provider did not accept them."}` }
+    }
+    return { success: true, sent: delivered, notSent }
     })
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Unknown error"

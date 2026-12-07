@@ -689,6 +689,13 @@ export default async function BrokerageDashboard({
                           {brokerageStats.gciChange}% vs last month
                         </p>
                       )}
+                      {/* X2-13 (lane 159X2): the total is recorded commissions only — say what is not in it (the ONE sentence). */}
+                      {brokerageStats.closedWithoutCommissionNote && (
+                        <p className="text-xs text-amber-700 mt-0.5">{brokerageStats.closedWithoutCommissionNote}</p>
+                      )}
+                      {brokerageStats.degraded.includes("closedWithoutCommission") && (
+                        <p className="text-xs text-red-700 mt-0.5">Could not check this month&apos;s closed deals for missing commissions.</p>
+                      )}
                     </>
                   )}
                 </div>
