@@ -1970,18 +1970,44 @@ export function NewslettersClient({
               from the newsletter_sends delivery ledger, and this reader speaks
               its vocabulary. `unsubscribed` is null by design (no per-campaign
               unsubscribe ledger exists) and renders as an honest em dash. */}
+          {/* 159K2 follow-up 3: "Delivered" is the PROVIDER-CONFIRMED count. A
+              message we handed to the mail provider and that nobody has
+              confirmed yet reads "Sent, delivery not yet confirmed" — never a
+              delivered number — and the open rate is withheld (null → words)
+              until a confirmation arrives, rather than a 0% that would read as
+              "nobody opened it". */}
           {analyticsData?.success && (analyticsData as any).analytics && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
               {[
-                { label: "Open Rate", value: `${((analyticsData as any).analytics.openRate ?? 0).toFixed(1)}%` },
-                { label: "Click Rate", value: `${((analyticsData as any).analytics.clickRate ?? 0).toFixed(1)}%` },
+                {
+                  label: "Delivered",
+                  value: ((analyticsData as any).analytics.delivered ?? 0) > 0
+                    ? (analyticsData as any).analytics.delivered
+                    : ((analyticsData as any).analytics.deliveryStatus ?? "Not sent yet"),
+                },
+                {
+                  label: "Open Rate",
+                  value: typeof (analyticsData as any).analytics.openRate === "number"
+                    ? `${(analyticsData as any).analytics.openRate.toFixed(1)}%`
+                    : "Waiting for delivery confirmation",
+                },
+                {
+                  label: "Click Rate",
+                  value: typeof (analyticsData as any).analytics.clickRate === "number"
+                    ? `${(analyticsData as any).analytics.clickRate.toFixed(1)}%`
+                    : "No opens yet",
+                },
                 { label: "Unsubscribes", value: (analyticsData as any).analytics.unsubscribed ?? "—" },
                 { label: "Bounces", value: (analyticsData as any).analytics.bounced ?? 0 },
               ].map((m) => (
                 <Card key={m.label}>
                   <CardContent className="pt-4 pb-4">
                     <p className="text-xs text-muted-foreground">{m.label}</p>
-                    <p className="text-2xl font-bold tabular-nums">{m.value}</p>
+                    {typeof m.value === "number" || /^[\d.,]+%?$|^—$/.test(String(m.value)) ? (
+                      <p className="text-2xl font-bold tabular-nums">{m.value}</p>
+                    ) : (
+                      <p className="mt-1 text-sm font-medium leading-snug">{m.value}</p>
+                    )}
                   </CardContent>
                 </Card>
               ))}

@@ -54,6 +54,15 @@ export const VENDOR_CATEGORY_LABEL: Readonly<Record<string, string>> = {
   home_warranty: "Home warranty", property_management: "Property management", smart_home: "Smart home", hvac: "HVAC",
 }
 
+/** marketing_campaigns.campaign_type — the WORDS only (159K2 follow-up 3). This map never decides what can be CHOSEN: the
+ *  pickers take their options from the live CHECK in the generated cache (scripts/check-vocabularies.ts), the same array the
+ *  campaign door enforces (lib/kernel/marketing.ts MARKETING_CAMPAIGN_TYPES). A stored value outside it (a legacy row) still
+ *  reads as its own words, shown read-only, never offered. */
+export const CAMPAIGN_TYPE_LABEL: Readonly<Record<string, string>> = {
+  ad: "Ad", direct_mail: "Direct mail", listing_bundle: "Listing bundle", newsletter: "Newsletter", omni: "Multi-channel",
+  podcast: "Podcast", seo: "Search (SEO)", social: "Social media", video: "Video",
+}
+
 /** A map with no entries: the value is written as words (a sentence of its own words, acronyms kept). */
 export const WORDS_ONLY: Readonly<Record<string, string>> = Object.freeze({})
 

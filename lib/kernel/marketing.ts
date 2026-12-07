@@ -1232,11 +1232,15 @@ export async function publishPodcastEpisode(params: {
 // insert: the kernel's createMarketingCampaign below, the Studio's createCampaign (app/actions/marketing-studio.ts) and the Ad OS
 // door (app/dashboard/marketing/studio/components/ad-os/ad-os-actions.ts). An unknown spelling is refused in words, with the
 // list, before anything is written or spent. Fail closed: a cache with no list for the column refuses every type.
-export const MARKETING_CAMPAIGN_TYPES: readonly string[] = Object.freeze([...(CHECK_VOCABULARIES.marketing_campaigns?.campaign_type ?? [])])
+// Follow-up 3: this IS the cache's own array (not a copy), and the two Studio pickers (marketing-studio-client.tsx "New Campaign",
+// ad-os/campaign-launcher-panel.tsx) build their options from that same array — they cannot import this server module — so a
+// picker can offer nothing this door refuses.
+export const MARKETING_CAMPAIGN_TYPES: readonly string[] = CHECK_VOCABULARIES.marketing_campaigns?.campaign_type ?? []
 /**
  * THE ONE PLACE a legacy spelling a caller still sends may be mapped onto a live value. EMPTY ON PURPOSE: no caller has proven
- * a need (the live table holds no row of any type, and the pickers that still offer "listing" / "brand" / "event" / "seasonal"
- * are corrected at the picker, not guessed into a live word here). A target must be a live value — the 159K2 guard holds that.
+ * a need (the live table holds no row of any type, and the pickers that offered "listing" / "brand" / "event" / "seasonal"
+ * were corrected at the picker in follow-up 3, not guessed into a live word here). A target must be a live value — the 159K2
+ * guard holds that.
  */
 export const CAMPAIGN_TYPE_LEGACY_SPELLINGS: Readonly<Record<string, string>> = Object.freeze({})
 /** PURE. The stored campaign_type for what a caller sent, or a refusal in plain words that lists every accepted type. */
