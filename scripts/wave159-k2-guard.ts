@@ -54,6 +54,12 @@
  *   §9h FOLLOW-UP 2 — ONE CAMPAIGN-TYPE VOCABULARY: the creators' accepted set IS the generated cache's; every live value is
  *      accepted, "listing" is refused in words with the list before anything is written (kernel and Studio doors, driven), the
  *      database's own refusal is read; positive control: the finder sees a hardcoded list that disagrees with the cache.
+ *   §9i FOLLOW-UP 3 — THE PICKERS OFFER ONLY WHAT THE DOOR ACCEPTS: the door's set IS the cache's array object; both Studio
+ *      campaign-type pickers import it, build their options from it, offer nothing else, preselect nothing refused, label in plain
+ *      English, and show a legacy stored type read-only in words (stripped source; planted positive controls).
+ *   §9j FOLLOW-UP 3 — HANDED OVER IS NOT DELIVERED, in the newsletter analytics and the topic ROI brief, driven: one handed-over,
+ *      unconfirmed message reads delivered 0 and "Sent, delivery not yet confirmed" (rates withheld); another tenant's claim and a
+ *      bounce change nothing; a confirmation counts once; a refused read is a refusal, never a zero.
  * SIMULATED throughout: scripts/in-memory-supabase.ts; no network, no provider, no model, no live database. Writes nothing to the repo.
  */
 import { registerHooks } from "node:module"
@@ -117,6 +123,13 @@ const SCOPED: Array<[RegExp, string, string]> = [
   [/\/publish-social-posts\/route\.ts$/, "@/lib/video/youtube-publish", "export async function sweepYouTubeBackfill(){ return { queued: 0, tenants: 0, notes: [] } } export async function resolveYouTubePrivacy(){ return { ok: true, privacyStatus: 'private', detail: '' } } export async function recordYouTubePublishOnAsset(){ return { ok: true } }"],
   [/\/publish-social-posts\/route\.ts$/, "@/lib/agents/asset-manager-actions", "export async function runApprovedTopicMediaJobs(){ return { commissioned: 0, alreadyStaged: 0, held: [], errors: [] } }"],
   [/\/publish-social-posts\/route\.ts$/, "@/lib/marketing/humanize-final", "export async function recordDoorPublication(){ return { ok: true } }"],
+  // §9j (follow-up 3): the newsletter analytics reader is driven for real; this file's model, bus, billing and brand gates are
+  // SIMULATED (the analytics path never reaches them)
+  [/\/app\/actions\/ai-newsletter\.ts$/, "@/lib/kernel/notification-engine", `export async function processKernelEvent(e){ ${S}.kernelEvents.push(e); return { ok: true } }`],
+  [/\/app\/actions\/ai-newsletter\.ts$/, "@/lib/ai/generate", `export function bookedGenerateObject(){ return async () => { ${SIM_NO_MODEL} } }`],
+  [/\/app\/actions\/ai-newsletter\.ts$/, "@/lib/ai/resolve-model", "export function resolveModel(m){ return m }"],
+  [/\/app\/actions\/ai-newsletter\.ts$/, "@/lib/billing/billing-access", "export async function mayUseFeature(){ return { allowed: true, reason: null } }"],
+  [/\/app\/actions\/ai-newsletter\.ts$/, "@/lib/kernel/brand-compliance", "export async function checkBrandCompliance(){ return { passed: true, violations: [] } }"],
 ]
 function aliasPath(rel: string): string | null {
   for (const c of [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`, `${rel}/index.tsx`]) { const p = join(ROOT, c); if (existsSync(p) && !statSync(p).isDirectory()) return p }
@@ -1149,10 +1162,132 @@ async function section9(cat: any) {
     check("POSITIVE CONTROL: the raw-insert finder sees the base shape (and not a ledger detail that merely records what was asked)",
       rawTypeInsert.test(`.from("marketing_campaigns")\n    .insert({\n      brokerage_id: ctx.brokerageId,\n      campaign_name: input.campaignName.trim(),\n      campaign_type: input.campaignType,\n    })`) && !rawTypeInsert.test(`detail: { campaign_type: params.campaignType, listing_id: null }`)
         && !rawTypeInsert.test(`.insert({ brokerage_id: b }).select("id")\n  detail: { campaign_type: params.campaignType }`))
-    // the pickers that still OFFER refused words — reported, not asserted: they are lane 159S's / the owner's to correct
-    const offered = ["app/dashboard/marketing/studio/marketing-studio-client.tsx", "app/dashboard/marketing/studio/components/ad-os/campaign-launcher-panel.tsx"]
-      .map((p) => [p, [...new Set([...code(p).matchAll(/(?:SelectItem value|value:)\s*=?\s*"(listing|brand|event|seasonal)"/g)].map((m) => m[1]))]] as const).filter(([, v]) => v.length)
-    for (const [p, v] of offered) console.log(`  · FINDING (reported, NOT asserted): ${p} still offers ${v.join(", ")} — none is a live campaign type, so the creators now refuse it in words (before: the database refused it whole).`)
+    // ── §9i (follow-up 3, item 1) THE PICKERS OFFER ONLY WHAT THE DOOR ACCEPTS. Follow-up 2 REPORTED these two pickers (they
+    //    offered listing / brand / event / seasonal, which the door refuses); they are now ASSERTED: each builds its options from
+    //    the SAME array the door enforces, imports it, offers nothing else, and preselects nothing the door refuses; a legacy value
+    //    on an old row is shown in words, read-only (stripped source; every absence claim has a planted positive control) ──
+    const cacheArr = (await load("scripts/check-vocabularies.ts")).CHECK_VOCABULARIES?.marketing_campaigns?.campaign_type
+    check("§9i ONE ARRAY (red at base) · the door's accepted set (lib/kernel/marketing.ts MARKETING_CAMPAIGN_TYPES) IS the vocabulary cache's array object — the pickers and the door read one list, never a copy that can drift",
+      Array.isArray(cacheArr) && cacheArr.length === VOC.length && KM.MARKETING_CAMPAIGN_TYPES === cacheArr, { same: KM.MARKETING_CAMPAIGN_TYPES === cacheArr })
+    const VOCSET = new Set(VOC)
+    // the campaign-type <Select>: the one whose onValueChange sets the campaign type, from its opening tag to its </Select>
+    const typeSelects = (src: string): string[] => {
+      const out: string[] = []
+      for (const m of src.matchAll(/onValueChange=\{/g)) {
+        const i = m.index ?? 0
+        if (!/^onValueChange=\{[^\n]{0,160}?(?:setCampaignType\(|campaignType:\s*\w+\b)/.test(src.slice(i, i + 220))) continue
+        const s = src.lastIndexOf("<Select", i), e = src.indexOf("</Select>", i)
+        if (s >= 0 && e > i) out.push(src.slice(s, e + 9))
+      }
+      return out
+    }
+    const offeredLiterals = (region: string): string[] => [...region.matchAll(/<SelectItem\b[^>]*?\bvalue=(?:"([^"]*)"|\{\s*"([^"]*)"\s*\})/g)].map((m) => m[1] ?? m[2])
+    const dynamicSources = (region: string): string[] => [...region.matchAll(/\{\s*([A-Za-z_$][\w$.]*)\.map\(/g)].map((m) => m[1])
+    const IMPORTS_VOCAB = /import\s*\{[^}]*\bCHECK_VOCABULARIES\b[^}]*\}\s*from\s*["']@\/scripts\/check-vocabularies["']/
+    const pickerDefects = (src: string): string[] => {
+      const d: string[] = []
+      if (!IMPORTS_VOCAB.test(src)) d.push("does not import the enforced vocabulary (CHECK_VOCABULARIES from the generated cache)")
+      if (!/\bCAMPAIGN_TYPE_OPTIONS\s*=\s*\(\s*CHECK_VOCABULARIES\.marketing_campaigns\?\.campaign_type\b/.test(src)) d.push("does not build its options from that vocabulary's campaign types")
+      const regions = typeSelects(src)
+      if (!regions.length) d.push("no campaign-type picker found")
+      for (const r of regions) {
+        for (const v of offeredLiterals(r)) if (!VOCSET.has(v)) d.push(`offers "${v}", which the door refuses`)
+        for (const s of dynamicSources(r)) if (s !== "CAMPAIGN_TYPE_OPTIONS") d.push(`offers options from ${s}, not from the enforced vocabulary`)
+        if (!dynamicSources(r).includes("CAMPAIGN_TYPE_OPTIONS")) d.push("the picker does not render CAMPAIGN_TYPE_OPTIONS")
+      }
+      // a preselected or reset type is a live value or nothing
+      for (const m of src.matchAll(/(?:\bcampaignType:\s*|setCampaignType\(\s*|\[\s*campaignType\s*,\s*setCampaignType\s*\]\s*=\s*useState(?:<[^>]*>)?\(\s*)"([^"]*)"/g)) if (m[1] !== "" && !VOCSET.has(m[1])) d.push(`defaults to "${m[1]}", which the door refuses`)
+      return d
+    }
+    const PICKERS = ["app/dashboard/marketing/studio/marketing-studio-client.tsx", "app/dashboard/marketing/studio/components/ad-os/campaign-launcher-panel.tsx"]
+    const pickerFindings = PICKERS.map((p) => [p, pickerDefects(code(p))] as const)
+    check("§9i (red at base) BOTH Studio campaign-type pickers import the enforced vocabulary, build their options from it, offer nothing else and preselect nothing the door refuses (studio dialog · Ad OS launcher — stripped source)",
+      pickerFindings.every(([, d]) => d.length === 0), pickerFindings.filter(([, d]) => d.length))
+    const launcherSrc = code(PICKERS[1])
+    // planted INSIDE the launcher's own campaign-type picker (any tree that has one), right after its <SelectContent>
+    const plantExtra = (src: string): string => { const r = typeSelects(src)[0]; return r ? src.replace(r, r.replace(/<SelectContent>/, `<SelectContent><SelectItem value="brand">Brand</SelectItem>`)) : src }
+    check("POSITIVE CONTROL: a PLANTED extra option the door refuses is caught", plantExtra(launcherSrc) !== launcherSrc && pickerDefects(plantExtra(launcherSrc)).some((x) => /offers "brand"/.test(x)))
+    check("POSITIVE CONTROL: a picker that stops importing the vocabulary is caught", pickerDefects(launcherSrc.replace(IMPORTS_VOCAB, "")).some((x) => /does not import/.test(x)))
+    check("POSITIVE CONTROL: the base shapes are caught — a hand-typed option list, literal refused options, a refused default",
+      pickerDefects(`const CAMPAIGN_TYPES = [{ value: "listing", label: "Listing" }]\n<Select value={campaignType} onValueChange={(v) => setCampaignType(v as CampaignMode)}>\n<SelectContent>{CAMPAIGN_TYPES.map((t) => (<SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>))}</SelectContent>\n</Select>`).some((x) => /offers options from CAMPAIGN_TYPES/.test(x))
+        && pickerDefects(`<Select value={newCampaign.campaignType} onValueChange={(v) => setNewCampaign({ ...newCampaign, campaignType: v })}><SelectContent><SelectItem value="listing">Listing</SelectItem><SelectItem value="video">Video</SelectItem></SelectContent></Select>`).filter((x) => /offers "/.test(x)).join("|") === `offers "listing", which the door refuses`
+        && pickerDefects(`const [campaignType, setCampaignType] = useState<CampaignMode>("listing")`).some((x) => /defaults to "listing"/.test(x)))
+    const PL = await load("app/components/layout/plain-label.ts")
+    const LBL: Record<string, string> = PL.CAMPAIGN_TYPE_LABEL ?? {}
+    const optionWords = (Array.isArray(cacheArr) ? cacheArr : []).map((v: string) => (typeof PL.plainLabel === "function" ? PL.plainLabel(LBL, v) : null))
+    check("§9i every option a person reads is a plain-English word (no snake_case, no id), every live type has one, and the word map names no type the door refuses (it labels; it is never a second list)",
+      optionWords.length === VOC.length && optionWords.every((w: unknown) => typeof w === "string" && w.length > 0 && !leaks(w)) && VOC.every((v) => !!LBL[v]) && Object.keys(LBL).every((k) => VOCSET.has(k)), { optionWords, labels: LBL })
+    const studioSrc = code(PICKERS[0])
+    const legacyWord = typeof PL.plainLabel === "function" ? PL.plainLabel(LBL, "listing", "No type recorded") : null
+    check("§9i a LEGACY type still stored on an old row is SHOWN in words, read-only, never selectable: every campaign-type badge in the studio reads through campaignTypeWord (no raw stored type rendered) and 'listing' reads 'Listing'",
+      legacyWord === "Listing" && /const campaignTypeWord = \(value[^)]*\)[^=]*=>\s*plainLabel\(CAMPAIGN_TYPE_LABEL, value/.test(studioSrc) && (studioSrc.match(/campaignTypeWord\(/g) ?? []).length >= 3 && !/>\s*\{\s*[\w.]+\.campaign_type\s*\}/.test(studioSrc), { legacyWord, badges: (studioSrc.match(/campaignTypeWord\(/g) ?? []).length })
+    check("POSITIVE CONTROL: a raw stored type rendered on screen is caught", />\s*\{\s*[\w.]+\.campaign_type\s*\}/.test(`<Badge variant="outline" className="capitalize">{campaign.campaign_type}</Badge>`))
+    G.__W159K2.db = null
+  }
+
+  // ── §9j (follow-up 3, item 2) HANDED OVER IS NOT DELIVERED — in the two readers that still counted it. The newsletter analytics
+  //    (app/actions/ai-newsletter.ts getNewsletterAnalytics) counted sent_at as "delivered" and divided opens by it; the topic ROI
+  //    brief (lib/content-intel/topic-intelligence.ts) counted a provider-ACCEPTED send as a delivered asset. Both now count through
+  //    THE ONE evidence count (lib/outcomes/reconciliation.ts countCampaignDeliveryEvidence — the roll-up's), driven here ──
+  {
+    const NL = U(470)
+    // memSupabase returns rows, not a head count: this wrapper answers `{ count, head: true }` the way PostgREST does (data null)
+    const counted = (m: any) => new Proxy(m, { get: (t: any, k: string | symbol) => k !== "from" ? t[k] : (tb: string) => {
+      const q = t.from(tb); let head = false
+      const sel = q.select, th = q.then
+      q.select = (c?: string, o?: { count?: string; head?: boolean }) => { if (o?.head) head = true; return sel.call(q, c) }
+      q.then = (res: any, rej?: any) => th.call(q, (r: any) => res(head && !r.error ? { data: null, error: null, count: Array.isArray(r.data) ? r.data.length : 0 } : r), rej)
+      return q
+    } })
+    const send = { id: U(472), brokerage_id: K.bA, campaign_id: NL, status: "sent", sent_at: "2026-03-09T15:00:00Z", provider_message_id: "sgsim-nl-1", opened_at: null, clicked_at: null }
+    const claim = (b: string, verdict: string) => ({ id: randomUUID(), brokerage_id: b, channel: "email", entity_type: "newsletter_campaign", entity_id: NL, provider_ref: "sgsim-nl-1", verdict })
+    const nlWorld = (claims: any[], sends: any[] = [send], extra: Record<string, unknown> = {}) => counted(memSupabase({
+      newsletter_campaigns: [{ id: NL, brokerage_id: K.bA, agent_id: K.agA }], newsletter_sends: sends, newsletter_scheduled_sends: [], outcome_reconciliations: claims,
+    }, { uuidIds: true, ...extra }))
+    const NLA = await load("app/actions/ai-newsletter.ts")
+    const analytics = async (db: any) => { G.__W159K2.db = db; actAs(seatOf.uA); return quiet9(() => NLA.getNewsletterAnalytics({ newsletterId: NL })) }
+    const handed = await analytics(nlWorld([claim(K.bA, "pending")]))
+    check("§9j NEGATIVE (red at base) · NEWSLETTER ANALYTICS: one message handed to the provider and NOT confirmed reads delivered 0 and 'Sent, delivery not yet confirmed'; the open rate is WITHHELD (null, never 0%)",
+      handed?.success === true && handed.analytics?.delivered === 0 && handed.analytics?.sent === 1 && handed.analytics?.deliveryStatus === "Sent, delivery not yet confirmed" && handed.analytics?.openRate === null && !leaks(handed.analytics?.deliveryStatus), handed?.analytics ?? handed)
+    const cross = await analytics(nlWorld([claim(K.bA, "pending"), claim(K.bB, "confirmed")]))
+    check("…NEGATIVE · another tenant's CONFIRMED claim on the same campaign id changes nothing (delivered 0)", cross?.success === true && cross.analytics?.delivered === 0, cross?.analytics ?? cross)
+    const bounced = await analytics(nlWorld([claim(K.bA, "contradicted")], [{ ...send, status: "bounced" }]))
+    check("…NEGATIVE · a bounce (the provider CONTRADICTED the hand-over) is never delivered", bounced?.success === true && bounced.analytics?.delivered === 0 && bounced.analytics?.bounced === 1 && bounced.analytics?.openRate === null, bounced?.analytics ?? bounced)
+    const confirmed = await analytics(nlWorld([claim(K.bA, "confirmed")]))
+    check("§9j POSITIVE · the provider CONFIRMED it: delivered 1, 'Delivered (provider confirmed): 1 of 1', and the open rate is over the CONFIRMED denominator (0 opens of 1 → 0%)",
+      confirmed?.success === true && confirmed.analytics?.delivered === 1 && confirmed.analytics?.deliveryStatus === "Delivered (provider confirmed): 1 of 1" && confirmed.analytics?.openRate === 0, confirmed?.analytics ?? confirmed)
+    const openedOnly = await analytics(nlWorld([claim(K.bA, "pending")], [{ ...send, status: "opened", opened_at: "2026-03-09T18:00:00Z" }]))
+    check("…an OPEN the provider reported is itself proof of arrival — delivered is never below opened (1 open of 1 → 100%), and never the sum of the two",
+      openedOnly?.success === true && openedOnly.analytics?.delivered === 1 && openedOnly.analytics?.openRate === 100, openedOnly?.analytics ?? openedOnly)
+    const refused = await analytics(nlWorld([], [send], { refuse: { outcome_reconciliations: "permission denied for table outcome_reconciliations" } }))
+    check("…FAIL CLOSED · a refused read of the confirmations is a refusal in words, never a delivered 0 dressed as a measurement",
+      refused?.success === false && /delivery confirmations/.test(String(refused?.error)), refused)
+    const nlUi = code("app/newsletters/newsletters-client.tsx")
+    check("§9j the newsletter screen shows Delivered from the confirmed count or the words, and a withheld rate as words — never `openRate ?? 0` (stripped source)",
+      /label:\s*"Delivered"[\s\S]{0,300}analytics\.deliveryStatus/.test(nlUi) && /typeof \(analyticsData as any\)\.analytics\.openRate === "number"/.test(nlUi) && !/analytics\.openRate \?\? 0\)/.test(nlUi))
+    check("POSITIVE CONTROL: the base tile (a null rate rendered as 0.0%) is caught", /analytics\.openRate \?\? 0\)/.test(`{ label: "Open Rate", value: \`\${((analyticsData as any).analytics.openRate ?? 0).toFixed(1)}%\` }`))
+    // the topic ROI brief over the same message
+    const TI = await load("lib/content-intel/topic-intelligence.ts")
+    const NOWT = new Date("2026-03-10T12:00:00Z")
+    const tiWorld = (claims: any[]) => counted(memSupabase({
+      lead_scraping_markets: [], content_topic_bank: [],
+      vendor_usage_tracking: [{ id: randomUUID(), brokerage_id: K.bA, vendor_name: "exa", total_cost: 1, created_at: "2026-03-09T00:00:00Z", request_metadata: { system_source: "local_intel" } }],
+      content_topic_uses: [{ id: randomUUID(), brokerage_id: K.bA, topic_id: randomUUID(), asset_type: "newsletter_campaign", asset_id: NL, used_at: "2026-03-09T00:00:00Z" }],
+      newsletter_sends: [send], outcome_reconciliations: claims,
+    }, { uuidIds: true }))
+    const brief = (db: any) => quiet9(() => TI.buildTerritoryIntelligenceBrief(db, K.bA, { now: NOWT, includeCost: true }))
+    const tHanded = await brief(tiWorld([claim(K.bA, "pending")]))
+    check("§9j NEGATIVE (red at base) · TOPIC ROI BRIEF: the same handed-over, unconfirmed newsletter is NOT a delivered asset (0 of 1); cost per delivered asset stays UNKNOWN; the basis says 'sent, delivery not yet confirmed'",
+      tHanded?.cost?.deliveredByChannel?.newsletter_campaign?.delivered === 0 && tHanded.cost.deliveredByChannel.newsletter_campaign.sentNotConfirmed === 1 && tHanded.cost.deliveredAssets === 0 && tHanded.cost.costPerDeliveredAsset === null && /sent, delivery not yet confirmed/.test(String(tHanded.cost.deliveryBasis)), tHanded?.cost ?? tHanded)
+    const tCross = await brief(tiWorld([claim(K.bA, "pending"), claim(K.bB, "confirmed")]))
+    check("…NEGATIVE · another tenant's confirmed claim changes nothing (0 delivered)", tCross?.cost?.deliveredAssets === 0, tCross?.cost)
+    const tConf = await brief(tiWorld([claim(K.bA, "confirmed")]))
+    check("§9j POSITIVE · once the provider CONFIRMS it the newsletter is a delivered asset (1 of 1) and the cost per delivered asset is measured ($1)",
+      tConf?.cost?.deliveredByChannel?.newsletter_campaign?.delivered === 1 && tConf.cost.deliveredAssets === 1 && tConf.cost.costPerDeliveredAsset === 1, tConf?.cost)
+    check("§9j ONE COUNT: both readers import countCampaignDeliveryEvidence from the reconciliation module (stripped source) — no reader re-derives 'delivered' from sent_at or a bare accepted status",
+      [code("app/actions/ai-newsletter.ts"), code("lib/content-intel/topic-intelligence.ts")].every((s) => /import\s*\{[^}]*\bcountCampaignDeliveryEvidence\b[^}]*\}\s*from\s*["'](?:@\/lib|\.\.)\/outcomes\/reconciliation["']/.test(s))
+        && !/deliveredCount\s*=\s*\w+\.count/.test(code("app/actions/ai-newsletter.ts")))
+    check("POSITIVE CONTROL: the base newsletter shape (delivered taken from the sent_at count) is caught", /deliveredCount\s*=\s*\w+\.count/.test(`const deliveredCount = delivered.count ?? 0`))
     G.__W159K2.db = null
   }
 }

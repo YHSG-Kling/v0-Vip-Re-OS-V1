@@ -36,7 +36,9 @@
 //                 than allowing a lane with no proof to look like a proven one.
 //
 // PURE — no I/O — so every provider status mapping and every verdict is unit-tested
-// without a database or a vendor.
+// without a database or a vendor. ONE exception, said here: countCampaignDeliveryEvidence
+// (bottom of the campaign section) reads through a client the CALLER passes — this file
+// still imports nothing and holds no client, so it stays loadable anywhere (159K2 follow-up 3).
 
 /**
  * The lanes an outcome can travel. Matches the dispatchers, not the UI copy.
@@ -176,12 +178,52 @@ export function isVerifiable(channel: OutcomeChannel): boolean {
  * plain per-message entity it always had.
  */
 export const EMAIL_CAMPAIGN_CLAIM_ENTITY = "email_campaign" as const
+/** Follow-up 3: a NEWSLETTER's claims name the newsletter too (both newsletter send paths carry metadata.newsletter_campaign_id —
+ *  app/api/cron/publish-newsletters/route.ts and app/actions/ai-newsletter.ts), so its delivery is counted the same way. */
+export const NEWSLETTER_CAMPAIGN_CLAIM_ENTITY = "newsletter_campaign" as const
+/** Every claim entity that names a campaign. newsletter_sends is shared by both kinds (the e-mail campaign sender files its
+ *  broadcast sends there under the e-mail campaign's id), so a reader keyed by campaign id asks both. */
+export const CAMPAIGN_CLAIM_ENTITIES: readonly string[] = [EMAIL_CAMPAIGN_CLAIM_ENTITY, NEWSLETTER_CAMPAIGN_CLAIM_ENTITY]
 const CLAIM_ENTITY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export function emailClaimEntity(p: { systemSource?: string | null; metadata?: Record<string, unknown> | null }): { entityType: string; entityId: string | null } {
   const campaignId = p.metadata?.campaign_id
-  return p.systemSource === "email_campaign" && typeof campaignId === "string" && CLAIM_ENTITY_UUID.test(campaignId)
-    ? { entityType: EMAIL_CAMPAIGN_CLAIM_ENTITY, entityId: campaignId }
-    : { entityType: "email", entityId: null }
+  if (p.systemSource === "email_campaign" && typeof campaignId === "string" && CLAIM_ENTITY_UUID.test(campaignId)) {
+    return { entityType: EMAIL_CAMPAIGN_CLAIM_ENTITY, entityId: campaignId }
+  }
+  const newsletterId = p.metadata?.newsletter_campaign_id
+  if (p.systemSource === "newsletter" && typeof newsletterId === "string" && CLAIM_ENTITY_UUID.test(newsletterId)) {
+    return { entityType: NEWSLETTER_CAMPAIGN_CLAIM_ENTITY, entityId: newsletterId }
+  }
+  return { entityType: "email", entityId: null }
+}
+
+/** What a reader says when a campaign was handed to the mail provider and no delivery event has arrived. */
+export const DELIVERY_NOT_CONFIRMED_WORDS = "Sent, delivery not yet confirmed"
+
+/**
+ * THE ONE COUNT OF A CAMPAIGN'S DELIVERY EVIDENCE (follow-up 3) — the e-mail campaign roll-up
+ * (lib/outcomes/provider-event-fanout.ts rollUpEmailCampaignDelivery), the newsletter analytics (app/actions/ai-newsletter.ts
+ * getNewsletterAnalytics) and the topic ROI brief (lib/content-intel/topic-intelligence.ts) all count through here, so
+ * "delivered" means one thing everywhere: claims the PROVIDER confirmed (a delivered, open or click event). `handedOver` is every
+ * claim opened for the campaign — what the mail provider accepted, confirmed or not.
+ * Reads through the caller's client, pinned to the caller's tenant (from ITS session — never a parameter a user supplies).
+ * Fail closed: no tenant, no campaign id, a refused read or an unreadable count is a refusal, never a zero.
+ * BLIND SPOT: only a message SendGrid carried opens a claim, so a send through another provider is never confirmed here.
+ */
+export async function countCampaignDeliveryEvidence(
+  db: { from: (table: string) => any },
+  p: { brokerageId: string | null | undefined; campaignId: string | null | undefined },
+): Promise<{ ok: true; confirmed: number; handedOver: number } | { ok: false; refusal: string }> {
+  if (!p.brokerageId) return { ok: false, refusal: "no tenant — delivery confirmations are not read without one" }
+  if (!p.campaignId) return { ok: false, refusal: "no campaign — delivery confirmations are not read without one" }
+  const claims = () => db.from("outcome_reconciliations").select("id", { count: "exact", head: true })
+    .eq("brokerage_id", p.brokerageId).eq("channel", "email").in("entity_type", [...CAMPAIGN_CLAIM_ENTITIES]).eq("entity_id", p.campaignId)
+  const [confirmed, all] = await Promise.all([claims().eq("verdict", "confirmed"), claims()])
+  for (const r of [confirmed, all]) if (r?.error) return { ok: false, refusal: `the delivery confirmations could not be read: ${r.error.message ?? "refused"}` }
+  const counted = (r: { count?: number | null; data?: unknown }): number | null => (typeof r?.count === "number" ? r.count : Array.isArray(r?.data) ? r.data.length : null)
+  const c = counted(confirmed), a = counted(all)
+  if (c === null || a === null) return { ok: false, refusal: "the delivery confirmations returned no count" }
+  return { ok: true, confirmed: c, handedOver: a }
 }
 
 export interface OutcomeClaim {
