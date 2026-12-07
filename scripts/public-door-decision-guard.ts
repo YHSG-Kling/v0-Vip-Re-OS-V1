@@ -58,8 +58,8 @@ const STUB_BY_SPEC: Record<string, string> = {
   "@/lib/supabase/service": "export const createServiceClient = () => globalThis.__R5.svc",
   "@/lib/supabase/server": "export const createClient = async () => ({ ...globalThis.__R5.svc, auth: { getUser: async () => ({ data: { user: globalThis.__R5.user }, error: null }) } })",
   "next/cache": "export const revalidatePath = () => {}; export const revalidateTag = () => {}; export const unstable_cache = (f) => f",
-  "@/lib/identity": "export const getAgentContext = async () => globalThis.__R5.ctx",
-  "@/lib/identity/get-agent-context": "export const getAgentContext = async () => globalThis.__R5.ctx",
+  "@/lib/identity": "export const getAgentContext = async () => globalThis.__R5.ctx ?? { isAuthenticated: false, userId: \"\", agentId: null, brokerageId: null, userType: \"\" }",
+  "@/lib/identity/get-agent-context": "export const getAgentContext = async () => globalThis.__R5.ctx ?? { isAuthenticated: false, userId: \"\", agentId: null, brokerageId: null, userType: \"\" }", // the real one never returns null: an unset fixture context is the signed-out shape
   "@/lib/kernel/brand-compliance": "export const checkBrandCompliance = async (p) => { globalThis.__R5.calls.compliance.push(p); return { passed: true, violations: [] } }",
   "@/lib/kernel/emit": "export const emitKernelEvent = async (e) => { globalThis.__R5.calls.events.push(e); return { inserted: true } }; export const asWriteResult = () => ({ error: null })",
   "@/lib/usage/check-cap": "export const checkUsageCap = async () => globalThis.__R5.cap",

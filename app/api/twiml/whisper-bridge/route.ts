@@ -72,7 +72,7 @@ export async function POST(req: NextRequest) {
 
   if (step !== "status") return unauthorized()
   const brokerageId = searchParams.get("b")
-  if (!(await tenantSignatureOk(req, brokerageId, params))) return unauthorized()
+  if (!brokerageId || !(await tenantSignatureOk(req, brokerageId, params))) return unauthorized()
 
   const callSid = params["CallSid"]
   const callStatus = params["CallStatus"]

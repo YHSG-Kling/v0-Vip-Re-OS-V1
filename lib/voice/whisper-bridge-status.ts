@@ -174,16 +174,21 @@ export async function updateWhisperBridgeStatus(params: {
   status: string
   duration?: number
   outcome?: string
-  brokerageId?: string | null
+  brokerageId: string
 }): Promise<{ success: boolean; error?: string }> {
+  // The tenant is REQUIRED and the predicate is unconditional (the integrator, after 159E1): the only caller verified this
+  // tenant's Twilio signature first, so it always has one. A blank id is refused here — it never decays into "any tenant's row
+  // with this sid" (conditional-tenant-predicate).
+  const brokerageId = typeof params.brokerageId === "string" ? params.brokerageId.trim() : ""
+  if (!brokerageId) return { success: false, error: "no tenant on the status callback — nothing was written" }
   const svc = createServiceClient()
   try {
-    let findQ = svc
+    const { data: callRow, error: findError } = await svc
       .from("voice_calls")
       .select("id")
       .eq("vendor_call_id", params.callSid)
-    if (params.brokerageId) findQ = findQ.eq("brokerage_id", params.brokerageId)
-    const { data: callRow, error: findError } = await findQ.maybeSingle()
+      .eq("brokerage_id", brokerageId)
+      .maybeSingle()
     if (findError) {
       return { success: false, error: findError.message }
     }
