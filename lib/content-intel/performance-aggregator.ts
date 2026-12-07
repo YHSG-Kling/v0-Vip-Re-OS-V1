@@ -140,14 +140,21 @@ export async function aggregatePerformance(): Promise<{ topics_updated: number; 
 
   // Batch-resolve newsletter_video ledger rows → their campaign IDs in
   // ONE query, then merge with the direct newsletter_campaign asset IDs.
+  // WAVE 159 (159G, security pass): every asset's OWN tenant is read beside its signal (assetTenant, keyed "<kind>:<id>"), and
+  // the scorer credits a topic only through a use row of that SAME tenant — the rule the QR signal above already follows. Before,
+  // a use row of tenant B naming tenant A's newsletter or post earned B's topic A's open / click rates and engagement. Each read's
+  // error is READ: a refused read is logged and credits nothing (never an invented figure).
+  const assetTenant = new Map<string, string | null>()
   let videoLedgerToCampaign = new Map<string, string>()
   if (newsletterVideoAssetIds.size > 0) {
     try {
-      const { data: ledgers } = await svc.from("newsletter_video_renders")
-        .select("id, newsletter_campaign_id")
+      const { data: ledgers, error: ledgerErr } = await svc.from("newsletter_video_renders")
+        .select("id, newsletter_campaign_id, brokerage_id")
         .in("id", Array.from(newsletterVideoAssetIds))
-      for (const r of (ledgers ?? []) as Array<{ id: string; newsletter_campaign_id: string | null }>) {
+      if (ledgerErr) console.error("[performance-aggregator] newsletter_video_renders read refused — no video credit this run:", ledgerErr.message)
+      for (const r of (ledgers ?? []) as Array<{ id: string; newsletter_campaign_id: string | null; brokerage_id: string | null }>) {
         if (r.newsletter_campaign_id) videoLedgerToCampaign.set(r.id, r.newsletter_campaign_id)
+        assetTenant.set(`newsletter_video:${r.id}`, r.brokerage_id ?? null)
       }
     } catch (e) {
       console.error("[performance-aggregator] newsletter_video_renders batch lookup failed:", (e as Error).message)
@@ -164,11 +171,13 @@ export async function aggregatePerformance(): Promise<{ topics_updated: number; 
   const campaignRates = new Map<string, { open_rate: number; click_rate: number }>()
   if (allCampaignIds.size > 0) {
     try {
-      const { data } = await svc.from("newsletter_campaigns")
-        .select("id, open_rate, click_rate")
+      const { data, error: campErr } = await svc.from("newsletter_campaigns")
+        .select("id, open_rate, click_rate, brokerage_id")
         .in("id", Array.from(allCampaignIds))
-      for (const r of (data ?? []) as Array<{ id: string; open_rate: number | null; click_rate: number | null }>) {
+      if (campErr) console.error("[performance-aggregator] newsletter_campaigns read refused — no newsletter credit this run:", campErr.message)
+      for (const r of (data ?? []) as Array<{ id: string; open_rate: number | null; click_rate: number | null; brokerage_id: string | null }>) {
         campaignRates.set(r.id, { open_rate: r.open_rate ?? 0, click_rate: r.click_rate ?? 0 })
+        assetTenant.set(`newsletter_campaign:${r.id}`, r.brokerage_id ?? null)
       }
     } catch (e) {
       console.error("[performance-aggregator] newsletter_campaigns batch lookup failed:", (e as Error).message)
@@ -185,13 +194,15 @@ export async function aggregatePerformance(): Promise<{ topics_updated: number; 
   const socialEngagement = new Map<string, number>()
   if (socialPostAssetIds.size > 0) {
     try {
-      const { data } = await svc.from("social_posts")
-        .select("id, engagement_data")
+      const { data, error: socialErr } = await svc.from("social_posts")
+        .select("id, engagement_data, brokerage_id")
         .in("id", Array.from(socialPostAssetIds))
-      for (const r of (data ?? []) as Array<{ id: string; engagement_data: { likes?: number | null; comments?: number | null; shares?: number | null; reactions?: number | null } | null }>) {
+      if (socialErr) console.error("[performance-aggregator] social_posts read refused — no social credit this run:", socialErr.message)
+      for (const r of (data ?? []) as Array<{ id: string; brokerage_id: string | null; engagement_data: { likes?: number | null; comments?: number | null; shares?: number | null; reactions?: number | null } | null }>) {
         const ed = r.engagement_data ?? {}
         const sum = (ed.likes ?? 0) + (ed.comments ?? 0) + (ed.shares ?? 0) + (ed.reactions ?? 0)
         socialEngagement.set(r.id, sum)
+        assetTenant.set(`social_post:${r.id}`, r.brokerage_id ?? null)
       }
     } catch (e) {
       console.error("[performance-aggregator] social_posts batch lookup failed:", (e as Error).message)
@@ -225,6 +236,7 @@ export async function aggregatePerformance(): Promise<{ topics_updated: number; 
       podcastPlays,
       qrVisitorsByCampaign,
       qrCampaignTenant,
+      assetTenant,
     })
     try {
       await sentinelWrite(svc, svc.from("content_topic_bank")
@@ -720,9 +732,14 @@ function scoreTopicFromMaps(
     qrVisitorsByCampaign?:  Map<string, number>
     /** campaign id → its tenant; a use row of another tenant naming the campaign earns nothing (fail closed). */
     qrCampaignTenant?:      Map<string, string | null>
+    /** "<asset_type>:<id>" → the asset's own tenant (newsletter campaign, newsletter video, social post). */
+    assetTenant:            Map<string, string | null>
   },
 ): number {
   let score = 0
+  // The SAME-TENANT rule for every asset kind: credit only through a use row whose tenant is the asset's own (an unread asset —
+  // absent from the map — is never the same tenant, so it credits nothing).
+  const sameTenant = (key: string, useTenant: string | null | undefined) => !!useTenant && maps.assetTenant.has(key) && maps.assetTenant.get(key) === useTenant
 
   // QR signals (wave 159, 159G) — distinct human visitors who scanned this topic's postcards; 100 distinct visitors → the cap.
   const mailIds = assets
@@ -739,11 +756,11 @@ function scoreTopicFromMaps(
   for (const a of assets) {
     if (!a.asset_id) continue
     if (a.asset_type === "newsletter_campaign") {
-      const r = maps.campaignRates.get(a.asset_id)
+      const r = sameTenant(`newsletter_campaign:${a.asset_id}`, a.brokerage_id) ? maps.campaignRates.get(a.asset_id) : undefined
       if (r) campaignRatesForTopic.push(r)
     } else if (a.asset_type === "newsletter_video") {
       const campaignId = maps.videoLedgerToCampaign.get(a.asset_id)
-      if (campaignId) {
+      if (campaignId && sameTenant(`newsletter_video:${a.asset_id}`, a.brokerage_id) && sameTenant(`newsletter_campaign:${campaignId}`, a.brokerage_id)) {
         const r = maps.campaignRates.get(campaignId)
         if (r) campaignRatesForTopic.push(r)
       }
@@ -757,7 +774,7 @@ function scoreTopicFromMaps(
   }
 
   // Social signals — sum across all this topic's social_post asset IDs.
-  const socialIds = assets.filter((a) => a.asset_type === "social_post" && a.asset_id).map((a) => a.asset_id as string)
+  const socialIds = assets.filter((a) => a.asset_type === "social_post" && a.asset_id && sameTenant(`social_post:${a.asset_id}`, a.brokerage_id)).map((a) => a.asset_id as string)
   if (socialIds.length > 0) {
     const total = socialIds.reduce((s, id) => s + (maps.socialEngagement.get(id) ?? 0), 0)
     score += Math.min(8, 8 * Math.log10(total + 1) / 3)
