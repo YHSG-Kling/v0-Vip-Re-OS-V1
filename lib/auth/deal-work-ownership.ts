@@ -8,8 +8,11 @@
 //
 // NO NEW USER TYPES, NO NEW ROLES. Every input is an existing fact:
 //   · the OWNING AGENT       transactions.agent_id (an agents.id — crossed from the session via agents.user_id, CLAUDE.md §3)
-//   · the ASSISTING TC       transactions.coordinator_id / transaction_assignments.coordinator_id → transaction_coordinators.user_id,
-//                            or a `tc` seat / grant in the tenant (the workspace page already admits the tenant's TC seats)
+//   · the ASSISTING TC       transactions.coordinator_id / transaction_assignments.coordinator_id → an ACTIVE
+//                            transaction_coordinators row's user_id. WAVE 159 RESUME (lane 159A0, owner ruling OC-5, ADDENDUM §E:
+//                            "A named transaction coordinator … may read/work the … Deals explicitly assigned to them, no adjacent
+//                            team/office"): a bare `tc` seat or grant no longer earns the role on every deal of the tenant — the
+//                            explicit assignment is the only basis, as the deal desk (lib/transactions/role-guard.ts) now asks it.
 //   · COMPLIANCE             users.user_type / grant `compliance_officer`
 //   · TENANT ADMINS          the operational roster TENANT_ADMIN_USER_TYPES by NAMED SUBTRACTION (minus team_lead, minus
 //                            compliance_officer — both answered separately), never a retyped list (CLAUDE.md §4)
@@ -94,7 +97,7 @@ export function resolveDealWork(input: {
   if (held.has("compliance_officer")) roles.push("compliance_reviewer")
   if ([...held].some((r) => DEAL_ADMIN_USER_TYPES.has(r)) && !input.adminOutOfOfficeScope) roles.push("tenant_admin")
   if (input.isTeamLeadOfDealAgent) roles.push("team_lead")
-  if (input.isAssignedTc || held.has("tc")) roles.push("assisting_tc")
+  if (input.isAssignedTc) roles.push("assisting_tc")
   if (roles.length === 0) return { role: "none", roles: [], capabilities: NONE, dealActive, summary: SUMMARY.none }
 
   const cap: DealWorkCapabilities = { ...NONE }
@@ -132,13 +135,14 @@ export async function loadDealWorkAccess(svc: Svc, input: { userId: string; brok
   const t = tx as { id: string; agent_id: string | null; buyer_agent_id?: string | null; seller_agent_id?: string | null; coordinator_id: string | null; status: string | null; stage: string | null }
   const [meAgent, meTc, grants, assigned] = await Promise.all([
     svc.from("agents").select("id").eq("user_id", userId).eq("brokerage_id", brokerageId).maybeSingle(),
-    svc.from("transaction_coordinators").select("id").eq("user_id", userId).eq("brokerage_id", brokerageId),
+    svc.from("transaction_coordinators").select("id, is_active").eq("user_id", userId).eq("brokerage_id", brokerageId),
     svc.from("user_role_assignments").select("role, brokerage_id").eq("user_id", userId),
     svc.from("transaction_assignments").select("coordinator_id").eq("transaction_id", transactionId).eq("brokerage_id", brokerageId),
   ])
   for (const r of [meAgent, meTc, grants, assigned]) if (r.error) return { ok: false, error: `the deal roles could not be read: ${r.error.message}` }
   const myAgentId = ((meAgent.data ?? null) as { id?: string } | null)?.id ?? null
-  const myTcIds = new Set(((meTc.data ?? []) as Array<{ id: string }>).map((r) => r.id))
+  // An INACTIVE coordinator row assigns nothing (the same rule as agent-work-oversight.ts resolveAssignedWork).
+  const myTcIds = new Set(((meTc.data ?? []) as Array<{ id: string; is_active?: boolean | null }>).filter((r) => r.is_active !== false).map((r) => r.id))
   const assignedTcIds = new Set([t.coordinator_id, ...((assigned.data ?? []) as Array<{ coordinator_id: string | null }>).map((r) => r.coordinator_id)].filter((x): x is string => !!x))
   const grantedRoles = ((grants.data ?? []) as Array<{ role: string | null; brokerage_id: string | null }>).filter((g) => g.brokerage_id === brokerageId && g.role).map((g) => String(g.role))
 

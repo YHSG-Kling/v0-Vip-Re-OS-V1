@@ -211,6 +211,7 @@ async function main() {
   const LEAD1 = byLabel("team-1 lead"), AG1S = byLabel("agent 1 (team 1, office 1)"), AG2S = byLabel("agent 2 (team 2, office 2)"), CO = byLabel("compliance officer")
   const ISA = byLabel("isa"), TC = byLabel("coordinator (tc)"), VEN = byLabel("vendor"), CON = byLabel("contact")
   const OWNB = seat("tenant B owner (grant in B)", U_OWNB, "broker_owner", BB)
+  const TC2_SEAT = seat("unassigned coordinator", U_TCA2, "tc")
 
   // ═══ §1 — assertOverseesAgentWork({ agentId }) ═══════════════════════════════════════════════════════════════════════════
   section("§1 · P1 — the agents.id-owner form of assertOverseesAgentWork (agents.id ≠ users.id; crossed through agents.user_id)")
@@ -337,9 +338,19 @@ async function main() {
     const red = await d(BRK1, DA2)
     check("P3 NEGATIVE (the finding; RED AT BASE) — the office-1 broker is REFUSED an office-2 deal (the deal's agent sits in office 2), in words that say why",
       red.allowed === false && red.code === "outside_office" && /office outside your assignment/.test(String(red.reason)), red)
-    const pos = { brk1_da1: await d(BRK1, DA1), brk2_da2: await d(BRK2, DA2), own_da1: await d(OWN, DA1), own_da2: await d(OWN, DA2), co_da2: await d(CO, DA2), tc_da2: await d(TC, DA2) }
-    check("P3 POSITIVE — the office-1 broker works an office-1 deal and the office-2 broker admin an office-2 deal; the owner (grant) works both; the compliance officer and the coordinator stay tenant-wide (as loadDealWorkAccess keeps them)",
+    const pos = { brk1_da1: await d(BRK1, DA1), brk2_da2: await d(BRK2, DA2), own_da1: await d(OWN, DA1), own_da2: await d(OWN, DA2), co_da2: await d(CO, DA2) }
+    check("P3 POSITIVE — the office-1 broker works an office-1 deal and the office-2 broker admin an office-2 deal; the owner (grant) works both; the compliance officer stays tenant-wide (as loadDealWorkAccess keeps it)",
       Object.values(pos).every((x: any) => x.allowed === true && x.tier === "brokerage"), pos)
+    // OWNER RULING OC-5 (wave 159 resume, 2026-12-07) REPLACES "…and the coordinator stay tenant-wide": the coordinator works the
+    // deals ASSIGNED to it on the desk (via "assigned"), and is refused an unassigned deal of the same tenant (RED AT BASE).
+    const tcDesk = { da1: await d(TC, DA1), mix: await d(TC, DA_MIX), da2: await d(TC, DA2), none: await d(TC, DA_NONE), tc2_da2: await d(TC2_SEAT, DA2) }
+    check("P3 POSITIVE (OC-5, replaces 'the coordinator stays tenant-wide') — the desk admits the coordinator on the deal named for it and the deal an assignment row gives it (via assigned)",
+      tcDesk.da1.allowed === true && tcDesk.da1.via === "assigned" && tcDesk.mix.allowed === true && tcDesk.mix.via === "assigned", tcDesk)
+    check("P3 DENIED (OC-5, RED AT BASE) — the desk refuses the coordinator an unassigned deal and a deal with no agent (not_assigned, in words), and the coordinator whose row is INACTIVE the deal it names",
+      tcDesk.da2.allowed === false && tcDesk.da2.code === "not_assigned" && /not assigned to you/.test(String(tcDesk.da2.reason)) && tcDesk.none.allowed === false && tcDesk.none.code === "not_assigned" && tcDesk.tc2_da2.allowed === false, tcDesk)
+    const tcBlind = await withRefused("transaction_coordinators", () => d(TC, DA1))
+    check("P3 DENIED (fail closed) — a coordinator assignment that cannot be READ refuses the assigned deal (assignment_unreadable), the deal admitted above (positive control)",
+      tcBlind.allowed === false && tcBlind.code === "assignment_unreadable", tcBlind)
     const deal = { ag1: await d(AG1S, DA1), lead1: await d(LEAD1, DA1), brkOwn: await d(BRK1, DA_BRKOWN), ag2_da1: await d(AG2S, DA1) }
     check("P3 — the deal tier is unchanged: the deal's agent (own_deal), the agent's team lead (led_team); an office broker OUTSIDE their office still works a deal they are an agent on (own_deal); another agent is refused",
       deal.ag1.allowed && deal.ag1.via === "own_deal" && deal.lead1.allowed && deal.lead1.via === "led_team" && deal.brkOwn.allowed === true && deal.brkOwn.via === "own_deal" && deal.ag2_da1.allowed === false && deal.ag2_da1.code === "not_your_deal", deal)
