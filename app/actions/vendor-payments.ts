@@ -758,14 +758,15 @@ export async function initiateVendorPayout(params: {
   // because what a payout may cover is now bound below: it is never a number the caller sends.
   // Checked FIRST, before any vendor, W-9, earnings or Stripe read, so a refused seat reaches nothing.
   let requester: "commerce_admin" | "vendor_seat" | null = isTenantCommerceAdmin({ user_type: ctx.userType }) ? "commerce_admin" : null
-  if (!requester) {
+  const vendorSeat = async (): Promise<boolean> => {
     try {
       const self = await requireVendorActor(params.vendorId)
-      if (decideClaimedTenant({ actingBrokerageId: ctx.brokerageId, claimedBrokerageId: self.brokerageId }).ok) requester = "vendor_seat"
+      return decideClaimedTenant({ actingBrokerageId: ctx.brokerageId, claimedBrokerageId: self.brokerageId }).ok
     } catch {
-      requester = null // not this vendor's seat (or the grant could not be verified) — fail closed
+      return false // not this vendor's seat (or the grant could not be verified) — fail closed
     }
   }
+  if (!requester && (await vendorSeat())) requester = "vendor_seat"
   if (!requester) {
     return { success: false, error: "Only this vendor's own account, or a brokerage admin who may commit the brokerage's money, can request this payout." }
   }
@@ -776,6 +777,19 @@ export async function initiateVendorPayout(params: {
   // passing that vendor's id.
   if (!await verifyVendorInCallerBrokerage(params.vendorId, ctx.brokerageId)) {
     return { success: false, error: "Forbidden: vendor not in your brokerage" }
+  }
+
+  // WAVE 159 (lane 159F1, finding R2A-04 — owner OC-10, "vendor earnings to be visible per office that sponsors the vendor"): the
+  // commerce roster is WHO may commit the brokerage's money, not WHOSE vendor. A team lead or an office broker started a payout for
+  // ANY vendor of the tenant — paying out earnings lane 159A1 had already hidden from the same seats. A brokerage-side request now
+  // asks the SAME sponsoring-office rule the earnings view asks (vendorSponsorReach), BEFORE any W-9, Stripe, earnings or payout
+  // read or write. A seat that fails it is still admitted as the vendor's OWN seat when it is one; otherwise refused in words.
+  if (requester === "commerce_admin") {
+    const reach = await vendorSponsorReach({ userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, params.vendorId, "payout")
+    if (!reach.ok) {
+      if (await vendorSeat()) requester = "vendor_seat"
+      else return { success: false, error: reach.error }
+    }
   }
 
   const svc = createServiceClient()
@@ -1146,7 +1160,8 @@ async function claimAvailableEarnings(
   if (rows.length === 0 || !(cents > 0)) return { ok: false, error: "There are no available earnings to pay out." }
   const due = cents / 100
   if (!Number.isFinite(Number(a.requestedAmount)) || Math.abs(Number(a.requestedAmount) - due) > 0.005) {
-    return { ok: false, error: `A payout must equal the available earnings (${due.toFixed(2)}). Refresh the page and try again.` }
+    // Lane 159F1 (R2A-04): a refusal never carries a money figure — the amount is read on the earnings page by whoever may see it.
+    return { ok: false, error: "A payout must equal the available earnings, and they have changed since the page loaded. Refresh the page and try again." }
   }
   const ids = rows.map((r) => r.id)
   const { data: claimedRows, error: claimErr } = await svc
@@ -1189,6 +1204,37 @@ async function releaseClaimedEarnings(
   return { released }
 }
 
+/**
+ * THE SPONSORING OFFICE'S REACH OVER ONE VENDOR'S MONEY (lane 159A1's OC-10 rule, lifted here by lane 159F1 so the payout door asks
+ * the SAME question the earnings view asks — finding R2A-04). "Vendor earnings are visible per office that sponsors the vendor":
+ * the vendor's sponsor (lib/vendors/vendor-scope.ts readVendorSponsorOffices, vendors.sponsor_location_id — m1365) judged by the
+ * office-billing rule (lib/auth/agent-work-oversight.ts assertOfficeBillingReach, act "read"): a tenant-wide books seat reaches
+ * every vendor; an office broker only a vendor their office sponsors; an unrecorded sponsor is the tenant account's (owner /
+ * finance only); a team lead is not a books seat and reaches none. Module-private ("use server": every export is an endpoint).
+ * Fail closed: a refused read refuses, in words that name who can — never a figure.
+ */
+async function vendorSponsorReach(
+  viewer: { userId: string; brokerageId: string; userType: string | null | undefined },
+  vendorId: string,
+  what: "earnings" | "payout",
+): Promise<{ ok: true; tenantWide: boolean } | { ok: false; error: string }> {
+  const { assertVendorSponsorReach } = await import("@/lib/vendors/vendor-scope")
+  const reach = await assertVendorSponsorReach(createServiceClient(), viewer, vendorId)
+  if (reach.ok) return { ok: true, tenantWide: reach.tenantWide }
+  const sponsorOffice = reach.sponsorOffice
+  // A blind sponsor read keeps its own sentence (the earnings view's words, unchanged); a blind office read says itself.
+  if (reach.unreadable === "sponsor") return { ok: false, error: what === "earnings" ? `${reach.error} Nothing is shown until it can be.` : `${reach.error} Nothing was paid.` }
+  if (reach.unreadable === "office") return { ok: false, error: reach.error }
+  if (what === "payout") {
+    return { ok: false, error: sponsorOffice
+      ? "This vendor is sponsored by an office outside your assignment — its payouts are started by that office's broker or by the tenant owner or finance."
+      : "This vendor's sponsoring office is not recorded — its payouts are started by the tenant owner or finance only." }
+  }
+  return { ok: false, error: sponsorOffice
+    ? "This vendor is sponsored by an office outside your assignment — its earnings are shown to that office's broker and to the tenant owner or finance."
+    : "This vendor's sponsoring office is not recorded — its earnings are shown to the tenant owner or finance only." }
+}
+
 // ---------------------------------------------------------------------------
 // getVendorEarningsSummary — used by vendor earnings page
 // ---------------------------------------------------------------------------
@@ -1223,19 +1269,8 @@ export async function getVendorEarningsSummary(
     const ctx = await resolveActingContext()
     if (!ctx.ok || !ctx.brokerageId) return nothing("Sign in to see this vendor's earnings.")
     if (!(await verifyVendorInCallerBrokerage(vendorId, ctx.brokerageId))) return nothing("This vendor is not one of your brokerage's vendors.")
-    const sponsorSvc = createServiceClient()
-    const { readVendorSponsorOffices } = await import("@/lib/vendors/vendor-scope")
-    const sponsor = await readVendorSponsorOffices(sponsorSvc, ctx.brokerageId, [vendorId])
-    if (!sponsor.ok) return nothing(`${sponsor.error} Nothing is shown until it can be.`)
-    const sponsorOffice = sponsor.byVendor.get(vendorId) ?? null
-    const { assertOfficeBillingReach } = await import("@/lib/auth/agent-work-oversight")
-    const reach = await assertOfficeBillingReach(sponsorSvc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { locationId: sponsorOffice, act: "read" })
-    if (!reach.ok) {
-      if ("unreadable" in reach && reach.unreadable) return nothing(reach.error)
-      return nothing(sponsorOffice
-        ? "This vendor is sponsored by an office outside your assignment — its earnings are shown to that office's broker and to the tenant owner or finance."
-        : "This vendor's sponsoring office is not recorded — its earnings are shown to the tenant owner or finance only.")
-    }
+    const reach = await vendorSponsorReach({ userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, vendorId, "earnings")
+    if (!reach.ok) return nothing(reach.error)
     brokerageId = ctx.brokerageId
     viewedAs = reach.tenantWide ? "tenant" : "sponsoring_office"
   }

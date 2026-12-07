@@ -28,6 +28,29 @@ async function requireChargeInReach(svc: ReturnType<typeof createServiceClient>,
   return reach.ok ? { ok: true } : { ok: false, error: reach.error }
 }
 
+/** WAVE 159 (lane 159F1, finding R2A-03): WHOSE fee schedule. A fee type charged to every agent (`all_agents`) or to a role is the
+ *  WHOLE brokerage's money policy — the tenant owner's or finance's; one for a team, that team; one for named agents, those agents.
+ *  The finance roster alone let an office broker of a multi-office tenant create (and switch on) an `all_agents` fee that the cron
+ *  (lib/billing/brokerage-fee-charges.ts generatePeriodicCharges) then charged to EVERY office, and named agents were never checked
+ *  against the tenant. Asked of the ONE money-policy rule (lib/auth/agent-work-oversight.ts assertMoneyPolicyReach) before any
+ *  write. Fail closed: an unreadable fee or assignment refuses. */
+async function requireFeePolicyReach(
+  svc: ReturnType<typeof createServiceClient>,
+  ctx: { userId: string; brokerageId: string; userType: string },
+  fee: { appliesTo: string; teamId: string | null; agentIds: readonly string[] },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { assertMoneyPolicyReach } = await import("@/lib/auth/agent-work-oversight")
+  const target = fee.appliesTo === "specific_agents"
+    ? { kind: "agents" as const, agentIds: fee.agentIds }
+    : fee.appliesTo === "team" && fee.teamId
+      ? { kind: "team" as const, teamId: fee.teamId }
+      : { kind: "tenant" as const }
+  const r = await assertMoneyPolicyReach(svc as never, ctx, target)
+  return r.ok ? { ok: true } : { ok: false, error: r.error }
+}
+
+const FEE_APPLIES_TO: readonly AppliesTo[] = ["all_agents", "specific_agents", "role", "team"]
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -103,9 +126,15 @@ export async function createFeeType(input: CreateFeeTypeInput): Promise<{
   if (!isBrokerRole(ctx.userType)) {
     return { success: false, error: "Only broker / admin / superadmin can create fees" }
   }
+  if (!FEE_APPLIES_TO.includes(input?.appliesTo)) return { success: false, error: "Choose who the fee applies to: all agents, specific agents, a role or a team." }
+  if (!(Number(input.amount) > 0) || !Number.isFinite(Number(input.amount))) return { success: false, error: "Amount must be positive" }
+  if (input.appliesTo === "team" && !input.appliesToTeam) return { success: false, error: "Choose the team this fee applies to." }
+  if (input.appliesTo === "specific_agents" && !(input.agentIds?.length)) return { success: false, error: "Choose the agents this fee applies to." }
+  {
+    const reach = await requireFeePolicyReach(createServiceClient(), { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { appliesTo: input.appliesTo, teamId: input.appliesToTeam ?? null, agentIds: input.agentIds ?? [] })
+    if (!reach.ok) return { success: false, error: reach.error }
+  }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); const act = async (): ReturnType<typeof createFeeType> => {
-  if (input.amount <= 0) return { success: false, error: "Amount must be positive" }
-
   const svc = createServiceClient()
 
   const { data: feeType, error } = await svc
@@ -156,17 +185,36 @@ export async function toggleFeeType(params: {
   isActive: boolean
 }): Promise<{ success: boolean; error?: string }> {
   const ctx = await resolveWriteContextForTenant()
-  if (!ctx.ok || !isBrokerRole(ctx.userType)) {
+  if (!ctx.ok || !ctx.brokerageId || !isBrokerRole(ctx.userType)) {
     return { success: false, error: "Unauthorized" }
+  }
+  {
+    // The fee as stored (inside the session tenant) decides whose policy this is — never the caller's description of it.
+    const svc = createServiceClient()
+    const { data: fee, error: feeErr } = await svc.from("brokerage_fee_types").select("id, applies_to, applies_to_team").eq("id", params.feeTypeId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    if (feeErr) return { success: false, error: "The fee could not be read — nothing was changed." }
+    if (!fee) return { success: false, error: "Fee not found in your brokerage" }
+    const f = fee as { applies_to: string | null; applies_to_team: string | null }
+    let agentIds: string[] = []
+    if (f.applies_to === "specific_agents") {
+      const { data: asg, error: asgErr } = await svc.from("agent_fee_assignments").select("agent_id").eq("fee_type_id", params.feeTypeId).eq("brokerage_id", ctx.brokerageId)
+      if (asgErr) return { success: false, error: "The fee's agents could not be read — nothing was changed." }
+      agentIds = ((asg ?? []) as Array<{ agent_id: string | null }>).map((a) => String(a.agent_id ?? "")).filter(Boolean)
+    }
+    const reach = await requireFeePolicyReach(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { appliesTo: String(f.applies_to ?? ""), teamId: f.applies_to_team ?? null, agentIds })
+    if (!reach.ok) return { success: false, error: reach.error }
   }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); const act = async (): ReturnType<typeof toggleFeeType> => {
   const svc = createServiceClient()
-  const { error } = await svc
+  const { data: written, error } = await svc
     .from("brokerage_fee_types")
     .update({ is_active: params.isActive })
     .eq("id", params.feeTypeId)
     .eq("brokerage_id", ctx.brokerageId!)
-  return error ? { success: false, error: error.message } : { success: true }
+    .select("id")
+  if (error) return { success: false, error: error.message }
+  // CLAUDE.md §3: an UPDATE that matched nothing also resolves — counted, never reported as a change.
+  return (written ?? []).length === 1 ? { success: true } : { success: false, error: "The fee was not changed — it is no longer in your brokerage." }
   }; return (await ledgerSessionAction({ brokerageId: ctx.brokerageId!, action: "finance.fee_type.toggle", actor: { type: "user", userId: ctx.actorUserId }, subject: { type: "brokerage_fee_type", id: params.feeTypeId }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED" }, act)) as Awaited<ReturnType<typeof act>>
 }
 

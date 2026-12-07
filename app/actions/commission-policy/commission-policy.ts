@@ -190,7 +190,9 @@ export async function getCommissionPayoutPolicyAction(): Promise<ActionResult<{
     agentConcessionApproval: b.agent_concession_approval ?? null,
     concessionRequiresApproval: resolveAgentConcessionPolicy(b.agent_concession_approval).requiresApproval,
     timingOptions,
-    canEdit: isBrokerageFinanceAdmin({ user_type: s.actor.userType, is_tenant_principal: s.actor.isTenantPrincipal }),
+    // The same rule the setter asks (lane 159F1): an office broker of a multi-office tenant reads the policy and is not offered the edit.
+    canEdit: isBrokerageFinanceAdmin({ user_type: s.actor.userType, is_tenant_principal: s.actor.isTenantPrincipal })
+      && (await (await import("@/lib/auth/agent-work-oversight")).assertMoneyPolicyReach(createServiceClient() as never, { userId: s.actor.userId, brokerageId: s.actor.brokerageId, userType: s.actor.userType, isTenantPrincipal: s.actor.isTenantPrincipal }, { kind: "tenant" })).ok,
   }
 }
 
@@ -216,6 +218,13 @@ export async function setCommissionPayoutPolicyAction(input: {
 
   const { createServiceClient } = await import("@/lib/supabase/service")
   const svc = createServiceClient()
+  // WAVE 159 (lane 159F1, finding R2A-03): the payout timing and the concession approval are the WHOLE brokerage's money policy —
+  // the tenant owner's or finance's, never an office broker's for every office. The ONE money-policy rule decides, before any read.
+  {
+    const { assertMoneyPolicyReach } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertMoneyPolicyReach(svc as never, { userId: s.actor.userId, brokerageId: s.actor.brokerageId, userType: s.actor.userType, isTenantPrincipal: s.actor.isTenantPrincipal }, { kind: "tenant" })
+    if (!reach.ok) return { success: false, error: reach.error }
+  }
   const { data: before, error: readErr } = await svc.from("brokerages").select("*").eq("id", s.actor.brokerageId).maybeSingle()
   if (readErr) return { success: false, error: `policy_read_refused: ${readErr.message}` }
   const b = (before ?? {}) as { offers_cda?: boolean | null; commission_payout_timing?: string | null; agent_concession_approval?: string | null }

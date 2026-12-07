@@ -1243,6 +1243,36 @@ export async function getUpcomingDeadlines(agentId?: string, days = 7) {
 // COMMISSIONS
 // ============================================
 
+const COMMISSION_LABEL = /^[a-z][a-z0-9_]{0,39}$/
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** The ONLY columns a commission-line request may set (lane 159F1, R2A-08). Pure; each value checked; the amount computed. */
+function commissionLineFromRequest(input: unknown):
+  | { ok: true; row: { recipient_type: string; recipient_name: string; recipient_id: string | null; commission_type: string; rate_percentage: number | null; flat_amount: number | null; split_percentage: number | null; calculated_amount: number | null; notes: string | null } }
+  | { ok: false; error: string } {
+  const i = (input ?? {}) as Record<string, unknown>
+  const label = (v: unknown) => String(v ?? "").trim().toLowerCase()
+  const num = (v: unknown, min: number, max: number): number | null | "bad" => {
+    if (v === undefined || v === null || v === "") return null
+    const n = Number(v)
+    return Number.isFinite(n) && n >= min && n <= max ? n : "bad"
+  }
+  const recipientType = label(i.recipient_type), commissionType = label(i.commission_type)
+  if (!COMMISSION_LABEL.test(recipientType)) return { ok: false, error: "Choose who receives this commission line." }
+  if (!COMMISSION_LABEL.test(commissionType)) return { ok: false, error: "Choose the kind of commission line." }
+  const recipientName = String(i.recipient_name ?? "").trim().slice(0, 200)
+  if (!recipientName) return { ok: false, error: "Name the recipient of this commission line." }
+  const recipientId = i.recipient_id ? String(i.recipient_id) : null
+  if (recipientId && (!UUID_SHAPE.test(recipientId) || recipientType !== "agent")) return { ok: false, error: "Only an agent recipient is named by id — nothing was added." }
+  const rate = num(i.rate_percentage, 0, 100), flat = num(i.flat_amount, 0, 1e9), split = num(i.split_percentage, 0, 100)
+  if (rate === "bad" || flat === "bad" || split === "bad") return { ok: false, error: "A rate or split must be between 0 and 100, and an amount zero or more." }
+  if (rate === null && flat === null) return { ok: false, error: "Give the line a rate or an amount." }
+  // A percentage line's amount depends on the deal's gross and the agent's plan: calculateCommissions computes it. A flat line's is
+  // its amount times its split. The caller's own `calculated_amount` is never read.
+  const calculated = rate !== null ? null : Math.round((flat as number) * ((split ?? 100) / 100) * 100) / 100
+  return { ok: true, row: { recipient_type: recipientType, recipient_name: recipientName, recipient_id: recipientId, commission_type: commissionType, rate_percentage: rate, flat_amount: flat, split_percentage: split, calculated_amount: calculated, notes: String(i.notes ?? "").trim().slice(0, 2000) || null } }
+}
+
 export async function addCommission(commissionData: {
   transaction_id: string
   recipient_type: string
@@ -1255,14 +1285,32 @@ export async function addCommission(commissionData: {
   split_percentage?: number
   notes?: string
 }) {
-  const gate = await actingWriteContext()
+  // WAVE 159 (lane 159F1, finding R2A-08). Before: any session seat, on its own RLS client (the service client under a full
+  // grant, with no desk), and the caller's whole object SPREAD into the insert — `calculated_amount`, `status`, `brokerage_id`,
+  // `paid_date` or any other column of the seven-year commission stamp were whatever the request said (mass assignment), and live
+  // RLS lets the deal's agent write the table. Now: the deal desk (office-aware, Q33) and the brokerage's books tier — the same two
+  // gates markCommissionPaid stands on — then an ALLOWLISTED row whose tenant, deal and status are the server's and whose amount
+  // is computed here (a flat line: its amount times its split; a percentage line: left for calculateCommissions, the one
+  // calculator). Every number is checked; a recipient named by id must be an agent of this brokerage.
+  const commissionLine = commissionLineFromRequest(commissionData)
+  if (!commissionLine.ok) return { success: false, error: commissionLine.error }
+  const gate = await dealDeskWriteContext({ transactionId: String(commissionData?.transaction_id ?? "") })
   if (!gate.ok) return { success: false, error: gate.error }
+  const { isBrokerageFinanceAdmin } = await import("@/lib/auth/resolve-user-role")
+  if (!isBrokerageFinanceAdmin({ user_type: gate.userType })) {
+    return { success: false, error: "Only the brokerage's broker or admin can add a commission line." }
+  }
+  if (commissionLine.row.recipient_id) {
+    const { data: rcpt, error: rcptErr } = await gate.db.from("agents").select("id").eq("id", commissionLine.row.recipient_id).eq("brokerage_id", gate.brokerageId).maybeSingle()
+    if (rcptErr) return { success: false, error: "The recipient could not be verified — nothing was added." }
+    if (!rcpt) return { success: false, error: "The recipient is not an agent of your brokerage — nothing was added." }
+  }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-  return await ledgerSessionAction({ brokerageId: gate.brokerageId ?? "", action: "commission.line.add", actor: { type: "user", userId: gate.actorUserId }, subject: { type: "transaction", id: commissionData.transaction_id }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED", detail: { effective_user_id: gate.userId, recipient_type: commissionData.recipient_type, commission_type: commissionData.commission_type } }, async () => {
+  return await ledgerSessionAction({ brokerageId: gate.brokerageId, action: "commission.line.add", actor: { type: "user", userId: gate.actorUserId }, subject: { type: "transaction", id: gate.transactionId }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED", detail: { effective_user_id: gate.userId, recipient_type: commissionLine.row.recipient_type, commission_type: commissionLine.row.commission_type } }, async () => {
   const supabase = gate.db
   const { data, error } = await supabase
     .from("transaction_commissions")
-    .insert({ ...commissionData, status: "pending" })
+    .insert({ ...commissionLine.row, transaction_id: gate.transactionId, brokerage_id: gate.brokerageId, status: "pending" })
     .select()
     .single()
 
@@ -1276,17 +1324,25 @@ export async function addCommission(commissionData: {
 }
 
 export async function calculateCommissions(transactionId: string) {
-  const gate = await actingWriteContext()
+  // WAVE 159 (lane 159F1, R2A-08): recalculating rewrites the deal's commission stamp and books its distribution lines — the same
+  // desk + books-tier gates as addCommission / markCommissionPaid (it ran on any session seat's client before).
+  const gate = await dealDeskWriteContext({ transactionId })
   if (!gate.ok) return { success: false, error: gate.error }
+  const { isBrokerageFinanceAdmin } = await import("@/lib/auth/resolve-user-role")
+  if (!isBrokerageFinanceAdmin({ user_type: gate.userType })) {
+    return { success: false, error: "Only the brokerage's broker or admin can recalculate a deal's commissions." }
+  }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-  return await ledgerSessionAction({ brokerageId: gate.brokerageId ?? "", action: "commission.lines.recalculate", actor: { type: "user", userId: gate.actorUserId }, subject: { type: "transaction", id: transactionId }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED", detail: { effective_user_id: gate.userId } }, async () => {
+  return await ledgerSessionAction({ brokerageId: gate.brokerageId, action: "commission.lines.recalculate", actor: { type: "user", userId: gate.actorUserId }, subject: { type: "transaction", id: gate.transactionId }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED", detail: { effective_user_id: gate.userId } }, async () => {
   const supabase = gate.db
-  const { data: transaction } = await supabase
+  const { data: transaction, error: txnErr } = await supabase
     .from("transactions")
     .select("*, transaction_commissions(*)")
-    .eq("id", transactionId)
-    .single()
+    .eq("id", gate.transactionId)
+    .eq("brokerage_id", gate.brokerageId)
+    .maybeSingle()
 
+  if (txnErr) return { success: false, error: "The deal could not be read — nothing was recalculated." }
   if (!transaction) return { success: false, error: "Transaction not found" }
 
   // Commission Engine 8.0 — fetch async data before the sync map
@@ -1381,24 +1437,21 @@ export async function calculateCommissions(transactionId: string) {
     }
 
     // Check for existing distributions, then write all side-effects in parallel
-    const { data: existing } = await supabase
+    const { data: existing, error: existingErr } = await supabase
       .from("commission_distributions")
       .select("id")
       .eq("transaction_id", transaction.id)
+      .eq("brokerage_id", gate.brokerageId)
       .limit(1)
+    // CLAUDE.md §3 (lane 159F1): a refused read is not "no lines yet" — booking on top of it would double the distribution.
+    if (existingErr) return { success: false, error: "The deal's distribution lines could not be read — nothing was recalculated." }
 
     const writes: Promise<unknown>[] = []
 
     if (!existing || existing.length === 0) {
-      writes.push(
-        (async () => {
-          try {
-            return await supabase.from("commission_distributions").insert(distributions)
-          } catch (err: unknown) {
-            // Silent fail - commission logging should not block transaction
-          }
-        })()
-      )
+      // The refusal is READ and returned (it was swallowed: the books silently lacked the lines while the call said success).
+      const { error: distErr } = await supabase.from("commission_distributions").insert(distributions)
+      if (distErr) return { success: false, error: "The deal's distribution lines could not be booked — nothing was recalculated." }
     }
 
     if (!capData?.is_capped && brokerageFee > 0) {
@@ -1433,13 +1486,16 @@ export async function calculateCommissions(transactionId: string) {
   // so a refused write handed the caller the NEW numbers while the stored rows
   // kept the OLD ones — the caller displayed a recalculation that never landed.
   for (const comm of updatedCommissions) {
-    const { error: recalcError } = await supabase
+    const { data: recalcRows, error: recalcError } = await supabase
       .from("transaction_commissions")
       .update({ calculated_amount: comm.calculated_amount })
       .eq("id", comm.id)
+      .eq("transaction_id", gate.transactionId)
+      .select("id")
     if (recalcError) {
       return { success: false, error: `Could not persist the recalculated commission ${comm.id}: ${recalcError.message}` }
     }
+    if ((recalcRows ?? []).length !== 1) return { success: false, error: "A commission line changed while it was recalculated — nothing more was written. Refresh and try again." }
   }
 
   revalidatePath("/transactions")

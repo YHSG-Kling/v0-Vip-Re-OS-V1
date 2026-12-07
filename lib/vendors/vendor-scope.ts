@@ -303,3 +303,27 @@ export async function recordVendorSponsorOffice(
   }
   return ((written ?? []) as unknown[]).length > 0 ? { ok: true, outcome: "recorded", locationId: office.locationId } : { ok: true, outcome: "already_sponsored", locationId: null }
 }
+
+/**
+ * THE SPONSORING OFFICE'S REACH OVER ONE VENDOR'S MONEY (lane 159A1's OC-10 rule — "vendor earnings to be visible per office that
+ * sponsors the vendor" — lifted HERE, beside its reader, by lane 159F1 so every door that touches a vendor's money asks ONE
+ * question: the earnings view and the payout (app/actions/vendor-payments.ts, finding R2A-04) and the staff-entered invoice
+ * (app/actions/multi-persona.ts submitVendorInvoice, finding R3-01)). The vendor's sponsor (readVendorSponsorOffices) judged by
+ * the office-billing rule (lib/auth/agent-work-oversight.ts assertOfficeBillingReach, act "read"): a tenant-wide books seat
+ * reaches every vendor; an office broker only a vendor their office sponsors; an unrecorded sponsor (m1365 not applied, or no
+ * inviter office) is the tenant account's — owner / finance only; a team lead is not a books seat and reaches none.
+ * Fail closed: a refused read refuses (`unreadable` names which read). `sponsorOffice` lets a caller word its own refusal.
+ */
+export async function assertVendorSponsorReach(
+  svc: ServiceClient,
+  viewer: { userId: string; brokerageId: string; userType: string | null | undefined },
+  vendorId: string,
+): Promise<{ ok: true; tenantWide: boolean } | { ok: false; error: string; unreadable: "sponsor" | "office" | null; sponsorOffice: string | null }> {
+  const sponsor = await readVendorSponsorOffices(svc, viewer.brokerageId, [vendorId])
+  if (!sponsor.ok) return { ok: false, error: sponsor.error, unreadable: "sponsor", sponsorOffice: null }
+  const sponsorOffice = sponsor.byVendor.get(vendorId) ?? null
+  const { assertOfficeBillingReach } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertOfficeBillingReach(svc as never, viewer, { locationId: sponsorOffice, act: "read" })
+  if (reach.ok) return { ok: true, tenantWide: reach.tenantWide }
+  return { ok: false, error: reach.error, unreadable: "unreadable" in reach && reach.unreadable === true ? "office" : null, sponsorOffice }
+}

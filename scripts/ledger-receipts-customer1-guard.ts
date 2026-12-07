@@ -314,7 +314,8 @@ const CASES: Case[] = [
     seed: () => ({ users: [{ id: UID, brokerage_id: BRK }], photo_ordering_rules: [] }),
     failOpts: { refuse: { photo_ordering_rules: "denied (simulated)" } }, action: "listing.photo_ordering_rule.save", subject: ["agent", AG], risk: "LOW_RISK_WRITE", ran: insertsTo("photo_ordering_rules") },
   { file: `${A}seller-decision-governance.ts`, fn: "logNetSheetActivity", args: () => [{ listing_id: L, event_type: "generated" }],
-    seed: () => ({ users: [{ id: UID, user_type: "agent", brokerage_id: BRK }] }),
+    // Wave 159 (lane 159F1, R2A-12): the decision-log doors now ask WHOSE listing before the receipt — the caller's own listing is seeded.
+    seed: () => ({ users: [{ id: UID, user_type: "agent", brokerage_id: BRK }], agents: [{ id: AG, brokerage_id: BRK, user_id: UID, is_active: true }], listings: [{ id: L, brokerage_id: BRK, agent_id: AG }] }),
     failByDelegate: true, action: "seller.net_sheet.log_event", subject: ["listing", L], risk: "LOW_RISK_WRITE", ran: called("logNetSheetEvent") },
   { file: `${A}marketing-package-automation.ts`, fn: "recordMarketingServiceQuote", args: () => [{ serviceId: SV, quotedCost: 450 }],
     seed: () => ({ listing_marketing_services: [{ id: SV, brokerage_id: BRK, completed_at: null }] }),

@@ -288,9 +288,11 @@ export async function queryDecisionHistory(listingId: string, limit = 50) {
     .limit(limit)
   
   if (error) {
+    // Lane 159F1 (R2A-12, CLAUDE.md §3): a refused read is not "no decisions yet" — it was swallowed to [] and the panel showed an
+    // empty trail. Thrown, so the one caller (app/actions/seller-decision-governance.ts getSellerDecisionHistory) says it in words.
     console.error("[v0] Error querying decision history:", error)
-    return []
+    throw new Error("The listing's decision history could not be read right now.")
   }
-  
+
   return data || []
 }
