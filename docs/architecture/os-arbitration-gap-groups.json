@@ -1,15 +1,15 @@
 {
  "generator": "scripts/os-coverage-ledger.ts --write (wave 155, lane 155B1) — GENERATED, do not edit; per-row ledger: coverage/os-arbitration-coverage.json (on demand)",
  "states": {
-  "working": 3004,
+  "working": 3005,
   "owner-held": 63,
   "missing": 59,
-  "partial": 9
+  "partial": 8
  },
  "classification": {
   "OWNER_HELD": 63,
   "DECLARATIVE_READ_ONLY": 54,
-  "EXECUTABLE_GAP": 9,
+  "EXECUTABLE_GAP": 8,
   "SIMULATED_ONLY": 4,
   "UNKNOWN": 1
  },
@@ -17,8 +17,7 @@
   "platform": {
    "OWNER_HELD": 30,
    "SIMULATED_ONLY": 1,
-   "DECLARATIVE_READ_ONLY": 25,
-   "EXECUTABLE_GAP": 1
+   "DECLARATIVE_READ_ONLY": 25
   },
   "customer-facing": {
    "SIMULATED_ONLY": 1,
@@ -53,7 +52,7 @@
   }
  },
  "executableGapRisk": {
-  "P0": 8,
+  "P0": 7,
   "P1": 1
  },
  "groups": [
@@ -83,17 +82,16 @@
   },
   {
    "id": "G12-session-write-unledgered-P0",
-   "rows": 7,
+   "rows": 6,
    "title": "P0 user-initiated writes decided by the signed-in session that leave no action-ledger receipt",
    "risk": {
-    "P0": 7
+    "P0": 6
    },
    "domains": {
-    "transaction": 6,
-    "platform": 1
+    "transaction": 6
    },
    "missing": {
-    "evidence": 7
+    "evidence": 6
    },
    "leverage": [
     "lib/kernel/action-ledger.ts:631 withActionLedger"
@@ -109,8 +107,7 @@
     "server_action:app/actions/marketing-studio.ts#saveDesignAsTemplateAction"
    ],
    "modules": {
-    "app/actions/marketing-studio.ts": 6,
-    "app/actions/public/tos-acceptance.ts": 1
+    "app/actions/marketing-studio.ts": 6
    }
   },
   {
