@@ -28,6 +28,11 @@
  * columns are run both ways: present (as after the owner applies it) and absent (today's live schema — a read naming one gets
  * 42703, and a write naming one is refused whole with PGRST204, as PostgREST answers each).
  *
+ * §13–§14 drive two review findings: R2E-01 the vendor's paid tenant-wide contact door (app/actions/vendor-contact-access.ts,
+ * lib/vendor/assignment-access.ts) opens only on the gated writer's action-ledger record, never on a vendors column the vendor can
+ * write; R2E-06 who may set that level, and how far (lib/vendors/vendor-scope.ts assertVendorAccessLevelReach — the sponsoring-
+ * office rule).
+ *
  * Stubbed (counted, never a product edit): server-only; lib/supabase/service (the in-memory client, creations counted);
  * lib/supabase/server (the same client + the session user); lib/identity/get-agent-context (the session's seat); lib/kernel/emit and
  * lib/kernel/notification-engine (no fan-out); lib/teams/team-scope leadsAgentsTeam (answered from teams.team_lead_id +
@@ -1522,6 +1527,188 @@ async function main() {
     check("T65 PRESERVED — the named approver approves that exact amount: booked ONCE (purchase_awaiting_approval → purchased_attested, one $150 expense line)",
       byOwner?.outcome === "booked" && T("client_gifts")[0]?.status === "purchased_attested" && T("business_expenses").length === 1 && Number(T("business_expenses")[0]?.amount) === 150, { byOwner, expenses: T("business_expenses") })
   }
+  // ═══ §13 — review finding R2E-01: the vendor's paid tenant-wide contact door opens only on the gated writer's record ═════════
+  // LIVE FACT (catalog reads 2026-12-07T20:58Z and 21:06Z): any tenant seat may UPDATE its vendors row (vendors_tenant_update has
+  // no role predicate) — so the vendor can PATCH its own access_level to the paid level. agent_action_ledger has RLS on and a SELECT
+  // policy only: no seat can write it. Here the self-PATCH is simulated by writing the column directly in the fake.
+  section("§13 · T66 — R2E-01: door 2 (every tenant contact's name, e-mail and phone) opens on the tenant admin's recorded grant, never on a column the vendor can write")
+  {
+    const VC = await load("app/actions/vendor-contact-access.ts"), AA = await load("lib/vendor/assignment-access.ts")
+    check("the vendor contact-access doors and the access gate load", !VC.__err && !AA.__err, { VC: VC.__err, AA: AA.__err })
+    const PAID = "brokerage_full_access", LEVEL_ACTION = "vendor.contact_access.set_level"
+    const VP1 = id("e", 1), VP2 = id("e", 2), C1 = id("e", 11), C2 = id("e", 12), C3 = id("e", 13), CB1 = id("e", 14), ASG1 = id("e", 21)
+    const bench = () => {
+      seed("vendors", [
+        { id: VP1, brokerage_id: BA, name: "Coastal Inspections", status: "active", access_level: "transaction_only", access_expires_at: null, updated_at: "2026-03-01T00:00:00.000Z" },
+        { id: VP2, brokerage_id: BA, name: "Bay Surveys", status: "active", access_level: "transaction_only", access_expires_at: null, updated_at: "2026-03-01T00:00:00.000Z" },
+      ])
+      seed("user_role_assignments", [{ user_id: U_VENA, vendor_id: VP1, brokerage_id: BA, role: "vendor", agent_id: null }])
+      seed("contacts", [
+        { id: C1, brokerage_id: BA, first_name: "Avery", last_name: "Stone", email: "avery@example.test", phone: "555-0101", created_at: "2026-02-01T00:00:00.000Z" },
+        { id: C2, brokerage_id: BA, first_name: "Blake", last_name: "Reed", email: "blake@example.test", phone: "555-0102", created_at: "2026-02-02T00:00:00.000Z" },
+        { id: C3, brokerage_id: BA, first_name: "Casey", last_name: "Lane", email: "casey@example.test", phone: "555-0103", created_at: "2026-02-03T00:00:00.000Z" },
+        { id: CB1, brokerage_id: BB, first_name: "Drew", last_name: "Park", email: "drew@example.test", phone: "555-0104", created_at: "2026-02-04T00:00:00.000Z" },
+      ])
+      seed("vendor_contact_assignments", [{ id: ASG1, vendor_id: VP1, contact_id: C1, scope: "pii_full", status: "active", expires_at: null, granted_at: "2026-03-02T00:00:00.000Z", transaction_id: null }])
+    }
+    const selfPatch = (level: string) => { Object.assign(T("vendors").find((v) => v.id === VP1)!, { access_level: level }) }
+    const record = (over: Row) => seed("agent_action_ledger", [{
+      id: id("e", 40 + T("agent_action_ledger").length), brokerage_id: BA, action: LEVEL_ACTION, subject_type: "vendor", subject_id: VP1, status: "executed",
+      actor_type: "user", actor_user_id: U_OWNA, settled_at: "2026-03-03T00:00:00.000Z", created_at: "2026-03-03T00:00:00.000Z",
+      ...over, detail: { vendor_id: VP1, brokerage_id: BA, access_level: PAID, ...((over.detail as Row) ?? {}) },
+    }])
+    // The door-1 query embeds the contact (the fake projects no embeds): it is answered with the ONE assignment's fixed row.
+    const DOOR1 = [{ id: ASG1, scope: "pii_full", granted_at: "2026-03-02T00:00:00.000Z", transaction_id: null, contact: { id: C1, first_name: "Avery", last_name: "Stone", email: "avery@example.test", phone: "555-0101" }, transaction: null }]
+    const list = async () => { G.__A1.fixed = { vendor_contact_assignments: DOOR1 }; try { return await asSeat(VEN, () => VC.listVendorAssignedContactsAction()) } finally { G.__A1.fixed = null } }
+    const gate = (contactId: string) => quiet(() => AA.assertVendorAssignedToContact(G.__A1.db(), { vendorUserId: U_VENA, contactId }))
+    const seen = (r: any) => ((r?.rows ?? []) as Row[]).map((x) => String(x.contact_id)).sort()
+    const onlyAssigned = (r: any) => r?.ok === true && sameSet(seen(r), [C1]) && (r.rows as Row[]).every((x) => x.door === "assignment")
+    const paidOpen = (r: any) => r?.ok === true && sameSet(seen(r), [C1, C2, C3]) && (r.rows as Row[]).filter((x) => x.door === "paid_brokerage_access").length === 2
+    const setLevel = (ctx: Ctx, accessLevel: string) => asSeat(ctx, () => VC.setVendorAccessLevelAction({ vendorId: VP1, accessLevel, reason: "signed contact-access order" }))
+    const levelRows = () => ledgerOf(LEVEL_ACTION)
+    const vendorWrites = (from: number) => moneyWrites(from).filter((w) => w.table === "vendors").length
+
+    // (1) THE FORGERY — the vendor wrote the paid level itself; no grant exists.
+    fresh(); bench(); selfPatch(PAID)
+    const f1 = await list(), g2 = await gate(C2), g1 = await gate(C1), gB = await gate(CB1)
+    check("T66 NEGATIVE (RED AT BASE) — a vendor that PATCHed its own row to the paid level, with no recorded grant, lists ONLY its explicit assignment (Avery) and is told why in words; the per-contact gate refuses an unassigned tenant contact (no_door, said as 'no recorded grant') and another tenant's contact; POSITIVE CONTROL: its assigned contact still opens by assignment",
+      onlyAssigned(f1) && /no recorded grant/.test(String(f1?.notice)) && g2?.ok === false && g2.reason === "no_door" && /no recorded grant/.test(String(g2.error))
+        && gB?.ok === false && g1?.ok === true && g1.door === "assignment" && !blob(f1).includes("blake@example.test") && !blob(f1).includes("drew@example.test"),
+      { f1: [f1?.ok, seen(f1), f1?.notice, f1?.error], g2, g1, gB })
+
+    // (2) THE GRANT — the tenant owner opens door 2 through the ONE gated writer, which records it.
+    fresh(); bench()
+    const o1 = await setLevel(OWN, PAID)
+    const rows1 = levelRows(), r0 = rows1[0] ?? {}
+    const p1 = await list(), pg2 = await gate(C2), pgB = await gate(CB1)
+    check("T66 POSITIVE (the gated writer; RED AT BASE) — the owner's grant lands ONE executed ledger row naming who (the owner), why (HUMAN_REQUESTED, the reason typed), the rule (detail.policy), the cost (none charged, said) and exactly this vendor, tenant and level; the vendor then lists its assignment AND the tenant's other contacts through door 2 (never the other tenant's), and the gate opens an unassigned tenant contact as paid_brokerage_access",
+      o1?.ok === true && o1.changed === true && rows1.length === 1 && r0.status === "executed" && r0.actor_user_id === U_OWNA && r0.brokerage_id === BA && r0.subject_type === "vendor" && r0.subject_id === VP1
+        && r0.reason_code === "HUMAN_REQUESTED" && /signed contact-access order/.test(String(r0.reason_detail)) && (r0.detail as Row)?.access_level === PAID && (r0.detail as Row)?.vendor_id === VP1
+        && /tenant owner of record or finance/.test(String((r0.detail as Row)?.policy)) && /none charged/.test(String((r0.detail as Row)?.cost)) && r0.outcome === "bench_wide_opened"
+        && paidOpen(p1) && p1.notice === null && pg2?.ok === true && pg2.door === "paid_brokerage_access" && pgB?.ok === false,
+      { o1, rows: rows1.map((r) => [r.status, r.actor_user_id, r.reason_code, r.outcome]), p1: [p1?.ok, seen(p1), p1?.notice, p1?.error], pg2, pgB })
+
+    // (3) A RECORD THAT IS NOT THIS VENDOR'S, IN THIS TENANT, EXECUTED — opens nothing; the LATEST record decides.
+    fresh(); bench(); selfPatch(PAID)
+    record({ subject_id: VP2, detail: { vendor_id: VP2 } })
+    record({ brokerage_id: BB, detail: { brokerage_id: BB } })
+    record({ status: "proposed", settled_at: null })
+    const x1 = await list(), xg2 = await gate(C2)
+    record({ settled_at: "2026-03-04T00:00:00.000Z" })
+    const x2 = await list()
+    record({ settled_at: "2026-03-05T00:00:00.000Z", detail: { access_level: "transaction_only" } })
+    const x3 = await list()
+    check("T66 NEGATIVE — a paid-level record for ANOTHER vendor, one for this vendor in ANOTHER tenant, and an unsettled (proposed) one open nothing (assignment only, the gate refuses); POSITIVE CONTROL: this vendor's executed record in this tenant opens door 2; NEGATIVE: a LATER executed record closing it shuts it again although the column still says paid",
+      onlyAssigned(x1) && /no recorded grant/.test(String(x1?.notice)) && xg2?.ok === false && xg2.reason === "no_door" && paidOpen(x2) && x2.notice === null && onlyAssigned(x3) && /no recorded grant/.test(String(x3?.notice)),
+      { x1: [seen(x1), x1?.notice, x1?.error], xg2, x2: [seen(x2), x2?.notice, x2?.error], x3: [seen(x3), x3?.notice] })
+
+    // (4) AN UNREADABLE EVIDENCE STORE — refuse; never the assignment list served as the whole answer.
+    fresh(); bench(); selfPatch(PAID); record({})
+    const u1 = await withRefused("agent_action_ledger", () => list()), ug1 = await withRefused("agent_action_ledger", () => gate(C1))
+    fresh(); bench()
+    const u2 = await withRefused("agent_action_ledger", () => list())
+    check("T66 NEGATIVE — with the evidence store unreadable, a vendor whose row claims the paid level is REFUSED in words (no rows at all — never a short list read as complete) and the per-contact gate answers read_refused; POSITIVE CONTROL: a vendor claiming nothing is not asked for evidence and still lists its assignment",
+      u1?.ok === false && /Could not verify your contact access/.test(String(u1?.error)) && !Array.isArray(u1?.rows) && ug1?.ok === false && ug1.reason === "read_refused" && onlyAssigned(u2) && u2.notice === null,
+      { u1, ug1, u2: [seen(u2), u2?.notice, u2?.error] })
+
+    // (5) THE WRITER FAILS CLOSED, and only a tenant admin may use it; a self-set paid level is RECORDED when the admin confirms it.
+    fresh(); bench()
+    const m5 = mark()
+    const w1 = await withRefused("agent_action_ledger", () => setLevel(OWN, PAID))
+    const levelAfterRefusal = T("vendors").find((v) => v.id === VP1)?.access_level, writesAfterRefusal = vendorWrites(m5)
+    const wv = await setLevel(VEN, PAID)
+    fresh(); bench(); selfPatch(PAID)
+    const wc = await setLevel(OWN, PAID)
+    const c1 = await list()
+    check("T66 NEGATIVE (the writer; RED AT BASE) — a ledger that refuses the claim leaves the level UNCHANGED (zero vendors writes) and the owner is told it was NOT changed; the vendor's own seat cannot use the writer (Forbidden, no record); POSITIVE: an owner confirming a level the row already claims RECORDS the grant (one executed row) and the door opens",
+      w1?.ok === false && /NOT changed/.test(String(w1?.error)) && levelAfterRefusal === "transaction_only" && writesAfterRefusal === 0 && wv?.ok === false && /Forbidden/.test(String(wv?.error))
+        && wc?.ok === true && wc.changed === true && levelRows().length === 1 && levelRows()[0].status === "executed" && paidOpen(c1),
+      { w1, levelAfterRefusal, writesAfterRefusal, wv, wc, rows: levelRows().map((r) => r.status), c1: [seen(c1), c1?.notice, c1?.error] })
+    fresh(); bench()
+    await setLevel(OWN, PAID); const closeIt = await setLevel(OWN, "transaction_only")
+    const closed = await list(), closedRows = levelRows()
+    check("T66 POSITIVE — closing door 2 is recorded too (a second executed row, outcome bench_wide_closed) and the vendor is back to its assignment, with no notice (its row no longer claims the paid level)",
+      closeIt?.ok === true && closeIt.changed === true && closedRows.length === 2 && closedRows.some((r) => r.outcome === "bench_wide_closed" && (r.detail as Row)?.access_level === "transaction_only") && onlyAssigned(closed) && closed.notice === null,
+      { closeIt, rows: closedRows.map((r) => [r.status, r.outcome]), closed: [seen(closed), closed?.notice, closed?.error] })
+  }
+
+  // ═══ §14 — review finding R2E-06: who may set a vendor's contact access level, and how far ═══════════════════════════════════
+  // The gate was the tenant-admin roster with no reach. Tenant A has two active offices (Harbor = LA1, Summit = LA2): the office-1
+  // broker's record scope is office 1, the owner's is the tenant (a leadership grant). VS1 is sponsored by office 1 and was brought
+  // by team 1; VS2 by office 2 / team 2; VS3 has no recorded sponsor and no team.
+  section("§14 · T67 — R2E-06: tenant-wide vendor contact access is the tenant owner's or finance's act; an office broker sets only a vendor its office sponsors (never tenant-wide), a team lead only its team's vendor, a compliance officer never")
+  {
+    const VC = await load("app/actions/vendor-contact-access.ts")
+    check("the vendor contact-access doors load", !VC.__err, VC.__err)
+    const PAID = "brokerage_full_access", CLOSED = "transaction_only", LEVEL_ACTION = "vendor.contact_access.set_level"
+    const VS1 = id("e", 61), VS2 = id("e", 62), VS3 = id("e", 63)
+    const bench = (sponsored: boolean, level: string = CLOSED) => {
+      const v = (vid: string, name: string, team: string | null, loc: string | null): Row => ({
+        id: vid, brokerage_id: BA, name, status: "active", access_level: level, access_expires_at: null, invited_by_user_id: null, invited_by_team_id: team, team_id: null,
+        updated_at: "2026-03-01T00:00:00.000Z", ...(sponsored ? { sponsor_location_id: loc } : {}),
+      })
+      seed("vendors", [v(VS1, "Harbor Inspections", TA1, LA1), v(VS2, "Summit Surveys", TA2, LA2), v(VS3, "Gulf Title", null, null)])
+    }
+    const set = (ctx: Ctx, vendorId: string, accessLevel: string) => asSeat(ctx, () => VC.setVendorAccessLevelAction({ vendorId, accessLevel, reason: "R2E-06 reach check" }))
+    const levelOf = (v: string) => T("vendors").find((x) => x.id === v)?.access_level
+    const rowsFor = (v: string) => ledgerOf(LEVEL_ACTION).filter((r) => r.subject_id === v)
+    /** Refused in words, the level as it was, no vendors write and no grant record. */
+    const refusedClean = (r: any, v: string, from: number, was: string) => r?.ok === false && typeof r.error === "string" && levelOf(v) === was && rowsFor(v).length === 0
+      && moneyWrites(from).filter((w) => w.table === "vendors").length === 0
+    const landed = (r: any, v: string, lvl: string) => r?.ok === true && r.changed === true && levelOf(v) === lvl && rowsFor(v).some((x) => x.status === "executed" && (x.detail as Row)?.access_level === lvl)
+
+    // (1) THE FINDING — tenant-wide opened by a seat that is not the tenant's owner or finance.
+    fresh(); bench(true)
+    let m = mark(); const lead = await set(LEAD1, VS1, PAID); const leadOk = refusedClean(lead, VS1, m, CLOSED)
+    m = mark(); const brk = await set(BRK1, VS1, PAID); const brkOk = refusedClean(brk, VS1, m, CLOSED)
+    m = mark(); const co = await set(CO, VS1, PAID); const coOk = refusedClean(co, VS1, m, CLOSED)
+    check("T67 NEGATIVE (the finding; RED AT BASE) — the team lead (for its OWN team's vendor), the office-1 broker (for a vendor office 1 sponsors) and the compliance officer each try to open bench-wide access: each refused in words, the level unchanged, ZERO vendors writes, no grant record",
+      leadOk && /never bench-wide/.test(String(lead.error)) && brkOk && /only the tenant owner or finance/.test(String(brk.error)) && coOk && /compliance officer does not set/.test(String(co.error)),
+      { lead, brk, co, level: levelOf(VS1), rows: rowsFor(VS1).length })
+    m = mark(); const own = await set(OWN, VS1, PAID)
+    check("T67 POSITIVE — the tenant owner (a tenant leadership grant) opens it: the level lands and its grant is recorded with the reach it was set under (tenant)",
+      landed(own, VS1, PAID) && (rowsFor(VS1)[0]?.detail as Row)?.reach === "tenant", { own, rows: rowsFor(VS1).map((r) => [r.status, (r.detail as Row)?.reach]) })
+
+    // (2) ONE VENDOR'S ACCESS (closing door 2): the sponsoring office, the team, never the compliance officer.
+    fresh(); bench(true, PAID)
+    m = mark(); const b2 = await set(BRK1, VS2, CLOSED); const b2Ok = refusedClean(b2, VS2, m, PAID)
+    m = mark(); const b3 = await set(BRK1, VS3, CLOSED); const b3Ok = refusedClean(b3, VS3, m, PAID)
+    m = mark(); const l2 = await set(LEAD1, VS2, CLOSED); const l2Ok = refusedClean(l2, VS2, m, PAID)
+    m = mark(); const c1 = await set(CO, VS1, CLOSED); const c1Ok = refusedClean(c1, VS1, m, PAID)
+    check("T67 NEGATIVE (RED AT BASE) — the office-1 broker cannot set a vendor office 2 sponsors, nor one whose sponsor is not recorded; the team-1 lead cannot set team 2's vendor; the compliance officer cannot set any — each refused in words, nothing written",
+      b2Ok && /office outside your assignment/.test(String(b2.error)) && b3Ok && /not recorded/.test(String(b3.error)) && l2Ok && /not your team's/.test(String(l2.error)) && c1Ok,
+      { b2, b3, l2, c1 })
+    const b1 = await set(BRK1, VS1, CLOSED), l1 = await set(LEAD2, VS2, CLOSED), o3 = await set(OWN, VS3, CLOSED)
+    check("T67 POSITIVE — the office-1 broker sets the vendor ITS office sponsors (reach: sponsoring office), the team-2 lead its own team's vendor (reach: team), and the owner the unsponsored one (reach: tenant); each lands and is recorded",
+      landed(b1, VS1, CLOSED) && (rowsFor(VS1)[0]?.detail as Row)?.reach === "sponsoring_office" && landed(l1, VS2, CLOSED) && (rowsFor(VS2)[0]?.detail as Row)?.reach === "team"
+        && landed(o3, VS3, CLOSED) && (rowsFor(VS3)[0]?.detail as Row)?.reach === "tenant",
+      { b1, l1, o3, reaches: [VS1, VS2, VS3].map((v) => (rowsFor(v)[0]?.detail as Row)?.reach) })
+
+    // (3) TODAY'S LIVE SCHEMA (m1365 not applied: no sponsor column) — an office broker sets nothing; the owner still can.
+    notApplied(); bench(false, PAID)
+    m = mark(); const nb = await set(BRK1, VS1, CLOSED); const nbOk = refusedClean(nb, VS1, m, PAID)
+    const no = await set(OWN, VS1, CLOSED)
+    check("T67 NEGATIVE (m1365 NOT applied — fail closed) — with no sponsor column the office-1 broker cannot set even the vendor office 1 brought (its sponsor is unknown, said in words); POSITIVE CONTROL: the owner can",
+      nbOk && /not recorded/.test(String(nb.error)) && landed(no, VS1, CLOSED), { nb, no })
+
+    // (4) THE EXISTING RULE'S OTHER ARM — a tenant with fewer than two active offices has nothing to narrow, so its books seats are
+    // tenant-wide (getVendorEarningsSummary already says so); a team lead and the compliance officer still are not.
+    fresh(); bench(true); singleOffice()
+    const sb = await set(BRK1, VS2, PAID)
+    m = mark(); const sl = await set(LEAD1, VS1, PAID); const slOk = refusedClean(sl, VS1, m, CLOSED)
+    m = mark(); const sc = await set(CO, VS3, PAID); const scOk = refusedClean(sc, VS3, m, CLOSED)
+    check("T67 POSITIVE (one active office) — the broker of a one-office tenant opens bench-wide access (the existing sponsoring-office rule makes it tenant-wide); NEGATIVE: the team lead and the compliance officer still cannot",
+      landed(sb, VS2, PAID) && (rowsFor(VS2)[0]?.detail as Row)?.reach === "tenant" && slOk && scOk, { sb, sl, sc })
+
+    // (5) A refused read refuses — never "no reach found = allowed".
+    fresh(); bench(true, PAID)
+    m = mark(); const ur = await withRefused("locations", () => set(BRK1, VS1, CLOSED)); const urOk = refusedClean(ur, VS1, m, PAID)
+    m = mark(); const ut = await withRefused("teams", () => set(LEAD1, VS1, CLOSED)); const utOk = refusedClean(ut, VS1, m, PAID)
+    check("T67 NEGATIVE (fail closed) — with the offices unreadable the office broker's change is refused in words; with the teams unreadable the team lead's is refused; nothing written",
+      urOk && utOk, { ur, ut })
+  }
+
+
   check("no door in §12 reached a payment rail, Stripe, a model, the mail dispatcher or the e-sign provider (counted seams)", G.__A1.providers === providersAt12, G.__A1.providers - providersAt12)
 
   {
@@ -1562,7 +1749,11 @@ async function main() {
   is recorded only by an invitation (a vendor added another way has none — tenant owner / finance only, fail closed); the invitation
   e-mail is not sent (the fake has no auth admin); T65 drives the conversion offer, the topology, the referral pick and the gift
   handoff as their kernels (their action doors are not re-driven here); the import budget is measured by test:proxy-graph-budget,
-  not here; no live readback.`)
+  not here; §13–§14 (review findings R2E-01, R2E-06): a vendor's self-write is simulated by writing the row in the fake — the REST
+  path itself (vendors_tenant_update) is a live fact read from the catalog, not driven, and stays open until the owner packet
+  (m1376) is applied; the door-1 contact list is answered with ONE fixed embed row; the vendor's DB function
+  vendor_has_contact_access still trusts the column (owner-held); a vendor that self-sets its status, expiry, team or category is
+  not driven; no live readback.`)
   process.exit(failed ? 1 : 0)
 }
 main().catch((e) => { console.error(e); process.exit(1) })
