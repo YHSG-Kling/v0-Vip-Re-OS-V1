@@ -5,6 +5,7 @@ import { redirect } from "next/navigation"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { createServiceClient } from "@/lib/supabase/service"
+import { createClient } from "@/lib/supabase/server"
 import { BillingDashboard } from "@/app/components/features/admin/billing-dashboard"
 import {
   SubscriptionTierCard,
@@ -47,27 +48,34 @@ export default async function BillingAdminPage({
 }: {
   searchParams: Promise<{ brokerageId?: string }>
 }) {
-  const supabase = await createServiceClient()
-
-  // Get current user from session
+  // WAVE 159 (lane 159A1 — reach audit §7.2 "BillingAdminPage calls auth.getUser() on the service client"). The identity was
+  // asked of the SERVICE-ROLE client, which carries no person's session: a service key is not a signed-in user, so the gate
+  // below was judging nobody (and a blocked tenant routed here at login was bounced to the sign-in page). The person now comes
+  // from the cookie session (lib/supabase/server), and only then is the service client used — gate first (CLAUDE.md §4).
+  const session = await createClient()
   const {
     data: { user },
-  } = await supabase.auth.getUser()
+  } = await session.auth.getUser()
 
   if (!user) {
     redirect("/login")
   }
+  const supabase = createServiceClient()
 
   // PAYWALL FIX: this page is where a blocked (past-due/expired) tenant is
   // routed at login — it must admit the TENANT'S OWN billing admins, not just
   // superadmin (the old superadmin-only gate bounced blocked tenants straight
   // back to /dashboard, defeating the paywall). Superadmin may inspect any
   // brokerage via ?brokerageId=; a tenant admin is pinned to their own.
-  const { data: userProfile } = await supabase
+  const { data: userProfile, error: profileErr } = await supabase
     .from("users")
     .select("user_type, platform_role, brokerage_id")
     .eq("id", user.id)
     .maybeSingle()
+  // A refused read is not "no profile" (which sends a person to onboarding): fail closed, in words.
+  if (profileErr) {
+    return <div className="max-w-3xl mx-auto px-4 py-8 text-sm text-muted-foreground">We could not confirm your seat right now, so billing is not shown. Please try again shortly.</div>
+  }
 
   // ONE DEFINITION (owner ruling 1, 2026-08-24): the both-columns test was spelled
   // out here. Survivor: lib/platform/platform-staff-roster.ts:isPlatformSuperadminIdentity.
@@ -190,8 +198,9 @@ export default async function BillingAdminPage({
           </div>
         </div>
 
-        {/* Brokerage Selector */}
-        <div className="mb-6 p-4 bg-gray-50 rounded-lg border">
+        {/* Brokerage Selector — platform staff only (wave 159): ?brokerageId= is honoured for them alone, so a tenant admin was
+            shown a raw id and an invitation to view "other brokerages" that the page then ignored. */}
+        {isSuper && <div className="mb-6 p-4 bg-gray-50 rounded-lg border">
           <label className="text-sm font-semibold">Current Brokerage ID:</label>
           <input
             type="text"
@@ -202,7 +211,7 @@ export default async function BillingAdminPage({
           <p className="mt-2 text-xs text-gray-600">
             Pass ?brokerageId=YOUR_ID to view other brokerages
           </p>
-        </div>
+        </div>}
 
         {/* Main Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

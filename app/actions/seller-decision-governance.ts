@@ -207,18 +207,45 @@ export async function checkSellerDecisionReady(listingId: string) {
 // so the person who OWNS the brokerage could not be recorded as the overrider of
 // their own brokerage's CMA. Importing the type makes that class of drift
 // impossible rather than merely fixed.
-export async function evaluateListingCMAQuality(input: CMAQualityInput) {
+//
+// WAVE 159 (lane 159A0b, §7.1 item 9): the CLIENT no longer names the overrider. This door had no session gate at all and
+// handed the request's `overrideByRole` to the evaluator, which suppresses every failing CMA check when that value is a
+// finance-admin seat — so any caller, signed in or not, passed overrideByRole: "broker_owner" and the seller's CMA read as
+// passing. Now a session is required, any `overrideByRole` in the request is DISCARDED, and an override is asked for with
+// `requestOverride` and resolved from the SESSION by resolveOverrideRole — exactly as evaluateSellerDecisionReadiness does.
+async function sessionOverrideRole(
+  requestOverride: boolean | undefined,
+): Promise<{ ok: true; role: UserRole | undefined; caller: Caller } | { ok: false; error: string }> {
+  const auth = await requireCaller()
+  if (!auth.ok) return { ok: false, error: auth.error }
+  if (!requestOverride) return { ok: true, role: undefined, caller: auth.caller }
+  const resolved = await resolveOverrideRole(auth.caller)
+  if (!resolved.ok) return { ok: false, error: resolved.error }
+  if (!resolved.role) {
+    return {
+      ok: false,
+      error: "Not authorised to override a seller-decision gate. Overriding the CMA or net-sheet check is a brokerage-wide financial authority (broker, broker owner or admin).",
+    }
+  }
+  return { ok: true, role: resolved.role, caller: auth.caller }
+}
+
+export async function evaluateListingCMAQuality(input: Omit<CMAQualityInput, "overrideByRole"> & { requestOverride?: boolean }) {
   try {
     if (!isValidUUID(input.listingId)) {
       return { success: false, error: "Invalid listing ID" }
     }
-    
+    const { requestOverride, ...rest } = input
+    delete (rest as { overrideByRole?: unknown }).overrideByRole
+    const override = await sessionOverrideRole(requestOverride)
+    if (!override.ok) return { success: false, error: override.error }
+
     // If no CMA data provided, derive from events
-    let cmaInput = input
-    if (!input.comparableCount) {
+    let cmaInput: CMAQualityInput = { ...rest, overrideByRole: override.role }
+    if (!rest.comparableCount) {
       const derived = await deriveCMAQualityFromEvents(input.listingId)
       if (derived) {
-        cmaInput = { ...input, ...derived }
+        cmaInput = { ...rest, ...derived, overrideByRole: override.role }
       }
     }
     
@@ -255,21 +282,25 @@ export async function evaluateListingCMAQuality(input: CMAQualityInput) {
  * Validate net sheet validity
  */
 // Same as above: the validator's own input type, not a second copy of it.
-export async function validateListingNetSheetValidity(input: NetSheetValidityInput) {
+export async function validateListingNetSheetValidity(input: Omit<NetSheetValidityInput, "overrideByRole"> & { requestOverride?: boolean }) {
   try {
     if (!isValidUUID(input.listingId)) {
       return { success: false, error: "Invalid listing ID" }
     }
     // WAVE 155 (lane 155R12): no session gate stood here (a public endpoint writing an audit row); the siblings' exact gate.
-    const auth = await requireCaller()
-    if (!auth.ok) return { success: false, error: auth.error }
-    
+    // WAVE 159 (lane 159A0b, §7.1 item 9): the request's `overrideByRole` is discarded — the override is the SESSION's.
+    const { requestOverride, ...rest } = input
+    delete (rest as { overrideByRole?: unknown }).overrideByRole
+    const override = await sessionOverrideRole(requestOverride)
+    if (!override.ok) return { success: false, error: override.error }
+    const auth = { caller: override.caller }
+
     // If no net sheet data provided, derive from events
-    let netSheetInput = input
-    if (!input.generatedAt) {
+    let netSheetInput: NetSheetValidityInput = { ...rest, overrideByRole: override.role }
+    if (!rest.generatedAt) {
       const derived = await deriveNetSheetValidityFromEvents(input.listingId)
       if (derived) {
-        netSheetInput = { ...input, ...derived }
+        netSheetInput = { ...rest, ...derived, overrideByRole: override.role }
       }
     }
     

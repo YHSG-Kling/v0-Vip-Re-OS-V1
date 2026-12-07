@@ -179,12 +179,37 @@ export async function optimizeTourRoute(tourId: string) {
     const svc = createServiceClient()
     const { data: tour, error: tourError } = await svc
       .from("tours")
-      .select("id, brokerage_id")
+      .select("id, brokerage_id, agent_id")
       .eq("id", tourId)
+      .eq("brokerage_id", ctx.brokerageId)
       .maybeSingle()
-    if (tourError) return { success: false, error: tourError.message }
+    if (tourError) return { success: false, error: "The tour could not be read — the route was not changed. Try again in a moment." }
     if (!tour || tour.brokerage_id !== ctx.brokerageId) {
       return { success: false, error: "Tour not found" }
+    }
+
+    // WAVE 159 (lane A2, handed over by 159A3 — audit §7.2 "no role or own-work gate"): a signed-in seat of the tenant is not
+    // reach over THIS tour. A tour is its agent's work (tours.agent_id → agents.id) and so is every showing booked on it; the
+    // caller must be that agent, or oversee that agent's work under the ONE office-aware rule (lib/auth/agent-work-oversight.ts
+    // assertOverseesAgentWork — owner tenant-wide, broker per office, team lead per team). Asked for the tour's agent and for each
+    // other agent a showing on the tour carries, BEFORE the optimizer runs: the optimizer geocodes every stop through a provider
+    // and rewrites the stop order, the tour's drive total and a route row. Any read it needs that fails refuses (fail closed).
+    {
+      const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+      const viewer = { userId: ctx.userId ?? "", brokerageId: ctx.brokerageId, userType: ctx.userType }
+      const tourAgentId = ((tour as { agent_id?: string | null }).agent_id ?? null) as string | null
+      const { data: tourShowings, error: showingsError } = await svc
+        .from("showings")
+        .select("agent_id")
+        .eq("tour_id", tourId)
+        .eq("brokerage_id", ctx.brokerageId)
+      if (showingsError) return { success: false, error: "This tour's showings could not be read — the route was not changed. Try again in a moment." }
+      const owners = new Set<string | null>([tourAgentId])
+      for (const s of (tourShowings ?? []) as Array<{ agent_id: string | null }>) if (s.agent_id) owners.add(s.agent_id)
+      for (const agentId of owners) {
+        const reach = await assertOverseesAgentWork(svc, viewer, { agentId }, "tour")
+        if (!reach.ok) return { success: false, error: reach.error }
+      }
     }
 
     const { optimizeTourRoute: runKernelOptimizer } = await import("@/lib/kernel/tour-optimizer")
@@ -488,7 +513,19 @@ export async function aiOptimizeShowingRoute(params: {
     // agents.id, from the session. Never a users.id, never a caller's claim.
     let agentFilter: string | undefined
     if (isAdminOrBroker({ user_type: ctx.userType })) {
-      agentFilter = params.agentId
+      // Wave 159 lane A2: a roster seat is not tenant-wide reach. The named agent must be inside the seat's oversight (the ONE
+      // rule, lib/auth/agent-work-oversight.ts — office-aware), asked BEFORE any read, geocode or write; and a route is one
+      // agent's day — with no agent named, the seat's own day, never the whole brokerage's showings re-timed at once.
+      if (params.agentId) {
+        const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+        const reach = await assertOverseesAgentWork(createServiceClient(), { userId: ctx.userId ?? "", brokerageId: ctx.brokerageId, userType: ctx.userType }, { agentId: params.agentId }, "showing route")
+        if (!reach.ok) return { success: false, error: reach.error }
+        agentFilter = params.agentId
+      } else if (ctx.agentId) {
+        agentFilter = ctx.agentId
+      } else {
+        return { success: false, error: "Choose the agent whose showings to route — a route is one agent's day." }
+      }
     } else {
       if (!ctx.agentId) return { success: false, error: "Agent profile not found" }
       agentFilter = ctx.agentId

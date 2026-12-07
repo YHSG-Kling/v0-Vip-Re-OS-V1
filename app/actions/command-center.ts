@@ -27,22 +27,111 @@ const TABLE: Record<AgentQueue, "marketing_agent_actions" | "asset_manager_actio
 }
 
 /** Resolve the acting user and confirm they may approve agent actions. */
-async function requireApprover(): Promise<{ userId: string; brokerageId: string | null; isSuperadmin: boolean; role: string } | { error: string }> {
+async function requireApprover(): Promise<{ userId: string; brokerageId: string; isSuperadmin: boolean; role: string } | { error: string }> {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { error: "Not authenticated" }
-  const { data: u } = await supabase
+  const { data: u, error: uErr } = await supabase
     .from("users")
     .select("user_type, brokerage_id")
     .eq("id", user.id)
     .maybeSingle()
+  // WAVE 159 (lane 159A0b): a refused seat read REFUSES (it read as "agent" before — a refusal that only happened to be safe).
+  if (uErr) return { error: "Your account could not be read — try again in a moment." }
   const role = u?.user_type ?? "agent"
   // SCOPE LADDER (kept inline — isSuperadmin below hands wider scope): dead
   // 'superadmin' removed from the array only — 0 live rows store that
   // users.user_type, so it admitted nobody (isSuperadmin stays dead-false,
   // unchanged behavior). broker_owner added: storable seat that owns the brokerage.
   if (!["admin", "broker", "broker_owner"].includes(role)) return { error: "Not authorized to approve agent actions" }
-  return { userId: user.id, brokerageId: u?.brokerage_id ?? null, isSuperadmin: role === "superadmin", role }
+  // WAVE 159 (lane 159A0b, §7.1 items 1 and 8): an approver with NO brokerage is refused here, once, for every door below. The
+  // tenant checks downstream (loadScopedAction, approveContentSource) were written `brokerageId && row.brokerage_id !== …`, so a
+  // null tenant skipped them and approved ANY tenant's action (fail open). There is no tenant to approve in without one.
+  if (!u?.brokerage_id) return { error: "Your account has no brokerage — nothing to approve." }
+  return { userId: user.id, brokerageId: u.brokerage_id, isSuperadmin: role === "superadmin", role }
+}
+
+type Approver = { userId: string; brokerageId: string; isSuperadmin: boolean; role: string }
+type Reach = { ok: true } | { ok: false; error: string }
+
+/** WAVE 159 (lane 159A0b) — the agent (agents.id) who works ONE contact, read inside the SESSION tenant. A refused read refuses. */
+async function contactAgentInTenant(svc: ReturnType<typeof createServiceClient>, brokerageId: string, contactId: string): Promise<{ ok: true; agentId: string | null } | { ok: false; error: string }> {
+  const { data, error } = await svc.from("contacts").select("agent_id").eq("id", contactId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (error) return { ok: false, error: "The recipient could not be read — nothing was decided. Try again in a moment." }
+  if (!data) return { ok: false, error: "This message's recipient is not in your brokerage." }
+  return { ok: true, agentId: (data as { agent_id: string | null }).agent_id ?? null }
+}
+
+/** The ONE reach rule (lib/auth/agent-work-oversight.ts assertOverseesAgentWork) for an approver over an agent's client work:
+ *  an office broker decides the work of their offices' agents, the tenant owner (or a one-office tenant) every agent's; work
+ *  with no agent only a tenant-wide seat. */
+async function approverReaches(svc: ReturnType<typeof createServiceClient>, actor: Approver, agentId: string | null, what: string): Promise<Reach> {
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const r = await assertOverseesAgentWork(svc, { userId: actor.userId, brokerageId: actor.brokerageId, userType: actor.role }, { agentId }, what)
+  return r.ok ? { ok: true } : { ok: false, error: r.error }
+}
+
+/**
+ * WAVE 159 (lane 159A0b, §7.1 item 1 — cross-tenant approve-and-send). approveAgentAction / rejectAgentAction handed the
+ * client_message id straight to approveClientMessage, which claimed the row by id alone on the service client: a broker of
+ * brokerage A who learned a message id of brokerage B approved it, and the message SENT to B's client (and the compliance
+ * ledger recorded A's broker in B's books). Now, BEFORE any ledger write, claim or send: the message is read inside the
+ * SESSION tenant (not found = refused), its owning agent is the recipient contact's agent (else the listing's / deal's it is
+ * about), and the approver must reach that agent's work (the office rule). A message to a LEAD that never became a contact
+ * belongs to the brokerage (§5 — leads are the brokerage's) and is decided by any approver of its tenant. The claim itself is
+ * pinned to the tenant too (approveClientMessage / rejectClientMessage `pin`), the floor under this gate.
+ */
+async function clientMessageReach(actor: Approver, actionId: string): Promise<Reach> {
+  const svc = createServiceClient()
+  const { data: m, error } = await svc.from("agent_client_messages")
+    .select("id, recipient_contact_id, recipient_lead_id, entity_type, entity_id")
+    .eq("id", actionId).eq("brokerage_id", actor.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: "The message could not be read — nothing was sent. Try again in a moment." }
+  if (!m) return { ok: false, error: "This message is not in your brokerage." }
+  const msg = m as { recipient_contact_id: string | null; recipient_lead_id: string | null; entity_type: string | null; entity_id: string | null }
+  let agentId: string | null = null
+  if (msg.recipient_contact_id) {
+    const c = await contactAgentInTenant(svc, actor.brokerageId, msg.recipient_contact_id)
+    if (!c.ok) return c
+    agentId = c.agentId
+  }
+  if (!agentId && msg.entity_id && (msg.entity_type === "listing" || msg.entity_type === "transaction")) {
+    const table = msg.entity_type === "listing" ? "listings" : "transactions"
+    const { data: e, error: eErr } = await svc.from(table).select("agent_id").eq("id", msg.entity_id).eq("brokerage_id", actor.brokerageId).maybeSingle()
+    if (eErr) return { ok: false, error: "The record this message is about could not be read — nothing was sent." }
+    if (!e) return { ok: false, error: "The record this message is about is not in your brokerage." }
+    agentId = (e as { agent_id: string | null }).agent_id ?? null
+  }
+  if (!agentId && !msg.recipient_contact_id && msg.recipient_lead_id) {
+    const { data: l, error: lErr } = await svc.from("leads").select("id").eq("id", msg.recipient_lead_id).eq("brokerage_id", actor.brokerageId).maybeSingle()
+    if (lErr) return { ok: false, error: "The recipient lead could not be read — nothing was sent." }
+    return l ? { ok: true } : { ok: false, error: "This message's recipient is not in your brokerage." }
+  }
+  return approverReaches(svc, actor, agentId, "client message")
+}
+
+/**
+ * WAVE 159 (lane 159A0b, candidate row listHeldSendPageAction + the held-send decision behind it). A held send is a message to
+ * ONE client; the office rule decides who may read or release it, exactly as for a client message. The hold names its contact in
+ * its envelope (detail.held_send.params.contactId); a hold that names none is decided only by a tenant-wide seat.
+ */
+async function heldSendReach(actor: Approver, holdId: string): Promise<Reach> {
+  const svc = createServiceClient()
+  const { data, error } = await svc.from("agent_action_ledger").select("id, detail")
+    .eq("id", holdId).eq("brokerage_id", actor.brokerageId).eq("action", "comms.decision.wait").maybeSingle()
+  if (error) return { ok: false, error: "The held message could not be read — nothing was sent. Try again in a moment." }
+  // Not a hold of THIS tenant: the kernel path below is pinned to the session tenant and refuses it itself ("not in your
+  // brokerage"), leaving the attempt's receipt in the CALLER's own books (test:wave156-m K pins that receipt). Nothing of
+  // another tenant is read, reserved or written on that path.
+  if (!data) return { ok: true }
+  const contactId = ((data as { detail?: any }).detail?.held_send?.params?.contactId as string | undefined) ?? null
+  let agentId: string | null = null
+  if (contactId) {
+    const c = await contactAgentInTenant(svc, actor.brokerageId, contactId)
+    if (!c.ok) return c
+    agentId = c.agentId
+  }
+  return approverReaches(svc, actor, agentId, "held message")
 }
 
 /**
@@ -58,9 +147,12 @@ async function recordClientMessageDecision(
 ): Promise<void> {
   try {
     const svc = createServiceClient()
-    const { data: m } = await svc.from("agent_client_messages")
+    // WAVE 159 (lane 159A0b): pinned to the approver's tenant — the ledger row is written only into the approver's own books.
+    let mq = svc.from("agent_client_messages")
       .select("brokerage_id, channel, body, recipient_contact_id")
-      .eq("id", actionId).maybeSingle()
+      .eq("id", actionId)
+    if (actor.brokerageId) mq = mq.eq("brokerage_id", actor.brokerageId)
+    const { data: m } = await mq.maybeSingle()
     if (!m) return
     let consent = { recipientWithdrawn: false, emailRevoked: false, smsRevoked: false }
     if ((m as any).recipient_contact_id) {
@@ -102,6 +194,8 @@ async function recordContentDecision(
     const { loadOneContentAction } = await import("@/lib/kernel/approval-sources")
     const action = await loadOneContentAction(queue as ContentQueue, actionId, svc)
     if (!action) return
+    // WAVE 159 (lane 159A0b): the ledger row goes only into the approver's OWN books (the item is read by id here).
+    if (action.brokerageId && action.brokerageId !== actor.brokerageId) return
     const text = extractProposalCopy(action.actionInput)
     if (!text) return
     const { recordEgressComplianceDecision } = await import("@/lib/kernel/compliance-ledger")
@@ -135,9 +229,12 @@ function heldSendRefusal(error: string | undefined): string {
  * or the approval lapsed, and the hold is then closed). Decline: declineHeldSend (a terminal decision). Both under ledgerSessionAction,
  * keyed on the hold, so a double click acts once. Module-private: the two exported doors above are the only entry points.
  */
-async function heldSendDecision(kind: "approve" | "decline", holdId: string, actor: { userId: string; brokerageId: string | null; role: string }, editedBody?: string) {
+async function heldSendDecision(kind: "approve" | "decline", holdId: string, actor: Approver, editedBody?: string) {
   if (!actor.brokerageId) return { ok: false, error: "Your account has no brokerage — nothing to approve." }
   const brokerageId = actor.brokerageId
+  // WAVE 159 (lane 159A0b): the office rule BEFORE the ledger reservation, the release or the decline.
+  const reach = await heldSendReach(actor, holdId)
+  if (!reach.ok) return { ok: false, error: reach.error }
   const svc = createServiceClient()
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const D = await import("@/lib/providers/dispatch")
@@ -315,19 +412,47 @@ export async function listHeldSendPageAction(input: { offset: number; limit?: nu
   const { resolveActionManager } = await import("@/lib/kernel/manager-registry")
   const q = await loadHeldSendQueue(createServiceClient(), actor.brokerageId, new Date(), { offset: Number(input?.offset) || 0, limit: Math.min(100, Number(input?.limit) || 50) })
   if (!q.ok) return { ok: false as const, error: "The held messages could not be read right now — nothing is hidden; try again." }
-  const items = q.items.map((a) => { const mgr = resolveActionManager("client_message", (a.actionInput?.agent_kind as string | null) ?? null); return { ...a, managerKey: mgr.key, managerLabel: mgr.label } })
-  return { ok: true as const, items, totals: q.totals }
+  // WAVE 159 (lane 159A0b, candidate row): the page holds only the held messages whose client's agent the approver reaches (the
+  // office rule — lib/auth/agent-work-oversight.ts resolveAgentWorkListScope, the list form of the single-record rule the
+  // decision asks). A tenant-wide seat sees every one; a hold that names no client only a tenant-wide seat. Fail closed.
+  const svc = createServiceClient()
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const ls = await resolveAgentWorkListScope(svc, { userId: actor.userId, brokerageId: actor.brokerageId, userType: actor.role })
+  if (!ls.ok) return { ok: false as const, error: "Your office assignment could not be read — nothing is hidden; try again." }
+  let visible = q.items
+  if (ls.scope.kind !== "tenant") {
+    const contactIds = [...new Set(q.items.map((a) => (a.actionInput?.recipient_contact_id as string | null | undefined) ?? null).filter((x): x is string => !!x))]
+    const agentOf = new Map<string, string | null>()
+    for (let i = 0; i < contactIds.length; i += 200) {
+      const { data, error } = await svc.from("contacts").select("id, agent_id").eq("brokerage_id", actor.brokerageId).in("id", contactIds.slice(i, i + 200))
+      if (error) return { ok: false as const, error: "The held messages' clients could not be read — nothing is hidden; try again." }
+      for (const c of (data ?? []) as Array<{ id: string; agent_id: string | null }>) agentOf.set(c.id, c.agent_id ?? null)
+    }
+    visible = q.items.filter((a) => {
+      const cid = (a.actionInput?.recipient_contact_id as string | null | undefined) ?? null
+      const agentId = cid ? agentOf.get(cid) ?? null : null
+      return !!agentId && agentWorkInListScope(ls.scope, { agentId })
+    })
+  }
+  const items = visible.map((a) => { const mgr = resolveActionManager("client_message", (a.actionInput?.agent_kind as string | null) ?? null); return { ...a, managerKey: mgr.key, managerLabel: mgr.label } })
+  const totals = ls.scope.kind === "tenant" ? q.totals : {
+    ...q.totals, listed: items.length, held: items.filter((i) => i.status === "held").length,
+    dueToExpire: items.filter((i) => i.status === "due_to_expire").length, expired: items.filter((i) => i.status === "expired").length,
+  }
+  return { ok: true as const, items, totals }
 }
 
 /** Confirm the action exists, is still proposed, and is in the approver's scope. */
 async function loadScopedAction(queue: AgentQueue, actionId: string, brokerageId: string | null, isSuperadmin: boolean) {
   const svc = createServiceClient()
-  const { data } = await svc.from(TABLE[queue])
+  const { data, error } = await svc.from(TABLE[queue])
     .select("id, brokerage_id, status")
     .eq("id", actionId)
     .maybeSingle()
+  if (error) return { error: "The action could not be read — try again in a moment." as const }
   if (!data) return { error: "Action not found" as const }
-  if (!isSuperadmin && brokerageId && data.brokerage_id !== brokerageId) return { error: "Action outside your brokerage" as const }
+  // WAVE 159 (lane 159A0b): a null tenant REFUSES (it skipped the check before — fail open).
+  if (!isSuperadmin && (!brokerageId || data.brokerage_id !== brokerageId)) return { error: "Action outside your brokerage" as const }
   if (data.status !== "proposed") return { error: `Action already ${data.status}` as const }
   return { ok: true as const }
 }
@@ -348,8 +473,10 @@ export async function approveAgentAction(params: { queue: Queue; actionId: strin
   // Newsletter + direct-mail + ad-creative + predictive-touch + transaction-task
   // all release through the content-approval registry.
   if (params.queue === "newsletter" || params.queue === "direct_mail" || params.queue === "ad_creative" || params.queue === "predictive_listing" || params.queue === "transaction_task" || params.queue === "transaction_smart_task" || params.queue === "agent_followup" || params.queue === "blog" || params.queue === "podcast") {
-    await recordContentDecision(params.queue, params.actionId, actor, "approved")
-    const res = await approveContentSource(params.queue, params.actionId, { userId: actor.userId, brokerageId: actor.brokerageId, isSuperadmin: actor.isSuperadmin })
+    // WAVE 159 (lane 159A0b, §7.1 item 8): the session seat rides as userType (the reach rule inside approveContentSource), and
+    // the compliance ledger records the decision only once the gate admitted it — never a refused attempt as "approved".
+    const res = await approveContentSource(params.queue, params.actionId, { userId: actor.userId, brokerageId: actor.brokerageId, isSuperadmin: actor.isSuperadmin, userType: actor.role })
+    if (res.ok) await recordContentDecision(params.queue, params.actionId, actor, "approved")
     revalidatePath("/dashboard/admin/command-center")
     return { ok: res.ok, status: res.status, error: res.error }
   }
@@ -357,8 +484,11 @@ export async function approveAgentAction(params: { queue: Queue; actionId: strin
   if (params.queue === "held_send") return heldSendDecision("approve", params.actionId, actor, params.editedBody)
   // Deal-critical managers' client messages: approving SENDS the seller/buyer update.
   if (params.queue === "client_message") {
+    // WAVE 159 (lane 159A0b, §7.1 item 1): tenant + office reach BEFORE the claim, the send and the ledger row.
+    const reach = await clientMessageReach(actor, params.actionId)
+    if (!reach.ok) return { ok: false, error: reach.error }
     const { approveClientMessage } = await import("@/lib/agents/agent-client-messages")
-    const res = await approveClientMessage(params.actionId, actor.userId, params.editedBody)
+    const res = await approveClientMessage(params.actionId, actor.userId, params.editedBody, undefined, undefined, { brokerageId: actor.brokerageId })
     await recordClientMessageDecision(params.actionId, actor, "approved", params.editedBody)
     revalidatePath("/dashboard/admin/command-center")
     return { ok: res.status === "sent", status: res.status, result: res.result }
@@ -389,16 +519,19 @@ export async function rejectAgentAction(params: { queue: Queue; actionId: string
     return { ok: !!res.success, status: "rejected" as const, error: res.error }
   }
   if (params.queue === "newsletter" || params.queue === "direct_mail" || params.queue === "ad_creative" || params.queue === "predictive_listing" || params.queue === "transaction_task" || params.queue === "transaction_smart_task" || params.queue === "agent_followup" || params.queue === "blog" || params.queue === "podcast") {
-    await recordContentDecision(params.queue, params.actionId, actor, "rejected")
-    const res = await rejectContentSource(params.queue, params.actionId, { userId: actor.userId, brokerageId: actor.brokerageId, isSuperadmin: actor.isSuperadmin })
+    const res = await rejectContentSource(params.queue, params.actionId, { userId: actor.userId, brokerageId: actor.brokerageId, isSuperadmin: actor.isSuperadmin, userType: actor.role })
+    if (res.ok) await recordContentDecision(params.queue, params.actionId, actor, "rejected")
     revalidatePath("/dashboard/admin/command-center")
     return { ok: res.ok, status: "rejected" as const, error: res.error }
   }
   if (params.queue === "held_send") return heldSendDecision("decline", params.actionId, actor)
   if (params.queue === "client_message") {
+    // WAVE 159 (lane 159A0b, §7.1 item 1): tenant + office reach BEFORE the ledger row and the reject.
+    const reach = await clientMessageReach(actor, params.actionId)
+    if (!reach.ok) return { ok: false, error: reach.error }
     await recordClientMessageDecision(params.actionId, actor, "rejected")
     const { rejectClientMessage } = await import("@/lib/agents/agent-client-messages")
-    const res = await rejectClientMessage(params.actionId, actor.userId)
+    const res = await rejectClientMessage(params.actionId, actor.userId, undefined, undefined, { brokerageId: actor.brokerageId })
     revalidatePath("/dashboard/admin/command-center")
     return { ok: res.ok, status: "rejected" as const }
   }

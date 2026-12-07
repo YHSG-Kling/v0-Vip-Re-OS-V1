@@ -33,8 +33,13 @@ async function gate(transactionId: string) {
     if (tcErr) return { ok: false as const, error: `coordinator_read_refused: ${tcErr.message}` }
     coordinatorUserId = (tc as { user_id?: string | null } | null)?.user_id ?? null
   }
-  const { mayAttestClosing } = await import("@/lib/commission/closing-verification")
-  if (!mayAttestClosing(s.actor, { agentIds: [t.agent_id, t.buyer_agent_id, t.seller_agent_id], coordinatorUserId })) return { ok: false as const, error: "forbidden" }
+  // WAVE 159 (159A1, row 80): the roster decides who may be asked, the deal desk which deals — this gate serves the READ of the
+  // five layers too, and another office's or team's agreed terms are a disclosure whether or not the write is gated.
+  const { mayAttestClosing, closingStaffReach } = await import("@/lib/commission/closing-verification")
+  const deal = { agentIds: [t.agent_id, t.buyer_agent_id, t.seller_agent_id], coordinatorUserId }
+  if (!mayAttestClosing(s.actor, deal)) return { ok: false as const, error: "forbidden" }
+  const reach = await closingStaffReach(s.actor, transactionId, deal)
+  if (!reach.ok) return { ok: false as const, error: reach.error }
   return { ok: true as const, actor: s.actor, db }
 }
 

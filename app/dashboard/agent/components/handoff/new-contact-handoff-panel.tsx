@@ -48,6 +48,19 @@
 // that a human has seen the handoff.
 
 import { useCallback, useEffect, useState, useTransition } from "react"
+import { plainLabel, CHANNEL_LABEL } from "@/app/components/layout/plain-label"
+
+// WAVE 159 (159K1, COPY-AUDIT): the contact type and how the contact was assigned, in words — never the stored key.
+const CONTACT_TYPE_LABEL: Record<string, string> = {
+  buyer: "Buyer", seller: "Seller", buyer_seller: "Buyer and seller", investor: "Investor", renter: "Renter", landlord: "Landlord",
+  past_client: "Past client", sphere: "Sphere", referral: "Referral", lead: "Lead", prospect: "Prospect", vendor: "Vendor", other: "Other",
+}
+const ASSIGNMENT_METHOD_LABEL: Record<string, string> = {
+  round_robin: "Round robin", manual: "Assigned by hand", auto: "Assigned automatically", automatic: "Assigned automatically",
+  rule: "By an assignment rule", rules: "By an assignment rule", assignment_rule: "By an assignment rule", geographic: "By area",
+  territory: "By territory", performance: "By performance", referral: "Referral", claimed: "Claimed", isa_handoff: "Handed off by the lead desk",
+  ai_isa_handoff: "Handed off by the AI ISA", conversion: "Converted from a lead",
+}
 import Link from "next/link"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -291,8 +304,8 @@ export function NewContactHandoffPanel() {
                       {h.contactName}
                     </Link>
                     {h.contactType && (
-                      <Badge variant="outline" className="text-xs capitalize">
-                        {h.contactType.replace(/_/g, " ")}
+                      <Badge variant="outline" className="text-xs">
+                        {plainLabel(CONTACT_TYPE_LABEL, h.contactType)}
                       </Badge>
                     )}
                   </div>
@@ -301,9 +314,9 @@ export function NewContactHandoffPanel() {
                     <span className="flex items-center gap-1">
                       <Handshake className="h-3 w-3" />
                       Assigned {formatWhen(h.assignedAt)}
-                      {h.assignmentMethod ? ` · ${h.assignmentMethod.replace(/_/g, " ")}` : ""}
+                      {h.assignmentMethod ? ` · ${plainLabel(ASSIGNMENT_METHOD_LABEL, h.assignmentMethod).toLowerCase()}` : ""}
                     </span>
-                    {h.preferredChannel && <span>Prefers {h.preferredChannel}</span>}
+                    {h.preferredChannel && <span>Prefers {plainLabel(CHANNEL_LABEL, h.preferredChannel).toLowerCase()}</span>}
                   </div>
 
                   {/* The welcome claim — whatever the ledger actually says. */}

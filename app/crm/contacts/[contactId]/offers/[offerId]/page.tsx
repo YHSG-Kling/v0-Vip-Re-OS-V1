@@ -57,9 +57,20 @@ export default async function OfferDetailPage({ params }: PageProps) {
     redirect(`/crm/contacts/${contactId}/offers`)
   }
 
-  const isOwner  = offer.agent_id === user.id
-  const isBroker = isAdminOrBroker({ user_type: agentProfile.user_type ?? "" }) &&
-    agentProfile.brokerage_id === offer.brokerage_id
+  // Wave 159 lane A2. ACCESS DEFECT FIXED (CLAUDE.md §3, agents.id and users.id are DISJOINT): this compared offers.agent_id
+  // (an agents.id) to user.id (a users.id), so the offer's own agent was always refused and only the roster got in. The
+  // caller's agents.id is resolved INSIDE the offer's tenant first. And a roster seat in the same tenant is not reach over THIS
+  // offer: the ONE oversight rule over the offer's agent (lib/auth/agent-work-oversight.ts — office-aware) decides.
+  const inTenant = !!agentProfile.brokerage_id && agentProfile.brokerage_id === offer.brokerage_id
+  const { resolveAgentIdInBrokerage } = await import("@/lib/kernel/agent-identity")
+  const callerAgentId = inTenant ? await resolveAgentIdInBrokerage(supabase as any, user.id, offer.brokerage_id as string) : null
+  const isOwner  = !!callerAgentId && offer.agent_id === callerAgentId
+  let isBroker = !isOwner && inTenant && isAdminOrBroker({ user_type: agentProfile.user_type ?? "" })
+  if (isBroker) {
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOverseesAgentWork(supabase, { userId: user.id, brokerageId: offer.brokerage_id as string, userType: agentProfile.user_type as string | null }, { agentId: (offer.agent_id as string | null) ?? null }, "offer")
+    isBroker = reach.ok
+  }
 
   if (!isOwner && !isBroker) {
     redirect(`/crm/contacts/${contactId}/offers`)

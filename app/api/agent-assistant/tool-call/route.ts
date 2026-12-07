@@ -11,9 +11,10 @@
  *
  * Attribution: ElevenLabs forwards the conversation_id with every call. We
  *   look it up against agent_assistant_sessions to find the user, brokerage,
- *   and agent. If it's the first call for this conversation, we stamp the
- *   conversation_id onto the session row that was created at /session time
- *   (matched by the user's most-recent open session).
+ *   and agent — EXACTLY ONE open row bound to that id, or the call is refused.
+ *   The id is bound by the session's own signed-in owner (PATCH
+ *   /api/agent-assistant/session, called from the overlay's onConnect); this
+ *   route never guesses an owner (wave 159, lane 159A3).
  *
  * Audit: every call (success or failure) is logged to
  *   agent_assistant_tool_calls so brokers can audit "what did the AI do?".
@@ -36,9 +37,10 @@ import { type NextRequest, NextResponse } from "next/server"
 import { createHash, timingSafeEqual } from "node:crypto"
 import { createServiceClient } from "@/lib/supabase/service"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
-import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
+import { isPlatformStaffIdentity } from "@/lib/auth/resolve-user-role"
 import { CONTACT_STATUSES, canonicalContactStatus } from "@/lib/contact-promotion/qualification"
 import type { ComplianceGate } from "@/lib/voice/tool-registry"
+import type { AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
 
 export const runtime = "nodejs"
 
@@ -52,12 +54,8 @@ interface ToolCallBody {
   args?: Record<string, unknown>
 }
 
-/** How far back the unattributed-session fallback may reach. The session row is
- *  created inside the same click that starts the Conv-AI conversation, so the
- *  first tool call follows it by seconds; this is generous enough for a slow
- *  provider handshake and short enough that a session left open by a crashed
- *  tab is never mistaken for the live one. */
-const SESSION_ATTRIBUTION_WINDOW_MS = 15 * 60 * 1000
+// TOMBSTONE (wave 159, lane 159A3): SESSION_ATTRIBUTION_WINDOW_MS bounded the age of the recency fallback removed below.
+// SURVIVOR: the bound conversation id (app/api/agent-assistant/session/route.ts PATCH, `conversationId`).
 
 type SessionRow = {
   id: string
@@ -94,57 +92,40 @@ export async function POST(request: NextRequest) {
   const supabase = createServiceClient()
 
   // ── Resolve session ────────────────────────────────────────────────────
-  // The /session route created a row but didn't yet know the conversation_id.
-  // First tool call: match by (user pending session) → stamp conv_id.
-  // Subsequent calls: match by conversation_id directly.
-  let session: SessionRow | null = null
-  if (conversationId) {
-    const { data } = await supabase
-      .from("agent_assistant_sessions")
-      .select("id, brokerage_id, agent_id, user_id, conversation_id, tool_call_count")
-      .eq("conversation_id", conversationId)
-      .is("ended_at", null)
-      .maybeSingle()
-    session = (data as SessionRow | null) ?? null
-  }
-
-  if (!session && conversationId) {
-    // First call: pick the most-recent unattributed open session whose user
-    // is the most likely owner. ElevenLabs doesn't pass our session id, so we
-    // attribute by recency (sessions are created seconds before the first
-    // tool call). This is best-effort — a defensive secondary match would
-    // tie the conversation to the user via cookie/jwt if we had one, but the
-    // webhook is unauthenticated by design.
-    // AGE BOUND. `ended_at` now has a writer (the overlay PATCHes
-    // /api/agent-assistant/session on teardown), but a crashed tab or a killed
-    // browser still leaves a row open, and "the most recent open session" with
-    // no user predicate is the whole attribution here. A session older than the
-    // window below cannot be the one whose first tool call is arriving now —
-    // sessions are created SECONDS before it — so an abandoned row is no longer
-    // a candidate owner for somebody else's conversation. Better to fail to
-    // attribute (the caller is told to re-open the assistant) than to attribute
-    // to the wrong staff user.
-    const attributionFloor = new Date(Date.now() - SESSION_ATTRIBUTION_WINDOW_MS).toISOString()
-    const { data: pending } = await supabase
-      .from("agent_assistant_sessions")
-      .select("id, brokerage_id, agent_id, user_id, conversation_id, tool_call_count")
-      .is("conversation_id", null)
-      .is("ended_at", null)
-      .gte("started_at", attributionFloor)
-      .order("started_at", { ascending: false })
-      .limit(1)
-      .maybeSingle()
-    if (pending) {
-      await sentinelWrite(supabase, supabase
-        .from("agent_assistant_sessions")
-        .update({ conversation_id: conversationId })
-        .eq("id", pending.id), { table: "agent_assistant_sessions", flow: "agent_assistant_sessions_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
-      session = pending as SessionRow
-    }
-  }
-
-  if (!session) {
+  // WAVE 159 (lane 159A3, audit §7.1 item 12 — the possibly cross-tenant by-id read). Attribution is EXACTLY ONE open
+  // agent_assistant_sessions row whose conversation_id is the one this call carries. The id was bound to the row by the
+  // row's own signed-in owner (app/api/agent-assistant/session/route.ts PATCH, from the overlay's onConnect), so the user,
+  // the tenant and the agent below all come from that owner's authenticated session — never from this webhook's body.
+  // FAIL CLOSED: a refused read, no row, two rows (a conversation id is never shared — two holders is ambiguity, not a
+  // choice), or an ended row is a refusal.
+  // TOMBSTONE (wave 159, lane 159A3): a miss here used to fall back to "the most recent unattributed open session" — a
+  // read with NO tenant and NO user predicate, `.is("conversation_id", null).is("ended_at", null).gte("started_at", <15
+  // minutes ago>).order("started_at").limit(1)` — and STAMPED the caller's conversation id onto whatever it found. Two
+  // people opening the assistant inside the window raced: the first tool call of brokerage B's conversation could take
+  // brokerage A's session, and every later call then ran as A's user, on A's tenant, against whatever contact the model
+  // named (a follow-up proposed and sent under the wrong identity). SURVIVOR: the authenticated bind —
+  // app/api/agent-assistant/session/route.ts PATCH `{ sessionId, conversationId }`, called from
+  // app/components/features/agent-assistant/voice-assistant-overlay.tsx onConnect. A call that arrives before the bind
+  // lands is refused with "re-open the assistant", never attributed by guess.
+  if (!conversationId || typeof conversationId !== "string") {
     return jsonToolError("Session not found — try ending and re-opening the assistant.")
+  }
+  const { data: sessionRows, error: sessionErr } = await supabase
+    .from("agent_assistant_sessions")
+    .select("id, brokerage_id, agent_id, user_id, conversation_id, tool_call_count, ended_at")
+    .eq("conversation_id", conversationId)
+    .limit(2)
+  if (sessionErr) {
+    return jsonToolError("I couldn't read your assistant session, so I won't act — try again in a moment.")
+  }
+  const sessionCandidates = (sessionRows ?? []) as Array<SessionRow & { ended_at: string | null }>
+  if (sessionCandidates.length !== 1 || sessionCandidates[0].ended_at || !sessionCandidates[0].brokerage_id || !sessionCandidates[0].user_id) {
+    return jsonToolError("Session not found — try ending and re-opening the assistant.")
+  }
+  const bound = sessionCandidates[0]
+  const session: SessionRow = {
+    id: bound.id, brokerage_id: bound.brokerage_id, agent_id: bound.agent_id ?? null, user_id: bound.user_id,
+    conversation_id: bound.conversation_id, tool_call_count: bound.tool_call_count ?? 0,
   }
 
   // ── GATE FIRST (CLAUDE.md §4) — registry → authority → declared gates → dispatch ──
@@ -192,11 +173,19 @@ export async function POST(request: NextRequest) {
       held_for_spoken_confirm: HELD_FOR_SPOKEN_CONFIRM.has(toolName),
     }
     const { data: sessionUser, error: sessionUserErr } = await supabase
-      .from("users").select("user_type").eq("id", session.user_id).maybeSingle()
-    const sessionUserType = (sessionUser as { user_type?: string | null } | null)?.user_type ?? null
+      .from("users").select("user_type, platform_role, brokerage_id").eq("id", session.user_id).maybeSingle()
+    const sessionUserRow = sessionUser as { user_type?: string | null; platform_role?: string | null; brokerage_id?: string | null } | null
+    const sessionUserType = sessionUserRow?.user_type ?? null
     if (sessionUserErr || !sessionUserType) {
       return denyToolCall(supabase, session, toolName, params, instruction, start, "role_unreadable",
         "I couldn't verify your role for that action — try re-opening the assistant.")
+    }
+    // WAVE 159 (lane 159A3): the speaker must STILL sit in the session's tenant. A session opened before a seat moved to
+    // another brokerage must not keep acting on the old one (an impersonation grant opens the session AS the account, whose
+    // users row is in the tenant; platform staff are read from platform_role, never user_type — CLAUDE.md §4).
+    if (sessionUserRow?.brokerage_id !== session.brokerage_id && !isPlatformStaffIdentity(sessionUserType, sessionUserRow?.platform_role ?? null)) {
+      return denyToolCall(supabase, session, toolName, params, instruction, start, "role_unreadable",
+        "Your account is no longer in the brokerage this assistant session was opened for — close it and open a new one.")
     }
     if (!authorityAllows(toolName, sessionUserType)) {
       return denyToolCall(supabase, session, toolName, params, instruction, start, "authority",
@@ -204,6 +193,14 @@ export async function POST(request: NextRequest) {
     }
     const preflight = await preflightDeclaredGates(gatesFor(toolName), params, session, supabase)
     if (!preflight.ok) return denyToolCall(supabase, session, toolName, params, instruction, start, "declared_gate", preflight.error)
+    // WAVE 159 (lane 159A3): SUBJECT REACH — the tenant pin above says the row is in the brokerage; this says the SPEAKER may
+    // work it. Every record id the model named is resolved to its owning agent and asked of the one reach rule
+    // (lib/auth/agent-work-oversight.ts assertOverseesAgentWork) BEFORE anything is read for the model, held, or written.
+    // A vendor tool is judged by its own assigned_party gate above (a vendor has no agent's reach to ask for).
+    if (tool.authority !== "vendor") {
+      const reach = await preflightSubjectReach(params, session, sessionUserType, supabase)
+      if (!reach.ok) return denyToolCall(supabase, session, toolName, params, instruction, start, "subject_reach", reach.error)
+    }
     const held = await governSpokenConfirm(supabase, session, toolName, params, new Date(start))
     if (held.decision === "deny") return denyToolCall(supabase, session, toolName, params, instruction, start, "hold", held.reason)
     dispatchParams = held.params
@@ -1602,23 +1599,32 @@ async function lookupContact(
 
   const phoneDigits = query.replace(/\D/g, "")
   const isPhone = phoneDigits.length >= 7
+  // A spoken query is filter text, never filter syntax: the PostgREST separators are dropped before interpolation.
+  const term = query.replace(/[%,()*\\]/g, " ").trim()
+  if (!isPhone && term.length < 2) return { matches: [] }
 
-  let q = supabase
+  // WAVE 159 (lane 159A3): the search is the speaker's REACH, not the tenant — a plain agent's "find Maria" searched every
+  // contact of the brokerage (names, emails, phones of other agents' clients). SURVIVOR: the one list scope
+  // (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope + applyAgentWorkListScope on contacts.agent_id).
+  const scoped = await speakerListScope(session, supabase)
+  if (!scoped.ok) return { error: scoped.error, matches: [], spoken_summary: scoped.error }
+  const { applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  let q = applyAgentWorkListScope(supabase
     .from("contacts")
-    .select("id, first_name, last_name, email, phone, contact_type, last_contacted_at")
-    .eq("brokerage_id", session.brokerage_id)
+    .select("id, first_name, last_name, email, phone, contact_type, last_contacted_at"), scoped.scope, { agent: "agent_id" })
     .limit(5)
 
   if (isPhone) {
     q = q.ilike("phone", `%${phoneDigits.slice(-7)}%`)
-  } else if (query.includes("@")) {
-    q = q.ilike("email", `%${query}%`)
+  } else if (term.includes("@")) {
+    q = q.ilike("email", `%${term}%`)
   } else {
     // Name search across first + last
-    q = q.or(`first_name.ilike.%${query}%,last_name.ilike.%${query}%`)
+    q = q.or(`first_name.ilike.%${term}%,last_name.ilike.%${term}%`)
   }
 
-  const { data } = await q
+  const { data, error } = await q
+  if (error) return { error: "I couldn't search your contacts right now.", matches: [], spoken_summary: "I couldn't search your contacts right now — try again in a moment." }
   return {
     matches: (data ?? []).map((c: any) => ({
       contact_id: c.id,
@@ -1991,15 +1997,21 @@ async function getRecentMessages(
   session: SessionRow,
   supabase: ReturnType<typeof createServiceClient>,
 ) {
-  let q = supabase
+  // WAVE 159 (lane 159A3): a staff-lane session (no agents row) read the newest portal messages of the WHOLE tenant — an
+  // office broker another office's clients, an ISA every agent's conversations. The list is now the speaker's reach
+  // (resolveAgentWorkListScope on client_portal_messages.agent_id); a named contact was already proven at the boundary.
+  const scoped = await speakerListScope(session, supabase)
+  if (!scoped.ok) return { error: scoped.error, messages: [], spoken_summary: scoped.error }
+  const { applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  let q = applyAgentWorkListScope(supabase
     .from("client_portal_messages")
-    .select("id, contact_id, direction, body, channel, read, created_at")
-    .eq("brokerage_id", session.brokerage_id)
+    .select("id, contact_id, direction, body, channel, read, created_at"), scoped.scope, { agent: "agent_id" })
     .order("created_at", { ascending: false })
     .limit(10)
   if (contactId) q = q.eq("contact_id", contactId)
   if (session.agent_id) q = q.eq("agent_id", session.agent_id)
-  const { data } = await q
+  const { data, error } = await q
+  if (error) return { error: "I couldn't read your recent messages right now.", messages: [], spoken_summary: "I couldn't read your recent messages right now — try again in a moment." }
   return {
     messages: (data ?? []).map((m: any) => ({
       contact_id: m.contact_id,
@@ -2775,34 +2787,68 @@ async function whosSlipping(
   session: SessionRow,
   supabase: ReturnType<typeof createServiceClient>,
 ) {
+  // WAVE 159 (lane 159A3): a session with no agents row (a principal on the staff lane, an ISA) got the TENANT's work-first
+  // queue — every agent's slipping clients by name — and a multi-office broker every office's. The queue is now filtered by
+  // the speaker's reach before a single name is resolved: contacts by the one list scope (contacts.agent_id), leads only
+  // for a seat the lead desk admits (lib/auth/lead-visibility.ts — agents see contacts only, CLAUDE.md §5), and the tenant's
+  // planned-send counts only for a tenant-wide seat. Every read's error is read (fail closed).
+  const scoped = await speakerListScope(session, supabase)
+  if (!scoped.ok) return { error: scoped.error, spoken_summary: scoped.error }
   const { getSteerMyDay } = await import("@/lib/intelligence/steer-my-day-runner")
-  const steer = await getSteerMyDay(supabase, session.brokerage_id, {
+  const wide = await getSteerMyDay(supabase, session.brokerage_id, {
     agentId: session.agent_id ?? undefined,
-    topN: 3,
+    topN: 50,
   })
 
-  // Resolve display names for the work-first ids (contacts + leads).
+  // Resolve display names for the work-first ids (contacts + leads) — INSIDE the speaker's reach; an id the scoped read
+  // does not return is dropped from the queue, never named.
   const names: Record<string, string> = {}
-  const contactIds = steer.workFirst.filter((w) => w.kind === "contact").map((w) => w.id)
-  const leadIds = steer.workFirst.filter((w) => w.kind === "lead").map((w) => w.id)
+  const keep = new Set<string>()
+  const contactIds = wide.workFirst.filter((w) => w.kind === "contact").map((w) => w.id)
+  const leadIds = wide.workFirst.filter((w) => w.kind === "lead").map((w) => w.id)
+  const { applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
   if (contactIds.length > 0) {
-    const { data } = await supabase
-      .from("contacts").select("id, first_name, last_name")
-      .in("id", contactIds).eq("brokerage_id", session.brokerage_id)
+    const { data, error } = await applyAgentWorkListScope(supabase
+      .from("contacts").select("id, first_name, last_name"), scoped.scope, { agent: "agent_id" })
+      .in("id", contactIds)
+    if (error) return { error: "I couldn't read your clients right now.", spoken_summary: "I couldn't read your clients right now — try again in a moment." }
     for (const c of (data ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null }>) {
+      keep.add(c.id)
       const n = `${c.first_name ?? ""} ${c.last_name ?? ""}`.trim()
       if (n) names[c.id] = n
     }
   }
   if (leadIds.length > 0) {
-    const { data } = await supabase
-      .from("leads").select("id, first_name, last_name")
-      .in("id", leadIds).eq("brokerage_id", session.brokerage_id)
-    for (const l of (data ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null }>) {
-      const n = `${l.first_name ?? ""} ${l.last_name ?? ""}`.trim()
-      if (n) names[l.id] = n
+    const { data: seat, error: seatErr } = await supabase.from("users").select("user_type, platform_role").eq("id", session.user_id).maybeSingle()
+    if (seatErr) return { error: "I couldn't verify your role right now.", spoken_summary: "I couldn't verify your role right now — try again in a moment." }
+    const { resolveLeadVisibility, applyLeadRowScope } = await import("@/lib/auth/lead-visibility")
+    const lv = await resolveLeadVisibility(supabase as never, {
+      userId: session.user_id, brokerageId: session.brokerage_id,
+      userType: (seat as { user_type?: string | null } | null)?.user_type ?? null,
+      platformRole: (seat as { platform_role?: string | null } | null)?.platform_role ?? null,
+    })
+    if (lv.allowed) {
+      const { data, error } = await applyLeadRowScope(supabase
+        .from("leads").select("id, first_name, last_name").eq("brokerage_id", session.brokerage_id), lv.scope)
+        .in("id", leadIds)
+      if (error) return { error: "I couldn't read the lead desk right now.", spoken_summary: "I couldn't read the lead desk right now — try again in a moment." }
+      for (const l of (data ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null }>) {
+        keep.add(l.id)
+        const n = `${l.first_name ?? ""} ${l.last_name ?? ""}`.trim()
+        if (n) names[l.id] = n
+      }
+    } else if (lv.status === "unresolved") {
+      return { error: "I couldn't verify the lead desk right now.", spoken_summary: "I couldn't verify the lead desk right now — try again in a moment." }
     }
   }
+  const kept = wide.workFirst.filter((w) => keep.has(w.id))
+  const { assembleSteerMyDay } = await import("@/lib/intelligence/steer-my-day")
+  const steer = assembleSteerMyDay({
+    healthRanked: kept.filter((w) => w.kind === "contact").map((w) => ({ contactId: w.id, score: w.score, band: w.band, priority: w.priority, drivers: w.drivers })),
+    leadRanked: kept.filter((w) => w.kind === "lead").map((w) => ({ leadId: w.id, score: w.score, band: w.band, priority: w.priority, drivers: w.drivers })),
+    plannedDay: scoped.scope.kind === "tenant" ? { ...wide.planned, touches: [] } as never : { total: 0, willSend: 0, blocked: 0, touches: [] } as never,
+    topN: 3,
+  })
 
   const { spokenSteerDay } = await import("@/lib/voice/voice-report-format")
   return {
@@ -2836,13 +2882,18 @@ async function explainTouches(
     if (!c) return { error: "Contact not found in your brokerage" }
     contactName = `${(c as any).first_name ?? ""} ${(c as any).last_name ?? ""}`.trim() || null
   } else {
-    const q = String(params.person_query ?? params.query ?? "").trim()
+    const q = String(params.person_query ?? params.query ?? "").replace(/[%,()*\\]/g, " ").trim()
     if (q.length < 2) return { error: "contact_id or person_query required", spoken_summary: "Whose touches should I explain? Give me the name." }
-    const { data } = await supabase
-      .from("contacts").select("id, first_name, last_name")
-      .eq("brokerage_id", session.brokerage_id)
+    // WAVE 159 (lane 159A3): the name is matched inside the speaker's REACH (resolveAgentWorkListScope on contacts.agent_id),
+    // not the tenant — "explain the touches on Garcia" read another agent's client's send/skip trail by name.
+    const scoped = await speakerListScope(session, supabase)
+    if (!scoped.ok) return { error: scoped.error, spoken_summary: scoped.error }
+    const { applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+    const { data, error } = await applyAgentWorkListScope(supabase
+      .from("contacts").select("id, first_name, last_name"), scoped.scope, { agent: "agent_id" })
       .or(`first_name.ilike.%${q}%,last_name.ilike.%${q}%`)
       .limit(5)
+    if (error) return { error: "I couldn't search your contacts right now.", spoken_summary: "I couldn't search your contacts right now — try again in a moment." }
     const rows = (data ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null }>
     if (rows.length === 0) return { error: `No contact matching "${q}"`, spoken_summary: `I don't see a contact matching "${q}".` }
     if (rows.length > 1) return { error: "ambiguous", spoken_summary: `There are ${rows.length} contacts matching "${q}" — give me the full name.` }
@@ -3116,9 +3167,17 @@ function secretMatches(expected: string, provided: string): boolean {
  * Ownership gate for NAR-regulated artifacts.
  *
  * A buyer/seller (a CRM contact) cannot stage or send offers, BBAs, or listing
- * agreements themselves — only the agent assigned to that contact can. Brokers,
- * broker_admins, admins, superadmins, and team_leads can act on behalf of any
- * agent in their brokerage (override authority).
+ * agreements themselves — only the agent assigned to that contact can, or a seat
+ * that OVERSEES that agent's work (their team lead, their office's broker, the
+ * tenant owner, the compliance officer).
+ *
+ * WAVE 159 (lane 159A3): this admitted `isAdminOrBroker(user_type)` — the roster
+ * as a list of seat NAMES, not a reach — so a team lead staged forms for another
+ * team's buyer and an office broker for another office's seller, by contact id.
+ * SURVIVOR: lib/auth/agent-work-oversight.ts assertOverseesAgentWork with the
+ * contact's agents id (own work via agents.user_id; team lead → led teams; office
+ * admin → their office scope; compliance → tenant), the same rule the boundary's
+ * subject-reach preflight asks. A refused read refuses (fail closed).
  *
  * Returns `{ ok: true }` when the session's actor is allowed to act on this
  * contact's NAR artifacts, or a structured error suitable for returning
@@ -3136,22 +3195,135 @@ async function requireContactOwnership(
     }
   }
 
-  // Resolve the acting user's user_type to allow override roles
-  const { data: actingUser } = await supabase
+  // The acting seat — read the error (§3): a seat that cannot be read cannot be gated.
+  const { data: actingUser, error: actingErr } = await supabase
     .from("users")
     .select("user_type")
     .eq("id", session.user_id)
     .maybeSingle()
-  const userType = (actingUser?.user_type ?? "") as string
-
-if (isAdminOrBroker({ user_type: userType })) return { ok: true }
-
-  // Plain agents may only act on their own contacts (session.agent_id is
-  // the agents.id row; contact.agent_id FKs agents.id).
-  if (session.agent_id && session.agent_id === contact.agent_id) return { ok: true }
+  if (actingErr || !actingUser?.user_type) {
+    return {
+      error: "Your role could not be verified, so no form was staged or sent.",
+      spoken_summary: "I couldn't verify your role, so I won't stage or send that — try again in a moment.",
+    }
+  }
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertOverseesAgentWork(
+    supabase as never,
+    { userId: session.user_id, brokerageId: session.brokerage_id, userType: String(actingUser.user_type) },
+    { agentId: contact.agent_id },
+    "contact",
+  )
+  if (reach.ok) return { ok: true }
 
   return {
-    error: "Only the contact's assigned agent can stage or send forms for them.",
-    spoken_summary: `${contact.first_name ?? "This contact"} is assigned to a different agent — only their assigned agent can stage or send forms for them.`,
+    error: reach.error,
+    spoken_summary: `${contact.first_name ?? "This contact"} is outside the agents you work for — only their assigned agent, or someone who oversees that agent, can stage or send forms for them.`,
   }
+}
+
+// ─── Subject reach — every record id the model named, asked of the ONE reach rule ─────────────────────────────────────
+// WAVE 159 (lane 159A3, audit §7.1 item 12). The declared entity_owner gate pins a named contact / listing to the session's
+// TENANT; nothing asked whether the SPEAKER may work it. A plain agent's spoken "pull up the Garcias and send them the
+// portal note" reached any contact of the brokerage by id (get_contact_details, log_activity, send_portal_message,
+// update_contact_status, get_buyer_financials, …), and a team lead another team's. Each id below is read INSIDE the session
+// tenant, resolved to its owning agent (agents.id), and judged by lib/auth/agent-work-oversight.ts assertOverseesAgentWork —
+// never by user_type alone, never a second resolver. A deal-linked document is judged by the deal desk's own reach
+// (lib/auth/deal-work-ownership.ts loadDealWorkAccess, read capability). FAIL CLOSED: a refused read refuses; an id that
+// does not resolve in the tenant refuses. `agent_id` / `brokerage_id` / `user_id` params are NEVER subjects — the tenant
+// and the speaker come from the bound session.
+
+type ReachPreflight = { ok: true } | { ok: false; error: string }
+
+/** WAVE 159 (lane 159A3): the session speaker's LIST scope — lib/auth/agent-work-oversight.ts resolveAgentWorkListScope, the
+ *  one answer to "which agents' records may a list include" (own work, led teams, the office scope, the tenant). The seat is
+ *  read fresh from users (the session row carries no role); FAIL CLOSED — a refused read is a refusal in words. */
+async function speakerListScope(
+  session: SessionRow,
+  supabase: ReturnType<typeof createServiceClient>,
+): Promise<{ ok: true; scope: AgentWorkListScope } | { ok: false; error: string }> {
+  const { data, error } = await supabase.from("users").select("user_type").eq("id", session.user_id).maybeSingle()
+  const userType = (data as { user_type?: string | null } | null)?.user_type ?? null
+  if (error || !userType) return { ok: false, error: "I couldn't verify your role, so I won't read that list." }
+  const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const res = await resolveAgentWorkListScope(supabase as never, { userId: session.user_id, brokerageId: session.brokerage_id, userType })
+  return res.ok ? res : { ok: false, error: "I couldn't confirm which records you work on, so I won't read that list." }
+}
+
+/** The param names that carry a CONTACT id (contacts.id) — the names the Conv-AI tool schemas and the handlers use. */
+const REACH_CONTACT_PARAMS = ["contact_id", "buyer_id", "seller_contact_id"] as const
+const REACH_LISTING_PARAMS = ["listing_id", "listingId"] as const
+const REACH_DOCUMENT_PARAMS = ["document_id", "offer_document_id"] as const
+
+async function preflightSubjectReach(
+  params: Record<string, unknown>,
+  session: SessionRow,
+  userType: string,
+  supabase: ReturnType<typeof createServiceClient>,
+): Promise<ReachPreflight> {
+  const idOf = (key: string): string => {
+    const v = params[key]
+    return typeof v === "string" ? v.trim() : typeof v === "number" ? String(v) : ""
+  }
+  const named = (keys: readonly string[]) => [...new Set(keys.map(idOf).filter(Boolean))]
+  const contactIds = named(REACH_CONTACT_PARAMS)
+  const listingIds = named(REACH_LISTING_PARAMS)
+  const documentIds = named(REACH_DOCUMENT_PARAMS)
+  const offerId = idOf("offer_id"), bbaId = idOf("bba_id"), toAgentId = idOf("to_agent_id")
+  if (!contactIds.length && !listingIds.length && !documentIds.length && !offerId && !bbaId && !toAgentId) return { ok: true }
+
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const viewer = { userId: session.user_id, brokerageId: session.brokerage_id, userType }
+  const oversees = async (agentId: string | null, what: string): Promise<ReachPreflight> => {
+    const r = await assertOverseesAgentWork(supabase as never, viewer, { agentId }, what)
+    return r.ok ? { ok: true } : { ok: false, error: r.error }
+  }
+  const blind = (what: string): ReachPreflight => ({ ok: false, error: `I couldn't verify you can work with that ${what}, so I won't continue.` })
+  const outside = (what: string): ReachPreflight => ({ ok: false, error: `That ${what} isn't in your brokerage.` })
+
+  const contactReach = async (contactId: string): Promise<ReachPreflight> => {
+    const { data, error } = await supabase.from("contacts").select("id, agent_id").eq("id", contactId).eq("brokerage_id", session.brokerage_id).maybeSingle()
+    if (error) return blind("contact")
+    if (!data) return outside("contact")
+    return oversees((data as { agent_id?: string | null }).agent_id ?? null, "contact")
+  }
+  const listingReach = async (listingId: string): Promise<ReachPreflight> => {
+    const { data, error } = await supabase.from("listings").select("id, agent_id").eq("id", listingId).eq("brokerage_id", session.brokerage_id).maybeSingle()
+    if (error) return blind("listing")
+    if (!data) return outside("listing")
+    return oversees((data as { agent_id?: string | null }).agent_id ?? null, "listing")
+  }
+
+  for (const id of contactIds) { const r = await contactReach(id); if (!r.ok) return r }
+  for (const id of listingIds) { const r = await listingReach(id); if (!r.ok) return r }
+  for (const id of documentIds) {
+    const { data, error } = await supabase.from("documents").select("id, contact_id, listing_id, transaction_id").eq("id", id).eq("brokerage_id", session.brokerage_id).maybeSingle()
+    if (error) return blind("document")
+    if (!data) return outside("document")
+    const doc = data as { contact_id?: string | null; listing_id?: string | null; transaction_id?: string | null }
+    let r: ReachPreflight
+    if (doc.contact_id) r = await contactReach(doc.contact_id)
+    else if (doc.listing_id) r = await listingReach(doc.listing_id)
+    else if (doc.transaction_id) {
+      const { loadDealWorkAccess } = await import("@/lib/auth/deal-work-ownership")
+      const deal = await loadDealWorkAccess(supabase as never, { userId: session.user_id, brokerageId: session.brokerage_id, userType, transactionId: doc.transaction_id })
+      r = deal.ok && deal.access.capabilities.read ? { ok: true } : { ok: false, error: deal.ok ? "That document belongs to a deal you don't work on." : "I couldn't verify you work on that document's deal, so I won't continue." }
+    } else r = await oversees(null, "document")
+    if (!r.ok) return r
+  }
+  if (offerId) {
+    const { data, error } = await supabase.from("offers").select("id, agent_id").eq("id", offerId).eq("brokerage_id", session.brokerage_id).maybeSingle()
+    if (error) return blind("offer")
+    if (!data) return outside("offer")
+    const r = await oversees((data as { agent_id?: string | null }).agent_id ?? null, "offer"); if (!r.ok) return r
+  }
+  if (bbaId) {
+    const { data, error } = await supabase.from("buyer_broker_agreements").select("id, agent_id").eq("id", bbaId).eq("brokerage_id", session.brokerage_id).maybeSingle()
+    if (error) return blind("buyer agreement")
+    if (!data) return outside("buyer agreement")
+    const r = await oversees((data as { agent_id?: string | null }).agent_id ?? null, "buyer agreement"); if (!r.ok) return r
+  }
+  // A reassignment's TARGET agent: the agents.id form refuses an id outside the session tenant (ownerOutsideTenant).
+  if (toAgentId) { const r = await oversees(toAgentId, "agent's book"); if (!r.ok) return r }
+  return { ok: true }
 }

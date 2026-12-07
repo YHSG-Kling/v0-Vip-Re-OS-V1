@@ -9,7 +9,9 @@ import { KernelEvent } from '@/lib/kernel/events'
 // scanner-controlled input it ever sees is the slug this route already resolved a row by.
 // WAVE 152 (lane 152C): the ONE lifecycle classifier + the ONE unavailable-code wording (pure), and the scan's permitted
 // context (coarse device, referring host, a per-code-per-day visitor key — never the raw IP or browser string).
-import { resolveQrScanDestination, qrLifecycleState, qrUnavailableNotice, isAbsentColumnRefusal, type QrMintContext } from '@/lib/marketing/qr-contract'
+import { resolveQrScanDestination, qrLifecycleState, qrUnavailableNotice, isAbsentColumnRefusal, qrScanIdentityConfidence, type QrMintContext } from '@/lib/marketing/qr-contract'
+// WAVE 159 (lane 159E1): the visitor's own website choices — the SAME pure decision the banner makes in the browser.
+import { siteChoicesFromCookieHeader, siteTrackingChoices } from '@/lib/kernel/compliance/consent-component'
 import { classifyScanForCode, loadQrTenantHosts } from '@/lib/marketing/qr-governance'
 import { qrScanEvidence } from '@/lib/marketing/tracked-qr'
 import { createHash } from 'node:crypto'
@@ -134,10 +136,19 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     // A scan is not an identity (eval PRIV-005): with no `g`, or a grant that is forged, expired, for another code or
     // another tenant, the scan stays ANONYMOUS. A valid grant names a Contact or Lead the tenant itself addressed this
     // piece to; the person must still be a row of the CODE's tenant (read here, never trusted from the grant alone).
+    // ── WAVE 159 (lane 159E1): THE VISITOR'S CHOICES, READ BEFORE ANYTHING ABOUT THEM IS RECORDED ──
+    // The choice cookie the website banner set (app/components/forms/ConsentBoxes.tsx SiteConsentBanner) and the browser's
+    // Global Privacy Control header, decided by the ONE pure function the banner calls. Marketing off (or GPC) → the scan is
+    // never recognized as a person: no grant is opened and a 1:1 mailing's addressee is not attached. Analytics off → the scan
+    // is still COUNTED, without the visitor key, the device class or the referring host. No cookie → the banner's notice
+    // default (the scan door is often the first request, before any page could show the banner).
+    const { readGpcSignal } = await import('@/lib/lead-intelligence/visitor-identity-resolver')
+    const siteChoice = siteTrackingChoices({ cookieValue: siteChoicesFromCookieHeader(req.headers.get('cookie')), gpc: readGpcSignal(req.headers) })
+
     let personContactId: string | null = null
     let personLeadId: string | null = null
     const grantParam = searchParams.get('g')
-    if (grantParam && qr.brokerage_id) {
+    if (grantParam && qr.brokerage_id && siteChoice.marketing) {
       // WAVE 157 (lane 157I): the grant is opened and its person read through THE one first-party resolver
       // (lib/lead-intelligence/visitor-identity-resolver.ts, credential `personal_grant`) — the same openQrPersonalGrant,
       // the same tenant-pinned row read, plus the person's own opt-out: someone who asked not to be recognized is an
@@ -177,6 +188,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     let campaignId: string | null = null
     let campaignLeadId: string | null = null
     let campaignContactId: string | null = null
+    let oneToOneRecipient = false
     // A BOT (a link previewer, a crawler) is not a mail response: it is counted as a raw
     // scan and classified, and it never reaches the campaign's responses or a lead's timeline.
     if (qr.purpose === 'campaign' && trackScan && trafficClass !== 'bot') {
@@ -192,9 +204,16 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
         console.error('[qr/scan] campaign attribution read refused:', dmError.message)
       }
       campaignId = (dm as { id?: string } | null)?.id ?? null
-      campaignLeadId = (dm as { lead_id?: string | null } | null)?.lead_id ?? null
-      campaignContactId = (dm as { contact_id?: string | null } | null)?.contact_id ?? null
+      oneToOneRecipient = !!((dm as { lead_id?: string | null } | null)?.lead_id || (dm as { contact_id?: string | null } | null)?.contact_id)
+      // WAVE 159 (159E1): the campaign's response is still counted; its addressee is attached only when recognition is allowed.
+      campaignLeadId = siteChoice.marketing ? (dm as { lead_id?: string | null } | null)?.lead_id ?? null : null
+      campaignContactId = siteChoice.marketing ? (dm as { contact_id?: string | null } | null)?.contact_id ?? null : null
     }
+    const identityConfidence = qrScanIdentityConfidence({
+      grantSubject: personContactId ? { kind: 'contact', id: personContactId } : personLeadId ? { kind: 'lead', id: personLeadId } : null,
+      oneToOneRecipient,
+      recognitionAllowed: siteChoice.marketing,
+    })
 
     // ── Step 2: Insert qr_scan_events (audit row only) ────────────────────────
     // WAVE 152 (152C): the PERMITTED context — the referring HOST, a coarse device class,
@@ -203,12 +222,17 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     // browser string; SURVIVOR: qrScanEvidence in lib/marketing/tracked-qr.ts). Before
     // m946 is applied the classified columns are refused (PGRST204), and the row is written
     // once more without them — the scan still counts.
+    // contact_id ONLY from a lawfully resolved personal grant (above) or the 1:1 mail campaign — never inferred.
+    const baseScan = { qr_code_id: qr.id, brokerage_id: qr.brokerage_id, campaign_id: campaignId, referrer: evidence.referrerHost, is_first_scan: qr.scan_count === 0, contact_id: personContactId ?? campaignContactId ?? null }
+    const classified = { visitor_key: evidence.visitorKey, traffic_class: trafficClass, device_class: evidence.deviceClass }
+    // WAVE 159 (159E1): analytics off → the scan is still counted (and classified bot / visit), with no visitor key, no device
+    // class and no referring host. (The rows are built here, outside the write, so the write below stays one short block.)
+    const countedRow = siteChoice.analytics ? baseScan : { ...baseScan, referrer: null }
+    const scanRow = siteChoice.analytics ? { ...baseScan, ...classified } : { ...countedRow, traffic_class: trafficClass }
     if (trackScan) {
-      // contact_id ONLY from a lawfully resolved personal grant (above) or the 1:1 mail campaign — never inferred.
-      const baseScan = { qr_code_id: qr.id, brokerage_id: qr.brokerage_id, campaign_id: campaignId, referrer: evidence.referrerHost, is_first_scan: qr.scan_count === 0, contact_id: personContactId ?? campaignContactId ?? null }
-      const { error: scanError } = await supabase.from('qr_scan_events').insert({ ...baseScan, visitor_key: evidence.visitorKey, traffic_class: trafficClass, device_class: evidence.deviceClass })
+      const { error: scanError } = await supabase.from('qr_scan_events').insert(scanRow)
       if (scanError && isAbsentColumnRefusal(scanError)) {
-        await sentinelWrite(supabase, supabase.from('qr_scan_events').insert(baseScan), { table: "qr_scan_events", flow: "qr_scan_events_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
+        await sentinelWrite(supabase, supabase.from('qr_scan_events').insert(countedRow), { table: "qr_scan_events", flow: "qr_scan_events_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
       } else if (scanError) {
         await sentinelWrite(supabase, Promise.resolve({ error: scanError }), { table: "qr_scan_events", flow: "qr_scan_events_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
       }
@@ -249,7 +273,10 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
           lead_id: campaignLeadId,
           response_type: 'qr_scan' as const, // in direct_mail_responses' CHECK set
           // Coarse only (wave 152): the referring host and device class, never the browser string.
-          response_metadata: { slug, source: 'qr_scan_route', referrer_host: evidence.referrerHost, device_class: evidence.deviceClass, traffic_class: trafficClass },
+          response_metadata: {
+            slug, source: 'qr_scan_route', traffic_class: trafficClass, identity_confidence: identityConfidence,
+            ...(siteChoice.analytics ? { referrer_host: evidence.referrerHost, device_class: evidence.deviceClass } : {}),
+          },
         }
         // Both tables, matching logResponse: the first feeds the Responses tab, the
         // second feeds ROI aggregation. Both refusals are now destructured — an
@@ -374,6 +401,8 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       routed_reason:    destination.reason,
       // WAVE 155 (155E): a person ONLY when a sealed grant resolved one under this tenant; else the scan is anonymous.
       personal:         personContactId || personLeadId ? 'grant' : 'anonymous',
+      // WAVE 159 (159E1): how sure the scan is about WHO scanned — never raised by a network or browser signal.
+      identity_confidence: identityConfidence,
       ...(personLeadId ? { lead_id: personLeadId } : {}),
     }
     await sentinelWrite(supabase, supabase.from('lifecycle_events').insert({

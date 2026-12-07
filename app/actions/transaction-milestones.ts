@@ -99,6 +99,14 @@ export async function overrideMilestoneAction(
   const claim = decideClaimedTenant({ actingBrokerageId: overrideCtx.brokerageId, claimedBrokerageId: params.brokerageId }); if (!claim.ok) { // lane 93A: the ONE claimed-tenant decision table (§6), not a hand-rolled copy; the write carries the SESSION's brokerage
     return { success: false, error: "Brokerage mismatch" }
   }
+  // Wave 159 lane A2: the override role is not reach. requireOverrideActor answers "may this seat override at all"; the ONE deal
+  // desk answers "may this seat work THIS deal" (office-aware: a broker overrides only inside the offices they oversee). Its
+  // refusal is relayed in English (desk.reason), never as a code.
+  {
+    const { decideDealDesk } = await import("@/lib/transactions/role-guard")
+    const desk = await decideDealDesk({ userId: overrideCtx.userId, role: overrideCtx.userType ?? "", brokerageId: claim.brokerageId, transactionId: String(params.transactionId ?? "") })
+    if (!desk.allowed) return { success: false, error: desk.reason }
+  }
 
   try {
     await overrideMilestone({

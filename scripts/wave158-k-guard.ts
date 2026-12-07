@@ -469,6 +469,10 @@ async function main() {
         { id: id("5", 2), source_brokerage_id: BA, target_brokerage_id: BB, subject_user_id: U_AG2, status: "awaiting_former", decision: "pending", source_transaction_id: id("e", 2), target_transaction_id: null, reasons: [], created_at: "2026-01-01T00:00:00Z" },
       ],
       user_role_assignments: [],
+      // Wave 159 (lane A2): a roster seat now reads the cases inside its oversight (the ONE list scope,
+      // lib/auth/agent-work-oversight.ts resolveAgentWorkListScope), which first confirms the viewer's own seat row in this
+      // tenant — so the owner's seat is on the fixture (a single-office tenant: the owner's scope is the whole tenant).
+      users: [{ id: U_OWN, brokerage_id: BA, user_type: "broker_owner", location_id: null, team_id: null }],
     })
     const as = async (userId: string, userType: string) => { const db = mk(); G.__W158K.db = db; G.__W158K.caller = { ok: true, supabase: db, userId, userType, brokerageId: BA }; return quiet(() => act.listDealMobilityCasesAction()) }
     const agent1 = await as(U_AG1, "agent")

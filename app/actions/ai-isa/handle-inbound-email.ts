@@ -80,11 +80,30 @@ export async function processInboundEmail(params: {
     params.internalSecret === cronSecret
 
   let callerBrokerageId: string | null = null
+  // WAVE 159 (lane 159A3, §7.2 processInboundEmail): the SESSION mode admitted ANY signed-in seat of the tenant — a plain agent,
+  // a vendor, a consumer — to drive a lead's inbound reply: an opt-out/DNC write, a model call and an outbound email to the
+  // lead, for a lead the caller may not even see. Leads belong to the BROKERAGE and are worked on the lead desk (CLAUDE.md §5),
+  // so a session caller must now be ADMITTED by lib/auth/lead-visibility.ts resolveLeadVisibility and the lead must sit in
+  // that desk's row scope (leadRowInScope) — both BEFORE the sentinel, the halt, the model or the send. A read_only act-as
+  // grant never sends, and platform staff send only while acting as the tenant (the contact gate's rule). Unresolved → refuse.
+  let deskScope: import('@/lib/auth/lead-visibility').LeadRowScope | null = null
   if (!isTrustedInternal) {
     const ctx = await getAgentContext()
     if (!ctx.isAuthenticated || !ctx.brokerageId) {
       return { success: false, responded: false, error: 'Unauthorized' }
     }
+    if (ctx.isImpersonating && ctx.impersonationMode !== 'full') {
+      return { success: false, responded: false, error: 'A read-only support session cannot reply to a lead.' }
+    }
+    const { resolveLeadVisibility } = await import('@/lib/auth/lead-visibility')
+    const lv = await resolveLeadVisibility(supabase as never, { userId: ctx.userId, userType: ctx.userType, brokerageId: ctx.brokerageId })
+    if (!lv.allowed) {
+      return { success: false, responded: false, error: lv.status === 'unresolved' ? 'The lead desk could not be verified, so nothing was sent.' : 'Leads are worked by the brokerage lead desk.' }
+    }
+    if (lv.via === 'platform_staff' && !ctx.isImpersonating) {
+      return { success: false, responded: false, error: 'Platform staff can reply to a tenant lead only while acting as the tenant with full access.' }
+    }
+    deskScope = lv.scope
     callerBrokerageId = ctx.brokerageId
   }
 
@@ -93,15 +112,24 @@ export async function processInboundEmail(params: {
   // halt all engagement immediately, set DNC, and notify the agent.
   let leadForDncQuery = supabase
     .from('leads')
-    .select('brokerage_id')
+    .select('brokerage_id, agent_id')
     .eq('id', params.leadId)
   if (callerBrokerageId) {
     leadForDncQuery = leadForDncQuery.eq('brokerage_id', callerBrokerageId)
   }
-  const { data: leadForDnc } = await leadForDncQuery.maybeSingle()
+  const { data: leadForDnc, error: leadForDncErr } = await leadForDncQuery.maybeSingle()
+  if (leadForDncErr) {
+    return { success: false, responded: false, error: 'The lead could not be read, so nothing was sent.' }
+  }
 
   if (!leadForDnc) {
     return { success: false, responded: false, error: 'Lead not found' }
+  }
+  if (deskScope) {
+    const { leadRowInScope } = await import('@/lib/auth/lead-visibility')
+    if (!leadRowInScope(deskScope, leadForDnc as { brokerage_id: string | null; agent_id: string | null })) {
+      return { success: false, responded: false, error: 'That lead is outside your lead desk.' }
+    }
   }
 
   // ── AI SENTINEL: license-risk sentiment gate — runs BEFORE everything else ──

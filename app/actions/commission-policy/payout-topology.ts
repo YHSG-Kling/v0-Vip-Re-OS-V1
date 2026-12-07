@@ -12,7 +12,7 @@
  */
 
 import { revalidatePath } from "next/cache"
-import { isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
+import { isBrokerageFinanceAdmin, booksReachUserType } from "@/lib/auth/resolve-user-role"
 import { resolveSessionActor } from "@/lib/agreements/session-actor"
 import type { SettlementViewRow } from "@/lib/commission/settlement-ledger"
 
@@ -41,6 +41,34 @@ async function settlementActor() {
       ledTeamIds: ((led ?? []) as Array<{ id: string }>).map((t) => t.id),
     },
   }
+}
+
+type SettlementSeat = Extract<Awaited<ReturnType<typeof settlementActor>>, { ok: true }>
+
+/**
+ * WAVE 159 (lane 159A1, rows 61–63 — report Q33 "owners tenant wide, brokers per location"): the finance roster is WHO keeps the
+ * brokerage's settlement books, not WHOSE. A finance seat's agents come from the one list rule (lib/auth/agent-work-oversight.ts
+ * resolveAgentWorkListScope, the seat judged through booksReachUserType as every books door judges it): null = tenant-wide, else
+ * the agents of its offices. A blind read refuses (fail closed). A non-finance seat is unchanged — its own facts decide.
+ */
+async function financeAgentScope(a: SettlementSeat): Promise<{ ok: true; agentIds: ReadonlySet<string> | null } | { ok: false; error: string }> {
+  if (!a.actor.financeAdmin) return { ok: true, agentIds: null }
+  const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const ls = await resolveAgentWorkListScope(a.svc as never, { userId: a.actor.userId, brokerageId: a.actor.brokerageId, userType: booksReachUserType({ userType: a.actor.userType, isTenantPrincipal: a.actor.isTenantPrincipal }) })
+  if (!ls.ok) return { ok: false, error: ls.error }
+  return { ok: true, agentIds: ls.scope.kind === "tenant" ? null : new Set(ls.scope.agentIds) }
+}
+
+/** The settlement actor for ONE deal: a finance seat whose reach does not cover the deal is judged by its own facts there (it
+ *  records no brokerage leg on another office's deal — the rule's own refusal says so). */
+async function settlementActorOnDeal(a: SettlementSeat, transactionId: string): Promise<{ ok: true; actor: SettlementSeat["actor"] } | { ok: false; error: string }> {
+  const scope = await financeAgentScope(a)
+  if (!scope.ok) return scope
+  if (!scope.agentIds) return { ok: true, actor: a.actor }
+  const { financeDealsInReach } = await import("@/lib/commission/settlement-ledger")
+  const r = await financeDealsInReach(a.svc as never, a.actor.brokerageId, [transactionId], scope.agentIds)
+  if (!r.ok) return r
+  return { ok: true, actor: r.inReach.has(transactionId) ? a.actor : { ...a.actor, financeAdmin: false } }
 }
 
 /** The setting in plain language, for the payouts page. Anyone in the tenant may read it; only a finance admin may change it. */
@@ -156,8 +184,10 @@ export async function getCommissionSettlementViewAction(input?: { transactionId?
   if (!a.ok) return { success: false, error: a.error }
   const tx = input?.transactionId ? String(input.transactionId) : null
   if (tx && !UUID.test(tx)) return { success: false, error: "invalid_transaction" }
+  const scope = await financeAgentScope(a)
+  if (!scope.ok) return { success: false, error: scope.error }
   const { settlementViewFor } = await import("@/lib/commission/settlement-ledger")
-  const r = await settlementViewFor(a.svc as never, a.actor, { today: today(), transactionId: tx, page: Number(input?.page ?? 0) || 0 })
+  const r = await settlementViewFor(a.svc as never, a.actor, { today: today(), transactionId: tx, page: Number(input?.page ?? 0) || 0, financeAgentIds: scope.agentIds })
   if (!r.ok) return { success: false, error: r.error }
   return { success: true, rows: r.rows, total: r.total, page: r.page, pageSize: r.pageSize, role: a.actor.financeAdmin ? "brokerage" : a.actor.ledTeamIds.length ? "team_lead" : "agent" }
 }
@@ -176,8 +206,10 @@ export async function recordCommissionSettlementPaymentAction(input: {
   if (!UUID.test(String(input?.transactionId ?? ""))) return { success: false, error: "invalid_transaction" }
   const a = await settlementActor()
   if (!a.ok) return { success: false, error: a.error }
+  const onDeal = await settlementActorOnDeal(a, input.transactionId)
+  if (!onDeal.ok) return { success: false, error: onDeal.error }
   const { recordSettlementPayment } = await import("@/lib/commission/settlement-ledger")
-  const r = await recordSettlementPayment(a.svc as never, a.actor, {
+  const r = await recordSettlementPayment(a.svc as never, onDeal.actor, {
     transactionId: input.transactionId, edgeKey: String(input.edgeKey ?? ""), amountCents: Number(input.amountCents), method: String(input.method ?? ""),
     paidOn: String(input.paidOn ?? ""), reference: input.reference ?? null, proofUrl: input.proofUrl ?? null, note: input.note ?? null, today: today(),
   })
@@ -191,8 +223,10 @@ export async function reverseCommissionSettlementPaymentAction(input: { transact
   if (!UUID.test(String(input?.transactionId ?? "")) || !UUID.test(String(input?.paymentId ?? ""))) return { success: false, error: "invalid_payment" }
   const a = await settlementActor()
   if (!a.ok) return { success: false, error: a.error }
+  const onDeal = await settlementActorOnDeal(a, input.transactionId)
+  if (!onDeal.ok) return { success: false, error: onDeal.error }
   const { reverseSettlementPayment } = await import("@/lib/commission/settlement-ledger")
-  const r = await reverseSettlementPayment(a.svc as never, a.actor, { transactionId: input.transactionId, paymentId: input.paymentId, reason: String(input.reason ?? ""), today: today() })
+  const r = await reverseSettlementPayment(a.svc as never, onDeal.actor, { transactionId: input.transactionId, paymentId: input.paymentId, reason: String(input.reason ?? ""), today: today() })
   if (!r.ok) return { success: false, error: r.error }
   revalidatePath("/dashboard/financials/payouts")
   return { success: true, reversalId: r.reversalId, findings: r.findings }

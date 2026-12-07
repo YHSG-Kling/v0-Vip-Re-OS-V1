@@ -12,9 +12,18 @@
  */
 
 import Link from "next/link"
+import { plainLabel } from "@/app/components/layout/plain-label"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Lightbulb, ArrowUpRight } from "lucide-react"
+
+// WAVE 159 (159K1, COPY-AUDIT): ai_insights.insight_type and .entity_type in words — never the stored key.
+const INSIGHT_TYPE_LABEL: Record<string, string> = {
+  opportunity: "Opportunity", risk: "Risk", improvement: "Improvement", strength: "Strength", recommendation: "Recommendation",
+  rapport: "Rapport", objection_handling: "Handling objections", learned_preferences: "What the client prefers", closing: "Closing",
+  brand_listening: "What people say about you",
+}
+const ENTITY_TYPE_LABEL: Record<string, string> = { lead: "Lead", contact: "Contact", transaction: "Deal", property: "Property" }
 
 export interface AiInsightRow {
   id: string
@@ -112,7 +121,7 @@ export function AiInsightsFeedCard({ insights }: { insights: AiInsightRow[] }) {
                     variant="outline"
                     className={`text-[10px] capitalize ${TYPE_BADGE[insight.insight_type] ?? "bg-blue-100 text-blue-700 border-blue-200"}`}
                   >
-                    {insight.insight_type.replace(/_/g, " ")}
+                    {plainLabel(INSIGHT_TYPE_LABEL, insight.insight_type)}
                   </Badge>
                   <p className="text-sm font-medium truncate">{insight.insight_title}</p>
                 </div>
@@ -136,7 +145,7 @@ export function AiInsightsFeedCard({ insights }: { insights: AiInsightRow[] }) {
                     href={href}
                     className="inline-flex items-center gap-0.5 mt-1.5 text-xs text-primary hover:underline"
                   >
-                    Open {insight.entity_type}
+                    Open {plainLabel(ENTITY_TYPE_LABEL, insight.entity_type, "record").toLowerCase()}
                     <ArrowUpRight className="h-3 w-3" />
                   </Link>
                 )}

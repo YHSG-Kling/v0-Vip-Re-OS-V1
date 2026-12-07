@@ -91,18 +91,28 @@ export async function listCommissionAgreementHistoryAction(): Promise<
   const signedRows = (signedRes.data ?? []) as Array<{ id: string; agent_id: string | null; team_id: string | null; contract_type: string; fully_signed_at: string | null; document_url: string | null }>
   const teamRows = teamHistoryAvailable ? ((teamVersionsRes.data ?? []) as Array<{ team_id: string; effective_date: string; team_split_type: string | null; team_split_value: number | string | null; cap_amount?: number | string | null; created_at: string | null }>) : []
 
+  // WAVE 159 (lane 159A1, row 73 — report Q33 "owners tenant wide, brokers per location"): the finance roster says WHO keeps the
+  // terms history, not WHOSE. Every agent's and team's agreed percentages went to every finance seat; the history now holds the
+  // agents and teams the seat's reach covers (lib/auth/agent-work-oversight.ts, the list form — an agent by agents.id, a team's
+  // own terms by the team and its office). A blind read refuses the whole history (fail closed).
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const ls = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId, userType: ctx.userType })
+  if (!ls.ok) return { ok: false, error: ls.error }
   const agentIds = Array.from(new Set([...versionRows.map((v) => v.agent_id), ...signedRows.map((s) => s.agent_id).filter((x): x is string => !!x)]))
-  const teamIds = Array.from(new Set(teamRows.map((t) => t.team_id)))
+    .filter((agentId) => agentWorkInListScope(ls.scope, { brokerageId, agentId }))
+  const teamIdsAll = Array.from(new Set(teamRows.map((t) => t.team_id)))
   const [agentsRes, teamsRes] = await Promise.all([
     agentIds.length
       ? svc.from("agents").select("id, users(first_name, last_name)").eq("brokerage_id", brokerageId).in("id", agentIds)
       : Promise.resolve({ data: [], error: null }),
-    teamIds.length
-      ? svc.from("teams").select("id, name").eq("brokerage_id", brokerageId).in("id", teamIds)
+    teamIdsAll.length
+      ? svc.from("teams").select("id, name, location_id").eq("brokerage_id", brokerageId).in("id", teamIdsAll)
       : Promise.resolve({ data: [], error: null }),
   ])
   if (agentsRes.error) return { ok: false, error: `Could not read the agents: ${agentsRes.error.message}` }
   if (teamsRes.error) return { ok: false, error: `Could not read the teams: ${teamsRes.error.message}` }
+  const teamOffice = new Map<string, string | null>(((teamsRes.data ?? []) as Array<{ id: string; location_id?: string | null }>).map((t) => [t.id, t.location_id ?? null]))
+  const teamIds = teamIdsAll.filter((teamId) => agentWorkInListScope(ls.scope, { brokerageId, teamId, locationId: teamOffice.get(teamId) ?? null }))
 
   const nameOf = new Map<string, string>()
   for (const a of (agentsRes.data ?? []) as any[]) {

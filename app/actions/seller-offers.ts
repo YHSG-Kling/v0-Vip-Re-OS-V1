@@ -24,29 +24,43 @@ import { byPriorityDesc } from "@/lib/kernel/priority-rank"
 // accept/reject/counter offers on any listing in the database — these are
 // legally binding state transitions that create transactions.
 async function requireCaller(): Promise<
-  | { ok: true; userId: string; brokerageId: string }
+  | { ok: true; userId: string; brokerageId: string; userType: string }
   | { ok: false; error: string }
 > {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { ok: false, error: "Unauthorized" }
-  const { data: u } = await supabase
-    .from("users").select("brokerage_id").eq("id", user.id).maybeSingle()
-  if (!u?.brokerage_id) return { ok: false, error: "Unauthorized" }
-  return { ok: true, userId: user.id, brokerageId: u.brokerage_id }
+  const { data: u, error: uErr } = await supabase
+    .from("users").select("brokerage_id, user_type").eq("id", user.id).maybeSingle()
+  // WAVE 159 (lane 159A0b): a refused seat read refuses (CLAUDE.md §3), and the seat type rides along for the reach rule.
+  if (uErr || !u?.brokerage_id) return { ok: false, error: "Unauthorized" }
+  return { ok: true, userId: user.id, brokerageId: u.brokerage_id, userType: String((u as { user_type?: string | null }).user_type ?? "") }
 }
 
-// Verify the listing belongs to the caller's brokerage. Returns the
-// listing's stored brokerage_id (== caller's) when allowed, or null.
+type SellerOffersCaller = { userId: string; brokerageId: string; userType: string }
+
+/**
+ * May this caller work THIS listing's offers? (WAVE 159, lane 159A0b, §7.1 item 11.)
+ *
+ * It answered "the listing is in the caller's brokerage" and nothing else — so every agent of the tenant read, accepted,
+ * countered and rejected (legally binding transitions that open a deal) the offers on ANY colleague's listing, generated its
+ * seller portal link and spent the model on its comparison; a contact or vendor seat of the tenant passed too. Now the listing
+ * is read inside the session tenant (a refused read refuses) and the ONE reach rule decides over the listing's agent
+ * (lib/auth/agent-work-oversight.ts assertOverseesAgentWork({ agentId })): the listing's agent, their team lead, an office
+ * broker of the listing's office, the tenant owner, compliance. Every caller below asks it BEFORE any read, model call or write.
+ */
 async function verifyListingInCallerBrokerage(
   listingId: string,
-  brokerageId: string,
+  who: SellerOffersCaller,
 ): Promise<boolean> {
-  if (!isValidUUID(listingId)) return false
+  if (!isValidUUID(listingId) || !who?.brokerageId || !who?.userId) return false
   const svc = createServiceClient()
-  const { data } = await svc
-    .from("listings").select("brokerage_id").eq("id", listingId).maybeSingle()
-  return !!data && data.brokerage_id === brokerageId
+  const { data, error } = await svc
+    .from("listings").select("brokerage_id, agent_id").eq("id", listingId).eq("brokerage_id", who.brokerageId).maybeSingle()
+  if (error || !data || data.brokerage_id !== who.brokerageId) return false
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertOverseesAgentWork(svc, { userId: who.userId, brokerageId: who.brokerageId, userType: who.userType }, { agentId: (data as { agent_id?: string | null }).agent_id ?? null }, "listing")
+  return reach.ok
 }
 
 // ── LOAD OFFERS FOR LISTING ───────────────────────────────────────────────────
@@ -74,7 +88,7 @@ const OFFER_LIST_COLUMNS =
 export async function getOffersForListing(listingId: string) {
   const auth = await requireCaller()
   if (!auth.ok) return { success: false, error: auth.error, offers: [] }
-  if (!await verifyListingInCallerBrokerage(listingId, auth.brokerageId)) {
+  if (!await verifyListingInCallerBrokerage(listingId, auth)) {
     return { success: false, error: "Forbidden", offers: [] }
   }
 
@@ -147,7 +161,7 @@ export async function acceptOffer(params: {
   const brokerageId = auth.brokerageId
   const agentUserId = auth.userId
 
-  if (!await verifyListingInCallerBrokerage(listingId, brokerageId)) {
+  if (!await verifyListingInCallerBrokerage(listingId, auth)) {
     return { success: false, error: "Forbidden" }
   }
 
@@ -465,7 +479,7 @@ export async function sendCounterOffer(params: {
   const brokerageId = auth.brokerageId
   const agentUserId = auth.userId
 
-  if (!await verifyListingInCallerBrokerage(listingId, brokerageId)) {
+  if (!await verifyListingInCallerBrokerage(listingId, auth)) {
     return { success: false, error: "Forbidden" }
   }
 
@@ -520,7 +534,7 @@ export async function rejectOffer(params: {
   const brokerageId = auth.brokerageId
   const agentUserId = auth.userId
 
-  if (!await verifyListingInCallerBrokerage(listingId, brokerageId)) {
+  if (!await verifyListingInCallerBrokerage(listingId, auth)) {
     return { success: false, error: "Forbidden" }
   }
 
@@ -592,7 +606,7 @@ export async function generateSellerPortalLink(params: {
   // onto their offers' ai_extracted_data blobs.
   const auth = await requireCaller()
   if (!auth.ok) return { success: false, error: auth.error }
-  if (!await verifyListingInCallerBrokerage(listingId, auth.brokerageId)) {
+  if (!await verifyListingInCallerBrokerage(listingId, auth)) {
     return { success: false, error: "Forbidden" }
   }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
@@ -662,14 +676,18 @@ export async function recordSellerView(listingId: string) {
 
   const svc = createServiceClient()
 
-  // Try agent path: caller is in same brokerage as listing
-  const { data: callerRow } = await svc
-    .from("users").select("brokerage_id").eq("id", user.id).maybeSingle()
-  const { data: listingRow } = await svc
+  // Try agent path: the caller reaches the listing's agent inside their own tenant (WAVE 159, lane 159A0b, §7.1 item 11 —
+  // it was "same brokerage as the listing", which stamped seller_viewed_at — the evidence "your seller has seen this offer"
+  // — from any seat of the tenant on any colleague's listing).
+  const { data: callerRow, error: callerErr } = await svc
+    .from("users").select("brokerage_id, user_type").eq("id", user.id).maybeSingle()
+  const { data: listingRow, error: listingErr } = await svc
     .from("listings").select("brokerage_id, seller_contact_id").eq("id", listingId).maybeSingle()
+  if (callerErr || listingErr) return { success: false, error: "The listing could not be read — nothing was recorded." }
   if (!listingRow) return { success: false, error: "Listing not found" }
 
   const isAgentInBrokerage = !!callerRow?.brokerage_id && callerRow.brokerage_id === listingRow.brokerage_id
+    && await verifyListingInCallerBrokerage(listingId, { userId: user.id, brokerageId: callerRow.brokerage_id, userType: String((callerRow as { user_type?: string | null }).user_type ?? "") })
 
   // Try seller-self path
   let isSellerSelf = false
@@ -722,7 +740,7 @@ export async function triggerOfferComparison(params: {
   const brokerageId = auth.brokerageId
   const agentUserId = auth.userId
 
-  if (!await verifyListingInCallerBrokerage(listingId, brokerageId)) {
+  if (!await verifyListingInCallerBrokerage(listingId, auth)) {
     return { success: false, error: "Forbidden" }
   }
 
@@ -783,7 +801,7 @@ export async function loadLatestOfferComparison(listingId: string) {
   const auth = await requireCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
-  if (!await verifyListingInCallerBrokerage(listingId, auth.brokerageId)) {
+  if (!await verifyListingInCallerBrokerage(listingId, auth)) {
     return { success: false, error: "Forbidden" }
   }
 
@@ -846,7 +864,7 @@ export async function getTransactionByListingId(listingId: string): Promise<{
 
   const auth = await requireCaller()
   if (!auth.ok) return null
-  if (!await verifyListingInCallerBrokerage(listingId, auth.brokerageId)) return null
+  if (!await verifyListingInCallerBrokerage(listingId, auth)) return null
 
   const supabase = createServiceClient()
   const { data } = await supabase
@@ -884,11 +902,15 @@ export async function getRepairNegotiationItems(transactionId: string): Promise<
   const supabase = createServiceClient()
 
   // Verify transaction belongs to caller's brokerage
-  const { data: tx } = await supabase
+  const { data: tx, error: txErr } = await supabase
     .from("transactions").select("brokerage_id").eq("id", transactionId).maybeSingle()
-  if (!tx || tx.brokerage_id !== auth.brokerageId) {
+  if (txErr || !tx || tx.brokerage_id !== auth.brokerageId) {
     return { success: false, items: [], error: "Forbidden" }
   }
+  // WAVE 159 (lane 159A0b, §7.1 item 11): the ONE deal desk (office-aware), not tenant alone.
+  const { requireDealDesk } = await import("@/lib/transactions/role-guard")
+  const desk = await requireDealDesk(transactionId, { userId: auth.userId, userType: auth.userType, brokerageId: auth.brokerageId })
+  if (!desk.ok) return { success: false, items: [], error: "Forbidden" }
 
   const { data, error } = await supabase
     .from("transaction_repair_negotiations")
@@ -914,9 +936,13 @@ export async function getMlsNumberByAddress(contactId: string, propertyAddress: 
   const supabase = createServiceClient()
 
   // Verify contact is in caller's brokerage
-  const { data: contact } = await supabase
+  const { data: contact, error: contactErr } = await supabase
     .from("contacts").select("brokerage_id").eq("id", contactId).maybeSingle()
-  if (!contact || contact.brokerage_id !== auth.brokerageId) return null
+  if (contactErr || !contact || contact.brokerage_id !== auth.brokerageId) return null
+  // WAVE 159 (lane 159A0b, §7.1 item 11): THE contact gate, not tenant alone — "no all-agents access to all contacts" (Q33).
+  const { assertCanActOnContact } = await import("@/lib/auth/contact-access")
+  const contactGate = await assertCanActOnContact(contactId, { intent: "read" })
+  if (!contactGate.ok) return null
 
   const { data } = await supabase
     .from("property_alert_results")
@@ -968,6 +994,14 @@ export async function analyzeOffer(offerId: string, _userId?: string) {
   const auth = await requireCaller()
   if (!auth.ok) return { success: false, error: auth.error }
   const userId = auth.userId
+  // WAVE 159 (lane 159A0b, §7.1 item 11): reach over the offer's LISTING (its agent — the reach rule) BEFORE the ledger
+  // reservation, the usage meter and the model call. Any seat of the tenant spent the model on any colleague's offer before.
+  {
+    const { data: o, error: oErr } = await createServiceClient().from("offers").select("listing_id").eq("id", offerId).eq("brokerage_id", auth.brokerageId).maybeSingle()
+    if (oErr) return { success: false, error: "The offer could not be read — nothing was analysed." }
+    const offerListingId = (o as { listing_id?: string | null } | null)?.listing_id ?? null
+    if (!o || !offerListingId || !await verifyListingInCallerBrokerage(offerListingId, auth)) return { success: false, error: "Offer not found" }
+  }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "offer.analysis.generate", actor: { type: "user", userId: auth.userId }, subject: { type: "offer", id: offerId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
 

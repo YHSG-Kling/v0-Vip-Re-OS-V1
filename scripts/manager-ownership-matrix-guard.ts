@@ -771,10 +771,14 @@ async function main() {
     const mkWorld = (refuse?: Record<string, string>) => memSupabase({
       agent_assistant_sessions: [
         { id: SA, brokerage_id: B1, agent_id: "ag-a", user_id: UA, conversation_id: "conv-a", tool_call_count: 0, ended_at: null, started_at: new Date().toISOString() },
-        { id: SB, brokerage_id: B1, agent_id: "ag-b", user_id: UB, conversation_id: "conv-b", tool_call_count: 0, ended_at: null, started_at: new Date().toISOString() },
+        { id: SB, brokerage_id: B1, agent_id: null, user_id: UB, conversation_id: "conv-b", tool_call_count: 0, ended_at: null, started_at: new Date().toISOString() },
       ],
-      users: [{ id: UA, user_type: "agent", brokerage_id: B1 }, { id: UB, user_type: "agent", brokerage_id: B1 }],
-      contacts: [{ id: C1, brokerage_id: B1 }, { id: C2, brokerage_id: B2 }],
+      // Wave 159 (159A3): the boundary now asks SUBJECT REACH (assertOverseesAgentWork) — so the world carries real owners:
+      // C1 is agent A's own contact, and the second session is a seat that oversees it (the tenant's compliance officer,
+      // staff lane, no agents row) — the hold semantics below are unchanged.
+      users: [{ id: UA, user_type: "agent", brokerage_id: B1 }, { id: UB, user_type: "compliance_officer", brokerage_id: B1 }],
+      agents: [{ id: "ag-a", user_id: UA, brokerage_id: B1, team_id: null }],
+      contacts: [{ id: C1, brokerage_id: B1, agent_id: "ag-a" }, { id: C2, brokerage_id: B2 }],
       agent_assistant_tool_calls: [], agent_action_ledger: [], self_heal_events: [], tenant_policy_versions: [],
     }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]] }, ...(refuse ? { refuse } : {}) })
     let world = mkWorld()

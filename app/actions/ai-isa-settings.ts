@@ -36,7 +36,8 @@
  * session brokerage. They are PUBLIC HTTP ENDPOINTS (CLAUDE.md §4 — every export
  * of a "use server" file is), and a body-supplied brokerage id is the IDOR shape
  * this repo keeps finding. `saveAIISASettings` checks the id against the session;
- * `getAIISASettings` does NOT, and that is RECORDED HERE rather than quietly left.
+ * `getAIISASettings` did NOT (recorded here) and, since wave 159 (lane 159A0b), does
+ * — the same claimed-tenant rule as the save; the paragraph below is the history.
  * What it exposes is ISA POLICY (which channels, which capabilities, which
  * thresholds) and no tenant DATA, so the exposure is configuration disclosure
  * rather than record disclosure — real, but not record disclosure, and closing it
@@ -129,6 +130,16 @@ async function sessionScope() {
  * of this brokerage, brokerage-tier otherwise.
  */
 export async function getAIISASettings(brokerageId: string): Promise<AIISASettings> {
+  // WAVE 159 (lane 159A0b, §7.1 item 5): the read the header below RECORDED as ungated is gated now, by the same rule the
+  // save uses — a session is required, and a brokerage id other than the session's is refused (platform staff excepted,
+  // through THE superadmin gate) BEFORE the service-side resolution runs. It answered any tenant's ISA policy (channels,
+  // capabilities, thresholds, the escalation and calling rules) to any caller, signed in or not. The three ISA pages pass
+  // their own session brokerage, so their path is unchanged.
+  const { ctx } = await sessionScope()
+  if (!ctx.isAuthenticated) throw new Error('Not signed in')
+  if (!brokerageId) throw new Error('Brokerage mismatch')
+  const isPlatform = ctx.brokerageId === brokerageId ? false : (await requireSuperadmin()).ok
+  if (!isPlatform && !decideClaimedTenant({ actingBrokerageId: ctx.brokerageId, claimedBrokerageId: brokerageId }).ok) throw new Error('Brokerage mismatch')
   const scope = await scopeForBrokerage(brokerageId)
   return resolveIsaSettings(scope)
 }

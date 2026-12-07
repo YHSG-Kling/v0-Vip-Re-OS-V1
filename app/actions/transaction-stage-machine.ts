@@ -99,6 +99,16 @@ export async function advanceTransactionStage(params: {
     }
     const brokerageId = claim.brokerageId
 
+    // WAVE 159 (lane A2): the override ROLE is not REACH. The deal desk (lib/transactions/role-guard.ts decideDealDesk —
+    // office-aware since lane 159A0: owner tenant-wide, broker per location, team lead per team) is asked about THIS deal
+    // before the service client reads it. The orchestrator's role gate below asks the same desk again; this is the first
+    // ask, so a broker of one office is refused in English before any read of another office's deal.
+    {
+      const { decideDealDesk } = await import("@/lib/transactions/role-guard")
+      const desk = await decideDealDesk({ userId: overrideCtx.userId, role: overrideCtx.userType ?? "", brokerageId, transactionId: String(params.transactionId ?? "") })
+      if (!desk.allowed) return { success: false, error: desk.reason }
+    }
+
     const svc = createServiceClient()
 
     // Get current stage for audit metadata

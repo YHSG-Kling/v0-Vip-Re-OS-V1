@@ -42,7 +42,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 // 'superadmin' was dead (0 live rows store that user_type; the platform's
 // superadmin is user_type='admin' + platform_role='superadmin'), and
 // broker_owner — a storable seat that OWNS the brokerage — was wrongly refused.
-import { isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
+import { isBrokerageFinanceAdmin, BROKERAGE_FINANCE_ADMIN_USER_TYPES, booksReachUserType } from "@/lib/auth/resolve-user-role"
 import { KernelEvent } from "./events"
 import { processKernelEvent } from "./notification-engine"
 import { syncAgentLedgerToStamp, payoutFundsGate } from "@/lib/commission/ledger-sync"
@@ -50,6 +50,7 @@ import { resolvePayoutTiming } from "@/lib/transactions/cda-closing-policy"
 import { planCapContributionCorrection } from "@/lib/commission/cap-resolver"
 import { resolveUserOffice, pickUserOffice } from "./resolve-user-office"
 import { resolveLedTeamId } from "./resolve-user-team"
+import { assertOverseesAgentWork, resolveAgentWorkListScope, agentWorkInListScope, applyAgentWorkListScope, type AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
 import { TRANSACTION_STATUSES_OPEN } from "@/lib/transactions/transaction-status"
 import { readCapProgress } from "@/lib/finance/cap-progress"
 import type { SupabaseClient } from "@supabase/supabase-js"
@@ -219,6 +220,25 @@ export interface BrokerageFinancialSummary {
   agentCount:          number
   pendingCommissions:  number
   approvedCommissions: number
+  /** WHOSE books these figures are (wave 159, Q33) — "The whole brokerage", "Your office", … in plain words. Optional so a
+   *  summary built elsewhere (a fixture) still serialises. */
+  scopeLabel?:         string
+  /** The office-tagged view: each office's share of the figures above. */
+  offices?:            OfficeBooksSlice[]
+}
+
+/** One office's share of the brokerage's books (wave 159, Q33 "tenant-wide books with office drilldown"). */
+export interface OfficeBooksSlice {
+  /** null = the agents with no office assigned. */
+  locationId:      string | null
+  officeName:      string
+  agentCount:      number
+  mtdGrossIncome:  number
+  mtdAgentSplits:  number
+  mtdBrokerageNet: number
+  ytdGrossIncome:  number
+  ytdAgentSplits:  number
+  ytdBrokerageNet: number
 }
 
 export interface CommissionRecord {
@@ -370,6 +390,87 @@ export interface EmailFinancialReportInput {
   reportType:  string
   subject?:    string
   message?:    string
+}
+
+// ─── THE BOOKS' REACH (wave 159, lane 159A1 — report Q33; reach audit §4.1 and §7.1 item 6) ──────────────────────────────
+//
+// THE DEFECT. Every money gate in this file asked one question, "is this seat on the finance roster?", and then acted on any
+// row of the tenant by id. The roster is a list of user types, not a reach: in a tenant with two offices an office-1 broker
+// approved, paid, voided and corrected office-2 agents' commissions. loadBrokerageFinancialSummary asked nothing at all, so any
+// signed-in member of the tenant, an agent included, received the brokerage's gross, agent splits and NET — against CLAUDE.md
+// §5 ("never the business's net to every agent").
+//
+// THE RULE (Q33: "owners tenant wide, brokers per location"; CLAUDE.md §5). NOT A NEW RESOLVER — lane 159A0's reach rule
+// (lib/auth/agent-work-oversight.ts) asked of a money record:
+//   · WHO keeps the books is unchanged: isBrokerageFinanceAdmin (BROKERAGE_FINANCE_ADMIN_USER_TYPES + the m526 principal).
+//     The compliance officer READS them (m467) and never keeps them.
+//   · WHOSE books: assertOverseesAgentWork for one record, resolveAgentWorkListScope for a list or an aggregate — the tenant
+//     owner (a recorded leadership grant, or a tenant with fewer than two active offices) tenant-wide with office tags, an office
+//     broker their offices, the compliance officer the tenant read-only, an agent their own, a team lead the teams they lead.
+//   · The m526 principal is asked as what the FACT says they are: the lead of the tenant's ONE team (teams.team_lead_id),
+//     whatever their user_type label (live, the principal is typed 'agent'). resolveTeamLeadContactScope re-proves the
+//     principal fact from the database, so a stale or forged ctx flag widens nobody.
+// FAIL CLOSED: a refused read refuses the door, in words (CLAUDE.md §3, §4). The tenant is the SESSION context's, never a body's.
+
+/** The seat the reach rule judges for a money context (see the m526 sentence above). A seat already on the finance roster is
+ *  judged as itself (a broker's reach is a broker's, principal flag or not); only a principal whose label is NOT a roster seat
+ *  (live: typed 'agent') is judged as the lead of the tenant's one team. */
+function booksViewer(ctx: FinancialActorContext): { userId: string; brokerageId: string; userType: string | null | undefined } {
+  return { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: booksReachUserType(ctx) }
+}
+
+/**
+ * May the seat in `ctx` act on money owned by THIS agent (agents.id) — or, for a team's own line with no agent, this team?
+ * `pinned: true` says the caller READ the money record pinned to the session tenant (`.eq("brokerage_id", ctx.brokerageId)`), so an
+ * agent id on it that does not resolve inside the tenant (an orphaned or anomalous row) is judged as a record with NO agent —
+ * only a tenant-wide seat acts on it — exactly as lane 159A0's deal desk asks it. Without `pinned` the agent id is a REQUEST value
+ * and an id outside the tenant refuses every seat (the IDOR shape, CLAUDE.md §4).
+ */
+export async function assertBooksReach(
+  svc: SupabaseClient<any, any, any>,
+  ctx: FinancialActorContext,
+  owner: { agentId?: string | null; teamId?: string | null; pinned?: boolean },
+  what: string,
+): Promise<{ ok: true; basis: string } | { ok: false; error: string }> {
+  const viewer = booksViewer(ctx)
+  const byTeam = async (teamId: string) => {
+    const r = await resolveAgentWorkListScope(svc, viewer)
+    if (!r.ok) return { ok: false as const, error: r.error }
+    return agentWorkInListScope(r.scope, { brokerageId: ctx.brokerageId, teamId })
+      ? { ok: true as const, basis: r.scope.basis.join("; ") || r.scope.kind }
+      : { ok: false as const, error: `This ${what} belongs to a team outside your reach.` }
+  }
+  if (!owner.agentId && owner.teamId) return byTeam(owner.teamId)
+  const o = await assertOverseesAgentWork(svc, viewer, { agentId: owner.agentId ?? null }, what)
+  if (o.ok) return o
+  if (owner.pinned === true && o.ownerOutsideTenant === true) {
+    if (owner.teamId) return byTeam(owner.teamId)
+    const none = await assertOverseesAgentWork(svc, viewer, { agentId: null }, what)
+    return none.ok ? none : { ok: false, error: none.error }
+  }
+  return { ok: false, error: o.error }
+}
+
+/** Which agents' money a list or an aggregate of the books may include, for the seat in `ctx`. `ok: false` → refuse. */
+export async function resolveBooksListScope(
+  svc: SupabaseClient<any, any, any>,
+  ctx: FinancialActorContext,
+): Promise<{ ok: true; scope: AgentWorkListScope } | { ok: false; error: string }> {
+  return resolveAgentWorkListScope(svc, booksViewer(ctx))
+}
+
+/** A list scope that admits nobody's money (vendor, contact, the lead desk, a missing user type) is a refusal, not an empty list. */
+function booksListRefusal(scope: AgentWorkListScope): string | null {
+  return scope.kind === "none" || scope.kind === "lead_desk" ? "Your seat does not see commission records." : null
+}
+
+/** May this seat READ the brokerage's own figures (gross, splits, NET)? The finance tier keeps them; the compliance officer
+ *  reads them and never keeps them — the circle public.can_read_brokerage_books() draws (m467), spelled as
+ *  lib/search/scoped-record-search.ts and app/actions/recruiting-roi.ts already spell it. A team lead (m472: never the office's
+ *  P&L) and an agent (CLAUDE.md §5: never the business's net) are outside it. */
+function readsBrokerageBooks(ctx: FinancialActorContext): boolean {
+  return isBrokerageFinanceAdmin({ user_type: ctx.userType, is_tenant_principal: ctx.isTenantPrincipal })
+    || String(ctx.userType ?? "").toLowerCase() === "compliance_officer"
 }
 
 // ─── COMMAND IMPLEMENTATIONS ──────────────────────────────────────────────────
@@ -592,44 +693,71 @@ export async function loadAgentFinancialSummary(
 export async function loadBrokerageFinancialSummary(
   input: LoadBrokerageFinancialSummaryInput
 ): Promise<KernelFinancialResult<BrokerageFinancialSummary>> {
-  const { ctx, brokerageId } = input
+  const { ctx } = input
+  // WAVE 159 (lane 159A1 — reach audit §7.1 item 6, the brokerage-net disclosure). This summary used to answer ANY caller: the
+  // action resolved the session and asked nothing else, so an agent received the brokerage's gross, agent splits and NET. Now:
+  // the SESSION tenant only (a different `brokerageId` is refused, never substituted); the books' readers only
+  // (readsBrokerageBooks — refused BEFORE the service client reads a row); and only the agents the seat's reach covers
+  // (resolveBooksListScope — the tenant owner and the compliance officer the whole tenant, an office broker their offices), with
+  // the figures tagged by office (Q33: "authorized finance leaders see tenant-wide books with office drilldown").
+  const brokerageId = ctx.brokerageId
+  if (!brokerageId) return { success: false, error: "Missing brokerage context" }
+  if (input.brokerageId && input.brokerageId !== brokerageId) return { success: false, error: "These are not your brokerage's books." }
+  if (!readsBrokerageBooks(ctx)) {
+    return { success: false, error: "The brokerage's books are open to its finance admins and its compliance officer. Your own earnings are on your financials page." }
+  }
   const supabase = createServiceClient()
 
   try {
-    // Aggregate agent_earnings by brokerage
-    const { data: earnings } = await supabase
-      .from("agent_earnings")
-      .select("*")
-      .eq("brokerage_id", brokerageId)
-      .in("period_type", ["mtd", "ytd"])
+    const reach = await resolveBooksListScope(supabase, ctx)
+    if (!reach.ok) return { success: false, error: reach.error }
+    const scope = reach.scope
+    const refusal = booksListRefusal(scope)
+    if (refusal) return { success: false, error: refusal }
+    const inScope = (agentId: string | null | undefined) => agentWorkInListScope(scope, { brokerageId, agentId: agentId ?? null })
 
-    const mtdEarnings = earnings?.filter((e) => e.period_type === "mtd") ?? []
-    const ytdEarnings = earnings?.filter((e) => e.period_type === "ytd") ?? []
+    // Every read's error is READ: a refused read is "the books could not be read", never a row of zeros (CLAUDE.md §3).
+    const [earningsRes, agentsRes, teamsRes, commissionsRes, officesRes] = await Promise.all([
+      supabase.from("agent_earnings").select("agent_id, period_type, gross_commission, agent_net").eq("brokerage_id", brokerageId).in("period_type", ["mtd", "ytd"]),
+      supabase.from("agents").select("id, team_id").eq("brokerage_id", brokerageId),
+      supabase.from("teams").select("id").eq("brokerage_id", brokerageId),
+      supabase.from("agent_commissions").select("agent_id, status").eq("brokerage_id", brokerageId).in("status", ["pending", "approved"]),
+      supabase.from("locations").select("id, name").eq("brokerage_id", brokerageId),
+    ])
+    const refused = [earningsRes, agentsRes, teamsRes, commissionsRes, officesRes].find((r) => r.error)
+    if (refused?.error) return { success: false, error: `The brokerage's books could not be read: ${refused.error.message}` }
 
-    const mtdGross = mtdEarnings.reduce((sum, e) => sum + (e.gross_commission ?? 0), 0)
-    const mtdAgentSplits = mtdEarnings.reduce((sum, e) => sum + (e.agent_net ?? 0), 0)
-    const ytdGross = ytdEarnings.reduce((sum, e) => sum + (e.gross_commission ?? 0), 0)
-    const ytdAgentSplits = ytdEarnings.reduce((sum, e) => sum + (e.agent_net ?? 0), 0)
+    type EarningRow = { agent_id: string | null; period_type: string; gross_commission: number | null; agent_net: number | null }
+    const earnings = ((earningsRes.data ?? []) as EarningRow[]).filter((e) => inScope(e.agent_id))
+    const agents = ((agentsRes.data ?? []) as Array<{ id: string; team_id: string | null }>).filter((a) => inScope(a.id))
+    const commissions = ((commissionsRes.data ?? []) as Array<{ agent_id: string | null; status: string }>).filter((c) => inScope(c.agent_id))
+    const teamIds = scope.kind === "tenant"
+      ? ((teamsRes.data ?? []) as Array<{ id: string }>).map((t) => t.id)
+      : [...new Set([...scope.teamIds, ...agents.map((a) => a.team_id).filter((t): t is string => !!t)])]
+    const officeName = new Map(((officesRes.data ?? []) as Array<{ id: string; name: string | null }>).map((o) => [o.id, o.name ?? "Unnamed office"]))
 
-    // Count agents and teams
-    const { count: agentCount } = await supabase
-      .from("agents")
-      .select("*", { count: "exact", head: true })
-      .eq("brokerage_id", brokerageId)
+    const sum = (rows: EarningRow[], period: "mtd" | "ytd", col: "gross_commission" | "agent_net") =>
+      rows.filter((e) => e.period_type === period).reduce((s, e) => s + (Number(e[col]) || 0), 0)
+    const mtdGross = sum(earnings, "mtd", "gross_commission")
+    const mtdAgentSplits = sum(earnings, "mtd", "agent_net")
+    const ytdGross = sum(earnings, "ytd", "gross_commission")
+    const ytdAgentSplits = sum(earnings, "ytd", "agent_net")
 
-    const { count: teamCount } = await supabase
-      .from("teams")
-      .select("*", { count: "exact", head: true })
-      .eq("brokerage_id", brokerageId)
-
-    const { data: commissions } = await supabase
-      .from("agent_commissions")
-      .select("status")
-      .eq("brokerage_id", brokerageId)
-      .in("status", ["pending", "approved"])
-
-    const pendingCommissions = commissions?.filter((c) => c.status === "pending").length ?? 0
-    const approvedCommissions = commissions?.filter((c) => c.status === "approved").length ?? 0
+    // THE OFFICE-TAGGED VIEW: each office's share, by the office the reach rule tags each agent with (scope.agentOffice — the
+    // person's office, then the agents row's). An agent with no office is shown as such, never folded into an office.
+    const officeOf = (agentId: string | null) => (agentId ? scope.agentOffice[agentId] ?? null : null)
+    const officeKeys = [...new Set([...agents.map((a) => officeOf(a.id)), ...earnings.map((e) => officeOf(e.agent_id))])]
+    const offices: OfficeBooksSlice[] = officeKeys.map((locationId) => {
+      const rows = earnings.filter((e) => officeOf(e.agent_id) === locationId)
+      const om = sum(rows, "mtd", "gross_commission"), oms = sum(rows, "mtd", "agent_net")
+      const oy = sum(rows, "ytd", "gross_commission"), oys = sum(rows, "ytd", "agent_net")
+      return {
+        locationId, officeName: locationId ? officeName.get(locationId) ?? "Unnamed office" : "No office assigned",
+        agentCount: agents.filter((a) => officeOf(a.id) === locationId).length,
+        mtdGrossIncome: om, mtdAgentSplits: oms, mtdBrokerageNet: om - oms,
+        ytdGrossIncome: oy, ytdAgentSplits: oys, ytdBrokerageNet: oy - oys,
+      }
+    }).sort((a, b) => a.officeName.localeCompare(b.officeName))
 
     return {
       success: true,
@@ -641,15 +769,25 @@ export async function loadBrokerageFinancialSummary(
         ytdGrossIncome:      ytdGross,
         ytdAgentSplits:      ytdAgentSplits,
         ytdBrokerageNet:     ytdGross - ytdAgentSplits,
-        teamCount:           teamCount ?? 0,
-        agentCount:          agentCount ?? 0,
-        pendingCommissions,
-        approvedCommissions,
+        teamCount:           teamIds.length,
+        agentCount:          agents.length,
+        pendingCommissions:  commissions.filter((c) => c.status === "pending").length,
+        approvedCommissions: commissions.filter((c) => c.status === "approved").length,
+        scopeLabel:          booksScopeLabel(scope),
+        offices,
       },
     }
   } catch (error) {
     return { success: false, error: String(error) }
   }
+}
+
+/** WHOSE books a summary covers, in words a person reads (never the scope's kind token). */
+function booksScopeLabel(scope: AgentWorkListScope): string {
+  if (scope.kind === "tenant") return scope.canWrite ? "The whole brokerage" : "The whole brokerage (read only)"
+  if (scope.kind === "offices") return scope.locationIds.length <= 1 ? "Your office" : `Your ${scope.locationIds.length} offices`
+  if (scope.kind === "teams") return scope.teamIds.length === 1 ? "Your team" : `Your ${scope.teamIds.length} teams`
+  return "Your own records"
 }
 
 /**
@@ -658,14 +796,22 @@ export async function loadBrokerageFinancialSummary(
 export async function loadCommissionQueue(
   input: LoadCommissionQueueInput
 ): Promise<KernelFinancialResult<CommissionRecord[]>> {
-  const { ctx, brokerageId, statusFilter } = input
+  const { ctx, statusFilter } = input
+  // WAVE 159 (lane 159A1 — reach audit §7.2): no role check at all — any signed-in member received every agent's commission
+  // rows of the tenant. Now the SESSION tenant only, and only the agents the seat's reach covers (resolveBooksListScope: an
+  // agent their own, a team lead their led teams' — CLAUDE.md §5 — an office broker their offices, the tenant owner and the
+  // compliance officer the tenant). A seat that sees no agent's money is refused, never handed an empty queue.
+  const brokerageId = ctx.brokerageId
+  if (input.brokerageId && input.brokerageId !== brokerageId) return { success: false, error: "These are not your brokerage's books." }
   const supabase = createServiceClient()
 
   try {
-    let query = supabase
-      .from("agent_commissions")
-      .select("*")
-      .eq("brokerage_id", brokerageId)
+    const reach = await resolveBooksListScope(supabase, ctx)
+    if (!reach.ok) return { success: false, error: reach.error }
+    const refusal = booksListRefusal(reach.scope)
+    if (refusal) return { success: false, error: refusal }
+
+    let query = applyAgentWorkListScope(supabase.from("agent_commissions").select("*"), reach.scope, { agent: "agent_id" })
 
     if (statusFilter && statusFilter.length > 0) {
       query = query.in("status", statusFilter)
@@ -673,7 +819,8 @@ export async function loadCommissionQueue(
       query = query.in("status", ["pending", "approved"])
     }
 
-    const { data: commissions } = await query.order("close_date", { ascending: false })
+    const { data: commissions, error: queueErr } = await query.order("close_date", { ascending: false })
+    if (queueErr) return { success: false, error: `The commission queue could not be read: ${queueErr.message}` }
 
     return {
       success: true,
@@ -701,10 +848,25 @@ export async function loadCommissionQueue(
 export async function loadCommissionDistributions(
   input: LoadCommissionDistributionsInput
 ): Promise<KernelFinancialResult<CommissionDistribution[]>> {
-  const { ctx, brokerageId, agentId } = input
+  const { ctx, agentId } = input
+  // WAVE 159 (lane 159A1 — reach audit §7.2): no role check — any member listed every distribution of the tenant, or any one
+  // agent's by naming their id. Now the SESSION tenant only; a named agent must be inside the seat's reach (assertBooksReach);
+  // and every row must be (resolveBooksListScope — an agent line by its agent, a team's own line by its team). CLAUDE.md §5:
+  // an agent sees their own, a team lead their teams', never another agent's private payout.
+  const brokerageId = ctx.brokerageId
+  if (input.brokerageId && input.brokerageId !== brokerageId) return { success: false, error: "These are not your brokerage's books." }
   const supabase = createServiceClient()
 
   try {
+    const reach = await resolveBooksListScope(supabase, ctx)
+    if (!reach.ok) return { success: false, error: reach.error }
+    const refusal = booksListRefusal(reach.scope)
+    if (refusal) return { success: false, error: refusal }
+    if (agentId) {
+      const one = await assertBooksReach(supabase, ctx, { agentId }, "agent's commission")
+      if (!one.ok) return { success: false, error: one.error }
+    }
+
     let query = supabase
       .from("commission_distributions")
       .select("*")
@@ -714,10 +876,12 @@ export async function loadCommissionDistributions(
       query = query.eq("agent_id", agentId)
     }
 
-    const { data: distributions, error: distError } = await query
+    const { data: distributionsRaw, error: distError } = await query
     if (distError) {
       return { success: false, error: distError.message }
     }
+    const distributions = ((distributionsRaw ?? []) as Array<Record<string, any>>)
+      .filter((d) => agentWorkInListScope(reach.scope, { brokerageId, agentId: d.agent_id ?? null, teamId: d.agent_id ? null : d.team_id ?? null }))
 
     // ── RESOLVE RECIPIENT NAMES (2026-08-27, lane CB — §1.2 the missing half) ──
     // recipientName was hardcoded null after the recipient_id/recipient_name
@@ -864,15 +1028,31 @@ export function computeCapState(r: CapRecordLite, now: Date = new Date()): CapSt
 export async function recalculateCommissionState(
   input: RecalculateCommissionStateInput
 ): Promise<KernelFinancialResult<{ recalculated: number; capped: number; updated_at: string }>> {
-  const { ctx, brokerageId } = input
+  const { ctx } = input
+  // WAVE 159 (lane 159A1 — reach audit §7.2): no role check — any member rewrote every agent's cap state in the tenant (the
+  // rollover resets cap_paid_to_date). agent_cap_tracking is a FINANCE table (m472: is_brokerage_finance_admin writes it), so
+  // the finance tier only, the SESSION tenant only, and only the cap rows of agents the seat's reach covers (an office broker
+  // their offices). Refused before any row is read.
+  const brokerageId = ctx.brokerageId
+  if (input.brokerageId && input.brokerageId !== brokerageId) return { success: false, error: "These are not your brokerage's books." }
+  if (!isBrokerageFinanceAdmin({ user_type: ctx.userType, is_tenant_principal: ctx.isTenantPrincipal })) {
+    return { success: false, error: "Only the brokerage's finance admins recalculate cap state." }
+  }
   const supabase = createServiceClient()
 
   try {
-    // Fetch all agent_cap_tracking records for this brokerage
-    const { data: capTracking } = await supabase
+    const reach = await resolveBooksListScope(supabase, ctx)
+    if (!reach.ok) return { success: false, error: reach.error }
+    if (!reach.scope.canWrite || booksListRefusal(reach.scope)) return { success: false, error: "Your seat does not keep these books." }
+
+    // Fetch the agent_cap_tracking records in this seat's reach
+    const { data: capTrackingRaw, error: capReadErr } = await supabase
       .from("agent_cap_tracking")
       .select("*")
       .eq("brokerage_id", brokerageId)
+    if (capReadErr) return { success: false, error: `Cap state could not be read: ${capReadErr.message}` }
+    const capTracking = ((capTrackingRaw ?? []) as Array<Record<string, any>>)
+      .filter((r) => agentWorkInListScope(reach.scope, { brokerageId, agentId: r.agent_id ?? null }))
 
     // Anniversary cap logic: capped within the cap year once fully paid; the window rolls forward
     // and the cap RESETS when the anniversary year elapses (computeCapState — pure, tested).
@@ -945,18 +1125,24 @@ export async function markCommissionApproved(
     if (!isBrokerageFinanceAdmin({ user_type: ctx.userType, is_tenant_principal: ctx.isTenantPrincipal })) {
       return { success: false, error: "Insufficient permissions to approve commissions" }
     }
+    if (brokerageId !== ctx.brokerageId) return { success: false, error: "Commission not found" }
 
     // Fetch commission
-    const { data: commission } = await supabase
+    const { data: commission, error: commissionReadErr } = await supabase
       .from("agent_commissions")
       .select("*")
       .eq("id", commissionId)
       .eq("brokerage_id", brokerageId)
       .maybeSingle()
+    if (commissionReadErr) return { success: false, error: `The commission could not be read: ${commissionReadErr.message}` }
 
     if (!commission) {
       return { success: false, error: "Commission not found" }
     }
+    // WAVE 159 (lane 159A1, Q33): the commission's agent must be inside this seat's reach — an office broker approves their
+    // offices' commissions, never another office's.
+    const reach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (commission as { agent_id?: string | null }).agent_id ?? null }, "commission")
+    if (!reach.ok) return { success: false, error: reach.error }
 
     const oldStatus = commission.status
     const newStatus = "approved"
@@ -1024,18 +1210,23 @@ export async function markCommissionPaid(
     if (!isBrokerageFinanceAdmin({ user_type: ctx.userType, is_tenant_principal: ctx.isTenantPrincipal })) {
       return { success: false, error: "Insufficient permissions to mark commissions as paid" }
     }
+    if (brokerageId !== ctx.brokerageId) return { success: false, error: "Commission not found" }
 
     // Fetch commission
-    const { data: commission } = await supabase
+    const { data: commission, error: commissionReadErr } = await supabase
       .from("agent_commissions")
       .select("*")
       .eq("id", commissionId)
       .eq("brokerage_id", brokerageId)
       .maybeSingle()
+    if (commissionReadErr) return { success: false, error: `The commission could not be read: ${commissionReadErr.message}` }
 
     if (!commission) {
       return { success: false, error: "Commission not found" }
     }
+    // WAVE 159 (lane 159A1, Q33): only a commission whose agent is inside this seat's reach.
+    const reach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (commission as { agent_id?: string | null }).agent_id ?? null }, "commission")
+    if (!reach.ok) return { success: false, error: reach.error }
 
     const oldStatus = commission.status
     const newStatus = "paid"
@@ -1410,8 +1601,12 @@ export async function initiateCommissionPayout(
       return { success: false, error: "Insufficient permissions to initiate a payout" }
     }
     if (input.method !== "check" && input.method !== "direct_deposit") return { success: false, error: "payout_method_invalid: check or direct_deposit" }
+    if (brokerageId !== ctx.brokerageId) return { success: false, error: "Commission not found" }
     const { row, error } = await readAgentCommissionRow(supabase, commissionId, brokerageId)
     if (!row) return { success: false, error: error ?? "Commission not found" }
+    // WAVE 159 (lane 159A1, Q33): only a commission whose agent is inside this seat's reach — before the release gate or a stamp.
+    const reach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (row.agent_id as string | null) ?? null }, "commission")
+    if (!reach.ok) return { success: false, error: reach.error }
     if (row.status === "paid" || row.payment_initiated_at) {
       return { success: true, data: { commissionId, initiatedAt: String(row.payment_initiated_at ?? row.paid_at ?? ""), alreadyInitiated: true } }
     }
@@ -1482,11 +1677,17 @@ export async function attestCommissionReceived(
   const { ctx, commissionId, brokerageId, attestation } = input
   const supabase = createServiceClient()
   try {
+    if (brokerageId !== ctx.brokerageId) return { success: false, error: "Commission not found" }
     const { row, error } = await readAgentCommissionRow(supabase, commissionId, brokerageId)
     if (!row) return { success: false, error: error ?? "Commission not found" }
     const ownRow = !!ctx.agentId && ctx.agentId === row.agent_id
     if (!ownRow && !isBrokerageFinanceAdmin({ user_type: ctx.userType, is_tenant_principal: ctx.isTenantPrincipal })) {
       return { success: false, error: "Only the agent who owns this commission (or a finance admin on their behalf) can attest its receipt" }
+    }
+    // WAVE 159 (lane 159A1, Q33): a finance admin attests on behalf of an agent inside their reach only.
+    if (!ownRow) {
+      const reach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (row.agent_id as string | null) ?? null }, "commission")
+      if (!reach.ok) return { success: false, error: reach.error }
     }
     if (row.status !== "paid") return { success: false, error: `Receipt is attested on a PAID commission (status: ${String(row.status)})` }
     if (row.payment_received_at) return { success: false, error: `already_attested at ${String(row.payment_received_at)}` }
@@ -1564,8 +1765,12 @@ export async function reconcileCommissionPayment(
       return { success: false, error: "Insufficient permissions to reconcile a payout" }
     }
     if (input.via !== "quickbooks" && input.via !== "manual") return { success: false, error: "via must be quickbooks or manual" }
+    if (brokerageId !== ctx.brokerageId) return { success: false, error: "Commission not found" }
     const { row, error } = await readAgentCommissionRow(supabase, commissionId, brokerageId)
     if (!row) return { success: false, error: error ?? "Commission not found" }
+    // WAVE 159 (lane 159A1, Q33): only a commission whose agent is inside this seat's reach.
+    const reach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (row.agent_id as string | null) ?? null }, "commission")
+    if (!reach.ok) return { success: false, error: reach.error }
     if (row.status !== "paid") return { success: false, error: `Only a PAID commission is reconciled (status: ${String(row.status)})` }
     if (row.reconciled_at) return { success: false, error: `already_reconciled at ${String(row.reconciled_at)} via ${String(row.reconciled_via)}` }
     const reference = input.reference?.trim() || null
@@ -1607,18 +1812,25 @@ export async function markCommissionDisputed(input: {
     const trimmed = (reason ?? "").trim()
     if (trimmed.length < 5) return { success: false, error: "A dispute reason is required" }
 
-    const { data: commission } = await supabase
+    if (brokerageId !== ctx.brokerageId) return { success: false, error: "Commission not found" }
+    const { data: commission, error: commissionReadErr } = await supabase
       .from("agent_commissions")
       .select("id, agent_id, status")
       .eq("id", commissionId)
       .eq("brokerage_id", brokerageId)
       .maybeSingle()
+    if (commissionReadErr) return { success: false, error: `The commission could not be read: ${commissionReadErr.message}` }
     if (!commission) return { success: false, error: "Commission not found" }
 
     // Gate: the owning agent, or a broker/admin.
     const isOwner = ctx.agentId != null && ctx.agentId === commission.agent_id
     const isBroker = isBrokerageFinanceAdmin({ user_type: ctx.userType, is_tenant_principal: ctx.isTenantPrincipal })
     if (!isOwner && !isBroker) return { success: false, error: "Only the owning agent or a broker can dispute this commission" }
+    // WAVE 159 (lane 159A1, Q33): a broker disputes on behalf of an agent inside their reach only.
+    if (!isOwner) {
+      const reach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: commission.agent_id ?? null }, "commission")
+      if (!reach.ok) return { success: false, error: reach.error }
+    }
 
     if (!COMMISSION_STATUS_TRANSITIONS[commission.status]?.includes("disputed")) {
       return { success: false, error: `Cannot dispute a ${commission.status} commission` }
@@ -1670,13 +1882,18 @@ export async function resolveCommissionDispute(input: {
     if (!isBrokerageFinanceAdmin({ user_type: ctx.userType, is_tenant_principal: ctx.isTenantPrincipal })) {
       return { success: false, error: "Only a broker can resolve a dispute" }
     }
-    const { data: commission } = await supabase
+    if (brokerageId !== ctx.brokerageId) return { success: false, error: "Commission not found" }
+    const { data: commission, error: commissionReadErr } = await supabase
       .from("agent_commissions")
-      .select("id, status")
+      .select("id, status, agent_id")
       .eq("id", commissionId)
       .eq("brokerage_id", brokerageId)
       .maybeSingle()
+    if (commissionReadErr) return { success: false, error: `The commission could not be read: ${commissionReadErr.message}` }
     if (!commission) return { success: false, error: "Commission not found" }
+    // WAVE 159 (lane 159A1, Q33): only a commission whose agent is inside this seat's reach.
+    const reach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (commission as { agent_id?: string | null }).agent_id ?? null }, "commission")
+    if (!reach.ok) return { success: false, error: reach.error }
     if (commission.status !== "disputed") return { success: false, error: "Only a disputed commission can be resolved" }
 
     const nextStatus = resolution === "reopened" ? "pending" : "approved"
@@ -1733,9 +1950,27 @@ export async function createCommissionRecord(
   input: CreateCommissionRecordInput
 ): Promise<KernelFinancialResult<CreatedCommissionRecord>> {
   const { ctx, agentId, transactionId, grossCommission, splitPercentage, brokerageFee, franchiseFee, additionalFees, closeDate, side } = input
+  // WAVE 159 (lane 159A1 — reach audit §7.2, reported by two auditors): NO ROLE CHECK. Any signed-in member inserted a
+  // commission for ANY agent id with a gross and split of their choosing, and the insert advanced that agent's cap ledger at
+  // once. The row-security twin has refused this since m427/m472 ("writes are brokerage-admin only" — an agent who can write
+  // their own gross_commission is the worst residue m427 names); this SERVICE-client path bypassed it. Now, BEFORE any read:
+  // the finance tier (isBrokerageFinanceAdmin — the roster or the m526 principal); the producing agent inside the seat's reach
+  // (assertBooksReach — an office broker their offices; an agents id outside the session tenant refuses); and the deal inside
+  // the SESSION tenant (a commission is never filed against another brokerage's transaction).
+  if (!ctx.brokerageId) return { success: false, error: "Missing brokerage context" }
+  if (!isBrokerageFinanceAdmin({ user_type: ctx.userType, is_tenant_principal: ctx.isTenantPrincipal })) {
+    return { success: false, error: "Commission records are filed by the brokerage's finance admins. Ask your broker to record this commission." }
+  }
+  if (!agentId || !transactionId) return { success: false, error: "Name the agent and the deal this commission belongs to." }
   const supabase = createServiceClient()
 
   try {
+    const reach = await assertBooksReach(supabase, ctx, { agentId }, "commission")
+    if (!reach.ok) return { success: false, error: reach.error }
+    const { data: deal, error: dealErr } = await supabase.from("transactions").select("id").eq("id", transactionId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    if (dealErr) return { success: false, error: `The deal could not be read — nothing was recorded: ${dealErr.message}` }
+    if (!deal) return { success: false, error: "That deal is not in your brokerage." }
+
     // Cap state is owned by agent_cap_tracking (cap_amount, cap_paid_to_date) —
     // the agents table has no cap_current. agentId is agents.id (getAgentContext).
     const { data: capRow } = await supabase
@@ -1824,7 +2059,7 @@ export async function createCommissionRecord(
     // (owner ruling; see the OfficeProduction comment in
     // lib/intelligence/brokerage-pnl.ts, which reads this stamp).
     const { data: agentRow, error: agentOfficeErr } = await supabase
-      .from("agents").select("user_id, location_id").eq("id", agentId).maybeSingle()
+      .from("agents").select("user_id, location_id").eq("id", agentId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
     if (agentOfficeErr) {
       // Never silently becomes "no office": that would file real money under
       // "No office assigned" on the owner's report and read as a real finding.
@@ -1916,6 +2151,15 @@ export function financialReportRows(
     ["Teams", String(s.teamCount)],
     ["Pending Commissions", String(s.pendingCommissions)],
     ["Approved Commissions", String(s.approvedCommissions)],
+    // WAVE 159 (Q33): whose books, and each office's share — the office-tagged view an owner drills into and the office-filtered
+    // view an office broker is limited to. Absent on a summary that carries neither (a fixture).
+    ...(s.scopeLabel ? [["Covers", s.scopeLabel] as [string, string]] : []),
+    ...(s.offices ?? []).flatMap((o): Array<[string, string]> => [
+      [`${o.officeName} — Agents`, String(o.agentCount)],
+      [`${o.officeName} — YTD Gross Income`, fmtMoney(o.ytdGrossIncome)],
+      [`${o.officeName} — YTD Agent Splits`, fmtMoney(o.ytdAgentSplits)],
+      [`${o.officeName} — YTD Brokerage Net`, fmtMoney(o.ytdBrokerageNet)],
+    ]),
   ]
 }
 
@@ -1932,7 +2176,10 @@ export function rowsToCsv(header: [string, string], rows: Array<[string, string]
 export async function exportFinancialReport(
   input: ExportFinancialReportInput
 ): Promise<KernelFinancialResult<FinancialExportResult>> {
-  const { ctx, brokerageId, format, reportType, dateFrom, dateTo } = input
+  const { ctx, format, reportType, dateFrom, dateTo } = input
+  // The SESSION tenant only (wave 159): the summary below is scoped to the seat's reach and refuses a mismatching tenant.
+  const brokerageId = ctx.brokerageId
+  if (input.brokerageId && input.brokerageId !== brokerageId) return { success: false, error: "These are not your brokerage's books." }
   const supabase = createServiceClient()
 
   try {
@@ -1958,13 +2205,15 @@ export async function exportFinancialReport(
     } else {
       const { PDFDocument, StandardFonts, rgb } = await import("pdf-lib")
       const pdf = await PDFDocument.create()
-      const page = pdf.addPage([612, 792])
+      let page = pdf.addPage([612, 792])
       const font = await pdf.embedFont(StandardFonts.Helvetica)
       const bold = await pdf.embedFont(StandardFonts.HelveticaBold)
       let y = 740
       page.drawText("Financial Report", { x: 50, y, size: 18, font: bold, color: rgb(0.1, 0.1, 0.1) })
       y -= 34
       for (const [k, v] of rows) {
+        // Office rows (wave 159) can run past one page — continue on the next rather than drawing below the margin.
+        if (y < 50) { page = pdf.addPage([612, 792]); y = 740 }
         page.drawText(`${k}`, { x: 50, y, size: 11, font: bold })
         page.drawText(v, { x: 300, y, size: 11, font })
         y -= 22
@@ -2003,13 +2252,40 @@ export async function exportFinancialReport(
 export async function emailFinancialReport(
   input: EmailFinancialReportInput
 ): Promise<KernelFinancialResult<{ queuedAt: string; recipients: string[] }>> {
-  const { ctx, brokerageId, recipients, reportType, subject, message } = input
+  const { ctx, recipients, reportType, subject, message } = input
+  // The SESSION tenant is the only tenant (a mismatching input.brokerageId is refused below, never substituted).
+  const brokerageId = ctx.brokerageId
   const supabase = createServiceClient()
 
   try {
     // Guard: only authorized users can email reports
     if (!isBrokerageFinanceAdmin({ user_type: ctx.userType, is_tenant_principal: ctx.isTenantPrincipal })) {
       return { success: false, error: "Insufficient permissions to email reports" }
+    }
+
+    if (input.brokerageId && input.brokerageId !== ctx.brokerageId) return { success: false, error: "These are not your brokerage's books." }
+
+    // WAVE 159 (lane 159A1 — reach audit §7.2, lib/kernel/financial.ts emailFinancialReport). The recipients came from the
+    // client and went straight into email_queue, so a finance seat could send the brokerage's "Financial Report" mail — subject
+    // and body of its own choosing — to ANY address. A recipient is now a person who may read these books: the sender, or a
+    // current user of the SESSION tenant on the books' read circle (the finance tier, or the compliance officer — m467). Any
+    // other address refuses the whole send by name; nothing is queued for anyone (no partial send to the permitted half).
+    const wanted = [...new Set((recipients ?? []).map((r) => String(r ?? "").trim().toLowerCase()).filter(Boolean))]
+    if (wanted.length === 0) return { success: false, error: "Name at least one recipient." }
+    if (wanted.length > 25) return { success: false, error: "A report goes to at most 25 people at once." }
+    const [meRes, readersRes] = await Promise.all([
+      supabase.from("users").select("email").eq("id", ctx.userId).eq("brokerage_id", ctx.brokerageId).maybeSingle(),
+      supabase.from("users").select("email, user_type").eq("brokerage_id", ctx.brokerageId).is("deleted_at", null)
+        .in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES, "compliance_officer"]),
+    ])
+    if (meRes.error || readersRes.error) return { success: false, error: "Your brokerage's people could not be read — nothing was sent." }
+    const permitted = new Set<string>(
+      [String((meRes.data as { email?: string | null } | null)?.email ?? ""), ...((readersRes.data ?? []) as Array<{ email: string | null }>).map((u) => String(u.email ?? ""))]
+        .map((e) => e.trim().toLowerCase()).filter(Boolean),
+    )
+    const outside = wanted.filter((e) => !permitted.has(e))
+    if (outside.length > 0) {
+      return { success: false, error: `${outside[0]}${outside.length > 1 ? ` and ${outside.length - 1} more` : ""} cannot receive this brokerage's financial report — it goes only to your brokerage's finance admins and compliance officer. Nothing was sent.` }
     }
 
     const queuedAt = new Date().toISOString()
@@ -2019,7 +2295,7 @@ export async function emailFinancialReport(
     const { error: queueError } = await supabase
       .from("email_queue")
       .insert(
-        recipients.map((to_email: string) => ({
+        wanted.map((to_email: string) => ({
           brokerage_id: brokerageId,
           to_email,
           subject:    subject ?? `Financial Report - ${reportType}`,
@@ -2041,14 +2317,14 @@ export async function emailFinancialReport(
         entityType: "email_report",
         entityId:   brokerageId,
         event:  KernelEvent.REPORT_EMAILED,
-        metadata:    { reportType, recipients, subject },
+        metadata:    { reportType, recipients: wanted, subject },
         createdAt:  queuedAt,
         auditOnly: true,
       }).then(k.asWriteResult)), { table: "lifecycle_events", flow: "report_emailed_echo", brokerageId: brokerageId, reason: "lifecycle echo after the email_queue rows landed" })
 
     return {
       success: true,
-      data: { queuedAt, recipients },
+      data: { queuedAt, recipients: wanted },
     }
   } catch (error) {
     return { success: false, error: String(error) }
@@ -2339,6 +2615,9 @@ export async function correctCommissionDistribution(
       .maybeSingle()
     if (readErr) return { success: false, error: `Could not read the entry: ${readErr.message}` }
     if (!original) return { success: false, error: "Commission entry not found" }
+    // WAVE 159 (lane 159A1, Q33): the line's agent (or, for a team's own line, the team) must be inside this seat's reach.
+    const lineReach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (original as { agent_id?: string | null }).agent_id ?? null, teamId: (original as { team_id?: string | null }).team_id ?? null }, "commission entry")
+    if (!lineReach.ok) return { success: false, error: lineReach.error }
 
     const { data: prior, error: priorErr } = await supabase
       .from("commission_distributions")
@@ -2451,7 +2730,11 @@ async function reopenReturnedPayment(
     const o = original as Record<string, unknown>
     // AUTHORITY: the brokerage's finance roster, or the lead of the team that made the payment (the teams.team_lead_id FACT) for a
     // line of that team (the line's team, or its agent's team).
-    if (!isBrokerageFinanceAdmin({ user_type: ctx.userType, is_tenant_principal: ctx.isTenantPrincipal })) {
+    // WAVE 159 (lane 159A1, Q33): the finance roster's half asks the line's reach — an office broker re-opens their offices' lines.
+    if (isBrokerageFinanceAdmin({ user_type: ctx.userType, is_tenant_principal: ctx.isTenantPrincipal })) {
+      const lineReach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (o.agent_id as string | null) ?? null, teamId: (o.team_id as string | null) ?? null }, "commission entry")
+      if (!lineReach.ok) return { success: false, error: lineReach.error }
+    } else {
       const teamId = input.returnedPayment.payerTeamId ?? null
       if (!teamId) return { success: false, error: "Only the brokerage's finance admins, or the lead of the team that paid, can record a returned payment." }
       const { data: team, error: tErr } = await supabase.from("teams").select("id").eq("id", teamId).eq("brokerage_id", brokerageId).eq("team_lead_id", ctx.userId).maybeSingle()
@@ -2701,12 +2984,15 @@ export async function voidCommissionDistribution(
   try {
     const { data: entry, error: readErr } = await supabase
       .from("commission_distributions")
-      .select("id, brokerage_id, transaction_id, commission_id, agent_id, distribution_type, status, entry_type, calculated_amount, paid_at, voided_at")
+      .select("id, brokerage_id, transaction_id, commission_id, agent_id, team_id, distribution_type, status, entry_type, calculated_amount, paid_at, voided_at")
       .eq("id", distributionId)
       .eq("brokerage_id", ctx.brokerageId)
       .maybeSingle()
     if (readErr) return { success: false, error: `Could not read the entry: ${readErr.message}` }
     if (!entry) return { success: false, error: "Commission entry not found" }
+    // WAVE 159 (lane 159A1, Q33): the line's agent (or a team's own line's team) must be inside this seat's reach.
+    const lineReach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (entry as { agent_id?: string | null }).agent_id ?? null, teamId: (entry as { team_id?: string | null }).team_id ?? null }, "commission entry")
+    if (!lineReach.ok) return { success: false, error: lineReach.error }
 
     const { data: corrections, error: corrErr } = await supabase
       .from("commission_distributions")
@@ -2870,12 +3156,15 @@ export async function approveResidualEntry(input: { ctx: FinancialActorContext; 
   try {
     const { data: entry, error: readErr } = await supabase
       .from("commission_distributions")
-      .select("id, transaction_id, commission_id, agent_id, distribution_type, status, entry_type, paid_at, calculated_amount")
+      .select("id, transaction_id, commission_id, agent_id, team_id, distribution_type, status, entry_type, paid_at, calculated_amount")
       .eq("id", distributionId)
       .eq("brokerage_id", ctx.brokerageId)
       .maybeSingle()
     if (readErr) return { success: false, error: `Could not read the entry: ${readErr.message}` }
     if (!entry) return { success: false, error: "Residual entry not found" }
+    // WAVE 159 (lane 159A1, Q33): the residual's beneficiary agent (or team) must be inside this seat's reach.
+    const lineReach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (entry as { agent_id?: string | null }).agent_id ?? null, teamId: (entry as { team_id?: string | null }).team_id ?? null }, "residual entry")
+    if (!lineReach.ok) return { success: false, error: lineReach.error }
     const e = entry as Record<string, unknown>
     const plan = planResidualApproval(e as { id: string; distribution_type: string | null; status: string | null; entry_type?: string | null; paid_at?: string | null })
     if (!plan.ok) return { success: false, error: plan.error }

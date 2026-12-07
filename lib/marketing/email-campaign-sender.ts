@@ -45,6 +45,30 @@ async function resolveCampaignHtml(svc: Svc, campaign: CampaignRow): Promise<str
   return (tpl as { body: string | null } | null)?.body ?? null
 }
 
+/**
+ * WAVE 159 (159E2, after 159A3's fix of the same defect in app/actions/email-campaigns.ts) — THE CAMPAIGN'S AGENT AS A PERSON.
+ * email_campaigns.agent_id is an agents.id (FK → agents); the From address, the dispatcher's acting user (userId) and the brand
+ * cascade's agentUserId all want a users.id. The two id spaces are DISJOINT (CLAUDE.md §3), so the old `users.id = agent_id` read
+ * never matched a real campaign: the agent's own address was never used, and every send named an agents.id as its acting user.
+ * Crossed here, ONCE, through agents.user_id, inside the campaign's own tenant. No agent on the campaign → no agent user (the
+ * brokerage sends). An agent row that cannot be read, or is not on this brokerage's roster, REFUSES the send — a campaign does
+ * not go out under a guessed identity (fail closed). The person's address is only the From preference: a refused read of it
+ * falls back to the tenant's verified sender, as an unusable address always has.
+ */
+type CampaignAgentUser = { ok: true; userId: string | null; email: string | null }
+async function campaignAgentUser(svc: Svc, campaign: CampaignRow): Promise<CampaignAgentUser | { ok: false; error: string }> {
+  if (!campaign.agent_id) return { ok: true, userId: null, email: null }
+  const { data: agent, error: agentErr } = await svc.from("agents")
+    .select("user_id").eq("id", campaign.agent_id).eq("brokerage_id", campaign.brokerage_id).maybeSingle()
+  if (agentErr) return { ok: false, error: `Not sent — we couldn't confirm whose campaign this is (${agentErr.message}). Try again in a moment.` }
+  if (!agent) return { ok: false, error: "Not sent — the campaign's agent is not on this brokerage's roster. Choose one of your agents and send it again." }
+  const userId = (agent as { user_id: string | null }).user_id ?? null
+  if (!userId) return { ok: true, userId: null, email: null }
+  const { data: u, error: userErr } = await svc.from("users").select("email").eq("id", userId).maybeSingle()
+  if (userErr) console.error(`[email-campaign-sender] campaign ${campaign.id}: the agent's address could not be read (${userErr.message}) — the brokerage's sender is used`)
+  return { ok: true, userId, email: (u as { email: string | null } | null)?.email ?? null }
+}
+
 export interface CampaignSendResult {
   ok: boolean
   sent: number
@@ -75,8 +99,11 @@ export async function sendCampaignNow(svc: Svc, campaignId: string): Promise<Cam
   // else is the person's own words and is re-checked for what no approval waives (a hard fair-housing finding, the tenant's
   // prohibited words, a lost disclosure). Read BEFORE the claim, so a refusal leaves the campaign exactly as it was. Fail closed:
   // a phase that cannot run refuses the send — "nobody checked" never goes out as "checked and fine".
+  // 159E2: the phase also resolves WHO the campaign speaks as (campaignAgentUser — agents.id crossed to the person) and hands
+  // that person back, so the brand it checks against and the send below name the same users.id.
   const preflight = await preflightCampaignCopy(svc, campaign, html)
   if (!preflight.ok) return { ok: false, sent: 0, failed: 0, recipients: 0, error: preflight.error }
+  const agentUser = preflight.agentUser
 
   // Claim before the loop so a concurrent tick can't double-send.
   const { data: claimed, error: claimErr } = await svc.from("email_campaigns")
@@ -94,12 +121,7 @@ export async function sendCampaignNow(svc: Svc, campaignId: string): Promise<Cam
   // with SendGrid fully set up still had every campaign fail at the provider.
   const { resolveOutboundSender, formatSender, isUsableSender, NO_SENDER_ERROR } =
     await import("@/lib/providers/outbound-sender")
-  let fromEmail: string | null = null
-  if (campaign.agent_id) {
-    const { data: u } = await svc.from("users").select("email").eq("id", campaign.agent_id).maybeSingle()
-    const agentEmail = (u as { email: string | null } | null)?.email ?? null
-    if (isUsableSender(agentEmail)) fromEmail = agentEmail
-  }
+  let fromEmail: string | null = isUsableSender(agentUser.email) ? agentUser.email : null
   if (!fromEmail) {
     const sender = await resolveOutboundSender(svc, campaign.brokerage_id)
     fromEmail = sender ? formatSender(sender) : null
@@ -135,7 +157,7 @@ export async function sendCampaignNow(svc: Svc, campaignId: string): Promise<Cam
       recipients++
       const result = await dispatchEmail({
         brokerageId: campaign.brokerage_id,
-        userId: campaign.agent_id ?? undefined,
+        userId: agentUser.userId ?? undefined,
         from: fromEmail,
         to: email,
         subject: campaign.subject_line,
@@ -216,7 +238,7 @@ export async function sendCampaignNow(svc: Svc, campaignId: string): Promise<Cam
       recipients++
       const result = await dispatchEmail({
         brokerageId: campaign.brokerage_id,
-        userId: campaign.agent_id ?? undefined,
+        userId: agentUser.userId ?? undefined,
         from: fromEmail,
         to: contact.email as string,
         subject: campaign.subject_line,
@@ -247,7 +269,7 @@ export async function sendCampaignNow(svc: Svc, campaignId: string): Promise<Cam
       recipients++
       const result = await dispatchEmail({
         brokerageId: campaign.brokerage_id,
-        userId: campaign.agent_id ?? undefined,
+        userId: agentUser.userId ?? undefined,
         from: fromEmail,
         to: sub.email,
         subject: campaign.subject_line,
@@ -318,16 +340,18 @@ export async function sendCampaignNow(svc: Svc, campaignId: string): Promise<Cam
  * The pre-send half of the ONE final phase for a campaign (R10). The person who sends (sendEmailCampaign) or schedules
  * (runScheduledEmailCampaigns) the campaign IS its approval; the check refuses only what no approval waives. Never throws.
  */
-async function preflightCampaignCopy(svc: Svc, campaign: CampaignRow, html: string): Promise<{ ok: true } | { ok: false; error: string }> {
+async function preflightCampaignCopy(svc: Svc, campaign: CampaignRow, html: string): Promise<{ ok: true; agentUser: CampaignAgentUser } | { ok: false; error: string }> {
   try {
+    const agentUser = await campaignAgentUser(svc, campaign)
+    if (!agentUser.ok) return { ok: false, error: agentUser.error }
     const { checkDistributionPublication, resolveTenantBrandForFinal } = await import("@/lib/marketing/humanize-final")
-    const brand = await resolveTenantBrandForFinal(svc, { brokerageId: campaign.brokerage_id, agentUserId: campaign.agent_id })
+    const brand = await resolveTenantBrandForFinal(svc, { brokerageId: campaign.brokerage_id, agentUserId: agentUser.userId })
     if (brand.error) console.warn(`[email-campaign-sender] campaign ${campaign.id}: ${brand.error}`)
     const check = await checkDistributionPublication(svc, {
       brokerageId: campaign.brokerage_id, assetKind: "email_campaign", assetTable: "email_campaigns", assetId: campaign.id, content: html,
       approval: { approved: true, by: campaign.created_by, at: null }, tenantBrand: brand.brand,
     })
-    return check.ok ? { ok: true } : { ok: false, error: `Not sent — ${check.reason}` }
+    return check.ok ? { ok: true, agentUser } : { ok: false, error: `Not sent — ${check.reason}` }
   } catch (e) {
     return { ok: false, error: `Not sent — the final copy check could not run (${(e as Error)?.message ?? String(e)})` }
   }
