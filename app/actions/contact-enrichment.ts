@@ -81,6 +81,7 @@ export async function enrichContact(
     brokerageId: ctx.brokerageId,
     trigger: options.trigger ?? "manual",
     forceRefresh,
+    requestedByUserId: ctx.userId ?? null, // R-06 round 3: WHO asked, on the paid pass's receipt
   })
 
   return { success: result.success, enriched: result.enriched, error: result.error }
@@ -168,6 +169,7 @@ export async function enrichContactsBatch(
       contactId,
       brokerageId: ctx.brokerageId,
       trigger: options.trigger ?? "import",
+      requestedByUserId: ctx.userId ?? null, // R-06 round 3
     })
     if (result.success) {
       if (result.enriched) success++

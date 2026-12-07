@@ -57,7 +57,11 @@ const threw = (r: unknown): string | null => (r && typeof r === "object" && "__t
 // ── seams (installed BEFORE any product module loads) ───────────────────────────────────────────────────────────────────────
 const G = globalThis as any
 G.__T = { mem: null as MemClient | null, ctx: null as any, events: [] as any[], budgetAllowed: true, sends: 0, purchases: [] as any[],
-  providerCalls: [] as any[], versiumAnswer: "no_match_charged" as "no_match_charged" | "no_match_free" | "match" | "charge_then_throw", throwInProcessing: false, versiumCost: 0.05, meter: [] as any[], queueCalls: [] as any[], fetches: [] as string[] }
+  providerCalls: [] as any[], versiumAnswer: "no_match_charged" as "no_match_charged" | "no_match_free" | "match" | "charge_then_throw", throwInProcessing: false, versiumCost: 0.05, meter: [] as any[], queueCalls: [] as any[], fetches: [] as string[],
+  // R-06 round 3: the DIRECT contact door's PeopleData answer ("none" = a $0 no-match, "match" = charged, "throw" = charged then threw).
+  pdlAnswer: "match" as "none" | "match" | "throw", versiumCalls: [] as any[],
+  // R2B-06: the import's batched AI value match — SIMULATED and COUNTED (a call that carries unresolved values is a spend).
+  aiCalls: [] as any[] }
 const S = "globalThis.__T"
 const STUBS: Record<string, string> = {
   "server-only": "export {}",
@@ -88,13 +92,23 @@ function aliasPath(rel: string): string | null {
 // to COUNT entry points (every call reaches the real writer). No provider is reached: fetch itself is a counted refusal.
 const realUrl = (p: string) => pathToFileURL(join(ROOT, p)).href
 const OVERRIDE: Record<string, string> = {
-  "lib/ai-isa/property-lookup-rail.ts": `export function licensedContactRoute(r){ return { ...r, providers: ['versium'], reason: 'fixture: the active paid provider only' } }
+  "lib/ai-isa/property-lookup-rail.ts": `import * as __rail from ${JSON.stringify(realUrl("lib/ai-isa/property-lookup-rail.ts"))}
+export const __realRunVersiumContactLeg = __rail.runVersiumContactLeg
+export function licensedContactRoute(r){ return { ...r, providers: ['versium'], reason: 'fixture: the active paid provider only' } }
 export async function runVersiumContactLeg(p){ const t = ${S}; const a = t.versiumAnswer; const cost = a === 'no_match_free' ? 0 : t.versiumCost
   t.providerCalls.push({ provider: 'versium', ref: p?.metadata?.entityId ?? null, cost, answer: a })
   if (a === 'charge_then_throw') throw new Error('fixture: the provider charged, then the leg threw while processing its answer')
   if (a === 'match') return { answered: true, phones: [], emails: ['found.' + String(p?.metadata?.entityId ?? 'x').slice(-4) + '@example.test'], cost, demographicsProfile: null, fieldProvenance: {}, skipped: null }
   return { answered: false, phones: [], emails: [], cost, demographicsProfile: null, fieldProvenance: {}, skipped: a === 'no_match_free' ? 'fixture: leg not configured (no charge)' : null } }`,
-  "lib/external/peopledata-client.ts": `export async function skipTraceWithPeopleData(p){ ${S}.providerCalls.push({ provider: 'peopledata', cost: 0 }); return { data: null, cost: 0 } }`,
+  "lib/external/peopledata-client.ts": `export async function skipTraceWithPeopleData(p){ ${S}.providerCalls.push({ provider: 'peopledata', cost: 0 }); return { data: null, cost: 0 } }
+export class PeopleDataClient { async enrich(d){ const t = ${S}; const a = t.pdlAnswer; t.providerCalls.push({ provider: 'peopledata_direct', cost: a === 'none' ? 0 : 0.25, answer: a })
+  if (a === 'throw') throw new Error('fixture: PeopleData charged, then the call threw'); return a === 'match' ? { enrichmentConfidence: 80 } : null } }`,
+  // R-06 round 3: the direct door's other legs — counted, $0, never a network call.
+  "lib/osint-client.ts": `export class OSINTClient { async searchPerson(){ ${S}.providerCalls.push({ provider: 'osint', cost: 0 }); return null } }`,
+  "lib/contact-validation.ts": "export async function validateEmail(){ return null }; export async function validatePhone(){ return null }",
+  "lib/enrichment/household-financials.ts": `export async function appendModeledCredit(p){ if (${S}.throwInProcessing) throw new Error('fixture: result processing threw after the charge'); return { profile: p.profile, asked: false, cost: 0, filled: [], skipped: 'fixture' } }`,
+  "lib/vendor-governance/track-vendor-usage.ts": "export async function trackVendorUsageService(){ return { success: true } }",
+  "lib/enrichment/online-audience-store.ts": "export async function appendOnlineAudienceForContact(){ return { ok: true } }",
   "lib/external/batchdata-client.ts": `export async function skipTraceBatchDataV3Batch(rows){ ${S}.providerCalls.push({ provider: 'batchdata', cost: 0 }); return { matches: [], cost: 0 } }`,
   "lib/enrichment/reverse-skip-trace.ts": `export async function reverseSkipTracePerson(p){ ${S}.providerCalls.push({ provider: 'batchdata_reverse', cost: 0 }); return { status: 'no_match', provider: null, phones: [], emails: [], person: null, costUsd: 0, reason: 'fixture' } }`,
   "lib/external/osint-free.ts": "export async function runFreeOsintLane(){ return { lane: 'osint_free', cost: 0, reachable: true, answered: [], facts: { lat: null, lng: null, areaMedianHomeValueZip: null }, connectors: [], unavailable: [] } }",
@@ -102,6 +116,7 @@ export async function runVersiumContactLeg(p){ const t = ${S}; const a = t.versi
   // R-06 round 2: result processing that THROWS after a charge (the first thing the drain does with a Versium hit is scrub its phones).
   "lib/compliance/phone-scrub-runner.ts": `import * as __real from ${JSON.stringify(realUrl("lib/compliance/phone-scrub-runner.ts"))}
 export async function scrubPhonesForPatch(n, o){ if (${S}.throwInProcessing) throw new Error('fixture: result processing threw after the charge'); return __real.scrubPhonesForPatch(n, o) }`,
+  "lib/data-steward/ai-value-matcher.ts": `export async function aiMatchEnumValues(u, c){ if (Array.isArray(u) && u.length > 0) ${S}.aiCalls.push({ n: u.length, brokerageId: c?.brokerageId }); return {} }`,
   "lib/vendor-governance/meter-vendor.ts": `export async function meterVendorSpend(m){ ${S}.meter.push(m); return true }`,
   "lib/vendor-governance/usage-logger.ts": `export async function logVendorUsage(e){ return { success: true } }`,
   "lib/enrichment/lead-enrichment-core.ts": `import * as __real from ${JSON.stringify(realUrl("lib/enrichment/lead-enrichment-core.ts"))}
@@ -154,10 +169,11 @@ function world(extra: Record<string, Row[]> = {}, refuse?: Record<string, string
     activities: [], notifications: [], protected_research_attributes: [], contact_consent_events: [], ai_isa_settings: [],
     organization_members: [], teams: [], team_members: [], locations: [],
     ...extra,
-  }, { uuidIds: true, stampCreatedAt: true, ...(refuse ? { refuse } : {}) })
+    // R-06 round 3: the live ledger's UNIQUE idempotency_key, modelled — so a replay meets 23505 → re-read → replay for real.
+  }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]] }, ...(refuse ? { refuse } : {}) })
 }
 const rows = (t: string) => ((G.__T.mem as MemClient).tables[t] ?? []) as any[]
-const fresh = (extra: Record<string, Row[]> = {}, refuse?: Record<string, string>) => { G.__T.mem = world(extra, refuse); G.__T.events = []; G.__T.sends = 0; G.__T.purchases = []; G.__T.budgetAllowed = true; G.__T.ctx = null; G.__T.providerCalls = []; G.__T.meter = []; G.__T.queueCalls = []; G.__T.fetches = []; G.__T.versiumAnswer = "no_match_charged"; G.__T.throwInProcessing = false }
+const fresh = (extra: Record<string, Row[]> = {}, refuse?: Record<string, string>) => { G.__T.mem = world(extra, refuse); G.__T.events = []; G.__T.sends = 0; G.__T.purchases = []; G.__T.budgetAllowed = true; G.__T.ctx = null; G.__T.providerCalls = []; G.__T.meter = []; G.__T.queueCalls = []; G.__T.fetches = []; G.__T.versiumAnswer = "no_match_charged"; G.__T.throwInProcessing = false; G.__T.pdlAnswer = "match"; G.__T.versiumCalls = []; G.__T.aiCalls = [] }
 // R-06: a lead the paid contact-point leg is ASKED about — a name and a phone, no email (a lead buys an email only).
 const L_N1 = id("d", 11), L_N2 = id("d", 12), L_N3 = id("d", 13), L_E1 = id("d", 14)
 const phoneLead = (lid: string, lifecycle = "unconsented"): Row => ({ id: lid, brokerage_id: BA, first_name: "Robin", last_name: "Vale", email: null, phone: `+1512555${lid.slice(-4)}`, city: "Austin", state: "TX", contact_id: null, agent_id: null, is_active: true, lifecycle_state: lifecycle, created_at: "2026-12-01T11:57:00.000Z", source: "website", last_enriched_at: null, enrichment_profile: {}, enrichment_status: null })
@@ -182,6 +198,9 @@ async function main() {
   const idg = await load("lib/enrichment/identifier-guard.ts")
   const lmAct = await load("app/actions/lead-management.ts")
   const egressMod = await load("lib/vendor-governance/paid-egress.ts")
+  const rail = await load("lib/ai-isa/property-lookup-rail.ts")
+  const imp = await load("app/actions/lead-import/import-actions.ts")
+  check("LOAD actions/lead-import/import-actions (the real module, from ROOT)", !imp.__err, imp.__err)
   for (const [n, m] of Object.entries({ "contact-capture": cap, "contact-enrichment-core": cec, "lead-enrichment-core": lec, "kernel/crm": crm, "actions/contact-enrichment": enrAct, "speed-to-lead": stl, "initiate-engagement": ini, "enrichment-orchestrator (the real drain)": orch, "lead-acquisition-handlers": lah, "notification-engine": ne, "actions/lead-management": lmAct, "paid-egress (159H's spend receipts)": egressMod })) {
     check(`LOAD ${n} (the real module, from ROOT)`, !m.__err, m.__err)
   }
@@ -576,6 +595,196 @@ async function main() {
       { threw: threw(held), rows: hid ? cRows(hid).length : null, listed: ((list as any)?.contacts ?? []).length })
   }
 
+  // ── R-06 ROUND 3 · law 5 — every consequential enrichment step leaves its evidence ─────────────────────────────────────────
+  const ledger = (action: string) => rows("agent_action_ledger").filter((r) => r.action === action)
+  section("R3-1 — the reactor's CONTACT branch leaves the same receipt as the lead branch: one per captured contact, none on a replay")
+  {
+    fresh()
+    const seen: any[] = []
+    const notify = async (e: any) => { seen.push(e); return ne.processKernelEvent(e) }
+    const c1 = await quiet(() => cap.captureContact({ brokerageId: BA, agentUserId: U_AG1, source: "website", contact_type: "buyer", first_name: "Ria", last_name: "Moss", email: null, phone: "+15125550199", tcpa_consent: false } as never,
+      { client: G.__T.mem, effects: { notify, welcome: async () => ({ state: "skipped" }), portalInvite: async () => ({ ok: true }) } } as never))
+    const cid = (c1 as any)?.contactId
+    const rec = ledger("enrichment.contact.enqueue").filter((r) => r.subject_id === cid)
+    check("R3-1 POSITIVE — the captured contact's enqueue leaves ONE receipt (subject = the contact, executed, the tenant's)",
+      !threw(c1) && !!cid && rec.length === 1 && rec[0].subject_type === "contact" && rec[0].status === "executed" && rec[0].outcome === "queued" && rec[0].brokerage_id === BA,
+      { threw: threw(c1), receipts: ledger("enrichment.contact.enqueue").map((r) => `${r.subject_id}:${r.status}:${r.outcome}`), actions: rows("agent_action_ledger").map((r) => r.action) })
+    const d = (rec[0]?.detail ?? {}) as any
+    check("R3-1 the receipt says WHO/WHAT initiated (the capture event, its source), WHY (owner rulings OC-20/21) and WHICH POLICY permitted it",
+      d.event === "contact.captured" || String(d.event ?? "").toLowerCase().includes("captured")
+        ? d.source === "website" && d.why === "auto_enrich_new_contact" && Array.isArray(d.owner_rulings) && d.owner_rulings.includes("OC-20") && /^resource_allocation@/.test(String(rec[0]?.policy_ref ?? "")) && rec[0]?.actor_type === "manager"
+        : false,
+      { detail: d, policy_ref: rec[0]?.policy_ref, actor: rec[0]?.actor_type })
+    const ev = seen.find((e) => String(e?.event ?? "").toLowerCase().includes("captured"))
+    const callsBefore = (G.__T.queueCalls as any[]).filter((c) => c.side === "contact" && c.id === cid).length
+    const rp = await quiet(() => ne.processKernelEvent(ev))
+    const callsAfter = (G.__T.queueCalls as any[]).filter((c) => c.side === "contact" && c.id === cid).length
+    check("R3-1 NEGATIVE — a REPLAY of the same CONTACT_CAPTURED writes NO second receipt and does not reach the queue writer again",
+      !!ev && !threw(rp) && ledger("enrichment.contact.enqueue").filter((r) => r.subject_id === cid).length === 1 && callsAfter === callsBefore && rows("lead_enrichment_queue").filter((q) => q.contact_id === cid).length === 1,
+      { ev: !!ev, threw: threw(rp), receipts: ledger("enrichment.contact.enqueue").length, callsBefore, callsAfter })
+    const xt = await quiet(() => ne.processKernelEvent({ ...ev, brokerageId: BB }))
+    const xtRec = ledger("enrichment.contact.enqueue").filter((r) => r.brokerage_id === BB)
+    check("R3-1 NEGATIVE — the same event under ANOTHER TENANT queues nothing and buys nothing (its receipt, if any, is not 'executed')",
+      !threw(xt) && rows("lead_enrichment_queue").filter((q) => q.contact_id === cid).length === 1 && xtRec.every((r) => r.status !== "executed") && purchases().length === 0,
+      { threw: threw(xt), xtRec: xtRec.map((r) => `${r.status}:${r.outcome}`), purchases: purchases().length })
+  }
+
+  section("R3-2 — the Versium CONTACT receipt names its subject and the queue row: 'what did we buy about this person' is one query")
+  {
+    const C_V = id("e", 21), Q_V = id("f", 21)
+    fresh({ contacts: [{ id: C_V, contact_id: id("9", 21), brokerage_id: BA, agent_id: AG1, first_name: "Vic", last_name: "Lane", email: null, phone: "+15125550221", contact_type: "buyer", tags: [], deleted_at: null, enriched_at: null, last_enriched_at: null, created_at: T0 }] })
+    const call = async (output: string) => { G.__T.versiumCalls.push(output); G.__T.providerCalls.push({ provider: "versium_real_leg", cost: 0.05 }); return { ok: true, status: 200, data: { versium: { results: [output === "email" ? { "Email Address": "vic.lane@example.test" } : { Phone: "+15125550222" }], match_counts: { [output]: 1 } } } } }
+    const deps = { call, allocationPolicy: async () => ({ enrichment_max_usd_per_decision: 5 }), checkBudget: async () => ({ allowed: true }), providerHealth: async () => ({ state: "healthy", routeAround: false, reason: "fixture" }), highValueEnvelope: async () => ({ allowed: false, reason: "fixture" }), meter: async () => true, egress: egressMod.runPaidEgress }
+    // the SAME request shape the drain sends (lib/lead-pipeline/enrichment-orchestrator.ts: metadata.queueEntryId = entry.id, attribution = the person)
+    const req = (b: string, cidV: string) => ({ brokerageId: b, stage: "contact", identity: { firstName: "Vic", lastName: "Lane", email: null, phone: "+15125550221", address: null, city: "Austin", state: "TX", zip: null }, hasEmail: false, hasPhone: true, systemSource: "skip_trace", metadata: { entityType: "contact", entityId: cidV, queueEntryId: Q_V, route: "versium" }, attribution: { contactId: cidV } })
+    const leg = rail.__realRunVersiumContactLeg
+    const v1 = await quiet(() => leg(req(BA, C_V), deps))
+    const calls1 = G.__T.versiumCalls.length
+    const { data: oneQuery, error: oqErr } = await (G.__T.mem as MemClient).from("agent_action_ledger").select("action, status, cost_usd, settled_at, detail, subject_ref").eq("brokerage_id", BA).eq("subject_type", "contact").eq("subject_id", C_V)
+    const vr = ((oneQuery ?? []) as any[]).filter((r) => r.action === "enrichment.versium.contact_append")
+    check("R3-2 POSITIVE — the real Versium leg was asked and charged once (counted simulation, no network)", !threw(v1) && calls1 > 0 && (v1 as any)?.cost > 0 && G.__T.fetches.length === 0, { v1, calls1, fetches: G.__T.fetches.slice(0, 2) })
+    check("R3-2 NEGATIVE — the paid-egress receipt is NOT an orphan: ONE query by the contact returns what was bought, when, for how much, and the queue row that asked",
+      !oqErr && vr.length === 1 && vr[0].status === "executed" && Number(vr[0].cost_usd) > 0 && !!vr[0].settled_at && (vr[0].detail as any)?.vendor === "versium" && (vr[0].detail as any)?.queue_entry_id === Q_V && !!vr[0].subject_ref,
+      { oqErr, found: vr, all: rows("agent_action_ledger").map((r) => `${r.action}:${r.subject_type}:${r.subject_id}`) })
+    const q = await quiet(() => cec.queueContactEnrichment({ contactId: C_V, brokerageId: BA, triggerType: "contact_captured", supabase: G.__T.mem, inlineDrain: false }))
+    check("R3-2 the linked receipt is read as a purchase: the creation trigger does not queue this contact again", (q as any)?.queued === false && (q as any)?.reason === "already_enriched", q)
+    const v2 = await quiet(() => leg(req(BA, C_V), deps))
+    check("R3-2 NEGATIVE — a REPLAY of the same append buys nothing (no provider call, no second receipt)",
+      G.__T.versiumCalls.length === calls1 && (v2 as any)?.cost === 0 && ledger("enrichment.versium.contact_append").length === 1, { v2, calls: G.__T.versiumCalls.length })
+    const xh = await quiet(() => idg.readEnrichmentPurchaseHistory(G.__T.mem, { brokerageId: BB, column: "contact_id", subjectId: C_V, enrichmentType: "skip_trace" }))
+    const xq = await quiet(() => cec.queueContactEnrichment({ contactId: C_V, brokerageId: BB, triggerType: "contact_captured", supabase: G.__T.mem, inlineDrain: false }))
+    check("R3-2 NEGATIVE — ANOTHER TENANT sees none of this tenant's purchase and cannot queue its contact (not_found, nothing bought)",
+      (xh as any)?.kind === "read" && (xh as any)?.bought?.length === 0 && (xq as any)?.reason === "not_found" && G.__T.versiumCalls.length === calls1, { xh, xq })
+    const drainSrc = stripComments(raw("lib/lead-pipeline/enrichment-orchestrator.ts"))
+    check("R3-2 PIN — the drain hands the leg the queue row and the person (queueEntryId: entry.id, attribution) — the link's inputs",
+      /runVersiumContactLeg\(\{[\s\S]{0,900}queueEntryId: entry\.id[\s\S]{0,300}attribution: personAttribution\(entityType, entityId\)/.test(drainSrc))
+  }
+
+  section("R3-3 — the DIRECT contact door reserves before the first paid call and settles after; a throw leaves the cost and an exception")
+  {
+    const direct = (over: Record<string, unknown> = {}) => quiet(() => cec.enrichContactRecord({ contactId: C_A1, brokerageId: BA, trigger: "manual", forceRefresh: true, requestedByUserId: U_OWN, supabase: G.__T.mem, ...over }))
+    const spentErr = () => rows("automation_errors").filter((r) => /SPENT/.test(String(r.error_message ?? "")) && r.severity === "high")
+    const rc = () => ledger("enrichment.contact.direct_enrich").filter((r) => r.subject_id === C_A1)
+    // a · the named re-buy that succeeds
+    fresh(); G.__T.pdlAnswer = "match"
+    const a = await direct()
+    check("R3-3 POSITIVE — a named re-buy: ONE purchase and ONE receipt (subject the contact, who asked, executed with the real charge)",
+      (a as any)?.enriched === true && purchases().length === 1 && rc().length === 1 && rc()[0].status === "executed" && Number(rc()[0].cost_usd) > 0 && rc()[0].actor_user_id === U_OWN && (rc()[0].detail as any)?.reserved_usd > 0,
+      { a, purchases: purchases().length, receipts: rc().map((r) => ({ s: r.status, cost: r.cost_usd, actor: r.actor_user_id, d: r.detail })) })
+    const a2 = await direct()
+    check("R3-3 NEGATIVE — a REPLAY of the same request buys nothing (the receipt answers; still one purchase, one receipt)", purchases().length === 1 && rc().length === 1 && (a2 as any)?.enriched === false, { a2, purchases: purchases().length })
+    // b · the provider charged and THREW (the reservation is the only evidence)
+    fresh(); G.__T.pdlAnswer = "throw"
+    const b = await direct()
+    check("R3-3 NEGATIVE — charge-then-throw leaves EVIDENCE: the receipt (failed / threw, reserved_usd) and a HIGH-severity SPENT exception",
+      (b as any)?.success === false && purchases().length === 1 && rc().length === 1 && rc()[0].status === "failed" && rc()[0].outcome === "threw" && (rc()[0].detail as any)?.reserved_usd > 0 && spentErr().length === 1,
+      { b, receipts: rc().map((r) => `${r.status}:${r.outcome}`), errs: rows("automation_errors").map((r) => `${r.severity}:${r.error_message}`) })
+    G.__T.pdlAnswer = "match"
+    const bNet = await quiet(() => cec.enrichContactRecord({ contactId: C_A1, brokerageId: BA, trigger: "auto", supabase: G.__T.mem }))
+    check("R3-3 NEGATIVE — after it, the nightly net (trigger auto) buys NOTHING: an unsettled reservation counts as spent", (bNet as any)?.enriched === false && (bNet as any)?.skipped === "already_enriched" && purchases().length === 1, { bNet, purchases: purchases().length })
+    // c · the provider ANSWERED (charged) and processing threw afterwards — the charge recorded as it answered survives
+    fresh(); G.__T.pdlAnswer = "match"; G.__T.throwInProcessing = true
+    const c = await direct()
+    const cd = (rc()[0]?.detail ?? {}) as any
+    check("R3-3 NEGATIVE — a charge recorded AS THE PROVIDER ANSWERED survives the later throw (detail.charged_usd = the charge, exception says charged)",
+      (c as any)?.success === false && purchases().length === 1 && Number(cd.charged_usd) === 0.25 && spentErr().length === 1 && /charged_then_threw/.test(String(rows("automation_errors")[0]?.context_json ?? "")),
+      { c, detail: cd, errs: rows("automation_errors").map((r) => r.context_json) })
+    G.__T.throwInProcessing = false
+    const cNet = await quiet(() => cec.enrichContactRecord({ contactId: C_A1, brokerageId: BA, trigger: "auto", supabase: G.__T.mem }))
+    check("R3-3 NEGATIVE — and the net does not re-buy it", (cNet as any)?.skipped === "already_enriched" && purchases().length === 1, { cNet, purchases: purchases().length })
+    // d · another tenant's subject
+    fresh()
+    const x = await quiet(() => cec.enrichContactRecord({ contactId: C_B1, brokerageId: BA, trigger: "manual", forceRefresh: true, requestedByUserId: U_OWN, supabase: G.__T.mem }))
+    check("R3-3 NEGATIVE — ANOTHER TENANT's contact is refused before any reservation or purchase", (x as any)?.success === false && (x as any)?.skipped === "not_found" && purchases().length === 0 && ledger("enrichment.contact.direct_enrich").length === 0, { x, purchases: purchases().length })
+  }
+
+  // ── R2B-06 (P0) · the import: who may import, a CSV cell is not consent, a merge stays inside the importer's reach ─────────
+  section("R2B-06 — the contact import: only staff that may add contacts; a CSV 'yes' is never consent; no merge outside reach")
+  {
+    const U_ISA = id("a", 8)
+    const FIELD_MAP = { Email: "email", First: "first_name", Last: "last_name", Consent: "tcpa_consent", Type: "contact_type", Mobile: "phone" }
+    const row = (email: string, consent = "yes", first = "Nia", last = "Cole") => ({ Email: email, First: first, Last: last, Consent: consent, Type: "Zorblax", Mobile: "" })
+    const seed = () => fresh({ users: [
+      { id: U_AG1, brokerage_id: BA, user_type: "agent", platform_role: null }, { id: U_AG2, brokerage_id: BA, user_type: "agent", platform_role: null },
+      { id: U_VEN, brokerage_id: BA, user_type: "vendor", platform_role: null }, { id: U_CON, brokerage_id: BA, user_type: "contact", platform_role: null },
+      { id: U_OWN, brokerage_id: BA, user_type: "broker_owner", platform_role: null }, { id: U_ISA, brokerage_id: BA, user_type: "isa", platform_role: null },
+      { id: U_AGB, brokerage_id: BB, user_type: "broker_owner", platform_role: null },
+    ] })
+    const as = (ctx: any) => { G.__T.ctx = ctx }
+    const open = async (ctx: any, totalRows = 3) => { as(ctx); return quiet(() => imp.createImportRecord({ fileName: "spring-list.csv", totalRows, fieldMap: FIELD_MAP })) }
+    const run = async (ctx: any, importId: string, rows: any[]) => { as(ctx); return quiet(() => imp.runImport({ importId, rows, fieldMap: FIELD_MAP })) }
+    const owner = seat(U_OWN, "broker_owner", BA), agent1 = seat(U_AG1, "agent", BA, AG1)
+    const nContacts = () => rows("contacts").length
+    const snap = (cid: string) => JSON.stringify(rows("contacts").find((c) => c.id === cid) ?? null)
+
+    // NEGATIVE · a contact seat and a vendor seat: refused at both doors, 0 writes, 0 AI
+    for (const [label, ctx] of [["a CONTACT-PORTAL seat", seat(U_CON, "contact", BA)], ["a VENDOR seat", seat(U_VEN, "vendor", BA)]] as const) {
+      seed()
+      const c0 = nContacts()
+      const made = await open(ctx)
+      check(`R2B-06 NEGATIVE — ${label} calling createImportRecord is refused: no import row, no receipt`,
+        !!threw(made) && rows("lead_imports").length === 0 && rows("agent_action_ledger").filter((r) => r.action === "lead_import.import.create").length === 0, { made, imports: rows("lead_imports").length })
+      const legit = await open(owner)
+      const legitId = (legit as any)?.importId
+      const ran = await run(ctx, legitId, [row("new.person@example.test")])
+      check(`R2B-06 NEGATIVE — ${label} calling runImport is refused: 0 contacts written, 0 AI calls, the import still open`,
+        !!legitId && nContacts() === c0 && G.__T.aiCalls.length === 0 && ((ran as any)?.created ?? 0) === 0 && rows("lead_imports").find((r) => r.id === legitId)?.status === "pending",
+        { ran, contacts: nContacts() - c0, ai: G.__T.aiCalls.length, status: rows("lead_imports").find((r) => r.id === legitId)?.status })
+    }
+
+    // NEGATIVE · the reviewer's exact input: another agent's existing contact's e-mail + Consent "yes"
+    seed()
+    const before = snap(C_A2)
+    const m1 = await open(agent1, 1)
+    const r1 = await run(agent1, (m1 as any)?.importId, [row("pat.a2@example.test", "yes", "Pat", "Quill")])
+    check("R2B-06 NEGATIVE — the reviewer's input (a colleague's contact's e-mail + consent 'yes') leaves that contact UNCHANGED: tcpa_consent, date, preferred_channel, every field",
+      !threw(r1) && snap(C_A2) === before, { r1, before: JSON.parse(before), after: JSON.parse(snap(C_A2)) })
+    check("R2B-06 the match is COUNTED as already in the brokerage, never merged, and nothing of the other contact is echoed back",
+      (r1 as any)?.alreadyInBrokerage === 1 && (r1 as any)?.merged === 0 && !JSON.stringify(r1).includes(C_A2) && !JSON.stringify(r1).includes("Quill"), r1)
+
+    // NEGATIVE · consent "yes" on a NEW contact → created, tcpa_consent false, the claim kept as the importer's note
+    seed()
+    const m2 = await open(agent1, 1)
+    const r2 = await run(agent1, (m2 as any)?.importId, [row("brand.new@example.test", "yes")])
+    const nc = rows("contacts").find((c) => c.email === "brand.new@example.test")
+    check("R2B-06 NEGATIVE — consent 'yes' on a NEW contact creates it with tcpa_consent FALSE (no date) — a CSV cell is not the person's consent",
+      (r2 as any)?.created === 1 && !!nc && nc.tcpa_consent !== true && !nc.tcpa_consent_date, { r2, tcpa: nc?.tcpa_consent, date: nc?.tcpa_consent_date })
+    check("R2B-06 the file's claim is kept as the importer's note (who, which file, the claimed value) and the result says consent was not applied",
+      /imported by user [0-9a-f-]+ claimed tcpa_consent="yes"/.test(String(nc?.notes ?? "")) && /spring-list\.csv/.test(String(nc?.notes ?? "")) && (r2 as any)?.consentClaimsNotApplied === 1, { notes: nc?.notes, r2 })
+
+    // NEGATIVE · another tenant's import id, another user's import id, an oversize file
+    seed()
+    const other = await open(seat(U_AGB, "broker_owner", BB), 1)
+    const xt = await run(agent1, (other as any)?.importId, [row("x1@example.test")])
+    const ownersImport = await open(owner, 1)
+    const xu = await run(agent1, (ownersImport as any)?.importId, [row("x2@example.test")])
+    const mine = await open(agent1, 1)
+    const big = await run(agent1, (mine as any)?.importId, [row("x3@example.test"), row("x4@example.test")])
+    check("R2B-06 NEGATIVE — ANOTHER TENANT's import id is refused (0 written, 0 AI)", ((xt as any)?.created ?? 0) === 0 && !!(xt as any)?.error && !rows("contacts").some((c) => c.email === "x1@example.test"), xt)
+    check("R2B-06 NEGATIVE — ANOTHER USER's import id in the same tenant is refused (0 written, 0 AI)", ((xu as any)?.created ?? 0) === 0 && !!(xu as any)?.error && !rows("contacts").some((c) => c.email === "x2@example.test"), xu)
+    check("R2B-06 NEGATIVE — more rows than the import was opened for is refused (0 written)", ((big as any)?.created ?? 0) === 0 && !!(big as any)?.error && !rows("contacts").some((c) => /x[34]@/.test(String(c.email))), big)
+    check("R2B-06 NEGATIVE — none of the refusals above spent AI", G.__T.aiCalls.length === 0, G.__T.aiCalls)
+
+    // POSITIVE · an agent imports two new own contacts and merges one of their own; REPLAY of the finished import buys/writes nothing
+    seed()
+    const m3 = await open(agent1, 3)
+    const r3 = await run(agent1, (m3 as any)?.importId, [row("own.one@example.test", "no", "Ona", "One"), row("own.two@example.test", "", "Tia", "Two"), row("pat.a1@example.test", "yes", "Pat", "Quill")])
+    const a1 = rows("contacts").find((c) => c.id === C_A1)
+    check("R2B-06 POSITIVE — an agent imports two NEW contacts (owned by them) and MERGES one of their OWN — the merge carries no consent upgrade",
+      (r3 as any)?.created === 2 && (r3 as any)?.merged === 1 && rows("contacts").filter((c) => /own\.(one|two)@/.test(String(c.email))).every((c) => c.agent_id === AG1) && a1?.tcpa_consent !== true,
+      { r3, owners: rows("contacts").filter((c) => /own\./.test(String(c.email))).map((c) => c.agent_id), a1: a1?.tcpa_consent })
+    check("R2B-06 POSITIVE — the batched AI value match ran ONCE for the import (unresolved 'Zorblax'), on this tenant", G.__T.aiCalls.length === 1 && G.__T.aiCalls[0].brokerageId === BA, G.__T.aiCalls)
+    const cBefore = JSON.stringify(rows("contacts"))
+    const replay = await run(agent1, (m3 as any)?.importId, [row("own.three@example.test")])
+    check("R2B-06 NEGATIVE — a REPLAY of the finished import buys no AI and writes nothing", G.__T.aiCalls.length === 1 && JSON.stringify(rows("contacts")) === cBefore && !!(replay as any)?.error, replay)
+
+    // POSITIVE · the lead desk imports a list
+    seed()
+    const m4 = await open(seat(U_ISA, "isa", BA), 2)
+    const r4 = await run(seat(U_ISA, "isa", BA), (m4 as any)?.importId, [row("desk.one@example.test", "yes", "Dee", "One"), row("desk.two@example.test", "no", "Dan", "Two")])
+    check("R2B-06 POSITIVE — the lead desk (isa) imports a list: both rows created, neither consented", (r4 as any)?.created === 2 && rows("contacts").filter((c) => /desk\./.test(String(c.email))).every((c) => c.tcpa_consent !== true), r4)
+  }
+
   // ── T22 + service-client caller · no cross-tenant enrichment or spend; an unsupported caller is refused ──────────────────
   section("T22 — no cross-tenant enrichment or spend; the enrichment door refuses an unsupported caller (owner canary 22)")
   {
@@ -629,10 +838,12 @@ async function main() {
   - R-06 round 2 CLOSED here: charge-then-throw (T20-F1/F2: reservation before the paid leg, charge recorded per leg, catch keeps the
     cost and raises a high-severity exception), the paid-egress receipts read as spend (T20-F3, the real runPaidEgress), the contact
     side's ONE entry (T21: the capture's direct enqueue is removed; reactor-held → contact created, the nightly net lists it), and
-    enrichLead's manual re-buy DRIVEN through the real session door (T-MAN). STILL OPEN: the reactor's CONTACT_CAPTURED branch is not
-    under withActionLedger (the lead branch is); the Versium contact-append receipt is keyed to a person-lookup hash, not to the
-    lead/contact, so the queue-row reservation is what covers it; enrichContactRecord's own direct door leaves no charge evidence of
-    its own if it throws after a charge (it is gated by the shared rule only).`)
+    enrichLead's manual re-buy DRIVEN through the real session door (T-MAN).
+  - R-06 round 3 CLOSED here: the reactor's contact branch receipt (R3-1), the Versium contact receipt linked to its subject and queue
+    row (R3-2, the REAL runVersiumContactLeg + real runPaidEgress, the Versium HTTP call a counted simulation), and the direct door's
+    reserve → settle on the action ledger (R3-3). NOT DRIVEN: R3-2 calls the leg with the drain's request shape (pinned in source)
+    rather than through the drain, whose leg stays simulated for the T20 cases; the ZenRows leg's charge on the direct door is its
+    estimate ($0.06), not a provider-reported figure.`)
   process.exit(failed === 0 ? 0 : 1)
 }
 main().catch((e) => { console.error(e); console.log(`\n${passed} passed, ${failed + 1} failed\nWAVE159_T_FAIL`); process.exit(1) })
