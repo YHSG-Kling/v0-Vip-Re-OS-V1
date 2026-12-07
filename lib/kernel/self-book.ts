@@ -85,9 +85,23 @@ export interface BookableSlotsResult {
 /** Load a listing's REAL bookable slots: the listing agent's calendar free/busy
  *  ∪ their scheduled showings, trimmed to buyer-bookable. Honest when the agent
  *  has no connected calendar (enabled:false with the reason). */
-export async function loadBookableSlots(svc: any, listingId: string): Promise<BookableSlotsResult> {
-  const { data: listing } = await svc.from("listings")
-    .select("id, brokerage_id, agent_id, address").eq("id", listingId).maybeSingle()
+/*
+ * TENANT-PINNED (wave 159, seat-gate census). `tenantId` is the brokerage the CALLER'S OWN GATE resolved — the
+ * contact's brokerage at the portal door, the session's at the AI door — never a value a browser or a model supplied.
+ * This used to take a bare listing id: the portal read door authorised the caller for the contact and then asked
+ * about any listing id at all, so a contact of one brokerage was told whether ANOTHER brokerage had self-booking on
+ * and when that brokerage's listing agent was free. The booking beside it already refused on the tenant; the read did
+ * not. The pin is here, in the one loader, so no caller can forget it: a listing outside the tenant is "not found"
+ * and nothing of its brokerage (settings, agent, calendar, showings) is read. No tenant → refused before any read.
+ * Proof: scripts/self-book-simulator.ts (DRIVEN section).
+ */
+export async function loadBookableSlots(
+  svc: any, listingId: string, tenantId: string | null | undefined,
+): Promise<BookableSlotsResult> {
+  if (!tenantId) return { ok: false, enabled: false, slots: [], reason: "Listing not found" }
+  const { data: listing, error: listingError } = await svc.from("listings")
+    .select("id, brokerage_id, agent_id, address").eq("id", listingId).eq("brokerage_id", tenantId).maybeSingle()
+  if (listingError) return { ok: false, enabled: false, slots: [], reason: "The listing could not be read — try again" }
   if (!listing) return { ok: false, enabled: false, slots: [], reason: "Listing not found" }
   const l = listing as any
 
@@ -167,19 +181,25 @@ export async function bookShowingSlot(
   params: { listingId: string; contactId: string; slotStartIso: string; via?: ShowingBookingChannel },
 ): Promise<BookResult> {
   const copy = BOOKING_CHANNEL_COPY[params.via ?? "portal"]
-  const avail = await loadBookableSlots(svc, params.listingId)
+  // The CONTACT first: their brokerage is the tenant every later read is pinned to (wave 159). The listing used to be
+  // read by bare id BEFORE this check, so another brokerage's self-booking setting and agent calendar were read — and
+  // "not enabled" / "slot gone" answered about them — before the tenant mismatch was ever noticed.
+  const { data: contact, error: contactError } = await svc.from("contacts")
+    .select("id, brokerage_id, agent_id, first_name, last_name").eq("id", params.contactId).maybeSingle()
+  if (contactError) return { ok: false, error: "The contact could not be read — try again", errorCode: "not_found" }
+  if (!contact || !(contact as any).brokerage_id) return { ok: false, error: "Contact not found", errorCode: "not_found" }
+  const tenantId = (contact as any).brokerage_id as string
+
+  const avail = await loadBookableSlots(svc, params.listingId, tenantId)
+  if (!avail.ok) return { ok: false, error: avail.reason ?? "Listing not found", errorCode: "not_found" }
   if (!avail.enabled) return { ok: false, error: avail.reason ?? "Self-booking unavailable", errorCode: "not_enabled" }
   const slot = avail.slots.find((s) => s.startTime === params.slotStartIso)
   if (!slot) return { ok: false, error: "That time was just taken — pick another slot", errorCode: "slot_gone" }
 
-  const { data: listing } = await svc.from("listings")
-    .select("id, brokerage_id, agent_id, address, city").eq("id", params.listingId).maybeSingle()
+  const { data: listing, error: listingError } = await svc.from("listings")
+    .select("id, brokerage_id, agent_id, address, city").eq("id", params.listingId).eq("brokerage_id", tenantId).maybeSingle()
+  if (listingError || !listing) return { ok: false, error: "Listing not found", errorCode: "not_found" }
   const l = listing as any
-  const { data: contact } = await svc.from("contacts")
-    .select("id, brokerage_id, agent_id, first_name, last_name").eq("id", params.contactId).maybeSingle()
-  if (!contact || (contact as any).brokerage_id !== l.brokerage_id) {
-    return { ok: false, error: "Contact not found", errorCode: "not_found" }
-  }
 
   // NAR settlement: the BBA gate applies to a self-booked showing exactly as to
   // a requested one (skip only pre-representation contacts with no agent).
