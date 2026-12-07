@@ -236,6 +236,8 @@ export async function approveClientMessage(
         .select(`email, phone, first_name, ${CONTACT_PREFERENCE_COLUMN}, ${CONTACT_CONSENT_COLUMNS}`).eq("id", m.recipient_contact_id ?? "").maybeSingle()
       const contact = c as ({ email?: string | null; phone?: string | null; first_name?: string | null; preferred_channel?: string | null } & import("@/lib/compliance/contact-channel-gate").ContactConsentState) | null
       if (!contact) return await fail(supabase, messageId, "no recipient contact for this channel")
+      // Wave 159 (159E1, G159-14 follow-up — addendum §J): the gate reads the evidence-backed answer, never the flag alone.
+      if (channel !== "email") contact.phone_consent_evidence = await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenceFor(supabase as any, { brokerageId: m.brokerage_id, contactId: m.recipient_contact_id, phone: contact.phone ?? null })
 
       // HARD pre-dispatch compliance gate — blocks before any provider is called.
       const gate = canDispatchToContact(contact, channel as import("@/lib/compliance/contact-channel-gate").DispatchChannel)

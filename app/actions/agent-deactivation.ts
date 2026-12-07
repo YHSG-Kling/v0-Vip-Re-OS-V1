@@ -16,6 +16,7 @@ import {
   type AgentBookDisposition,
   type DeactivationPlan,
   type DeactivationResult,
+  type RevokeAgentLikeness,
 } from '@/lib/agents/agent-deactivation'
 import {
   reassignAgentBooks,
@@ -54,8 +55,8 @@ const OUT_OF_REACH = 'That agent is outside the offices or teams you oversee —
 
 /**
  * WAVE 159 (159M): the provider deletion calls a departing agent's likeness needs — the platform ElevenLabs account's
- * voice deletion and the platform Simli account's face deletion — handed to the kernel, which must not import these
- * server-only adapters itself. A missing key yields no deleter / a "nothing was sent" answer, and the kernel then writes a
+ * voice deletion and the platform Simli account's face deletion — bound into the likeness-revocation door below, which
+ * is what the kernel is handed (it must not import these server-only adapters, or the door's vendor path, itself). A missing key yields no deleter / a "nothing was sent" answer, and the kernel then writes a
  * human task rather than claiming a deletion. Not exported: a 'use server' export is a public endpoint.
  */
 async function likenessDeletionSeams() {
@@ -64,6 +65,17 @@ async function likenessDeletionSeams() {
     import('@/lib/providers/simli/faces'),
   ])
   return { deleteProviderVoice: elevenLabsVoiceDeleter(), deleteSimliFace }
+}
+
+/**
+ * WAVE 159 (159V): THE LIKENESS-REVOCATION CAPABILITY the kernel asks for (lib/agents/agent-deactivation.ts
+ * RevokeAgentLikeness; law 3: the agent module names the capability, never the vendor). Bound HERE, where the vendor
+ * adapters are already composed: the ONE agent-wide door (lib/did/voice-consent.ts revokeAgentLikenessEverywhere) with
+ * the deleters above. Not exported: a 'use server' export is a public endpoint.
+ */
+async function likenessRevocation(): Promise<RevokeAgentLikeness> {
+  const [{ revokeAgentLikenessEverywhere }, seams] = await Promise.all([import('@/lib/did/voice-consent'), likenessDeletionSeams()])
+  return (svc, a) => revokeAgentLikenessEverywhere(svc, { ...a, ...seams })
 }
 
 /** Resolve an agent's user_id (source_agent_id may be stored as either id). */
@@ -120,7 +132,7 @@ export async function deactivateAgent(input: {
     successorAgentId: input.successorAgentId,
     agentBookDisposition: input.agentBookDisposition,
     actorUserId: auth.actorUserId,
-    likenessDeletion: await likenessDeletionSeams(),
+    revokeLikeness: await likenessRevocation(),
   })
   if (!result.ok) return { ok: false, reason: result.reason ?? 'deactivation failed' }
   return { ok: true, result }
@@ -155,7 +167,7 @@ export async function reassignAgentBooksAction(input: {
     actorUserId: auth.actorUserId,
     keepActive: input?.keepActive === true,
     // Only the permanent path that deactivates reaches executeAgentDeactivation, which is where these are used.
-    likenessDeletion: input?.scope === 'permanent' && input?.keepActive !== true ? await likenessDeletionSeams() : undefined,
+    revokeLikeness: input?.scope === 'permanent' && input?.keepActive !== true ? await likenessRevocation() : undefined,
   })
   if (!result.ok) return { ok: false, reason: result.error ?? 'books reassignment refused' }
   return { ok: true, result }

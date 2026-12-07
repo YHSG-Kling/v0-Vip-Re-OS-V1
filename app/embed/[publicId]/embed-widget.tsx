@@ -786,9 +786,10 @@ function CaptureForm({
       })}
       <ConsentBoxes {...consent} idPrefix="embed-consent" compact />
       <div className="flex gap-2 pt-1">
+        {/* C15 c15:2026-12-07 (G159-14): the service line is a notice with no box, so nothing holds this button back; the submit
+            handler still checks the hook's serviceGiven. */}
         <button
           type="submit"
-          disabled={!consent.value.serviceDelivery}
           className="flex-1 rounded-md py-2 text-sm font-medium disabled:opacity-50"
           style={{ background: colorBg, color: colorFg }}
         >

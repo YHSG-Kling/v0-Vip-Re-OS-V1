@@ -353,7 +353,9 @@ export async function runGoLiveReadiness(svc: any): Promise<GoLiveReadiness> {
 //   PUBLIC RELEASE AUTHORIZED  the owner says go, after every other state is met and every blocker is cleared
 //
 // Readers: this board (configNote), scripts/release-rules.ts (re-exports these for test:release-blockers §H), and
-// docs/operations/WAVE158-OWNER-ACTION-SHEET.md (the current sheet; WAVE157-… and WAVE156-… are the dated records of their waves), whose release-state table parseReleaseStateTable reads. Pure; no I/O.
+// docs/operations/WAVE159-OWNER-ACTION-SHEET.md (the current sheet; WAVE158-…, WAVE157-… and WAVE156-… are the dated records of their waves), whose release-state table parseReleaseStateTable reads. Pure; no I/O. The
+// release rules DERIVE the current sheet (the highest-numbered one, scripts/release-rules.ts OWNER_ACTION_SHEET); this module
+// cannot read the folder, so the board note below names it, and test:wave159-o fails when the note and the derivation disagree.
 // ═════════════════════════════════════════════════════════════════════════════
 
 export type ReleaseStateKey = "CODE GREEN" | "SECURITY READBACK GREEN" | "LEGAL/LICENSING READY" | "PREVIEW LIVE VERIFIED" | "PUBLIC RELEASE AUTHORIZED"
@@ -505,5 +507,5 @@ export function releaseClaimAllowed(text: string, publicReleaseAuthorized: boole
 /** PURE — the go-live board's one-line summary. Configuration only: it names the release states it is NOT. */
 export function configurationNote(ready: number, total: number): string {
   const all = total > 0 && ready === total
-  return `${ready}/${total} required configuration domains answer${all ? "" : " (gaps listed below)"}. Configuration is not a release state: ${RELEASE_STATES.map((s) => s.key).join(" · ")} are judged separately (test:release-blockers §H; docs/operations/WAVE158-OWNER-ACTION-SHEET.md).`
+  return `${ready}/${total} required configuration domains answer${all ? "" : " (gaps listed below)"}. Configuration is not a release state: ${RELEASE_STATES.map((s) => s.key).join(" · ")} are judged separately (test:release-blockers §H; docs/operations/WAVE159-OWNER-ACTION-SHEET.md).`
 }

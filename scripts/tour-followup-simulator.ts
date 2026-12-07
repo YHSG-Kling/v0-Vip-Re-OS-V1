@@ -13,7 +13,7 @@
  *
  * Run: npx tsx scripts/tour-followup-simulator.ts  (npm run test:tour-followup)
  */
-import { buildTourFollowUpMessage } from "../lib/agents/tour-followup-producer"
+import { buildTourFollowUpMessage } from "../lib/agents/buyer-welcome-producer"
 
 let passed = 0, failed = 0
 const failures: string[] = []
@@ -40,7 +40,7 @@ async function testLive() {
     console.log("  ⏭  Skipped — SUPABASE creds not set (pure layer ran)."); return
   }
   const { createServiceClient } = await import("../lib/supabase/service")
-  const { produceTourFollowUp } = await import("../lib/agents/tour-followup-producer")
+  const { produceTourFollowUp } = await import("../lib/agents/buyer-welcome-producer")
   const { loadCommandCenter } = await import("../lib/kernel/command-center")
   const svc = createServiceClient()
   const TAG = `__tf_${Date.now()}__`

@@ -28,11 +28,18 @@
  * RE-ASSEMBLY IS IDEMPOTENT: the appended tail is wrapped in `<div data-vip-email-tail="v1">`. A body that was already assembled
  * (app/api/contacts/send-isa-email, lib/campaign-sequences/render-step.ts → dispatchEmail) has its old tail cut and a fresh one
  * built, so a message never carries two signatures and two footers (it did at base).
+ *
+ * TWO PUBLISHERS (159E2 resume — owner ruling OC-21). The platform (VIPAgents.ai) mailing a prospective SUBSCRIBER is not a tenant:
+ * it rides a staff member's home brokerage only as a delivery key, and at base that brokerage's signature, Equal Housing line and
+ * (for a marketing send) name and postal address were stamped on the platform's mail. `publisher: 'platform'` assembles the
+ * platform's own: its legal name and postal address (lib/platform/product-brand.ts), no tenant signature, no License # (it is not
+ * a brokerage), no real-estate disclosure, and its own signed opt-out (kind 'p'). The dispatcher decides the publisher
+ * (lib/providers/campaign-purpose.ts emailPublisherFor) and admits 'platform' only from platform staff.
  */
 
 import { createServiceClient } from '@/lib/supabase/service'
 import { resolveUserTeam } from '@/lib/kernel/resolve-user-team'
-import { signUnsubscribeLink } from '@/lib/kernel/compliance/unsubscribe-link'
+import { signUnsubscribeLink, PLATFORM_UNSUBSCRIBE_SCOPE } from '@/lib/kernel/compliance/unsubscribe-link'
 import type { ConsentPurpose } from '@/lib/kernel/compliance/require-contact-consent'
 
 export interface AssembleEmailParams {
@@ -54,6 +61,11 @@ export interface AssembleEmailParams {
   consentPurpose?: ConsentPurpose | null
   /** Controls whether unsubscribe block is appended */
   channelPurpose?: 'conversation' | 'campaign' | 'update' | 'transactional'
+  /**
+   * 159E2 (resume — OC-21): WHOSE email this is. 'tenant' (the default): the brokerage's signature waterfall, name, postal address,
+   * License # and real-estate disclosures. 'platform': the platform's own identity and nothing of a tenant's (see the header).
+   */
+  publisher?: 'tenant' | 'platform'
 }
 
 /** 159E2: what the footer carries — and, for a commercial send, what it still lacks. */
@@ -74,7 +86,15 @@ export interface EmailFooterState {
   advertisement: { labelled: boolean; consentEventId: string | null; basis: string }
   /** The brokerage of record's License # line ("FL License # …"): the office's, else the brokerage's (resolveBrandContext). */
   licenseLine: string | null
-  licenseSource: 'office' | 'brokerage' | 'none'
+  /** 'not_applicable' — the platform's own email (a software company, not a brokerage: no License # applies). */
+  licenseSource: 'office' | 'brokerage' | 'none' | 'not_applicable'
+  /**
+   * 159E2 (resume — owner ruling on the office imprint, OC-13): when the License # is the OFFICE's, the office's own name (DBA,
+   * else legal name) is printed beside it — the line never reads as the parent brokerage's. null when the line is the brokerage's.
+   */
+  officeImprint: string | null
+  /** 159E2 (resume — OC-21): whose identity the footer carries. */
+  publisher: 'tenant' | 'platform'
   /** Plain English, one line per gap; EMPTY = a complete marketing footer. */
   missing: string[]
 }
@@ -153,27 +173,49 @@ async function advertisementIdentification(
  * office tier included: the sending agent's office when it holds its own License #, else the brokerage's). A refused or failed
  * read yields no line, and the dispatcher then refuses the commercial send (fail closed), saying so.
  */
-async function brokerageLicenseFor(p: { brokerageId: string; userId: string }): Promise<{ line: string | null; source: EmailFooterState['licenseSource'] }> {
+type LicenseState = { line: string | null; source: EmailFooterState['licenseSource']; office: string | null }
+
+async function brokerageLicenseFor(p: { brokerageId: string; userId: string }): Promise<LicenseState> {
   try {
     const { resolveBrandContext } = await import('@/lib/branding/resolve-brand-context')
     const brand = await resolveBrandContext({ brokerageId: p.brokerageId, agentUserId: p.userId || null })
     const line = brand.display.brokerageLicenseLine ?? null
-    return line ? { line, source: brand.source.brokerageLicense === 'office' ? 'office' : 'brokerage' } : { line: null, source: 'none' }
+    // 159E2 (resume): the OFFICE's line carries the office's name (the same cascade read — resolveBrandContext officeName).
+    const office = brand.source.brokerageLicense === 'office'
+    return line ? { line, source: office ? 'office' : 'brokerage', office: office ? (String(brand.officeName ?? '').trim() || null) : null } : { line: null, source: 'none', office: null }
   } catch (e) {
     console.error(`[assemble-email] License line read failed for ${p.brokerageId}: ${e instanceof Error ? e.message : String(e)}`)
-    return { line: null, source: 'none' }
+    return { line: null, source: 'none', office: null }
   }
 }
 
-export async function assembleEmail(params: AssembleEmailParams): Promise<AssembledEmail> {
-  const supabase = createServiceClient()
+/** PURE — a free-text postal address (the platform brand kit's) is mailable only with a numbered street part and a 5-digit ZIP. */
+function mailablePostalAddress(v: string | null | undefined): string | null {
+  const s = String(v ?? '').trim().replace(/\s+/g, ' ')
+  return s.length >= 12 && /\d/.test(s.split(',')[0] ?? '') && /\b\d{5}(?:-\d{4})?\b/.test(s) ? s : null
+}
 
-  // ── An already-assembled body: cut its tail, assemble once (see header) ──
-  const tailAt = params.bodyHtml.indexOf(EMAIL_TAIL_MARKER)
-  const bodyHtml = tailAt >= 0 ? params.bodyHtml.slice(0, tailAt).trimEnd() : params.bodyHtml
-  const bodyText = tailAt >= 0 ? stripHtml(bodyHtml) : (params.bodyText ?? stripHtml(bodyHtml))
+/**
+ * 159E2 (resume — OC-21): the PLATFORM's own sender identity, from the ONE platform brand kit (lib/platform/product-brand.ts). An
+ * unreadable kit yields the defaults — the product name and NO postal address — so a platform marketing send is then refused,
+ * never sent under a tenant's address or none.
+ */
+async function platformSender(supabase: ReturnType<typeof createServiceClient>): Promise<{ name: string; senderName: string; postalAddress: string | null }> {
+  try {
+    const { loadProductBrand } = await import('@/lib/platform/product-brand')
+    const b = await loadProductBrand(supabase)
+    return { name: b.name, senderName: b.legalName ?? b.name, postalAddress: mailablePostalAddress(b.postalAddress) }
+  } catch (e) {
+    console.error(`[assemble-email] platform brand read failed: ${e instanceof Error ? e.message : String(e)}`)
+    return { name: 'the platform', senderName: '', postalAddress: null }
+  }
+}
 
-  // ── Load signature: agent → team → brokerage waterfall ──────────────────
+/**
+ * TENANT mail's signature: agent → team → brokerage waterfall (moved here unchanged by 159E2 resume so the platform's mail can
+ * skip it whole — a staff member's home brokerage signature never rides the platform's email).
+ */
+async function tenantSignature(supabase: ReturnType<typeof createServiceClient>, params: { userId: string; brokerageId: string }): Promise<{ html: string; text: string }> {
   // Kernel OS multi-tier order (most-specific wins):
   //   1. Per-user signature (users.email_signature) — solo agent or team member override
   //   2. Team-level signature (teams.branding_override.email_signature_html) — team tier
@@ -239,6 +281,23 @@ export async function assembleEmail(params: AssembleEmailParams): Promise<Assemb
       signatureText = stripHtml(brandSettings.email_signature_html)
     }
   }
+  return { html: signatureHtml, text: signatureText }
+}
+
+export async function assembleEmail(params: AssembleEmailParams): Promise<AssembledEmail> {
+  const supabase = createServiceClient()
+
+  // ── An already-assembled body: cut its tail, assemble once (see header) ──
+  const tailAt = params.bodyHtml.indexOf(EMAIL_TAIL_MARKER)
+  const bodyHtml = tailAt >= 0 ? params.bodyHtml.slice(0, tailAt).trimEnd() : params.bodyHtml
+  const bodyText = tailAt >= 0 ? stripHtml(bodyHtml) : (params.bodyText ?? stripHtml(bodyHtml))
+
+  // ── 159E2 (resume — OC-21): WHOSE email this is ──────────────────────────────────────────────────────────────────────────
+  const platform = params.publisher === 'platform'
+  const platformId = platform ? await platformSender(supabase) : null
+
+  // ── Load signature: agent → team → brokerage waterfall (tenantSignature) — TENANT mail only ──────────────────────────────
+  const { html: signatureHtml, text: signatureText } = platform ? { html: '', text: '' } : await tenantSignature(supabase, params)
 
   // ── Build unsubscribe block ───────────────────────────────────────────────
   // Only for conversation, campaign, and update channels (not transactional)
@@ -257,15 +316,23 @@ export async function assembleEmail(params: AssembleEmailParams): Promise<Assemb
   // 159E2 (follow-up): a COMMERCIAL message's identification — the advertisement label (unless a recorded consent covers it) and
   // the brokerage of record's License # line. Neither is read for a conversation or a transactional message.
   let advertisement: EmailFooterState['advertisement'] = { labelled: false, consentEventId: null, basis: 'not a marketing message' }
-  let license: { line: string | null; source: EmailFooterState['licenseSource'] } = { line: null, source: 'none' }
-  if (params.commercial) {
+  let license: LicenseState = { line: null, source: platform ? 'not_applicable' : 'none', office: null }
+  if (params.commercial && platform) {
+    // The PLATFORM keeps no consent record for a prospective subscriber, so its marketing is always identified as an advertisement;
+    // and it is a software company, not a brokerage — no License # applies (license stays 'not_applicable').
+    advertisement = { labelled: true, consentEventId: null, basis: 'no consent record: the platform emailing a prospective subscriber' }
+  } else if (params.commercial) {
     ;[advertisement, license] = await Promise.all([
       advertisementIdentification(supabase, { brokerageId: params.brokerageId, contactId: params.contactId, consentPurpose: params.consentPurpose }),
       brokerageLicenseFor({ brokerageId: params.brokerageId, userId: params.userId }),
     ])
   }
 
-  if (needsUnsubscribe) {
+  if (needsUnsubscribe && platformId) {
+    // THE PLATFORM'S OWN SENDER AND POSTAL ADDRESS (159E2 resume — OC-21): the platform brand kit, never a tenant's row.
+    senderName = platformId.senderName || null
+    postalAddress = platformId.postalAddress
+  } else if (needsUnsubscribe) {
     // THE SENDER AND ITS POSTAL ADDRESS (159E2): the tenant's own brokerages row, by its key. A refused read is logged and
     // leaves both null — a commercial send is then refused at the dispatcher, never sent without them.
     const { data: firm, error: firmErr } = await supabase
@@ -275,13 +342,16 @@ export async function assembleEmail(params: AssembleEmailParams): Promise<Assemb
       .maybeSingle()
     if (firmErr) console.error(`[assemble-email] brokerage identity read refused for ${params.brokerageId}: ${firmErr.message}`)
     ;({ senderName, postalAddress } = senderIdentityFrom(firmErr ? null : (firm as BrokerageIdentityRow | null)))
+  }
+
+  if (needsUnsubscribe) {
 
     // THE VERIFIED LINK (wave 148, C16): the contact's own unsubscribe token (m910 contacts.unsubscribe_token) — a credential
     // that is not an entity id. Read with `*` so a database without m910 yields "no token" (the legacy contactId link, which
     // app/api/unsubscribe still honours), never a refused read. A refused read is logged and falls back the same way.
     // 159E2: tenant-pinned — another tenant's contact id yields no row, never that tenant's token.
     let token: string | null = null
-    if (params.contactId) {
+    if (params.contactId && !platform) {
       const { data: tokRow, error: tokErr } = await supabase.from('contacts').select('*').eq('id', params.contactId).eq('brokerage_id', params.brokerageId).maybeSingle()
       if (tokErr) console.error(`[assemble-email] unsubscribe token read refused for ${params.contactId} (fallback link used): ${tokErr.message}`)
       else token = ((tokRow as { unsubscribe_token?: string | null } | null)?.unsubscribe_token ?? null)
@@ -290,8 +360,11 @@ export async function assembleEmail(params: AssembleEmailParams): Promise<Assemb
     // token in constant time; the id alone proves nothing.
     let oneClickUrl: string | null = null
     // 159E2: a COMMERCIAL send to a recipient with no token signs a credential (contact → lead → address); a non-commercial
-    // one keeps the legacy id link exactly as before.
-    const signed = token || !params.commercial ? null
+    // one keeps the legacy id link exactly as before. The PLATFORM's mail signs its own kind ('p', the platform scope) for the
+    // address — its opt-out is the platform's, recorded on the platform's prospect record, never on a tenant's list.
+    const signed = platform
+      ? (params.recipientEmail ? signUnsubscribeLink({ brokerageId: PLATFORM_UNSUBSCRIBE_SCOPE, kind: 'p', id: params.recipientEmail.trim().toLowerCase() }) : null)
+      : token || !params.commercial ? null
       : params.contactId ? signUnsubscribeLink({ brokerageId: params.brokerageId, kind: 'c', id: params.contactId })
       : params.leadId ? signUnsubscribeLink({ brokerageId: params.brokerageId, kind: 'l', id: params.leadId })
       : params.recipientEmail ? signUnsubscribeLink({ brokerageId: params.brokerageId, kind: 'e', id: params.recipientEmail.trim().toLowerCase() })
@@ -304,11 +377,11 @@ export async function assembleEmail(params: AssembleEmailParams): Promise<Assemb
       credential = 'signed'
       unsubUrl = `${baseUrl}/unsubscribe?s=${encodeURIComponent(signed)}&channel=email`
       oneClickUrl = `${baseUrl}/api/unsubscribe?s=${encodeURIComponent(signed)}&channel=email`
-    } else if (params.contactId) {
+    } else if (params.contactId && !platform) {
       credential = 'legacy'
       unsubUrl = `${baseUrl}/unsubscribe?contactId=${params.contactId}&channel=email`
       oneClickUrl = `${baseUrl}/api/unsubscribe?contactId=${params.contactId}&channel=email`
-    } else if (params.leadId) {
+    } else if (params.leadId && !platform) {
       // A lead's id in the legacy slot — app/api/unsubscribe resolves leads.id on that path (its defect 3).
       credential = 'legacy'
       unsubUrl = `${baseUrl}/unsubscribe?contactId=${params.leadId}&channel=email`
@@ -324,15 +397,21 @@ export async function assembleEmail(params: AssembleEmailParams): Promise<Assemb
       // CONSENT IS NEVER FABRICATED (ruling 3): the footer used to assert "you opted in" to every recipient — including people
       // who never did (a staff-entered contact, an imported list). It now says only what is true.
       const who = senderName && postalAddress ? `${senderName}, ${postalAddress}` : senderName ?? postalAddress ?? ''
+      // 159E2 (resume): why the person is receiving it — the platform's mail says it is the platform's, about its software.
+      const reason = platformId
+        ? `You are receiving this email from ${platformId.name} about its software for real-estate businesses.`
+        : 'You are receiving this email because you are in touch with us about real estate.'
+      // 159E2 (resume — the office imprint): an OFFICE's License # is printed with the office's own name beside it.
+      const licenseText = license.line ? (license.office ? `${license.office} · ${license.line}` : license.line) : null
       // 159E2 (follow-up): "Advertisement" opens the footer, in bold, on its own line (clear and conspicuous) — and the
       // brokerage of record's License # sits under the sender and its postal address.
       unsubscribeHtml = `
 <div style="margin-top:24px;padding-top:16px;border-top:1px solid #e5e7eb;text-align:center;font-size:12px;color:#6b7280;">
-  ${advertisement.labelled ? `<p style="font-size:13px;font-weight:700;color:#374151;">Advertisement</p>\n  ` : ''}<p>You are receiving this email because you are in touch with us about real estate.</p>
-  ${who ? `<p>${escapeHtml(who)}</p>\n  ` : ''}${license.line ? `<p>${escapeHtml(license.line)}</p>\n  ` : ''}<p><a href="${unsubUrl}" style="color:#6b7280;text-decoration:underline;">Unsubscribe or manage your email preferences</a> — no login needed, and it takes effect immediately.</p>
+  ${advertisement.labelled ? `<p style="font-size:13px;font-weight:700;color:#374151;">Advertisement</p>\n  ` : ''}<p>${escapeHtml(reason)}</p>
+  ${who ? `<p>${escapeHtml(who)}</p>\n  ` : ''}${licenseText ? `<p>${escapeHtml(licenseText)}</p>\n  ` : ''}<p><a href="${unsubUrl}" style="color:#6b7280;text-decoration:underline;">Unsubscribe or manage your email preferences</a> — no login needed, and it takes effect immediately.</p>
 </div>`
 
-      unsubscribeText = `\n\n---\n${advertisement.labelled ? 'ADVERTISEMENT\n' : ''}You are receiving this email because you are in touch with us about real estate.${who ? `\n${who}` : ''}${license.line ? `\n${license.line}` : ''}\nUnsubscribe or manage your email preferences (no login needed, takes effect immediately): ${unsubUrl}`
+      unsubscribeText = `\n\n---\n${advertisement.labelled ? 'ADVERTISEMENT\n' : ''}${reason}${who ? `\n${who}` : ''}${licenseText ? `\n${licenseText}` : ''}\nUnsubscribe or manage your email preferences (no login needed, takes effect immediately): ${unsubUrl}`
     }
   }
 
@@ -341,19 +420,22 @@ export async function assembleEmail(params: AssembleEmailParams): Promise<Assemb
   if (!unsubUrl) missing.push('an unsubscribe link (this recipient has no unsubscribe credential)')
   else if (!oneClick) missing.push('a one-click unsubscribe (the recipient has no verified unsubscribe credential, or no signing key is configured)')
   if (!/^https:\/\//i.test(baseUrl)) missing.push('an https unsubscribe address')
-  if (!senderName) missing.push("the brokerage's business name")
-  if (!postalAddress) missing.push("the brokerage's physical postal address (street, city, state and ZIP)")
-  if (params.commercial && !license.line) missing.push("the brokerage's License # (a license number and licensing state for the brokerage or its office)")
+  if (!senderName) missing.push(platform ? "the platform's business name" : "the brokerage's business name")
+  if (!postalAddress) missing.push(platform ? "the platform's physical postal address (street, city, state and ZIP, set in the platform brand kit)" : "the brokerage's physical postal address (street, city, state and ZIP)")
+  // The License # binds a BROKERAGE's marketing only — the platform is not a brokerage ('not_applicable').
+  if (params.commercial && !platform && !license.line) missing.push("the brokerage's License # (a license number and licensing state for the brokerage or its office)")
+  if (params.commercial && license.source === 'office' && !license.office) missing.push("the office's name beside its License # (a legal name or DBA for the office)")
   // The label is dropped ONLY on a recorded consent row; a commercial message reaching here unlabelled otherwise is refused.
   if (params.commercial && !advertisement.labelled && !advertisement.consentEventId) missing.push('the advertisement label (no recorded consent excuses it)')
 
   // ── Load legal disclosures ────────────────────────────────────────────────
-  const legalDisclosureHtml = `
+  // A BROKERAGE's real-estate disclosures — never on the platform's own mail (a software company's email is not a listing ad).
+  const legalDisclosureHtml = platform ? '' : `
 <div style="margin-top:8px;font-size:11px;color:#9ca3af;text-align:center;line-height:1.4;">
   <p>Equal Housing Opportunity. All information is deemed reliable but not guaranteed.</p>
 </div>`
 
-  const legalDisclosureText = '\n\nEqual Housing Opportunity. All information is deemed reliable but not guaranteed.'
+  const legalDisclosureText = platform ? '' : '\n\nEqual Housing Opportunity. All information is deemed reliable but not guaranteed.'
 
   // ── Assemble in Kernel OS order ───────────────────────────────────────────
   // body → signature → unsubscribe → legal (the tail wrapped so a second assembly replaces it, never doubles it)
@@ -375,8 +457,8 @@ export async function assembleEmail(params: AssembleEmailParams): Promise<Assemb
     text: textParts.join('\n\n'),
     signatureIncluded: !!signatureHtml,
     unsubscribeIncluded: !!unsubUrl,
-    disclosuresIncluded: true,
+    disclosuresIncluded: !platform,
     headers,
-    footer: { credential, unsubscribeUrl: unsubUrl, oneClick, senderName, postalAddress, advertisement, licenseLine: license.line, licenseSource: license.source, missing },
+    footer: { credential, unsubscribeUrl: unsubUrl, oneClick, senderName, postalAddress, advertisement, licenseLine: license.line, licenseSource: license.source, officeImprint: license.office, publisher: platform ? 'platform' : 'tenant', missing },
   }
 }

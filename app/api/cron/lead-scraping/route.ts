@@ -2,8 +2,8 @@ import {
 NextResponse } from "next/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
-import { batchDataTriggersFor } from "@/lib/external"
 import {
+  batchDataTriggersFor,
   createSmartSearchSubscription,
   deleteSmartSearchSubscription,
   listSmartSearchSubscriptions,

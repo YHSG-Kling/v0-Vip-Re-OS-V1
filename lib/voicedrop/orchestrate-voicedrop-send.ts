@@ -159,6 +159,10 @@ async function ensureCompliance(args: {
       contactId:   args.contactId,
       brokerageId: args.brokerageId,
       transactional: false,
+      // Wave 159 (159E1, G159-14 follow-up): a ringless drop is a CAMPAIGN message in a prerecorded (often synthesized) voice, so
+      // the ONE gate judges it as one — a recorded marketing consent that names an artificial or prerecorded voice, never the flag.
+      channelPurpose: "campaign",
+      artificialVoice: true,
     })
     if (!scrub.allowed) return { ok: false, reason: `tcpa_gate:${scrub.blockReason ?? "blocked"}` }
   }

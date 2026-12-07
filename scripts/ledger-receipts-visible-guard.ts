@@ -97,7 +97,7 @@ const WRAPPED: Record<string, string> = {
   "app/actions/settings/manage-notification-rules.ts#editRule": "tenant.notification_rule.update",
   "app/actions/settings/manage-notification-rules.ts#removeRule": "tenant.notification_rule.delete",
   "app/actions/settings/update-global-settings.ts#updateGlobalSettings": "tenant.global_settings.update",
-  "app/actions/settings/update-notification-rules.ts#updateNotificationRules": "tenant.notification_rule.toggle",
+  "app/actions/settings/manage-notification-rules.ts#updateNotificationRules": "tenant.notification_rule.toggle", // wave 159 (159P): merged here
 }
 /** A row whose write is reached THROUGH another export / function that carries the receipt (row → [file#fn, its action]). */
 const DELEGATE: Record<string, [string, string]> = {
@@ -105,16 +105,17 @@ const DELEGATE: Record<string, [string, string]> = {
   "app/dashboard/marketing/studio/components/ad-os/ad-os-actions.ts#runBatchReadinessCheck": ["app/actions/campaign-readiness.ts#batchEvaluateContentReadiness", "marketing.readiness_evaluation.record_batch"],
   "app/actions/content-approval-workflow.ts#evaluateContentWorkflow": ["app/actions/content-approval-workflow.ts#evaluateContentApproval", "content.approval_signal.record"],
   // The settings READS write only the once-per-brokerage seed — its receipt sits on the seed insert (getGlobalSettings → kernel).
-  "app/actions/settings/get-global-settings.ts#getGlobalSettings": ["lib/kernel/global-settings.ts#ensureGlobalSettingsRow", "tenant.global_settings.seed"],
+  "app/actions/settings/global-settings-actions.ts#getGlobalSettings": ["lib/kernel/global-settings.ts#ensureGlobalSettingsRow", "tenant.global_settings.seed"], // wave 159 (159P): get-global-settings.ts merged here
   "app/actions/settings/global-settings-actions.ts#fetchGlobalSettings": ["lib/kernel/global-settings.ts#ensureGlobalSettingsRow", "tenant.global_settings.seed"],
 }
-/** What the delegate row calls by name (the kernel barrel names the seed's caller `getGlobalSettings`). */
+/** What the delegate row calls by name. Wave 159 (159P): both settings doors now run ONE reader, readActingGlobalSettings, which
+ *  calls the kernel's getGlobalSettings (imported as kernelGetGlobalSettings); the runtime block below still drives the seed. */
 const DELEGATE_CALLS: Record<string, string> = {
   "app/actions/portal-buyer-financial.ts#uploadBuyerFinancialFromPortalAction": "uploadFinancialVerificationDocument",
   "app/dashboard/marketing/studio/components/ad-os/ad-os-actions.ts#runBatchReadinessCheck": "batchEvaluateContentReadiness",
   "app/actions/content-approval-workflow.ts#evaluateContentWorkflow": "evaluateContentApproval",
-  "app/actions/settings/get-global-settings.ts#getGlobalSettings": "kernelGetGlobalSettings",
-  "app/actions/settings/global-settings-actions.ts#fetchGlobalSettings": "getGlobalSettings",
+  "app/actions/settings/global-settings-actions.ts#getGlobalSettings": "readActingGlobalSettings",
+  "app/actions/settings/global-settings-actions.ts#fetchGlobalSettings": "readActingGlobalSettings",
 }
 const ROW_COUNT = 57
 const NAME_RE = /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/
@@ -291,7 +292,7 @@ const DRIVERS: Driver[] = [
     seed: { client_documents: [] }, patch: okStorage, call: (m) => m.uploadFinancialVerificationDocument({ contactId: C, fileName: "preapproval.pdf", contentType: "application/pdf", base64: Buffer.from("%PDF-1.4 canary").toString("base64"), docCategory: "pre_approval_letter" }), failCol: { client_documents: ["doc_category"] } },
   { module: "app/actions/settings/manage-notification-rules.ts", label: "createRule", action: "tenant.notification_rule.create", risk: "LOW_RISK_WRITE", subject: "",
     seed: { notification_rules: [] }, call: (m) => m.createRule({ rule_name: "Hot lead", trigger_event: "lead_created", notification_type: "email", recipient_role: "agent", is_active: true }), failCol: { notification_rules: ["rule_name"] } },
-  { module: "app/actions/settings/update-notification-rules.ts", label: "updateNotificationRules", action: "tenant.notification_rule.toggle", risk: "LOW_RISK_WRITE", subject: X,
+  { module: "app/actions/settings/manage-notification-rules.ts", label: "updateNotificationRules", action: "tenant.notification_rule.toggle", risk: "LOW_RISK_WRITE", subject: X,
     seed: { notification_rules: [{ id: X, brokerage_id: B, rule_name: "Hot lead", trigger_event: "lead_created", notification_type: "email", recipient_role: "agent", is_active: true }] }, call: (m) => m.updateNotificationRules(X, { is_active: false }), failCol: { notification_rules: ["is_active"] } },
   { module: "app/actions/onboarding/onboarding-steps-admin-actions.ts", label: "createBrokerageStep", action: "onboarding.brokerage_step.create", risk: "LOW_RISK_WRITE", subject: "",
     seed: { onboarding_steps: [] }, call: (m) => m.createBrokerageStep({ day_number: 1, step_order: 1, step_key: `k-${Math.random().toString(36).slice(2, 8)}`, step_name: "Read the handbook", category: "training", required: true }), failCol: { onboarding_steps: ["step_name"] } },
@@ -398,7 +399,7 @@ async function driven(): Promise<void> {
 
   // ── the settings seed: two READS of a fresh brokerage → ONE receipt (the seed happens once); a refused seed settles failed ──
   {
-    const m = await import(join(ROOT, "app/actions/settings/get-global-settings.ts"))
+    const m = await import(join(ROOT, "app/actions/settings/global-settings-actions.ts")) // wave 159 (159P): get-global-settings.ts merged here
     const svc = canaryClient({ ...baseSeed(), global_settings: [] })
     setSvc(svc); setSessionUser(svc, U)
     await settle(() => m.getGlobalSettings()); await settle(() => m.getGlobalSettings())
@@ -416,7 +417,7 @@ async function driven(): Promise<void> {
     await settle(() => f.fetchGlobalSettings()); await settle(() => m.getGlobalSettings())
     const viaFetch = ledger(fresh, "tenant.global_settings.seed")
     check("fetchGlobalSettings then getGlobalSettings on a fresh brokerage → ONE seed receipt between them", viaFetch.length === 1 && viaFetch[0].status === "executed", `rows=${viaFetch.length}`)
-    drivenModules.add("lib/kernel/global-settings.ts"); drivenModules.add("app/actions/settings/get-global-settings.ts"); drivenModules.add("app/actions/settings/global-settings-actions.ts")
+    drivenModules.add("lib/kernel/global-settings.ts"); drivenModules.add("app/actions/settings/global-settings-actions.ts")
   }
 
   // ── the gate FIXES, each with its negative ──

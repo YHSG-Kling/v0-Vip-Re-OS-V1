@@ -34,7 +34,7 @@ import { REGIONAL_CONVENTION_CITATION } from "@/lib/offers/regional-closing-cost
 import {
   buildSellerNetOptions, resolveSellerCommissionTerm, signedCommissionFromAgreement, sellerNetPricePoints, settlementFigureText,
   REGIONAL_BAND_REFERENCE_NOTE, SETTLEMENT_NOT_PROVIDED, type SettlementKnownInput, type SellerNetLineKey,
-  estimatePanelRows,
+  estimatePanelRows, recordedBalanceLabel,
 } from "@/lib/offers/net-sheet-calc"
 // WAVE 159 (lane 159C): the county / city is CHOSEN from the rule table's own list (never guessed from a ZIP or a mailing city).
 import { ESTIMATE_PLACES } from "@/lib/calculators/rate-sources"
@@ -380,7 +380,7 @@ export function NetSheetTab({ listing, data, agentFirstName = "Your agent" }: Pr
                   className="mt-1 h-8 text-sm"
                 />
                 {recordedBalance != null && mortgagePayoff.trim() === "" && (
-                  <p className="mt-1 text-[11px] text-amber-700">Recorded mortgage balance ${recordedBalance.toLocaleString("en-US")} — a balance, not a payoff statement; it is not used as the payoff.</p>
+                  <p className="mt-1 text-[11px] text-amber-700">{recordedBalanceLabel(recordedBalance)}</p>
                 )}
               </div>
               {/* Percentage inputs are meaningless under a flat fee — editing them

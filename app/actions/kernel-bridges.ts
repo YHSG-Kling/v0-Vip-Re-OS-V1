@@ -78,6 +78,8 @@ interface NetSheetEstimateFactsInput {
   annualPropertyTax?: number | null
   commissionPct?: number | null
   payoff?: number | null
+  /** A recorded / estimated balance (never the payoff): the producer names it beside "Payoff statement needed" and prices nothing. */
+  recordedBalance?: number | null
   closingCostsQuote?: number | null
 }
 
@@ -159,7 +161,8 @@ export async function generateNetSheetPdf(params: {
       closingWindow: ef.closingWindow ? { earliest: String(ef.closingWindow.earliest), latest: String(ef.closingWindow.latest), source: "the closing dates entered" } : null,
       annualPropertyTax: isFiniteNumber(ef.annualPropertyTax) && ef.annualPropertyTax > 0 ? { amount: ef.annualPropertyTax, source: "the annual property tax entered" } : null,
       commission: resolveSellerCommissionTerm({ enteredPct: isFiniteNumber(ef.commissionPct) ? ef.commissionPct : null }),
-      payoffs: isFiniteNumber(ef.payoff) ? (ef.payoff === 0 ? [] : [{ amount: ef.payoff, source: "the payoff entered" }]) : null,
+      payoffs: isFiniteNumber(ef.payoff) && ef.payoff >= 0 ? (ef.payoff === 0 ? [] : [{ amount: ef.payoff, source: "the payoff entered" }]) : null,
+      recordedBalance: isFiniteNumber(ef.recordedBalance) && ef.recordedBalance > 0 ? { amount: ef.recordedBalance, source: "the balance on file" } : null,
       quotes: isFiniteNumber(ef.closingCostsQuote) ? { closingCosts: { amount: ef.closingCostsQuote, source: "the title / settlement quote entered", kind: "entered" } } : undefined,
     })
     estimatePanel = estimatePanelRows(est, "seller")

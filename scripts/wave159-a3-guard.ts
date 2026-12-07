@@ -138,7 +138,7 @@ const EC = { A2: id("6", 1), A1_AGENT: id("6", 2) }, MC = { TA1: id("6", 3), TA2
 const VC = { A1: id("7", 1), A2: id("7", 2) }, OH = { A1: id("7", 3), A2: id("7", 4) }
 const PN = { TA1: id("8", 1), TA2: id("8", 2) }, DBT = { A1: id("8", 3), A2: id("8", 4) }, VEN = { A: id("8", 5) }
 
-function world(): MemClient {
+function world(opts: { m1350?: boolean } = {}): MemClient {
   const usr = (uid: string, b: string, t: string, location_id: string | null = null, team_id: string | null = null): Row =>
     ({ id: uid, brokerage_id: b, user_type: t, platform_role: null, location_id, team_id, first_name: t, last_name: "Seat", email: null })
   const ag = (aid: string, uid: string, b: string, team_id: string | null, location_id: string | null): Row => ({ id: aid, user_id: uid, brokerage_id: b, team_id, location_id, is_active: true })
@@ -224,7 +224,12 @@ function world(): MemClient {
       // a session opened in tenant A by a seat that has since moved to tenant B.
       session(SESS.MOVED, U.AGB1, BA, AG.A3, "conv-moved"),
     ],
-  }, { uuidIds: true })
+  }, {
+    uuidIds: true,
+    // OWNER SQL m1350 (contacts.isa_user_id — the human ISA's Contact assignment) is NOT APPLIED on the live database (LIVE READ
+    // in the 159A3 report): the column is ABSENT here unless a case simulates the migration with { m1350: true }.
+    ...(opts.m1350 ? {} : { missingColumns: { contacts: ["isa_user_id"] } }),
+  })
 }
 /** The counted seams' default answers: the ledger RUNS the step it wraps (its own rules are test:wave157-o3's and the ledger
  *  guards'); billing admits; the proposal kernel records; the dial and the sender succeed — so a POSITIVE case shows the door
@@ -243,7 +248,7 @@ const DEFAULT_RET: Record<string, unknown> = {
   "@/lib/kernel/ai-sentinel#runSentinelOnInbound": async () => ({ tier: "legal" }),
   "@/lib/kernel/tenant-config-reads#evaluateTenantOutbound": async () => ({ allowed: true, violations: [] }),
 }
-const reset = () => { G.__A3.mem = world(); G.__A3.hits = []; G.__A3.ret = { ...DEFAULT_RET }; G.__A3.refuse = null; G.__A3.as = null }
+const reset = (opts: { m1350?: boolean } = {}) => { G.__A3.mem = world(opts); G.__A3.hits = []; G.__A3.ret = { ...DEFAULT_RET }; G.__A3.refuse = null; G.__A3.as = null }
 const T = (t: string): Row[] => ((G.__A3.mem as MemClient).tables[t] ?? [])
 const writes = (t: string, op?: string) => (G.__A3.mem as MemClient).writes.filter((w) => w.table === t && (!op || w.op === op) && w.matched > 0).length
 const as = (uid: string | null) => { G.__A3.as = uid }
@@ -664,6 +669,250 @@ async function sectionBba() {
   negative("BB-1", "the office-1 broker cancelling an OFFICE-2 agent's buyer agreement is refused", r?.ok !== true, r)
 }
 
+// ═══ RESUME 2026-12-07 — OWNER CANARIES 5, 6, 9, 11, 12, 13 and the G159-02 reach matrix (OC-1, OC-4, OC-5, OC-6) ═══════════
+// One world for every case below, built on world(): tenant A's owner of RECORD (no grant row — brokerages.billing_metadata.
+// provisioning.owner_user_id), a second broker_owner seat with neither the grant nor the record, a compliance officer granted
+// office 2 (optionally revoked), an agent-typed seat holding a roster GRANT over office 1, the teams' rosters (team_members —
+// what C5 reads), a coordinator with one assigned deal and one assigned Contact (contacts.tc_user_id), an agent whose agents.id
+// is the SAME STRING as another agent's users.id (the cross-class trap), a platform-staff seat (platform_role) and a raw lead.
+const V0 = "2026-12-01T00:00:00.000Z"
+const UX = { AGX: id("a", 15), OWNREC: id("a", 16), OWNX: id("a", 17), PLAT: id("a", 18) }
+const CX = id("e", 6), ECB = id("6", 5), TCR = id("d", 3), RAW = id("d", 6)
+const TX = { ON: id("d", 1), OFF: id("d", 2) }
+function canaryWorld(opts: { m1350?: boolean; coaGrantRevoked?: boolean } = {}) {
+  reset({ m1350: !!opts.m1350 })
+  const t = (G.__A3.mem as MemClient).tables
+  const ba = t.brokerages.find((b) => b.id === BA)!
+  ba.billing_metadata = { provisioning: { owner_user_id: UX.OWNREC } }
+  const seat = (uid: string, type: string, location_id: string | null = null, platform_role: string | null = null): Row =>
+    ({ id: uid, brokerage_id: BA, user_type: type, platform_role, location_id, team_id: null, first_name: type, last_name: "Seat", email: null })
+  t.users.push(seat(UX.AGX, "agent", LA1), seat(UX.OWNREC, "broker_owner"), seat(UX.OWNX, "broker_owner"), seat(UX.PLAT, "agent", null, "support"))
+  // the cross-class trap: AGX's agents.id IS the string of agent A1's users.id; CX is AGX's client.
+  t.agents.push({ id: U.AGA1, user_id: UX.AGX, brokerage_id: BA, team_id: null, location_id: LA1, is_active: true })
+  t.contacts.push({ id: CX, contact_id: CX, brokerage_id: BA, agent_id: U.AGA1, team_id: null, location_id: LA1, first_name: "Pat", last_name: "Okafor", email: "okafor@example.test", phone: null, contact_type: "buyer", status: "active", dnc_status: false, call_stop_flag: false, tcpa_consent: true, ai_outreach_paused: false, isa_reengage_allowed: true })
+  const ca2 = t.contacts.find((c) => c.id === C.A2)!
+  ca2.tc_user_id = U.TCA
+  if (opts.m1350) ca2.isa_user_id = U.ISAA
+  t.team_members = [
+    { id: id("9", 10), team_id: TA1, agent_id: AG.A1, brokerage_id: BA, is_active: true },
+    { id: id("9", 11), team_id: TA2, agent_id: AG.A2, brokerage_id: BA, is_active: true },
+  ]
+  t.organization_members.push(
+    { id: id("9", 3), brokerage_id: BA, user_id: U.COA, scope_kind: "location", location_id: LA2, team_id: null, access_level: "leadership", revoked_at: opts.coaGrantRevoked ? "2026-12-02T00:00:00.000Z" : null },
+    { id: id("9", 4), brokerage_id: BA, user_id: U.AGA3, scope_kind: "location", location_id: LA1, team_id: null, access_level: "leadership", revoked_at: null },
+  )
+  t.user_role_assignments.push({ id: id("9", 5), user_id: U.AGA3, brokerage_id: BA, role: "broker" })
+  for (const c of t.email_campaigns) { c.approval_status = "pending"; c.updated_at = V0 }
+  t.email_campaigns.push({ id: ECB, brokerage_id: BB, agent_id: AG.B1, created_by: U.AGB1, status: "draft", campaign_name: "Beta spring", subject_line: "Hi", content: "<p>Hi</p>", approval_status: "pending", updated_at: V0 })
+  t.transaction_coordinators = [{ id: TCR, brokerage_id: BA, user_id: U.TCA, is_active: true }]
+  t.transactions = [
+    { id: TX.ON, brokerage_id: BA, agent_id: AG.A2, buyer_agent_id: null, seller_agent_id: null, coordinator_id: TCR, listing_id: null, deal_name: "Garcia purchase", client_name: "Pat Garcia", property_address: "1 Elm St", property_city: "Austin", stage: "under_contract", status: "active", deleted_at: null },
+    { id: TX.OFF, brokerage_id: BA, agent_id: AG.A1, buyer_agent_id: null, seller_agent_id: null, coordinator_id: null, listing_id: null, deal_name: "Garcia sale", client_name: "Pat Garcia", property_address: "2 Oak St", property_city: "Austin", stage: "under_contract", status: "active", deleted_at: null },
+  ]
+  t.listings = []
+  t.raw_scraped_leads = [{ id: RAW, brokerage_id: null, processing_status: "pending", error_message: null }]
+  t.agent_assistant_sessions.push({ id: id("5", 7), user_id: U.TCA, brokerage_id: BA, agent_id: null, conversation_id: "conv-tc-a", tool_call_count: 0, ended_at: null, started_at: FAR })
+}
+const crow = (cid: string) => T("contacts").find((c) => c.id === cid) ?? ({} as Row)
+const erow = (eid: string) => T("email_campaigns").find((c) => c.id === eid) ?? ({} as Row)
+/** A refusal the DOOR said (a string error), never a crash that merely reads as `success !== true`. */
+const said = (r: any) => !!r && !r.__threw && typeof (r.error ?? "") === "string" && String(r.error ?? "").length > 0 && !/Cannot read propert|is not a function|is not defined/.test(String(r.error))
+const ledgered = (action: string) => (G.__A3.hits as Array<{ fn: string; args: any[] }>).filter((h) => h.fn === "withActionLedger" && h.args?.[0]?.action === action).length
+
+// ── canaries 5 and 6: approval and send of a campaign ──────────────────────────────────────────────────────────────────────────
+async function sectionCanaryCampaigns() {
+  section("§C5 / §C6 · OWNER CANARIES 5 and 6 — app/actions/email-campaigns.ts updateEmailCampaign / sendEmailCampaign (DRIVEN; the ledger runs the step, the sender is counted)")
+  const ec = await load("app/actions/email-campaigns.ts")
+  if (ec.__err) { check("email-campaigns loads", false, ec.__err); return }
+  const approve = (eid: string, version: string | null = V0) => quiet(() => ec.updateEmailCampaign(eid, "", { approvalStatus: "approved", expectedVersion: version, reason: "Copy reviewed: fair housing and disclosures" }))
+
+  canaryWorld(); as(U.COA)
+  let r: any = await approve(EC.A2)
+  const v1 = erow(EC.A2).updated_at
+  const r2: any = await quiet(() => ec.sendEmailCampaign(EC.A2, undefined, undefined, { expectedVersion: v1, reason: "Approved copy" }))
+  check("C5-1 POSITIVE (canary 5): the compliance officer granted office 2 APPROVES an office-2 agent's campaign — pending → approved, the version moved, ONE audit claim compliance.campaign.approve keyed on the version — then SENDS it at the version they saw: ONE hand-off to the one sender, ONE audit claim compliance.campaign.send",
+    r?.success === true && erow(EC.A2).approval_status === "approved" && !!v1 && v1 !== V0 && ledgered("compliance.campaign.approve") === 1 && r2?.success === true && hits("sendCampaignNow") === 1 && ledgered("compliance.campaign.send") === 1,
+    { r, r2, row: erow(EC.A2), sends: hits("sendCampaignNow"), approveClaims: ledgered("compliance.campaign.approve"), sendClaims: ledgered("compliance.campaign.send") })
+  const claim = (G.__A3.hits as Array<{ fn: string; args: any[] }>).find((h) => h.fn === "withActionLedger" && h.args?.[0]?.action === "compliance.campaign.approve")?.args?.[0]
+  check("C5-1 EVIDENCE: the approval's audit claim names the officer, the campaign, the reason and the version it was decided at (idempotency key)",
+    claim?.actor?.userId === U.COA && claim?.subject?.id === EC.A2 && /fair housing/.test(String(claim?.reasonDetail ?? "")) && String(claim?.idempotencyKey ?? "").endsWith(`:v${V0}`), claim)
+
+  canaryWorld(); as(U.COA)
+  r = await approve(EC.A2, "2026-11-01T00:00:00.000Z")
+  negative("C5-2", "a STALE version (the campaign changed since the officer opened it) is refused — still pending, ZERO campaign writes, ZERO approval claims",
+    said(r) && erow(EC.A2).approval_status === "pending" && writes("email_campaigns") === 0 && ledgered("compliance.campaign.approve") === 0, { r, writes: writes("email_campaigns") })
+  canaryWorld(); as(U.COA)
+  r = await quiet(() => ec.sendEmailCampaign(EC.A2, undefined, undefined, { expectedVersion: V0 }))
+  negative("C5-3", "the compliance officer cannot SEND a campaign nobody approved (only an authorized campaign) — ZERO hand-offs, ZERO send claims",
+    said(r) && hits("sendCampaignNow") === 0 && ledgered("compliance.campaign.send") === 0, r)
+  canaryWorld(); as(U.COA)
+  await approve(EC.A2)
+  r = await quiet(() => ec.sendEmailCampaign(EC.A2, undefined, undefined, { expectedVersion: V0 }))
+  negative("C5-4", "a send at the version BEFORE the approval (stale) is refused — ZERO hand-offs", said(r) && hits("sendCampaignNow") === 0, r)
+  canaryWorld(); as(U.COA)
+  r = await approve(EC.A1_AGENT)
+  negative("C5-5", "the officer granted office 2 approving an OFFICE-1 agent's campaign is refused (checked against the record and the CURRENT grant) — still pending, ZERO writes",
+    said(r) && erow(EC.A1_AGENT).approval_status === "pending" && writes("email_campaigns") === 0, r)
+  canaryWorld({ coaGrantRevoked: true }); as(U.COA)
+  r = await approve(EC.A2)
+  negative("C5-6", "G159-02 REVOKED STAFF GRANT — the same officer after the office-2 grant was revoked is refused — still pending, ZERO writes",
+    said(r) && erow(EC.A2).approval_status === "pending" && writes("email_campaigns") === 0, r)
+  canaryWorld(); as(U.COA)
+  r = await approve(ECB)
+  check("C5-7 NEGATIVE (both trees — measured at base too): tenant A's officer approving TENANT B's campaign by its id is refused — still pending, ZERO writes",
+    said(r) && erow(ECB).approval_status === "pending" && writes("email_campaigns") === 0, r)
+  canaryWorld(); as(U.COA)
+  r = await quiet(() => ec.updateEmailCampaign(EC.A2, "", { subjectLine: "Rewritten by compliance", expectedVersion: V0 }))
+  negative("C5-8", "a compliance officer does not rewrite a campaign's copy — the compliance vocabulary names no copy correction (owner-held) — the subject is unchanged, ZERO writes",
+    said(r) && erow(EC.A2).subject_line === "Hi" && writes("email_campaigns") === 0, r)
+
+  // ── canary 6: approval authority comes from the role tiers and grants, never the approver's agent type alone ──
+  for (const [caseId, uid, who] of [
+    ["C6-1", U.AGA1, "a plain agent with NO grant approving ANOTHER agent's campaign"],
+    ["C6-2", U.LEADA1, "G159-02 OFF-TEAM LEAD — team lead A1 approving team A2's campaign"],
+    ["C6-3", U.BRKA1, "G159-02 OFFICE BROKER, OTHER OFFICE — the office-1 broker approving an office-2 campaign"],
+    ["C6-4", U.AGA3, "an agent-typed seat whose roster GRANT covers office 1 approving an OFFICE-2 campaign"],
+  ] as const) {
+    canaryWorld(); as(uid)
+    r = await approve(EC.A2)
+    negative(caseId, `(canary 6) ${who} is refused — still pending, ZERO campaign writes`, said(r) && erow(EC.A2).approval_status === "pending" && writes("email_campaigns") === 0, r)
+  }
+  canaryWorld(); as(U.LEADA2)
+  r = await approve(EC.A2)
+  check("C6-5 POSITIVE: the lead of the campaign's own team (C5: teams.team_lead_id over team_members) approves it", r?.success === true && erow(EC.A2).approval_status === "approved", r)
+  canaryWorld(); as(U.AGA3)
+  r = await approve(EC.A1_AGENT)
+  check("C6-6 POSITIVE (the agent-type approver override, resolved): an AGENT-typed seat holding a roster grant over office 1 approves an office-1 campaign — the grant counts, the type alone never does",
+    r?.success === true && erow(EC.A1_AGENT).approval_status === "approved", r)
+  canaryWorld(); as(U.AGA1)
+  r = await quiet(() => ec.updateEmailCampaign(EC.A2, "", { subjectLine: "Hijacked" }))
+  negative("C6-7", "a plain agent rewriting ANOTHER agent's campaign copy is refused — the subject is unchanged, ZERO writes", said(r) && erow(EC.A2).subject_line === "Hi" && writes("email_campaigns") === 0, r)
+}
+
+// ── canaries 9 and 11: the coordinator and the human ISA work only what is assigned to them ───────────────────────────────────
+async function sectionCanaryAssigned() {
+  section("§C9 / §C11 · OWNER CANARIES 9 and 11 — global search, the addressing edit, channel controls and the assistant (DRIVEN)")
+  const search = await load("lib/search/scoped-record-search.ts")
+  const addr = await load("app/actions/contacts/update-addressing.ts")
+  if (search.__err || addr.__err) { check("search / addressing load", false, search.__err ?? addr.__err); return }
+  const find = (uid: string, userType: string) => quiet(() => search.searchScopedRecords(G.__A3.db(), { userId: uid, brokerageId: BA, userType, platformRole: null }, "Garcia"))
+  const idsOf = (xs: any) => ((xs ?? []) as Array<{ id: string }>).map((x) => x.id).sort().join(",")
+  const edit = (cid: string, name: string) => quiet(() => addr.updateContactAddressingAction({ contactId: cid, preferredName: name, namePronunciation: null, salutationStyle: null }))
+
+  // On THIS two-office tenant the pre-wave search already showed a coordinator nothing (C9-1's negative holds at base too); the
+  // pre-wave tenant-wide coordinator default lived on a SINGLE-office tenant, and its red-at-base row is test:access-matrix's
+  // replaced "a tc sees every deal of the tenant". The positive (the assigned work IS shown) is new.
+  canaryWorld(); as(U.TCA)
+  let s: any = await find(U.TCA, "tc")
+  check("C9-1 POSITIVE (canary 9, read): the coordinator's search finds the Contact assigned to it and the deal assigned to it", s?.ok === true && idsOf(s.contacts) === C.A2 && idsOf(s.transactions) === TX.ON, s)
+  check("C9-1 NEGATIVE (both trees — measured at base too): …and NOTHING adjacent: no other Garcia of the tenant (same office or not), no tenant-B Garcia, and G159-02 TC OFF THE DEAL — the unassigned deal is never listed",
+    s?.ok === true && ![C.A1, C.A1B, C.B1].some((x) => idsOf(s.contacts).includes(x)) && !idsOf(s.transactions).includes(TX.OFF), s)
+  canaryWorld(); as(U.TCA)
+  let r: any = await edit(C.A2, "Patricia")
+  check("C9-2 POSITIVE (canary 9, write): the coordinator edits the Contact assigned to it — the row changes", r?.ok === true && crow(C.A2).preferred_name === "Patricia", r)
+  canaryWorld(); as(U.TCA)
+  r = await edit(C.A1, "Hijack")
+  negative("C9-2", "the coordinator editing an UNASSIGNED Contact is refused — the row is untouched, ZERO contact writes", said(r) && crow(C.A1).preferred_name === undefined && writes("contacts", "update") === 0, r)
+  canaryWorld(); as(U.TCA)
+  r = await edit(C.B1, "Hijack")
+  check("C9-3 NEGATIVE (both trees): the coordinator editing tenant B's Contact by its id is refused", said(r) && crow(C.B1).preferred_name === undefined, r)
+  canaryWorld()
+  let tr = await toolCall("conv-tc-a", "get_contact_details", { contact_id: C.A1 })
+  negative("C9-4", "the coordinator's assistant naming an UNASSIGNED Contact is refused at subject reach (audited)", resultOf(tr)?.contact_id !== C.A1 && T("agent_assistant_tool_calls").some((x) => x.tool_output?.governance?.stage === "subject_reach"), tr.body)
+  canaryWorld()
+  tr = await toolCall("conv-tc-a", "lookup_contact", { query: "Garcia" })
+  const tcFound = ((resultOf(tr)?.matches ?? []) as Array<{ contact_id: string }>).map((m) => m.contact_id)
+  check("C9-5 POSITIVE: the coordinator's spoken search lists the assigned Contact", tcFound.includes(C.A2), { tcFound, body: tr.body })
+  negative("C9-5", "…and never an unassigned one", !tcFound.includes(C.A1) && !tcFound.includes(C.A1B) && !tcFound.includes(C.B1), { tcFound })
+
+  // canary 11 — the human ISA. LIVE STATE: m1350 is not applied, so the assignment cannot be read and the ISA is refused IN WORDS.
+  canaryWorld(); as(U.ISAA)
+  s = await find(U.ISAA, "isa")
+  r = await edit(C.A2, "Patricia")
+  check("C11-1 OWNER-HELD (m1350 NOT applied — the live state): the human ISA's search shows NO Contact and says why, and its edit is refused in words — never a tenant list",
+    s?.ok === true && idsOf(s.contacts) === "" && /not recorded yet/i.test(String(s?.reach?.contacts ?? "")) && said(r) && /not recorded yet/i.test(String(r?.error ?? "")) && crow(C.A2).preferred_name === undefined, { s, r })
+  canaryWorld({ m1350: true }); as(U.ISAA)
+  s = await find(U.ISAA, "isa")
+  check("C11-2 POSITIVE (SIMULATED m1350 — the column present, C.A2 assigned): the human ISA sees the assigned Contact", s?.ok === true && idsOf(s.contacts) === C.A2, s)
+  check("C11-2 NEGATIVE (both trees — measured at base too): G159-02 HUMAN ISA UNASSIGNED — …and no other Contact of the tenant or of tenant B", s?.ok === true && ![C.A1, C.A1B, C.B1].some((x) => idsOf(s.contacts).includes(x)), s)
+  canaryWorld({ m1350: true }); as(U.ISAA)
+  r = await edit(C.A2, "Patricia")
+  check("C11-3 POSITIVE (SIMULATED m1350): the human ISA edits the assigned Contact", r?.ok === true && crow(C.A2).preferred_name === "Patricia", r)
+  canaryWorld({ m1350: true }); as(U.ISAA)
+  r = await edit(C.A1, "Hijack")
+  check("C11-3 NEGATIVE (both trees — measured at base too): the human ISA editing an UNASSIGNED Contact is refused — untouched", said(r) && crow(C.A1).preferred_name === undefined, r)
+}
+
+// ── canaries 12 and 13, and the owner / office / team / platform reach matrix (OC-1, OC-6, G159-02) ───────────────────────────
+async function sectionCanaryOwnership() {
+  section("§C12 / §C13 / §O1 · OWNER CANARIES 12 and 13 and the G159-02 matrix — addressing edit, channel controls, raw-lead platform route (DRIVEN)")
+  const addr = await load("app/actions/contacts/update-addressing.ts")
+  const chan = await load("app/actions/contacts/update-channel-controls.ts")
+  const raw = await load("app/api/leads/raw/route.ts")
+  if (addr.__err || chan.__err || raw.__err) { check("addressing / channel controls / raw route load", false, addr.__err ?? chan.__err ?? raw.__err); return }
+  const edit = (cid: string, name: string) => quiet(() => addr.updateContactAddressingAction({ contactId: cid, preferredName: name, namePronunciation: null, salutationStyle: null }))
+
+  canaryWorld(); as(U.AGA1)
+  let r: any = await edit(C.A1, "Patricia")
+  const r2: any = await quiet(() => chan.updateChannelControls({ contactId: C.A1, callStopFlag: true }))
+  check("C12-1 POSITIVE (canary 12): the agent (session users.id → agents.user_id → agents.id) edits their own Contact — addressing saved with ONE receipt, the call-stop switch set",
+    r?.ok === true && crow(C.A1).preferred_name === "Patricia" && hits("ledgerSessionAction") >= 1 && r2?.success === true && crow(C.A1).call_stop_flag === true, { r, r2 })
+  canaryWorld(); as(UX.AGX)
+  r = await edit(CX, "Pat")
+  check("C12-2 POSITIVE (id class): the agent whose agents.id happens to equal another person's users.id still edits THEIR OWN Contact", r?.ok === true && crow(CX).preferred_name === "Pat", r)
+  canaryWorld(); as(U.AGA1)
+  r = await edit(CX, "Hijack")
+  check("C12-3 NEGATIVE (both trees — measured at base too): G159-02 WRONG AGENT ID — the same-string cross-class trap: a Contact whose agent_id (an agents.id) equals agent A1's users.id is NOT A1's — refused, untouched",
+    said(r) && crow(CX).preferred_name === undefined && writes("contacts", "update") === 0, r)
+
+  canaryWorld(); as(U.AGA2)
+  r = await edit(C.A1, "Hijack")
+  check("C13-1 NEGATIVE (both trees — measured at base too): (canary 13) another agent editing it is refused — untouched, ZERO contact writes", said(r) && crow(C.A1).preferred_name === undefined && writes("contacts", "update") === 0, r)
+  canaryWorld(); as(U.AGA2)
+  r = await quiet(() => chan.updateChannelControls({ contactId: C.A1, callStopFlag: true }))
+  negative("C13-2", "(canary 13) another agent flipping its call-stop switch (channel controls) is refused — the switch is untouched, ZERO contact or lead writes",
+    said(r) && crow(C.A1).call_stop_flag === false && writes("contacts", "update") === 0 && writes("leads", "update") === 0, r)
+  canaryWorld(); as(U.AGB1)
+  r = await edit(C.A1, "Hijack")
+  check("C13-3 NEGATIVE (both trees): tenant B's agent editing tenant A's Contact by its id is refused", said(r) && crow(C.A1).preferred_name === undefined, r)
+
+  // OC-1: the owner reaches every office; an office broker their own office; a team lead their own team.
+  canaryWorld(); as(UX.OWNREC)
+  r = await edit(C.A2, "Office two")
+  const rb: any = await edit(C.A1, "Office one")
+  check("O1-1 POSITIVE (OC-1): the tenant's owner of RECORD — no grant row yet — reaches BOTH offices' people", r?.ok === true && rb?.ok === true && crow(C.A2).preferred_name === "Office two" && crow(C.A1).preferred_name === "Office one", { r, rb })
+  canaryWorld(); as(UX.OWNX)
+  r = await edit(C.A2, "Hijack")
+  check("O1-2 NEGATIVE (both trees — measured at base too): G159-02 UNGRANTED OWNER — a broker_owner seat with neither the recorded grant nor the owner-of-record evidence is refused an office-2 Contact", said(r) && crow(C.A2).preferred_name === undefined, r)
+  canaryWorld(); as(UX.OWNREC)
+  r = await edit(C.B1, "Hijack")
+  check("O1-3 NEGATIVE (both trees): tenant A's owner of record editing TENANT B's Contact is refused", said(r) && crow(C.B1).preferred_name === undefined, r)
+  canaryWorld(); as(U.BRKA1)
+  r = await edit(C.A1, "Office one")
+  const rbo: any = await edit(C.A2, "Hijack")
+  check("O1-4 POSITIVE: the office-1 broker edits an office-1 Contact", r?.ok === true && crow(C.A1).preferred_name === "Office one", r)
+  check("O1-4 NEGATIVE (both trees — measured at base too): G159-02 OFFICE BROKER, OTHER OFFICE — the office-1 broker editing an office-2 Contact is refused", said(rbo) && crow(C.A2).preferred_name === undefined, rbo)
+  canaryWorld(); as(U.LEADA1)
+  r = await edit(C.A1, "Team one")
+  const rlo: any = await edit(C.A2, "Hijack")
+  check("O1-5 POSITIVE: team lead A1 edits a Contact of the team they lead", r?.ok === true && crow(C.A1).preferred_name === "Team one", r)
+  check("O1-5 NEGATIVE (both trees — measured at base too): G159-02 OFF-TEAM LEAD — team lead A1 editing team A2's Contact is refused", said(rlo) && crow(C.A2).preferred_name === undefined, rlo)
+
+  // G159-02: an ordinary tenant seat on a platform route (PATCH /api/leads/raw — raw leads are PLATFORM ONLY).
+  const patch = async (uid: string) => {
+    as(uid)
+    const res: any = await quiet(() => raw.PATCH({ json: async () => ({ id: RAW, processing_status: "processing" }) } as never))
+    return res?.__threw ? 0 : (res.status as number)
+  }
+  canaryWorld()
+  let st = await patch(UX.PLAT)
+  check("O1-6 POSITIVE: a platform-staff seat (platform_role, not user_type) repairs a raw lead's status", st === 200 && T("raw_scraped_leads")[0]?.processing_status === "processing", st)
+  canaryWorld()
+  st = await patch(U.OWNA)
+  check("O1-6 NEGATIVE (both trees): G159-02 ORDINARY TENANT ON A PLATFORM ROUTE — the tenant's owner (leadership grant) is refused (403), the raw lead untouched",
+    st === 403 && T("raw_scraped_leads")[0]?.processing_status === "pending", st)
+}
+
 async function main() {
   console.log(`WAVE 159 · LANE 159A3 — ROOT=${AT_BASE ? ROOT : "(this tree)"}`)
   await sectionToolCall()
@@ -685,6 +934,9 @@ async function main() {
   await sectionVoiceCommand()
   await sectionVoiceReassign()
   await sectionBba()
+  await sectionCanaryCampaigns()
+  await sectionCanaryAssigned()
+  await sectionCanaryOwnership()
 
   console.log("\n" + "─".repeat(78))
   if (AT_BASE) console.log(`NEGATIVE CONTROL (base): ${admitted.length} negative case(s) ADMITTED at base — ${admitted.join(", ") || "none"}`)
@@ -701,6 +953,12 @@ const BLIND_SPOTS: string[] = [
   "Counted seams, not exercised: the model, the mailer/SMS dispatcher, the sentinel, the email sender, the dialer, the proposal kernel, the ledger (it RUNS the step it wraps), the intent interpreter and the tenant-wide name match (lib/kernel/team-query — no owner lane; it still matches across the tenant, and the voice brain now refuses what it returns outside reach).",
   "Driven ONE door per gate helper: the tool-call route's other ~60 handlers pass the same boundary preflight (preflightSubjectReach) as the four driven; open-house reads, vendor revoke/list, phone create/delete/list, dial propose/reject and the dial-batches page, findDuplicateContacts, fatigue lists and recalculation, lead-magnet lists and promises, lead-intel profiles and social feed, and the voice brain's other intents share the helper of a driven door but are not driven themselves.",
   "Not driven: app/actions/inbox.ts forceComplianceOverrideAndSend (requireOverrideActor and the dispatcher chain) and the voice overlay's onConnect bind (a client component) — verified by the existing guards named in the report, not here.",
-  "Owner-held, asserted as built: a coordinator (tc) and an ISA are refused on other agents' contacts by the A0 rule (the web contact gate admits tc tenant-wide); a team lead admitted only as a tenancy principal reaches only by the A0 rule.",
+  // RESUME 2026-12-07 — REPLACED (not deleted): this line read "Owner-held, asserted as built: a coordinator (tc) and an ISA are
+  // refused on other agents' contacts by the A0 rule (the web contact gate admits tc tenant-wide)". The owner ruled OC-5: a
+  // coordinator and a human ISA work the Contacts explicitly assigned to them and nothing adjacent — §C9 / §C11 drive it.
+  "OC-5 (driven in §C9 / §C11): a coordinator and a human ISA work ONLY the Contacts assigned to them (contacts.tc_user_id; the ISA's contacts.isa_user_id is OWNER SQL m1350, NOT APPLIED — refused in words, and the assigned positive is SIMULATED with the column present); a team lead admitted only as a tenancy principal reaches only by the A0 rule.",
+  "TC off the deal is driven at the people doors through the global search (an unassigned deal is never listed); the deal desk's own refusal (decideDealDesk / loadDealWorkAccess, whose `assisting_tc` role still admits a bare tc seat on every deal) is lane 159A0 / 159A2's and is NOT driven here. The assistant's document-on-a-deal narrowing is defence in depth: its document tools are agent-authority, so a tc / isa is refused at the authority stage first.",
+  "Compliance at the contact gate: READS and contact WRITES stay tenant-wide (the documented reviewer exception). A compliance correction of a contact record through withComplianceWrite is NOT built: the compliance write vocabulary (correct_document, amend_compliance_document, approve_campaign, send_campaign) names no contact act — owner-held. A compliance officer does not change a campaign's copy (no correct_campaign act) — owner-held.",
+  "Canaries 5 / 6 run with the ledger as a counted seam that RUNS the step: the audit claim is proved by its arguments (action, version key), not by a written agent_action_ledger row — the ledger's own write is test:wave159-a0's and the ledger guards'.",
 ]
 main()

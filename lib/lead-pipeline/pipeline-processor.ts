@@ -13,8 +13,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { isTerminalRawProcessingStatus, type RawProcessingStatus, type DedupeStatus } from "./processing-status"
 import { calculateFuzzyMatch, isConfidentMatch } from './fuzzy-matcher'
 import { extractPropertySpecs, leadSpecPatch, contactSpecPatch } from '@/lib/data-steward/property-spec-extractor'
-import { skipTraceWithPeopleData } from '@/lib/external'
-import { PEOPLEDATA_MATCH_COST_USD, PEOPLEDATA_NO_MATCH_COST_USD } from '@/lib/external/peopledata-client'
+import { skipTraceWithPeopleData, PEOPLEDATA_MATCH_COST_USD, PEOPLEDATA_NO_MATCH_COST_USD } from '@/lib/external/peopledata-client'
 import { deriveSocialProfileUrl, decideHandleIdentityMatch, HANDLE_IDENTITY_TOP_LIKELIHOOD } from './social-identity-resolve'
 import { meterVendorSpend } from '@/lib/vendor-governance/meter-vendor'
 // Lane 83A — THE ONE PeopleData profile builder (also used by the enrichment drain), so a lead born

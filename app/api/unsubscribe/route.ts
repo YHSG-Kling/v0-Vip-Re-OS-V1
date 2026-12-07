@@ -267,6 +267,19 @@ export async function POST(req: NextRequest) {
         }
         return NextResponse.json({ success: true })
       }
+      // k === 'p' (159E2 resume — OC-21) — the PLATFORM's own email to a prospective subscriber. Recorded on the platform's prospect
+      // record for that address (lib/platform/prospect-capture.ts markProspectEmailOptOut), which the follow-up ladder and the
+      // dispatcher read before any platform marketing email. Never a tenant's list, never the cross-tenant platform list (that
+      // would stop every brokerage from reaching the person — not what they asked). Email is the only channel the link names.
+      if (claim.kind === "p") {
+        if (channels.some((ch) => ch !== "email")) return NextResponse.json({ error: "This link can stop the platform's marketing emails only." }, { status: 400 })
+        const { markProspectEmailOptOut } = await import("@/lib/platform/prospect-capture")
+        const stamped = await markProspectEmailOptOut(supabaseS, { email: claim.id, how: oneClick ? "One-click unsubscribe (List-Unsubscribe-Post, signed link)" : "Unsubscribed via email footer link (signed link)" })
+        if (stamped === null) return NextResponse.json({ error: "We could not record that right now. Please try again." }, { status: 503 })
+        // 0 rows: the platform holds no record for the address, so nothing the platform sends reaches it — the person's wish stands.
+        if (stamped === 0) console.warn("[/api/unsubscribe] platform opt-out for an address with no platform record (nothing to mail)")
+        return NextResponse.json({ success: true })
+      }
       // k === 'e' — an ADDRESS with no contact row (an address-only newsletter subscriber): the row is keyed by the address,
       // which the dispatcher's by-address check (dispatch.ts C16) reads before every email to it. Email is the only channel
       // an address can name.

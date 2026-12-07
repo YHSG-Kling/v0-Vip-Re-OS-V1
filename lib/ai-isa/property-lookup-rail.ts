@@ -1960,6 +1960,10 @@ export type CatalogField =
   | "absentee_owner"
   | "hoa_fee"
   | "current_mortgage_payoff"    // the SERVICER's payoff figure — never a data-provider field (MORTGAGE_FIGURE_RULE)
+  // Wave 159 resume (159H, gate G159-16 "property photos"): listing photos come ONLY from the tenant's own MLS / IDX feed under its
+  // board's rules, shown at display time (lib/providers/provider-capability-matrix.ts `licensed_listing_photos`) — no catalog
+  // provider documents them, so the arbiter answers no_provider and nothing is bought or scraped.
+  | "property_photos"
 
 /** How the field's value is made — the purpose decides which qualities answer it (this is how a specialty wins, not a rank). */
 export type FieldQuality = "recorded_document" | "provider_record" | "point_estimate" | "modeled" | "range_or_bucket" | "flag" | "count"
@@ -2288,8 +2292,11 @@ export interface FieldEffectiveCostInputs {
  * per-MATCH price is paid only on a match; a per-record price on every attempt. Every input is returned with its basis
  * (measured / published / assumed) so the figure can never read as a measurement when it is an assumption. An unknown price or
  * an unknown rate makes the cost UNKNOWN (null) — never a zero and never a guess.
+ * Callers: this module (effectiveCostPerUsableRecord, planFieldWaterfall — PUBLISHED price, ASSUMED or ledger-MEASURED rates) and
+ * lib/providers/provider-pilot.ts runFieldPilotCalls (wave 159 resume — the pilot's arms with every input MEASURED on the run).
  */
-export function fieldEffectiveCost(i: FieldEffectiveCostInputs): { usd: number | null; basis: CostInputBasis; formula: string; inputs: Array<{ name: string; value: number | null; basis: CostInputBasis }>; unknown: string[] } {
+export interface FieldEffectiveCost { usd: number | null; basis: CostInputBasis; formula: string; inputs: Array<{ name: string; value: number | null; basis: CostInputBasis }>; unknown: string[] }
+export function fieldEffectiveCost(i: FieldEffectiveCostInputs): FieldEffectiveCost {
   const one: CostInput = { value: 1, basis: "assumed" }
   const zero: CostInput = { value: 0, basis: "assumed" }
   const acc = i.accuracyRate ?? one, fresh = i.freshnessPass ?? one, legal = i.legallyUsable ?? one
@@ -2352,12 +2359,17 @@ export const MORTGAGE_FIGURE_RULE: Readonly<Record<MortgageFigureKind, { name: s
 /** Why a data provider is never asked for a payoff (the arbiter's reason and the field waterfall's last word). */
 export const PAYOFF_ONLY_FROM_SERVICER = "a current payoff comes only from the loan servicer's payoff statement, requested with the seller's written authorization — no data provider sells it, and an estimated balance is never presented as it"
 
+/** The label one mortgage figure carries wherever it is shown (planFieldWaterfall puts one on the field and one on every source). */
+export interface MortgageFigureLabel { kind: MortgageFigureKind; label: string; isPayoff: boolean; isEstimate: boolean; caution: string }
+
 /**
  * PURE — the label a mortgage figure carries wherever it is shown: which of the three it is, where it came from, and what it is
  * NOT. A provider that does not say whether its value is recorded or modeled (provenance unknown) is labelled exactly that.
  * Returns null for a field that is not a mortgage figure.
+ * Wave 159 resume (159H, orphan-export guard): module-private — its one surface is planFieldWaterfall (the field's `figure` and
+ * every step's `figure`), which the connector-healing page renders; scripts/wave159-h-guard.ts reads it through that surface.
  */
-export function describeMortgageFigure(field: CatalogField, provenance: ProviderFieldCatalogRecord["provenance"] | "servicer_statement" | null = null): { kind: MortgageFigureKind; label: string; isPayoff: boolean; isEstimate: boolean; caution: string } | null {
+function describeMortgageFigure(field: CatalogField, provenance: ProviderFieldCatalogRecord["provenance"] | "servicer_statement" | null = null): MortgageFigureLabel | null {
   const kind = MORTGAGE_FIGURE_OF_FIELD[field]
   if (!kind) return null
   const rule = MORTGAGE_FIGURE_RULE[kind]
@@ -2554,9 +2566,9 @@ function documentedFieldsOf(provider: string, fields: readonly CatalogField[], c
 }
 
 // TOMBSTONE (wave 158 158D second follow-up): `verifiedFieldsOf` (referenced nowhere) is retired. Survivor: decideFieldProvider step 4,
-// lib/ai-isa/property-lookup-rail.ts:2452-2457. It tests each field individually — deed, lien, foreclosure — against its own
+// lib/ai-isa/property-lookup-rail.ts:2464-2469. It tests each field individually — deed, lien, foreclosure — against its own
 // catalog row, and admits a dataset-level ("partial") row only after a sample test proves that exact field. The duplicate ignored
-// that proof and would have disagreed with the router. Per-field reader: the lien drain, lib/ai-isa/property-lookup-rail.ts:2919.
+// that proof and would have disagreed with the router. Per-field reader: the lien drain, lib/ai-isa/property-lookup-rail.ts:2955.
 
 // ═════════════════════════════════════════════════════════════════════════════
 // THE FIELD WATERFALL — PER-FIELD COST ORDERING (wave 159, lane 159H — directive 159H "rank evidence-backed FIELDS and PURPOSES,
@@ -2679,8 +2691,8 @@ export const FIELD_QUOTE_CANDIDATES: readonly FieldQuoteCandidate[] = Object.fre
     price: { basis: "quote_required", amountUsd: null, unit: "not read", minimumUsdPerMonth: null, note: "the pricing page refused the request (HTTP 403) on 2026-12-04" },
     coverage: "not read", license: "not read", evidence: { status: "unverified", url: "https://tcpalitigatorlist.com/pricing/", note: "HTTP 403" } }),
   // ── first-party: what the tenant and the seller already hold ──
-  qc({ id: "tenant:mls_idx", kind: "tenant_first_party", vendor: "The tenant's own MLS / IDX feed", product: "Listing status and history", fields: ["listing_status_history", "hoa_fee"], provenance: "recorded",
-    price: { basis: "published", amountUsd: 0, unit: "the tenant's own MLS license", minimumUsdPerMonth: null, note: "the system of record for listing status; display follows the MLS's IDX rules" },
+  qc({ id: "tenant:mls_idx", kind: "tenant_first_party", vendor: "The tenant's own MLS / IDX feed", product: "Listing status, history and listing photos", fields: ["listing_status_history", "hoa_fee", "property_photos"], provenance: "recorded",
+    price: { basis: "published", amountUsd: 0, unit: "the tenant's own MLS license", minimumUsdPerMonth: null, note: "the system of record for listing status; display follows the MLS's IDX rules; listing photos are shown at display time from the feed and never ingested, resold or scraped (provider-capability-matrix: licensed listing photos)" },
     coverage: "the tenant's MLS", license: "the tenant's MLS / IDX agreement", evidence: { status: "partial", url: "https://www.reso.org/data-dictionary/", note: "RESO calls its Data Dictionary the industry's common language for listing fields; the exact status / association-fee field names are not on that page" } }),
   qc({ id: "servicer:payoff_statement", kind: "servicer_statement", vendor: "The loan servicer", product: "Payoff statement (seller's written authorization)", fields: ["current_mortgage_payoff"], provenance: "n/a",
     price: { basis: "published", amountUsd: 0, unit: "statement request", minimumUsdPerMonth: null, note: "the only source of a current payoff; any fee is the servicer's" },
@@ -2704,6 +2716,11 @@ export const OWNER_FIELD_LIST_159: ReadonlyArray<{ question: string; fields: rea
   { question: "Absentee owner", fields: ["absentee_owner"], purpose: "tenant_record_enrichment" },
   { question: "Pre-foreclosure", fields: ["foreclosure_status"], purpose: "tenant_record_enrichment" },
   { question: "HOA fee", fields: ["hoa_fee"], purpose: "tenant_record_enrichment" },
+  // Wave 159 resume (159H, gate G159-16): the matrix also covers deed, lien, market data and property photos.
+  { question: "Deed and transfer history", fields: ["deed_transfer"], purpose: "tenant_record_enrichment" },
+  { question: "Involuntary liens (tax, judgment, mechanic's)", fields: ["involuntary_lien"], purpose: "tenant_record_enrichment" },
+  { question: "Local market data", fields: ["market_statistics"], purpose: "valuation" },
+  { question: "Property photos", fields: ["property_photos"], purpose: "agent_display" },
 ])
 
 export type FieldWaterfallStatus = "own_record" | "first_party" | "callable" | "held" | "needs_sample" | "held_price" | "not_integrated" | "unverified" | "closed"
@@ -2716,7 +2733,17 @@ export interface FieldWaterfallStep {
   provider: ScorecardProvider | null
   status: FieldWaterfallStatus
   provenance: ProviderFieldCatalogRecord["provenance"]
-  cost: ReturnType<typeof fieldEffectiveCost>
+  cost: FieldEffectiveCost
+  /** Gate G159-16 — where this step's PRICE came from: the vendor's own page (PUBLISHED), nowhere (UNKNOWN, never a guess), or no
+   *  charge at all (a value on file, or the tenant's own MLS / IDX feed at $0 — data the tenant already licenses). No waterfall price
+   *  is MEASURED: a measured price is the pilot's (runFieldPilotCalls `arms`). */
+  priceEvidence: "PUBLISHED" | "UNKNOWN" | "NO CHARGE"
+  /** …and its COVERAGE (match × fill): MEASURED only from ≥ MIN_MEASURED_ATTEMPTS ledger attempts for this provider and field,
+   *  otherwise ASSUMED (the assumed rate, default 1 — which makes the cost a LOWER bound). A vendor's coverage claim is prose in
+   *  `why`, never a rate. */
+  coverageEvidence: "MEASURED" | "ASSUMED"
+  /** The mortgage-figure label THIS source's value would carry (its own provenance; the servicer's statement is the payoff). */
+  figure: MortgageFigureLabel | null
   priceNote: string
   why: string
   evidenceUrl: string | null
@@ -2728,7 +2755,7 @@ export interface FieldWaterfallStep {
 export interface FieldWaterfall {
   field: CatalogField
   purpose: FieldPurpose
-  figure: ReturnType<typeof describeMortgageFigure>
+  figure: MortgageFigureLabel | null
   steps: FieldWaterfallStep[]
   /** The arbiter's decision TODAY — the only thing that may spend. The waterfall never overrides it. */
   today: { outcome: FieldArbitrationOutcome; provider: ScorecardProvider | null; reasons: string[] }
@@ -2775,7 +2802,7 @@ export function planFieldWaterfall(field: CatalogField, opts: {
   }
   const needs = PURPOSE_LICENSE[purpose]
   const rights = PROVIDER_CONTRACTED_RIGHTS
-  const steps: Array<Omit<FieldWaterfallStep, "rank"> & { group: number }> = []
+  const steps: Array<Omit<FieldWaterfallStep, "rank" | "priceEvidence" | "coverageEvidence" | "figure"> & { group: number }> = []
   steps.push({ group: 0, source: "Your own records (a verified value already on file)", kind: "own_record", provider: null, status: "own_record", provenance: "n/a", cost: fieldEffectiveCost({ priceUsd: { value: 0, basis: "published" }, unitsPerRecord: 0, chargedOn: "never", matchRate: { value: 1, basis: "assumed" }, fillRate: { value: 1, basis: "assumed" } }), priceNote: "$0", why: "step 1 of the arbiter: a verified value on file is reused before anything is asked", evidenceUrl: null, routeCapability: cap, routePosition: null })
   for (const c of cands) {
     if (!c.fields.includes(field)) continue
@@ -2811,7 +2838,16 @@ export function planFieldWaterfall(field: CatalogField, opts: {
   }
   const statusRank = (s: FieldWaterfallStatus) => (s === "callable" || s === "own_record" || s === "first_party" ? 0 : s === "closed" ? 2 : 1)
   steps.sort((x, y) => x.group - y.group || statusRank(x.status) - statusRank(y.status) || (x.cost.usd ?? Infinity) - (y.cost.usd ?? Infinity) || x.source.localeCompare(y.source))
-  const ranked: FieldWaterfallStep[] = steps.map(({ group: _g, ...s }, i) => ({ ...s, rank: i + 1 }))
+  // G159-16 labels, DERIVED from the formula's own inputs (never restated): the price input's basis and value, and the match / fill
+  // inputs' basis — so a label can never disagree with the number beside it.
+  const inputOf = (s: { cost: FieldEffectiveCost }, name: string) => s.cost.inputs.find((x) => x.name === name)
+  const ranked: FieldWaterfallStep[] = steps.map(({ group: _g, ...s }, i) => {
+    const price = inputOf(s, "price per unit (USD)")
+    const priceEvidence: FieldWaterfallStep["priceEvidence"] = s.kind === "own_record" || (s.kind === "tenant_first_party" && price?.value === 0) ? "NO CHARGE" : price?.value === null || price?.value === undefined ? "UNKNOWN" : "PUBLISHED"
+    const coverageEvidence: FieldWaterfallStep["coverageEvidence"] = inputOf(s, "match rate")?.basis === "measured" && inputOf(s, "fill rate")?.basis === "measured" ? "MEASURED" : "ASSUMED"
+    const stepFigure = s.kind === "own_record" ? figure : describeMortgageFigure(field, s.kind === "servicer_statement" ? "servicer_statement" : s.provenance)
+    return { ...s, rank: i + 1, priceEvidence, coverageEvidence, figure: stepFigure }
+  })
   const paid = ranked.filter((s) => s.kind === "catalog" || s.kind === "vendor" || s.kind === "public_record")
   const cheapestCallable = paid.find((s) => s.status === "callable") ?? null
   // ADEQUATE = a known cost, evidence not unverified, open to new customers, and not HELD by the arbiter today for a reason that

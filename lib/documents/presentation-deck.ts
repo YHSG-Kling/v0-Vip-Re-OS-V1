@@ -122,7 +122,15 @@ export function platformName(p: string): string { return PLATFORM_NAMES[String(p
 /** The basis label a stored net-sheet row carries for its commission (printed as given — never invented here). */
 export function commissionBasisOf(r: any): string | null {
   const b = r?.commissionBasis ?? r?.commission_basis ?? r?.commissionSource ?? null
-  return typeof b === "string" && b.trim() ? b.trim() : null
+  if (typeof b !== "string" || !b.trim()) return null
+  const s = b.trim()
+  // WAVE 159 (159D, seen on the rendered deck and net sheet): the builder STORES its basis as a key (listing-presentation-builder
+  // computeNetSheet writes "not_on_file"), and this label was printed under every row as given — a code token on a seller's page.
+  // A key is said in words: "not on file" (which the renderer then folds into the cell that already says it), else the
+  // calculator's own label for that key, else the words of the key.
+  if (s === "not_on_file" || s === "not_provided") return "not on file"
+  if (/^[a-z]+(?:_[a-z]+)+$/.test(s)) { const l = netSheetCommissionLabel(r).label; return /^[a-z]+(?:_[a-z]+)+$/.test(l) ? s.replace(/_/g, " ") : l }
+  return s
 }
 /** PURE: the commission a row may print — null when NOT ON FILE: absent, or a zero whose basis is missing or says it is not on
  *  file (a stored 0 is never shown as a real "$0" commission unless a basis says it is one). @proofSeam */

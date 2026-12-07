@@ -164,6 +164,12 @@ function world(extra: Record<string, Row[]> = {}): MemClient {
     valuation_requests: [{ contact_id: C_PROSPECT, brokerage_id: B1, property_address: "12 Oak Ln", city: "Austin", state: "TX", zip_code: "78702", bedrooms: 3, bathrooms: 2, square_feet: 1800, year_built: 1999, submitted_at: NOW.toISOString() }],
     listings: [], calendar_events: [], lifecycle_events: [], workflow_runs: [], listing_presentations: [], presentation_sections: [], notifications: [],
     leads: [], direct_mail_campaigns: [],
+    // WAVE 159 (lane 159D) — THE CREATIVITY GATE. Since wave 159 a seller earns the full seven-part series only when at least
+    // three different, evidenced insights about THEM are on file (lib/cma/seller-upgrades.ts arbitrateSellerInsights); a seller
+    // we know nothing about gets the shorter packet (scripts/wave159-d-guard.ts T36). This guard's scenario is the full series,
+    // so its seller ANSWERED the intake (the booking door REUSES this intake). No assertion here changed.
+    seller_intakes: [{ id: "51000000-0000-4000-8000-000000001571", brokerage_id: B1, contact_id: C_SELLER, calendar_event_id: null, listing_id: null, agent_user_id: U_AGENT, status: "partial", opened_door: "agent_calendar", requests: [], deferred_at: null,
+      answers: Object.fromEntries(([["preferred_timing", "1-3_months"], ["biggest_worry", "Selling before we have found the next place"], ["home_story", "We rebuilt the back porch ourselves and the morning light fills the kitchen"]] as const).map(([k, v]) => [k, { value: v, said_by: "seller", said_by_user_id: null, door: "agent_calendar", at: NOW.toISOString() }])) }],
     ...extra,
   }, { uuidIds: true, stampCreatedAt: true })
   // THE SESSION SEAM: auth.getUser answers with the seated user (G.__M.seat), or nobody.

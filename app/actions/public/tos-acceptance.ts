@@ -17,8 +17,25 @@ export async function getCurrentTosVersionAction(): Promise<{ ok: true; version:
   } catch (e: any) { return { ok: false, error: e?.message ?? "failed" } }
 }
 
-/** PUBLIC: record a ToS acceptance (idempotent per email+version). */
-export async function recordTosAcceptanceAction(input: { email: string; version: string }): Promise<{ ok: boolean; error?: string }> {
+/**
+ * WAVE 159 (lane 159L resumed) — THE SIGN-UP CLICKWRAP rides on this one acceptance door (no second store). `legal` carries the
+ * person's own boxes (one per required group — never marketing, which is a separate optional choice recorded on the prospect
+ * row), the version label of every document the page linked, and the plan and renewal sentence the subscription box showed. The
+ * server re-derives everything that matters: the documents and their fingerprints from the generated texts, the binding state from
+ * the approval records, the renewal sentence from the catalog (the page's words must equal it). Then each document becomes its own
+ * receipt row in platform_tos_acceptances ("<key>@<version>#<fingerprint prefix>", fingerprint, time, network address, browser), written as
+ * insert-if-absent so a receipt is never overwritten, and the evidence row names every document, the boxes, the sentence and
+ * whether anything was binding (nothing is, until counsel approves the exact words).
+ */
+type SignupLegalSubmission = {
+  acknowledgments: Record<string, unknown>
+  documentVersions: Record<string, unknown>
+  via: unknown
+  offer: { tier: string; activation: string; billingCycle: string; customPricingRequested?: boolean; shownTerms: string }
+}
+
+/** PUBLIC: record a ToS acceptance (idempotent per email+version); with `legal`, the sign-up's document receipts as well. */
+export async function recordTosAcceptanceAction(input: { email: string; version: string; legal?: SignupLegalSubmission | null }): Promise<{ ok: boolean; error?: string; documents?: number; binding?: boolean }> {
   const email = (input.email ?? "").trim().toLowerCase()
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: "Valid email required" }
   const version = (input.version ?? "").trim()
@@ -42,19 +59,66 @@ export async function recordTosAcceptanceAction(input: { email: string; version:
   // is of the text served for it, computed here (never sent by the browser). An unknown, stale or tampered version is refused.
   const served = await servedTermsHash(svc, version)
   if (!served.ok) return { ok: false, error: served.error }
+  // The clickwrap is admitted (or refused, with nothing written) BEFORE any row lands.
+  const legal = input.legal ? await admitSignupClickwrap(svc, input.legal) : null
+  if (legal && !legal.ok) return { ok: false, error: legal.error }
   const hdrs = await headers()
+  const ip_address = hdrs.get("x-forwarded-for") ?? hdrs.get("x-real-ip")
+  const user_agent = hdrs.get("user-agent")
+  let documentRows = 0
+  if (legal?.ok) {
+    const rows = legal.agreement.legalReceiptRows(legal.state, legal.submission, { email, ip_address, user_agent })
+    const { error: docErr } = await svc.from("platform_tos_acceptances").upsert(rows, { onConflict: "email,tos_version", ignoreDuplicates: true })
+    if (docErr) return { ok: false, error: "Your acceptance of the documents could not be recorded — nothing was created. Please try again." }
+    documentRows = rows.length
+  }
   const { data: accepted, error, hashStored } = await upsertTosAcceptance(svc, {
-    email, tos_version: served.version,
-    ip_address: hdrs.get("x-forwarded-for") ?? hdrs.get("x-real-ip"),
-    user_agent: hdrs.get("user-agent"),
+    email, tos_version: served.version, ip_address, user_agent,
   }, served.sha256)
   if (error) return { ok: false, error: error.message }
   const { recordPlatformEvidence } = await import("@/lib/platform/staff-action-gate")
   await recordPlatformEvidence({
     actorUserId: null, actorEmail: "public:platform-tos-acceptance", action: "platform_tos.accepted", targetType: "platform_tos_acceptance",
-    targetId: ((accepted ?? []) as Array<{ id: string }>)[0]?.id ?? null, details: { tos_version: served.version, content_sha256: served.sha256, hash_on_row: hashStored, door: door.basis },
+    targetId: ((accepted ?? []) as Array<{ id: string }>)[0]?.id ?? null,
+    details: { tos_version: served.version, content_sha256: served.sha256, hash_on_row: hashStored, door: door.basis, ...(legal?.ok ? { legal_documents: legal.evidence } : {}) },
   })
-  return { ok: true }
+  return legal?.ok ? { ok: true, documents: documentRows, binding: legal.allBinding } : { ok: true }
+}
+
+/** The admitted clickwrap: the verified document state, the person's submission, and the evidence the receipt row carries. */
+async function admitSignupClickwrap(svc: any, legal: SignupLegalSubmission): Promise<
+  | { ok: true; agreement: typeof import("@/lib/legal/subscription-agreement"); state: Extract<import("@/lib/legal/subscription-agreement").LegalDocumentState, { ok: true }>; submission: import("@/lib/legal/subscription-agreement").ClickwrapSubmission; allBinding: boolean; evidence: Record<string, unknown> }
+  | { ok: false; error: string }
+> {
+  const agreement = await import("@/lib/legal/subscription-agreement")
+  const state = await agreement.loadLegalDocumentState(svc)
+  if (!state.ok) return { ok: false, error: `${state.error} Nothing was recorded.` }
+  const offer = legal.offer
+  const submission = { acknowledgments: legal.acknowledgments, documentVersions: legal.documentVersions, via: legal.via, tier: typeof offer?.tier === "string" ? offer.tier : null }
+  const refusal = agreement.clickwrapRefusal(state, submission)
+  if (refusal) return { ok: false, error: refusal }
+  // The renewal sentence the subscription box showed must be the one the catalog produces now — rebuilt here, never trusted.
+  const { loadPublicTiers, subscriptionRenewalTerms, SELF_SERVE_TRIAL_DAYS } = await import("@/lib/platform/public-tiers")
+  const tier = (await loadPublicTiers(svc)).find((t) => t.tierName === offer?.tier)
+  if (!offer || !tier) return { ok: false, error: "The plan you chose could not be confirmed — reload the page. Nothing was recorded." }
+  const renewalTerms = subscriptionRenewalTerms({
+    tier: { ...tier, customPriced: tier.customPriced || offer.customPricingRequested === true },
+    activation: offer.activation === "paid" ? "paid" : "trial", billingCycle: offer.billingCycle === "annual" ? "annual" : "monthly", trialDays: SELF_SERVE_TRIAL_DAYS,
+  })
+  if (offer.shownTerms !== renewalTerms) return { ok: false, error: "The price or renewal terms shown have changed — reload the page and review them. Nothing was recorded." }
+  const plan = agreement.planSignupClickwrap(state)
+  const { createHash } = await import("node:crypto")
+  const rows = agreement.legalReceiptRows(state, submission, { email: "", ip_address: null, user_agent: null })
+  return {
+    ok: true, agreement, state, submission, allBinding: plan.allBinding,
+    evidence: {
+      via: agreement.PERSON_CLICKWRAP_SUBMISSION, binding_required: state.bindingRequired, all_binding: plan.allBinding,
+      acknowledgments: Object.fromEntries(agreement.SIGNUP_ACKNOWLEDGMENT_GROUPS.map((g) => [g, legal.acknowledgments?.[g] === true])),
+      documents: plan.groups.flatMap((g) => g.documents.filter((d) => rows.some((r) => r.tos_version === agreement.legalReceiptVersionKey(d))).map((d) => ({ group: g.group, key: d.key, document_id: d.documentId, version: d.versionLabel, sha256: d.sha256, binding: d.binding }))),
+      offer: { tier: tier.tierName, activation: offer.activation === "paid" ? "paid" : "trial", billing_cycle: offer.billingCycle === "annual" ? "annual" : "monthly", custom_pricing_requested: offer.customPricingRequested === true, renewal_terms: renewalTerms, renewal_terms_sha256: createHash("sha256").update(renewalTerms, "utf8").digest("hex") },
+      marketing: "a separate optional choice, recorded on the prospect row — never part of this acceptance",
+    },
+  }
 }
 
 /**
@@ -99,7 +163,7 @@ async function upsertTosAcceptance(svc: any, row: Record<string, unknown>, sha25
  * needsAcceptance:false so the banner stays silent rather than erroring.
  */
 export async function checkCurrentUserTosStatusAction(): Promise<
-  { ok: true; needsAcceptance: boolean; currentVersion: string; fingerprint: TosFingerprint } | { ok: false; error: string }
+  { ok: true; needsAcceptance: boolean; currentVersion: string; fingerprint: TosFingerprint; documents?: Array<{ title: string; href: string; versionLabel: string; binding: boolean }> } | { ok: false; error: string }
 > {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
@@ -115,7 +179,22 @@ export async function checkCurrentUserTosStatusAction(): Promise<
   if (!served.ok) return { ok: true, needsAcceptance: true, currentVersion: "", fingerprint: "unreadable" }
   const row = await readTosAcceptance(svc, user.email.trim().toLowerCase(), served.version)
   const fingerprint = tosFingerprint(row, served.sha256)
-  return { ok: true, needsAcceptance: fingerprint !== "match" && fingerprint !== "not_fingerprinted", currentVersion: served.version, fingerprint }
+  // WAVE 159 (lane 159L resumed) — THE DOCUMENT RE-PROMPT. The person's own documents (terms and its policies, the privacy and
+  // cookie notices) whose current version label and fingerprint they hold no receipt for are asked again — in production only
+  // binding versions, elsewhere the drafts, labeled. Unverifiable documents ask again (fail closed), never pass. The organization's
+  // subscription agreement and addendum are re-signed by its signatory on Billing (activateSubscriptionTemplate notifies them).
+  const pending = await pendingPersonalDocuments(svc, user.email)
+  const legacyNeeds = fingerprint !== "match" && fingerprint !== "not_fingerprinted"
+  return { ok: true, needsAcceptance: legacyNeeds || !pending.ok || pending.documents.length > 0, currentVersion: served.version, fingerprint, documents: pending.ok ? pending.documents : [] }
+}
+
+/** The signed-in person's documents awaiting acknowledgment, with the links the banner shows. */
+async function pendingPersonalDocuments(svc: any, email: string): Promise<{ ok: true; documents: Array<{ title: string; href: string; versionLabel: string; binding: boolean; key: string; sha256: string }> } | { ok: false }> {
+  const agreement = await import("@/lib/legal/subscription-agreement")
+  const state = await agreement.loadLegalDocumentState(svc)
+  if (!state.ok) return { ok: false }
+  const receipts = await agreement.readLegalReceipts(svc, email, state.documents.filter((d) => d.personal))
+  return { ok: true, documents: agreement.documentsNeedingAcknowledgment(state, receipts).map((d) => ({ title: d.title, href: agreement.legalDocumentHref(d), versionLabel: d.versionLabel, binding: d.binding, key: d.key, sha256: d.sha256 })) }
 }
 
 /** How a stored acceptance relates to the text served now. */
@@ -167,6 +246,16 @@ export async function acceptCurrentTosAsCurrentUserAction(): Promise<{ ok: boole
     user_agent: hdrs.get("user-agent"),
   }, served.sha256)
   if (error) return { ok: false, error: error.message }
+  // WAVE 159 (lane 159L resumed): the person's own click on the banner also acknowledges every document version it listed — one
+  // receipt per document, insert-if-absent, the fingerprint computed here. Unverifiable documents refuse (nothing pretends to pass).
+  const pending = await pendingPersonalDocuments(svc, user.email)
+  if (!pending.ok) return { ok: false, error: "The current legal documents could not be verified — your acknowledgment was not recorded. Please try again." }
+  if (pending.documents.length) {
+    const { legalReceiptVersionKey } = await import("@/lib/legal/subscription-agreement")
+    const rows = pending.documents.map((d) => ({ email: user.email.trim().toLowerCase(), tos_version: legalReceiptVersionKey(d), content_sha256: d.sha256, ip_address: hdrs.get("x-forwarded-for") ?? hdrs.get("x-real-ip"), user_agent: hdrs.get("user-agent") }))
+    const { error: docErr } = await svc.from("platform_tos_acceptances").upsert(rows, { onConflict: "email,tos_version", ignoreDuplicates: true })
+    if (docErr) return { ok: false, error: "Your acknowledgment of the updated documents could not be recorded — please try again." }
+  }
   return { ok: true }
   }
   // The receipt names the tenant of the SESSION user; platform staff (no brokerage) have no valid ledger row and accept unrecorded.
@@ -187,7 +276,7 @@ export async function acceptCurrentTosAsCurrentUserAction(): Promise<{ ok: boole
  * Explicit columns, newest first, capped.
  */
 export async function listTosAcceptancesAction(limit = 200): Promise<
-  { ok: true; servedSha256: string | null; rows: Array<{ id: string; email: string; tos_version: string; ip_address: string | null; user_agent: string | null; accepted_at: string; content_sha256: string | null; fingerprint: TosFingerprint | "earlier_version" }> }
+  { ok: true; servedSha256: string | null; rows: Array<{ id: string; email: string; tos_version: string; document: string | null; ip_address: string | null; user_agent: string | null; accepted_at: string; content_sha256: string | null; fingerprint: TosFingerprint | "earlier_version" }> }
   | { ok: false; error: string }
 > {
   const guard = await requirePlatformStaff()
@@ -202,12 +291,22 @@ export async function listTosAcceptancesAction(limit = 200): Promise<
   if (error && (error.code === "PGRST204" || error.code === "42703") && /content_sha256/.test(error.message ?? "")) ({ data, error } = await page(cols))
   if (error) return { ok: false, error: error.message }
   const served = await servedTermsHash(svc, null)
-  const rows = ((data ?? []) as Array<Record<string, any>>).map((r) => {
+  // WAVE 159 (lane 159L resumed): a sign-up document receipt (lib/legal/subscription-agreement.ts legalReceiptVersionKey) is
+  // classified against THAT document's current version and fingerprint, and shown by its title — never its internal key.
+  const raw = (data ?? []) as Array<Record<string, any>>
+  const legal = raw.some((r) => String(r.tos_version ?? "").includes("@")) ? await import("@/lib/legal/subscription-agreement") : null
+  const docState = legal ? await legal.loadLegalDocumentState(svc) : null
+  const rows = raw.map((r) => {
     const content_sha256 = typeof r.content_sha256 === "string" ? r.content_sha256 : null
-    const fingerprint: TosFingerprint | "earlier_version" = !served.ok ? "unreadable"
+    const receipt = legal ? legal.parseLegalReceiptVersionKey(String(r.tos_version ?? "")) : null
+    const doc = receipt && docState?.ok ? docState.documents.find((d) => d.key === receipt.key) ?? null : null
+    const fingerprint: TosFingerprint | "earlier_version" = receipt
+      ? (!docState?.ok ? "unreadable" : !doc || doc.versionLabel !== receipt.versionLabel ? "earlier_version" : tosFingerprint({ state: "row", sha256: content_sha256 }, doc.sha256))
+      : !served.ok ? "unreadable"
       : r.tos_version !== served.version ? (content_sha256 ? "earlier_version" : "not_fingerprinted")
       : tosFingerprint({ state: "row", sha256: content_sha256 }, served.sha256)
-    return { id: r.id, email: r.email, tos_version: r.tos_version, ip_address: r.ip_address ?? null, user_agent: r.user_agent ?? null, accepted_at: r.accepted_at, content_sha256, fingerprint }
+    const document = receipt ? `${doc?.title ?? "An earlier legal document"} (version ${receipt.versionLabel})` : null
+    return { id: r.id, email: r.email, tos_version: r.tos_version, document, ip_address: r.ip_address ?? null, user_agent: r.user_agent ?? null, accepted_at: r.accepted_at, content_sha256, fingerprint }
   })
   return { ok: true, servedSha256: served.ok ? served.sha256 : null, rows }
 }

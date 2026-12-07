@@ -225,7 +225,7 @@ export function computeNetSheet(
   range: NetSheetPriceRange,
   state: string,
   commissionTerm: NetSheetCommission,
-  opts: { county?: string | null; known?: SellerNetOptionsInput["known"] } = {},
+  opts: { county?: string | null; known?: SellerNetOptionsInput["known"]; /** WAVE 159 (159D): the closing-cost estimate facts — each option then carries lane 159C's ONE estimate (option.estimate), which the meeting kit prints; nothing here computes a cost. */ estimate?: SellerNetOptionsInput["estimate"] } = {},
 ): NetSheetRow[] {
   const set = buildSellerNetOptions({
     prices: [
@@ -233,7 +233,7 @@ export function computeNetSheet(
       { pricePoint: "target", price: range.mid, source: "the CMA's target value" },
       { pricePoint: "aspirational", price: range.high, source: "the CMA's high value" },
     ],
-    state, county: opts.county ?? null, commission: commissionTerm, known: opts.known,
+    state, county: opts.county ?? null, commission: commissionTerm, known: opts.known, estimate: opts.estimate ?? null,
   })
   return set.options.map((o) => {
     const fig = (k: string) => o.lines.find((l) => l.key === k)?.figure
@@ -549,7 +549,9 @@ export async function buildListingPresentation(
 
     // 2. Net sheet
     //    WAVE 158 (158F): the CMA's own low / mid / high; the commission only as an example a person typed; no invented closing cost.
-    const netSheet = computeNetSheet({ low: cma.estimatedValueLow, mid: cma.estimatedValueMid, high: cma.estimatedValueHigh }, input.state, resolveNetSheetCommission(input.listingCommissionPct ?? null, input.listingCommissionEnteredBy ?? "your agent"))
+    //    WAVE 159 (159D): with the estimate facts, so every option carries lane 159C's localized closing-cost estimate (a range with
+    //    sources; payoff NOT PROVIDED, never inferred) — the meeting kit's net-sheet page prints it instead of "not provided" rows.
+    const netSheet = computeNetSheet({ low: cma.estimatedValueLow, mid: cma.estimatedValueMid, high: cma.estimatedValueHigh }, input.state, resolveNetSheetCommission(input.listingCommissionPct ?? null, input.listingCommissionEnteredBy ?? "your agent"), { estimate: { asOf: new Date().toISOString().slice(0, 10) } })
 
     // 3. Marketing plan
     const marketingPlan = await buildMarketingPlan({

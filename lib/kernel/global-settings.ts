@@ -218,7 +218,8 @@ async function ensureGlobalSettingsRow(
 /**
  * WAVE 159 (lane 159A0b, §7.2 — "getGlobalSettings returns the SMTP password and the CRM key to roster seats"). The settings
  * READ handed the whole row — `smtp_password` and `ghl_api_key` included — to every caller, and both server actions that wrap
- * it (app/actions/settings/get-global-settings.ts, app/actions/settings/global-settings-actions.ts fetchGlobalSettings) are
+ * it (getGlobalSettings and fetchGlobalSettings, both in app/actions/settings/global-settings-actions.ts since wave 159 lane 159P
+ * merged get-global-settings.ts there) are
  * public HTTP endpoints whose response lands in the browser of any roster seat (a team lead, the compliance officer…) and of
  * platform staff acting as the tenant. A stored secret is now returned to NO ONE: both fields come back null, and the view says
  * only whether each is configured. Nothing in app/ or lib/ read either field off this result (the senders read their own

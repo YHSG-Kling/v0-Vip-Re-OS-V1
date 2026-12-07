@@ -226,20 +226,23 @@ async function main() {
     readbacks.push(await quiet(() => rcc.readPromotionalContactDecision(mem, { brokerageId: B1, contactId: cid, channel: "sms", purpose: "market_updates", promotional: true })))
   }
   const rows = mem.tables.contact_consent_events ?? []
-  check(`T43 POSITIVE every ticked box wrote ONE scoped consent row with its version, hash, purposes and channels (${rows.length} rows)`, rows.length >= 9 && rows.every((x) => /^c15:2026-11-01:/.test(String(x.consent_text_version)) && typeof x.consent_text_hash === "string" && Array.isArray(x.purposes) && Array.isArray(x.channels)))
+  check(`T43 POSITIVE every ticked box wrote ONE scoped consent row with its version, hash, purposes and channels (${rows.length} rows)`, rows.length >= 9 && rows.every((x) => String(x.consent_text_version).startsWith(`${cc.CONSENT_COMPONENT_VERSION}:`) && typeof x.consent_text_hash === "string" && Array.isArray(x.purposes) && Array.isArray(x.channels)))
   check("T43 POSITIVE the stored wording names the tenant (the form owner's brand), never a placeholder", rows.length > 0 && rows.every((x) => String(x.consent_text).includes(BRAND) && !/\{brand\}|\{brokerageName\}/.test(String(x.consent_text))))
   for (const [i, door] of doors.entries()) {
     const d = readbacks[i]
     const row = d?.consentEventId ? rows.find((x) => x.id === d.consentEventId) : null
-    check(`T43 POSITIVE readback (${door}): a promotional text is allowed on the consent record, and the decision names the row, its version c15:2026-11-01:${door} and its hash`,
-      !!d && d.allowed === true && d.basis === "consent_record" && d.consentTextVersion === `c15:2026-11-01:${door}` && !!row && d.consentTextHash === row.consent_text_hash && d.consentTextHash === sha(String(row.consent_text)), d)
+    check(`T43 POSITIVE readback (${door}): a promotional text is allowed on the consent record, and the decision names the row, its version ${cc.CONSENT_COMPONENT_VERSION}:${door} and its hash`,
+      !!d && d.allowed === true && d.basis === "consent_record" && d.consentTextVersion === `${cc.CONSENT_COMPONENT_VERSION}:${door}` && !!row && d.consentTextHash === row.consent_text_hash && d.consentTextHash === sha(String(row.consent_text)), d)
   }
-  // a service-delivery box only (no marketing box ticked) never covers a campaign
+  // a service-delivery box only (no marketing box ticked) never covers a campaign. Wave 159 (159E1, owner ruling G159-14): the
+  // service BOX that named texts is the c15:2026-11-01 one — receipts stored under it are read exactly as before, so this is
+  // driven on that version; the c15:2026-12-07 notice records no text permission at all (checked just below).
+  const C15_OLD = "c15:2026-11-01"
   const svcOnly = id()
   mem.tables.contacts.push(contact(svcOnly, B1))
   {
-    const wording = cc.consentComponentWording({ door: "web_form", brandName: BRAND })
-    const sub = cc.consentSubmissionFor({ serviceDelivery: true, marketing: { email: false, sms: false, voice: false, direct_mail: false } }, { door: "web_form", brandName: BRAND })
+    const wording = cc.consentComponentWording({ door: "web_form", brandName: BRAND, version: C15_OLD })
+    const sub = { ...cc.consentSubmissionFor({ serviceDelivery: true, marketing: { email: false, sms: false, voice: false, direct_mail: false } }, { door: "web_form", brandName: BRAND }), version: C15_OLD }
     for (const g of cc.consentGrantsFor(sub, wording, { email: true, phone: true }).filter((x: any) => x.given)) {
       await quiet(() => rcc.persistContactConsent({ brokerageId: B1, contactId: svcOnly, consentText: g.text, consentSource: "web_form", consented: true, channel: g.family, stampPartyColumns: false, client: mem, scope: { textVersion: g.textVersion, purposes: g.purposes, channels: g.channels, idempotencyKey: `svc:${g.family}` } }))
     }
@@ -248,12 +251,31 @@ async function main() {
   const svcServicing = typeof rcc.readPromotionalContactDecision === "function" ? await quiet(() => rcc.readPromotionalContactDecision(mem, { brokerageId: B1, contactId: svcOnly, channel: "sms", purpose: "requested_information", promotional: false })) : null
   check("T43 NEGATIVE a service-delivery box (\"contact me about my request\") never covers a promotional text — purpose_not_covered", !!svcDecision && svcDecision.allowed === false && svcDecision.basis === "purpose_not_covered", svcDecision)
   check("T43 POSITIVE CONTROL the same service-only person may still be texted about their request (servicing is not refused)", !!svcServicing && svcServicing.allowed === true, svcServicing)
+  // c15:2026-12-07: the service NOTICE records the reply about the request (email, a call back) — never a text, so a promotional
+  // text to a notice-only person has no record behind it at all.
+  const noticeOnly = id()
+  mem.tables.contacts.push(contact(noticeOnly, B1))
+  {
+    const wording = cc.consentComponentWording({ door: "web_form", brandName: BRAND })
+    const sub = cc.consentSubmissionFor(cc.EMPTY_CONSENT_VALUE, { door: "web_form", brandName: BRAND })
+    for (const g of cc.consentGrantsFor(sub, wording, { email: true, phone: true }).filter((x: any) => x.given)) {
+      await quiet(() => rcc.persistContactConsent({ brokerageId: B1, contactId: noticeOnly, consentText: g.text, consentSource: "web_form", consented: true, channel: g.family, stampPartyColumns: false, client: mem, scope: { textVersion: g.textVersion, purposes: g.purposes, channels: g.channels, idempotencyKey: `notice:${g.family}` } }))
+    }
+  }
+  const noticeDecision: PromotionalContactDecision | null = typeof rcc.readPromotionalContactDecision === "function" ? await quiet(() => rcc.readPromotionalContactDecision(mem, { brokerageId: B1, contactId: noticeOnly, channel: "sms", purpose: "market_updates", promotional: true })) : null
+  check("T43 NEGATIVE (c15:2026-12-07) the service notice is no permission for a promotional text — refused with no record behind it", !!noticeDecision && noticeDecision.allowed === false && noticeDecision.basis === "no_evidence", noticeDecision)
   // unticked boxes and malformed submissions write nothing
   {
     const before = rows.length
-    const wording = cc.consentComponentWording({ door: "lead_magnet", brandName: BRAND })
-    const sub = cc.consentSubmissionFor(cc.EMPTY_CONSENT_VALUE, { door: "lead_magnet", brandName: BRAND })
+    // c15:2026-11-01 had a service BOX: left unticked, nothing is given (its receipts are read on that version's words).
+    const wording = cc.consentComponentWording({ door: "lead_magnet", brandName: BRAND, version: C15_OLD })
+    const sub = { ...cc.consentSubmissionFor(cc.EMPTY_CONSENT_VALUE, { door: "lead_magnet", brandName: BRAND }), version: C15_OLD, service_delivery: false }
     const given = cc.consentGrantsFor(sub, wording, { email: true, phone: true }).filter((x: any) => x.given)
+    // c15:2026-12-07 has no service box — the notice records the request — and an untouched form gives NO marketing permission.
+    const nowWording = cc.consentComponentWording({ door: "lead_magnet", brandName: BRAND })
+    const nowGiven = cc.consentGrantsFor(cc.consentSubmissionFor(cc.EMPTY_CONSENT_VALUE, { door: "lead_magnet", brandName: BRAND }), nowWording, { email: true, phone: true }).filter((x: any) => x.given)
+    check("T43 NEGATIVE (c15:2026-12-07) an untouched form gives no marketing grant and no text permission — only the notice's reply about the request",
+      nowGiven.length > 0 && nowGiven.every((g: any) => g.slot === "service_delivery") && !nowGiven.some((g: any) => (g.channels ?? []).includes("sms")), nowGiven.map((g: any) => ({ slot: g.slot, ch: g.channels })))
     const malformed = cc.parseConsentSubmission({ c15: true, version: "c15:2026-11-01", door: "lead_magnet", service_delivery: "yes", marketing: {} })
     const forged = cc.parseConsentSubmission({ c15: true, version: "c15:1999-01-01", door: "lead_magnet", service_delivery: true, marketing: { sms: true }, offered: ["sms"] })
     check("T43 NEGATIVE an unticked form yields no given grant, and a malformed or wrong-version submission parses to nothing (no consent fabricated)", given.length === 0 && malformed === null && forged === null && (mem.tables.contact_consent_events ?? []).length === before)
@@ -277,7 +299,7 @@ async function main() {
   check("T43 POSITIVE the ALLOWED compliance-log row carries the readback: consent row, wording version, hash and the privacy standing (skipped only when quiet hours held both sends)",
     smsOk.r && (smsOk.r as any).blockReason === "quiet_hours" && callOk.r && (callOk.r as any).blockReason === "quiet_hours"
       ? true
-      : !!allowedLog && /^c15:2026-11-01:qr_landing$/.test(String(allowedLog.details?.consent_decision?.consent_text_version)) && !!allowedLog.details?.consent_decision?.consent_event_id && allowedLog.details?.consent_decision?.privacy?.state === "none", allowedLog?.details)
+      : !!allowedLog && String(allowedLog.details?.consent_decision?.consent_text_version) === `${cc.CONSENT_COMPONENT_VERSION}:qr_landing` && !!allowedLog.details?.consent_decision?.consent_event_id && allowedLog.details?.consent_decision?.privacy?.state === "none", allowedLog?.details)
   // revoke tcpa_consent on privacy_acceptances
   const consentRow = { id: id(), contact_id: C1, user_id: null, brokerage_id: B1, policy_type: "tcpa_consent", policy_version: "notice-v1", evidence_kind: "consented", notice_template_id: id(), revokes_acceptance_id: null, content_sha256: sha("n"), accepted_at: iso(-3) }
   mem.tables.privacy_acceptances.push(consentRow)
@@ -544,7 +566,7 @@ async function main() {
       check("LISTING DOOR POSITIVE (driven) an inquiry with the service box ticked succeeds: one inquiry row pinned to the LISTING's tenant and linked to the contact",
         (ok.r as any)?.success === true && inqA.length === 1 && inqA[0].brokerage_id === B1 && !!contactA && contactA.brokerage_id === B1 && inqA[0].metadata?.contact_id === contactA.id, { r: ok.r, threw: ok.threw, inqA, contactA: contactA && { id: contactA.id, b: contactA.brokerage_id } })
       check("LISTING DOOR POSITIVE (driven) the ticks are recorded through the one consent writer with the listing_inquiry wording version, naming the tenant",
-        consA.length >= 2 && consA.every((x) => /^c15:2026-11-01:listing_inquiry$/.test(String(x.consent_text_version)) && String(x.consent_text).includes(BRAND)), consA.map((x) => ({ v: x.consent_text_version, t: String(x.consent_text).slice(0, 60) })))
+        consA.length >= 2 && consA.every((x) => String(x.consent_text_version) === `${cc.CONSENT_COMPONENT_VERSION}:listing_inquiry` && String(x.consent_text).includes(BRAND)), consA.map((x) => ({ v: x.consent_text_version, t: String(x.consent_text).slice(0, 60) })))
       // tenant negative: a body that names ANOTHER tenant changes nothing — the tenant is the listing row's
       const before = { inq: (lm.tables.listing_inquiries ?? []).length, cons: (lm.tables.contact_consent_events ?? []).length }
       const forged = await drive(() => door({ listingId: LB, brokerageId: B1, brokerage_id: B1, name: "Sam Seeker", email: "sam@example.test", phone: null, message: null, consent: sub("Other Realty", false) } as any))
@@ -556,7 +578,8 @@ async function main() {
       const hidden = await drive(() => door({ listingId: LHIDDEN, name: "Pat", email: "x@example.test", consent: sub(BRAND, false) }))
       const unknown = await drive(() => door({ listingId: id(), name: "Pat", email: "y@example.test", consent: sub(BRAND, false) }))
       check("LISTING DOOR NEGATIVE (tenant) a listing that is not publicly visible, or does not exist, answers not found and writes nothing", (hidden.r as any)?.success === false && (unknown.r as any)?.success === false && (lm.tables.listing_inquiries ?? []).length === hiddenBefore)
-      const noBox = await drive(() => door({ listingId: LA, name: "Lee", email: "lee@example.test", consent: cc.consentSubmissionFor(cc.EMPTY_CONSENT_VALUE, { door: "listing_inquiry", brandName: BRAND }) }))
+      // c15:2026-12-07 has no service box; a body saying the request was NOT made under the service line is what is refused.
+      const noBox = await drive(() => door({ listingId: LA, name: "Lee", email: "lee@example.test", consent: { ...cc.consentSubmissionFor(cc.EMPTY_CONSENT_VALUE, { door: "listing_inquiry", brandName: BRAND }), service_delivery: false } }))
       const malformed = await drive(() => door({ listingId: LA, name: "Lee", email: "lee@example.test", consent: { c15: true, version: "c15:1999-01-01", door: "listing_inquiry", service_delivery: true, marketing: {} } }))
       check("LISTING DOOR NEGATIVE an unticked service box or a malformed submission is refused and records nothing (no contact, no consent, no inquiry)",
         (noBox.r as any)?.success === false && (malformed.r as any)?.success === false && !(lm.tables.contacts ?? []).some((x) => x.email === "lee@example.test") && (lm.tables.listing_inquiries ?? []).length === hiddenBefore)
@@ -591,11 +614,11 @@ async function main() {
     if (typeof (ra as any).submitRecruitInquiry === "function") {
       const sub = cc.consentSubmissionFor({ serviceDelivery: true, marketing: { email: false, sms: false, voice: false, direct_mail: false } }, { door: "web_form", brandName: BRAND, offered: [] })
       const okR = await drive(() => (ra as any).submitRecruitInquiry({ brokerageSlug: "harbor", firstName: "Rae", lastName: "Recruit", email: "rae@example.test", phone: PHONE, consent: sub }))
-      const noR = await drive(() => (ra as any).submitRecruitInquiry({ brokerageSlug: "harbor", firstName: "Nil", lastName: "Box", email: "nil@example.test", phone: PHONE, consent: cc.consentSubmissionFor(cc.EMPTY_CONSENT_VALUE, { door: "web_form", brandName: BRAND, offered: [] }) }))
+      const noR = await drive(() => (ra as any).submitRecruitInquiry({ brokerageSlug: "harbor", firstName: "Nil", lastName: "Box", email: "nil@example.test", phone: PHONE, consent: { ...cc.consentSubmissionFor(cc.EMPTY_CONSENT_VALUE, { door: "web_form", brandName: BRAND, offered: [] }), service_delivery: false } }))
       const rrows = rm.tables.contact_consent_events ?? []
       const recruit = (rm.tables.recruits ?? []).find((x) => x.email === "rae@example.test")
-      check("RECRUITING POSITIVE (driven) a ticked follow-up box files the recruit and writes one consent row per channel: tenant B1, version c15:2026-11-01:web_form, the brokerage named, the recruit id in evidence",
-        (okR.r as any)?.success === true && !!recruit && rrows.length === 2 && rrows.every((x) => x.brokerage_id === B1 && x.consent_text_version === "c15:2026-11-01:web_form" && String(x.consent_text).includes(BRAND) && x.evidence?.recruit_id === recruit.id && x.contact_id == null), { r: okR.r, threw: okR.threw, rows: rrows.map((x) => ({ v: x.consent_text_version, e: x.evidence })) })
+      check(`RECRUITING POSITIVE (driven) the follow-up line files the recruit and writes one consent row per channel: tenant B1, version ${cc.CONSENT_COMPONENT_VERSION}:web_form, the brokerage named, the recruit id in evidence`,
+        (okR.r as any)?.success === true && !!recruit && rrows.length === 2 && rrows.every((x) => x.brokerage_id === B1 && x.consent_text_version === `${cc.CONSENT_COMPONENT_VERSION}:web_form` && String(x.consent_text).includes(BRAND) && x.evidence?.recruit_id === recruit.id && x.contact_id == null), { r: okR.r, threw: okR.threw, rows: rrows.map((x) => ({ v: x.consent_text_version, e: x.evidence })) })
       check("RECRUITING NEGATIVE (driven) an unticked box is refused and files nothing", (noR.r as any)?.success === false && !(rm.tables.recruits ?? []).some((x) => x.email === "nil@example.test"))
     } else check("RECRUITING POSITIVE (driven) the recruiting door loads under the harness", false, (ra as any).__err)
     G.__J.mem = mem
