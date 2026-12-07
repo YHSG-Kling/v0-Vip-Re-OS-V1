@@ -1,3 +1,5 @@
+-- OWNER SQL PACKET — NOT APPLIED — Wave 159
+--
 -- m1350 — a HUMAN ISA is assigned a Contact explicitly (contacts.isa_user_id).
 -- OWNER SQL PACKET · NOT APPLIED · owner-held (wave 159, lane 159A0 — owner ruling OC-5, ADDENDUM §E:
 -- "A named transaction coordinator and human ISA may read/work the Contacts, Listings and Deals explicitly assigned to them,
