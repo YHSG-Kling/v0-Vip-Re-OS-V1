@@ -39,8 +39,8 @@ import {
 import { RecentUpdatesFeed } from "./components/RecentUpdatesFeed"
 import { ClientActionCard } from "./components/ClientActionCard"
 import { isBuyerStage, type BuyerStage } from "@/lib/contacts/buyer-stage"
-// WAVE 159 (159K3, COPY-AUDIT.tsv): stored keys are shown through the one label map, never as written.
-import { plainLabel } from "@/lib/utils"
+// WAVE 159 (159K3, COPY-AUDIT.tsv): stored keys are shown through THE one label map (app/components/layout/plain-label.ts), never as written.
+import { plainLabel, STAGE_LABEL, STATUS_LABEL } from "@/app/components/layout/plain-label"
 
 interface BuyerHomeProps {
   contactId: string
@@ -539,7 +539,7 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
               milestones.filter((m: any) => m.status === 'pending').slice(0, 2).map((m: any) => (
                 <div key={m.id} className="flex items-center gap-2 text-sm py-1">
                   <Clock className="h-3 w-3 text-muted-foreground shrink-0" />
-                  <span className="text-foreground">{plainLabel(m.milestone_name)}</span>
+                  <span className="text-foreground">{plainLabel(STAGE_LABEL, m.milestone_name)}</span>
                 </div>
               ))
             ) : (
@@ -662,7 +662,7 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
                   <div>
                     <p className="text-sm font-medium">Offer Needs Attention</p>
                     <p className="text-xs text-muted-foreground">{offer.listing?.address || offer.listing?.property_address}</p>
-                    <Badge variant="secondary" className="text-xs mt-1">{plainLabel(offer.status)}</Badge>
+                    <Badge variant="secondary" className="text-xs mt-1">{plainLabel(STATUS_LABEL, offer.status)}</Badge>
                   </div>
                   <Link href={`/portal/${contactId}/my-offer`}>
                     <Button size="sm" className="text-xs bg-amber-600 hover:bg-amber-700 text-white">View Offer</Button>

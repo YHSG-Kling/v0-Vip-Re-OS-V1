@@ -63,8 +63,8 @@ import {
   ScanSearch,
 } from "lucide-react"
 import { toast } from "sonner"
-// WAVE 159 (159K3, COPY-AUDIT.tsv): stored keys are shown through the one label map, never as written.
-import { plainLabel } from "@/lib/utils"
+// WAVE 159 (159K3, COPY-AUDIT.tsv): stored keys are shown through THE one label map (app/components/layout/plain-label.ts), never as written.
+import { plainLabel, SEVERITY_LABEL, STAGE_LABEL, WORDS_ONLY } from "@/app/components/layout/plain-label"
 
 interface ComplianceLog {
   id: string
@@ -780,7 +780,7 @@ export function TransactionComplianceTab({ initialLogs }: TransactionComplianceT
                           <ul className="list-disc list-inside space-y-0.5">
                             {tridResults[txnId].violations.map((v, i) => (
                               <li key={i}>
-                                [{plainLabel(v.severity)}] {v.message ?? plainLabel(v.type)}
+                                [{plainLabel(SEVERITY_LABEL, v.severity)}] {v.message ?? plainLabel(WORDS_ONLY, v.type)}
                               </li>
                             ))}
                           </ul>
@@ -948,7 +948,7 @@ export function TransactionComplianceTab({ initialLogs }: TransactionComplianceT
                         {/* Check label */}
                         <TableCell>
                           <div className="font-medium text-sm">{log.check_label}</div>
-                          <div className="text-xs text-muted-foreground">{plainLabel(log.check_type)}</div>
+                          <div className="text-xs text-muted-foreground">{plainLabel(WORDS_ONLY, log.check_type)}</div>
                           {log.failure_reason && (
                             <div className="text-xs text-red-600 mt-0.5">{log.failure_reason}</div>
                           )}
@@ -976,7 +976,7 @@ export function TransactionComplianceTab({ initialLogs }: TransactionComplianceT
                         {/* Stage */}
                         <TableCell>
                           <Badge variant="outline" className="text-xs">
-                            {plainLabel(log.transaction?.stage) || "Stage not recorded"}
+                            {plainLabel(STAGE_LABEL, log.transaction?.stage, "Stage not recorded")}
                           </Badge>
                         </TableCell>
 

@@ -35,8 +35,8 @@ import {
   FileText,
   Star,
 } from "lucide-react"
-// WAVE 159 (159K3, COPY-AUDIT.tsv): stored keys are shown through the one label map, never as written.
-import { plainLabel } from "@/lib/utils"
+// WAVE 159 (159K3, COPY-AUDIT.tsv): stored keys are shown through THE one label map (app/components/layout/plain-label.ts), never as written.
+import { plainLabel, VENDOR_CATEGORY_LABEL } from "@/app/components/layout/plain-label"
 
 interface LifetimeHomeProps {
   contactId: string
@@ -348,7 +348,7 @@ export default async function LifetimeHome({ contactId }: LifetimeHomeProps) {
                         {v.name}
                       </p>
                       <p className="text-xs text-muted-foreground">
-                        {plainLabel(v.category)}
+                        {plainLabel(VENDOR_CATEGORY_LABEL, v.category)}
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5">

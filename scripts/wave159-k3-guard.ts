@@ -686,21 +686,28 @@ async function main() {
   // ═══ §L — COPY-AUDIT rows in this lane's files ═══════════════════════════════════════════════════════════════════════════
   section("§L COPY-AUDIT — stored keys shown as words (plainLabel), in this lane's files")
   {
-    const ut = await tryLoad("lib/utils.ts")
-    const pl = fn(ut, "plainLabel")
-    check("§L (red at base) — the one label map writes stored keys as English: in_progress, UNDER_CONTRACT, buyer_attorney, pest_control, hoa_review, an unknown key; written words pass through; empty is empty",
-      !!pl && pl("in_progress") === "In progress" && pl("UNDER_CONTRACT") === "Under contract" && pl("buyer_attorney") === "Buyer's attorney" && pl("pest_control") === "Pest control" && pl("hoa_review") === "HOA review" && pl("final_walk_through") === "Final walk through" && pl("Final walkthrough") === "Final walkthrough" && pl(null) === "",
-      pl ? ["in_progress", "UNDER_CONTRACT", "buyer_attorney", "pest_control", "hoa_review"].map((x) => pl(x)) : null)
+    // THE one display vocabulary is app/components/layout/plain-label.ts (159K1). This lane's maps were MERGED onto it (§1 case 1).
+    const PL = await tryLoad("app/components/layout/plain-label.ts")
+    const pl = fn(PL, "plainLabel")
+    check("§L (red at base) — the ONE label map (plain-label.ts) writes this lane's stored keys as English: a status, a stage in capitals, a party role, a vendor category, an acronym kept; absent → the fallback",
+      !!pl && !!PL.STAGE_LABEL && !!PL.PARTY_ROLE_LABEL && !!PL.VENDOR_CATEGORY_LABEL && pl(PL.STATUS_LABEL, "countered") === "Countered" && pl(PL.STAGE_LABEL, "UNDER_CONTRACT") === "Under contract"
+        && pl(PL.PARTY_ROLE_LABEL, "buyer_attorney") === "Buyer's attorney" && pl(PL.VENDOR_CATEGORY_LABEL, "pest_control") === "Pest control" && pl(PL.WORDS_ONLY, "hoa_review") === "HOA review"
+        && pl(PL.STAGE_LABEL, null, "Stage not recorded") === "Stage not recorded",
+      pl ? [pl(PL.STATUS_LABEL ?? {}, "countered"), pl(PL.WORDS_ONLY ?? {}, "hoa_review")] : null)
+    const utilsCode = code("lib/utils.ts")
+    check("§L ONE VOCABULARY (§6) — the second label map is gone from lib/utils.ts (its tombstone names the survivor), and no file imports plainLabel from it",
+      !/\bplainLabel\b/.test(utilsCode) && /plain-label\.ts:\d+ plainLabel/.test(existsSync(join(ROOT, "lib/utils.ts")) ? readFileSync(join(ROOT, "lib/utils.ts"), "utf8") : "")
+        && ["app/portal/[contactId]/buyer-home.tsx", "app/portal/[contactId]/seller-home.tsx", "app/portal/[contactId]/lifetime-home.tsx", "app/portal/[contactId]/transaction/[transactionId]/page.tsx", "app/components/compliance/transaction-compliance-tab.tsx"].every((f) => !/plainLabel[^\n]*from "@\/lib\/utils"/.test(src(f))))
     const rows: Array<[string, RegExp, RegExp]> = [
-      ["app/portal/[contactId]/buyer-home.tsx", /plainLabel\(m\.milestone_name\)/, /\{m\.milestone_name\?\.replace\(/],
-      ["app/portal/[contactId]/buyer-home.tsx", /plainLabel\(offer\.status\)/, />\{offer\.status\}</],
-      ["app/portal/[contactId]/seller-home.tsx", /plainLabel\(m\.milestone_name\)/, /\{m\.milestone_name\?\.replace\(/],
-      ["app/portal/[contactId]/seller-home.tsx", /plainLabel\(va\.status\)/, />\{va\.status\}</],
-      ["app/portal/[contactId]/lifetime-home.tsx", /plainLabel\(v\.category\)/, /^\s*\{v\.category\}\s*$/m],
-      ["app/portal/[contactId]/transaction/[transactionId]/page.tsx", /plainLabel\(item\.category\)/, />\{item\.category\}</],
-      ["app/portal/[contactId]/transaction/[transactionId]/page.tsx", /plainLabel\(member\.role\)/, />\{member\.role\}</],
-      ["app/components/compliance/transaction-compliance-tab.tsx", /plainLabel\(v\.severity\)/, /\[\{v\.severity\}\]/],
-      ["app/components/compliance/transaction-compliance-tab.tsx", /plainLabel\(log\.transaction\?\.stage\)/, /stage\?\.replace\(\/_\/g/],
+      ["app/portal/[contactId]/buyer-home.tsx", /plainLabel\(STAGE_LABEL, m\.milestone_name\)/, /\{m\.milestone_name\?\.replace\(/],
+      ["app/portal/[contactId]/buyer-home.tsx", /plainLabel\(STATUS_LABEL, offer\.status\)/, />\{offer\.status\}</],
+      ["app/portal/[contactId]/seller-home.tsx", /plainLabel\(STAGE_LABEL, m\.milestone_name\)/, /\{m\.milestone_name\?\.replace\(/],
+      ["app/portal/[contactId]/seller-home.tsx", /plainLabel\(STATUS_LABEL, va\.status\)/, />\{va\.status\}</],
+      ["app/portal/[contactId]/lifetime-home.tsx", /plainLabel\(VENDOR_CATEGORY_LABEL, v\.category\)/, /^\s*\{v\.category\}\s*$/m],
+      ["app/portal/[contactId]/transaction/[transactionId]/page.tsx", /plainLabel\(PARTY_ROLE_LABEL, item\.category\)/, />\{item\.category\}</],
+      ["app/portal/[contactId]/transaction/[transactionId]/page.tsx", /plainLabel\(PARTY_ROLE_LABEL, member\.role\)/, />\{member\.role\}</],
+      ["app/components/compliance/transaction-compliance-tab.tsx", /plainLabel\(SEVERITY_LABEL, v\.severity\)/, /\[\{v\.severity\}\]/],
+      ["app/components/compliance/transaction-compliance-tab.tsx", /plainLabel\(STAGE_LABEL, log\.transaction\?\.stage/, /stage\?\.replace\(\/_\/g/],
     ]
     check("§L POSITIVE CONTROL — the raw-key finder sees the audited shape in a specimen", rows[1][2].test('<Badge>{offer.status}</Badge>') && rows[8][2].test('log.transaction?.stage?.replace(/_/g, " ")'))
     const bad = rows.filter(([f, good, raw]) => !good.test(src(f)) || raw.test(src(f)))
