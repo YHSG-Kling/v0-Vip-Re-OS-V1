@@ -54,3 +54,38 @@ export function deriveSocialProfileUrl(source: string | null | undefined, userna
   const build = PROFILE_URL_BUILDERS[key]
   return build ? build(cleanHandle) : null
 }
+
+// ── WAVE 159 (159G follow-up) — A HANDLE IS NOT A NAME ────────────────────────────────────────────────────────────────────────
+// Owner (OC-25): Reddit stays for content AND users. The acceptance gate forbids "unsolicited identification / identity by
+// guessing". A public handle and the person's own first-person statement are a PERSON SIGNAL — the raw row keeps both, and
+// lib/intent/movement-signals.ts classifyEvidenceSignal puts it on the promotion path with consent required and nothing sent.
+// A provider match that attaches a real name, e-mail or phone to that handle is an INFERENCE, so:
+//   · it is asked for at the provider's TOP confidence tier only (a lower match is not returned, so it is not billed), and a
+//     match that still arrives below that tier is DISCARDED before anything is built from it — nothing is stored;
+//   · every field a kept match lands is stamped `person.identity_inferred` with its source (enrichment_profile.field_provenance,
+//     THE ONE provenance shape — the contact card shows the stamp beside the value, and lead→contact promotion copies it);
+//   · it reaches outreach only through the dispatcher's normal consent, suppression and over-touch gates: nothing reads the
+//     stamp to skip one.
+// Until the owner rules whether such a match may be stored at all, this is the strictest reading that keeps the lane open.
+
+/** PeopleData scores a match 1–10 (`likelihood`, lib/external/peopledata-client.ts mapPeopleDataPerson); 10 is its top tier. */
+export const HANDLE_IDENTITY_TOP_LIKELIHOOD = 10
+/** The provenance capability every field a handle match lands carries (enrichment-column-map.ts FieldProvenance.capability). */
+export const IDENTITY_INFERRED_CAPABILITY = 'person.identity_inferred'
+
+export type HandleIdentityVerdict =
+  | { keep: false; reason: string }
+  | { keep: true; reason: string; stamp: { source: string; capability: typeof IDENTITY_INFERRED_CAPABILITY; purpose: 'enrichment'; matchConfidence: number } }
+
+/** PURE. May a provider match found through a public handle (its profile URL) be stored? Only at the provider's top tier;
+ *  anything else — a lower score, or no score at all — is discarded. */
+export function decideHandleIdentityMatch(m: { provider: string; likelihood: number | null | undefined; profileUrl: string | null | undefined }): HandleIdentityVerdict {
+  const l = typeof m.likelihood === 'number' && Number.isFinite(m.likelihood) ? m.likelihood : null
+  if (l === null) return { keep: false, reason: `the ${m.provider} match found through a public handle reported no confidence — discarded, nothing stored` }
+  if (l < HANDLE_IDENTITY_TOP_LIKELIHOOD) return { keep: false, reason: `the ${m.provider} match found through a public handle scored ${l} of ${HANDLE_IDENTITY_TOP_LIKELIHOOD}, below the top tier — discarded, nothing stored` }
+  return {
+    keep: true,
+    reason: `top-tier ${m.provider} match (${l} of ${HANDLE_IDENTITY_TOP_LIKELIHOOD}) found through ${m.profileUrl ?? 'a public handle'} — stored as an inferred identity`,
+    stamp: { source: m.provider, capability: IDENTITY_INFERRED_CAPABILITY, purpose: 'enrichment', matchConfidence: l / 10 },
+  }
+}

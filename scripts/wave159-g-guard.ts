@@ -6,9 +6,9 @@
  * neutral), 62 (no unauthorized Nextdoor / Facebook scrape). Directive lines 160–170.
  *
  * Every rule DRIVES a real product entrypoint (imported from ROOT) on the in-memory client (scripts/in-memory-supabase.ts). The
- * page transport, the Apify actor runner, the paid transport client and the model router are COUNTED seams installed through
- * registerHooks — no product file is edited, no provider is called. String scans read comment-stripped source
- * (scripts/strip-comments.ts) and every absence carries a POSITIVE CONTROL.
+ * page transport, the Apify actor runner, the paid transport client, the model router, the e-mail provider and the PeopleData
+ * transport are COUNTED seams installed through registerHooks — no product file is edited, no provider is called. String scans
+ * read comment-stripped source (scripts/strip-comments.ts) and every absence carries a POSITIVE CONTROL.
  *
  *  §A  T62 — the community-post cron door (app/api/cron/content-intel-community GET): a Nextdoor URL is held with ZERO page
  *      fetches, even for a tenant that recorded an authorization (manual collection only); an unknown host is held; the run
@@ -40,6 +40,18 @@
  *      a search, unsolicited identification, a lightly rephrased competitor post, protected-attribute targeting, forbidden scraping,
  *      stale / unmeasured trend. Three examples run source → pool → arbiter → original draft → canonical approval → suppression →
  *      results feedback (same-tenant crediting).
+ *  §N  G159-17 follow-up — the EDUCATION and OMNIPRESENCE executors the arbiter names, each driven end to end. Education: a
+ *      public PCS bulletin → the ONE pool → the arbiter (newsletter, pickTopics) → the cadence stager → an original issue → the
+ *      canonical approval door → the REAL send door and the REAL dispatcher (only the e-mail provider is a counted seam).
+ *      Omnipresence: one measured question in enough distinct observations → the arbiter (omnipresence,
+ *      planOmnipresenceSchedule) → an original master → approval → a channel variant pending its own approval. At the send door
+ *      an unsubscribed, a suppression-listed and an over-touched reader are refused by the dispatcher, which records the gate
+ *      and the reason; a second issue inside the newsletter cooldown is deferred with its reason.
+ *  §O  OC-25 / G159-17 follow-up — A HANDLE IS NOT A NAME. A public handle + the person's own statement is a person signal. The
+ *      REAL raw-record pipeline (lib/lead-pipeline/pipeline-processor.ts processRawRecord) on handle-only Reddit records: dormant
+ *      PeopleData makes zero lookups; with the license switched on (SIMULATED) the lookup asks for the TOP tier only; a lower
+ *      match is discarded, nothing stored; a top-tier match is stored with every field stamped identity_inferred + its source,
+ *      born unconsented, never written onto a held record; the REAL dispatcher still refuses a suppressed inferred e-mail.
  *
  * RUN:  W159G_ROOT=<tree> NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-g-guard.ts
  * RED AT BASE: W159G_ROOT=<base tree> runs the same checks against the pre-wave tree; exports that did not exist there are
@@ -79,6 +91,10 @@ G.__W159G = {
   modelCalls: 0,
   connectorCalls: [] as Row[],
   connectorReply: null as null | ((req: Row) => unknown),
+  emails: [] as Row[],
+  pdlCalls: [] as Row[],
+  pdlReply: null as null | ((q: Row) => unknown),
+  pdlLicensed: false,
 }
 const fileUrl = (rel: string) => pathToFileURL(join(ROOT, rel)).href
 const BY_SPEC: Record<string, string> = {
@@ -97,6 +113,15 @@ const BY_SPEC: Record<string, string> = {
   // COUNTED single egress (the Reddit producer's transport): every request is recorded as sent — the guard judges its access
   // method (no login, no credential) — and answered from a fixture; nothing leaves the process.
   "@/lib/agentic-os/connector-gateway": `export * from ${JSON.stringify(fileUrl("lib/agentic-os/connector-gateway.ts"))}; export async function callConnector(req){ globalThis.__W159G.connectorCalls.push(req); const f = globalThis.__W159G.connectorReply; return f ? f(req) : { ok: false, status: 0, error: "counting seam — no network" } }`,
+  // COUNTED e-mail provider (SIMULATED): the real messaging module, its one e-mail entrypoint replaced by a counter. The dispatcher
+  // above it (lib/providers/dispatch.ts dispatchEmail — every gate) is REAL; nothing is sent.
+  "@/lib/providers/messaging": `export * from ${JSON.stringify(fileUrl("lib/providers/messaging/index.ts"))}; export async function sendEmail(a){ globalThis.__W159G.emails.push(a); return { success: true, provider: "simulated_email", providerMessageId: "sim-" + globalThis.__W159G.emails.length } }`,
+  // COUNTED PeopleData transport (SIMULATED): the real adapter module, its one person/enrich entrypoint replaced by a counter that
+  // answers from the run's fixture (§O decides the score and whether the fixture honours the asked min_likelihood). Nothing is bought.
+  "@/lib/providers/peopledata/client": `export * from ${JSON.stringify(fileUrl("lib/providers/peopledata/client.ts"))}; export async function enrichPerson(_key, q){ const G = globalThis.__W159G; G.pdlCalls.push(q); const f = G.pdlReply; return f ? f(q) : { ok: false, status: 404, data: null, error: "counting seam — no match" } }`,
+  // The platform PeopleData LICENSE, switched on for one §O run only (SIMULATED): the real chooser module; its two account answers
+  // are replaced only while pdlLicensed is set — otherwise they are the module's own (dormant by declaration).
+  "@/lib/ai-isa/property-lookup-rail": `import * as R from ${JSON.stringify(fileUrl("lib/ai-isa/property-lookup-rail.ts"))}; export * from ${JSON.stringify(fileUrl("lib/ai-isa/property-lookup-rail.ts"))}; export function isPlatformProviderLicensed(p, a){ return (globalThis.__W159G.pdlLicensed && p === "peopledata") || R.isPlatformProviderLicensed(p, a) }; export function decidePrePull(n){ return globalThis.__W159G.pdlLicensed && ((n && n.providers) || []).includes("peopledata") ? { stage: "go", reasons: [] } : R.decidePrePull(n) }`,
   // COUNTED model router (the review-request draft injects its own generate seam; any default call is counted).
   "@/lib/ai/models": `export * from ${JSON.stringify(fileUrl("lib/ai/models.ts"))}; export async function generateObjectRouted(){ globalThis.__W159G.modelCalls++; throw new Error("counting seam — no model call") }`,
 }
@@ -150,6 +175,25 @@ function world(seed: Record<string, Row[]>): MemClient {
   } as never, DB_OPTS as never)
   G.__W159G.svc = w
   return w
+}
+/**
+ * EXACT COUNTS for the in-memory client. scripts/in-memory-supabase.ts ignores `select(cols, { count: "exact", head })` — every
+ * such query reads `count: undefined`, which the over-touch cap, the newsletter cooldown and the stager's once-a-day check all read
+ * as ZERO (measured in §N's first run: a reader with three e-mails in the window was mailed a fourth). This wraps one world so a
+ * counted select returns the number of matching rows (and no rows when `head` is set). The count is taken after `.limit()` — no
+ * counted query driven here sets one.
+ */
+function withCounts(m: MemClient): MemClient {
+  const from0 = (m as any).from
+  ;(m as any).from = (table: string) => {
+    const b = from0(table)
+    let counted = false, head = false
+    const sel = b.select, then0 = b.then
+    b.select = (c?: string, o?: { count?: string; head?: boolean }) => { if (o?.count) { counted = true; head = o.head === true } return sel(c) }
+    b.then = (res: (v: any) => unknown, rej?: (e: unknown) => unknown) => then0((r: any) => res(counted && !r.error ? { ...r, count: Array.isArray(r.data) ? r.data.length : 0, data: head ? null : r.data } : r), rej)
+    return b
+  }
+  return m
 }
 /** A recorded authorization in the one gate's shape (lib/intent/movement-source-registry.ts SourceAuthorization). */
 const auth = (sourceKey: string, scope: string, o: Partial<Row> = {}): Row => ({
@@ -781,6 +825,334 @@ async function main() {
     G.__W159G.ctx = null
   }
 
+  // ══ §N G159-17 (follow-up) — the EDUCATION and OMNIPRESENCE executors end to end; suppression and fatigue at the REAL send door ══
+  section("§N G159-17 — the education (newsletter) and omnipresence executors end to end; suppression and fatigue at the REAL send door")
+  {
+    const ms = await load("lib/intent/movement-signals.ts").catch(() => null)
+    const classify = fn(ms, "classifyEvidenceSignal"), refer = fn(ms, "referEvidenceSignal")
+    const ti = await load("lib/content-intel/topic-intelligence.ts").catch(() => null)
+    const arbiter = fn(ti, "routeTopicEvidence")
+    const intakeIdeas = fn(intake, "intakeTopicIdeas"), nearCopy = fn(intake, "rewordedNearCopyProblem")
+    const stage = fn(await load("lib/marketing/newsletter-cadence.ts").catch(() => null), "stageNewsletterFromCadence")
+    const author = fn(await load("lib/kernel/content-creators.ts").catch(() => null), "createNewsletterCampaign")
+    const approveContent = fn(await load("lib/kernel/approval-sources.ts").catch(() => null), "approveContentSource")
+    const sendDoor = await load("app/api/cron/publish-newsletters/route.ts").catch((e) => ({ __err: (e as Error).message }))
+    const rr = await load("lib/repurpose/refurbish-run.ts").catch(() => null)
+    const start = fn(rr, "startTopicRefurbish"), refurbishPass = fn(rr, "runTopicRefurbishPass")
+    const approveSocial = fn(await load("app/actions/social-media-automation.ts").catch(() => null), "approveSocialPost")
+    const followup = await load("lib/ai-isa/followup-policy.ts").catch(() => null)
+
+    const A1 = id(), UO = id(), UX = id(), MS = id()
+    const C_OK = id(), C_UNSUB = id(), C_LISTED = id(), C_TIRED = id(), C_QUIET = id()
+    // Each reader below saved "marketing e-mail: yes" on their own preferences card, except C_QUIET (never touched it: marketing defaults OFF).
+    const OPTED_IN = { notification_preferences: { marketing: true } }
+    const contact = (cid: string, email: string, o: Row = {}): Row => ({ id: cid, contact_id: id(), brokerage_id: B1, email, unsubscribe_token: `tok-${cid.slice(0, 8)}`, metadata: OPTED_IN, ...o })
+    const subscriber = (cid: string, email: string): Row => ({ id: id(), brokerage_id: B1, agent_id: A1, contact_id: cid, email, status: "subscribed", contact: null })
+    const w = withCounts(world({
+      // The brokerage of record carries what a marketing footer must name (CAN-SPAM: sender, postal address, License #).
+      brokerages: [
+        { id: B1, name: "Guard Bay Realty", address: "100 Main St", city: "Pace", state: "FL", zip: "32571", license_number: "CQ0000001", license_state: "FL", status: "active", plan_tier: "brokerage" },
+        { id: B2, name: "Other Office Realty", status: "active", state: "FL", plan_tier: "brokerage" },
+      ],
+      users: [
+        { id: U1, brokerage_id: B1, user_type: "agent", status: "active", deleted_at: null },
+        { id: UO, brokerage_id: B1, user_type: "broker_owner", status: "active", deleted_at: null },
+        { id: UX, brokerage_id: B2, user_type: "broker_owner", status: "active", deleted_at: null },
+      ],
+      agents: [{ id: A1, user_id: U1, brokerage_id: B1 }],
+      feature_flags: [{ feature_key: "newsletter_engine", enabled: true, superadmin_only: false, solo_agent_access: true, team_access: true, brokerage_access: true, multi_location_access: true, solo_agent_limit: null, team_limit: null, brokerage_limit: null, multi_location_limit: null, beta: false, deprecated: false, sunset_date: null, rollout_percentage: 100 }],
+      feature_access_overrides: [], feature_usage_tracking: [],
+      social_media_accounts: [
+        { id: id(), brokerage_id: B1, agent_id: A1, platform: "linkedin", is_active: true },
+        { id: id(), brokerage_id: B1, agent_id: A1, platform: "facebook", is_active: true },
+      ],
+      content_topic_sources: [{ id: MS, brokerage_id: B1, source_type: "manual", is_active: true, label: "guard", source_config: {} }],
+      content_topic_uses: [], social_posts: [], repurposed_content_log: [], notifications: [],
+      newsletter_campaigns: [], newsletter_sections: [], newsletter_sends: [], newsletter_video_renders: [], newsletter_scheduled_sends: [],
+      newsletter_subscribers: [
+        subscriber(C_OK, "reader-ok@guard.invalid"), subscriber(C_UNSUB, "reader-unsub@guard.invalid"),
+        subscriber(C_LISTED, "reader-listed@guard.invalid"), subscriber(C_TIRED, "reader-tired@guard.invalid"), subscriber(C_QUIET, "reader-quiet@guard.invalid"),
+      ],
+      contacts: [
+        contact(C_OK, "reader-ok@guard.invalid"),
+        contact(C_UNSUB, "reader-unsub@guard.invalid", { email_unsubscribed: true }),
+        contact(C_LISTED, "reader-listed@guard.invalid"),
+        contact(C_TIRED, "reader-tired@guard.invalid"),
+        contact(C_QUIET, "reader-quiet@guard.invalid", { metadata: null }),
+      ],
+      contact_suppression_list: [{ id: id(), brokerage_id: B1, contact_id: C_LISTED, email: "reader-listed@guard.invalid", channel: "email", suppression_reason: "unsubscribed", source: "unsubscribe_link" }],
+      platform_suppression_list: [],
+      // FATIGUE: three e-mails already reached this reader inside the 14-day window (the email cap is 3 / 14 days).
+      email_sends: [1, 3, 5].map((d) => ({ id: id(), brokerage_id: B1, contact_id: C_TIRED, sent_at: iso(-d) })),
+      deconflict_suppression_log: [], qr_codes: [], outcome_reconciliations: [], self_heal_events: [],
+    }))
+    G.__W159G.emails = []
+
+    // ── N1 · EDUCATION: a public PCS bulletin → the ONE pool → the arbiter (newsletter) → the newsletter executor (pickTopics) ─────
+    const bulletinObs = { sourceKind: "base_bulletin", rights: "public_record", text: "PCS season: the base housing office expects heavy summer moves.", area: "Pace", territoryKey: "city:pace-fl", publishedAt: iso(-3) }
+    const bulletin = classify ? classify({ brokerageId: B1, reference: "bulletin-n1", observedAt: iso(0), marketingConsent: "not_applicable", capturedBy: "automation", sourceAccess: "public", ...bulletinObs }, NOW) : null
+    const filed = refer && bulletin ? await quiet(() => refer(w, { brokerageId: B1, reference: "bulletin-n1", observedAt: iso(0), marketingConsent: "not_applicable", capturedBy: "automation", sourceAccess: "public", ...bulletinObs }, bulletin, { intakeTopics: intakeIdeas, topicSourceId: MS, now: NOW })) : null
+    const eduTopic = (w.tables.content_topic_bank as Row[]).find((t) => t.raw_data?.intake?.source_kind === "local_relocation_question")
+    const eduRoute = eduTopic && arbiter ? arbiter(eduTopic, NOW) : null
+    check("G159-17 EDUCATION · a public bulletin is pooled through THE ONE intake and the arbiter names the NEWSLETTER executor (pickTopics, asset newsletter_campaign)",
+      filed?.status === "topic_filed" && !!eduTopic && eduRoute?.route === "newsletter" && /pickTopics/.test(String(eduRoute?.executor)), { filed: filed?.status, route: eduRoute?.route, executor: eduRoute?.executor })
+    const staged = stage ? await quiet(() => stage({ brokerageId: B1, agentsId: A1 }, w, { now: NOW })) : null
+    const camp = () => (w.tables.newsletter_campaigns as Row[]).find((c) => c.id === staged?.campaignId)
+    check("G159-17 EDUCATION · the executor stages ONE gated issue whose subject IS the pooled topic (picked from the pool, not typed) — a draft waiting for a person",
+      staged?.staged === true && camp()?.subject_line === eduTopic?.topic_title && camp()?.status === "draft" && camp()?.approval_status === "pending_review" && camp()?.is_ai_generated === true && camp()?.agent_id === A1,
+      { staged, campaign: camp() ? { subject: camp()!.subject_line, status: camp()!.status, approval: camp()!.approval_status } : null, topic: eduTopic?.topic_title })
+    // THE ORIGINAL DRAFT — the creator (lib/kernel/content-creators.ts createNewsletterCampaign, edit-in-place on the staged issue). The
+    // copy below stands in for the model's output (SIMULATED); the creator, its section decomposer and the topic-use ledger are real.
+    const SECTIONS = [
+      { type: "intro", section_type: "intro", title: "Moving season, answered", content: "<p>If orders are taking you away from Pace this summer, the calendar matters more than the price. Here is the order of steps that keeps a sale from colliding with a report date.</p>" },
+      { type: "market", section_type: "market_update", title: "A simple timeline", content: "<p>Eight weeks out: a pre-listing walk-through and a repair list. Six weeks: photos and pricing. Four weeks: on the market, with a closing date set after your move, so you are never paying two housing costs at once.</p>" },
+      { type: "cta", section_type: "cta", title: "Ask us anything", content: "<p>Reply with your report date and we will send a week-by-week plan for your street.</p>" },
+    ]
+    const authored = author && staged?.campaignId ? await quiet(() => author({ ctx: { userId: U1, brokerageId: B1, agentId: A1 }, client: w, campaignId: staged.campaignId, title: `Moving season in Pace — ${NOW.toISOString().slice(0, 10)}`, subjectLine: staged.subject, content: SECTIONS, aiAuthored: true, seedTopicIds: [eduTopic?.id] })) : null
+    const secs = (w.tables.newsletter_sections as Row[]).filter((s) => s.newsletter_id === staged?.campaignId)
+    const body = secs.map((s) => String(s.content ?? "")).join(" ")
+    check("G159-17 EDUCATION · the ORIGINAL draft is filed on the staged issue (sections decomposed, the bulletin's own words nowhere in it, near-copy rule passes) and still waits for approval",
+      authored?.success === true && secs.length === SECTIONS.length && !body.includes(bulletinObs.text) && nearCopy?.(body.replace(/<[^>]+>/g, " "), bulletinObs.text) === null && camp()?.approval_status === "pending_review",
+      { authored: authored?.success ?? authored, error: authored?.error, sections: secs.length, approval: camp()?.approval_status })
+    await quiet(() => new Promise((r) => setTimeout(r, 20)))
+    check("G159-17 EDUCATION · the issue is recorded as a use of its topic (the results loop can credit the topic for this newsletter)",
+      (w.tables.content_topic_uses as Row[]).some((u) => u.topic_id === eduTopic?.id && u.asset_type === "newsletter_campaign" && u.asset_id === staged?.campaignId && u.brokerage_id === B1))
+
+    // ── N2 · nothing leaves before approval; the canonical approval door (lib/kernel/approval-sources.ts approveContentSource) ──────
+    const runDoor = async () => {
+      const out = await drive(async () => withEnv({ CRON_SECRET: "w159g-seam", NEWSLETTER_FROM_DOMAIN: "mail.guard.invalid", NEXT_PUBLIC_APP_URL: "https://app.guard.invalid" }, async () =>
+        (await ((sendDoor as any).GET(new Request("https://app.guard.invalid/api/cron/publish-newsletters", { headers: { authorization: "Bearer w159g-seam" } }) as never)) as Response).json()))
+      return out
+    }
+    const pre = (sendDoor as any)?.GET ? await runDoor() : { r: null, threw: absent("publish-newsletters GET") }
+    check("G159-17 EDUCATION · the REAL send door sends NOTHING while the issue waits for approval (0 provider calls, 0 send rows)",
+      !pre.threw && G.__W159G.emails.length === 0 && (w.tables.newsletter_sends as Row[]).length === 0, { threw: pre.threw, processed: (pre.r as Row)?.campaigns_processed })
+    const foreignApproval = approveContent && staged?.campaignId ? await quiet(() => approveContent("newsletter", staged.campaignId, { userId: UX, brokerageId: B2, isSuperadmin: false, userType: "broker_owner" })) : null
+    check("G159-17 NEGATIVE · another office's owner cannot approve the issue (refused; it stays pending)", foreignApproval?.ok === false && camp()?.approval_status === "pending_review", foreignApproval)
+    const approval = approveContent && staged?.campaignId ? await quiet(() => approveContent("newsletter", staged.campaignId, { userId: U1, brokerageId: B1, isSuperadmin: false, userType: "agent" })) : null
+    check("G159-17 EDUCATION · the owning agent APPROVES through the canonical door: approved + scheduled with a send date (what the send door reads)",
+      approval?.ok === true && camp()?.approval_status === "approved" && camp()?.status === "scheduled" && !!camp()?.send_date, { approval, campaign: camp() ? { status: camp()!.status, approval: camp()!.approval_status, send_date: camp()!.send_date } : null })
+
+    // ── N3 · the REAL send door with the REAL dispatcher: suppression and fatigue refuse at dispatch and say why ──────────────────
+    // The issue's video is rendered by another pipeline; its completed render row is seeded (SIMULATED) so the composition gate passes.
+    ;(w.tables.newsletter_video_renders as Row[]).push({ id: id(), brokerage_id: B1, agent_id: A1, newsletter_campaign_id: staged?.campaignId, status: "completed", video_url: "https://cdn.guard.invalid/issue.mp4" })
+    const sent1 = await runDoor()
+    const result1 = (((sent1.r as Row)?.results ?? []) as Row[]).find((x) => x.campaign_id === staged?.campaignId)
+    const sendRow = (cid: string) => (w.tables.newsletter_sends as Row[]).find((s) => s.campaign_id === staged?.campaignId && s.contact_id === cid)
+    const ledgerFor = (cid: string) => (w.tables.agent_action_ledger as Row[]).filter((r) => r.action === "comms.email.send" && r.subject_id === cid)
+    const refusal = (cid: string) => { const r = ledgerFor(cid)[0]; return r ? { status: r.status, by: r.detail?.refused_by ?? null, why: String(r.detail?.governance?.rationale ?? "") } : null }
+    const emailed = (G.__W159G.emails as Row[]).map((e) => String(e.to))
+    check("G159-17 SEND DOOR · POSITIVE CONTROL: the consenting reader is mailed through the REAL dispatcher (every gate passed) and the send is recorded 'sent' — exactly one provider call",
+      !sent1.threw && emailed.length === 1 && emailed[0] === "reader-ok@guard.invalid" && sendRow(C_OK)?.status === "sent" && ledgerFor(C_OK).some((r) => r.status === "executed") && result1?.outcome === "sent",
+      { threw: sent1.threw, emailed, result: result1 })
+    const footer = String((G.__W159G.emails as Row[])[0]?.html ?? "")
+    check("G159-17 SEND DOOR · the e-mail that went carries the marketing footer the dispatcher requires (Advertisement, sender, postal address, License #, a working unsubscribe link)",
+      /Advertisement/.test(footer) && footer.includes("Guard Bay Realty") && /32571/.test(footer) && /License #/.test(footer) && /\/unsubscribe\?c=/.test(footer), footer.slice(-700))
+    for (const [label, cid, gate, why] of [
+      ["an UNSUBSCRIBED reader (contact flag)", C_UNSUB, "compliance_gate", /unsubscrib|opt/i],
+      ["a reader on the SUPPRESSION LIST", C_LISTED, "compliance_gate", /suppress|unsubscrib/i],
+      ["an over-touched reader (FATIGUE: 3 e-mails in 14 days)", C_TIRED, "deconflict_gate", /Over-touch: 3 email touches in last 14d/],
+    ] as Array<[string, string, string, RegExp]>) {
+      const r = refusal(cid)
+      check(`G159-17 SEND DOOR · NEGATIVE: ${label} is REFUSED by the dispatcher, recorded 'suppressed', and the dispatcher's own record says which gate and why`,
+        sendRow(cid)?.status === "suppressed" && r?.by === gate && why.test(r?.why ?? ""), { send: sendRow(cid)?.status, refusal: r })
+    }
+    const tiredLog = (w.tables.deconflict_suppression_log as Row[]).find((l) => l.contact_id === C_TIRED)
+    check("G159-17 SEND DOOR · the fatigue refusal is also in the over-touch audit log the broker cockpit reads (outcome suppressed, the count and the cap)",
+      !!tiredLog && tiredLog.outcome !== "allowed" && tiredLog.touches_in_window === 3 && tiredLog.policy_max === 3 && /Over-touch/.test(String(tiredLog.reason)), tiredLog)
+    check("G159-17 SEND DOOR · a reader who never said yes to marketing e-mail is not mailed either (the door's own preference layer; recorded 'suppressed', the dispatcher never reached)",
+      sendRow(C_QUIET)?.status === "suppressed" && ledgerFor(C_QUIET).length === 0 && !emailed.includes("reader-quiet@guard.invalid"))
+
+    // ── N4 · CAMPAIGN FATIGUE: a second topic-born issue inside the newsletter cooldown is DEFERRED at the door with its reason ───
+    const before = G.__W159G.emails.length
+    const trendObs = { sourceKind: "market_data", rights: "public_record", area: "Pace", territoryKey: "zip:32571", publishedAt: iso(-2), trend: { count: 9, priorCount: 3, windowDays: 30, datasetKey: "santa-rosa-permits" } }
+    const trend = classify ? classify({ brokerageId: B1, reference: "permit-trend-n4", observedAt: iso(0), marketingConsent: "not_applicable", capturedBy: "automation", sourceAccess: "public", ...trendObs }, NOW) : null
+    if (refer && trend) await quiet(() => refer(w, { brokerageId: B1, reference: "permit-trend-n4", observedAt: iso(0), marketingConsent: "not_applicable", capturedBy: "automation", sourceAccess: "public", ...trendObs }, trend, { intakeTopics: intakeIdeas, topicSourceId: MS, now: NOW }))
+    const staged2 = stage ? await quiet(() => stage({ brokerageId: B1, agentsId: A1 }, w, { now: NOW })) : null
+    if (author && staged2?.campaignId) await quiet(() => author({ ctx: { userId: U1, brokerageId: B1, agentId: A1 }, client: w, campaignId: staged2.campaignId, title: "Permits in Pace", subjectLine: staged2.subject, content: [{ type: "intro", section_type: "intro", title: "Why your street is busy", content: "<p>More renovation permits were issued this month than last. Here is what a busy permit month means for a seller and what to ask a contractor.</p>" }], aiAuthored: true, seedTopicIds: [] }))
+    if (approveContent && staged2?.campaignId) await quiet(() => approveContent("newsletter", staged2.campaignId, { userId: U1, brokerageId: B1, isSuperadmin: false, userType: "agent" }))
+    ;(w.tables.newsletter_video_renders as Row[]).push({ id: id(), brokerage_id: B1, agent_id: A1, newsletter_campaign_id: staged2?.campaignId, status: "completed", video_url: "https://cdn.guard.invalid/issue-2.mp4" })
+    const camp2 = () => (w.tables.newsletter_campaigns as Row[]).find((c) => c.id === staged2?.campaignId)
+    const approved2 = camp2()?.approval_status === "approved" && camp2()?.status === "scheduled"
+    const sent2 = await runDoor()
+    const cooldown = (w.tables.deconflict_suppression_log as Row[]).find((l) => l.channel === "newsletter" && l.outcome === "suppressed_cooldown")
+    check("G159-17 CAMPAIGN FATIGUE · a second approved topic-born issue inside the newsletter cooldown (1 per 7 days) is DEFERRED at the door: 0 new provider calls, the reason on the issue and in the audit log",
+      approved2 && !sent2.threw && camp2()?.status === "deferred" && /^broadcast_cap:Broadcast cooldown: 1 newsletter sends in last 7d/.test(String(camp2()?.defer_reason)) && G.__W159G.emails.length === before && (w.tables.newsletter_sends as Row[]).every((s) => s.campaign_id !== staged2?.campaignId) && !!cooldown,
+      { approved2, staged2, status: camp2()?.status, defer_reason: camp2()?.defer_reason, emails: G.__W159G.emails.length - before, cooldown: cooldown?.reason })
+    const replay = await runDoor()
+    check("G159-17 SEND DOOR · a later tick sends nothing twice (the sent issue is not re-mailed; the deferred one waits for a person)", !replay.threw && G.__W159G.emails.length === before && (w.tables.newsletter_sends as Row[]).filter((s) => s.campaign_id === staged?.campaignId).length === 5)
+
+    // ── N5 · OMNIPRESENCE: a measured topic seen in enough distinct observations → the arbiter (omnipresence) → an original master →
+    //        approval → the variant producer (planOmnipresenceSchedule) → a channel variant PENDING its own approval → approved ──────
+    const minObs = Number(ti?.TOPIC_ROUTE_POLICY?.omnipresenceMinObservations ?? NaN)
+    const omniIdea = (k: number): Row => ({ sourceKind: "google_trends", sourceId: MS, title: "Homeowners insurance renewals in Santa Rosa County", categories: ["finance"], geo: { city: "Milton", state: "FL", label: "Santa Rosa County" }, observedAt: iso(0), evidence: { kind: "measured", metric: "interest_over_time", value: 71, unit: "score_0_100" }, rights: "licensed", brief: { observation_key: `trend-ins-${k}`, consumer_question: "Why did my homeowners insurance renewal go up, and what can I ask my insurer?" } })
+    for (let k = 1; k <= minObs; k++) if (intakeIdeas) await quiet(() => intakeIdeas(w, { brokerageId: B1, ideas: [omniIdea(k)], now: NOW }))
+    const omniTopic = (w.tables.content_topic_bank as Row[]).find((t) => t.raw_data?.intake?.source_kind === "google_trends")
+    const omniRoute = omniTopic && arbiter ? arbiter(omniTopic, NOW) : null
+    check("G159-17 OMNIPRESENCE · the same measured question seen in enough DISTINCT observations is ONE pool row, and the arbiter names the OMNIPRESENCE executor (planOmnipresenceSchedule)",
+      Number.isFinite(minObs) && (w.tables.content_topic_bank as Row[]).filter((t) => t.raw_data?.intake?.source_kind === "google_trends").length === 1 && omniTopic?.raw_data?.independent_observations === minObs && omniRoute?.route === "omnipresence" && /planOmnipresenceSchedule/.test(String(omniRoute?.executor)),
+      { observations: omniTopic?.raw_data?.independent_observations, route: omniRoute?.route, executor: omniRoute?.executor })
+    ;(w.tables.content_topic_uses as Row[]).push({ id: id(), topic_id: omniTopic?.id, brokerage_id: B1, agent_id: A1, asset_type: "marketing_plan_item", asset_id: null, used_at: iso(0) })
+    const MASTER = "Insurance renewal up again? Ask your insurer three things: which discount a wind-mitigation report earns, whether a higher hurricane deductible changes the premium, and what a roof-age letter would save. #HomeInsurance"
+    const VARIANT = "Renewal notice higher than last year? Before you shop around, ask for the wind-mitigation discount, price a higher hurricane deductible and request a roof-age letter. Small paperwork, real savings."
+    const prompts: string[] = []
+    const seams = {
+      // SIMULATED model: the first call writes the master, every later call the channel variant.
+      generate: async (p: unknown) => { prompts.push(JSON.stringify(p ?? "")); return prompts.length === 1 ? MASTER : VARIANT },
+      entitle: async () => ({ allowed: true, reason: "guard: entitled" }),
+      voice: async () => ({ voiceBriefText: "Warm, plain and local.", voiceVersion: "guard-v1", themFirstText: "Answer the reader's own question first." }),
+      compliance: async () => ({ allowed: true, reason: null }),
+      countUse: async () => {},
+    }
+    const started = start && omniTopic ? await quiet(() => start(w, { brokerageId: B1, topicId: omniTopic.id, now: NOW, territory: "active" }, { creative: seams })) : null
+    const master = (w.tables.social_posts as Row[]).find((p) => p.post_brief?.topic_id === omniTopic?.id && p.post_brief?.role === "master")
+    check("G159-17 OMNIPRESENCE · the starter files ONE original master PENDING approval that names the channels its variants are for (route both — refurbish + omnipresence)",
+      started?.started === true && started?.route === "both" && master?.status === "draft" && master?.approval_status === "pending" && Array.isArray(master?.post_brief?.variants_wanted) && master.post_brief.variants_wanted.length >= 1,
+      { started: started ? { route: started.route, started: started.started, reason: String(started.reason).slice(0, 200) } : null, master: master ? { status: master.status, wanted: master.post_brief?.variants_wanted } : null })
+    const passDeps = { creative: seams }
+    const early = refurbishPass ? await quiet(() => refurbishPass(w, B1, { now: NOW, max: 0 }, passDeps)) : null
+    check("G159-17 OMNIPRESENCE · NEGATIVE: no variant is made from a master nobody approved yet", (early?.variants ?? -1) === 0 && !(w.tables.social_posts as Row[]).some((p) => p.post_brief?.role === "variant"), early)
+    const approveSocialAs = async (ctx: Row, postId: string) => { G.__W159G.ctx = ctx; return (await drive(async () => approveSocial(postId))).r as Row | undefined }
+    const mOk = approveSocial && master ? await approveSocialAs({ isAuthenticated: true, brokerageId: B1, userId: U1, agentId: A1, userType: "agent" }, master.id) : null
+    const made = refurbishPass ? await quiet(() => refurbishPass(w, B1, { now: NOW, max: 0 }, passDeps)) : null
+    const variants = (w.tables.social_posts as Row[]).filter((p) => p.post_brief?.role === "variant" && p.post_brief?.master_post_id === master?.id)
+    const policyRead = fn(followup, "loadFollowupPolicy") ? await quiet(() => followup.loadFollowupPolicy(w, B1)) : null
+    const gapHours = Number((policyRead as Row | null)?.policy?.guardrails?.minHoursBetweenTouches ?? NaN)
+    const slotOf = (p: Row | undefined) => Date.parse(String(p?.scheduled_for ?? p?.scheduled_at ?? ""))
+    check("G159-17 OMNIPRESENCE · once the master is APPROVED, the variant producer files one channel-native variant per wanted platform, PENDING its own approval, spaced by the tenant's touch gap",
+      mOk?.success === true && (made?.variants ?? 0) === master?.post_brief?.variants_wanted?.length && variants.length === master?.post_brief?.variants_wanted?.length && variants.every((v) => v.status === "draft" && v.approval_status === "pending" && master.post_brief.variants_wanted.includes(v.platform)) && Number.isFinite(gapHours) && variants.every((v) => slotOf(v) - NOW.getTime() >= gapHours * 3_600_000 - 60_000),
+      { approved: mOk?.success, made, gapHours, variants: variants.map((v) => ({ platform: v.platform, status: v.status, approval: v.approval_status, at: v.scheduled_for ?? v.scheduled_at })) })
+    check("G159-17 OMNIPRESENCE · the variant is written FROM the approved master (its words are the variant's source) and is its own channel copy, not the master pasted",
+      prompts.length === 1 + variants.length && !!master && (prompts[1] ?? "").includes(String(master.content).slice(0, 60)) && variants.every((v) => String(v.content) !== String(master.content) && String(v.content).startsWith("Renewal notice")), { prompts: prompts.length, variant: variants.map((v) => String(v.content).slice(0, 60)) })
+    const again = refurbishPass ? await quiet(() => refurbishPass(w, B1, { now: NOW, max: 0 }, passDeps)) : null
+    check("G159-17 OMNIPRESENCE · a replayed pass makes nothing twice (one ledger claim per master)", (again?.variants ?? -1) === 0 && (w.tables.social_posts as Row[]).filter((p) => p.post_brief?.master_post_id === master?.id).length === variants.length)
+    const v0 = variants[0]
+    const vForeign = approveSocial && v0 ? await approveSocialAs({ isAuthenticated: true, brokerageId: B2, userId: UX, agentId: null, userType: "broker_owner" }, v0.id) : null
+    const vOk = approveSocial && v0 ? await approveSocialAs({ isAuthenticated: true, brokerageId: B1, userId: U1, agentId: A1, userType: "agent" }, v0.id) : null
+    check("G159-17 OMNIPRESENCE · the variant is approved through the canonical door by the tenant's own person (another office is refused first)",
+      vForeign?.success === false && vOk?.success === true && (w.tables.social_posts as Row[]).find((p) => p.id === v0?.id)?.approval_status === "approved", { vForeign, vOk })
+    G.__W159G.ctx = null
+  }
+
+  // ══ §O OC-25 / G159-17 (follow-up) — a handle is not a name: the PeopleData lookup of a Reddit handle ═══════════════════════
+  section("§O OC-25 — a public handle + own statement stays a person signal; a provider match is kept only at the top tier, stamped, and gated")
+  {
+    const sir = await load("lib/lead-pipeline/social-identity-resolve.ts").catch(() => null)
+    const decide = fn(sir, "decideHandleIdentityMatch")
+    const TOP = Number(sir?.HANDLE_IDENTITY_TOP_LIKELIHOOD ?? NaN), CAP = String(sir?.IDENTITY_INFERRED_CAPABILITY ?? "")
+    const pp = await load("lib/lead-pipeline/pipeline-processor.ts").catch((e) => ({ __err: (e as Error).message }))
+    const processRaw = fn(pp, "processRawRecord")
+    const dispatch = await load("lib/providers/dispatch.ts").catch(() => null)
+    const ms = await load("lib/intent/movement-signals.ts").catch(() => null)
+
+    // O1 · the person signal: the author's own first-person statement under their own public handle.
+    const STATEMENT = "We just got PCS orders to Eglin and need to sell our house in Pace before July."
+    const own = fn(ms, "classifyEvidenceSignal")?.({ brokerageId: B1, reference: "reddit-o1", observedAt: iso(0), marketingConsent: "unknown", capturedBy: "automation", sourceAccess: "public", sourceKind: "public_post", sourceKey: "pp_reddit_relocation", text: STATEMENT, author: { handle: "eglin_bound" }, sourceUrl: "https://www.reddit.com/r/Pensacola/comments/o1/pcs/", publishedAt: iso(-1) }, NOW)
+    check("OC-25 PERSON SIGNAL · a public handle + the person's OWN first-person statement is a person signal for the Lead Desk (promotion path, the ISA, consent required, nothing sent) — no name attached",
+      own?.scope === "person_signal" && own?.disposition === "promotion_path" && own?.referral?.manager === "ai_isa" && own?.referral?.consentRequired === true && own?.referral?.sends === false && !/"(full_?name|first_?name|last_?name|email|phone)"/.test(JSON.stringify(own?.envelope ?? {})),
+      own ? { scope: own.scope, disposition: own.disposition } : absent("classifyEvidenceSignal"))
+
+    // O2 · the rule, pure: the provider's TOP tier is kept and stamped; anything below — or unscored — is discarded.
+    const v10 = decide?.({ provider: "peopledata", likelihood: TOP, profileUrl: "https://www.reddit.com/user/eglin_bound" })
+    const v9 = decide?.({ provider: "peopledata", likelihood: TOP - 1, profileUrl: "https://www.reddit.com/user/eglin_bound" })
+    const vNone = decide?.({ provider: "peopledata", likelihood: null, profileUrl: "https://www.reddit.com/user/eglin_bound" })
+    check("OC-25 RULE · a handle match is kept ONLY at the provider's top tier (10 of 10 on PeopleData's scale) and carries the identity_inferred stamp with its source; one below the top, or unscored, is discarded",
+      TOP === 10 && v10?.keep === true && v10.stamp?.capability === CAP && CAP === "person.identity_inferred" && v10.stamp?.source === "peopledata" && v9?.keep === false && /discarded, nothing stored/.test(String(v9?.reason)) && vNone?.keep === false,
+      { TOP, v10, v9, vNone })
+
+    // O3 · THE REAL raw-record pipeline (lib/lead-pipeline/pipeline-processor.ts processRawRecord) on a handle-only Reddit record.
+    // The platform PeopleData account is dormant by declaration — first proved here (zero lookups) — then switched ON for the run
+    // (SIMULATED license) so the path that would run after activation is the one judged.
+    const PERSON = { id: "pdl-sim-1", full_name: "dana rivera", first_name: "dana", last_name: "rivera", emails: [{ address: "dana.rivera@guard-mail.com", type: "personal" }], phone_numbers: ["+18505550142"], birth_year: 1986, sex: "female", job_title: "nurse", location_locality: "pace", location_region: "florida" }
+    const rawRow = (rid: string, handle: string): Row => ({ id: rid, brokerage_id: B1, source: "reddit_intent", source_channel: "reddit_intent", source_origin: "brokerage", processing_status: "pending", created_at: iso(0), observed_at: iso(0), signal_at: iso(-1), raw_data: { text: STATEMENT }, normalized_preview: { username: handle, city: "Pace", state: "FL", intentType: "selling", intentSignals: ["selling"], sourceUrl: "https://www.reddit.com/r/Pensacola/comments/o1/pcs/" }, lead_id: null, error_message: null })
+    const R0 = id(), R1 = id(), R2 = id(), R3 = id(), R4 = id(), CH = id()
+    const w = world({
+      users: [{ id: U1, brokerage_id: B1, user_type: "agent", status: "active", deleted_at: null }],
+      raw_scraped_leads: [rawRow(R0, "eglin_bound"), rawRow(R1, "pace_mover"), rawRow(R2, "navarre_seller"), rawRow(R3, "milton_family"), rawRow(R4, "held_contact")],
+      leads: [], lead_deduplication_log: [], person_identities: [], person_identity_evidence: [], vendor_usage_tracking: [],
+      contacts: [{ id: CH, contact_id: id(), brokerage_id: B1, first_name: "Robin", last_name: "Held", email: "robin.held@guard-mail.com", phone: null, deleted_at: null }],
+      contact_suppression_list: [{ id: id(), brokerage_id: B1, contact_id: null, email: "dana.rivera@guard-mail.com", channel: "email", suppression_reason: "unsubscribed", source: "unsubscribe_link" }],
+      platform_suppression_list: [],
+    })
+    G.__W159G.pdlCalls = []; G.__W159G.emails = []
+    // The provider fixture: `score` is what PeopleData would score this handle; it answers only at or above the asked
+    // min_likelihood, exactly as the API does — unless `ignoreFloor` (a NEGATIVE CONTROL: a provider that answers below it).
+    const reply = (score: number, person: Row, ignoreFloor = false) => (q: Row) =>
+      (ignoreFloor || score >= Number(q.minLikelihood ?? 0)) ? { ok: true, status: 200, data: { status: 200, likelihood: score, data: person }, error: null } : { ok: false, status: 404, data: null, error: "no match at or above min_likelihood" }
+    const run = async (rid: string) => drive(async () => processRaw(rid, B1))
+    const rawOf = (rid: string) => (w.tables.raw_scraped_leads as Row[]).find((r) => r.id === rid)
+    const leadOf = (rid: string) => (w.tables.leads as Row[]).find((l) => Array.isArray(l.source_raw_ids) && l.source_raw_ids.includes(rid))
+    // Any table but the suppression list the run seeded with the e-mail (O4's "the person said stop").
+    const anywhere = (needle: string) => Object.entries(w.tables).some(([t, rows]) => t !== "contact_suppression_list" && JSON.stringify(rows ?? []).toLowerCase().includes(needle))
+
+    // dormant by declaration: zero lookups, nothing stored, the record stays raw with its handle and its words
+    G.__W159G.pdlReply = reply(10, PERSON)
+    const d0 = processRaw ? await run(R0) : { r: undefined, threw: absent("processRawRecord") }
+    check("OC-25 · TODAY the platform PeopleData account is dormant: a handle-only Reddit record makes ZERO lookups, stores no name, and stays raw with its handle and its own words",
+      !d0.threw && G.__W159G.pdlCalls.length === 0 && !leadOf(R0) && rawOf(R0)?.processing_status === "insufficient_identity_for_promotion" && rawOf(R0)?.normalized_preview?.username === "eglin_bound" && rawOf(R0)?.raw_data?.text === STATEMENT && !anywhere("rivera"),
+      { threw: d0.threw, lookups: G.__W159G.pdlCalls.length, status: rawOf(R0)?.processing_status })
+
+    G.__W159G.pdlLicensed = true
+    try {
+      // a provider that would match only at 8: asked for the top tier, it answers nothing — no bill, nothing stored
+      G.__W159G.pdlCalls = []; G.__W159G.pdlReply = reply(8, PERSON)
+      const d1 = await run(R1)
+      const asked = (G.__W159G.pdlCalls as Row[])[0]
+      check("OC-25 · the handle lookup asks for the TOP tier only (min_likelihood 10, by profile URL, no name/e-mail/phone sent); a lower match is not returned — nothing billed, nothing stored, the record stays raw",
+        !d1.threw && G.__W159G.pdlCalls.length === 1 && asked?.minLikelihood === TOP && asked?.profile === "https://www.reddit.com/user/pace_mover" && !asked?.name && !asked?.email && !asked?.phone && !leadOf(R1) && rawOf(R1)?.processing_status === "insufficient_identity_for_promotion" && !anywhere("rivera"),
+        { threw: d1.threw, asked, status: rawOf(R1)?.processing_status })
+
+      // NEGATIVE CONTROL: a provider that answers BELOW the asked tier anyway — the match is discarded before anything is built
+      G.__W159G.pdlCalls = []; G.__W159G.pdlReply = reply(8, PERSON, true)
+      const d2 = await run(R2)
+      check("OC-25 NEGATIVE · a lower-confidence match that arrives anyway is DISCARDED, not stored: no lead, no name / e-mail / phone on any row, the record stays raw",
+        !d2.threw && G.__W159G.pdlCalls.length === 1 && !leadOf(R2) && rawOf(R2)?.processing_status === "insufficient_identity_for_promotion" && !rawOf(R2)?.normalized_preview?.demographics && !anywhere("rivera") && !anywhere("8505550142"),
+        { threw: d2.threw, status: rawOf(R2)?.processing_status, leaked: anywhere("rivera") })
+
+      // the top tier: stored, and every field it lands says it was inferred, from whom
+      G.__W159G.pdlCalls = []; G.__W159G.pdlReply = reply(10, PERSON)
+      const d3 = await run(R3)
+      const lead = leadOf(R3)
+      const fp = (lead?.enrichment_profile?.field_provenance ?? {}) as Record<string, Row>
+      const landed = ["first_name", "last_name", "email", "phone"]
+      check("OC-25 · a TOP-TIER match is stored, and every field it lands (name, e-mail, phone, the profile's own) is stamped identity_inferred with its source — never an ordinary enrichment stamp (POSITIVE CONTROL for the leak finder above: it now finds the name)",
+        !d3.threw && !!lead && lead.email === "dana.rivera@guard-mail.com" && anywhere("rivera") && anywhere("8505550142") && landed.every((k) => fp[k]?.capability === CAP && fp[k]?.source === "peopledata") && Object.values(fp).every((s) => s?.capability !== "person.enrich_identity") && rawOf(R3)?.normalized_preview?.identity_inferred?.capability === CAP,
+        { threw: d3.threw, lead: !!lead, stamps: Object.fromEntries(Object.entries(fp).map(([k, s]) => [k, `${s?.source}/${s?.capability}`])), raw: rawOf(R3)?.normalized_preview?.identity_inferred })
+      const evidence = ((w.tables.person_identity_evidence as Row[] | undefined) ?? []).filter((l) => [R3, lead?.id].includes(l.entity_id))
+      check("OC-25 · the inferred identity is born UNCONSENTED and its person evidence says identity_inferred too (who inferred it, at what confidence)",
+        lead?.lifecycle_state === "unconsented" && evidence.length === 2 && evidence.every((l) => l.detail?.identity_inferred?.capability === CAP && l.detail?.identity_inferred?.source === "peopledata" && l.detail?.identity_inferred?.matchConfidence === 1),
+        { lifecycle: lead?.lifecycle_state, evidence: evidence.map((l) => ({ type: l.entity_type, flagged: l.detail?.identity_inferred ?? null })) })
+      const card = fn(await load("lib/lead-pipeline/enrichment-column-map.ts").catch(() => null), "fieldProvenanceForDisplay")?.(lead?.enrichment_profile, { includeFinancials: false })
+      check("OC-25 · the stamp is READ: the contact card's one provenance reader shows 'identity inferred' beside the e-mail and the phone (lead→contact promotion copies the profile)",
+        card?.email?.capability === CAP && card?.phone?.capability === CAP && card?.email?.source === "peopledata", card ? { email: card.email, phone: card.phone } : absent("fieldProvenanceForDisplay"))
+
+      // a held record is never written by an inference: the same top-tier match pointing at a contact the tenant already has
+      const heldBefore = JSON.stringify((w.tables.contacts as Row[]).find((c) => c.id === CH))
+      G.__W159G.pdlCalls = []; G.__W159G.pdlReply = reply(10, { ...PERSON, id: "pdl-sim-2", full_name: "robin held", first_name: "robin", last_name: "held", emails: [{ address: "robin.held@guard-mail.com" }], phone_numbers: ["+18505550199"] })
+      const d4 = await run(R4)
+      const heldAfter = (w.tables.contacts as Row[]).find((c) => c.id === CH)
+      const dedup4 = (w.tables.lead_deduplication_log as Row[]).filter((l) => l.raw_record_id === R4)
+      check("OC-25 · an inferred identity that matches a contact the tenant already holds writes NOTHING onto it (no phone filled, no confidence raised, no field touched); the match is logged, flagged, as skipped",
+        !d4.threw && JSON.stringify(heldAfter) === heldBefore && !heldAfter?.phone && !leadOf(R4) && dedup4.some((l) => l.stage === "post_enrichment" && l.action_taken === "skipped" && l.match_details?.identity_inferred?.capability === CAP),
+        { threw: d4.threw, held: { phone: heldAfter?.phone, changed: JSON.stringify(heldAfter) !== heldBefore }, dedup: dedup4.map((l) => ({ stage: l.stage, action: l.action_taken, flagged: !!l.match_details?.identity_inferred })) })
+    } finally { G.__W159G.pdlLicensed = false; G.__W159G.pdlReply = null }
+
+    // O4 · OUTREACH only through the normal gates: the inferred e-mail is on the tenant's suppression list (the person said
+    // stop) — the REAL dispatcher refuses it and says why; a lead-keyed text is refused on every lead; zero provider calls.
+    const lead = leadOf(R3)
+    const mail = lead && fn(dispatch, "dispatchEmail") ? await quiet(() => dispatch.dispatchEmail({ brokerageId: B1, leadId: lead.id, to: lead.email, subject: "Your move to Eglin", html: "<p>Hello</p>", channelPurpose: "conversation" })) : null
+    const sms = lead && fn(dispatch, "dispatchSms") ? await quiet(() => dispatch.dispatchSms({ brokerageId: B1, leadId: lead.id, to: lead.phone, message: "Hello", channelPurpose: "conversation" })) : null
+    check("OC-25 · an inferred e-mail is used for outreach ONLY through the dispatcher's normal gates: suppressed → refused with the reason; a lead-keyed text → refused; zero provider calls",
+      mail?.success === false && mail?.providerKey === "compliance_gate" && /suppress|unsubscrib/i.test(String(mail?.error)) && sms?.success === false && G.__W159G.emails.length === 0,
+      { mail, sms })
+    // No code path reads the stamp to skip a gate: outside the writer (pipeline-processor) and the rule's own module, nothing
+    // in app/ or lib/ names it. POSITIVE CONTROL: the scan finds the writer's own use.
+    const NAMES = /identityInferred|identity_inferred|IDENTITY_INFERRED_CAPABILITY|decideHandleIdentityMatch/
+    const readers = sourceFiles("lib").concat(sourceFiles("app")).filter((f) => NAMES.test(raw(f)) && NAMES.test(code(f)))
+    check("OC-25 · nothing reads the identity_inferred stamp to skip a consent / suppression / over-touch gate — the only code that names it is the rule and its one writer (POSITIVE CONTROL: the writer is found)",
+      readers.includes("lib/lead-pipeline/pipeline-processor.ts") && readers.every((f) => ["lib/lead-pipeline/pipeline-processor.ts", "lib/lead-pipeline/social-identity-resolve.ts"].includes(f)), readers)
+  }
+
   console.log("\n──────────────────────────────────────────────────")
   if (fails.length) { console.log("FAILURES:"); fails.forEach((f) => console.log("  - " + f)) }
   console.log(`${passed} passed, ${failed} failed`)
@@ -788,7 +1160,8 @@ async function main() {
   console.log(`BLIND SPOTS:
   · SIMULATED: in-memory client — row security, CHECKs, FKs and UNIQUE indexes (except the ledger's idempotency key) are NOT
     executed; the tenant predicates and gates in TypeScript are what is driven. No live database, no provider: the page
-    transport, the paid transport client, the Apify actor runner and the model router are counted seams.
+    transport, the paid transport client, the Apify actor runner, the model router, the e-mail provider and the PeopleData
+    transport are counted seams.
   · The ladder's terms were read from public pages on 2026-12-03/04; Nextdoor's member agreement, Reddit's data API terms and
     Eventbrite's terms were NOT REACHED and are listed so. Terms change; the guard checks that a row is dated, not that the
     terms still say what the row summarizes.
@@ -801,7 +1174,18 @@ async function main() {
   · The QR attribution counts distinct visitor keys as the scan route stores them; a visitor who clears cookies counts twice.
   · Treatments are composed from evidence a caller supplies; nothing here fetches a county rule. The fair-housing review is the
     pattern list + the steering list, not a person.
-  · Review requests: the screen is a pattern list; a paraphrased incentive the patterns do not know is not seen.`)
+  · Review requests: the screen is a pattern list; a paraphrased incentive the patterns do not know is not seen.
+  · §N wraps its world so a counted select returns its row count: scripts/in-memory-supabase.ts ignores { count, head }, so
+    every cap (over-touch, newsletter cooldown, once-a-day staging) would read ZERO. The count is taken after any .limit().
+  · §N seeds the issue's completed video render (another pipeline renders it). The issue copy and the omnipresence master and
+    variant are SIMULATED model output; the creator, the stager, the starter, the variant producer and every gate are real.
+  · §N's readers are seeded opted in to marketing e-mail: the send door's own preference layer suppresses a linked reader who
+    never saved "marketing: yes", even when subscribed (C_QUIET proves it). Whether that default is intended is not judged here.
+  · §N's refurbish pass runs with max: 0 (no new Refurbish starts), so only the variant producer is judged by it.
+  · §O switches the platform PeopleData license ON for its run (SIMULATED — it is dormant by declaration) and answers from a
+    fixture; PeopleData's own scoring is not seen. "Top tier" is 10 on its 1–10 likelihood scale as the repo records it.
+  · §O drives e-mail and text at the dispatcher; direct mail and voice to an inferred identity are not driven here (both run
+    the same suppression list). The 'nothing reads the stamp' rule scans lib/ and app/ (comment-stripped), not scripts/.`)
   if (failed > 0) process.exit(1)
 }
 main().catch((e) => { console.error(e); process.exit(1) })

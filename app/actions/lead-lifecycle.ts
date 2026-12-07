@@ -7,7 +7,7 @@ import {
   type LeadRowScope,
 } from '@/lib/auth/lead-visibility'
 import { syncContactToCRM } from '@/lib/crm/sync'
-import { convertLeadToContact as kernelConvertLeadToContact } from '@/lib/kernel'
+import { convertLeadToContact as kernelConvertLeadToContact } from '@/lib/kernel/crm'
 
 // TOMBSTONE (lead-visibility consolidation): the inline `LEAD_DESK_ROLES` set is
 // DELETED. The survivor is lib/auth/lead-visibility.ts:resolveLeadVisibility

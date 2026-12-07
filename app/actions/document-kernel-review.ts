@@ -24,6 +24,7 @@ import {
   dismissStageCandidateCore,
 } from "@/lib/documents/kernel-review-core"
 import { resolveAutonomyRatchetCore } from "@/lib/documents/autonomy-ratchet"
+import { toCanonicalRole } from "@/lib/security/types"
 
 const REVIEW_ROLES = new Set(["agent", "tc", "broker", "admin", "super_admin"])
 const GRANT_ROLES = new Set(["broker", "admin", "super_admin"])
@@ -45,7 +46,15 @@ async function deskForSignal(actor: { userId: string; brokerageId: string; role:
   if (transactionId) {
     const { decideDealDesk } = await import("@/lib/transactions/role-guard")
     const desk = await decideDealDesk({ userId: actor.userId, role: actor.role, brokerageId: actor.brokerageId, transactionId: String(transactionId) })
-    return desk.allowed ? { ok: true } : { ok: false, error: desk.reason }
+    if (!desk.allowed) return { ok: false, error: desk.reason }
+    // OC-5 (owner, wave 159 resume): a coordinator works only the deals explicitly assigned to them — never every deal of the
+    // tenant. The ONE assignment resolver (lib/auth/agent-work-oversight.ts assertAssignedWork) decides; fail closed.
+    if (toCanonicalRole(actor.role) === "tc") {
+      const { assertAssignedWork } = await import("@/lib/auth/agent-work-oversight")
+      const assigned = await assertAssignedWork(svc, { userId: actor.userId, brokerageId: actor.brokerageId, userType: actor.role }, { kind: "deal", id: String(transactionId) })
+      if (!assigned.ok) return { ok: false, error: assigned.error }
+    }
+    return { ok: true }
   }
   const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
   const reach = await assertOverseesAgentWork(svc, { userId: actor.userId, brokerageId: actor.brokerageId, userType: actor.role }, { agentId: null }, "proposal")
@@ -271,14 +280,15 @@ export async function listPolicyDecisionsAction(): Promise<{
 
   // WAVE 159 (lane A2): the ledger shows only the decisions this seat may work. A deal's decision follows the deal desk's rule,
   // answered for the whole list at once by the one list scope (lib/auth/agent-work-oversight.ts) over each deal's agent; a
-  // coordinator works every deal of the tenant, as on the desk. A decision with no deal is tenant-wide work. Fail closed.
+  // coordinator sees the decisions of the deals explicitly ASSIGNED to them (OC-5 — the scope's kind "assigned", judged by the
+  // deal's id; this list used to show a coordinator every deal of the tenant). A decision with no deal is tenant-wide work.
+  // Fail closed.
   let list = (rows ?? []) as any[]
   {
     const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
     const listScope = await resolveAgentWorkListScope(svc, { userId: actor.userId, brokerageId: actor.brokerageId, userType: actor.role })
     if (!listScope.ok) return { ok: false, error: listScope.error }
     const scope = listScope.scope
-    const isCoordinator = actor.role === "tc"
     if (scope.kind !== "tenant") {
       const dealIds = Array.from(new Set(list.map((r) => r.transaction_id).filter(Boolean))) as string[]
       const agentOfDeal = new Map<string, string | null>()
@@ -290,9 +300,8 @@ export async function listPolicyDecisionsAction(): Promise<{
       list = list.filter((r) => {
         if (!r.transaction_id) return false
         if (!agentOfDeal.has(r.transaction_id)) return false
-        if (isCoordinator) return true
         const agentId = agentOfDeal.get(r.transaction_id) ?? null
-        return !!agentId && agentWorkInListScope(scope, { brokerageId: actor.brokerageId, agentId })
+        return agentWorkInListScope(scope, { brokerageId: actor.brokerageId, agentId, record: { kind: "deal", id: r.transaction_id } })
       })
     }
   }

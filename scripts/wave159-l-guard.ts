@@ -26,7 +26,28 @@
  *       submission must update the register in the same change, so "which text did counsel read" has one answer.
  *   §G  OWNER RULING — every C15 door collects a phone field (the drafts restate it; collecting a phone is not permission).
  *
- * Every product module is loaded from ROOT. No database, no provider, no network (fetch is a counted refusal). Nothing is written.
+ * RESUMED (gate G159-14 part, release gate G159-R3) — the subscriber legal document set (docs/legal/drafts/v2026-12-07) as real
+ * pages and a working sign-up acceptance:
+ *   §H  THE SET — every document names its key and the company VIPAgents.ai, has a public text block and a clause map whose owners
+ *       are registered managers and whose "Today" values are in vocabulary; no subscriber brand is a default anywhere in it.
+ *   §I  ONE CHANNEL — lib/legal/platform-legal-texts.generated.ts is byte-for-byte the generator's output; every text's
+ *       fingerprint is its own words; a tampered, missing or unknown text fails the whole set closed.
+ *   §J  THE BINDING RULE — no draft binds (with or without an approval row); an exact approved + active + named-approver row binds
+ *       a banner-free text (positive control) and every near miss does not; a document with no approval type cannot bind; every
+ *       approval type is a live CHECK value; production is read from the hosting environment.
+ *   §K  THE CLICKWRAP, DRIVEN — four separate required groups; refused without each box, with a non-boolean, with marketing bundled,
+ *       with a stale version, or from anything but a person's own submission (an assistant's proposal is never a signature); one
+ *       receipt per document carrying the exact version and fingerprint; a changed version or text re-prompts; production refuses an
+ *       unapproved set and admits an all-approved one only with receipts; the responsible business is named per site.
+ *   §L  THE ACTIONS, DRIVEN (in memory) — the acceptance door writes nothing when it refuses, writes one insert-only receipt per
+ *       document with network address and browser when it admits, rebuilds the renewal sentence from the catalog, re-prompts
+ *       through the banner and records the new receipt without rewriting the old one; staff see document titles; sign-up is gated.
+ *   §M  THE PAGES — the sign-up boxes start unchecked and the button stays disabled until every group is checked; marketing is a
+ *       separate optional box; the legal page renders by exact version and holds drafts back in production.
+ *   §N  A PERSON, NEVER AN AI — no AI tool, voice, agent or API route names the acceptance actions or the person-submission marker.
+ *
+ * Every product module is loaded from ROOT. No database, no provider, no network (fetch is a counted refusal). Nothing is written
+ * outside memory.
  *
  * RED AT BASE: W159L_ROOT=<base tree> — docs/legal/drafts does not exist there, so the census, the clause map and the indexes fail.
  *
@@ -38,7 +59,7 @@ import { pathToFileURL } from "node:url"
 import { join, relative, basename } from "node:path"
 import { createHash } from "node:crypto"
 import { memSupabase } from "./in-memory-supabase"
-import { stripComments, blankStrings } from "./strip-comments"
+import { stripComments, blankStrings, blankComments } from "./strip-comments"
 
 const ROOT = process.env.W159L_ROOT || process.cwd()
 let passed = 0, failed = 0
@@ -52,14 +73,16 @@ const raw = (f: string): string => { const p = join(ROOT, f); return existsSync(
 
 // ── seams (installed BEFORE any product module loads) ─────────────────────────────────────────────────────────────────────────
 const G = globalThis as any
-G.__C = { mem: null as unknown, fetches: 0 }
+G.__C = { mem: null as unknown, fetches: 0, user: null as unknown }
 G.fetch = async () => { G.__C.fetches++; throw new Error("network is a counted refusal in this proof") }
 const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
-  "next/headers": "export async function headers(){ return new Map() }; export async function cookies(){ return { get(){}, getAll(){ return [] }, set(){}, delete(){} } }",
+  "next/headers": "export async function headers(){ return new Map([['x-forwarded-for','203.0.113.9'],['user-agent','guard-browser/1.0']]) }; export async function cookies(){ return { get(){}, getAll(){ return [] }, set(){}, delete(){} } }",
   "@/lib/supabase/service": "export function createServiceClient(){ return globalThis.__C.mem }",
-  "@/lib/supabase/server": "export async function createClient(){ return globalThis.__C.mem }",
+  "@/lib/supabase/server": "export async function createClient(){ const m = globalThis.__C.mem; return { from: (t) => m.from(t), auth: { getUser: async () => ({ data: { user: globalThis.__C.user ?? null }, error: null }) } } }",
+  // The public door's per-connection cap is its own proof's subject (test:public-rate-limit); here it always admits.
+  "@/lib/security/public-rate-limit": "export async function decidePublicDoor(){ return { allowed: true, basis: 'guard: the platform sign-up door' } }; export async function publicCallerIp(){ return '203.0.113.9' }",
 }
 const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
 function aliasPath(rel: string): string | null {
@@ -78,15 +101,17 @@ const load = async (p: string): Promise<any> => { if (!has(p)) return {}; try { 
 // ── the rules (pure finders; each has a positive control below) ───────────────────────────────────────────────────────────────
 const NOT_IN_FORCE = "DRAFT — NOT IN FORCE — requires review by licensed counsel"
 const DRAFTS_DIR = "docs/legal/drafts"
-/** The deliverable set the brief names: the index, the clause map and the fifteen drafts (02–17). */
-const REQUIRED_NUMBERS = Array.from({ length: 18 }, (_, i) => String(i).padStart(2, "0"))
+/** The deliverable set of each folder: v2026-12-04 — the index, the clause map and the fifteen drafts (02–17); v2026-12-07 — the
+ *  index and the twelve subscriber documents (01–12). A folder not named here must at least carry its 00 index. */
+const numbersTo = (last: number) => Array.from({ length: last + 1 }, (_, i) => String(i).padStart(2, "0"))
+const REQUIRED_NUMBERS_BY_FOLDER: Record<string, string[]> = { "v2026-12-04": numbersTo(17), "v2026-12-07": numbersTo(12) }
 const REQUIRED_SECTIONS = ["In plain English", "Variables", "Sources", "Questions for counsel"]
 const TODAY_VOCAB = ["Present", "Partial", "Held", "Missing", "Defect", "Not verified", "Not found"]
 
 const headings = (t: string) => t.split("\n").filter((l) => /^#{1,3}\s/.test(l)).map((l) => l.toLowerCase())
 const missingSections = (t: string, req: readonly string[]) => req.filter((r) => !headings(t).some((h) => h.includes(r.toLowerCase())))
 const versionLine = (t: string): string | null => t.split("\n").slice(0, 15).find((l) => /^Version:\s*\S+/.test(l)) ?? null
-const documentId = (t: string): string | null => /Document ID:\s*(VIP-LEGAL-W\d+-\d{2})\b/.exec(t.split("\n").slice(0, 15).join("\n"))?.[1] ?? null
+const documentId = (t: string): string | null => /Document ID:\s*(VIP-LEGAL-W\d+(?:-[A-Z]+)?-\d{2})\b/.exec(t.split("\n").slice(0, 15).join("\n"))?.[1] ?? null
 const statusHeld = (t: string): boolean => t.split("\n").slice(0, 15).some((l) => /\*\*Status\.\*\*/.test(l) && /\bHELD\b/.test(l))
 function priceLiterals(t: string): string[] {
   const out: string[] = []
@@ -178,8 +203,9 @@ async function main() {
     const ver = basename(folder)
     const inFolder = files.filter((f) => f.startsWith(`${folder}/`))
     const numbers = inFolder.map((f) => /^(\d{2})-/.exec(basename(f))?.[1]).filter(Boolean) as string[]
-    const missingNos = REQUIRED_NUMBERS.filter((n) => !numbers.includes(n))
-    check(`A2 ${folder}: the deliverable set 00–17 is present (${numbers.length} numbered files)`, missingNos.length === 0, { missing: missingNos })
+    const required = REQUIRED_NUMBERS_BY_FOLDER[ver] ?? ["00"]
+    const missingNos = required.filter((n) => !numbers.includes(n))
+    check(`A2 ${folder}: the deliverable set 00–${required[required.length - 1]} is present (${numbers.length} numbered files)`, missingNos.length === 0, { missing: missingNos })
     const ids = inFolder.map((f) => documentId(raw(f)))
     const dupes = ids.filter((id, i) => id && ids.indexOf(id) !== i)
     check(`A3 ${folder}: every Document ID is unique (${ids.filter(Boolean).length} ids)`, dupes.length === 0, { dupes })
@@ -215,7 +241,8 @@ async function main() {
     }
   }
   check("A POSITIVE CONTROL the header / version / ID / HELD finders refuse a bare file and admit a marked one",
-    !statusHeld("# T\nVersion: 1\n") && versionLine("# T\n\ntext\n") === null && documentId("Document ID: VIP-LEGAL-W159-04 ·") === "VIP-LEGAL-W159-04" && statusHeld("**Status.** HELD for counsel."))
+    !statusHeld("# T\nVersion: 1\n") && versionLine("# T\n\ntext\n") === null && documentId("Document ID: VIP-LEGAL-W159-04 ·") === "VIP-LEGAL-W159-04"
+    && documentId("Document ID: VIP-LEGAL-W159-SUB-07 ·") === "VIP-LEGAL-W159-SUB-07" && documentId("Document ID: VIP-LEGAL-W159-sub-07") === null && statusHeld("**Status.** HELD for counsel."))
   check("A POSITIVE CONTROL isDraftMarked (the product's reader) recognises the platform banner and not the NOT IN FORCE line alone",
     isDraftMarked(`> **${agreement.DRAFT_BANNER ?? "(banner missing)"}**`) && !isDraftMarked(`> **${NOT_IN_FORCE}**`))
   check("A POSITIVE CONTROL price, spelling and model-name finders each catch their defect",
@@ -272,7 +299,7 @@ async function main() {
   const readers = scanned.filter((f) => readsDrafts(stripComments(raw(f))))
   check(`C1 none of ${scanned.length} application files (${[...roots, ...rootFiles].join(", ")}) imports or names ${DRAFTS_DIR} in comment-stripped source`, scanned.length > 0 && readers.length === 0, { readers })
   const publicText = walk("public", /\.(md|markdown|html?|txt|json)$/i)
-  const served = publicText.filter((f) => { const t = raw(f); return t.includes(NOT_IN_FORCE) || /VIP-LEGAL-W159-\d{2}/.test(t) })
+  const served = publicText.filter((f) => { const t = raw(f); return t.includes(NOT_IN_FORCE) || /VIP-LEGAL-W159-(?:[A-Z]+-)?\d{2}/.test(t) })
   check(`C2 no draft is copied into public/ (${publicText.length} text files read)`, served.length === 0, { served })
   check("C POSITIVE CONTROL a planted import of a draft is caught, a path-segment join is caught, and the same path in a comment (a tombstone) is not",
     readsDrafts(stripComments(`import notice from "@/docs/legal/drafts/v2026-12-04/04-PRIVACY-NOTICE.md"\n`))
@@ -330,11 +357,14 @@ async function main() {
   // ═══ §E INDEXES ══════════════════════════════════════════════════════════════════════════════════════════════════════════
   section("E — both indexes name every draft")
   const readme = raw("docs/legal/README.md")
-  const index = raw(files.find((f) => /\/00-/.test(f)) ?? "")
   const notInReadme = files.filter((f) => !readme.includes(relative("docs/legal", f)))
-  const notInIndex = files.filter((f) => !index.includes(basename(f)))
   check(`E1 docs/legal/README.md names every draft by its path under docs/legal (${files.length})`, files.length > 0 && notInReadme.length === 0, notInReadme)
-  check(`E2 the folder's 00 index names every draft file`, !!index && notInIndex.length === 0, notInIndex)
+  for (const folder of folders) {
+    const inFolder = files.filter((f) => f.startsWith(`${folder}/`))
+    const index = raw(inFolder.find((f) => /\/00-/.test(f)) ?? "")
+    const notInIndex = inFolder.filter((f) => !index.includes(basename(f)))
+    check(`E2 ${folder}: its 00 index names every file in the folder (${inFolder.length})`, !!index && notInIndex.length === 0, notInIndex)
+  }
 
   // ═══ §F SUBMITTED TEXT ═══════════════════════════════════════════════════════════════════════════════════════════════════
   section("F — the register of submitted text matches every file")
@@ -357,6 +387,8 @@ async function main() {
   check(`G1 all ${Object.keys(collects).length} doors list phone among what they collect`, Object.keys(collects).length > 0 && noPhone(collects).length === 0, noPhone(collects))
   check("G POSITIVE CONTROL a door without a phone field is caught", noPhone({ a: ["name", "email"], b: ["phone"] }).join() === "a")
 
+  await subscriberLegalSet({ agreement, registry, files, contentHash, sha256, isDraftMarked, managerKeys })
+
   check("Z zero network egress (fetch is a counted refusal)", G.__C.fetches === 0, { fetches: G.__C.fetches })
 
   console.log(`\n${passed} passed, ${failed} failed`)
@@ -372,8 +404,351 @@ async function main() {
     lane's reading at commit 55dac3d38, verified by the guard only for the door rows (D8, D9).
   - §F proves which text was submitted, not that counsel read it, and not the hash of the text a future approval will store (that text
     will have no header lines, so its hash differs by design).
-  - Retrieval dates in Sources are as written; the guard does not re-fetch any source.`)
+  - Retrieval dates in Sources are as written; the guard does not re-fetch any source.
+  - §L drives the acceptance actions against an in-memory client. Its insert-if-absent is a MODEL of PostgREST's
+    ON CONFLICT DO NOTHING (the in-memory client overwrites); the live UNIQUE (email, tos_version), row-level security and the
+    m1353 receipt-is-final trigger (NOT APPLIED) are not exercised. No live row is read or written.
+  - signupBrokerageAction is not driven end to end (it provisions a tenant); §L10 reads the ORDER of its legal gate and the
+    tenant write in stripped code. Outside production a submission with no legal block still takes the older terms path.
+  - §M reads the sign-up form and pages as code. What a person SEES is proven by the separate component render
+    (scripts/wave159-l-screens.ts), not here; neither is the running app.
+  - The production switch is read from VERCEL_ENV / NODE_ENV as the code reads it. Which value a real deployment carries is not
+    checked here.`)
   process.exit(failed === 0 ? 0 : 1)
+}
+
+// ═══ §H–§N THE SUBSCRIBER LEGAL DOCUMENT SET (lane 159L resumed) ══════════════════════════════════════════════════════════════
+/** PostgREST's insert-if-absent (`upsert(..., { ignoreDuplicates: true })` → ON CONFLICT DO NOTHING), which the in-memory client
+ *  does not model (it overwrites): an existing row on the conflict columns is left exactly as it was. */
+function insertIfAbsent(mem: any): any {
+  return {
+    tables: mem.tables,
+    from(table: string) {
+      const b = mem.from(table)
+      const up = b.upsert
+      b.upsert = (rows: any, o?: { onConflict?: string; ignoreDuplicates?: boolean }) => {
+        if (!o?.ignoreDuplicates) return up(rows, o)
+        const cols = (o.onConflict ?? "id").split(",").map((s) => s.trim())
+        const have: any[] = mem.tables[table] ?? []
+        return up((Array.isArray(rows) ? rows : [rows]).filter((r: any) => !have.some((x) => cols.every((c) => x[c] === r[c]))), o)
+      }
+      return b
+    },
+  }
+}
+// The subscriber brand that must never be a default — assembled from fragments, like the model names.
+const SUBSCRIBER_BRAND_RE = new RegExp(`\\b(${[["kl", "ing"], ["ax", "en"]].map((f) => f.join("")).join("|")})\\b`, "i")
+/** A checkbox that starts checked, in comment-stripped JSX. */
+// The bare-attribute spelling must not be preceded by "." — `e.target.checked` READS a box, it does not check one (the first run of
+// M1 accused exactly that read in the form's onChange, so the finder was flagging live, correct code).
+const PRECHECKED_RE = [/\bdefaultChecked\b/, /(?<![.\w$])checked\s*=\s*\{\s*true\s*\}/, /(?<![.\w$])checked\s*(?=[\s/>])(?!\s*=)/]
+const prechecked = (src: string): boolean => PRECHECKED_RE.some((re) => re.test(src))
+/** The acceptance doors an AI must never reach (named, so a census can look for them). */
+const ACCEPTANCE_TOKENS = ["recordTosAcceptanceAction", "acceptCurrentTosAsCurrentUserAction", "clickwrapRefusal", "legalReceiptRows", "PERSON_CLICKWRAP_SUBMISSION", "person_browser_clickwrap"]
+const namesAcceptance = (stripped: string): string[] => ACCEPTANCE_TOKENS.filter((t) => new RegExp(`\\b${t}\\b`).test(stripped))
+
+async function subscriberLegalSet(ctx: { agreement: any; registry: any; files: string[]; contentHash: (t: string) => string; sha256: (t: string) => string; isDraftMarked: (t: string) => boolean; managerKeys: Set<string> }) {
+  const { agreement, files, contentHash, sha256, isDraftMarked, managerKeys } = ctx
+  const gen = await load("scripts/generate-platform-legal-texts.ts")
+  const SET = (gen.LEGAL_SET_FOLDER as string) ?? "docs/legal/drafts/v2026-12-07"
+  const GENERATED = (gen.GENERATED_PATH as string) ?? "lib/legal/platform-legal-texts.generated.ts"
+  const texts: any[] = (await load(GENERATED)).PLATFORM_LEGAL_TEXTS ?? []
+  const vocab: Record<string, Record<string, string[]>> = (await load("scripts/check-vocabularies.ts")).CHECK_VOCABULARIES ?? {}
+  const tiers = await load("lib/platform/public-tiers.ts")
+  const setFiles = files.filter((f) => f.startsWith(`${SET}/`) && !/\/00-/.test(f))
+
+  // ═══ §H THE SET ════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("H — the subscriber document set: keys, company, public text, clause maps, no subscriber brand")
+  check(`H0 the set folder ${SET} holds the twelve documents (${setFiles.length})`, setFiles.length === 12, setFiles)
+  const allPl: string[] = []
+  for (const f of setFiles) {
+    const t = raw(f)
+    const n = /^(\d{2})-/.exec(basename(f))?.[1] ?? "??"
+    const head = t.split("\n").slice(0, 15).join("\n")
+    const problems: string[] = []
+    const key = /Document key:\s*`([a-z][a-z0-9_]*)`/.exec(head)?.[1] ?? null
+    if (!key) problems.push("no Document key")
+    else if (!texts.some((x) => x.key === key)) problems.push(`key ${key} is not in the generated module`)
+    if (!/Company:\s*VIPAgents\.ai\b/.test(head)) problems.push("the company is not named VIPAgents.ai")
+    if (!t.includes("<!-- PUBLIC TEXT BEGIN -->") || !t.includes("<!-- PUBLIC TEXT END -->")) problems.push("no PUBLIC TEXT block")
+    const map = sectionBody(t, /clause map/i) ?? ""
+    const hdr = map.split("\n").find((l) => /^\|\s*ID\s*\|/.test(l))?.split("|").slice(1, -1).map((c) => c.trim().toLowerCase()) ?? []
+    const at = (name: string) => hdr.findIndex((h) => h.includes(name))
+    const [cId, cOwner, cToday] = [at("id"), at("owner"), at("today")]
+    const rows = map.split("\n").filter((l) => /^\|\s*PL-\d{2}-[A-Z0-9]+\s*\|/.test(l)).map((l) => l.split("|").slice(1, -1).map((c) => c.trim()))
+    if (!map) problems.push("no Clause map section")
+    if ([cId, cOwner, cToday].some((i) => i < 0)) problems.push(`clause map columns: ${hdr.join(", ")}`)
+    if (!rows.length) problems.push("no PL- rows")
+    for (const r of rows) {
+      allPl.push(r[cId])
+      if (!r[cId].startsWith(`PL-${n}-`)) problems.push(`${r[cId]} is not numbered for document ${n}`)
+      const owners = [...(r[cOwner] ?? "").matchAll(/`([a-z_]+)`/g)].map((m) => m[1])
+      if (!owners.length || owners.some((o) => !managerKeys.has(o))) problems.push(`${r[cId]} owner ${r[cOwner]}`)
+      if (!TODAY_VOCAB.some((v) => (r[cToday] ?? "").startsWith(v))) problems.push(`${r[cId]} today ${r[cToday]}`)
+    }
+    check(`H1 ${relative(DRAFTS_DIR, f)}: key, VIPAgents.ai, public text, clause map with registered owners and Today vocabulary (${rows.length} rows)`, problems.length === 0, problems)
+  }
+  check(`H2 every clause-map ID across the set is unique (${allPl.length})`, allPl.length > 0 && new Set(allPl).size === allPl.length, allPl.filter((x, i) => allPl.indexOf(x) !== i))
+  const brandScan = [...setFiles, `${SET}/00-INDEX-PUBLICATION-STATUS-AND-FLIP-PROCEDURE.md`, GENERATED, "app/get-started/trial-funnel-form.tsx", "app/legal/page.tsx", "lib/legal/subscription-agreement.ts", "app/actions/public/tos-acceptance.ts"]
+  const branded = brandScan.filter((f) => SUBSCRIBER_BRAND_RE.test(raw(f)))
+  check(`H3 no subscriber brand appears as a default in the set, the generated texts, the sign-up form, the legal page or the rules (${brandScan.length} files)`, branded.length === 0, branded)
+  check("H POSITIVE CONTROL the brand finder catches both subscriber names and not the company or a neutral product", SUBSCRIBER_BRAND_RE.test(`The ${["Kl", "ing"].join("")} Group`) && SUBSCRIBER_BRAND_RE.test(`${["AX", "EN"].join("")} Realty`) && !SUBSCRIBER_BRAND_RE.test("VIPAgents.ai provides the Service"))
+
+  // ═══ §I ONE CHANNEL ════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("I — the generated module is the generator's output, and every text is its own fingerprint")
+  const out = typeof gen.generatePlatformLegalTexts === "function" ? gen.generatePlatformLegalTexts(ROOT, contentHash) : { ok: false, errors: ["the generator did not load"] }
+  check(`I1 ${GENERATED} equals the generator's output byte for byte (re-run the generator after any public-text change)`, out.ok && out.source === raw(GENERATED), out.ok ? { stale: true } : out.errors)
+  check(`I2 the module holds ${texts.length} texts, one per document, each sha256 the product's agreementContentHash of its own words`, texts.length === setFiles.length && new Set(texts.map((x) => x.key)).size === texts.length && texts.every((x) => x.sha256 === contentHash(x.text)))
+  const docsR = typeof agreement.platformLegalDocuments === "function" ? agreement.platformLegalDocuments(texts) : { ok: false, error: "platformLegalDocuments did not load" }
+  const docs: any[] = docsR.ok ? docsR.documents : []
+  check(`I3 platformLegalDocuments verifies every text and joins its role (${docs.length})`, docsR.ok && docs.length === texts.length, docsR.ok ? null : docsR.error)
+  check("I4 every public text carries the draft banner the binding rule reads (isDraftMarked)", texts.length > 0 && texts.every((x) => isDraftMarked(x.text)))
+  if (texts.length) {
+    const tampered = texts.map((x, i) => (i === 0 ? { ...x, text: `${x.text} ` + "x" } : x))
+    const unknown = [...texts, { ...texts[0], key: "surprise_document" }]
+    check("I POSITIVE CONTROL one changed character, one missing text and one unknown text each fail the set closed; a changed entry changes the module",
+      !agreement.platformLegalDocuments(tampered).ok && !agreement.platformLegalDocuments(texts.slice(1)).ok && !agreement.platformLegalDocuments(unknown).ok
+      && (out.ok ? gen.buildGeneratedModule(SET, out.entries.map((e: any, i: number) => (i === 0 ? { ...e, sha256: "0".repeat(64) } : e))) !== raw(GENERATED) : false))
+  }
+  const appCode = ["app", "lib", "components"].filter(has).flatMap((r) => walk(r, /\.(ts|tsx)$/))
+  const importers = appCode.filter((f) => f !== GENERATED && /platform-legal-texts\.generated/.test(blankComments(raw(f))))
+  check(`I5 only lib/legal/subscription-agreement.ts loads the generated texts (${importers.length} importer)`, importers.length === 1 && importers[0] === "lib/legal/subscription-agreement.ts", importers)
+
+  // ═══ §J THE BINDING RULE ═══════════════════════════════════════════════════════════════════════════════════════════════
+  section("J — no draft binds; only an exact recorded approval of banner-free words does")
+  const banner: string = agreement.DRAFT_BANNER ?? "DRAFT — OWNER AND QUALIFIED LEGAL COUNSEL REVIEW — NOT APPROVED FOR USE"
+  const bare = (t: string) => t.split("\n").filter((l) => !l.includes(banner)).join("\n").trim()
+  const approved = (d: any, over: Record<string, unknown> = {}) => ({ contract_type: d.approvalContractType ?? "subscription_agreement", version_label: d.versionLabel, content_sha256: d.sha256, approval_status: "approved", is_active: true, approved_by: "owner-and-counsel-record", ...over })
+  const binding = (d: any, rows: any[]) => agreement.legalDocumentBinding(d, rows).binding as boolean
+  check("J1 with no approval row, no document of the set binds", docs.length > 0 && docs.every((d) => !binding(d, [])))
+  check("J2 even an exact approved, active, named-approver row for each draft's own version and fingerprint binds none of them (the banner refuses)", docs.length > 0 && docs.every((d) => !binding(d, [approved(d)])))
+  const sub = docs.find((d) => d.key === "subscription_agreement")
+  if (sub) {
+    const s = { ...sub, text: bare(sub.text) }; s.sha256 = contentHash(s.text)
+    check("J POSITIVE CONTROL the subscription agreement's banner-free words with an exact approved + active + approver row DO bind", !isDraftMarked(s.text) && binding(s, [approved(s)]))
+    const misses: Array<[string, Record<string, unknown>]> = [["another fingerprint", { content_sha256: "0".repeat(64) }], ["another version", { version_label: "v1999-01-01" }], ["not active", { is_active: false }], ["still a draft", { approval_status: "draft" }], ["no approver", { approved_by: null }], ["another document type", { contract_type: "privacy_notice" }]]
+    const leaked = misses.filter(([, over]) => binding(s, [approved(s, over)])).map(([w]) => w)
+    check(`J3 every near miss of that row binds nothing (${misses.map(([w]) => w).join(", ")})`, leaked.length === 0, leaked)
+  } else check("J3 the subscription agreement is in the set", false)
+  const typeless = docs.filter((d) => d.approvalContractType === null)
+  check(`J4 a document with no approval record type (${typeless.length}) cannot bind even banner-free with an exact row (m1353 NOT APPLIED)`, typeless.length > 0 && typeless.every((d) => { const s = { ...d, text: bare(d.text) }; s.sha256 = contentHash(s.text); return !binding(s, [approved(s, { contract_type: d.key })]) && !binding(s, [approved(s)]) }))
+  const liveTypes = vocab.platform_contract_templates?.contract_type ?? []
+  const typed = docs.filter((d) => d.approvalContractType !== null)
+  check(`J5 every approval type the roles name is a live CHECK value (${typed.map((d) => d.approvalContractType).join(", ")} ⊆ ${liveTypes.join(", ")})`, liveTypes.length > 0 && typed.length > 0 && typed.every((d) => liveTypes.includes(d.approvalContractType)))
+  const packet = blankComments(raw("supabase/migrations/m1353-platform-legal-document-set-approval-types.sql").replace(/^--.*$/gm, ""))
+  const packetHeader = raw("supabase/migrations/m1353-platform-legal-document-set-approval-types.sql").split("\n")[0] ?? ""
+  check("J6 the owner SQL packet m1353 is NOT APPLIED and its CHECK names every document that has no approval type yet, plus the three live values",
+    /^-- OWNER SQL PACKET — NOT APPLIED — Wave 159$/.test(packetHeader) && typeless.every((d) => packet.includes(`'${d.key}'`)) && ["subscription_agreement", "privacy_notice", "consent_wording"].every((v) => packet.includes(`'${v}'`)) && !/APPLIED LIVE/.test(raw("supabase/migrations/m1353-platform-legal-document-set-approval-types.sql")))
+  const lbr = agreement.legalBindingRequired
+  check("J7 production is read from the hosting environment: production → required; preview, development, a bare script → not",
+    typeof lbr === "function" && lbr({ VERCEL_ENV: "production" }) && !lbr({ VERCEL_ENV: "preview", NODE_ENV: "production" }) && lbr({ NODE_ENV: "production" }) && !lbr({ NODE_ENV: "development" }) && !lbr({}))
+
+  // ═══ §K THE CLICKWRAP, DRIVEN ═══════════════════════════════════════════════════════════════════════════════════════════
+  section("K — the clickwrap: separate required boxes, a person's own submission, one receipt per document, re-prompt, production gate")
+  const draftState = agreement.legalDocumentState(docs, [], false)
+  const prodState = agreement.legalDocumentState(docs, [], true)
+  const plan = agreement.planSignupClickwrap(draftState)
+  const groups: string[] = plan.groups.map((g: any) => g.group)
+  check(`K1 four separate required groups in order (${groups.join(", ")}), each with its documents linked by exact version, none of them marketing`,
+    groups.join() === "terms,subscription,privacy,dpa" && plan.groups.every((g: any) => g.documents.length > 0 && g.documents.every((d: any) => d.href === `/legal?document=${encodeURIComponent(d.key)}&version=${encodeURIComponent(d.versionLabel)}#document`)) && !groups.some((g) => /market/i.test(g)))
+  check("K2 every draft link is labeled as a draft not approved by licensed counsel, and the held notice is shown", plan.groups.every((g: any) => g.documents.every((d: any) => !d.binding && d.statusLabel === agreement.LEGAL_DRAFT_STATUS_LABEL)) && !plan.allBinding && typeof plan.heldNotice === "string")
+  const versions = Object.fromEntries(plan.groups.flatMap((g: any) => g.documents.map((d: any) => [d.key, d.versionLabel])))
+  const full = (over: Record<string, unknown> = {}) => ({ acknowledgments: { terms: true, subscription: true, privacy: true, dpa: true }, documentVersions: versions, via: agreement.PERSON_CLICKWRAP_SUBMISSION, tier: "team", ...over })
+  const refuse = (state: any, s: any) => agreement.clickwrapRefusal(state, s) as string | null
+  check("K POSITIVE CONTROL a person's own submission with every box checked on the versions shown is admitted", refuse(draftState, full()) === null)
+  const unchecked = groups.filter((g) => refuse(draftState, full({ acknowledgments: { ...full().acknowledgments, [g]: false } })) === null)
+  check("K3 each required box left unchecked refuses the whole acceptance (all four)", unchecked.length === 0, unchecked)
+  const sloppy = [{}, { terms: "yes", subscription: true, privacy: true, dpa: true }, { terms: 1, subscription: true, privacy: true, dpa: true }, null]
+  check("K4 an empty set of boxes, a truthy non-boolean and a missing object are each refused (only a literal true counts)", sloppy.every((a) => refuse(draftState, full({ acknowledgments: a })) !== null))
+  const bundled = refuse(draftState, full({ acknowledgments: { ...full().acknowledgments, marketing: true } }))
+  check("K5 marketing consent bundled into the required acknowledgments is refused, and the refusal says it is separate", !!bundled && /separate/i.test(bundled), bundled)
+  const notPerson = [undefined, "ai_assistant", "model_proposal", "voice_agent", "server_job"].filter((via) => refuse(draftState, full({ via })) === null)
+  check("K6 CANARY — anything but a person's own submission is refused: an assistant's proposal, a model, a voice agent or a job never signs", notPerson.length === 0, notPerson)
+  const stale = refuse(draftState, full({ documentVersions: { ...versions, platform_terms: "v2026-11-01-draft" } }))
+  const extra = refuse(draftState, full({ documentVersions: { ...versions, consumer_privacy_notice: "v2026-12-07-draft" } }))
+  check("K7 a stale version of any linked document, and a document that is not part of the sign-up, are refused", !!stale && /changed/.test(stale) && !!extra)
+  const prodPlan = agreement.planSignupClickwrap(prodState)
+  const heldRefusal = refuse(prodState, full())
+  check("K8 production with unapproved documents offers none, and refuses the acceptance as held", prodPlan.groups.every((g: any) => g.documents.length === 0) && !prodPlan.allBinding && !!heldRefusal && /paused/.test(heldRefusal), heldRefusal)
+  const rows = agreement.legalReceiptRows(draftState, full(), { email: "signer@example.test", ip_address: "203.0.113.9", user_agent: "guard-browser/1.0" }) as any[]
+  const offered = plan.groups.flatMap((g: any) => g.documents)
+  const rowOk = (r: any) => { const d = docs.find((x) => r.tos_version === `${x.key}@${x.versionLabel}#${x.sha256.slice(0, 12)}`); return !!d && r.content_sha256 === d.sha256 && d.sha256 === contentHash(d.text) && r.ip_address === "203.0.113.9" && r.user_agent === "guard-browser/1.0" }
+  check(`K9 one receipt per document acknowledged (${rows.length} for ${offered.length} documents), each carrying key, exact version, fingerprint prefix, the full fingerprint of the exact text, network address and browser`,
+    rows.length === offered.length && rows.length > 0 && new Set(rows.map((r) => r.tos_version)).size === rows.length && rows.every(rowOk) && !rows.some((r) => /consumer_privacy_notice|estimate_disclaimers|market/.test(r.tos_version)))
+  const parse = agreement.parseLegalReceiptVersionKey
+  check("K9 the receipt key reads back, and an older terms row (a bare version) is not a document receipt", typeof parse === "function" && rows.every((r) => !!parse(r.tos_version)) && parse("2026-07-01") === null && parse("platform_terms@v1#zz") === null)
+  const receipts = new Map<string, string | null>(rows.map((r) => [r.tos_version, r.content_sha256]))
+  const changedText = docs.map((d) => (d.key === "platform_terms" ? { ...d, text: `${d.text}\n\nOne more sentence.`, sha256: contentHash(`${d.text}\n\nOne more sentence.`) } : d))
+  const changedLabel = docs.map((d) => (d.key === "cookie_notice" ? { ...d, versionLabel: "v2027-01-15" } : d))
+  const need = (list: any[]) => agreement.documentsNeedingAcknowledgment(agreement.legalDocumentState(list, [], false), receipts).map((d: any) => d.key).join()
+  check("K POSITIVE CONTROL a person holding a receipt for every current version is not asked again", need(docs) === "")
+  check("K10 a changed text under the SAME version label re-prompts that one document; a changed version label re-prompts that one document",
+    need(changedText) === "platform_terms" && need(changedLabel) === "cookie_notice", { text: need(changedText), label: need(changedLabel) })
+  check("K10 the organization's documents (subscription agreement, addendum) are never re-prompted to each user — their signatory re-signs on Billing",
+    !agreement.documentsNeedingAcknowledgment(draftState, new Map()).some((d: any) => d.key === "subscription_agreement" || d.key === "data_processing_addendum"))
+  // K10b — re-prompt only on a MATERIAL change: an existing account that was never shown a draft is not asked for it (nothing
+  // changed for that person, and a draft binds no one), but an APPROVED version coming into force is asked of everyone.
+  const neverShown = agreement.documentsNeedingAcknowledgment(draftState, new Map([["2026-07-01", null]])).map((d: any) => d.key)
+  const personalKeys = docs.filter((d) => draftState.documents.find((x: any) => x.key === d.key)?.personal).map((d) => d.key)
+  check("K10b a draft the person never acknowledged is not put to an existing account (the older terms row alone triggers nothing)", neverShown.length === 0 && personalKeys.length > 0, neverShown)
+  const boundPersonal = (() => { const b = docs.map((d) => { const s = { ...d, text: bare(d.text), approvalContractType: "subscription_agreement" }; s.sha256 = contentHash(s.text); return s }); return agreement.legalDocumentState(b, b.map((d) => approved(d)), false) })()
+  const askedBound = agreement.documentsNeedingAcknowledgment(boundPersonal, new Map()).map((d: any) => d.key)
+  check("K10b POSITIVE CONTROL once a version is approved, a person with no receipt for it IS asked — every personal document, never the organization's",
+    askedBound.length === personalKeys.length && personalKeys.every((k) => askedBound.includes(k)) && !askedBound.includes("subscription_agreement"), { askedBound, personalKeys })
+  const gate =(state: any, rec: Map<string, string | null>) => agreement.decideSubscriberLegalGate({ state, receipts: rec, tier: "team" })
+  const bound = docs.map((d) => { const s = { ...d, text: bare(d.text), approvalContractType: "subscription_agreement" }; s.sha256 = contentHash(s.text); return s })
+  const boundState = agreement.legalDocumentState(bound, bound.map((d) => approved(d)), true)
+  const boundRows = agreement.legalReceiptRows(boundState, { ...full(), documentVersions: Object.fromEntries(bound.map((d) => [d.key, d.versionLabel])) }, { email: "e", ip_address: null, user_agent: null }) as any[]
+  const g1 = gate(draftState, new Map()), g2 = gate(prodState, receipts), g3 = gate(boundState, new Map()), g4 = gate(boundState, new Map(boundRows.map((r) => [r.tos_version, r.content_sha256])))
+  check("K11 the account gate: outside production it proceeds, labeled not binding; in production an unapproved set is HELD even with receipts",
+    g1.proceed && g1.binding === false && !g2.proceed && g2.held === true && /Nothing was created/.test(g2.error))
+  check("K11 POSITIVE CONTROL an all-approved set in production refuses a signer with no receipts (not held) and admits one holding every receipt, as binding",
+    !g3.proceed && g3.held === false && g4.proceed && g4.binding === true, { g3, g4: g4.proceed })
+  const rpc = agreement.resolvePrivacyController
+  const pl = rpc({ kind: "platform" }), tn = rpc({ kind: "tenant", brokerageName: "Harbor Realty (fake)" }), tu = rpc({ kind: "tenant", brokerageName: "  " })
+  check("K12 the responsible business is named per site: the platform's own site → VIPAgents.ai (no processor); a brokerage's site → the brokerage, VIPAgents.ai only its processor; never a guessed name",
+    pl.controller === "VIPAgents.ai" && pl.processor === null && pl.noticeKey === "platform_privacy_notice" && tn.controller === "Harbor Realty (fake)" && tn.processor === "VIPAgents.ai" && tn.noticeKey === "consumer_privacy_notice"
+    && tu.controller === "The brokerage that runs this site" && !/VIPAgents\.ai is responsible/.test(tn.sentence) && /Harbor Realty \(fake\) is responsible/.test(tn.sentence))
+  // K12b ONE DECISION — the legal page and every form's short controller line (lane 159E1, consent-component) name the SAME
+  // controller for the same site name: the platform's name and its spelling come from the consent kernel, not a second literal.
+  const kernel = await load("lib/kernel/compliance/consent-component.ts")
+  const agree = (name: string) => (rpc({ kind: "tenant", brokerageName: name }).noticeKey === "platform_privacy_notice") === (kernel.controllerStatementKey(name) === "controller_statement_platform")
+  const sample = [kernel.PLATFORM_CONTROLLER_NAME, "VIP Agents", "vipagents.ai", "Harbor Realty (fake)", "VIP Agents Realty Group (fake)"]
+  check("K12b the legal page and every form's controller line agree for every site name (one decision: the consent kernel's), and the platform is named by the kernel's own spelling",
+    typeof kernel.controllerStatementKey === "function" && sample.every(agree) && pl.controller === kernel.PLATFORM_CONTROLLER_NAME
+    && /PLATFORM_CONTROLLER_NAME/.test(stripComments(raw("lib/legal/subscription-agreement.ts"))) && !/"VIPAgents\.ai"/.test(stripComments(raw("lib/legal/subscription-agreement.ts"))), sample.filter((n) => !agree(n)))
+  check("K12b POSITIVE CONTROL a resolver that decides by its own rule is caught disagreeing", !((n: string) => ((n === "VIP Agents" ? false : /vip/i.test(n)) === (kernel.controllerStatementKey(n) === "controller_statement_platform")))("VIP Agents"))
+  const dpa = agreement.dataProcessingAddendumRequired
+  check("K13 the data processing addendum is required for every business plan and for an unknown plan", ["solo_agent", "team", "brokerage", "multi_location", null].every((t) => dpa(t)) && !dpa("consumer"))
+
+  // ═══ §L THE ACTIONS, DRIVEN ════════════════════════════════════════════════════════════════════════════════════════════
+  section("L — the acceptance door, the banner, the staff log and the sign-up gate, driven in memory")
+  const tierRow = { tier_name: "team", display_name: "Team", description: "", marketing_bullets: [], is_featured: true, monthly_price_cents: 19900, annual_price_cents: 199000, setup_fee_cents: 50000, is_active: true }
+  const mem = memSupabase({
+    platform_settings: [{ id: "00000000-0000-4000-8000-0000000000a1", tos_version: "2026-07-01", product_brand: null }],
+    platform_tos_acceptances: [], platform_contract_templates: [], subscription_tiers: [tierRow], superadmin_audit_log: [],
+    users: [{ id: "00000000-0000-4000-8000-0000000000b1", email: "signer@example.test", user_type: "broker_owner", platform_role: null, brokerage_id: null },
+      { id: "00000000-0000-4000-8000-0000000000c1", email: "staff@example.test", user_type: "admin", platform_role: "superadmin", brokerage_id: null }],
+  }, { uuidIds: true })
+  G.__C.mem = insertIfAbsent(mem)
+  const T = (t: string): any[] => mem.tables[t] ?? []
+  const savedEnv = { VERCEL_ENV: process.env.VERCEL_ENV, NODE_ENV: process.env.NODE_ENV }
+  delete process.env.VERCEL_ENV
+  if (process.env.NODE_ENV === "production") delete (process.env as any).NODE_ENV
+  const tos = await load("app/actions/public/tos-acceptance.ts")
+  const shown = typeof tiers.subscriptionRenewalTerms === "function" ? tiers.subscriptionRenewalTerms({ tier: tiers.publicTierFromRow(tierRow), activation: "trial", billingCycle: "monthly", trialDays: tiers.SELF_SERVE_TRIAL_DAYS }) : ""
+  const legal = (over: Record<string, unknown> = {}) => ({ acknowledgments: { terms: true, subscription: true, privacy: true, dpa: true }, documentVersions: versions, via: "person_browser_clickwrap", offer: { tier: "team", activation: "trial", billingCycle: "monthly", customPricingRequested: false, shownTerms: shown }, ...over })
+  const quietly = async <X>(fn: () => Promise<X>): Promise<X> => { const e = console.error; console.error = () => {}; try { return await fn() } finally { console.error = e } }
+  const accept = (l: any, email = "signer@example.test") => quietly(() => tos.recordTosAcceptanceAction({ email, version: "2026-07-01", legal: l }))
+  if (typeof tos.recordTosAcceptanceAction === "function") {
+    const refusals: Array<[string, any]> = [
+      ["a box unchecked", legal({ acknowledgments: { terms: true, subscription: false, privacy: true, dpa: true } })],
+      ["a different price than the catalog's", legal({ offer: { ...legal().offer, shownTerms: shown.replace(/\$[\d,]+/, "$1") } })],
+      ["an assistant's proposal", legal({ via: "ai_assistant" })],
+      ["marketing bundled", legal({ acknowledgments: { terms: true, subscription: true, privacy: true, dpa: true, marketing: true } })],
+      ["a plan that does not exist", legal({ offer: { ...legal().offer, tier: "imaginary_plan" } })],
+    ]
+    const leaks: string[] = []
+    for (const [what, l] of refusals) { const r = await accept(l); if (r.ok || T("platform_tos_acceptances").length > 0 || T("superadmin_audit_log").length > 0) leaks.push(what) }
+    check(`L1 every refused acceptance (${refusals.map(([w]) => w).join("; ")}) writes NOTHING — no receipt, no evidence`, leaks.length === 0, leaks)
+    check("L1 POSITIVE CONTROL the price finder really changed the sentence (the refusal above is about the price, not a typo in the fixture)", shown.length > 0 && shown !== shown.replace(/\$[\d,]+/, "$1") && /renews automatically/.test(shown))
+    const ok = await accept(legal())
+    const docRows = T("platform_tos_acceptances").filter((r) => String(r.tos_version).includes("@"))
+    const legacy = T("platform_tos_acceptances").filter((r) => r.tos_version === "2026-07-01")
+    check(`L2 an admitted sign-up writes one receipt per document (${docRows.length}) plus the terms row, each with exact version, fingerprint, network address and browser`,
+      ok.ok === true && ok.documents === offered.length && ok.binding === false && docRows.length === offered.length && legacy.length === 1 && docRows.every((r) => rowOk(r) && r.email === "signer@example.test"), { ok, docRows: docRows.length })
+    const ev = T("superadmin_audit_log").find((r) => r.action === "platform_tos.accepted")
+    const ld = ev?.details?.legal_documents
+    check("L3 the evidence row names every document, every box, the plan, the exact renewal sentence shown and its fingerprint, and that nothing was binding",
+      !!ld && ld.documents?.length === offered.length && Object.values(ld.acknowledgments ?? {}).every((v) => v === true) && ld.offer?.renewal_terms === shown && ld.offer?.renewal_terms_sha256 === sha256(shown) && ld.all_binding === false && /never part of this acceptance/.test(ld.marketing ?? ""), ld)
+    const snapshot = JSON.stringify(docRows)
+    const again = await accept(legal())
+    check("L4 accepting again is insert-if-absent: no duplicate receipt and no receipt rewritten", again.ok && T("platform_tos_acceptances").filter((r) => String(r.tos_version).includes("@")).length === offered.length && JSON.stringify(T("platform_tos_acceptances").filter((r) => String(r.tos_version).includes("@"))) === snapshot)
+    process.env.VERCEL_ENV = "production"
+    const before = T("platform_tos_acceptances").length
+    const held = await accept(legal(), "other@example.test")
+    process.env.VERCEL_ENV = "preview"
+    check("L5 in production the same submission on unapproved documents is refused as held, and nothing is written", !held.ok && /paused/.test(held.error ?? "") && T("platform_tos_acceptances").length === before, held)
+    delete process.env.VERCEL_ENV
+
+    // The banner — the signed-in person's own session (never a body-supplied email).
+    G.__C.user = { id: "00000000-0000-4000-8000-0000000000b1", email: "signer@example.test" }
+    const s1 = await quietly(() => tos.checkCurrentUserTosStatusAction())
+    check("L6 POSITIVE CONTROL a person holding every current receipt is not asked again", s1.ok && s1.needsAcceptance === false && (s1.documents ?? []).length === 0, s1)
+    const terms = T("platform_tos_acceptances").find((r) => String(r.tos_version).startsWith("platform_terms@"))
+    const current = terms?.tos_version
+    if (terms) terms.tos_version = "platform_terms@v2026-11-01-draft#000000000000"
+    const s2 = await quietly(() => tos.checkCurrentUserTosStatusAction())
+    const tdoc = docs.find((d) => d.key === "platform_terms")
+    check("L7 a person whose receipt is for an earlier version is asked again, with a link to the exact current version",
+      s2.ok && s2.needsAcceptance === true && (s2.documents ?? []).length === 1 && s2.documents[0].title === tdoc?.title && s2.documents[0].href === agreement.legalDocumentHref(tdoc ?? { key: "", versionLabel: "" }), s2)
+    const acc = await quietly(() => tos.acceptCurrentTosAsCurrentUserAction())
+    const s3 = await quietly(() => tos.checkCurrentUserTosStatusAction())
+    check("L8 the person's own click records the new receipt beside the old one (the old one is kept, never rewritten), and the prompt clears",
+      acc.ok && T("platform_tos_acceptances").some((r) => r.tos_version === current) && T("platform_tos_acceptances").some((r) => r.tos_version === "platform_terms@v2026-11-01-draft#000000000000") && s3.ok && s3.needsAcceptance === false, { acc, s3 })
+    G.__C.user = null
+    const anon = await quietly(() => tos.acceptCurrentTosAsCurrentUserAction())
+    check("L8 POSITIVE CONTROL with no session the banner's accept refuses (the email is never taken from a request)", !anon.ok)
+
+    G.__C.user = { id: "00000000-0000-4000-8000-0000000000c1", email: "staff@example.test" }
+    const log = await quietly(() => tos.listTosAcceptancesAction())
+    const byKey = (k: string) => (log.ok ? log.rows : []).find((r: any) => r.tos_version === k)
+    const shownLabels = (log.ok ? log.rows : []).map((r: any) => r.document ?? "")
+    check("L9 staff see each receipt by document title and version (never its internal key), current receipts as the same text and the earlier one as an earlier version",
+      log.ok && byKey(current)?.fingerprint === "match" && /^Platform Terms of Service \(version v2026-12-07-draft\)$/.test(byKey(current)?.document ?? "") && byKey("platform_terms@v2026-11-01-draft#000000000000")?.fingerprint === "earlier_version" && shownLabels.every((s: string) => !/[a-z]+_[a-z]+/.test(s)), log.ok ? shownLabels.slice(0, 3) : log)
+    G.__C.user = { id: "00000000-0000-4000-8000-0000000000b1", email: "signer@example.test" }
+    const denied = await quietly(() => tos.listTosAcceptancesAction())
+    check("L9 POSITIVE CONTROL a subscriber is refused the staff log", !denied.ok)
+    G.__C.user = null
+  } else check("L0 the acceptance actions load from ROOT", false)
+  if (savedEnv.VERCEL_ENV !== undefined) process.env.VERCEL_ENV = savedEnv.VERCEL_ENV
+  if (savedEnv.NODE_ENV !== undefined) (process.env as any).NODE_ENV = savedEnv.NODE_ENV
+
+  const signup = stripComments(raw("app/actions/auth/signup-brokerage.ts"))
+  const gateBeforeCreate = (src: string) => { const g = src.search(/decideSubscriberLegalGate\(/), c = src.search(/createTenantCore\(service/); return g > 0 && c > g && /if \(!legalGate\.proceed\) return \{ ok: false, error: legalGate\.error, legalHeld: legalGate\.held \}/.test(src.slice(g, c)) }
+  check("L10 the sign-up action decides the legal gate BEFORE it creates the account, refuses with the held flag, and links the receipts to the new user and tenant by evidence",
+    gateBeforeCreate(signup) && /action: "platform_legal\.receipts_linked"/.test(signup) && /readLegalReceipts\(service, input\.adminEmail/.test(signup))
+  check("L10 POSITIVE CONTROL the order finder fails when the account is created first", !gateBeforeCreate("const c = await createTenantCore(service, {}); const legalGate = decideSubscriberLegalGate({}); if (!legalGate.proceed) return { ok: false, error: legalGate.error, legalHeld: legalGate.held }"))
+
+  // ═══ §M THE PAGES ══════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("M — the sign-up boxes start unchecked; marketing is separate; the legal page renders by exact version")
+  const form = blankComments(raw("app/get-started/trial-funnel-form.tsx"))
+  const formNoStrings = blankStrings(form)
+  check("M1 no checkbox on the sign-up form starts checked (no defaultChecked, no checked={true}, no bare checked)", !!form && !prechecked(formNoStrings))
+  check("M POSITIVE CONTROL the pre-checked finder catches each spelling and passes a controlled box", prechecked(`<input type="checkbox" defaultChecked />`) && prechecked(`<input checked={true} />`) && prechecked(`<input type="checkbox" checked />`) && prechecked(`<input checked onChange={f} />`) && !prechecked(`<input type="checkbox" checked={acks[g.group] === true} />`) && !prechecked(`onChange={(e) => set({ a: e.target.checked })}`))
+  check("M2 the required boxes start from an empty choice map and are controlled by it; the marketing box starts false",
+    /useState<Record<string, boolean>>\(\{\}\)/.test(form) && /checked=\{acks\[g\.group\] === true\}/.test(form) && /\[mktGiven, setMktGiven\] = useState\(false\)/.test(form))
+  check("M3 the button stays disabled until EVERY planned group has its documents and its box checked",
+    /const tosAccepted = legalGroups\.length > 0 && legalGroups\.every\(\(g\) => g\.documents\.length > 0 && acks\[g\.group\] === true\)/.test(form) && /disabled=\{isPending \|\| !tosAccepted\}/.test(form))
+  check("M4 marketing is never inside the acknowledgments: they are built only from the planned groups, and the optional box is recorded separately after the acceptance",
+    /acknowledgments: Object\.fromEntries\(legal\.groups\.map\(\(g\) => \[g\.group, acks\[g\.group\] === true\]\)\)/.test(form) && form.search(/if \(!tosRecorded\.ok\)/) < form.search(/capturePlatformProspectAction\(/) && form.search(/capturePlatformProspectAction\(/) < form.search(/signupBrokerageAction\(\{/) && /data-marketing-consent="optional"/.test(form))
+  check("M5 the subscription box shows the renewal sentence from the catalog's own numbers, and the form never imports the server rules module",
+    /subscriptionRenewalTerms\(\{ tier: \{ \.\.\.selectedTier, customPriced: selectedTier\.customPriced \|\| customPricing \}, activation, billingCycle, trialDays: SELF_SERVE_TRIAL_DAYS \}\)/.test(form) && /data-renewal-terms="shown"/.test(form) && !/@\/lib\/legal\/subscription-agreement/.test(form))
+  const pageSrc = blankComments(raw("app/get-started/page.tsx"))
+  check("M6 the sign-up page plans the boxes on the server and hands the form plain data and the marketing wording", /planSignupClickwrap\(state\)/.test(pageSrc) && /legal=\{legal\} marketing=\{marketing\}/.test(pageSrc))
+  const legalPage = blankComments(raw("app/legal/page.tsx"))
+  check("M7 the legal page renders one document by its exact key AND version, holds unapproved versions back where binding is required, names who is responsible, and keeps the copyright notice",
+    /d\.key === asked && d\.versionLabel === askedVersion/.test(legalPage) && /d\.binding \|\| !state\?\.bindingRequired/.test(legalPage) && /resolvePrivacyController\(/.test(legalPage) && /platformRightsNotice\(\{ holder: name/.test(legalPage) && /id="copyright"/.test(legalPage))
+  if (typeof tiers.subscriptionRenewalTerms === "function") {
+    const t = tiers.publicTierFromRow(tierRow)
+    const paidAnnual = tiers.subscriptionRenewalTerms({ tier: t, activation: "paid", billingCycle: "annual", trialDays: 14 })
+    const custom = tiers.subscriptionRenewalTerms({ tier: { ...t, customPriced: true }, activation: "trial", billingCycle: "monthly", trialDays: 14 })
+    const unpriced = tiers.subscriptionRenewalTerms({ tier: { ...t, monthlyCents: 0, annualCents: 0 }, activation: "paid", billingCycle: "monthly", trialDays: 14 })
+    check("M8 the renewal sentence states price, cadence, automatic renewal until canceled, the setup fee and how to cancel — from the tier row's numbers",
+      /renews automatically each month at \$199 a month/.test(shown) && /\$1,990 a year/.test(shown) && /one-time \$500 setup fee/.test(shown) && /cancel online at any time from the Billing page/.test(shown)
+      && /renews automatically each year at \$1,990 a year until you cancel/.test(paidAnnual) && /priced by a person/.test(custom) && /nothing can be charged/.test(unpriced))
+  }
+
+  // ═══ §N A PERSON, NEVER AN AI ══════════════════════════════════════════════════════════════════════════════════════════
+  section("N — no AI tool, voice, agent or API route can accept or sign for a person")
+  const AI_ROOTS = ["lib/ai", "lib/agents", "lib/assistant", "lib/agentic-os", "lib/managers", "lib/live-agent", "lib/voice", "lib/ai-isa", "app/api"].filter(has)
+  const aiFiles = [...AI_ROOTS.flatMap((r) => walk(r, /\.(ts|tsx)$/)), ...["lib/kernel/ai-tools.ts", "lib/platform/prospect-agent-tools.ts"].filter(has)]
+  const reach = aiFiles.map((f) => [f, namesAcceptance(stripComments(raw(f)))] as const).filter(([, n]) => n.length > 0)
+  check(`N1 none of ${aiFiles.length} AI, voice, agent and API files names an acceptance door or the person-submission marker`, aiFiles.length > 0 && reach.length === 0, reach)
+  const markerFiles = appCode.filter((f) => /["'`]person_browser_clickwrap["'`]/.test(stripComments(raw(f))))
+  check(`N2 the person-submission marker is spelled in exactly two places: the rules module and the person's own sign-up form (${markerFiles.join(", ")})`,
+    markerFiles.length === 2 && markerFiles.includes("lib/legal/subscription-agreement.ts") && markerFiles.includes("app/get-started/trial-funnel-form.tsx"))
+  check("N POSITIVE CONTROL a planted tool calling the acceptance door is caught; the same words in a comment are not", namesAcceptance(stripComments(`export const tool = async () => recordTosAcceptanceAction({ email })\n`)).length === 1 && namesAcceptance(stripComments(`// never call recordTosAcceptanceAction from a tool\nexport const x = 1\n`)).length === 0)
 }
 
 main().catch((e) => { console.error(e); console.log(`\n${passed} passed, ${failed + 1} failed`); console.log("WAVE159_L_FAIL"); process.exit(1) })

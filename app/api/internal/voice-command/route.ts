@@ -561,32 +561,22 @@ export async function POST(req: NextRequest) {
       if (!brokerageId) {
         spokenResponse = "I can't read your closings without a brokerage on your profile."
       } else {
-        // The scan reads the tenant; what is SPOKEN is the speaker's reach (speakerListScope above): a tenant-wide seat hears
-        // every deal, an office broker or a team lead the deals any side of which is an agent they oversee, an agent their own.
+        // What is scanned AND spoken is the speaker's reach (speakerListScope above): a tenant-wide seat hears every deal, an
+        // office broker or a team lead the deals any side of which is an agent they oversee, an agent their own. The reach is
+        // passed INTO the scan (lib/kernel/voice-delegation.ts voiceClosingsAtRisk agentIds), so a deal outside it is never read.
         const scope = await speakerListScope()
         if (!scope || scope.kind === "none" || scope.kind === "lead_desk") {
           spokenResponse = scope ? "Closing risk is for the agents and brokers on the deals — your seat doesn't oversee any." : "I couldn't confirm which deals you oversee just now — try again in a moment."
         } else {
-          const { voiceClosingsAtRisk, composeClosingsAtRiskSpoken } = await import("@/lib/kernel/voice-delegation")
-          const r = await voiceClosingsAtRisk({ brokerageId }, service)
-          let deals = r.deals
-          let readable = true
-          if (scope.kind !== "tenant" && deals.length > 0) {
-            const { data: sides, error: sidesErr } = await service.from("transactions").select("id, agent_id, buyer_agent_id, seller_agent_id")
-              .eq("brokerage_id", brokerageId).in("id", deals.map((d) => d.transactionId))
-            if (sidesErr) readable = false
-            const mine = new Set(scope.agentIds)
-            const keep = new Set(((sides ?? []) as Array<{ id: string; agent_id: string | null; buyer_agent_id: string | null; seller_agent_id: string | null }>)
-              .filter((t) => [t.agent_id, t.buyer_agent_id, t.seller_agent_id].some((a) => !!a && mine.has(a))).map((t) => t.id))
-            deals = deals.filter((d) => keep.has(d.transactionId))
-          }
-          if (!readable) {
-            spokenResponse = "I couldn't confirm which deals are yours just now — try again in a moment."
-          } else {
-            spokenResponse = scope.kind === "tenant" ? r.spoken : composeClosingsAtRiskSpoken(deals, 0)
-            data = { deals, scanned: scope.kind === "tenant" ? r.scanned : deals.length, skippedNoChain: scope.kind === "tenant" ? r.skippedNoChain : 0 }
-            action = r.ok ? "closings_at_risk_scanned" : null
-          }
+          const { voiceClosingsAtRisk } = await import("@/lib/kernel/voice-delegation")
+          const r = await voiceClosingsAtRisk({
+            brokerageId,
+            agentIds: scope.kind === "tenant" ? null : scope.agentIds,
+            dealIds: scope.kind === "tenant" ? null : scope.assigned?.dealIds ?? [],
+          }, service)
+          spokenResponse = r.spoken
+          data = { deals: r.deals, scanned: r.scanned, skippedNoChain: r.skippedNoChain }
+          action = r.ok ? "closings_at_risk_scanned" : null
         }
       }
     } else if (intent === "send_equity_report") {

@@ -160,8 +160,12 @@ const C1 = u("c", 20), C_OTHER = u("c", 21), L1 = u("c", 22), DOC1 = u("c", 23)
 // §H round 2: uploaded documents on TX1 (by the coordinator, by the deal's client, by the assigned vendor); a deal with an agent
 // on every side (TX3, seller side U_SELL) and its open closing-concierge action.
 const CD_TC = u("c", 40), CD_CONTACT = u("c", 41), CD_VENDOR = u("c", 42), U_SELL = u("a", 16), AG_SELL = u("e", 16), TX3 = u("d", 4), PA1 = u("c", 43)
+/** WAVE 159 resume (OC-5): the coordinator's transaction_coordinators row — the deals assigned to it are the ones U_TC works. */
 /** The team fixture the counted team-scope seam answers from: who LEADS which agents' team. */
 const LEADS: Record<string, string[]> = { [U_LEAD]: [AG_A], [U_LEAD2]: [AG_B] }
+/** WAVE 159 RESUME (OC-5): the coordinator's transaction_coordinators row (its id is not a users.id), and a deal of the same tenant
+ *  and the same agent that is NOT assigned to it (added only inside §A's negative, so no other section's deal counts move). */
+const TCR1 = u("f", 30), TX_UNASSIGNED = u("d", 5)
 
 function world(): MemClient {
   const w = memSupabase({
@@ -213,8 +217,14 @@ function world(): MemClient {
       { id: CD_VENDOR, brokerage_id: B1, transaction_id: TX1, contact_id: null, uploaded_by: U_VENDOR, document_name: "Lender copy.pdf", ai_metadata: {} },
     ],
     transaction_pending_actions: [{ id: PA1, brokerage_id: B1, transaction_id: TX3, agent_id: AG_A, action_type: "follow_up", headline: "Appraisal not scheduled", detail: "fixture", suggested_recipient: "lender", due_date: null, status: "open" }],
-    transaction_coordinators: [], user_role_assignments: [], transaction_assignments: [], transaction_lenders: [], transaction_inspections: [],
+    // WAVE 159 RESUME (lane 159A0, owner ruling OC-5): a coordinator works only the deals ASSIGNED to it. U_TC's coordinator row
+    // is named on TX1 (transactions.coordinator_id, set below) and on TX2 and TX3 by assignment rows; TX_NOAGENT is NOT assigned to
+    // it, nor is the deal §A adds for its negative (TX_UNASSIGNED).
+    transaction_coordinators: [{ id: TCR1, brokerage_id: B1, user_id: U_TC, display_name: "Coordinator", is_active: true }], user_role_assignments: [],
+    transaction_assignments: [{ id: u("9", 30), brokerage_id: B1, transaction_id: TX3, coordinator_id: TCR1 }, { id: u("9", 31), brokerage_id: B1, transaction_id: TX2, coordinator_id: TCR1 }],
+    transaction_lenders: [], transaction_inspections: [],
   }, { uuidIds: true })
+  w.tables.transactions.find((t) => t.id === TX1)!.coordinator_id = TCR1
   // TX3 — an agent on every side; U_SELL is its seller-side agent.
   w.tables.users.push({ id: U_SELL, brokerage_id: B1, user_type: "agent" })
   w.tables.agents.push({ id: AG_SELL, user_id: U_SELL, brokerage_id: B1 })
@@ -363,8 +373,16 @@ async function sectionA() {
   if (typeof rg.decideDealDesk !== "function") { check("decideDealDesk is exported by lib/transactions/role-guard.ts", false, Object.keys(rg)); return }
   const ask = async (userId: string, role: string | null, transactionId = TX1, brokerageId = B1): Promise<any> => { as(userId); return quiet<any>(() => rg.decideDealDesk({ userId, role: role as any, brokerageId, transactionId })) }
   let d: any = await ask(U_BROKER, "broker"); check("brokerage tier: a broker works any deal of the tenant", d.allowed === true && d.tier === "brokerage", d)
-  d = await ask(U_TC, "tc"); check("brokerage tier: the coordinator (tc) works any deal of the tenant", d.allowed === true && d.tier === "brokerage", d)
-  d = await ask(U_TC, "transaction_coordinator"); check("…and its legacy spelling is the same seat", d.allowed === true && d.tier === "brokerage", d)
+  // OWNER RULING OC-5 (wave 159 resume, lane 159A0, 2026-12-07) REPLACES "brokerage tier: the coordinator (tc) works any deal of
+  // the tenant": a named coordinator works the deals explicitly ASSIGNED to it, no adjacent deal (ADDENDUM §E; G159-02 "TC off deal").
+  d = await ask(U_TC, "tc"); check("assigned: the coordinator (tc) works the deal ASSIGNED to it (transactions.coordinator_id → its coordinator row)", d.allowed === true && d.via === "assigned", d)
+  d = await ask(U_TC, "transaction_coordinator"); check("…and its legacy spelling is the same seat", d.allowed === true && d.via === "assigned", d)
+  d = await ask(U_TC, "tc", TX3); check("assigned: …and the deal a transaction_assignments row gives it", d.allowed === true && d.via === "assigned", d)
+  d = await ask(U_TC, "tc", TX2); check("assigned: …and a second deal an assignment row gives it", d.allowed === true && d.via === "assigned", d)
+  as(U_TC).tables.transactions.push({ id: TX_UNASSIGNED, brokerage_id: B1, agent_id: AG_A, buyer_agent_id: null, seller_agent_id: null, status: "under_contract" })
+  d = await quiet<any>(() => rg.decideDealDesk({ userId: U_TC, role: "tc", brokerageId: B1, transactionId: TX_UNASSIGNED }))
+  check("NEG (OC-5) the coordinator is refused a deal of the SAME tenant and the same agent that is not assigned to it (not_assigned)", d.allowed === false && d.code === "not_assigned", d)
+  d = await ask(U_TC, "tc", TX_NOAGENT); check("NEG (OC-5) …and a deal with no agent that is not assigned to it", d.allowed === false && d.code === "not_assigned", d)
   d = await ask(U_CO, "compliance_officer"); check("brokerage tier: the compliance officer", d.allowed === true && d.tier === "brokerage", d)
   d = await ask(U_AGENT, "agent"); check("deal tier: the listing-side agent of the deal (agents.id through agents.user_id)", d.allowed === true && d.via === "own_deal", d)
   d = await ask(U_BUYSIDE, "agent"); check("deal tier: the buyer-side agent of the same deal", d.allowed === true && d.via === "own_deal", d)
@@ -442,6 +460,19 @@ async function sectionB() {
   check("completeRepairAction NEG a repair that is not this deal's: refused, the real repair untouched", refused(x) && T(m, "transaction_repair_negotiations").find((r) => r.id === R1)?.status === "requested", x)
   m = as(U_TC); x = await drive(() => tm.completeRepairAction(paramsFor(B1)))
   check("completeRepairAction POS the coordinator completes this deal's repair — the row is updated on the service client, pinned to deal and tenant", (x.r as any)?.success === true && T(m, "transaction_repair_negotiations").find((r) => r.id === R1)?.status === "completed", x)
+  // WAVE 159 resume (OC-5): the SAME coordinator with the deal's assignment removed — the coordinator seat is not tenant-wide.
+  {
+    const unassigned: string[] = []
+    for (const door of deskDoors) {
+      // Unassign through BOTH stores a coordinator can be named in: the assignment rows and the deal's own coordinator_id
+      // (this world names TX1 by coordinator_id — removing only the assignment rows would leave the coordinator assigned).
+      const mm = as(U_TC); mm.tables.transaction_assignments = mm.tables.transaction_assignments.filter((r) => r.transaction_id !== TX1)
+      const named = mm.tables.transactions.find((t) => t.id === TX1); if (named) named.coordinator_id = null
+      const xx = await drive(() => tm[door](paramsFor(B1)))
+      if (!refused(xx) || mm.writes.length !== 0 || seamCalls() !== 0 || !/not assigned to you/.test(String((xx.r as any)?.error ?? ""))) unassigned.push(`${door}: ${refused(xx) ? "refused" : "NOT refused"}, ${mm.writes.length} write(s), ${seamCalls()} seam call(s)`)
+    }
+    check(`NEG (OC-5) the coordinator NOT assigned to this deal is refused on each of the ${deskDoors.length} desk doors — "not assigned to you", 0 writes, 0 seam calls (the positives above drive the ASSIGNED coordinator)`, deskDoors.length > 0 && unassigned.length === 0, unassigned)
+  }
   m = as(U_BROKER); x = await drive(() => tm.markAppraisalCompleteAction(paramsFor(B1)))
   check("markAppraisalCompleteAction POS a broker: the appraisal value lands on the deal's own row (it was a zero-row update under row security for a non-agent seat)", (x.r as any)?.success === true && T(m, "transactions").find((r) => r.id === TX1)?.appraisal_value === 410000, { x, row: T(m, "transactions").find((r) => r.id === TX1) })
 }

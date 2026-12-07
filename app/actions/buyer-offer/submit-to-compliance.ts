@@ -37,6 +37,7 @@ import { createHash }           from "node:crypto"
 import { createServiceClient } from "@/lib/supabase/service"
 import { requireCallerTenant }  from "@/lib/auth/require-caller"
 import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
+import { toCanonicalRole } from "@/lib/security/types"
 import { isValidUUID }          from "@/lib/validations"
 import { OFFER_EVENT }          from "@/lib/buyer-offer/offer-lifecycle"
 import { emitCompliancePassed } from "@/lib/buyer-offer/compliance-gate"
@@ -149,8 +150,17 @@ export async function submitOfferToCompliance(
   // WAVE 159 (lane A2): a member of the offer's brokerage is not reach over THIS offer — any seat of the tenant (another agent,
   // a vendor seat) could submit it and open a transaction. A signed-in caller must be the offer's own agent, inside the ONE
   // oversight rule over that agent (lib/auth/agent-work-oversight.ts — office-aware for a broker, team-bound for a team lead),
-  // or a transaction coordinator (who works every deal of the tenant, as on the deal desk). Asked before any further read or write.
-  if (caller.ok && String(caller.userType ?? "") !== "tc") {
+  // or a transaction coordinator on a record ASSIGNED to them. Asked before any further read or write.
+  // OC-5 (owner, wave 159 resume — REVERSED: a coordinator used to skip this gate and submit ANY offer of the tenant): the offer
+  // has no deal yet, so a coordinator is admitted only when the offer's buyer (contacts.tc_user_id) or its listing is explicitly
+  // assigned to them — the ONE assignment resolver decides (lib/auth/agent-work-oversight.ts). Fail closed.
+  if (caller.ok && toCanonicalRole(String(caller.userType ?? "")) === "tc") {
+    const { resolveAssignedWork, assignedWorkIncludes } = await import("@/lib/auth/agent-work-oversight")
+    const mine = await resolveAssignedWork(supabase, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType })
+    if (!mine.ok) return { success: false, error: mine.error }
+    const onMine = assignedWorkIncludes(mine.scope, { kind: "contact", id: (offer.contact_id as string | null) ?? null }) || assignedWorkIncludes(mine.scope, { kind: "listing", id: (offer.listing_id as string | null) ?? null })
+    if (!onMine) return { success: false, error: "This offer is not assigned to you — a coordinator works only the records assigned to them." }
+  } else if (caller.ok) {
     const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
     const reach = await assertOverseesAgentWork(supabase, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType }, { agentId: (offer.agent_id as string | null) ?? null }, "offer")
     if (!reach.ok) return { success: false, error: reach.error }

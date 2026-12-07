@@ -5,12 +5,8 @@
 // No direct DB access. No any. Delegates entirely to kernel functions.
 
 import { createClient } from "@/lib/supabase/server"
-import {
-  createOnboardingStepForBrokerage,
-  updateOnboardingStepForBrokerage,
-  deleteOnboardingStepForBrokerage,
-} from "@/lib/kernel"
-import type { OnboardingStepRow } from "@/lib/kernel"
+import { createOnboardingStepForBrokerage, updateOnboardingStepForBrokerage, deleteOnboardingStepForBrokerage } from "@/lib/kernel/agent-onboarding"
+import type { OnboardingStepRow } from "@/lib/kernel/agent-onboarding"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 
 // Onboarding steps are brokerage-wide templates — only admins/brokers

@@ -125,6 +125,11 @@ export type SellerIntakeSpeaker = "seller" | "agent" | "staff" | "ai_isa"
 export type SellerIntakeQuestionKey =
   | "upgrades" | "roof_year" | "hvac_year" | "repairs_needed" | "preferred_timing" | "sale_goals"
   | "next_home_secured" | "home_strengths" | "biggest_worry" | "access_hoa" | "delivery_preference"
+  // WAVE 159 (lane 159D — directive: "ask the seller about upgrades and when they were made, receipts, roof/HVAC/windows, unusual
+  // features, concerns, timeline, next home, buyer constraints, best story of the home, objections and preferred viewing format").
+  // Measured at a695bfb14: windows, unusual features, buyer constraints, the home's story, likely objections and the viewing format
+  // were never asked by any door. Same store, same provenance, same correction path — six more optional questions.
+  | "windows_year" | "unusual_features" | "buyer_constraints" | "home_story" | "likely_objections" | "showing_preference"
 
 export interface SellerIntakeQuestion {
   key: SellerIntakeQuestionKey
@@ -149,12 +154,18 @@ export const SELLER_INTAKE_QUESTIONS: readonly SellerIntakeQuestion[] = Object.f
   { key: "upgrades", kind: "upgrades", ask: "What have you updated or improved while you've owned the home? Roughly when, roughly what it cost, and any receipts or photos you have.", why: "Your updates are described in your market analysis and your plan in your own words. We never put a dollar value on them unless an appraiser supports it." },
   { key: "roof_year", kind: "year", ask: "About what year was the roof put on?", why: "Buyers' inspectors look at the roof first. Knowing its age lets us plan for their questions before they come up." },
   { key: "hvac_year", kind: "year", ask: "About what year were the heating and air-conditioning systems installed?", why: "Like the roof, it shapes what we suggest you do, or don't need to do, before listing." },
+  { key: "windows_year", kind: "year", ask: "About what year were the windows last replaced?", why: "Windows are one of the first things buyers ask about after the roof and the heating and air." },
+  { key: "unusual_features", kind: "text", ask: "Is there anything about the home a buyer wouldn't expect — a feature, a room, the lot, something you added?", why: "What makes your home different is what we build the marketing around." },
+  { key: "home_story", kind: "text", ask: "What's the best story about living in this home?", why: "A true story told in your words sells a home better than any adjective. We only use it if you say so." },
   { key: "repairs_needed", kind: "text", ask: "Is there anything you know still needs fixing?", why: "So we can talk through fix-or-disclose with you, and nothing surprises you later." },
   { key: "preferred_timing", kind: "choice", choices: STANDARD_TIMELINES, ask: "When would you ideally like to move?", why: "Your timing sets the pace of the plan." },
   { key: "sale_goals", kind: "text", ask: "What would make this sale a success for you?", why: "Your plan is built around what matters to you. Share only what you're comfortable sharing." },
   { key: "next_home_secured", kind: "choice", choices: NEXT_HOME_CHOICES, ask: "Do you already have your next home lined up?", why: "It changes how we schedule the sale. 'Prefer not to say' is a fine answer." },
   { key: "home_strengths", kind: "text", ask: "What do you love most about the home?", why: "Owners notice what buyers miss. We lead with it." },
   { key: "biggest_worry", kind: "text", ask: "What's your biggest worry about selling?", why: "We answer it directly, before and at our meeting." },
+  { key: "likely_objections", kind: "text", ask: "What do you think a buyer might hesitate over?", why: "We plan the answer before a buyer raises it, so it never becomes a reason to walk away." },
+  { key: "buyer_constraints", kind: "text", ask: "Anything a buyer would need to work around — a closing date, staying on after closing, items that stay or go?", why: "Terms that suit you go into the plan from the start, not at the last minute." },
+  { key: "showing_preference", kind: "text", ask: "How would you prefer buyers see the home — private showings, open houses, a video walk-through first, or a mix?", why: "Your plan is built around how you want to live while the home is for sale." },
   { key: "access_hoa", kind: "text", ask: "Anything we should know about getting in, pets, or a homeowners' association?", why: "So showings and paperwork go smoothly." },
   { key: "delivery_preference", kind: "delivery", ask: "How would you like to receive things from us — short videos, printed pages, or both — and by which channel?", why: "We send what's useful to you, the way you prefer." },
 ])
@@ -214,7 +225,7 @@ export function validateSellerIntakeAnswers(raw: unknown, opts: { now?: Date } =
       out.upgrades = list
       continue
     }
-    if (key === "roof_year" || key === "hvac_year") {
+    if (key === "roof_year" || key === "hvac_year" || key === "windows_year") {
       if (v === "not_sure") { out[key] = "not_sure"; continue }
       const y = typeof v === "number" ? v : typeof v === "string" ? Number(v.trim()) : NaN
       if (Number.isInteger(y) && y >= 1900 && y <= thisYear) out[key] = y
@@ -504,7 +515,7 @@ export function sellerStatedFactLines(facts: Pick<SellerIntakeFacts, "answers" |
   for (const u of facts.upgrades) {
     lines.push(`Seller-stated update (${u.source ?? "the seller"}): ${u.description}${u.completedOn ? ` — ${u.completedOn}` : ""}. Not independently verified; no dollar value is assigned to it.`)
   }
-  for (const [k, label] of [["roof_year", "Roof installed"], ["hvac_year", "Heating/air installed"]] as const) {
+  for (const [k, label] of [["roof_year", "Roof installed"], ["hvac_year", "Heating/air installed"], ["windows_year", "Windows replaced"]] as const) {
     const s = a[k]
     if (s) lines.push(`Seller-stated (${describeAnswerSource(s)}): ${label} ${s.value === "not_sure" ? "— year not known" : `about ${s.value}`}.`)
   }
@@ -560,13 +571,96 @@ export function sellerChapterFacts(facts: Pick<SellerIntakeFacts, "answers" | "u
   strengths: string | null; worry: string | null; goal: string | null; timing: string | null; nextHome: string | null
   /** Seller-stated upgrades; [] ONLY when they told us they made none; null when they have not answered. */
   upgrades: string[] | null; prefersPrint: boolean
+  /** WAVE 159 (159D): the home's story, what a buyer would not expect, what may give a buyer pause, terms to work around, how the seller wants buyers to see it. */
+  story: string | null; features: string | null; objections: string | null; constraints: string | null; showing: string | null
 } {
   const a = facts.answers ?? {}
   const t = (k: SellerIntakeQuestionKey) => (typeof a[k]?.value === "string" ? String(a[k]!.value) : null)
   const d = a.delivery_preference?.value as IntakeDelivery | undefined
   return {
+    story: t("home_story"), features: t("unusual_features"), objections: t("likely_objections"), constraints: t("buyer_constraints"), showing: t("showing_preference"),
     strengths: t("home_strengths"), worry: t("biggest_worry"), goal: t("sale_goals"),
     timing: t("preferred_timing"), nextHome: t("next_home_secured"),
     upgrades: facts.upgradesBasis === "not_answered" ? null : facts.upgrades.map((u) => u.description), prefersPrint: d?.format === "print",
   }
+}
+
+// ── WAVE 159 (lane 159D) — THE CREATIVITY GATE: "creative quality is a business gate, not word count" ──────────────────────────
+// Directive: "The arbiter must refuse generic filler: at least three verifiably different, consequential seller-specific insights
+// and their implications … If facts are insufficient, create a high-value shorter packet plus a request for missing information;
+// never disguise missing facts with generic copy." Measured at a695bfb14: the seller's seven-part series was planned and sent the
+// same seven parts whether the seller had told us ten things or nothing — the printed booklet had a personalisation threshold
+// (meeting-kit evaluatePersonalisation) and the digital series had none.
+//
+// PURE. An INSIGHT is one dimension of THIS seller's situation (each dimension counted once — "verifiably different"), resting on
+// a recorded answer with its provenance or a named market source ("with evidence"), carrying what it changes in the plan
+// ("consequential"). An answer that says nothing ("n/a", "none", "not sure", one letter) is not an insight. A model never decides
+// this — the dimensions are fixed and the evidence is the stored provenance. Caller: section-drip materializePresentationSections.
+
+/** The minimum number of distinct, evidenced insights before the full series may go (directive: "at least three"). */
+export const PRESELL_INSIGHT_THRESHOLD = 3
+export type SellerInsightKind = "documented_updates" | "systems_age" | "timing_and_next_home" | "worry_or_objection" | "distinct_strengths" | "buyer_terms" | "showing_plan" | "market_mechanism"
+export interface SellerInsight { kind: SellerInsightKind; fact: string; evidence: string; implication: string }
+export interface SellerInsightVerdict {
+  verdict: "full" | "shorter"
+  insights: SellerInsight[]
+  /** The questions whose answers would add a dimension — the missing-information request (plain English, never a key). */
+  missing: string[]
+  rule: string
+}
+/** Market facts a caller already read (counts, dates, days on market — never a price) and their named source. */
+export interface SellerInsightMarket { comparableCount: number; medianDaysOnMarket: number | null; source: string | null }
+
+const FILLER_ANSWER = /^\s*(n\/?a|na|none|no|nothing|not sure|unsure|idk|don'?t know|-+|\.+|\?+|tbd|ok|yes)\s*\.?\s*$/i
+const saidText = (a: StoredAnswer | undefined): string | null => {
+  if (!a) return null
+  if (typeof a.value === "string") { const v = a.value.trim(); return v.length >= 3 && !FILLER_ANSWER.test(v) ? v : null }
+  return null
+}
+
+export function arbitrateSellerInsights(facts: Pick<SellerIntakeFacts, "answers" | "upgrades" | "upgradesBasis">, opts: { market?: SellerInsightMarket | null; now?: Date } = {}): SellerInsightVerdict {
+  const a = facts.answers ?? {}
+  const out: SellerInsight[] = []
+  const seen = new Set<string>()
+  const push = (i: SellerInsight) => { const k = i.fact.toLowerCase().replace(/\s+/g, " ").trim(); if (seen.has(k)) return; seen.add(k); out.push(i) }
+  const first = (...ks: SellerIntakeQuestionKey[]): { text: string; answer: StoredAnswer } | null => {
+    for (const k of ks) { const t = saidText(a[k]); if (t) return { text: t, answer: a[k]! } }
+    return null
+  }
+  if (facts.upgradesBasis === "seller_upgrades" && facts.upgrades.length) {
+    const dated = facts.upgrades.filter((u) => u.completedOn)
+    push({ kind: "documented_updates", fact: facts.upgrades.slice(0, 3).map((u) => `${u.description}${u.completedOn ? ` (${u.completedOn})` : ""}`).join("; "), evidence: facts.upgrades[0].source ?? "the seller", implication: dated.length ? "The marketing leads with this work, shown with its paperwork, and the comparison adjusts for it." : "The marketing names this work; dates and receipts would let buyers see it instead of taking it on trust." })
+  }
+  const year = (opts.now ?? new Date()).getUTCFullYear()
+  const systems = (["roof_year", "hvac_year", "windows_year"] as const).filter((k) => typeof a[k]?.value === "number")
+  if (systems.length) {
+    const words: Record<string, string> = { roof_year: "roof", hvac_year: "heating and air", windows_year: "windows" }
+    push({ kind: "systems_age", fact: systems.map((k) => `${words[k]} about ${year - Number(a[k]!.value)} years old`).join(", "), evidence: describeAnswerSource(a[systems[0]]!), implication: "It decides what a buyer's inspector looks at first, and whether a pre-listing inspection or a service receipt is worth it for you." })
+  }
+  // The two CHOICE answers are read as their choice (a "yes" is an answer here, never filler); "prefer not to say" adds nothing.
+  const NEXT_HOME_WORDS: Record<string, string> = { yes: "next home already lined up", not_yet: "next home not lined up yet", not_moving_into_another_home: "not moving into another home" }
+  const tl = typeof a.preferred_timing?.value === "string" ? `wants to move in ${String(a.preferred_timing.value).replace(/_/g, " ")}` : null
+  const nh = typeof a.next_home_secured?.value === "string" ? NEXT_HOME_WORDS[String(a.next_home_secured.value)] ?? null : null
+  if (tl || nh) push({ kind: "timing_and_next_home", fact: [tl, nh].filter(Boolean).join("; "), evidence: describeAnswerSource((tl ? a.preferred_timing : a.next_home_secured)!), implication: "It sets the launch date, the closing window and whether to ask for time to stay on after closing." })
+  const worry = first("biggest_worry", "likely_objections")
+  if (worry) push({ kind: "worry_or_objection", fact: worry.text, evidence: describeAnswerSource(worry.answer), implication: "We answer it in the plan before a buyer or the process raises it." })
+  const strength = first("home_story", "unusual_features", "home_strengths")
+  if (strength) push({ kind: "distinct_strengths", fact: strength.text, evidence: describeAnswerSource(strength.answer), implication: "The photos, the video walk-through and the first line of the listing are built around it." })
+  const terms = first("buyer_constraints")
+  if (terms) push({ kind: "buyer_terms", fact: terms.text, evidence: describeAnswerSource(terms.answer), implication: "These terms go into the offer instructions from day one, so no buyer is surprised at the end." })
+  const showing = first("showing_preference")
+  if (showing) push({ kind: "showing_plan", fact: showing.text, evidence: describeAnswerSource(showing.answer), implication: "The showing schedule is built around how you want to live while the home is for sale." })
+  const m = opts.market
+  if (m && m.comparableCount >= 3 && m.source) push({ kind: "market_mechanism", fact: `${m.comparableCount} comparable sales near you${m.medianDaysOnMarket !== null ? `, typically ${m.medianDaysOnMarket} days on the market` : ""}`, evidence: m.source, implication: "It sets how fast buyers decide here, which shapes the launch week and how we read the first offers." })
+  const kinds = new Set(out.map((i) => i.kind))
+  const ask = (k: SellerIntakeQuestionKey) => SELLER_INTAKE_QUESTIONS.find((q) => q.key === k)?.ask ?? "one more question"
+  const missing: string[] = []
+  if (!kinds.has("documented_updates")) missing.push(ask("upgrades"))
+  if (!kinds.has("systems_age")) missing.push(ask("roof_year"))
+  if (!kinds.has("timing_and_next_home")) missing.push(ask("preferred_timing"))
+  if (!kinds.has("worry_or_objection")) missing.push(ask("biggest_worry"))
+  if (!kinds.has("distinct_strengths")) missing.push(ask("home_story"))
+  if (!kinds.has("market_mechanism")) missing.push("At least three recent comparable sales from a named source (the agent's market analysis)")
+  const full = kinds.size >= PRESELL_INSIGHT_THRESHOLD
+  return { verdict: full ? "full" : "shorter", insights: out, missing: full ? [] : missing, rule: `at least ${PRESELL_INSIGHT_THRESHOLD} different seller-specific insights, each resting on a recorded answer or a named market source (have ${kinds.size})` }
 }

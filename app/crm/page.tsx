@@ -114,7 +114,8 @@ import { announceCrmSync, type CrmSyncOutcome } from "./crm-sync-notice"
 import { cn } from "@/lib/utils"
 import { FormWizard } from "@/app/components/form-wizard/FormWizard"
 
-import { isLifetimeCustomerType } from "@/lib/contact-types"
+// WAVE 159 (lane 159T): the ONE contact-type reader — tabs, filter, badge and add form all use the four types.
+import { classifyContactType, contactTypeLabel, CONTACT_TYPE_LABELS, type ContactTypeChoice } from "@/lib/contact-types"
 
 // Imported from the defining modules (wave 146, proxy-graph budget) — this page mounts ten panels.
 // TOMBSTONE (orphan doctrine §1, 2026-10-29): app/crm/components/os/index.tsx (the barrel) is DELETED — once this
@@ -232,11 +233,11 @@ export default function CRMPage() {
   // Seed the type tab from ?contact_type= (or legacy ?type=) so deep-links from
   // elsewhere (e.g. the former /dashboard/buyers lane) land on the right tab of
   // the single chronological CRM rather than spawning a separate dashboard.
-  const [typeFilter, setTypeFilter] = useState<"all" | "buyer" | "seller" | "investor" | "lifetime_customer">(() => {
-    const p = (searchParams.get("contact_type") ?? searchParams.get("type") ?? "").toLowerCase()
-    if (p === "buyer" || p === "seller" || p === "investor" || p === "lifetime_customer") return p
-    if (p === "lifetime") return "lifetime_customer"
-    return "all"
+  // WAVE 159 (lane 159T): the tabs are the FOUR contact types. "investor" was a tab here and is a PERSONA
+  // (owner ruling 2026-08-31) — a legacy ?contact_type=investor deep-link lands on Buyers via the one mapper.
+  const [typeFilter, setTypeFilter] = useState<"all" | ContactTypeChoice>(() => {
+    const p = searchParams.get("contact_type") ?? searchParams.get("type") ?? ""
+    return classifyContactType(p).type ?? "all"
   })
   const [loading, setLoading] = useState(true)
   const [searchLoading, setSearchLoading] = useState(false)
@@ -993,7 +994,7 @@ export default function CRMPage() {
     // `investor` removed from this writer's options 2026-08-31 (owner: "investor
     // is a persona and not a contact type") — an investor is filed as a Buyer;
     // the persona lives on contact_persona (m589).
-    contact_type: "buyer" as "buyer" | "seller" | "both",
+    contact_type: "buyer" as ContactTypeChoice,
     status: "new",
   })
   const [addFormError, setAddFormError] = useState<string | null>(null)
@@ -3326,15 +3327,10 @@ export default function CRMPage() {
     typeFilter === "all"
       ? filtered
       : filtered.filter((c) => {
-          const t = (c.contact_type ?? "").toLowerCase()
-          const p = (c.contact_persona ?? "").toLowerCase()
-          if (typeFilter === "lifetime_customer") {
-            // WAS `t === "lifetime_customer" || t === LIFETIME_CUSTOMER_TYPE` — a tautology
-            // (the constant IS that string), so the second clause tested nothing. The intent was
-            // to match the legacy spellings too; isLifetimeCustomerType does that for real.
-            return isLifetimeCustomerType(t)
-          }
-          return t.includes(typeFilter) || p.includes(typeFilter)
+          // WAVE 159 (lane 159T): ONE mapper. The old `t.includes(typeFilter)` substring test made the Buyers
+          // tab and the Sellers tab both match "both" by accident and the persona column match a type; the
+          // mapper reads retired lifetime spellings and legacy persona-as-type values the same way every time.
+          return classifyContactType(c.contact_type).type === typeFilter
         })
 
   // Contact List View
@@ -3421,7 +3417,7 @@ export default function CRMPage() {
 
       {/* Contact type filter tabs */}
       <div className="flex items-center gap-1 border-b">
-        {(["all", "buyer", "seller", "investor", "lifetime_customer"] as const).map((t) => (
+        {(["all", "buyer", "seller", "both", "lifetime_customer"] as const).map((t) => (
           <button
             key={t}
             type="button"
@@ -3434,8 +3430,8 @@ export default function CRMPage() {
             )}
           >
             {t === "all" ? "All Contacts"
-              : t === "lifetime_customer" ? "Lifetime Customers"
-              : t.charAt(0).toUpperCase() + t.slice(1) + "s"}
+              : t === "both" ? "Buyers and Sellers"
+              : CONTACT_TYPE_LABELS[t] + "s"}
           </button>
         ))}
         {/* Contact fatigue — re-homed here from the retired /dashboard/buyers lane. Wave 88 (lane 88A):
@@ -3612,7 +3608,7 @@ export default function CRMPage() {
       {/* Empty state for active type filter when underlying list is non-empty */}
       {!loading && filtered.length > 0 && displayedContacts.length === 0 && (
         <div className="text-center py-8 text-sm text-muted-foreground">
-          No {typeFilter === "lifetime_customer" ? "lifetime customer" : typeFilter} contacts.{" "}
+          No {typeFilter === "all" ? "" : CONTACT_TYPE_LABELS[typeFilter].toLowerCase()} contacts.{" "}
           <button className="underline text-primary" onClick={() => setTypeFilter("all")}>
             Show all
           </button>
@@ -3720,7 +3716,7 @@ export default function CRMPage() {
                     </span>
                     {contact.contact_type && (
                       <Badge className={cn("text-[10px] px-1.5 py-0 h-[18px] leading-none", TYPE_COLORS[typeKey] ?? TYPE_COLORS.other)}>
-                        {contact.contact_type === "lifetime_customer" ? "Lifetime" : contact.contact_type}
+                        {contactTypeLabel(contact.contact_type)}
                       </Badge>
                     )}
                     {contact.status && (
@@ -3969,7 +3965,8 @@ export default function CRMPage() {
                   <SelectContent>
                     <SelectItem value="buyer">Buyer</SelectItem>
                     <SelectItem value="seller">Seller</SelectItem>
-                    <SelectItem value="both">Buyer &amp; Seller</SelectItem>
+                    <SelectItem value="both">Buyer and Seller</SelectItem>
+                    <SelectItem value="lifetime_customer">Lifetime Customer</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

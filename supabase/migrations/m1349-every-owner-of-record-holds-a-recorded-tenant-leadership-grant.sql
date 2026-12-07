@@ -1,3 +1,5 @@
+-- OWNER SQL PACKET — NOT APPLIED — Wave 159
+--
 -- m1349 — every owner of record holds a RECORDED tenant leadership grant.
 -- OWNER SQL PACKET · NOT APPLIED · owner-held (wave 159, lane 159A0 — owner ruling OC-1, ADDENDUM §E/§K).
 --

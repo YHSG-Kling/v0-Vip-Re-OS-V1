@@ -173,20 +173,16 @@ export async function initiateAIISAEngagement(
       return { success: false, reason: 'stop:parked_awaiting_distribution' }
     }
 
-    // ── THE TENANT'S AI ISA SWITCH (wave 159 resume, lane 159A0b — owner ruling OC-15: "the AI ISA is assigned ALL eligible
-    // leads unless the tenant turns it off; OFF means no new AI-ISA outbound"). This first touch — the speed-to-lead cron's
-    // and the ISA console's — never read the switch, so a tenant that turned its AI ISA OFF still had every new lead greeted.
-    // The planned touches already obey it (lib/ai-isa/lead-action-plan.ts leadAutoSendVerdict, advanceLeadActionPlans); this
-    // asks the SAME resolution at the brokerage tier (a lead has no agent — CLAUDE.md §5). OFF refuses before any model,
-    // compliance or provider call; an unreadable policy refuses too (CLAUDE.md §4 — "nobody checked" is not "on").
+    // ── AI ISA MASTER SWITCH (wave 159, lane 159T, OC-59) ───────────────────
+    // The tenant's EXISTING setting (ai_isa_settings.is_active), read through the one resolver. Default ON;
+    // OFF means no new AI-ISA outbound from this door — for the cron AND for a console force-send, because
+    // either one is the AI ISA speaking. Unreadable fails closed. Read BEFORE any draft, claim or dispatch.
+    // (Lane 159A0b had added the same check through resolveLeadSettingsResolution; merged onto this one door.)
     {
-      const { resolveLeadSettingsResolution } = await import('@/lib/ai-isa/lead-action-plan')
-      const isaSwitch = await resolveLeadSettingsResolution({ brokerageId: lead.brokerage_id as string })
-      if (isaSwitch.status === 'unreadable') {
-        return { success: false, reason: 'stop:isa_settings_unreadable', error: 'This brokerage’s AI ISA settings could not be read, so no AI ISA outreach was sent.' }
-      }
-      if (isaSwitch.settings.enabled === false) {
-        return { success: false, reason: 'stop:isa_disabled', error: 'The AI ISA is switched off for this brokerage, so it sends no new outreach.' }
+      const { readAiIsaSwitch } = await import('@/lib/ai-isa/resolve-isa-settings')
+      const isaSwitch = await readAiIsaSwitch({ brokerageId: lead.brokerage_id as string }, supabase)
+      if (!isaSwitch.on) {
+        return { success: false, reason: `stop:${isaSwitch.code}`, error: isaSwitch.reason }
       }
     }
 

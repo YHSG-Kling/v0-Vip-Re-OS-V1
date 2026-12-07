@@ -11,10 +11,7 @@ import { resolveTenantAdmin } from "@/lib/auth/resolve-user-role"
 // (resolveTenantAdmin) is unchanged and evaluates the IMPERSONATED identity —
 // the investigator inherits that seat's authority, never exceeds it.
 import { resolveActingContext, resolveWriteContext } from "@/lib/platform/acting-context"
-import {
-  getGlobalSettings,
-  type GlobalSettingsRow,
-} from "@/lib/kernel"
+import { getGlobalSettings as kernelGetGlobalSettings, type GlobalSettingsRow } from "@/lib/kernel/global-settings"
 
 export interface WidgetScope {
   owner_type: "brokerage" | "team" | "agent"
@@ -22,14 +19,65 @@ export interface WidgetScope {
   display_name: string
 }
 
-export async function fetchGlobalSettings(): Promise<GlobalSettingsRow> {
+// ─── THE BROKERAGE'S GLOBAL SETTINGS — ONE READ, TWO FAILURE CONTRACTS ──────────────────────────────────────────────────────
+// MERGED (orphan doctrine §1.1, CLAUDE.md §6, architectural law 2 "one canonical path"; wave 159, lane 159P).
+// app/actions/settings/get-global-settings.ts was a second door to this same read: resolveActingContext, then the kernel's
+// brokerage-scoped getGlobalSettings with the EFFECTIVE user id and the acting db (the kernel self-seeds the row on first
+// access). The file is deleted and its one export, getGlobalSettings, lives here with everything it carried:
+//   - its read-side act-as seam (resolveActingContext, never the write seam — a read_only grant may still look);
+//   - DEFAULT_GLOBAL_SETTINGS, word for word, returned when there is no session or the read fails, so the settings pages
+//     render read-only defaults instead of erroring;
+//   - its error log on a failed read.
+// The two exports differ ONLY in how they fail, and each has live callers that depend on it: fetchGlobalSettings throws the
+// seam's own error (app/components/settings/ChatWidgetScopeCard.tsx); getGlobalSettings never throws (the General and
+// Branding settings pages and NotificationChannelsCard). Both now run the one read below.
+// Parity: scripts/wave159-p-guard.ts §6 drives both doors through this file; scripts/ledger-receipts-visible-guard.ts drives
+// the seed receipt through both.
+
+// Default settings returned when the caller cannot load a real, brokerage-scoped
+// row (e.g. not signed in, or not an admin/broker). The settings pages that use
+// this render read-only defaults in that case rather than erroring.
+const DEFAULT_GLOBAL_SETTINGS = {
+  app_name: 'VIP Agents AI',
+  app_logo_url: null,
+  primary_color: '#2563eb',
+  secondary_color: '#1e40af',
+  font_family: 'Inter',
+  fiscal_year_start: 1,
+  timezone: 'America/New_York',
+  date_format: 'MM/DD/YYYY',
+  currency_symbol: '$',
+  email_notifications_enabled: true,
+  sms_notifications_enabled: false,
+  push_notifications_enabled: false,
+}
+
+/** THE ONE READ behind both doors: the EFFECTIVE identity's brokerage row, through the kernel (single source of truth). */
+async function readActingGlobalSettings(): Promise<{ ok: true; row: GlobalSettingsRow } | { ok: false; error: string }> {
   const ctx = await resolveActingContext()
+  if (!ctx.ok) return { ok: false, error: ctx.error }
+  return { ok: true, row: await kernelGetGlobalSettings({ userId: ctx.userId, db: ctx.db }) }
+}
 
-  if (!ctx.ok) {
-    throw new Error(ctx.error)
+/** The throwing door: no session is an error the caller shows. */
+export async function fetchGlobalSettings(): Promise<GlobalSettingsRow> {
+  const read = await readActingGlobalSettings()
+  if (!read.ok) {
+    throw new Error(read.error)
   }
+  return read.row
+}
 
-  return await getGlobalSettings({ userId: ctx.userId, db: ctx.db })
+/** The never-throwing door: no session or a failed read renders the read-only defaults. */
+export async function getGlobalSettings() {
+  try {
+    const read = await readActingGlobalSettings()
+    if (!read.ok) return DEFAULT_GLOBAL_SETTINGS
+    return read.row
+  } catch (error) {
+    console.error('[settings] Error fetching global settings:', error)
+    return DEFAULT_GLOBAL_SETTINGS
+  }
 }
 
 // ─── REMOVED in the orphan burn-down (w2s3) ─────────────────────────────────

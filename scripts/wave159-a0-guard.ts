@@ -49,11 +49,24 @@ const quiet = async <T,>(f: () => Promise<T>): Promise<T | { __threw: string }> 
 
 // ── seams (installed BEFORE any product module loads) ───────────────────────────────────────────────────────────────────────
 const G = globalThis as any
-G.__A0 = { mem: null as MemClient | null, refuse: null as string | null, teamScopeCalls: 0 }
+G.__A0 = { mem: null as MemClient | null, refuse: null as string | null, teamScopeCalls: 0, session: null as unknown, isaWriteAbsent: false, pgrst204Writes: 0, zeroRowUpdate: false }
 /** The service client: the in-memory database, or the same client with ONE table refused (a refused read — CLAUDE.md §3). */
 G.__A0.db = () => {
   const m = G.__A0.mem as MemClient
   const table = G.__A0.refuse as string | null
+  // §6 (the assignment door): the LIVE write shape before OWNER SQL m1350 — PostgREST refuses an UPDATE naming contacts.isa_user_id
+  // ENTIRELY with PGRST204 (CLAUDE.md §3). Only that write is answered so; reads keep the in-memory client's 42703 (missingColumns).
+  // §6 D6: an UPDATE that matches NOTHING resolves `{ data: [], error: null }` — byte-identical to one that worked (CLAUDE.md §3).
+  if (G.__A0.zeroRowUpdate) {
+    const r = { data: [], error: null }
+    const none: any = new Proxy(function () {}, { get: (_t, k) => (k === "then" ? (res: (v: unknown) => unknown) => res(r) : () => none), apply: () => none })
+    return new Proxy(m as any, { get: (t, k) => (k === "from" ? (tb: string) => { const b = t.from(tb); if (tb !== "contacts") return b; b.update = () => none; return b } : t[k]) })
+  }
+  if (G.__A0.isaWriteAbsent) {
+    const r = { data: null, error: { message: "Could not find the 'isa_user_id' column of 'contacts' in the schema cache", code: "PGRST204" } }
+    const refused: any = new Proxy(function () {}, { get: (_t, k) => (k === "then" ? (res: (v: unknown) => unknown) => res(r) : k === "maybeSingle" || k === "single" ? async () => r : () => refused), apply: () => refused })
+    return new Proxy(m as any, { get: (t, k) => (k === "from" ? (tb: string) => { const b = t.from(tb); if (tb !== "contacts") return b; const upd = b.update.bind(b); b.update = (p: Row) => ("isa_user_id" in (p ?? {}) ? (G.__A0.pgrst204Writes++, refused) : upd(p)); return b } : t[k]) })
+  }
   if (!table) return m
   const refusal = { data: null, error: { message: "permission denied (fixture)", code: "42501" } }
   const chain: any = new Proxy(function () {}, { get: (_t, k) => (k === "then" ? (res: (v: unknown) => unknown) => res(refusal) : k === "maybeSingle" || k === "single" ? async () => refusal : () => chain), apply: () => chain })
@@ -67,6 +80,9 @@ const STUBS: Record<string, string> = {
   // The cookie client (lib/platform/staff-action-gate.ts gateStaffAction): the session user is the fixture's; its reads go to the same database.
   "@/lib/supabase/server": `export async function createClient(){ return { auth: { getUser: async () => ({ data: { user: ${S}.authUser }, error: null }) }, from: (t) => ${S}.db().from(t) } }`,
   "next/headers": `export async function headers(){ return new Map([["user-agent", "wave159-a0-guard"]]) }`,
+  // §6 (the assignment door, a "use server" action): the SESSION seat is the fixture's; nobody signed in reads as unauthenticated.
+  "next/cache": "export function revalidatePath(){} export function revalidateTag(){}",
+  "@/lib/identity/get-agent-context": `export async function getAgentContext(){ return ${S}.session ?? { userId: "", agentId: null, brokerageId: null, teamId: null, userType: "", role: "", isAuthenticated: false } }`,
   // teams.team_lead_id → the led team; agents.team_id → the agent's team (the real one asks a database function).
   "@/lib/teams/team-scope": `export async function leadsAgentsTeam(svc, userId, agentId){ ${S}.teamScopeCalls++; const t = ${S}.mem.tables; const led = (t.teams ?? []).find((x) => x.team_lead_id === userId && !x.deleted_at) ?? null; if (!led) return { ok: true, leads: false, ledTeamId: null }; const a = (t.agents ?? []).find((x) => x.id === agentId); return { ok: true, leads: !!a && a.team_id === led.id, ledTeamId: led.id } }`,
 }
@@ -211,6 +227,7 @@ async function main() {
   const LEAD1 = byLabel("team-1 lead"), AG1S = byLabel("agent 1 (team 1, office 1)"), AG2S = byLabel("agent 2 (team 2, office 2)"), CO = byLabel("compliance officer")
   const ISA = byLabel("isa"), TC = byLabel("coordinator (tc)"), VEN = byLabel("vendor"), CON = byLabel("contact")
   const OWNB = seat("tenant B owner (grant in B)", U_OWNB, "broker_owner", BB)
+  const TC2_SEAT = seat("unassigned coordinator", U_TCA2, "tc")
 
   // ═══ §1 — assertOverseesAgentWork({ agentId }) ═══════════════════════════════════════════════════════════════════════════
   section("§1 · P1 — the agents.id-owner form of assertOverseesAgentWork (agents.id ≠ users.id; crossed through agents.user_id)")
@@ -337,9 +354,19 @@ async function main() {
     const red = await d(BRK1, DA2)
     check("P3 NEGATIVE (the finding; RED AT BASE) — the office-1 broker is REFUSED an office-2 deal (the deal's agent sits in office 2), in words that say why",
       red.allowed === false && red.code === "outside_office" && /office outside your assignment/.test(String(red.reason)), red)
-    const pos = { brk1_da1: await d(BRK1, DA1), brk2_da2: await d(BRK2, DA2), own_da1: await d(OWN, DA1), own_da2: await d(OWN, DA2), co_da2: await d(CO, DA2), tc_da2: await d(TC, DA2) }
-    check("P3 POSITIVE — the office-1 broker works an office-1 deal and the office-2 broker admin an office-2 deal; the owner (grant) works both; the compliance officer and the coordinator stay tenant-wide (as loadDealWorkAccess keeps them)",
+    const pos = { brk1_da1: await d(BRK1, DA1), brk2_da2: await d(BRK2, DA2), own_da1: await d(OWN, DA1), own_da2: await d(OWN, DA2), co_da2: await d(CO, DA2) }
+    check("P3 POSITIVE — the office-1 broker works an office-1 deal and the office-2 broker admin an office-2 deal; the owner (grant) works both; the compliance officer stays tenant-wide (as loadDealWorkAccess keeps it)",
       Object.values(pos).every((x: any) => x.allowed === true && x.tier === "brokerage"), pos)
+    // OWNER RULING OC-5 (wave 159 resume, 2026-12-07) REPLACES "…and the coordinator stay tenant-wide": the coordinator works the
+    // deals ASSIGNED to it on the desk (via "assigned"), and is refused an unassigned deal of the same tenant (RED AT BASE).
+    const tcDesk = { da1: await d(TC, DA1), mix: await d(TC, DA_MIX), da2: await d(TC, DA2), none: await d(TC, DA_NONE), tc2_da2: await d(TC2_SEAT, DA2) }
+    check("P3 POSITIVE (OC-5, replaces 'the coordinator stays tenant-wide') — the desk admits the coordinator on the deal named for it and the deal an assignment row gives it (via assigned)",
+      tcDesk.da1.allowed === true && tcDesk.da1.via === "assigned" && tcDesk.mix.allowed === true && tcDesk.mix.via === "assigned", tcDesk)
+    check("P3 DENIED (OC-5, RED AT BASE) — the desk refuses the coordinator an unassigned deal and a deal with no agent (not_assigned, in words), and the coordinator whose row is INACTIVE the deal it names",
+      tcDesk.da2.allowed === false && tcDesk.da2.code === "not_assigned" && /not assigned to you/.test(String(tcDesk.da2.reason)) && tcDesk.none.allowed === false && tcDesk.none.code === "not_assigned" && tcDesk.tc2_da2.allowed === false, tcDesk)
+    const tcBlind = await withRefused("transaction_coordinators", () => d(TC, DA1))
+    check("P3 DENIED (fail closed) — a coordinator assignment that cannot be READ refuses the assigned deal (assignment_unreadable), the deal admitted above (positive control)",
+      tcBlind.allowed === false && tcBlind.code === "assignment_unreadable", tcBlind)
     const deal = { ag1: await d(AG1S, DA1), lead1: await d(LEAD1, DA1), brkOwn: await d(BRK1, DA_BRKOWN), ag2_da1: await d(AG2S, DA1) }
     check("P3 — the deal tier is unchanged: the deal's agent (own_deal), the agent's team lead (led_team); an office broker OUTSIDE their office still works a deal they are an agent on (own_deal); another agent is refused",
       deal.ag1.allowed && deal.ag1.via === "own_deal" && deal.lead1.allowed && deal.lead1.via === "led_team" && deal.brkOwn.allowed === true && deal.brkOwn.via === "own_deal" && deal.ag2_da1.allowed === false && deal.ag2_da1.code === "not_your_deal", deal)
@@ -644,6 +671,140 @@ async function main() {
     check("CANARY 58 DENIED — the office brokers' Command Center is THEIR office only (office 1 / office 2, never all locations); an owner CLAIM is narrowed to own work; tenant A's owner of record gets nothing of tenant B",
       neg.brk1?.scope?.kind === "location" && neg.brk1.scope.seesAllLocations === false && sameSet(neg.brk1.scope.locationIds ?? [neg.brk1.scope.locationId], [LA1]) && neg.brk2?.scope?.kind === "location" && sameSet(neg.brk2.scope.locationIds ?? [neg.brk2.scope.locationId], [LA2])
       && neg.claim?.scope?.kind === "agent" && neg.recInB?.scope?.kind === "agent" && neg.recInB.refusal !== null, neg)
+  }
+
+  // ═══ §6 — THE ASSIGNMENT DOOR (integrator, CLAUDE.md §1 rule 2: contacts.tc_user_id had five readers and no writer) ═════════
+  // Driven through the REAL "use server" export with the SESSION seam (lib/identity/get-agent-context), each write in its OWN
+  // database (the read world above stays write-free). At base the export does not exist: every check below is red there.
+  section("§6 · contactHelperAssignmentAction — the ONE writer of contacts.tc_user_id / isa_user_id (app/actions/contact-reassignment.ts)")
+  {
+    const CR = await load("app/actions/contact-reassignment.ts")
+    const door = fn(CR, "contactHelperAssignmentAction"), assigned = fn(OV, "resolveAssignedWork")
+    check("§6 the door is an export of the EXISTING contact-assignment action file (no new module)", !!door && !CR.__err, CR.__err ?? Object.keys(CR ?? {}))
+    const U_TCB = id("b", 9)
+    const fresh = (opts: Record<string, unknown> = {}) => world((s) => { s.users.push({ id: U_TCB, brokerage_id: BB, user_type: "tc", location_id: null, team_id: null, platform_role: null }) }, opts)
+    const agentsIdOf: Record<string, string> = { [U_AGA1]: AGA1, [U_AGA2]: AGA2, [U_AGA3]: AGA3, [U_LEADA1]: AGA_L1, [U_LEADA2]: AGA_L2, [U_BRKA1]: AGA_BRK1, [U_AGB1]: AGB1 }
+    const as = (s: Seat, extra: Record<string, unknown> = {}) => { G.__A0.session = { userId: s.userId, agentId: agentsIdOf[s.userId] ?? null, brokerageId: s.brokerageId, teamId: null, userType: s.userType, role: s.userType, isAuthenticated: true, ...extra } }
+    const run = async (w: MemClient, s: Seat | null, input: unknown, extra: Record<string, unknown> = {}): Promise<any> =>
+      withWorld(w, async () => { if (s) as(s, extra); else G.__A0.session = null; try { return await call(door, input) } finally { G.__A0.session = null } })
+    const contactRow = (w: MemClient, cid: string) => rowsOf(w, "contacts").find((r) => r.id === cid) ?? {}
+    const ledger = (w: MemClient, status?: string) => rowsOf(w, "agent_action_ledger").filter((r) => String(r.action).startsWith("contact.assignment.") && (!status || r.status === status))
+    const assignedTo = async (w: MemClient, s: Seat) => { const r = await call(assigned, w, v(s)); return r?.ok ? (r.scope.contactIds as string[]) : [`refused: ${r?.error ?? "absent"}`] }
+    const setTc = (cid: string, to: string | null) => ({ contactId: cid, set: { seat: "tc", assigneeUserId: to } })
+    const setIsa = (cid: string, to: string | null) => ({ contactId: cid, set: { seat: "isa", assigneeUserId: to } })
+
+    // P1 — the round trip: the contact's OWN agent assigns a coordinator → the coordinator's assignments include it → clear → not.
+    {
+      const w = fresh()
+      const before = await assignedTo(w, TC)
+      const a = await run(w, AG3S, setTc(C_A3, U_TCA))
+      const during = await assignedTo(w, TC)
+      const ledA = ledger(w, "executed").map((r) => ({ action: r.action, actor: r.actor_user_id, subject: r.subject_id, detail: r.detail, why: r.reason_detail }))
+      const cl = await run(w, AG3S, setTc(C_A3, null))
+      const after = await assignedTo(w, TC)
+      check("§6 P1 ROUND TRIP — agent 3 (their users.id owns the contact) assigns coordinator U_TCA to C_A3 → resolveAssignedWork(coordinator) now includes C_A3; clearing it → it does not; the row says so at each step",
+        a?.ok === true && a.changed === true && !before.includes(C_A3) && during.includes(C_A3) && during.includes(C_A1) && cl?.ok === true && !after.includes(C_A3) && after.includes(C_A1) && contactRow(w, C_A3).tc_user_id === null,
+        { a, before, during, cl, after })
+      check("§6 P1 EVIDENCE — each change is ONE executed action-ledger row: who (the agent's users.id), the contact, from → to, and which rule admitted them",
+        ledA.length === 1 && ledA[0].action === "contact.assignment.coordinator" && ledA[0].actor === U_AGA3 && ledA[0].subject === C_A3 && (ledA[0].detail as any)?.to === U_TCA && (ledA[0].detail as any)?.from === null
+        && /contact's own agent/.test(String((ledA[0].detail as any)?.admitted_by)) && ledger(w, "executed").length === 2, ledA)
+      const again = await run(w, AG3S, setTc(C_A3, null))
+      check("§6 P1 an assignment that already says so writes nothing and says so (changed: false, no second ledger row)", again?.ok === true && again.changed === false && ledger(w).length === 2, again)
+    }
+    // P2 — the admin tiers in reach: the owner (tenant-wide), the office-1 broker for an office-1 agent's contact, the team-1 lead for a team-1 agent's.
+    {
+      const w = fresh()
+      const own = await run(w, OWN, setTc(C_A2, U_TCA)), brk = await run(w, BRK1, setTc(C_A3, U_TCA)), lead = await run(w, LEAD1, setTc(C_A1, U_TCA2))
+      check("§6 P2 ADMIN TIERS — the owner with the leadership grant (C_A2, office 2), the office-1 broker (agent 3's C_A3, office 1) and the team-1 lead (agent 1's C_A1, team 1) each assign a coordinator",
+        own?.ok === true && brk?.ok === true && lead?.ok === true && contactRow(w, C_A2).tc_user_id === U_TCA && contactRow(w, C_A3).tc_user_id === U_TCA && contactRow(w, C_A1).tc_user_id === U_TCA2 && ledger(w, "executed").length === 3, { own, brk, lead })
+      const read = await run(w, AG3S, { contactId: C_A3 })
+      check("§6 P2 READ — the same gate answers the current helpers and the choices: the tenant's coordinators only (users.id), and — with the ISA column recorded — its ISA seats",
+        read?.ok === true && read.coordinatorUserId === U_TCA && sameSet(read.coordinators.map((c: any) => c.userId), [U_TCA, U_TCA2]) && read.isaRecorded === true && sameSet(read.isas.map((c: any) => c.userId), [U_ISAA]), read)
+    }
+    // P3 — the human ISA, once OWNER SQL m1350 is applied (this world carries contacts.isa_user_id).
+    {
+      const w = fresh()
+      const a = await run(w, AG3S, setIsa(C_A3, U_ISAA))
+      const during = await assignedTo(w, ISA)
+      const cl = await run(w, AG3S, setIsa(C_A3, null))
+      const after = await assignedTo(w, ISA)
+      check("§6 P3 ISA ROUND TRIP (m1350 applied) — agent 3 assigns the human ISA to C_A3 → resolveAssignedWork(ISA) includes it beside C_A2; clear → only C_A2",
+        a?.ok === true && sameSet(during, [C_A2, C_A3]) && cl?.ok === true && sameSet(after, [C_A2]) && ledger(w, "executed").filter((r) => r.action === "contact.assignment.isa").length === 2, { a, during, cl, after })
+    }
+    // DENIED — each refused in words; the contact row unchanged; no executed ledger row.
+    {
+      const w = fresh()
+      const before = JSON.stringify(rowsOf(w, "contacts"))
+      const d = {
+        nobody: await run(w, null, setTc(C_A3, U_TCA)),
+        otherTenantsContact: await run(w, AG3S, setTc(C_B1, U_TCA)),
+        tenantBSeatNamesA: await run(w, AGB, setTc(C_A3, U_TCB)),
+        anotherAgentsContact: await run(w, AG2S, setTc(C_A3, U_TCA)),
+        anotherAgentsRead: await run(w, AG2S, { contactId: C_A3 }),
+        assigneeOtherBrokerage: await run(w, AG3S, setTc(C_A3, U_TCB)),
+        assigneeNotCoordinator: await run(w, AG3S, setTc(C_A3, U_AGA1)),
+        coordinatorAsIsa: await run(w, AG3S, setIsa(C_A3, U_TCA)),
+        agentsIdNotUsersId: await run(w, AG3S, setTc(C_A3, AGA1)),
+        coordinatorSelf: await run(w, TC, setTc(C_A3, U_TCA)),
+        isaSelf: await run(w, ISA, setIsa(C_A3, U_ISAA)),
+        compliance: await run(w, CO, setTc(C_A3, U_TCA)),
+        office2Broker: await run(w, BRK2, setTc(C_A3, U_TCA)),
+        team2Lead: await run(w, LEAD2, setTc(C_A1, U_TCA)),
+        readOnlyImpersonation: await run(w, OWN, setTc(C_A3, U_TCA), { isImpersonating: true, impersonationMode: "read_only" }),
+      }
+      const words: Record<string, RegExp> = {
+        nobody: /Not authenticated/, otherTenantsContact: /not found in your brokerage/, tenantBSeatNamesA: /not found in your brokerage/,
+        anotherAgentsContact: /agent or a brokerage admin/, anotherAgentsRead: /agent or a brokerage admin/, assigneeOtherBrokerage: /not a seat in your brokerage/,
+        assigneeNotCoordinator: /not a transaction coordinator/, coordinatorAsIsa: /not an inside sales \(ISA\) seat/, agentsIdNotUsersId: /not a seat in your brokerage/,
+        coordinatorSelf: /coordinator or ISA works the contacts assigned to them/, isaSelf: /coordinator or ISA works the contacts assigned to them/,
+        compliance: /compliance officer reads every contact but assigns no one/, office2Broker: /office outside your assignment/, team2Lead: /another team/,
+        readOnlyImpersonation: /read-only impersonation changes nothing/,
+      }
+      const wrong = Object.entries(d).filter(([k, r]) => !(r?.ok === false && words[k].test(String(r.error)))).map(([k, r]) => ({ k, r }))
+      check("§6 D1–D5 DENIED — no session; another tenant's contact (both directions); another agent's contact (write and read); an assignee from another brokerage, not a coordinator / not an ISA, or an agents.id; a coordinator or ISA assigning (themselves included); the compliance officer; an office broker / team lead outside reach; a read-only impersonation — each refused in its own words",
+        wrong.length === 0, wrong)
+      check("§6 D1–D5 …and NOTHING was written: every contact row unchanged, no executed ledger row", JSON.stringify(rowsOf(w, "contacts")) === before && ledger(w, "executed").length === 0, ledger(w))
+    }
+    // D6 — a zero-row update is a refusal nobody would otherwise be told about.
+    {
+      const w = fresh()
+      G.__A0.zeroRowUpdate = true
+      let z: any
+      try { z = await run(w, AG3S, setTc(C_A3, U_TCA)) } finally { G.__A0.zeroRowUpdate = false }
+      check("§6 D6 ZERO-ROW UPDATE — the update resolves { data: [], error: null } (byte-identical to success): the door COUNTS it, refuses in words, and the ledger row is settled failed, never executed",
+        z?.ok === false && /nothing was changed/.test(String(z.error)) && contactRow(w, C_A3).tc_user_id === null && ledger(w, "executed").length === 0 && ledger(w, "failed").length === 1, { z, ledger: ledger(w) })
+    }
+    // D7 — the LIVE schema today: no contacts.isa_user_id (OWNER SQL m1350 owner-held). Reads 42703, the write PGRST204.
+    {
+      const w = fresh({ missingColumns: { contacts: ["isa_user_id"] } })
+      G.__A0.isaWriteAbsent = true; G.__A0.pgrst204Writes = 0
+      let isa: any, read: any, tc: any, ledIsa: Row[] = []
+      try {
+        isa = await run(w, AG3S, setIsa(C_A3, U_ISAA))
+        ledIsa = ledger(w).map((r) => ({ action: r.action, status: r.status, outcome: r.outcome, error: r.error }))
+        read = await run(w, AG3S, { contactId: C_A3 })
+        tc = await run(w, AG3S, setTc(C_A3, U_TCA))
+      } finally { G.__A0.isaWriteAbsent = false }
+      check("§6 D7 ISA BEFORE m1350 — the write naming contacts.isa_user_id is refused ENTIRELY by PostgREST (PGRST204, simulated): the door reads it and answers in words, never success; the ledger row is settled failed",
+        isa?.ok === false && /ISA assignment is not recorded yet in this workspace — owner action pending/.test(String(isa.error)) && G.__A0.pgrst204Writes === 1
+        && ledIsa.length === 1 && ledIsa[0].action === "contact.assignment.isa" && ledIsa[0].status === "failed" && ledIsa[0].outcome === "isa_column_not_recorded",
+        { writes: G.__A0.pgrst204Writes, ledIsa, isa: isa?.error })
+      check("§6 D7 ISA PROBE — the read's ONE isolated probe (42703) reports isaRecorded: false and offers NO ISA choice (no inert control), while the coordinator choice works today",
+        read?.ok === true && read.isaRecorded === false && read.isas.length === 0 && read.isaUserId === null && sameSet(read.coordinators.map((c: any) => c.userId), [U_TCA, U_TCA2]) && tc?.ok === true && contactRow(w, C_A3).tc_user_id === U_TCA, { read, tc })
+    }
+    // SOURCE — the tenant is the SESSION's, every read pinned; the seat spelling is the ONE resolver's.
+    {
+      const src = stripComments(raw("app/actions/contact-reassignment.ts"))
+      const i = src.search(/export\s+async\s+function\s+contactHelperAssignmentAction\b/)
+      const body = i < 0 ? "" : src.slice(i, (() => { const j = src.indexOf("\nexport ", i + 10); return j < 0 ? undefined : j })())
+      const chains = (s: string) => { const lines = s.split("\n"); const out: string[] = []; lines.forEach((l, k) => { if (!/\.from\(/.test(l)) return; let c = l; for (let n = k + 1; n < lines.length && /^\s*\./.test(lines[n]); n++) c += lines[n]; out.push(c) }); return out }
+      const unpinned = (s: string) => chains(s).filter((c) => !/\.eq\(\s*"brokerage_id"\s*,\s*B\s*\)/.test(c))
+      const signature = body.slice(0, body.indexOf("): Promise<"))
+      check(`§6 SOURCE — every .from( in the door is pinned to the SESSION tenant B = ctx.brokerageId (${chains(body).length} judged of ${(body.match(/\.from\(/g) ?? []).length}); the input carries no tenant; the seat spelling is assignedSeatOf (no restated role list)`,
+        chains(body).length > 0 && chains(body).length === (body.match(/\.from\(/g) ?? []).length && unpinned(body).length === 0 && /const B = ctx\.brokerageId/.test(body) && !/brokerage/i.test(signature) && /assignedSeatOf\(/.test(body) && !/\[\s*"tc"\s*,/.test(body),
+        { unpinned: unpinned(body), signature })
+      check("§6 POSITIVE CONTROL — the pin finder recognises an unpinned multi-line chain", unpinned(`const { data } = await svc\n  .from("users")\n  .select("id")\n  .eq("id", to)`).length === 1)
+    }
   }
 
   // ═══ §4 — nothing written; the source rules ══════════════════════════════════════════════════════════════════════════════

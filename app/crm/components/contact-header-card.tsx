@@ -41,7 +41,7 @@ import { setContactDormancy, updateContact } from "@/app/actions/contacts"
 import type { ContactStatus } from "@/lib/contact-promotion/qualification"
 import { personaLabel } from "@/constants/crm-standards"
 import { AIPilotControl } from "@/app/crm/components/ai-pilot-control"
-import { ReassignContactDialog } from "@/app/crm/components/reassign-contact-dialog"
+import { ReassignContactDialog, ContactHelpersDialog } from "@/app/crm/components/reassign-contact-dialog"
 import { MergeContactsDialog } from "@/app/crm/components/merge-contacts-dialog"
 import { cn } from "@/lib/utils"
 import type { AIPilotLevel } from "@/app/actions/contact-intelligence"
@@ -127,6 +127,9 @@ export function ContactHeaderCard({
   // Reassign + Merge/Dedupe affordances (dialogs enforce their own server-side
   // gates: reassign is principal/manager-only; merge is owner-or-manager).
   const [reassignOpen, setReassignOpen] = useState(false)
+  // The contact's coordinator / ISA (wave 159 OC-5) — beside the agent assignment; the door gates itself (the contact's agent or
+  // a broker in reach), app/actions/contact-reassignment.ts contactHelperAssignmentAction.
+  const [helpersOpen, setHelpersOpen] = useState(false)
   const [mergeOpen, setMergeOpen] = useState(false)
 
   const initials = [contact.first_name?.[0], contact.last_name?.[0]]
@@ -367,6 +370,10 @@ export function ContactHeaderCard({
                 <UserCog className="h-3.5 w-3.5" />
                 Reassign to another agent
               </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setHelpersOpen(true)} className="gap-2 text-xs">
+                <UserCog className="h-3.5 w-3.5" />
+                Coordinator and ISA
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={() => setMergeOpen(true)} className="gap-2 text-xs">
                 <GitMerge className="h-3.5 w-3.5" />
                 Find duplicates / Merge
@@ -386,6 +393,13 @@ export function ContactHeaderCard({
             contactName={fullName}
             currentAgentId={contact.agent_id ?? null}
             onReassigned={() => router.refresh()}
+          />
+          <ContactHelpersDialog
+            open={helpersOpen}
+            onOpenChange={setHelpersOpen}
+            contactId={contact.id}
+            contactName={fullName}
+            onChanged={() => router.refresh()}
           />
           <MergeContactsDialog
             open={mergeOpen}

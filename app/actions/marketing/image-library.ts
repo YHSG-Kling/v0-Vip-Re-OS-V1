@@ -4,7 +4,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // SHARED IMAGE LIBRARY actions — stock search (creds-gated Pexels), save-to-
 // library, and the union list every picker uses (mine + platform-shared).
-// Platform-scope writes are gated to platform marketing staff (platformStaffCan);
+// Platform-scope writes are gated to platform marketing staff (gateStaffAction — the platform role, audited);
 // tenant writes ride the caller's brokerage. AI images already land on this same
 // rail via generate-marketing-image — this adds stock + curation, NOT a second
 // generation path.
@@ -12,7 +12,7 @@
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { getAgentContext } from "@/lib/identity"
-import { platformStaffCan } from "@/lib/platform/platform-staff-roster"
+import { gateStaffAction, beginPrivilegedStaffAct, privilegedStaffActLive, recordPlatformEvidence, type StaffGate, type PrivilegedStaffAct } from "@/lib/platform/staff-action-gate"
 import { searchPexels, validateLibrarySave, type LibraryImage } from "@/lib/marketing/image-library"
 
 async function callerProfile(): Promise<{ userId: string; userType: string | null; platformRole: string | null } | null> {
@@ -23,10 +23,15 @@ async function callerProfile(): Promise<{ userId: string; userType: string | nul
   return { userId: user.id, userType: (data as any)?.user_type ?? null, platformRole: (data as any)?.platform_role ?? null }
 }
 
-function isPlatformMarketing(p: { userType: string | null; platformRole: string | null }): boolean {
-  return p.userType === "superadmin"
-    || platformStaffCan(p.platformRole, "marketing")
-    || platformStaffCan(p.userType, "marketing")
+// TOMBSTONE (wave 159 resume, lane 159A4 — owner ruling OC-7): isPlatformMarketing is GONE. It admitted the legacy
+// user_type 'superadmin' marker AND asked platformStaffCan of the TENANT users.user_type — so a tenant seat typed `admin` (the
+// tenant roster's own word; 2 live tenant seats with no platform role, read 2026-12-07) passed as platform marketing staff and wrote and deleted the PLATFORM library every
+// tenant's pickers read. Survivor: the ONE staff gate, lib/platform/staff-action-gate.ts:39 gateStaffAction("marketing") — the
+// staff role from users.platform_role only (a revoked role is refused), with the audit trail beside it.
+function staffRefusal(g: Extract<StaffGate, { ok: false }>): string {
+  if (g.error === "Unauthenticated") return "Unauthorized"
+  if (/could not be read/.test(g.error)) return "Your staff identity could not be read — nothing was changed."
+  return "Forbidden — platform marketing staff only"
 }
 
 // ─── Stock search (any authenticated user; creds-gated provider) ─────────────
@@ -104,9 +109,12 @@ export async function saveLibraryImageAction(input: {
   const svc = createServiceClient()
   let brokerageId: string | null = null
   let visibilityScope = "platform"
+  let staff: Extract<StaffGate, { ok: true }> | null = null
 
   if (v.scope === "platform") {
-    if (!isPlatformMarketing(p)) return { ok: false, error: "Forbidden — platform marketing staff only" }
+    const g = await gateStaffAction("marketing")
+    if (!g.ok) return { ok: false, error: staffRefusal(g) }
+    staff = g
   } else {
     const ctx = await getAgentContext()
     if (!ctx.isAuthenticated || !ctx.brokerageId) return { ok: false, error: "Unauthorized" }
@@ -138,7 +146,12 @@ export async function saveLibraryImageAction(input: {
   if (error || !data) return { ok: false, error: error?.message ?? "insert failed" }
   return { ok: true, id: (data as any).id }
   }
-  return brokerageId ? ledgerSessionAction({ brokerageId: brokerageId, action: "marketing.library_image.save", actor: { type: "user", userId: p.userId }, subject: { type: "marketing_asset", id: null }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { scope: v.scope } }, ledgered).then((r) => ("success" in r ? { ok: false as const, error: r.error ?? "Not recorded" } : r)) : ledgered()
+  if (brokerageId) return ledgerSessionAction({ brokerageId: brokerageId, action: "marketing.library_image.save", actor: { type: "user", userId: p.userId }, subject: { type: "marketing_asset", id: null }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { scope: v.scope } }, ledgered).then((r) => ("success" in r ? { ok: false as const, error: r.error ?? "Not recorded" } : r))
+  // A PLATFORM image belongs to no tenant, so its record is the platform's evidence door (one superadmin_audit_log row) —
+  // written BEFORE the insert; a record that cannot be written refuses the save (OC-7: staff acts are audited).
+  const ev = await recordPlatformEvidence({ actorUserId: staff!.userId, actorEmail: staff!.email || null, action: "marketing.library_image.save_platform", targetType: "marketing_asset", targetId: null, details: { name: v.name, url: v.url, source: input.source ?? "unknown", staff_role: staff!.role } })
+  if (!ev.ok) return { ok: false, error: "The platform record of this save could not be written — nothing was saved." }
+  return ledgered()
 }
 
 // ─── The union list every picker uses: platform-shared + (optionally) mine ────
@@ -203,7 +216,12 @@ export async function listImageLibraryAction(): Promise<
 }
 
 // ─── Remove a library image (own scope only; platform rows need marketing cap) ─
-export async function removeLibraryImageAction(id: string): Promise<{ ok: boolean; error?: string }> {
+// OC-7 (wave 159 resume — owner 2026-12-07: platform staff act on everything, staff-authenticated, reason recorded, audited,
+// privileged acts short-lived). A PLATFORM image: platform marketing staff (gateStaffAction), its record written BEFORE the
+// delete through the platform evidence door (no tenant is ever invented for it). A TENANT's image, by platform staff who hold no
+// seat in that tenant: a PRIVILEGED act — beginPrivilegedStaffAct names the tenant, requires a written reason, writes its audit
+// row before the act (refused if it cannot) and opens a short window the delete must run inside. `opts.reason` is that reason.
+export async function removeLibraryImageAction(id: string, opts?: { reason?: string | null }): Promise<{ ok: boolean; error?: string }> {
   const p = await callerProfile()
   if (!p) return { ok: false, error: "Unauthorized" }
   const svc = createServiceClient()
@@ -212,8 +230,22 @@ export async function removeLibraryImageAction(id: string): Promise<{ ok: boolea
   if (rowErr) return { ok: false, error: "That image could not be read — nothing was removed." }
   if (!row) return { ok: false, error: "Not found" }
 
+  let staffAct: PrivilegedStaffAct | null = null
   if ((row as any).visibility_scope === "platform") {
-    if (!isPlatformMarketing(p)) return { ok: false, error: "Forbidden — platform marketing staff only" }
+    const g = await gateStaffAction("marketing")
+    if (!g.ok) return { ok: false, error: staffRefusal(g) }
+    const ev = await recordPlatformEvidence({ actorUserId: g.userId, actorEmail: g.email || null, action: "marketing.library_image.remove_platform", targetType: "marketing_asset", targetId: id, details: { reason: String(opts?.reason ?? "").trim() || null, staff_role: g.role } })
+    if (!ev.ok) return { ok: false, error: "The platform record of this removal could not be written — nothing was removed." }
+  } else if (!(await sessionSeatInTenant((row as { brokerage_id?: string | null }).brokerage_id ?? null))) {
+    // Not a seat of the image's tenant: only platform marketing staff, and only through the privileged act.
+    const rowBrokerage = (row as { brokerage_id?: string | null }).brokerage_id ?? null
+    if (!rowBrokerage) return { ok: false, error: "Forbidden" }
+    const g = await gateStaffAction("marketing")
+    if (!g.ok) return { ok: false, error: g.error === "Unauthenticated" ? "Unauthorized" : "Forbidden" }
+    const begun = await beginPrivilegedStaffAct(g, { action: "marketing.library_image.remove", targetBrokerageId: rowBrokerage, reason: String(opts?.reason ?? ""), details: { image_id: id } })
+    if (!begun.ok) return { ok: false, error: begun.error }
+    if (!privilegedStaffActLive(begun.act)) return { ok: false, error: "The privileged act's window closed before the removal — begin it again with a reason." }
+    staffAct = begun.act
   } else {
     // WAVE 159 (lane 159A4, §7.2). Two holes: (1) a non-platform row whose brokerage_id was NULL matched a caller whose
     // session tenant was ALSO null (null !== null is false) — fail OPEN; (2) ANY seat of the tenant — an agent, a vendor or
@@ -237,7 +269,7 @@ export async function removeLibraryImageAction(id: string): Promise<{ ok: boolea
   // tenant's only because platform marketing staff were proven above; a tenant row REFUSES a missing brokerage.
   const { tenantScope, platformScope, applyTenantScope, scopeBrokerageId } = await import("@/lib/kernel/tenant-scope")
   const scope = (row as { visibility_scope?: string }).visibility_scope === "platform"
-    ? platformScope("a platform library image, removed by platform marketing staff (isPlatformMarketing checked above)")
+    ? platformScope("a platform library image, removed by platform marketing staff (gateStaffAction checked above, evidence written)")
     : tenantScope((row as { brokerage_id?: string | null }).brokerage_id, "removeLibraryImageAction")
   const rowTenant = scopeBrokerageId(scope)
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
@@ -247,5 +279,12 @@ export async function removeLibraryImageAction(id: string): Promise<{ ok: boolea
   if (error) return { ok: false, error: error.message }
   return (removed?.length ?? 0) === 0 ? { ok: false, error: "That image was already gone — nothing was removed." } : { ok: true }
   }
-  return rowTenant ? ledgerSessionAction({ brokerageId: rowTenant, action: "marketing.library_image.remove", actor: { type: "user", userId: p.userId }, subject: { type: "marketing_asset", id: id }, riskClass: "IRREVERSIBLE", reasonCode: "HUMAN_REQUESTED" }, ledgered).then((r) => ("success" in r ? { ok: false as const, error: r.error ?? "Not recorded" } : r)) : ledgered()
+  return rowTenant ? ledgerSessionAction({ brokerageId: rowTenant, action: "marketing.library_image.remove", actor: { type: "user", userId: p.userId }, subject: { type: "marketing_asset", id: id }, riskClass: "IRREVERSIBLE", reasonCode: "HUMAN_REQUESTED", ...(staffAct ? { detail: { privileged_audit_id: staffAct.auditId, privileged_until: staffAct.expiresAt } } : {}) }, ledgered).then((r) => ("success" in r ? { ok: false as const, error: r.error ?? "Not recorded" } : r)) : ledgered()
+}
+
+/** Is the SESSION a seat of THIS tenant (getAgentContext's resolved tenant is the row's)? A context that cannot resolve is "no". */
+async function sessionSeatInTenant(rowBrokerage: string | null): Promise<boolean> {
+  if (!rowBrokerage) return false
+  const ctx = await getAgentContext().catch(() => null)
+  return !!ctx?.isAuthenticated && !!ctx.userId && !!ctx.brokerageId && ctx.brokerageId === rowBrokerage
 }

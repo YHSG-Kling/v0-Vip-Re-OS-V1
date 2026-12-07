@@ -30,6 +30,14 @@
 //   · otherwise the model chooses SEND NOW, a bounded WAIT, or HAND TO STAFF. A wait is audited and bounded by the
 //     policy's maxDeferDays (counted from this sweep's own audit rows — the ladder keeps no other state); an outage keeps
 //     the ladder's send. Every decision rides the audit row (details.arbitration).
+//
+// ── WAVE 159 (lane 159E2 resume) — OWNER RULING OC-21 + the CAN-SPAM footer ───────────────────────────────────────────────────
+// An intro and a nudge selling the software are MARKETING (campaign-purpose.ts COMMERCIAL_EMAIL_SOURCES: platform_prospect_intro
+// / _nudge), whoever raised their hand first. At base they went out as a bare paragraph: no unsubscribe, no sender, no postal
+// address, no List-Unsubscribe. Each touch is now assembled by the ONE assembler as the PLATFORM's email (assemble-email.ts,
+// publisher 'platform': the platform brand kit's legal name and postal address, its own signed opt-out, the advertisement label,
+// never a tenant's identity) and does not go while the footer lacks anything (counted as footerRefused, audited, retried next
+// run once the brand kit is complete). A person who used that link (details.email_opt_out) is excluded in both rung QUERIES.
 
 import { composeProspectOutreach, composeProspectNudge } from "@/lib/platform/growth-funnel"
 import { isEmailOnSuppressionList } from "@/lib/platform/suppression-list"
@@ -47,6 +55,8 @@ export interface ProspectFollowupSummary {
   /** Wave 146: touches the arbiter held (bounded) / handed to platform staff. */
   arbiterWaits: number
   staffHandoffs: number
+  /** Wave 159 (159E2): touches NOT sent because the platform's marketing footer was incomplete (e.g. no postal address on file). */
+  footerRefused: number
 }
 
 type ProspectRow = {
@@ -63,12 +73,17 @@ export interface ProspectFollowupDeps {
   now?: Date
 }
 
+/** 159E2 (resume): the platform's own opt-out on the row (markProspectEmailOptOut) — checked per row as well as in each QUERY. */
+const optedOutOfPlatformEmail = (p: ProspectRow): boolean => !!(p.details as Record<string, unknown> | null | undefined)?.email_opt_out
+
 const hoursBetween = (later: number, earlier: string | null | undefined): number | null =>
   earlier && !Number.isNaN(Date.parse(earlier)) ? Math.max(0, Math.round((later - Date.parse(earlier)) / 3_600_000)) : null
 
 export async function runProspectFollowupSweep(svc: any, deps: ProspectFollowupDeps = {}): Promise<ProspectFollowupSummary> {
-  const out: ProspectFollowupSummary = { introsSent: 0, nudgesSent: 0, suppressedSkipped: 0, sendFailures: 0, arbiterWaits: 0, staffHandoffs: 0 }
+  const out: ProspectFollowupSummary = { introsSent: 0, nudgesSent: 0, suppressedSkipped: 0, sendFailures: 0, arbiterWaits: 0, staffHandoffs: 0, footerRefused: 0 }
   const { sendEmail } = await import("@/lib/providers/messaging")
+  const { assembleEmail } = await import("@/lib/kernel/communications/assemble-email")
+  const { classifyEmailPrimaryPurpose } = await import("@/lib/providers/campaign-purpose")
   const { loadProductBrand } = await import("@/lib/platform/product-brand")
   const brand = await loadProductBrand(svc)
   const nowMs = (deps.now ?? new Date()).getTime()
@@ -89,6 +104,21 @@ export async function runProspectFollowupSweep(svc: any, deps: ProspectFollowupD
       actor_user_id: null, actor_email: "system:prospect_followup", action,
       target_type: "platform_prospect", target_id: prospectId, details,
     }), { table: "superadmin_audit_log", flow: "prospect_followup_audit" })
+  }
+
+  /**
+   * 159E2 (resume — OC-21): ONE touch assembled as the PLATFORM's marketing email by the ONE assembler. null = the footer is
+   * incomplete (named in `missing`) or the assembly failed — the touch does not go (fail closed) and is retried next run.
+   */
+  const platformMarketingEmail = async (to: string, draft: { subject: string; body: string }, systemSource: "platform_prospect_intro" | "platform_prospect_nudge") => {
+    const purpose = classifyEmailPrimaryPurpose({ systemSource })
+    const built = await assembleEmail({
+      bodyHtml: `<p>${draft.body.replace(/\n/g, "<br>")}</p>`, bodyText: draft.body,
+      userId: "", brokerageId: "", recipientEmail: to, commercial: purpose.commercial, channelPurpose: purpose.channelPurpose, publisher: "platform",
+    }).catch((e: unknown) => { console.error(`[prospect-followup] email assembly failed: ${e instanceof Error ? e.message : String(e)}`); return null })
+    if (!built) return { ok: false as const, missing: ["the email footer could not be built"] }
+    if (purpose.commercial && built.footer.missing.length > 0) return { ok: false as const, missing: built.footer.missing }
+    return { ok: true as const, html: built.html, text: built.text, headers: built.headers }
   }
 
   /** Days the arbiter already held this prospect (its own wait audit rows inside maxDeferDays). Unreadable → no more waiting. */
@@ -165,6 +195,8 @@ export async function runProspectFollowupSweep(svc: any, deps: ProspectFollowupD
     // (details.callback, written by prospect-agent-tools.ts::schedule_prospect_
     // callback) is scheduled, never chased: the ladder stands down for them.
     .is("details->callback", null)
+    // 159E2 (resume): a prospect who used the platform's unsubscribe link (markProspectEmailOptOut) is never mailed again.
+    .is("details->email_opt_out", null)
     .lt("created_at", introCutoff)
     .eq("followup_count", 0)
     .order("created_at", { ascending: true })
@@ -172,9 +204,12 @@ export async function runProspectFollowupSweep(svc: any, deps: ProspectFollowupD
 
   for (const p of (fresh ?? []) as ProspectRow[]) {
     if (await isEmailOnSuppressionList(p.email)) { out.suppressedSkipped++; continue }
+    if (optedOutOfPlatformEmail(p)) { out.suppressedSkipped++; continue }
     if (!(await arbitrated(p, "intro"))) continue
     const draft = composeProspectOutreach({ name: p.name, roleInterest: p.role_interest, company: p.company, brandName: brand.name })
-    const sent = await sendEmail({ to: p.email, subject: draft.subject, html: `<p>${draft.body.replace(/\n/g, "<br>")}</p>`, text: draft.body })
+    const mail = await platformMarketingEmail(p.email, draft, "platform_prospect_intro")
+    if (!mail.ok) { out.footerRefused++; await audit("platform_prospect.followup_refused", p.id, { rung: "intro", missing: mail.missing }); continue }
+    const sent = await sendEmail({ to: p.email, subject: draft.subject, html: mail.html, text: mail.text, headers: mail.headers })
     if (!sent.success) { out.sendFailures++; continue } // stays 'new' — retried next run, never a fake stamp
     const { error: contactedStampErr } = await svc.from("platform_prospects")
       .update({ status: "contacted", contacted_at: nowIso, followup_count: 1, last_followup_at: nowIso, updated_at: nowIso })
@@ -193,15 +228,19 @@ export async function runProspectFollowupSweep(svc: any, deps: ProspectFollowupD
     .not("email", "is", null)
     .is("details->human_handoff", null)
     .is("details->callback", null)
+    .is("details->email_opt_out", null)
     .lt("last_followup_at", nudgeCutoff)
     .order("last_followup_at", { ascending: true })
     .limit(BATCH)
 
   for (const p of (quiet ?? []) as ProspectRow[]) {
     if (await isEmailOnSuppressionList(p.email)) { out.suppressedSkipped++; continue }
+    if (optedOutOfPlatformEmail(p)) { out.suppressedSkipped++; continue }
     if (!(await arbitrated(p, "nudge"))) continue
     const draft = composeProspectNudge({ name: p.name, roleInterest: p.role_interest, brandName: brand.name })
-    const sent = await sendEmail({ to: p.email, subject: draft.subject, html: `<p>${draft.body.replace(/\n/g, "<br>")}</p>`, text: draft.body })
+    const mail = await platformMarketingEmail(p.email, draft, "platform_prospect_nudge")
+    if (!mail.ok) { out.footerRefused++; await audit("platform_prospect.followup_refused", p.id, { rung: "nudge", missing: mail.missing }); continue }
+    const sent = await sendEmail({ to: p.email, subject: draft.subject, html: mail.html, text: mail.text, headers: mail.headers })
     if (!sent.success) { out.sendFailures++; continue }
     const { error: nudgeStampErr } = await svc.from("platform_prospects")
       .update({ followup_count: 2, last_followup_at: nowIso, updated_at: nowIso })

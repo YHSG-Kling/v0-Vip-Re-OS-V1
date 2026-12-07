@@ -9,7 +9,7 @@ import {
 } from "@/app/actions/calendar/calendar-sync-actions"
 import { createClient } from "@/lib/supabase/server"
 import { hasPersonalCalendar } from "@/lib/providers/calendar/personal-calendar"
-import type { CalendarProviderAccountRow, CalendarSyncLogRow } from "@/lib/kernel"
+import type { CalendarProviderAccountRow, CalendarSyncLogRow } from "@/lib/kernel/calendar-sync"
 import { CopyToClipboardButton } from "./CopyToClipboardButton"
 
 /**
