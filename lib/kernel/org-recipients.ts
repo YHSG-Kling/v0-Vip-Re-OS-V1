@@ -140,7 +140,9 @@ async function scopeSeatsToRecord(
 
   // The record's office and team, by the record gates' precedence (its own office, its team's, its agent's).
   let rec: { locationId: string | null; teamId: string | null; ownerUserId: string | null } | null = null
-  if (record && (record.agentId || record.userId || record.locationId || record.teamId)) {
+  // A PRESENCE test (does the record name anything to place it by?) — never an id of one class standing in for another.
+  const namesAnything = !!record && [record.agentId, record.userId, record.locationId, record.teamId].some((v) => !!v)
+  if (record && namesAnything) {
     let ownerUserId = record.userId ?? null
     let locationId = record.locationId ?? null
     let teamId = record.teamId ?? null
@@ -153,7 +155,9 @@ async function scopeSeatsToRecord(
     if (!office.ok) console.error(`[org-recipients] the record's office is unreadable — only tenant-wide seats are told: ${office.error}`)
     else {
       if (record.agentId && !ownerUserId) {
-        const { data: a } = await svc.from("agents").select("user_id").eq("id", record.agentId).eq("brokerage_id", brokerageId).maybeSingle()
+        const { data: a, error: aErr } = await svc.from("agents").select("user_id").eq("id", record.agentId).eq("brokerage_id", brokerageId).maybeSingle()
+        // A refused read leaves the owner unknown (they are not added as "their own" recipient) — said, never silent.
+        if (aErr) console.error(`[org-recipients] the record's agent is unreadable — its owner is not resolved: ${aErr.message}`)
         ownerUserId = (a as { user_id?: string | null } | null)?.user_id ?? null
       }
       rec = { locationId: office.locationId, teamId: office.teamId, ownerUserId }

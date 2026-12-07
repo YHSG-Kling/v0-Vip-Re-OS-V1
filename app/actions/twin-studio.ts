@@ -679,8 +679,9 @@ export async function confirmMyVoiceConsent(params: { voiceId: string; version: 
 /**
  * Withdraw consent for one of MY cloned voices. Wave 158 (158G): revocation REACHES — the consent row is withdrawn (every
  * future send and every queued job asks the gate at send time, so both refuse), the cached narration in this voice is
- * purged, and the provider-side voice deletion is a human task on the brokerage's board (no verified deletion call is wired
- * — see lib/did/voice-consent.ts revokeClonedVoiceEverywhere). The reach is stamped on the consent row.
+ * purged, and the provider-side voice is deleted through the platform ElevenLabs deletion seam (wave 159; a missing key or an
+ * unconfirmed deletion becomes a human task on the brokerage's board — lib/did/voice-consent.ts revokeClonedVoiceEverywhere).
+ * The reach is stamped on the consent row.
  */
 export async function withdrawMyVoiceConsent(params: { voiceId: string }): Promise<{ ok: boolean; error?: string }> {
   const gate = await ownVoiceForConsent(params.voiceId)
@@ -689,7 +690,11 @@ export async function withdrawMyVoiceConsent(params: { voiceId: string }): Promi
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return ledgerSessionAction<Awaited<ReturnType<typeof withdrawMyVoiceConsent>>>({ brokerageId: ctx.brokerageId, action: "avatar.voice_consent.withdraw", actor: { type: "user", userId: ctx.actorUserId, agentId: ctx.agentId }, subject: { type: "voice_clone", id: null, ref: params.voiceId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED" }, async () => {
   const { revokeClonedVoiceEverywhere } = await import("@/lib/did/voice-consent")
-  const r = await revokeClonedVoiceEverywhere(createServiceClient(), { brokerageId: ctx.brokerageId, voiceId: params.voiceId.trim(), revokedByUserId: ctx.userId })
+  // WAVE 159 (159A4, handed over by 159M): the withdrawal now REACHES the provider — the platform ElevenLabs account's
+  // deletion call, the same seam agent deactivation hands the kernel (app/actions/agent-deactivation.ts likenessDeletionSeams).
+  // No key → no deleter, and the kernel writes the human task instead of claiming a deletion.
+  const { elevenLabsVoiceDeleter } = await import("@/lib/providers/elevenlabs/client")
+  const r = await revokeClonedVoiceEverywhere(createServiceClient(), { brokerageId: ctx.brokerageId, voiceId: params.voiceId.trim(), revokedByUserId: ctx.userId, deleteProviderVoice: elevenLabsVoiceDeleter() })
   if (!r.ok) return { ok: false, error: r.error }
   if (r.reach.consentRowsWithdrawn === 0) return { ok: false, error: "There was no active consent to withdraw." }
   revalidatePath("/dashboard/settings/twin-studio")

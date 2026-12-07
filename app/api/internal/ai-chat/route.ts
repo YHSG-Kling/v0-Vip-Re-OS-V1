@@ -70,7 +70,7 @@ async function loadAgentContext(service: ReturnType<typeof createServiceClient>,
 // and every active lead of the TENANT for any broker / admin seat — one office's broker included ("owner tenant-wide, broker
 // per location"). It now takes the SESSION seat's ONE list scope (lib/auth/agent-work-oversight.ts, resolved in POST before
 // this runs): tenant-wide → as before; narrower → only the agents and deals the scope reaches, and only the leads the lead desk
-// (lib/auth/lead-visibility.ts applyLeadRowScope) shows this seat — none when the desk does not admit it.
+// (lib/auth/lead-visibility.ts applyLeadRowScope) shows this seat — none when the desk does not admit it. The leads read pins the session tenant itself too: a platform-kind desk scope with no tenant id pins nothing.
 type BrokerReach = {
   scope: import("@/lib/auth/agent-work-oversight").AgentWorkListScope
   leads: import("@/lib/auth/lead-visibility").LeadRowScope | null
@@ -96,7 +96,7 @@ async function loadBrokerContext(service: ReturnType<typeof createServiceClient>
       reach.scope, { agent: "agent_id" },
     ).not("status", "eq", "closed").limit(20),
     reach.leads
-      ? applyLeadRowScope(service.from("leads").select("id, lifecycle_state, lead_score"), reach.leads).eq("is_active", true).limit(50)
+      ? applyLeadRowScope(service.from("leads").select("id, lifecycle_state, lead_score").eq("brokerage_id", brokerageId), reach.leads).eq("is_active", true).limit(50)
       : Promise.resolve({ data: [] as Array<{ id: string; lifecycle_state: string | null; lead_score: number | null }> }),
   ])
   return { agents, transactions, activeLeads, reach: tenantWide ? "whole brokerage" : "the teams or offices you oversee" }

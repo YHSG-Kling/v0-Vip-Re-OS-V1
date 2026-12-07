@@ -257,21 +257,24 @@ export async function getEntityCausalChain(input: { entityType: string; entityId
 // with no tenant), tenant admin, then the service client pinned to that tenant.
 // ═════════════════════════════════════════════════════════════════════════════
 
-async function gateTenantAdmin(opts?: { tenantWrite?: boolean }): Promise<{ ok: true; brokerageId: string; userId: string; userType: string | null } | { ok: false; error: string }> {
+async function gateTenantAdmin(): Promise<{ ok: true; brokerageId: string; userId: string; userType: string | null } | { ok: false; error: string }> {
   const caller = await requireCallerTenant()
   if (!caller.ok) return { ok: false, error: caller.error }
   const admin = await resolveTenantAdmin(caller.supabase, caller.userId, { user_type: caller.userType, brokerage_id: caller.brokerageId })
   if (!admin.ok) return { ok: false, error: `Could not resolve your permissions: ${admin.error}` }
   if (!admin.isTenantAdmin) return { ok: false, error: "Only a broker or a brokerage admin can replay AI decisions or change experiments." }
-  // A tenant-level switch (the experiment and direct-mail kill switches) is TENANT configuration (Q33): a tenant-wide seat
-  // that may write — never a team lead or an office broker of some offices, never the read-only compliance reviewer.
-  if (opts?.tenantWrite) {
-    const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
-    const listed = await resolveAgentWorkListScope(createServiceClient(), { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType })
-    if (!listed.ok) return { ok: false, error: listed.error }
-    if (listed.scope.kind !== "tenant" || !listed.scope.canWrite) return { ok: false, error: "Only the tenant owner, or a broker with oversight of every office, can change a tenant-wide switch." }
-  }
   return { ok: true, brokerageId: caller.brokerageId, userId: caller.userId, userType: (caller.userType as string | null) ?? null }
+}
+
+// A tenant-level switch (the experiment and direct-mail kill switches) is TENANT configuration (Q33): after gateTenantAdmin,
+// the seat must be tenant-wide AND may write — never a team lead or an office broker of some offices. Fails closed on any
+// refused read. Not exported: a "use server" export is a public endpoint, and this is a step of the two switches below.
+async function requireTenantWideSwitchSeat(gate: { brokerageId: string; userId: string; userType: string | null }): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listed = await resolveAgentWorkListScope(createServiceClient(), { userId: gate.userId, brokerageId: gate.brokerageId, userType: gate.userType })
+  if (!listed.ok) return { ok: false, error: listed.error }
+  if (listed.scope.kind !== "tenant" || !listed.scope.canWrite) return { ok: false, error: "Only the tenant owner, or a broker with oversight of every office, can change a tenant-wide switch." }
+  return { ok: true }
 }
 
 /** Replay this tenant's recorded NBA decisions through the CURRENT planner (lib/kernel/decision-replay.ts). Deterministic, no model calls. */
@@ -318,8 +321,10 @@ export async function getTenantExperimentPolicy(): Promise<({ ok: true } & Exper
  * write moves onto it so the toggle gets a policy version + audit row; loadExperimentPolicy is the reader to swap.
  */
 export async function setExperimentKillSwitch(input: { on: boolean }): Promise<{ ok: true } | { ok: false; error: string }> {
-  const gate = await gateTenantAdmin({ tenantWrite: true })
+  const gate = await gateTenantAdmin()
   if (!gate.ok) return gate
+  const wide = await requireTenantWideSwitchSeat(gate)
+  if (!wide.ok) return wide
   const on = input?.on === true
   const write = await mergeBrokerageSettings(createServiceClient(), gate.brokerageId, (settings) => {
     const prev = (settings.experiments && typeof settings.experiments === "object" ? settings.experiments : {}) as Record<string, unknown>
@@ -343,8 +348,10 @@ export async function getDirectMailExplorationPolicy(): Promise<({ ok: true } & 
 
 /** Freeze (exploit the best arm only) or resume the direct-mail bandit's exploration for the session tenant. */
 export async function setDirectMailExplorationFrozen(input: { frozen: boolean }): Promise<{ ok: true; version: number | null } | { ok: false; error: string }> {
-  const gate = await gateTenantAdmin({ tenantWrite: true })
+  const gate = await gateTenantAdmin()
   if (!gate.ok) return gate
+  const wide = await requireTenantWideSwitchSeat(gate)
+  if (!wide.ok) return wide
   const frozen = input?.frozen === true
   const write = await mergeBrokerageSettings(createServiceClient(), gate.brokerageId, (settings) => {
     const prev = (settings.direct_mail_exploration && typeof settings.direct_mail_exploration === "object" ? settings.direct_mail_exploration : {}) as Record<string, unknown>
