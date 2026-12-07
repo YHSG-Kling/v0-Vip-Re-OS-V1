@@ -81,6 +81,40 @@ async function requireCaller(): Promise<{ ok: true; caller: Caller } | { ok: fal
 }
 
 /**
+ * WAVE 159 (lane 159F1, finding R2A-12): WHOSE LISTING. The decision log and its history are the listing's record; the five log
+ * writers checked only "signed in" and the history read checked nothing, so any seat (an agent on another agent's listing, a broker
+ * of another office, a vendor or contact seat — or another tenant's, by listing id) wrote the seller's decision trail and read it.
+ * The reach is the one the listing doors already ask (app/actions/listings.ts requireListingReach): the listing read INSIDE the
+ * session tenant, a coordinator only on a listing of a deal ASSIGNED to them (assertAssignedWork, OC-5), everyone else the ONE
+ * oversight rule over the listing's agent (assertOverseesAgentWork). Asked BEFORE the receipt, the read or the write. Fail closed.
+ */
+async function requireListingInReach(caller: Caller, listingId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!caller.brokerageId) return { ok: false, error: "Your account is not linked to a brokerage yet." }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const { data: row, error } = await svc.from("listings").select("id, agent_id").eq("id", listingId).eq("brokerage_id", caller.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: "Could not verify this listing. Nothing was read or changed." }
+  if (!row) return { ok: false, error: "Listing not found" }
+  const viewer = { userId: caller.userId, brokerageId: caller.brokerageId, userType: String(caller.userType ?? "") }
+  const { toCanonicalRole } = await import("@/lib/security/types")
+  const { assertAssignedWork, assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  if (toCanonicalRole(viewer.userType) === "tc") {
+    const assigned = await assertAssignedWork(svc as never, viewer, { kind: "listing", id: listingId })
+    return assigned.ok ? { ok: true } : { ok: false, error: assigned.error }
+  }
+  const reach = await assertOverseesAgentWork(svc as never, viewer, { agentId: (row as { agent_id?: string | null }).agent_id ?? null }, "listing")
+  return reach.ok ? { ok: true } : { ok: false, error: reach.error }
+}
+
+/** requireCaller, then the listing's reach — the one gate every decision-log door below stands on (lane 159F1). */
+async function requireListingCaller(listingId: string): Promise<{ ok: true; caller: Caller } | { ok: false; error: string }> {
+  const auth = await requireCaller()
+  if (!auth.ok) return auth
+  const reach = await requireListingInReach(auth.caller, listingId)
+  return reach.ok ? auth : { ok: false, error: reach.error }
+}
+
+/**
  * The role this caller may override a seller-decision gate WITH, or null.
  *
  * A governance override here suppresses a failing check on the CMA and the net
@@ -427,7 +461,7 @@ export async function logSellerDecisionTransition(input: Omit<DecisionTransition
       return { success: false, error: "Invalid listing ID" }
     }
 
-    const auth = await requireCaller()
+    const auth = await requireListingCaller(input.listing_id)
     if (!auth.ok) return { success: false, error: auth.error }
 
     // RELAY THE REAL ANSWER. This used to `await` a void and then assert
@@ -463,7 +497,7 @@ export async function logCMAQuality(input: {
       return { success: false, error: "Invalid listing ID" }
     }
     // WAVE 155 (lane 155R12): no session gate stood here (a public endpoint writing an audit row); the siblings' exact gate.
-    const auth = await requireCaller()
+    const auth = await requireListingCaller(input.listing_id)
     if (!auth.ok) return { success: false, error: auth.error }
     
     const wrote = await withReceipt({ brokerageId: auth.caller.brokerageId, userId: auth.caller.userId, action: "seller.cma_quality.log", subject: { type: "listing", id: input.listing_id }, riskClass: "LOW_RISK_WRITE", detail: { comparable_count: input.comparable_count, quality_score: input.quality_score } }, () => logCMAQualityVerified(input), (error) => ({ ok: false as const, error }))
@@ -494,7 +528,7 @@ export async function logNetSheetActivity(input: {
       return { success: false, error: "Invalid listing ID" }
     }
     // WAVE 155 (lane 155R12): no session gate stood here (a public endpoint writing an audit row); the siblings' exact gate.
-    const auth = await requireCaller()
+    const auth = await requireListingCaller(input.listing_id)
     if (!auth.ok) return { success: false, error: auth.error }
     
     const wrote = await withReceipt({ brokerageId: auth.caller.brokerageId, userId: auth.caller.userId, action: "seller.net_sheet.log_event", subject: { type: "listing", id: input.listing_id }, riskClass: "LOW_RISK_WRITE", detail: { event_type: input.event_type } }, () => logNetSheetEvent(input), (error) => ({ ok: false as const, error }))
@@ -523,7 +557,7 @@ export async function logPresentationActivity(input: {
       return { success: false, error: "Invalid listing ID" }
     }
     // WAVE 155 (lane 155R12): no session gate stood here (a public endpoint writing an audit row); the siblings' exact gate.
-    const auth = await requireCaller()
+    const auth = await requireListingCaller(input.listing_id)
     if (!auth.ok) return { success: false, error: auth.error }
     
     const wrote = await withReceipt({ brokerageId: auth.caller.brokerageId, userId: auth.caller.userId, action: "seller.presentation.log_event", subject: { type: "listing", id: input.listing_id }, riskClass: "LOW_RISK_WRITE", detail: { event_type: input.event_type } }, () => logPresentationEvent(input), (error) => ({ ok: false as const, error }))
@@ -550,7 +584,7 @@ export async function logSellerDecisionReversal(input: Omit<DecisionReversalEven
       return { success: false, error: "Invalid listing ID" }
     }
 
-    const auth = await requireCaller()
+    const auth = await requireListingCaller(input.listing_id)
     if (!auth.ok) return { success: false, error: auth.error }
 
     const wrote = await withReceipt({ brokerageId: auth.caller.brokerageId, userId: auth.caller.userId, action: "seller.decision.log_reversal", subject: { type: "listing", id: input.listing_id }, riskClass: "LOW_RISK_WRITE" }, () => logDecisionReversal({ ...input, authority_role: auth.caller.userType }), (error) => ({ ok: false as const, error }))
@@ -575,7 +609,10 @@ export async function getSellerDecisionHistory(listingId: string, limit = 50) {
       return { success: false, error: "Invalid listing ID" }
     }
     
-    const history = await queryDecisionHistory(listingId, limit)
+    // Lane 159F1 (R2A-12): the listing's reach first — the history is the seller's decision trail, not a public read.
+    const auth = await requireListingCaller(listingId)
+    if (!auth.ok) return { success: false, error: auth.error }
+    const history = await queryDecisionHistory(listingId, Math.max(1, Math.min(100, Math.floor(Number(limit) || 50))))
     
     return {
       success: true,

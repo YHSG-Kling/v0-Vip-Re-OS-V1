@@ -4905,7 +4905,7 @@ export function TransactionDetailClient({
                               setNewCommRate("")
                               router.refresh()
                             } else {
-                              toast.error("Failed to add commission split")
+                              toast.error((result && "error" in result && typeof result.error === "string" && result.error) || "Failed to add commission split")
                             }
                           })
                         }}

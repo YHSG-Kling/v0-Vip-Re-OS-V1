@@ -650,6 +650,77 @@ export async function assertOfficeBillingReach(
 }
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// THE BROKERAGE'S MONEY POLICY (wave 159, lane 159F1 — review finding R2A-03; owner, verbatim: "owners should be tenant wide and
+// brokers should be per location"; tenant-wide money POLICY is the tenant owner of record's / the tenant finance tier's). A fee
+// schedule, the payout timing, who sends the commission money and who issues a team's 1099 were set by any seat on the finance
+// roster — a list of user types, not a reach — so an office broker of a multi-office tenant set them for EVERY office (and the
+// cron charged an `all_agents` fee to every office's agents). The SAME rule the office billing above asks, applied to a policy:
+//   · WHO: a books seat (BROKERAGE_FINANCE_ADMIN_USER_TYPES), or the tenant's principal judged as the books doors judge it
+//     (resolve-user-role.ts booksReachUserType: a team lead whose team IS the tenant). A compliance officer reads money policy and
+//     never sets it (m467). Everyone else is refused.
+//   · WHAT: `{ kind: "tenant" }` (the whole brokerage) needs the TENANT scope (lib/kernel/resolve-user-office.ts
+//     resolveRecordGateScope — a tenant leadership grant, the owner of record, or a tenant with fewer than two active offices);
+//     `{ kind: "team" }` a team inside the seat's scope; `{ kind: "agents" }` every named agent inside the seat's reach
+//     (assertOverseesAgentWork — the ONE rule). Every named team or agent is first read INSIDE the session tenant: an id from
+//     another tenant, or one that does not exist, refuses (a request value is never trusted).
+//   · Fail closed: a read that cannot run refuses (`unreadable`). The refusal names who can, never a figure or an id.
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+export type MoneyPolicyTarget = { kind: "tenant" } | { kind: "team"; teamId: string } | { kind: "agents"; agentIds: readonly string[] }
+
+/** May the SESSION's seat set money policy for THIS target? (`isTenantPrincipal` from the session's own principal fact.) */
+export async function assertMoneyPolicyReach(
+  svc: Svc,
+  viewer: { userId: string; brokerageId: string; userType: string | null | undefined; isTenantPrincipal?: boolean | null },
+  target: MoneyPolicyTarget,
+): Promise<{ ok: true; basis: string; tenantWide: boolean } | { ok: false; error: string; unreadable?: true }> {
+  if (!viewer.userId || !viewer.brokerageId) return { ok: false, error: "Your seat could not be confirmed." }
+  const seat = String(viewer.userType ?? "").toLowerCase()
+  const books = BROKERAGE_FINANCE_ADMIN_USER_TYPES.has(seat)
+  const principal = !books && viewer.isTenantPrincipal === true
+  if (toCanonicalRole(seat) === "compliance_officer") return { ok: false, error: "A compliance officer reads the brokerage's money policy and never sets it — the tenant owner or finance does." }
+  if (!books && !principal) return { ok: false, error: "Money policy is set by the tenant owner or finance, or by an office's broker for their own office." }
+  const blind = (what: string) => ({ ok: false as const, error: `${what} could not be read — nothing was changed.`, unreadable: true as const })
+  const me = await svc.from("users").select("id").eq("id", viewer.userId).eq("brokerage_id", viewer.brokerageId).maybeSingle()
+  if (me.error) return blind("Your seat")
+  if (!me.data) return { ok: false, error: "Your seat is not in this brokerage." }
+  if (target.kind === "team") {
+    const t = await svc.from("teams").select("id").eq("id", target.teamId).eq("brokerage_id", viewer.brokerageId).maybeSingle()
+    if (t.error) return blind("The team")
+    if (!t.data) return { ok: false, error: "That team is not in your brokerage." }
+  }
+  let agentIds: string[] = []
+  if (target.kind === "agents") {
+    agentIds = [...new Set(target.agentIds.map(String))]
+    if (agentIds.length === 0) return { ok: false, error: "No agents were named — nothing was changed." }
+    const a = await svc.from("agents").select("id").eq("brokerage_id", viewer.brokerageId).in("id", agentIds)
+    if (a.error) return blind("The named agents")
+    if (((a.data ?? []) as Array<{ id: string }>).length !== agentIds.length) return { ok: false, error: "One or more of the named agents is not in your brokerage — nothing was changed." }
+  }
+  const officeWords = "Money policy for the whole brokerage is set by the tenant owner or finance — an office broker sets it only for their own office's teams or agents."
+  if (principal) {
+    // The principal of a solo / team tenant: tenant-wide exactly when their team IS the tenant (booksReachUserType's reading).
+    const res = await resolveTeamLeadContactScope(svc, { userId: viewer.userId, brokerageId: viewer.brokerageId })
+    if (!res.ok) return blind("Your team")
+    if (res.scope.kind === "brokerage") return { ok: true, basis: "tenant principal whose team is the tenant", tenantWide: true }
+    return { ok: false, error: officeWords }
+  }
+  const gate = await resolveRecordGateScope(svc, { userId: viewer.userId, brokerageId: viewer.brokerageId })
+  if (!gate.ok) return blind("Your office assignment")
+  const basis = gate.scope.basis.join("; ") || gate.scope.kind
+  if (gate.scope.kind === "tenant") return { ok: true, basis, tenantWide: true }
+  if (target.kind === "tenant") return { ok: false, error: officeWords }
+  if (target.kind === "team") {
+    return gate.scope.teamIds.includes(target.teamId) ? { ok: true, basis, tenantWide: false } : { ok: false, error: "That team belongs to an office outside your assignment — its money policy is set by that office's broker or the tenant owner." }
+  }
+  for (const agentId of agentIds) {
+    const reach = await assertOverseesAgentWork(svc, { userId: viewer.userId, brokerageId: viewer.brokerageId, userType: seat }, { agentId }, "agent")
+    if (!reach.ok) return reach.unreadable ? blind("An agent's office") : { ok: false, error: "One or more of the named agents works in an office outside your assignment — their money policy is set by that office's broker or the tenant owner." }
+  }
+  return { ok: true, basis, tenantWide: false }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 // THE COMPLIANCE OFFICER'S WRITE (wave 159 resume, lane 159A0 — owner ruling OC-4, ADDENDUM §E: "Compliance officers may inspect,
 // correct, approve and send campaigns and amend authorized compliance documents within their granted tenant/office/deal scope,
 // through recorded role-based writes with version checks, immutable audit and human/legal signature restrictions. They are not

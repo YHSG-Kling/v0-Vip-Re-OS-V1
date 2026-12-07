@@ -46,6 +46,28 @@ async function settlementActor() {
 type SettlementSeat = Extract<Awaited<ReturnType<typeof settlementActor>>, { ok: true }>
 
 /**
+ * WAVE 159 (lane 159F1, finding R2A-03): WHO SENDS THE MONEY and WHO ISSUES THE 1099 are the brokerage's money POLICY. Any finance
+ * seat set them for the whole brokerage — an office broker of a multi-office tenant re-routed every office's commissions. The ONE
+ * money-policy rule (lib/auth/agent-work-oversight.ts assertMoneyPolicyReach) decides: the whole brokerage needs the tenant scope
+ * (the owner of record, a tenant grant, or a tenant with fewer than two offices); a team needs that team inside the seat's scope.
+ * Then the write runs inside one action-ledger row (LAW 5). Fail closed: an unreadable scope refuses.
+ */
+async function moneyPolicyWrite<T extends { ok: boolean }>(
+  a: SettlementSeat,
+  target: { kind: "tenant" } | { kind: "team"; teamId: string },
+  ledger: { action: string; detail: Record<string, unknown> },
+  run: () => Promise<T>,
+): Promise<T | { ok: false; error: string }> {
+  const { assertMoneyPolicyReach } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertMoneyPolicyReach(a.svc as never, { userId: a.actor.userId, brokerageId: a.actor.brokerageId, userType: a.actor.userType, isTenantPrincipal: a.actor.isTenantPrincipal }, target)
+  if (!reach.ok) return { ok: false, error: reach.error }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  let ran = false
+  const out = await ledgerSessionAction({ brokerageId: a.actor.brokerageId, action: ledger.action, actor: { type: "user", userId: a.actor.userId, agentId: a.actor.agentId }, subject: target.kind === "team" ? { type: "team", id: target.teamId } : { type: "brokerage", id: a.actor.brokerageId }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED", detail: { ...ledger.detail, reach: reach.basis } }, () => { ran = true; return run() })
+  return ran ? (out as T) : { ok: false, error: String((out as { error?: string }).error ?? "The change was not recorded, so it was not made.") }
+}
+
+/**
  * WAVE 159 (lane 159A1, rows 61–63 — report Q33 "owners tenant wide, brokers per location"): the finance roster is WHO keeps the
  * brokerage's settlement books, not WHOSE. A finance seat's agents come from the one list rule (lib/auth/agent-work-oversight.ts
  * resolveAgentWorkListScope, the seat judged through booksReachUserType as every books door judges it): null = tenant-wide, else
@@ -142,13 +164,14 @@ export async function setCommissionPaymentTopologyAction(input: {
   if (ids && ids.some((x) => !UUID.test(x))) return { success: false, error: "agent_invalid" }
   const { setPaymentTopology } = await import("@/lib/commission/settlement-ledger")
   const now = today()
-  const r = await setPaymentTopology(a.svc as never, { userId: a.actor.userId, brokerageId: a.actor.brokerageId }, {
+  const target = input.teamId ? { kind: "team" as const, teamId: String(input.teamId) } : { kind: "tenant" as const }
+  const r = await moneyPolicyWrite(a, target, { action: "finance.payment_topology.set", detail: { topology, team_id: input.teamId ?? null } }, () => setPaymentTopology(a.svc as never, { userId: a.actor.userId, brokerageId: a.actor.brokerageId }, {
     topology,
     effectiveFrom: String(input.effectiveFrom ?? "").trim() || now,
     today: now,
     team: input.teamId ? { teamId: String(input.teamId), teamPaidAgentIds: ids, agreementSignatureId: input.agreementSignatureId ? String(input.agreementSignatureId) : null } : null,
     reason: input.reason ?? null,
-  })
+  }))
   if (!r.ok) return { success: false, error: r.error }
   revalidatePath("/dashboard/financials/payouts")
   return { success: true, policyVersionRecorded: r.policyVersionRecorded }
@@ -164,9 +187,9 @@ export async function setCommissionTaxResponsibilityAction(input: { teamId: stri
   const value = String(input.value ?? "")
   if (!(TAX_RESPONSIBILITY_VALUES as readonly string[]).includes(value)) return { success: false, error: "tax_responsibility_invalid" }
   const { setTeamTaxResponsibility } = await import("@/lib/commission/settlement-ledger")
-  const r = await setTeamTaxResponsibility(a.svc as never, { userId: a.actor.userId, brokerageId: a.actor.brokerageId }, {
+  const r = await moneyPolicyWrite(a, { kind: "team", teamId: String(input.teamId) }, { action: "finance.tax_responsibility.set", detail: { value } }, () => setTeamTaxResponsibility(a.svc as never, { userId: a.actor.userId, brokerageId: a.actor.brokerageId }, {
     teamId: String(input.teamId), value: value as (typeof TAX_RESPONSIBILITY_VALUES)[number], effectiveFrom: String(input.effectiveFrom ?? "").trim() || today(), reason: input.reason ?? null,
-  })
+  }))
   if (!r.ok) return { success: false, error: r.error }
   revalidatePath("/dashboard/financials/payouts")
   return { success: true, policyVersionRecorded: r.policyVersionRecorded }
