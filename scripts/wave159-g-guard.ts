@@ -33,6 +33,13 @@
  *  §J  T55 — four original "them first" treatments with evidence slots, provenance and fair-housing review.
  *  §K  T55 — cross-tenant patterns only with opt-in and k-anonymity.
  *  §L  T56 — review requests are screened neutral: incentive, gating and rating pressure are flagged and never pass clean.
+ *  §M  G159-17 "them first" (resume, owner OC-25) — Reddit STAYS: the Reddit cron door files a reworded consumer question into the
+ *      ONE pool through public, credential-free access, excludes hiring and new-agent posts, stores no author and no lead; a
+ *      Reddit author's OWN first-person statement is a person signal on the promotion path (consent required, nothing sent).
+ *      Typed evidence: a permit is PROPERTY evidence, a PCS bulletin an AREA / TOPIC signal. Negative controls: invented person from
+ *      a search, unsolicited identification, a lightly rephrased competitor post, protected-attribute targeting, forbidden scraping,
+ *      stale / unmeasured trend. Three examples run source → pool → arbiter → original draft → canonical approval → suppression →
+ *      results feedback (same-tenant crediting).
  *
  * RUN:  W159G_ROOT=<tree> NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-g-guard.ts
  * RED AT BASE: W159G_ROOT=<base tree> runs the same checks against the pre-wave tree; exports that did not exist there are
@@ -70,6 +77,8 @@ G.__W159G = {
   actorRuns: [] as Array<{ actor: string; input: unknown }>,
   transportCalls: 0,
   modelCalls: 0,
+  connectorCalls: [] as Row[],
+  connectorReply: null as null | ((req: Row) => unknown),
 }
 const fileUrl = (rel: string) => pathToFileURL(join(ROOT, rel)).href
 const BY_SPEC: Record<string, string> = {
@@ -85,6 +94,9 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/external/zenrows-client": `export * from ${JSON.stringify(fileUrl("lib/external/zenrows-client.ts"))}; export async function scrapeSiteWithBestProvider(){ globalThis.__W159G.transportCalls++; return { ok: false, error: "counting seam — no paid request" } }`,
   // COUNTED Apify actor runner (the shape scripts/wave154-canaries.ts L7a uses).
   "@/lib/content-intel/apify-scraper": "export const runApifyScrape = async (a) => { globalThis.__W159G.actorRuns.push({ actor: a.actor, input: a.input }); return { ok: true, called: true, error: null, items: globalThis.__W159G.actorItems ?? [] } }; export const apifySocialIdeas = async () => ({ ideas: [], excluded: 0, held: 0 })",
+  // COUNTED single egress (the Reddit producer's transport): every request is recorded as sent — the guard judges its access
+  // method (no login, no credential) — and answered from a fixture; nothing leaves the process.
+  "@/lib/agentic-os/connector-gateway": `export * from ${JSON.stringify(fileUrl("lib/agentic-os/connector-gateway.ts"))}; export async function callConnector(req){ globalThis.__W159G.connectorCalls.push(req); const f = globalThis.__W159G.connectorReply; return f ? f(req) : { ok: false, status: 0, error: "counting seam — no network" } }`,
   // COUNTED model router (the review-request draft injects its own generate seam; any default call is counted).
   "@/lib/ai/models": `export * from ${JSON.stringify(fileUrl("lib/ai/models.ts"))}; export async function generateObjectRouted(){ globalThis.__W159G.modelCalls++; throw new Error("counting seam — no model call") }`,
 }
@@ -575,6 +587,183 @@ async function main() {
     const good = draft ? await quiet(() => draft(w, { ...input }, { generate: gen("Thank you for trusting me with your move. If you have a moment, I'd value an honest review: https://g.page/r/guard-specimen/review"), senderVoiceBlock: async () => null })) : null
     check("T56 POSITIVE CONTROL · a neutral draft passes in one attempt with no violations", (good as any)?.success === true && ((good as any)?.violations ?? []).length === 0 && prompts.length === 1, { violations: (good as any)?.violations, prompts: prompts.length })
     check("T56 · no model was called outside the injected seam", G.__W159G.modelCalls === 0)
+  }
+
+  // ══ §M G159-17 — them first: ONE verified pool; Reddit stays (OC-25); typed evidence; the negative controls; three examples ═══
+  section("§M G159-17 — one verified pool (Reddit stays, OC-25), typed evidence, the negative controls, three source → draft → approval → results examples")
+  {
+    const ms = await load("lib/intent/movement-signals.ts").catch(() => null)
+    const classify = fn(ms, "classifyEvidenceSignal"), refer = fn(ms, "referEvidenceSignal")
+    const ti = await load("lib/content-intel/topic-intelligence.ts").catch(() => null)
+    const arbiter = fn(ti, "routeTopicEvidence")
+    const rr = await load("lib/repurpose/refurbish-run.ts").catch(() => null)
+    const start = fn(rr, "startTopicRefurbish")
+    const agg = await load("lib/content-intel/performance-aggregator.ts").catch(() => null)
+    const sup = await load("lib/kernel/compliance/check-suppression.ts").catch(() => null)
+    const checkSup = fn(sup, "checkSuppression")
+    const sma = await load("app/actions/social-media-automation.ts").catch(() => null)
+    const approve = fn(sma, "approveSocialPost")
+    const intakeIdeas = fn(intake, "intakeTopicIdeas")
+    const C = (o: Row) => (classify ? classify({ brokerageId: B1, reference: `ref-${id()}`, observedAt: iso(0), marketingConsent: "unknown", capturedBy: "automation", rights: "public_read", sourceAccess: "public", ...o }, NOW) : null)
+
+    // ── M1 · the Reddit TOPIC door (app/api/cron/content-intel-reddit GET) — permitted access only, ideas reworded, promotion excluded
+    const A1 = id(), UO = id(), UX = id(), RS = id(), MS = id(), C1 = id(), C2 = id(), C3 = id()
+    const w = world({
+      users: [
+        { id: U1, brokerage_id: B1, user_type: "agent", status: "active", deleted_at: null },
+        { id: UO, brokerage_id: B1, user_type: "broker_owner", status: "active", deleted_at: null },
+        { id: UX, brokerage_id: B2, user_type: "broker_owner", status: "active", deleted_at: null },
+      ],
+      agents: [{ id: A1, user_id: U1, brokerage_id: B1 }],
+      social_media_accounts: [
+        { id: id(), brokerage_id: B1, agent_id: A1, platform: "linkedin", is_active: true },
+        { id: id(), brokerage_id: B1, agent_id: A1, platform: "facebook", is_active: true },
+      ],
+      content_topic_sources: [
+        { id: RS, brokerage_id: B1, source_type: "reddit", is_active: true, label: "r/Pensacola", source_config: { subreddit: "Pensacola", window: "week" }, last_run_at: null },
+        { id: MS, brokerage_id: B1, source_type: "manual", is_active: true, label: "guard", source_config: {} },
+      ],
+      content_topic_uses: [], social_posts: [], repurposed_content_log: [], notifications: [], newsletter_campaigns: [], newsletter_video_renders: [],
+      contacts: [
+        { id: C1, contact_id: id(), brokerage_id: B1, email: "reader-one@guard.invalid" },
+        { id: C2, contact_id: id(), brokerage_id: B1, email: "reader-two@guard.invalid", email_unsubscribed: true },
+        { id: C3, contact_id: id(), brokerage_id: B1, email: "reader-three@guard.invalid" },
+      ],
+      contact_suppression_list: [{ id: id(), brokerage_id: B1, contact_id: C3, email: "reader-three@guard.invalid", channel: "email", reason: "unsubscribed" }],
+      platform_suppression_list: [],
+    })
+    const SELF = "We keep hearing different things about flood zones and insurance quotes near the river."
+    const child = (d: Row) => ({ data: { over_18: false, stickied: false, url: "https://www.reddit.com/r/Pensacola", created_utc: Math.floor(NOW.getTime() / 1000) - 2 * 86_400, subreddit: "Pensacola", ...d } })
+    G.__W159G.connectorCalls = []
+    G.__W159G.connectorReply = () => ({ ok: true, status: 200, data: { data: { children: [
+      child({ id: "r1", title: "First-time buyers: what should we ask about flood insurance before making an offer in Pace?", selftext: SELF, ups: 412, num_comments: 96, permalink: "/r/Pensacola/comments/r1/flood/" }),
+      child({ id: "r2", title: "We're hiring agents! Join our growing team at Bayside Realty", selftext: "Top splits, great culture — apply today.", ups: 3, num_comments: 0, permalink: "/r/Pensacola/comments/r2/hiring/" }),
+      child({ id: "r3", title: "Please welcome our newest agent Alex to the Bayside Realty family!", selftext: "Proud to grow our team.", ups: 5, num_comments: 1, permalink: "/r/Pensacola/comments/r3/welcome/" }),
+    ] } } })
+    const reddit = await load("app/api/cron/content-intel-reddit/route.ts").catch((e) => ({ __err: (e as Error).message }))
+    const { r: rb, threw: rt } = await drive(async () => withEnv({ CRON_SECRET: "w159g-seam" }, async () => (await (reddit as any).GET(new Request("https://guard.invalid/api/cron/content-intel-reddit", { headers: { authorization: "Bearer w159g-seam" } }) as never) as Response).json()))
+    G.__W159G.connectorReply = null
+    const rres = (((rb as any)?.results ?? []) as Row[])[0]
+    const redditTopics = (w.tables.content_topic_bank as Row[]).filter((t) => t.raw_data?.intake?.source_kind === "reddit_thread")
+    check("OC-25 POSITIVE · Reddit STAYS: the Reddit door ran and filed the consumer question into THE ONE pool (one topic, reworded)", !rt && redditTopics.length === 1 && rres?.fetched === 3, { threw: rt, result: rres, topics: redditTopics.map((t) => t.topic_title) })
+    const permitted = (q: Row) => q?.auth?.style === "none" && String(q?.baseUrl) === "https://www.reddit.com" && /\/top\.json$/.test(String(q?.path)) && !Object.keys(q?.headers ?? {}).some((h) => /^(authorization|cookie)$/i.test(h))
+    const calls = G.__W159G.connectorCalls as Row[]
+    check("OC-25 · permitted access only: every Reddit request is the public listing with NO credential, NO cookie and NO login", calls.length === 1 && calls.every(permitted), calls.map((q) => ({ auth: q?.auth, path: q?.path, headers: Object.keys(q?.headers ?? {}) })))
+    check("OC-25 POSITIVE CONTROL · the same access rule catches a credentialed request", !permitted({ ...calls[0], auth: { style: "bearer" }, headers: { Authorization: "Bearer planted" } }))
+    const stored = JSON.stringify(w.tables.content_topic_bank)
+    check("G159-17 NEGATIVE · hiring posts and new-agent announcements are excluded from viral-idea promotion (nothing stored from them)", (rres?.excluded ?? 0) >= 2 && !/hiring|newest agent|join our/i.test(stored), { excluded: rres?.excluded })
+    check("G159-17 · ideas, never copy: the thread's own words are not stored, and the stored title passes the product's near-copy rule", !!redditTopics[0] && !stored.includes(SELF) && fn(intake, "rewordedNearCopyProblem")?.(redditTopics[0].topic_title, `First-time buyers: what should we ask about flood insurance before making an offer in Pace? ${SELF}`) === null, redditTopics[0]?.topic_title)
+    check("OC-25 · the topic path is never a person: ZERO Raw Lead / Lead / Contact writes, no author handle kept", !w.writes.some((x: Row) => ["raw_scraped_leads", "leads"].includes(String(x.table))) && !/"author|"username|u\//.test(stored))
+    const srcRow = (w.tables.content_topic_sources as Row[]).find((s) => s.id === RS)
+    check("G159-17 · the door's last-run stamp is pinned to the source's own tenant and counted (recorded once, no error)", !!srcRow?.last_run_at && !rres?.error, { last_run_at: srcRow?.last_run_at, error: rres?.error })
+
+    // ── M2 · OC-25 person path: a person signal ONLY from the person's own words; no invented or guessed identity
+    const own = C({ sourceKind: "public_post", sourceKey: "pp_reddit_relocation", text: "We just got PCS orders to Eglin and need to sell our house in Pace before July.", author: { handle: "eglin_bound" }, sourceUrl: "https://www.reddit.com/r/Pensacola/comments/r9/pcs/", publishedAt: iso(-2) })
+    check("OC-25 POSITIVE · a Reddit author's OWN first-person housing statement (own declared PCS context) is a person signal on the promotion path, consent required, nothing sent", own?.scope === "person_signal" && own?.disposition === "promotion_path" && own?.referral?.consentRequired === true && own?.referral?.sends === false && own?.referral?.manager === "ai_isa", own ? { scope: own.scope, disposition: own.disposition, code: own.reasonCode } : absent("classifyEvidenceSignal"))
+    check("OC-25 · its identity is the author's own statement — no name, no guessed match (identity method recorded)", own?.envelope?.identity_confidence?.match === "record_key" && own?.envelope?.identity_confidence?.method === "the author's own statement" && !/"(full_?name|first_?name|last_?name|email|phone)"/.test(JSON.stringify(own?.envelope ?? {})), own?.envelope?.identity_confidence)
+    const google = C({ sourceKind: "public_post", sourceKey: "pp_web_mention_life_event", text: "Jane Doe on Elm Street in Pace is moving to Texas next month.", sourceUrl: "https://www.google.com/search?q=pace+moving", publishedAt: iso(-1) })
+    check("G159-17 NEGATIVE · an invented person from a Google search (a third party named by someone else) is NOT a person signal", google?.scope !== "person_signal" && google?.disposition === "raw_data_hold" && !google?.referral, google ? { scope: google.scope, disposition: google.disposition, code: google.reasonCode } : null)
+    const unattributed = C({ sourceKind: "public_post", sourceKey: "pp_reddit_relocation", text: "We need to sell our house in Pace this summer.", author: null, sourceUrl: "https://www.reddit.com/r/Pensacola/comments/r8/x/", publishedAt: iso(-1) })
+    check("G159-17 NEGATIVE · unsolicited identification: a statement with no author of its own is never tied to anyone (RawData, no referral)", unattributed?.disposition === "raw_data_hold" && unattributed?.reasonCode === "attribution_incomplete" && !unattributed?.referral, unattributed ? { disposition: unattributed.disposition, code: unattributed.reasonCode } : null)
+
+    // ── M3 · typed evidence: a permit starts as PROPERTY evidence; a PCS bulletin is an AREA / TOPIC signal
+    const permit = C({ sourceKind: "permit_record", rights: "public_record", addressKey: "123-elm-st-pace-fl", address: "123 Elm St, Pace FL" })
+    check("G159-17 · a permit with no person the tenant holds is PROPERTY evidence only — never a person, never moving intent", permit?.scope === "property_signal" && permit?.disposition === "property_record" && !permit?.referral, permit ? { scope: permit.scope, disposition: permit.disposition } : null)
+    const linked = C({ sourceKind: "permit_record", rights: "public_record", addressKey: "123-elm-st-pace-fl", marketingConsent: "granted", personLink: { subject: { type: "contact", id: C1 }, method: "parcel_owner_match", confidence: 0.95, threshold: 0.9 } })
+    check("G159-17 · even linked to a consented contact, a permit means 'renovated — the property-prep guide', and the framing forbids implying a move", linked?.referral?.behaviour === "property_prep_guide" && /never say or imply that they are moving/i.test(String(linked?.referral?.framing)) && linked?.disposition !== "promotion_path", linked?.referral)
+    const bulletin = C({ sourceKind: "base_bulletin", rights: "public_record", text: "PCS season: the base housing office expects heavy summer moves.", area: "Pace", territoryKey: "city:pace-fl", publishedAt: iso(-3), personLink: { subject: { type: "contact", id: C1 }, method: "rank_and_unit_guess", confidence: 0.99, threshold: 0.5 } })
+    check("G159-17 · a PCS bulletin is an AREA / TOPIC signal: the offered person link is IGNORED (never a person, never a soldier)", bulletin?.scope === "market_or_topic_signal" && bulletin?.disposition === "topic_pool" && bulletin?.reasonCode === "bulletin_never_a_person" && bulletin?.envelope?.identity_confidence?.match === "none", bulletin ? { scope: bulletin.scope, code: bulletin.reasonCode, identity: bulletin.envelope?.identity_confidence } : null)
+    const filedPcs = refer && bulletin ? await quiet(() => refer(w, { brokerageId: B1, sourceKind: "base_bulletin", reference: "bulletin-1", observedAt: iso(0), publishedAt: iso(-3), rights: "public_record", sourceAccess: "public", area: "Pace", territoryKey: "city:pace-fl", marketingConsent: "not_applicable", capturedBy: "automation" }, bulletin, { intakeTopics: intakeIdeas, topicSourceId: MS, now: NOW })) : null
+    const pcsTopic = (w.tables.content_topic_bank as Row[]).find((t) => t.raw_data?.intake?.source_kind === "local_relocation_question")
+    check("G159-17 POSITIVE · the bulletin is filed into THE ONE pool as a relocation explainer for everyone (names no one)", filedPcs?.status === "topic_filed" && !!pcsTopic && !JSON.stringify(pcsTopic).includes(C1) && !/eglin_bound|soldier|\bsgt\b/i.test(JSON.stringify(pcsTopic)), filedPcs)
+    const trendObs = { sourceKind: "market_data", rights: "public_record", area: "Pace", territoryKey: "zip:32571", publishedAt: iso(-2), trend: { count: 9, priorCount: 3, windowDays: 30, datasetKey: "santa-rosa-permits" } }
+    const trend = C(trendObs)
+    const filedTrend = refer && trend ? await quiet(() => refer(w, { brokerageId: B1, reference: "permit-trend-1", observedAt: iso(0), marketingConsent: "not_applicable", capturedBy: "automation", sourceAccess: "public", ...trendObs }, trend, { intakeTopics: intakeIdeas, topicSourceId: MS, now: NOW })) : null
+    const permitTopic = (w.tables.content_topic_bank as Row[]).find((t) => t.raw_data?.intake?.source_kind === "local_permit_trend")
+    check("G159-17 POSITIVE · a MEASURED permit trend (counts only, no address, no owner) is filed into the pool", filedTrend?.status === "topic_filed" && !!permitTopic && !/123 elm|123-elm/i.test(JSON.stringify(permitTopic)), filedTrend)
+    const educ = (t: Row | undefined) => (t && arbiter ? arbiter(t, NOW) : null)
+    check("G159-17 · the arbiter picks EDUCATION for the permit trend and the bulletin (newsletter first, video / article alternates)", educ(permitTopic)?.route === "newsletter" && educ(pcsTopic)?.route === "newsletter", { permit: educ(permitTopic)?.route, pcs: educ(pcsTopic)?.route })
+
+    // ── M4 · the remaining negative controls
+    check("G159-17 NEGATIVE · a hot trend with no measured figure is not a trend (unknown, never invented virality)", C({ ...trendObs, trend: { count: 2, priorCount: 3, windowDays: 30, datasetKey: "x" } })?.reasonCode === "no_measured_trend")
+    check("G159-17 NEGATIVE · a stale trend window is refused as current", C({ ...trendObs, publishedAt: iso(-60) })?.reasonCode === "stale_trend")
+    const staleTopic = permitTopic ? { ...permitTopic, expires_at: iso(-1) } : undefined
+    check("G159-17 NEGATIVE · the arbiter REFUSES a pooled hot topic whose freshness window ended (no action)", educ(staleTopic)?.route === "no_action", educ(staleTopic)?.why)
+    check("G159-17 NEGATIVE · forbidden scraping: a closed Facebook group and a login-gated Nextdoor post are refused outright", C({ sourceKind: "group_post", sourceAccess: "closed_group", text: "Anyone selling in Pace?" })?.reasonCode === "closed_or_login_gated_group" && C({ sourceKind: "public_post", sourceAccess: "login_gated", text: "We are selling our house in Pace." })?.reasonCode === "closed_or_login_gated_group")
+    const prot = C({ ...trendObs, audience: { segment: "church-goers" } }), neutral = C({ ...trendObs, audience: { segment: "homeowners" } })
+    check("G159-17 NEGATIVE · protected-attribute targeting is refused (POSITIVE CONTROL: the same evidence with a neutral audience is filed)", prot?.reasonCode === "protected_class_audience" && neutral?.disposition === "topic_pool", { prot: prot?.reasonCode, neutral: neutral?.disposition })
+    const pct2 = await load("lib/content-intel/public-chatter-topics.ts").catch(() => null)
+    const derive = fn(pct2, "deriveRewordedTopic"), fence = fn(pct2, "fenceUntrusted")
+    // A competitor post WITH a real-estate theme (curb appeal / staging), so the negative is judged by the near-copy rule and not by
+    // an earlier "no theme" hold (measured: a theme-less ad pitch is held before any rewording — that would pass this check blind).
+    const AD = "Selling your home in Pace this spring? Our proven 10-step plan starts with curb appeal and staging so homes sell fast and for top dollar."
+    const light = derive && fence ? await derive(fence(AD), { sourceKind: "meta_ad_creative", geoLabel: "Pace", reword: async () => ({ title: "Selling your house in Pace this spring? Our proven 10-step plan starts with curb appeal and staging so houses sell quickly." }) }) : null
+    const fresh = derive && fence ? await derive(fence(AD), { sourceKind: "meta_ad_creative", geoLabel: "Pace", reword: async () => ({ title: "What a spring listing timeline in Pace looks like, week by week" }) }) : null
+    check("G159-17 NEGATIVE · a competitor post LIGHTLY REPHRASED is refused by the near-copy rule (the rephrase is never the topic)", !!light && light.status === "rule_derived" && /^model rewording refused/.test(String((light as Row).note ?? "")) && !String((light as Row).title ?? "").includes("10-step plan"), light)
+    check("G159-17 POSITIVE CONTROL · a genuinely original idea from the same competitor post is accepted (same theme, same door)", (fresh as Row)?.status === "reworded", fresh)
+
+    // ── M5 · THREE distinct source → topic → arbiter → original draft → approval → suppression → results examples
+    const intakeOne = async (idea: Row) => { const r = intakeIdeas ? await quiet(() => intakeIdeas(w, { brokerageId: B1, ideas: [idea], now: NOW })) : null; return (w.tables.content_topic_bank as Row[]).find((t) => t.id === r?.rows?.[0]?.id) }
+    const qTopic = await intakeOne({ sourceKind: "website_question", sourceId: MS, title: "What does a new roof change when you sell a home in Pace?", categories: ["seller_advice"], geo: { city: "Pace", state: "FL", label: "Pace" }, observedAt: iso(0), evidence: { kind: "measured", metric: "distinct_askers_30d", value: 14, unit: "count" }, rights: "first_party", brief: { consumer_question: "Does a new roof help when I sell my house in Pace?" } })
+    const sTopic = await intakeOne({ sourceKind: "google_trends", sourceId: MS, title: "Property tax notices in Santa Rosa County", categories: ["finance"], geo: { city: "Milton", state: "FL", label: "Santa Rosa County" }, observedAt: iso(0), evidence: { kind: "measured", metric: "interest_over_time", value: 68, unit: "score_0_100" }, rights: "licensed", brief: { observation_key: "trend-tax-1", consumer_question: "How do I read my property tax notice and when can I appeal?" } })
+    const DRAFTS: Record<string, string> = {
+      reddit_thread: "Shopping near the river this spring? Before an offer goes in, ask the seller for any elevation certificate, get a flood quote on that exact address, and ask whether the current policy can transfer. Three calls now save a surprise at closing. #FirstHome",
+      website_question: "Replaced the roof recently? Keep the final inspection sign-off and the wind-mitigation report together. Buyers' insurers ask for both, and having them ready shortens the back-and-forth once an offer arrives. #HomeSelling",
+      google_trends: "Your tax bill is two numbers multiplied: the assessed value and the millage your city and schools set. Here is how to read the notice, when the appeal window opens and which exemptions to ask about. #PropertyTax",
+    }
+    const examples: Array<{ label: string; topic: Row | undefined; territory: "active" | "none" }> = [
+      { label: "public Reddit question", topic: redditTopics[0], territory: "active" },
+      { label: "community question asked on the site", topic: qTopic, territory: "none" },
+      { label: "search trend", topic: sTopic, territory: "active" },
+    ]
+    const posts: Row[] = []
+    for (const ex of examples) {
+      const t = ex.topic
+      const kind = String(t?.raw_data?.intake?.source_kind ?? "")
+      const decided = educ(t)
+      // The OFFICE CLAIM (content_topic_uses.agent_id, m357) — how the sessionless creative step resolves an accountable sender.
+      ;(w.tables.content_topic_uses as Row[]).push({ id: id(), topic_id: t?.id, brokerage_id: B1, agent_id: A1, asset_type: "marketing_plan_item", asset_id: null, used_at: iso(0) })
+      const res = start && t ? await quiet(() => start(w, { brokerageId: B1, topicId: t.id, now: NOW, territory: ex.territory }, { creative: {
+        generate: async () => DRAFTS[kind] ?? "",
+        entitle: async () => ({ allowed: true, reason: "guard: entitled" }),
+        voice: async () => ({ voiceBriefText: "Warm, plain and local.", voiceVersion: "guard-v1", themFirstText: "Answer the reader's own question first." }),
+        compliance: async () => ({ allowed: true, reason: null }),
+        countUse: async () => {},
+      } })) : null
+      const post = (w.tables.social_posts as Row[]).find((p) => p.post_brief?.topic_id === t?.id)
+      if (post) posts.push(post)
+      const ledger = (w.tables.agent_action_ledger as Row[]).filter((r) => JSON.stringify(r).includes(String(t?.id)))
+      check(`G159-17 EXAMPLE (${ex.label}) · pool → arbiter (${decided?.route ?? "none"}) → Refurbish → ONE original draft PENDING approval, recorded under campaign orchestrator`,
+        !!t && !!decided && decided.route !== "no_action" && res?.started === true && post?.status === "draft" && post?.approval_status === "pending" && ledger.length >= 1 && ledger.every((r) => JSON.stringify(r).includes("campaign_orchestrator")),
+        { route: decided?.route, start: res ? { route: res.route, reason: String(res.reason).slice(0, 200) } : null, post: post ? { status: post.status, approval: post.approval_status } : null, ledgerRows: ledger.length })
+    }
+    check("G159-17 · the three drafts are the drafted ORIGINALS (no source wording), one per topic", posts.length === 3 && new Set(posts.map((p) => p.post_brief?.topic_id)).size === 3 && !posts.some((p) => String(p.content).includes(SELF)), posts.map((p) => String(p.content).slice(0, 60)))
+    // APPROVAL — the canonical door (app/actions/social-media-automation.ts approveSocialPost): another office is refused, the owner approves.
+    const approveAs = async (ctx: Row, postId: string) => { G.__W159G.ctx = ctx; return (await drive(async () => approve(postId))).r as Row | undefined }
+    const p0 = posts[0]
+    const foreign = approve && p0 ? await approveAs({ isAuthenticated: true, brokerageId: B2, userId: UX, agentId: null, userType: "broker_owner" }, p0.id) : null
+    check("G159-17 NEGATIVE · another office's owner cannot approve the draft (it stays pending)", !!p0 && (foreign as Row)?.success === false && (w.tables.social_posts as Row[]).find((p) => p.id === p0.id)?.approval_status === "pending", foreign)
+    const approvals: Row[] = []
+    for (const p of posts) approvals.push((approve ? await approveAs({ isAuthenticated: true, brokerageId: B1, userId: U1, agentId: A1, userType: "agent" }, p.id) : null) ?? { success: false, error: absent("approveSocialPost") })
+    const approvedNow = posts.map((p) => (w.tables.social_posts as Row[]).find((x) => x.id === p.id))
+    check("G159-17 POSITIVE · each draft is APPROVED by a person with authority through the canonical door (approved and scheduled, never self-approved by a job)", approvals.length === 3 && approvals.every((a) => a?.success === true) && approvedNow.every((p) => p?.approval_status === "approved" && p?.approved_by === U1), approvals.map((a) => a?.error ?? "ok"))
+    // SUPPRESSION — the ONE suppression read every sender rides (C16): the education route's e-mail audience drops the suppressed.
+    const sup1 = checkSup ? await quiet(() => checkSup({ brokerageId: B1, contactId: C1, channel: "email" }, { client: w })) : null
+    const sup2 = checkSup ? await quiet(() => checkSup({ brokerageId: B1, contactId: C2, channel: "email" }, { client: w })) : null
+    const sup3 = checkSup ? await quiet(() => checkSup({ brokerageId: B1, contactId: C3, email: "reader-three@guard.invalid", channel: "email" }, { client: w })) : null
+    check("G159-17 · suppression holds on the send gate: an unsubscribed reader and a listed reader are refused, the consenting reader passes", sup1?.suppressed === false && sup2?.suppressed === true && sup3?.suppressed === true, { c1: sup1, c2: sup2, c3: sup3 })
+    // RESULTS FEEDBACK — the approved posts' engagement reaches each topic's score; a forged use row of another tenant earns nothing.
+    for (const p of approvedNow) if (p) p.engagement_data = { likes: 30, comments: 6, shares: 2 }
+    // content_topic_uses.used_at is a column DEFAULT (now()) the in-memory client does not apply; the claim rows logTopicUses wrote get it here.
+    for (const u of w.tables.content_topic_uses as Row[]) if (u.used_at === undefined) u.used_at = iso(0)
+    const TB2 = id()
+    ;(w.tables.content_topic_bank as Row[]).push({ id: TB2, brokerage_id: B2, topic_title: "Forged claim", performance_score: 0 })
+    ;(w.tables.content_topic_uses as Row[]).push({ id: id(), topic_id: TB2, brokerage_id: B2, asset_type: "social_post", asset_id: approvedNow[0]?.id, used_at: iso(0) })
+    const { threw: at } = agg?.aggregatePerformance ? await drive(async () => agg.aggregatePerformance()) : { threw: absent("aggregatePerformance") }
+    const scores = examples.map((ex) => (w.tables.content_topic_bank as Row[]).find((t) => t.id === ex.topic?.id)?.performance_score)
+    check("G159-17 · results feedback: each example's approved post engagement lands in its topic's performance score", !at && scores.every((s) => typeof s === "number" && s > 0), { threw: at, scores })
+    check("G159-17 NEGATIVE · another tenant's use row naming an approved post earns its topic NOTHING (same-tenant rule on social results)", !at && (w.tables.content_topic_bank as Row[]).find((t) => t.id === TB2)?.performance_score === 0 && scores.every((s) => typeof s === "number" && s > 0))
+    G.__W159G.ctx = null
   }
 
   console.log("\n──────────────────────────────────────────────────")
