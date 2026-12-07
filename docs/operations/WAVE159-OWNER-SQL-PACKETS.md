@@ -101,7 +101,7 @@ COMMIT;
 
 ## Packet 2 — m1348: three more deal tables take a row only onto a deal the writer is on
 
-**Who runs it:** the owner, with or after the WAVE156 §R.6 packet (still HELD; LR04 shows it unapplied). The statements are the §R.6 text verbatim, applied to three more tables.
+**Who runs it:** the owner, with or after the WAVE156 §R.6 packet (still HELD; LR04 and LR46 show it unapplied). The agent statements are the §R.6 text verbatim, applied to three more tables. The broker statements follow §R.6 except for one difference, required by OC-5: `tc` reaches only assigned deals.
 
 **Why.**
 - LR29 shows `trx_agent_closing_checklist_items`, `trx_agent_transaction_lenders` and `trx_agent_transaction_documents` with `WITH CHECK (brokerage_id = current_user_brokerage_id())`.
@@ -124,9 +124,14 @@ SELECT policyname, md5(policyname || cmd || coalesce(qual,'') || coalesce(with_c
 **The change** (verbatim in the file): five `ALTER POLICY` statements in one transaction.
 - **Agent WITH CHECK.** The deal must be in the writer's tenant AND the writer must be an agent on it.
 - **Broker policy** (checklist and lenders only):
-  - It names `broker, broker_owner, broker_admin, admin, compliance_officer, tc`.
+  - It names `broker, broker_owner, broker_admin, admin, compliance_officer`.
   - It drops the dead name `super_admin`.
   - On write it requires the deal to be in the tenant.
+- **Transaction coordinators** (owner correction OC-5, 2026-12-07; revised the same day):
+  - `tc` is no longer tenant-wide on these two tables. A `tc` seat reads and writes a row only when the row's deal is assigned to it, through `transactions.coordinator_id` or a `transaction_assignments` row whose `transaction_coordinators.user_id` is the caller.
+  - This is the rule `lib/auth/deal-work-ownership.ts` already applies in code.
+  - LR52 (2026-12-07) counted 1 `tc` seat, 0 coordinator rows, 0 assignment rows and 0 deals with a coordinator. Today that seat reaches no checklist or lender row by its own session until a deal is assigned to it.
+  - LR54 (2026-12-07) evaluated every USING and WITH CHECK expression of this file as a read-only `WHERE` clause on its own table. All seven parse and resolve their names on the live database. Read with no signed-in user, they admit 0 rows, including the 1 live `transaction_lenders` row.
 - No USING clause on an agent policy changes.
 
 **AFTER readback:**
@@ -135,6 +140,10 @@ SELECT policyname, md5(policyname || cmd || coalesce(qual,'') || coalesce(with_c
   - `trx_broker_transaction_documents` still reads `92f84699…`.
 - Then sign in as a contact seat and as a vendor seat of a test tenant. An INSERT into each table must be refused (42501).
 - Sign in as an agent on deal D of tenant A. Inserting onto deal D succeeds. Inserting onto a deal of tenant B is refused.
+- Assign deal D to a test `tc` seat of tenant A. That seat must:
+  - succeed inserting a checklist row onto D;
+  - be refused (42501) inserting onto an unassigned deal E of tenant A;
+  - read no checklist or lender row of E (OC-5).
 
 **Rollback** (exact; restores the LR29 text; reopens cross-tenant inserts, so use it only to undo a measured breakage):
 ```sql
@@ -150,6 +159,59 @@ ALTER POLICY trx_broker_transaction_lenders ON public.transaction_lenders
   WITH CHECK ((brokerage_id = current_user_brokerage_id()) AND (current_user_type() = ANY (ARRAY['broker'::text, 'admin'::text, 'super_admin'::text, 'tc'::text])));
 COMMIT;
 ```
+
+## Owner actions behind the 2026-12-07 live readback
+None of these adds new SQL. Each cites the owner SQL that already exists, so there is one copy of every statement.
+
+The verdicts are in `docs/operations/WAVE159-LIVE-SECURITY-READBACK.md` §8. Every action below runs on project `hrvaqgvukzxfskkcrwbt`, by the owner only.
+
+**R-1 — Five private document buckets.** `agent-documents`, `brokerage-forms`, `client-documents`, `offer-documents` and `transaction-documents`.
+- **Before:** run LR45 (readback §8). Expect 19 BUCKET-WIDE PERMISSIVE `authenticated` policies, 0 RESTRICTIVE and 0 objects. STOP if objects > 0.
+- **Do:** OWNER-SQL.md §F / §G, in the order of §N.1.
+  - Run it as `supabase_storage_admin` (Dashboard → Storage → Policies, or the SQL editor). `postgres` is refused 42501.
+- **After:**
+  - Positive: LR45 shows 0 BUCKET-WIDE rows on the five buckets, with each bucket's policies naming the tenant folder.
+  - Negative: a seat of tenant A is refused a read and an upload under tenant B's folder.
+- **Rollback:** OWNER-SQL.md §Q.2 (`brokerage-forms`), and the per-bucket rollbacks under §F / §G.
+
+**R-2 — `listing-media` tenant folders.**
+- **Before:** LR45 shows 4 PERMISSIVE, 0 RESTRICTIVE.
+- **Do:** OWNER-SQL.md §M.1 (the L3 verdict), as `supabase_storage_admin`.
+- **After:**
+  - Positive: LR45 shows the RESTRICTIVE tenant-folder policy present.
+  - Negative: tenant A's seat is refused an upload into tenant B's listing folder. The public read still serves a published photo.
+- **Rollback:** the §M.1 rollback block.
+
+**R-3 — §R.6 on the five deal tables.**
+- **Before:** LR46 fingerprints, equal to LR04 (2026-12-04).
+- **Do:** `docs/operations/WAVE156-R6-DEAL-TABLE-POLICY-PACKET.md` (OWNER-SQL §R.6).
+- **After:** the packet's own AFTER and two-tenant script.
+- **Rollback:** the packet's own rollback.
+- **OC-5 conflict:** that held text keeps `tc` in its tenant-wide broker tier. Under OC-5, a `tc` reaches only assigned deals. Before running it, the owner should take the same assigned-deal arm Packet 2 now uses, or rule otherwise.
+
+**R-4 — m1348** (Packet 2 above).
+
+**R-5 — m1347** (Packet 1 above).
+- Separate finding, LR50: `anon` and `authenticated` hold TRUNCATE and DELETE on `platform_suppression_list`. TRUNCATE ignores row security.
+- Packet 1's `REVOKE TRUNCATE` closes the TRUNCATE half for this table.
+
+**R-6 — Four portal seed seats.**
+- **Before:** LR47. Expect 4 unlinked `contact` seats (…0013–…0016), each with exactly 1 same-tenant same-email unlinked contact and 0 other-tenant matches.
+- **Do:** OWNER-SQL.md §I Remediation A (§N.2 order).
+- **After:**
+  - Positive: LR47 shows `linked_to_contact = true` ×4.
+  - Negative: each seed seat signed in is refused another tenant's portal.
+- **Rollback:** the §I rollback block.
+
+**R-7 — Office scope at the database layer. NO PACKET YET.**
+- LR49: 0 policies name a location, office, `organization_members` or managing broker. The positive control (`team_lead_id`) found 8.
+- Office scope (OC-2) exists only in application code: `lib/kernel/resolve-user-office.ts`, which uses the service client.
+- `transactions`, `vendors` and both agreement tables carry no `location_id` (digest §5–§6). An office-scope RLS packet first needs an office anchor on those tables. A lane must draft it; nothing is staged here.
+
+**R-8 — Default TRUNCATE grants** (hardening; no packet).
+- LR51: `anon` holds TRUNCATE on 809 of 813 public tables, and `authenticated` on 810.
+- PostgREST exposes no TRUNCATE, and no public function body names TRUNCATE (0). So today the API does not reach these grants.
+- A `REVOKE TRUNCATE … FROM anon, authenticated` sweep is the owner's choice.
 
 ## Other cross-tenant shapes found, with no packet drafted
 These are from `RLS-ADJUDICATION.tsv`. They are listed for the security lanes and the owner. No SQL is staged for them.

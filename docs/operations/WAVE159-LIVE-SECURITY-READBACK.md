@@ -5,6 +5,7 @@
 - No personal data was selected. Seed identities appear only as ids, types, tenant and linkage booleans.
 - Nothing was written. No migration was applied, and nothing in this document is stamped APPLIED LIVE.
 - Every query is recorded verbatim, with its timestamp and result, in **Appendix A**.
+- **§8 is a fresh readback of 2026-12-07** (LR45–LR54, 17:54–17:59 UTC), recorded verbatim in **Appendix B**. It found the database unchanged.
 
 LAST APPLIED LIVE MIGRATION: m1346 (LR09: `supabase_migrations.schema_migrations` holds no row after `20261203134223 m1346_…`)
 
@@ -203,6 +204,90 @@ None of these is proven by a green build. Each needs the owner, and each was **n
 **Nothing was applied, and no file is stamped APPLIED LIVE.**
 - Packets 1 and 2 are staged.
 - The WAVE156 §R.6 packet stays HELD.
+
+## 8. FRESH LIVE READBACK — 2026-12-07 (owner request; read-only)
+
+**What was done.** The owner asked for a fresh read. This section rests on LR45–LR54, read from project `hrvaqgvukzxfskkcrwbt` on 2026-12-07 between 17:54 and 17:59 UTC.
+- **Reader:** `postgres`, through `mcp__Supabase__execute_sql` (LR32 recorded `current_user`).
+- **Environment:** the live production project. No branch or preview was read.
+- Each read was one SELECT over catalogs, metadata or counts. No personal data was selected. Seed seats appear only as ids, types, tenant and linkage booleans; an email was used only inside a count (LR47, the same shape as LR07).
+- **Nothing was written.** No migration was applied, and no file is stamped APPLIED LIVE.
+- **No read was refused for missing rights.** Two reads were refused by the database for this lane's own SQL errors, and nothing ran: LR48 (42725) and LR53 (42601). Each was re-run corrected, as LR49 and LR54.
+- LR32–LR44 (17:47–17:53 UTC) are the schema reads behind the live schema digest. They are listed in §8.4.
+- Every query from LR45 to LR54 is recorded verbatim, with its timestamp and result, in **Appendix B**.
+
+**What changed since 2026-12-04: nothing on the database side.**
+- Every §R.6 and m1348 policy fingerprint equals its 2026-12-04 value (LR46 against LR04 and LR29).
+- The bucket policies are the same 39 rows (LR45 against LR02).
+- No migration row is newer than m1346 (LR50).
+
+LAST APPLIED LIVE MIGRATION stays m1346.
+
+### 8.1 Verdicts
+
+The exact owner action for every row (before / do / after / rollback) is in `docs/operations/WAVE159-OWNER-SQL-PACKETS.md`, under "Owner actions behind the 2026-12-07 live readback" (R-1 … R-8) and Packets 1–2.
+
+| Item | Verdict | The 2026-12-07 read that proves it | Owner action |
+|---|---|---|---|
+| Five private document buckets (acceptance 13) | **NOT MET — OWNER-HELD** | **LR45:** `agent-documents`, `brokerage-forms`, `client-documents`, `offer-documents` and `transaction-documents`:<br>- All are `public = false` with 0 objects.<br>- 19 policies name them, every one PERMISSIVE for `{authenticated}` and BUCKET-WIDE (the predicate is only `bucket_id = '<b>'`).<br>- 0 are RESTRICTIVE.<br>`documents` has 0 policies, so it is service-only.<br>Fingerprints are in §8.2. | R-1 |
+| `listing-media` tenant folders (14) | **NOT MET — OWNER-HELD** | **LR45:** 4 PERMISSIVE policies — delete, update and upload for `{authenticated}`, and read for `{public}` — all BUCKET-WIDE. 0 are RESTRICTIVE. | R-2 |
+| §R.6, the five deal tables' INSERT side (15) | **NOT MET — OWNER-HELD** (WAVE156 packet not applied) | **LR46:** all 10 `trx_agent_*` / `trx_broker_*` fp_v1 values equal LR04's. Every `trx_agent_*` WITH CHECK is still `(brokerage_id = current_user_brokerage_id())`.<br>**LR51:** 0 rows across the five tables. | R-3 (plus the OC-5 `tc` conflict noted there) |
+| m1348's three deal tables (Packet 2) | **NOT MET — OWNER-HELD** (staged, not applied) | **LR46:** the five fp_v1 values equal LR29's. `trx_broker_transaction_documents` still reads `92f8469918a08193d54504f9e9f52e33` (already deal-bound). `trx_agent_transaction_documents` (ALL) is still tenant-only beside the deal-bound `transaction_documents_party_*` policies.<br>**LR51:** transaction_documents 0, transaction_lenders 1, closing_checklist_items 0, transactions 2.<br>**LR52:** 1 `tc` seat, 0 `transaction_coordinators` rows, 0 `transaction_assignments` rows, 0 deals with a coordinator.<br>**LR54:** every USING / WITH CHECK expression of the OC-5-revised packet parses and name-resolves live, read as a WHERE clause. It admits 0 rows to a reader with no `auth.uid()`. | R-4 |
+| Four portal seed seats (16) | **NOT MET — OWNER-HELD** (ready to fix) | **LR47:** 4 `contact` seats (…0013–…0016), tenant `b0000000-…-0001`, all active and all `linked_to_contact = false`. Each has exactly 1 same-tenant, same-email, unlinked contact and 0 other-tenant matches. 15 seed ids in all. | R-6 |
+| Staged SQL denied until owner approval (17) | **MET in the repository** | Unchanged from §1. `scripts/wave159-b-guard.ts` re-ran green: 37 passed, 0 failed. The database side is unchanged (LR50). | — |
+| Applied-vs-file status of m1201, m1202, m1241, m1261, m1291, m1346 (18) | **MET for presence; owner ACCEPTANCE OWNER-HELD** | **LR50:** each of the six has its `schema_migrations` row (`20261203110923` … `20261203134223`). Each file's first line reads `APPLIED LIVE 2026-12-03 … AWAITING OWNER ACCEPTANCE`. They agree. | §3 (accept or roll back each) |
+| m1347 / m1348 applied-vs-file | **NOT APPLIED — they agree** | **LR50:** 0 history rows for m1347 or m1348, and 0 rows newer than `20261203134223`. Both files' first line reads `OWNER SQL PACKET — NOT APPLIED — Wave 159`. | R-4, R-5 |
+| m1346 opt-out provenance (19) | **NOT MET — OWNER-HELD** (m1347 staged) | **LR50:**<br>- `platform_suppression_list_source_brokerage_id_fkey` is ON DELETE SET NULL and validated.<br>- 0 of the two origin columns exist, and 0 of the two m1347 functions.<br>- Neither suppression table has a trigger.<br>- `anon` and `authenticated` hold TRUNCATE on the table, and `authenticated` holds DELETE.<br>- The tenant list (`contact_suppression_list`) still CASCADEs with its brokerage.<br>- 0 rows on both lists. | R-5 |
+| Office scope at the database layer (OC-2) | **NOT MET — OWNER-HELD** (no packet; needs an office anchor first) | **LR49:**<br>- 0 policies name `location_id`, an office, `organization_members` or a managing broker. The positive control (`team_lead_id`, same finder) finds 8.<br>- `tenant_scope_facts` is SECURITY DEFINER with `search_path` pinned, and 0 policies use it.<br>**Finding:** `is_compliance_officer_role` is SECURITY DEFINER with **no `search_path` setting** and is used by 10 policies. | R-7 |
+| Default TRUNCATE grants (hardening) | **NOT MET — OWNER-HELD** (finding; no packet) | **LR51:** `anon` holds TRUNCATE on 809 of 813 public tables, and `authenticated` on 810. 0 public function bodies name TRUNCATE. `public` has 4 RESTRICTIVE policies, all `*_delete_needs_write_role`. | R-8 |
+| Two-tenant / two-principal live checks | **NOT RUN** | They need real sessions or `SET ROLE`, which are outside the read-only exception. | §6 item 7 |
+| **SECURITY READBACK GREEN (G159-R2)** | **NOT MET** | Rows 13, 14, 15, 16 and 19 are NOT MET, and the two-tenant checks are NOT RUN. | All of the above |
+
+### 8.2 Exact storage policy fingerprints (LR45, LR46)
+
+`fp_full` is the first 12 hex digits of `md5(policyname || permissive || cmd || roles::text || qual || with_check)`. Every row below is PERMISSIVE and BUCKET-WIDE.
+
+| Bucket | Policy (cmd, roles) → fp_full |
+|---|---|
+| agent-documents | auth read (SELECT, authenticated) `75be2336b120` · auth update (UPDATE) `a0267c06c971` · auth upload (INSERT) `9c29b8818aa1` |
+| brokerage-forms | auth delete `54880317fe3f` · auth read `cd1f25515ac4` · auth update `d443a9828053` · auth upload `624ba27c1364` |
+| client-documents | auth delete `517191df765c` · auth read `3ded6b032ba1` · auth update `2ae952af1005` · auth upload `735945b6233c` |
+| offer-documents | auth delete `1fa42fced8b3` · auth read `0307ac0c9f21` · auth update `7bde916c70b4` · auth upload `2b828f8014fc` |
+| transaction-documents | auth delete `8780e3eb943e` · auth read `f8101f8cfb16` · auth update `f61e12ea3d24` · auth upload `b18225c77a51` |
+| listing-media | Agents can delete `512775cf5786` · Agents can update `5afaadb64f3b` · Agents can upload `b24b5e7a56b8` · Public can read (public) `5211810a6637` |
+
+**The whole storage.objects policy set (39 policies)** fingerprints to `053b80074c5ead76b923c77888605197`. That is md5 over every policy's name, permissive, cmd, roles, qual and with_check, ordered by name in C collation (LR46). Any change to any storage policy changes this one value, so an AFTER readback compares one string.
+
+### 8.3 Generated schema caches — NO regeneration needed
+
+Live and every cache agree: 0 tables, 0 columns, 0 CHECK values and 0 FK edges are present on one side only (LR33, LR34, LR38). The method is a per-first-letter md5 bucket comparison, which pulls no data.
+- **Positive control:** dropping `agents` from bucket `a` changed the hash (LR34).
+- **Vocabulary positive control:** a looser CHECK shape flagged two jsonb-path CHECKs that the repo rule (`parseCheckVocabulary`) deliberately excludes (LR35–LR37).
+
+Detail and blind spots are in the digest, §3. If a later migration does change the schema, the integrator regenerates by piping the header SQL's JSON into each generator (`npm run schema:regen`). Never hand-edit a cache.
+
+| Cache | Generator | Header SQL |
+|---|---|---|
+| `scripts/schema-snapshot.ts` and `scripts/live-tables.ts` | `scripts/generate-schema-snapshot.ts` (`schema:regen:snapshot`) | lines 17–19: `SELECT json_object_agg(table_name, cols) … FROM information_schema.columns WHERE table_schema='public' GROUP BY table_name` |
+| `scripts/check-vocabularies.ts` | `scripts/generate-check-vocabularies.ts` (`schema:regen:vocabularies`) | lines 20–29: `jsonb_agg` of (table, column, name, def) from `pg_constraint` `contype='c'`, `relkind='r'`, public |
+| `scripts/schema-fk-map.ts` | `scripts/generate-schema-fk-map.ts` (`schema:regen:fk-map`) | lines 20–33: `jsonb_agg` of (src_table, src_col, tgt_table, name) from `pg_constraint` `contype='f'`, public → public |
+
+### 8.4 The schema-digest reads, 2026-12-07 (LR32–LR44)
+
+These read schema and counts only. The digest that other lanes build against records each one with what it showed: `$S/wave159/live/LIVE-SCHEMA-DIGEST-2026-12-07.md` §9, where `$S` is the Wave 159 scratch directory.
+
+| Read | UTC | What |
+|---|---|---|
+| LR32 | 17:47:31Z | reader; counts of tables, columns, policies, CHECKs, FKs and buckets; the 12 newest migration versions |
+| LR33 | 17:48:25Z | bucket hashes for live-tables and the snapshot, compared with the caches |
+| LR34 | 17:49:18Z | bucket hashes for vocabularies and FKs, with the positive control |
+| LR35–LR38 | 17:50:30Z–17:51:02Z | the vocabulary-shape follow-up (two jsonb-path CHECKs) |
+| LR39–LR44 | 17:51:25Z–17:53:11Z | contacts and leads vocabularies; leadership, owner and office anchors; agreements; campaign purpose; consent; audio brief; voice consent |
+
+### 8.5 What this section does NOT claim
+- No query ran as a real seat. All policy behaviour is read from policy TEXT.
+- LR54 proves the m1348 text parses and resolves live. It does not prove what a `tc` or agent session is admitted. That is the owner-run two-tenant test.
+- **G159-03 is OWNER-HELD, not PASS.** The readback itself earns PASS—LIVE READ. The gate needs the owner's SQL applied and read back, plus two-principal tests.
 
 ---
 
@@ -618,3 +703,142 @@ Reading:
 - Tenant cancellation deletes no brokerage.
 - An agent transfer cannot reach either list, because neither carries an agent column.
 - A contact deletion keeps the tenant row (SET NULL).
+
+## Appendix B — every LIVE READ of the 2026-12-07 fresh readback, verbatim (§8)
+Project `hrvaqgvukzxfskkcrwbt`. Each read is `mcp__Supabase__execute_sql`, one SELECT per call, catalogs, metadata and counts only. The reader is `postgres` (LR32). Each timestamp is the database's own `now()`, or for a refusal, when the refusal came back.
+
+## LR45 — LIVE READ 2026-12-07T17:54:55Z (the twelve buckets: public flag, object count, every storage policy naming each bucket, RESTRICTIVE count, a 12-digit fingerprint and BUCKET-WIDE / scoped)
+```sql
+SELECT now() AS read_at, b.id AS bucket, b.public, b.file_size_limit, (SELECT count(*) FROM storage.objects o WHERE o.bucket_id = b.id) AS objects, (SELECT count(*) FROM pg_policies p WHERE p.schemaname='storage' AND p.tablename='objects' AND (coalesce(p.qual,'')||coalesce(p.with_check,'')) LIKE '%''' || b.id || '''%') AS policies_naming_it, (SELECT count(*) FROM pg_policies p WHERE p.schemaname='storage' AND p.tablename='objects' AND p.permissive='RESTRICTIVE' AND (coalesce(p.qual,'')||coalesce(p.with_check,'')) LIKE '%''' || b.id || '''%') AS restrictive_naming_it, (SELECT string_agg(p.policyname||' ['||p.cmd||','||p.permissive||','||p.roles::text||'] '||left(md5(p.policyname||p.permissive||p.cmd||p.roles::text||coalesce(p.qual,'')||coalesce(p.with_check,'')),12)||CASE WHEN coalesce(p.qual,p.with_check,'') ~ ('^\(bucket_id = ''' || b.id || '''::text\)$') OR coalesce(p.with_check,'') ~ ('^\(bucket_id = ''' || b.id || '''::text\)$') THEN ' BUCKET-WIDE' ELSE ' scoped' END, ' | ' ORDER BY p.policyname) FROM pg_policies p WHERE p.schemaname='storage' AND p.tablename='objects' AND (coalesce(p.qual,'')||coalesce(p.with_check,'')) LIKE '%''' || b.id || '''%') AS policies FROM storage.buckets b ORDER BY b.public, b.id
+```
+Result: 12 buckets; every `read_at` 2026-12-07 17:54:55 UTC; **0 objects in every bucket**.
+- Private (`public = false`):
+  - agent-documents: 3 policies, 0 RESTRICTIVE.
+  - brokerage-forms: 4, 0 RESTRICTIVE.
+  - client-documents: 4, 0 RESTRICTIVE.
+  - offer-documents: 4, 0 RESTRICTIVE.
+  - transaction-documents: 4, 0 RESTRICTIVE.
+  - Every one of those 19 is `[<cmd>,PERMISSIVE,{authenticated}] … BUCKET-WIDE`. The fingerprints are in §8.2.
+  - documents: 0 policies.
+- Public (`public = true`):
+  - agent-media: 4, all BUCKET-WIDE.
+  - brokerage-assets: 4 — the public read is BUCKET-WIDE; delete, update and upload are `scoped` to the tenant folder.
+  - business-cards: 4, all BUCKET-WIDE.
+  - listing-media: 4, all BUCKET-WIDE, 0 RESTRICTIVE. Fingerprints in §8.2.
+  - media: 4, all BUCKET-WIDE.
+  - video-assets: 0.
+- Total: 39 policies. 36 are BUCKET-WIDE and 3 scoped, the same as LR02.
+
+## LR46 — LIVE READ 2026-12-07T17:55:07Z (the §R.6 five tables and the m1348 three: every policy, fp_v1 (the LR04 / LR29 formula), fp_full, and the storage.objects policy-set fingerprint)
+```sql
+SELECT now() AS read_at, p.tablename, p.policyname, p.cmd, p.permissive, p.roles::text AS roles, md5(p.policyname || p.cmd || coalesce(p.qual,'') || coalesce(p.with_check,'')) AS fp_v1, left(md5(p.policyname||p.permissive||p.cmd||p.roles::text||coalesce(p.qual,'')||coalesce(p.with_check,'')),12) AS fp_full, CASE WHEN coalesce(p.with_check, p.qual, '') ~ 'transaction_id' THEN 'deal-bound' ELSE 'tenant-only' END AS insert_check, CASE WHEN p.with_check IS NULL THEN '(using) '||left(coalesce(p.qual,''),160) ELSE left(p.with_check,160) END AS check_text, (SELECT md5(string_agg(q.policyname||q.permissive||q.cmd||q.roles::text||coalesce(q.qual,'')||coalesce(q.with_check,''), E'\n' ORDER BY q.policyname COLLATE "C")) FROM pg_policies q WHERE q.schemaname='storage' AND q.tablename='objects') AS storage_objects_policy_set_fp FROM pg_policies p WHERE p.schemaname='public' AND p.tablename IN ('transaction_participants','transaction_deadlines','transaction_title_escrow','transaction_repair_negotiations','transaction_timeline','closing_checklist_items','transaction_lenders','transaction_documents') ORDER BY 2,3
+```
+Result: 18 policies.
+- **§R.6 five tables.** Every fp_v1 equals LR04:
+  - deadlines `ac0db8775da24b7df7be6f0f7cd00d06` / `583818b20ab51f78c76acf33b8302c8e`
+  - participants `98db089fa6681c3b6e99989206808494` / `ea83eb6db82bab675189f57a9fbc57d7`
+  - repair_negotiations `95d795cada754dae7ecb43b7917e0c0f` / `7f6df21c3eb12ceb619e167cf1aae095`
+  - timeline `24b9527475130ec58666e2ac13838df1` / `5b962ab6de912b27a8799f6dabae11f8`
+  - title_escrow `22a6fca6b776cff73895cbdd0ffe2f21` / `53e567ac170bfbeaba2d2157b5e4c6ac`
+  - Every `trx_agent_*` check is `(brokerage_id = current_user_brokerage_id())`, classed tenant-only.
+- **m1348 three tables.** Every fp_v1 equals LR29:
+  - trx_agent_closing_checklist_items `661d0f78f20bd64963089c673ea40f33`
+  - trx_broker_closing_checklist_items `76197bd93fd6d36018d91562964de6e3`
+  - trx_agent_transaction_lenders `271508dc18a45b1cc2f6b389a0587258`
+  - trx_broker_transaction_lenders `5074ce042a7dfd95a86e70637b07db82`
+  - trx_agent_transaction_documents `83b4d9ad3621fe3d3ce9c85e2926b98f`
+  - trx_broker_transaction_documents `92f8469918a08193d54504f9e9f52e33` (deal-bound, unchanged)
+  - transaction_documents also carries `transaction_documents_party_insert` (INSERT, `{authenticated}`, deal-bound) and `transaction_documents_party_select`.
+- Every broker-tier check still lists `ARRAY['broker','admin','super_admin','tc']`.
+- `storage_objects_policy_set_fp` = `053b80074c5ead76b923c77888605197`.
+
+## LR47 — LIVE READ 2026-12-07T17:55:18Z (the portal seed seats: ids, type, tenant, linkage booleans; email used only inside a count, never selected)
+```sql
+SELECT now() AS read_at, u.id, u.user_type, u.platform_role, u.brokerage_id, u.status, EXISTS (SELECT 1 FROM public.contacts c WHERE c.contact_user_id = u.id) AS linked_to_contact, (SELECT count(*) FROM public.contacts c WHERE c.brokerage_id = u.brokerage_id AND c.contact_user_id IS NULL AND lower(c.email) = lower(u.email)) AS same_tenant_same_email_unlinked_contacts, (SELECT count(*) FROM public.contacts c WHERE c.brokerage_id IS DISTINCT FROM u.brokerage_id AND lower(c.email) = lower(u.email)) AS other_tenant_same_email_contacts, (SELECT count(*) FROM public.users x WHERE x.user_type = 'contact') AS all_contact_seats, (SELECT count(*) FROM public.users x WHERE x.id::text LIKE 'a0000000-0000-0000-0000-%') AS all_seed_ids FROM public.users u WHERE u.user_type = 'contact' ORDER BY u.id
+```
+Result: 4 rows — ids `a0000000-0000-0000-0000-000000000013` … `…0016`.
+- Every row: `user_type` contact, `platform_role` null, tenant `b0000000-0000-0000-0000-000000000001`, status active, `linked_to_contact` **false**.
+- Every row: `same_tenant_same_email_unlinked_contacts` 1 and `other_tenant_same_email_contacts` 0.
+- `all_contact_seats` 4; `all_seed_ids` 15.
+
+## LR48 — REFUSED BY THE DATABASE 2026-12-07T17:55:31Z (nothing ran; recorded because it failed)
+The first form of LR49 concatenated `pg_proc.provolatile` (type "char") with text. The database answered `42725: operator is not unique: text || "char"`. It was re-run with `provolatile::text` as LR49.
+
+## LR49 — LIVE READ 2026-12-07T17:55:42Z (office-scope helpers and policies, with a positive control)
+```sql
+SELECT now() AS read_at, 'function' AS kind, p.proname::text AS name, pg_get_function_identity_arguments(p.oid) AS args, CASE WHEN p.prosecdef THEN 'definer' ELSE 'invoker' END||' '||p.provolatile::text||' '||coalesce(array_to_string(p.proconfig, ';'),'no-config') AS props, (SELECT count(*) FROM pg_policies q WHERE (coalesce(q.qual,'')||coalesce(q.with_check,'')) ~ ('\m' || p.proname::text || '\(')) AS policies_using_it FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname ~ '(office|location|hierarch|scope|leadership|managing_broker|org_member|organization_member|team_lead|same_team|is_team)' UNION ALL SELECT now(), 'policy_count', 'policies naming location_id / office (not officer) / organization_members / managing_broker', NULL, NULL, (SELECT count(*) FROM pg_policies q WHERE (coalesce(q.qual,'')||coalesce(q.with_check,'')) ~ '(location_id|\moffice(s|_id)?\M|organization_members|managing_broker)') UNION ALL SELECT now(), 'positive_control', 'policies naming team_lead_id (same finder shape)', NULL, NULL, (SELECT count(*) FROM pg_policies q WHERE (coalesce(q.qual,'')||coalesce(q.with_check,'')) ~ '(team_lead_id)') ORDER BY 2, 3
+```
+Result:
+- **Functions:**
+  - `business_expense_allocations_balance_check`: definer, volatile, `search_path=public, pg_temp`, 0 policies.
+  - `business_expenses_location_tenant_check`: definer, volatile, pinned, 0 policies.
+  - **`is_compliance_officer_role`: definer, stable, `no-config` (no search_path), 10 policies.**
+  - `is_tenant_principal_team_lead`: definer, stable, pinned, 1 policy.
+  - `tenant_scope_facts`: definer, volatile, `search_path=public, pg_catalog`, 0 policies.
+- **policy_count**, for policies naming `location_id`, an office (not "officer"), `organization_members` or a managing broker: **0**.
+- **positive_control** (`team_lead_id`, the same finder shape): **8**.
+
+## LR50 — LIVE READ 2026-12-07T17:55:59Z (m1346 opt-out provenance, and applied-vs-file for m1201 … m1348)
+```sql
+SELECT now() AS read_at, 'fk' AS kind, k.conrelid::regclass::text AS obj, k.conname::text AS name, pg_get_constraintdef(k.oid) || ' / confdeltype=' || k.confdeltype::text || ' / validated=' || k.convalidated::text AS detail FROM pg_constraint k WHERE k.contype='f' AND k.conrelid IN ('public.platform_suppression_list'::regclass, 'public.contact_suppression_list'::regclass) UNION ALL SELECT now(), 'columns', 'platform_suppression_list', NULL, string_agg(column_name::text, ',' ORDER BY ordinal_position) FROM information_schema.columns WHERE table_schema='public' AND table_name='platform_suppression_list' UNION ALL SELECT now(), 'origin_columns_present', 'platform_suppression_list', NULL, (SELECT count(*)::text FROM information_schema.columns WHERE table_schema='public' AND table_name='platform_suppression_list' AND column_name IN ('origin_brokerage_id','origin_recorded_at')) UNION ALL SELECT now(), 'triggers', c.relname::text, NULL, coalesce(string_agg(t.tgname::text, ','), 'none') FROM pg_class c LEFT JOIN pg_trigger t ON t.tgrelid=c.oid AND NOT t.tgisinternal WHERE c.oid IN ('public.platform_suppression_list'::regclass, 'public.contact_suppression_list'::regclass) GROUP BY c.relname UNION ALL SELECT now(), 'functions_m1347', 'public', NULL, (SELECT count(*)::text FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname IN ('platform_suppression_list_origin_stamp','platform_suppression_list_never_erased')) UNION ALL SELECT now(), 'truncate_grant', 'platform_suppression_list', NULL, 'anon=' || has_table_privilege('anon','public.platform_suppression_list','TRUNCATE')::text || ' authenticated=' || has_table_privilege('authenticated','public.platform_suppression_list','TRUNCATE')::text || ' authenticated_delete=' || has_table_privilege('authenticated','public.platform_suppression_list','DELETE')::text UNION ALL SELECT now(), 'counts', 'rows', NULL, 'platform_suppression_list=' || (SELECT count(*) FROM public.platform_suppression_list) || ' psl_source_null=' || (SELECT count(*) FROM public.platform_suppression_list WHERE source_brokerage_id IS NULL) || ' contact_suppression_list=' || (SELECT count(*) FROM public.contact_suppression_list) UNION ALL SELECT now(), 'migration', m.version::text, m.name::text, 'APPLIED (history row present)' FROM supabase_migrations.schema_migrations m WHERE m.name ~ '^m(1201|1202|1241|1261|1291|1346|1347|1348)_' UNION ALL SELECT now(), 'migration_rows_m1347_m1348', NULL, NULL, (SELECT count(*)::text FROM supabase_migrations.schema_migrations WHERE name ~ '^m134[78]' OR version > '20261203134223') ORDER BY 2,3,4
+```
+Result:
+- **platform_suppression_list**
+  - Columns: id, phone_digits, email, reason, source_lead_id, source_contact_id, source_brokerage_id, added_by_user_id, notes, created_at.
+  - `origin_columns_present` 0. `functions_m1347` 0. Triggers: none.
+  - FK `platform_suppression_list_source_brokerage_id_fkey`: `FOREIGN KEY (source_brokerage_id) REFERENCES brokerages(id) ON DELETE SET NULL / confdeltype=n / validated=true`.
+  - Grants: `anon=true authenticated=true authenticated_delete=true` (TRUNCATE for both roles; DELETE for authenticated).
+- **contact_suppression_list**
+  - Triggers: none.
+  - FK `contact_suppression_list_brokerage_id_fkey`: `… REFERENCES brokerages(id) ON DELETE CASCADE / confdeltype=c / validated=true`.
+  - FK `contact_suppression_list_contact_id_fkey`: `… REFERENCES contacts(id) ON DELETE SET NULL`.
+- **Counts:** `platform_suppression_list=0 psl_source_null=0 contact_suppression_list=0`.
+- **Migrations, `APPLIED (history row present)`:**
+  - `20261203110923 m1201_deal_mobility_cases`
+  - `20261203111234 m1202_deal_mobility_waits_on_the_destination_compliance_gate`
+  - `20261203111300 m1241_one_seller_intake_per_seller_asked_at_booking_every_answer_with_provenance`
+  - `20261203111316 m1261_a_cloned_voice_consent_names_its_provider_challenge_uses_and_expiry`
+  - `20261203111321 m1291_a_consent_wording_version_is_approved_as_a_template_row_before_it_goes_live`
+  - `20261203134223 m1346_the_do_not_contact_list_names_a_real_brokerage_or_none`
+- **`migration_rows_m1347_m1348`: 0.** No m1347 or m1348 row, and no row newer than m1346.
+
+## LR51 — LIVE READ 2026-12-07T17:56:16Z (default TRUNCATE grants, RESTRICTIVE policies in public, and deal-table row COUNTS)
+```sql
+SELECT now() AS read_at, (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p')) AS public_tables, (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND has_table_privilege('anon', c.oid, 'TRUNCATE')) AS anon_truncate_tables, (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND has_table_privilege('authenticated', c.oid, 'TRUNCATE')) AS authenticated_truncate_tables, (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.prosrc ~* '\mtruncate\M') AS public_functions_mentioning_truncate, (SELECT count(*) FROM public.transaction_documents) AS transaction_documents, (SELECT count(*) FROM public.transaction_lenders) AS transaction_lenders, (SELECT count(*) FROM public.closing_checklist_items) AS closing_checklist_items, (SELECT count(*) FROM public.transactions) AS transactions, (SELECT count(*) FROM public.transaction_participants) + (SELECT count(*) FROM public.transaction_deadlines) + (SELECT count(*) FROM public.transaction_title_escrow) + (SELECT count(*) FROM public.transaction_repair_negotiations) + (SELECT count(*) FROM public.transaction_timeline) AS r6_five_tables_rows, (SELECT count(*) FROM pg_policies WHERE schemaname='public' AND permissive='RESTRICTIVE') AS public_restrictive, (SELECT string_agg(tablename||'.'||policyname, ', ') FROM pg_policies WHERE schemaname='public' AND permissive='RESTRICTIVE') AS restrictive_names
+```
+Result:
+- public_tables 813 · anon_truncate_tables **809** · authenticated_truncate_tables **810** · public_functions_mentioning_truncate 0.
+- Deal tables: transaction_documents 0 · transaction_lenders 1 · closing_checklist_items 0 · transactions 2 · r6_five_tables_rows 0.
+- public_restrictive 4: `tier_budgets.tier_budgets_delete_needs_write_role`, `transaction_cost_breakdown.transaction_cost_breakdown_delete_needs_write_role`, `tier_distributions.tier_distributions_delete_needs_write_role`, `business_expenses.business_expenses_delete_needs_write_role`.
+
+## LR52 — LIVE READ 2026-12-07T17:57:58Z (the transaction-coordinator assignment tables behind the OC-5 arm: policies and COUNTS)
+```sql
+SELECT now() AS read_at, tablename, policyname, cmd, permissive, roles::text AS roles, left(coalesce(qual,''),260) AS qual, (SELECT count(*) FROM public.transaction_coordinators) AS tc_rows, (SELECT count(*) FROM public.transaction_assignments) AS assignment_rows, (SELECT count(*) FROM public.transactions WHERE coordinator_id IS NOT NULL) AS deals_with_coordinator, (SELECT count(*) FROM public.users WHERE user_type='tc') AS tc_seats FROM pg_policies WHERE schemaname='public' AND tablename IN ('transaction_coordinators','transaction_assignments') ORDER BY 2,3
+```
+Result: 2 policies.
+- `transaction_assignments.tca_brokerage` (ALL, PERMISSIVE, `{public}`, qual `(brokerage_id = current_user_brokerage_id())`).
+- `transaction_coordinators.tc_brokerage` (ALL, PERMISSIVE, `{public}`, the same qual).
+- Counts: tc_rows 0 · assignment_rows 0 · deals_with_coordinator 0 · tc_seats 1.
+
+Reading: every seat of a tenant can read both tables, so Packet 2's tc arm can see the caller's own assignment.
+
+## LR53 — REFUSED BY THE DATABASE 2026-12-07T17:58:59Z (nothing ran; recorded because it failed)
+A hand-written first form of LR54 had unbalanced parentheses. The database answered `42601: syntax error at or near ")"`. The SELECT was then generated mechanically from the packet file (each USING / WITH CHECK expression extracted by balanced parentheses) and re-run as LR54.
+
+## LR54 — LIVE READ 2026-12-07T17:59:28Z (parse proof: every USING / WITH CHECK expression of the OC-5-revised m1348, read as a WHERE clause on its own table)
+```sql
+SELECT now() AS read_at, (SELECT count(*) FROM public.closing_checklist_items WHERE (brokerage_id = current_user_brokerage_id() and transaction_id in (select t.id from public.transactions t where t.brokerage_id = current_user_brokerage_id() and (t.agent_id in (select a.id from public.agents a where a.user_id = auth.uid()) or t.buyer_agent_id in (select a.id from public.agents a where a.user_id = auth.uid()) or t.seller_agent_id in (select a.id from public.agents a where a.user_id = auth.uid()))))) AS trx_agent_closing_checklist_items_with_check, (SELECT count(*) FROM public.closing_checklist_items WHERE (brokerage_id = current_user_brokerage_id() and (current_user_type() = any (array['broker','broker_owner','broker_admin','admin','compliance_officer']) or (current_user_type() = 'tc' and transaction_id in (select t.id from public.transactions t where t.brokerage_id = current_user_brokerage_id() and (t.coordinator_id in (select c.id from public.transaction_coordinators c where c.user_id = auth.uid()) or t.id in (select ta.transaction_id from public.transaction_assignments ta join public.transaction_coordinators c on c.id = ta.coordinator_id where c.user_id = auth.uid()))))))) AS trx_broker_closing_checklist_items_using, (SELECT count(*) FROM public.closing_checklist_items WHERE (brokerage_id = current_user_brokerage_id() and ((current_user_type() = any (array['broker','broker_owner','broker_admin','admin','compliance_officer']) and transaction_id in (select t.id from public.transactions t where t.brokerage_id = current_user_brokerage_id())) or (current_user_type() = 'tc' and transaction_id in (select t.id from public.transactions t where t.brokerage_id = current_user_brokerage_id() and (t.coordinator_id in (select c.id from public.transaction_coordinators c where c.user_id = auth.uid()) or t.id in (select ta.transaction_id from public.transaction_assignments ta join public.transaction_coordinators c on c.id = ta.coordinator_id where c.user_id = auth.uid()))))))) AS trx_broker_closing_checklist_items_with_check, (SELECT count(*) FROM public.transaction_lenders WHERE (brokerage_id = current_user_brokerage_id() and transaction_id in (select t.id from public.transactions t where t.brokerage_id = current_user_brokerage_id() and (t.agent_id in (select a.id from public.agents a where a.user_id = auth.uid()) or t.buyer_agent_id in (select a.id from public.agents a where a.user_id = auth.uid()) or t.seller_agent_id in (select a.id from public.agents a where a.user_id = auth.uid()))))) AS trx_agent_transaction_lenders_with_check, (SELECT count(*) FROM public.transaction_lenders WHERE (brokerage_id = current_user_brokerage_id() and (current_user_type() = any (array['broker','broker_owner','broker_admin','admin','compliance_officer']) or (current_user_type() = 'tc' and transaction_id in (select t.id from public.transactions t where t.brokerage_id = current_user_brokerage_id() and (t.coordinator_id in (select c.id from public.transaction_coordinators c where c.user_id = auth.uid()) or t.id in (select ta.transaction_id from public.transaction_assignments ta join public.transaction_coordinators c on c.id = ta.coordinator_id where c.user_id = auth.uid()))))))) AS trx_broker_transaction_lenders_using, (SELECT count(*) FROM public.transaction_lenders WHERE (brokerage_id = current_user_brokerage_id() and ((current_user_type() = any (array['broker','broker_owner','broker_admin','admin','compliance_officer']) and transaction_id in (select t.id from public.transactions t where t.brokerage_id = current_user_brokerage_id())) or (current_user_type() = 'tc' and transaction_id in (select t.id from public.transactions t where t.brokerage_id = current_user_brokerage_id() and (t.coordinator_id in (select c.id from public.transaction_coordinators c where c.user_id = auth.uid()) or t.id in (select ta.transaction_id from public.transaction_assignments ta join public.transaction_coordinators c on c.id = ta.coordinator_id where c.user_id = auth.uid()))))))) AS trx_broker_transaction_lenders_with_check, (SELECT count(*) FROM public.transaction_documents WHERE (brokerage_id = current_user_brokerage_id() and transaction_id in (select t.id from public.transactions t where t.brokerage_id = current_user_brokerage_id() and (t.agent_id in (select a.id from public.agents a where a.user_id = auth.uid()) or t.buyer_agent_id in (select a.id from public.agents a where a.user_id = auth.uid()) or t.seller_agent_id in (select a.id from public.agents a where a.user_id = auth.uid()))))) AS trx_agent_transaction_documents_with_check, auth.uid() IS NULL AS reader_has_no_auth_uid
+```
+Result: all 7 counts are 0 and `reader_has_no_auth_uid` is true.
+- trx_agent_closing_checklist_items_with_check
+- trx_broker_closing_checklist_items_using
+- trx_broker_closing_checklist_items_with_check
+- trx_agent_transaction_lenders_with_check
+- trx_broker_transaction_lenders_using
+- trx_broker_transaction_lenders_with_check
+- trx_agent_transaction_documents_with_check
+
+Reading:
+- Every expression the OC-5-revised m1348 stages parses and name-resolves against the live schema: `transaction_coordinators.user_id`, `transaction_assignments.coordinator_id` and `transactions.coordinator_id` all exist.
+- With no `auth.uid()`, no expression admits a row.
+- This is a parse proof, not a session test.
