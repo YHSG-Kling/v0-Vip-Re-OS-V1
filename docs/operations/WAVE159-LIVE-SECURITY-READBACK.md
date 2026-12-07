@@ -215,6 +215,7 @@ None of these is proven by a green build. Each needs the owner, and each was **n
 - **No read was refused for missing rights.** Two reads were refused by the database for this lane's own SQL errors, and nothing ran: LR48 (42725) and LR53 (42601). Each was re-run corrected, as LR49 and LR54.
 - LR32–LR44 (17:47–17:53 UTC) are the schema reads behind the live schema digest. They are listed in §8.4.
 - Every query from LR45 to LR54 is recorded verbatim, with its timestamp and result, in **Appendix B**.
+- LR55 and LR56 (18:48 and 18:51 UTC) are also in Appendix B. They read the BEFORE state of the other lanes' Packets 3–6 for `WAVE159-OWNER-SQL-PACKETS.md`. LR55 again found 0 migration rows after m1346.
 
 **What changed since 2026-12-04: nothing on the database side.**
 - Every §R.6 and m1348 policy fingerprint equals its 2026-12-04 value (LR46 against LR04 and LR29).
@@ -842,3 +843,39 @@ Reading:
 - Every expression the OC-5-revised m1348 stages parses and name-resolves against the live schema: `transaction_coordinators.user_id`, `transaction_assignments.coordinator_id` and `transactions.coordinator_id` all exist.
 - With no `auth.uid()`, no expression admits a row.
 - This is a parse proof, not a session test.
+
+## LR55 — LIVE READ 2026-12-07T18:48:27Z (BEFORE state for Packets 3–6: the m1349 dry-run counts, contacts.isa_user_id, video_templates.brokerage_id, the contact-type CHECK and census, the AI ISA default; counts only)
+```sql
+SELECT now() AS read_at, current_user AS reader, (SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='video_templates' AND column_name='brokerage_id') AS video_templates_brokerage_id_col, (SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='video_templates') AS video_templates_cols, (SELECT count(*) FROM public.video_templates) AS video_templates_rows, (SELECT count(*) FROM pg_indexes WHERE schemaname='public' AND indexname IN ('video_templates_brokerage_id_idx','contacts_isa_user_id_idx')) AS packet_indexes_present, (SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='contacts' AND column_name='isa_user_id') AS contacts_isa_user_id_col, (SELECT count(*) FROM pg_trigger WHERE tgrelid='public.contacts'::regclass AND tgname='contacts_isa_user_same_tenant') AS isa_trigger_present, (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname='contacts_isa_user_same_tenant') AS isa_function_present, (SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='contacts_contact_type_check') AS contact_type_check, (SELECT string_agg(coalesce(contact_type,'NULL')||'='||n, ', ' ORDER BY contact_type) FROM (SELECT contact_type, count(*) AS n FROM public.contacts GROUP BY contact_type) s) AS contact_type_census, (SELECT column_default FROM information_schema.columns WHERE table_schema='public' AND table_name='ai_isa_settings' AND column_name='is_active') AS ai_isa_is_active_default, (SELECT count(*) FROM public.ai_isa_settings) AS ai_isa_settings_rows, (SELECT count(*) FROM public.organization_members) AS organization_members_rows, (SELECT count(*) FROM public.organization_members WHERE scope_kind='tenant' AND access_level='leadership' AND revoked_at IS NULL) AS active_tenant_leadership_rows, (SELECT count(*) FROM public.brokerages WHERE billing_metadata->'provisioning' ? 'owner_user_id') AS brokerages_with_provisioning_owner, (SELECT count(*) FROM public.brokerages b JOIN public.users u ON u.id::text = b.billing_metadata->'provisioning'->>'owner_user_id' AND u.brokerage_id = b.id WHERE b.deleted_at IS NULL AND u.user_type IN ('admin','broker','broker_owner','broker_admin') AND NOT EXISTS (SELECT 1 FROM public.organization_members m WHERE m.brokerage_id = b.id AND m.user_id = u.id AND m.scope_kind = 'tenant' AND m.revoked_at IS NULL)) AS m1349_would_insert, (SELECT count(*) FROM public.organization_members m JOIN public.brokerages b ON b.id = m.brokerage_id JOIN public.users u ON u.id = m.user_id AND u.brokerage_id = b.id WHERE m.scope_kind = 'tenant' AND m.revoked_at IS NULL AND m.access_level = 'member' AND u.id::text = b.billing_metadata->'provisioning'->>'owner_user_id' AND u.user_type IN ('admin','broker','broker_owner','broker_admin')) AS m1349_would_upgrade, (SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version > '20261203134223') AS migrations_after_m1346
+```
+Result: reader `postgres`.
+- video_templates: `brokerage_id` column 0 · 13 columns · 5 rows.
+- Packet indexes present: 0.
+- contacts: `isa_user_id` column 0 · trigger `contacts_isa_user_same_tenant` 0 · its function 0.
+- `contacts_contact_type_check` = `CHECK ((contact_type = ANY (ARRAY['buyer'::text, 'seller'::text, 'both'::text, 'lifetime_customer'::text, 'sphere'::text, 'vendor'::text, 'referral_partner'::text, 'other'::text])))`.
+- Census: buyer=2, lifetime_customer=1, seller=1.
+- ai_isa_settings: `is_active` default `false` · 0 rows.
+- organization_members: 0 rows · 0 active tenant leadership rows.
+- Brokerages with a provisioning owner record: 0.
+- **m1349_would_insert 0 · m1349_would_upgrade 0.**
+- schema_migrations rows after m1346: **0**.
+
+## LR56 — LIVE READ 2026-12-07T18:51:40Z (column nullability, defaults and constraints behind the Packet 3 INSERT and the Packet 6 UPDATEs)
+```sql
+SELECT now() AS read_at, c.table_name, c.column_name, c.data_type, c.is_nullable, left(coalesce(c.column_default,''),60) AS column_default, (SELECT string_agg(k.conname || ': ' || left(pg_get_constraintdef(k.oid),160), ' | ') FROM pg_constraint k JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = ANY (k.conkey) WHERE k.conrelid = ('public.' || c.table_name)::regclass AND a.attname = c.column_name AND k.contype IN ('c','f','u')) AS constraints_on_column FROM information_schema.columns c WHERE c.table_schema = 'public' AND ((c.table_name = 'organization_members') OR (c.table_name = 'contacts' AND c.column_name IN ('tags','metadata','contact_type','updated_at')) OR (c.table_name = 'video_templates' AND c.column_name IN ('id','is_active'))) ORDER BY c.table_name, c.ordinal_position
+```
+Result:
+- **organization_members**
+  - Every column the m1349 INSERT names exists.
+  - `brokerage_id`, `user_id`, `role` (default `'member'`, no CHECK), `scope_kind`, `access_level`, `source`, `evidence` (default `'{}'`) and `updated_at` are NOT NULL. The INSERT supplies each.
+  - `organization_id` and `organization_type` are nullable. The INSERT omits them.
+  - CHECKs: `access_level` ∈ {member, leadership}; `scope_kind` ∈ {tenant, location, team}; `source` ∈ {provisioning, invite, transfer, admin_grant}.
+  - `organization_members_scope_shape_check` requires tenant scope to have NULL `location_id` and `team_id`, which the INSERT supplies.
+- **contacts**
+  - `contact_type` is nullable text with the 8-value CHECK.
+  - `tags` is a nullable array with no default.
+  - `metadata` is nullable jsonb, default `'{}'`.
+  - `updated_at` defaults to `now()`.
+- **video_templates**
+  - `id` is uuid, default `gen_random_uuid()`.
+  - `is_active` defaults to `true`.
