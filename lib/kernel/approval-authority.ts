@@ -510,6 +510,8 @@ export async function loadMarketingApproverFacts(client: Db | undefined, who: { 
   const facts: MarketingApproverFacts = { userId: who.userId, brokerageId: who.brokerageId, roles: who.userType ? [who.userType] : [], multiLocation: false, hierarchy: null, ledTeamIds: [], complianceContactIds: [], tcContactIds: [], tcTransactionIds: [], delegations: [], brokerageApprovalRequired: false, refusal: null }
   const fail = (what: string, e: { message?: string } | null) => { facts.refusal = `your approval scope could not be read (${what}: ${e?.message ?? "refused"}) — nothing is approved until it can` ; return facts }
   if (!who.userId || !who.brokerageId) { facts.refusal = "no session tenant — an approval is a person's act inside a workspace"; return facts }
+  // this person's ACTIVE coordinator rows — the ONE coordinator crossing (lib/auth/agent-work-oversight.ts), read from the person's end
+  const { resolveCoordinatorRecordIdsForUser } = await import("@/lib/auth/agent-work-oversight")
   const [grants, tenant, offices, led, comp, tcC, coord, mem, settings] = await Promise.all([
     svc.from("user_role_assignments").select("role").eq("user_id", who.userId).eq("brokerage_id", who.brokerageId),
     svc.from("brokerages").select("plan_tier").eq("id", who.brokerageId).maybeSingle(),
@@ -517,11 +519,11 @@ export async function loadMarketingApproverFacts(client: Db | undefined, who: { 
     svc.from("teams").select("id").eq("brokerage_id", who.brokerageId).eq("team_lead_id", who.userId).is("deleted_at", null),
     svc.from("contacts").select("id").eq("brokerage_id", who.brokerageId).eq("compliance_officer_id", who.userId).limit(2000),
     svc.from("contacts").select("id").eq("brokerage_id", who.brokerageId).eq("tc_user_id", who.userId).limit(2000),
-    svc.from("transaction_coordinators").select("id").eq("brokerage_id", who.brokerageId).eq("user_id", who.userId),
+    resolveCoordinatorRecordIdsForUser(svc, who.brokerageId, who.userId),
     svc.from("organization_members").select("id, scope_kind, team_id, permissions").eq("brokerage_id", who.brokerageId).eq("user_id", who.userId).is("revoked_at", null),
     svc.from("brokerage_settings").select("settings").eq("brokerage_id", who.brokerageId).maybeSingle(),
   ])
-  for (const [what, r] of [["role grants", grants], ["plan", tenant], ["offices", offices], ["led teams", led], ["compliance assignments", comp], ["TC contact assignments", tcC], ["TC seat", coord], ["memberships", mem]] as const) if ((r as { error: unknown }).error) return fail(what, (r as { error: { message?: string } }).error)
+  for (const [what, r] of [["role grants", grants], ["plan", tenant], ["offices", offices], ["led teams", led], ["compliance assignments", comp], ["TC contact assignments", tcC], ["memberships", mem]] as const) if ((r as { error: unknown }).error) return fail(what, (r as { error: { message?: string } }).error)
   for (const g of (grants.data ?? []) as Array<{ role: string | null }>) if (g.role) facts.roles.push(g.role)
   facts.roles = [...new Set(facts.roles.map((r) => r.toLowerCase()))]
   const activeOffices = ((offices.data ?? []) as Array<{ status: string | null }>).filter((o) => (o.status ?? "active") === "active").length
@@ -529,7 +531,8 @@ export async function loadMarketingApproverFacts(client: Db | undefined, who: { 
   facts.ledTeamIds = ((led.data ?? []) as Array<{ id: string }>).map((t) => t.id)
   facts.complianceContactIds = ((comp.data ?? []) as Array<{ id: string }>).map((c) => c.id)
   facts.tcContactIds = ((tcC.data ?? []) as Array<{ id: string }>).map((c) => c.id)
-  const coordIds = ((coord.data ?? []) as Array<{ id: string }>).map((c) => c.id)
+  if (!coord.ok) return fail("TC seat", { message: coord.error })
+  const coordIds = coord.coordinatorIds
   if (coordIds.length) {
     const [tx, asg] = await Promise.all([
       svc.from("transactions").select("id").eq("brokerage_id", who.brokerageId).in("coordinator_id", coordIds).limit(2000),

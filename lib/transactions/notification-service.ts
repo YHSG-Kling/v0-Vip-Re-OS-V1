@@ -492,16 +492,42 @@ export async function escalateFailedNotificationDeliveries(
 
     // Tenant-scoped lookup of who to alert — explicit columns, brokerage
     // filter matches the failing rows' own brokerage_id (§4).
-    const { data: txn } = await supabase
+    const { data: txn, error: txnError } = await supabase
       .from("transactions")
-      .select("id, agent_id, coordinator_id, property_address, brokerage_id")
+      .select("id, agent_id, property_address, brokerage_id")
       .eq("id", g.transactionId)
       .eq("brokerage_id", g.brokerageId)
       .maybeSingle()
-    if (!txn?.agent_id) continue
+    if (txnError) {
+      console.error(`[NotificationService] escalation for transaction ${g.transactionId} skipped — the deal could not be read: ${txnError.message}`)
+      continue
+    }
+    if (!txn) continue
 
-    const recipients = [txn.agent_id]
-    if (txn.coordinator_id) recipients.push(txn.coordinator_id)
+    // WHO — people, not rows (CLAUDE.md §3). recipientIds are users.id; transactions.agent_id is an agents.id and the deal's
+    // coordinator is a transaction_coordinators row, and neither is a users.id. This pushed both ids straight in, so the alert
+    // was addressed to nobody. Each is crossed through its ONE resolver, inside the failing rows' own tenant:
+    //   · the agent       → lib/kernel/agent-identity.ts (agents.user_id);
+    //   · the coordinator → lib/auth/agent-work-oversight.ts resolveDealCoordinatorUserIds (ACTIVE rows only, by the deal's own
+    //                       coordinator_id and its transaction_assignments rows).
+    // FAIL CLOSED: a crossing that cannot be read names nobody and says so — an id of another class is never substituted.
+    const { resolveUserIdsForAgentRecords } = await import("@/lib/kernel/agent-identity")
+    const { resolveDealCoordinatorUserIds } = await import("@/lib/auth/agent-work-oversight")
+    const agentRecordId = (txn.agent_id as string | null) ?? null
+    const [agents, coordinators] = await Promise.all([
+      resolveUserIdsForAgentRecords(supabase, g.brokerageId, agentRecordId ? [agentRecordId] : []),
+      resolveDealCoordinatorUserIds(supabase, g.brokerageId, [g.transactionId]),
+    ])
+    if (!agents.ok) console.error(`[NotificationService] escalation for transaction ${g.transactionId}: the deal's agent could not be resolved — not alerted: ${agents.error}`)
+    if (!coordinators.ok) console.error(`[NotificationService] escalation for transaction ${g.transactionId}: the deal's coordinator could not be resolved — not alerted: ${coordinators.error}`)
+    const recipients = Array.from(new Set([
+      ...(agents.ok && agentRecordId ? [agents.userIdByAgentId.get(agentRecordId)] : []),
+      ...(coordinators.ok ? coordinators.userIdsByDeal.get(g.transactionId) ?? [] : []),
+    ].filter((id): id is string => !!id)))
+    if (recipients.length === 0) {
+      console.warn(`[NotificationService] escalation for transaction ${g.transactionId} skipped — no agent or coordinator with a login to alert`)
+      continue
+    }
 
     await service.sendMultiChannelNotification({
       transactionId: g.transactionId,

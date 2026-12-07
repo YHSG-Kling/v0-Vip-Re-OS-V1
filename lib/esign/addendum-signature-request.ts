@@ -337,13 +337,16 @@ type Authority = { ok: true; isAdmin: boolean; role: AddendumRole }
  * (lib/transactions/role-guard.ts) admits every `tc` seat to every deal; an addendum is narrower: only the assigned one.
  */
 async function assignedCoordinatorOn(svc: Svc, actor: AddendumActor, transactionId: string): Promise<{ ok: true; assigned: boolean; coordinatorId: string | null } | Fail> {
+  // this person's ACTIVE coordinator rows — the ONE coordinator crossing (lib/auth/agent-work-oversight.ts), read from the person's end
+  const { resolveCoordinatorRecordIdsForUser } = await import("@/lib/auth/agent-work-oversight")
   const [mine, tx, asg] = await Promise.all([
-    svc.from("transaction_coordinators").select("id, is_active").eq("user_id", actor.userId).eq("brokerage_id", actor.brokerageId),
+    resolveCoordinatorRecordIdsForUser(svc, actor.brokerageId, actor.userId),
     svc.from("transactions").select("coordinator_id").eq("id", transactionId).eq("brokerage_id", actor.brokerageId).maybeSingle(),
     svc.from("transaction_assignments").select("coordinator_id").eq("transaction_id", transactionId).eq("brokerage_id", actor.brokerageId),
   ])
-  for (const r of [mine, tx, asg]) if (r.error) return unreadable("The deal's coordinator assignment", r.error.message)
-  const active = new Set(((mine.data ?? []) as Array<{ id: string; is_active?: boolean | null }>).filter((r) => r.is_active !== false).map((r) => r.id))
+  if (!mine.ok) return unreadable("The deal's coordinator assignment", mine.error)
+  for (const r of [tx, asg]) if (r.error) return unreadable("The deal's coordinator assignment", r.error.message)
+  const active = new Set(mine.coordinatorIds)
   const assigned = [((tx.data ?? null) as { coordinator_id?: string | null } | null)?.coordinator_id ?? null, ...((asg.data ?? []) as Array<{ coordinator_id: string | null }>).map((r) => r.coordinator_id)].filter((x): x is string => !!x)
   const hit = assigned.find((id) => active.has(id)) ?? null
   return { ok: true, assigned: !!hit, coordinatorId: hit }
@@ -521,15 +524,18 @@ async function dealPeopleNow(svc: Svc, brokerageId: string, transactionId: strin
   const { agentsOnDeal } = await import("@/lib/transactions/role-guard")
   const agentIds = agentsOnDeal(tx.data as any)
   const coordIds = [...new Set([((tx.data as any).coordinator_id as string | null) ?? null, ...((asg.data ?? []) as Array<{ coordinator_id: string | null }>).map((r) => r.coordinator_id)].filter((x): x is string => !!x))]
+  // the coordinators' people — the ONE coordinator crossing (lib/auth/agent-work-oversight.ts): tenant-pinned, ACTIVE rows only
+  const { resolveUserIdsForCoordinatorRecords } = await import("@/lib/auth/agent-work-oversight")
   const [ag, tc] = await Promise.all([
     agentIds.length ? svc.from("agents").select("user_id").eq("brokerage_id", brokerageId).in("id", agentIds) : Promise.resolve({ data: [], error: null }),
-    coordIds.length ? svc.from("transaction_coordinators").select("user_id, is_active").eq("brokerage_id", brokerageId).in("id", coordIds) : Promise.resolve({ data: [], error: null }),
+    resolveUserIdsForCoordinatorRecords(svc, brokerageId, coordIds),
   ])
-  if ((ag as any).error || (tc as any).error) return { ok: false, reason: ((ag as any).error ?? (tc as any).error).message }
+  if ((ag as any).error) return { ok: false, reason: (ag as any).error.message }
+  if (!tc.ok) return { ok: false, reason: tc.error }
   return {
     ok: true,
     agentUserIds: [...new Set((((ag as any).data ?? []) as Array<{ user_id: string | null }>).map((a) => a.user_id).filter((x): x is string => !!x))],
-    tcUserIds: [...new Set((((tc as any).data ?? []) as Array<{ user_id: string | null; is_active?: boolean | null }>).filter((r) => r.is_active !== false).map((r) => r.user_id).filter((x): x is string => !!x))],
+    tcUserIds: [...new Set(tc.userIdByCoordinatorId.values())],
   }
 }
 
@@ -1263,12 +1269,12 @@ async function raiseAddendumAttention(svc: Svc, brokerageId: string, versionId: 
     if (claimErr) return { raised: false, reason: `the attention claim was refused (${claimErr.message})` }
     if (!claimed || claimed.length === 0) return { raised: false, reason: `another delivery raised '${state}' first` }
 
-    // The deal's stage, due date and transaction coordinator (users.id through transaction_coordinators — the closing-verification pattern).
+    // The deal's stage, due date and transaction coordinator (users.id through the ONE coordinator crossing — dealPeopleNow above).
     const notes: string[] = []
     let stage: string | null = null, closingDate: string | null = null, tcUserId: string | null = null
     let people: { agentUserIds: string[]; tcUserIds: string[] } | null = null
     if (ctx.transactionId) {
-      const { data: tx, error } = await svc.from("transactions").select("stage, status, contract_closing_date, coordinator_id").eq("id", ctx.transactionId).eq("brokerage_id", brokerageId).maybeSingle()
+      const { data: tx, error } = await svc.from("transactions").select("stage, status, contract_closing_date").eq("id", ctx.transactionId).eq("brokerage_id", brokerageId).maybeSingle()
       if (error) notes.push("the deal's stage could not be read")
       else {
         stage = ((tx as any)?.stage as string | null) ?? ((tx as any)?.status as string | null) ?? null

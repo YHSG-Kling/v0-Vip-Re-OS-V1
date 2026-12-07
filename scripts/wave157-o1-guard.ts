@@ -758,9 +758,14 @@ async function main() {
   check("G2 THE DEAL PAGE mounts the same panel (the TC had no surface: the offers card lists an agent's own offers only)", /<AddendumSection\b/.test(page) && /<AddendumSignaturePanel\b/.test(section_))
   check("G2 …and on a deal the panel uploads through the DEAL's door (any assigned deal, offer or not)", /\/api\/transactions\/\$\{t\.transactionId\}\/upload-document/.test(raw("app/dashboard/offers/outside-offer-threads.tsx")) && /uploadDoorFor\(/.test(ui))
   const recorded = code("app/actions/buyer-offer/record-contract-addendum.ts") + code("app/actions/seller-listing/listing-agreement-amendment.ts")
+  // "Consults a TC assignment" is the RULE, not one spelling of it: the table read directly, or any face of the ONE coordinator
+  // crossing (lib/auth/agent-work-oversight.ts — the proposed-addendum module reads its coordinator rows through it since wave 159),
+  // or the assigned-work rule built on it. A finder that knew only the table's name would read a recorder that started admitting a
+  // coordinator THROUGH the crossing as clean.
+  const TC_ASSIGNMENT = /assignedCoordinatorOn|transaction_coordinators|transaction_assignments|resolveCoordinatorRecordIdsForUser|resolveUserIdsForCoordinatorRecords|resolveDealCoordinatorUserIds|resolveAssignedWork|assertAssignedWork/
   check("G3 the EXECUTED-addendum recorders still admit no coordinator (an unapproved packet cannot modify controlling terms through them): they gate on the tenant-admin roster and never consult a TC assignment",
-    /TENANT_ADMIN_USER_TYPES/.test(recorded) && !/assignedCoordinatorOn|transaction_coordinators/.test(recorded))
-  check("G3 POSITIVE CONTROL — the same scan DOES see the TC assignment in the proposed-addendum module", /transaction_coordinators/.test(lib) && /assignedCoordinatorOn\(/.test(lib))
+    /TENANT_ADMIN_USER_TYPES/.test(recorded) && !TC_ASSIGNMENT.test(recorded))
+  check("G3 POSITIVE CONTROL — the same scan DOES see the TC assignment in the proposed-addendum module (through the one coordinator crossing)", TC_ASSIGNMENT.test(lib) && /resolveCoordinatorRecordIdsForUser\(/.test(lib) && /assignedCoordinatorOn\(/.test(lib))
 }
 
 main()

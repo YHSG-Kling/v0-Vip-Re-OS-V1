@@ -518,15 +518,19 @@ async function sectionD() {
   const h = await load("lib/gifting/closing-gift-handoff.ts")
   if (!h) { check("conflict (e) [ABSENT AT BASE] lib/gifting/closing-gift-handoff.ts (157N)", false); return }
   const B1 = randomUUID(), B2 = randomUUID(), U_AGENT = randomUUID(), U_TC = randomUUID(), AG = randomUUID(), AGTC = randomUUID(), C1 = randomUUID(), TX1 = randomUUID(), TXX = randomUUID(), V1 = randomUUID()
+  // The deal's coordinator is a transaction_coordinators ROW (transactions.coordinator_id FKs that table; this world used to seed
+  // the TC's agents.id there). "The correct operator" below is that row's user_id — only while the row is ACTIVE.
+  const TCR = randomUUID()
   const policy = { mode: "budgeted_provider", provider_vendor_id: V1, payment_source: "brokerage card on file with the vendor", per_gift_usd: 75, period: "month", period_cap_usd: 500, approval_mode: "standing_within_budget", approver_user_id: null, payor: "brokerage", lead_time_days: 3, eligible_occasions: ["closing"] }
-  const world = () => bind(memSupabase({
+  const world = (coordinatorActive = true) => bind(memSupabase({
     brokerages: [{ id: B1, plan_tier: "brokerage" }, { id: B2, plan_tier: "brokerage" }],
+    transaction_coordinators: [{ id: TCR, brokerage_id: B1, user_id: U_TC, is_active: coordinatorActive }], transaction_assignments: [],
     users: [usr(U_AGENT, B1, "agent", "Ann"), usr(U_TC, B1, "tc", "Tia")],
     agents: [{ id: AG, user_id: U_AGENT, brokerage_id: B1, location_id: null, team_id: null }, { id: AGTC, user_id: U_TC, brokerage_id: B1, location_id: null, team_id: null }],
     locations: [], teams: [], user_role_assignments: [],
     contacts: [{ id: C1, brokerage_id: B1, first_name: "Dana", last_name: "Rivera", mailing_address: "12 Elm St", mailing_city: "Austin", mailing_state: "TX", mailing_zip: "78701", mailing_address_verified: true, direct_mail_opt_out: false, opt_out_channels: [], tags: [], deleted_at: null }],
     transactions: [
-      { id: TX1, brokerage_id: B1, status: "under_contract", stage: "CLOSING_PREP", deleted_at: null, lost_at: null, close_date: ymd(10), contact_id: C1, buyer_contact_id: C1, deal_type: "buyer", agent_id: AG, coordinator_id: AGTC, property_address: "500 Lake Dr", created_at: isoAt(0) },
+      { id: TX1, brokerage_id: B1, status: "under_contract", stage: "CLOSING_PREP", deleted_at: null, lost_at: null, close_date: ymd(10), contact_id: C1, buyer_contact_id: C1, deal_type: "buyer", agent_id: AG, coordinator_id: TCR, property_address: "500 Lake Dr", created_at: isoAt(0) },
       { id: TXX, brokerage_id: B2, status: "under_contract", stage: "CLOSING_PREP", deleted_at: null, close_date: ymd(9), contact_id: null, deal_type: "buyer", agent_id: null, created_at: isoAt(0) },
     ],
     transaction_title_escrow: [], gift_vendors: [{ id: V1, brokerage_id: B1, agent_id: AG, name: "Hill Country Baskets", category: "baskets", is_active: true }],
@@ -546,8 +550,14 @@ async function sectionD() {
   const task = T("transaction_tasks").find((t) => t.transaction_id === TX1 && t.category === "closing_gift")
   check("(e) NEGATIVE · the provider has no record → HELD for a person, never re-sent blind (placeOrder still 1, no expense)", none.r?.outcome === "held" && none.r?.code === "reconciled_no_order" && G.__J.gift.place === 1 && T("business_expenses").length === 0, none.r)
   check("(e) · the reason reaches the correct operator: the deal's one closing-gift task says it is held and nothing was re-sent", !!task && /held/i.test(String(task.title)) && /Nothing was re-sent/.test(String(task.description)), task)
+  check("(e) · …and the operator is the deal's COORDINATOR — the user_id of the active transaction_coordinators row the deal names (never the row id, never an agents.id)", task?.assigned_user_id === U_TC, task?.assigned_user_id)
   const cross = await drive(() => h.requestPolicyGiftOrder(G.__J.svc, { brokerageId: B1, transactionId: TXX, occasion: "closing", trigger: "x" }))
   check("TENANT SHAPE · another tenant's deal named under this tenant's policy buys nothing (refused / unreadable; 0 provider calls)", cross.r?.outcome !== "ordered" && G.__J.gift.place === 1, cross.r)
+  world(false); G.__J.gift = provider("none")
+  await drive(() => h.requestPolicyGiftOrder(G.__J.svc, { brokerageId: B1, transactionId: TX1, occasion: "closing", trigger: "walkthrough scheduled" }))
+  await drive(() => h.requestPolicyGiftOrder(G.__J.svc, { brokerageId: B1, transactionId: TX1, occasion: "closing", trigger: "retry" }))
+  const taskInactive = T("transaction_tasks").find((t) => t.transaction_id === TX1 && t.category === "closing_gift")
+  check("(e) NEGATIVE (wave 159) · an INACTIVE coordinator row receives nothing — the same held task goes to the deal's agent instead", !!taskInactive && /held/i.test(String(taskInactive.title)) && taskInactive.assigned_user_id === U_AGENT, taskInactive?.assigned_user_id)
 }
 
 // ═══ §E — W157-35: a client-facing PDF decision traceable in ROI ═══════════════════════════════════════════════════════════════

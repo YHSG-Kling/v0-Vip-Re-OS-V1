@@ -329,40 +329,83 @@ async function generateTcLikeBrief(params: {
 
   const sevenDaysOut = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
 
-  const [closingsRes, atRiskRes, openInterventionsRes, activeTransactionsRes] = await Promise.all([
-    supabase
-      .from("transactions")
-      .select("id, property_address, close_date")
-      .eq("coordinator_id", params.userId)
-      .gte("close_date", today)
-      .lte("close_date", sevenDaysOut)
-      .order("close_date", { ascending: true })
-      .limit(10),
-    // TC column is coordinator_id (assigned_tc_id never existed — the embed failed).
-    supabase
-      .from("deal_health_scores")
-      .select("transaction_id, overall_score, risk_level, transactions!inner(property_address, coordinator_id)")
-      .eq("transactions.coordinator_id", params.userId)
-      .in("risk_level", ["critical", "at_risk"])
-      .order("overall_score", { ascending: true })
-      .limit(5),
-    supabase
-      .from("proactive_interventions")
-      .select("id, transaction_id, issue_detected, severity")
-      .eq("resolved", false)
-      .order("created_at", { ascending: false })
-      .limit(5),
-    supabase
-      .from("transactions")
-      .select("id", { count: "exact", head: true })
-      .eq("coordinator_id", params.userId)
-      .not("stage", "in", "(closed,cancelled)"),
-  ])
+  // WHICH DEALS ARE THIS COORDINATOR'S — the ONE assignment rule (owner ruling OC-5: a coordinator works only the deals assigned
+  // to it; lib/auth/agent-work-oversight.ts resolveAssignedWork — the viewer's ACTIVE transaction_coordinators rows, the deals
+  // naming one of them by transactions.coordinator_id or a transaction_assignments row, all inside this tenant).
+  //
+  // WHAT THIS REPLACED: three reads filtered `coordinator_id = <the viewer's users.id>`. That column FKs
+  // transaction_coordinators.id, which is not a users.id (CLAUDE.md §3), so the filter could never match a real assignment and
+  // the brief was empty for every coordinator; and the open-interventions read carried no deal and no tenant filter at all —
+  // on the service client it read every tenant's. All four reads below are pinned to the tenant AND to the assigned deals.
+  //
+  // FAIL CLOSED: an assignment that cannot be read is NOT "nothing assigned". The brief then says it could not be read, shows
+  // no deal and is not cached, so the next open reads again.
+  const { resolveAssignedWork } = await import("@/lib/auth/agent-work-oversight")
+  const assigned = await resolveAssignedWork(supabase, { userId: params.userId, brokerageId: params.brokerageId, userType: params.userType })
+  const unreadable = (what: string): UserTypeBrief => ({
+    userId: params.userId, userType: params.userType, brokerageId: params.brokerageId, briefingDate: today,
+    summary: `Your assigned deals could not be read just now (${what}), so nothing is shown rather than a list that may be wrong. Open the closing pipeline, or try again shortly.`,
+    priorities: [], metrics: [], generatedAt: new Date().toISOString(),
+  })
+  if (!assigned.ok) {
+    console.error(`[tc-brief] assigned work unreadable for user ${params.userId} in ${params.brokerageId}: ${assigned.error}`)
+    return unreadable("your assignments")
+  }
+  const dealIds = assigned.scope.dealIds
 
-  const closings = (closingsRes.data ?? []) as unknown as Array<{ id: string; property_address: string | null; close_date: string | null }>
-  const atRisk = (atRiskRes.data ?? []) as unknown as Array<{ transaction_id: string; overall_score: number; risk_level: string; transactions: { property_address: string | null } }>
-  const interventions = (openInterventionsRes.data ?? []) as unknown as Array<{ id: string; transaction_id: string; issue_detected: string | null; severity: string | null }>
-  const activeCount = activeTransactionsRes.count ?? 0
+  type Closing = { id: string; property_address: string | null; close_date: string | null }
+  type AtRisk = { transaction_id: string; overall_score: number; risk_level: string; transactions: { property_address: string | null } }
+  type Intervention = { id: string; transaction_id: string; issue_detected: string | null; severity: string | null }
+  let closings: Closing[] = []
+  let atRisk: AtRisk[] = []
+  let interventions: Intervention[] = []
+  let activeCount = 0
+  // No assigned deal is a true zero, read from the assignment — the four reads are skipped, never run unfiltered.
+  if (dealIds.length > 0) {
+    const [closingsRes, atRiskRes, openInterventionsRes, activeTransactionsRes] = await Promise.all([
+      supabase
+        .from("transactions")
+        .select("id, property_address, close_date")
+        .eq("brokerage_id", params.brokerageId)
+        .in("id", dealIds)
+        .gte("close_date", today)
+        .lte("close_date", sevenDaysOut)
+        .order("close_date", { ascending: true })
+        .limit(10),
+      supabase
+        .from("deal_health_scores")
+        .select("transaction_id, overall_score, risk_level, transactions!inner(property_address)")
+        .eq("brokerage_id", params.brokerageId)
+        .in("transaction_id", dealIds)
+        .in("risk_level", ["critical", "at_risk"])
+        .order("overall_score", { ascending: true })
+        .limit(5),
+      supabase
+        .from("proactive_interventions")
+        .select("id, transaction_id, issue_detected, severity")
+        .eq("brokerage_id", params.brokerageId)
+        .in("transaction_id", dealIds)
+        .eq("resolved", false)
+        .order("created_at", { ascending: false })
+        .limit(5),
+      supabase
+        .from("transactions")
+        .select("id", { count: "exact", head: true })
+        .eq("brokerage_id", params.brokerageId)
+        .in("id", dealIds)
+        .not("stage", "in", "(closed,cancelled)"),
+    ])
+    const reads: Array<[string, { message: string } | null]> = [["closings", closingsRes.error], ["deal health", atRiskRes.error], ["open interventions", openInterventionsRes.error], ["active deals", activeTransactionsRes.error]]
+    const refused = reads.flatMap(([what, error]) => (error ? [{ what, message: error.message }] : []))
+    if (refused.length > 0) {
+      console.error(`[tc-brief] reads refused for user ${params.userId} in ${params.brokerageId}: ${refused.map((r) => `${r.what}: ${r.message}`).join("; ")}`)
+      return unreadable(refused.map((r) => r.what).join(", "))
+    }
+    closings = (closingsRes.data ?? []) as unknown as Closing[]
+    atRisk = (atRiskRes.data ?? []) as unknown as AtRisk[]
+    interventions = (openInterventionsRes.data ?? []) as unknown as Intervention[]
+    activeCount = activeTransactionsRes.count ?? 0
+  }
 
   const priorities: BriefPriority[] = []
 

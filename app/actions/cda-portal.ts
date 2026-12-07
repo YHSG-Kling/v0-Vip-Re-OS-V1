@@ -509,14 +509,23 @@ export async function notifyAgentOfPreliminaryCdAction(input: {
   // Existing code above notified the AGENT. Spec calls for cross-portal
   // fan-out so TC + buyer/seller portals also see the CD landed.
 
-  // Resolve TC for this transaction (if assigned) and notify them too.
-  const { data: txnFull } = await supabase
+  // Resolve the deal's coordinator(s) (if assigned) and notify them too.
+  // transactions.coordinator_id FKs transaction_coordinators.id — it is NOT a users.id and must never be written as
+  // notifications.user_id (it was, so the heads-up could never land). The person is crossed through the ONE coordinator
+  // crossing — lib/auth/agent-work-oversight.ts resolveDealCoordinatorUserIds: tenant-pinned, ACTIVE rows only, the deal's own
+  // column and its transaction_assignments rows. A crossing that cannot be read sends no heads-up and says so.
+  const { data: txnFull, error: txnFullErr } = await supabase
     .from("transactions")
-    .select("coordinator_id, buyer_contact_id, seller_contact_id, contact_id")
+    .select("buyer_contact_id, seller_contact_id, contact_id")
     .eq("id", input.transactionId)
+    .eq("brokerage_id", txn.brokerage_id)
     .maybeSingle()
-  const tcUserId = (txnFull as any)?.coordinator_id ?? null
-  if (tcUserId) {
+  if (txnFullErr) console.error(`[cda-portal] the deal's contacts could not be read for the CDA task and fan-out: ${txnFullErr.message}`)
+  const { createServiceClient: coordinatorReadClient } = await import("@/lib/supabase/service")
+  const { resolveDealCoordinatorUserIds } = await import("@/lib/auth/agent-work-oversight")
+  const dealCoordinators = await resolveDealCoordinatorUserIds(coordinatorReadClient(), txn.brokerage_id, [input.transactionId])
+  if (!dealCoordinators.ok) console.error(`[cda-portal] the deal's coordinator could not be resolved — no TC heads-up sent: ${dealCoordinators.error}`)
+  for (const tcUserId of dealCoordinators.ok ? dealCoordinators.userIdsByDeal.get(input.transactionId) ?? [] : []) {
     await bestEffort(supabase.from("notifications").insert({
       user_id:      tcUserId,
       brokerage_id: txn.brokerage_id,
@@ -2515,16 +2524,30 @@ async function resolveTitleEmail(transactionId: string, brokerageId: string): Pr
   return { ok: true, email: pick ? (t?.[pick[0]] ?? "").trim() : null, name: pick ? ((t?.[pick[1]] ?? "").trim() || null) : null, field: pick ? pick[0] : null, updatedAt: t?.updated_at ?? null }
 }
 
-/** The actors who review the statement: the assigned agent, the TC, or a compliance/broker seat. */
+/**
+ * The actors who review the statement: the assigned agent, the deal's coordinator, or a compliance/broker seat.
+ *
+ * THE COORDINATOR: transactions.coordinator_id FKs transaction_coordinators.id, so it can never equal a users.id — the test this
+ * replaced (`coordinator_id === auth.userId`) admitted no coordinator, ever. The deal's coordinators are read through the ONE
+ * coordinator crossing (lib/auth/agent-work-oversight.ts resolveDealCoordinatorUserIds — the session's tenant, ACTIVE rows only,
+ * the deal's column and its transaction_assignments rows: the same assignment the deal desk in front of this gate admits on).
+ * FAIL CLOSED: a crossing that cannot be read admits nobody.
+ */
 async function canReviewPreliminaryStatement(
-  supabase: SupabaseClient,
-  auth: { userId: string; agentId: string | null; userType: string },
+  auth: { userId: string; agentId: string | null; userType: string; brokerageId: string },
   cda: { transaction_id: string; agent_id: string | null },
 ): Promise<boolean> {
   if (COMPLIANCE_ROLES.has(auth.userType)) return true
   if (auth.agentId && auth.agentId === cda.agent_id) return true
-  const { data: txn } = await supabase.from("transactions").select("coordinator_id").eq("id", cda.transaction_id).maybeSingle()
-  return !!(txn as { coordinator_id?: string | null } | null)?.coordinator_id && (txn as { coordinator_id?: string | null }).coordinator_id === auth.userId
+  if (!auth.userId || !auth.brokerageId || !cda.transaction_id) return false
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { resolveDealCoordinatorUserIds } = await import("@/lib/auth/agent-work-oversight")
+  const coordinators = await resolveDealCoordinatorUserIds(createServiceClient(), auth.brokerageId, [cda.transaction_id])
+  if (!coordinators.ok) {
+    console.error(`[cda-portal] the deal's coordinator could not be resolved — statement review refused: ${coordinators.error}`)
+    return false
+  }
+  return (coordinators.userIdsByDeal.get(cda.transaction_id) ?? []).includes(auth.userId)
 }
 
 /**
@@ -2560,7 +2583,7 @@ export async function requestPreliminaryCdCorrectionAction(input: {
     .maybeSingle()
   if (cdaErr) return { success: false as const, error: `cda_read_refused:${cdaErr.message}` }
   if (!cda) return { success: false as const, error: "not_found" }
-  if (!(await canReviewPreliminaryStatement(supabase, auth, cda))) return { success: false as const, error: "forbidden" }
+  if (!(await canReviewPreliminaryStatement(auth, cda))) return { success: false as const, error: "forbidden" }
   // WAVE 159 (lane 159A2, R2A-13 — the release's rule on this door too): a CDA that SAYS it is approved or broker-signed must carry the
   // approver's record for the figures it states NOW, or this request — which tells title the brokerage's expected commission figures —
   // is not sent. Before approval nothing is claimed, and the e-mail says the figures are the draft authorization's, not an instruction.
@@ -2581,10 +2604,10 @@ export async function requestPreliminaryCdCorrectionAction(input: {
   // IDENTIFY — deterministic: the statement's figures vs the executed contract + the waterfall.
   const { data: txn } = await supabase
     .from("transactions")
-    .select("purchase_price, closing_cost_contribution, property_address, agent_id, coordinator_id")
+    .select("purchase_price, closing_cost_contribution, property_address, agent_id")
     .eq("id", cda.transaction_id)
     .maybeSingle()
-  const t = txn as { purchase_price?: number | null; closing_cost_contribution?: number | null; property_address?: string | null; agent_id?: string | null; coordinator_id?: string | null } | null
+  const t = txn as { purchase_price?: number | null; closing_cost_contribution?: number | null; property_address?: string | null; agent_id?: string | null } | null
   // Wave 143 (lane 143C → lane 143A seam): the EXPECTED price / credits come from the authoritative terms record —
   // an executed counter supersedes the original (lib/offers/governing-terms.ts); the transaction row is the fallback.
   let govPrice: number | null = null
@@ -2741,7 +2764,7 @@ export async function confirmPreliminaryCdReviewAction(input: { cdaId: string; n
     .maybeSingle()
   if (cdaErr) return { success: false as const, error: `cda_read_refused:${cdaErr.message}` }
   if (!cda) return { success: false as const, error: "not_found" }
-  if (!(await canReviewPreliminaryStatement(supabase, auth, cda))) return { success: false as const, error: "forbidden" }
+  if (!(await canReviewPreliminaryStatement(auth, cda))) return { success: false as const, error: "forbidden" }
 
   const priorValues = ((cda as { field_values?: Record<string, unknown> | null }).field_values ?? {}) as Record<string, unknown>
   const review = preliminaryReviewOf(priorValues)

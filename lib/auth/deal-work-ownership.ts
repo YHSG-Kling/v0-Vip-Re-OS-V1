@@ -134,16 +134,19 @@ export async function loadDealWorkAccess(svc: Svc, input: { userId: string; brok
     return { ok: true, access, deal: { id: transactionId, agentId: null, status: null, stage: null }, assignedTc: false }
   }
   const t = tx as { id: string; agent_id: string | null; buyer_agent_id?: string | null; seller_agent_id?: string | null; coordinator_id: string | null; status: string | null; stage: string | null }
+  // This person's coordinator rows come from the ONE coordinator crossing (agent-work-oversight.ts, the same read
+  // resolveAssignedWork makes): tenant-pinned, and an INACTIVE coordinator row assigns nothing.
+  const { resolveCoordinatorRecordIdsForUser } = await import("@/lib/auth/agent-work-oversight")
   const [meAgent, meTc, grants, assigned] = await Promise.all([
     svc.from("agents").select("id").eq("user_id", userId).eq("brokerage_id", brokerageId).maybeSingle(),
-    svc.from("transaction_coordinators").select("id, is_active").eq("user_id", userId).eq("brokerage_id", brokerageId),
+    resolveCoordinatorRecordIdsForUser(svc, brokerageId, userId),
     svc.from("user_role_assignments").select("role, brokerage_id").eq("user_id", userId),
     svc.from("transaction_assignments").select("coordinator_id").eq("transaction_id", transactionId).eq("brokerage_id", brokerageId),
   ])
-  for (const r of [meAgent, meTc, grants, assigned]) if (r.error) return { ok: false, error: `the deal roles could not be read: ${r.error.message}` }
+  for (const r of [meAgent, grants, assigned]) if (r.error) return { ok: false, error: `the deal roles could not be read: ${r.error.message}` }
+  if (!meTc.ok) return { ok: false, error: `the deal roles could not be read: ${meTc.error}` }
   const myAgentId = ((meAgent.data ?? null) as { id?: string } | null)?.id ?? null
-  // An INACTIVE coordinator row assigns nothing (the same rule as agent-work-oversight.ts resolveAssignedWork).
-  const myTcIds = new Set(((meTc.data ?? []) as Array<{ id: string; is_active?: boolean | null }>).filter((r) => r.is_active !== false).map((r) => r.id))
+  const myTcIds = new Set(meTc.coordinatorIds)
   const assignedTcIds = new Set([t.coordinator_id, ...((assigned.data ?? []) as Array<{ coordinator_id: string | null }>).map((r) => r.coordinator_id)].filter((x): x is string => !!x))
   const grantedRoles = ((grants.data ?? []) as Array<{ role: string | null; brokerage_id: string | null }>).filter((g) => g.brokerage_id === brokerageId && g.role).map((g) => String(g.role))
 

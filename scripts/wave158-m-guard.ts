@@ -44,6 +44,8 @@ const u = (p: string, n: number) => `${p}${String(n).padStart(7, "0")}-0000-4000
 const B1 = u("b", 1), B2 = u("b", 2)
 const U_BROKER = u("a", 1), U_AGENT = u("a", 2), U_TC = u("a", 3), U_X = u("a", 7), U_APPROVER = u("a", 8)
 const AG_A = u("e", 1), AG_TC = u("e", 2), AG_X = u("e", 3)
+/** The TC's transaction_coordinators row — what transactions.coordinator_id names (it FKs that table; never an agents.id or a users.id). */
+const TCR = u("4", 1)
 const C1 = u("c", 1), C2 = u("c", 2), C_X = u("c", 3)
 const TX1 = u("d", 1), TX_X = u("d", 3)
 const V1 = u("f", 1)
@@ -122,10 +124,14 @@ function world(extra: Record<string, Row[]> = {}): MemClient {
       { id: C_X, brokerage_id: B2, first_name: "Xena", last_name: "Other", email: "xena@example.test", deleted_at: null },
     ],
     transactions: [
-      { id: TX1, brokerage_id: B1, status: "under_contract", stage: "CLOSING_PREP", deleted_at: null, lost_at: null, close_date: ymd(10), contact_id: C1, buyer_contact_id: C1, deal_type: "buyer", agent_id: AG_A, coordinator_id: AG_TC, property_address: "500 Lake Dr", created_at: nowIso() },
+      { id: TX1, brokerage_id: B1, status: "under_contract", stage: "CLOSING_PREP", deleted_at: null, lost_at: null, close_date: ymd(10), contact_id: C1, buyer_contact_id: C1, deal_type: "buyer", agent_id: AG_A, coordinator_id: TCR, property_address: "500 Lake Dr", created_at: nowIso() },
       { id: TX_X, brokerage_id: B2, status: "under_contract", stage: "CLOSING_PREP", deleted_at: null, close_date: ymd(9), contact_id: C_X, deal_type: "buyer", agent_id: AG_X, created_at: nowIso() },
     ],
     transaction_title_escrow: [],
+    // "The deal's TC" is the user_id of the ACTIVE transaction_coordinators row TX1 names, crossed by the ONE coordinator crossing
+    // (lib/auth/agent-work-oversight.ts resolveDealCoordinatorUserIds, asked by lib/kernel/deal-save-huddle.ts
+    // resolveTransactionTeamUsers). This world used to seed the TC's agents.id in the column.
+    transaction_coordinators: [{ id: TCR, brokerage_id: B1, user_id: U_TC, is_active: true }], transaction_assignments: [],
     gift_vendors: [{ id: V1, brokerage_id: B1, agent_id: AG_A, name: "Hill Country Baskets", category: "baskets", is_active: true }],
     buyer_broker_agreements: [
       { id: BBA1, brokerage_id: B1, buyer_contact_id: C1, agent_id: AG_A, status: "active" },
@@ -203,6 +209,15 @@ async function sectionT49() {
     r1?.outcome === "manual_task" && tasks().length === 1 && /Arrange closing gift for Dana Rivera/.test(tasks()[0]?.title ?? "") && tasks()[0]?.assigned_user_id === U_TC && tasks()[0]?.due_date === ymd(9), { r1, t: tasks() })
   await quiet(() => h.onFinalWalkthroughScheduled(G.__M.mem, { brokerageId: B1, transactionId: TX1, walkthroughDate: ymd(9), actorUserId: U_AGENT }))
   check("T49 NEGATIVE · a rescheduled walkthrough updates the SAME task (still one), nothing ordered or charged", tasks().length === 1 && G.__M.provider.place === 0 && T("business_expenses").length === 0, tasks().length)
+  fresh({ policy: MANUAL, extra: { transaction_coordinators: [{ id: TCR, brokerage_id: B1, user_id: U_TC, is_active: false }] } })
+  await quiet(() => h.onFinalWalkthroughScheduled(G.__M.mem, { brokerageId: B1, transactionId: TX1, walkthroughDate: ymd(8), actorUserId: U_AGENT }))
+  check("T49 NEGATIVE (wave 159) · an INACTIVE coordinator row receives nothing — the reminder is still created and goes to the deal's agent",
+    tasks().length === 1 && tasks()[0]?.assigned_user_id === U_AGENT, tasks())
+  fresh({ policy: MANUAL })
+  for (const t of T("transactions")) if (t.id === TX1) t.coordinator_id = AG_TC
+  await quiet(() => h.onFinalWalkthroughScheduled(G.__M.mem, { brokerageId: B1, transactionId: TX1, walkthroughDate: ymd(8), actorUserId: U_AGENT }))
+  check("T49 NEGATIVE (wave 159) · the TC's agents.id in coordinator_id (what this world used to seed) names no coordinator — never crossed through agents",
+    tasks().length === 1 && tasks()[0]?.assigned_user_id === U_AGENT, tasks())
   fresh({})
   const r3 = await quiet(() => h.onFinalWalkthroughScheduled(G.__M.mem, { brokerageId: B1, transactionId: TX1, walkthroughDate: ymd(8), actorUserId: U_AGENT }))
   check("T49 NEGATIVE · no policy configured → no task, no gift, no provider call", r3?.outcome === "policy_not_configured" && T("transaction_tasks").length === 0 && T("client_gifts").length === 0, r3)
