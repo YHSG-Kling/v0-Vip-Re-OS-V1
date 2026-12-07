@@ -147,6 +147,23 @@ export async function addToSuppressionList(params: {
 }
 
 /**
+ * Has this address opted out of the PLATFORM's own marketing email (platform_prospects.details.email_opt_out — written only by
+ * lib/platform/prospect-capture.ts markProspectEmailOptOut)? true / false, or null when the record could not be read (callers
+ * fail closed). MOVED HERE from lib/platform/prospect-capture.ts (wave 159, integrator): its one reader is THE dispatcher
+ * (lib/providers/dispatch.ts emailPublisherRefusal), which every tenant page reaches, and prospect-capture reaches the platform
+ * staff evidence door — reading an opt-out must not put that door on the tenant half of the graph (test:wave156-l).
+ * The address is normalized as the capture door stores it (trimmed, lower-cased, at most 200 characters).
+ */
+export async function readProspectEmailOptOut(svc: { from: (table: string) => any }, emailRaw: string | null | undefined): Promise<boolean | null> {
+  const whole = normalizeEmail(emailRaw) ?? ""
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(whole)) return false
+  const email = whole.slice(0, 200)
+  const { data, error } = await svc.from("platform_prospects").select("id, details").eq("email", email).maybeSingle()
+  if (error) { console.error("[platform suppression] prospect opt-out read refused:", error.message); return null }
+  return !!(data as { details?: Record<string, unknown> | null } | null)?.details?.email_opt_out
+}
+
+/**
  * Convenience guard: should this lead/contact be touched at all?
  * Returns true if EITHER phone or email is suppressed.
  */

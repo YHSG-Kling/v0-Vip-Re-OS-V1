@@ -66,12 +66,11 @@ import { contentSafetyBackstop } from "@/lib/providers/content-safety"
 import { evaluateContentSafety } from "@/lib/compliance/content-safety-checks"
 // 159I (OS-coverage P0): the platform list and the platform opt-out are read by THE suppression gate's platform scope
 // (checkSuppression, imported above) — the private isEmailOnSuppressionList / platformOptedOut checks that stood here are gone.
-import { recordPlatformEvidence } from "@/lib/platform/platform-evidence"
 import { resolvePlatformRoleIdentity, platformStaffCan } from "@/lib/platform/platform-staff-roster"
-import {
-  PLATFORM_SEND_KIND_RULES, isPlatformSendKind, platformOptInRecorded, platformOutreachChannel, platformBodyHtml,
-  resolvePlatformSendReadiness, platformAccountableManager, PLATFORM_SEND_AUTOMATIONS, type PlatformSendKind, type PlatformSendReadiness,
-} from "@/lib/platform/platform-marketing-loop"
+// TYPES ONLY (wave 159, integrator): the platform's rules and its evidence door are HANDED IN as PlatformSendPort by the
+// platform-side caller. A value import of this module put the platform staff evidence door on the tenant half of the import
+// graph (test:wave156-l) — this file is reachable from every tenant page.
+import type { PlatformSendPort, PlatformSendKind, PlatformSendReadiness } from "@/lib/platform/platform-marketing-loop"
 import { channelRefusalForRecipient } from "@/lib/ai-isa/lead-channel-policy"
 import type { ManagerKey } from "@/lib/kernel/manager-registry"
 import {
@@ -837,7 +836,7 @@ async function emailPublisherRefusal(params: DispatchEmailParams, purpose: Email
     if (!staff) return refuse("Not sent: only the platform's own staff can send the platform's email.")
     if (!purpose.commercial) return null
   }
-  const { readProspectEmailOptOut } = await import("@/lib/platform/prospect-capture")
+  const { readProspectEmailOptOut } = await import("@/lib/platform/suppression-list")
   const optedOut = await readProspectEmailOptOut(svc, params.to)
   if (optedOut === false) return null
   if (publisher === "tenant") {
@@ -1217,7 +1216,7 @@ type PlatformSendAuthority =
   | { ok: false; error: string }
 
 /** Gate 0 — who asked. Fails closed: an unreadable row, an unknown kind or a missing initiator is a refusal. */
-async function platformSendAuthority(initiator: PlatformSendInitiator | undefined, svc: { from: (table: string) => any }, systemSource: string): Promise<PlatformSendAuthority> {
+async function platformSendAuthority(initiator: PlatformSendInitiator | undefined, svc: { from: (table: string) => any }, systemSource: string, PLATFORM_SEND_AUTOMATIONS: ReadonlySet<string>): Promise<PlatformSendAuthority> {
   const who = initiator as { kind?: unknown } | undefined
   if (!who || typeof who !== "object") return { ok: false, error: "Not sent: nobody with the authority to send the platform's marketing email asked for it." }
   if (who.kind === "platform_automation") {
@@ -1248,6 +1247,12 @@ export interface PlatformDispatchDeps {
   send?: typeof messagingSendEmail
   /** A readiness verdict the caller already resolved this run (the sweep resolves it once). */
   readiness?: PlatformSendReadiness
+  /**
+   * THE PLATFORM SEND PORT — lib/platform/platform-marketing-loop.ts PLATFORM_SEND_PORT (the platform's send rules, readiness,
+   * accountable manager and its evidence door), handed in by the platform-side caller. Optional in the type, required in effect:
+   * without it dispatchPlatformEmail REFUSES before anything is read (no evidence door → no decision on file → no send).
+   */
+  platform?: PlatformSendPort
 }
 
 export async function dispatchPlatformEmail(params: DispatchPlatformEmailParams, deps: PlatformDispatchDeps = {}): Promise<DispatchResult & { held?: boolean }> {
@@ -1256,8 +1261,16 @@ export async function dispatchPlatformEmail(params: DispatchPlatformEmailParams,
     console.warn(`[Dispatch] platform email refused (${providerKey}) for prospect ${params.prospectId}: ${error}`)
     return { success: false, providerKey, error }
   }
+  // The platform's rules and its evidence door come from the caller (PlatformDispatchDeps.platform). None → refused before
+  // anything is read. The local names are the platform module's own, so every gate below reads as it is documented above.
+  const port = deps.platform
+  if (!port || typeof port.recordEvidence !== "function") return refuse("platform_send_port", "Not sent: the platform's send rules and evidence door were not provided, so this send could not be judged or recorded.")
+  const {
+    recordEvidence: recordPlatformEvidence, sendKindRules: PLATFORM_SEND_KIND_RULES, isSendKind: isPlatformSendKind, optInRecorded: platformOptInRecorded,
+    outreachChannel: platformOutreachChannel, bodyHtml: platformBodyHtml, resolveReadiness: resolvePlatformSendReadiness, accountableManager: platformAccountableManager,
+  } = port
   // 0 — who asked, then who answers for it (both before the audience is read).
-  const authority = await platformSendAuthority(params.initiator, svc, params.systemSource)
+  const authority = await platformSendAuthority(params.initiator, svc, params.systemSource, port.automations)
   if (!authority.ok) return refuse("platform_send_authority", authority.error)
   const accountable = platformAccountableManager()
   if (!accountable) return refuse("platform_send_authority", "Not sent: no manager is accountable for the platform's marketing email.")

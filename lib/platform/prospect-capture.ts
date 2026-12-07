@@ -30,6 +30,7 @@
 // hand-raise UPDATES, never duplicates, and never clobbers a known fact with a
 // null (a phone caller who gave no company keeps the company the web form had).
 
+import type { recordPlatformEvidence } from "@/lib/platform/platform-evidence"
 import { PROSPECT_ROLES, PROSPECT_STATUSES, type ProspectStatus } from "@/lib/platform/growth-funnel"
 
 /** Timeline buckets — the SAME spelling as the live contacts/leads timeline
@@ -291,12 +292,18 @@ export async function markProspectDemoConfirmed(svc: any, input: { prospectId: s
  * WAVE 159 (lane 159E2 resume — OC-21): THE PLATFORM'S OWN EMAIL OPT-OUT → details.email_opt_out { at, how } on the prospect
  * row for that address (email is the row's unique key). Written by the platform's signed unsubscribe link (app/api/unsubscribe,
  * kind 'p'); read by the follow-up ladder's queries (lib/platform/prospect-followup.ts) and by the dispatcher before any platform
- * marketing email (readProspectEmailOptOut below). It is the PLATFORM's opt-out: it never writes a tenant's list, nor the
+ * marketing email (lib/platform/suppression-list.ts readProspectEmailOptOut). It is the PLATFORM's opt-out: it never writes a tenant's list, nor the
  * cross-tenant platform_suppression_list (which would stop every brokerage from reaching the person — not what they asked).
  * Idempotent: an existing stamp is kept (the first opt-out's time stands). Returns how many rows now carry it (0 = no platform
  * record for that address — nothing the platform mails); null = the write was refused.
  */
-export async function markProspectEmailOptOut(svc: any, input: { email: string; how: string }): Promise<number | null> {
+export async function markProspectEmailOptOut(
+  svc: any, input: { email: string; how: string },
+  // THE PLATFORM'S EVIDENCE DOOR, handed in by the caller (wave 159, integrator): this module is on the tenant half of the import
+  // graph (lib/offers/outside-agent-record.ts → prospect-conversion → here), so it must not import the platform staff evidence
+  // module itself — test:wave156-l. The type is the door's own (a type-only import is erased; it is not an edge).
+  recordEvidence: typeof recordPlatformEvidence,
+): Promise<number | null> {
   const email = normalizeProspectEmail(input.email)
   if (!email) return 0
   const { data, error } = await svc.from("platform_prospects").select("id, details").eq("email", email).maybeSingle()
@@ -310,19 +317,15 @@ export async function markProspectEmailOptOut(svc: any, input: { email: string; 
   // actor is a SYSTEM actor: superadmin_audit_log's live CHECK (superadmin_audit_log_system_actor_named) admits a row with no
   // actor_user_id only when actor_email starts with 'system:' — a "public:…" actor was refused live, and the opt-out went
   // unevidenced. The stamp above is the opt-out; a lost evidence row is said by recordPlatformEvidence, never undoes it.
-  const { recordPlatformEvidence } = await import("@/lib/platform/platform-evidence")
-  await recordPlatformEvidence({ actorUserId: null, actorEmail: "system:platform_unsubscribe", action: "platform_marketing.opt_out", targetType: "platform_prospect", targetId: row.id, details: { how: input.how.slice(0, 120) } }, { client: svc })
+  // The stamp is never held back for a missing door (a person's opt-out stands); a caller that hands none in is said loudly.
+  if (typeof recordEvidence !== "function") console.error("[prospect-capture] platform opt-out stamped WITHOUT its evidence row: no evidence door was handed in")
+  else await recordEvidence({ actorUserId: null, actorEmail: "system:platform_unsubscribe", action: "platform_marketing.opt_out", targetType: "platform_prospect", targetId: row.id, details: { how: input.how.slice(0, 120) } }, { client: svc })
   return 1
 }
 
-/** Has this address opted out of the platform's email? true / false, or null when the record could not be read (callers fail closed). */
-export async function readProspectEmailOptOut(svc: any, emailRaw: string | null | undefined): Promise<boolean | null> {
-  const email = normalizeProspectEmail(emailRaw)
-  if (!email) return false
-  const { data, error } = await svc.from("platform_prospects").select("id, details").eq("email", email).maybeSingle()
-  if (error) { console.error("[prospect-capture] opt-out read refused:", error.message); return null }
-  return !!(data as { details?: Record<string, unknown> | null } | null)?.details?.email_opt_out
-}
+// readProspectEmailOptOut — MOVED (wave 159, integrator) to lib/platform/suppression-list.ts:157 readProspectEmailOptOut. Its one
+// reader is the dispatcher's publisher gate (lib/providers/dispatch.ts emailPublisherRefusal), reachable from every tenant page;
+// this module reaches the platform staff evidence door, which the tenant half of the graph must not (test:wave156-l).
 
 /** A signup link went out → details.signup_link (channel + url + when). */
 export async function markProspectSignupLinkSent(svc: any, input: { prospectId: string; channel: "sms" | "email"; url: string }): Promise<boolean> {

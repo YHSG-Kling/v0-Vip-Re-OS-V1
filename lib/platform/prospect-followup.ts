@@ -64,8 +64,9 @@
 
 import { composeProspectOutreach, composeProspectNudge } from "@/lib/platform/growth-funnel"
 import { isEmailOnSuppressionList } from "@/lib/platform/suppression-list"
+import { recordPlatformEvidence } from "@/lib/platform/platform-evidence"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
-import type { PlatformSendReadiness } from "@/lib/platform/platform-marketing-loop"
+import { PLATFORM_SEND_PORT, type PlatformSendReadiness } from "@/lib/platform/platform-marketing-loop"
 
 const INTRO_MIN_AGE_MS = 60 * 60 * 1000        // 1 hour — a human can intercept first
 const NUDGE_QUIET_MS = 3 * 24 * 60 * 60 * 1000 // 3 days of silence before the one nudge
@@ -266,7 +267,7 @@ export async function runProspectFollowupSweep(svc: any, deps: ProspectFollowupD
 
   /** The send, through the ONE dispatcher's platform scope (the footer re-checked, platform suppression, receipt evidence). */
   const send = (p: ProspectRow, kind: "prospect_intro" | "prospect_nudge", subject: string, body: string, assembled: { html: string; text: string; headers: Record<string, string>; footer: { publisher: string; missing: string[] } }) =>
-    dispatchPlatformEmail({ to: p.email, subject, text: body, kind, prospectId: p.id, systemSource: "platform_prospect_followup", assembled, initiator }, { client: svc, readiness, send: deps.send })
+    dispatchPlatformEmail({ to: p.email, subject, text: body, kind, prospectId: p.id, systemSource: "platform_prospect_followup", assembled, initiator }, { client: svc, readiness, send: deps.send, platform: PLATFORM_SEND_PORT })
 
   // ── RUNG 1: INTRO for aged 'new' prospects ─────────────────────────────────
   const introCutoff = new Date(nowMs - INTRO_MIN_AGE_MS).toISOString()
@@ -351,7 +352,6 @@ export async function runProspectFollowupSweep(svc: any, deps: ProspectFollowupD
   // WAVE 159: ONE row per sweep says how many touches were held and what is missing, in the checklist's own words — the growth
   // board reads it ("held this week"). A held sweep is never silent, and never one row per prospect.
   if (out.heldUntilReady > 0) {
-    const { recordPlatformEvidence } = await import("@/lib/platform/platform-evidence")
     await recordPlatformEvidence({
       actorUserId: null, actorEmail: "system:prospect_followup", action: "platform_marketing.sends_held", targetType: "platform_marketing", targetId: null,
       details: { held: out.heldUntilReady, summary: readiness.summary, missing: readiness.checks.filter((c) => !c.ok).map((c) => ({ key: c.key, label: c.label, detail: c.detail })) },

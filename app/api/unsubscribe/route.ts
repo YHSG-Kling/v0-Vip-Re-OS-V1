@@ -278,7 +278,9 @@ export async function POST(req: NextRequest) {
       if (claim.kind === "p") {
         if (channels.some((ch) => ch !== "email")) return NextResponse.json({ error: "This link can stop the platform's marketing emails only." }, { status: 400 })
         const { markProspectEmailOptOut } = await import("@/lib/platform/prospect-capture")
-        const stamped = await markProspectEmailOptOut(supabaseS, { email: claim.id, how: oneClick ? "One-click unsubscribe (List-Unsubscribe-Post, signed link)" : "Unsubscribed via email footer link (signed link)" })
+        // The platform's evidence door is handed in here (this route is not on a tenant page's graph; prospect-capture is).
+        const { recordPlatformEvidence } = await import("@/lib/platform/platform-evidence")
+        const stamped = await markProspectEmailOptOut(supabaseS, { email: claim.id, how: oneClick ? "One-click unsubscribe (List-Unsubscribe-Post, signed link)" : "Unsubscribed via email footer link (signed link)" }, recordPlatformEvidence)
         if (stamped === null) return NextResponse.json({ error: "We could not record that right now. Please try again." }, { status: 503 })
         // 0 rows: the platform holds no record for the address, so nothing the platform sends reaches it — the person's wish stands.
         if (stamped === 0) console.warn("[/api/unsubscribe] platform opt-out for an address with no platform record (nothing to mail)")

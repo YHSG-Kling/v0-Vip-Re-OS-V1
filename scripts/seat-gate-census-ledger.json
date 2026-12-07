@@ -569,21 +569,6 @@
    "rank": "e",
    "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
   },
-  "app/actions/ai-sphere-management.ts::aiOptimizeReferralAsk": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
-  },
-  "app/actions/ai-sphere-management.ts::aiScoreSphereEngagement": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
-  },
-  "app/actions/ai-sphere-management.ts::aiSegmentSphere": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
-  },
   "app/actions/ai-vendor-management.ts::analyzeVendorPerformance": {
    "status": "OPEN",
    "rank": "e",
@@ -1252,16 +1237,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
   },
-  "app/actions/lead-magnets-actions.ts::publishLeadMagnetAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/lead-magnets-actions.ts::updateMagnetSettingsAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
   "app/actions/lead-signal-ingest.ts::ingestDirectMailResponseSignalAction": {
    "status": "OPEN",
    "rank": "c",
@@ -1303,21 +1278,6 @@
    "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
   },
   "app/actions/lifetime-customers.ts::findReferralOpportunities": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/lifetime-customers.ts::optimizeReferralAsk": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/lifetime-customers.ts::scoreSphereEngagement": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/lifetime-customers.ts::segmentSphere": {
    "status": "OPEN",
    "rank": "e",
    "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
@@ -1832,11 +1792,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - contact reach: assertAgentOwnsContact"
   },
-  "app/actions/reputation-kernel.ts::createReviewRequestAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - contact reach: assertAgentOwnsContact"
-  },
   "app/actions/reputation-kernel.ts::markGiftSentAction": {
    "status": "OPEN",
    "rank": "c",
@@ -1848,11 +1803,6 @@
    "lane": "next wave (suggested) - contact reach: assertAgentOwnsContact"
   },
   "app/actions/reputation-kernel.ts::saveThankYouTemplateAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - contact reach: assertAgentOwnsContact"
-  },
-  "app/actions/reputation-kernel.ts::sendThankYouNoteAction": {
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - contact reach: assertAgentOwnsContact"

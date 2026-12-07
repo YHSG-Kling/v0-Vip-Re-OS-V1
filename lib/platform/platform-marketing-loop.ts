@@ -367,6 +367,26 @@ export const PLATFORM_FOLLOWUP_AUTOMATION_KEY = "platform:prospect_followup_cron
 export const PLATFORM_SEND_AUTOMATIONS: ReadonlySet<string> = new Set([PLATFORM_FOLLOWUP_AUTOMATION_KEY])
 
 /**
+ * THE PLATFORM SEND PORT (wave 159, integrator) — everything THE dispatcher's platform scope (lib/providers/dispatch.ts
+ * dispatchPlatformEmail) needs from the platform's own modules, HANDED IN by its platform-side caller instead of imported there.
+ * The dispatcher is reachable from every tenant page; this module reaches the platform staff evidence door. With a value import
+ * the door sat on the tenant half of the import graph (test:wave156-l went red); the dispatcher now imports this module's TYPES
+ * only, and a platform send with no port is refused. One object, so a caller cannot hand in half of it.
+ */
+export const PLATFORM_SEND_PORT = Object.freeze({
+  recordEvidence: recordPlatformEvidence,
+  sendKindRules: PLATFORM_SEND_KIND_RULES,
+  isSendKind: isPlatformSendKind,
+  optInRecorded: platformOptInRecorded,
+  outreachChannel: platformOutreachChannel,
+  bodyHtml: platformBodyHtml,
+  resolveReadiness: resolvePlatformSendReadiness,
+  accountableManager: platformAccountableManager,
+  automations: PLATFORM_SEND_AUTOMATIONS,
+})
+export type PlatformSendPort = typeof PLATFORM_SEND_PORT
+
+/**
  * PURE — every active platform campaign has EXACTLY ONE accountable owner (the Platform Sentinel, PLATFORM_MANAGERS), ONE manager
  * that runs its schedule (CRON_MANAGER) and ONE next trigger (its one schedule's next run). A campaign whose cron is unregistered,
  * registered twice, unaccountable, run by nobody or never due is reported with the problem in plain English — an orphaned follow-on

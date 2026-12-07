@@ -608,10 +608,13 @@ async function main() {
       return { m, P1, seen, client: { from: (t: string) => { seen.add(t); return m.from(t) } } }
     }
     const dpe = DISP.dispatchPlatformEmail
+    // The platform's send rules and evidence door are HANDED IN by the platform-side caller as ONE port (integrator, wave 159):
+    // the dispatcher is reachable from tenant pages, so it may not import a platform staff module itself (test:wave156-l).
+    const PML = await load("lib/platform/platform-marketing-loop.ts")
     const go = async (w: { P1: string; client: { from: (t: string) => any } }, p: Row, readiness: unknown = READY, sendFn: (p: Row) => Promise<Row> = send) => {
       providerCalls.length = 0
       G.__I.mem = w.client // the one assembler reads the platform kit through the service client: the same recorded client
-      return typeof dpe === "function" ? quiet(() => dpe({ to: "pat@biz.test", subject: "About the platform", text: "Hello Pat,\n\nHere is what we do.", kind: "prospect_intro", prospectId: w.P1, systemSource: "guard_159i", initiator: AUTOMATION, ...p }, { client: w.client, send: sendFn, readiness })) : { success: false, error: "dispatchPlatformEmail is absent" }
+      return typeof dpe === "function" ? quiet(() => dpe({ to: "pat@biz.test", subject: "About the platform", text: "Hello Pat,\n\nHere is what we do.", kind: "prospect_intro", prospectId: w.P1, systemSource: "guard_159i", initiator: AUTOMATION, ...p }, { client: w.client, send: sendFn, readiness, platform: PML.PLATFORM_SEND_PORT })) : { success: false, error: "dispatchPlatformEmail is absent" }
     }
     const w1 = dw()
     const held = await go(w1, {}, HELD) as Row
@@ -620,6 +623,22 @@ async function main() {
     const ok = await go(w1, {}) as Row
     check("T58 POSITIVE …and sends it once ready (one provider call, the receipt recorded)", ok.success === true && providerCalls.length === 1 && rows(w1.m, "superadmin_audit_log").some((r) => r.action === "platform_marketing.email_sent"), ok)
     keepAudit(w1.m)
+    {
+      // NO PORT → NO SEND (fail closed), and the dispatcher REACHES no platform evidence door (the real import walker, static + dynamic).
+      const wd = dw(); providerCalls.length = 0; G.__I.mem = wd.client
+      const noPort = await quiet(() => typeof dpe === "function" ? dpe({ to: "pat@biz.test", subject: "About the platform", text: "Hello Pat,\n\nHere is what we do.", kind: "prospect_intro", prospectId: wd.P1, systemSource: "guard_159i", initiator: AUTOMATION }, { client: wd.client, send, readiness: READY }) : { success: false }) as Row
+      check("NEGATIVE a platform send with NO port (rules + evidence door) is refused before anything is read: 0 provider calls, 0 evidence rows, 0 tables touched, said in English",
+        noPort.success === false && noPort.providerKey === "platform_send_port" && /were not provided/.test(String(noPort.error)) && providerCalls.length === 0 && rows(wd.m, "superadmin_audit_log").length === 0 && wd.seen.size === 0, { noPort, seen: [...wd.seen] })
+      const halfPort = await quiet(() => typeof dpe === "function" ? dpe({ to: "pat@biz.test", subject: "About the platform", text: "Hello Pat,\n\nHere is what we do.", kind: "prospect_intro", prospectId: wd.P1, systemSource: "guard_159i", initiator: AUTOMATION }, { client: wd.client, send, readiness: READY, platform: { ...PML.PLATFORM_SEND_PORT, recordEvidence: undefined } }) : { success: false }) as Row
+      check("NEGATIVE …and a port with no evidence door is refused the same way", halfPort.success === false && halfPort.providerKey === "platform_send_port" && providerCalls.length === 0 && wd.seen.size === 0, halfPort)
+      const { makeWalker, tryFile } = await import("./app-import-graph")
+      const w = makeWalker(ROOT)
+      const reaches = (from: string, target: string) => { const f = tryFile(join(ROOT, from)); return !!f && [...w.reach(f).seen].some((x) => relative(ROOT, x) === target) }
+      const DOOR = "lib/platform/platform-evidence.ts"
+      check("the dispatcher reaches no platform evidence door through any import, static or dynamic (it sits on every tenant page's graph)", !reaches("lib/providers/dispatch.ts", DOOR))
+      check("…POSITIVE CONTROL the same walk finds the door from the platform-side caller, which hands the port in",
+        reaches("lib/platform/prospect-followup.ts", DOOR) && /platform: PLATFORM_SEND_PORT/.test(code("lib/platform/prospect-followup.ts")))
+    }
     const w2 = dw({})
     const noPostal = await go(w2, {}) as Row
     check("T58 FOOTER NEGATIVE a footer with no postal address is refused even when the checklist was passed in as ready", noPostal.success === false && noPostal.providerKey === "marketing_footer_gate" && providerCalls.length === 0, noPostal)
@@ -662,13 +681,14 @@ async function main() {
     // the platform opt-out: its own row only
     const { m, P } = prospectsWorld()
     const before = { platformList: rows(m, "platform_suppression_list").length, tenantList: rows(m, "contact_suppression_list").length }
+    const PEDOOR = (await load("lib/platform/platform-evidence.ts")).recordPlatformEvidence // handed in by the caller (the unsubscribe route), never imported by the writer
     const w0 = m.writes.length
-    const out = typeof PCAP.markProspectEmailOptOut === "function" ? await quiet(() => PCAP.markProspectEmailOptOut(m, { email: "New@Biz.test", how: "One-click unsubscribe (List-Unsubscribe-Post, signed link)" })) : null
+    const out = typeof PCAP.markProspectEmailOptOut === "function" ? await quiet(() => PCAP.markProspectEmailOptOut(m, { email: "New@Biz.test", how: "One-click unsubscribe (List-Unsubscribe-Post, signed link)" }, PEDOOR)) : null
     const touched = [...new Set(m.writes.slice(w0).map((w) => w.table))].sort()
     check("T59 NEGATIVE (absent at base) the ONE platform opt-out writer (159E2's) writes only the platform's own prospect row and its evidence — never the cross-tenant list, never a tenant's list",
       out === 1 && touched.join() === "platform_prospects,superadmin_audit_log" && rows(m, "platform_suppression_list").length === before.platformList && rows(m, "contact_suppression_list").length === before.tenantList
       && !!rows(m, "platform_prospects").find((r) => r.id === P.NEW)?.details?.email_opt_out?.at, { out, touched })
-    const again = typeof PCAP.markProspectEmailOptOut === "function" ? await quiet(() => PCAP.markProspectEmailOptOut(m, { email: "new@biz.test", how: "again" })) : null
+    const again = typeof PCAP.markProspectEmailOptOut === "function" ? await quiet(() => PCAP.markProspectEmailOptOut(m, { email: "new@biz.test", how: "again" }, PEDOOR)) : null
     check("T59 idempotent: a second opt-out keeps the first one's time and leaves no second evidence row",
       again === 1 && rows(m, "superadmin_audit_log").filter((r) => r.action === "platform_marketing.opt_out").length === 1, rows(m, "superadmin_audit_log").map((r) => r.action))
     const optOutRow = rows(m, "superadmin_audit_log").find((r) => r.action === "platform_marketing.opt_out")
@@ -701,7 +721,7 @@ async function main() {
       && sign(B, "new@biz.test") === null, { forged, garbage })
     check("…POSITIVE CONTROL the forger is faithful: the same claim under the platform scope verifies as the platform's kind",
       typeof LINK.verifyUnsubscribeLink === "function" && LINK.verifyUnsubscribeLink(forge(PLATFORM_UNSUB_SCOPE, "p", "new@biz.test"))?.kind === "p" && LINK.verifyUnsubscribeLink(forge(B, "p", "new@biz.test")) === null)
-    const afterOut = await quiet(() => typeof dpe === "function" ? dpe({ to: "quiet@biz.test", subject: "x", text: "y", kind: "prospect_intro", prospectId: rw.P.QUIET, systemSource: "guard_159i", initiator: AUTOMATION }, { client: rw.m, send, readiness: READY }) : { success: false }) as Row
+    const afterOut = await quiet(() => typeof dpe === "function" ? dpe({ to: "quiet@biz.test", subject: "x", text: "y", kind: "prospect_intro", prospectId: rw.P.QUIET, systemSource: "guard_159i", initiator: AUTOMATION }, { client: rw.m, send, readiness: READY, platform: PML.PLATFORM_SEND_PORT }) : { success: false }) as Row
     check("T59 the opt-out binds: the next platform email to that person is refused", afterOut.success === false && afterOut.providerKey === "platform_marketing_opt_out", afterOut)
     keepAudit(rw.m)
 
