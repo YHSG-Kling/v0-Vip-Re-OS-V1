@@ -263,7 +263,7 @@ export interface CaptureContactEffects {
   /** WAVE 150 (lane 150PU, canary 4): the assigned agent's personal portal welcome video — commissioned LAST, after the portal
    *  invite and the welcome, so nothing the person receives waits on a render (the spine renders asynchronously). */
   welcomeVideo?: (svc: CaptureClient, p: { contactId: string; agentId: string; brokerageId: string; origin?: CaptureContactParams['welcomeOrigin'] }) => Promise<unknown>
-  enrich?: (p: { brokerageId: string; contactId: string; client: CaptureClient }) => Promise<void>
+  enrich?: (p: { brokerageId: string; contactId: string; client: CaptureClient; enqueue?: boolean }) => Promise<void>
 }
 export interface CaptureContactOptions {
   client?: CaptureClient
@@ -409,7 +409,7 @@ export async function captureContact(
   const notify = effects.notify ?? processKernelEvent
   // WAVE 148Z (lane J2's canary): the score step's fan-out rides the SAME `notify` the door was given — it called
   // processKernelEvent directly, which mints its own service client, so an injected-client capture still made two of its own.
-  const enrich = effects.enrich ?? ((p: { brokerageId: string; contactId: string; client: CaptureClient }) => queueContactEnrichmentAndScore({ brokerageId: p.brokerageId, contactId: p.contactId }, { client: p.client, notify }))
+  const enrich = effects.enrich ?? ((p: { brokerageId: string; contactId: string; client: CaptureClient; enqueue?: boolean }) => queueContactEnrichmentAndScore({ brokerageId: p.brokerageId, contactId: p.contactId }, { client: p.client, notify, enqueue: p.enqueue }))
   const welcome = effects.welcome ?? (async (svc: CaptureClient, contact: { id: string; brokerageId: string; contactType: string | null; firstName: string | null; lastName: string | null }, o: { origin?: CaptureContactParams['welcomeOrigin'] }) => {
     const { ensureClientWelcome } = await import('@/lib/kernel/client-welcome')
     return ensureClientWelcome(svc as any, contact, { origin: o.origin ?? null })
@@ -930,7 +930,15 @@ export async function captureContact(
     firstName: params.first_name ?? null, lastName: params.last_name ?? null,
   }, { origin: params.welcomeOrigin }))
 
-  await bestEffortEffect('enrichment queue', () => enrich({ brokerageId: params.brokerageId, contactId, client: supabase }))
+  // TOMBSTONE (wave 159, lane 159T, R-06 round 2): the CREATE path queued enrichment HERE, directly, AND emitted
+  // CONTACT_CAPTURED above, which the reactor enqueues again — two entry points for one "a new contact is enriched". The
+  // direct enqueue is removed from this path (`enqueue: false`: the effect still SCORES). The ONE entry point is the
+  // reactor's contact-create branch: SURVIVOR lib/kernel/event-reactor.ts:407 (`queueContactEnrichment({ … triggerType:
+  // "contact_captured" … })`), reached through the `notify` fan-out above. When the reactor is held (platform halt / tenant
+  // pause) or fails, the contact still exists — every write above landed first — and the nightly net
+  // (contact-enrichment-core.ts listUnenrichedContacts) collects it. The MERGE path (a duplicate submission) emits no
+  // CONTACT_CAPTURED, so its own enqueue stays there: one entry per capture either way.
+  await bestEffortEffect('enrichment queue', () => enrich({ brokerageId: params.brokerageId, contactId, client: supabase, enqueue: false }))
 
   // THE PORTAL WELCOME VIDEO — LAST, and only for a contact with an owning agent (the video is that agent's). The spine
   // drafts and renders out of band; the person already has their portal and their welcome. A refusal (no avatar on file,
@@ -1488,7 +1496,8 @@ async function completeConsentedIntake(
 export async function queueContactEnrichmentAndScore(params: {
   brokerageId: string
   contactId: string
-}, opts: { client?: CaptureClient; notify?: typeof processKernelEvent } = {}): Promise<void> {
+}, opts: { client?: CaptureClient; notify?: typeof processKernelEvent; /** R-06 round 2: false = score only — the caller's
+  *  event (CONTACT_CAPTURED → the reactor) is the one enqueue. Omitted = enqueue here (merge path, lead conversion). */ enqueue?: boolean } = {}): Promise<void> {
   // Wave 148: the capture's own client (the injected-client contract) — the queue row, the score and its echoes ride it.
   const supabase: any = opts.client ?? createServiceClient()
   // Wave 148Z (lane J2 hand-off): the score's fan-out is the door's `notify` effect (C8: "the side effects that mint their OWN
@@ -1505,12 +1514,14 @@ export async function queueContactEnrichmentAndScore(params: {
   // reactor fan-out in one call — the pair of calls here could drift apart.
   //
   // The SCORING half below is this function's own capability and stays.
-  await (await import("@/lib/enrichment/contact-enrichment-core")).queueContactEnrichment({
-    brokerageId: params.brokerageId,
-    contactId: params.contactId,
-    triggerType: 'contact_captured',
-    ...(opts.client ? { supabase: opts.client as never } : {}),
-  })
+  if (opts.enqueue !== false) {
+    await (await import("@/lib/enrichment/contact-enrichment-core")).queueContactEnrichment({
+      brokerageId: params.brokerageId,
+      contactId: params.contactId,
+      triggerType: 'contact_captured',
+      ...(opts.client ? { supabase: opts.client as never } : {}),
+    })
+  }
 
   // Score immediately with available data (re-scored after enrichment completes). Tenant-pinned, and a refused read is SAID
   // (it used to be dropped) — the queue row above already landed, so this is a missing score, never a failed queue.

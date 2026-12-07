@@ -162,7 +162,7 @@ export interface EnrichmentOutcome {
   success: boolean
   enriched: boolean
   /** Set when the contact was skipped rather than enriched. */
-  skipped?: "already_enriched" | "live_deal" | "budget" | "not_found" | "no_identifier"
+  skipped?: "already_enriched" | "already_queued" | "live_deal" | "budget" | "not_found" | "no_identifier"
   error?: string
 }
 
@@ -545,6 +545,20 @@ export async function enrichContactRecord(params: {
 
     if (contact.enriched_at && !params.forceRefresh) {
       return { success: true, enriched: false, skipped: "already_enriched" }
+    }
+
+    // WAVE 159 (lane 159T, R-06 round 2) — THE SAME "ALREADY BOUGHT" RULE ON THE DIRECT DOOR. The nightly net
+    // (app/api/cron/contact-enrichment/route.ts → here, trigger "auto") selects every contact with `enriched_at` NULL — which a
+    // CHARGED no-match from the drain, or a charge-then-throw, leaves NULL — and bought it again every night. The one history
+    // reader (identifier-guard.ts: the queue rows' cost, reservations included, and the paid-egress receipts) now answers
+    // first: a live queue row is the drain's to finish, a purchase inside the window is not re-bought. Only forceRefresh (the
+    // session door admits it for tenant admins only) skips this. A history that cannot be read refuses (fail closed).
+    if (!params.forceRefresh) {
+      const history = await readEnrichmentPurchaseHistory(supabase, { brokerageId, column: "contact_id", subjectId: contactId, enrichmentType: "skip_trace" })
+      // The direct door names no requester, so even a "manual" trigger here is judged as automatic.
+      const refusal = enrichmentRepurchaseRefusal(history, { triggerType: params.trigger === "manual" ? "manual_request" : (params.trigger ?? "auto") })
+      if (refusal?.reason === "error") return { success: false, enriched: false, error: refusal.error }
+      if (refusal) return { success: true, enriched: false, skipped: refusal.reason }
     }
 
     // Nothing for a provider to match on — refuse before spending. See

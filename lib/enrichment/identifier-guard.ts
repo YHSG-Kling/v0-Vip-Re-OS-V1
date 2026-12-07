@@ -124,7 +124,7 @@ interface EnrichmentHistoryRow {
 
 type EnrichmentHistory =
   | { kind: "unreadable"; error: string }
-  | { kind: "read"; live: boolean; bought: EnrichmentHistoryRow[]; lastBoughtAt: number | null }
+  | { kind: "read"; live: boolean; bought: Array<{ id: string }>; lastBoughtAt: number | null }
 
 /** PURE. Did this queue row buy something? Money spent, or an enrichment completed. */
 function enrichmentRowWasBought(row: Pick<EnrichmentHistoryRow, "status" | "enrichment_cost">): boolean {
@@ -147,12 +147,34 @@ export async function readEnrichmentPurchaseHistory(
     if (!Array.isArray(data)) return { kind: "unreadable", error: "history read returned no rows array" }
     const rows = data as EnrichmentHistoryRow[]
     const live = rows.some((r) => r.status === "pending" || r.status === "processing")
-    const bought = rows.filter((r) => (r.enrichment_type ?? p.enrichmentType) === p.enrichmentType && enrichmentRowWasBought(r))
-    const stamps = bought
-      .map((r) => new Date((r.completed_at ?? r.queued_at) as string).getTime())
-      .filter((t) => !Number.isNaN(t))
-    // A bought row with no readable timestamp counts as bought NOW — the window cannot be shown to have passed.
-    const lastBoughtAt = bought.length === 0 ? null : stamps.length < bought.length ? Date.now() : Math.max(...stamps)
+    // A queue row's cost is evidence whether it was SETTLED by the drain or is a RESERVATION the drain wrote before calling a
+    // paid leg and never settled (a throw): either way `enrichment_cost > 0`, and either way it counts (R-06 round 2).
+    const queueBought = rows.filter((r) => (r.enrichment_type ?? p.enrichmentType) === p.enrichmentType && enrichmentRowWasBought(r))
+    const stamps: number[] = queueBought.map((r) => new Date((r.completed_at ?? r.queued_at) as string).getTime())
+
+    // R-06 round 2 — THE PROVIDER-SPEND RECEIPTS, the survivor, read and never duplicated: the paid-egress door
+    // (lib/vendor-governance/paid-egress.ts runPaidEgress → agent_action_ledger) leaves one receipt per paid call keyed to the
+    // subject the property-field waterfall bought for (lib/ai-isa/property-lookup-rail.ts runPropertyLienStatusLeg / the
+    // mortgage-facts leg: subject {type: lead|contact, id}). A receipt with a vendor that SETTLED executed with a cost, or that
+    // never settled (`proposed` — a claim in flight or abandoned; `unknown` — a timeout, the provider may have acted; `failed` with outcome `threw` — the paid call threw mid-flight) is spend
+    // until proven otherwise. A refused read fails CLOSED like the queue read.
+    const { data: receipts, error: rErr } = await client
+      .from("agent_action_ledger")
+      .select("id, action, status, outcome, cost_usd, detail, settled_at, created_at")
+      .eq("brokerage_id", p.brokerageId)
+      .eq("subject_type", p.column === "lead_id" ? "lead" : "contact")
+      .eq("subject_id", p.subjectId)
+    if (rErr) return { kind: "unreadable", error: `provider-spend receipts: ${rErr.message ?? String(rErr)}` }
+    if (!Array.isArray(receipts)) return { kind: "unreadable", error: "provider-spend receipts read returned no rows array" }
+    const paidReceipts = (receipts as Array<{ id: string; status: string | null; outcome?: string | null; cost_usd: number | string | null; detail: Record<string, unknown> | null; settled_at: string | null; created_at: string | null }>)
+      .filter((r) => !!r.detail && typeof r.detail === "object" && typeof (r.detail as Record<string, unknown>).vendor === "string")
+      .filter((r) => (r.status === "executed" && Number(r.cost_usd ?? 0) > 0) || r.status === "proposed" || r.status === "unknown" || (r.status === "failed" && r.outcome === "threw"))
+    for (const r of paidReceipts) stamps.push(new Date((r.settled_at ?? r.created_at) as string).getTime())
+
+    const bought: Array<{ id: string }> = [...queueBought, ...paidReceipts]
+    const readable = stamps.filter((t) => !Number.isNaN(t))
+    // Evidence with no readable timestamp counts as bought NOW — the window cannot be shown to have passed.
+    const lastBoughtAt = bought.length === 0 ? null : readable.length < bought.length ? Date.now() : Math.max(...readable)
     return { kind: "read", live, bought, lastBoughtAt }
   } catch (err) {
     return { kind: "unreadable", error: String(err) }
