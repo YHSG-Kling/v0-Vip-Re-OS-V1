@@ -685,8 +685,8 @@ export async function loadPricingPageData(listingId: string): Promise<PricingPag
  *      agent, their team lead, the office's broker, the tenant owner, or a coordinator the listing is assigned to). No second
  *      resolver. A read that fails refuses (fail closed). Not exported (a "use server" file's exports are endpoints).
  */
-async function sellerPricingDoor(listingId: string, act: string): Promise<{ ok: true; userId: string; brokerageId: string; svc: ReturnType<typeof createServiceClient> } | { ok: false; error: string }> {
-  const caller = await requireCaller()
+async function sellerPricingDoor(listingId: string, act: string, resolved?: Extract<RequireCallerResult, { ok: true }>): Promise<{ ok: true; userId: string; brokerageId: string; svc: ReturnType<typeof createServiceClient> } | { ok: false; error: string }> {
+  const caller = resolved ?? await requireCaller()
   if (!caller.ok) return { ok: false, error: caller.reason === "unauthenticated" ? "Unauthenticated" : caller.error }
   if (typeof listingId !== "string" || !isValidUUID(listingId)) return { ok: false, error: "Listing not found." }
   if (!isCrmContactStaff(caller.userType)) return { ok: false, error: `Only the brokerage's staff can ${act}.` }
@@ -768,8 +768,49 @@ export async function triggerPricePrediction(
   }
 }
 
+/** The net sheet's typed figures, said in words, for a refusal. */
+const NET_SHEET_MONEY: ReadonlyArray<readonly [string, string]> = [
+  ["closingCosts", "closing-cost quote"], ["mortgageBalance", "mortgage balance"], ["mortgagePayoffAmount", "mortgage payoff"],
+  ["propertyTaxes", "property-tax proration"], ["hoaFees", "HOA dues"], ["repairCredits", "repair credits"],
+  ["sellerConcessions", "seller concessions"], ["transactionFee", "transaction fee"], ["commissionFlatAmount", "flat commission"],
+  ["annualPropertyTax", "annual property tax"],
+]
+const NET_SHEET_MONEY_CAP = 1_000_000_000
+
+/**
+ * VALIDATED SERVER-SIDE (wave 159, lane 159D — the R2E census follow-up). Every figure the caller types is checked before the
+ * sheet is built: a sale price above $0, each money figure a finite amount of $0 or more, each rate a percentage from 0 to 100.
+ * A negative closing cost or payoff would have RAISED the seller's net on a saved sheet. What the kernel can compute it still
+ * computes — the commission from the EXECUTED agreement, the totals and the net (buildSellerNetOptions) — never the caller.
+ * Returns the refusal in words, or null. Not exported (a "use server" file's exports are endpoints).
+ */
+function netSheetFiguresRefusal(p: Record<string, unknown>): string | null {
+  const salePrice = p.salePrice
+  if (typeof salePrice !== "number" || !Number.isFinite(salePrice) || salePrice <= 0 || salePrice > NET_SHEET_MONEY_CAP) return "Enter a sale price above $0 — the net sheet was not saved."
+  for (const [key, label] of NET_SHEET_MONEY) {
+    const v = p[key]
+    if (v === undefined || v === null) continue
+    if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > NET_SHEET_MONEY_CAP) return `The ${label} must be an amount of $0 or more — the net sheet was not saved.`
+  }
+  for (const [key, label] of [["listingCommissionRate", "listing commission rate"], ["buyerCommissionRate", "buyer-broker rate"]] as const) {
+    const v = p[key]
+    if (v === undefined || v === null) continue
+    if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 100) return `The ${label} must be a percentage from 0 to 100 — the net sheet was not saved.`
+  }
+  if (p.commissionIsFlatFee !== undefined && p.commissionIsFlatFee !== null && typeof p.commissionIsFlatFee !== "boolean") return "The flat-fee choice was not understood — the net sheet was not saved."
+  return null
+}
+
 /**
  * Save net sheet calculation using existing calculator.
+ *
+ * GATED (wave 159, lane 159D — the R2E census follow-up). The hand-rolled `users` read here admitted ANY seat of the tenant — a
+ * vendor, a contact — to write a sheet on any listing of the tenant, for any contact id the caller named. Now, before any read of
+ * the listing's terms or any write: THE seller-pricing door (the session; a staff seat; the listing inside the session tenant; the
+ * one listing reach rule — the compliance officer reviews and does not write); every figure validated (netSheetFiguresRefusal);
+ * the contact is the LISTING's seller contact, derived from the listing in the session tenant — a contact id that is not that
+ * listing's seller is refused, and a listing that names no seller saves the sheet with no contact. The insert is selected and
+ * COUNTED: anything but one row is a refusal.
  */
 export async function saveNetSheet(params: {
   listingId: string
@@ -798,20 +839,13 @@ export async function saveNetSheet(params: {
   closingWindowEnd?: string
   annualPropertyTax?: number
 }): Promise<{ success: boolean; netSheetId?: string; error?: string }> {
-  const supabase = await createClient()
-
-  const { data: user } = await supabase.auth.getUser()
-  if (!user.user) return { success: false, error: "Unauthenticated" }
-
-  const { data: profile } = await supabase
-    .from("users")
-    .select("brokerage_id")
-    .eq("id", user.user.id)
-    .single()
-
-  if (!profile?.brokerage_id) return { success: false, error: "No brokerage found" }
-
-  const svc = createServiceClient()
+  const door = await sellerPricingDoor((params as { listingId?: string } | null)?.listingId as string, "save a listing's net sheet")
+  if (!door.ok) return { success: false, error: door.error }
+  const figuresRefusal = netSheetFiguresRefusal(params as unknown as Record<string, unknown>)
+  if (figuresRefusal) return { success: false, error: figuresRefusal }
+  const svc = door.svc
+  const profile = { brokerage_id: door.brokerageId }
+  const user = { user: { id: door.userId } }
 
   // net_sheet_calculations.agent_id FKs agents(id), NOT users(id). This wrote
   // user.user.id straight in, so every insert was rejected by the foreign key and
@@ -847,12 +881,32 @@ export async function saveNetSheet(params: {
   // CMA's own low / recommended / high, else labelled illustrations of the typed price (sellerNetPricePoints).
   const { data: listingRow, error: listingError } = await svc
     .from("listings")
-    .select("id, state")
+    .select("id, state, seller_contact_id, contact_id")
     .eq("id", params.listingId)
     .eq("brokerage_id", profile.brokerage_id)
     .maybeSingle()
   if (listingError) return { success: false, error: `The listing could not be read: ${listingError.message}` }
   if (!listingRow) return { success: false, error: "That listing is not in your brokerage." }
+
+  // THE CONTACT IS THE LISTING'S SELLER — derived here, never taken on the caller's word. A named contact must be one of the
+  // listing's seller contacts AND a contact of the session tenant; with none named, the listing's own seller is used; a listing
+  // that names no seller saves the sheet with no contact (net_sheet_calculations.contact_id is nullable live).
+  const sellerContactIds = [...new Set([(listingRow as { seller_contact_id?: string | null }).seller_contact_id, (listingRow as { contact_id?: string | null }).contact_id].filter((v): v is string => !!v))]
+  const namedContact = typeof params.contactId === "string" && params.contactId.trim() !== "" ? params.contactId.trim() : null
+  if (namedContact && !sellerContactIds.includes(namedContact)) {
+    return { success: false, error: "That contact is not this listing's seller — the net sheet was not saved." }
+  }
+  const sellerContactId = namedContact ?? sellerContactIds[0] ?? null
+  if (sellerContactId) {
+    const { data: contactRow, error: contactError } = await svc
+      .from("contacts")
+      .select("id")
+      .eq("id", sellerContactId)
+      .eq("brokerage_id", profile.brokerage_id)
+      .maybeSingle()
+    if (contactError) return { success: false, error: "The listing's seller could not be read — the net sheet was not saved." }
+    if (!contactRow) return { success: false, error: "The listing's seller is not a contact of this brokerage — the net sheet was not saved." }
+  }
 
   const [{ data: agreement, error: agreementError }, { data: cmaRow, error: cmaError }] = await Promise.all([
     svc.from("listing_agreements").select(EXECUTED_AGREEMENT_COLUMNS)
@@ -919,13 +973,13 @@ export async function saveNetSheet(params: {
   expires.setDate(expires.getDate() + 90)
 
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-  return ledgerSessionAction({ brokerageId: profile.brokerage_id, action: "listing.net_sheet.save", actor: { type: "user", userId: user.user.id, agentId }, subject: { type: "listing", id: params.listingId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { contact_id: params.contactId } }, async () => {
+  return ledgerSessionAction({ brokerageId: profile.brokerage_id, action: "listing.net_sheet.save", actor: { type: "user", userId: user.user.id, agentId }, subject: { type: "listing", id: params.listingId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { contact_id: sellerContactId } }, async () => {
   const { data: inserted, error } = await svc
     .from("net_sheet_calculations")
     .insert({
       brokerage_id: profile.brokerage_id,
       listing_id: params.listingId,
-      contact_id: params.contactId,
+      contact_id: sellerContactId,
       agent_id: agentId,
       sale_price: params.salePrice,
       // WAVE 158 (158F follow-up): a figure nobody provided is stored as NULL, never as 0 (a stored 0 reads back as "none").
@@ -948,50 +1002,54 @@ export async function saveNetSheet(params: {
       expires_at: expires.toISOString(),
     })
     .select("id")
-    .single()
 
-  if (error || !inserted) {
-    return { success: false, error: error?.message ?? "Insert failed" }
+  // COUNTED: exactly one row written, or the save is a refusal (CLAUDE.md §3).
+  if (error || (inserted ?? []).length !== 1) {
+    return { success: false, error: error?.message ?? `The net sheet was not saved (${(inserted ?? []).length} rows written).` }
   }
 
-  return { success: true, netSheetId: inserted.id }
+  return { success: true, netSheetId: (inserted as Array<{ id: string }>)[0].id }
   })
 }
 
 /**
  * Resolve a price trend alert.
+ *
+ * GATED (wave 159, lane 159D — the R2E census follow-up). Any seat of the tenant — a vendor, a contact — could resolve any
+ * alert of the tenant, and the update was never counted. Now: the session (requireCaller); the alert read INSIDE the session
+ * tenant (a foreign or missing alert both read "Alert not found"); then THE seller-pricing door over the alert's listing
+ * (price_trend_alerts.listing_id is NOT NULL live — a staff seat with the one listing reach rule; the compliance officer
+ * reviews and does not resolve). The update runs on the service client only after that gate, pinned to the alert and the
+ * tenant, selected and COUNTED: anything but exactly one row is a refusal (CLAUDE.md §3).
  */
 export async function resolvePriceTrendAlert(
   alertId: string
 ): Promise<{ success: boolean; error?: string }> {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { success: false, error: "Unauthorized" }
+  const caller = await requireCaller()
+  if (!caller.ok) return { success: false, error: caller.reason === "unauthenticated" ? "Unauthorized" : caller.error }
+  if (typeof alertId !== "string" || !isValidUUID(alertId)) return { success: false, error: "Alert not found" }
 
-  const { data: u } = await supabase
-    .from("users")
-    .select("brokerage_id")
-    .eq("id", user.id)
-    .maybeSingle()
-  if (!u?.brokerage_id) return { success: false, error: "Unauthorized" }
-
-  // Verify the alert belongs to caller's brokerage before resolving
-  const { data: existing } = await supabase
+  const { data: alert, error: alertError } = await createServiceClient()
     .from("price_trend_alerts")
-    .select("brokerage_id")
+    .select("id, listing_id")
     .eq("id", alertId)
+    .eq("brokerage_id", caller.brokerageId)
     .maybeSingle()
-  if (!existing) return { success: false, error: "Alert not found" }
-  if (existing.brokerage_id !== u.brokerage_id) return { success: false, error: "Forbidden" }
+  if (alertError) return { success: false, error: "The alert could not be read — nothing was changed." }
+  if (!alert) return { success: false, error: "Alert not found" }
+  const door = await sellerPricingDoor(String((alert as { listing_id: string | null }).listing_id ?? ""), "resolve a listing's price alert", caller)
+  if (!door.ok) return { success: false, error: door.error }
 
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-  return ledgerSessionAction({ brokerageId: u.brokerage_id, action: "listing.price_trend_alert.resolve", actor: { type: "user", userId: user.id }, subject: { type: "price_trend_alert", id: alertId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
-  const { error } = await supabase
+  return ledgerSessionAction({ brokerageId: door.brokerageId, action: "listing.price_trend_alert.resolve", actor: { type: "user", userId: door.userId }, subject: { type: "price_trend_alert", id: alertId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
+  const { data: updated, error } = await door.svc
     .from("price_trend_alerts")
     .update({ is_resolved: true, resolved_at: new Date().toISOString() })
     .eq("id", alertId)
-    .eq("brokerage_id", u.brokerage_id)
-
-  return { success: !error, error: error?.message }
+    .eq("brokerage_id", door.brokerageId)
+    .select("id")
+  if (error) return { success: false, error: "The alert could not be resolved — nothing was changed." }
+  if ((updated ?? []).length !== 1) return { success: false, error: "The alert was not resolved — the update matched no alert." }
+  return { success: true }
   })
 }
