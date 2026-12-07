@@ -120,18 +120,36 @@ export function hexToRgb(hex: string | null | undefined, fallback: RGB = rgb(0.1
   return rgb(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255)
 }
 
-/** Greedy word-wrap using real font metrics. Exported for the simulator. */
+/**
+ * Greedy word-wrap using real font metrics. Exported for the simulator.
+ *
+ * No line it returns is wider than maxWidth. A single word that is wider than
+ * the line by itself (a URL, an e-mail address, a file name — common in a
+ * narrow table column) is broken across lines rather than left to run past
+ * the edge.
+ */
 export function wrapText(text: string, font: PDFFont, size: number, maxWidth: number): string[] {
+  const fits = (s: string) => font.widthOfTextAtSize(s, size) <= maxWidth
   const words = text.replace(/\s+/g, " ").trim().split(" ")
   const lines: string[] = []
   let line = ""
   for (const word of words) {
     const candidate = line ? `${line} ${word}` : word
-    if (font.widthOfTextAtSize(candidate, size) <= maxWidth || !line) {
+    if (fits(candidate)) {
       line = candidate
-    } else {
-      lines.push(line)
-      line = word
+      continue
+    }
+    if (line) lines.push(line)
+    line = ""
+    // The word starts a line of its own. If it is too wide even for that, it
+    // is broken by character: each line takes as many as fit, and at least one.
+    for (const piece of fits(word) ? [word] : Array.from(word)) {
+      if (line && !fits(line + piece)) {
+        lines.push(line)
+        line = piece
+      } else {
+        line += piece
+      }
     }
   }
   if (line) lines.push(line)
@@ -198,26 +216,76 @@ function drawBullets(c: Cursor, bullets: string[]): void {
   c.y -= 6
 }
 
-function drawTable(c: Cursor, table: ClientPdfTable): void {
+/** Page geometry the table-wrap guard reads, so it measures against the engine's real margins. */
+export const CLIENT_PDF_LAYOUT = {
+  pageWidth: PAGE_W,
+  pageHeight: PAGE_H,
+  marginX: MARGIN_X,
+  marginTop: MARGIN_TOP,
+  marginBottom: MARGIN_BOTTOM,
+} as const
+
+const CELL_PAD_X = 6
+const CELL_SIZE = 10
+/** A one-line row is 20pt tall; every further wrapped line adds CELL_LINE_H. */
+const ROW_H = 20
+const CELL_LINE_H = 13
+
+/**
+ * The text box of each column of a table: equal columns across the body, with
+ * the cell padding taken off both sides. A cell's text is wrapped to `width`
+ * and drawn between `left` and `right`. Exported for the table-wrap guard.
+ */
+export function clientPdfTableColumns(table: ClientPdfTable): Array<{ left: number; right: number; width: number }> {
   const cols = Math.max(table.header?.length ?? 0, ...table.rows.map((r) => r.length), 2)
   const colW = BODY_W / cols
-  const rowH = 20
+  return Array.from({ length: cols }, (_, i) => ({
+    left: MARGIN_X + colW * i + CELL_PAD_X,
+    right: MARGIN_X + colW * (i + 1) - CELL_PAD_X,
+    width: colW - CELL_PAD_X * 2,
+  }))
+}
+
+function drawTable(c: Cursor, table: ClientPdfTable): void {
+  const cols = clientPdfTableColumns(table)
+  const rowHeight = (lineCount: number) => ROW_H + (lineCount - 1) * CELL_LINE_H
+  // A row keeps 4pt of air above the bottom margin, as a one-line row always did.
+  const fitsBelowCursor = (lineCount: number) => c.y - (rowHeight(lineCount) + 4) >= MARGIN_BOTTOM
+  const fitsOnEmptyPage = (lineCount: number) => rowHeight(lineCount) + 4 <= PAGE_H - MARGIN_TOP - MARGIN_BOTTOM
   const drawRow = (cells: string[], opts: { header?: boolean; bold?: boolean }) => {
-    ensure(c, rowH + 4)
-    if (opts.header) {
-      c.page.drawRectangle({ x: MARGIN_X, y: c.y - 5, width: BODY_W, height: rowH - 2, color: FAINT })
+    const font = opts.header || opts.bold ? c.bold : c.font
+    // Every cell wraps to its own column; the row is as tall as its tallest cell.
+    const wrapped = cols.map((col, i) => wrapText(cells[i] ?? "", font, CELL_SIZE, col.width))
+    const lineCount = Math.max(1, ...wrapped.map((lines) => lines.length))
+    let from = 0
+    while (from < lineCount) {
+      const remaining = lineCount - from
+      let take = remaining
+      if (!fitsBelowCursor(remaining)) {
+        // A row that fits on a page moves to the next one WHOLE. Only a row
+        // taller than a page is split: it fills this page and continues.
+        take = 0
+        if (!fitsOnEmptyPage(remaining)) while (take < remaining - 1 && fitsBelowCursor(take + 1)) take++
+        if (take === 0) {
+          addPage(c)
+          continue
+        }
+      }
+      const h = rowHeight(take)
+      if (opts.header) {
+        // The band runs from 5pt under the last line to 13pt over the first.
+        c.page.drawRectangle({ x: MARGIN_X, y: c.y - (h - ROW_H) - 5, width: BODY_W, height: h - 2, color: FAINT })
+      }
+      cols.forEach((col, i) => {
+        wrapped[i].slice(from, from + take).forEach((line, k) => {
+          // Right-align every column after the first (money columns)
+          const x = i === 0 ? col.left : col.right - font.widthOfTextAtSize(line, CELL_SIZE)
+          c.page.drawText(line, { x, y: c.y - k * CELL_LINE_H, size: CELL_SIZE, font, color: INK })
+        })
+      })
+      c.y -= h
+      from += take
     }
-    for (let i = 0; i < cols; i++) {
-      const cell = cells[i] ?? ""
-      const font = opts.header || opts.bold ? c.bold : c.font
-      // Right-align every column after the first (money columns)
-      const size = 10
-      const x = i === 0
-        ? MARGIN_X + 6
-        : MARGIN_X + colW * (i + 1) - 6 - font.widthOfTextAtSize(cell, size)
-      c.page.drawText(cell, { x, y: c.y, size, font, color: INK })
-    }
-    c.y -= rowH
     c.page.drawRectangle({ x: MARGIN_X, y: c.y + 6, width: BODY_W, height: 0.6, color: FAINT })
   }
   if (table.header) drawRow(table.header, { header: true })
