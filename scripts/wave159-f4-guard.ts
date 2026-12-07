@@ -49,7 +49,7 @@ G.__F4 = {
   mem: null as MemClient | null, user: null as Row | null,
   did: 0, simli: 0, cap: 0, media: 0, tts: [] as Array<Record<string, unknown>>, relay: [] as Array<Record<string, unknown>>, model: 0, mail: 0,
   auth: null as Row | null, provider: 0, training: 0, consents: [] as Array<Record<string, unknown>>, sampleFetches: [] as string[],
-  prompts: [] as string[],
+  prompts: [] as string[], ssoRegister: [] as Array<Record<string, unknown>>,
 }
 const S = "globalThis.__F4"
 const REPLACE: Record<string, string> = {
@@ -86,6 +86,10 @@ const OVERRIDE: Record<string, string> = {
   // §R2C-08: the signed-in seat (null → not signed in) and a tenant-wide oversight scope for the owner seat.
   "lib/platform/acting-context.ts": `export async function resolveWriteContextForTenant(){ const w = ${S}.seat; return w ? { ok: true, impersonatorUserId: null, ...w } : { ok: false } }
     export async function resolveActingContext(){ const w = ${S}.seat; return w ? { ok: true, isImpersonating: false, impersonatorUserId: null, readOnly: false, ...w } : { ok: false } }`,
+  // §R2C-07: the identity backend's admin API, COUNTED (a registration is what routes a domain's logins).
+  "lib/platform/tenant-sso.ts": `export async function registerSsoProvider(p){ ${S}.ssoRegister.push(p); return { configured: true, ok: true, providerId: 'sso-provider-SIMULATED' } }
+    export async function removeSsoProvider(){ return { configured: true, ok: true } }
+    export async function getProviderStatus(){ return { configured: true, ok: true } }`,
   "lib/auth/agent-work-oversight.ts": `export async function resolveAgentWorkListScope(_s, c){ return c.userType === 'broker_owner' ? { ok: true, scope: { kind: 'tenant', canWrite: true } } : { ok: true, scope: { kind: 'own', canWrite: true, agentIds: [] } } }`,
 }
 const BY_SPEC: Record<string, string> = {
@@ -689,6 +693,42 @@ async function main() {
     check("A5 NEGATIVE (R2C-16) the tenant list never shows a contact's or a vendor's network address or browser", l?.ok === true && !listed.has("client@home.example") && !listed.has("lender@bank.example"), [...listed])
   }
   G.__F4.user = null
+
+  // ════ §R2C-07 ══════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("§R2C-07 app/actions/tenant-sso.ts — a domain claim routes no login until the tenant has proven it controls the domain")
+  const sso = await load("app/actions/tenant-sso.ts")
+  check("[load] tenant-sso exports configureSsoAction and checkSsoDomainAction", typeof sso.configureSsoAction === "function" && typeof sso.checkSsoDomainAction === "function")
+  const META = "https://idp.example.test/saml/metadata"
+  const ssoWorld = (domains: Row[] = []): MemClient => memSupabase({
+    brokerages: [{ id: T1, plan_tier: "brokerage" }, { id: T2, plan_tier: "brokerage" }],
+    tenant_sso_connections: [], tenant_custom_domains: domains, audit_log: [],
+  }, { uuidIds: true, stampCreatedAt: true })
+  const resetSso = (domains: Row[] = []) => { G.__F4.seat = seatOwner; G.__F4.ssoRegister = []; G.__F4.mem = ssoWorld(domains) }
+  const connOf = () => (G.__F4.mem.tables.tenant_sso_connections as Row[])[0]
+  if (typeof sso.configureSsoAction === "function") {
+    // S1 — THE EXPLOIT: a tenant claims a corporate domain it has never proven.
+    resetSso()
+    const s1 = await quiet(() => sso.configureSsoAction("bigcorp.example", META))
+    check("S1 NEGATIVE (the R2C-07 exploit) an unproven domain claim is saved PENDING, nothing is registered with the identity backend",
+      s1?.ok === true && s1.connection?.status === "pending" && s1.connection?.domainProven === false && G.__F4.ssoRegister.length === 0 && connOf()?.status === "pending" && !connOf()?.supabase_sso_provider_id,
+      { s1, registered: G.__F4.ssoRegister.length, row: connOf() })
+    const login1 = await quiet(() => sso.checkSsoDomainAction("ceo@bigcorp.example"))
+    check("S1 the login page offers no SSO for the unproven domain", login1?.ssoAvailable === false, login1)
+    // S2 positive control — the tenant's own verified, active custom domain is the proof.
+    resetSso([{ id: "cd-1", brokerage_id: T1, domain: "harbor.example", status: "active", verified_at: "2026-11-01T00:00:00Z" }])
+    const s2 = await quiet(() => sso.configureSsoAction("harbor.example", META))
+    check("S2 POSITIVE a domain the tenant verified as its own custom domain registers once and goes active",
+      s2?.ok === true && s2.connection?.status === "active" && s2.connection?.domainProven === true && G.__F4.ssoRegister.length === 1, { s2, registered: G.__F4.ssoRegister.length })
+    // S3 — a custom domain still verifying is not proof.
+    resetSso([{ id: "cd-2", brokerage_id: T1, domain: "harbor.example", status: "verifying", verified_at: null }])
+    const s3 = await quiet(() => sso.configureSsoAction("harbor.example", META))
+    check("S3 NEGATIVE a custom domain that is still verifying is not proof (pending, nothing registered)", s3?.connection?.status === "pending" && G.__F4.ssoRegister.length === 0, { s3, registered: G.__F4.ssoRegister.length })
+    // S4 — another tenant's verified domain is not this tenant's proof.
+    resetSso([{ id: "cd-3", brokerage_id: T2, domain: "bayview.example", status: "active", verified_at: "2026-11-01T00:00:00Z" }])
+    const s4 = await quiet(() => sso.configureSsoAction("bayview.example", META))
+    check("S4 NEGATIVE another tenant's verified domain does not let this tenant claim it (pending, nothing registered)", s4?.connection?.status === "pending" && G.__F4.ssoRegister.length === 0, { s4, registered: G.__F4.ssoRegister.length })
+  }
+  G.__F4.seat = null
 
   console.log(`\n${passed} passed, ${failed} failed`)
   if (fails.length) console.log(`failed: ${fails.join(" | ")}`)

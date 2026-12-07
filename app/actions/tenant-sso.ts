@@ -153,6 +153,9 @@ export interface SsoConnectionView {
   activatedAt: string | null
   createdAt: string | null
   updatedAt: string | null
+  /** R2C-07: the tenant has proven it controls this email domain (an active, verified custom domain of the same name).
+   *  Until it has, the connection stays pending and routes no login. */
+  domainProven: boolean
 }
 
 export interface SsoPanel {
@@ -172,8 +175,27 @@ export interface SsoPanel {
 const ROW_COLUMNS =
   "id, brokerage_id, email_domain, provider_type, supabase_sso_provider_id, metadata_url, status, error_detail, created_by, created_at, updated_at, activated_at"
 
-function rowToView(row: any): SsoConnectionView {
+/**
+ * R2C-07 (wave 159, 159F4) — PROOF THAT THE TENANT CONTROLS THE EMAIL DOMAIN. A tenant could type any corporate domain and, on
+ * a deployment with the SAML add-on, have every sign-in from that domain sent to an identity provider it chose. The only record
+ * of DNS control this platform keeps is tenant_custom_domains: a row reaches 'active' with verified_at stamped only when the
+ * routing layer verified the DNS the tenant set (app/actions/custom-domains.ts). So a connection may register — and route
+ * logins — only when this tenant holds an ACTIVE, VERIFIED custom domain that IS the email domain (or its www host, which lives
+ * in the same zone). Anything else stays pending and registers nothing. A refused read is "not proven" (fail closed).
+ * OWNER-HELD: a dedicated DNS TXT proof for SSO domains (so a tenant need not point its website here first), and whether any
+ * other subdomain should count.
+ */
+async function domainProofFor(svc: any, brokerageId: string, emailDomain: string): Promise<boolean> {
+  const d = emailDomain.trim().toLowerCase()
+  const { data, error } = await svc.from("tenant_custom_domains")
+    .select("domain, status, verified_at").eq("brokerage_id", brokerageId).eq("status", "active")
+  if (error || !Array.isArray(data)) return false
+  return data.some((r: any) => !!r.verified_at && [d, `www.${d}`].includes(String(r.domain ?? "").trim().toLowerCase()))
+}
+
+function rowToView(row: any, domainProven = false): SsoConnectionView {
   return {
+    domainProven,
     id: String(row.id),
     emailDomain: String(row.email_domain),
     metadataUrl: String(row.metadata_url ?? ""),
@@ -229,7 +251,7 @@ export async function getSsoPanel(): Promise<
       unconfiguredNote: configured ? null : SSO_NOT_CONFIGURED_NOTE,
       acsUrl: samlAcsUrl(),
       entityId: samlEntityId(),
-      connection: row ? rowToView(row) : null,
+      connection: row ? rowToView(row, await domainProofFor(svc, ctx.brokerageId, String((row as any).email_domain ?? ""))) : null,
     },
   }
 }
@@ -254,8 +276,9 @@ export async function configureSsoAction(rawEmailDomain: string, rawMetadataUrl:
 
   // email_domain is globally UNIQUE — refuse a domain already claimed by
   // another workspace (one IdP owns one email domain, platform-wide).
-  const { data: claimed } = await svc.from("tenant_sso_connections")
+  const { data: claimed, error: claimedErr } = await svc.from("tenant_sso_connections")
     .select("id, brokerage_id").eq("email_domain", emailDomain).maybeSingle()
+  if (claimedErr) return { ok: false, error: "We could not check whether that email domain is free just now — nothing was saved. Please try again." }
   if (claimed && (claimed as any).brokerage_id !== gate.brokerageId) {
     return { ok: false, error: "That email domain is already connected to another workspace." }
   }
@@ -309,6 +332,16 @@ export async function configureSsoAction(rawEmailDomain: string, rawMetadataUrl:
     row = data
   }
 
+  // R2C-07: no proof that this tenant controls the domain → the row stays PENDING and nothing is registered (no login is routed).
+  const proven = await domainProofFor(svc, gate.brokerageId, emailDomain)
+  if (!proven) {
+    await audit(svc, gate.userId, "sso_connection_configured", String(row.id), {
+      brokerage_id: gate.brokerageId, email_domain: emailDomain, status: row.status, domain_proven: false, provider_registered: false,
+    })
+    revalidatePath("/settings/users")
+    return { ok: true, connection: rowToView(row, false) }
+  }
+
   // Register with the Supabase Auth Admin API. 'active' ONLY on a returned
   // provider id — a plan without the SAML add-on lands in 'error' with the
   // honest detail, and a deployment without the service key stays 'pending'.
@@ -344,9 +377,10 @@ export async function configureSsoAction(rawEmailDomain: string, rawMetadataUrl:
     status: row.status,
     admin_configured: result.configured,
     provider_registered: !!row.supabase_sso_provider_id,
+    domain_proven: true,
   })
   revalidatePath("/settings/users")
-  return { ok: true, connection: rowToView(row) }
+  return { ok: true, connection: rowToView(row, true) }
 }
 
 // ── CHECK STATUS (re-read the provider from the Admin API) ───────────────────
@@ -374,7 +408,7 @@ export async function checkSsoStatusAction(): Promise<
   const result = await getProviderStatus(providerId)
   if (!result.configured) {
     // MOCK-SAFE: no service key — the row honestly stays where it is.
-    return { ok: true, connection: rowToView(existing) }
+    return { ok: true, connection: rowToView(existing, await domainProofFor(svc, gate.brokerageId, String((existing as any).email_domain ?? ""))) }
   }
 
   let patch: Record<string, unknown>
@@ -405,7 +439,7 @@ export async function checkSsoStatusAction(): Promise<
     })
   }
   revalidatePath("/settings/users")
-  return { ok: true, connection: rowToView(updated) }
+  return { ok: true, connection: rowToView(updated, await domainProofFor(svc, gate.brokerageId, String((existing as any).email_domain ?? ""))) }
 }
 
 // ── DISABLE ──────────────────────────────────────────────────────────────────

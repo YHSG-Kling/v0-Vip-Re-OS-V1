@@ -173,7 +173,14 @@ export function SsoConnectionCard() {
                     {conn.activatedAt ? ` (since ${new Date(conn.activatedAt).toLocaleDateString()})` : ""}.
                   </p>
                 )}
-                {conn.status === "pending" && (
+                {conn.status === "pending" && !conn.domainProven && (
+                  <p className="text-xs text-amber-700">
+                    Saved as pending. Single sign-on for @{conn.emailDomain} starts only after you connect and verify the same
+                    domain as your website domain (Custom domain settings) — that is how we know your organization controls it.
+                    No sign-ins are routed until then; use Check status afterwards.
+                  </p>
+                )}
+                {conn.status === "pending" && conn.domainProven && (
                   <p className="text-xs text-amber-700">
                     Saved but not yet registered with the identity backend — use Check status to retry
                     once registration is available.
