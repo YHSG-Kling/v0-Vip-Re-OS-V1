@@ -36,6 +36,7 @@ import { synthesizeSpeech } from "@/lib/voice/elevenlabs-tts"
 import { createServiceClient } from "@/lib/supabase/service"
 import { callConnector } from "@/lib/agentic-os/connector-gateway"
 import { classifyDidError, externalKeyHeader, transparentPresenterConfig, DID_STATUS_IN_FLIGHT } from "./contract"
+import type { ClonedVoiceUse } from "./contract"
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -109,6 +110,15 @@ export interface GenerateVideoInput {
   idempotencyKey?: string | null
   /** Wave 156 (156S): the ONE contact this video is addressed to — hosted private (personal-videos), never public. */
   addresseeContactId?: string | null
+  /**
+   * Wave 159 (159V): the PURPOSE the cloned voice is spoken for. The consent an agent signs names its uses
+   * (agent_voice_consents.allowed_uses, m1261), and a presentation chapter is `presentation_clips`, not
+   * `video_narration`. Before this field the avatar path asked chooseSpeechRoute with no use, so every D-ID
+   * render was judged as `video_narration`: a clone consented ONLY for presentation clips was refused for
+   * its own chapters, and one consented ONLY for narration was spoken in a presentation it never allowed.
+   * Omitted = `video_narration` (unchanged for every other caller).
+   */
+  voiceUse?: ClonedVoiceUse
 }
 
 export interface GenerateVideoResult {
@@ -425,6 +435,7 @@ export async function generateVideo(
   const voiceOwnership = await resolveVoiceOwnership(svc, { voiceId: input.voiceId ?? null, speakerUserId: input.agentUserId ?? null, tenantId })
   const speech = chooseSpeechRoute({
     voice: voiceOwnership, tenantId, speakerUserId: input.agentUserId ?? null,
+    use: input.voiceUse ?? "video_narration",
     elevenLabsKeyConfigured: !!(process.env.ELEVENLABS_API_KEY ?? "").trim(), didConfigured: !!(process.env.DID_API_KEY ?? "").trim(),
     // A text script: D-ID speaks it, so no hosted narration file is needed on this path.
     needsAudioFile: false,
