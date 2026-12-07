@@ -170,7 +170,17 @@ export async function deliverAlertResults(
         const resolvedSender = await resolveOutboundSender(supabase as any, brokerageId)
         if (!resolvedSender) throw new Error("no_verified_sender")
         const fromEmail = resolvedSender.email
-        const fromName  = resolvedSender.name ?? (await import("@/lib/platform/product-brand")).DEFAULT_PRODUCT_BRAND.name
+        // WAVE 159 (159I, owner OC-27): a property alert is the TENANT's mail to its own buyer, so it is sent under the TENANT's
+        // brand — the sender name the brokerage configured, else the brokerage's own name. It fell back to the PRODUCT's name
+        // here, putting the platform's name on a brokerage's client mail. With neither on file the alert is HELD with a reason:
+        // never sent under the platform's or another subscriber's name. Read failures hold too (fail closed).
+        let fromName: string | null = resolvedSender.name
+        if (!fromName) {
+          const { data: brokerageRow, error: brokerageErr } = await supabase
+            .from("brokerages").select("name").eq("id", brokerageId).maybeSingle()
+          fromName = brokerageErr ? null : (String((brokerageRow as { name?: string | null } | null)?.name ?? "").trim() || null)
+        }
+        if (!fromName) throw new Error("held: the brokerage has no sender name or business name on file, and an alert is never sent under the platform's or another business's name")
 
         // WAVE 158 (lane 158I, owner ruling 2026-12-03: "… property alerts need to be campaign purpose. any of these does not
         // need counsel."): the typed campaign purpose `property_alert` — channel purpose campaign (so the unsubscribe footer is

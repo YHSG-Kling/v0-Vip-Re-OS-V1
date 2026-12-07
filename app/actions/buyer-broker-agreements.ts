@@ -188,7 +188,12 @@ export async function createBBADraftAction(input: CreateBBAInput): Promise<
   const officeLine = responsibleBrokerageLine(office)
 
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); return bbaReceipt(await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "transaction.buyer_agreement.draft", actor: { type: "user", userId: auth.userId, agentId }, subject: { type: "contact", id: input.buyerContactId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED", detail: { agreement_type: input.agreementType, commission_payer: input.commissionPayer, responsible_brokerage: responsibleBrokerageRecord(office) } }, async (): Promise<{ ok: true; agreementId: string; responsibleBrokerage: string } | { ok: false; error: string }> => {
-  const row: Record<string, unknown> = {
+  // The record carries the office (m1365 location_id + responsible_brokerage). Until the owner applies m1365 the columns are
+  // absent and the insert is refused WHOLE (PGRST204 — nothing written): a tenant with fewer than two offices keeps drafting
+  // exactly as before (its one office is the tenant); a multi-office tenant is refused — the record cannot yet say which office.
+  // THE COLUMNS ARE WRITTEN AT THE CALL SITE (lane 159A1): no `Record<string, unknown>` row spread into the insert — every column is
+  // named here, and the two m1365 columns ride ONE conditional literal, named only when the office is recorded.
+  const insertDraft = (withOffice: boolean) => svc.from("buyer_broker_agreements").insert({
       brokerage_id:            auth.brokerageId,
       buyer_contact_id:        input.buyerContactId,
       agent_id:                agentId,
@@ -204,17 +209,14 @@ export async function createBBADraftAction(input: CreateBBAInput): Promise<
       status:                  "draft",
       created_by:              auth.userId,
       notes:                   input.notes ?? null,
-  }
-  // The record carries the office (m1365 location_id + responsible_brokerage). Until the owner applies m1365 the columns are
-  // absent and the insert is refused WHOLE (PGRST204 — nothing written): a tenant with fewer than two offices keeps drafting
-  // exactly as before (its one office is the tenant); a multi-office tenant is refused — the record cannot yet say which office.
-  let { data: inserted, error } = await svc.from("buyer_broker_agreements")
-    .insert({ ...row, location_id: office.locationId, responsible_brokerage: responsibleBrokerageRecord(office) }).select("id").single()
+      ...(withOffice ? { location_id: office.locationId, responsible_brokerage: responsibleBrokerageRecord(office) } : {}),
+  }).select("id").single()
+  let { data: inserted, error } = await insertDraft(true)
   if (error && responsibleBrokerageColumnsAbsent(error)) {
     if (office.basis === "agent_office") {
       return { ok: false, error: "This brokerage has more than one office, and the agreement record cannot yet name the office responsible for it — the owner's database update for agreement offices must be applied first. Nothing was drafted." }
     }
-    ;({ data: inserted, error } = await svc.from("buyer_broker_agreements").insert(row).select("id").single())
+    ;({ data: inserted, error } = await insertDraft(false))
   }
 
   if (error || !inserted) return { ok: false, error: error?.message ?? "Insert failed" }

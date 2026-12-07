@@ -28,6 +28,8 @@ import {
 import { Loader2, Rocket, TrendingUp, CheckCircle, AlertTriangle, XCircle } from "lucide-react"
 import { launchListingCampaign } from "./ad-os-actions"
 import { runPrelaunchCheck } from "./ad-os-actions"
+import { CHECK_VOCABULARIES } from "@/scripts/check-vocabularies"
+import { CAMPAIGN_TYPE_LABEL, plainLabel } from "@/app/components/layout/plain-label"
 
 interface Listing {
   id: string
@@ -46,19 +48,18 @@ interface Props {
 
 type Stage = "form" | "predicting" | "predicted" | "launching" | "done"
 
-/** Discriminates which tab/mode the campaign launcher is operating in. */
-export type CampaignMode = "listing" | "brand" | "event" | "seasonal"
-
-const CAMPAIGN_TYPES = [
-  { value: "listing", label: "Listing Campaign" },
-  { value: "brand", label: "Brand Awareness" },
-  { value: "seasonal", label: "Seasonal" },
-  { value: "event", label: "Event" },
-]
+// TOMBSTONE (159K2 follow-up 3, CLAUDE.md §1 case 3 / §6): `export type CampaignMode = "listing" | "brand" | "event" | "seasonal"`
+// and the hand-typed CAMPAIGN_TYPES list stood here. Not one of those four words is a campaign type the database accepts, so
+// every pick was refused at the door, and nothing imported the type. Survivor: the options below come from the live CHECK in
+// scripts/check-vocabularies.ts (marketing_campaigns.campaign_type) — the same array the door enforces
+// (lib/kernel/marketing.ts MARKETING_CAMPAIGN_TYPES); their words come from app/components/layout/plain-label.ts CAMPAIGN_TYPE_LABEL.
+const CAMPAIGN_TYPE_OPTIONS = (CHECK_VOCABULARIES.marketing_campaigns?.campaign_type ?? []).map((value) => ({ value, label: plainLabel(CAMPAIGN_TYPE_LABEL, value) }))
+/** This panel launches LISTING campaigns: start on the live "listing bundle" type when the database admits it, else on nothing. */
+const LISTING_CAMPAIGN_TYPE = CAMPAIGN_TYPE_OPTIONS.find((o) => o.value === "listing_bundle")?.value ?? ""
 
 export function CampaignLauncherPanel({ listings, agentId, brokerageId, onCampaignCreated }: Props) {
   const [campaignName, setCampaignName] = useState("")
-  const [campaignType, setCampaignType] = useState<"listing" | "brand" | "event" | "seasonal">("listing")
+  const [campaignType, setCampaignType] = useState<string>(LISTING_CAMPAIGN_TYPE)
   const [budgetTotal, setBudgetTotal] = useState<number>(500)
   const [selectedListingId, setSelectedListingId] = useState<string>("")
   const [previewContent, setPreviewContent] = useState("")
@@ -150,7 +151,7 @@ export function CampaignLauncherPanel({ listings, agentId, brokerageId, onCampai
 
   function handleReset() {
     setCampaignName("")
-    setCampaignType("listing")
+    setCampaignType(LISTING_CAMPAIGN_TYPE)
     setBudgetTotal(500)
     setSelectedListingId("")
     setPreviewContent("")
@@ -216,14 +217,14 @@ export function CampaignLauncherPanel({ listings, agentId, brokerageId, onCampai
               <Label className="text-xs font-medium">Type</Label>
               <Select
                 value={campaignType}
-                onValueChange={(v) => setCampaignType(v as any)}
+                onValueChange={(v) => setCampaignType(v)}
                 disabled={stage !== "form"}
               >
                 <SelectTrigger className="h-8 text-sm">
-                  <SelectValue />
+                  <SelectValue placeholder="Choose a campaign type" />
                 </SelectTrigger>
                 <SelectContent>
-                  {CAMPAIGN_TYPES.map((t) => (
+                  {CAMPAIGN_TYPE_OPTIONS.map((t) => (
                     <SelectItem key={t.value} value={t.value}>
                       {t.label}
                     </SelectItem>

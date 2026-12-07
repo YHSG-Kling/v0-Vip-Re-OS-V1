@@ -297,7 +297,9 @@ async function ledgeredDesignAct<T extends { ok: boolean }>(
     run,
     {
       settle: (r: T) => (r.ok ? { status: "executed", outcome: outcome(r).outcome, providerRef: outcome(r).ref ?? null } : { status: "failed", outcome: "refused", error: (r as unknown as Fail).error }) as never,
-      replay: (claim) => replay(claim as unknown as LedgerClaim),
+      // The claim's KIND is forwarded as read (refused / in flight / replay / unknown) — each caller's `replay` words it, and
+      // only a true replay may answer "already done". Never a blanket answer for every non-acting claim.
+      replay: (claim) => replay({ kind: claim.kind, entry: (claim as { entry?: Row }).entry, error: (claim as { error?: string }).error }),
     },
     { client: deps.client as never, now: deps.now ?? new Date() },
   )
@@ -771,7 +773,7 @@ export async function exportDesign(actor: DesignActor, input: { id: string; form
   return withActionLedger(
     { brokerageId: actor.brokerageId, action: "marketing.design.export", actor: { type: "user", userId: actor.userId }, subject: { type: "marketing_assets", id: input.id }, reasonCode: "HUMAN_REQUESTED", reasonDetail: `${format} of ${doc.artifactType} revision ${revision}`, riskClass: "LOW_RISK_WRITE", systemSource: "design_studio", detail: { format, revision, artifact_type: doc.artifactType } } as never,
     run,
-    { settle: (r) => (r.ok ? { status: "executed", outcome: `design_${r.format}_exported`, providerRef: r.ref } : { status: "failed", outcome: "refused", error: r.error }) as never, replay: (claim) => ({ ok: false, error: `the ledger refused the export (${(claim as { kind: string }).kind})` }) },
+    { settle: (r) => (r.ok ? { status: "executed", outcome: `design_${r.format}_exported`, providerRef: r.ref } : { status: "failed", outcome: "refused", error: r.error }) as never, replay: (claim) => refusedByLedger({ kind: claim.kind, error: (claim as { error?: string }).error }) },
     { client: deps.client as never, now },
   )
 }

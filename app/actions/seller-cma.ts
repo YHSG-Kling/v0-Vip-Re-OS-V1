@@ -7,8 +7,12 @@ import { generatePricePrediction } from "@/lib/pricing/predictive-pricing"
 import { buildSellerNetOptions, resolveSellerCommissionTerm, signedCommissionFromAgreement, sellerNetPricePoints, EXECUTED_AGREEMENT_COLUMNS, type SettlementKnownInput, type SellerNetLineKey } from "@/lib/offers/net-sheet-calc"
 import { ESTIMATE_PLACES } from "@/lib/calculators/rate-sources"
 import { resolveAgentId } from "@/lib/kernel/agent-identity"
-import { requireAuth } from "@/lib/kernel/api-auth"
 import { isValidUUID } from "@/lib/validations"
+import { requireCaller, type RequireCallerResult } from "@/lib/auth/require-caller"
+import { isCrmContactStaff } from "@/lib/auth/crm-contact-staff"
+import { assertWorksAgentRecord } from "@/lib/auth/agent-work-oversight"
+import { requireContactAccess } from "@/lib/portal/require-contact-access"
+import { toCanonicalRole } from "@/lib/security/types"
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -216,20 +220,114 @@ interface NetSheetCalc {
   created_at: string | null
 }
 
+// ── The listing READ door (wave 159, lane 159D — review finding R2E-15a) ─────────────────────────────────────────────────────
+
+type SessionClient = Awaited<ReturnType<typeof createClient>>
+type ListingReader =
+  | { ok: true; view: "staff" | "seller"; brokerageId: string; supabase: SessionClient }
+  | { ok: false; error: string }
+
+/**
+ * THE LISTING READ DOOR (R2E-15a). The CMA, net-sheet and pricing tabs were read with NO app gate: the session client's row
+ * policies were the only wall, and they admit every seat of the tenant — so a vendor seat or a contact seat was handed the
+ * listing's commission terms (rate, flat fee, adjustment), its net sheet and the agent's AI coaching. "Contacts, lenders and
+ * vendors see no financials — only their own" (CLAUDE.md §5). Asked in this order, before any read of the listing's content:
+ *   1. the SESSION (lib/auth/require-caller.ts requireCaller — tenant and seat exactly as stored, never a body value);
+ *   2. the listing INSIDE the session tenant — a missing and a foreign listing both read "Listing not found.";
+ *   3. a staff seat (isCrmContactStaff) passes only THE ONE listing reach rule (lib/auth/agent-work-oversight.ts
+ *      assertWorksAgentRecord: the listing's agent, their team lead, the office's broker, the tenant owner, the compliance
+ *      officer reviewing, or a coordinator the listing is assigned to) — the same rule as the pricing doors below;
+ *   4. otherwise only the listing's OWN seller: a contact seat that IS the listing's seller contact by the one portal rule
+ *      (lib/portal/require-contact-access.ts requireContactAccess, isContactSelf) — and it gets THE SELLER'S VIEW below;
+ *   5. anyone else — a vendor, a contact who is not this listing's seller, support, a system seat — is refused.
+ * A read that fails refuses (fail closed). The database half (listing_agreements' SELECT admitting no staff seat) is the
+ * owner's: lane 159B2's m1386. Not exported (a "use server" file's exports are endpoints).
+ */
+async function listingReadDoor(listingId: string, what: string, resolved?: Extract<RequireCallerResult, { ok: true }>): Promise<ListingReader> {
+  const caller = resolved ?? await requireCaller()
+  if (!caller.ok) return { ok: false, error: caller.reason === "unauthenticated" ? "Unauthenticated" : caller.error }
+  if (typeof listingId !== "string" || !isValidUUID(listingId)) return { ok: false, error: "Listing not found." }
+  const staff = isCrmContactStaff(caller.userType)
+  if (!staff && toCanonicalRole(caller.userType) !== "contact") {
+    return { ok: false, error: `Only the listing's agent, the brokerage's staff or the listing's seller can open ${what}.` }
+  }
+  const svc = createServiceClient()
+  const { data: listing, error: listingError } = await svc
+    .from("listings")
+    .select("id, agent_id, contact_id, seller_contact_id")
+    .eq("id", listingId)
+    .eq("brokerage_id", caller.brokerageId)
+    .maybeSingle()
+  if (listingError) return { ok: false, error: "The listing could not be read — nothing was shown." }
+  if (!listing) return { ok: false, error: "Listing not found." }
+  const row = listing as { id: string; agent_id: string | null; contact_id: string | null; seller_contact_id: string | null }
+  if (staff) {
+    const reach = await assertWorksAgentRecord(
+      svc as never,
+      { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType },
+      { kind: "listing", id: row.id, agentId: row.agent_id ?? null },
+      "listing",
+    )
+    if (!reach.ok) return { ok: false, error: reach.error }
+    return { ok: true, view: "staff", brokerageId: caller.brokerageId, supabase: caller.supabase }
+  }
+  for (const sellerContactId of new Set([row.seller_contact_id, row.contact_id].filter((v): v is string => !!v))) {
+    const access = await requireContactAccess(sellerContactId, { client: caller.supabase })
+    if (!access.ok && access.error === "Access check failed") return { ok: false, error: "Your account could not be checked just now — nothing was shown." }
+    if (access.ok && access.isContactSelf && access.brokerageId === caller.brokerageId) {
+      return { ok: true, view: "seller", brokerageId: caller.brokerageId, supabase: caller.supabase }
+    }
+  }
+  return { ok: false, error: "Listing not found." }
+}
+
+/*
+ * THE SELLER'S VIEW (R2E-15a) — the listing's own seller sees only what is already THEIRS:
+ *   · what they SIGNED. The agreement's commission terms only once it is fully executed — the codebase's one rule for a
+ *     signed term (saveNetSheet / lib/offers/net-sheet-calc.ts signedCommissionFromAgreement read only an executed agreement).
+ *     KEPT then: listing / buyer / total commission rate, the flat-fee flag and amount, the seller transaction fee, the
+ *     adjustment flag, type, value and unit, the e-sign status and the executed date — the terms on the page they signed.
+ *     DROPPED always: adjustment_notes (staff's free text, not a signed term). An unexecuted agreement is the agent's working
+ *     draft: withheld whole.
+ *   · what their agent PRESENTED. A CMA once presented (status "presented", or a presented date), with its comparables' sale
+ *     facts but WITHOUT the model's comp score, rationale, risk flags and coaching tip (the agent's working notes); the score
+ *     and risk-flag lists are empty.
+ *   · what they SAID — their own upgrades (the one read).
+ *   · their net sheet only when it was saved on the signed terms (at or after the agreement executed): before that its
+ *     commission line was a rate the agent typed as an example, not the seller's term.
+ *   · the pricing tab is the agent's working analysis (a model's predicted price and its alerts) — none of it.
+ */
+function sellerAgreement(a: ListingAgreement | null): ListingAgreement | null {
+  if (!a || !a.fully_executed_at) return null
+  return { ...a, adjustment_notes: null }
+}
+function sellerSeesCma(row: { status?: string | null; presented_at?: string | null } | null | undefined): boolean {
+  return !!row && (row.status === "presented" || !!row.presented_at)
+}
+function sellerComparable(c: CMAComparable): CMAComparable {
+  return { ...c, ai_score: null, ai_rationale: null, risk_flags: null, coaching_insight: null }
+}
+
 // ── Data Loaders ──────────────────────────────────────────────────────────────
 
 /**
  * Load all CMA tab data for a listing.
- * Agents see own listings. Admins/brokers see all (RLS enforced).
+ * GATED (wave 159, lane 159D — R2E-15a): listingReadDoor — a staff seat with reach over THIS listing, or the listing's own
+ * seller (the seller's view: an executed agreement's terms, a presented CMA without the model's coaching). Anyone else is
+ * refused and nothing is read. Every read is pinned to the session tenant; the children are keyed by the gated CMA.
  */
 export async function loadCMAPageData(listingId: string): Promise<CMAPageData> {
-  const supabase = await createClient()
+  const door = await listingReadDoor(listingId, "this listing's CMA")
+  if (!door.ok) throw new Error(door.error)
+  const supabase = door.supabase
+  const seller = door.view === "seller"
 
   const [cmaRes, agreementRes] = await Promise.all([
     supabase
       .from("cma_reports")
       .select("*")
       .eq("listing_id", listingId)
+      .eq("brokerage_id", door.brokerageId)
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
@@ -239,20 +337,17 @@ export async function loadCMAPageData(listingId: string): Promise<CMAPageData> {
         "id, listing_commission_rate, buyer_commission_rate, total_commission_rate, commission_is_flat_fee, commission_flat_amount, seller_transaction_fee, has_commission_adjustment, adjustment_type, adjustment_value, adjustment_value_type, adjustment_notes, esign_status, fully_executed_at"
       )
       .eq("listing_id", listingId)
+      .eq("brokerage_id", door.brokerageId)
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
   ])
 
-  const cmaRow = cmaRes.data
-  // THE ONE READ of the seller's facts (wave 158, 158E follow-up 3), tenant from the SESSION.
-  let propertyUpgrades: PropertyUpgrade[] = []
-  const auth = await requireAuth(supabase)
-  if (auth.ok) {
-    const read = await readUpgradesThroughTheOneRead(supabase, { brokerageId: auth.brokerageId, listingId, contactId: (cmaRow?.contact_id as string | null | undefined) ?? null })
-    for (const u of read.unreadable) console.error(`[loadCMAPageData] seller facts for listing ${listingId} unreadable: ${u}`)
-    propertyUpgrades = read.upgrades
-  }
+  const cmaRow = seller && !sellerSeesCma(cmaRes.data) ? null : cmaRes.data
+  // THE ONE READ of the seller's facts (wave 158, 158E follow-up 3), tenant from the SESSION (the door's).
+  const read = await readUpgradesThroughTheOneRead(supabase, { brokerageId: door.brokerageId, listingId, contactId: (cmaRow?.contact_id as string | null | undefined) ?? null })
+  for (const u of read.unreadable) console.error(`[loadCMAPageData] seller facts for listing ${listingId} unreadable: ${u}`)
+  const propertyUpgrades: PropertyUpgrade[] = read.upgrades
   let comparables: CMAComparable[] = []
   let compScores: Record<string, AICompScore> = {}
   let riskFlags: CompRiskFlag[] = []
@@ -275,10 +370,10 @@ export async function loadCMAPageData(listingId: string): Promise<CMAPageData> {
         .eq("is_resolved", false),
     ])
 
-    comparables = compsRes.data ?? []
-    riskFlags = flagsRes.data ?? []
+    comparables = seller ? (compsRes.data ?? []).map(sellerComparable) : compsRes.data ?? []
+    riskFlags = seller ? [] : flagsRes.data ?? []
 
-    if (scoresRes.data) {
+    if (scoresRes.data && !seller) {
       for (const score of scoresRes.data) {
         compScores[score.comparable_id] = score
       }
@@ -304,7 +399,7 @@ export async function loadCMAPageData(listingId: string): Promise<CMAPageData> {
     compScores,
     riskFlags,
     propertyUpgrades,
-    agreement: agreementRes.data ?? null,
+    agreement: seller ? sellerAgreement(agreementRes.data ?? null) : agreementRes.data ?? null,
   }
 }
 
@@ -318,9 +413,10 @@ export async function loadCMAPageData(listingId: string): Promise<CMAPageData> {
  * the copilot panel held its id and had nowhere to send it. This is the by-id
  * reader that app/dashboard/cma/[cmaId]/page.tsx renders.
  *
- * GATE — the exact shape of buildAppraisalDefensePackage
- * (app/actions/appraisal-defense.ts:95-110): requireAuth → read the parent →
- * refuse unless report.brokerage_id === auth.brokerageId. §4: the tenant comes
+ * GATE — the shape of buildAppraisalDefensePackage
+ * (app/actions/appraisal-defense.ts:95-110): the session (requireCaller) → read the parent →
+ * refuse unless report.brokerage_id === the session's brokerage — and then (wave 159,
+ * R2E-15a) the listing read door, or for a prep CMA a staff seat with reach. §4: the tenant comes
  * from the session; the caller's id only picks a row INSIDE it. The children
  * (cma_comparables, ai_comp_scores, comp_risk_flags) carry no brokerage_id —
  * they are tenanted only transitively through cma_id — so they are read only
@@ -333,12 +429,13 @@ export async function loadCMAPageData(listingId: string): Promise<CMAPageData> {
  * table as if the CMA had no comparables, and the page's error boundary is the
  * honest surface for a read the database declined.
  *
- * Contact-facing variant — NOT built here (gap brief §1.4 names it). A portal
- * caller would add `.eq("contact_id", <contacts.id from the portal session>)`
- * on top of the brokerage pin — cma_reports.contact_id holds contacts.id (the
- * PK), not contacts.contact_id — and §5 applies: a contact sees no financials
- * beyond their own property's valuation. Precedent for the portal gate shape:
- * app/portal/[contactId]/listing/page.tsx.
+ * Contact-facing variant — for a LISTING's CMA, wave 159 (R2E-15a) admits the
+ * listing's OWN seller through listingReadDoor (the one portal rule,
+ * requireContactAccess isContactSelf on the listing's seller contact) and returns
+ * THE SELLER'S VIEW: only once presented, no model coaching, and commission terms
+ * only from the executed agreement (§5: a contact sees no financials beyond their
+ * own). A prep CMA (no listing) is still staff-only. No portal page calls this
+ * yet; the seller's portal page is app/portal/[contactId]/listing/page.tsx.
  */
 export async function loadCMAReportById(cmaId: string): Promise<
   | {
@@ -350,24 +447,47 @@ export async function loadCMAReportById(cmaId: string): Promise<
   // Shape check before any query (matches ai-cma.ts getCMAReport).
   if (!isValidUUID(cmaId)) return { success: false, error: "invalid_id" }
 
-  const supabase = await createClient()
-  const auth = await requireAuth(supabase)
-  if (!auth.ok) return { success: false, error: "unauthenticated" }
+  const caller = await requireCaller()
+  if (!caller.ok) return { success: false, error: "unauthenticated" }
+  const supabase = caller.supabase
+  const auth = { brokerageId: caller.brokerageId }
 
   const { data: report, error: reportError } = await supabase
     .from("cma_reports")
     .select("*")
     .eq("id", cmaId)
+    .eq("brokerage_id", caller.brokerageId)
     .maybeSingle()
   if (reportError) throw new Error(`cma_reports read refused: ${reportError.message}`)
   if (!report || report.brokerage_id !== auth.brokerageId) {
     return { success: false, error: "cma_not_found" }
   }
 
+  // GATED (wave 159, lane 159D — R2E-15a): the tenant pin alone let a vendor or contact seat of the tenant read the CMA and the
+  // listing's commission terms. A listing's CMA asks THE listing read door (staff with reach over that listing, or that
+  // listing's own seller — who sees it only once presented, in the seller's view); a prep CMA (no listing) asks a staff seat and
+  // the one reach rule over its contact and agent. Every refusal reads "cma_not_found" (no existence oracle).
+  const listingId: string | null = report.listing_id ?? null
+  let seller = false
+  if (listingId) {
+    const door = await listingReadDoor(listingId, "this CMA", caller)
+    if (!door.ok) return { success: false, error: "cma_not_found" }
+    seller = door.view === "seller"
+    if (seller && !sellerSeesCma(report)) return { success: false, error: "cma_not_found" }
+  } else {
+    if (!isCrmContactStaff(caller.userType)) return { success: false, error: "cma_not_found" }
+    const reach = await assertWorksAgentRecord(
+      createServiceClient() as never,
+      { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType },
+      { kind: "contact", id: String(report.contact_id ?? ""), agentId: (report.agent_id as string | null | undefined) ?? null },
+      "CMA",
+    )
+    if (!reach.ok) return { success: false, error: "cma_not_found" }
+  }
+
   // Children — the same three reads as loadCMAPageData, keyed by the GATED
   // parent's id. propertyUpgrades and listing_agreements are keyed by listing_id
   // and a prep CMA has none; those two are simply absent then, not guessed.
-  const listingId: string | null = report.listing_id ?? null
   const [compsRes, scoresRes, flagsRes, upgradesRead, agreementRes] = await Promise.all([
     supabase
       .from("cma_comparables")
@@ -393,6 +513,7 @@ export async function loadCMAReportById(cmaId: string): Promise<
             "id, listing_commission_rate, buyer_commission_rate, total_commission_rate, commission_is_flat_fee, commission_flat_amount, seller_transaction_fee, has_commission_adjustment, adjustment_type, adjustment_value, adjustment_value_type, adjustment_notes, esign_status, fully_executed_at"
           )
           .eq("listing_id", listingId)
+          .eq("brokerage_id", auth.brokerageId)
           .order("created_at", { ascending: false })
           .limit(1)
           .maybeSingle()
@@ -409,10 +530,10 @@ export async function loadCMAReportById(cmaId: string): Promise<
   for (const u of upgradesRead.unreadable) if (u !== recordedRefused) console.error(`[loadCMAReportById] ${u}`)
   if (agreementRes.error) throw new Error(`listing_agreements read refused: ${agreementRes.error.message}`)
 
-  const comparables: CMAComparable[] = compsRes.data ?? []
-  const riskFlags: CompRiskFlag[] = flagsRes.data ?? []
+  const comparables: CMAComparable[] = seller ? (compsRes.data ?? []).map(sellerComparable) : compsRes.data ?? []
+  const riskFlags: CompRiskFlag[] = seller ? [] : flagsRes.data ?? []
   const compScores: Record<string, AICompScore> = {}
-  for (const score of scoresRes.data ?? []) {
+  for (const score of seller ? [] : scoresRes.data ?? []) {
     compScores[score.comparable_id] = score
   }
 
@@ -437,7 +558,7 @@ export async function loadCMAReportById(cmaId: string): Promise<
       compScores,
       riskFlags,
       propertyUpgrades: upgradesRead.upgrades,
-      agreement: agreementRes.data ?? null,
+      agreement: seller ? sellerAgreement((agreementRes.data as ListingAgreement | null) ?? null) : agreementRes.data ?? null,
       cmaId: report.id as string,
       listingId,
       contactId: (report.contact_id as string | null | undefined) ?? null,
@@ -445,21 +566,30 @@ export async function loadCMAReportById(cmaId: string): Promise<
   }
 }
 
+/**
+ * GATED (wave 159, lane 159D — R2E-15a): listingReadDoor before any read; every read pinned to the session tenant. The seller's
+ * view: the executed agreement's terms, the presented CMA's price points, and the saved sheet only when it was saved on the
+ * signed terms (see THE SELLER'S VIEW).
+ */
 export async function loadNetSheetPageData(listingId: string): Promise<NetSheetPageData> {
-  const supabase = await createClient()
+  const door = await listingReadDoor(listingId, "this listing's net sheet")
+  if (!door.ok) throw new Error(door.error)
+  const supabase = door.supabase
 
   const [netSheetRes, cmaRes, agreementRes] = await Promise.all([
     supabase
       .from("net_sheet_calculations")
       .select("*")
       .eq("listing_id", listingId)
+      .eq("brokerage_id", door.brokerageId)
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
     supabase
       .from("cma_reports")
-      .select("recommended_price, price_range_low, price_range_high")
+      .select("recommended_price, price_range_low, price_range_high, status, presented_at")
       .eq("listing_id", listingId)
+      .eq("brokerage_id", door.brokerageId)
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
@@ -469,10 +599,24 @@ export async function loadNetSheetPageData(listingId: string): Promise<NetSheetP
         "id, listing_commission_rate, buyer_commission_rate, total_commission_rate, commission_is_flat_fee, commission_flat_amount, seller_transaction_fee, has_commission_adjustment, adjustment_type, adjustment_value, adjustment_value_type, adjustment_notes, esign_status, fully_executed_at"
       )
       .eq("listing_id", listingId)
+      .eq("brokerage_id", door.brokerageId)
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
   ])
+
+  if (door.view === "seller") {
+    const agreement = sellerAgreement((agreementRes.data as ListingAgreement | null) ?? null)
+    const sheet = (netSheetRes.data as NetSheetCalc | null) ?? null
+    const onSignedTerms = !!agreement?.fully_executed_at && !!sheet?.created_at && Date.parse(sheet.created_at) >= Date.parse(agreement.fully_executed_at)
+    const cma = sellerSeesCma(cmaRes.data as { status?: string | null; presented_at?: string | null } | null) ? cmaRes.data : null
+    return {
+      latestNetSheet: onSignedTerms ? sheet : null,
+      agreement,
+      recommendedPrice: cma?.recommended_price ?? null,
+      cmaRange: cma ? { low: (cma as { price_range_low?: number | null }).price_range_low ?? null, mid: cma.recommended_price ?? null, high: (cma as { price_range_high?: number | null }).price_range_high ?? null } : null,
+    }
+  }
 
   return {
     latestNetSheet: netSheetRes.data ?? null,
@@ -482,14 +626,23 @@ export async function loadNetSheetPageData(listingId: string): Promise<NetSheetP
   }
 }
 
+/**
+ * GATED (wave 159, lane 159D — R2E-15a census): the same listingReadDoor as its two sibling tabs, every read pinned to the
+ * session tenant. The pricing tab is the agent's working analysis — a model's predicted price and its coaching alerts — so the
+ * seller's view of it is empty.
+ */
 export async function loadPricingPageData(listingId: string): Promise<PricingPageData> {
-  const supabase = await createClient()
+  const door = await listingReadDoor(listingId, "this listing's pricing")
+  if (!door.ok) throw new Error(door.error)
+  if (door.view === "seller") return { latestPrediction: null, priceHistory: [], activeAlerts: [] }
+  const supabase = door.supabase
 
   const [predictionRes, historyRes, alertsRes] = await Promise.all([
     supabase
       .from("price_predictions")
       .select("*")
       .eq("listing_id", listingId)
+      .eq("brokerage_id", door.brokerageId)
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
@@ -497,11 +650,13 @@ export async function loadPricingPageData(listingId: string): Promise<PricingPag
       .from("pricing_history")
       .select("*")
       .eq("listing_id", listingId)
+      .eq("brokerage_id", door.brokerageId)
       .order("recorded_at", { ascending: true }),
     supabase
       .from("price_trend_alerts")
       .select("*")
       .eq("listing_id", listingId)
+      .eq("brokerage_id", door.brokerageId)
       .eq("is_resolved", false)
       .order("created_at", { ascending: false }),
   ])
@@ -516,31 +671,74 @@ export async function loadPricingPageData(listingId: string): Promise<PricingPag
 // ── Mutations ─────────────────────────────────────────────────────────────────
 
 /**
+ * THE SELLER-PRICING DOOR (wave 159, lane 159D — review finding R2E-08). Both paid pricing doors below took a caller-supplied
+ * id and let any signed-in user with a brokerage — a vendor or a client-portal seat included — act on ANY listing or CMA: the
+ * libraries read by bare id on the service client, so a rival tenant's seat was handed a price derived from another brokerage's
+ * private CMA (spend billed to its own tenant, repeatable) and rewrote another brokerage's comparables. Asked in this order,
+ * BEFORE any read of the record's content or any spend:
+ *   1. the SESSION (lib/auth/require-caller.ts requireCaller — the tenant and the seat exactly as stored, never a body value);
+ *   2. a staff seat (lib/auth/crm-contact-staff.ts isCrmContactStaff — never a vendor, a contact, support or a system seat);
+ *      the compliance officer reviews pricing but does not spend or write it (read-only, lib/auth/agent-work-oversight.ts);
+ *   3. the listing INSIDE the session tenant — another tenant's listing and a missing one both read "Listing not found.", so
+ *      the door is not an existence oracle;
+ *   4. THE ONE listing reach rule (lib/auth/agent-work-oversight.ts assertWorksAgentRecord, kind "listing": the listing's own
+ *      agent, their team lead, the office's broker, the tenant owner, or a coordinator the listing is assigned to). No second
+ *      resolver. A read that fails refuses (fail closed). Not exported (a "use server" file's exports are endpoints).
+ */
+async function sellerPricingDoor(listingId: string, act: string, resolved?: Extract<RequireCallerResult, { ok: true }>): Promise<{ ok: true; userId: string; brokerageId: string; svc: ReturnType<typeof createServiceClient> } | { ok: false; error: string }> {
+  const caller = resolved ?? await requireCaller()
+  if (!caller.ok) return { ok: false, error: caller.reason === "unauthenticated" ? "Unauthenticated" : caller.error }
+  if (typeof listingId !== "string" || !isValidUUID(listingId)) return { ok: false, error: "Listing not found." }
+  if (!isCrmContactStaff(caller.userType)) return { ok: false, error: `Only the brokerage's staff can ${act}.` }
+  if (toCanonicalRole(caller.userType) === "compliance_officer") {
+    return { ok: false, error: `A compliance officer reviews a listing's pricing but does not ${act} — the listing's agent, their team lead or the office's broker does.` }
+  }
+  const svc = createServiceClient()
+  const { data: listing, error: listingError } = await svc
+    .from("listings")
+    .select("id, agent_id")
+    .eq("id", listingId)
+    .eq("brokerage_id", caller.brokerageId)
+    .maybeSingle()
+  if (listingError) return { ok: false, error: "The listing could not be read — nothing was started." }
+  if (!listing) return { ok: false, error: "Listing not found." }
+  const reach = await assertWorksAgentRecord(
+    svc as never,
+    { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType },
+    { kind: "listing", id: (listing as { id: string }).id, agentId: (listing as { agent_id: string | null }).agent_id ?? null },
+    "listing",
+  )
+  if (!reach.ok) return { ok: false, error: reach.error }
+  return { ok: true, userId: caller.userId, brokerageId: caller.brokerageId, svc }
+}
+
+/**
  * Trigger AI comp scoring for the latest CMA on a listing.
  * Delegates to scoreAllComps() which handles all DB writes + kernel events.
+ * GATED (wave 159, lane 159D — R2E-08): sellerPricingDoor, then the CMA must be THIS listing's inside THIS tenant, before any
+ * model call; scoreAllComps pins every read and write to the tenant again.
  */
 export async function triggerAICompScoring(
   cmaId: string,
   listingId: string
 ): Promise<{ success: boolean; scored?: number; error?: string }> {
-  const supabase = await createClient()
-
-  const { data: user } = await supabase.auth.getUser()
-  if (!user.user) return { success: false, error: "Unauthenticated" }
-
-  const { data: profile } = await supabase
-    .from("users")
-    .select("brokerage_id")
-    .eq("id", user.user.id)
-    .single()
-
-  if (!profile?.brokerage_id) return { success: false, error: "No brokerage found" }
+  const door = await sellerPricingDoor(listingId, "score a CMA's comparables")
+  if (!door.ok) return { success: false, error: door.error }
+  if (typeof cmaId !== "string" || !isValidUUID(cmaId)) return { success: false, error: "CMA report not found." }
+  const { data: cma, error: cmaError } = await door.svc
+    .from("cma_reports")
+    .select("id, listing_id")
+    .eq("id", cmaId)
+    .eq("brokerage_id", door.brokerageId)
+    .maybeSingle()
+  if (cmaError) return { success: false, error: "The CMA report could not be read — nothing was scored." }
+  if (!cma || (cma as { listing_id: string | null }).listing_id !== listingId) return { success: false, error: "CMA report not found." }
 
   const result = await scoreAllComps(
     cmaId,
     listingId,
-    profile.brokerage_id,
-    user.user.id
+    door.brokerageId,
+    door.userId
   )
 
   return { success: result.success, scored: result.scored, error: result.error }
@@ -548,27 +746,19 @@ export async function triggerAICompScoring(
 
 /**
  * Trigger price prediction refresh. Uses service client for write access.
+ * GATED (wave 159, lane 159D — R2E-08): sellerPricingDoor before any read or spend; generatePricePrediction pins every read and
+ * write to the tenant and returns a fresh stored prediction without a model call (PRICE_PREDICTION_FRESH_HOURS).
  */
 export async function triggerPricePrediction(
   listingId: string
 ): Promise<{ success: boolean; predictedPrice?: number; error?: string }> {
-  const supabase = await createClient()
-
-  const { data: user } = await supabase.auth.getUser()
-  if (!user.user) return { success: false, error: "Unauthenticated" }
-
-  const { data: profile } = await supabase
-    .from("users")
-    .select("brokerage_id")
-    .eq("id", user.user.id)
-    .single()
-
-  if (!profile?.brokerage_id) return { success: false, error: "No brokerage found" }
+  const door = await sellerPricingDoor(listingId, "refresh a listing's price prediction")
+  if (!door.ok) return { success: false, error: door.error }
 
   const result = await generatePricePrediction(
     listingId,
-    profile.brokerage_id,
-    user.user.id
+    door.brokerageId,
+    door.userId
   )
 
   return {
@@ -578,8 +768,49 @@ export async function triggerPricePrediction(
   }
 }
 
+/** The net sheet's typed figures, said in words, for a refusal. */
+const NET_SHEET_MONEY: ReadonlyArray<readonly [string, string]> = [
+  ["closingCosts", "closing-cost quote"], ["mortgageBalance", "mortgage balance"], ["mortgagePayoffAmount", "mortgage payoff"],
+  ["propertyTaxes", "property-tax proration"], ["hoaFees", "HOA dues"], ["repairCredits", "repair credits"],
+  ["sellerConcessions", "seller concessions"], ["transactionFee", "transaction fee"], ["commissionFlatAmount", "flat commission"],
+  ["annualPropertyTax", "annual property tax"],
+]
+const NET_SHEET_MONEY_CAP = 1_000_000_000
+
+/**
+ * VALIDATED SERVER-SIDE (wave 159, lane 159D — the R2E census follow-up). Every figure the caller types is checked before the
+ * sheet is built: a sale price above $0, each money figure a finite amount of $0 or more, each rate a percentage from 0 to 100.
+ * A negative closing cost or payoff would have RAISED the seller's net on a saved sheet. What the kernel can compute it still
+ * computes — the commission from the EXECUTED agreement, the totals and the net (buildSellerNetOptions) — never the caller.
+ * Returns the refusal in words, or null. Not exported (a "use server" file's exports are endpoints).
+ */
+function netSheetFiguresRefusal(p: Record<string, unknown>): string | null {
+  const salePrice = p.salePrice
+  if (typeof salePrice !== "number" || !Number.isFinite(salePrice) || salePrice <= 0 || salePrice > NET_SHEET_MONEY_CAP) return "Enter a sale price above $0 — the net sheet was not saved."
+  for (const [key, label] of NET_SHEET_MONEY) {
+    const v = p[key]
+    if (v === undefined || v === null) continue
+    if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > NET_SHEET_MONEY_CAP) return `The ${label} must be an amount of $0 or more — the net sheet was not saved.`
+  }
+  for (const [key, label] of [["listingCommissionRate", "listing commission rate"], ["buyerCommissionRate", "buyer-broker rate"]] as const) {
+    const v = p[key]
+    if (v === undefined || v === null) continue
+    if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 100) return `The ${label} must be a percentage from 0 to 100 — the net sheet was not saved.`
+  }
+  if (p.commissionIsFlatFee !== undefined && p.commissionIsFlatFee !== null && typeof p.commissionIsFlatFee !== "boolean") return "The flat-fee choice was not understood — the net sheet was not saved."
+  return null
+}
+
 /**
  * Save net sheet calculation using existing calculator.
+ *
+ * GATED (wave 159, lane 159D — the R2E census follow-up). The hand-rolled `users` read here admitted ANY seat of the tenant — a
+ * vendor, a contact — to write a sheet on any listing of the tenant, for any contact id the caller named. Now, before any read of
+ * the listing's terms or any write: THE seller-pricing door (the session; a staff seat; the listing inside the session tenant; the
+ * one listing reach rule — the compliance officer reviews and does not write); every figure validated (netSheetFiguresRefusal);
+ * the contact is the LISTING's seller contact, derived from the listing in the session tenant — a contact id that is not that
+ * listing's seller is refused, and a listing that names no seller saves the sheet with no contact. The insert is selected and
+ * COUNTED: anything but one row is a refusal.
  */
 export async function saveNetSheet(params: {
   listingId: string
@@ -608,20 +839,13 @@ export async function saveNetSheet(params: {
   closingWindowEnd?: string
   annualPropertyTax?: number
 }): Promise<{ success: boolean; netSheetId?: string; error?: string }> {
-  const supabase = await createClient()
-
-  const { data: user } = await supabase.auth.getUser()
-  if (!user.user) return { success: false, error: "Unauthenticated" }
-
-  const { data: profile } = await supabase
-    .from("users")
-    .select("brokerage_id")
-    .eq("id", user.user.id)
-    .single()
-
-  if (!profile?.brokerage_id) return { success: false, error: "No brokerage found" }
-
-  const svc = createServiceClient()
+  const door = await sellerPricingDoor((params as { listingId?: string } | null)?.listingId as string, "save a listing's net sheet")
+  if (!door.ok) return { success: false, error: door.error }
+  const figuresRefusal = netSheetFiguresRefusal(params as unknown as Record<string, unknown>)
+  if (figuresRefusal) return { success: false, error: figuresRefusal }
+  const svc = door.svc
+  const profile = { brokerage_id: door.brokerageId }
+  const user = { user: { id: door.userId } }
 
   // net_sheet_calculations.agent_id FKs agents(id), NOT users(id). This wrote
   // user.user.id straight in, so every insert was rejected by the foreign key and
@@ -657,12 +881,32 @@ export async function saveNetSheet(params: {
   // CMA's own low / recommended / high, else labelled illustrations of the typed price (sellerNetPricePoints).
   const { data: listingRow, error: listingError } = await svc
     .from("listings")
-    .select("id, state")
+    .select("id, state, seller_contact_id, contact_id")
     .eq("id", params.listingId)
     .eq("brokerage_id", profile.brokerage_id)
     .maybeSingle()
   if (listingError) return { success: false, error: `The listing could not be read: ${listingError.message}` }
   if (!listingRow) return { success: false, error: "That listing is not in your brokerage." }
+
+  // THE CONTACT IS THE LISTING'S SELLER — derived here, never taken on the caller's word. A named contact must be one of the
+  // listing's seller contacts AND a contact of the session tenant; with none named, the listing's own seller is used; a listing
+  // that names no seller saves the sheet with no contact (net_sheet_calculations.contact_id is nullable live).
+  const sellerContactIds = [...new Set([(listingRow as { seller_contact_id?: string | null }).seller_contact_id, (listingRow as { contact_id?: string | null }).contact_id].filter((v): v is string => !!v))]
+  const namedContact = typeof params.contactId === "string" && params.contactId.trim() !== "" ? params.contactId.trim() : null
+  if (namedContact && !sellerContactIds.includes(namedContact)) {
+    return { success: false, error: "That contact is not this listing's seller — the net sheet was not saved." }
+  }
+  const sellerContactId = namedContact ?? sellerContactIds[0] ?? null
+  if (sellerContactId) {
+    const { data: contactRow, error: contactError } = await svc
+      .from("contacts")
+      .select("id")
+      .eq("id", sellerContactId)
+      .eq("brokerage_id", profile.brokerage_id)
+      .maybeSingle()
+    if (contactError) return { success: false, error: "The listing's seller could not be read — the net sheet was not saved." }
+    if (!contactRow) return { success: false, error: "The listing's seller is not a contact of this brokerage — the net sheet was not saved." }
+  }
 
   const [{ data: agreement, error: agreementError }, { data: cmaRow, error: cmaError }] = await Promise.all([
     svc.from("listing_agreements").select(EXECUTED_AGREEMENT_COLUMNS)
@@ -729,13 +973,13 @@ export async function saveNetSheet(params: {
   expires.setDate(expires.getDate() + 90)
 
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-  return ledgerSessionAction({ brokerageId: profile.brokerage_id, action: "listing.net_sheet.save", actor: { type: "user", userId: user.user.id, agentId }, subject: { type: "listing", id: params.listingId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { contact_id: params.contactId } }, async () => {
+  return ledgerSessionAction({ brokerageId: profile.brokerage_id, action: "listing.net_sheet.save", actor: { type: "user", userId: user.user.id, agentId }, subject: { type: "listing", id: params.listingId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { contact_id: sellerContactId } }, async () => {
   const { data: inserted, error } = await svc
     .from("net_sheet_calculations")
     .insert({
       brokerage_id: profile.brokerage_id,
       listing_id: params.listingId,
-      contact_id: params.contactId,
+      contact_id: sellerContactId,
       agent_id: agentId,
       sale_price: params.salePrice,
       // WAVE 158 (158F follow-up): a figure nobody provided is stored as NULL, never as 0 (a stored 0 reads back as "none").
@@ -758,50 +1002,54 @@ export async function saveNetSheet(params: {
       expires_at: expires.toISOString(),
     })
     .select("id")
-    .single()
 
-  if (error || !inserted) {
-    return { success: false, error: error?.message ?? "Insert failed" }
+  // COUNTED: exactly one row written, or the save is a refusal (CLAUDE.md §3).
+  if (error || (inserted ?? []).length !== 1) {
+    return { success: false, error: error?.message ?? `The net sheet was not saved (${(inserted ?? []).length} rows written).` }
   }
 
-  return { success: true, netSheetId: inserted.id }
+  return { success: true, netSheetId: (inserted as Array<{ id: string }>)[0].id }
   })
 }
 
 /**
  * Resolve a price trend alert.
+ *
+ * GATED (wave 159, lane 159D — the R2E census follow-up). Any seat of the tenant — a vendor, a contact — could resolve any
+ * alert of the tenant, and the update was never counted. Now: the session (requireCaller); the alert read INSIDE the session
+ * tenant (a foreign or missing alert both read "Alert not found"); then THE seller-pricing door over the alert's listing
+ * (price_trend_alerts.listing_id is NOT NULL live — a staff seat with the one listing reach rule; the compliance officer
+ * reviews and does not resolve). The update runs on the service client only after that gate, pinned to the alert and the
+ * tenant, selected and COUNTED: anything but exactly one row is a refusal (CLAUDE.md §3).
  */
 export async function resolvePriceTrendAlert(
   alertId: string
 ): Promise<{ success: boolean; error?: string }> {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { success: false, error: "Unauthorized" }
+  const caller = await requireCaller()
+  if (!caller.ok) return { success: false, error: caller.reason === "unauthenticated" ? "Unauthorized" : caller.error }
+  if (typeof alertId !== "string" || !isValidUUID(alertId)) return { success: false, error: "Alert not found" }
 
-  const { data: u } = await supabase
-    .from("users")
-    .select("brokerage_id")
-    .eq("id", user.id)
-    .maybeSingle()
-  if (!u?.brokerage_id) return { success: false, error: "Unauthorized" }
-
-  // Verify the alert belongs to caller's brokerage before resolving
-  const { data: existing } = await supabase
+  const { data: alert, error: alertError } = await createServiceClient()
     .from("price_trend_alerts")
-    .select("brokerage_id")
+    .select("id, listing_id")
     .eq("id", alertId)
+    .eq("brokerage_id", caller.brokerageId)
     .maybeSingle()
-  if (!existing) return { success: false, error: "Alert not found" }
-  if (existing.brokerage_id !== u.brokerage_id) return { success: false, error: "Forbidden" }
+  if (alertError) return { success: false, error: "The alert could not be read — nothing was changed." }
+  if (!alert) return { success: false, error: "Alert not found" }
+  const door = await sellerPricingDoor(String((alert as { listing_id: string | null }).listing_id ?? ""), "resolve a listing's price alert", caller)
+  if (!door.ok) return { success: false, error: door.error }
 
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-  return ledgerSessionAction({ brokerageId: u.brokerage_id, action: "listing.price_trend_alert.resolve", actor: { type: "user", userId: user.id }, subject: { type: "price_trend_alert", id: alertId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
-  const { error } = await supabase
+  return ledgerSessionAction({ brokerageId: door.brokerageId, action: "listing.price_trend_alert.resolve", actor: { type: "user", userId: door.userId }, subject: { type: "price_trend_alert", id: alertId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
+  const { data: updated, error } = await door.svc
     .from("price_trend_alerts")
     .update({ is_resolved: true, resolved_at: new Date().toISOString() })
     .eq("id", alertId)
-    .eq("brokerage_id", u.brokerage_id)
-
-  return { success: !error, error: error?.message }
+    .eq("brokerage_id", door.brokerageId)
+    .select("id")
+  if (error) return { success: false, error: "The alert could not be resolved — nothing was changed." }
+  if ((updated ?? []).length !== 1) return { success: false, error: "The alert was not resolved — the update matched no alert." }
+  return { success: true }
   })
 }

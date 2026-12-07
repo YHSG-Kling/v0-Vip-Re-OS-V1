@@ -41,6 +41,9 @@ import {
   type CitationRow, type CompetitorContentRow, type IntelTheme, type MarketDataRow, type ModuleRow, type PublicResearchRow, type QuestionRow,
   type TopicEvidence, type TopicFeed, type TopicSourceClass,
 } from "./topic-themes"
+// The ONE campaign delivery-evidence count (pure module, no imports — safe on every loader that loads this file; relative, like
+// this file's other imports, so no loader needs the "@/" alias to reach it).
+import { countCampaignDeliveryEvidence, DELIVERY_NOT_CONFIRMED_WORDS } from "../outcomes/reconciliation"
 
 type Db = { from: (table: string) => any }
 
@@ -509,8 +512,8 @@ export interface IntelligenceBrief {
     deliveryBasis: string
     /** Attribution per source: the CHARGED calls (booked rows with a cost above zero) and their spend, per vendor. */
     bySource: Array<{ vendor: string; chargedCalls: number; spendUsd: number }>
-    /** Per channel: topic-linked assets and how many carry provider-acknowledged delivery. */
-    deliveredByChannel?: Record<string, { linked: number; delivered: number }>
+    /** Per channel: topic-linked assets and how many carry provider-CONFIRMED delivery; `sentNotConfirmed` = handed to the mail provider, no confirmation yet (not counted as delivered). */
+    deliveredByChannel?: Record<string, { linked: number; delivered: number; sentNotConfirmed?: number }>
     /** Channels whose delivery the tree does not record — not counted, and said. */
     unmeasuredChannels?: Array<{ channel: string; linked: number }>
   }
@@ -625,14 +628,15 @@ export async function buildTerritoryIntelligenceBrief(db: Db, brokerageId: strin
       if (d.refused.length) cost.deliveryBasis = `delivery unknown — ${d.refused.join("; ")}`
       else {
         cost.deliveredAssets = d.delivered
-        const parts = Object.entries(d.byChannel).map(([c, v]) => `${c} ${v.delivered}/${v.linked}`)
+        const parts = Object.entries(d.byChannel).map(([c, v]) => `${c} ${v.delivered}/${v.linked}${v.sentNotConfirmed ? ` (${v.sentNotConfirmed} ${DELIVERY_NOT_CONFIRMED_WORDS.toLowerCase()})` : ""}`)
         cost.deliveryBasis = parts.length ? `delivered with provider evidence: ${parts.join(", ")}${d.unmeasured.length ? `; not measured: ${d.unmeasured.map((u) => `${u.channel} (${u.linked})`).join(", ")}` : ""}` : "no topic-linked asset yet — delivery unknown, cost per delivered asset unknown"
       }
     }
     cost.costPerDeliveredAsset = cost.spendUsd !== null && (cost.deliveredAssets ?? 0) > 0 ? Math.round((cost.spendUsd / (cost.deliveredAssets as number)) * 100) / 100 : null
     out.cost = cost
     out.blindSpots.push("topic-linked assets are content_topic_uses rows — a topic used in an asset; publication is not verified here")
-    out.blindSpots.push("delivered = provider evidence per channel (social: external id; newsletter / its video: a send the email provider accepted with a message id; blog: published with its public URL; podcast: published with its audio URL); channels without such evidence are listed as not measured")
+    out.blindSpots.push("delivered = provider evidence per channel (social: external id; newsletter / its video: the email provider CONFIRMED delivery — a delivered, open or click event — a send it only accepted reads \"sent, delivery not yet confirmed\" and is not counted; blog: published with its public URL; podcast: published with its audio URL); channels without such evidence are listed as not measured")
+    out.blindSpots.push("newsletter delivery confirmations exist only for messages SendGrid carried — a send through another mail provider is never confirmed here")
     out.blindSpots.push("community / Apify / Exa / RSS / Reddit topic transports report cost on the action ledger only — not yet booked under a system source this brief reads")
   }
   out.ok = true
@@ -642,26 +646,42 @@ export async function buildTerritoryIntelligenceBrief(db: Db, brokerageId: strin
 /**
  * WAVE 157 (lane 157K): WHICH TOPIC-LINKED ASSETS WERE DELIVERED, by the evidence each channel actually records (read, never assumed):
  *   social_post          — social_posts published WITH external_post_id (the publish cron's provider acknowledgement);
- *   newsletter_campaign  — at least one newsletter_sends row the email provider ACCEPTED: provider_message_id set, status sent / opened /
- *                          clicked (lib/outcomes/provider-event-fanout.ts reads opens and clicks by that id);
+ *   newsletter_campaign  — the email provider CONFIRMED at least one message arrived: a newsletter_sends row the provider-event fan-out
+ *                          stamped opened / clicked (it finds the row by provider_message_id), OR a confirmed delivery claim counted
+ *                          through THE ONE count (lib/outcomes/reconciliation.ts countCampaignDeliveryEvidence). 159K2 follow-up 3:
+ *                          a row the provider merely ACCEPTED (provider_message_id + status 'sent') used to count as delivered; it is
+ *                          now `sentNotConfirmed` and reads "sent, delivery not yet confirmed" — a hand-over is not a delivery;
  *   newsletter_video     — its newsletter_video_renders row's campaign, delivered as above (the video rides that email);
  *   blog_post            — blog_posts publish_status 'published' with published_at and a public address (slug or wordpress_post_id);
  *   podcast_episode      — podcast_episodes status 'published' with published_at and audio_url.
  * Any other asset type (marketing_plan_item, situational_reel, direct_mail_postcard, …) has no delivery evidence here: UNMEASURED.
  * Every read is tenant-pinned; a refused read makes delivery unknown (returned in `refused`), never zero.
  */
-async function deliveredTopicAssets(db: Db, brokerageId: string, uses: Array<{ asset_id: string | null; asset_type: string | null }>): Promise<{ delivered: number; byChannel: Record<string, { linked: number; delivered: number }>; unmeasured: Array<{ channel: string; linked: number }>; refused: string[] }> {
+async function deliveredTopicAssets(db: Db, brokerageId: string, uses: Array<{ asset_id: string | null; asset_type: string | null }>): Promise<{ delivered: number; byChannel: Record<string, { linked: number; delivered: number; sentNotConfirmed?: number }>; unmeasured: Array<{ channel: string; linked: number }>; refused: string[] }> {
   const ids = new Map<string, Set<string>>()
   for (const u of uses) if (u.asset_id && u.asset_type) { const set = ids.get(u.asset_type) ?? new Set<string>(); set.add(u.asset_id); ids.set(u.asset_type, set) }
-  const byChannel: Record<string, { linked: number; delivered: number }> = {}
+  const byChannel: Record<string, { linked: number; delivered: number; sentNotConfirmed?: number }> = {}
   const unmeasured: Array<{ channel: string; linked: number }> = []
   const refused: string[] = []
   const list = (t: string) => [...(ids.get(t) ?? [])]
-  const sentCampaigns = async (campaignIds: string[]): Promise<Set<string> | null> => {
-    if (!campaignIds.length) return new Set()
+  // 159K2 follow-up 3: DELIVERED = the provider CONFIRMED it (an open / click the fan-out stamped by message id, or a confirmed
+  // delivery claim counted through countCampaignDeliveryEvidence). HANDED OVER = the provider accepted it (message id, status sent) —
+  // reported beside the count as "sent, delivery not yet confirmed", never folded into it.
+  const sentCampaigns = async (campaignIds: string[]): Promise<{ delivered: Set<string>; handedOver: Set<string> } | null> => {
+    if (!campaignIds.length) return { delivered: new Set(), handedOver: new Set() }
     const { data, error } = await db.from("newsletter_sends").select("campaign_id, provider_message_id, status").eq("brokerage_id", brokerageId).in("campaign_id", campaignIds)
     if (error) { refused.push(`newsletter_sends read refused (${error.message ?? "unknown"})`); return null }
-    return new Set(((data ?? []) as Array<{ campaign_id: string | null; provider_message_id: string | null; status: string | null }>).filter((r) => r.campaign_id && !!r.provider_message_id && ["sent", "opened", "clicked"].includes(String(r.status))).map((r) => r.campaign_id as string))
+    const accepted = ((data ?? []) as Array<{ campaign_id: string | null; provider_message_id: string | null; status: string | null }>).filter((r) => r.campaign_id && !!r.provider_message_id)
+    const handedOver = new Set(accepted.filter((r) => ["sent", "opened", "clicked"].includes(String(r.status))).map((r) => r.campaign_id as string))
+    const delivered = new Set(accepted.filter((r) => ["opened", "clicked"].includes(String(r.status))).map((r) => r.campaign_id as string))
+    const pending = campaignIds.filter((id) => !delivered.has(id))
+    const evidence = await Promise.all(pending.map((id) => countCampaignDeliveryEvidence(db, { brokerageId, campaignId: id })))
+    for (let i = 0; i < pending.length; i++) {
+      const ev = evidence[i]
+      if (!ev.ok) { refused.push(`newsletter delivery confirmations not read (${ev.refusal})`); return null }
+      if (ev.confirmed > 0) { delivered.add(pending[i]); handedOver.add(pending[i]) }
+    }
+    return { delivered, handedOver }
   }
   for (const [type] of ids) {
     const linked = list(type)
@@ -671,13 +691,22 @@ async function deliveredTopicAssets(db: Db, brokerageId: string, uses: Array<{ a
       byChannel[type] = { linked: linked.length, delivered: ((data ?? []) as Array<{ status: string | null; external_post_id: string | null }>).filter((p) => p.status === "published" && !!p.external_post_id).length }
     } else if (type === "newsletter_campaign") {
       const sent = await sentCampaigns(linked)
-      if (sent) byChannel[type] = { linked: linked.length, delivered: linked.filter((id) => sent.has(id)).length }
+      if (sent) {
+        const delivered = linked.filter((id) => sent.delivered.has(id)).length
+        const sentNotConfirmed = linked.filter((id) => sent.handedOver.has(id) && !sent.delivered.has(id)).length
+        byChannel[type] = { linked: linked.length, delivered, ...(sentNotConfirmed ? { sentNotConfirmed } : {}) }
+      }
     } else if (type === "newsletter_video") {
       const { data, error } = await db.from("newsletter_video_renders").select("id, newsletter_campaign_id").eq("brokerage_id", brokerageId).in("id", linked)
       if (error) { refused.push(`newsletter_video_renders read refused (${error.message ?? "unknown"})`); continue }
       const toCampaign = new Map(((data ?? []) as Array<{ id: string; newsletter_campaign_id: string | null }>).map((r) => [r.id, r.newsletter_campaign_id]))
       const sent = await sentCampaigns([...new Set([...toCampaign.values()].filter((c): c is string => !!c))])
-      if (sent) byChannel[type] = { linked: linked.length, delivered: linked.filter((id) => { const c = toCampaign.get(id); return !!c && sent.has(c) }).length }
+      if (sent) {
+        const campaignOf = (id: string) => toCampaign.get(id) ?? null
+        const delivered = linked.filter((id) => { const c = campaignOf(id); return !!c && sent.delivered.has(c) }).length
+        const sentNotConfirmed = linked.filter((id) => { const c = campaignOf(id); return !!c && sent.handedOver.has(c) && !sent.delivered.has(c) }).length
+        byChannel[type] = { linked: linked.length, delivered, ...(sentNotConfirmed ? { sentNotConfirmed } : {}) }
+      }
     } else if (type === "blog_post") {
       const { data, error } = await db.from("blog_posts").select("id, publish_status, published_at, slug, wordpress_post_id").eq("brokerage_id", brokerageId).in("id", linked)
       if (error) { refused.push(`blog_posts read refused (${error.message ?? "unknown"})`); continue }

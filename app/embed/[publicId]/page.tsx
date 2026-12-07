@@ -10,7 +10,9 @@
  */
 
 import { notFound } from "next/navigation"
+import { headers } from "next/headers"
 import { createServiceClient } from "@/lib/supabase/service"
+import { embedParentFromHeaders, signEmbedOriginTicket, EMBED_ORIGIN_TICKET_TTL_MS } from "@/lib/widget/resolve-widget-tenant"
 import { EmbedWidget } from "./embed-widget"
 import { normalizeEnabledModes } from "@/lib/embed/widget-modes"
 
@@ -23,7 +25,7 @@ interface PageProps {
 
 export default async function EmbedPage({ params, searchParams }: PageProps) {
   const { publicId } = await params
-  const { v: visitorId, origin, ref: referrer, page: pageUrl } = await searchParams
+  const { v: visitorId, ref: referrer, page: pageUrl } = await searchParams
 
   if (!publicId || !visitorId) notFound()
 
@@ -39,10 +41,15 @@ export default async function EmbedPage({ params, searchParams }: PageProps) {
   // Origin allowlist enforcement at iframe-load time. The script-tag check
   // protects the bubble; this guards against someone embedding the iframe
   // directly via <iframe src="…/embed/abc">.
+  // WAVE 159 (159F4 — R2C-03): judged from the browser's own Referer on THIS navigation (the embedding page), never the
+  // `origin` query parameter, which anyone can type and an omitted one skipped the check. The judgment is sealed into a
+  // signed ticket the session route verifies before it mints a paid live session (lib/widget/resolve-widget-tenant.ts).
   const allowed = (widget.allowed_domains ?? []) as string[]
-  if (allowed.length > 0 && origin && !allowed.includes(origin)) {
+  const parent = embedParentFromHeaders(await headers())
+  if (allowed.length > 0 && !parent.ownSite && (!parent.parentOrigin || !allowed.includes(parent.parentOrigin))) {
     notFound()
   }
+  const originTicket = signEmbedOriginTicket({ publicId, parentOrigin: parent.parentOrigin, ownSite: parent.ownSite, expiresAtMs: Date.now() + EMBED_ORIGIN_TICKET_TTL_MS })
 
   // C15 (wave 148, lane 148B — owner recommendation: "the embed widget gets the consent component"): the consent names the
   // widget's BROKERAGE, read here exactly as /api/embed/capture re-renders it — the shown words are the stored words.
@@ -64,7 +71,8 @@ export default async function EmbedPage({ params, searchParams }: PageProps) {
           <EmbedWidget
             publicId={publicId}
             visitorId={visitorId}
-            origin={origin ?? null}
+            origin={parent.parentOrigin}
+            originTicket={originTicket}
             referrer={referrer ?? null}
             pageUrl={pageUrl ?? null}
             welcomeMessage={widget.welcome_message ?? null}

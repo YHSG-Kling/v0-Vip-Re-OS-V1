@@ -50,6 +50,7 @@ import { escapeHtmlFull } from "@/lib/format/html"
 import { recordPlatformEvidence } from "@/lib/platform/platform-evidence"
 import { CRON_REGISTRY, isDue, type CronEntry } from "@/lib/kernel/cron-dispatch"
 import { CRON_MANAGER, MANAGERS, PLATFORM_MANAGERS } from "@/lib/kernel/manager-registry"
+import { platformOptedOut } from "@/lib/kernel/compliance/check-suppression"
 
 type Svc = { from: (table: string) => any }
 
@@ -107,14 +108,11 @@ export function platformOptInRecorded(details: Record<string, unknown> | null | 
   return !Array.isArray(c.channels) || (c.channels as unknown[]).includes("email")
 }
 
-/**
- * PURE — has this person opted out of the platform's marketing email? The ONE stamp is details.email_opt_out, written only by
- * lib/platform/prospect-capture.ts markProspectEmailOptOut (the platform's signed unsubscribe link, app/api/unsubscribe kind 'p')
- * and read the same way by its readProspectEmailOptOut and the follow-up ladder's queries.
- */
-export function platformOptedOut(details: Record<string, unknown> | null | undefined): boolean {
-  return !!((details ?? {}) as { email_opt_out?: unknown }).email_opt_out
-}
+// WAVE 159 (159I, OS-coverage P0) — TOMBSTONE: `platformOptedOut` (the ONE reader of details.email_opt_out, written only by
+// lib/platform/prospect-capture.ts markProspectEmailOptOut) moved to the one suppression gate, lib/kernel/compliance/
+// check-suppression.ts platformOptedOut, whose platform scope now refuses on it for every platform send. Re-exported here so the
+// channel rule below and the follow-up ladder read the same function.
+export { platformOptedOut }
 
 // WAVE 159 (159I merge) — TOMBSTONE: `platformUnsubscribeLink` (a kind-'p' link signed for the prospect's id under the platform
 // scope id) and `recordPlatformMarketingOptOut` (a second writer, details.marketing_opt_out) lived here. ONE link and ONE writer
@@ -348,6 +346,25 @@ export interface PlatformCampaignOwnership {
 
 /** The platform's accountable manager (OC-21 / G159-15): VIPAgents.ai's own business answers to the Platform Sentinel. */
 const PLATFORM_ACCOUNTABLE: "platform_sentinel" = "platform_sentinel"
+
+/**
+ * The accountable manager a platform send's DECISION names (159I, OS-coverage P0) — resolved from the registry
+ * (PLATFORM_MANAGERS), never written in by a caller. null when the registry does not hold it: the send then refuses
+ * (lib/providers/dispatch.ts dispatchPlatformEmail) — "no one is accountable" never sends.
+ */
+export function platformAccountableManager(registry: Readonly<Record<string, { label: string }>> = PLATFORM_MANAGERS): { key: string; label: string } | null {
+  const m = registry[PLATFORM_ACCOUNTABLE]
+  return m?.label ? { key: PLATFORM_ACCOUNTABLE, label: m.label } : null
+}
+
+/**
+ * WHO MAY START A PLATFORM MARKETING SEND WITHOUT A PERSON (159I, OS-coverage P0): the registered automations, each verified at its
+ * own route by the platform's cron secret. One today — the daily follow-up schedule (app/api/cron/platform-prospect-followup, run by
+ * CRON_MANAGER, accountable to the Platform Sentinel). Every other platform send is started by platform staff holding the
+ * `marketing` capability. A tenant seat, an anonymous caller and a model are never an initiator.
+ */
+export const PLATFORM_FOLLOWUP_AUTOMATION_KEY = "platform:prospect_followup_cron"
+export const PLATFORM_SEND_AUTOMATIONS: ReadonlySet<string> = new Set([PLATFORM_FOLLOWUP_AUTOMATION_KEY])
 
 /**
  * PURE — every active platform campaign has EXACTLY ONE accountable owner (the Platform Sentinel, PLATFORM_MANAGERS), ONE manager

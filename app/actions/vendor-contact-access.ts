@@ -59,13 +59,16 @@ import { readRoleGrants, selectVendorId } from "@/lib/auth/role-grants"
 import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import { assertOverseesAgentWork, resolveAgentWorkListScope } from "@/lib/auth/agent-work-oversight"
 import { loadDealWorkAccess } from "@/lib/auth/deal-work-ownership"
+import { withActionLedger } from "@/lib/kernel/action-ledger"
 import {
   PAID_CONTACT_ACCESS_LEVEL,
   VENDOR_ACCESS_LEVELS,
   GATED_VENDOR_ACCESS_LEVELS,
+  readPaidContactAccessEvidence,
   type VendorAccessDoor,
   type VendorAccessLevel,
 } from "@/lib/vendor/assignment-access"
+import { assertVendorAccessLevelReach } from "@/lib/vendors/vendor-scope"
 
 // SCOPE LADDER (kept inline — admits agent/tc tiers): 'superadmin' removed —
 // dead as users.user_type (0 live rows); broker_owner added — storable seat
@@ -382,6 +385,11 @@ export async function revokeVendorContactAccessAction(params: {
 // WHO: the same roster that may REVOKE (tenant admins + the explicit platform
 // lane) — opening every client record in the tenant to an outside party is a
 // wider grant than any single assignment, so it is never an agent's call.
+// AND WITH WHAT REACH (wave 159, R2E-06 — the roster alone let a team lead, an
+// office broker or a compliance officer open the whole tenant): lib/vendors/
+// vendor-scope.ts assertVendorAccessLevelReach — tenant-wide is the tenant
+// owner's or finance's (tenant scope); an office broker sets only a vendor its
+// office sponsors, a team lead only its team's vendor; a compliance officer never.
 // WHAT: a level admitted by MEMBERSHIP in VENDOR_ACCESS_LEVELS (the live CHECK,
 // so the refusal is a sentence rather than a check_violation supabase-js would
 // resolve silently) AND in GATED_VENDOR_ACCESS_LEVELS (a level no gate reads —
@@ -421,29 +429,95 @@ export async function setVendorAccessLevelAction(
   // boundary is this comparison; the read error is destructured (§3).
   const { data: vendor, error: vendorErr } = await svc
     .from("vendors")
-    .select("id, brokerage_id, access_level, status")
+    .select("id, brokerage_id, access_level, status, updated_at")
     .eq("id", input.vendorId)
     .maybeSingle()
   if (vendorErr) return { ok: false, error: vendorErr.message }
   if (!vendor) return { ok: false, error: "Vendor not found" }
   if (vendor.brokerage_id !== auth.brokerageId) return { ok: false, error: "Vendor belongs to another brokerage" }
 
-  const before = (vendor.access_level as string | null) ?? null
-  if (before === accessLevel) return { ok: true, accessLevel, changed: false }
+  // REACH (R2E-06): the roster above is WHO may ask; this is WHAT they may set. The paid level is tenant-wide — the tenant owner
+  // of record or finance with the tenant scope; an office broker only for a vendor their office sponsors and never tenant-wide;
+  // a team lead only their team's vendor; a compliance officer never. Asked before anything is read or written.
+  const reach = await assertVendorAccessLevelReach(svc, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }, { vendorId: input.vendorId, tenantWide: accessLevel === PAID_CONTACT_ACCESS_LEVEL })
+  if (!reach.ok) return { ok: false, error: reach.error }
 
-  // COUNTED (§3): an UPDATE that matches nothing resolves as success.
-  const { data: updated, error: updErr } = await svc
-    .from("vendors")
-    .update({ access_level: accessLevel, updated_at: new Date().toISOString() })
-    .eq("id", input.vendorId)
-    .eq("brokerage_id", auth.brokerageId)
-    .select("id")
-  if (updErr) return { ok: false, error: updErr.message }
-  if ((updated?.length ?? 0) === 0) {
-    return { ok: false, error: "No vendor row matched — the access level was NOT changed. It may belong to another brokerage." }
+  const before = (vendor.access_level as string | null) ?? null
+  if (before === accessLevel) {
+    // An unchanged CLOSED level needs nothing. An unchanged PAID level needs its RECORD: the column may hold a value the
+    // vendor wrote itself (R2E-01), and "already open" must not be said of a door the reader keeps shut. With no record,
+    // this falls through and the brokerage's grant is recorded now.
+    if (accessLevel !== PAID_CONTACT_ACCESS_LEVEL) return { ok: true, accessLevel, changed: false }
+    const held = await readPaidContactAccessEvidence(svc, { vendorId: input.vendorId, brokerageId: auth.brokerageId })
+    if (!held.ok) return { ok: false, error: "The vendor's recorded access could not be read just now — nothing was changed. Please retry." }
+    if (held.evidenced) return { ok: true, accessLevel, changed: false }
   }
 
-  // Opening (or closing) every client record to an outside party is auditable.
+  // LAW 5 — the level is set INSIDE the action ledger, and the ledger row is door 2's evidence: who set it, why, under which
+  // rule, and what it cost (nothing is charged — door 2's billing awaits the owner's price shape). The cycle is the row as read
+  // (before → after @ updated_at): a refused claim does not change the level (fail closed), and a racing identical request
+  // changes it once.
+  type LevelResult = { ok: true; accessLevel: VendorAccessLevel; changed: boolean } | { ok: false; error: string }
+  const level = await withActionLedger<LevelResult>(
+    {
+      brokerageId: auth.brokerageId,
+      action: "vendor.contact_access.set_level",
+      actor: { type: "user", userId: auth.userId },
+      subject: { type: "vendor", id: input.vendorId },
+      reasonCode: "HUMAN_REQUESTED",
+      reasonDetail: input.reason ?? null,
+      cycle: `${before ?? "none"}->${accessLevel}@${(vendor.updated_at as string | null) ?? "never"}`,
+      riskClass: "LEGAL",
+      trustClass: "authorized_human",
+      detail: {
+        vendor_id: input.vendorId,
+        brokerage_id: auth.brokerageId,
+        access_level: accessLevel,
+        before,
+        reason: input.reason ?? null,
+        set_by_user_type: auth.userType,
+        reach: reach.scope,
+        reach_basis: reach.basis,
+        policy: "owner ruling: a vendor reaches a contact only by assignment unless it pays for contact access — door 2 (tenant-wide) is opened only by the tenant owner of record or finance with the tenant scope; an office broker sets access only for a vendor its office sponsors, a team lead only for its team's vendor, a compliance officer never (R2E-06) — through setVendorAccessLevelAction",
+        cost: "none charged — door 2's billing awaits the owner's sign-off on price shape",
+      },
+    },
+    async (): Promise<LevelResult> => {
+      // COUNTED (§3): an UPDATE that matches nothing resolves as success.
+      const { data: updated, error: updErr } = await svc
+        .from("vendors")
+        .update({ access_level: accessLevel, updated_at: new Date().toISOString() })
+        .eq("id", input.vendorId)
+        .eq("brokerage_id", auth.brokerageId)
+        .select("id")
+      if (updErr) return { ok: false, error: updErr.message }
+      if ((updated?.length ?? 0) === 0) {
+        return { ok: false, error: "No vendor row matched — the access level was NOT changed. It may belong to another brokerage." }
+      }
+      return { ok: true, accessLevel, changed: true }
+    },
+    {
+      settle: (r) => r.ok
+        ? { status: "executed", outcome: accessLevel === PAID_CONTACT_ACCESS_LEVEL ? "bench_wide_opened" : "bench_wide_closed", costUsd: null }
+        : { status: "failed", outcome: "not_changed", error: r.error },
+      replay: (claim) => claim.kind === "replay"
+        ? { ok: true, accessLevel, changed: false }
+        : {
+            ok: false,
+            error: claim.kind === "refused"
+              ? `The access level was NOT changed: the grant could not be recorded (${claim.error}).`
+              : claim.kind === "in_flight"
+                ? "The access level was NOT changed: an identical change is already in progress."
+                : "The access level was NOT changed: an earlier identical change has an unknown outcome — check the vendor before retrying.",
+          },
+    },
+  )
+  if (!level.ok) return level
+  // A replayed identical change (a race this request lost) changed nothing here: nothing to echo.
+  if (!level.changed) return { ok: true, accessLevel, changed: false }
+
+  // Opening (or closing) every client record to an outside party is auditable. This echo is the human-readable trail; the
+  // EVIDENCE is the ledger row above (audit_log accepts an insert from any authenticated seat, so it cannot be evidence).
   await sentinelWrite(svc, svc.from("audit_log").insert({
     before:      { access_level: before },
     after:       { brokerage_id: auth.brokerageId, vendor_id: input.vendorId, access_level: accessLevel, reason: input.reason ?? null },
@@ -455,7 +529,15 @@ export async function setVendorAccessLevelAction(
 
   revalidatePath("/dashboard/vendors")
   revalidatePath("/portal/vendor")
-  return { ok: true, accessLevel, changed: true }
+  // An OPEN is checked against what the vendor's reader will ask: if the record did not land (a settle that matched no row,
+  // a ledger not deployed), the door stays shut — say so rather than report it open. A retry records it.
+  if (accessLevel === PAID_CONTACT_ACCESS_LEVEL && level.changed) {
+    const landed = await readPaidContactAccessEvidence(svc, { vendorId: input.vendorId, brokerageId: auth.brokerageId })
+    if (!landed.ok || !landed.evidenced) {
+      return { ok: false, error: "The access level was stored, but its grant record did not land — the vendor's bench-wide access stays CLOSED until it does. Please retry." }
+    }
+  }
+  return { ok: true, accessLevel, changed: level.changed }
 }
 
 // ── READ (vendor side) ───────────────────────────────────────────────────────
@@ -493,7 +575,9 @@ export interface VendorAssignedContactRow {
  * door: the vendor would be told it may read a contact it can never find.
  */
 export async function listVendorAssignedContactsAction(): Promise<
-  | { ok: true; rows: VendorAssignedContactRow[] }
+  /** `notice` is set when the account claims the paid level and no brokerage grant backs it (R2E-01): the rows are then
+   *  the vendor's explicit assignments only, and the notice says so in words. */
+  | { ok: true; rows: VendorAssignedContactRow[]; notice: string | null }
   | { ok: false; error: string }
 > {
   const supabase = await createClient()
@@ -585,7 +669,23 @@ export async function listVendorAssignedContactsAction(): Promise<
   // brokerage-wide door, and reading it as "all contacts everywhere" would be
   // the cross-tenant read CLAUDE.md §4 forbids. Deliberately NO financial or
   // document fields: this door confers PII only (PAID_ACCESS_GRANTED_SCOPES).
-  if (vendorRow.access_level === PAID_CONTACT_ACCESS_LEVEL && vendorRow.brokerage_id) {
+  //
+  // THE COLUMN IS ONLY THE CLAIM (R2E-01): any tenant seat — this vendor's own —
+  // can write vendors.access_level over REST. Door 2 opens on the gated
+  // writer's record (lib/vendor/assignment-access.ts readPaidContactAccessEvidence).
+  // No record: the vendor sees its explicit assignments only, and is told why.
+  // An unreadable record: refuse — never a short list served as the whole answer.
+  let notice: string | null = null
+  const paidClaimed = vendorRow.access_level === PAID_CONTACT_ACCESS_LEVEL && !!vendorRow.brokerage_id
+  const evidence = paidClaimed
+    ? await readPaidContactAccessEvidence(svc, { vendorId, brokerageId: vendorRow.brokerage_id as string })
+    : null
+  if (evidence && !evidence.ok) {
+    console.error("[vendor-contact-access] paid-door evidence read failed:", evidence.error)
+    return { ok: false, error: "Could not verify your contact access — please retry" }
+  }
+  if (evidence && evidence.ok && !evidence.evidenced) notice = evidence.note
+  if (evidence && evidence.ok && evidence.evidenced) {
     const seen = new Set(rows.map((r) => r.contact_id))
     const { data: tenantContacts, error: tenantErr } = await svc
       .from("contacts")
@@ -619,7 +719,7 @@ export async function listVendorAssignedContactsAction(): Promise<
     }
   }
 
-  return { ok: true, rows }
+  return { ok: true, rows, notice }
 }
 
 // ── READ (admin side — for /dashboard/vendors detail panel) ──────────────────

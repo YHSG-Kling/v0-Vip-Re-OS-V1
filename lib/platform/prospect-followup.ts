@@ -109,6 +109,11 @@ export interface ProspectFollowupDeps {
   readiness?: PlatformSendReadiness
   /** Wave 159: the PROVIDER seam handed to dispatchPlatformEmail (default: its own messaging sender). Every gate still runs. */
   send?: import("@/lib/providers/dispatch").PlatformDispatchDeps["send"]
+  /**
+   * 159I (OS-coverage P0): WHO ASKED — handed to every dispatchPlatformEmail below. Required: the sweep refuses to run without it
+   * (its one caller, app/api/cron/platform-prospect-followup/route.ts, passes the registered automation after verifyCronAuth).
+   */
+  initiator?: import("@/lib/providers/dispatch").PlatformSendInitiator
   now?: Date
 }
 
@@ -120,6 +125,8 @@ const hoursBetween = (later: number, earlier: string | null | undefined): number
   earlier && !Number.isNaN(Date.parse(earlier)) ? Math.max(0, Math.round((later - Date.parse(earlier)) / 3_600_000)) : null
 
 export async function runProspectFollowupSweep(svc: any, deps: ProspectFollowupDeps = {}): Promise<ProspectFollowupSummary> {
+  if (!deps.initiator) throw new Error("Not run: the platform follow-up was started without a verified platform initiator, so no platform email may be sent.")
+  const initiator = deps.initiator
   const out: ProspectFollowupSummary = { introsSent: 0, nudgesSent: 0, suppressedSkipped: 0, sendFailures: 0, arbiterWaits: 0, staffHandoffs: 0, heldUntilReady: 0, optedOutSkipped: 0, awaitingOptIn: 0, directMailProposed: 0, footerRefused: 0 }
   const { dispatchPlatformEmail } = await import("@/lib/providers/dispatch")
   const { resolvePlatformSendReadiness, platformOptedOut, platformOutreachChannel, proposePlatformLetters, platformBodyHtml, PLATFORM_SEND_KIND_RULES } = await import("@/lib/platform/platform-marketing-loop")
@@ -259,7 +266,7 @@ export async function runProspectFollowupSweep(svc: any, deps: ProspectFollowupD
 
   /** The send, through the ONE dispatcher's platform scope (the footer re-checked, platform suppression, receipt evidence). */
   const send = (p: ProspectRow, kind: "prospect_intro" | "prospect_nudge", subject: string, body: string, assembled: { html: string; text: string; headers: Record<string, string>; footer: { publisher: string; missing: string[] } }) =>
-    dispatchPlatformEmail({ to: p.email, subject, text: body, kind, prospectId: p.id, systemSource: "platform_prospect_followup", assembled }, { client: svc, readiness, send: deps.send })
+    dispatchPlatformEmail({ to: p.email, subject, text: body, kind, prospectId: p.id, systemSource: "platform_prospect_followup", assembled, initiator }, { client: svc, readiness, send: deps.send })
 
   // ── RUNG 1: INTRO for aged 'new' prospects ─────────────────────────────────
   const introCutoff = new Date(nowMs - INTRO_MIN_AGE_MS).toISOString()

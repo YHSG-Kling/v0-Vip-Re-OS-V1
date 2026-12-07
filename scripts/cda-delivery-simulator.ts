@@ -71,8 +71,10 @@ console.log("\n── a signed CDA stays visible until it is DELIVERED ──")
   check("…and it offers the action", /onOpenDialog\(item\.id, "send_to_title"\)/.test(panel))
   check("the action reaches the real server capability",
     /sendCdaToTitleAction\(\{/.test(panel))
-  check("…with a recipient the reviewer actually typed",
-    /recipientEmail: email/.test(panel) && /setTitleEmail/.test(panel))
+  // RE-POINTED (wave 159, lane 159A2, R2A-01): the typed address is a CONFIRMATION of the deal's record, never the recipient —
+  // the panel still sends what the reviewer typed, and the server (below) sends only to the recorded address.
+  check("…with a confirmation address the reviewer actually typed (the server sends to the deal's recorded address, never this one)",
+    /recipientEmail: email/.test(panel) && /setTitleEmail/.test(panel) && !/recipientName:/.test(panel))
   check("…validated before dispatch, since this is where the money instruction goes",
     /Enter a valid closing-agent email/.test(panel))
   check("a failed send is reported, not swallowed",
@@ -83,8 +85,12 @@ console.log("\n── the server gate behind it is unchanged and still real ─�
 {
   check("sendCdaToTitleAction exists", /export async function sendCdaToTitleAction/.test(portal))
   check("…is tenant-scoped", /cda\.brokerage_id !== auth\.brokerageId/.test(portal))
-  check("…refuses before the broker has signed",
-    /canSendCdaToTitle\(\{ status: cda\.status, brokerSigned: !!cda\.broker_approved_at \}\)/.test(portal))
+  // RE-POINTED (wave 159, lane 159A2, R2A-01 — not weakened): the pure gate is asked with the SESSION's role too, so it refuses
+  // before the broker has signed AND refuses a seat outside the releasing roster; the recipient is the deal's record.
+  check("…refuses before the broker has signed, and refuses a seat outside the releasing roster (the session's role goes to the pure gate)",
+    /canSendCdaToTitle\(\{ status: cda\.status, brokerSigned: !!cda\.broker_approved_at, role: auth\.userType \}\)/.test(portal))
+  check("…sends to the title address RECORDED on the deal, a typed address being only its confirmation (no request address reaches `to`)",
+    /confirmTitleRecipient\(\{ recorded: recordedEmail, supplied: input\?\.recipientEmail \?\? null \}\)/.test(portal) && /to:\s+recordedEmail,/.test(portal) && !/to:\s+input\.recipientEmail/.test(portal))
   check("…records the delivery on the row", /sent_to_title_at:\s+sentNow/.test(portal))
   check("…and completes the milestone on DELIVERY, not on approval",
     /milestone_type\.eq\.cda_delivered/.test(portal))

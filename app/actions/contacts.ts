@@ -243,6 +243,12 @@ export async function createContact(contactData: {
   contact_persona?: string
   notes?: string
   preferred_channel?: string
+  /**
+   * WAVE 159 (lane 159T, R2B-07): a STAFF ATTESTATION, never the person's consent. A seat saying "they agreed" sets no
+   * tcpa_consent, no consent date and no phone/SMS preference — captureContact records it as an attestation note (the one seam,
+   * lib/contact-pipeline/staff-consent-attestation.ts) and the response says so (`consentRecordedAs`). The person's own consent is
+   * captured only at a person-facing door, with the wording they saw.
+   */
   tcpa_consent?: boolean
   source?: string
   source_family?: string
@@ -315,6 +321,7 @@ export async function createContact(contactData: {
       notes:           contactData.notes ?? undefined,
       preferred_channel: contactData.preferred_channel ?? undefined,
       tcpa_consent:    contactData.tcpa_consent ?? false,
+      actor_user_id:   userId,    // R2B-07: who attested, if the box was ticked
       agent_id:        agentId,   // agents.id — FK-correct
       brokerage_id:    brokerageId,
       source_label:    source,   // canonical — see the vocabulary gate above
@@ -352,6 +359,11 @@ export async function createContact(contactData: {
       contact: data,
       isDuplicate: result.isDuplicate ?? false,
       portalInvite: result.portalInvite ?? null,
+      // R2B-07: said in words, so a ticked box never reads as the person's consent.
+      ...(contactData.tcpa_consent === true ? {
+        consentRecordedAs: "staff_attestation" as const,
+        consentNote: "Recorded as your attestation that this person agreed to be contacted — not the person's own consent. Calls and texts still need their consent, given at a form, a call or a text.",
+      } : {}),
     }
   } catch (error: any) {
     return { success: false, error: error.message }

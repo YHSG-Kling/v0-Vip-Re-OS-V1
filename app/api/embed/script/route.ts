@@ -122,6 +122,8 @@ export async function GET(request: NextRequest) {
     "box-shadow:0 12px 48px rgba(0,0,0,0.25);" +
     "background:#fff;display:none;";
   iframe.allow = "microphone; camera";
+  // R2C-03 (wave 159): the iframe page judges this site from the browser's Referer on the iframe load — always send our origin.
+  iframe.referrerPolicy = "origin";
 
   // Pass visitor + origin + full page URL to the iframe via query string.
   // The iframe's server route validates and creates the session row.

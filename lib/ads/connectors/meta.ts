@@ -98,7 +98,7 @@ export const metaConnector: AdConnector = {
     if (advantagePlus) {
       return {
         ok: false,
-        error: `Meta Marketing API v25 refuses Advantage+ ${advantagePlus} campaign creation via the API — this must be built in Meta Ads Manager directly. This is a Meta platform restriction, not a VIP RE OS limitation.`,
+        error: `Meta Marketing API v25 refuses Advantage+ ${advantagePlus} campaign creation via the API — this must be built in Meta Ads Manager directly. This is a Meta platform restriction, not a limitation of this platform.`,
       }
     }
     const acct = `act_${cred.accountId}`
@@ -129,7 +129,7 @@ export const metaConnector: AdConnector = {
         const create = await graph(`act_${args.cred.accountId}/customaudiences`, {
           method: "POST", token: args.cred.accessToken,
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ name: args.audienceName, subtype: "CUSTOM", customer_file_source: "USER_PROVIDED_ONLY", description: "VIP RE OS consented CRM audience" }),
+          body: JSON.stringify({ name: args.audienceName, subtype: "CUSTOM", customer_file_source: "USER_PROVIDED_ONLY", description: "Consented CRM audience" }),
         })
         if (!create.ok || !create.json?.id) return { ok: false, recordsSynced: 0, recordsRejected: args.members.length, error: create.json?.error?.message ?? `create failed (${create.status})` }
         audienceId = String(create.json.id)

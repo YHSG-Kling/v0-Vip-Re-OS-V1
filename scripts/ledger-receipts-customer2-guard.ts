@@ -206,7 +206,8 @@ interface Driver {
 }
 const DRIVERS: Driver[] = [
   { module: "app/actions/seller-cma.ts", label: "resolvePriceTrendAlert", action: "listing.price_trend_alert.resolve", risk: "LOW_RISK_WRITE", subject: X,
-    seed: { price_trend_alerts: [{ id: X, brokerage_id: B, is_resolved: false }] }, call: (m) => m.resolvePriceTrendAlert(X), failCol: { price_trend_alerts: ["is_resolved"] } },
+    // listing_id: price_trend_alerts.listing_id is NOT NULL live, and the door now judges reach over the alert's listing (159D, R2E census).
+    seed: { price_trend_alerts: [{ id: X, brokerage_id: B, listing_id: L, is_resolved: false }] }, call: (m) => m.resolvePriceTrendAlert(X), failCol: { price_trend_alerts: ["is_resolved"] } },
   { module: "app/actions/seller-coaching.ts", label: "dismissCoachingCard", action: "listing.coaching_card.dismiss", risk: "LOW_RISK_WRITE", subject: L,
     seed: { activities: [] }, call: (m) => m.dismissCoachingCard(L), failCol: { activities: ["activity_type"] } },
   { module: "app/actions/listing-health-actions.ts", label: "resolveListingInterventionAction", action: "listing.health_intervention.resolve", risk: "LOW_RISK_WRITE", subject: X,

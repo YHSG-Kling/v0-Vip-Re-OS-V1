@@ -12,6 +12,8 @@ import { Mail, Lock, Loader2, KeyRound } from 'lucide-react'
 import { checkSsoDomainAction } from '@/app/actions/tenant-sso'
 import { loginUser } from '@/app/actions/auth'
 import { MAGIC_LINK_MESSAGE_COPY, toMagicLinkMessage, ACTIVATION_COPY } from '@/app/types/auth'
+// WAVE 159 (159I, owner OC-27): the product's ONE configurable name (its neutral default here — a client page), never a retired one.
+import { DEFAULT_PRODUCT_BRAND } from '@/lib/platform/product-brand'
 
 function LoginContent() {
   const [email, setEmail] = useState('')
@@ -226,7 +228,7 @@ function LoginContent() {
     return (
       <Card className="w-full max-w-md">
         <CardHeader className="text-center">
-          <CardTitle className="text-2xl font-bold text-gray-900">VIP Agents AI</CardTitle>
+          <CardTitle className="text-2xl font-bold text-gray-900">{DEFAULT_PRODUCT_BRAND.name}</CardTitle>
           <CardDescription className="text-gray-600">
             Real Estate Operating System
           </CardDescription>
@@ -243,7 +245,7 @@ function LoginContent() {
   return (
     <Card className="w-full max-w-md">
       <CardHeader className="text-center">
-        <CardTitle className="text-2xl font-bold text-gray-900">VIP Agents AI</CardTitle>
+        <CardTitle className="text-2xl font-bold text-gray-900">{DEFAULT_PRODUCT_BRAND.name}</CardTitle>
         <CardDescription className="text-gray-600">
           Real Estate Operating System
         </CardDescription>
@@ -397,7 +399,7 @@ export default function LoginPage() {
       <Suspense fallback={
         <Card className="w-full max-w-md">
           <CardHeader className="text-center">
-            <CardTitle className="text-2xl font-bold text-gray-900">VIP Agents AI</CardTitle>
+            <CardTitle className="text-2xl font-bold text-gray-900">{DEFAULT_PRODUCT_BRAND.name}</CardTitle>
             <CardDescription className="text-gray-600">Loading...</CardDescription>
           </CardHeader>
         </Card>

@@ -1058,7 +1058,10 @@ export async function markAgreementSigned(params: {
   const responsible = await resolveResponsibleOfficeBrokerage(officeServiceClient(), brokerageId, { agentId: scope.listingAgentId })
   if (!responsible.ok) return { success: false, error: responsible.error }
 
-  const agreementRow: Record<string, unknown> = {
+  // THE INSERT'S COLUMNS ARE WRITTEN HERE, AT THE CALL SITE (lane 159A1, after test:writerless-arrivals went blind): this was a
+  // `Record<string, unknown>` row spread into the insert — a mass-assignment shape whose keys no reader of the call site can see.
+  // Every column is named below; the two m1365 columns ride ONE conditional literal, named only when the office is recorded.
+  const insertAgreement = (withOffice: boolean) => supabase.from("listing_agreements").insert({
       listing_id:                  listingId,
       brokerage_id:                brokerageId,
       // THE SELLER, STAMPED ON THE AGREEMENT. This is the only insert of
@@ -1116,16 +1119,14 @@ export async function markAgreementSigned(params: {
       // Reached only after the gate above passed, so this now records a check
       // that actually ran instead of asserting one that never did.
       compliance_passed:           true,
-  }
-  let { data: agreement, error: agreementError } = await supabase.from("listing_agreements")
-    .insert({ ...agreementRow, location_id: responsible.office.locationId, responsible_brokerage: responsibleBrokerageRecord(responsible.office) })
-    .select("id")
-    .single()
+      ...(withOffice ? { location_id: responsible.office.locationId, responsible_brokerage: responsibleBrokerageRecord(responsible.office) } : {}),
+  }).select("id").single()
+  let { data: agreement, error: agreementError } = await insertAgreement(true)
   if (agreementError && responsibleBrokerageColumnsAbsent(agreementError)) {
     if (responsible.office.basis === "agent_office") {
       return { success: false, error: "This brokerage has more than one office, and the listing agreement record cannot yet name the office responsible for it — the owner's database update for agreement offices must be applied first. Nothing was recorded." }
     }
-    ;({ data: agreement, error: agreementError } = await supabase.from("listing_agreements").insert(agreementRow).select("id").single())
+    ;({ data: agreement, error: agreementError } = await insertAgreement(false))
   }
 
   if (agreementError) {

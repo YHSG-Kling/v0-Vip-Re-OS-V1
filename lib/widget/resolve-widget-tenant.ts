@@ -45,7 +45,9 @@
  */
 
 import "server-only"
+import { createHmac, timingSafeEqual } from "node:crypto"
 import type { NextRequest } from "next/server"
+import { derivedSigningKeys } from "@/lib/security/secret-crypto"
 import type { createServiceClient } from "@/lib/supabase/service"
 
 export interface WidgetTenant {
@@ -165,16 +167,122 @@ export function widgetCallOriginAllowed(req: NextRequest): boolean {
     return false // an unparseable Origin is not one of ours
   }
 
-  // Hosts compared, not full origins: http vs https differs between local dev,
-  // preview and production and says nothing about who is calling.
-  const allowedHosts = new Set<string>()
+  const allowedHosts = ownAppHosts(req.headers)
+  return allowedHosts.size === 0 || allowedHosts.has(originHost)
+}
+
+type HeaderReader = { get(name: string): string | null }
+
+/**
+ * THIS APP'S OWN HOSTS: the configured app/site URLs plus the deployment answering this request (preview URLs work without
+ * config). Hosts compared, not full origins: http vs https differs between local dev, preview and production and says nothing
+ * about who is calling. One reader for widgetCallOriginAllowed and the embed origin rule below.
+ */
+function ownAppHosts(h: HeaderReader): Set<string> {
+  const hosts = new Set<string>()
   for (const raw of [process.env.NEXT_PUBLIC_APP_URL, process.env.NEXT_PUBLIC_SITE_URL]) {
     if (!raw) continue
-    try { allowedHosts.add(new URL(raw).host) } catch { /* malformed env — ignore */ }
+    try { hosts.add(new URL(raw).host) } catch { /* malformed env — ignore */ }
   }
-  // The deployment answering this request, so preview URLs work without config.
-  const self = req.headers.get("x-forwarded-host") ?? req.headers.get("host")
-  if (self) allowedHosts.add(self)
+  const self = h.get("x-forwarded-host") ?? h.get("host")
+  if (self) hosts.add(self)
+  return hosts
+}
 
-  return allowedHosts.size === 0 || allowedHosts.has(originHost)
+// ─────────────────────────────────────────────────────────────────────────────
+// THE EMBED'S ORIGIN, JUDGED FROM WHAT THE BROWSER SAYS (wave 159, lane 159F4 — R2C-03).
+//
+// /api/embed/session checked `widget.allowed_domains` against `body.origin` — a value the caller types — and an omitted
+// origin skipped the check. An anonymous script minted paid live-avatar sessions for any widget and got back the live
+// session id that drives the agent's cloned voice.
+//
+// The session POST cannot carry the visitor's page origin in a header: it comes from OUR iframe (/embed/[publicId]), so its
+// Origin is this app. The header that does name the embedding page is the `Referer` the browser sets on the IFRAME'S OWN
+// NAVIGATION (the loader sets referrerPolicy "origin" on the iframe, so it is always the parent's origin). So:
+//   1. app/embed/[publicId]/page.tsx reads that Referer (embedParentFromHeaders), refuses to render for a widget with
+//      allowed domains when the parent is absent or not listed, and seals what it judged into a short-lived ticket signed
+//      with a derived server key (signEmbedOriginTicket — lib/security/secret-crypto.ts derivedSigningKeys, the same
+//      primitive the unsubscribe link uses). No key configured → no ticket → no live session (fail closed).
+//   2. /api/embed/session verifies the ticket (verifyEmbedOriginTicket) for THIS publicId and decides with
+//      decideEmbedLiveOrigin. The body's `origin` is never consulted for authorization.
+// The tenant's OWN site (the parent is this app's host — /site, /team, /p and a vanity host serving them) is always admitted.
+// A widget with NO allowed domains mints no paid live session on anyone else's page: OWNER-HELD (lane 159F4 report) whether
+// such a widget may run its live avatar on any site; refused meanwhile, the text chat still answers.
+// HONEST LIMIT: a non-browser caller can forge a Referer as easily as a body field. What stops a script is the per-IP and
+// per-widget throttles and the per-widget hourly mint bound in the session route, inside the tenant's live-avatar cap.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const EMBED_ORIGIN_TICKET_LABEL = "embed-origin-ticket:v1"
+/** How long an iframe load may wait before its first live-session mint (a visitor opening the bubble later reloads). */
+export const EMBED_ORIGIN_TICKET_TTL_MS = 4 * 60 * 60 * 1000
+
+export interface EmbedOriginTicket {
+  publicId: string
+  /** The embedding page's origin, from the browser's Referer on the iframe navigation (null when the browser sent none). */
+  parentOrigin: string | null
+  /** The parent is this app's own host (the tenant's site on the platform). */
+  ownSite: boolean
+  expiresAtMs: number
+}
+
+/** The embedding page's origin as the browser stated it on the iframe navigation (Referer), and whether it is our own host. */
+export function embedParentFromHeaders(h: HeaderReader): { parentOrigin: string | null; ownSite: boolean } {
+  const ref = h.get("referer")
+  if (!ref) return { parentOrigin: null, ownSite: false }
+  let u: URL
+  try { u = new URL(ref) } catch { return { parentOrigin: null, ownSite: false } }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return { parentOrigin: null, ownSite: false }
+  return { parentOrigin: `${u.protocol}//${u.host}`, ownSite: ownAppHosts(h).has(u.host) }
+}
+
+function ticketSignature(key: Buffer, payload: string): string {
+  return createHmac("sha256", key).update(payload).digest().subarray(0, 18).toString("base64url")
+}
+
+/** The sealed ticket, or null when no signing key is configured (the session route then refuses: fail closed). */
+export function signEmbedOriginTicket(t: EmbedOriginTicket): string | null {
+  const [key] = derivedSigningKeys(EMBED_ORIGIN_TICKET_LABEL)
+  if (!key || !t.publicId) return null
+  const payload = Buffer.from(JSON.stringify({ v: 1, p: t.publicId, o: t.parentOrigin, s: t.ownSite ? 1 : 0, e: t.expiresAtMs })).toString("base64url")
+  return `${payload}.${ticketSignature(key, payload)}`
+}
+
+/** A ticket this server sealed, for THIS publicId, not yet expired — or null. Constant-time; the previous key still verifies. */
+export function verifyEmbedOriginTicket(token: string | null | undefined, publicId: string, nowMs: number = Date.now()): EmbedOriginTicket | null {
+  if (!token || typeof token !== "string") return null
+  const dot = token.lastIndexOf(".")
+  if (dot <= 0) return null
+  const payload = token.slice(0, dot)
+  const sig = Buffer.from(token.slice(dot + 1), "utf8")
+  const signedByUs = derivedSigningKeys(EMBED_ORIGIN_TICKET_LABEL).some((key) => {
+    const expected = Buffer.from(ticketSignature(key, payload), "utf8")
+    return expected.length === sig.length && timingSafeEqual(expected, sig)
+  })
+  if (!signedByUs) return null
+  let claim: { v?: number; p?: string; o?: string | null; s?: number; e?: number }
+  try { claim = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) } catch { return null }
+  if (claim.v !== 1 || claim.p !== publicId || typeof claim.e !== "number" || claim.e < nowMs) return null
+  return { publicId, parentOrigin: typeof claim.o === "string" ? claim.o : null, ownSite: claim.s === 1, expiresAtMs: claim.e }
+}
+
+export type EmbedLiveOriginVerdict =
+  | { ok: true; origin: string | null }
+  | { ok: false; reason: "no_ticket" | "no_allowed_domains" | "origin_not_allowed"; error: string }
+
+/** May this iframe load mint a paid live session for this widget? The tenant's own site, or a listed parent; nothing else. */
+export function decideEmbedLiveOrigin(allowedDomains: readonly string[], ticket: EmbedOriginTicket | null): EmbedLiveOriginVerdict {
+  if (!ticket) {
+    return { ok: false, reason: "no_ticket", error: "This chat could not confirm which website it is on. Reload the page and try again." }
+  }
+  if (ticket.ownSite) return { ok: true, origin: ticket.parentOrigin }
+  if (allowedDomains.length === 0) {
+    return {
+      ok: false, reason: "no_allowed_domains",
+      error: "This chat has no approved websites yet, so it cannot start a live video conversation here. The account's administrator can add this website in Settings → Website Embeds.",
+    }
+  }
+  if (!ticket.parentOrigin || !allowedDomains.includes(ticket.parentOrigin)) {
+    return { ok: false, reason: "origin_not_allowed", error: "This website is not approved for this chat. The account's administrator can approve it in Settings → Website Embeds." }
+  }
+  return { ok: true, origin: ticket.parentOrigin }
 }
