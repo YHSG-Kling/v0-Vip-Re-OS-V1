@@ -43,7 +43,9 @@ type Db = { from: (t: string) => any; storage?: any }
 
 // The pre-listing meeting kit's pieces (wave 157, lane 157M.2 — lib/listing-presentation/meeting-kit.ts MEETING_KIT_KIND) are
 // stored in this same registry under their own document types; each is private_client.
-export const ARTIFACT_KINDS = ["book_edition", "presentation_deck", "seller_cma_report", "seller_net_sheet", "listing_marketing_plan", "listing_intake_packet", "leave_behind_booklet", "meeting_print_pack"] as const
+// WAVE 159 (159D, OC-30): the seller's seven printed box-kit pieces are ONE kind (the piece is on detail.piece) and the buyer
+// consultation's printable pack is its own kind — both private client material, produced through this same door.
+export const ARTIFACT_KINDS = ["book_edition", "presentation_deck", "seller_cma_report", "seller_net_sheet", "listing_marketing_plan", "listing_intake_packet", "leave_behind_booklet", "meeting_print_pack", "seller_box_kit_piece", "buyer_consultation_pack"] as const
 export type ArtifactKind = (typeof ARTIFACT_KINDS)[number]
 export const ARTIFACT_PRIVACY_CLASSES = ["public_marketing", "private_client"] as const
 export type ArtifactPrivacyClass = (typeof ARTIFACT_PRIVACY_CLASSES)[number]
@@ -133,6 +135,9 @@ export const ARTIFACT_GRANT_KIND: Record<ArtifactKind, "book" | "presentation" |
   book_edition: "book", presentation_deck: "presentation",
   // The meeting kit's pieces (lane 157M.2) — one grant kind for the kit; the kit's slide deck stays `presentation`.
   seller_cma_report: "meeting_kit", seller_net_sheet: "meeting_kit", listing_marketing_plan: "meeting_kit", listing_intake_packet: "meeting_kit", leave_behind_booklet: "meeting_kit", meeting_print_pack: "meeting_kit",
+  // WAVE 159 (159D): the box kit's pieces are the seller's private pre-listing material (the kit's grant); the buyer's pack is a
+  // presentation for the buyer.
+  seller_box_kit_piece: "meeting_kit", buyer_consultation_pack: "presentation",
 }
 
 /**
@@ -208,7 +213,7 @@ export interface ProduceArtifactArgs {
    * checkpoint), not by a person: the record's preparer reads `manager:<key>` and the ledger row's actor is that manager, so no
    * person is named who did not act. `preparedBy` is ignored when this is set. Approval stays a person's (the principal's).
    */
-  preparedByManager?: "listing_concierge" | null
+  preparedByManager?: "listing_concierge" | "shopping_agent" | null
   render: () => Promise<RenderedArtifactPdf>
 }
 
@@ -360,7 +365,7 @@ async function writeRecord(svc: Db, brokerageId: string, row: Record<string, any
 async function preparerStillAuthorized(svc: Db, brokerageId: string, rec: ArtifactRecord, row: Record<string, any>, authorize: ArtifactAuthorizer): Promise<{ ok: true } | { ok: false; reason: string }> {
   if (rec.prepared_by === rec.principal_user_id) return { ok: true }
   // A registered manager's autonomous preparation carries no grant to lose; the principal's own approval covers it.
-  if (/^manager:listing_concierge$/.test(rec.prepared_by)) return { ok: true }
+  if (/^manager:(listing_concierge|shopping_agent)$/.test(rec.prepared_by)) return { ok: true }
   const { data, error } = await svc.from("users").select("user_type").eq("id", rec.prepared_by).eq("brokerage_id", brokerageId).maybeSingle()
   if (error) return { ok: false, reason: "the preparer's seat could not be read" }
   if (!data) return { ok: false, reason: "the person who prepared it is no longer in this workspace" }

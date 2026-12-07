@@ -1086,6 +1086,313 @@ export async function renderPresentationPdf(input: PresentationArtifactInput, op
   }, { name: input.pageSize, width: W, height: H }, toc, credits)
 }
 
+// ═══ THE PRINT PIECES (wave 159, lane 159D — OC-30: the seller's box kit) ═══════════════════════════════════════════════════
+//
+// The owner's box kit is seven printed pieces — a letter-size presentation and questionnaire, a half-letter booklet, a tri-fold
+// brochure, a box lid, a postcard and a yard sign. None of them is a slide or a book, so this is the THIRD entry point of the same
+// engine (same embedded face, same vector QR, same footer rule that never cuts a licence), not a second renderer.
+//
+// THE HIERARCHY the owner's reference pages use (ref-pre-listing-presentation.pdf, ref-seller-discovery.pdf, ref-home-description-
+// booklet.pdf, ref-box-lid-…pdf, trifold-reference.webp — ONE subscriber's brand, never copied): a cover with the brand's mark,
+// the title, a subtitle in the accent colour and a band naming the agent; then one idea per page — a small capitalised SECTION
+// label, a heading, a one-line subheading, and three to six cards with a coloured rule at their left; a footer with the imprint and
+// the page number. Every colour, the logo, every name, number and line of text is an INPUT (the tenant's brand kit and the
+// seller's own facts) — this module holds no tenant's words, colours or pictures.
+//
+// PURE like the rest of the file: no database, no network, no clock. A panel or face whose content does not fit is REFUSED with
+// the reason — a printed piece never loses a line silently.
+
+export const PRINT_PIECE_SIZES = {
+  letter: { width: 612, height: 792, label: "US Letter 8.5×11 in" },
+  half_letter: { width: 396, height: 612, label: "Half-letter booklet 5.5×8.5 in" },
+  trifold_letter: { width: 792, height: 612, label: "Tri-fold brochure on US Letter landscape (three panels a side)" },
+  box_lid_12x9: { width: 864, height: 648, label: "Box lid 12×9 in" },
+  postcard_6x9: { width: 648, height: 432, label: "Postcard 6×9 in" },
+  sign_24x18: { width: 1728, height: 1296, label: "Yard sign 24×18 in" },
+} as const
+export type PrintPieceSize = keyof typeof PRINT_PIECE_SIZES
+export function isPrintPieceSize(v: unknown): v is PrintPieceSize { return typeof v === "string" && Object.prototype.hasOwnProperty.call(PRINT_PIECE_SIZES, v) }
+
+/** One block of a print page. `fields` with a null value prints a write-in line labelled "to confirm together" — never a made-up answer. */
+export type PrintBlock =
+  | { kind: "cards"; items: Array<{ title: string; text: string }> }
+  | { kind: "fields"; items: Array<{ label: string; value: string | null }> }
+  | { kind: "facts"; items: Array<{ label: string; value: string }> }
+  | { kind: "paragraphs"; items: string[] }
+  | { kind: "table"; header: string[]; rows: string[][]; note?: string | null }
+  | { kind: "checklist"; items: string[] }
+  /** sideInches: the printed size the code was minted for (qr-contract qrPlacementFit) — drawn at that size, never smaller. */
+  | { kind: "qr"; scanUrl: string; caption: string; sideInches?: number | null }
+
+export interface PrintPiecePage {
+  eyebrow?: string | null; heading: string; subheading?: string | null; blocks: PrintBlock[]
+  /** Panels and faces: print the brand's own mark (its logo, else the brokerage name) above the heading. */
+  mark?: boolean
+}
+
+export interface PrintPieceInput {
+  title: string
+  brand: ClientPdfBrand
+  size: PrintPieceSize
+  /** pages: a cover + flowing pages (presentation, questionnaire, booklet) · panels: three panels a side (tri-fold) · faces: one
+   *  face per page, nothing flows (lid, postcard, sign). */
+  layout: "pages" | "panels" | "faces"
+  cover?: { title: string; subtitle?: string | null; preparedFor?: string | null; address?: string | null; band?: string | null } | null
+  pages: PrintPiecePage[]
+  disclaimers: string[]
+  /** A label carried on every page, top right (e.g. "PREVIEW — NOT YET LISTED"). */
+  banner?: string | null
+  createdAt?: Date | null
+}
+
+type PrintUnit = { h: number; draw: (p: PDFPage, x: number, top: number) => void }
+
+async function embedLogo(doc: PDFDocument, bytes: Uint8Array | null | undefined) {
+  if (!bytes?.length) return null
+  try { return bytes[0] === 0x89 && bytes[1] === 0x50 ? await doc.embedPng(bytes) : await doc.embedJpg(bytes) } catch { return null }
+}
+
+/**
+ * renderPrintPiecePdf — one printed box-kit piece. Throws ArtifactRenderRefused for an unknown size, an empty piece, or a panel /
+ * face whose content does not fit (the caller shortens it; nothing is cut here).
+ * @returns bytes, pageCount, sha256, byteSize, toc (each page heading and its page), fontsEmbedded
+ */
+export async function renderPrintPiecePdf(input: PrintPieceInput, opts: { font?: Uint8Array | null } = {}): Promise<RenderedArtifactPdf> {
+  if (!isPrintPieceSize(input.size)) throw new ArtifactRenderRefused(`Unknown print size '${String(input.size)}'.`)
+  if (!input.pages.length) throw new ArtifactRenderRefused("A printed piece needs at least one page of content.")
+  const { width: W, height: H } = PRINT_PIECE_SIZES[input.size]
+  const doc = await PDFDocument.create({ updateMetadata: false })
+  const k = await makeKit(doc, input.brand.primaryColor, opts.font)
+  const second = input.brand.accentColor ? hexToRgb(input.brand.accentColor) : k.accent
+  const logo = await embedLogo(doc, input.brand.logo)
+  const pages: PDFPage[] = []
+  const toc: Array<{ title: string; page: number }> = []
+  const s = input.layout === "faces" ? W / 648 : input.layout === "panels" ? 0.86 : W < 500 ? 0.86 : 1
+
+  // ── units: every block becomes measured, drawable units (a page may break BETWEEN units, never inside one) ──
+  const unitsOf = (b: PrintBlock, cw: number): PrintUnit[] => {
+    const out: PrintUnit[] = []
+    const lines = (t: string, size: number, w: number) => wrap(k, t, size, w)
+    switch (b.kind) {
+      case "cards":
+        for (const it of b.items) {
+          const tl = lines(it.title, 11 * s, cw - 14 * s), bl = lines(it.text, 9.5 * s, cw - 14 * s)
+          const h = tl.length * 13.5 * s + bl.length * 12.5 * s + 16 * s
+          out.push({ h, draw: (p, x, top) => {
+            p.drawRectangle({ x, y: top - h + 12 * s, width: 2.6 * s, height: h - 12 * s, color: second })
+            let y = top - 11 * s
+            for (const ln of tl) { text(k, p, ln, x + 12 * s, y, 11 * s, { bold: true, color: k.accent }); y -= 13.5 * s }
+            for (const ln of bl) { text(k, p, ln, x + 12 * s, y, 9.5 * s); y -= 12.5 * s }
+          } })
+        }
+        break
+      case "fields":
+        for (const it of b.items) {
+          const vl = it.value ? lines(it.value, 10 * s, cw - 4 * s) : []
+          const h = 13 * s + Math.max(1, vl.length) * 13 * s + 12 * s
+          out.push({ h, draw: (p, x, top) => {
+            text(k, p, it.label, x, top - 10 * s, 9.5 * s, { bold: true, color: k.accent })
+            let y = top - 25 * s
+            if (vl.length) for (const ln of vl) { text(k, p, ln, x + 2 * s, y, 10 * s); y -= 13 * s }
+            else {
+              p.drawRectangle({ x, y: y - 3 * s, width: cw * 0.8, height: 0.6, color: MUTE })
+              text(k, p, "To confirm together", x + cw * 0.8 - widthOf(k, "To confirm together", 7.5 * s), y + 2 * s, 7.5 * s, { color: MUTE })
+            }
+          } })
+        }
+        break
+      case "facts":
+        for (const it of b.items) {
+          const lw = cw * 0.38, vl = lines(it.value, 10 * s, cw - lw - 6 * s), ll = lines(it.label, 9.5 * s, lw - 6 * s)
+          const h = Math.max(vl.length * 13 * s, ll.length * 12.5 * s) + 12 * s
+          out.push({ h, draw: (p, x, top) => {
+            let y = top - 11 * s
+            for (const ln of ll) { text(k, p, ln, x, y, 9.5 * s, { bold: true, color: k.accent }); y -= 12.5 * s }
+            y = top - 11 * s
+            for (const ln of vl) { text(k, p, ln, x + lw, y, 10 * s); y -= 13 * s }
+            p.drawRectangle({ x, y: top - h + 2 * s, width: cw, height: 0.7, color: second })
+          } })
+        }
+        break
+      case "paragraphs":
+        for (const t of b.items) {
+          const pl = lines(t, 10.5 * s, cw)
+          const h = pl.length * 14.5 * s + 6 * s
+          out.push({ h, draw: (p, x, top) => { let y = top - 11 * s; for (const ln of pl) { text(k, p, ln, x, y, 10.5 * s); y -= 14.5 * s } } })
+        }
+        break
+      case "checklist":
+        for (const t of b.items) {
+          const pl = lines(t, 10 * s, cw - 16 * s)
+          const h = pl.length * 13.5 * s + 7 * s
+          out.push({ h, draw: (p, x, top) => {
+            p.drawRectangle({ x, y: top - 12 * s, width: 8 * s, height: 8 * s, borderColor: k.accent, borderWidth: 0.8, color: WHITE })
+            let y = top - 11 * s
+            for (const ln of pl) { text(k, p, ln, x + 16 * s, y, 10 * s); y -= 13.5 * s }
+          } })
+        }
+        break
+      case "table": {
+        const n = Math.max(1, b.header.length)
+        const first = n === 1 ? cw : cw * 0.42
+        const rest = n === 1 ? 0 : (cw - first) / (n - 1)
+        const colX = (i: number) => (i === 0 ? 0 : first + (i - 1) * rest)
+        const colW = (i: number) => (i === 0 ? first : rest) - 6 * s
+        const row = (cells: string[], bold: boolean): PrintUnit => ({ h: 16 * s, draw: (p, x, top) => {
+          cells.slice(0, n).forEach((c, i) => text(k, p, fit(k, c, 9 * s, colW(i)), x + colX(i), top - 11 * s, 9 * s, { bold, color: bold ? k.accent : INK }))
+          p.drawRectangle({ x, y: top - 15 * s, width: cw, height: 0.5, color: bold ? second : FAINT })
+        } })
+        out.push(row(b.header, true))
+        for (const r of b.rows) out.push(row(r, false))
+        if (b.note) { const nl = lines(b.note, 8 * s, cw); out.push({ h: nl.length * 10.5 * s + 6 * s, draw: (p, x, top) => { let y = top - 10 * s; for (const ln of nl) { text(k, p, ln, x, y, 8 * s, { color: MUTE }); y -= 10.5 * s } } }) }
+        break
+      }
+      case "qr": {
+        const side = b.sideInches ? b.sideInches * 72 : Math.min(cw * 0.42, 1.3 * 72 * s)
+        if (side > cw) throw new ArtifactRenderRefused(`The QR code was minted for ${b.sideInches} in and does not fit this column — it is never printed smaller than minted.`)
+        const beside = cw - side - 12 * s >= 110 * s
+        const cl = lines(b.caption, 10 * s, beside ? cw - side - 12 * s : cw)
+        const h = (beside ? Math.max(side, cl.length * 13.5 * s) : side + 8 * s + cl.length * 13.5 * s) + 8 * s
+        out.push({ h, draw: (p, x, top) => {
+          drawQr(k, p, b.scanUrl, x, top - side, side)
+          let y = beside ? top - 14 * s : top - side - 18 * s
+          const cx = beside ? x + side + 12 * s : x
+          for (const ln of cl) { text(k, p, ln, cx, y, 10 * s, { bold: true }); y -= 13.5 * s }
+        } })
+        break
+      }
+    }
+    return out
+  }
+
+  const headOf = (pg: PrintPiecePage, cw: number, big: boolean): PrintUnit => {
+    const hs = (big ? 30 : input.layout === "panels" ? 17 : 22) * s
+    const hl = wrap(k, pg.heading, hs, cw)
+    const sl = pg.subheading ? wrap(k, pg.subheading, (big ? 14 : 10.5) * s, cw) : []
+    const eb = pg.eyebrow ? printableText(pg.eyebrow).toUpperCase() : ""
+    const h = (eb ? 16 * s : 0) + hl.length * hs * 1.18 + sl.length * (big ? 18 : 14) * s + 16 * s
+    return { h, draw: (p, x, top) => {
+      let y = top
+      if (eb) { p.drawRectangle({ x, y: y - 3 * s, width: 26 * s, height: 2.2 * s, color: second }); text(k, p, eb, x, y - 13 * s, 8 * s, { bold: true, color: k.accent }); y -= 16 * s }
+      for (const ln of hl) { y -= hs; text(k, p, ln, x, y + hs * 0.18, hs, { color: k.accent }); y -= hs * 0.18 }
+      for (const ln of sl) { y -= (big ? 18 : 14) * s; text(k, p, ln, x, y + 3 * s, (big ? 14 : 10.5) * s, { color: second }) }
+    } }
+  }
+
+  const bannerOn = (p: PDFPage, x: number, top: number, right: number) => {
+    if (!input.banner) return
+    const t = printableText(input.banner).toUpperCase(), sz = 8 * s, w = widthOf(k, t, sz) + 12 * s
+    p.drawRectangle({ x: right - w, y: top - 14 * s, width: w, height: 14 * s, color: second })
+    text(k, p, t, right - w + 6 * s, top - 10 * s, sz, { bold: true, color: WHITE })
+    void x
+  }
+  const ehoWanted = input.brand.showEhoMark !== false && !input.disclaimers.some((d) => norm(d).startsWith("equal housing opportunity"))
+  const disclaimers = [...input.disclaimers, ...(ehoWanted ? ["Equal Housing Opportunity."] : [])]
+
+  if (input.layout === "pages") {
+    const MX = W < 500 ? 34 : 54, TOP = H - (W < 500 ? 40 : 50), FOOT = W < 500 ? 46 : 54, CW = W - MX * 2
+    if (input.cover) {
+      const c = input.cover
+      const p = doc.addPage([W, H]); pages.push(p); toc.push({ title: printableText(c.title), page: 1 })
+      let y = H - 44 * s
+      if (logo) { const lh = 54 * s, lw = Math.min(CW * 0.6, (logo.width / logo.height) * lh); p.drawImage(logo, { x: (W - lw) / 2, y: y - lh, width: lw, height: lh }); y -= lh + 22 * s }
+      else { const bn = fit(k, input.brand.brokerageName, 13 * s, CW); text(k, p, bn, (W - widthOf(k, bn, 13 * s)) / 2, y - 13 * s, 13 * s, { bold: true, color: k.accent }); y -= 40 * s }
+      const ts = 30 * s, tl = wrap(k, c.title, ts, CW)
+      for (const ln of tl) { y -= ts * 1.15; text(k, p, ln, MX, y, ts, { color: k.accent }) }
+      p.drawRectangle({ x: MX, y: y - 14 * s, width: 60 * s, height: 2.4 * s, color: second }); y -= 30 * s
+      for (const ln of c.subtitle ? wrap(k, c.subtitle, 13 * s, CW) : []) { text(k, p, ln, MX, y, 13 * s, { color: second }); y -= 17 * s }
+      y -= 16 * s
+      for (const [label, v] of [["Prepared for", c.preparedFor], ["Property", c.address]] as const) {
+        if (!v) continue
+        text(k, p, label.toUpperCase(), MX, y, 8 * s, { bold: true, color: MUTE }); y -= 15 * s
+        for (const ln of wrap(k, v, 13 * s, CW)) { text(k, p, ln, MX, y, 13 * s); y -= 17 * s }
+        y -= 8 * s
+      }
+      const bandH = 70 * s
+      p.drawRectangle({ x: 0, y: 0, width: W, height: bandH, color: k.accent })
+      p.drawRectangle({ x: 0, y: bandH, width: W, height: 3 * s, color: second })
+      const bl = nameLines(k, [c.band ?? [input.brand.agentName, input.brand.tagline].filter(Boolean).join("  |  ")], 11 * s, CW)
+      bl.slice(0, 3).forEach((ln, i) => text(k, p, ln, MX, bandH - 28 * s - i * 14 * s, 11 * s, { color: WHITE }))
+      bannerOn(p, MX, H - 14 * s, W - MX)
+    }
+    const newPage = (pg: PrintPiecePage, cont: boolean): { p: PDFPage; y: number } => {
+      const p = doc.addPage([W, H]); pages.push(p)
+      p.drawRectangle({ x: 0, y: H - 6 * s, width: W, height: 6 * s, color: k.accent })
+      bannerOn(p, MX, H - 12 * s, W - MX)
+      const head = headOf(cont ? { ...pg, heading: `${pg.heading} (continued)`, subheading: null } : pg, CW, false)
+      head.draw(p, MX, TOP)
+      return { p, y: TOP - head.h }
+    }
+    let st: { p: PDFPage; y: number } | null = null
+    for (const pg of input.pages) {
+      st = newPage(pg, false)
+      toc.push({ title: printableText(pg.heading), page: pages.length })
+      for (const b of pg.blocks) for (const u of unitsOf(b, CW)) {
+        if (u.h > TOP - FOOT - 60 * s) throw new ArtifactRenderRefused(`"${pg.heading}": one item is taller than a page — shorten it.`)
+        if (st.y - u.h < FOOT + 12) st = newPage(pg, true)
+        u.draw(st.p, MX, st.y); st.y -= u.h
+      }
+    }
+    if (disclaimers.length && st) {
+      const dl = disclaimers.flatMap((d) => wrap(k, d, 8 * s, CW))
+      const need = dl.length * 10.5 * s + 22 * s
+      // Under the last page's content when it fits, else on a page of its own — never dropped.
+      let p = st.p, y = st.y - 10 * s
+      if (y - need < FOOT + 12) { p = doc.addPage([W, H]); pages.push(p); y = TOP }
+      text(k, p, "Notes and disclosures", MX, y - 9 * s, 8.5 * s, { bold: true, color: MUTE }); y -= 22 * s
+      for (const ln of dl) { text(k, p, ln, MX, y, 8 * s, { color: MUTE }); y -= 10.5 * s }
+    }
+    pages.forEach((p, i) => {
+      if (input.cover && i === 0) return
+      const right = `${i + 1} / ${pages.length}`, rw = widthOf(k, right, 8 * s)
+      p.drawRectangle({ x: MX, y: FOOT - 10, width: CW, height: 0.6, color: second })
+      const fl = footerLines(k, input.brand, 7.5 * s, CW - rw - 14)
+      fl.forEach((ln, j) => text(k, p, ln, MX, FOOT - 22 - j * 10, 7.5 * s, { color: MUTE }))
+      text(k, p, right, MX + CW - rw, FOOT - 22, 8 * s, { color: MUTE })
+    })
+  } else {
+    // panels (three a side) and faces (one a page): nothing flows — a panel/face that does not fit is refused.
+    const per = input.layout === "panels" ? 3 : 1
+    const pw = W / per, M = input.layout === "panels" ? 20 : Math.round(W * 0.06), CW = pw - M * 2
+    const bandH = (input.layout === "panels" ? 22 : 34) * s
+    const fl = footerLines(k, input.brand, (input.layout === "panels" ? 7 : 8.5) * s, W - M * 2)
+    const dl = disclaimers.flatMap((d) => wrap(k, d, 7 * s, CW))
+    input.pages.forEach((pg, idx) => {
+      if (idx % per === 0) {
+        const p = doc.addPage([W, H]); pages.push(p)
+        p.drawRectangle({ x: 0, y: 0, width: W, height: bandH + fl.length * 9 * s, color: k.accent })
+        p.drawRectangle({ x: 0, y: bandH + fl.length * 9 * s, width: W, height: 2.4 * s, color: second })
+        fl.forEach((ln, j) => text(k, p, ln, M, bandH + (fl.length - 1 - j) * 9 * s - 4 * s, (input.layout === "panels" ? 7 : 8.5) * s, { color: WHITE }))
+        for (let c = 1; c < per; c++) p.drawRectangle({ x: c * pw, y: bandH + 30 * s, width: 0.5, height: H - bandH - 60 * s, color: FAINT })
+        bannerOn(p, M, H - 10 * s, W - M)
+      }
+      const p = pages[pages.length - 1]
+      const x = (idx % per) * pw + M
+      const top = H - (input.layout === "faces" ? M * 0.9 : 30 * s) - (input.banner ? 12 * s : 0)
+      const floor = bandH + fl.length * 9 * s + 12 * s + (idx === input.pages.length - 1 && dl.length ? dl.length * 9 * s + 6 * s : 0)
+      let y = top
+      if (pg.mark && logo) { const lh = (input.layout === "faces" ? 60 : 36) * s, lw = Math.min(CW * 0.7, (logo.width / logo.height) * lh); p.drawImage(logo, { x, y: y - lh, width: lw, height: lh }); y -= lh + 14 * s }
+      else if (pg.mark) { const ms = (input.layout === "faces" ? 16 : 12) * s; for (const ln of nameLines(k, [input.brand.brokerageName], ms, CW)) { text(k, p, ln, x, y - ms, ms, { bold: true, color: k.accent }); y -= ms * 1.3 } y -= 10 * s }
+      toc.push({ title: printableText(pg.heading), page: pages.length })
+      const head = headOf(pg, CW, input.layout === "faces")
+      const units = pg.blocks.flatMap((b) => unitsOf(b, CW))
+      const need = head.h + units.reduce((a, u) => a + u.h, 0)
+      if (y - need < floor) throw new ArtifactRenderRefused(`"${pg.heading}" does not fit on its ${input.layout === "panels" ? "panel" : "face"} — shorten it (nothing is cut when printing).`)
+      head.draw(p, x, y); y -= head.h
+      for (const u of units) { u.draw(p, x, y); y -= u.h }
+      if (idx === input.pages.length - 1 && dl.length) {
+        let dy = floor - 4 * s
+        for (const ln of dl) { text(k, p, ln, x, dy, 7 * s, { color: MUTE }); dy -= 9 * s }
+      }
+    })
+  }
+
+  return finish(k, {
+    title: input.title, author: [input.brand.agentName, input.brand.brokerageName].filter(Boolean).join(" · "), subject: input.cover?.preparedFor ?? "",
+    keywords: ["print_piece", input.size, input.layout], createdAt: input.createdAt ?? null,
+  }, { name: input.size, width: W, height: H }, toc, [])
+}
+
 // ─── Verification (the producer's evidence that the bytes are a real, whole PDF) ────────────────────────────────────────────
 
 export interface PdfByteEvidence { ok: boolean; pageCount: number; sha256: string; byteSize: number; problems: string[] }

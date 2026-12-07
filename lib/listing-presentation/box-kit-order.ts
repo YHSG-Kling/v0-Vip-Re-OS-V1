@@ -86,10 +86,15 @@ export async function shipPrelistingBoxKit(svc: Svc, a: {
   /** WAVE 159 (159D, acceptance 42): the printed QR's destination — the seller's digital packet (presell-policy sellerDigitalPacketUrl).
    *  Named with null = the packet page is not known, so no box is ordered (a QR that points nowhere is not printed). */
   qrDestination?: string | null
+  /** WAVE 159 (159D, OC-30 / G159-10): the PRINT GRANT — every printed piece approved by a person (box-kit-pieces.ts
+   *  sellerBoxKitPrintGrant). Named and not approved = no paid print, no order, the reason said. */
+  printGrant?: { approved: boolean; pending: string[] } | null
+  /** WAVE 159 (159D, OC-30): the rendered pieces the provider prints (generated_documents ids), recorded on the ledger row. */
+  documents?: ReadonlyArray<{ piece: string; documentId: string }> | null
 }): Promise<RecordedBoxKitPlan> {
   const provider = a.provider ?? DORMANT_BOX_KIT_PROVIDER
   const quote = a.costUsd ?? provider.quoteUsd ?? null
-  const d = decideBoxKit({ policy: a.policy, verifiedAddress: a.verifiedAddress, appointmentAt: a.appointmentAt, now: a.now, costUsd: quote, provider, ...("qrDestination" in a ? { qrDestination: a.qrDestination ?? null } : {}) })
+  const d = decideBoxKit({ policy: a.policy, verifiedAddress: a.verifiedAddress, appointmentAt: a.appointmentAt, now: a.now, costUsd: quote, provider, ...("qrDestination" in a ? { qrDestination: a.qrDestination ?? null } : {}), ...("printGrant" in a ? { printGrant: a.printGrant ?? null } : {}) })
   if (d.mode !== "ship" || !provider.ship) {
     const p = await planPrelistingBoxKit(a) // pure on this branch: no provider.ship is reached
     return { ...p, record: null, sellerClaim: null }
@@ -113,7 +118,7 @@ export async function shipPrelistingBoxKit(svc: Svc, a: {
       brokerageId: a.brokerageId, action: BOX_KIT_SHIP_ACTION,
       actor: { type: "system", managerKey: "campaign_orchestrator" },
       subject: { type: "contact", id: a.contactId }, reasonCode: "CAMPAIGN_STEP", idempotencyKey: key, riskClass: "FINANCIAL",
-      systemSource: "listing_appt_prep", detail: { appointment_id: a.appointmentId, max_usd_per_kit: a.policy.boxKit?.maxUsdPerKit ?? null, quote_usd: quote, qr_destination: a.qrDestination ?? null },
+      systemSource: "listing_appt_prep", detail: { appointment_id: a.appointmentId, max_usd_per_kit: a.policy.boxKit?.maxUsdPerKit ?? null, quote_usd: quote, qr_destination: a.qrDestination ?? null, ...(a.documents ? { documents: a.documents } : {}) },
     },
     async () => ({ kind: "ran", plan: await planPrelistingBoxKit({ ...a, provider: tracked }) }),
     {

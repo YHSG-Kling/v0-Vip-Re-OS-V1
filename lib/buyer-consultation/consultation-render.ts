@@ -553,3 +553,216 @@ export async function renderBuyerConsultationSlides(
 
   return result
 }
+
+// ═══ WAVE 159 (lane 159D; G159-09, owner canary 43) — THE BUYER'S PRINTABLE CONSULTATION PACK ═══════════════════════════════
+//
+// Measured at a695bfb14: a booked buyer consultation produced six narrated slide cards and nothing printable. The owner: the buyer
+// consultation is "its own substantive branded printable PDF, zero seller pricing reels, zero seller net-sheet material". This is
+// that pack — objectives, readiness and financing, the buyer's own criteria and saved homes, tours (the Shopping manager's, OC-12),
+// market context from the homes THEY saved, the representation agreement and how the agent is paid, offers, inspections and a real
+// next step — every line from the buyer's own records, a write-in blank where nothing is on file. It never reads a net sheet, a
+// CMA or a seller's price: the loader below selects none of those columns. Accountable manager: shopping_agent. Rendered by the
+// ONE PDF engine (artifact-pdf renderPrintPiecePdf), stored by the ONE artifact producer (kind buyer_consultation_pack, private).
+
+type BuyerDb = { from: (table: string) => any }
+
+export interface BuyerConsultationFacts {
+  brokerageId: string
+  presentationId: string
+  principalUserId: string
+  contactId: string
+  buyerName: string | null
+  /** 2-letter state of the consultation row (listing_presentations.state). */
+  state: string | null
+  appointmentAt: string | null
+  criteria: { city: string | null; propertyType: string | null; beds: number | null; baths: number | null; budgetMin: number | null; budgetMax: number | null; timeline: string | null; motivation: string | null }
+  finance: { financeType: string | null; cash: boolean | null; preApprovalAmount: number | null; preApprovalLender: string | null; preApprovalExpires: string | null; downPaymentPercent: number | null; letterType: string | null; verified: boolean | null } | null
+  agreement: { type: string | null; status: string | null; effective: string | null; expires: string | null; payer: string | null; pct: number | null; flat: number | null } | null
+  saved: Array<{ city: string | null; beds: number | null; baths: number | null; listPrice: number | null; propertyType: string | null; interest: string | null; verifiedSource: string | null }>
+  tours: Array<{ date: string | null; status: string | null }>
+}
+
+/** Reads ONE buyer consultation's facts, every read pinned to the tenant; a refused read is a refusal (never "nothing on file"). */
+export async function loadBuyerConsultationFacts(svc: BuyerDb, a: { brokerageId: string; presentationId: string }): Promise<{ ok: true; facts: BuyerConsultationFacts } | { ok: false; error: string }> {
+  const { data: pres, error } = await svc.from("listing_presentations").select("id, brokerage_id, contact_id, agent_user_id, presentation_type, appointment_at, state").eq("id", a.presentationId).eq("brokerage_id", a.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: `The consultation could not be read (${error.message}).` }
+  if (!pres) return { ok: false, error: "That consultation is not in this workspace." }
+  if (String(pres.presentation_type ?? "").trim().toLowerCase() !== "buyer_consultation") return { ok: false, error: "This is a seller's plan — a buyer consultation pack is made only for a buyer consultation." }
+  if (!pres.contact_id || !pres.agent_user_id) return { ok: false, error: "The consultation names no buyer or no agent." }
+  const b = a.brokerageId
+  const { data: ct, error: cErr } = await svc.from("contacts").select("first_name, last_name, city, property_type, beds, baths, budget_min, budget_max, timeline, motivation_type, deleted_at").eq("id", pres.contact_id).eq("brokerage_id", b).maybeSingle()
+  if (cErr) return { ok: false, error: `The buyer's record could not be read (${cErr.message}).` }
+  if (!ct || ct.deleted_at) return { ok: false, error: "The buyer is no longer in this workspace." }
+  const { data: fin, error: fErr } = await svc.from("buyer_financial_profiles").select("finance_type, is_cash_buyer, pre_approval_amount, pre_approval_lender, pre_approval_expires_at, down_payment_percent, letter_type, verified").eq("contact_id", pres.contact_id).eq("brokerage_id", b).maybeSingle()
+  if (fErr) return { ok: false, error: `The buyer's financing could not be read (${fErr.message}).` }
+  const { data: ags, error: aErr } = await svc.from("buyer_broker_agreements").select("agreement_type, status, effective_date, expiration_date, commission_payer, commission_percentage, commission_flat_amount, created_at").eq("buyer_contact_id", pres.contact_id).eq("brokerage_id", b).order("created_at", { ascending: false }).limit(5)
+  if (aErr) return { ok: false, error: `The buyer agreement could not be read (${aErr.message}).` }
+  const { data: sv, error: sErr } = await svc.from("saved_properties").select("city, bedrooms, bathrooms, list_price, property_type, interest_level, last_verified_source, dismissed").eq("contact_id", pres.contact_id).eq("brokerage_id", b).limit(50)
+  if (sErr) return { ok: false, error: `The buyer's saved homes could not be read (${sErr.message}).` }
+  const { data: tr, error: tErr } = await svc.from("tours").select("tour_date, status").eq("contact_id", pres.contact_id).eq("brokerage_id", b).limit(10)
+  if (tErr) return { ok: false, error: `The buyer's tours could not be read (${tErr.message}).` }
+  const num = (v: unknown) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v))
+  const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null)
+  // The agreement in force: the newest that is not cancelled, superseded or expired (live CHECK: active / cancelled / draft /
+  // expired / pending_signature / superseded).
+  const ag = ((ags ?? []) as Array<Record<string, any>>).find((x) => !["cancelled", "superseded", "expired"].includes(String(x.status ?? ""))) ?? null
+  const c = ct as Record<string, any>
+  return { ok: true, facts: {
+    brokerageId: b, presentationId: String(pres.id), principalUserId: String(pres.agent_user_id), contactId: String(pres.contact_id),
+    buyerName: [str(c.first_name), str(c.last_name)].filter(Boolean).join(" ") || null, state: str(pres.state), appointmentAt: str(pres.appointment_at),
+    criteria: { city: str(c.city), propertyType: str(c.property_type), beds: num(c.beds), baths: num(c.baths), budgetMin: num(c.budget_min), budgetMax: num(c.budget_max), timeline: str(c.timeline), motivation: str(c.motivation_type) },
+    finance: fin ? { financeType: str(fin.finance_type), cash: typeof fin.is_cash_buyer === "boolean" ? fin.is_cash_buyer : null, preApprovalAmount: num(fin.pre_approval_amount), preApprovalLender: str(fin.pre_approval_lender), preApprovalExpires: str(fin.pre_approval_expires_at), downPaymentPercent: num(fin.down_payment_percent), letterType: str(fin.letter_type), verified: typeof fin.verified === "boolean" ? fin.verified : null } : null,
+    agreement: ag ? { type: str(ag.agreement_type), status: str(ag.status), effective: str(ag.effective_date), expires: str(ag.expiration_date), payer: str(ag.commission_payer), pct: num(ag.commission_percentage), flat: num(ag.commission_flat_amount) } : null,
+    saved: ((sv ?? []) as Array<Record<string, any>>).filter((x) => x.dismissed !== true).map((x) => ({ city: str(x.city), beds: num(x.bedrooms), baths: num(x.bathrooms), listPrice: num(x.list_price), propertyType: str(x.property_type), interest: str(x.interest_level), verifiedSource: str(x.last_verified_source) })),
+    tours: ((tr ?? []) as Array<Record<string, any>>).map((x) => ({ date: str(x.tour_date), status: str(x.status) })),
+  } }
+}
+
+const packUsd = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`
+/** Plain words for a stored value nobody mapped — never a snake_case key on paper. */
+const packWords = (s: string | null) => (s ? s.replace(/_/g, " ").replace(/\s+/g, " ").trim() : null)
+const packDay = (iso: string | null) => (iso && /^\d{4}-\d{2}-\d{2}/.test(iso) ? new Date(`${iso.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" }) : null)
+/** contacts.timeline's live CHECK, in buckets (CLAUDE.md §5 — never 30/60/90). */
+const TIMELINE_WORDS: Record<string, string> = { immediate: "Right away", "1-3_months": "In the next 1–3 months", "3-6_months": "In 3–6 months", "6-12_months": "In 6–12 months", "12+_months": "In more than a year", researching: "Still researching" }
+/** buyer_financial_profiles.finance_type's live CHECK. */
+const FINANCE_WORDS: Record<string, string> = { conventional: "Conventional loan", fha: "FHA loan", va: "VA loan", usda: "USDA loan", cash: "Cash", jumbo: "Jumbo loan", bridge: "Bridge loan", other: "Other financing" }
+/** buyer_broker_agreements' live CHECKs. */
+const AGREEMENT_WORDS: Record<string, string> = { exclusive: "Exclusive buyer agreement", non_exclusive: "Non-exclusive buyer agreement", open: "Open buyer agreement", showing_only: "Showing-only agreement" }
+const AGREEMENT_STATUS_WORDS: Record<string, string> = { active: "signed and in force", draft: "drafted, not yet sent", pending_signature: "sent for your signature" }
+const PAYER_WORDS: Record<string, string> = { buyer: "You, the buyer", seller: "The seller, if the offer says so", either: "You or the seller, as the offer sets out", split: "Shared between you and the seller, as the offer sets out" }
+/** saved_properties.last_verified_source's live CHECK. */
+const VERIFIED_SOURCE_WORDS: Record<string, string> = { idx_mls: "the MLS", rentcast_listing: "a listing data feed", buyer_url: "the link you sent", tenant_listing: "our brokerage's own listing" }
+
+/**
+ * PURE — the buyer's pack from THEIR facts. Every section is always present; a fact nobody gave us prints as a write-in blank
+ * "to confirm together" and is named in `blanks`. No seller material can enter: this function's only inputs are the buyer's
+ * facts and the brand.
+ */
+export function buyerConsultationPackInput(f: BuyerConsultationFacts, brand: import("@/lib/documents/client-pdf").ClientPdfBrand, opts: { createdAt?: Date | null } = {}): { input: import("@/lib/documents/artifact-pdf").PrintPieceInput; blanks: string[] } {
+  type Page = import("@/lib/documents/artifact-pdf").PrintPiecePage
+  const blanks: string[] = []
+  const field = (label: string, value: string | null, ask?: string) => { if (!value && ask) blanks.push(ask); return { label, value } }
+  const cr = f.criteria
+  const budget = cr.budgetMin != null && cr.budgetMax != null ? `${packUsd(cr.budgetMin)} to ${packUsd(cr.budgetMax)}` : cr.budgetMax != null ? `Up to ${packUsd(cr.budgetMax)}` : null
+  const size = [cr.beds != null ? `${cr.beds}+ bedrooms` : null, cr.baths != null ? `${cr.baths}+ bathrooms` : null].filter(Boolean).join(", ") || null
+  const fin = f.finance
+  const cash = fin?.cash === true || fin?.financeType === "cash"
+  const finType = fin ? (cash ? "Cash" : FINANCE_WORDS[String(fin.financeType ?? "")] ?? packWords(fin.financeType)) : null
+  const preAmt = fin?.preApprovalAmount ?? null
+  const letter = fin?.letterType === "pre_qualification" ? "Pre-qualification" : "Pre-approval"
+  const pre = preAmt != null ? `${letter} for ${packUsd(preAmt)}${fin?.preApprovalLender ? ` from ${fin.preApprovalLender}` : ""}${fin?.preApprovalExpires ? `, valid until ${packDay(fin.preApprovalExpires)}` : ""}${fin?.verified ? " — letter checked by your agent" : " — letter not yet checked"}` : null
+  const priced = f.saved.filter((s) => s.listPrice != null)
+  const lo = priced.length ? Math.min(...priced.map((s) => s.listPrice!)) : null
+  const hi = priced.length ? Math.max(...priced.map((s) => s.listPrice!)) : null
+  const cities = [...new Set(f.saved.map((s) => s.city).filter((x): x is string => !!x))]
+  const sources = [...new Set(f.saved.map((s) => s.verifiedSource).filter((x): x is string => !!x))].map((x) => VERIFIED_SOURCE_WORDS[x] ?? packWords(x))
+  const over = preAmt != null && hi != null && hi > preAmt
+  const ag = f.agreement
+  const comp = ag ? (ag.pct != null ? `${ag.pct}% of the purchase price` : ag.flat != null ? `A flat fee of ${packUsd(ag.flat)}` : null) : null
+  const appt = packDay(f.appointmentAt)
+  const agent = brand.agentName ?? brand.brokerageName
+  const expiresFirst = !!(fin?.preApprovalExpires && f.appointmentAt && fin.preApprovalExpires.slice(0, 10) < f.appointmentAt.slice(0, 10))
+  const nextSteps = [
+    ...(preAmt == null && !cash ? ["Talk to a lender and get a pre-approval letter — it sets your real price ceiling before we tour."] : []),
+    ...(cash ? ["Have a recent proof-of-funds statement ready — sellers ask for it with a cash offer."] : []),
+    ...(expiresFirst ? ["Your lender's letter expires before our consultation — ask your lender to refresh it."] : []),
+    ...(!ag || ag.status !== "active" ? ["Review and sign the written buyer agreement before we tour — it states how I am paid, and that is negotiable."] : []),
+    ...(f.saved.length < 3 ? ["Save at least three homes you like, so I can see what matters to you before we meet."] : []),
+    ...(over ? [`Some homes you saved are listed above your ${letter.toLowerCase()} (${packUsd(preAmt!)}) — we start with that range.`] : []),
+    appt ? `Our consultation: ${appt}. Bring your questions and your lender's contact.` : "We confirm our consultation time with you.",
+  ]
+  const savedTable: import("@/lib/documents/artifact-pdf").PrintBlock[] = f.saved.length
+    ? [{ kind: "table", header: ["City", "Beds / baths", "List price", "Your interest"], rows: f.saved.slice(0, 10).map((s) => [s.city ?? "—", `${s.beds ?? "—"} / ${s.baths ?? "—"}`, s.listPrice != null ? packUsd(s.listPrice) : "not recorded", packWords(s.interest) ?? "—"]),
+        note: `Asking prices as last checked${sources.length ? ` against ${sources.join(", ")}` : ""}. An asking price is what a seller hopes for, not what a home is worth.` }]
+    : [{ kind: "fields", items: [field("Homes you like so far", null, "the homes the buyer likes")] }]
+  const pages: Page[] = [
+    { eyebrow: "Objectives", heading: "What you are looking for", subheading: "From your own answers — correct anything that has changed.", blocks: [{ kind: "fields", items: [
+      field("Where", cr.city ?? (cities.length ? `Homes you saved in ${cities.slice(0, 3).join(", ")}` : null), "where the buyer wants to live"),
+      field("Type of home", packWords(cr.propertyType)),
+      field("Size", size, "how many bedrooms and bathrooms the buyer needs"),
+      field("Budget", budget, "the buyer's budget"),
+      field("Timing", cr.timeline ? TIMELINE_WORDS[cr.timeline] ?? packWords(cr.timeline) : null, "when the buyer wants to move"),
+      field("Why you are moving", packWords(cr.motivation)),
+    ] }] },
+    { eyebrow: "Readiness", heading: "Your buying power", subheading: "What a seller asks to see before taking an offer seriously.", blocks: [{ kind: "fields", items: [
+      field("How you plan to pay", finType, "how the buyer plans to pay"),
+      field("Lender's letter", cash ? "Not needed for cash — a proof-of-funds statement is" : pre, "a lender's pre-approval"),
+      field("Down payment", fin?.downPaymentPercent != null ? `${fin.downPaymentPercent}% of the price` : null),
+    ] }, { kind: "cards", items: [
+      { title: "Loan types we will compare", text: "Conventional, FHA, VA (for eligible service members and veterans), USDA (eligible areas) and cash. Your lender confirms what you qualify for — this pack is not a loan offer." },
+    ] }] },
+    { eyebrow: "Your search", heading: "The homes you have saved", subheading: f.saved.length ? `${f.saved.length} home${f.saved.length === 1 ? "" : "s"} on your list.` : "No saved homes yet.", blocks: savedTable },
+    { eyebrow: "Market context", heading: "What your search tells us", subheading: "From the homes you saved — not a valuation of any home.", blocks: [{ kind: "cards", items: [
+      { title: "Asking prices on your list", text: lo != null && hi != null ? (lo === hi ? `${packUsd(lo)}.` : `${packUsd(lo)} to ${packUsd(hi)}.`) : "To confirm together once you have saved a few homes." },
+      { title: "Where you are looking", text: cities.length ? `${cities.slice(0, 5).join(", ")}.` : "To confirm together." },
+      ...(over ? [{ title: `Against your ${letter.toLowerCase()}`, text: `Your highest saved home is above your ${letter.toLowerCase()} of ${packUsd(preAmt!)}.` }] : []),
+    ] }] },
+    { eyebrow: "Tours", heading: "Touring homes", subheading: "Planned with your agent, in the order that saves you time.", blocks: [{ kind: "cards", items: f.tours.length
+      ? f.tours.slice(0, 4).map((t) => ({ title: packDay(t.date) ?? "Date to set", text: `Tour ${packWords(t.status) ?? "planned"}.` }))
+      : [{ title: "Your first tour", text: "We plan it together at the consultation, from the homes you saved and the times that suit you." }] }] },
+    { eyebrow: "Representation", heading: "Our relationship and how I am paid", subheading: "In writing, before we tour — and negotiable.", blocks: [{ kind: "fields", items: [
+      field("Buyer agreement", ag ? `${AGREEMENT_WORDS[String(ag.type ?? "")] ?? "Buyer agreement"} — ${AGREEMENT_STATUS_WORDS[String(ag.status ?? "")] ?? packWords(ag.status) ?? "status not recorded"}${ag.effective ? `, from ${packDay(ag.effective)}` : ""}${ag.expires ? ` to ${packDay(ag.expires)}` : ""}` : null, "the written buyer agreement"),
+      field("Compensation", comp, "the agent's compensation, in writing"),
+      field("Who pays it", ag?.payer ? PAYER_WORDS[ag.payer] ?? packWords(ag.payer) : null),
+    ] }, { kind: "paragraphs", items: ["Compensation is not set by law and is negotiable. If a seller offers to pay some or all of it, we see that in the offer terms together."] }] },
+    { eyebrow: "Offers", heading: "Making an offer", subheading: "Price is one term of several.", blocks: [{ kind: "cards", items: [
+      { title: "Price", text: "Set for the home in front of us, from that home's own recent sales nearby, when we write the offer." },
+      { title: "Terms", text: `Earnest money, closing date and contingencies — shaped by ${finType ? `your ${finType.toLowerCase()}` : "how you will pay"}.` },
+      { title: "Your limit", text: preAmt != null ? `Your ${letter.toLowerCase()}: ${packUsd(preAmt)}. We stay inside what you are comfortable paying each month.` : cash ? "Set by the funds you show the seller." : "Set once your lender confirms your pre-approval." },
+    ] }] },
+    { eyebrow: "Inspections", heading: "Inspections and contingencies", subheading: f.state ? `What protects you between offer and closing in ${f.state.toUpperCase()}.` : "What protects you between offer and closing.", blocks: [{ kind: "cards", items: [
+      { title: "Inspection", text: "A licensed inspector looks at the home within the period your contract sets; we decide together what to ask for." },
+      { title: "Appraisal", text: cash ? "Optional with cash — we discuss whether you want one." : "Your lender orders it; a low appraisal is a conversation, not the end." },
+      { title: "Financing and title", text: "We track your loan milestones and the title work to the closing table." },
+    ] }] },
+    { eyebrow: "Next steps", heading: "Your next steps", subheading: "Built from what is still open on your file.", blocks: [{ kind: "checklist", items: nextSteps }] },
+  ]
+  return { blanks, input: {
+    title: `Home-Buying Consultation — ${f.buyerName ?? "your plan"}`, brand, size: "letter", layout: "pages", createdAt: opts.createdAt ?? null,
+    disclaimers: ["This pack is general information built from your own records — not a loan offer, an appraisal or legal advice. Your lender confirms what you qualify for."],
+    cover: { title: "Your Home-Buying Consultation", subtitle: "A plan built from what you have told us", preparedFor: f.buyerName, address: null, band: [agent, brand.brokerageName !== agent ? brand.brokerageName : null].filter(Boolean).join("  |  ") },
+    pages,
+  } }
+}
+
+/**
+ * produceBuyerConsultationPack — render and store the buyer's pack (accountable manager: shopping_agent). A seller's plan is refused
+ * by the loader. Never throws; it starts nothing else (no booking event, no drip, no seller CMA).
+ */
+export async function produceBuyerConsultationPack(input: { brokerageId: string; presentationId: string; actorUserId: string; actorUserType: string | null; asManager?: "shopping_agent" | null }, deps: {
+  client?: BuyerDb; now?: Date; font?: Uint8Array | null
+  host?: (svc: BuyerDb, bucket: string, path: string, bytes: Uint8Array) => Promise<string>
+  authorize?: import("@/lib/documents/artifact-producer").ArtifactAuthorizer
+  brandResolver?: (svc: BuyerDb, brokerageId: string, agentUserId: string) => Promise<import("@/lib/documents/client-pdf").ClientPdfBrand>
+} = {}): Promise<{ ok: true; documentId: string; state: string; blanks: string[]; pageCount: number; bytes: Uint8Array } | { ok: false; error: string }> {
+  try {
+    const svc: BuyerDb = deps.client ?? (createServiceClient() as unknown as BuyerDb)
+    const now = deps.now ?? new Date()
+    const loaded = await loadBuyerConsultationFacts(svc, input)
+    if (!loaded.ok) return loaded
+    const f = loaded.facts
+    const { authorizeArtifactActor, produceArtifact } = await import("@/lib/documents/artifact-producer")
+    const manager = input.asManager === "shopping_agent" ? ("shopping_agent" as const) : null
+    const who = manager ? { ok: true as const, basis: "the Shopping manager, for the buyer consultation", grant: null }
+      : await (deps.authorize ?? authorizeArtifactActor)(svc as never, { brokerageId: input.brokerageId, actorUserId: input.actorUserId, actorUserType: input.actorUserType, principalUserId: f.principalUserId, contactId: f.contactId, purpose: "prepare", kind: "presentation", now })
+    if (!who.ok) return { ok: false, error: who.reason }
+    const mk = await import("@/lib/listing-presentation/meeting-kit")
+    const raw = await (deps.brandResolver ?? (mk.resolveMeetingKitBrand as never as NonNullable<typeof deps.brandResolver>))(svc, input.brokerageId, f.principalUserId)
+    const brand = { ...raw, licenseLine: mk.kitLicenseLine(raw.licenseLine) }
+    const { input: pack, blanks } = buyerConsultationPackInput(f, brand, { createdAt: now })
+    const pdf = await import("@/lib/documents/artifact-pdf")
+    const font = deps.font !== undefined ? deps.font : await pdf.loadPrintFont()
+    const rendered = await pdf.renderPrintPiecePdf(pack, { font })
+    const agentId = await mk.agentIdOf(svc as never, input.brokerageId, f.principalUserId)
+    const r = await produceArtifact({
+      brokerageId: input.brokerageId, kind: "buyer_consultation_pack", title: pack.title, source: { table: "listing_presentations", id: f.presentationId }, privacyClass: "private_client",
+      principalUserId: f.principalUserId, principalAgentId: agentId, preparedBy: input.actorUserId, contactId: f.contactId, purpose: "buyer_consultation_pack", audience: "the buyer, at the consultation",
+      rights: { sources: ["The buyer's own records: criteria, financing, buyer agreement, saved homes and tours"], refused: [] }, qr: null,
+      detail: { presentation_id: f.presentationId, blanks, prepared_basis: who.basis, page_size: pack.size },
+      delegation: who.grant, preparedByManager: manager, render: async () => rendered,
+    }, { client: svc as never, now, host: deps.host as never })
+    return r.ok ? { ok: true, documentId: r.documentId, state: r.state, blanks, pageCount: rendered.pageCount, bytes: rendered.bytes } : { ok: false, error: r.error }
+  } catch (e) {
+    return { ok: false, error: (e as Error)?.message ?? String(e) }
+  }
+}

@@ -281,6 +281,28 @@ export interface ReplanResult {
   stopped?: string
   /** Outstanding rows withdrawn (with the stop reason) instead of being re-planned. */
   withdrawn?: number
+  /** WAVE 159 (159D, owner canary 45): chapter clips whose recorded words name the EARLIER appointment day, unlinked (kept on the
+   *  row as chapter_video_superseded, the agent told) so they never ride after the move. */
+  staleClips?: number
+}
+
+/**
+ * WAVE 159 (159D, owner canary 45) — PURE. Do these recorded words name the appointment's day ("March 15", "Mar. 15th", "15 March",
+ * "3/15"), or its weekday when the meeting moved to a different weekday? Read in the booking's own time zone (UTC when unknown).
+ * A clip that does is stale after a reschedule — it would tell the seller the wrong day.
+ */
+export function scriptNamesAppointmentDay(script: string | null | undefined, previousAt: string, nextAt: string, timeZone: string | null): boolean {
+  const d = new Date(previousAt), n = new Date(nextAt)
+  if (!script || !Number.isFinite(d.getTime())) return false
+  const fmt = (o: Intl.DateTimeFormatOptions, at: Date) => {
+    try { return new Intl.DateTimeFormat("en-US", { ...o, timeZone: timeZone || "UTC" }).format(at) } catch { return new Intl.DateTimeFormat("en-US", { ...o, timeZone: "UTC" }).format(at) }
+  }
+  const month = fmt({ month: "long" }, d), m3 = month.slice(0, 3), day = fmt({ day: "numeric" }, d), mNum = fmt({ month: "numeric" }, d)
+  const ord = `${day}(?:st|nd|rd|th)?`
+  const forms = [`\\b(?:${month}|${m3}\\.?)\\s+${ord}\\b`, `\\b${ord}\\s+(?:of\\s+)?(?:${month}|${m3})\\b`, `\\b${mNum}/${day}\\b`]
+  const weekday = fmt({ weekday: "long" }, d)
+  if (Number.isFinite(n.getTime()) && fmt({ weekday: "long" }, n) !== weekday) forms.push(`\\b${weekday}\\b`)
+  return new RegExp(forms.join("|"), "i").test(script)
 }
 
 /** WAVE 158 (158E second follow-up, T10) — PURE: a row that carries ANY trace of a send (delivered_at, or an e-mail attempt on its
@@ -331,7 +353,7 @@ export async function replanOutstandingSections(
   const supabase = client ?? createServiceClient()
   const now = opts.now ?? new Date()
   const { data: pres, error: presErr } = await supabase
-    .from("listing_presentations").select("id, brokerage_id, contact_id, appointment_id").eq("id", presentationId).maybeSingle()
+    .from("listing_presentations").select("id, brokerage_id, contact_id, appointment_id, appointment_at, agent_user_id").eq("id", presentationId).maybeSingle()
   if (presErr) return { ok: false, replanned: 0, preserved: 0, withheld: 0, runway: null, error: presErr.message }
   if (!pres?.brokerage_id) return { ok: false, replanned: 0, preserved: 0, withheld: 0, runway: null, error: "presentation not found" }
 
@@ -358,6 +380,42 @@ export async function replanOutstandingSections(
     const w = await withdrawOutstandingSections(presentationId, stop.reason, supabase, { now })
     if (!w.ok) return { ok: false, replanned: 0, preserved, withheld: 0, runway: null, stopped: stop.reason, error: `not re-planned (${stop.reason}), but the withdraw failed: ${w.error}` }
     return { ok: true, replanned: 0, preserved, withheld: 0, runway: null, stopped: stop.reason, withdrawn: w.withdrawn }
+  }
+
+  // WAVE 159 (159D, owner canary 45 — "reschedule re-arbitrates, with no stale clips"): before anything moves, a chapter clip whose
+  // recorded words name the EARLIER appointment day is unlinked from its unsent part (kept as chapter_video_superseded with the
+  // reason, the agent told) — the part re-plans and goes out without it. A clip that names no day keeps riding. Fail closed: words
+  // that cannot be read re-plan nothing.
+  const p0 = pres as { brokerage_id: string; appointment_id?: string | null; appointment_at?: string | null; agent_user_id?: string | null; contact_id?: string | null }
+  let staleClips = 0
+  const linked = outstanding.filter((r) => readChapterVideoLink(r.body))
+  if (p0.appointment_at && linked.length && new Date(p0.appointment_at).getTime() !== new Date(appointmentAt).getTime()) {
+    let zone: string | null = null
+    if (p0.appointment_id) {
+      const { data: ev, error: evErr } = await supabase.from("calendar_events").select("id, timezone_name").eq("id", p0.appointment_id).eq("brokerage_id", p0.brokerage_id).maybeSingle()
+      if (evErr) return { ok: false, replanned: 0, preserved, withheld: 0, runway: null, error: `not re-planned: the booking's time zone could not be read (${evErr.message})` }
+      zone = (ev as { timezone_name?: string | null } | null)?.timezone_name ?? null
+    }
+    const ids = linked.map((r) => readChapterVideoLink(r.body)!.ai_video_project_id)
+    const { data: vids, error: vErr } = await supabase.from("ai_video_projects").select("id, script_content").in("id", ids).eq("brokerage_id", p0.brokerage_id)
+    if (vErr) return { ok: false, replanned: 0, preserved, withheld: 0, runway: null, error: `not re-planned: the chapter clips' words could not be read (${vErr.message})` }
+    const words = new Map(((vids ?? []) as Array<{ id: string; script_content?: string | null }>).map((v) => [v.id, v.script_content ?? ""]))
+    for (const r of linked) {
+      const link = readChapterVideoLink(r.body)!
+      if (!scriptNamesAppointmentDay(words.get(link.ai_video_project_id), p0.appointment_at, appointmentAt, zone)) continue
+      const { chapter_video: cv, ...rest } = (r.body ?? {}) as Record<string, unknown>
+      r.body = { ...rest, chapter_video_superseded: { ...(cv as Record<string, unknown>), superseded_at: now.toISOString(), reason: "the clip names the earlier appointment day" } }
+      staleClips++
+    }
+    if (staleClips && p0.agent_user_id) {
+      const { error: nErr } = await supabase.from("notifications").insert({
+        brokerage_id: p0.brokerage_id, user_id: p0.agent_user_id, contact_id: p0.contact_id ?? null, type: PRESELL_REBUILT_NOTIFICATION_TYPE,
+        title: `${staleClips} chapter clip${staleClips === 1 ? "" : "s"} named the old appointment day`,
+        body: `The appointment moved, and ${staleClips === 1 ? "one recorded clip says" : `${staleClips} recorded clips say`} the earlier day, so ${staleClips === 1 ? "it" : "they"} will not be sent; the parts go out without ${staleClips === 1 ? "it" : "them"}. Record ${staleClips === 1 ? "it" : "them"} again to send ${staleClips === 1 ? "it" : "them"}.`,
+        entity_type: "listing_presentation", entity_id: presentationId, priority: "high", channel: "in_app",
+      })
+      if (nErr) console.error(`[section-drip] the agent was not told about the stale clips on ${presentationId}: ${nErr.message}`)
+    }
   }
 
   const { error: apptErr } = await supabase.from("listing_presentations").update({ appointment_at: new Date(appointmentAt).toISOString() }).eq("id", presentationId)
@@ -388,7 +446,7 @@ export async function replanOutstandingSections(
     // A row that left 'scheduled'/'pending' between the read and this write was SENT in between — it is preserved, not counted.
     if (Array.isArray(upd) && upd.length === 1) { replanned++; if (p.status === "pending") withheld++ }
   }
-  return { ok: true, replanned, preserved, withheld, runway }
+  return { ok: true, replanned, preserved, withheld, runway, ...(staleClips ? { staleClips } : {}) }
 }
 
 /** WAVE 158 (158E, T11): read the booking's recorded short-notice acknowledgement (calendar_events.metadata.lead_time_policy).
@@ -1284,8 +1342,9 @@ const REEL_WAIT_HOURS = 3
 type ActivePacket = { ok: true; version: string; deck: "buyer_consultation" | "listing" } | { ok: false; reason: string }
 
 /** The ACTIVE packet version of a presentation, tenant-pinned: the deck as stored now and the seller's answers now. A refused read is
- *  never "unchanged" — the caller holds the part (fail closed). */
-async function readActivePacket(supabase: ReturnType<typeof createServiceClient>, presentationId: string, brokerageId: string): Promise<ActivePacket> {
+ *  never "unchanged" — the caller holds the part (fail closed). Exported for the box kit (box-kit-pieces.ts): the printed QR's
+ *  version and the link reader's "current" are this one number, so a corrected answer makes an old printed code stale. */
+export async function readActivePacket(supabase: ReturnType<typeof createServiceClient>, presentationId: string, brokerageId: string): Promise<ActivePacket> {
   const { data: p, error } = await supabase.from("listing_presentations").select("id, brokerage_id, contact_id, slide_deck, presentation_type").eq("id", presentationId).eq("brokerage_id", brokerageId).maybeSingle()
   if (error) return { ok: false, reason: `the presentation could not be read (${error.message})` }
   if (!p) return { ok: false, reason: "the presentation is not in this workspace" }

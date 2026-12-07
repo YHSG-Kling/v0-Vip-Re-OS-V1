@@ -344,7 +344,7 @@ export function meetingKitCheckpoint(appointmentAt: string | null, zone: string)
   return { at: at.toISOString(), localDate: c.toISOString().slice(0, 10) }
 }
 
-const dateLabel = (iso: string | null | undefined, zone = "UTC"): string | null => {
+export const dateLabel = (iso: string | null | undefined, zone = "UTC"): string | null => {
   if (!iso) return null
   const d = new Date(iso)
   return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: validZone(zone) ?? "UTC" })
@@ -515,7 +515,7 @@ export function kitFillerMatches(text: string): { always: number[]; conditional:
 
 /** PURE — THE ONE screen over a seller's own words before any of our copy repeats them: the fair-housing patterns the narration
  *  uses, the sensitive-subject words, and the steering filler shapes (40–43). A hit is withheld — nothing is invented instead. */
-function sellerWordsWithheld(value: string): boolean {
+export function sellerWordsWithheld(value: string): boolean {
   return detectFairHousingViolations(value).length > 0 || SENSITIVE_FACT_RE.test(value) || kitFillerMatches(value).always.some((id) => id >= 40 && id <= 43)
 }
 
@@ -593,7 +593,7 @@ export function evaluatePersonalisation(lines: KitLine[], facts: KitFact[], opts
 const TIMING_WORDS: Record<string, string> = { immediate: "right away", "1-3_months": "in the next 1–3 months", "3-6_months": "in 3–6 months", "6-12_months": "in 6–12 months", "12+_months": "in more than a year", researching: "when the time is right — you are still researching" }
 const NEXT_HOME_WORDS: Record<string, string> = { yes: "your next home is already lined up", not_yet: "your next home is not lined up yet", not_moving_into_another_home: "you are not moving into another home you own", prefer_not_to_say: "" }
 /** "the seller, when booking online, 2026-12-03" → the same with a written date (no machine date reaches a homeowner). */
-const writtenSource = (s: string) => s.replace(/(\d{4})-(\d{2})-(\d{2})/g, (_m, y, mo, d) => dateLabel(`${y}-${mo}-${d}T12:00:00Z`) ?? `${y}`)
+export const writtenSource = (s: string) => s.replace(/(\d{4})-(\d{2})-(\d{2})/g, (_m, y, mo, d) => dateLabel(`${y}-${mo}-${d}T12:00:00Z`) ?? `${y}`)
 const friendlyWhen = (s: string | null): string | null => (!s ? null : /^\d{4}-\d{2}(-\d{2})?/.test(s) ? monthLabel(`${s.slice(0, 7)}-15T12:00:00Z`) : s)
 
 /**
@@ -654,7 +654,7 @@ const ACTIVE_NONE = "No competing listing is on file"
 const q = (s: string) => `“${s}”`
 
 /** PURE — "What you told us": each answer the seller gave, with who/which door/when (digest idea 2, page 2 of every seller document). */
-function whatYouToldUsLines(facts: KitFact[], agentName: string, apptLabel: string | null): KitLine[] {
+export function whatYouToldUsLines(facts: KitFact[], agentName: string, apptLabel: string | null): KitLine[] {
   const out: KitLine[] = []
   const g = (id: string) => factById(facts, id)
   const line = (id: string, render: (v: string) => string) => { const x = g(id); if (x) out.push({ text: `${render(x.value)} (${x.sourceLabel})`, kind: "ssf", factIds: [id] }) }
@@ -669,7 +669,7 @@ function whatYouToldUsLines(facts: KitFact[], agentName: string, apptLabel: stri
 }
 
 /** PURE — "Your home's story": the record, every update with its year and proof status, the systems' ages. */
-function homeStoryLines(facts: KitFact[]): KitLine[] {
+export function homeStoryLines(facts: KitFact[]): KitLine[] {
   const out: KitLine[] = []
   const r = factById(facts, "record:summary")
   if (r) out.push({ text: `The property record lists ${r.value} (${r.sourceLabel}).`, kind: "ssf", factIds: [r.id] })
@@ -693,7 +693,7 @@ function homeStoryLines(facts: KitFact[]): KitLine[] {
 
 /** PURE — the seller's prep plan: 158E's sellerPrepRecommendations (rules choose; each item cites the answer it rests on) plus the
  *  recommendations the kit's own facts support. A plan item with no fact behind it is an evidence request, never a tip. */
-function prepPlanLines(f: MeetingKitFacts, facts: KitFact[], agentName: string): KitLine[] {
+export function prepPlanLines(f: MeetingKitFacts, facts: KitFact[], agentName: string): KitLine[] {
   const out: KitLine[] = []
   const has = (id: string) => !!factById(facts, id)
   const upgradeIds = facts.filter((x) => x.id.startsWith("upgrade:") && x.id !== "upgrade:none").map((x) => x.id)
@@ -795,7 +795,7 @@ const streetOf = (f: MeetingKitFacts) => addr(f).split(",")[0].trim() || "Your h
 const joinAnd = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`)
 
 /** WAVE 158 (158H): the snapshot, the agent's name and the meeting date every seller document of this kit is laid out from. */
-function kitContext(f: MeetingKitFacts, brand: ClientPdfBrand): { agent: string; facts: KitFact[]; withheld: string[]; appt: string | null } {
+export function kitContext(f: MeetingKitFacts, brand: ClientPdfBrand): { agent: string; facts: KitFact[]; withheld: string[]; appt: string | null } {
   const agent = brand.agentName ?? brand.brokerageName
   const { facts, withheld } = kitFactsOf(f, agent)
   return { agent, facts, withheld, appt: factById(facts, "appointment")?.value ?? null }
@@ -1248,9 +1248,10 @@ export const KIT_DOCUMENT_EDITOR = "native_pdf_producer" as const
  * WAVE 158 (158H): below the personalisation threshold the kit asks for the evidence instead of padding — ONE open task per
  * presentation for the agent, updated (never duplicated) as the missing list changes; closed when the threshold is met.
  */
-export async function syncEvidenceTask(svc: Db, a: { brokerageId: string; presentationId: string; contactId: string | null; agentId: string | null; address: string; asks: string[]; met: boolean; now: Date; /** WAVE 159 (159D): "presell" = the seller's pre-meeting series went out shorter (the creativity gate in materializePresentationSections) — its own open task, same source, never the kit's. */ surface?: "kit" | "presell" }): Promise<{ taskId: string | null; action: "created" | "updated" | "closed" | "none"; error: string | null }> {
+export async function syncEvidenceTask(svc: Db, a: { brokerageId: string; presentationId: string; contactId: string | null; agentId: string | null; address: string; asks: string[]; met: boolean; now: Date; /** WAVE 159 (159D): "presell" = the seller's pre-meeting series went out shorter (the creativity gate in materializePresentationSections) — its own open task, same source, never the kit's. */ surface?: "kit" | "presell" | "box_kit" }): Promise<{ taskId: string | null; action: "created" | "updated" | "closed" | "none"; error: string | null }> {
   const presell = a.surface === "presell"
-  const tag = presell ? `presell_insights:${a.presentationId}` : `meeting_kit_evidence:${a.presentationId}`
+  const box = a.surface === "box_kit"
+  const tag = presell ? `presell_insights:${a.presentationId}` : box ? `box_kit_evidence:${a.presentationId}` : `meeting_kit_evidence:${a.presentationId}`
   const { data: open, error } = await svc.from("tasks").select("id, description").eq("brokerage_id", a.brokerageId).eq("source", KIT_EVIDENCE_TASK_SOURCE).contains("tags", [tag]).in("status", ["pending", "in_progress"]).limit(1)
   if (error) return { taskId: null, action: "none", error: `evidence task unreadable: ${error.message}` }
   const task = ((open ?? []) as Array<{ id: string; description: string | null }>)[0] ?? null
@@ -1261,13 +1262,15 @@ export async function syncEvidenceTask(svc: Db, a: { brokerageId: string; presen
   }
   const description = presell
     ? `The seller's pre-meeting video series for ${a.address} is going out as a shorter set because we do not yet know enough about this seller and home to say three different, useful things. Missing: ${a.asks.join("; ")}. Send the seller the intake link or add what you know on the appointment desk — corrected answers rebuild the parts that have not gone out yet.`
-    : `The meeting kit for ${a.address} was printed shorter because it is missing: ${a.asks.join("; ")}. Send the seller the intake link or add what you know on the appointment desk — the kit is re-checked at the next prep run.`
+    : box
+      ? `The seller's printed box kit for ${a.address} leaves these blank to confirm together, because nobody has told us yet: ${a.asks.join("; ")}. Send the seller the intake link or add what you know on the appointment desk — nothing is filled in with a guess, and the pieces are re-rendered from the answers.`
+      : `The meeting kit for ${a.address} was printed shorter because it is missing: ${a.asks.join("; ")}. Send the seller the intake link or add what you know on the appointment desk — the kit is re-checked at the next prep run.`
   if (task) {
     if (task.description === description) return { taskId: task.id, action: "none", error: null }
     const { error: e } = await svc.from("tasks").update({ description }).eq("id", task.id).eq("brokerage_id", a.brokerageId)
     return { taskId: task.id, action: e ? "none" : "updated", error: e?.message ?? null }
   }
-  const { data: ins, error: e } = await svc.from("tasks").insert({ brokerage_id: a.brokerageId, contact_id: a.contactId, assigned_to_agent_id: a.agentId, assignee_type: "agent", title: presell ? `Pre-meeting series needs the seller's facts — ${a.address}` : `Meeting kit needs the seller's facts — ${a.address}`, description, priority: "medium", status: "pending", source: KIT_EVIDENCE_TASK_SOURCE, auto_generated: true, tags: [tag] }).select("id").single()
+  const { data: ins, error: e } = await svc.from("tasks").insert({ brokerage_id: a.brokerageId, contact_id: a.contactId, assigned_to_agent_id: a.agentId, assignee_type: "agent", title: presell ? `Pre-meeting series needs the seller's facts — ${a.address}` : box ? `Box kit has blanks to confirm with the seller — ${a.address}` : `Meeting kit needs the seller's facts — ${a.address}`, description, priority: "medium", status: "pending", source: KIT_EVIDENCE_TASK_SOURCE, auto_generated: true, tags: [tag] }).select("id").single()
   return e || !ins ? { taskId: null, action: "none", error: e?.message ?? "no row" } : { taskId: String((ins as { id: string }).id), action: "created", error: null }
 }
 
@@ -1339,7 +1342,7 @@ const defaultScan: NonNullable<MeetingKitDeps["scan"]> = async (text, brokerageN
   const r = await scanPublicCopy(text, "lead_magnet", { brokerageName })
   return { ok: r.ok, findings: r.findings.map((x) => ({ phrase: x.phrase, fix: x.fix })) }
 }
-async function agentIdOf(svc: Db, brokerageId: string, userId: string): Promise<string | null> {
+export async function agentIdOf(svc: Db, brokerageId: string, userId: string): Promise<string | null> {
   const { data } = await svc.from("agents").select("id").eq("user_id", userId).eq("brokerage_id", brokerageId).maybeSingle()
   return (data as { id?: string } | null)?.id ?? null
 }
