@@ -800,6 +800,22 @@ async function main() {
     G.__F4.user = null
   }
 
+  // ════ §P2 R2C-14 (the shared cron check only) ══════════════════════════════════════════════════════════════════════════
+  section("§P2 R2C-14 lib/cron-auth.ts verifyCronAuth — the shared secret is compared in constant time")
+  const ca = await load("lib/cron-auth.ts")
+  if (typeof ca.verifyCronAuth === "function") {
+    process.env.CRON_SECRET = "SIMULATED-cron-secret"
+    const req = (h: Record<string, string>) => new Request(`${APP_URL}/api/cron/x`, { headers: h })
+    check("K14 POSITIVE the right bearer passes; a wrong one and a missing one are refused (401)",
+      ca.verifyCronAuth(req({ authorization: "Bearer SIMULATED-cron-secret" })) === null && ca.verifyCronAuth(req({ authorization: "Bearer SIMULATED-cron-secreX" }))?.status === 401 && ca.verifyCronAuth(req({}))?.status === 401)
+    delete process.env.CRON_SECRET
+  }
+  const bodyOf = (src: string) => { const i = src.indexOf("function verifyCronAuth"); return i < 0 ? "" : src.slice(i, src.indexOf("\n}", i)) }
+  const plainCompare = (src: string) => /(?:===|!==)\s*`Bearer \$\{|(?:===|!==)\s*secret\b|\bsecret\s*(?:===|!==)/.test(src)
+  const caBody = bodyOf(stripComments(readFileSync(join(ROOT, "lib/cron-auth.ts"), "utf8")))
+  check("K14 verifyCronAuth compares through secretsEqual and has no plain === / !== on the secret (stripped source)", /secretsEqual\(/.test(caBody) && !plainCompare(caBody), caBody.slice(0, 400))
+  check("K14 [control] the plain-compare finder recognises the old shape (this check can fail)", plainCompare("if (authHeader === `Bearer ${secret}`) return null"))
+
   console.log(`\n${passed} passed, ${failed} failed`)
   if (fails.length) console.log(`failed: ${fails.join(" | ")}`)
   console.log("BLIND SPOTS: the per-IP / per-widget minute throttles are per instance (lib/security/public-rate-limit.ts); the hourly bound is durable. A non-browser caller can forge a Referer on the iframe load — the throttles and the hourly bound inside the tenant's live-avatar cap are what bound it. The iframe page and the loader are judged by stripped source. The real database's compare-and-set atomicity (READ COMMITTED re-check) is modelled, not run.")
