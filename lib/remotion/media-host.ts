@@ -67,6 +67,24 @@ export function renderHostBucketFor(
   return project?.contact_id ? PERSONAL_VIDEO_BUCKET : publicBucket
 }
 
+/**
+ * PURE (wave 159, lane 159D — acceptance 43, "private images/videos when subject data is sensitive"). The bucket a render KEYED TO A
+ * LISTING PRESENTATION is hosted in when its composition prints comparable sales: the agent's MEETING reel (CMAReel — comparable
+ * addresses with sale, list and adjusted prices beside the seller's own home) is the seller's private market analysis, never a public
+ * marketing asset. Measured at a695bfb14 it was hosted in the public video-assets bucket and its URL played for anyone holding it.
+ * It now goes to the PRIVATE bucket (a stored reference; the agent opens it through the session-gated document door, an approved
+ * share mints a grant). Every other render keeps the bucket its caller names — the seller's pre-meeting section cards are price-free
+ * by construction and are played by the release-gated plan page.
+ */
+export const PRIVATE_PRESENTATION_COMPOSITIONS: readonly string[] = Object.freeze(["CMAReel"])
+export function renderHostBucketForPresentation(
+  entityType: string | null | undefined,
+  compositionId: string | null | undefined,
+  publicBucket: string = RENDER_MEDIA_BUCKET,
+): string {
+  return entityType === "listing_presentation" && !!compositionId && PRIVATE_PRESENTATION_COMPOSITIONS.includes(compositionId) ? PERSONAL_VIDEO_BUCKET : publicBucket
+}
+
 /** The private bucket is not live until its first write; created PRIVATE by the one helper, once per process. */
 let personalBucketEnsured: Promise<void> | null = null
 async function ensurePersonalVideoBucket(): Promise<void> {
