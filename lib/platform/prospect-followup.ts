@@ -43,6 +43,13 @@
 // The intro's basis is the person's OWN request: a prospect who was found or referred (an unclaimed-territory scrape, a sourced
 // post, a third party's referral — platform-marketing-loop.ts platformProspectAskedThemselves) gets no automated email without a
 // recorded opt-in; platform staff reach them in person. The one nudge always needs a recorded opt-in on approved wording.
+//
+// ── RESUME 2026-12-07 (owner OC-21) — THE CHANNEL RULE ──────────────────────────────────────────────────────────────────
+// Which channel a touch may use is ONE rule (platform-marketing-loop.ts platformOutreachChannel): email where permitted; with no
+// electronic permission, a LETTER to a lawfully sourced business address may be PROPOSED for a first introduction (this sweep runs
+// platform-marketing-loop.ts proposePlatformLetters after the intro rung: recorded on the prospect row and in evidence, counted —
+// never printed, mailed or paid for); never around an opt-out, never
+// to a suppressed person; never an automated text or call (the rule cannot answer either).
 
 import { composeProspectOutreach, composeProspectNudge } from "@/lib/platform/growth-funnel"
 import { isEmailOnSuppressionList } from "@/lib/platform/suppression-list"
@@ -70,6 +77,8 @@ export interface ProspectFollowupSummary {
    * intro to a person who did not ask about the platform themselves (a scraped or referred prospect; platform staff reach them).
    */
   awaitingOptIn: number
+  /** OC-21: letters PROPOSED (not sent, not paid for) for a first introduction where email is not permitted. */
+  directMailProposed: number
 }
 
 type ProspectRow = {
@@ -94,9 +103,9 @@ const hoursBetween = (later: number, earlier: string | null | undefined): number
   earlier && !Number.isNaN(Date.parse(earlier)) ? Math.max(0, Math.round((later - Date.parse(earlier)) / 3_600_000)) : null
 
 export async function runProspectFollowupSweep(svc: any, deps: ProspectFollowupDeps = {}): Promise<ProspectFollowupSummary> {
-  const out: ProspectFollowupSummary = { introsSent: 0, nudgesSent: 0, suppressedSkipped: 0, sendFailures: 0, arbiterWaits: 0, staffHandoffs: 0, heldUntilReady: 0, optedOutSkipped: 0, awaitingOptIn: 0 }
+  const out: ProspectFollowupSummary = { introsSent: 0, nudgesSent: 0, suppressedSkipped: 0, sendFailures: 0, arbiterWaits: 0, staffHandoffs: 0, heldUntilReady: 0, optedOutSkipped: 0, awaitingOptIn: 0, directMailProposed: 0 }
   const { dispatchPlatformEmail } = await import("@/lib/providers/dispatch")
-  const { resolvePlatformSendReadiness, platformOptedOut, platformOptInRecorded, platformProspectAskedThemselves, PLATFORM_SEND_KIND_RULES } = await import("@/lib/platform/platform-marketing-loop")
+  const { resolvePlatformSendReadiness, platformOptedOut, platformOutreachChannel, proposePlatformLetters } = await import("@/lib/platform/platform-marketing-loop")
   const { loadProductBrand } = await import("@/lib/platform/product-brand")
   const brand = await loadProductBrand(svc)
   // ONE readiness verdict for the whole sweep — the same one every dispatch below is handed.
@@ -199,13 +208,17 @@ export async function runProspectFollowupSweep(svc: any, deps: ProspectFollowupD
     return false
   }
 
-  /** The platform's own opt-out and (for a kind that needs one) a recorded opt-in — checked BEFORE the arbiter, so no model spend. */
+  /**
+   * The platform's own opt-out and (for a kind that needs one) a recorded opt-in — checked BEFORE the arbiter, so no model spend.
+   * OC-21: the ONE channel rule decides whether email is permitted (suppression was already read just above, so it is passed as
+   * clear). A nudge needs a recorded opt-in; so does ANY automated email to a person who did not ask themselves (found or referred).
+   */
   const consentStops = (p: ProspectRow, kind: "prospect_intro" | "prospect_nudge"): boolean => {
-    if (platformOptedOut(p.details)) { out.optedOutSkipped++; return true }
-    const optIn = platformOptInRecorded(p.details)
-    // A nudge needs a recorded opt-in; so does ANY automated email to a person who did not ask themselves (found or referred).
-    if (!optIn && (PLATFORM_SEND_KIND_RULES[kind].needsRecordedOptIn || !platformProspectAskedThemselves(p.source))) { out.awaitingOptIn++; return true }
-    return false
+    const channel = platformOutreachChannel({ kind, details: p.details, source: p.source, hasEmail: true, suppressed: false, brand })
+    if (channel.channel === "email") return false
+    if (platformOptedOut(p.details) || (p.details as Record<string, unknown> | null | undefined)?.do_not_contact === true) out.optedOutSkipped++
+    else out.awaitingOptIn++
+    return true
   }
 
   /** The send, through the ONE dispatcher's platform scope (footer, unsubscribe, platform suppression, receipt evidence). */
@@ -249,6 +262,12 @@ export async function runProspectFollowupSweep(svc: any, deps: ProspectFollowupD
     await audit("platform_prospect.intro_sent", p.id, { subject: draft.subject, provider: sent.providerKey ?? null, provider_message_id: sent.messageId ?? null })
     out.introsSent++
   }
+
+  // ── OC-21: no electronic permission → a LETTER may be PROPOSED (never sent, printed or paid for here) ─────────────────────
+  // The proposer lives beside the ONE channel rule (platform-marketing-loop.ts proposePlatformLetters); this email ladder keeps
+  // its two rungs. It runs after the intro rung, on the same human window, and excludes an open handoff and a callback too.
+  const letters = await proposePlatformLetters(svc, { brand, now: new Date(nowMs), createdBefore: introCutoff, batch: BATCH })
+  out.directMailProposed = letters.proposed
 
   // ── RUNG 2: ONE nudge after 3 quiet days ───────────────────────────────────
   const nudgeCutoff = new Date(nowMs - NUDGE_QUIET_MS).toISOString()

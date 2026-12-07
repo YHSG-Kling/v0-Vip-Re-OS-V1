@@ -67,7 +67,7 @@ import { isEmailOnSuppressionList } from "@/lib/platform/suppression-list"
 import { loadProductBrand } from "@/lib/platform/product-brand"
 import { recordPlatformEvidence } from "@/lib/platform/platform-evidence"
 import {
-  PLATFORM_SEND_KIND_RULES, isPlatformSendKind, platformOptInRecorded, platformOptedOut, platformUnsubscribeLink, platformProspectAskedThemselves,
+  PLATFORM_SEND_KIND_RULES, isPlatformSendKind, platformOptInRecorded, platformOptedOut, platformUnsubscribeLink, platformOutreachChannel,
   resolvePlatformSendReadiness, assemblePlatformEmail, type PlatformSendKind, type PlatformSendReadiness,
 } from "@/lib/platform/platform-marketing-loop"
 import { channelRefusalForRecipient } from "@/lib/ai-isa/lead-channel-policy"
@@ -1096,7 +1096,8 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
 //   2 the platform suppression list (fail closed)
 //   3 the recipient is the platform prospect named, by its own row
 //   4 the platform marketing opt-out (details.marketing_opt_out — the platform's own, never a tenant's)
-//   5 a recorded opt-in on APPROVED wording, where the kind needs one — or where the person did not ask themselves (found / referred)
+//   5 a recorded opt-in on APPROVED wording, where the kind needs one — or where the person did not ask themselves (found / referred);
+//     asked of the ONE channel rule (platform-marketing-loop.ts platformOutreachChannel, owner OC-21), never re-spelled here
 //   6 READINESS — opt-in wording, privacy notice, postal address, sender, deployment, signing key: a real send is HELD until all hold
 //   7 the platform B2B footer (company name, postal address, signed one-click unsubscribe) — a footer missing a part refuses
 //   8 the content backstop (fair housing, guarantees) on the final text
@@ -1141,8 +1142,11 @@ export async function dispatchPlatformEmail(params: DispatchPlatformEmailParams,
   if (!prospect || String(prospect.email ?? "").trim().toLowerCase() !== to) return refuse("platform_recipient", "Not sent: the address is not this prospect's.")
   if (platformOptedOut(prospect.details)) return refuse("platform_marketing_opt_out", "Not sent: this person unsubscribed from the platform's marketing email.")
   const optIn = platformOptInRecorded(prospect.details)
-  if (rule.needsRecordedOptIn && !optIn) return refuse("platform_opt_in_gate", `Not sent: a ${rule.label.toLowerCase()} needs ${rule.basis}, and none is on file.`)
-  if (!rule.needsRecordedOptIn && !optIn && !platformProspectAskedThemselves(prospect.source)) {
+  // OC-21: is EMAIL permitted? The one channel rule answers (the list and the opt-out were read just above, so they pass as clear).
+  const channel = platformOutreachChannel({ kind: params.kind, details: prospect.details, source: prospect.source, hasEmail: true, suppressed: false, brand: {} })
+  if (channel.channel !== "email") {
+    if (((prospect.details ?? {}) as Record<string, unknown>).do_not_contact === true) return refuse("platform_marketing_opt_out", "Not sent: this person asked not to be contacted.")
+    if (rule.needsRecordedOptIn) return refuse("platform_opt_in_gate", `Not sent: a ${rule.label.toLowerCase()} needs ${rule.basis}, and none is on file.`)
     return refuse("platform_opt_in_gate", "Not sent: this person did not ask about the platform themselves (they were found or referred), so an automated email needs a recorded opt-in. Platform staff reach them in person.")
   }
 

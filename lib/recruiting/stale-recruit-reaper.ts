@@ -100,7 +100,7 @@ export interface RecruitRetentionResult {
 /** The personal details a recruit row carries (scripts/schema-snapshot.ts recruits). All nullable (the business-card door writes nulls). */
 export const RECRUIT_PERSONAL_FIELDS = ["first_name", "last_name", "email", "phone", "notes", "current_brokerage", "annual_volume", "years_experience", "license_state", "referral_source"] as const
 
-export async function eraseExpiredRecruits(
+async function eraseExpiredRecruits(
   brokerageId: string,
   client?: Svc,
   opts?: { now?: Date; limit?: number },

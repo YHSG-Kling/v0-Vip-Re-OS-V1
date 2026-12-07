@@ -24,6 +24,15 @@
 // TENANT ISOLATION: nothing here reads or writes a tenant table, takes a brokerage id, or uses a tenant credential. The platform
 // scope id (PLATFORM_SCOPE_ID) signs the unsubscribe link; the platform's env sender carries the mail; evidence is the platform's
 // own audit log (recordPlatformEvidence).
+//
+// RESUME 2026-12-07 (owner rulings):
+//   OC-21 — platform marketing is VIPAgents.ai winning SUBSCRIBERS (solo agents, teams, brokerages, multi-office operators). It is
+//           ACCOUNTABLE to the Platform Sentinel (PLATFORM_MANAGERS.platform_sentinel — the platform-scope persona; the cron's
+//           runner stays CRON_MANAGER's). THE CHANNEL RULE (platformOutreachChannel): email where permitted; with no electronic
+//           permission, a letter to a lawfully sourced business address may be PROPOSED (never sent or paid for automatically, never
+//           to a suppressed person, never around an opt-out); never an automated text or call.
+//   OC-27 — the footer's sender is the COMPANY (brand.companyName, VIPAgents.ai) at its postal address; the product is named by the
+//           one configurable brand.name (no name chosen yet). A subscriber's brand is never the platform's.
 
 import { loadProductBrand, type ProductBrand } from "@/lib/platform/product-brand"
 import { resolveConsentWordingActivation } from "@/lib/kernel/compliance/require-contact-consent"
@@ -33,7 +42,7 @@ import { isUsableSender } from "@/lib/providers/outbound-sender"
 import { PLATFORM_SCOPE_ID } from "@/lib/platform/platform-providers"
 import { recordPlatformEvidence } from "@/lib/platform/platform-evidence"
 import { CRON_REGISTRY, isDue, type CronEntry } from "@/lib/kernel/cron-dispatch"
-import { CRON_MANAGER, MANAGERS } from "@/lib/kernel/manager-registry"
+import { CRON_MANAGER, MANAGERS, PLATFORM_MANAGERS } from "@/lib/kernel/manager-registry"
 
 type Svc = { from: (table: string) => any }
 
@@ -71,7 +80,7 @@ export function isPlatformSendKind(kind: unknown): kind is PlatformSendKind {
 export const PLATFORM_NOT_ASKED_SOURCE = /scrape|_intent$|^referral:/i
 
 /** PURE — did this platform prospect ask about the platform themselves (site form, demo request, reception call, chat)? */
-export function platformProspectAskedThemselves(source: string | null | undefined): boolean {
+function platformProspectAskedThemselves(source: string | null | undefined): boolean {
   return !PLATFORM_NOT_ASKED_SOURCE.test(String(source ?? "").trim())
 }
 
@@ -119,7 +128,9 @@ export async function recordPlatformMarketingOptOut(
   const { data: updated, error: upErr } = await svc.from("platform_prospects").update({ details: next, updated_at: at }).eq("id", prospectId).select("id")
   if (upErr) return { ok: false, notFound: false, error: upErr.message }
   if ((updated ?? []).length === 0) return { ok: false, notFound: true, error: "the opt-out matched no row" }
-  await recordPlatformEvidence({ actorUserId: null, actorEmail: "public:platform_unsubscribe", action: "platform_marketing.opt_out", targetType: "platform_prospect", targetId: prospectId, details: { one_click: opts.oneClick } }, { client: svc })
+  // The actor is a SYSTEM actor: superadmin_audit_log's live CHECK (superadmin_audit_log_system_actor_named) admits a row with no
+  // actor_user_id only when actor_email starts with 'system:' — "public:…" was refused live, and the opt-out went unevidenced.
+  await recordPlatformEvidence({ actorUserId: null, actorEmail: "system:platform_unsubscribe", action: "platform_marketing.opt_out", targetType: "platform_prospect", targetId: prospectId, details: { one_click: opts.oneClick } }, { client: svc })
   return { ok: true, already: false }
 }
 
@@ -146,8 +157,8 @@ export interface PlatformReadinessFacts {
 
 const LOCAL_HOST = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:|\/|$)|\.local(:|\/|$)/i
 
-/** PURE — the checklist, in the words a person reads. */
-export function platformReadinessFrom(f: PlatformReadinessFacts): PlatformSendReadiness {
+/** PURE — the checklist, in the words a person reads. (Module-private: resolvePlatformSendReadiness is its one door.) */
+function platformReadinessFrom(f: PlatformReadinessFacts): PlatformSendReadiness {
   const appUrl = (f.appUrl ?? "").trim()
   const deployed = /^https:\/\/[^/\s]+/i.test(appUrl) && !LOCAL_HOST.test(appUrl) && (!f.vercelEnv || f.vercelEnv === "production")
   const checks: PlatformReadinessCheck[] = [
@@ -207,14 +218,16 @@ function escapeHtml(s: string): string {
 
 /**
  * PURE — the platform's email: the body (ESCAPED — a composed or model-written body never reaches html raw), then the B2B footer:
- * "Advertisement" unless a recorded opt-in covers it, why the person is receiving it, the platform's own name and postal address,
- * and a signed no-login unsubscribe link with an RFC 8058 one-click header. `missing` names, in plain English, what a send lacks —
- * the dispatcher refuses a send with anything missing. No real-estate License line: the platform is a software company writing to
- * a business, not a brokerage advertising a property.
+ * "Advertisement" unless a recorded opt-in covers it, why the person is receiving it, the COMPANY's name and postal address (OC-27:
+ * VIPAgents.ai sends it — brand.companyName — and the product is named by the one configurable brand.name), and a signed no-login
+ * unsubscribe link with an RFC 8058 one-click header. `missing` names, in plain English, what a send lacks — the dispatcher refuses a
+ * send with anything missing. No real-estate License line: the platform is a software company writing to a business, not a
+ * brokerage advertising a property.
  */
 export function assemblePlatformEmail(a: { brand: ProductBrand; bodyText: string; signedLink: string | null; baseUrl: string; optInRecorded: boolean }): { html: string; text: string; headers: Record<string, string>; missing: string[] } {
   const base = a.baseUrl.trim().replace(/\/+$/, "")
-  const name = a.brand.name.trim()
+  const name = (a.brand.companyName ?? "").trim()
+  const product = a.brand.name.trim()
   const postal = (a.brand.postalAddress ?? "").trim()
   const unsubUrl = a.signedLink && base ? `${base}/unsubscribe?s=${encodeURIComponent(a.signedLink)}&channel=email` : null
   const oneClickUrl = a.signedLink && base ? `${base}/api/unsubscribe?s=${encodeURIComponent(a.signedLink)}&channel=email` : null
@@ -224,7 +237,7 @@ export function assemblePlatformEmail(a: { brand: ProductBrand; bodyText: string
   if (!name) missing.push("the company's name")
   if (!postal) missing.push("the company's postal address")
   const headers: Record<string, string> = oneClickUrl ? { "List-Unsubscribe": `<${oneClickUrl}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } : {}
-  const why = `You are receiving this because you asked ${name} about the platform.`
+  const why = `You are receiving this because you asked ${name || "us"} about ${product || "our software"}.`
   const bodyHtml = a.bodyText.split(/\n{2,}/).map((p) => `<p>${escapeHtml(p).replace(/\n/g, "<br>")}</p>`).join("\n")
   const footerHtml = `
 <div style="margin-top:24px;padding-top:16px;border-top:1px solid #e5e7eb;text-align:center;font-size:12px;color:#6b7280;">
@@ -235,6 +248,114 @@ export function assemblePlatformEmail(a: { brand: ProductBrand; bodyText: string
   return { html: `${bodyHtml}\n${footerHtml}`, text, headers, missing }
 }
 
+// ─── THE CHANNEL RULE (owner OC-21, 2026-12-07) ───────────────────────────────────────────────────────────────────────────────
+// Owner: "e-mail where permitted; where there is no electronic consent the arbiter may propose lawfully sourced, unsuppressed DIRECT
+// MAIL (correct postal identity; never used to get around an all-channel opt-out); never an unsolicited automated text or call."
+// The rule has exactly three answers — email, a PROPOSED letter, or nothing. A text or a call is not an answer it can give.
+
+/** The plain-English rule the growth board shows beside the loop. */
+export const PLATFORM_CHANNEL_RULE = "Email goes only to a person who asked about the product or opted in on approved wording. Without that, a letter to a lawfully sourced business address may be proposed for platform staff to approve — never to someone on the do-not-contact list and never to get around an opt-out. Nothing is printed or paid for automatically, and the platform never texts or calls a prospect automatically."
+
+/** Where a business mailing address on a platform prospect may come from: the person's own word, or a public record of the business. */
+const LAWFUL_POSTAL_SOURCES: Readonly<Record<string, string>> = Object.freeze({
+  provided_by_person: "the business address the person gave",
+  public_license_record: "the business address on their public real estate License record",
+  business_registry: "the business address on a public business registry",
+})
+
+/** The business mailing address on a prospect row (details.business_mailing_address), judged: lawful, unusable, or absent. */
+function businessMailingAddress(details: Record<string, unknown> | null | undefined): { lawful: true; sourceLabel: string } | { lawful: false; problem: string } | null {
+  const a = ((details ?? {}) as { business_mailing_address?: unknown }).business_mailing_address
+  if (!a || typeof a !== "object") return null
+  const r = a as Record<string, unknown>
+  const s = (k: string) => (typeof r[k] === "string" ? (r[k] as string).trim() : "")
+  if (!s("line1") || !s("city") || !/^[A-Za-z]{2}$/.test(s("state")) || !/^\d{5}(-\d{4})?$/.test(s("zip"))) return { lawful: false, problem: "The business address on file is incomplete." }
+  const source = s("source")
+  if (!Object.prototype.hasOwnProperty.call(LAWFUL_POSTAL_SOURCES, source)) return { lawful: false, problem: "The business address on file has no lawful source recorded, so it is not used (a scraped address never is)." }
+  return { lawful: true, sourceLabel: LAWFUL_POSTAL_SOURCES[source] }
+}
+
+/**
+ * PURE — THE CHANNEL RULE for one platform touch. Order: the do-not-contact list (unreadable → nothing, fail closed) → an opt-out,
+ * which covers EVERY channel (a letter is never the way around it) → email where permitted (a recorded opt-in on approved wording,
+ * or — for the intro only — the person's own request) → for a first introduction only, a PROPOSED letter to a lawfully sourced
+ * business address, carrying the company's own name and postal address → otherwise nothing (platform staff may reach out in person).
+ */
+export function platformOutreachChannel(a: {
+  kind: PlatformSendKind
+  details: Record<string, unknown> | null | undefined
+  source: string | null | undefined
+  hasEmail: boolean
+  /** The platform do-not-contact list's answer for this person's email and phone; null = it could not be read. */
+  suppressed: boolean | null
+  brand: Pick<ProductBrand, "companyName" | "postalAddress">
+}): { channel: "email" | "direct_mail" | "none"; proposalOnly: boolean; reason: string } {
+  const none = (reason: string) => ({ channel: "none" as const, proposalOnly: false, reason })
+  if (a.suppressed === null) return none("The do-not-contact list could not be read, so nothing is sent or proposed.")
+  if (a.suppressed) return none("This person is on the platform's do-not-contact list.")
+  const d = (a.details ?? {}) as Record<string, unknown>
+  if (platformOptedOut(d) || d.do_not_contact === true) return none("This person opted out of the platform's marketing; no other channel is used to get around that.")
+  const rule = PLATFORM_SEND_KIND_RULES[a.kind]
+  const optIn = platformOptInRecorded(d)
+  if (a.hasEmail && (optIn || (!rule.needsRecordedOptIn && platformProspectAskedThemselves(a.source)))) {
+    return { channel: "email", proposalOnly: false, reason: `Email is permitted: ${optIn ? "a recorded marketing opt-in given on approved wording" : rule.basis}.` }
+  }
+  if (a.kind !== "prospect_intro") return none("There is no permission to email, and a letter is only ever proposed for a first introduction.")
+  const addr = businessMailingAddress(d)
+  if (!addr) return none("There is no permission to email and no business mailing address on file. Platform staff may reach out in person; the platform never texts or calls automatically.")
+  if (!addr.lawful) return none(`There is no permission to email. ${addr.problem}`)
+  const company = (a.brand.companyName ?? "").trim(), postal = (a.brand.postalAddress ?? "").trim()
+  if (!company || !postal) return none("There is no permission to email, and a letter cannot be proposed until the company's name and postal address are on file — a letter must say who sent it.")
+  return { channel: "direct_mail", proposalOnly: true, reason: `There is no permission to email. A letter from ${company} to ${addr.sourceLabel} is proposed for platform staff to approve; nothing is printed or paid for automatically.` }
+}
+
+/**
+ * OC-21 — THE LETTER PROPOSER, the channel rule's one alternative to email. The daily follow-up sweep runs it after the email intro
+ * rung (lib/platform/prospect-followup.ts runProspectFollowupSweep — the email ladder keeps its two rungs). A 'new' prospect past
+ * the human window, never touched, with a business mailing address on file and no proposal yet, no open handoff and no callback.
+ * Every identifier is checked against the platform do-not-contact list (a read that fails answers "unreadable" → nothing); the ONE
+ * rule decides; only a `direct_mail` answer is recorded — on the prospect's own row (details.direct_mail_proposal: the update is
+ * COUNTED and lands only on a row that has none, so a second run proposes nothing new) and in the platform's evidence. No print
+ * order, no mail provider, no spend: platform staff decide. Returns how many were proposed and whether the candidates were readable.
+ */
+export async function proposePlatformLetters(
+  svc: Svc,
+  a: { brand: Pick<ProductBrand, "companyName" | "postalAddress">; now: Date; createdBefore: string; batch: number },
+): Promise<{ proposed: number; unreadable: boolean }> {
+  const nowIso = a.now.toISOString()
+  const { data, error } = await svc.from("platform_prospects")
+    .select("id, email, phone, source, details")
+    .eq("status", "new")
+    .eq("followup_count", 0)
+    .not("details->>business_mailing_address", "is", null)
+    .is("details->>direct_mail_proposal", null)
+    .is("details->human_handoff", null)
+    .is("details->callback", null)
+    .lt("created_at", a.createdBefore)
+    .order("created_at", { ascending: true })
+    .limit(a.batch)
+  if (error) { console.error(`[platform-marketing-loop] letter candidates unreadable — none proposed this run: ${error.message}`); return { proposed: 0, unreadable: true } }
+  const { isSuppressedAny } = await import("@/lib/platform/suppression-list")
+  let proposed = 0
+  for (const p of (data ?? []) as Array<{ id: string; email: string | null; phone: string | null; source: string | null; details: Record<string, unknown> | null }>) {
+    const suppressed = await isSuppressedAny({ email: p.email, phone: p.phone ?? null }, svc).catch(() => null)
+    const decision = platformOutreachChannel({ kind: "prospect_intro", details: p.details, source: p.source, hasEmail: !!p.email, suppressed, brand: a.brand })
+    if (decision.channel !== "direct_mail") continue
+    const details = (p.details ?? {}) as Record<string, unknown>
+    const addressSource = ((details.business_mailing_address ?? {}) as Record<string, unknown>).source ?? null
+    const proposal = { status: "proposed", proposed_at: nowIso, kind: "prospect_intro_letter", address_source: addressSource, reason: decision.reason, approved: false, printed: false }
+    const { data: stamped, error: stampErr } = await svc.from("platform_prospects")
+      .update({ details: { ...details, direct_mail_proposal: proposal }, updated_at: nowIso })
+      .eq("id", p.id)
+      .is("details->>direct_mail_proposal", null)
+      .select("id")
+    if (stampErr || ((stamped ?? []) as unknown[]).length === 0) { console.error(`[platform-marketing-loop] letter proposal NOT recorded for ${p.id}: ${stampErr?.message ?? "matched no row"}`); continue }
+    await recordPlatformEvidence({ actorUserId: null, actorEmail: "system:prospect_followup", action: "platform_marketing.direct_mail_proposed", targetType: "platform_prospect", targetId: p.id, details: { kind: "prospect_intro_letter", address_source: addressSource, reason: decision.reason, sent: false, spend_usd: 0 } }, { client: svc })
+    proposed++
+  }
+  return { proposed, unreadable: false }
+}
+
 // ─── ONE OWNER AND ONE NEXT TRIGGER PER PLATFORM CAMPAIGN ─────────────────────────────────────────────────────────────────────
 
 export const PLATFORM_CAMPAIGNS = [
@@ -243,7 +364,7 @@ export const PLATFORM_CAMPAIGNS = [
 ] as const
 
 /** PURE — the next minute (UTC) a 5-field schedule is due after `now`, within the horizon; null when it never is. */
-export function nextCronRunAt(schedule: string, now: Date, horizonDays = 8): Date | null {
+function nextCronRunAt(schedule: string, now: Date, horizonDays = 8): Date | null {
   const start = new Date(now.getTime())
   start.setUTCSeconds(0, 0)
   for (let i = 1; i <= horizonDays * 24 * 60; i++) {
@@ -255,42 +376,59 @@ export function nextCronRunAt(schedule: string, now: Date, horizonDays = 8): Dat
 
 export interface PlatformCampaignOwnership {
   key: string; name: string; stage: string
-  ownerKey: string | null; owner: string | null; nextTriggerAt: string | null
+  /** The ONE accountable manager (OC-21: the Platform Sentinel) — its key is never rendered; its label is. */
+  ownerKey: string | null; owner: string | null
+  /** The manager the cron registry names to RUN the schedule (CRON_MANAGER) — the worker, not the accountable owner. */
+  runnerKey: string | null; runner: string | null
+  nextTriggerAt: string | null
   ok: boolean; problem: string | null
 }
 
+/** The platform's accountable manager (OC-21 / G159-15): VIPAgents.ai's own business answers to the Platform Sentinel. */
+const PLATFORM_ACCOUNTABLE: "platform_sentinel" = "platform_sentinel"
+
 /**
- * PURE — every active platform campaign has EXACTLY ONE owner (the manager the registry names for its cron) and ONE next trigger
- * (its one schedule's next run). A campaign whose cron is unregistered, registered twice, unowned or never due is reported with the
- * problem in plain English — an orphaned follow-on is visible on the board, never silent.
+ * PURE — every active platform campaign has EXACTLY ONE accountable owner (the Platform Sentinel, PLATFORM_MANAGERS), ONE manager
+ * that runs its schedule (CRON_MANAGER) and ONE next trigger (its one schedule's next run). A campaign whose cron is unregistered,
+ * registered twice, unaccountable, run by nobody or never due is reported with the problem in plain English — an orphaned follow-on
+ * is visible on the board, never silent. (Module-private: loadPlatformMarketingLoop is its one door.)
  */
-export function platformCampaignOwnership(
+function platformCampaignOwnership(
   now: Date,
   registry: readonly CronEntry[] = CRON_REGISTRY,
-  owners: Readonly<Record<string, string>> = CRON_MANAGER,
+  runners: Readonly<Record<string, string>> = CRON_MANAGER,
+  accountable: Readonly<Record<string, { label: string }>> = PLATFORM_MANAGERS,
   campaigns: ReadonlyArray<{ key: string; name: string; cronPath: string; stage: string }> = PLATFORM_CAMPAIGNS,
 ): PlatformCampaignOwnership[] {
   return campaigns.map((c) => {
     const entries = registry.filter((e) => e.path === c.cronPath)
-    const ownerKey = owners[c.cronPath] ?? null
-    const owner = ownerKey ? ((MANAGERS as Record<string, { label: string }>)[ownerKey]?.label ?? null) : null
+    const owner = accountable[PLATFORM_ACCOUNTABLE]?.label ?? null
+    const runnerKey = runners[c.cronPath] ?? null
+    const runner = runnerKey ? ((MANAGERS as Record<string, { label: string }>)[runnerKey]?.label ?? null) : null
     const next = entries.length === 1 ? nextCronRunAt(entries[0].schedule, now) : null
     const problem = entries.length === 0 ? "Its schedule is not registered, so it never runs."
       : entries.length > 1 ? "It is scheduled more than once."
-      : !owner ? "No manager owns it."
+      : !owner ? "No one is accountable for it."
+      : !runner ? "No manager runs its schedule."
       : !next ? "Its schedule never comes due."
       : null
-    return { key: c.key, name: c.name, stage: c.stage, ownerKey, owner, nextTriggerAt: next ? next.toISOString() : null, ok: problem === null, problem }
+    return { key: c.key, name: c.name, stage: c.stage, ownerKey: owner ? PLATFORM_ACCOUNTABLE : null, owner, runnerKey, runner, nextTriggerAt: next ? next.toISOString() : null, ok: problem === null, problem }
   })
 }
 
 // ─── THE LOOP, LIVE — what the growth board shows ─────────────────────────────────────────────────────────────────────────────
 
-export interface PlatformLoopStage { key: string; label: string; count: number | null; detail: string; owner: string }
-export interface PlatformLoopView { stages: PlatformLoopStage[]; readiness: PlatformSendReadiness; campaigns: PlatformCampaignOwnership[]; heldSendsThisWeek: number | null }
+/** `owner` is the ONE accountable manager (the Platform Sentinel); `runBy` is who does the stage's work (a manager or staff). */
+export interface PlatformLoopStage { key: string; label: string; count: number | null; detail: string; owner: string; runBy: string }
+export interface PlatformLoopView {
+  stages: PlatformLoopStage[]; readiness: PlatformSendReadiness; campaigns: PlatformCampaignOwnership[]; heldSendsThisWeek: number | null
+  /** OC-21: letters PROPOSED in the last 30 days for people with no electronic permission (none sent or paid for automatically). */
+  directMailProposals: number | null
+  channelRule: string
+}
 
 const DAY_MS = 86_400_000
-const managerLabel = (key: string): string => (MANAGERS as Record<string, { label: string }>)[key]?.label ?? "Platform staff"
+const managerLabel = (key: string | null | undefined): string => (key ? (MANAGERS as Record<string, { label: string }>)[key]?.label : null) ?? "Platform staff"
 
 export async function loadPlatformMarketingLoop(svc: Svc, now: Date = new Date()): Promise<PlatformLoopView> {
   const iso = (ms: number) => new Date(ms).toISOString()
@@ -298,13 +436,16 @@ export async function loadPlatformMarketingLoop(svc: Svc, now: Date = new Date()
   const rows = async (q: PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<Array<Record<string, unknown>> | null> => {
     try { const { data, error } = await q; return error ? null : ((data ?? []) as Array<Record<string, unknown>>) } catch { return null }
   }
-  const [drafts, posted, emails, fresh, working, held] = await Promise.all([
+  const [drafts, posted, emails, fresh, working, held, letters] = await Promise.all([
     rows(svc.from("platform_social_drafts").select("id, status, media_type, video_url, scheduled_for").in("status", ["draft", "approved"]).limit(1000)),
     rows(svc.from("platform_social_drafts").select("id, permalink").eq("status", "posted").gte("updated_at", iso(nowMs - 30 * DAY_MS)).limit(1000)),
-    rows(svc.from("superadmin_audit_log").select("id").in("action", ["platform_prospect.intro_sent", "platform_prospect.nudge_sent"]).gte("created_at", iso(nowMs - 30 * DAY_MS)).limit(1000)),
+    // The RECEIPT is the one dispatcher's (platform_marketing.email_sent, written only when the provider accepted the send) — it covers
+    // every platform email kind; the ladder's own intro_sent / nudge_sent rows would miss the newsletter and double-count nothing new.
+    rows(svc.from("superadmin_audit_log").select("id").eq("action", "platform_marketing.email_sent").gte("created_at", iso(nowMs - 30 * DAY_MS)).limit(1000)),
     rows(svc.from("platform_prospects").select("id").gte("created_at", iso(nowMs - 30 * DAY_MS)).limit(1000)),
     rows(svc.from("platform_prospects").select("id, status").in("status", ["contacted", "demo_scheduled", "trial"]).limit(1000)),
     rows(svc.from("superadmin_audit_log").select("id").eq("action", "platform_marketing.sends_held").gte("created_at", iso(nowMs - 7 * DAY_MS)).limit(1000)),
+    rows(svc.from("superadmin_audit_log").select("id").eq("action", "platform_marketing.direct_mail_proposed").gte("created_at", iso(nowMs - 30 * DAY_MS)).limit(1000)),
   ])
   const readiness = await resolvePlatformSendReadiness(svc)
   const unread = "Could not be read just now."
@@ -315,21 +456,27 @@ export async function loadPlatformMarketingLoop(svc: Svc, now: Date = new Date()
   const inReview = drafts?.filter((d) => d.status === "draft") ?? null
   const approved = drafts?.filter((d) => d.status === "approved") ?? null
   const withReceipt = posted?.filter((p) => !!p.permalink) ?? null
+  // OC-21 / G159-15: every stage answers to ONE accountable manager, the Platform Sentinel; the worker is named beside it. The two
+  // cron-run stages take their worker from the cron registry's own owner (CRON_MANAGER), never a second hand-kept list.
+  const accountable = (PLATFORM_MANAGERS as Record<string, { label: string }>)[PLATFORM_ACCOUNTABLE]?.label ?? "Nobody is accountable yet"
+  const runnerOf = (key: string) => managerLabel((CRON_MANAGER as Record<string, string>)[PLATFORM_CAMPAIGNS.find((c) => c.key === key)?.cronPath ?? ""])
+  const contentRunner = runnerOf("weekly_product_content"), followupRunner = runnerOf("prospect_followup")
+  const staff = "Platform marketing staff"
   const stages: PlatformLoopStage[] = [
-    { key: "plan", label: "Plan", count: planned?.length ?? null, owner: managerLabel("campaign_orchestrator"),
+    { key: "plan", label: "Plan", count: planned?.length ?? null, owner: accountable, runBy: contentRunner,
       detail: planned ? "Posts on the calendar for the next seven days (written every Monday)." : unread },
-    { key: "asset", label: "Asset", count: assetsReady?.length ?? null, owner: managerLabel("asset_manager"),
+    { key: "asset", label: "Asset", count: assetsReady?.length ?? null, owner: accountable, runBy: managerLabel("asset_manager"),
       detail: assetsReady ? `Drafts with their text or video ready${waitingVideo ? `; ${waitingVideo} still waiting for a video` : ""}.` : unread },
-    { key: "review", label: "Review", count: inReview?.length ?? null, owner: "Platform marketing staff",
+    { key: "review", label: "Review", count: inReview?.length ?? null, owner: accountable, runBy: staff,
       detail: inReview ? "Drafts waiting for a marketing staff member to approve or discard." : unread },
-    { key: "publish", label: "Send / publish", count: approved?.length ?? null, owner: "Platform marketing staff",
+    { key: "publish", label: "Send / publish", count: approved?.length ?? null, owner: accountable, runBy: staff,
       detail: approved ? `Approved posts waiting to be posted to the company's own channels. Email: ${readiness.ready ? "ready to send" : "held — see the checklist"}.` : unread },
-    { key: "receipt", label: "Receipt", count: withReceipt && emails ? withReceipt.length + emails.length : null, owner: managerLabel("campaign_orchestrator"),
+    { key: "receipt", label: "Receipt", count: withReceipt && emails ? withReceipt.length + emails.length : null, owner: accountable, runBy: contentRunner,
       detail: withReceipt && emails ? `In the last 30 days: ${withReceipt.length} posts with a live link, ${emails.length} emails the provider accepted.` : unread },
-    { key: "intake", label: "Lead intake", count: fresh?.length ?? null, owner: managerLabel("data_steward"),
-      detail: fresh ? "New platform prospects in the last 30 days (site form, phone line, consented capture)." : unread },
-    { key: "followup", label: "Sales follow-up", count: working?.length ?? null, owner: managerLabel("data_steward"),
+    { key: "intake", label: "Lead intake", count: fresh?.length ?? null, owner: accountable, runBy: followupRunner,
+      detail: fresh ? "New prospective subscribers in the last 30 days (site form, phone line, consented capture). They are the platform's, never a subscriber's leads." : unread },
+    { key: "followup", label: "Sales follow-up", count: working?.length ?? null, owner: accountable, runBy: followupRunner,
       detail: working ? "Prospects being worked: contacted, demo booked or on a trial." : unread },
   ]
-  return { stages, readiness, campaigns: platformCampaignOwnership(now), heldSendsThisWeek: held ? held.length : null }
+  return { stages, readiness, campaigns: platformCampaignOwnership(now), heldSendsThisWeek: held ? held.length : null, directMailProposals: letters ? letters.length : null, channelRule: PLATFORM_CHANNEL_RULE }
 }

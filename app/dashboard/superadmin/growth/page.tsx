@@ -41,7 +41,7 @@ const whenUtc = (iso: string | null): string => {
 
 function PlatformMarketingLoopCard({ loop }: { loop: Awaited<ReturnType<typeof readPlatformLoop>> }) {
   if (!loop.ok) return <div className="rounded border p-4 text-sm text-red-600">The platform marketing loop could not be loaded just now: {loop.error}</div>
-  const { stages, readiness, campaigns, heldSendsThisWeek } = loop.view
+  const { stages, readiness, campaigns, heldSendsThisWeek, directMailProposals, channelRule } = loop.view
   return (
     <section className="rounded border p-4 space-y-4" data-platform-marketing-loop={readiness.ready ? "ready" : "held"}>
       <div>
@@ -56,12 +56,19 @@ function PlatformMarketingLoopCard({ loop }: { loop: Awaited<ReturnType<typeof r
           {heldSendsThisWeek === null ? "Held follow-up runs this week could not be counted." : `Follow-up runs that held their emails this week: ${heldSendsThisWeek}.`}
         </p>
       </div>
+      <div>
+        <h3 className="font-medium text-sm">How the platform reaches a prospective subscriber</h3>
+        <p className="text-sm text-muted-foreground mt-1">{channelRule}</p>
+        <p className="text-xs text-muted-foreground mt-1">
+          {directMailProposals === null ? "Proposed letters could not be counted just now." : `Letters proposed for staff approval in the last 30 days: ${directMailProposals}. None is printed or paid for until staff approve it.`}
+        </p>
+      </div>
       <ol className="grid gap-2 sm:grid-cols-2">
         {stages.map((s, i) => (
           <li key={s.key} className="rounded border p-2 text-sm">
             <div className="font-medium">{i + 1}. {s.label}{s.count === null ? "" : ` — ${s.count}`}</div>
             <div className="text-muted-foreground">{s.detail}</div>
-            <div className="text-xs mt-1">Owner: {s.owner}</div>
+            <div className="text-xs mt-1">Accountable: {s.owner} · Done by: {s.runBy}</div>
           </li>
         ))}
       </ol>
@@ -76,11 +83,11 @@ function PlatformMarketingLoopCard({ loop }: { loop: Awaited<ReturnType<typeof r
         </ul>
       </div>
       <div>
-        <h3 className="font-medium text-sm">Campaigns — one owner and one next run each</h3>
+        <h3 className="font-medium text-sm">Campaigns — one accountable owner and one next run each</h3>
         <ul className="mt-1 space-y-1 text-sm">
           {campaigns.map((c) => (
             <li key={c.key} className={c.ok ? "" : "text-red-600"}>
-              {c.name} ({c.stage}) — owner: {c.owner ?? "nobody"}; next run: {whenUtc(c.nextTriggerAt)}{c.problem ? `. Problem: ${c.problem}` : ""}
+              {c.name} ({c.stage}) — accountable: {c.owner ?? "nobody"}; run by: {c.runner ?? "nobody"}; next run: {whenUtc(c.nextTriggerAt)}{c.problem ? `. Problem: ${c.problem}` : ""}
             </li>
           ))}
         </ul>
@@ -89,7 +96,7 @@ function PlatformMarketingLoopCard({ loop }: { loop: Awaited<ReturnType<typeof r
   )
 }
 
-// Platform self-marketing — market VIP Agents itself. Gated to platform marketing
+// Platform self-marketing — VIPAgents.ai markets the product itself (owner OC-21: winning SUBSCRIBERS). Gated to platform marketing
 // staff (or superadmin) via the capability map.
 export default async function PlatformGrowthPage() {
   const supabase = await createClient()
@@ -127,8 +134,8 @@ export default async function PlatformGrowthPage() {
       <div>
         <h1 className="text-2xl font-bold">Growth — market the platform</h1>
         <p className="text-muted-foreground text-sm mt-1">
-          The platform's own funnel: prospects who raised their hand for VIP Agents, from first touch to
-          converted customer. Draft the product pitch, advance the funnel, and watch the conversion rate.
+          VIPAgents.ai&rsquo;s own funnel for winning subscribers (solo agents, teams, brokerages and multi-office operators), from
+          first touch to converted customer. These prospects belong to the platform and are never a subscriber&rsquo;s leads. Draft the product pitch, advance the funnel, and watch the conversion rate.
         </p>
       </div>
       <PlatformMarketingLoopCard loop={loop} />
