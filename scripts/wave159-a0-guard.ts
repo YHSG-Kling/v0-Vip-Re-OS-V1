@@ -708,7 +708,7 @@ async function main() {
     const ledger = (w: MemClient, status?: string) => rowsOf(w, "agent_action_ledger").filter((r) => String(r.action).startsWith("contact.assignment.") && (!status || r.status === status))
     const assignedTo = async (w: MemClient, s: Seat) => { const r = await call(assigned, w, v(s)); return r?.ok ? (r.scope.contactIds as string[]) : [`refused: ${r?.error ?? "absent"}`] }
     const setTc = (cid: string, to: string | null) => ({ contactId: cid, set: { seat: "tc", assigneeUserId: to } })
-    const setIsa = (cid: string, to: string | null) => ({ contactId: cid, set: { seat: "isa", assigneeUserId: to } })
+    const setIsa = (cid: string, to: string | null) => ({ contactId: cid, set: { seat: "isa", assigneeUserId: to } }); // the semicolon is load-bearing: without it tsc reads `({ … })` + the block below as an arrow function missing its `=>` (TS1003/TS1005)
 
     // P1 — the round trip: the contact's OWN agent assigns a coordinator → the coordinator's assignments include it → clear → not.
     {
