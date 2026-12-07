@@ -25,8 +25,30 @@
  */
 import type { ConsentKind } from '@/lib/did/contract'
 
-/** Bumped whenever a sentence below changes — the ledger row's consent_text_version. */
-export const CONSENT_COMPONENT_VERSION = 'c15:2026-11-01'
+/**
+ * Bumped whenever a sentence below changes — the ledger row's consent_text_version.
+ *
+ * WAVE 159 (159E1, owner ruling G159-14 / addendum §J, 2026-12-07): "Do not lump call, text and e-mail into a single mandatory
+ * checkbox." c15:2026-12-07 replaces the one REQUIRED service box with a NOTICE (no box): sending the form is the request, and the
+ * reply about it uses the details given. Automated calls and texts, and marketing, come only from the separate, unchecked, optional
+ * boxes, and the text and call boxes now each name frequency, rates, how to stop and that agreeing is not a condition of any
+ * purchase or service. The words are drafts pending counsel and show the held label; the STRUCTURE ships now (owner ruling).
+ */
+export const CONSENT_COMPONENT_VERSION = 'c15:2026-12-07'
+
+/**
+ * Earlier C15 versions. Never shown on a new form; still rendered (consentComponentWording with `version`) so a receipt stored
+ * under one can be read back in the exact words the person saw, and accepted from a page that was open across the bump. Nothing
+ * collected under them is asked again.
+ */
+export const CONSENT_COMPONENT_PREVIOUS_VERSIONS = ['c15:2026-11-01'] as const
+export const CONSENT_COMPONENT_VERSIONS = [CONSENT_COMPONENT_VERSION, ...CONSENT_COMPONENT_PREVIOUS_VERSIONS] as const
+export type ConsentComponentVersion = (typeof CONSENT_COMPONENT_VERSIONS)[number]
+
+/** PURE — is this a C15 version the platform can render (the current one or an earlier one)? */
+export function isConsentComponentVersion(v: unknown): v is ConsentComponentVersion {
+  return typeof v === 'string' && (CONSENT_COMPONENT_VERSIONS as readonly string[]).includes(v)
+}
 
 export const CONSENT_COMPONENT_CHANNELS = ['email', 'sms', 'voice', 'direct_mail'] as const
 export type ConsentComponentChannel = (typeof CONSENT_COMPONENT_CHANNELS)[number]
@@ -72,8 +94,12 @@ export interface ConsentComponentWording {
   version: string
   door: ConsentDoorKey
   brandName: string
-  /** The REQUIRED box. */
+  /**
+   * The service line. Since c15:2026-12-07 a NOTICE with no box (`serviceIsNotice`); in c15:2026-11-01 the one REQUIRED box.
+   */
   serviceDelivery: string
+  /** True when the service line is a notice: nothing to tick, and submitting the request is what it records. */
+  serviceIsNotice: boolean
   /** The heading over the optional boxes. */
   marketingLead: string
   /** One sentence per OPTIONAL channel box — each self-contained (it is what that box's consent row stores). */
@@ -88,23 +114,53 @@ function cleanBrand(brandName: string | null | undefined): string {
   return b || 'this brokerage'
 }
 
-/** PURE — THE wording. Same (door, brand) → byte-identical sentences on the browser and on the server. */
-export function consentComponentWording(input: { door: ConsentDoorKey; brandName: string | null | undefined }): ConsentComponentWording {
+/** The wording-store key of the service NOTICE that replaced the required service box in c15:2026-12-07 (one text, in the store). */
+export const C15_SERVICE_NOTICE_KEY = 'c15_service_notice_next'
+
+/**
+ * PURE — THE wording. Same (door, brand, version) → byte-identical sentences on the browser and on the server. `version` defaults
+ * to the current one; an earlier version renders its own words exactly, for the receipts stored under it.
+ */
+export function consentComponentWording(input: { door: ConsentDoorKey; brandName: string | null | undefined; version?: string | null }): ConsentComponentWording {
   const brand = cleanBrand(input.brandName)
   const service = CONSENT_DOOR_SERVICE[input.door] ?? CONSENT_DOOR_SERVICE.web_form
   const footer = `Consent to marketing is not a condition of any purchase or service. You can opt out any time: every email has an unsubscribe link, and you can reply STOP to any text (HELP for help).`
   const what = `market updates, new listings and offers to help me buy, sell or own a home`
+  const marketingLead = `Optional — keep me in the loop. I agree that ${brand} and its agents may send me ${what}:`
+  const email = `By email: ${brand} may send me ${what} by email.`
+  const directMail = `By mail: ${brand} may send me ${what} by direct mail (postcards and mailers).`
+  if (input.version === 'c15:2026-11-01') {
+    // The words shown from wave 148 until the c15:2026-12-07 bump — kept byte for byte so a stored receipt reads back exactly.
+    return {
+      version: 'c15:2026-11-01', door: input.door, brandName: brand, serviceIsNotice: false,
+      serviceDelivery: `Yes, ${brand} may contact me about ${service} by email, phone call or text message at the details I provided.`,
+      marketingLead,
+      marketing: {
+        email,
+        sms: `By text message: ${brand} may send me ${what} by text message, including by automated technology. Msg & data rates may apply; message frequency varies. Reply STOP to opt out.`,
+        voice: `By phone call: ${brand} may call me about ${what}, including calls using automated technology or a prerecorded voice.`,
+        direct_mail: directMail,
+      },
+      footer,
+    }
+  }
+  // c15:2026-12-07 — the service line is the store's notice (one text: C15_SERVICE_NOTICE_KEY), and each automated-contact box
+  // names its own sender, purpose, frequency, rates, the way to stop, and that agreeing is not a condition of anything.
+  const notice = CONSENT_WORDING_STORE.find((e) => e.key === C15_SERVICE_NOTICE_KEY)
   return {
     version: CONSENT_COMPONENT_VERSION,
     door: input.door,
     brandName: brand,
-    serviceDelivery: `Yes, ${brand} may contact me about ${service} by email, phone call or text message at the details I provided.`,
-    marketingLead: `Optional — keep me in the loop. I agree that ${brand} and its agents may send me ${what}:`,
+    serviceIsNotice: true,
+    serviceDelivery: notice?.template
+      ? notice.template.split('{brand}').join(brand)
+      : `When you send this form, ${brand} will reply about your request using the email address or phone number you gave. Giving a phone number does not sign you up for automated or prerecorded calls or texts, or for marketing; only the separate boxes below do that, and they are optional.`,
+    marketingLead,
     marketing: {
-      email: `By email: ${brand} may send me ${what} by email.`,
-      sms: `By text message: ${brand} may send me ${what} by text message, including by automated technology. Msg & data rates may apply; message frequency varies. Reply STOP to opt out.`,
-      voice: `By phone call: ${brand} may call me about ${what}, including calls using automated technology or a prerecorded voice.`,
-      direct_mail: `By mail: ${brand} may send me ${what} by direct mail (postcards and mailers).`,
+      email,
+      sms: `By text message: ${brand} may send me ${what} by text message, including texts sent with automated technology. Message frequency varies. Msg & data rates may apply. Reply STOP to opt out, HELP for help. Agreeing is not a condition of any purchase or service.`,
+      voice: `By phone call: ${brand} may call me about ${what}, including calls made with automated technology or an artificial or prerecorded voice, which can include an AI-generated voice. Call frequency varies. My carrier's call, message and data rates may apply. To stop, say so on any call or reply STOP to any text; I can withdraw this consent at any time. Agreeing is not a condition of any purchase or service.`,
+      direct_mail: directMail,
     },
     footer,
   }
@@ -112,6 +168,7 @@ export function consentComponentWording(input: { door: ConsentDoorKey; brandName
 
 /** The component's state — what the person has ticked. Every box starts UNTICKED (a pre-checked box is not consent). */
 export interface ConsentComponentValue {
+  /** The c15:2026-11-01 service box. Since c15:2026-12-07 there is no such box; the notice is recorded on submit instead. */
   serviceDelivery: boolean
   marketing: Record<ConsentComponentChannel, boolean>
 }
@@ -128,6 +185,10 @@ export interface ConsentComponentSubmission {
   door: ConsentDoorKey
   /** The brand the browser rendered — compared to the server's own; a mismatch is EVIDENCE, never the stored wording. */
   rendered_brand: string
+  /**
+   * c15:2026-11-01: the person ticked the required service box. c15:2026-12-07: the form showed the service NOTICE and the person
+   * sent the request — there is no box, so a form always sends true. A body that sends false is refused by the doors as before.
+   */
   service_delivery: boolean
   marketing: Record<ConsentComponentChannel, boolean>
   /** The channels the form OFFERED as marketing boxes (a box not offered cannot be ticked). */
@@ -142,7 +203,8 @@ export function consentSubmissionFor(value: ConsentComponentValue, input: { door
     version: CONSENT_COMPONENT_VERSION,
     door: input.door,
     rendered_brand: cleanBrand(input.brandName),
-    service_delivery: value.serviceDelivery === true,
+    // c15:2026-12-07: the service line is a notice, so sending the form IS the request it covers — nothing to tick.
+    service_delivery: true,
     marketing: {
       email: offered.includes('email') && value.marketing.email === true,
       sms: offered.includes('sms') && value.marketing.sms === true,
@@ -163,7 +225,8 @@ export const DEFAULT_OFFERED_CHANNELS: readonly ConsentComponentChannel[] = ['em
 export function parseConsentSubmission(raw: unknown): ConsentComponentSubmission | null {
   if (!raw || typeof raw !== 'object') return null
   const r = raw as Record<string, unknown>
-  if (r.c15 !== true || r.version !== CONSENT_COMPONENT_VERSION) return null
+  // The current version, or an earlier one from a page that was open across a bump — recorded under the words THAT page showed.
+  if (r.c15 !== true || !isConsentComponentVersion(r.version)) return null
   if (typeof r.door !== 'string' || !(r.door in CONSENT_DOOR_SERVICE)) return null
   if (typeof r.service_delivery !== 'boolean') return null
   const m = r.marketing as Record<string, unknown> | null | undefined
@@ -175,7 +238,7 @@ export function parseConsentSubmission(raw: unknown): ConsentComponentSubmission
     if (v !== undefined && typeof v !== 'boolean') return null
     marketing[c] = v === true && offered.includes(c)
   }
-  return { c15: true, version: CONSENT_COMPONENT_VERSION, door: r.door as ConsentDoorKey, rendered_brand: cleanBrand(typeof r.rendered_brand === 'string' ? r.rendered_brand : ''), service_delivery: r.service_delivery, marketing, offered }
+  return { c15: true, version: r.version, door: r.door as ConsentDoorKey, rendered_brand: cleanBrand(typeof r.rendered_brand === 'string' ? r.rendered_brand : ''), service_delivery: r.service_delivery, marketing, offered }
 }
 
 /** One consent box → one C8 grant (the shape lib/contact-pipeline/contact-capture.ts ConsentGrantInput takes). */
@@ -200,8 +263,13 @@ export function consentGrantsFor(sub: ConsentComponentSubmission, wording: Conse
   const mk = [...CONSENT_MARKETING_PURPOSES]
   const tail = ` ${wording.footer}`
   const out: ConsentComponentGrant[] = []
+  // c15:2026-11-01's required box named "email, phone call or text message", so its phone record covers texts and calls. The
+  // c15:2026-12-07 NOTICE covers the reply about the request only — an email, or a call back from a person at the number given.
+  // A phone number is never permission for automated texts or calls (owner ruling G159-14): those rest on the optional boxes alone,
+  // and a service record never covers an artificial voice (require-contact-consent.ts decidePromotionalContact).
+  const servicePhoneChannels: ConsentComponentGrant['channels'] = wording.serviceIsNotice ? ['voice'] : ['sms', 'voice']
   if (provided.email) out.push({ family: 'email', slot: 'service_delivery', given: sub.service_delivery, text: wording.serviceDelivery, textVersion: v, purposes: service, channels: ['email'] })
-  if (provided.phone) out.push({ family: 'phone', slot: 'service_delivery', given: sub.service_delivery, text: wording.serviceDelivery, textVersion: v, purposes: service, channels: ['sms', 'voice'] })
+  if (provided.phone) out.push({ family: 'phone', slot: 'service_delivery', given: sub.service_delivery, text: wording.serviceDelivery, textVersion: v, purposes: service, channels: servicePhoneChannels })
   if (provided.email) out.push({ family: 'email', slot: 'marketing', given: sub.marketing.email, text: `${wording.marketingLead} ${wording.marketing.email}${tail}`, textVersion: v, purposes: mk, channels: ['email'] })
   if (provided.phone) out.push({ family: 'phone', slot: 'marketing_sms', given: sub.marketing.sms, text: `${wording.marketingLead} ${wording.marketing.sms}${tail}`, textVersion: v, purposes: mk, channels: ['sms'] })
   if (provided.phone) out.push({ family: 'phone', slot: 'marketing_voice', given: sub.marketing.voice, text: `${wording.marketingLead} ${wording.marketing.voice}${tail}`, textVersion: v, purposes: mk, channels: ['voice'] })
@@ -280,13 +348,19 @@ export interface ConsentWordingEntry {
 
 export const CONSENT_WORDING_STORE: readonly ConsentWordingEntry[] = [
   {
-    key: 'c15_form_consent', version: CONSENT_COMPONENT_VERSION, status: 'live_predates_store', consentKind: 'contact_opt_in',
+    // WAVE 159 (159E1, owner ruling G159-14): c15:2026-12-07 is the version every form renders — the service NOTICE (no box) and
+    // the call and text boxes that name frequency, rates, how to stop and "not a condition". Its STRUCTURE is the owner's ruling;
+    // its WORDS are pending counsel, so it is a pointer pending approval (the forms show the held label). c15:2026-11-01 stays
+    // renderable for the receipts stored under it (consentComponentWording `version`; CONSENT_COMPONENT_PREVIOUS_VERSIONS).
+    key: 'c15_form_consent', version: CONSENT_COMPONENT_VERSION, status: 'pointer_pending_approval', consentKind: 'contact_opt_in',
     purposes: ['requested_information', ...CONSENT_MARKETING_PURPOSES], channels: CONSENT_COMPONENT_CHANNELS, jurisdiction: 'US', locale: 'en-US',
     template: null, source: 'lib/kernel/compliance/consent-component.ts consentComponentWording',
-    evidence: ['wave 148 owner ruling (2026-11-01)'],
-    counselQuestions: ['Should the live C15 boxes be replaced by the drafts below once they are approved, and must existing consents be re-collected?'],
+    evidence: ['wave 148 owner ruling (2026-11-01)', 'owner ruling G159-14 / addendum §J (2026-12-07): no single mandatory call, text and e-mail box'],
+    counselQuestions: ['Do the c15:2026-12-07 words meet the TCPA and CTIA elements for each box, and is the service notice enough for the reply about a request?', 'Consents collected under c15:2026-11-01 are not asked again — is that right?'],
   },
   {
+    // SHIPPED in c15:2026-12-07: the call box there carries this line's artificial / AI-voice words, plus frequency, rates, how to
+    // stop and "not a condition". This entry stays as the record of 159L's draft 07 §4.1 proposal.
     // WAVE 159 (159L follow-up, from lane 159L's draft 07 §4.1): THE NEXT C15 VERSION, HELD. Only the phone-call line changes — it
     // names "an artificial or prerecorded voice, which can include an AI-generated voice" (FCC 24-17) where the live line says
     // "automated technology or a prerecorded voice"; every other C15 line is unchanged from CONSENT_COMPONENT_VERSION. Its own key,
@@ -481,13 +555,12 @@ export const CONSENT_WORDING_STORE: readonly ConsentWordingEntry[] = [
     evidence: ['lane 159L draft 04 §1.1 and its platform part (v2026-12-04-draft)'],
     counselQuestions: ['The banner is shown on every page and cannot always name the brokerage of the page it sits on — is this general line enough beside the named line every form shows?'],
   },
-  // ── WAVE 159 RESUME (159E1, gate G159-14, OC-22) — THE NEXT C15 SERVICE LINE, HELD ──────────────────────────────────────────
+  // ── WAVE 159 RESUME (159E1, gate G159-14, OC-22) — THE C15 SERVICE NOTICE ────────────────────────────────────────────────────
   // OC-22: "Never one bundled mandatory 'call, text and e-mail' box", and "no universal assumption that all consent requires a
-  // checkbox". The LIVE C15 service box (CONSENT_COMPONENT_VERSION c15:2026-11-01) is one required box naming email, phone call
-  // and text message. Its replacement is drafted here as a NOTICE, not a box: submitting the form is the request, the reply uses
-  // the details given, and automated calls and texts need the separate box (tcpa_express_written_consent, held above); marketing
-  // email needs its own (email_marketing_opt_in, held above). NOTHING renders it; it goes live only as a deliberate C15 version
-  // bump after a recorded approval of this exact version and text (consentWordingActivation) — OWNER-HELD.
+  // checkbox". The c15:2026-11-01 service box was one required box naming email, phone call and text message. This NOTICE, not a
+  // box, replaced it in c15:2026-12-07 (owner ruling, 2026-12-07: the structure ships now; the words stay pending counsel, so the
+  // forms show it with the held label): submitting the form is the request, the reply uses the details given, and automated
+  // calls and texts, and marketing, need the separate optional boxes. consentComponentWording renders THIS text — one text.
   {
     key: 'c15_service_notice_next', version: 'c15:2026-12-07.draft', status: 'draft_requires_approval', consentKind: 'contact_opt_in',
     purposes: ['requested_information'], channels: ['email', 'voice'], jurisdiction: 'US', locale: 'en-US',

@@ -704,6 +704,10 @@ async function sections4to7(c: Ctx): Promise<void> {
         transactions: [{ id: TX, brokerage_id: B, agent_id: AG, status: o.status ?? "closed", close_date: closeDate, deal_type: o.dealType ?? "dual", contact_id: BUYER, buyer_contact_id: BUYER, seller_contact_id: SELLER, property_address: "12 Oak St" }],
         brokerage_settings: [{ id: "s1", brokerage_id: B, review_request_delay_days: o.delay === undefined ? null : o.delay, settings: o.settings ?? { reputation_profiles: { google: { url: GOOGLE } } } }],
         contacts, agents: [{ id: AG, brokerage_id: B, user_id: "u-1" }], review_requests: o.seed ?? [], notifications: [], ai_assistant_notes: [],
+        // Wave 159 (159E1, owner addendum §J): a contact flagged tcpa_consent here also has the record behind the flag (the flag
+        // alone authorizes nothing — scripts/wave159-e1-guard.ts I3 drives review-ask-policy's negative).
+        privacy_acceptances: [], contact_consent_events: contacts.filter((c) => c.tcpa_consent === true && c.phone).map((c) => ({ id: `ce-${c.id}`, brokerage_id: B, contact_id: c.id, consent_type: "sms", consented: true,
+          channels: ["sms"], purposes: ["real_estate_services", "requested_information"], consent_text: "Our brokerage may text me.", consent_text_version: "c15:2026-12-07:listing_inquiry", evidence: { phone_covered: c.phone }, created_at: new Date(NOW).toISOString() })),
       }, { stampCreatedAt: true, uuidIds: true, ...(o.refuse ? { refuse: o.refuse } : {}) })
     }
     const R = { gen: 0, prompts: [] as string[], sends: [] as Array<{ ch: string; p: Record<string, any> }>, agentNotes: [] as string[], adminNotes: 0, events: [] as Array<Record<string, any>> }
@@ -1053,7 +1057,13 @@ async function section8Wave144(c: Pick<Ctx, "policyMod" | "arb" | "lap" | "lead"
   const contactRow = (over: Row = {}): Row => ({ id: C, brokerage_id: B, email: "pat@example.test", email_opt_out: false, email_unsubscribed: false, phone: "+15555550100", tcpa_consent: true, sms_opt_out: false, phone_opt_out: false, call_stop_flag: false, dnc_status: false, direct_mail_opt_out: false, mailing_address: "1 Main St", mailing_address_verified: true, opt_out_channels: [], has_login: true, ...over })
   type World = { contact?: Row; saturated?: string[] | null; allowed?: string[]; providers?: ReturnType<typeof readyRows> | "throw"; budget?: { allowed?: boolean; reason?: string; remainingBudget: number | null }; signals?: Row[] }
   const seedOf = (w: World): Record<string, Row[]> => {
-    const seed: Record<string, Row[]> = { contacts: [contactRow(w.contact)], signal_reactivations: w.signals ?? [] }
+    // Wave 159 (159E1, owner addendum §J): the tcpa_consent flag alone authorizes nothing — a contact this guard calls "fully
+    // consented" also HAS the record behind the flag (texts and calls, an AI voice named, bound to the number). A flagged contact
+    // WITHOUT a record is refused (scripts/wave159-e1-guard.ts section I3 drives that negative for the arbiter).
+    const cr = contactRow(w.contact)
+    const seed: Record<string, Row[]> = { contacts: [cr], signal_reactivations: w.signals ?? [], privacy_acceptances: [],
+      contact_consent_events: cr.tcpa_consent === true ? [{ id: `ce-${cr.id}`, brokerage_id: B, contact_id: cr.id, consent_type: "sms", consented: true, channels: ["sms", "voice"], purposes: ["real_estate_services", "requested_information"],
+        consent_text: "Harbor Realty may text or call me, including with an artificial or AI-generated voice.", consent_text_version: "c15:2026-12-07:listing_inquiry", evidence: { phone_covered: cr.phone }, created_at: NOW.toISOString() }] : [] }
     if (w.saturated !== null) seed.buyer_fatigue_scores = [{ id: "f1", brokerage_id: B, contact_id: C, contributing_factors: { saturated_channels: w.saturated ?? [] }, last_calculated_at: NOW.toISOString() }]
     return seed
   }
@@ -1516,7 +1526,9 @@ async function section8Wave144(c: Pick<Ctx, "policyMod" | "arb" | "lap" | "lead"
   console.log("\n── 8h. EDUCATION: the person's preference leads; a band never excludes the rail they asked for ──")
   {
     const { pickEducationChannel } = await import("../lib/agents/education-delivery-producer")
-    const consent = { tcpa_consent: true, dnc_status: false }
+    // Wave 159 (159E1, owner addendum §J): a consented contact carries the evidence-backed answer its loader attaches — the flag
+    // alone authorizes nothing (scripts/wave159-e1-guard.ts I3 drives the gate's flag-only negative).
+    const consent = { tcpa_consent: true, dnc_status: false, phone_consent_evidence: { sms: true, voice: true } }
     const prefSms = pickEducationChannel({ ageSegment: "50-65", moduleChannels: ["article"], consent, preferredChannel: "sms" })
     check("a 50-65 client who PREFERS texts gets the lesson by text (the band's default order has no SMS — before wave 144 this fell to the portal)", prefSms.channel === "sms", JSON.stringify(prefSms))
     // Wave 145 (lane 145H, owner ruling 18): re-asserted as the rule — with no stated preference the ONE default (the

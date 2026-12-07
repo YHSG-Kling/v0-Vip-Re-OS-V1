@@ -229,7 +229,10 @@ export async function forceComplianceOverrideAndSend(
       error: "Cannot override DNC — contact has explicitly opted out. This is a legal boundary, not a compliance suggestion.",
     }
   }
-  if ((params.channel === "sms" || params.channel === "email") && contact.tcpa_consent !== true) {
+  // Wave 159 (159E1, G159-14 follow-up — addendum §J): a text also needs the evidence-backed answer the ONE TCPA gate enforces
+  // (service client, the contact's own tenant) — the flag alone authorizes nothing. Fails closed.
+  if (((params.channel === "sms" || params.channel === "email") && contact.tcpa_consent !== true)
+    || (params.channel === "sms" && !(await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenced((await import("@/lib/supabase/service")).createServiceClient() as any, { brokerageId: contact.brokerage_id, contactId: contact.id, channel: "sms", phone: contact.phone ?? null })))) {
     return {
       success: false,
       error: `Cannot override TCPA — contact has not consented to ${params.channel.toUpperCase()} contact.`,
