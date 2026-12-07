@@ -34,8 +34,10 @@
 import "server-only"
 import { type NextRequest, NextResponse } from "next/server"
 import { createServiceClient } from "@/lib/supabase/service"
-import { resolveOpenSimliSession, issueSimliSpeechTurn } from "@/lib/did/live-session-metering"
+import { resolveOpenSimliSession, issueSimliSpeechTurn, preflightLiveAgentSpeech } from "@/lib/did/live-session-metering"
 import { checkPublicRateLimit } from "@/lib/security/public-rate-limit"
+import { withActionLedger } from "@/lib/kernel/action-ledger"
+import { createHash, randomUUID } from "node:crypto"
 
 export const runtime = "nodejs"
 
@@ -192,12 +194,38 @@ export async function POST(request: NextRequest) {
   // ── THE SPOKEN-TURN RECORD (wave 159, lane 159F4 — R2C-04): the reply is produced HERE, so this is where it becomes the one
   // text the voice leg may speak for this session (lib/did/live-session-metering.ts issueSimliSpeechTurn). /api/internal/voice-tts
   // speaks only a text whose sha256 matches this record, once. A record that cannot be written leaves the reply as text only.
+  // Issuing the turn AUTHORIZES one paid synthesis, so it is decided and evidenced (LAW 4 / LAW 5), with the same rule and the same
+  // receipt the sibling brain route (app/api/did/custom-llm) uses for a live reply's speech: the tenant's vendor budget
+  // (preflightLiveAgentSpeech → checkVendorBudget) and one agent_action_ledger row (withActionLedger). Over budget → the reply is
+  // returned as text only and nothing is issued.
   const reply = full.trim()
   let speechTurnId: string | null = null
+  let voicePaused = false
   if (reply) {
-    const issued = await issueSimliSpeechTurn(svc, session.id, reply)
-    if (issued.ok) speechTurnId = issued.turnId
-    else console.warn("[simli-turn] spoken-turn record not written — reply returned as text only:", issued.error)
+    const budget = await preflightLiveAgentSpeech(session.brokerageId)
+    if (!budget.allowed) {
+      voicePaused = true
+    } else {
+      const issued = await withActionLedger<Awaited<ReturnType<typeof issueSimliSpeechTurn>>>(
+        {
+          brokerageId: session.brokerageId,
+          action: "voice.live_agent.speech_turn_issued",
+          actor: { type: "system" },
+          subject: { type: "live_agent_turn", id: null, ref: session.id },
+          idempotencyKey: `simli-speech-turn:${session.id}:${randomUUID()}`,
+          systemSource: "simli_live_agent",
+          detail: { reply_sha256: createHash("sha256").update(reply, "utf8").digest("hex"), reply_chars: reply.length },
+        },
+        () => issueSimliSpeechTurn(svc, session.id, reply),
+        {
+          settle: (r) => (r.ok ? { status: "executed", outcome: "speech_turn_issued", providerRef: r.turnId } : { status: "failed", outcome: "speech_turn_not_issued", error: r.error }),
+          replay: () => ({ ok: false, error: "an identical turn was already issued" }),
+        },
+        { client: svc },
+      )
+      if (issued.ok) speechTurnId = issued.turnId
+      else console.warn("[simli-turn] spoken-turn record not written — reply returned as text only:", issued.error)
+    }
   }
-  return NextResponse.json({ reply, speechTurnId })
+  return NextResponse.json({ reply, speechTurnId, ...(voicePaused ? { voicePaused: true } : {}) })
 }

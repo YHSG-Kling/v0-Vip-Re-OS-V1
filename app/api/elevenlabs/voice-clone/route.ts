@@ -127,6 +127,8 @@ export async function POST(request: NextRequest) {
     }
 
     // ─── WHOSE VOICE (wave 159, 159F4 — R3-02), decided BEFORE any download, cap, budget or provider call ───────────────
+    // THE DATABASE HALF is lane 159B2's packet supabase/migrations/m1387-a-voice-profile-is-written-only-by-the-person-whose-voice-it-is.sql
+    // (written, not applied). The one session-client write kept here is the caller's own profile row, which that packet admits.
     // requireAuth says who is calling, not whose profile or twin this is. The profile branch wrote `.eq("id", profile_id)`
     // on a client whose row policy is tenant-wide, then set agents.voice_id for whatever agent that profile named — so agent
     // A could put a voice A chose on agent B. Nobody clones a voice FOR another person (not a tenant admin either): the

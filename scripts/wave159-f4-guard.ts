@@ -319,6 +319,21 @@ async function main() {
       v1.r?.status === 200 && G.__F4.tts.length === 1 && G.__F4.tts[0]?.brokerageId === T1 && G.__F4.tts[0]?.voiceUse === "live_avatar_agent", { status: v1.r?.status, body: v1.body, tts: G.__F4.tts.length })
     const v2 = await drive(() => TTS(post(URL_V, { text: BRAIN_REPLY, format: "pcm_16000", liveSessionId: "live-a", speechTurnId: turnId })))
     check("V2 NEGATIVE the same turn replayed is refused (one synthesis per turn), the voice door not reached again", v2.r?.status === 409 && G.__F4.tts.length === 1, { status: v2.r?.status, tts: G.__F4.tts.length })
+    // V10 — issuing a turn authorizes a paid synthesis, so it leaves ONE receipt naming the session and the turn (LAW 5).
+    const issuedRows = (G.__F4.mem.tables.agent_action_ledger ?? []).filter((r: Row) => r.action === "voice.live_agent.speech_turn_issued")
+    check("V10 the issued turn left exactly one agent_action_ledger receipt in the session's tenant, naming the session and the turn id",
+      issuedRows.length === 1 && issuedRows[0]?.brokerage_id === T1 && issuedRows[0]?.subject_ref === "live-a" && issuedRows[0]?.provider_ref === turnId && issuedRows[0]?.status === "executed",
+      issuedRows.map((r: Row) => ({ b: r.brokerage_id, ref: r.subject_ref, p: r.provider_ref, s: r.status })))
+    // V11 — the tenant's vendor budget is the decision: over it, the reply comes back as text and nothing is issued.
+    resetCounts(); G.__F4.mem = liveWorld()
+    G.__F4.mem.tables.brokerages = [{ id: T1, plan_tier: "solo_agent" }, { id: T2, plan_tier: "brokerage" }]
+    G.__F4.mem.tables.vendor_usage_tracking = [{ id: "spent-v11", brokerage_id: T1, vendor_name: "did", total_cost: 100000, request_metadata: {}, created_at: new Date().toISOString() }]
+    const t11 = await drive(() => TURN(post(URL_T, { liveSessionId: "live-a", text: "Is the house still available?", embedSessionId: "es-a" })))
+    const meta11 = G.__F4.mem.tables.live_agent_sessions.find((r: Row) => r.id === "live-a")?.metadata
+    check("V11 NEGATIVE over the tenant's vendor budget the reply is returned as text only: no turn id, no turn record, no receipt",
+      t11.r?.status === 200 && t11.body?.reply === BRAIN_REPLY && !t11.body?.speechTurnId && t11.body?.voicePaused === true && !meta11?.speech_turn_id
+        && !(G.__F4.mem.tables.agent_action_ledger ?? []).some((r: Row) => r.action === "voice.live_agent.speech_turn_issued"),
+      { status: t11.r?.status, body: t11.body, meta: meta11 })
 
     // V3 — THE EXPLOIT: free text with only a live session id.
     resetCounts(); G.__F4.mem = liveWorld()
