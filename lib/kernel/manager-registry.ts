@@ -2935,7 +2935,7 @@ export const TABLE_MANAGER: Record<string, ManagerKey> = {
   teams: "recruiting_manager",
   v_brokerage_onboarding_progress: "recruiting_manager",
 
-  // listing_concierge (55)
+  // listing_concierge (54)
   ai_listing_optimizations: "listing_concierge",
   cma_comparables: "listing_concierge",
   // Same-day cache for the BatchData CMA sold-comp supplement pull (m645, wave 70) —
@@ -3000,7 +3000,6 @@ export const TABLE_MANAGER: Record<string, ManagerKey> = {
   showing_feedback: "listing_concierge",
   showing_feedback_requests: "listing_concierge",
   showing_requests: "listing_concierge",
-  showing_routes: "listing_concierge",
   valuation_requests: "listing_concierge",
 
   // ai_isa (39)
@@ -3104,7 +3103,7 @@ export const TABLE_MANAGER: Record<string, ManagerKey> = {
   social_posts: "campaign_orchestrator",
   social_publish_log: "campaign_orchestrator",
 
-  // shopping_agent (31)
+  // shopping_agent (32)
   ai_search_citation_observations: "shopping_agent",
   ai_search_landing_citation_observations: "shopping_agent",
   buyer_behavior_log: "shopping_agent",
@@ -3136,6 +3135,9 @@ export const TABLE_MANAGER: Record<string, ManagerKey> = {
   property_views: "shopping_agent",
   saved_ai_outputs: "shopping_agent",
   saved_calculations: "shopping_agent",
+  // WAVE 159 (owner ruling OC-12, 2026-12-07): tour planning belongs to the shopping manager — the deal lane starts only once a
+  // contract is signed. `showing_routes` moved here from listing_concierge; `tour_optimizer` (above) was already shopping_agent's.
+  showing_routes: "shopping_agent",
   wealth_advisor_recommendations: "shopping_agent",
 
   // asset_manager (30)
