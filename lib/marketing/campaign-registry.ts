@@ -22,6 +22,7 @@
 import { createClient } from "@/lib/supabase/server"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import type { CatalogFilters, CatalogLifecycleStage, CatalogRow } from "@/lib/marketing/content-catalog"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
 
@@ -472,7 +473,7 @@ export async function getContentCommandCenter(filters?: Omit<CatalogFilters, "pe
 // clears the key; revoking the membership (revoked_at) ends it too. Every grant / revoke is on the action ledger.
 
 async function delegationDoor(input: { memberUserId: string; actsFor: "brokerage" | "team"; teamId?: string | null }) {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   const userId = ctx.userId, brokerageId = ctx.brokerageId
   if (!ctx.isAuthenticated || !userId || !brokerageId) return { ok: false as const, error: "Your workspace couldn't be confirmed. Sign in again." }
   if (!input.memberUserId) return { ok: false as const, error: "Choose the person who will market for this principal." }
@@ -497,7 +498,7 @@ async function delegationDoor(input: { memberUserId: string; actsFor: "brokerage
 
 /** WAVE 157 (157B): the session actor for an AGENT grant (the kernel re-checks authority over the agent itself). */
 async function agentGrantActor() {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.userId || !ctx.brokerageId) return null
   const { createServiceClient } = await import("@/lib/supabase/service")
   return { svc: createServiceClient() as never, actor: { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType ?? null } }

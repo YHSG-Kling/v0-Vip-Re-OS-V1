@@ -185,7 +185,8 @@ const OVERRIDE: Record<string, Record<string, unknown>> = {
     requireContactAccess: async (cid: string) => ({ ok: true, userId: UID, brokerageId: BRK, isContactSelf: session.contactSelf, userType: "agent", contactId: cid }),
     accessRefusal: (e: string) => e,
   },
-  "@/lib/auth/require-caller": { requireCallerTenant: caller, requireCaller: caller, requireTenantAdminOrSoloOwner: caller },
+  // wave 159 (159F6): the staff-seat floor's helpers — the fixture seats are staff (broker / agent), so they pass as the wrapped helpers do
+  "@/lib/auth/require-caller": { requireCallerTenant: caller, requireCaller: caller, requireTenantAdminOrSoloOwner: caller, requireStaffCaller: caller, requireStaffCallerTenant: caller, requireStaffCallerWithAgent: caller, getStaffAgentContext: agentCtx },
   "@/lib/auth/require-brokerage-admin": { requireBrokerageAdmin: async () => ({ brokerageId: BRK, userType: "admin" }) },
   "@/lib/auth/agent-work-oversight": { resolveAgentWorkListScope: realListScope, agentWorkInListScope: realInListScope },
   "@/lib/platform/acting-context": {

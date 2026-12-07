@@ -21,6 +21,7 @@ import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { createServiceClient } from "@/lib/supabase/service"
 import { getPlaybook, type PlaybookStep } from "@/lib/marketing/creative-playbooks"
 import { revalidatePath } from "next/cache"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // ─── listCreativePlaybooks — DELETED (orphan burn-down lane C) ────────────────
 //
@@ -112,7 +113,7 @@ export async function installCreativePlaybook(
    *  listing's address it is captured for. Tenant is the SESSION's, never here. */
   opts: { estimateSource?: string | null; listingId?: string | null } = {},
 ): Promise<InstallPlaybookResult> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false, error: "Unauthorized" }
   const playbook = getPlaybook(playbookKey)
   if (!playbook) return { success: false, error: "unknown_playbook" }

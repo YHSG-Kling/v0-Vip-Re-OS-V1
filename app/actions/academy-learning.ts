@@ -25,6 +25,7 @@ import { revalidatePath } from "next/cache"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { getAgentContext } from "@/lib/identity"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 import {
   parseQuizQuestions,
   resolveCoursePassingScore,
@@ -160,7 +161,7 @@ export async function getModuleForLearner(
 export async function markModuleViewed(
   moduleId: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { ok: false, error: "Unauthorized" }
 
   const svc = createServiceClient()
@@ -227,7 +228,7 @@ export async function submitModuleQuiz(
   moduleId: string,
   answers: Record<number, number>,
 ): Promise<QuizSubmitResult | { ok: false; error: string; retryAt?: string; alreadyPassed?: boolean }> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId || !ctx.userId) return { ok: false, error: "Unauthorized" }
 
   const svc = createServiceClient()
@@ -400,7 +401,7 @@ export async function getMyLearningProgress(): Promise<MyLearningProgress> {
 export async function dismissLearningAssignmentAction(
   moduleId: string,
 ): Promise<{ success: boolean; error?: string }> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.userId) return { success: false, error: "Not authenticated" }
 
   // WAVE 155 (155R17): the receipt — the SESSION's user and tenant; an account with no tenant runs unreceipted (no valid row).

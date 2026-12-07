@@ -11,7 +11,7 @@ import { launchAIISACampaignService, queueAIISACallService, retryFailedCallsServ
 
 
 import { createServiceClient } from "@/lib/supabase/service"
-import { requireCaller } from "@/lib/auth/require-caller"
+import { requireCaller, requireStaffCaller } from "@/lib/auth/require-caller"
 import { dispatchEmail, dispatchVideo, dispatchDirectMail } from "@/lib/providers/dispatch"
 // TOMBSTONE: `evaluateOutbound` from "@/lib/kernel/compliance" was imported here
 // and never called. The compliance gate this file actually uses is the local
@@ -324,7 +324,7 @@ export async function createISACampaign(params: {
   /** The per-entity touch cap this campaign enforces. See MAX_TOUCHES below. */
   maxTouches?: number
 }): Promise<{ success: boolean; campaignId?: string; error?: string }> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   // Validate against the canonical outreach-channel taxonomy — an ISA campaign is
@@ -391,7 +391,7 @@ export async function toggleCampaignStatus(
   campaignId: string,
   currentStatus: "active" | "paused" | "draft" | "completed"
 ): Promise<{ success: boolean; error?: string }> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   if (!isValidUUID(campaignId)) return { success: false, error: "Invalid campaign ID" }
@@ -455,7 +455,7 @@ export async function toggleCampaignStatus(
 export async function completeISACampaign(
   campaignId: string
 ): Promise<{ success: boolean; error?: string }> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   if (!isValidUUID(campaignId)) return { success: false, error: "Invalid campaign ID" }
@@ -556,7 +556,7 @@ export async function updateISACampaign(params: {
     targetSegment?: Record<string, unknown>
   }
 }): Promise<{ success: boolean; campaign?: ISACampaignRow; error?: string }> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   if (!isValidUUID(params.campaignId)) return { success: false, error: "Invalid campaign ID" }
@@ -704,7 +704,7 @@ export async function sendCampaignTestTouch(params: {
   testRecipientEmail: string
   testRecipientName: string
 }): Promise<{ success: boolean; error?: string }> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   // Verify campaign belongs to caller's brokerage
@@ -1091,7 +1091,7 @@ export async function triggerGhostRecovery(params: {
   campaignId: string
   brokerageId?: string  // ignored — derived from session
 }): Promise<{ success: boolean; error?: string }> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   // Step 1: Verify contact + campaign belong to caller's brokerage
@@ -1174,7 +1174,7 @@ export async function skipGhostContact(params: {
   campaignId: string
   brokerageId?: string  // ignored — derived from session
 }): Promise<{ success: boolean; error?: string }> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   const service = createServiceClient()
@@ -1210,7 +1210,7 @@ export async function retryGhostContact(params: {
   contactId: string
   channel: "email" | "sms" | "phone"
 }): Promise<{ success: boolean; error?: string }> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   const service = createServiceClient()
@@ -1280,7 +1280,7 @@ export async function suppressGhostContact(params: {
   brokerageId?: string  // ignored — derived from session
   contactId: string
 }): Promise<{ success: boolean; error?: string }> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   const service = createServiceClient()

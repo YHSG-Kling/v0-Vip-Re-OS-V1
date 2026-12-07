@@ -38,7 +38,8 @@
  * ─────────────────────────────────────────────────────────────────────────
  */
 
-import { resolveWriteContextForTenant, decideClaimedTenant } from "@/lib/platform/acting-context"
+import { requireStaffWriteContextForTenant } from "@/lib/auth/require-caller"
+import { decideClaimedTenant } from "@/lib/platform/acting-context"
 // TOMBSTONE (§1.3) — the `createClient` import that stood here is removed. Its
 // capability is not lost: the act-as seam merge routed this file's writes through
 // `ctx.db` from resolveWriteContextForTenant (lib/platform/acting-context.ts:212),
@@ -79,7 +80,7 @@ async function authorizeContactInTenant(
     return { ok: false, reason: "invalid_contact_id" }
   }
 
-  const ctx = await resolveWriteContextForTenant()
+  const ctx = await requireStaffWriteContextForTenant()
   if (!ctx.ok) return { ok: false, reason: "unauthorized" }
 
   const supabase = ctx.db
@@ -268,7 +269,7 @@ export async function ingestInboundLeadSignalAction(input: {
     !!cronSecret && !!input.internalSecret && input.internalSecret === cronSecret
 
   if (!isTrustedInternal) {
-    const ctx = await resolveWriteContextForTenant()
+    const ctx = await requireStaffWriteContextForTenant()
     if (!ctx.ok) return { outcome: "skipped", reason: "unauthorized" }
     if (!decideClaimedTenant({ actingBrokerageId: ctx.brokerageId, claimedBrokerageId: input.brokerageId }).ok) return { outcome: "skipped", reason: "forbidden" } // The claimed-tenant rule is the ONE decision table (lane 93A, §6) — not a hand-rolled copy; kept beside the claim-less call so a foreign claim still reports "forbidden" and a missing session still reports "unauthorized".
 

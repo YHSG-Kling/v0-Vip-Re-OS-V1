@@ -2505,7 +2505,7 @@ const W27_IDENTITY_PROPS = ["assignedToUserId", "agentId", "brokerageId", "userI
 /** The prop that meant `agents.id` on one page and `users.id` on the other. */
 const W27_AMBIGUOUS_PROP = "agentId"
 /** The one session resolver the action may take its identity from. */
-const W27_SESSION_RESOLVER = "getAgentContext"
+const W27_SESSION_RESOLVER = "get(?:Staff)?AgentContext" // wave 159 (159F6): getStaffAgentContext is getAgentContext behind the staff-seat floor (a regex fragment)
 
 /**
  * The value written into each of the claim's three `users(id)` FK columns.
@@ -4506,7 +4506,7 @@ function main(): void {
       "the session binding behind the claimant is quietly rebound to the request input",
       {
         file: W27_ACTION,
-        find: "  const ctx = await getAgentContext()",
+        find: "  const ctx = await getStaffAgentContext()",
         replace: "  const ctx = { ...(input as unknown as { userId: string; brokerageId: string }), isAuthenticated: true }",
       },
       assertHandoffWritesOneIdentity,

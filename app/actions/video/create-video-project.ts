@@ -1,7 +1,7 @@
 "use server"
 
 import { createClient } from "@/lib/supabase/server"
-import { requireCaller, requireCallerTenant } from "@/lib/auth/require-caller"
+import { requireCaller, requireCallerTenant, requireStaffCaller } from "@/lib/auth/require-caller"
 import { generateTextRouted as generateText } from "@/lib/ai/models"
 import { revalidatePath } from "next/cache"
 import { isValidUUID } from "@/lib/validations"
@@ -232,7 +232,7 @@ export async function improveScript(params: {
 }): Promise<ImproveScriptResult> {
   // Paid inference behind a browser-callable endpoint: authenticate first, and
   // derive the tenant from the session rather than the argument.
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   if (!params.currentScript?.trim()) {

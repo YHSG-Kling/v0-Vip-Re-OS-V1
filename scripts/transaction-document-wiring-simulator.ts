@@ -559,7 +559,7 @@ ASSERTIONS.push({
       const src = code(w.from)
       const body = fnBody(src, w.fn)
       if (!body) continue
-      const direct = /getAgentContext\s*\(/.test(body) && /isAuthenticated/.test(body)
+      const direct = /get(?:Staff)?AgentContext\s*\(/.test(body) && /isAuthenticated/.test(body)
       const viaHelper = gateHelpers.some((h) => {
         // Count the gate CALLS, then count the refusals that follow them. Calling
         // the helper and ignoring its verdict is not a gate — and a capability
@@ -577,7 +577,7 @@ ASSERTIONS.push({
     for (const h of gateHelpers) {
       const file = h === "scopeTransaction" ? F.coordinator : F.docIntel
       const body = fnBody(code(file), h)
-      if (!/getAgentContext\s*\(/.test(body) || !/isAuthenticated/.test(body) || !/Unauthorized/.test(body)) {
+      if (!/get(?:Staff)?AgentContext\s*\(/.test(body) || !/isAuthenticated/.test(body) || !/Unauthorized/.test(body)) {
         offenders.push(`${h} is not a real gate`)
       }
     }

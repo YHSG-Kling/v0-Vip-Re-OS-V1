@@ -3,7 +3,7 @@
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { revalidatePath } from "next/cache"
-import { requireCallerTenant } from "@/lib/auth/require-caller"
+import { requireCallerTenant, requireStaffCallerTenant } from "@/lib/auth/require-caller"
 import { scheduleInspection, updateInspection } from "@/lib/application/transactions"
 import { requestQuoteApproval, approveQuote, declineQuote } from "@/lib/transactions/vendor-quote-workflow"
 import { completeMilestone } from "@/lib/transactions/milestone-service"
@@ -50,7 +50,7 @@ export async function scheduleInspectionAction(params: {
   cost?: number
   notes?: string
 }) {
-  const auth = await requireCallerTenant(params.brokerageId)
+  const auth = await requireStaffCallerTenant(params.brokerageId)
   if (!auth.ok) return { success: false, error: auth.error }
 
   if (!(await verifyTransactionInBrokerage(params.transactionId, auth.brokerageId))) {
@@ -134,7 +134,7 @@ export async function approveInspectionQuoteAction(params: {
   vendorName: string
   notes?: string
 }) {
-  const auth = await requireCallerTenant(params.brokerageId)
+  const auth = await requireStaffCallerTenant(params.brokerageId)
   if (!auth.ok) return { success: false, error: auth.error }
 
   if (!(await verifyTransactionInBrokerage(params.transactionId, auth.brokerageId))) {
@@ -175,7 +175,7 @@ export async function declineInspectionQuoteAction(params: {
   brokerageId?: string
   reason?: string
 }) {
-  const auth = await requireCallerTenant(params.brokerageId)
+  const auth = await requireStaffCallerTenant(params.brokerageId)
   if (!auth.ok) return { success: false, error: auth.error }
 
   if (!(await verifyTransactionInBrokerage(params.transactionId, auth.brokerageId))) {
@@ -388,7 +388,7 @@ export async function submitInsuranceQuoteApprovalAction(params: {
   vendorName: string
   quoteAmount: number
 }) {
-  const auth = await requireCallerTenant(params.brokerageId)
+  const auth = await requireStaffCallerTenant(params.brokerageId)
   if (!auth.ok) return { success: false, error: auth.error }
 
   if (!(await verifyTransactionInBrokerage(params.transactionId, auth.brokerageId))) {
@@ -443,7 +443,7 @@ export async function approveInsuranceQuoteAction(params: {
   vendorName: string
   notes?: string
 }) {
-  const auth = await requireCallerTenant(params.brokerageId)
+  const auth = await requireStaffCallerTenant(params.brokerageId)
   if (!auth.ok) return { success: false, error: auth.error }
 
   if (!(await verifyTransactionInBrokerage(params.transactionId, auth.brokerageId))) {

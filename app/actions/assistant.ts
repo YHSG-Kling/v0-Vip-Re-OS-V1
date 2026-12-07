@@ -220,6 +220,7 @@ export async function handleAutomationTriggered(payload: any) {
 // tenant; this file keeps the SESSION half below, module-private (no public
 // endpoint takes a brokerage from the browser any more).
 import { writeSmartSuggestion, type SuggestionPriority } from "@/lib/assistant/smart-suggestion"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 interface SuggestionInput {
   user_id: string
@@ -399,7 +400,7 @@ export async function generateAssistantSuggestions(
   // Tenant for the AI cost ledger AND for the rows — SESSION, never a
   // parameter (§4). Threaded into the per-page helpers below, which reach a
   // model.
-  const spendActor = await getAgentContext()
+  const spendActor = await getStaffAgentContext()
   return ledgered(spendActor, { action: "ai.assistant_suggestions.generate", subject: { type: context.entity_type ?? "page", id: context.entity_id ?? null, ref: context.entity_id ? null : context.page }, riskClass: "LOW_RISK_WRITE", detail: { page: context.page } }, async () => {
   if (!spendActor.isAuthenticated || !spendActor.brokerageId) {
     return { suggestions: [], persisted: 0, skipped: 0, error: "Not authenticated" }

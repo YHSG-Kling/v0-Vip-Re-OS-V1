@@ -16,7 +16,7 @@ import { resolveWriteContext } from "@/lib/platform/acting-context"
 import { byPriorityDesc } from "@/lib/kernel/priority-rank"
 // generateCopilotPlan (moved here from app/actions/workflows.ts, wave 158 lane 158P) gates on these two:
 import { getAgentContext } from "@/lib/identity/get-agent-context"
-import { assertRowBrokerageOwnership as assertOwnership } from "@/lib/auth/require-caller"
+import { assertRowBrokerageOwnership as assertOwnership, getStaffAgentContext, requireStaffCaller } from "@/lib/auth/require-caller"
 
 // =====================================================
 // THE "EVENT HANDLERS" IN THIS FILE ARE NOT EVENT HANDLERS. Owner decision, settled.
@@ -708,12 +708,9 @@ Format as actionable priorities with time estimates and recommended order of exe
  * refusal and the server log NAME THE ROW.
  */
 export async function executeCopilotTask(taskId: string, taskType: string, params: any) {
-  const supabase = await createServerClient()
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-  if (!user) throw new Error("Not authenticated")
+  // wave 159 (159F6): the staff-seat floor — a client or vendor seat is refused before any read, write or send
+  const caller = await requireStaffCaller()
+  if (!caller.ok) throw new Error(caller.reason === "unauthenticated" ? "Not authenticated" : caller.error)
 
   /** Refuse by NAME — the row, the lane, and the field that was missing. */
   const missing = (field: string) => {
@@ -1215,7 +1212,7 @@ export async function generateCopilotPlan(
 ): Promise<{ success: boolean; plan?: any; error?: string }> {
   try {
     const supabase = await createClient()
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
 
     if (!ctx.isAuthenticated) return { success: false, error: "Not authenticated" }
     if (!ctx.brokerageId) return { success: false, error: "No brokerage context" }

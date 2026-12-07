@@ -8,7 +8,7 @@ import { gatewayChat } from "@/lib/ai/gateway-chat"
 import { KernelEvent } from "@/lib/kernel/events"
 import { emitKernelEvent } from "@/lib/kernel/emit"
 import { VENDOR_CATEGORY_OTHER } from "@/lib/kernel/vendor-categories"
-import { requireCallerWithAgent as requireCaller } from "@/lib/auth/require-caller"
+import { requireCallerWithAgent as requireCaller, requireStaffCallerWithAgent } from "@/lib/auth/require-caller"
 import {
   CARD_FIELDS,
   CARD_FIELD_TO_CONTACT_COLUMN,
@@ -121,7 +121,7 @@ export async function uploadBusinessCard(params: {
    *  mirrored was merged onto CardSubjectType, lib/contacts/card-classifier.ts:38. */
   target?: "contact" | "vendor" | "recruit"
 }): Promise<ScanResultShape> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCallerWithAgent()
   if (!auth.ok) throw new Error(auth.error)
   const brokerageId = auth.brokerageId
   // NOT `?? auth.userId` (m361) — business_card_scans.agent_id FKs agents.
@@ -806,7 +806,7 @@ export async function confirmBusinessCardScan(params: {
   notes?: string | null
   subjectType?: CardSubjectType
 }): Promise<ConfirmBusinessCardResult> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCallerWithAgent()
   if (!auth.ok) return { ok: false, error: auth.error }
   const brokerageId = auth.brokerageId
   const agentId = auth.agentId

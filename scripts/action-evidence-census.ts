@@ -98,7 +98,8 @@ registerHooks({
   },
 })
 fileStub("@/lib/auth/require-caller", "lib/auth/require-caller.ts",
-  "export const requireCaller = async () => ({ ok: true, ...globalThis.__147F.ctx }); export const requireCallerWithAgent = async () => ({ ok: true, ...globalThis.__147F.ctx })")
+  // wave 159 (159F6): the staff-seat floor's helpers — the fixture seat is broker_owner (staff), so they pass as the wrapped helpers do
+  "export const requireCaller = async () => ({ ok: true, ...globalThis.__147F.ctx }); export const requireCallerWithAgent = async () => ({ ok: true, ...globalThis.__147F.ctx }); export const requireStaffCaller = requireCaller; export const requireStaffCallerWithAgent = requireCallerWithAgent; export const requireStaffCallerTenant = requireCaller")
 fileStub("@/lib/platform/acting-context", "lib/platform/acting-context.ts",
   "export const resolveWriteContextForTenant = async () => ({ ok: true, ...globalThis.__147F.ctx }); export const resolveActingContext = async () => ({ ok: true, ...globalThis.__147F.ctx })")
 fileStub("@/lib/billing/billing-access", "lib/billing/billing-access.ts",

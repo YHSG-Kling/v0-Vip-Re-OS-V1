@@ -42,6 +42,7 @@ const DID_API_BASE = "https://api.d-id.com"
 // signature — a parameter that must be ignored is worse than one that does not
 // exist, because the next caller will pass it and believe it.
 import { getAgentContext } from "@/lib/identity/get-agent-context"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 export async function generateAvatarVideo(params: {
   avatarId: string
@@ -49,7 +50,7 @@ export async function generateAvatarVideo(params: {
   script: string
   contactId?: string
 }) {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated) {
     return { success: false, error: "Not authenticated" }
   }

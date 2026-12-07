@@ -9,7 +9,7 @@ import { KernelEvent } from "@/lib/kernel/events"
 import { markOpenHouseCompleted } from "@/app/actions/seller-listing/execution-engine"
 import { ingestOpenHouseAttendeeSignalAction } from "@/app/actions/lead-signal-ingest"
 import { interestLevelToSignalScale } from "@/lib/lead-intelligence/interest-level"
-import { requireCallerWithAgent as requireCaller } from "@/lib/auth/require-caller"
+import { requireCallerWithAgent as requireCaller, requireStaffCallerWithAgent } from "@/lib/auth/require-caller"
 
 // ─── HELPERS ──────────────────────────────────────────────────────────────────
 
@@ -611,7 +611,7 @@ export async function createOpenHouseEvent(params: {
   description?: string
   maxAttendees?: number
 }) {
-  const auth = await requireCaller()
+  const auth = await requireStaffCallerWithAgent()
   if (!auth.ok) return { success: false, error: auth.error }
 
   const own = await verifyListingOwnership(params.listingId, auth.brokerageId)
