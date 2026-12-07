@@ -28,10 +28,12 @@
  * columns are run both ways: present (as after the owner applies it) and absent (today's live schema — a read naming one gets
  * 42703, and a write naming one is refused whole with PGRST204, as PostgREST answers each).
  *
- * §13–§14 drive two review findings: R2E-01 the vendor's paid tenant-wide contact door (app/actions/vendor-contact-access.ts,
+ * §13–§15 drive three review findings: R2E-01 the vendor's paid tenant-wide contact door (app/actions/vendor-contact-access.ts,
  * lib/vendor/assignment-access.ts) opens only on the gated writer's action-ledger record, never on a vendors column the vendor can
  * write; R2E-06 who may set that level, and how far (lib/vendors/vendor-scope.ts assertVendorAccessLevelReach — the sponsoring-
- * office rule).
+ * office rule); R2A-02 the commission kernel's cap (lib/kernel/financial.ts createCommissionRecord) and the CDA's capped verdict
+ * decided on the position derived from what finance posted (lib/commission/cap-resolver.ts deriveCapPosition), never on
+ * agent_cap_tracking alone, which the agent and their team lead can write.
  *
  * Stubbed (counted, never a product edit): server-only; lib/supabase/service (the in-memory client, creations counted);
  * lib/supabase/server (the same client + the session user); lib/identity/get-agent-context (the session's seat); lib/kernel/emit and
@@ -1708,6 +1710,103 @@ async function main() {
       urOk && utOk, { ur, ut })
   }
 
+  // ═══ §15 — review finding R2A-02: the commission calculation trusted a cap counter the agent can write ═══════════════════════
+  // LIVE FACT (catalog read 2026-12-07T21:06Z; m1378 owner-held): the agent's own seat and their team lead may UPDATE/INSERT the
+  // agent's agent_cap_tracking row, cap_amount and cap_paid_to_date included. Here the forgery is simulated by writing the row
+  // in the fake. The world: agent 1 (office 1) has four posted commissions in 2026 (gross 10,000 at a 70% split → 3,000 of
+  // brokerage share each, 12,000 in all) and a cap cycle 2026-01-01 → 2026-12-31. Every record below is a 10,000 deal at 70%
+  // (3,000 of brokerage share) closing 2026-06-15, filed by the office-1 broker.
+  section("§15 · T68 — R2A-02: the cap is decided on what finance posted and the agent's recorded terms, never on a counter the agent or their team lead can write")
+  {
+    const CR = await load("lib/commission/cap-resolver.ts")
+    check("the cap resolver loads", !CR.__err, CR.__err)
+    const FLAG = "finance.cap_position.flagged"
+    const file = (ctx: Ctx = BRK1) => call("createCommissionRecord", { ctx, agentId: AGA1, transactionId: DA1, grossCommission: 10000, splitPercentage: 70, closeDate: "2026-06-15" })
+    const capRow = (over: Row) => Object.assign(T("agent_cap_tracking").find((r) => r.id === CAP1)!, over)
+    const terms = (cap: number | null) => seed("agent_commission_profiles", cap === null ? [] : [{ id: id("e", 81), brokerage_id: BA, agent_id: AGA1, cap_amount: cap, is_active: true, effective_date: "2026-01-01", split_percent: 70 }])
+    const noPostedRecords = () => { const t = (G.__A1.mem as MemClient).tables; t.agent_commissions = t.agent_commissions.filter((r) => r.agent_id !== AGA1) }
+    const splitOf = (r: any) => T("commission_splits").find((s) => s.commission_id === r?.data?.id)
+    const flags = () => ledgerOf(FLAG)
+    const counter = () => T("agent_cap_tracking").find((r) => r.id === CAP1)?.cap_paid_to_date
+
+    // (1) POSITIVE — the agent REALLY reached the cap: the posted records (12,000) reach the cap on their recorded terms (12,000).
+    fresh(); terms(12000); capRow({ cap_amount: 12000, cap_paid_to_date: 12000 })
+    const p1 = await file()
+    check("T68 POSITIVE — an agent whose posted commissions (12,000 of brokerage share) reach the cap on their recorded terms (12,000) gets the capped split: the brokerage's 3,000 waived, the split row says so, no exception, nothing to explain, and the counter is not advanced past the cap",
+      p1?.success === true && p1.data?.cappedAmount === 3000 && p1.data?.agentNet === 10000 && p1.data?.capNote === null && p1.data?.capPosition?.derivedPaidToDate === 12000
+        && (splitOf(p1)?.metadata as Row)?.capped_amount === 3000 && flags().length === 0 && counter() === 12000,
+      { p1: p1?.data ?? p1, flags: flags().length, counter: counter() })
+
+    // (2) THE FINDING — the counter says capped; the posted records show nothing paid.
+    fresh(); noPostedRecords(); terms(20000); capRow({ cap_amount: 20000, cap_paid_to_date: 20000 })
+    let m = mark()
+    const n1 = await file(); const f1 = flags()[0] ?? {}, d1 = (f1.detail ?? {}) as Row
+    check("T68 NEGATIVE (the finding; RED AT BASE) — a counter forged to 20,000 of a 20,000 cap with NO posted commission behind it does NOT waive the brokerage's 3,000 (agent net 7,000); ONE high-severity exception lands for finance naming both numbers (stored 20,000, posted 0); the result says why in plain words",
+      n1?.success === true && n1.data?.cappedAmount === 0 && n1.data?.agentNet === 7000 && flags().length === 1 && f1.status === "executed" && d1.severity === "high" && d1.owner === "finance_manager"
+        && d1.stored_paid_to_date === 20000 && d1.derived_paid_to_date === 0 && /\$20,000\.00/.test(String(n1.data?.capNote)) && /support only \$0\.00/.test(String(n1.data?.capNote)) && /not applied on the counter alone/.test(String(n1.data?.capNote))
+        && moneyWrites(m).filter((w) => w.table === "agent_commissions" && w.op === "insert").length === 1,
+      { n1: n1?.data ?? n1, flag: [f1.status, d1.severity, d1.stored_paid_to_date, d1.derived_paid_to_date] })
+    fresh(); noPostedRecords(); capRow({ cap_amount: 20000, cap_paid_to_date: 20000 })
+    const n1u = await file()
+    check("T68 NEGATIVE (RED AT BASE) — the same forged counter with no recorded terms at all (the cap amount lives only on the agent-writable row): not waived, one exception",
+      n1u?.success === true && n1u.data?.cappedAmount === 0 && flags().length === 1, { n1u: n1u?.data ?? n1u })
+
+    // (3) THE OTHER DIRECTION — the brokerage must not over-take, and a self-set cap amount is not the agent's terms.
+    fresh(); terms(12000); capRow({ cap_amount: 50000, cap_paid_to_date: 12000 })
+    const o1 = await file(); const od = (flags()[0]?.detail ?? {}) as Row
+    fresh(); terms(12000); capRow({ cap_amount: 12000, cap_paid_to_date: 0 })
+    const o2 = await file(); const od2 = (flags()[0]?.detail ?? {}) as Row
+    check("T68 NEGATIVE (RED AT BASE) — a cap amount inflated on the row (50,000) against the recorded terms (12,000), and a counter forged DOWN to 0 against 12,000 posted: in both the posted records reach the recorded cap, so the brokerage does NOT take the 3,000 past it (capped split), and each raises one exception naming both numbers",
+      o1?.success === true && o1.data?.cappedAmount === 3000 && od.stored_cap_amount === 50000 && od.applied_cap_amount === 12000 && /recorded commission terms say \$12,000\.00/.test(String(o1.data?.capNote))
+        && o2?.success === true && o2.data?.cappedAmount === 3000 && od2.stored_paid_to_date === 0 && od2.derived_paid_to_date === 12000 && /counter is behind/.test(String(o2.data?.capNote)),
+      { o1: o1?.data ?? o1, od, o2: o2?.data ?? o2, od2 })
+    fresh(); capRow({ cap_amount: 1, cap_paid_to_date: 12000 })
+    const o3 = await file(); const od3 = (flags()[0]?.detail ?? {}) as Row
+    check("T68 NEGATIVE (RED AT BASE) — a cap amount the agent set to 1 with no recorded terms: the posted records 'reach' it, but an unrecorded cap never waives the brokerage's share — the 3,000 is taken and finance is told the amount is not on the agent's terms",
+      o3?.success === true && o3.data?.cappedAmount === 0 && ((od3.discrepancies ?? []) as Row[]).some((d) => d.kind === "cap_amount_unverified") && /not on the agent's recorded commission terms/.test(String(o3.data?.capNote)),
+      { o3: o3?.data ?? o3, od3 })
+
+    // (4) AN UNREADABLE LEDGER REFUSES THE RECORD — nothing is written.
+    const refusedOn = async (table: string) => { fresh(); terms(12000); capRow({ cap_amount: 12000, cap_paid_to_date: 12000 }); const mm = mark(); const r = await withRefused(table, () => file()); return { r, writes: moneyWrites(mm).length } }
+    const uC = await refusedOn("agent_commissions"), uS = await refusedOn("commission_splits"), uT = await refusedOn("agent_cap_tracking"), uP = await refusedOn("agent_commission_profiles")
+    fresh(); noPostedRecords(); terms(20000); capRow({ cap_amount: 20000, cap_paid_to_date: 20000 })
+    m = mark(); const uL = await withRefused("agent_action_ledger", () => file()); const uLw = moneyWrites(m).length
+    check("T68 NEGATIVE (fail closed) — with the posted commissions, the splits, the cap cycle or the recorded terms unreadable, the record is REFUSED in words with ZERO writes (never 'no rows = cap not started', never the counter alone); and a disagreement whose exception cannot be recorded refuses too",
+      [uC, uS, uT, uP].every((u) => u.r?.success === false && /Nothing was recorded/.test(String(u.r?.error)) && u.writes === 0) && uL?.success === false && /exception could not be recorded/.test(String(uL?.error)) && uLw === 0,
+      { uC, uS, uT, uP, uL, uLw })
+
+    // (5) ANOTHER TENANT'S CAP ROW (and its commissions) is never read — even one keyed on this agent's id.
+    fresh(); terms(12000); capRow({ cap_amount: 12000, cap_paid_to_date: 9000 })
+    seed("agent_cap_tracking", [{ id: id("e", 91), brokerage_id: BB, agent_id: AGA1, cap_amount: 1, cap_paid_to_date: 999999, is_capped: true, anniversary_start: "2026-01-01", anniversary_end: "2026-12-31" }])
+    seed("agent_commissions", [{ id: id("e", 92), brokerage_id: BB, agent_id: AGA1, transaction_id: DB1, status: "paid", gross_commission: 500000, agent_split_percent: 0, close_date: "2026-04-01" }])
+    const x1 = await file(); const xd = (flags()[0]?.detail ?? {}) as Row
+    check("T68 NEGATIVE — tenant B's cap row and commission carrying agent 1's id are never read: no overlap refusal, the position is tenant A's alone (posted 12,000 against a stored 9,000 → capped on the posted records, the exception names 9,000 and 12,000, never 999,999 or 500,000)",
+      x1?.success === true && x1.data?.capPosition?.derivedPaidToDate === 12000 && x1.data?.cappedAmount === 3000 && xd.stored_paid_to_date === 9000 && !mentionsFigure(blob(x1.data), "999999") && !mentionsFigure(blob(x1.data), "500000"),
+      { x1: x1?.data ?? x1 })
+
+    // (6) THE CDA'S CAPPED VERDICT READS THE SAME DERIVED POSITION.
+    const derive = () => quiet(() => CR.deriveCapPosition(G.__A1.db(), { brokerageId: BA, agentId: AGA1, asOf: "2026-06-15" }))
+    fresh(); noPostedRecords(); terms(20000); capRow({ cap_amount: 20000, cap_paid_to_date: 20000 })
+    const dz = await derive()
+    fresh(); terms(12000); capRow({ cap_amount: 12000, cap_paid_to_date: 12000 })
+    const dr = await derive()
+    const dRef = await withRefused("commission_splits", () => derive())
+    const cdaBody = (src: string) => { const s = stripComments(src); const at = s.indexOf("async function loadCdaContractVerdict("); if (at < 0) return ""; const end = s.indexOf("\n}\n", at); return s.slice(at, end < 0 ? undefined : end) }
+    const readsCounter = (body: string) => /from\("agent_cap_tracking"\)/.test(body) || /cap_paid_to_date/.test(body)
+    const body = cdaBody(raw("app/actions/cda-portal.ts"))
+    const specimen = cdaBody(`async function loadCdaContractVerdict(s) {\n  // a comment naming deriveCapPosition( is not a call\n  const { data: cap } = await s.from("agent_cap_tracking").select("cap_amount, cap_paid_to_date")\n}\n`)
+    check("T68 NEGATIVE (the CDA; RED AT BASE) — the derivation the CDA verdict now reads says NOT capped for the forged counter (posted 0 of 20,000) and capped for the real one; an unreadable ledger is an error (the verdict turns it into a blocker); the CDA verdict calls deriveCapPosition and no longer reads the counter (stripped source); POSITIVE CONTROL: the scanner finds the old counter read in a specimen whose comment names the new call",
+      dz?.ok === true && dz.position.capReached === false && dz.position.storedPaidToDate === 20000 && dz.position.derivedPaidToDate === 0 && dr?.ok === true && dr.position.capReached === true && dRef?.ok === false
+        && body.length > 0 && /deriveCapPosition\(/.test(body) && !readsCounter(body) && /cap_position_unverifiable/.test(body) && /severity: "blocker"/.test(body)
+        && readsCounter(specimen) && !/deriveCapPosition\(/.test(specimen),
+      { dz: dz?.position ?? dz, dr: dr?.position?.capReached, dRef, bodyLen: body.length })
+
+    // (7) PRESERVED — the kernel's own counter increment stays.
+    fresh(); terms(20000); capRow({ cap_amount: 20000, cap_paid_to_date: 12000 })
+    const k1 = await file()
+    check("T68 POSITIVE (preserved) — agreeing figures (posted 12,000 = stored 12,000, cap 20,000 on the terms): no exception, no note, the brokerage's 3,000 is taken and the kernel advances the counter to 15,000",
+      k1?.success === true && k1.data?.cappedAmount === 0 && k1.data?.capNote === null && flags().length === 0 && counter() === 15000, { k1: k1?.data ?? k1, counter: counter() })
+  }
 
   check("no door in §12 reached a payment rail, Stripe, a model, the mail dispatcher or the e-sign provider (counted seams)", G.__A1.providers === providersAt12, G.__A1.providers - providersAt12)
 
@@ -1749,11 +1848,16 @@ async function main() {
   is recorded only by an invitation (a vendor added another way has none — tenant owner / finance only, fail closed); the invitation
   e-mail is not sent (the fake has no auth admin); T65 drives the conversion offer, the topology, the referral pick and the gift
   handoff as their kernels (their action doors are not re-driven here); the import budget is measured by test:proxy-graph-budget,
-  not here; §13–§14 (review findings R2E-01, R2E-06): a vendor's self-write is simulated by writing the row in the fake — the REST
-  path itself (vendors_tenant_update) is a live fact read from the catalog, not driven, and stays open until the owner packet
-  (m1376) is applied; the door-1 contact list is answered with ONE fixed embed row; the vendor's DB function
-  vendor_has_contact_access still trusts the column (owner-held); a vendor that self-sets its status, expiry, team or category is
-  not driven; no live readback.`)
+  not here; §13–§15 (review findings R2E-01, R2E-06, R2A-02): a vendor's or an agent's self-write is simulated by writing the row in
+  the fake — the REST path itself (vendors_tenant_update, the agent_cap_tracking policies) is a live fact read from the catalog, not
+  driven, and stays open until the owner packets (m1376, m1378) are applied; the door-1 contact list is answered with ONE fixed
+  embed row; the vendor's DB function vendor_has_contact_access still trusts the column (owner-held); a vendor that self-sets its
+  status, expiry, team or category is not driven; the CDA verdict is not driven (it reads the real clock) — the derivation it reads
+  is, and its wiring is judged by stripped source with a positive control; the cap derivation counts agent_commissions and the
+  commission_splits waiver only (commission_distributions and commission_calculations accept seat writes, so a counter advanced by
+  the waterfall's close path reads as AHEAD of the posted record: the brokerage keeps its share and finance is sent an exception);
+  a cap cycle window shifted inside one year is not detected; the recorded terms (agent_commission_profiles) also accept the team
+  lead's writes (owner-held); no live readback.`)
   process.exit(failed ? 1 : 0)
 }
 main().catch((e) => { console.error(e); process.exit(1) })

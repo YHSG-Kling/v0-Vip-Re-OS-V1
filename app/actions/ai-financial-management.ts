@@ -378,11 +378,16 @@ Provide JSON with tax estimates:
     // Sync to QuickBooks. pass 12: `commission` is the kernel's camelCase result
     // (id/grossCommission/agentNet…), NOT a DB row — the old call passed it raw so
     // agent_id/gross_commission/agent_net were all undefined and the sync was dead.
+    // WAVE 159 (lane 159A1 — review finding R2A-02): the books and the answer carry the KERNEL's figures, not this file's
+    // estimate. `finalAgentNet` above was computed on agent_cap_tracking alone (a counter the agent and their team lead can
+    // write), so a forged counter reached QuickBooks as the agent's net even after the kernel refused to waive the share. The
+    // kernel derives the cap from the posted records (lib/commission/cap-resolver.ts deriveCapPosition); the estimate above
+    // stays an estimate (the tax prompt only).
     await syncCommissionToQuickBooks({
       id: commission.id,
       agent_id: params.agentId,
       gross_commission: grossCommission,
-      agent_net: finalAgentNet,
+      agent_net: commission.agentNet,
     })
 
     revalidatePath("/financials")
@@ -396,8 +401,9 @@ Provide JSON with tax estimates:
         agentGross,
         feesTotal: additionalFeesTotal,
         feeBreakdown,
-        cappedAmount,
-        agentNet: finalAgentNet,
+        cappedAmount: commission.cappedAmount,
+        agentNet: commission.agentNet,
+        capNote: commission.capNote ?? null,
         taxEstimate,
       },
       commissionId: commission.id,
