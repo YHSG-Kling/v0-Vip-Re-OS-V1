@@ -50,6 +50,58 @@ const PHONE_CHANNELS = new Set(['phone', 'sms'])
 // Channels logged to the social table pending agent action if no API
 const SOCIAL_CHANNELS = new Set(['facebook', 'instagram', 'linkedin', 'twitter'])
 
+/**
+ * WAVE 159 (lane 159F3, R2C-05) — THE SEAT GATE in front of both AI-ISA lead doors (the first touch and its status panel). The doors
+ * asked only for "a session with a brokerage", so a contact seat, a vendor seat or an agent read lead PII (email, mailing address,
+ * enrichment profile) and started AI-ISA outbound — including paid direct mail — for ANY lead of the tenant. Leads belong to the
+ * BROKERAGE (CLAUDE.md §5): a lead row is the lead desk's (lib/auth/lead-visibility.ts resolveLeadVisibility — LEAD_DESK_USER_TYPES
+ * and their row scope, leadRowInScope); a CONVERTED lead is a contact, so the person's reach is the contact gate's
+ * (lib/auth/contact-access.ts assertCanActOnContact — the contact's agent, their team lead, their office's broker, the owner, an
+ * assigned coordinator). Asked on a minimal identity read (id, tenant, agent, contact — no PII) pinned to the SESSION tenant,
+ * BEFORE the lead's columns are read and before any consent, compliance, model or provider step; those gates still run after it,
+ * unchanged. A write refuses a read-only act-as grant, non-acting platform staff and the compliance officer (who reviews, never
+ * starts outreach). Fail closed: a refused read refuses, in words. Not exported (a "use server" export is a public endpoint).
+ */
+async function leadSeatGate(
+  supabase: ReturnType<typeof createServiceClient>,
+  ctx: { userId?: string | null; brokerageId?: string | null; userType?: string | null; isImpersonating?: boolean; impersonationMode?: string | null },
+  leadId: string,
+  intent: 'read' | 'write',
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!ctx.userId || !ctx.brokerageId) return { ok: false, error: 'Unauthorized' }
+  if (intent === 'write' && ctx.isImpersonating && ctx.impersonationMode !== 'full') {
+    return { ok: false, error: 'A read-only support session cannot start outreach to a lead.' }
+  }
+  const { data: idRow, error: idError } = await supabase
+    .from('leads')
+    .select('id, brokerage_id, agent_id, contact_id')
+    .eq('id', leadId)
+    .eq('brokerage_id', ctx.brokerageId)
+    .maybeSingle()
+  if (idError) return { ok: false, error: 'The lead could not be read, so nothing was done.' }
+  const row = idRow as { id: string; brokerage_id: string | null; agent_id: string | null; contact_id: string | null } | null
+  if (!row) return { ok: false, error: 'Lead not found' }
+  if (row.contact_id) {
+    const { assertCanActOnContact } = await import('@/lib/auth/contact-access')
+    const access = await assertCanActOnContact(row.contact_id, { intent })
+    if (!access.ok) return { ok: false, error: `${access.error} — this lead is now a contact, worked by its agent or their broker.` }
+    if (intent === 'write' && (access.basis === 'compliance_review' || access.basis === 'platform_staff_read')) {
+      return { ok: false, error: 'A compliance officer reviews contacts; the contact’s agent or their broker starts outreach.' }
+    }
+    return { ok: true }
+  }
+  const { resolveLeadVisibility, leadRowInScope } = await import('@/lib/auth/lead-visibility')
+  const lv = await resolveLeadVisibility(supabase as never, { userId: ctx.userId, userType: ctx.userType ?? null, brokerageId: ctx.brokerageId })
+  if (!lv.allowed) {
+    return { ok: false, error: lv.status === 'unresolved' ? 'The lead desk could not be verified, so nothing was done.' : 'Leads are worked by the brokerage’s lead desk — agents work their contacts.' }
+  }
+  if (intent === 'write' && lv.via === 'platform_staff' && !ctx.isImpersonating) {
+    return { ok: false, error: 'Platform staff can start outreach to a tenant lead only while acting as the tenant with full access.' }
+  }
+  if (!leadRowInScope(lv.scope, row)) return { ok: false, error: 'This lead is outside your lead desk — it is worked by another team.' }
+  return { ok: true }
+}
+
 export async function initiateAIISAEngagement(
   leadId: string,
   opts?: {
@@ -83,6 +135,11 @@ export async function initiateAIISAEngagement(
     const isTrustedInternal = !hasSession && !!cronSecret && !!opts?.internalSecret && opts.internalSecret === cronSecret
     if (!hasSession && !isTrustedInternal) {
       return { success: false, reason: 'Unauthorized' }
+    }
+    // WAVE 159 (lane 159F3, R2C-05): the seat gate (leadSeatGate above) — before the lead's columns are read.
+    if (hasSession) {
+      const seat = await leadSeatGate(supabase, ctx, leadId, 'write')
+      if (!seat.ok) return { success: false, reason: seat.error, error: seat.error }
     }
 
     // ── Fetch lead with channel fields ──────────────────────────────────────
@@ -860,6 +917,10 @@ export async function getAIISAEngagementStatus(leadId: string) {
   }
 
   const supabase = createServiceClient()
+
+  // WAVE 159 (lane 159F3, R2C-05): the seat gate (leadSeatGate) — the lead desk, or reach over the converted lead's contact.
+  const seat = await leadSeatGate(supabase, ctx, leadId, 'read')
+  if (!seat.ok) return { success: false as const, error: seat.error }
 
   // TENANT FIRST. The service client bypasses RLS, so the brokerage predicate is
   // this function's only tenancy — and it is checked before anything else is read.

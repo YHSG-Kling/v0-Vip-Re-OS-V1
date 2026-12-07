@@ -11,6 +11,29 @@ import { SPHERE_CONTACT_TYPES } from "@/lib/contact-types"
 // Wave 98 (98C): every model call in this file is BOOKED to the SESSION tenant (lib/ai/generate.ts::bookedGenerateObject).
 const generateObject = bookedGenerateObject("ai_sphere_management")
 
+/** Wave 159 lane F5 (R2D-P2c): the most contacts one scoring run sends to the model — one call each. */
+const SPHERE_SCORE_MAX_CONTACTS: number = 40
+
+/**
+ * Wave 159 lane F5 (R2D-P2c): four exports below took `agentId` from their caller and spent model calls on that agent's
+ * sphere with no gate — the same door aiGenerateTouchpoint closed in lane 86E/159A4. Same rule, run FIRST: the tenant is
+ * the session's; another agent's id is honoured only inside the caller's list scope. Fails closed.
+ */
+async function sphereAgentGate(agentId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { getAgentContext } = await import("@/lib/identity/get-agent-context")
+  const ctx = await getAgentContext()
+  if (!ctx.isAuthenticated || !ctx.brokerageId) return { ok: false, error: "Please sign in again — nothing was read." }
+  if (agentId === ctx.agentId) return { ok: true }
+  const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+  if (!TENANT_ADMIN_USER_TYPES.has(ctx.userType)) return { ok: false, error: "You can only work on your own sphere." }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listed = await resolveAgentWorkListScope(createServiceClient(), { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+  if (!listed.ok) return { ok: false, error: listed.error }
+  if (!agentWorkInListScope(listed.scope, { agentId })) return { ok: false, error: "That agent is outside the teams or offices you oversee." }
+  return { ok: true }
+}
+
 /**
  * AI Sphere of Influence Management System
  * Handles lifetime customer relationships, engagement scoring, and automated touchpoints
@@ -24,6 +47,8 @@ export async function aiScoreSphereEngagement(params: { agentId: string }) {
   if (!isValidUUID(params.agentId)) {
     return { success: false, error: "Invalid agent ID" }
   }
+  const gate = await sphereAgentGate(params.agentId)
+  if (!gate.ok) return { success: false, error: gate.error }
 
   const supabase = await createClient()
 
@@ -49,6 +74,8 @@ export async function aiScoreSphereEngagement(params: { agentId: string }) {
       `)
       .eq("agent_id", params.agentId)
       .in("contact_type", [...SPHERE_CONTACT_TYPES])
+      .order("updated_at", { ascending: false })
+      .limit(SPHERE_SCORE_MAX_CONTACTS)
 
     if (!contacts || contacts.length === 0) {
       return { success: true, data: [] }
@@ -207,16 +234,19 @@ export async function aiOptimizeReferralAsk(params: {
   if (!isValidUUID(params.agentId) || !isValidUUID(params.contactId)) {
     return { success: false, error: "Invalid IDs" }
   }
+  const gate = await sphereAgentGate(params.agentId)
+  if (!gate.ok) return { success: false, error: gate.error }
 
   const supabase = await createClient()
 
   try {
-    // Load contact — load referrals separately to avoid FK name guessing
+    // Load contact — load referrals separately to avoid FK name guessing. Pinned to the gated agent's book (lane F5).
     const { data: contact } = await supabase
       .from("contacts")
       .select("*, transactions!transactions_contact_id_fkey(close_date, purchase_price)")
       .eq("id", params.contactId)
-      .single()
+      .eq("agent_id", params.agentId)
+      .maybeSingle()
 
     const { data: referrals } = await supabase
       .from("referrals")
@@ -288,6 +318,8 @@ export async function aiGetUpcomingMilestones(params: {
   if (!isValidUUID(params.agentId)) {
     return { success: false, error: "Invalid agent ID" }
   }
+  const gate = await sphereAgentGate(params.agentId)
+  if (!gate.ok) return { success: false, error: gate.error }
 
   const supabase = await createClient()
   const daysAhead = params.daysAhead || 30
@@ -382,6 +414,8 @@ export async function aiSegmentSphere(params: { agentId: string }) {
   if (!isValidUUID(params.agentId)) {
     return { success: false, error: "Invalid agent ID" }
   }
+  const gate = await sphereAgentGate(params.agentId)
+  if (!gate.ok) return { success: false, error: gate.error }
 
   const supabase = await createClient()
 

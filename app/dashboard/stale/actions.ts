@@ -134,13 +134,23 @@ export async function loadStaleQueue(): Promise<{ data: StaleLoad } | { error: s
   }
 
   // ── 2. MY stale leads (assigned to me, no recent activity) ─────────────────
-  const { data: assignedLeads } = await svc
-    .from("leads")
-    .select("id, first_name, last_name, email, phone, lead_stage, source, created_at")
-    .eq("brokerage_id", brokerageId)
-    .eq("agent_id", agentRow.id)
-    .eq("is_active", true)
-    .limit(200)
+  // WAVE 159 (lane 159F3, R2B-04): LEAD ROWS ARE THE LEAD DESK'S. This read ran for EVERY seat with an agents row — an agent was
+  // shown the e-mail and phone of the leads carrying their agents.id, on the service client, past leads_select (which leaves the
+  // agent out) — against "agents only see contacts" (CLAUDE.md §5). It now runs only for a seat the ONE lead rule admits
+  // (resolveLeadVisibility, resolved above), and every row is judged by the same pure predicate (leadRowInScope). An agent sees
+  // their stale CONTACTS (section 3), never lead rows. A refused read is an error in words, never an empty list.
+  let assignedLeads: any[] = []
+  if (vis.allowed) {
+    const { data: assignedRows, error: assignedErr } = await svc
+      .from("leads")
+      .select("id, brokerage_id, agent_id, first_name, last_name, email, phone, lead_stage, source, created_at")
+      .eq("brokerage_id", brokerageId)
+      .eq("agent_id", agentRow.id)
+      .eq("is_active", true)
+      .limit(200)
+    if (assignedErr) return { error: "We could not load your leads right now." }
+    assignedLeads = ((assignedRows ?? []) as any[]).filter((l) => leadRowInScope(vis.scope, l))
+  }
 
   const myLeadIds = (assignedLeads ?? []).map((l: any) => l.id)
   const myLeadActivityMap = new Map<string, string>()

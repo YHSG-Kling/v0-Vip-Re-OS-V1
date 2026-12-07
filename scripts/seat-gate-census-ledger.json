@@ -299,11 +299,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
   },
-  "app/actions/ai-isa/initiate-engagement.ts::initiateAIISAEngagement": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
   "app/actions/ai-isa/process-opt-out.ts::processOptOut": {
    "status": "OPEN",
    "rank": "c",
@@ -1187,11 +1182,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - seat triage"
   },
-  "app/actions/inbox.ts::sendInboxMessage": {
-   "status": "OPEN",
-   "rank": "d",
-   "lane": "next wave (suggested) - seat triage"
-  },
   "app/actions/income-engine.ts::completeRecommendedActionAction": {
    "status": "OPEN",
    "rank": "c",
@@ -1256,31 +1246,6 @@
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/actions/lead-intelligence.ts::deliverIntelligentValue": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/lead-intelligence.ts::enrichPropertyIntelligence": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/lead-intelligence.ts::resolveIdentity": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/lead-intelligence.ts::scrapeExternalBehavior": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/lead-intelligence.ts::scrapeSocialSignalsWithZenRows": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
   },
   "app/actions/lead-magnets-actions.ts::createLeadMagnetAction": {
    "status": "OPEN",

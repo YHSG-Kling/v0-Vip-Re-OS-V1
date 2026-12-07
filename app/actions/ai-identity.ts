@@ -306,12 +306,17 @@ export async function generateIdentityPreview(input: {
 
   try {
     const { generateTextRouted } = await import("@/lib/ai/models")
-    const prompt = `Generate a short (2-3 sentence) greeting from ${input.assistantName}, a ${input.personaLabel} for a real estate brokerage. Tone: ${input.tone}. Formality style: ${input.formalityLevel.replace("_", "-")}. Write only the greeting text, nothing else.`
+    // WAVE 159 (lane 159F3, R2C-06): each field is cut to one short line before it reaches the prompt, and the session tenant and
+    // user ride the call so affordAI runs the fair-use check and ai_tool_usage books the cost row (§5) — it was unmetered.
+    const field = (v: unknown, max: number): string => String(v ?? "").replace(/[\r\n\t]+/g, " ").trim().slice(0, max)
+    const prompt = `Generate a short (2-3 sentence) greeting from ${field(input.assistantName, 80)}, a ${field(input.personaLabel, 80)} for a real estate brokerage. Tone: ${field(input.tone, 40)}. Formality style: ${field(input.formalityLevel, 40).replace("_", "-")}. Write only the greeting text, nothing else.`
 
     const { text } = await generateTextRouted({
       feature: "ai_isa_response",
       prompt,
-      maxTokens: 400
+      maxTokens: 400,
+      brokerageId: auth.brokerageId,
+      userId: auth.userId,
     })
 
     return { success: true, preview: text }
@@ -331,11 +336,14 @@ export async function generateAssistantFaceOptionsAction(): Promise<
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { success: false, error: "Unauthenticated" }
   try {
-    // Wave 139 (139C): the gallery's image spend books under the SESSION tenant (requireCaller), or —
-    // for a signed-in seat with no brokerage — under the user alone (ai_tool_usage admits a user row).
+    // Wave 139 (139C): the gallery's image spend books under the SESSION tenant (requireCaller).
+    // WAVE 159 (lane 159F3, R2C-19): a signed-in seat with NO brokerage used to spend under the user alone — a row no tenant's
+    // fair-use check or invoice sees. The assistant's face is a brokerage asset, so a caller with no tenant is refused before
+    // any image is generated.
     const auth = await requireCaller()
+    if (!auth.ok) return { success: false, error: "The assistant's face is generated for a brokerage — sign in to a brokerage seat; no image was generated." }
     const { generateAssistantFaceOptions } = await import("@/lib/video/assistant-faces")
-    const options = await generateAssistantFaceOptions(3, { brokerageId: auth.ok ? auth.brokerageId : null, userId: user.id })
+    const options = await generateAssistantFaceOptions(3, { brokerageId: auth.brokerageId, userId: auth.userId })
     if (options.length === 0) return { success: false, error: "Image generation unavailable — add a photo URL instead" }
     return { success: true, options }
   } catch (e) {

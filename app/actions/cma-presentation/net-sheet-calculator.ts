@@ -12,6 +12,7 @@ import { deriveNetSheetClosingCostSection, disclosedBuyerAgentCommissionNote } f
  */
 
 import { createClient } from "@/lib/supabase/server"
+import { createServiceClient } from "@/lib/supabase/service"
 import { isValidUUID } from "@/lib/validations"
 import { REGIONAL_CONVENTION_CITATION } from "@/lib/offers/regional-closing-costs"
 
@@ -422,6 +423,48 @@ function portalFigure(n: number | null | undefined): string {
   return typeof n === "number" && Number.isFinite(n) ? formatCurrency(n) : settlementFigureText({ status: "not_provided", label: "", ask: "" })
 }
 
+/**
+ * WAVE 159 (lane 159F3, R2E-09 / R2E-10) — THE LISTING DOOR for the seller's net sheet: who may explain it with the model or put it
+ * on the seller's portal. Session → seat → reach over THIS listing, before any model call or write:
+ *   · the SESSION user and tenant (never a body's — CLAUDE.md §4); no session, or no tenant, refuses;
+ *   · the listing read INSIDE that tenant (service client, after the session is confirmed), with its agent and its seller;
+ *   · reach through the ONE rule (lib/auth/agent-work-oversight.ts assertWorksAgentRecord): the listing's agent, their team lead,
+ *     their office's broker, the tenant owner, or a coordinator the listing is assigned to. The compliance officer reviews listings
+ *     and does not explain or share a seller's figures (a read, never this act). Fail closed: a refused read refuses, in words.
+ * `contactId` (the share) must be the listing's OWN seller — never another contact's portal.
+ * Was: generateNetSheetExplanation had NO authentication at all (an anonymous POST spent a model with free text in the prompt, on
+ * no tenant's meter); shareNetSheetToPortal took the contact and the listing from the caller with no reach check.
+ */
+async function listingSellerDoor(listingId: string, act: string): Promise<
+  | { ok: true; userId: string; brokerageId: string; firstName: string | null; listing: { id: string; agent_id: string | null; seller_contact_id: string | null } }
+  | { ok: false; error: string }
+> {
+  if (!isValidUUID(listingId)) return { ok: false, error: "That listing could not be identified, so nothing was done." }
+  const session = await createClient()
+  const { data: { user } } = await session.auth.getUser()
+  if (!user) return { ok: false, error: "Please sign in again — nothing was done." }
+  const svc = createServiceClient()
+  const { data: seat, error: seatError } = await svc.from("users").select("brokerage_id, user_type, first_name").eq("id", user.id).maybeSingle()
+  if (seatError) return { ok: false, error: "Your account could not be read, so nothing was done." }
+  const seatRow = seat as { brokerage_id?: string | null; user_type?: string | null; first_name?: string | null } | null
+  const brokerageId = seatRow?.brokerage_id ?? null
+  if (!brokerageId) return { ok: false, error: `Only the listing's agent or their broker can ${act}.` }
+  const { data: listingRow, error: listingError } = await svc.from("listings").select("id, agent_id, seller_contact_id").eq("id", listingId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (listingError) return { ok: false, error: "The listing could not be read, so nothing was done." }
+  const listing = listingRow as { id: string; agent_id: string | null; seller_contact_id: string | null } | null
+  if (!listing) return { ok: false, error: "That listing is not in your brokerage." }
+  const { assertWorksAgentRecord } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertWorksAgentRecord(svc as never, { userId: user.id, brokerageId, userType: seatRow?.user_type ?? null }, { kind: "listing", id: listing.id, agentId: listing.agent_id }, "listing")
+  if (!reach.ok) return { ok: false, error: `${reach.error} Only the listing's agent or their broker can ${act}.` }
+  if (reach.basis.startsWith("compliance officer")) return { ok: false, error: `A compliance officer reviews listings; only the listing's agent or their broker can ${act}.` }
+  return { ok: true, userId: user.id, brokerageId, firstName: seatRow?.first_name ?? null, listing }
+}
+
+/** The free-text qualifier the producer wrote, as one short line (it rides into a prompt and a portal message). */
+function oneLine(s: string | null | undefined, max: number): string {
+  return String(s ?? "").replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim().slice(0, max)
+}
+
 export async function shareNetSheetToPortal(params: {
   listingId: string
   contactId: string
@@ -431,17 +474,17 @@ export async function shareNetSheetToPortal(params: {
     if (!isValidUUID(params.listingId)) return { success: false, error: "Invalid listing ID" }
     if (!isValidUUID(params.contactId)) return { success: false, error: "Invalid contact ID" }
 
+    // WAVE 159 (lane 159F3, R2E-10): the listing door first — session tenant, reach over THIS listing — and the contact must be
+    // the listing's own seller. Nothing is written for anyone else's portal.
+    const door = await listingSellerDoor(params.listingId, "share a net sheet to the seller's portal")
+    if (!door.ok) return { success: false, error: door.error }
+    if (!door.listing.seller_contact_id || door.listing.seller_contact_id !== params.contactId) {
+      return { success: false, error: "A net sheet goes only to this listing's own seller — that contact is not the seller on this listing, so nothing was shared." }
+    }
+
     const supabase = await createClient()
-
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) return { success: false, error: "Not authenticated" }
-
-    const { data: agent } = await supabase
-      .from("users")
-      .select("brokerage_id")
-      .eq("id", user.id)
-      .maybeSingle()
-    const brokerageId = (agent as { brokerage_id: string | null } | null)?.brokerage_id ?? null
+    const user = { id: door.userId }
+    const brokerageId: string | null = door.brokerageId
 
     // Scoped whenever the tenant is known — one agents row per (user, brokerage).
     const agentRecordId = brokerageId
@@ -453,7 +496,7 @@ export async function shareNetSheetToPortal(params: {
 
     return await withReceipt({ brokerageId, userId: user.id, agentId: agentRecordId, action: "seller.net_sheet.share_to_portal", subject: { type: "contact", id: params.contactId }, riskClass: "COMMUNICATION", detail: { listing_id: params.listingId } }, async () => {
     const d = params.netSheetData
-    const qualifier = d.proceedsLabel?.trim() || "Estimated proceeds"
+    const qualifier = oneLine(d.proceedsLabel, 120) || "Estimated proceeds"
     const message =
       `Based on a sale price of ${formatCurrency(d.estimatedSalePrice)}: ${qualifier}: ${formatCurrency(d.estimatedNet)}. ` +
       `Commission: ${portalFigure(d.agentCommission)}. Closing costs: ${portalFigure(d.closingCosts)}. ` +
@@ -505,33 +548,53 @@ export async function shareNetSheetToPortal(params: {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export async function generateNetSheetExplanation(params: {
+  /** WAVE 159 (lane 159F3, R2E-09): the listing the sheet is for — the door judges reach over it. */
+  listingId: string
   netSheetData: NetSheetPortalData
-  agentName: string
-}): Promise<string> {
-  const { generateText } = await import("ai")
-
-  const { text } = await generateText({
-    model: "anthropic/claude-opus-4-6" as any,
-    prompt: `Write a warm, plain-language explanation of a seller net sheet for a real estate client.
+  /** IGNORED (kept so an older client still type-checks): the name is the SESSION user's own, never free text from a caller. */
+  agentName?: string
+}): Promise<{ success: boolean; text?: string; error?: string }> {
+  // WAVE 159 (lane 159F3, R2E-09): authenticated, reach-gated and METERED. Was an anonymous door onto a fixed model with the
+  // caller's free text in the prompt, billed to no tenant. Now: the listing door first (session tenant, reach over THIS listing);
+  // the model through the one router (lib/ai/models.ts generateTextRouted) with the SESSION tenant, so affordAI's fair-use check
+  // and the tenant meter (ai_tool_usage) see it; the agent's name is the session user's own; the qualifier is one short line.
+  const door = await listingSellerDoor(params.listingId, "explain this net sheet")
+  if (!door.ok) return { success: false, error: door.error }
+  const d = params.netSheetData ?? ({} as NetSheetPortalData)
+  const agentName = oneLine(door.firstName, 60) || "Your agent"
+  const qualifier = oneLine(d.proceedsLabel, 120) || "Estimated proceeds"
+  // Law 5: a metered model call is a consequential action — ONE receipt (session user, session tenant, the listing).
+  return await withReceipt({ brokerageId: door.brokerageId, userId: door.userId, action: "seller.net_sheet.explain", subject: { type: "listing", id: door.listing.id }, riskClass: "LOW_RISK_WRITE" }, async (): Promise<{ success: boolean; text?: string; error?: string }> => {
+  try {
+    const { generateTextRouted } = await import("@/lib/ai/models")
+    const { text } = await generateTextRouted({
+      feature: "client_message",
+      brokerageId: door.brokerageId,
+      userId: door.userId,
+      maxTokens: 400,
+      prompt: `Write a warm, plain-language explanation of a seller net sheet for a real estate client.
 Keep it conversational, reassuring, and under 150 words.
 
 Net sheet details:
-- Sale price: ${formatCurrency(params.netSheetData.estimatedSalePrice)}
-- Mortgage payoff: ${portalFigure(params.netSheetData.mortgagePayoff)}
-- Commission: ${portalFigure(params.netSheetData.agentCommission)}
-- Closing costs: ${portalFigure(params.netSheetData.closingCosts)}
-- ${params.netSheetData.proceedsLabel?.trim() || "Estimated proceeds"}: ${formatCurrency(params.netSheetData.estimatedNet)}
+- Sale price: ${formatCurrency(Number(d.estimatedSalePrice))}
+- Mortgage payoff: ${portalFigure(d.mortgagePayoff)}
+- Commission: ${portalFigure(d.agentCommission)}
+- Closing costs: ${portalFigure(d.closingCosts)}
+- ${qualifier}: ${formatCurrency(Number(d.estimatedNet))}
 
 A figure marked "not provided" has not been supplied yet — it is NOT zero. Never call the total the seller's net while any figure is
 not provided; repeat the qualifier above exactly as written. Do not add, estimate or round any figure.
 
-Agent's name: ${params.agentName}
+Agent's name: ${agentName}
 
-Write as if ${params.agentName} is explaining this to their seller client.
+Write as if ${agentName} is explaining this to their seller client.
 No jargon. No fine print. Just clarity and confidence.`,
-  })
-
-  return text
+    })
+    return { success: true, text }
+  } catch (err) {
+    return { success: false, error: err instanceof Error && /fair-use/i.test(err.message) ? err.message : "The explanation could not be written just now — try again in a moment." }
+  }
+  }, (error) => ({ success: false, error }))
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

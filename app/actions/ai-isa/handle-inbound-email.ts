@@ -553,6 +553,9 @@ export async function processInboundEmail(params: {
   }
   const { text: replyBody } = await generateText({
     feature: 'ai_isa_response',
+    // WAVE 159 (lane 159F3, R2C-06): the tenant rides the call so affordAI runs the fair-use check and ai_tool_usage books
+    // the cost row against the brokerage whose lead this reply answers — without it the spend was unmetered (§5: a wrong invoice).
+    brokerageId: lead.brokerage_id,
     system: missionSection ? `${systemPrompt}\n\n${missionSection}` : systemPrompt,
     // The CRM actions ride the same rung (the protective opt-out mounts at every rung).
     tools: {

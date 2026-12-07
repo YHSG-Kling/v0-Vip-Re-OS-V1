@@ -232,6 +232,33 @@ export async function saveTopicObservationAction(input: { note: string; link?: s
 
 // ─── Config validation ─────────────────────────────────────────────────────
 
+/**
+ * Wave 159 lane F5 (R2D-P2e): a feed URL is fetched later by the server (lib/content-intel/local-intel.ts,
+ * lib/newsletter/local-events.ts), so a URL naming this machine, a private network, a cloud metadata address or carrying
+ * credentials is refused here, in plain words. Returns the refusal, or null when the URL names a public host.
+ */
+function feedUrlInternalReason(raw: string): string | null {
+  const refusal = "That feed address points at a private or internal network, so it was not saved. Use the feed's public web address."
+  let u: URL
+  try { u = new URL(raw) } catch { return "That feed address is not a valid web address, so it was not saved." }
+  if (u.username || u.password) return "A feed address cannot carry a username or password, so it was not saved."
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, "")
+  if (!host.includes(".") && !host.includes(":")) return refusal
+  if (host === "localhost" || /\.(localhost|local|internal|lan|home|corp|intranet)$/.test(host)) return refusal
+  if (host.includes(":")) {
+    if (host === "::" || host === "::1" || /^f[cd]/.test(host) || /^fe[89ab]/.test(host) || host.startsWith("::ffff:")) return refusal
+    return null
+  }
+  const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+  if (m) {
+    const [a, b] = [Number(m[1]), Number(m[2])]
+    if (a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224) return refusal
+  } else if (/^[\d.]+$/.test(host) || /^0x/i.test(host)) {
+    return refusal
+  }
+  return null
+}
+
 function validateConfig(type: SourceTypeUI, config: Record<string, unknown>): { ok: true } | { ok: false; error: string } {
   if (type === "reddit") {
     if (typeof config.subreddit !== "string" || !config.subreddit.trim()) {
@@ -245,6 +272,8 @@ function validateConfig(type: SourceTypeUI, config: Record<string, unknown>): { 
     if (typeof config.feed_url !== "string" || !/^https?:\/\//.test(config.feed_url)) {
       return { ok: false, error: "rss source requires feed_url starting with http(s)://" }
     }
+    const internal = feedUrlInternalReason(config.feed_url)
+    if (internal) return { ok: false, error: internal }
   } else if (type === "apify_actor") {
     if (typeof config.actor !== "string" || !config.actor.includes("/")) {
       return { ok: false, error: "apify_actor source requires actor in <namespace>/<slug> form" }

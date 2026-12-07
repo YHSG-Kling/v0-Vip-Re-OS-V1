@@ -104,6 +104,22 @@ export async function addTeamMember(input: {
     if (!led.teamId || led.teamId !== input.teamId) {
       return { ok: false, error: "Forbidden — only a broker/admin or this team's lead can manage its members" }
     }
+    // WAVE 159 (lane 159F3, R2B-05): seating an agent hands the lead reach over that agent's contacts (team basis of
+    // assertCanActOnContact), so a lead may seat only an agent of the team's own office who is on no other team. Seating an
+    // agent from another office — or poaching one off another team — is the tenant owner's or that agent's broker's call.
+    const { data: ledTeam, error: ledTeamErr } = await svc.from("teams").select("location_id").eq("id", input.teamId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    if (ledTeamErr) return { ok: false, error: "The team could not be read — nobody was seated." }
+    if (!ledTeam) return { ok: false, error: "Team not found in your brokerage" }
+    const { resolveRecordOffice } = await import("@/lib/kernel/resolve-user-office")
+    const agentOffice = await resolveRecordOffice(svc, ctx.brokerageId, { agentId: input.agentId })
+    if (!agentOffice.ok) return { ok: false, error: "The agent's office could not be read — nobody was seated." }
+    const teamLocationId: string | null = (ledTeam as { location_id: string | null }).location_id ?? null
+    if (agentOffice.locationId !== teamLocationId) {
+      return { ok: false, error: "That agent works in another office — the tenant owner or the agent's broker can seat them on this team" }
+    }
+    if (agentOffice.teamId && agentOffice.teamId !== input.teamId) {
+      return { ok: false, error: "That agent is on another team — the tenant owner or the agent's broker can move them" }
+    }
   } else {
     // WAVE 159 (lane 159A4): a finance admin manages the teams — and seats the agents — their office reach covers.
     const reach = await teamInReach(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, input.teamId, "write")

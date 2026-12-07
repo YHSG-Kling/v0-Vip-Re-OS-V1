@@ -237,11 +237,16 @@ export function NetSheetTab({ listing, data, agentFirstName = "Your agent" }: Pr
   async function handleGenerateExplanation() {
     setGeneratingExplanation(true)
     try {
-      const explanation = await generateNetSheetExplanation({
+      // WAVE 159 (lane 159F3, R2E-09): the door is reach-gated on this listing and answers in words — a refusal is shown as said.
+      const explained = await generateNetSheetExplanation({
+        listingId: listing.id,
         netSheetData: currentNetSheet,
-        agentName: agentFirstName,
       })
-      setAiExplanationText(explanation)
+      if (!explained.success || !explained.text) {
+        toast.error(explained.error ?? "Failed to generate explanation")
+        return
+      }
+      setAiExplanationText(explained.text)
       setExplanationModalOpen(true)
     } catch {
       toast.error("Failed to generate explanation")

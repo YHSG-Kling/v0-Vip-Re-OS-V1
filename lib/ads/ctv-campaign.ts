@@ -58,6 +58,7 @@ import { VIDEO_FINISHED_STATUSES } from "@/lib/video/video-status"
 import { classifyPublicVideo } from "@/lib/video/public-video"
 import { tvSpotOf, TV_SPOT_SPEC } from "@/lib/video/tv-spot"
 import { TV_AD_CAMPAIGN_PLATFORMS } from "@/lib/integrations/ad-campaign-vocabulary"
+import { housingTargetingViolations } from "@/lib/ads/connectors/ad-payload"
 
 // ─── THE TV CONNECTIONS (wave 146, lane 146E — owner ruling 8, 2026-10-29) ─────────────────────────────────
 // "groundtruth (https://api-docs.groundtruth.com/) and stackadapt are 2 tv connections." They are ADAPTERS on this
@@ -345,8 +346,13 @@ export async function stageCtvCampaign(input: StageCtvCampaignInput): Promise<St
   const dmas = normalizeList(targeting.dmas)
   const cities = normalizeList(targeting.cities)
   const zips = normalizeList(targeting.zips)
-  if (dmas.length + cities.length + zips.length === 0) {
-    return { success: false, error: "Targeting requires at least one DMA, city, or ZIP" }
+  // 159F5 (R2D-06): THE ONE HOUSING RULE the Meta and Google builders already answer to — no ZIP (a redlining / steering proxy),
+  // and no age or gender (CtvTargeting carries neither field; the rule would refuse them if it ever did). Refused in words before
+  // any read or write.
+  const housing = housingTargetingViolations("ctv", { zips })
+  if (housing.length > 0) return { success: false, error: housing.join("; ") }
+  if (dmas.length + cities.length === 0) {
+    return { success: false, error: "Targeting requires at least one DMA or city" }
   }
   if (!videoProjectId && !listingId) {
     return { success: false, error: "Pick a video (videoProjectId) or a listing to source one from" }
@@ -765,23 +771,24 @@ export async function stageCtvCampaignForVideo(input: {
   const video = v as { id: string; listing_id: string | null; agent_id: string | null } | null
   if (!video) return { ok: false, reason: "video not found in this brokerage" }
 
-  // Geography: the listing's ZIP + city, else the brokerage's city. Never a
-  // demographic (Fair Housing) — the same rule the manual lane enforces.
+  // Geography: the listing's CITY, else the brokerage's city. Never a demographic and never a ZIP (Fair Housing — 159F5, R2D-06:
+  // the one housing rule, lib/ads/connectors/ad-payload.ts housingTargetingViolations, refuses a ZIP on every channel; this path
+  // used to target the listing's ZIP and would now be refused at the stage).
   const targeting: CtvTargeting = {}
   let agentRecordId: string | null = video.agent_id
   if (video.listing_id) {
-    const { data: l } = await svc.from("listings").select("city, zip, agent_id").eq("id", video.listing_id).maybeSingle()
-    const listing = l as { city: string | null; zip: string | null; agent_id: string | null } | null
-    if (listing?.zip) targeting.zips = [listing.zip]
+    const { data: l, error: lError } = await svc.from("listings").select("city, agent_id").eq("id", video.listing_id).eq("brokerage_id", input.brokerageId).maybeSingle()
+    if (lError) return { ok: false, reason: `listing read refused: ${lError.message}` }
+    const listing = l as { city: string | null; agent_id: string | null } | null
     if (listing?.city) targeting.cities = [listing.city]
     agentRecordId = agentRecordId ?? listing?.agent_id ?? null
   }
-  if (!targeting.zips?.length && !targeting.cities?.length) {
+  if (!targeting.cities?.length) {
     const { data: b } = await svc.from("brokerages").select("city").eq("id", input.brokerageId).maybeSingle()
     const city = (b as { city: string | null } | null)?.city
     if (city) targeting.cities = [city]
   }
-  if (!targeting.zips?.length && !targeting.cities?.length) return { ok: false, reason: "no geography: the listing has no ZIP/city and the brokerage has no city" }
+  if (!targeting.cities?.length) return { ok: false, reason: "no geography: the listing has no city and the brokerage has no city" }
 
   // agents.id and users.id are DISJOINT (§3) — cross via the resolver.
   let agentUserId: string | null = null

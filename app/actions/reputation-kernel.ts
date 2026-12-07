@@ -61,6 +61,25 @@ async function resolveActor(): Promise<{ agentId: string; brokerageId: string; u
   return { agentId: profile.id, brokerageId: profile.brokerage_id, userId: user.id }
 }
 
+// ─── WHO MAY WRITE TO THIS CLIENT (wave 159, lane 159F5 — R2D-04 / R2D-P2k) ──────────────────────────────────────
+// A thank-you note, a review request, a text or a mailed card goes ONLY to a Contact the caller may write — asked of the ONE
+// contact gate (lib/auth/contact-access.ts assertCanActOnContact, intent "write": own Contact, led team, office scope, an
+// assigned coordinator), in the caller's own tenant — and ONLY to the address ON that Contact's record. Before this the note's
+// recipient was whatever address the caller typed (queued as to_email on the tenant's sender), and the text and card branches
+// reached any Contact of the tenant, another agent's included. A compliance officer's tenant-wide reach is a REVIEW reach: the
+// owner's ruling lets that seat write the compliance correction and the campaign approve / send, never a message to a client.
+// Fail closed: a gate that cannot read refuses, in words.
+async function noteRecipientInReach(actor: { brokerageId: string }, contactId: string): Promise<{ ok: true; contactId: string } | { ok: false; error: string }> {
+  const { assertCanActOnContact } = await import("@/lib/auth/contact-access")
+  const gate = await assertCanActOnContact(contactId, { intent: "write" })
+  if (!gate.ok) {
+    return { ok: false, error: /not found/i.test(gate.error) ? "That client could not be found, so nothing was sent." : "Only the client's own agent — or their team lead, office broker or assigned coordinator — can send them a note or a review request. Nothing was sent." }
+  }
+  if (gate.basis === "compliance_review") return { ok: false, error: "A compliance officer reviews client records but does not send them notes or review requests — the client's agent does. Nothing was sent." }
+  if (gate.contact.brokerage_id !== actor.brokerageId) return { ok: false, error: "That client is not in your brokerage, so nothing was sent." }
+  return { ok: true, contactId: gate.contact.id }
+}
+
 // ─── EXPORTED SERVER ACTIONS ──────────────────────────────────────────────────
 
 export async function createReviewRequestAction(
@@ -68,6 +87,11 @@ export async function createReviewRequestAction(
 ) {
   const actor = await resolveActor()
   if (!actor) return { success: false, error: "Not authenticated." }
+  // R2D-P2k: a request filed against a Contact needs write reach over that Contact (a name with no Contact files only a note).
+  if (input.contactId) {
+    const reach = await noteRecipientInReach(actor, input.contactId)
+    if (!reach.ok) return { success: false, error: reach.error }
+  }
   return createReviewRequest({ ...input, ...actor })
 }
 
@@ -164,6 +188,11 @@ export async function sendThankYouNoteAction(input: {
   const { isValidUUID } = await import("@/lib/validations")
   if (!isValidUUID(input.contactId)) return { success: false, error: "Invalid contact ID." }
 
+  // R2D-04: the gate runs FIRST — before the note row, the template counter, the contact read or any channel. The recipient is
+  // the Contact the caller may write; input.contactEmail / input.contactName are display hints the server no longer trusts.
+  const reach = await noteRecipientInReach(actor, input.contactId)
+  if (!reach.ok) return { success: false, error: reach.error }
+
   const service = createServiceClient()
   const channel  = input.channel ?? "email"
   const occasion = input.occasion ?? "general"
@@ -201,11 +230,15 @@ export async function sendThankYouNoteAction(input: {
   // instant can therefore cost one tick — acceptable for a POPULARITY ordering,
   // and stated rather than hidden. It is not acceptable for money, which is why
   // no ledger in this lane is written this way.
+  // R2D-P2h (159F5): the counter is the TENANT's own template's. The read was keyed on the id alone (service client, caller-supplied
+  // id), so a note could bump another brokerage's template. It now reads only a template this tenant owns, and a shared (global)
+  // template is used but never written — its popularity is not one tenant's to move.
   if (input.templateId) {
     const { data: tpl, error: tplErr } = await service
       .from("thank_you_note_templates")
-      .select("id, use_count")
+      .select("id, use_count, brokerage_id")
       .eq("id", input.templateId)
+      .eq("brokerage_id", actor.brokerageId)
       .maybeSingle()
     if (tplErr) {
       console.error("[reputation-kernel] template use_count not read:", tplErr.message)
@@ -214,6 +247,7 @@ export async function sendThankYouNoteAction(input: {
         .from("thank_you_note_templates")
         .update({ use_count: Number((tpl as { use_count: number | null }).use_count ?? 0) + 1 })
         .eq("id", input.templateId)
+        .eq("brokerage_id", actor.brokerageId)
         .select("id")
       // COUNTED (§3): a zero-row update resolves exactly like one that landed.
       // The note itself is already filed, so this is reported, never thrown.
@@ -225,30 +259,41 @@ export async function sendThankYouNoteAction(input: {
   }
 
   if (channel === "email") {
-    if (!input.contactEmail) return { success: false, error: "Contact has no email address." }
-
-    const { data: eqRow, error: eqErr } = await service.from("email_queue").insert({
-      brokerage_id: actor.brokerageId,
-      to_email:     input.contactEmail,
-      to_name:      input.contactName,
-      subject,
-      body:         input.noteText,
-      template:     "thank_you_note",
-      metadata:     { contact_id: input.contactId, agent_id: actor.agentId, note_id: noteRow?.id },
-      status:       "pending",
-      attempts:     0,
-      created_at:   new Date().toISOString(),
-    }).select("id").single()
-
-    if (!eqErr && eqRow?.id && noteRow?.id) {
-      // Link email_queue row to the note row
-      const { error: noteLinkErr } = await service.from("thank_you_notes").update({
-        email_queue_id: eqRow.id,
-        status:         "sent",
-        sent_at:        new Date().toISOString(),
-      }).eq("id", noteRow.id)
-      if (noteLinkErr) console.error(`[reputation-kernel] note queued but NOT marked sent / linked to its email: ${noteLinkErr.message}`)
+    // ── R2D-04: THE ADDRESS ON THE RECORD, THROUGH THE EMAIL LANE ─────────
+    // The note used to be queued to input.contactEmail — whatever the browser sent — and stamped 'sent' on the queue insert. The
+    // recipient is now the email on the Contact's own record (tenant-pinned read), and the send is dispatchEmail with the same
+    // lifetime-touchpoint campaign purpose the SMS branch uses, so suppression, unsubscribe and consent bind it. The note's status
+    // is the dispatcher's verdict, never the insert's.
+    const { data: rec, error: recErr } = await service
+      .from("contacts").select("email, first_name, last_name").eq("id", reach.contactId).eq("brokerage_id", actor.brokerageId).maybeSingle()
+    const toEmail: string | null = recErr ? null : (((rec as { email?: string | null } | null)?.email ?? "").trim() || null)
+    if (!toEmail) {
+      await sentinelWrite(service, service.from("thank_you_notes")
+        .update({ status: "failed" }).eq("id", noteRow?.id), { table: "thank_you_notes", flow: "thank_you_note_failed_stamp", reason: "failure stamp; the failure is returned to the caller in the same step" })
+      return { success: false, noteId: noteRow?.id, error: recErr ? "This client's record could not be read, so nothing was sent." : "This client has no email address on their record — add one to their contact before sending an email note." }
     }
+    const { dispatchEmail } = await import("@/lib/providers/dispatch")
+    const escapeHtml = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    const mail = await dispatchEmail({
+      brokerageId: actor.brokerageId,
+      userId:      actor.userId,
+      agentId:     actor.agentId,
+      to:          toEmail,
+      subject,
+      html:        `<p>${escapeHtml(input.noteText).replace(/\n/g, "<br/>")}</p>`,
+      text:        input.noteText,
+      contactId:   reach.contactId,
+      systemSource: "thank_you_note",
+      channelPurpose: "campaign",
+      campaignPurpose: "lifetime_touchpoint",
+      metadata:    { note_id: noteRow?.id, occasion },
+    })
+    const { error: mailNoteStampErr } = await service.from("thank_you_notes").update({
+      status:  mail.success ? "sent" : "failed",
+      sent_at: mail.success ? new Date().toISOString() : null,
+    }).eq("id", noteRow?.id)
+    if (mailNoteStampErr) console.error(`[reputation-kernel] email note outcome NOT recorded on the note: ${mailNoteStampErr.message}`)
+    if (!mail.success) return { success: false, noteId: noteRow?.id, error: mail.error ?? "The email note could not be sent." }
   } else if (channel === "sms") {
     // ── SMS RUNS THE SMS LANE ─────────────────────────────────────────────
     // OWNER RULING: "route sms through dispatchsms." This branch used to stamp

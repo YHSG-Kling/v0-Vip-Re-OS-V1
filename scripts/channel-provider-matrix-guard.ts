@@ -235,7 +235,7 @@ async function main() {
       ad_campaigns: o.campaign ? [o.campaign] : [], agent_action_ledger: [],
     }, { uuidIds: true, refuse: o.refuse })
     const stage = (db: ReturnType<typeof world>, over: Record<string, unknown> = {}) =>
-      stageCtvCampaign({ brokerageId: B1, agentUserId: U1, topicId: TOPIC, assetId: VID, dailyBudgetCents: 2500, targeting: { zips: ["33602"] }, client: db as never, ...over } as never)
+      stageCtvCampaign({ brokerageId: B1, agentUserId: U1, topicId: TOPIC, assetId: VID, dailyBudgetCents: 2500, targeting: { cities: ["Tampa"] }, client: db as never, ...over } as never)
 
     {
       const db = world()
@@ -268,7 +268,7 @@ async function main() {
     }
     {
       const db = world()
-      const r = await stageCtvCampaign({ brokerageId: B1, agentUserId: U1, videoProjectId: VID, dailyBudgetCents: 2500, targeting: { zips: ["33602"] }, client: db as never })
+      const r = await stageCtvCampaign({ brokerageId: B1, agentUserId: U1, videoProjectId: VID, dailyBudgetCents: 2500, targeting: { cities: ["Tampa"] }, client: db as never })
       check("no topic = the pre-145 listing / video path, unchanged (stages, no topic stamped)", r.success && !(db.tables.ad_campaigns[0]?.targeting_config as Record<string, unknown>)?.topic_id, r.success ? "" : r.error)
     }
     // LAUNCH re-reads the approval at the authoritative write (both launch doors share ensureCtvBroadcastReady).
