@@ -56,6 +56,8 @@ export interface IncomeForecastSnapshot {
   sphereReferralExpected:  number
   /** What the sphere term leaves out, in words ("3 sphere contacts have no referral value estimated …"), or null. */
   sphereNote:              string | null
+  /** What sphereReferralExpected is based on ("… based on your N closed deals"), or null when nothing is counted. */
+  sphereBasisNote:         string | null
   /** weighted90 + sphereReferralExpected — the headline single number */
   totalForecast90:         number
   /** Confidence bands as adjustment percentages */
@@ -206,6 +208,7 @@ export async function computeIncomeForecastForAgent(input: {
     raw90:                  Math.round(raw90),
     sphereReferralExpected,
     sphereNote:             sphere.note,
+    sphereBasisNote:        sphere.basisNote,
     totalForecast90:        Math.round(weighted90) + sphereReferralExpected,
     lowBandPct:             25,   // ±25% lower bound by default
     highBandPct:            15,   // ±15% upper bound by default

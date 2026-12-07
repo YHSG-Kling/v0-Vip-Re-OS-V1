@@ -90,6 +90,59 @@ export function projectionNoteFromDiagnostics(diagnostics: unknown): string | nu
   return typeof note === "string" && note.trim() !== "" ? note : null
 }
 
+// ─── WHAT THE SPHERE DOLLARS ARE BASED ON (lane 159C follow-up 4, merged onto the survivor above) ────────────────────
+// The left-out sentence says what the sphere slice does NOT count. These say what the dollars it DOES count are based on,
+// so every surface that shows the slice says its basis, or says it is not estimated. Each counted contact's value carries
+// its own basis signal (npvBasisSignal), so the deal counts come from the rows themselves — never assumed.
+
+/** The words when the ledger read was refused: the slice is then NOT a measured $0, and the surface says so. */
+export const SPHERE_UNREADABLE_NOTE = "Sphere referrals are not counted in this forecast — your lifetime customer scores could not be read."
+
+/** The deal count on a stored row's own-history basis signal (3 or more), or null when it has none. */
+export function basisDealsOf(signals: unknown): number | null {
+  const list = Array.isArray(signals) ? (signals as Array<Record<string, unknown>>) : []
+  const basis = list.find((s) => s && s.basis === "own_history" && Number(s.deals) >= OWN_HISTORY_MIN_DEALS)
+  return basis ? Math.floor(Number(basis.deals)) : null
+}
+
+/**
+ * The basis of the sphere dollars, in one sentence: how much, over how long, from how many contacts, and that each was
+ * valued from the agent's OWN recorded commissions "based on your N closed deals". Null when nothing is counted (the
+ * left-out sentence, if any, then says the rest). Contacts scored on different days can carry different deal counts:
+ * then the sentence names the range rather than picking one.
+ */
+export function sphereBasisNote(input: { dollars: unknown; counted: unknown; horizonDays: unknown; deals: readonly unknown[] }): string | null {
+  const counted = typeof input.counted === "number" && Number.isFinite(input.counted) ? Math.max(0, Math.floor(input.counted)) : 0
+  const deals = [...new Set(input.deals.map(Number).filter((n) => Number.isFinite(n) && n >= OWN_HISTORY_MIN_DEALS).map(Math.floor))].sort((a, b) => a - b)
+  const dollars = typeof input.dollars === "number" && Number.isFinite(input.dollars) && input.dollars >= 0 ? Math.round(input.dollars) : null
+  if (counted === 0 || deals.length === 0 || dollars === null) return null
+  const horizon = typeof input.horizonDays === "number" && Number.isFinite(input.horizonDays) ? Math.max(1, Math.round(input.horizonDays)) : 90
+  const basis = deals.length === 1
+    ? `based on your ${deals[0]} closed deals`
+    : `based on your ${deals[0]} to ${deals[deals.length - 1]} closed deals (as each contact was last scored)`
+  return `Sphere referrals add about $${dollars.toLocaleString("en-US")} over the next ${horizon} days from ${counted} lifetime customer${counted === 1 ? "" : "s"} — each valued from your own recorded commissions, ${basis}.`
+}
+
+/** Said for a persisted analysis whose sphere dollars were saved WITHOUT their basis sentence (written before it was). */
+export const SPHERE_BASIS_NOT_SAVED = "The sphere referrals in this projection were saved before their basis was recorded — recompute it to see what they are based on."
+
+/**
+ * The basis sentence a persisted gap analysis carries in its diagnostics (written by the gap analyzer), or null when it
+ * counts no sphere dollars. A row that holds sphere dollars but no basis sentence is never left unlabelled: it gets
+ * SPHERE_BASIS_NOT_SAVED.
+ */
+export function projectionBasisFromDiagnostics(diagnostics: unknown): string | null {
+  const d = diagnostics && typeof diagnostics === "object" ? (diagnostics as Record<string, unknown>) : null
+  const note = d?.sphere_basis_note
+  if (typeof note === "string" && note.trim() !== "") return note
+  const raw = d?.sphere_referral_dollars
+  const n = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : raw
+  return typeof n === "number" && Number.isFinite(n) && n > 0 ? SPHERE_BASIS_NOT_SAVED : null
+}
+
+/** The diagnostics keys about the sphere slice: printed as their sentences, never as a bare number. */
+export const SPHERE_DIAGNOSTIC_KEYS: readonly string[] = ["sphere_referral_dollars", "sphere_note", "sphere_basis_note", "sphere_contacts_not_estimated", "sphere_contacts_counted", "sphere_unreadable"]
+
 /** The shape every reader needs; individual callers select supersets of this. */
 export interface LedgerRow {
   contact_id: string

@@ -10,7 +10,7 @@ import { ActionDisposition } from "./action-disposition"
 import { createClient } from "@/lib/supabase/server"
 import { redirect } from "next/navigation"
 import { storedImpact } from "@/lib/finance/commission-leak-policy"
-import { projectionNoteFromDiagnostics } from "@/lib/lifetime-customer-npv/current"
+import { SPHERE_DIAGNOSTIC_KEYS, projectionBasisFromDiagnostics, projectionNoteFromDiagnostics } from "@/lib/lifetime-customer-npv/current"
 
 export const dynamic = "force-dynamic"
 
@@ -72,6 +72,9 @@ export default async function IncomeTruthPage() {
     : 0
   // What the projection leaves out (sphere contacts with no referral value estimated) — said beside it, never folded in.
   const projectionNote = projectionNoteFromDiagnostics(s.diagnostics)
+  // What the sphere dollars inside the projection ARE based on ("… based on your N closed deals"), or null when none are
+  // counted — then the 180-day figure is the pipeline only, and its label says so.
+  const projectionBasis = projectionBasisFromDiagnostics(s.diagnostics)
 
   return (
     <div className="p-6 max-w-6xl mx-auto space-y-6">
@@ -113,6 +116,7 @@ export default async function IncomeTruthPage() {
             <p className="text-xs text-muted-foreground mt-2">
               YTD + 90d weighted forecast {projectedPct ? `(${projectedPct}% of goal)` : ""}
             </p>
+            {projectionBasis && <p className="text-xs text-muted-foreground mt-1">{projectionBasis}</p>}
             {projectionNote && <p className="text-xs text-amber-700 mt-1">{projectionNote}</p>}
           </CardContent>
         </Card>
@@ -166,8 +170,9 @@ export default async function IncomeTruthPage() {
               <p className="text-2xl font-bold">{fmtCents(s.weighted_90_cents)}</p>
             </div>
             <div>
-              <p className="text-xs text-muted-foreground">Next 180 days (incl. sphere)</p>
+              <p className="text-xs text-muted-foreground">Next 180 days ({projectionBasis ? "incl. sphere referrals" : "pipeline only"})</p>
               <p className="text-2xl font-bold">{fmtCents(s.weighted_180_cents)}</p>
+              {projectionBasis && <p className="text-xs text-muted-foreground mt-1">{projectionBasis}</p>}
               {projectionNote && <p className="text-xs text-amber-700 mt-1">{projectionNote}</p>}
             </div>
           </div>
@@ -251,9 +256,13 @@ export default async function IncomeTruthPage() {
           <summary className="cursor-pointer hover:text-foreground">How this was calculated</summary>
           <div className="border rounded p-3 mt-2 bg-muted/20">
             <ul className="space-y-1">
-              {Object.entries(s.diagnostics).map(([k, v]) => (
+              {/* The sphere keys are never printed raw (sphere_referral_dollars as a bare number, or "null"): their
+                  sentences instead — the basis of the dollars, or why there are none. */}
+              {Object.entries(s.diagnostics).filter(([k]) => !SPHERE_DIAGNOSTIC_KEYS.includes(k)).map(([k, v]) => (
                 <li key={k}><span className="font-mono">{k}</span>: {String(v)}</li>
               ))}
+              <li><span className="font-mono">sphere_referrals</span>: {projectionBasis ?? projectionNote ?? "none counted — no lifetime customer has a current score"}</li>
+              {projectionBasis && projectionNote && <li><span className="font-mono">sphere_left_out</span>: {projectionNote}</li>}
             </ul>
           </div>
         </details>

@@ -61,6 +61,8 @@ export interface GapAnalysisPersistResult {
   gap_to_goal_pct:          number | null
   /** What the projection leaves out, in words (sphere contacts with no referral value estimated), or null. */
   projection_note:          string | null
+  /** What the sphere dollars inside the 180-day figure / projection / gap are based on, in words, or null. */
+  projection_basis_note:    string | null
   actions:                  RecommendedAction[]
 }
 
@@ -210,6 +212,7 @@ export async function computeAndPersistGapAction(params?: {
       gap_to_goal_cents:        gap.gap_to_goal_cents,
       gap_to_goal_pct:          gap.gap_to_goal_pct,
       projection_note:          gap.projection_note ?? null,
+      projection_basis_note:    gap.projection_basis_note ?? null,
       actions,
     },
   }

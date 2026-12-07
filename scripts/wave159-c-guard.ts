@@ -607,6 +607,7 @@ async function main() {
   await followUp2()
   await followUp3()
   await followUp4()
+  await followUp4b()
 
   console.log("\n──────────────────────────────────────────────────")
   if (fails.length) { console.log("FAILURES:"); for (const f of fails) console.log(`  - ${f}`) }
@@ -1422,6 +1423,175 @@ async function followUp4() {
   // ── THE SWEEP: the files this follow-up fixed match NO shape (rate or money literal) ──
   const FIXED4 = ["lib/lifetime-customer-npv/scorer.ts", "lib/lifetime-customer-npv/current.ts", "lib/direct-mail/return-preview.ts", "app/dashboard/campaigns/mail/components/create-campaign-dialog.tsx", "lib/income-forecast/forecaster.ts", "app/actions/lifetime-npv.ts"]
   check("the lifetime-value scorer and its readers, the forecaster, the mail preview and the dialog match NO sweep shape — rate or money literal (stripped source); the three OPEN hits FU3 listed are gone", FIXED4.every((f) => existsSync(join(ROOT, f)) && sweepHits(raw(f)).length === 0), FIXED4.map((f) => [f, existsSync(join(ROOT, f)) ? sweepHits(raw(f)) : "absent"]))
+}
+
+// ═══ FU4b — follow-up 4, merged ONTO the survivor above (2026-12-07): what it still lacked against the follow-up's own "done" ═══════
+// A second lane closed the same site in parallel; its work (FU4 above) is the survivor and is kept whole. This section holds only
+// what the follow-up asked for and the survivor did not yet do, each DRIVEN with a positive control:
+//   1. the scorer's tombstone names its survivor at FILE:LINE (derived from the estimator's source, never pinned);
+//   2. every surface that shows sphere DOLLARS says what they are based on ("based on your N closed deals"), and a stored sphere
+//      figure with no basis left in the ledger is not shown (fail closed, the survivor's own storedNpvValue rule);
+//   3. the lifetime-value and forecast reads take the agent seat and the tenant from the SESSION — both pages handed them a USERS
+//      id, which an agents(id) column never matches, and the ledger's RLS admits the whole tenant, so a body id read any agent's;
+//   4. a REFUSED ledger read is said in words, never a measured $0 with nothing left out (CLAUDE.md §3: supabase-js resolves it).
+// The words are pinned here (not read from the modules), so RED AT BASE judges the old code, not just a missing export.
+const F4B_UNREADABLE = "Sphere referrals are not counted in this forecast — your lifetime customer scores could not be read."
+const F4B_NOT_SAVED = "The sphere referrals in this projection were saved before their basis was recorded — recompute it to see what they are based on."
+const F4B_BASIS = (dollars: number, counted: number, deals: string) =>
+  `Sphere referrals add about $${dollars.toLocaleString("en-US")} over the next 90 days from ${counted} lifetime customer${counted === 1 ? "" : "s"} — each valued from your own recorded commissions, based on your ${deals} closed deals.`
+const F4B_AGENT_USER = randomUUID()
+/** A client that IGNORES every filter and answers each read with the whole table — the shape of a widened read. */
+function f4bLoose(seed: Record<string, any[]>) {
+  return { from: (t: string) => { const rows = seed[t] ?? []; const b: any = { select: () => b, eq: () => b, gte: () => b, in: () => b, order: () => b, limit: () => b, maybeSingle: () => Promise.resolve({ data: rows[0] ?? null, error: null }), then: (res: any, rej: any) => Promise.resolve({ data: rows, error: null }).then(res, rej) }; return b } }
+}
+/** Seat a session (getAgentContext) and a client for one call, restoring both after. */
+async function f4bSeated<T>(ctx: Record<string, unknown> | null, client: unknown, fn: () => Promise<T>): Promise<T | { __threw: string }> {
+  const G = globalThis as any
+  const before = G.__C159.ctx
+  G.__C159.ctx = ctx ?? { isAuthenticated: false, userId: null, agentId: null, brokerageId: null }
+  G.__C159.client = client
+  try { return await quiet(fn) } catch (e) { return { __threw: (e as Error)?.message ?? String(e) } } finally { G.__C159.ctx = before; G.__C159.client = null }
+}
+const f4bCtx = (agentId: string | null, brokerageId: string | null = SESSION_B) => ({ isAuthenticated: true, userId: F4B_AGENT_USER, agentId, brokerageId, userType: "agent", role: "agent", isImpersonating: false })
+
+async function followUp4b() {
+  section("FU4b — merged onto the survivor: the tombstone at file:line, the BASIS beside every sphere dollar, the session seat, a refused read said")
+
+  // ── 1. THE TOMBSTONE names its survivor at file:line, and each named line IS that declaration ──
+  const POLICY = "lib/finance/commission-leak-policy.ts"
+  const policyLines = raw(POLICY).split("\n")
+  const declOf = (re: RegExp) => policyLines.findIndex((l) => re.test(l)) + 1
+  const histLine = declOf(/^export async function loadOwnCommissionHistory\(/), figLine = declOf(/^export function impactFigure\(/)
+  const cites = (text: string) => {
+    const h = text.match(/SURVIVOR: loadOwnCommissionHistory at lib\/finance\/commission-leak-policy\.ts:(\d+)/), f = text.match(/impactFigure at\s*(?:\/\/\s*)?lib\/finance\/commission-leak-policy\.ts:(\d+)/)
+    return !!h && !!f && Number(h[1]) === histLine && Number(f[1]) === figLine
+  }
+  const scorerSrc = raw("lib/lifetime-customer-npv/scorer.ts")
+  check("1 · the scorer's TOMBSTONE for the assumed $8,500 per referral names its survivor at FILE:LINE — loadOwnCommissionHistory and impactFigure in lib/finance/commission-leak-policy.ts — and each line is that function's declaration (derived from the estimator's source)", histLine > 0 && figLine > 0 && /TOMBSTONE/.test(scorerSrc) && cites(scorerSrc), { histLine, figLine, cited: scorerSrc.match(/commission-leak-policy\.ts:\d+/g) })
+  check("…POSITIVE CONTROL: a tombstone citing the line below, or naming the file with no line, is NOT accepted", histLine > 0 && !cites(`// SURVIVOR: loadOwnCommissionHistory at lib/finance/commission-leak-policy.ts:${histLine + 1}, read through impactFigure at lib/finance/commission-leak-policy.ts:${figLine}`) && !cites("// Survivor: lib/finance/commission-leak-policy.ts — loadOwnCommissionHistory read through impactFigure") && cites(`// SURVIVOR: loadOwnCommissionHistory at lib/finance/commission-leak-policy.ts:${histLine}, read through impactFigure at lib/finance/commission-leak-policy.ts:${figLine}`))
+
+  // ── 2. THE BASIS, pure ──
+  const CUR = await tryLoad("lib/lifetime-customer-npv/current.ts")
+  const has = (k: string) => typeof CUR[k] === "function"
+  const own331 = F4B_BASIS(331, 1, "3")
+  if (has("sphereBasisNote")) {
+    const one = CUR.sphereBasisNote({ dollars: 331, counted: 1, horizonDays: 90, deals: [3] })
+    const range = CUR.sphereBasisNote({ dollars: 1200, counted: 3, horizonDays: 90, deals: [4, 3, 4] })
+    check("2 · sphereBasisNote: the dollars, the horizon, how many contacts, and 'based on your N closed deals' — the N read from the counted rows' own basis signals; contacts scored on different days give the RANGE, never one picked", one === own331 && range === "Sphere referrals add about $1,200 over the next 90 days from 3 lifetime customers — each valued from your own recorded commissions, based on your 3 to 4 closed deals (as each contact was last scored).", { one, range })
+    const none = [CUR.sphereBasisNote({ dollars: 0, counted: 0, horizonDays: 90, deals: [] }), CUR.sphereBasisNote({ dollars: 500, counted: 2, horizonDays: 90, deals: [2] }), CUR.sphereBasisNote({ dollars: 500, counted: 2, horizonDays: 90, deals: [] })]
+    check("…NO BASIS, NO SENTENCE: nothing counted, a basis under 3 deals, or no basis at all → null (a figure is never labelled with a basis it does not have)", none.every((n: unknown) => n === null), none)
+  } else check("2 · sphereBasisNote exists beside the ledger's readers (lib/lifetime-customer-npv/current.ts)", false, "absent")
+  if (has("projectionBasisFromDiagnostics")) {
+    const pb = CUR.projectionBasisFromDiagnostics
+    check("projectionBasisFromDiagnostics: a stored analysis's basis sentence reads back; a stored sphere figure with NO sentence (saved before it was recorded) is never left unlabelled — it says so; 0 or no diagnostics → null", pb({ sphere_basis_note: own331, sphere_referral_dollars: 331 }) === own331 && pb({ sphere_referral_dollars: 331 }) === F4B_NOT_SAVED && pb({ sphere_referral_dollars: "120.5" }) === F4B_NOT_SAVED && pb({ sphere_referral_dollars: 0 }) === null && pb(null) === null)
+  } else check("projectionBasisFromDiagnostics exists beside projectionNoteFromDiagnostics", false, "absent")
+
+  // ── 2 + 4. projectAgentSphereReferralValue, DRIVEN: the basis, a refused read, a widened read ──
+  const SC = await tryLoad("lib/lifetime-customer-npv/scorer.ts")
+  const proj = async (db: any, agentId = F3_AGENT, brokerageId = SESSION_B): Promise<any> => typeof SC.projectAgentSphereReferralValue !== "function" ? { __threw: "absent" }
+    : await quiet(() => SC.projectAgentSphereReferralValue({ agentId, brokerageId, horizonDays: 90, db })).catch((e: Error) => ({ __threw: e.message }))
+  const ledger = () => memSupabase({ lifetime_customer_npv_scores: f4Ledger() }, { uuidIds: true }) as any
+  const pOwn = await proj(ledger()), pOther = await proj(ledger(), F3_OTHER_AGENT)
+  check("projectAgentSphereReferralValue (driven) SAYS ITS BASIS: the one priced contact's $331 'based on your 3 closed deals' — the deal count is the counted row's own basis signal (basisDeals [3]); the 3 left out are still said by the survivor's sentence", ok(pOwn) && pOwn.dollars === 331 && pOwn.basisNote === own331 && JSON.stringify(pOwn.basisDeals) === "[3]" && pOwn.unreadable === false && pOwn.note === F4_LEFT(3), pOwn)
+  check("…POSITIVE CONTROL: the other agent in the tenant is said with THEIR basis ($1,233, based on their 5 closed deals) — so the 3 above is read from the rows, not a constant", ok(pOther) && pOther.dollars === 1233 && pOther.basisNote === F4B_BASIS(1233, 1, "5"), pOther)
+  const extraPriced = { id: randomUUID(), contact_id: randomUUID(), agent_id: F3_AGENT, brokerage_id: SESSION_B, npv_score: 60, npv_dollars: 4000, signals: f4Basis(4), tier: "silver", computed_at: F4_NEW }
+  const pMixed = await proj(memSupabase({ lifetime_customer_npv_scores: [...f4Ledger(), extraPriced] }, { uuidIds: true }))
+  check("…two priced contacts scored on different days (3 and 4 deals) → the sentence names the range", ok(pMixed) && pMixed.counted === 2 && typeof pMixed.basisNote === "string" && pMixed.basisNote.includes("based on your 3 to 4 closed deals (as each contact was last scored)"), pMixed)
+  const pRefused = await proj(memSupabase({ lifetime_customer_npv_scores: f4Ledger() }, { uuidIds: true, refuse: { lifetime_customer_npv_scores: "permission denied for table lifetime_customer_npv_scores" } }))
+  check("4 · a REFUSED ledger read is SAID — unreadable, the could-not-be-read sentence, nothing counted and no basis — never a measured $0 with 'nothing left out' (POSITIVE CONTROL: the same ledger, readable, counts 1 and leaves out 3 — above)", ok(pRefused) && pRefused.unreadable === true && pRefused.note === F4B_UNREADABLE && pRefused.dollars === 0 && pRefused.counted === 0 && pRefused.basisNote === null && ok(pOwn) && pOwn.counted === 1 && pOwn.leftOut === 3, pRefused)
+  const looseSeed = { lifetime_customer_npv_scores: f4Ledger() }
+  const looseAll = await (f4bLoose(looseSeed).from("lifetime_customer_npv_scores").select("*").eq("agent_id", F3_AGENT) as any)
+  const pLoose = await proj(f4bLoose(looseSeed))
+  check("…a WIDENED read (a client that ignores every filter) still cannot let another agent's or tenant's contact into this agent's slice: the rows are re-checked after the read — the same $331, 1 counted, 3 left out", ok(pLoose) && pLoose.dollars === 331 && pLoose.counted === 1 && pLoose.leftOut === 3 && pLoose.basisNote === own331, pLoose)
+  check("…POSITIVE CONTROL: that client IS widened — asked for one agent, it answers all 7 ledger rows, the other agent's and the other tenant's among them", Array.isArray(looseAll?.data) && looseAll.data.length === 7 && looseAll.data.some((r: any) => r.agent_id === F3_OTHER_AGENT) && looseAll.data.some((r: any) => r.brokerage_id === F3_OTHER_B))
+
+  // ── 2. analyzeIncomeGap, DRIVEN: the basis stored beside the figure; a basis-less stored figure is not added ──
+  const GA = await tryLoad("lib/income-engine/gap-analyzer.ts")
+  const snapOwn = { id: "snap-own", agent_id: F3_AGENT, brokerage_id: SESSION_B, weighted_30: 3000, weighted_60: 6000, weighted_90: 9000, sphere_referral_expected: 331, low_band_pct: 25, high_band_pct: 15, deal_count: 4, active_listing_count: 2, computed_at: "2026-12-01T00:00:00.000Z" }
+  const gapWith = (ledgerRows: any[], refuse?: Record<string, string>) => withLike(memSupabase({
+    income_forecast_snapshots: [snapOwn],
+    agent_goals: [{ id: randomUUID(), agent_id: F3_AGENT, goal_type: "gross_commission", year: 2026, target_value: 200000, current_value: 120000 }],
+    agent_pl_snapshot: [{ id: randomUUID(), agent_id: F3_AGENT, month_year: "2026-10", gci_gross: 70000 }, { id: randomUUID(), agent_id: F3_AGENT, month_year: "2026-11", gci_gross: 50000 }],
+    lifetime_customer_npv_scores: ledgerRows,
+  }, { uuidIds: true, ...(refuse ? { refuse } : {}) }))
+  const runGap = async (db: any): Promise<any> => {
+    if (typeof GA.analyzeIncomeGap !== "function") return { __threw: "analyzeIncomeGap absent" }
+    return f4bSeated(f4bCtx(F3_AGENT), db, () => GA.analyzeIncomeGap({ agentId: F3_AGENT, brokerageId: SESSION_B, asOf: F3_ASOF }))
+  }
+  const gPriced = await runGap(gapWith(f4Ledger()))
+  check("analyzeIncomeGap (driven, asOf 2026-12-04): the sphere dollars inside the 180-day figure and the projection carry their BASIS — projection_basis_note and diagnostics.sphere_basis_note are '$331 … based on your 3 closed deals' (and the counted contact is recorded); the totals are the survivor's (933,100 cents)", ok(gPriced) && gPriced.projection_basis_note === own331 && gPriced.diagnostics?.sphere_basis_note === own331 && gPriced.diagnostics?.sphere_contacts_counted === 1 && gPriced.weighted_180_cents === 933100, ok(gPriced) ? { basis: gPriced.projection_basis_note, w180: gPriced.weighted_180_cents } : gPriced)
+  const unpriced = f4Ledger().filter((r: any) => r.contact_id !== F4C.a)
+  const gNoBasis = await runGap(gapWith(unpriced))
+  check("…FAIL CLOSED: the snapshot still stores $331 of sphere, but the ledger no longer values ANY of this agent's contacts from their own commissions — that stored figure has no basis, so it is NOT added: 180-day = the pipeline's 900,000 cents, year-end $120,000 + $2,700 = 12,270,000 cents, no basis sentence, and the left-out sentence says why", ok(gNoBasis) && gNoBasis.weighted_180_cents === 900000 && gNoBasis.projected_year_end_cents === 12270000 && gNoBasis.diagnostics?.sphere_referral_dollars === 0 && (gNoBasis.projection_basis_note ?? null) === null && gNoBasis.projection_note === F4_LEFT(3), ok(gNoBasis) ? { w180: gNoBasis.weighted_180_cents, ye: gNoBasis.projected_year_end_cents, sphere: gNoBasis.diagnostics?.sphere_referral_dollars, note: gNoBasis.projection_note } : gNoBasis)
+  const gRefused = await runGap(gapWith(f4Ledger(), { lifetime_customer_npv_scores: "permission denied for table lifetime_customer_npv_scores" }))
+  check("…a REFUSED ledger read: the stored figure is not added either (180-day 900,000 cents) and the analysis SAYS the scores could not be read — recorded in diagnostics as unreadable (POSITIVE CONTROL: the readable ledger adds it — 933,100, above)", ok(gRefused) && gRefused.weighted_180_cents === 900000 && gRefused.projection_note === F4B_UNREADABLE && gRefused.diagnostics?.sphere_unreadable === true && ok(gPriced) && gPriced.weighted_180_cents === 933100, ok(gRefused) ? { w180: gRefused.weighted_180_cents, note: gRefused.projection_note } : gRefused)
+  const sphereKeys = ok(gPriced) ? Object.keys(gPriced.diagnostics ?? {}).filter((k) => k.startsWith("sphere_")) : []
+  const listed: readonly string[] = Array.isArray(CUR.SPHERE_DIAGNOSTIC_KEYS) ? CUR.SPHERE_DIAGNOSTIC_KEYS : []
+  check(`every sphere key the analyzer stores (${sphereKeys.length}: ${sphereKeys.join(", ")}) is one the Income Truth page prints as a SENTENCE, never raw (SPHERE_DIAGNOSTIC_KEYS) — derived from the driven analysis, so a new key cannot slip out as a bare number`, sphereKeys.length >= 5 && sphereKeys.includes("sphere_referral_dollars") && sphereKeys.every((k) => listed.includes(k)), { sphereKeys, listed })
+  check("…POSITIVE CONTROL: a key the list does not hold is caught", listed.length > 0 && !["sphere_referral_dollars", "sphere_new_key"].every((k) => listed.includes(k)))
+
+  // ── 3. THE SESSION SEAT, DRIVEN through both reads ──
+  const ACT = await tryLoad("app/actions/lifetime-npv.ts")
+  const snapRow = (agent: string, brokerage: string, w90: number, sphere: number, at: string) => ({ id: randomUUID(), agent_id: agent, brokerage_id: brokerage, computed_at: at, weighted_30: 1000, weighted_60: 2000, weighted_90: w90, raw_30: 0, raw_60: 0, raw_90: 0, sphere_referral_expected: sphere, low_band_pct: 25, high_band_pct: 15, deal_count: 2, active_listing_count: 1, by_stage: [], weighted_90_delta: null, previous_snapshot_id: null })
+  // The client also answers auth.getUser() (a signed-in user), so a read that still asks the CLIENT who is signed in — and takes
+  // the agent from its caller — runs here too, and RED AT BASE shows what it returns rather than a missing method.
+  const withAuth = (db: any) => { db.auth = { getUser: async () => ({ data: { user: { id: F4B_AGENT_USER } }, error: null }) }; return db }
+  const forecastWorld = (ledgerRows: any[] = f4Ledger(), refuse?: Record<string, string>) => withAuth(memSupabase({
+    income_forecast_snapshots: [
+      snapRow(F3_AGENT, SESSION_B, 9000, 331, "2026-12-01T00:00:00.000Z"),
+      snapRow(F3_OTHER_AGENT, SESSION_B, 50000, 1233, "2026-12-03T00:00:00.000Z"),
+      snapRow(F3_AGENT, F3_OTHER_B, 70000, 1726, "2026-12-04T00:00:00.000Z"),
+    ],
+    lifetime_customer_npv_scores: ledgerRows,
+    contacts: [],
+  }, { uuidIds: true, ...(refuse ? { refuse } : {}) }) as any)
+  const forecast = async (ctx: any, db: any): Promise<any> => typeof ACT.getAgentIncomeForecast !== "function" ? { __threw: "absent" } : f4bSeated(ctx, db, () => (ACT.getAgentIncomeForecast as any)({ agentId: F3_OTHER_AGENT }))
+  const fOwn = await forecast(f4bCtx(F3_AGENT), forecastWorld())
+  check("3 · getAgentIncomeForecast (driven) answers for the SESSION's seat, whatever id a caller passes (it was handed { agentId: <another agent> } here): this agent's own snapshot in this tenant — pipeline $9,000 + sphere $331 = $9,331, with the sphere's basis and the survivor's left-out sentence", ok(fOwn) && fOwn.success === true && fOwn.data?.agentId === F3_AGENT && fOwn.data?.brokerageId === SESSION_B && fOwn.data?.weighted90 === 9000 && fOwn.data?.sphereReferralExpected === 331 && fOwn.data?.totalForecast90 === 9331 && fOwn.data?.totalIncludesSphere === true && fOwn.data?.sphereBasisNote === own331 && fOwn.data?.sphereNote === F4_LEFT(3), ok(fOwn) ? fOwn.data ?? fOwn : fOwn)
+  const fOther = await forecast(f4bCtx(F3_OTHER_AGENT), forecastWorld()), fTen = await forecast(f4bCtx(F3_AGENT, F3_OTHER_B), forecastWorld())
+  check("…POSITIVE CONTROL: seated as the other agent, the same call answers with THEIR snapshot ($50,000 + $1,233, based on their 5 closed deals); seated in the other tenant, with that tenant's — so the answer above is the seat, not the fixture", ok(fOther) && fOther.data?.agentId === F3_OTHER_AGENT && fOther.data?.totalForecast90 === 51233 && fOther.data?.sphereBasisNote === F4B_BASIS(1233, 1, "5") && ok(fTen) && fTen.data?.brokerageId === F3_OTHER_B && fTen.data?.weighted90 === 70000, { other: ok(fOther) ? fOther.data : fOther, tenant: ok(fTen) ? fTen.data?.weighted90 : fTen })
+  const fNoBasis = await forecast(f4bCtx(F3_AGENT), forecastWorld(f4Ledger().filter((r: any) => r.contact_id !== F4C.a)))
+  const fRefused = await forecast(f4bCtx(F3_AGENT), forecastWorld(f4Ledger(), { lifetime_customer_npv_scores: "permission denied for table lifetime_customer_npv_scores" }))
+  check("…FAIL CLOSED: with no contact valued from the agent's own commissions left in the ledger, the stored $331 has no basis — it is not shown and the headline is the PIPELINE ONLY ($9,000, totalIncludesSphere false, no basis sentence); a refused ledger read the same, with the could-not-be-read sentence", ok(fNoBasis) && fNoBasis.data?.sphereReferralExpected === 0 && fNoBasis.data?.totalForecast90 === 9000 && fNoBasis.data?.totalIncludesSphere === false && fNoBasis.data?.sphereBasisNote === null && fNoBasis.data?.sphereNote === F4_LEFT(3) && ok(fRefused) && fRefused.data?.totalForecast90 === 9000 && fRefused.data?.totalIncludesSphere === false && fRefused.data?.sphereNote === F4B_UNREADABLE, { noBasis: ok(fNoBasis) ? fNoBasis.data : fNoBasis, refused: ok(fRefused) ? fRefused.data : fRefused })
+  const fAnon = await forecast(null, forecastWorld()), fNoSeat = await forecast(f4bCtx(null), forecastWorld()), fNoTenant = await forecast(f4bCtx(F3_AGENT, null), forecastWorld())
+  check("…no session → Unauthorized; a session with no agent seat, or no tenant → no forecast (null), never another agent's", ok(fAnon) && fAnon.success === false && fAnon.error === "Unauthorized" && ok(fNoSeat) && fNoSeat.success === true && fNoSeat.data === null && ok(fNoTenant) && fNoTenant.data === null, { fAnon, fNoSeat, fNoTenant })
+
+  const ranked = async (ctx: any, db: any): Promise<any> => typeof ACT.getAgentLifetimeNpvRanked !== "function" ? { __threw: "absent" } : f4bSeated(ctx, db, () => (ACT.getAgentLifetimeNpvRanked as any)({ agentId: F3_OTHER_AGENT, limit: 100 }))
+  const contactsOf = (r: any) => ok(r) && Array.isArray(r.rows) ? r.rows.map((x: any) => x.contactId).sort() : r
+  const rOwn = await ranked(f4bCtx(F3_AGENT), forecastWorld())
+  const ownIds = [F4C.a, F4C.b, F4C.c, F4C.f].sort()
+  check("getAgentLifetimeNpvRanked (driven) answers for the SESSION's seat in its tenant — although this table's RLS admits the whole tenant and the caller passed { agentId: <another agent> }: this agent's 4 current contacts, the priced one at $13,440 'based on your 3 closed deals', never the other agent's or the other tenant's", ok(rOwn) && rOwn.success === true && JSON.stringify(contactsOf(rOwn)) === JSON.stringify(ownIds) && rOwn.rows.find((x: any) => x.contactId === F4C.a)?.npvDollars === 13440 && rOwn.rows.find((x: any) => x.contactId === F4C.a)?.npvNote === "based on your 3 closed deals", contactsOf(rOwn))
+  const rOther = await ranked(f4bCtx(F3_OTHER_AGENT), forecastWorld()), rLoose = await ranked(f4bCtx(F3_AGENT), withAuth(f4bLoose({ lifetime_customer_npv_scores: f4Ledger(), contacts: [] })))
+  check("…POSITIVE CONTROL: seated as the other agent, the same call answers with THEIR one contact ($50,000) — the seat decides; and a WIDENED client still yields only this agent's 4 (the rows are re-checked)", ok(rOther) && JSON.stringify(contactsOf(rOther)) === JSON.stringify([F4C.d]) && rOther.rows[0]?.npvDollars === 50000 && JSON.stringify(contactsOf(rLoose)) === JSON.stringify(ownIds), { other: contactsOf(rOther), loose: contactsOf(rLoose) })
+  const rAnon = await ranked(null, forecastWorld()), rNoSeat = await ranked(f4bCtx(null), forecastWorld())
+  check("…no session → Unauthorized; no agent seat → an honest empty list", ok(rAnon) && rAnon.success === false && rAnon.error === "Unauthorized" && ok(rNoSeat) && rNoSeat.success === true && Array.isArray(rNoSeat.rows) && rNoSeat.rows.length === 0, { rAnon, rNoSeat })
+
+  // ── 2. the spoken week-in-review says the basis too, after the left-out sentence (which stays right after the projection) ──
+  const WIR = await tryLoad("lib/kernel/week-in-review.ts")
+  const script = typeof WIR.composeWeekInReviewScript === "function"
+    ? attempt(() => WIR.composeWeekInReviewScript({ firstName: "Ana", ytdGciCents: 12000000, annualGoalCents: 20000000, projectedYearEndCents: 12274965, gapToGoalCents: 7725035, weighted30Cents: null, projectionNote: F4_LEFT(3), projectionBasis: own331, actions: [] }))
+    : { __threw: "absent" }
+  const pace = "On the current pace you'd finish near $122,750 — about $77,250 short, so this week matters."
+  check("week-in-review (spoken): the basis of the sphere dollars is SAID — after the left-out sentence, which stays right after the projection it qualifies", typeof script === "string" && script.includes(own331) && script.indexOf(F4_LEFT(3)) > script.indexOf(pace) && script.indexOf(own331) > script.indexOf(F4_LEFT(3)), script)
+
+  // ── the surfaces (stripped source) ──
+  const SURF4B: Array<[string, RegExp[], RegExp[]]> = [
+    ["app/actions/lifetime-npv.ts", [/getAgentLifetimeNpvRanked\(params\?:/, /getAgentIncomeForecast\(\)\s*:/, /await getAgentContext\(\)[\s\S]*await getAgentContext\(\)/, /sphereBasisNote\(\{/, /\.eq\("brokerage_id",\s*seat\.brokerageId\)/], [/params\.agentId[\s\S]*export async function rescanLifetimeNpvForecastAction/, /\.eq\("agent_id",\s*params\./]],
+    ["app/dashboard/agent/components/income-forecast-card.tsx", [/data\.sphereBasisNote/, /data\.totalIncludesSphere\s*\?/], [/from your Lifetime Customer NPV scores/]],
+    ["app/dashboard/income-truth/page.tsx", [/projectionBasisFromDiagnostics\(\s*s\.diagnostics\s*\)/, /!SPHERE_DIAGNOSTIC_KEYS\.includes\(k\)/, /projectionBasis\s*\?\s*"incl\. sphere referrals"\s*:\s*"pipeline only"/], [/Object\.entries\(s\.diagnostics\)\.map\(/, /Next 180 days \(incl\. sphere\)/]],
+    ["app/api/cron/weekly-income-digest/route.ts", [/projectionBasisNote:\s*g\.projection_basis_note/, /params\.projectionBasisNote\s*\?\s*"incl\. sphere referrals"\s*:\s*"pipeline only"/], [/<strong>180d \(incl\. sphere\):<\/strong>/]],
+    ["app/api/agent-assistant/tool-call/route.ts", [/projectionBasisFromDiagnostics\(\s*s\.diagnostics\s*\)/, /projection_basis_note:\s*projectionBasis\b/, /\$\{projectionBasis\s*\?/], []],
+    ["lib/kernel/week-in-review.ts", [/projectionBasis:\s*projectionBasisFromDiagnostics\(/], []],
+    ["app/actions/income-engine.ts", [/projection_basis_note:\s*gap\.projection_basis_note/], []],
+    ["lib/income-forecast/forecaster.ts", [/sphereBasisNote:\s*sphere\.basisNote/], []],
+    ["app/dashboard/agent/page.tsx", [/getAgentIncomeForecast\(\)/], [/getAgentIncomeForecast\(\s*\{/]],
+    ["app/lifetime-customers/page.tsx", [/getAgentLifetimeNpvRanked\(\{\s*limit:\s*100\s*\}\)/], [/getAgentLifetimeNpvRanked\(\s*\{[^}]*\bagentId\b/]],
+  ]
+  for (const [f, must, mustNot] of SURF4B) {
+    const c = code(f)
+    check(`${f} (stripped source: ${must.length} required${mustNot.length ? `, ${mustNot.length} retired gone` : ""})`, c.length > 0 && must.every((re) => re.test(c)) && mustNot.every((re) => !re.test(c)), { missing: must.filter((re) => !re.test(c)).map(String), stillThere: mustNot.filter((re) => re.test(c)).map(String) })
+  }
+  check("…POSITIVE CONTROL: the surface finder misses the retired call named only in a comment, and sees it in live code", !/getAgentIncomeForecast\(\s*\{/.test(stripComments("// getAgentIncomeForecast({ agentId: user.id })\ngetAgentIncomeForecast()\n")) && /getAgentIncomeForecast\(\s*\{/.test(stripComments("getAgentIncomeForecast({ agentId: user.id })\n")) && /Object\.entries\(s\.diagnostics\)\.map\(/.test(stripComments("{Object.entries(s.diagnostics).map(([k, v]) => k)}\n")))
 }
 
 main().catch((e) => { console.error(e); console.log(`${passed} passed, ${failed + 1} failed`); console.log("WAVE159_C_FAIL"); process.exit(1) })

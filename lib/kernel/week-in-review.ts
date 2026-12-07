@@ -1,6 +1,6 @@
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 import { storedImpact } from "@/lib/finance/commission-leak-policy"
-import { projectionNoteFromDiagnostics } from "@/lib/lifetime-customer-npv/current"
+import { projectionBasisFromDiagnostics, projectionNoteFromDiagnostics } from "@/lib/lifetime-customer-npv/current"
 // lib/kernel/week-in-review.ts
 // ─────────────────────────────────────────────────────────────────────────────
 // VOICE WEEK-IN-REVIEW — the voice admin's OUTBOUND direction. The admin takes
@@ -23,6 +23,9 @@ export interface WeekReviewNumbers {
   weighted30Cents: number | null
   /** What the projection leaves out (the persisted gap's diagnostics.sphere_note), said right after it. */
   projectionNote?: string | null
+  /** What the sphere dollars inside the projection are based on (diagnostics.sphere_basis_note), said after the
+   *  left-out sentence (which stays right after the projection it qualifies). */
+  projectionBasis?: string | null
   actions: Array<{ title: string; description: string | null; impactCents: number | null }>
   /** Optional call-intelligence paragraph (lib/kernel/call-intelligence) — "" when no calls. */
   callIntelBrief?: string
@@ -51,6 +54,7 @@ export function composeWeekInReviewScript(n: WeekReviewNumbers): string {
         ? `On the current pace you'd finish near ${dollars(n.projectedYearEndCents)} — about ${dollars(gap)} short, so this week matters.`
         : `On the current pace you'd finish near ${dollars(n.projectedYearEndCents)} — ahead of goal. Keep the foot down.`)
       if (n.projectionNote) lines.push(n.projectionNote)
+      if (n.projectionBasis) lines.push(n.projectionBasis)
     }
   } else {
     lines.push("You haven't set an annual income goal yet — set one in Income Truth and I can coach against it.")
@@ -177,6 +181,7 @@ export async function runWeekInReview(svc: any, now: Date = new Date()): Promise
         gapToGoalCents: (gap as any).gap_to_goal_cents,
         weighted30Cents: (gap as any).weighted_30_cents,
         projectionNote: projectionNoteFromDiagnostics((gap as any).diagnostics),
+        projectionBasis: projectionBasisFromDiagnostics((gap as any).diagnostics),
         actions: ((actions ?? []) as any[]).map((x) => ({ title: x.action_title, description: x.action_description, impactCents: x.estimated_gci_impact_cents })),
         callIntelBrief,
         voiceActivityBrief,

@@ -43,7 +43,7 @@ import type { ComplianceGate } from "@/lib/voice/tool-registry"
 import type { AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
 import type { DealDecisionConfirmation, DealDecisionHoldSubject } from "@/lib/voice/deal-decision"
 import { storedImpact } from "@/lib/finance/commission-leak-policy"
-import { projectionNoteFromDiagnostics } from "@/lib/lifetime-customer-npv/current"
+import { projectionBasisFromDiagnostics, projectionNoteFromDiagnostics } from "@/lib/lifetime-customer-npv/current"
 
 export const runtime = "nodejs"
 
@@ -3045,6 +3045,8 @@ async function getIncomeTruth(
   // What the projection LEAVES OUT (sphere contacts with no referral value estimated), said with it — never an assumed
   // amount folded in silently (wave 159, lane 159C follow-up 4).
   const projectionNote = projectionNoteFromDiagnostics(s.diagnostics)
+  // And what the sphere dollars it DOES count are based on ("… based on your N closed deals"), said after the left-out sentence.
+  const projectionBasis = projectionBasisFromDiagnostics(s.diagnostics)
 
   // Every action's money through the ONE reader (lib/finance/commission-leak-policy.ts storedImpact): a figure is
   // spoken with its basis, a missing one as "Impact not estimated — no commission recorded", never as $0.
@@ -3070,10 +3072,11 @@ async function getIncomeTruth(
       gap_to_goal_cents: s.gap_to_goal_cents,
       gap_to_goal_pct: s.gap_to_goal_pct,
       projection_note: projectionNote,
+      projection_basis_note: projectionBasis,
     },
     // Read through storedImpact: a not-estimated row carries null cents and the words, so the assistant never reads 0 as $0.
     actions: readable,
-    spoken_summary: `${gapLine}${projectionNote ? ` ${projectionNote}` : ""}${actionLine}`,
+    spoken_summary: `${gapLine}${projectionNote ? ` ${projectionNote}` : ""}${projectionBasis ? ` ${projectionBasis}` : ""}${actionLine}`,
   }
 }
 
