@@ -257,7 +257,7 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
   // closed), and the click-through path is the one most buyers take.
   const { data: unsignedAgreement, error: unsignedAgreementError } = await supabase
     .from("buyer_broker_agreements")
-    .select("id, agreement_type, commission_percentage, commission_flat_amount, commission_payer, expiration_date")
+    .select("id, brokerage_id, agent_id, agreement_type, commission_percentage, commission_flat_amount, commission_payer, expiration_date")
     .eq("buyer_contact_id", contactId)
     .in("status", ["draft", "pending_signature"])
     .order("created_at", { ascending: false })
@@ -265,6 +265,17 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
     .maybeSingle()
   if (unsignedAgreementError) {
     console.error("[buyer-home] unsigned BBA lookup failed:", unsignedAgreementError.message)
+  }
+  // WAVE 159 resume (lane 159A1 — OC-13, canary 23): the agreement the buyer reads names the licensed OFFICE responsible for it
+  // (the agent's office), not the parent company. The buyer's own RLS read above is the gate; the office is then read with the
+  // service client inside the agreement's own tenant (lib/brokerage/compliance-identity.ts agreementResponsibleOffice).
+  let agreementBrokerageLine: string | null = null
+  if (unsignedAgreement?.brokerage_id) {
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { agreementResponsibleOffice } = await import("@/lib/brokerage/compliance-identity")
+    const office = await agreementResponsibleOffice(createServiceClient(), { table: "buyer_broker_agreements", id: unsignedAgreement.id as string, brokerageId: unsignedAgreement.brokerage_id as string, agentId: (unsignedAgreement.agent_id as string | null) ?? null })
+    if (office.ok) agreementBrokerageLine = office.line
+    else console.error("[buyer-home] the agreement's responsible office could not be confirmed:", office.error)
   }
   // WAVE 157 (157R.1, D10 round 2): the buyer's ACTIVE agreement — the buyer (a party) may ask to cancel it from here.
   const { data: activeAgreement, error: activeAgreementError } = await supabase
@@ -626,6 +637,7 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
             }
             expirationDate={unsignedAgreement.expiration_date ?? null}
             agentName={primaryAgent?.full_name ?? null}
+            brokerageLine={agreementBrokerageLine}
           />
         )}
 
