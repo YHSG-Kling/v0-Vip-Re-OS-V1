@@ -88,8 +88,11 @@ export async function GET(req: NextRequest) {
       updated = r.merged
       excluded += r.excluded.length
       if (!r.ok) runError = r.refused ?? r.errors.slice(0, 3).join("; ")
-      const { error: lastRunErr } = await svc.from("content_topic_sources").update({ last_run_at: now.toISOString() }).eq("id", s.id).select("id")
-      if (lastRunErr) runError = `${runError ? `${runError}; ` : ""}last_run_at not recorded: ${lastRunErr.message}`
+      // WAVE 159 (159G): the stamp is pinned to the source row's own tenant (platform rows: brokerage_id IS NULL) and COUNTED — an
+      // update that matches nothing also resolves, so "selected but not checked" read a lost stamp as a recorded one.
+      const lastRunQ = svc.from("content_topic_sources").update({ last_run_at: now.toISOString() }).eq("id", s.id)
+      const { data: lastRunRows, error: lastRunErr } = await (s.brokerage_id ? lastRunQ.eq("brokerage_id", s.brokerage_id) : lastRunQ.is("brokerage_id", null)).select("id")
+      if (lastRunErr || (lastRunRows ?? []).length !== 1) runError = `${runError ? `${runError}; ` : ""}last_run_at not recorded: ${lastRunErr?.message ?? `${(lastRunRows ?? []).length} rows matched`}`
     } catch (e) {
       runError = (e as Error).message
       console.error(`[content-intel-reddit] ${sub} failed:`, (e as Error).message)
