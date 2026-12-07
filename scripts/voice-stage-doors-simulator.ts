@@ -594,7 +594,7 @@ function source() {
 
   console.log("\n── R3: each session door keeps its session gate and calls the ONE creator ──")
   const DOORS: Array<[string, string, string, RegExp]> = [
-    ["app/actions/ai-newsletter.ts", "aiWriteNewsletterContent", "authorNewsletterContent", /getAgentContext\(\)/],
+    ["app/actions/ai-newsletter.ts", "aiWriteNewsletterContent", "authorNewsletterContent", /get(?:Staff)?AgentContext\(\)/],
     ["app/actions/ai-newsletter.ts", "createNewsletterCampaign", "createNewsletterCampaign", /getAgentContext\(\)/],
     ["app/actions/email-campaigns.ts", "createEmailCampaign", "createEmailCampaign", /requireCaller\(\)/],
     ["app/actions/blog.ts", "saveBlogPost", "createBlogPostDraft", /getAgentContext\(\)/],

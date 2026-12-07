@@ -74,7 +74,7 @@ const G = globalThis as any
 G.__G = { mem: null as MemClient | null, auth: null as any, write: null as any, failDid: false, didPosts: [] as any[], el: 0, mediaLogs: [] as any[], blobs: {} as Record<string, Buffer>, llm: 0, reply: [] as string[] }
 const OVERRIDE: Record<string, string> = {
   "lib/supabase/service.ts": "export function createServiceClient(){ return globalThis.__G.mem }",
-  "lib/supabase/server.ts": "export async function createClient(){ return globalThis.__G.mem }; export async function createServerClient(){ return globalThis.__G.mem }",
+  "lib/supabase/server.ts": "export async function createClient(){ const m = globalThis.__G.mem; return new Proxy(m, { get(t, p) { if (p === 'auth' && !t.auth) return { getUser: async () => ({ data: { user: globalThis.__G.auth ? { id: globalThis.__G.auth.userId } : null }, error: null }) }; return t[p] } }) }; export async function createServerClient(){ return globalThis.__G.mem }",
   // EVERY D-ID call is counted, with the header and the script it carried. A GET (status) is not a billed call.
   "lib/agentic-os/connector-gateway.ts": `export async function callConnector(req){ const S = globalThis.__G
     if (req.connector === 'did') { if ((req.method ?? 'GET') === 'GET') return { ok: true, status: 200, data: { status: 'done', result_url: 'https://d-id.example.test/r.mp4' }, headers: {}, drift: null, error: null }
@@ -160,7 +160,7 @@ const EL_KEY = "fixture-el-key-157g"
 function world(): MemClient {
   const w = memSupabase({
     brokerages: [{ id: T1, plan_tier: "brokerage" }, { id: T2, plan_tier: "brokerage" }],
-    users: [{ id: U1, brokerage_id: T1 }, { id: U2, brokerage_id: T1 }, { id: UB, brokerage_id: T2 }, { id: URV, brokerage_id: T1 }],
+    users: [{ id: U1, brokerage_id: T1, user_type: "agent" }, { id: U2, brokerage_id: T1, user_type: "agent" }, { id: UB, brokerage_id: T2, user_type: "agent" }, { id: URV, brokerage_id: T1, user_type: "agent" }],
     agents: [
       { id: A1, user_id: U1, brokerage_id: T1, voice_id: "clone-ada" }, { id: A2, user_id: U2, brokerage_id: T1, voice_id: "clone-ben" },
       { id: AB, user_id: UB, brokerage_id: T2, voice_id: "clone-cal" }, { id: ARV, user_id: URV, brokerage_id: T1, voice_id: "clone-revoked" },

@@ -1,5 +1,6 @@
 "use server"
 
+import { requireStaffCaller } from "@/lib/auth/require-caller"
 // app/actions/reputation-kernel.ts
 //
 // Thin "use server" wrapper around lib/kernel/reputation.ts.
@@ -144,6 +145,9 @@ export async function createReviewRequestAction(
 export async function respondToReviewAction(
   input: Omit<RespondToReviewInput, "agentId" | "brokerageId">,
 ) {
+  // wave 159 (159F6 pass 2): the staff-seat floor — a client or vendor seat is refused before any read, write, send or spend
+  const seat = await requireStaffCaller()
+  if (!seat.ok) return { success: false, error: seat.error }
   const actor = await resolveActor()
   if (!actor) return { success: false, error: "Not authenticated." }
   return respondToReview({ ...input, ...actor })
@@ -506,6 +510,9 @@ export type SaveThankYouTemplateInput =
 export async function saveThankYouTemplateAction(
   input: SaveThankYouTemplateInput,
 ): Promise<{ success: boolean; templateId?: string; error?: string }> {
+  // wave 159 (159F6 pass 2): the staff-seat floor — a client or vendor seat is refused before any read, write, send or spend
+  const seat = await requireStaffCaller()
+  if (!seat.ok) return { success: false, error: seat.error }
   const actor = await resolveActor()
   if (!actor) return { success: false, error: "Not authenticated." }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
@@ -633,6 +640,9 @@ export async function assignGiftAction(input: {
   aiReasoning?: string
   transactionId?: string
 }): Promise<{ success: boolean; giftId?: string; error?: string }> {
+  // wave 159 (159F6 pass 2): the staff-seat floor — a client or vendor seat is refused before any read, write, send or spend
+  const seat = await requireStaffCaller()
+  if (!seat.ok) return { success: false, error: seat.error }
   const actor = await resolveActor()
   if (!actor) return { success: false, error: "Not authenticated." }
 
@@ -691,6 +701,9 @@ export async function markGiftSentAction(
   giftId: string,
   actualCost?: number | null,
 ): Promise<{ success: boolean; error?: string }> {
+  // wave 159 (159F6 pass 2): the staff-seat floor — a client or vendor seat is refused before any read, write, send or spend
+  const seat = await requireStaffCaller()
+  if (!seat.ok) return { success: false, error: seat.error }
   const actor = await resolveActor()
   if (!actor) return { success: false, error: "Not authenticated." }
 

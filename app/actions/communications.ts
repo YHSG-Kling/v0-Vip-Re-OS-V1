@@ -1,5 +1,6 @@
 "use server"
 
+import { requireStaffCaller } from "@/lib/auth/require-caller"
 // =====================================================
 // UNIFIED COMMUNICATIONS SERVICE
 // =====================================================
@@ -30,6 +31,9 @@ export async function sendSMS(params: {
   templateId?: string
   trackingData?: Record<string, any>
 }) {
+  // wave 159 (159F6 pass 2): the staff-seat floor — a client or vendor seat is refused before any read, write, send or spend
+  const seat = await requireStaffCaller()
+  if (!seat.ok) return { success: false, error: seat.error }
   const supabase = await createClient()
 
   // Look up contact for phone number and brokerage context
@@ -116,6 +120,9 @@ export async function sendEmail(params: {
   /** Controls unsubscribe block in assembled email. Default: 'conversation' */
   channelPurpose?: 'conversation' | 'campaign' | 'update' | 'transactional'
 }) {
+  // wave 159 (159F6 pass 2): the staff-seat floor — a client or vendor seat is refused before any read, write, send or spend
+  const seat = await requireStaffCaller()
+  if (!seat.ok) return { success: false, error: seat.error }
   const supabase = await createClient()
 
   const { data: contact } = await supabase

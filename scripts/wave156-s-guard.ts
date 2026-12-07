@@ -84,11 +84,11 @@ const OVERRIDE: Record<string, string> = {
   // The host is bucket-aware here: a private (personal-videos) object comes back as a stored reference, a public one as a
   // public URL — exactly the two shapes issueBucketObjectUrl returns. Every hosting is recorded with its bucket.
   "lib/remotion/media-host.ts": "export async function hostRenderedMedia(_svc, path, bytes, _ct, bucket = 'video-assets'){ globalThis.__S.hosted.push({ bucket, path }); globalThis.__S.blobs[bucket + '/' + path] = Buffer.from(bytes); return bucket === 'documents' ? 'docref://documents/' + path : bucket === 'personal-videos' ? 'docref://personal-videos/' + path : 'https://public.example.test/' + bucket + '/' + path }",
-  "lib/supabase/server.ts": "export async function createClient(){ return globalThis.__S.mem }; export async function createServerClient(){ return globalThis.__S.mem }",
+  "lib/supabase/server.ts": "export async function createClient(){ const m = globalThis.__S.mem; return new Proxy(m, { get(t, p) { if (p === 'auth' && !t.auth) return { getUser: async () => ({ data: { user: globalThis.__S.auth ? { id: globalThis.__S.auth.userId } : null }, error: null }) }; return t[p] } }) }; export async function createServerClient(){ return globalThis.__S.mem }",
   "lib/did/consent.ts": "export async function resolveConsentIdForAvatar(){ return 'consent-fixture' }; export async function findVerifiedConsent(){ return { id: 'consent-fixture' } }",
   "lib/kernel/providers.ts": "export async function resolveProvider(){ return { providerKey: 'did' } }",
   // generateStandupAudio's non-paid collaborators (the session's write context, the standup lines, the broker's voice).
-  "lib/platform/acting-context.ts": "export async function resolveWriteContextForTenant(){ const a = globalThis.__S.auth; return a ? { ok: true, userId: a.userId, actorUserId: a.userId, brokerageId: a.brokerageId } : { ok: false } }",
+  "lib/platform/acting-context.ts": "export async function resolveWriteContextForTenant(){ const a = globalThis.__S.auth; return a ? { ok: true, userId: a.userId, actorUserId: a.userId, brokerageId: a.brokerageId, userType: a.userType, isImpersonating: false } : { ok: false } }",
   "lib/intelligence/manager-standup.ts": "export async function generateManagerStandup(){ return [{ managerKey: 'asset_manager', label: 'Asset Manager', did: ['rendered two reels'], needs: [], touches: { count: 2 } }] }",
   // Wave 158 (158G): a STANDARD (premade) voice — the paid voice door now refuses an id recorded nowhere (it could be any
   // tenant's clone in the platform account); these scenarios prove metering, and a premade voice passes the gate as nobody's.
