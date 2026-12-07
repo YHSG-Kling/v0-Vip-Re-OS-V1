@@ -18,6 +18,8 @@ import { submitRecruitInquiry } from "./actions"
 // request") — its live C15 sentence already names those three channels; no new wording is introduced, and no marketing box is
 // offered here (offered: none). The server re-words the ticks and records them (actions.ts submitRecruitInquiry).
 import { ConsentBoxes, useConsentBoxes } from "@/app/components/forms/ConsentBoxes"
+// WAVE 159 (159I, from 159L): a recruit is a business prospect — both links open the RECRUITING notice, not the consumer one.
+import { RECRUITING_PRIVACY_NOTICE_HREF } from "@/lib/kernel/compliance/consent-component"
 
 const RECRUIT_MARKETING_OFFERED = [] as const
 
@@ -408,7 +410,7 @@ export function RecruitingLandingClient({ brokerage, referringAgent }: Props) {
                     <Textarea id="notes" rows={3} value={form.notes} onChange={(e) => setForm(f => ({ ...f, notes: e.target.value }))} />
                   </div>
 
-                  <ConsentBoxes {...consent.boxProps} idPrefix="recruit-consent" compact />
+                  <ConsentBoxes {...consent.boxProps} idPrefix="recruit-consent" compact noticeHref={RECRUITING_PRIVACY_NOTICE_HREF} />
 
                   {error && <p className="text-sm text-destructive">{error}</p>}
 
@@ -420,7 +422,7 @@ export function RecruitingLandingClient({ brokerage, referringAgent }: Props) {
                     Your information is only shared with {brokerage.name}. We never share recruit data with third parties.
                   </p>
                   {/* WAVE 158 (158J): the notice at collection. */}
-                  <p className="text-[10px] text-muted-foreground text-center"><a href="/privacy/request#notice" className="underline underline-offset-2" data-privacy-notice-link="recruiting">Privacy notice and requests</a></p>
+                  <p className="text-[10px] text-muted-foreground text-center"><a href={RECRUITING_PRIVACY_NOTICE_HREF} className="underline underline-offset-2" data-privacy-notice-link="recruiting">Recruiting privacy notice and requests</a></p>
                 </form>
               </CardContent>
             </Card>

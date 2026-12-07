@@ -7,6 +7,9 @@ import {
   ChevronDown, Loader2, Phone, Mail, Building2,
   Calendar, DollarSign, Award, X, UserPlus
 } from "lucide-react"
+// WAVE 159 (lane 159I): each card says where the person is on the recruit journey (prospect → applicant → screened candidate →
+// approved → agent seat) and what happens next, in plain English — the pure, import-free policy is the one source of those words.
+import { recruitJourneyStep, RECRUIT_JOURNEY } from "@/lib/recruiting/stale-recruit-policy"
 
 // ── Types ────────────────────────────────────────────────────────────────────
 export type Recruit = {
@@ -174,6 +177,7 @@ function RecruitCard({
 
   const nextStatus = NEXT_STATUS[recruit.status]
   const col = STATUS_COLUMNS.find(c => c.key === recruit.status)
+  const journey = recruitJourneyStep({ status: recruit.status, provisioned: recruit.provisioned })
 
   return (
     <div className={`bg-white border rounded-lg p-3 shadow-sm transition-shadow hover:shadow-md ${isStale && !["joined","declined"].includes(recruit.status) ? "border-amber-200" : "border-slate-200"}`}>
@@ -218,6 +222,13 @@ function RecruitCard({
           : "Never contacted"
         }
       </div>
+
+      {/* Where they are on the recruit journey, and the next step */}
+      {journey && (
+        <p className="mt-1 text-xs text-slate-500" data-recruit-journey-step={journey.step}>
+          Step {journey.step} of {RECRUIT_JOURNEY.length} — {journey.label}. <span className="text-slate-400">Next: {journey.next}</span>
+        </p>
+      )}
 
       {/* Expanded note */}
       {expanded && recruit.notes && (

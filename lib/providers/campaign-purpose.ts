@@ -173,6 +173,8 @@ export const COMMERCIAL_EMAIL_SOURCES: ReadonlySet<string> = new Set([
   // 159E2 (resume — OC-21): the platform's own follow-up ladder (lib/platform/prospect-followup.ts) — an intro and one nudge
   // selling the software to a prospective subscriber are marketing, whoever raised their hand first.
   "platform_prospect_intro", "platform_prospect_nudge",
+  // 159I merge: the platform's newsletter to a subscriber-prospect who opted in (platform-marketing-loop.ts PLATFORM_SEND_KIND_RULES).
+  "platform_newsletter",
 ])
 
 /**
@@ -184,6 +186,7 @@ export const COMMERCIAL_EMAIL_SOURCES: ReadonlySet<string> = new Set([
  */
 export const PLATFORM_EMAIL_SOURCES: ReadonlySet<string> = new Set([
   "platform_prospect_signup_link", "platform_prospect_activation_checkout", "platform_prospect_intro", "platform_prospect_nudge",
+  "platform_newsletter",
 ])
 export type EmailPublisher = "tenant" | "platform"
 

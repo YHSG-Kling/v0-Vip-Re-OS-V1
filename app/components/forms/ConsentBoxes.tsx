@@ -68,9 +68,11 @@ export interface ConsentBoxesProps {
   className?: string
   /** Smaller type for compact widgets (chat, embed, kiosk side panel). */
   compact?: boolean
+  /** WAVE 159 (159I): the notice this form links — the consumer notice unless the door names another (the recruiting page). */
+  noticeHref?: string
 }
 
-export function ConsentBoxes({ door, brandName, value, onChange, offered = DEFAULT_OFFERED_CHANNELS, idPrefix = "consent", className, compact }: ConsentBoxesProps) {
+export function ConsentBoxes({ door, brandName, value, onChange, offered = DEFAULT_OFFERED_CHANNELS, idPrefix = "consent", className, compact, noticeHref = PRIVACY_NOTICE_HREF }: ConsentBoxesProps) {
   const wording = useMemo(() => consentComponentWording({ door, brandName }), [door, brandName])
   const phoneNote = useMemo(() => renderSiteWording("phone_field_note", { brandName }), [brandName])
   // WAVE 159 RESUME (159E1, G159-14 item 4): the form names who is responsible for what it collects — the brokerage as controller
@@ -135,7 +137,7 @@ export function ConsentBoxes({ door, brandName, value, onChange, offered = DEFAU
       {/* WAVE 158 (158J): every form that renders the ONE component links the privacy notice — the server page shows the approved
           notice version, or says plainly that it is still pending approval. The link carries no wording of its own. */}
       <p>
-        <a href={PRIVACY_NOTICE_HREF} className="underline underline-offset-2 hover:text-foreground" data-privacy-notice-link={door}>
+        <a href={noticeHref} className="underline underline-offset-2 hover:text-foreground" data-privacy-notice-link={door}>
           Privacy notice and requests
         </a>
       </p>

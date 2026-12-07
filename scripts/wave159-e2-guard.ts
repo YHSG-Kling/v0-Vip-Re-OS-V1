@@ -712,7 +712,10 @@ async function main() {
     // ── the platform's own follow-up ladder (it sends on its reviewed raw rail — the footer now rides it) ──
     const LADDER = await load("lib/platform/prospect-followup.ts")
     const sweep = LADDER.runProspectFollowupSweep as undefined | ((svc: MemClient, deps: Row) => Promise<Row>)
-    const ladderDeps = { arbitrate: async () => ({ action: "send_now", waitHours: null, decision: null, skippedReason: "the 159E2 guard releases every touch" }), notifyStaff: async () => 0 }
+    // 159I merge (fixture only): the ladder also HOLDS every real send until the platform's readiness checklist passes (approved
+    // opt-in wording, privacy notice, postal address, sender, deployment, signing key — lib/platform/platform-marketing-loop.ts;
+    // wave159-i-guard proves the hold). This guard proves the FOOTER, so it hands the sweep a ready verdict, as it hands it the arbiter.
+    const ladderDeps = { arbitrate: async () => ({ action: "send_now", waitHours: null, decision: null, skippedReason: "the 159E2 guard releases every touch" }), notifyStaff: async () => 0, readiness: { ready: true, checks: [], summary: "Ready to send." } }
     const runSweep = (mem: MemClient) => sweep ? drive(() => sweep(mem, ladderDeps)) : Promise.resolve({ r: undefined as Row | undefined, threw: "runProspectFollowupSweep absent" })
     {
       const { mem, T } = platformWorld()

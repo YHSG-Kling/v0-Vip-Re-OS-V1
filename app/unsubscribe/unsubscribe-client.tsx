@@ -4,6 +4,8 @@ import { useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { CheckCircle, AlertTriangle, Mail, MessageSquare } from 'lucide-react'
+// WAVE 159 (159I, owner OC-27): the software company is VIPAgents.ai — its ONE spelling is the consent kernel's, never a retired one.
+import { PLATFORM_CONTROLLER_NAME } from '@/lib/kernel/compliance/consent-component'
 
 type Stage = 'confirm' | 'processing' | 'done' | 'error' | 'invalid'
 type Channel = 'email' | 'sms' | 'mail'
@@ -164,7 +166,7 @@ function PageShell({ children }: { children: React.ReactNode }) {
         {children}
       </div>
       <p className="mt-12 text-xs text-muted-foreground">
-        Equal Housing Opportunity &mdash; Powered by VIP Agents AI
+        Equal Housing Opportunity &mdash; Powered by {PLATFORM_CONTROLLER_NAME}
       </p>
     </main>
   )

@@ -199,12 +199,16 @@ function mailablePostalAddress(v: string | null | undefined): string | null {
  * 159E2 (resume — OC-21): the PLATFORM's own sender identity, from the ONE platform brand kit (lib/platform/product-brand.ts). An
  * unreadable kit yields the defaults — the product name and NO postal address — so a platform marketing send is then refused,
  * never sent under a tenant's address or none.
+ * WAVE 159 (159I merge, owner OC-27): the SENDER is the COMPANY, never the product — the kit's legal name, else the company's one
+ * spelling (consent-component.ts PLATFORM_CONTROLLER_NAME, VIPAgents.ai). The product has no chosen name yet: `name` is the one
+ * configurable product name, used only to say what the email is about. (Lane 159I's own platform footer, assemblePlatformEmail in
+ * lib/platform/platform-marketing-loop.ts, was merged onto this one and deleted.)
  */
 async function platformSender(supabase: ReturnType<typeof createServiceClient>): Promise<{ name: string; senderName: string; postalAddress: string | null }> {
   try {
-    const { loadProductBrand } = await import('@/lib/platform/product-brand')
+    const [{ loadProductBrand }, { PLATFORM_CONTROLLER_NAME }] = await Promise.all([import('@/lib/platform/product-brand'), import('@/lib/kernel/compliance/consent-component')])
     const b = await loadProductBrand(supabase)
-    return { name: b.name, senderName: b.legalName ?? b.name, postalAddress: mailablePostalAddress(b.postalAddress) }
+    return { name: b.name, senderName: b.legalName ?? PLATFORM_CONTROLLER_NAME, postalAddress: mailablePostalAddress(b.postalAddress) }
   } catch (e) {
     console.error(`[assemble-email] platform brand read failed: ${e instanceof Error ? e.message : String(e)}`)
     return { name: 'the platform', senderName: '', postalAddress: null }
@@ -398,8 +402,9 @@ export async function assembleEmail(params: AssembleEmailParams): Promise<Assemb
       // who never did (a staff-entered contact, an imported list). It now says only what is true.
       const who = senderName && postalAddress ? `${senderName}, ${postalAddress}` : senderName ?? postalAddress ?? ''
       // 159E2 (resume): why the person is receiving it — the platform's mail says it is the platform's, about its software.
+      // 159I merge (OC-27): from the COMPANY (the sender above), about the PRODUCT (its one configurable name).
       const reason = platformId
-        ? `You are receiving this email from ${platformId.name} about its software for real-estate businesses.`
+        ? `You are receiving this email from ${platformId.senderName || 'the platform'} about ${platformId.name}, its software for real-estate businesses.`
         : 'You are receiving this email because you are in touch with us about real estate.'
       // 159E2 (resume — the office imprint): an OFFICE's License # is printed with the office's own name beside it.
       const licenseText = license.line ? (license.office ? `${license.office} · ${license.line}` : license.line) : null

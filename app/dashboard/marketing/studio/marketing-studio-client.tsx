@@ -1804,7 +1804,6 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                           <SelectContent>
                             <SelectItem value="listing">Listing</SelectItem>
                             <SelectItem value="brand">Brand</SelectItem>
-                            <SelectItem value="recruitment">Recruitment</SelectItem>
                             <SelectItem value="event">Event</SelectItem>
                             <SelectItem value="seasonal">Seasonal</SelectItem>
                           </SelectContent>

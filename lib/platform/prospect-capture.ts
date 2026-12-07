@@ -305,7 +305,14 @@ export async function markProspectEmailOptOut(svc: any, input: { email: string; 
   if (!row) return 0
   if (row.details?.email_opt_out) return 1
   const ok = await stampProspect(svc, row.id, { details: { ...(row.details ?? {}), email_opt_out: { at: new Date().toISOString(), how: input.how.slice(0, 120) } } })
-  return ok ? 1 : null
+  if (!ok) return null
+  // WAVE 159 (159I merge — moved here from lane 159I's deleted second writer): a NEW opt-out leaves the platform's evidence row. Its
+  // actor is a SYSTEM actor: superadmin_audit_log's live CHECK (superadmin_audit_log_system_actor_named) admits a row with no
+  // actor_user_id only when actor_email starts with 'system:' — a "public:…" actor was refused live, and the opt-out went
+  // unevidenced. The stamp above is the opt-out; a lost evidence row is said by recordPlatformEvidence, never undoes it.
+  const { recordPlatformEvidence } = await import("@/lib/platform/platform-evidence")
+  await recordPlatformEvidence({ actorUserId: null, actorEmail: "system:platform_unsubscribe", action: "platform_marketing.opt_out", targetType: "platform_prospect", targetId: row.id, details: { how: input.how.slice(0, 120) } }, { client: svc })
+  return 1
 }
 
 /** Has this address opted out of the platform's email? true / false, or null when the record could not be read (callers fail closed). */
