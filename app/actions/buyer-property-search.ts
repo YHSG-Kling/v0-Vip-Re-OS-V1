@@ -76,7 +76,7 @@ export async function searchPropertiesWithNaturalLanguage(params: {
   if (!gate.ok) return { success: false, error: gate.error }
   // WAVE 155 (lane 155R19): the search writes (signals on the contact, the comp cache, the model's cost row) — ONE receipt, session user, the contact's tenant.
   const { ledgerSessionAction, resultFamily } = await import('@/lib/kernel/action-ledger')
-  return resultFamily(await ledgerSessionAction({ brokerageId: gate.brokerageId, action: 'buyer.property_search.run', actor: { type: 'user', userId: gate.userId }, subject: { type: 'contact', id: params.contactId }, riskClass: 'LOW_RISK_WRITE', reasonCode: 'HUMAN_REQUESTED' }, async () => searchPropertiesCore(params)))
+  return resultFamily(await ledgerSessionAction({ brokerageId: gate.brokerageId, action: 'buyer.property_search.run', actor: { type: 'user', userId: gate.userId }, subject: { type: 'contact', id: params.contactId }, riskClass: 'LOW_RISK_WRITE', reasonCode: 'HUMAN_REQUESTED' }, async () => searchPropertiesCore({ ...params, brokerageId: gate.brokerageId })))
 }
 
 export async function explainPropertyMatchForBuyer(params: {
