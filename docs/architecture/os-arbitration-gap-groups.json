@@ -1,16 +1,16 @@
 {
  "generator": "scripts/os-coverage-ledger.ts --write (wave 155, lane 155B1) — GENERATED, do not edit; per-row ledger: coverage/os-arbitration-coverage.json (on demand)",
  "states": {
-  "working": 3004,
+  "working": 3010,
   "owner-held": 63,
   "missing": 59,
-  "partial": 9
+  "partial": 3
  },
  "classification": {
   "OWNER_HELD": 63,
   "DECLARATIVE_READ_ONLY": 54,
-  "EXECUTABLE_GAP": 9,
   "SIMULATED_ONLY": 4,
+  "EXECUTABLE_GAP": 3,
   "UNKNOWN": 1
  },
  "classificationByDomain": {
@@ -45,7 +45,7 @@
   },
   "transaction": {
    "OWNER_HELD": 8,
-   "EXECUTABLE_GAP": 7
+   "EXECUTABLE_GAP": 1
   },
   "acquisition": {
    "OWNER_HELD": 2,
@@ -53,7 +53,7 @@
   }
  },
  "executableGapRisk": {
-  "P0": 8,
+  "P0": 2,
   "P1": 1
  },
  "groups": [
@@ -83,17 +83,16 @@
   },
   {
    "id": "G12-session-write-unledgered-P0",
-   "rows": 7,
+   "rows": 1,
    "title": "P0 user-initiated writes decided by the signed-in session that leave no action-ledger receipt",
    "risk": {
-    "P0": 7
+    "P0": 1
    },
    "domains": {
-    "transaction": 6,
     "platform": 1
    },
    "missing": {
-    "evidence": 7
+    "evidence": 1
    },
    "leverage": [
     "lib/kernel/action-ledger.ts:631 withActionLedger"
@@ -102,14 +101,9 @@
    "proof": "per module: a canary invokes one export against memSupabase and asserts an agent_action_ledger row naming actor, tenant and policy; red at the base",
    "split": "split by domain; P0 modules first",
    "sample": [
-    "server_action:app/actions/marketing-studio.ts#createDesignAction",
-    "server_action:app/actions/marketing-studio.ts#placeDesignQrAction",
-    "server_action:app/actions/marketing-studio.ts#requestDesignApprovalAction",
-    "server_action:app/actions/marketing-studio.ts#saveDesignAction",
-    "server_action:app/actions/marketing-studio.ts#saveDesignAsTemplateAction"
+    "server_action:app/actions/public/tos-acceptance.ts#listTosAcceptancesAction"
    ],
    "modules": {
-    "app/actions/marketing-studio.ts": 6,
     "app/actions/public/tos-acceptance.ts": 1
    }
   },

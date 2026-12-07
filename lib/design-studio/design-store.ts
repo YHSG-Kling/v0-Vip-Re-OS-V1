@@ -254,6 +254,55 @@ export async function loadDesignStudio(actor: DesignActor, deps: DesignDeps) {
   }
 }
 
+// ─── evidence (law 5) ────────────────────────────────────────────────────────────────────────────────────────────────────────
+//
+// EVERY DESIGN ACT LEAVES ONE ROW through the ledger survivor (lib/kernel/action-ledger.ts withActionLedger): create, the opening
+// save of an editing session, a named version, an approval request, a template publish, a QR placement, an export. The row names
+// who (actor.userId, and the seat's type and agent id in detail.seat), the tenant (brokerageId — from the SESSION, the doors pass
+// it in), the subject (the marketing_assets row), what changed (detail), which rule permitted it (detail.permitted_by) and, at
+// settle, the outcome.
+//
+// THE AUTOSAVE RULE. The editor autosaves 1.5 s after a pause, so a row per save would be a row per keystroke burst. A save OPENS
+// an editing session — and leaves exactly one `marketing.design.edit_session` row — when nobody is editing (no session on the
+// design), the session is another seat's, or this seat's last save is more than EDIT_SESSION_GAP_MS old. Every other save in the
+// session writes NO ledger row; it is evidenced on the design row itself (metadata.design.edit_session.saves / last_at and the
+// revision, saved_by, saved_at it stamps). The acts that matter on their own (version, approval request, template, QR, export)
+// are never coalesced.
+//
+// A LEDGER REFUSAL NEVER LETS A SAVE FAIL SILENTLY. Every act claims with a per-act key (subject + cycle), so the claim fails
+// CLOSED: a ledger that cannot write refuses the act, nothing is changed, and the caller gets a refusal that says the evidence
+// row could not be written (refusedByLedger). That includes the session-opening save — the editor shows "not saved" and retries
+// on the next edit. A save INSIDE an open session does not touch the ledger, so it cannot be failed by it.
+const EDIT_SESSION_GAP_MS = 30 * 60 * 1000
+const DESIGN_PERMIT = "the Marketing Studio feature for this seat (assertMarketingStudioAccess) + the design write scope (openDesignRow: the session tenant, the owner or a seat that oversees the owner)"
+type LedgerClaim = { kind: string; entry?: Row; error?: string }
+/** A claim that did not act → the refusal the person reads. Nothing was changed. */
+function refusedByLedger(claim: LedgerClaim): Fail {
+  const why = claim.kind === "refused" ? claim.error : claim.kind === "in_flight" ? "the same change is already in progress" : claim.kind === "replay" ? "that change was already made" : "an earlier attempt's outcome is unknown"
+  return { ok: false, error: `Nothing was changed — the evidence record for this change could not be opened (${why}).` }
+}
+/** ONE design act under the ledger. `cycle` + the subject make the key (tenant-namespaced), so a claim fails closed. */
+async function ledgeredDesignAct<T extends { ok: boolean }>(
+  actor: DesignActor, deps: DesignDeps,
+  act: { action: string; id: string; cycle: string; reasonDetail: string; detail: Row },
+  run: () => Promise<T>, outcome: (r: T) => { outcome: string; ref?: string | null }, replay: (claim: LedgerClaim) => T,
+): Promise<T> {
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  return withActionLedger(
+    {
+      brokerageId: actor.brokerageId, action: act.action, actor: { type: "user", userId: actor.userId }, subject: { type: "marketing_assets", id: act.id },
+      cycle: act.cycle, reasonCode: "HUMAN_REQUESTED", reasonDetail: act.reasonDetail.slice(0, 500), riskClass: "LOW_RISK_WRITE", systemSource: "design_studio",
+      detail: { ...act.detail, seat: { user_id: actor.userId, user_type: actor.userType, agent_id: actor.agentId }, tenant_source: "session", permitted_by: DESIGN_PERMIT },
+    } as never,
+    run,
+    {
+      settle: (r: T) => (r.ok ? { status: "executed", outcome: outcome(r).outcome, providerRef: outcome(r).ref ?? null } : { status: "failed", outcome: "refused", error: (r as unknown as Fail).error }) as never,
+      replay: (claim) => replay(claim as unknown as LedgerClaim),
+    },
+    { client: deps.client as never, now: deps.now ?? new Date() },
+  )
+}
+
 // ─── create / read ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** A new design from a first-party template or one of this tenant's saved templates — the actor owns it. */
@@ -271,15 +320,23 @@ export async function createDesign(actor: DesignActor, input: { templateId: stri
   }
   if (!doc) return { ok: false, error: "That template is not in the gallery." }
   const now = (deps.now ?? new Date()).toISOString()
-  const { data, error } = await svc.from("marketing_assets").insert({
-    brokerage_id: actor.brokerageId, agent_user_id: actor.userId, created_by: actor.userId, visibility_scope: "agent",
-    asset_type: designAssetType(doc.artifactType), asset_name: doc.title, purpose: designPurpose(doc.artifactType), approval_status: "pending",
-    preview_text: designWords(doc).slice(0, 4000), variants: { design: { revision: 1, digest: designDigest(doc) } },
-    rights: { source: "render", attribution: "Design Studio (first-party)", images: [] }, brand: {},
-    metadata: { design: { schema: DESIGN_SCHEMA, doc, revision: 1, saved_at: now, saved_by: actor.userId, versions: [], exports: [], approval_request: null, template: doc.template } },
-  }).select("id").single()
-  if (error || !data) return { ok: false, error: `The design could not be created (${error?.message ?? "no row"}).` }
-  return { ok: true, id: String((data as Row).id) }
+  const made: DesignDocument = doc
+  // The id is chosen here so the evidence row names the design it creates before the insert runs.
+  const newId = (await import("node:crypto")).randomUUID()
+  const insert = async (): Promise<{ ok: true; id: string } | Fail> => {
+    const { data, error } = await svc.from("marketing_assets").insert({
+      id: newId, brokerage_id: actor.brokerageId, agent_user_id: actor.userId, created_by: actor.userId, visibility_scope: "agent",
+      asset_type: designAssetType(made.artifactType), asset_name: made.title, purpose: designPurpose(made.artifactType), approval_status: "pending",
+      preview_text: designWords(made).slice(0, 4000), variants: { design: { revision: 1, digest: designDigest(made) } },
+      rights: { source: "render", attribution: "Design Studio (first-party)", images: [] }, brand: {},
+      metadata: { design: { schema: DESIGN_SCHEMA, doc: made, revision: 1, saved_at: now, saved_by: actor.userId, versions: [], exports: [], approval_request: null, template: made.template } },
+    }).select("id").single()
+    if (error || !data) return { ok: false, error: `The design could not be created (${error?.message ?? "no row"}).` }
+    return { ok: true, id: String((data as Row).id) }
+  }
+  return ledgeredDesignAct(actor, deps,
+    { action: "marketing.design.create", id: newId, cycle: "create", reasonDetail: `new ${made.artifactType} design from template ${made.template?.id ?? String(input.templateId)}`, detail: { design_id: newId, template_id: made.template?.id ?? String(input.templateId), template_origin: made.template?.origin ?? null, artifact_type: made.artifactType, revision: 1 } },
+    insert, (r) => ({ outcome: "design_created", ref: r.ok ? r.id : null }), refusedByLedger)
 }
 
 /** Open one design: its SAVED document and revision, its versions and exports, and what the editor needs (brand, media, listings). */
@@ -345,6 +402,11 @@ async function stampFacts(actor: DesignActor, doc: DesignDocument, deps: DesignD
 /** Save (autosave and explicit save are the same door): validate → stamp the server's facts → write, only on the revision the
  *  client started from. Nothing is written on any refusal. */
 export async function saveDesign(actor: DesignActor, input: { id: string; doc: unknown; baseRevision: number }, deps: DesignDeps): Promise<{ ok: true; revision: number; warnings: string[]; doc: DesignDocument } | Fail> {
+  return commitDesignSave(actor, input, deps, "edit_session")
+}
+/** The save itself. `evidence` "edit_session" = the autosave rule above; "covered" = the caller's own act already holds the
+ *  ledger row for this write (a QR placement), so the save opens no session of its own. */
+async function commitDesignSave(actor: DesignActor, input: { id: string; doc: unknown; baseRevision: number }, deps: DesignDeps, evidence: "edit_session" | "covered"): Promise<{ ok: true; revision: number; warnings: string[]; doc: DesignDocument } | Fail> {
   const o = await openDesignRow(actor, input?.id, deps, "write")
   if (!o.ok) return o
   const d = designOf(o.row)!
@@ -360,15 +422,25 @@ export async function saveDesign(actor: DesignActor, input: { id: string; doc: u
   const doc = stamped.doc
   const revision = current + 1
   const now = (deps.now ?? new Date()).toISOString()
-  const metadata = { ...(o.row.metadata ?? {}), design: { ...d, doc, revision, saved_at: now, saved_by: actor.userId, digest: designDigest(doc) } }
-  const { data, error } = await deps.client.from("marketing_assets").update({
-    asset_name: doc.title, asset_type: designAssetType(doc.artifactType), preview_text: designWords(doc).slice(0, 4000), listing_id: doc.bindings?.listingId ?? null,
-    variants: { ...(o.row.variants ?? {}), design: { revision, digest: designDigest(doc) } },
-    rights: { source: "render", attribution: "Design Studio (first-party)", images: stamped.images }, metadata, updated_at: now,
-  }).eq("id", input.id).eq("brokerage_id", actor.brokerageId).select("id")
-  if (error) return { ok: false, error: `The design was not saved (${error.message}).` }
-  if ((data ?? []).length !== 1) return { ok: false, error: "The save matched no design in your workspace — nothing was saved." }
-  return { ok: true, revision, warnings: v.warnings, doc }
+  const es = (d.edit_session ?? null) as Row | null
+  const lastAt = es ? Date.parse(String(es.last_at ?? "")) : NaN
+  const opens = evidence === "edit_session" && (!es || es.by !== actor.userId || !(Date.parse(now) - lastAt <= EDIT_SESSION_GAP_MS))
+  const session = opens ? { by: actor.userId, opened_at: now, opened_revision: revision, last_at: now, saves: 1 } : es && evidence === "edit_session" ? { ...es, last_at: now, saves: Number(es.saves ?? 0) + 1 } : es
+  const metadata = { ...(o.row.metadata ?? {}), design: { ...d, doc, revision, saved_at: now, saved_by: actor.userId, digest: designDigest(doc), edit_session: session } }
+  const write = async (): Promise<{ ok: true; revision: number; warnings: string[]; doc: DesignDocument } | Fail> => {
+    const { data, error } = await deps.client.from("marketing_assets").update({
+      asset_name: doc.title, asset_type: designAssetType(doc.artifactType), preview_text: designWords(doc).slice(0, 4000), listing_id: doc.bindings?.listingId ?? null,
+      variants: { ...(o.row.variants ?? {}), design: { revision, digest: designDigest(doc) } },
+      rights: { source: "render", attribution: "Design Studio (first-party)", images: stamped.images }, metadata, updated_at: now,
+    }).eq("id", input.id).eq("brokerage_id", actor.brokerageId).select("id")
+    if (error) return { ok: false, error: `The design was not saved (${error.message}).` }
+    if ((data ?? []).length !== 1) return { ok: false, error: "The save matched no design in your workspace — nothing was saved." }
+    return { ok: true, revision, warnings: v.warnings, doc }
+  }
+  if (!opens) return write()
+  return ledgeredDesignAct(actor, deps,
+    { action: "marketing.design.edit_session", id: input.id, cycle: `edit_session:r${revision}`, reasonDetail: `editing session opened at revision ${revision}`, detail: { design_id: input.id, opened_revision: revision, from_revision: current, coalesces_saves_within_minutes: EDIT_SESSION_GAP_MS / 60000, previous_session_by: es?.by ?? null } },
+    write, (r) => ({ outcome: "design_edit_session_opened", ref: r.ok ? `r${r.revision}` : null }), refusedByLedger)
 }
 
 async function patchDesign(actor: DesignActor, id: string, row: Row, patch: Row, deps: DesignDeps, extra: Row = {}): Promise<Fail | null> {
@@ -390,8 +462,10 @@ export async function saveDesignVersion(actor: DesignActor, input: { id: string;
   const versions = ((d.versions ?? []) as Row[])
   const n = (versions.reduce((m, v) => Math.max(m, Number(v.n) || 0), 0)) + 1
   const entry = { n, name, at: (deps.now ?? new Date()).toISOString(), by: actor.userId, revision: Number(d.revision ?? 0), digest: designDigest(d.doc), doc: d.doc }
-  const f = await patchDesign(actor, input.id, o.row, { versions: [...versions, entry].slice(-MAX_VERSIONS) }, deps)
-  return f ?? { ok: true, n }
+  const run = async (): Promise<{ ok: true; n: number } | Fail> => (await patchDesign(actor, input.id, o.row, { versions: [...versions, entry].slice(-MAX_VERSIONS) }, deps)) ?? { ok: true, n }
+  return ledgeredDesignAct(actor, deps,
+    { action: "marketing.design.version_save", id: input.id, cycle: `version:${n}:r${entry.revision}`, reasonDetail: `named version ${n} "${name}" of revision ${entry.revision}`, detail: { design_id: input.id, version: n, version_name: name, revision: entry.revision, digest: entry.digest } },
+    run, (r) => ({ outcome: "design_version_saved", ref: r.ok ? `v${r.n}` : null }), refusedByLedger)
 }
 /** A named version's document (the editor loads it and the next save makes it current — nothing is overwritten silently). */
 export async function readDesignVersion(actor: DesignActor, input: { id: string; n: number }, deps: DesignDeps): Promise<{ ok: true; doc: DesignDocument; name: string } | Fail> {
@@ -411,8 +485,13 @@ export async function requestDesignApproval(actor: DesignActor, input: { id: str
   const v = validateDesignStructure(d.doc, brand)
   if (!v.ok) return { ok: false, error: v.errors[0], errors: v.errors }
   if (v.warnings.some((w) => w.startsWith("FAIR_HOUSING"))) return { ok: false, error: "A phrase in this design may steer buyers by a protected class. Reword it before asking for approval." }
-  const f = await patchDesign(actor, input.id, o.row, { approval_request: { revision: Number(d.revision ?? 0), digest: designDigest(d.doc), by: actor.userId, at: (deps.now ?? new Date()).toISOString(), note: String(input?.note ?? "").slice(0, 300) || null } }, deps, { approval_status: "pending" })
-  return f ?? { ok: true }
+  const revision = Number(d.revision ?? 0)
+  const request = { revision, digest: designDigest(d.doc), by: actor.userId, at: (deps.now ?? new Date()).toISOString(), note: String(input?.note ?? "").slice(0, 300) || null }
+  const run = async (): Promise<{ ok: true } | Fail> => (await patchDesign(actor, input.id, o.row, { approval_request: request }, deps, { approval_status: "pending" })) ?? { ok: true }
+  return ledgeredDesignAct(actor, deps,
+    { action: "marketing.design.approval_request", id: input.id, cycle: `approval_request:r${revision}`, reasonDetail: `approval requested for revision ${revision}`, detail: { design_id: input.id, revision, digest: request.digest, decided_by: "the existing marketing approval door (approveAsset)" } },
+    // the same revision asked twice is the same request: an executed one reads as done, anything else refuses
+    run, () => ({ outcome: "design_approval_requested", ref: `r${revision}` }), (claim) => (claim.kind === "replay" ? { ok: true } : refusedByLedger(claim)))
 }
 
 /** SAVE AS TEMPLATE for the tenant: a tenant admin shares it with the whole workspace; anyone else keeps it for themselves. */
@@ -426,13 +505,21 @@ export async function saveDesignAsTemplate(actor: DesignActor, input: { id: stri
   // A template keeps the layout and words; photos, codes and the bound listing are cleared (they belong to one piece).
   const src = designOf(o.row)!.doc as DesignDocument
   const doc: DesignDocument = { ...src, title: name, bindings: { listingId: null }, template: null, pages: src.pages.map((p) => ({ ...p, layers: p.layers.map((l): DesignLayer => l.kind === "image" && l.role === "photo" ? { ...l, assetRef: null, src: null, rights: null } : l.kind === "qr" ? { ...l, scanUrl: null, qrCodeId: null, slug: null } : l) })) }
-  const { data, error } = await deps.client.from("marketing_assets").insert({
-    brokerage_id: actor.brokerageId, agent_user_id: actor.userId, created_by: actor.userId, visibility_scope: shared ? "brokerage" : "agent", asset_type: "template",
-    asset_name: name, approval_status: "pending", preview_text: designWords(doc).slice(0, 4000), rights: { source: "render", attribution: "Design Studio template (tenant)" },
-    metadata: { design_template: { schema: DESIGN_SCHEMA, doc, from_design: input.id, by: actor.userId, at: (deps.now ?? new Date()).toISOString() } },
-  }).select("id").single()
-  if (error || !data) return { ok: false, error: `The template was not saved (${error?.message ?? "no row"}).` }
-  return { ok: true, templateId: String((data as Row).id), shared }
+  const fromRevision = Number(designOf(o.row)!.revision ?? 0)
+  const run = async (): Promise<{ ok: true; templateId: string; shared: boolean } | Fail> => {
+    const { data, error } = await deps.client.from("marketing_assets").insert({
+      brokerage_id: actor.brokerageId, agent_user_id: actor.userId, created_by: actor.userId, visibility_scope: shared ? "brokerage" : "agent", asset_type: "template",
+      asset_name: name, approval_status: "pending", preview_text: designWords(doc).slice(0, 4000), rights: { source: "render", attribution: "Design Studio template (tenant)" },
+      metadata: { design_template: { schema: DESIGN_SCHEMA, doc, from_design: input.id, by: actor.userId, at: (deps.now ?? new Date()).toISOString() } },
+    }).select("id").single()
+    if (error || !data) return { ok: false, error: `The template was not saved (${error?.message ?? "no row"}).` }
+    return { ok: true, templateId: String((data as Row).id), shared }
+  }
+  return ledgeredDesignAct(actor, deps,
+    { action: "marketing.design.template_publish", id: input.id, cycle: `template:r${fromRevision}:${designDigest({ name } as never).slice(0, 16)}`, reasonDetail: `template "${name}" from revision ${fromRevision} (${shared ? "shared with the workspace" : "kept for the seat"})`, detail: { design_id: input.id, from_revision: fromRevision, template_name: name, visibility_scope: shared ? "brokerage" : "agent", shared_because: shared ? "the seat is in TENANT_ADMIN_USER_TYPES" : "the seat is not a tenant admin" } },
+    // the same name from the same revision is the same template: an executed one returns the template it made
+    run, (r) => ({ outcome: "design_template_published", ref: r.ok ? r.templateId : null }),
+    (claim) => (claim.kind === "replay" && claim.entry?.provider_ref ? { ok: true, templateId: String(claim.entry.provider_ref), shared } : refusedByLedger(claim)))
 }
 
 /** PLACE A QR CODE from the ONE minter onto a QR layer of the SAVED design (the code is minted for this design and slot). */
@@ -447,15 +534,23 @@ export async function placeDesignQr(actor: DesignActor, input: { id: string; pag
   const layer = p?.layers.find((l) => l.id === input.layerId)
   if (!layer || layer.kind !== "qr") return { ok: false, error: "That QR layer is not on the saved design — save first." }
   const size = DESIGN_SIZES[doc.size]
-  const r = await (deps.mintQr ?? defaultMintQr)({
-    brokerageId: actor.brokerageId, sourceTable: "marketing_assets", sourceId: input.id, slot: size.print ? "flyer_panel" : "page_footer", destinationUrl: dest,
-    creatorUserId: String(o.row.agent_user_id), listingId: doc.bindings?.listingId ?? null, variant: layer.id,
-    size: size.print ? { sideInches: Math.min(layer.w, layer.h) / 72 } : { sidePx: Math.min(layer.w, layer.h) },
-  }, deps.client)
-  if (r.status !== "placed" || !r.scanUrl || !r.qrCodeId) return { ok: false, error: `The QR code was not placed: ${r.reason ?? r.status}.` }
-  const next: DesignDocument = { ...doc, pages: doc.pages.map((pg, i) => (i !== Number(input.pageIndex) ? pg : { ...pg, layers: pg.layers.map((l) => (l.id === layer.id ? { ...l, destinationUrl: dest, scanUrl: r.scanUrl!, qrCodeId: r.qrCodeId!, slug: r.slug ?? null } : l)) })) }
-  const s = await saveDesign(actor, { id: input.id, doc: next, baseRevision: Number(d.revision ?? 0) }, deps)
-  return s.ok ? { ok: true, revision: s.revision, scanUrl: r.scanUrl } : s
+  const base = Number(d.revision ?? 0)
+  const run = async (): Promise<{ ok: true; revision: number; scanUrl: string; qrCodeId: string } | Fail> => {
+    const r = await (deps.mintQr ?? defaultMintQr)({
+      brokerageId: actor.brokerageId, sourceTable: "marketing_assets", sourceId: input.id, slot: size.print ? "flyer_panel" : "page_footer", destinationUrl: dest,
+      creatorUserId: String(o.row.agent_user_id), listingId: doc.bindings?.listingId ?? null, variant: layer.id,
+      size: size.print ? { sideInches: Math.min(layer.w, layer.h) / 72 } : { sidePx: Math.min(layer.w, layer.h) },
+    }, deps.client)
+    if (r.status !== "placed" || !r.scanUrl || !r.qrCodeId) return { ok: false, error: `The QR code was not placed: ${r.reason ?? r.status}.` }
+    const next: DesignDocument = { ...doc, pages: doc.pages.map((pg, i) => (i !== Number(input.pageIndex) ? pg : { ...pg, layers: pg.layers.map((l) => (l.id === layer.id ? { ...l, destinationUrl: dest, scanUrl: r.scanUrl!, qrCodeId: r.qrCodeId!, slug: r.slug ?? null } : l)) })) }
+    // this act's own row covers the save it makes — the save opens no editing session of its own
+    const s = await commitDesignSave(actor, { id: input.id, doc: next, baseRevision: base }, deps, "covered")
+    return s.ok ? { ok: true, revision: s.revision, scanUrl: r.scanUrl, qrCodeId: r.qrCodeId } : s
+  }
+  const placed = await ledgeredDesignAct(actor, deps,
+    { action: "marketing.design.qr_place", id: input.id, cycle: `qr:${layer.id}:r${base}`, reasonDetail: `QR code placed on page ${Number(input.pageIndex) + 1}, layer ${layer.id}`, detail: { design_id: input.id, page_index: Number(input.pageIndex), layer_id: layer.id, destination_url: dest, from_revision: base } },
+    run, (r) => ({ outcome: "design_qr_placed", ref: r.ok ? r.qrCodeId : null }), refusedByLedger)
+  return placed.ok ? { ok: true, revision: placed.revision, scanUrl: placed.scanUrl } : placed
 }
 
 // ─── export ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
