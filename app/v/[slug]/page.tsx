@@ -12,6 +12,7 @@
  * VideoObject + RealEstateListing + BreadcrumbList JSON-LD.
  */
 import type { Metadata } from "next"
+import type { ReactNode } from "react"
 import { notFound } from "next/navigation"
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveUserIdForAgentRecord } from "@/lib/kernel/agent-identity"
@@ -298,8 +299,90 @@ async function loadProjectPage(
   return { render, composition, title, description, agentName, agentPhoto, brokerageName, listing, disclosures, projectId: proj.id, youtubeUrl }
 }
 
-export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
+// ── WAVE 159 (159V): THE PRIVATE PLAYER — `/v/watch?g=<grant>` ────────────────────────────────────────────────────────────────
+// The page an e-mail thumbnail or a text link opens for a video that is NOT published: a personal D-ID video addressed to one
+// contact, a seller's presentation chapter, a full presentation. The grant is the sealed player grant
+// (lib/storage/signed-doc-url.ts mintVideoPlayerGrant); this branch re-reads the row and RE-PROBES the stored file on every
+// view (lib/video/playable-video.ts readVideoRendition), and decideVideoPlayerAccess enforces the expiry for a recipient while
+// a signed-in reviewer of the video's own tenant keeps watching. Never indexed, no structured data, nothing about a listing.
+const PLAYER_SLUG = "watch"
+
+async function playerViewer(): Promise<{ userId: string; brokerageId: string | null; mayReviewTenant: boolean } | null> {
+  try {
+    const { createClient } = await import("@/lib/supabase/server")
+    const { data: { user } } = await (await createClient()).auth.getUser()
+    if (!user) return null
+    const { data, error } = await createServiceClient().from("users").select("brokerage_id, user_type").eq("id", user.id).maybeSingle()
+    if (error || !data) return null
+    const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+    const u = data as { brokerage_id: string | null; user_type: string | null }
+    return { userId: user.id, brokerageId: u.brokerage_id, mayReviewTenant: TENANT_ADMIN_USER_TYPES.has(u.user_type ?? "") }
+  } catch { return null }
+}
+
+async function PrivatePlayerPage({ grant }: { grant: string }) {
+  const { openVideoPlayerGrant, parseDocumentRef, signDocumentLink } = await import("@/lib/storage/signed-doc-url")
+  const { PERSONAL_VIDEO_URL_TTL_SECONDS } = await import("@/lib/storage/document-buckets")
+  const { encryptSecret, decryptSecret, isEncrypted } = await import("@/lib/security/secret-crypto")
+  const { readVideoRendition, decideVideoPlayerAccess } = await import("@/lib/video/playable-video")
+  const sealer = { seal: encryptSecret, open: decryptSecret, isSealed: isEncrypted }
+  const opened = openVideoPlayerGrant(sealer, grant)
+  const svc = createServiceClient()
+  const rendition = opened.state === "invalid" ? null : await readVideoRendition(
+    opened.claim.source === "ai_video_project" ? { videoProjectId: opened.claim.rowId } : { renderId: opened.claim.rowId },
+    { client: svc, sealer },
+  )
+  const playable = rendition && rendition.playable ? rendition : null
+  const access = decideVideoPlayerAccess({
+    grant: opened,
+    row: playable ? { brokerageId: playable.brokerageId, contactId: playable.contactId, agentUserId: playable.agentUserId } : null,
+    viewer: await playerViewer(),
+  })
+  const shell = (children: ReactNode) => (
+    <main style={{ maxWidth: 880, margin: "0 auto", padding: "24px 16px", fontFamily: "system-ui, sans-serif" }}>{children}</main>
+  )
+  if (!access.allow || !playable) {
+    return shell(<p role="status" style={{ fontSize: 18, color: "#1f2937" }}>{access.allow ? "This video is not available right now. Please try again later." : access.message}</p>)
+  }
+  // A private file plays through a short signed link minted for THIS view, never stored: the one personal-video lifetime the
+  // portal already uses (lib/storage/document-buckets.ts PERSONAL_VIDEO_URL_TTL_SECONDS, one hour — the ceiling), which outlasts
+  // the longest registered presentation (551 s) with room to pause.
+  const sign = async (value: string | null): Promise<string | null> => {
+    const ref = value ? parseDocumentRef(value) : null
+    if (!ref) return value
+    const s = await signDocumentLink(svc as never, ref.bucket, ref.path, PERSONAL_VIDEO_URL_TTL_SECONDS)
+    return s.ok ? s.url : null
+  }
+  const src = await sign(playable.storedUrl)
+  let poster: string | null = playable.thumbnailUrl
+  if (playable.privacy === "private_contact") {
+    // The contact's own poster is signed for this view too; a refused read shows the player with no poster (never a stale link).
+    const { data: thumbRow, error: thumbErr } = await svc.from(playable.source === "ai_video_project" ? "ai_video_projects" : "remotion_composition_renders").select("thumbnail_url").eq("id", playable.rowId).maybeSingle()
+    poster = thumbErr ? null : await sign((thumbRow as { thumbnail_url: string | null } | null)?.thumbnail_url ?? null)
+  }
+  if (!src) return shell(<p role="status">This video is not available right now. Please try again later.</p>)
+  return shell(
+    <article>
+      <h1 style={{ fontSize: 26, fontWeight: 700, lineHeight: 1.2, margin: "0 0 12px" }}>{playable.title}</h1>
+      <div style={{ borderRadius: 12, overflow: "hidden", background: "#000", aspectRatio: playable.width && playable.height ? `${playable.width} / ${playable.height}` : "16 / 9" }}>
+        <VideoPlayer src={src} poster={poster} projectId={playable.source === "ai_video_project" && access.as === "recipient" ? playable.rowId : null} title={playable.title} youtubeUrl={null} />
+      </div>
+      {playable.transcript && (
+        <section aria-label="Transcript" style={{ marginTop: 16, color: "#1f2937", fontSize: 16, lineHeight: 1.6 }}>
+          <h2 style={{ fontSize: 16, fontWeight: 600, margin: "0 0 6px" }}>Transcript</h2>
+          <p style={{ margin: 0, whiteSpace: "pre-wrap" }}>{playable.transcript}</p>
+        </section>
+      )}
+      {access.as === "reviewer" && opened.state === "expired" && (
+        <p style={{ marginTop: 12, color: "#6b7280", fontSize: 13 }}>You are viewing this as a reviewer. The link sent to the recipient has expired.</p>
+      )}
+    </article>,
+  )
+}
+
+export async function generateMetadata({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams?: Promise<Record<string, string | string[] | undefined>> }): Promise<Metadata> {
   const { slug } = await params
+  if (slug === PLAYER_SLUG && typeof (await searchParams)?.g === "string") return { title: "Your video", robots: { index: false, follow: false } }
   const data = await loadPage(slug)
   if (!data) return { title: "Video not found", robots: { index: false } }
   const url = `${siteUrl()}/v/${slug}`
@@ -320,8 +403,10 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 // TOMBSTONE (§1.1, 2026-09-08): local `usd` lived here; survivor lib/format/money.ts:usdOrNull
 const usd = usdOrNull
 
-export default async function VideoLandingPage({ params }: { params: Promise<{ slug: string }> }) {
+export default async function VideoLandingPage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
   const { slug } = await params
+  const g = (await searchParams)?.g
+  if (slug === PLAYER_SLUG && typeof g === "string") return <PrivatePlayerPage grant={g} />
   const data = await loadPage(slug)
   if (!data) notFound()
 
