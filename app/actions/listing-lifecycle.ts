@@ -392,7 +392,7 @@ export async function sendReviewRequest(requestId: string, platform: string) {
   const supabase = await createClient()
   const { data: reviewRequest, error: readError } = await supabase
     .from("review_requests")
-    .select("id, brokerage_id")
+    .select("id, brokerage_id, agent_id")
     .eq("id", requestId)
     .maybeSingle()
 
@@ -402,6 +402,15 @@ export async function sendReviewRequest(requestId: string, platform: string) {
   // untenanted row: an unprovable owner must not authorize an outbound message.
   if (!reviewRequest || reviewRequest.brokerage_id !== ctx.brokerageId) {
     return { success: false, error: "Review request not found" }
+  }
+  // WAVE 159 (lane 159F2 — R2E-14): the tenant is not the reach. Any seat of the tenant texted any agent's client for a review.
+  // The request's agent (agents.id) must be inside the ONE reach rule — own, led team, office, tenant owner — and texting a client
+  // is the agent side's act, not the compliance officer's review (act "deal"). Asked before anything is sent.
+  {
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOverseesAgentWork(createServiceClient(), { userId: ctx.userId ?? "", brokerageId: ctx.brokerageId, userType: ctx.userType }, { agentId: (reviewRequest as { agent_id?: string | null }).agent_id ?? null }, "review request", { act: "deal" })
+    if (!reach.ok) return { success: false, error: reach.error }
   }
 
   return sendReviewRequestService(requestId, platform)
@@ -439,14 +448,25 @@ export async function setMilestonePortalVisibility(
   if (!callerRow?.brokerage_id) return { success: false, error: "Unauthorized" }
 
   // Verify the listing belongs to caller's brokerage before changing portal visibility
-  const { data: listing } = await supabase
+  const { data: listing, error: listingReadErr } = await supabase
     .from("listings")
-    .select("brokerage_id")
+    .select("brokerage_id, agent_id")
     .eq("id", listingId)
     .maybeSingle()
+  if (listingReadErr) return { success: false, error: "The listing could not be read — nothing was changed." }
   if (!listing) return { success: false, error: "Listing not found" }
   if (listing.brokerage_id !== callerRow.brokerage_id) {
     return { success: false, error: "Forbidden" }
+  }
+  // WAVE 159 (lane 159F2 — R2E-14): what the SELLER sees in their portal is the listing side's call — the ONE listing reach (own,
+  // led team, office, tenant owner, an assigned coordinator), as a deal act. Any tenant seat toggled any listing's milestones.
+  {
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { assertWorksAgentRecord } = await import("@/lib/auth/agent-work-oversight")
+    const { data: seat, error: seatErr } = await supabase.from("users").select("user_type").eq("id", user.id).maybeSingle()
+    if (seatErr) return { success: false, error: "Your seat could not be confirmed — nothing was changed." }
+    const reach = await assertWorksAgentRecord(createServiceClient(), { userId: user.id, brokerageId: callerRow.brokerage_id as string, userType: (seat as { user_type?: string | null } | null)?.user_type ?? null }, { kind: "listing", id: listingId, agentId: (listing as { agent_id?: string | null }).agent_id ?? null }, "listing", { act: "deal" })
+    if (!reach.ok) return { success: false, error: reach.error }
   }
 
   // Find the most recent event for this stage — scoped to caller's brokerage.
@@ -493,15 +513,18 @@ export async function setMilestonePortalVisibility(
 
   const updatedMetadata = { ...(evt.metadata ?? {}), portal_visible: visible }
 
-  const { error: updateError } = await supabase
+  const { data: shownRows, error: updateError } = await supabase
     .from("lifecycle_events")
     .update({ metadata: updatedMetadata })
     .eq("id", evt.id)
     .eq("brokerage_id", callerRow.brokerage_id)
+    .select("id")
 
   if (updateError) {
     return { success: false, error: updateError.message }
   }
+  // 159F2: counted (CLAUDE.md §3) — a zero-row update did not change what the seller sees.
+  if (!shownRows || shownRows.length === 0) return { success: false, error: "The milestone's portal visibility was not changed — reload and try again." }
 
   return { success: true }
 }

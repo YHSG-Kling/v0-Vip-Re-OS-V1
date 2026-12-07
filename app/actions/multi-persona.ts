@@ -2068,23 +2068,61 @@ export async function submitVendorInvoice(params: {
       return { success: false, error: "Booking not found" }
     }
 
-    if (booking.brokerage_id !== auth.brokerageId) {
-      // Not the booking's brokerage — the only other legitimate submitter is the
-      // vendor being invoiced for.
-      // EXISTENCE, not identity: "does this caller hold ANY grant linking them to
-      // the booking's vendor?" (user_id, vendor_id) is not a unique key — the
-      // table is UNIQUE on (user_id, role) — so a caller holding two grants
-      // against the same vendor produced two rows, `.maybeSingle()` errored, and
-      // this money gate returned Forbidden to the vendor it was written to admit.
-      // Counting rows answers the question the gate is actually asking.
-      const { data: ras, error: raErr } = await supabase
-        .from("user_role_assignments")
-        .select("id")
-        .eq("user_id", auth.userId)
-        .eq("vendor_id", booking.vendor_id)
-      if (raErr || (ras?.length ?? 0) === 0) return { success: false, error: "Forbidden" }
+    // ── WHO MAY SUBMIT (wave 159, lane 159F1 — finding R3-01) ─────────────────────────────────────────────────────────────
+    // Before: the only check was "same tenant as the booking", and the vendor grant was asked only when the tenants DIFFERED — so
+    // any same-tenant seat (an agent, an ISA, a compliance officer, a contact seat, or ANOTHER vendor's seat, since vendor and
+    // contact users carry the tenant's brokerage_id) inserted a brokerage-billed 'submitted' invoice for any amount and rewrote the
+    // booking's cost. Now exactly two submitters, decided BEFORE either write:
+    //   (a) THE VENDOR THE BOOKING NAMES — a seat holding a grant on booking.vendor_id (lib/kernel/portal-auth.ts
+    //       requireVendorActor, the ONE vendor linkage). EXISTENCE, not identity: "does this caller hold ANY grant linking them to
+    //       the booking's vendor?" (user_id, vendor_id) is not a unique key — the table is UNIQUE on (user_id, role) — so a caller
+    //       holding two grants against the same vendor must still be admitted; the resolver counts rows rather than .maybeSingle().
+    //       Whatever the tenant: the vendor bills the brokerage that booked it.
+    //   (b) BROKERAGE STAFF ON THE VENDOR'S BEHALF — a seat of the booking's own tenant on the commerce tier
+    //       (TENANT_COMMERCE_ADMIN_USER_TYPES, via isTenantCommerceAdmin) whose reach holds the vendor's SPONSORING office (lane
+    //       159A1's rule, lib/vendors/vendor-scope.ts assertVendorSponsorReach). The row is then marked as STAFF-ENTERED (who, when)
+    //       and is never stored as the vendor's own submission ('draft', not 'submitted').
+    // Everyone else is refused in words, and neither write happens.
+    let submitter: { kind: "vendor" } | { kind: "staff"; reachBasis: string } | null = null
+    try {
+      const { requireVendorActor } = await import("@/lib/kernel/portal-auth")
+      await requireVendorActor(booking.vendor_id)
+      submitter = { kind: "vendor" }
+    } catch {
+      submitter = null // not this booking's vendor (or the grant could not be verified) — fail closed for this arm
     }
+    if (!submitter && booking.brokerage_id === auth.brokerageId) {
+      const { isTenantCommerceAdmin } = await import("@/lib/auth/resolve-user-role")
+      if (isTenantCommerceAdmin({ user_type: auth.userType })) {
+        const { assertVendorSponsorReach } = await import("@/lib/vendors/vendor-scope")
+        const reach = await assertVendorSponsorReach(supabase, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }, booking.vendor_id)
+        if (!reach.ok) {
+          return { success: false, error: reach.unreadable ? `${reach.error} Nothing was invoiced.` : reach.sponsorOffice
+            ? "This vendor is sponsored by an office outside your assignment — its invoices are entered by the vendor, that office's broker, or the tenant owner or finance."
+            : "This vendor's sponsoring office is not recorded — its invoices are entered by the vendor or by the tenant owner or finance." }
+        }
+        submitter = { kind: "staff", reachBasis: reach.tenantWide ? "tenant-wide books seat" : "the vendor's sponsoring office" }
+      }
+    }
+    if (!submitter) {
+      return { success: false, error: "Only the vendor this booking is with, or the brokerage's owner, finance or the vendor's sponsoring office broker, can submit its invoice." }
+    }
+    const staffEntry = submitter.kind === "staff" ? { entered_by_user_id: auth.userId, entered_at: new Date().toISOString() } : null
 
+    const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+    let invoiceId: string | null = null
+    let refusal: string | null = null
+    await withActionLedger<{ ok: boolean }>(
+      {
+        brokerageId: booking.brokerage_id,
+        action: submitter.kind === "staff" ? "vendor.invoice.enter_for_vendor" : "vendor.invoice.submit",
+        actor: { type: "user", userId: auth.userId },
+        subject: { type: "vendor_booking", id: params.bookingId },
+        reasonCode: "HUMAN_REQUESTED",
+        riskClass: "FINANCIAL",
+        detail: { submitter: submitter.kind, vendor_id: booking.vendor_id, ...(submitter.kind === "staff" ? { reach: submitter.reachBasis, ...staffEntry } : {}) },
+      },
+      async () => {
     const { data: invoice, error } = await supabase
       .from("vendor_invoices")
       .insert({
@@ -2096,24 +2134,40 @@ export async function submitVendorInvoice(params: {
         invoice_number: params.invoiceNumber,
         invoice_date: params.invoiceDate,
         due_date: params.dueDate,
-        line_items: [{ description: "Services rendered", quantity: 1, unitPrice: params.amount, amount: params.amount }],
+        line_items: [{ description: "Services rendered", quantity: 1, unitPrice: params.amount, amount: params.amount, ...(staffEntry ? { entered_by_staff: staffEntry } : {}) }],
         subtotal: params.amount,
         total_amount: params.amount,
-        status: "submitted",
-        notes: params.notes ?? null,
+        // A staff entry is the brokerage's record of the vendor's bill, never the vendor's own submission (lane 159F1, R3-01).
+        status: staffEntry ? "draft" : "submitted",
+        notes: staffEntry
+          ? `[Entered by brokerage staff on the vendor's behalf (user ${staffEntry.entered_by_user_id}, ${staffEntry.entered_at}) — not submitted by the vendor.]${params.notes ? ` ${params.notes}` : ""}`
+          : (params.notes ?? null),
       })
       .select("id")
       .single()
 
-    if (error) throw error
+    if (error || !invoice) { refusal = `The invoice could not be recorded: ${error?.message ?? "no row came back"}`; return { ok: false } }
+    invoiceId = (invoice as { id: string }).id
+    return { ok: true }
+      },
+      { settle: (x) => (x.ok ? { status: "executed", outcome: "invoice_recorded" } : { status: "failed", outcome: "refused", error: refusal }), replay: () => ({ ok: false }) },
+      { client: supabase as never },
+    )
+    if (!invoiceId) return { success: false, error: refusal ?? "The invoice was not recorded." }
 
-    // Also update the booking cost for backwards-compatible UIs
-    await sentinelWrite(supabase, supabase
+    // Also update the booking cost for backwards-compatible UIs. Pinned to the booking's tenant and COUNTED (CLAUDE.md §3): a mirror
+    // that matched nothing is reported beside the landed invoice, never swallowed.
+    const { data: mirrored, error: mirrorErr } = await supabase
       .from("vendor_bookings")
       .update({ cost: params.amount })
-      .eq("id", params.bookingId), { table: "vendor_bookings", flow: "vendor_booking_cost_mirror", brokerageId: booking.brokerage_id, reason: "booking.cost mirrors the landed vendor_invoices row for older UIs; the invoice is the record" })
+      .eq("id", params.bookingId)
+      .eq("brokerage_id", booking.brokerage_id)
+      .select("id")
+    if (mirrorErr || (mirrored ?? []).length !== 1) {
+      return { success: true, invoiceId, error: `The invoice was recorded, but the booking's cost was not updated${mirrorErr ? ` (${mirrorErr.message})` : " (the booking no longer matched)"}.` }
+    }
 
-    return { success: true, invoiceId: invoice.id }
+    return { success: true, invoiceId }
   } catch (error) {
     console.error("[Multi-persona] Submit invoice error:", error)
     return { success: false, error: String(error) }

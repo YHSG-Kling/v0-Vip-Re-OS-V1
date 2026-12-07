@@ -84,6 +84,25 @@ async function bbaAgentReach(
   return r.ok ? { ok: true } : { ok: false, error: r.error }
 }
 
+/** WAVE 159 (lane 159F2 — R2A-07; owner: "an agent (tied to their user id) needs full rights over their contacts" and none over
+ *  another agent's; leads belong to the brokerage). THE BUYER AN AGREEMENT REPRESENTS: a contact the SESSION may WRITE (the ONE
+ *  contact reach, lib/auth/agent-work-oversight's sibling lib/auth/contact-access.ts assertCanActOnContact, intent "write" — own,
+ *  led team, office scope, an assigned coordinator), never on the compliance officer's review basis (a representation agreement is
+ *  a party act), AND whose own agent (contacts.agent_id) IS the agreement's agent — so no seat drafts one agent's agreement on
+ *  another agent's client, and a brokerage lead with no agent is refused until it is qualified to an agent. Fail closed; plain
+ *  words. Not exported (a "use server" file's exports are public endpoints). */
+async function bbaBuyerReach(buyerContactId: string, agreementAgentId: string | null, brokerageId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!buyerContactId) return { ok: false, error: "Choose the buyer this agreement represents." }
+  const { assertCanActOnContact } = await import("@/lib/auth/contact-access")
+  const c = await assertCanActOnContact(buyerContactId, { intent: "write" })
+  if (!c.ok) return { ok: false, error: `You can't prepare a representation agreement for this buyer: ${c.error.replace(/^Forbidden — /, "")}. Their own agent, that agent's team lead or the office's broker can.` }
+  if (c.basis === "compliance_review") return { ok: false, error: "A compliance officer reviews representation agreements but does not prepare or send them — the buyer's agent or their broker does." }
+  if (c.contact.brokerage_id !== brokerageId) return { ok: false, error: "Buyer belongs to another brokerage" }
+  if (!c.contact.agent_id) return { ok: false, error: "This buyer is a brokerage lead with no agent yet — a representation agreement is prepared once the lead is assigned to an agent." }
+  if (!agreementAgentId || c.contact.agent_id !== agreementAgentId) return { ok: false, error: "This buyer is another agent's client — a representation agreement is prepared in the name of the buyer's own agent." }
+  return { ok: true }
+}
+
 /** WAVE 159 resume (lane 159A1 — owner ruling OC-13, canary 23): THE OFFICE AN EXISTING AGREEMENT NAMES. The office recorded on
  *  the row at drafting (m1365 location_id) when the column is applied, else the agent's office now — resolved through the one
  *  resolver (lib/brokerage/compliance-identity.ts resolveResponsibleOfficeBrokerage). A refused read refuses. Not exported. */
@@ -153,14 +172,11 @@ export async function createBBADraftAction(input: CreateBBAInput): Promise<
   const reach = await bbaAgentReach(svc, auth, agentId)
   if (!reach.ok) return reach
 
-  // Verify buyer belongs to caller's brokerage
-  const { data: buyer } = await svc
-    .from("contacts")
-    .select("brokerage_id")
-    .eq("id", input.buyerContactId)
-    .maybeSingle()
-  if (!buyer) return { ok: false, error: "Buyer contact not found" }
-  if (buyer.brokerage_id !== auth.brokerageId) return { ok: false, error: "Buyer belongs to another brokerage" }
+  // WAVE 159 (lane 159F2 — R2A-07): the BUYER is judged, not only the agreement's agent. This checked that the buyer contact was in
+  // the tenant and nothing else, so an agent drafted a representation agreement — with their own commission — on ANOTHER agent's
+  // client or on a brokerage lead (leads are the brokerage's, CLAUDE.md §5), then sent it to that buyer for e-signature.
+  const buyerReach = await bbaBuyerReach(input.buyerContactId, agentId, auth.brokerageId)
+  if (!buyerReach.ok) return buyerReach
 
   // WAVE 159 resume (lane 159A1 — owner ruling OC-13, canary 23): the agreement names the LOCATION brokerage that supervises
   // this agent — the agent's office — not the parent tenant. Resolved before anything is written; a multi-office tenant whose
@@ -329,6 +345,10 @@ export async function dispatchBBAToSigningProviderAction(
   // WAVE 159 (159A1, row 38): sending a colleague's agreement to their buyer is decided by the reach rule BEFORE any provider call.
   const reach = await bbaAgentReach(svc, auth, (bba.agent_id as string | null) ?? null)
   if (!reach.ok) return reach
+  // WAVE 159 (lane 159F2 — R2A-07): the buyer it goes to must be one the caller may write and the agreement agent's own client —
+  // judged again here (a draft written before this rule, or whose contact moved agents since, is not sent).
+  const buyerReach = await bbaBuyerReach(bba.buyer_contact_id as string, (bba.agent_id as string | null) ?? null, auth.brokerageId)
+  if (!buyerReach.ok) return buyerReach
   if (bba.status !== "draft") {
     return { ok: false, error: `Cannot dispatch — status is ${bba.status}` }
   }
@@ -341,69 +361,95 @@ export async function dispatchBBAToSigningProviderAction(
   const office = await bbaResponsibleOffice(svc, { id: bba.id as string, brokerage_id: bba.brokerage_id as string, agent_id: (bba.agent_id as string | null) ?? null })
   if (!office.ok) return office
 
-  // Resolve the calling agent's e-sign provider (user → team → brokerage cascade).
-  // Each agent can wire their own DocuSign/Dotloop credentials in Settings.
-  let resolved: Awaited<ReturnType<typeof resolveESignProviderForActor>>
-  try {
-    resolved = await resolveESignProviderForActor({
+  // WAVE 159 (lane 159F2 — R2A-07, law 5 "consequential actions leave evidence"): sending a representation agreement to a buyer
+  // for e-signature is a consequential, legal act — claimed on the action ledger BEFORE the provider is called (who, which
+  // agreement, which buyer, which office) and settled with the provider's answer. A replayed or in-flight claim does not send twice.
+  type Dispatched = { ok: true; provider: string; externalTransactionId: string } | { ok: false; error: string }
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  return withActionLedger<Dispatched>(
+    {
       brokerageId: auth.brokerageId,
-      userId:      auth.userId,
-    })
-  } catch (err: any) {
-    return { ok: false, error: err?.message ?? "No e-sign provider configured" }
-  }
+      action: "transaction.buyer_agreement.dispatch_for_signature",
+      actor: { type: "user", userId: auth.userId, agentId: auth.agentId },
+      subject: { type: "buyer_broker_agreement", id: agreementId },
+      reasonCode: "HUMAN_REQUESTED",
+      reasonDetail: `buyer representation agreement sent to the buyer for e-signature (${office.line})`,
+      idempotencyKey: `buyer_agreement_dispatch:${agreementId}`,
+      riskClass: "LEGAL",
+      systemSource: "buyer-broker-agreements",
+      detail: { buyer_contact_id: bba.buyer_contact_id, agreement_agent_id: bba.agent_id, responsible_brokerage: office.line },
+    },
+    // The provider half — run ONLY inside the ledger claim, after every gate above.
+    async (): Promise<Dispatched> => {
+      // Resolve the calling agent's e-sign provider (user → team → brokerage cascade).
+      // Each agent can wire their own DocuSign/Dotloop credentials in Settings.
+      let resolved: Awaited<ReturnType<typeof resolveESignProviderForActor>>
+      try {
+        resolved = await resolveESignProviderForActor({
+          brokerageId: auth.brokerageId,
+          userId:      auth.userId,
+        })
+      } catch (err: any) {
+        return { ok: false, error: err?.message ?? "No e-sign provider configured" }
+      }
 
-  // Create a "transaction" / loop in the provider for this BBA
-  const txReq = await resolved.provider.createTransaction({
-    propertyAddress: "Buyer Representation Agreement",
-    transactionType: "purchase",
-    contactId:       bba.buyer_contact_id as string,
-  })
-  if (!txReq.success || !txReq.externalTransactionId) {
-    return { ok: false, error: txReq.error ?? "Provider createTransaction failed" }
-  }
+      // Create a "transaction" / loop in the provider for this BBA
+      const txReq = await resolved.provider.createTransaction({
+        propertyAddress: "Buyer Representation Agreement",
+        transactionType: "purchase",
+        contactId:       bba.buyer_contact_id as string,
+      })
+      if (!txReq.success || !txReq.externalTransactionId) {
+        return { ok: false, error: txReq.error ?? "Provider createTransaction failed" }
+      }
 
-  // Send the BBA document for signature. The provider returns success on
-  // queue; webhook will update signed_at when the buyer actually signs.
-  const sendReq = await resolved.provider.sendForSignature({
-    externalTransactionId: txReq.externalTransactionId,
-    documentId:            agreementId,
-    signers: [{
-      email: buyer.email as string,
-      name:  [buyer.first_name, buyer.last_name].filter(Boolean).join(" ") || "Buyer",
-      role:  "buyer",
-    }],
-    message: `Buyer Broker Agreement with ${office.line} — review and sign to continue your home search. Commission: ${
-      bba.commission_percentage != null ? `${bba.commission_percentage}%`
-        : bba.commission_flat_amount != null ? `$${Number(bba.commission_flat_amount).toLocaleString()}`
-        : "see document"
-    }, paid by ${bba.commission_payer}.`,
-  })
-  if (!sendReq.success) {
-    return { ok: false, error: sendReq.error ?? "Provider sendForSignature failed" }
-  }
+      // Send the BBA document for signature. The provider returns success on
+      // queue; webhook will update signed_at when the buyer actually signs.
+      const sendReq = await resolved.provider.sendForSignature({
+        externalTransactionId: txReq.externalTransactionId,
+        documentId:            agreementId,
+        signers: [{
+          email: buyer.email as string,
+          name:  [buyer.first_name, buyer.last_name].filter(Boolean).join(" ") || "Buyer",
+          role:  "buyer",
+        }],
+        message: `Buyer Broker Agreement with ${office.line} — review and sign to continue your home search. Commission: ${
+          bba.commission_percentage != null ? `${bba.commission_percentage}%`
+            : bba.commission_flat_amount != null ? `$${Number(bba.commission_flat_amount).toLocaleString()}`
+            : "see document"
+        }, paid by ${bba.commission_payer}.`,
+      })
+      if (!sendReq.success) {
+        return { ok: false, error: sendReq.error ?? "Provider sendForSignature failed" }
+      }
 
-  const signedMethod = resolved.providerName === "docusign" ? "docusign"
-                    : resolved.providerName === "dotloop"  ? "dotloop"
-                    : "docusign" // Authentisign + SkySlope use DocuSign-style flow
+      const signedMethod = resolved.providerName === "docusign" ? "docusign"
+                        : resolved.providerName === "dotloop"  ? "dotloop"
+                        : "docusign" // Authentisign + SkySlope use DocuSign-style flow
 
-  const { error: bbaPendingErr } = await svc
-    .from("buyer_broker_agreements")
-    .update({
-      status:               "pending_signature",
-      signed_method:        signedMethod,
-      signature_request_id: txReq.externalTransactionId,
-    })
-    .eq("id", agreementId)
-    .eq("brokerage_id", auth.brokerageId)
-  if (bbaPendingErr) console.error(`[buyer-broker-agreements] envelope dispatched but the agreement was not marked pending_signature: ${bbaPendingErr.message}`)
+      const { error: bbaPendingErr } = await svc
+        .from("buyer_broker_agreements")
+        .update({
+          status:               "pending_signature",
+          signed_method:        signedMethod,
+          signature_request_id: txReq.externalTransactionId,
+        })
+        .eq("id", agreementId)
+        .eq("brokerage_id", auth.brokerageId)
+      if (bbaPendingErr) console.error(`[buyer-broker-agreements] envelope dispatched but the agreement was not marked pending_signature: ${bbaPendingErr.message}`)
 
-  revalidatePath(`/crm/contacts/${bba.buyer_contact_id}`)
-  return {
-    ok: true,
-    provider: resolved.providerName,
-    externalTransactionId: txReq.externalTransactionId,
-  }
+      revalidatePath(`/crm/contacts/${bba.buyer_contact_id}`)
+      return {
+        ok: true,
+        provider: resolved.providerName,
+        externalTransactionId: txReq.externalTransactionId,
+      }
+    },
+    {
+      settle: (r) => (r.ok ? { status: "executed", outcome: "sent for e-signature", provider: r.provider, providerRef: r.externalTransactionId } : { status: "failed", outcome: "not sent", error: r.error }),
+      replay: (claim) => ({ ok: false, error: claim.kind === "replay" ? "This agreement was already sent for signature." : claim.kind === "in_flight" ? "This agreement is being sent right now." : claim.kind === "unknown" ? "An earlier send of this agreement ended in an unknown state — check the provider before sending again." : `The send was not recorded, so it did not run: ${claim.error}` }),
+    },
+  )
 }
 
 // ── AGENT-SIDE RECORD WET / DOCUSIGN SIGNATURE ───────────────────────────────

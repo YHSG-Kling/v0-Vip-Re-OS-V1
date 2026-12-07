@@ -19,6 +19,34 @@ import { decryptSecret } from "@/lib/security/secret-crypto"
 // lib/auth/require-caller.ts:requireCaller (this lane's fold-in of the
 // 2026-09-03 wave-26 survivor)
 
+/**
+ * WAVE 159 (lane 159F2 — R2E-15 code half, R2E-16). THE LISTING'S SHOWINGS ARE ITS AGENT'S WORK. Every door below stopped at the
+ * tenant (or, for the four readers, at nothing but row security, whose showing_requests / showing_feedback SELECT is
+ * `brokerage_id = tenant` with no staff seat — LIVE READ 159R2-E): a vendor or contact seat of the tenant read showing requests
+ * (the buyer agent's name, email and phone) and feedback, and any tenant seat confirmed, declined or rescheduled another agent's
+ * showings at ShowingTime with the tenant's credential, or approved and denied their requests. The ONE listing reach now decides
+ * (lib/auth/agent-work-oversight.ts assertWorksAgentRecord — the listing's agent, their team lead, an office broker of its
+ * office, the tenant owner, a coordinator on an assigned deal): `act "review"` for the readers (the compliance officer reviews),
+ * `act "deal"` for the writers (acting for the listing is the listing side's job, never the officer's). A vendor, contact or any
+ * other seat is refused. The listing is read on the service client pinned to the SESSION tenant, before the door's own reads,
+ * writes or provider calls. A refused read refuses (fail closed). Not exported (a "use server" export is a public endpoint).
+ */
+async function showingListingReach(
+  auth: { userId: string; brokerageId: string; userType?: string | null },
+  listingId: string | null | undefined,
+  act: "review" | "deal",
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!listingId || !isValidUUID(listingId)) return { ok: false, error: "Invalid listing ID" }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const { data: row, error } = await svc.from("listings").select("id, agent_id").eq("id", listingId).eq("brokerage_id", auth.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: "This listing could not be read — nothing was shown or changed." }
+  if (!row) return { ok: false, error: "Listing not found in your brokerage" }
+  const { assertWorksAgentRecord } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertWorksAgentRecord(svc, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType ?? null }, { kind: "listing", id: listingId, agentId: (row as { agent_id?: string | null }).agent_id ?? null }, "listing", { act })
+  return reach.ok ? { ok: true } : { ok: false, error: `${reach.error} Showings are worked by the listing's agent, their team lead or the office's broker.` }
+}
+
 // ─── ROUTING: detect ShowingTime config ──────────────────────────────────────
 
 export async function resolveShowingMode(params: {
@@ -42,6 +70,7 @@ export async function resolveShowingMode(params: {
     .eq("brokerage_id", auth.brokerageId)
     .maybeSingle()
   if (listingError || !ownListing) return { mode: "manual" }
+  if (!(await showingListingReach(auth, params.listingId, "review")).ok) return { mode: "manual" }
 
   // Unified ownership cascade (agent → team → brokerage → platform, legacy fallback) so a
   // ShowingTime connection from the Connection Center resolves at any tier — including TEAM,
@@ -79,6 +108,7 @@ export async function syncShowingTimeShowings(params: {
   if (!listing || listing.brokerage_id !== auth.brokerageId) {
     return { success: false, error: "Forbidden" }
   }
+  { const reach = await showingListingReach(auth, params.listingId, "deal"); if (!reach.ok) return { success: false, error: reach.error } }
 
   // Verify credential belongs to caller's brokerage too
   const { data: cred } = await supabase
@@ -221,6 +251,7 @@ export async function showingTimeConfirm(params: { showingId: string; credential
     .single()
 
   if (!showing?.showingtime_id) return { success: false, error: "No ShowingTime reference on this showing" }
+  { const reach = await showingListingReach(auth, (showing as { listing_id?: string | null }).listing_id, "deal"); if (!reach.ok) return { success: false, error: reach.error } }
   const showingBrokerageId = (showing.listings as any)?.brokerage_id
   if (showingBrokerageId !== auth.brokerageId) {
     return { success: false, error: "Forbidden" }
@@ -271,6 +302,7 @@ export async function showingTimeReschedule(params: {
     .single()
 
   if (!showing?.showingtime_id) return { success: false, error: "No ShowingTime reference" }
+  { const reach = await showingListingReach(auth, (showing as { listing_id?: string | null }).listing_id, "deal"); if (!reach.ok) return { success: false, error: reach.error } }
   const showingBrokerageId = (showing.listings as any)?.brokerage_id
   if (showingBrokerageId !== auth.brokerageId) {
     return { success: false, error: "Forbidden" }
@@ -323,6 +355,7 @@ export async function showingTimeDecline(params: {
     .single()
 
   if (!showing?.showingtime_id) return { success: false, error: "No ShowingTime reference" }
+  { const reach = await showingListingReach(auth, (showing as { listing_id?: string | null }).listing_id, "deal"); if (!reach.ok) return { success: false, error: reach.error } }
   const showingBrokerageId = (showing.listings as any)?.brokerage_id
   if (showingBrokerageId !== auth.brokerageId) {
     return { success: false, error: "Forbidden" }
@@ -350,12 +383,16 @@ export async function showingTimeDecline(params: {
 /** Load pending showing_requests for a listing */
 export async function getShowingRequests(listingId: string) {
   if (!isValidUUID(listingId)) return { success: false, error: "Invalid listing ID", requests: [] }
+  const auth = await requireCaller()
+  if (!auth.ok) return { success: false, error: auth.error, requests: [] }
+  { const reach = await showingListingReach(auth, listingId, "review"); if (!reach.ok) return { success: false, error: reach.error, requests: [] } }
 
   const supabase = await createClient()
   const { data, error } = await supabase
     .from("showing_requests")
     .select("*")
     .eq("listing_id", listingId)
+    .eq("brokerage_id", auth.brokerageId)
     .eq("status", "pending")
     .order("requested_date", { ascending: true })
 
@@ -366,12 +403,16 @@ export async function getShowingRequests(listingId: string) {
 /** Load confirmed showings for a listing */
 export async function getListingShowings(listingId: string) {
   if (!isValidUUID(listingId)) return { success: false, error: "Invalid listing ID", showings: [] }
+  const auth = await requireCaller()
+  if (!auth.ok) return { success: false, error: auth.error, showings: [] }
+  { const reach = await showingListingReach(auth, listingId, "review"); if (!reach.ok) return { success: false, error: reach.error, showings: [] } }
 
   const supabase = await createClient()
   const { data, error } = await supabase
     .from("showings")
     .select("*, showing_feedback(id, ai_summary, presentation_rating, cleanliness_rating, overall_impression, buyer_interest_level, sentiment_score)")
     .eq("listing_id", listingId)
+    .eq("brokerage_id", auth.brokerageId)
     .order("scheduled_at", { ascending: false })
 
   if (error) return { success: false, error: error.message, showings: [] }
@@ -404,6 +445,7 @@ export async function approveShowingRequest(params: {
   if (!listing || listing.brokerage_id !== auth.brokerageId) {
     return { success: false, error: "Forbidden" }
   }
+  { const reach = await showingListingReach(auth, params.listingId, "deal"); if (!reach.ok) return { success: false, error: reach.error } }
 
   const { data: req, error: reqErr } = await supabase
     .from("showing_requests")
@@ -412,6 +454,9 @@ export async function approveShowingRequest(params: {
     .single()
 
   if (reqErr || !req) return { success: false, error: "Showing request not found" }
+  // 159F2: the request must be ON the listing whose reach was just judged — a request id from another listing is not approved
+  // under this listing's authority.
+  if ((req as { listing_id?: string | null }).listing_id !== params.listingId) return { success: false, error: "Showing request not found" }
 
   // UPDATE showing_requests.
   // This used to be a bare `await` with NO error check and no `.select()`, so a
@@ -559,6 +604,7 @@ export async function suggestAlternativeTime(params: {
     .eq("id", params.requestId)
     .maybeSingle()
   if (!req) return { success: false, error: "Request not found" }
+  { const reach = await showingListingReach(auth, (req as { listing_id?: string | null }).listing_id, "deal"); if (!reach.ok) return { success: false, error: reach.error } }
   if ((req.listings as any)?.brokerage_id !== auth.brokerageId) {
     return { success: false, error: "Forbidden" }
   }
@@ -612,6 +658,7 @@ export async function denyShowingRequest(params: {
     .eq("id", params.requestId)
     .maybeSingle()
   if (!req) return { success: false, error: "Request not found" }
+  { const reach = await showingListingReach(auth, (req as { listing_id?: string | null }).listing_id, "deal"); if (!reach.ok) return { success: false, error: reach.error } }
   if ((req.listings as any)?.brokerage_id !== auth.brokerageId) {
     return { success: false, error: "Forbidden" }
   }
@@ -663,16 +710,21 @@ export async function markShowingCompleted(params: {
     .single()
 
   if (!showing) return { success: false, error: "Showing not found" }
+  { const reach = await showingListingReach(auth, (showing as { listing_id?: string | null }).listing_id, "deal"); if (!reach.ok) return { success: false, error: reach.error } }
   if ((showing.listings as any)?.brokerage_id !== auth.brokerageId) {
     return { success: false, error: "Forbidden" }
   }
 
   // UPDATE showings.status
-  const { error: completeErr } = await supabase
+  const { data: completedRows, error: completeErr } = await supabase
     .from("showings")
     .update({ status: "completed", completed_at: new Date().toISOString(), updated_at: new Date().toISOString() })
     .eq("id", params.showingId)
+    .eq("brokerage_id", auth.brokerageId)
+    .select("id")
   if (completeErr) return { success: false, error: `Could not mark the showing completed: ${completeErr.message}` }
+  // 159F2: counted (CLAUDE.md §3) — a zero-row update is not a completed showing, and no feedback request follows it.
+  if (!completedRows || completedRows.length === 0) return { success: false, error: "The showing was not marked completed — it may have been removed or changed since you opened it." }
 
   // INSERT showing_feedback_requests — brokerage from session
   const { data: feedbackReq, error: feedbackReqErr } = await supabase
@@ -743,12 +795,16 @@ export async function markShowingCompleted(params: {
 
 export async function getShowingAnalytics(listingId: string) {
   if (!isValidUUID(listingId)) return null
+  // 159F2 (R2E-15): the listing's reach first — a refusal reads as "no analytics", the shape this reader always had for nothing.
+  const auth = await requireCaller()
+  if (!auth.ok || !(await showingListingReach(auth, listingId, "review")).ok) return null
 
   const supabase = await createClient()
   const { data } = await supabase
     .from("showing_analytics")
     .select("*")
     .eq("listing_id", listingId)
+    .eq("brokerage_id", auth.brokerageId)
     .maybeSingle()
 
   return data
@@ -756,6 +812,9 @@ export async function getShowingAnalytics(listingId: string) {
 
 export async function getShowingFeedbackCards(listingId: string) {
   if (!isValidUUID(listingId)) return []
+  // 159F2 (R2E-15): the listing's reach first; a vendor or contact seat of the tenant no longer reads buyer-agent feedback.
+  const auth = await requireCaller()
+  if (!auth.ok || !(await showingListingReach(auth, listingId, "review")).ok) return []
 
   const supabase = await createClient()
   const { data } = await supabase

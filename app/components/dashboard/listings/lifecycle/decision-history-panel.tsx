@@ -68,6 +68,7 @@ function dotColor(eventType: string): string {
 export function DecisionHistoryPanel({ listingId }: DecisionHistoryPanelProps) {
   const [history, setHistory] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
+  const [historyError, setHistoryError] = useState<string | null>(null)
   const [expanded, setExpanded] = useState(false)
   /** The whole 8-state catalog, keyed by state — the labels for the timeline. */
   const [stateDefs, setStateDefs] = useState<Record<string, StateDef>>({})
@@ -91,6 +92,8 @@ export function DecisionHistoryPanel({ listingId }: DecisionHistoryPanelProps) {
 
       const rows: any[] = (historyRes as any)?.data ?? []
       setHistory(rows)
+      // Lane 159F1 (R2A-12): a refusal (out of reach, or an unreadable trail) is SAID, never rendered as an empty history.
+      setHistoryError((historyRes as any)?.success === false ? String((historyRes as any)?.error ?? "The decision history could not be opened.") : historyRes === null ? "The decision history could not be opened." : null)
 
       const defs = ((statesRes as any)?.data ?? []) as StateDef[]
       setStateDefs(Object.fromEntries(defs.map((d) => [d.state, d])))
@@ -147,6 +150,7 @@ export function DecisionHistoryPanel({ listingId }: DecisionHistoryPanelProps) {
         </div>
       </CardHeader>
       <CardContent>
+        {!loading && historyError ? <p className="mb-3 text-xs text-destructive" role="alert">{historyError}</p> : null}
         {loading ? (
           <div className="space-y-3">
             {[1, 2, 3].map((i) => (

@@ -52,15 +52,26 @@ type SellerOffersCaller = { userId: string; brokerageId: string; userType: strin
 async function verifyListingInCallerBrokerage(
   listingId: string,
   who: SellerOffersCaller,
+  act: "review" | "deal" = "review",
 ): Promise<boolean> {
-  if (!isValidUUID(listingId) || !who?.brokerageId || !who?.userId) return false
+  return (await listingOfferReach(listingId, who, act)).ok
+}
+
+/**
+ * The same answer with its words (WAVE 159, lane 159F2 — R2A-06, owner OC-4). `act: "deal"` is the accept / counter / reject of an
+ * offer — a legally binding party act: the compliance officer's tenant-wide REVIEW basis refuses it (assertOverseesAgentWork
+ * { act: "deal" }), in words the offer screen shows. Every other seat is judged exactly as before. Not exported.
+ */
+async function listingOfferReach(listingId: string, who: SellerOffersCaller, act: "review" | "deal"): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!isValidUUID(listingId) || !who?.brokerageId || !who?.userId) return { ok: false, error: "Forbidden" }
   const svc = createServiceClient()
   const { data, error } = await svc
     .from("listings").select("brokerage_id, agent_id").eq("id", listingId).eq("brokerage_id", who.brokerageId).maybeSingle()
-  if (error || !data || data.brokerage_id !== who.brokerageId) return false
+  if (error) return { ok: false, error: "The listing could not be read — nothing was changed." }
+  if (!data || data.brokerage_id !== who.brokerageId) return { ok: false, error: "Forbidden" }
   const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
-  const reach = await assertOverseesAgentWork(svc, { userId: who.userId, brokerageId: who.brokerageId, userType: who.userType }, { agentId: (data as { agent_id?: string | null }).agent_id ?? null }, "listing")
-  return reach.ok
+  const reach = await assertOverseesAgentWork(svc, { userId: who.userId, brokerageId: who.brokerageId, userType: who.userType }, { agentId: (data as { agent_id?: string | null }).agent_id ?? null }, "listing", { act })
+  return reach.ok ? { ok: true } : { ok: false, error: reach.error }
 }
 
 // ── LOAD OFFERS FOR LISTING ───────────────────────────────────────────────────
@@ -161,9 +172,9 @@ export async function acceptOffer(params: {
   const brokerageId = auth.brokerageId
   const agentUserId = auth.userId
 
-  if (!await verifyListingInCallerBrokerage(listingId, auth)) {
-    return { success: false, error: "Forbidden" }
-  }
+  { const dealReach = await listingOfferReach(listingId, auth, "deal"); if (!dealReach.ok) {
+    return { success: false, error: dealReach.error }
+  } }
 
   const supabase = createServiceClient()
 
@@ -479,9 +490,9 @@ export async function sendCounterOffer(params: {
   const brokerageId = auth.brokerageId
   const agentUserId = auth.userId
 
-  if (!await verifyListingInCallerBrokerage(listingId, auth)) {
-    return { success: false, error: "Forbidden" }
-  }
+  { const dealReach = await listingOfferReach(listingId, auth, "deal"); if (!dealReach.ok) {
+    return { success: false, error: dealReach.error }
+  } }
 
   // TOMBSTONE (orphan doctrine §1.1, wave 96 lane 96A): this action's own counter
   // INSERT, parent update and OFFER_COUNTER_SENT emit were a second writer of the
@@ -534,9 +545,9 @@ export async function rejectOffer(params: {
   const brokerageId = auth.brokerageId
   const agentUserId = auth.userId
 
-  if (!await verifyListingInCallerBrokerage(listingId, auth)) {
-    return { success: false, error: "Forbidden" }
-  }
+  { const dealReach = await listingOfferReach(listingId, auth, "deal"); if (!dealReach.ok) {
+    return { success: false, error: dealReach.error }
+  } }
 
   const supabase = createServiceClient()
 

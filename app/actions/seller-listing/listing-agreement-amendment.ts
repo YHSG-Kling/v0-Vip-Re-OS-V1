@@ -80,7 +80,10 @@ export async function recordListingAgreementAmendmentAction(params: ListingAgree
     // seat's reach (lib/auth/agent-work-oversight.ts assertOverseesAgentWork; the agent's own listing passes as own work). A blind
     // read refuses (fail closed); nothing is claimed or written before this answer.
     const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
-    const reach = await assertOverseesAgentWork(svc as any, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType }, { agentId: (listing as { agent_id?: string | null }).agent_id ?? null }, "listing")
+    // WAVE 159 (lane 159F2 — R2A-06, owner OC-4): recording a SIGNED contract's amendment is a party act on a signed contract
+    // (COMPLIANCE_RESERVED_ACTS "signed_contract_change"), so it is asked as a deal act — the compliance officer's tenant-wide
+    // review basis refuses here in words; the officer corrects the compliance record through withComplianceWrite instead.
+    const reach = await assertOverseesAgentWork(svc as any, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType }, { agentId: (listing as { agent_id?: string | null }).agent_id ?? null }, "listing", { act: "deal" })
     if (!reach.ok) return { success: false, error: reach.error }
   }
 
