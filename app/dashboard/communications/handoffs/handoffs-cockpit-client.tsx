@@ -17,6 +17,7 @@ import {
 } from "lucide-react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
+import { setCallStopHold } from "@/app/actions/contacts/update-channel-controls"
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -301,17 +302,22 @@ export function HandoffsCockpitClient({ contacts: initialContacts, agentId, brok
   }
 
   async function handleRemoveCallStop(contactId: string) {
-    const supabase = createClient()
-
-    // Same shape as handleResumeAI: a call-stop that did not clear must not read
-    // as cleared (lane 87E).
-    const { data: cleared, error: clearError } = await supabase
-      .from("contacts")
-      .update({ call_stop_flag: false })
-      .eq("id", contactId)
-      .select("id")
-    if (clearError || (cleared ?? []).length === 0) {
-      toast.error(clearError ? `The call stop was not removed: ${clearError.message}` : "The call stop was not removed — this contact is not editable from your account.")
+    // TOMBSTONE (wave 159 follow-up 2, lane 159A0): a BROWSER-client `contacts.update({ call_stop_flag: false })` stood here — any
+    // seat RLS let through cleared a stop the PERSON asked for, with no evidence they asked to hear from us again and no record of
+    // who. Its survivor is the server door app/actions/contacts/update-channel-controls.ts:292 setCallStopHold (the call-stop rule in
+    // lib/lead-intent/lead-opt-out.ts:956 liftCallStopHold): only a STAFF hold comes off, with a written reason, ledgered; a person's own
+    // stop is refused in words that say how it is lifted, and those words are shown here — never a dead button.
+    let res = await setCallStopHold({ subject: "contact", id: contactId, hold: false })
+    if (!res.success && res.needsReason) {
+      const reason = window.prompt("This call block is a staff hold. Why is it being lifted? (Kept with the contact's record.)")
+      if (!reason || !reason.trim()) {
+        toast.error("The call block stays on — lifting a staff hold needs a written reason.")
+        return
+      }
+      res = await setCallStopHold({ subject: "contact", id: contactId, hold: false, reason })
+    }
+    if (!res.success) {
+      toast.error(res.error ?? "The call block was not removed.")
       return
     }
 

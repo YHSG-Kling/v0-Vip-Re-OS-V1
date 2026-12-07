@@ -69,7 +69,10 @@ export type ContactAccessResult =
       actorUserId: string
       contact: ContactAccessRow; /** WHY the gate admitted (wave 159, lane 159A0) — the contact edit door's seat class reads it. */ basis?: ContactAccessBasis
     }
-  | { ok: false; error: string }
+  | { ok: false; error: string; /** "compliance_act": the compliance officer asked to WRITE without opting in — their door is Correct record. */ code?: "compliance_act" }
+
+/** The words that send a compliance officer's ordinary write to the one compliance write (Correct record). */
+export const COMPLIANCE_ACT_REFUSAL = "A compliance officer changes a contact through Correct record on the contact's screen, with a written reason and the version you opened — it is kept on the contact's audit trail. Nothing was changed."
 
 // WAVE 157 (lane 157L, W157-28): `team_lead` / `team_leader` LEFT this roster. A team lead is not brokerage staff for
 // contacts — owner ruling L4: a team lead sees the Contacts of the TEAMS THEY LEAD (teams.team_lead_id), and the whole
@@ -104,10 +107,14 @@ const isAssignedSeat = (userType: string | null | undefined): boolean => assigne
  *
  * @param opts.intent "write" (default, fail-closed) or "read". Only a read intent
  *        admits a read_only impersonation grant or non-impersonating platform staff.
+ * @param opts.complianceWrite R2B-02 (wave 159 follow-up 2, lane 159A0): a compliance officer's WRITE is refused by default
+ *        (code "compliance_act", words pointing to Correct record) — a door that takes this gate's `ok` without reading the basis
+ *        must never become an officer write. Only a door that IS the compliance write opts in, and it carries its own grant check
+ *        (lib/auth/agent-work-oversight.ts withComplianceWrite). Census of opt-ins: none today (the correction does not call this gate).
  */
 export async function assertCanActOnContact(
   contactId: string,
-  opts?: { intent?: "read" | "write" },
+  opts?: { intent?: "read" | "write"; complianceWrite?: true },
 ): Promise<ContactAccessResult> {
   const intent = opts?.intent ?? "write"
 
@@ -220,6 +227,8 @@ export async function assertCanActOnContact(
 
   // The compliance officer in the contact's brokerage (the documented tenant-wide reviewer exception)
   if (ctx.userType && BROKERAGE_ROLES.has(ctx.userType) && ctx.brokerageId && ctx.brokerageId === c.brokerage_id) {
+    // R2B-02: the reviewer exception READS tenant-wide; it never WRITES through a door that only asked "ok?" (see opts.complianceWrite).
+    if (intent === "write" && opts?.complianceWrite !== true) return { ok: false, code: "compliance_act", error: COMPLIANCE_ACT_REFUSAL }
     return { ok: true, userId: ctx.userId, actorUserId, contact: c, basis: "compliance_review" }
   }
 
@@ -293,8 +302,8 @@ export async function authorizeContactEdit(contactId: string, keys: readonly str
   }
   if (!contactId) return no("out_of_reach", "No contact was named — nothing was changed.")
   const gate = await assertCanActOnContact(contactId, { intent: "write" })
-  if (!gate.ok) return no("out_of_reach", gate.error)
-  if (gate.basis === "compliance_review") return no("compliance_act", "A compliance officer changes a contact through Correct record on the contact's screen, with a written reason and the version you opened — it is kept on the contact's audit trail. Nothing was changed.")
+  if (!gate.ok) return no(gate.code === "compliance_act" ? "compliance_act" : "out_of_reach", gate.error)
+  if (gate.basis === "compliance_review") return no("compliance_act", COMPLIANCE_ACT_REFUSAL)
   if (gate.basis !== "own" && gate.basis !== "team" && gate.basis !== "office" && gate.basis !== "assigned") return no("out_of_reach", "You cannot change this contact.")
   const seat: ContactEditSeat = gate.basis === "assigned" ? "assigned" : "record"
   const fields = CONTACT_EDIT_FIELDS[seat]
