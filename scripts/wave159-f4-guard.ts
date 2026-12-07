@@ -298,7 +298,7 @@ async function main() {
   check("P14 the iframe page judges the browser's Referer (embedParentFromHeaders(await headers())) and seals a ticket; it no longer checks the query `origin`", judgesReferer(page))
   check("P14 [control] the pre-wave page shape (allowed.includes(origin) on the query value) is recognised (this check can fail)",
     !judgesReferer(`const allowed = []; if (allowed.length > 0 && origin && !allowed.includes(origin)) notFound()`))
-  check("P15 the loader sends the parent's origin on the iframe load (referrerPolicy origin)", /referrerPolicy\s*=\s*\\?"origin\\?"/.test(readFileSync(join(ROOT, "app/api/embed/script/route.ts"), "utf8").replace(/\/\/.*$/gm, "")))
+  check("P15 the loader sends the parent's origin on the iframe load (referrerPolicy origin)", /referrerPolicy\s*=\s*\\?"origin\\?"/.test(stripComments(readFileSync(join(ROOT, "app/api/embed/script/route.ts"), "utf8"))))
 
   // ════ §P0-b ════════════════════════════════════════════════════════════════════════════════════════════════════════════
   section("§P0-b R2C-04 /api/internal/voice-tts — only the brain's own reply for this turn, once; free text never synthesized")

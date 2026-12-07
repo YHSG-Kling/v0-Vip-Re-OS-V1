@@ -107,6 +107,13 @@ export async function POST(req: NextRequest) {
   // A refused read is not "no such user" (CLAUDE.md §3) — say it, act on nothing.
   if (profileErr) return NextResponse.json({ error: "Your profile could not be read right now" }, { status: 503 })
   if (!profile) return NextResponse.json({ error: "User not found" }, { status: 404 })
+  // WAVE 159 (review R2C-18, closed by the integrator): the text door vouches for a sender by the PHONE NUMBER a text came
+  // from, and a sender number can be spoofed. So a text never acts as a platform identity — platform staff, a service account
+  // or the AI ISA (any users.platform_role) — even when that row also holds a staff seat in this tenant. A platform-scope act
+  // (creating a tenant user, every platform capability) needs a signed-in session. Fail closed, before any read or model call.
+  if (actingViaDoor && (profile as { platform_role?: string | null }).platform_role) {
+    return NextResponse.json({ error: "A text command never acts as a platform account. Sign in to do this." }, { status: 403 })
+  }
 
   const brokerageId = profile.brokerage_id
   // pass 11: showings/contacts/transactions.agent_id + tasks.assigned_to_agent_id

@@ -34,6 +34,10 @@ import { normalize, join, dirname } from "node:path"
 import { stripComments, blankComments, blankStrings } from "./strip-comments"
 import { classifyProxyPath } from "../app/constants/auth"
 
+/** The app's root route. A ROUTE compared as a whole string — not a character of a comment scan (this module reads code through
+ *  scripts/strip-comments.ts; comment-strip-discipline RULE 4 judges a char compared against "/" and "*" as a scanner). */
+const ROOT_ROUTE = "/"
+
 export interface ReachSource { files: string[]; read(f: string): string }
 
 export interface ReachResult {
@@ -65,7 +69,7 @@ export function outsideReason(file: string): string | null {
   if (path === null) return null
   if (f.startsWith("app/(external-portal)/")) return "persona portal (external-portal group)"
   if (PERSONA_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`))) return `persona portal ${PERSONA_PREFIXES.find((p) => path === p || path.startsWith(`${p}/`))}`
-  if (path === "/" && /\/(layout|error|not-found|global-error)\.tsx?$/.test(f)) return "root boundary (renders on every page)"
+  if (path === ROOT_ROUTE && /\/(layout|error|not-found|global-error)\.tsx?$/.test(f)) return "root boundary (renders on every page)"
   if (path.startsWith("/api/")) return null // an API handler is a root only when a reached file names its URL (below)
   const c = classifyProxyPath(path)
   return c === "protected" ? null : `public route (${c})`
