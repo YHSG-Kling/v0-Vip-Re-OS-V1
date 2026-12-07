@@ -2247,7 +2247,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                       <div className="flex items-start justify-between mb-3">
                         <Badge className={getStatusColor(campaign.status)}>
                           {getStatusIcon(campaign.status)}
-                          <span className="ml-1 capitalize">{campaign.status.replace("_", " ")}</span>
+                          <span className="ml-1">{studioWord(campaign.status)}</span>
                         </Badge>
                         <Badge variant="outline" className="capitalize">
                           {campaign.campaign_type}
@@ -2598,7 +2598,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                           <span className="ml-1">{studioWord(asset.approval_status)}</span>
                         </Badge>
                         <Badge variant="outline" className="capitalize">
-                          {asset.asset_type.replace("_", " ")}
+                          {studioWord(asset.asset_type)}
                         </Badge>
                       </div>
                       <h4 className="font-medium mb-1 line-clamp-1">{asset.asset_name}</h4>
@@ -3077,7 +3077,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                               <div className="flex items-center gap-2 shrink-0">
                                 <Badge className={getStatusColor(c.status || "draft")}>{studioWord(c.status || "draft")}</Badge>
                                 <Badge variant="outline" className="text-xs capitalize">
-                                  {(c.approval_status || "pending").replace("_", " ")}
+                                  {studioWord(c.approval_status || "pending")}
                                 </Badge>
                                 <Button
                                   variant="ghost"
@@ -4010,7 +4010,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                     </p>
                   )}
                   <Badge variant="outline" className="mt-2 text-xs capitalize">
-                    {selectedAssetForPrediction.asset_type.replace("_", " ")}
+                    {studioWord(selectedAssetForPrediction.asset_type)}
                   </Badge>
                 </div>
               )}
@@ -4756,7 +4756,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                 <div className="space-y-5 pr-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge className={getStatusColor(campaignDetail.status)}>
-                      <span className="capitalize">{String(campaignDetail.status).replace("_", " ")}</span>
+                      <span>{studioWord(campaignDetail.status == null ? null : String(campaignDetail.status))}</span>
                     </Badge>
                     <Badge variant="outline" className="capitalize">{campaignDetail.campaign_type}</Badge>
                     {Number(campaignDetail.budget_total) > 0 && (
