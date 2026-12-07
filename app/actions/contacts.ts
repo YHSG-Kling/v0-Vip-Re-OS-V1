@@ -379,7 +379,11 @@ export async function updateContact(contactId: string, updates: Partial<{
    * updateContactProfile). Normalized/validated in updateContactRecord below.
    */
   preferred_language: string
-}>) {
+}>, correction?: {
+  /** OC-4: a compliance officer's edit is a correction — the contact's updated_at they edited, and why. */
+  expectedVersion?: string | null
+  reason?: string | null
+}) {
   try {
     // ACT-AS WRITE SEAM — see createContact.
     const ctx = await resolveWriteContext()
@@ -388,6 +392,37 @@ export async function updateContact(contactId: string, updates: Partial<{
 
     if (!brokerageId) {
       return { success: false, error: "No brokerage context" }
+    }
+
+    // OC-4 (owner, wave 159 resume: "compliance needs to also have write capabilities to fix"): a COMPLIANCE OFFICER's change to a
+    // contact is a compliance CORRECTION through the ONE compliance write (lib/auth/agent-work-oversight.ts withComplianceWrite,
+    // act correct_contact_record): their CURRENT grant against the contact's office, a written reason, the version they edited
+    // compared-and-set (lib/kernel/crm.ts updateContactRecord ifUpdatedAt), only the record's identity and contact-point fields —
+    // never its agent, an assignment, a consent or opt-out flag, or a pipeline field — and one audit row, a refusal's included.
+    const { toCanonicalRole } = await import("@/lib/security/types")
+    if (toCanonicalRole(String(userType ?? "")) === "compliance_officer") {
+      const { createServiceClient } = await import("@/lib/supabase/service")
+      const svc = createServiceClient()
+      const { data: row, error: rowErr } = await svc.from("contacts").select("id, updated_at").eq("id", contactId).eq("brokerage_id", brokerageId).is("deleted_at", null).maybeSingle()
+      if (rowErr) return { success: false, error: "This contact could not be read right now — nothing was changed. Try again in a moment." }
+      const { withComplianceWrite } = await import("@/lib/auth/agent-work-oversight")
+      const fixed = await withComplianceWrite<Record<string, unknown> | undefined>(
+        svc as never,
+        { userId: ctx.userId, brokerageId, userType },
+        {
+          act: "correct_contact_record", target: { kind: "contact", contactId }, record: { table: "contacts", id: contactId },
+          expectedVersion: correction?.expectedVersion, currentVersion: (row as { updated_at?: string | null } | null)?.updated_at ?? null,
+          reason: correction?.reason ?? null, fields: Object.keys(updates ?? {}),
+        },
+        async ({ expectedVersion }) => {
+          const r = await updateContactRecord({ contactId, brokerageId, userType: userType ?? undefined, actorUserId: ctx.actorUserId, updates, ifUpdatedAt: expectedVersion })
+          if (r.success) return { rows: 1, result: r.contact }
+          if (r.matched === 0) return { rows: 0, result: undefined }
+          return { error: r.error ?? "The correction could not be saved right now — nothing was changed." }
+        },
+      )
+      if (!fixed.ok) return { success: false, error: fixed.error }
+      return { success: true, contact: fixed.result }
     }
 
     const result = await updateContactRecord({

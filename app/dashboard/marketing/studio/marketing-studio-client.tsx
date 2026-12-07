@@ -100,7 +100,7 @@ import { listAvailableQrCodes, type QrLinkInfo } from "@/lib/marketing/qr-asset-
 // and they are what keeps the option lists below from drifting out of the live CHECK vocabularies
 // — an option whose value is not in the union is a build error, not a runtime refused insert.
 import type { QrPurpose, QrDestinationType } from "@/lib/marketing/tracked-qr"
-import { plainLabel, STATUS_LABEL } from "@/app/components/layout/plain-label"
+import { CHANNEL_LABEL, plainLabel, STATUS_LABEL } from "@/app/components/layout/plain-label"
 
 /** qr_codes.purpose CHECK — the full live set. */
 const QR_PURPOSE_OPTIONS: Array<{ value: QrPurpose; label: string }> = [
@@ -1804,7 +1804,6 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                           <SelectContent>
                             <SelectItem value="listing">Listing</SelectItem>
                             <SelectItem value="brand">Brand</SelectItem>
-                            <SelectItem value="recruitment">Recruitment</SelectItem>
                             <SelectItem value="event">Event</SelectItem>
                             <SelectItem value="seasonal">Seasonal</SelectItem>
                           </SelectContent>
@@ -3909,10 +3908,11 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                                         step-kind list ("video" is one of its CHECK values); only the words and the grouping changed. */}
                                     <SelectGroup>
                                       <SelectLabel>Send on a channel</SelectLabel>
-                                      <SelectItem value="email">Email</SelectItem>
-                                      <SelectItem value="sms">Text message</SelectItem>
-                                      <SelectItem value="social_post">Social media post</SelectItem>
-                                      <SelectItem value="direct_mail">Printed mail</SelectItem>
+                                      {/* the channel words are THE one map (app/components/layout/plain-label.ts CHANNEL_LABEL, 159K2 / CLAUDE.md §6) */}
+                                      <SelectItem value="email">{plainLabel(CHANNEL_LABEL, "email")}</SelectItem>
+                                      <SelectItem value="sms">{plainLabel(CHANNEL_LABEL, "sms")}</SelectItem>
+                                      <SelectItem value="social_post">{plainLabel(CHANNEL_LABEL, "social")}</SelectItem>
+                                      <SelectItem value="direct_mail">{plainLabel(CHANNEL_LABEL, "direct_mail")}</SelectItem>
                                     </SelectGroup>
                                     <SelectGroup>
                                       <SelectLabel>Make something</SelectLabel>

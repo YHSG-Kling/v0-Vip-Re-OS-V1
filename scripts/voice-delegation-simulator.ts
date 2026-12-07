@@ -215,8 +215,10 @@ async function main() {
 
     // CUT A PROMO: the voice command rides the CANONICAL promo rail (injected
     // dispatcher = the vendor seam; asserts the exact dispatch, spends nothing).
+    // WAVE 159 (lane 159A0b — tool-call row cut_promo): the address is matched only among the listings whose agent the speaker
+    // reaches (lib/kernel/voice-delegation.ts speakerReach), so the fixture is the speaker's OWN listing.
     const { data: lst } = await svc.from("listings").insert({
-      brokerage_id: brokerageId, address: `${TAG} 44 Birch Lane`, status: "active",
+      brokerage_id: brokerageId, address: `${TAG} 44 Birch Lane`, status: "active", agent_id: (agent as any).id,
     }).select("id").single()
     cleanup.push({ table: "listings", id: (lst as any).id })
     const dispatches: any[] = []

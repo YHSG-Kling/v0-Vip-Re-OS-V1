@@ -653,6 +653,11 @@ export const CONSENT_DOOR_COLLECTS: Readonly<Record<ConsentDoorKey, readonly str
 
 /** The public page every consent component links to: the privacy notice (or its honest pending state) and the request form. */
 export const PRIVACY_NOTICE_HREF = '/privacy/request#notice'
+/**
+ * WAVE 159 (lane 159I, from 159L): a person a brokerage is RECRUITING is a business prospect, not a consumer — the consumer notice
+ * does not describe them. The same page, opened on the recruiting notice (approved text, or its honest pending state).
+ */
+export const RECRUITING_PRIVACY_NOTICE_HREF = '/privacy/request?notice=recruiting#recruiting-notice'
 
 // ─── WAVE 159 (lane 159E1) — THE SITE'S COOKIE / TRACKING CHOICES, AS PURE DATA ─────────────────────────────────────────────
 //

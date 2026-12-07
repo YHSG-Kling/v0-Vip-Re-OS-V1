@@ -351,7 +351,7 @@ export function MagnetBuilder({ brokerageId, onCreated, onDrafted, initialConcep
             </div>
             <div className="space-y-1">
               <Label htmlFor="ai-brand" className="text-xs">Brand <span className="text-muted-foreground">(optional)</span></Label>
-              <Input id="ai-brand" value={brand} onChange={(e) => setBrand(e.target.value)} placeholder="e.g. The Kling Group" />
+              <Input id="ai-brand" value={brand} onChange={(e) => setBrand(e.target.value)} placeholder="e.g. your brokerage or team name" />
             </div>
           </div>
           <div className="flex flex-wrap gap-2">

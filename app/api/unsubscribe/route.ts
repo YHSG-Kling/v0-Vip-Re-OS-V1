@@ -245,6 +245,10 @@ export async function POST(req: NextRequest) {
       const channels: Array<"email" | "sms" | "mail"> = oneClick ? ["email"] : requestedChannels(body, channel)
       if (channels.length === 0) return NextResponse.json({ error: "channel must be email, sms or mail" }, { status: 400 })
       const supabaseS = createServiceClient()
+      // WAVE 159 (159I merge) — TOMBSTONE: lane 159I's own k === 'p' branch stood here (claim = a prospect id under the platform
+      // scope id, written by platform-marketing-loop.ts recordPlatformMarketingOptOut). ONE opt-out writer survives: 159E2's branch
+      // below (k === 'p', claim = the address, markProspectEmailOptOut in lib/platform/prospect-capture.ts), where 159I's evidence
+      // row (a `system:` actor, as the live CHECK requires) now lives. The scope check is the link's own (unsubscribe-link.ts).
       if (claim.kind === "c") {
         // The claim names its tenant; the row must be that tenant's (a claim for another tenant's id matches nothing).
         const { data: row, error: rowErr } = await supabaseS.from("contacts").select("id, brokerage_id, email, phone").eq("id", claim.id).eq("brokerage_id", claim.brokerageId).maybeSingle()
