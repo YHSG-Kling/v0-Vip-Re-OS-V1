@@ -465,6 +465,9 @@ canary({
     db.tables.contacts = [{ id: fBUYER, brokerage_id: fB, first_name: "Bea", last_name: "Buyer", email: "bea.buyer@mail.example" }, { id: fSELLER, brokerage_id: fB, first_name: "Sam", last_name: "Seller", email: "sam.seller@mail.example" }]
     db.tables.offers = [{ id: fOFFER, brokerage_id: fB, agent_id: fAG_DEAL, contact_id: fBUYER, listing_id: null, parent_offer_id: null, offer_type: "standard", current_round: 1, status: "accepted", property_address: "12 Oak St", transaction_id: fTXN, metadata: {}, created_at: "2026-10-01T00:00:00Z" }]
     db.tables.transactions = [{ id: fTXN, brokerage_id: fB, agent_id: fAG_DEAL, buyer_agent_id: null, seller_agent_id: null, offer_id: fOFFER, buyer_contact_id: fBUYER, seller_contact_id: fSELLER, property_address: "12 Oak St", property_state: "TX", contract_date: "2026-10-01", contract_closing_date: "2026-12-01", stage: "under_contract" }]
+    // WAVE 159 RESUME (lane 159A0, owner ruling OC-5): the authorized TC works only the deals ASSIGNED to it — fTXN names its row.
+    db.tables.transaction_coordinators = [{ id: u("f", 74), brokerage_id: fB, user_id: fTC, is_active: true }]; db.tables.transaction_assignments = []
+    db.tables.transactions[0].coordinator_id = u("f", 74)
     db.tables.transaction_participants = []
     db.tables.contract_term_versions = [{ id: u("9", 401), brokerage_id: fB, root_offer_id: fOFFER, transaction_id: fTXN, offer_id: fOFFER, document_id: null, version_no: 1, source: "offer", status: "executed", terms: { purchase_price: 500000, closing_date: "2026-12-01" }, executed_at: "2026-10-01T12:00:00Z", recorded_by: fDEALAG, evidence: {}, created_at: "2026-10-01T12:00:00Z" }]
     db.tables.documents = []; db.tables.signature_requests = []; db.tables.notifications = []; db.tables.document_field_extractions = []
@@ -800,7 +803,10 @@ function eWorld(): MemClient {
     contacts: [{ id: eC1, brokerage_id: eB, first_name: "Casey", agent_id: eAG }], listings: [{ id: eL1, brokerage_id: eB, address: "1 Fixture Way" }],
     transaction_documents: [{ id: eDOC, transaction_id: eTX, brokerage_id: eB, doc_type: "purchase_agreement", doc_label: "Purchase agreement", storage_url: null, extracted_data: { text: "fixture contract: purchase price $400,000; closing December 30, 2026" } }],
     transaction_milestones: [], transaction_deadlines: [], transaction_tasks: [], transaction_timeline: [], transaction_participants: [], generated_documents: [], lifecycle_events: [], notifications: [], agent_action_ledger: [],
-    teams: [], deposits: [], compliance_tasks: [], client_portal_messages: [], tasks: [], activities: [], client_documents: [], transaction_communications: [], transaction_coordinators: [], transaction_assignments: [], transaction_lenders: [], transaction_inspections: [], ai_tool_usage: [],
+    teams: [], deposits: [], compliance_tasks: [], client_portal_messages: [], tasks: [], activities: [], client_documents: [], transaction_communications: [],
+    // WAVE 159 RESUME (lane 159A0, owner ruling OC-5): the coordinator works only the deals ASSIGNED to it — eTC's row is assigned eTX.
+    transaction_coordinators: [{ id: u("f", 72), brokerage_id: eB, user_id: eTC, is_active: true }], transaction_assignments: [{ id: u("f", 73), brokerage_id: eB, transaction_id: eTX, coordinator_id: u("f", 72) }],
+    transaction_lenders: [], transaction_inspections: [], ai_tool_usage: [],
   }, { uuidIds: true })
 }
 
