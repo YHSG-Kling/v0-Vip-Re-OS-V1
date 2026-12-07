@@ -11,7 +11,7 @@ import { closeNegotiationStrategyForOffer } from "@/lib/strategy-learning/close-
 import { requireOverrideActor, PortalAuthError } from "@/lib/kernel/portal-auth"
 import { revalidatePath } from "next/cache"
 import { isTransactionStatus } from "@/lib/transactions/transaction-status"
-import { GATED_TRANSACTION_STAGES, overrideStatus, partitionStageBlockers, type StatusEvidence } from "@/lib/kernel/status-override"
+import { GATED_TRANSACTION_STAGES, decideStatusOverride, overrideStatus, partitionStageBlockers, type StatusEvidence } from "@/lib/kernel/status-override"
 
 // TOMBSTONE (lane 93A, §1/§6): requireCallerForBrokerage — DELETED, MERGED ONTO
 // THE SURVIVOR lib/auth/require-caller.ts requireCallerTenant (the body-tenant
@@ -73,6 +73,8 @@ export async function advanceTransactionStage(params: {
   overrideReason?: string
   /** C23 (wave 148, lane 148I) — PROOF where the target demands it (a deal CLOSED by hand: the settlement statement / closing file). */
   overrideEvidence?: StatusEvidence | null
+  /** OC-4 — a compliance officer's move is a correction: the deal's version they saw (transactions.updated_at). */
+  expectedVersion?: string | null
 }): Promise<{ success: boolean; newStage?: TransactionStage; blockers?: string[]; error?: string }> {
   // ── Override path ──────────────────────────────────────────────────────────
   // Authorize the override, then force the transition + audit.
@@ -148,34 +150,71 @@ export async function advanceTransactionStage(params: {
     // override previously wrote only stage, leaving status stale (e.g. stage CLOSING_PREP while
     // status still under_contract), which is what the dashboards + status filters read.
     // C23: the ONE decision (reason; proof for CLOSED; hard blockers refuse) and the write inside the action ledger.
-    const overridden = await overrideStatus(
-      {
-        entity: "transaction", from: (current.status as string | null) ?? null, to: mappedStatus,
-        stage: { from: (current.stage as string | null) ?? null, to: params.targetStage },
-        reason: overrideCtx.reason, evidence: params.overrideEvidence ?? null,
-        actor: { userId: overrideCtx.userId, userType: overrideCtx.userType }, hardBlockers: hard, softBlockers: soft,
-      },
-      {
-        brokerageId, subject: { type: "transaction", id: params.transactionId }, rowVersion: (current.updated_at as string | null) ?? null,
-        systemSource: "transaction-stage-machine", action: "transaction.stage.override",
-        apply: async () => {
-          const { data: moved, error: updateErr } = await svc
+    const overrideInput = {
+      entity: "transaction" as const, from: (current.status as string | null) ?? null, to: mappedStatus,
+      stage: { from: (current.stage as string | null) ?? null, to: params.targetStage },
+      reason: overrideCtx.reason, evidence: params.overrideEvidence ?? null,
+      actor: { userId: overrideCtx.userId, userType: overrideCtx.userType }, hardBlockers: hard, softBlockers: soft,
+    }
+    // OC-4 (owner, wave 159 resume: "compliance needs to also have write capabilities to fix"): a COMPLIANCE OFFICER's move is a
+    // compliance CORRECTION through the ONE compliance write (lib/auth/agent-work-oversight.ts withComplianceWrite, act
+    // move_controlled_stage): their CURRENT grant against this deal's office, the version they saw compared-and-set, only stage and
+    // status, one audit row — a refusal leaves one too. The C23 decision still rules (reason, proof for CLOSED, never a gated
+    // value) and every HARD blocker of the deal's own gate holds it: a failed blocking compliance check is never passed.
+    let overridden: { ok: true } | { ok: false; message: string }
+    const { toCanonicalRole } = await import("@/lib/security/types")
+    if (toCanonicalRole(String(overrideCtx.userType ?? "")) === "compliance_officer") {
+      const decided = decideStatusOverride(overrideInput)
+      const { withComplianceWrite } = await import("@/lib/auth/agent-work-oversight")
+      const stamped = new Date().toISOString()
+      const corrected = await withComplianceWrite<null>(
+        svc as never,
+        { userId: overrideCtx.userId, brokerageId, userType: overrideCtx.userType },
+        {
+          act: "move_controlled_stage", target: { kind: "deal", transactionId: params.transactionId }, record: { table: "transactions", id: params.transactionId },
+          expectedVersion: params.expectedVersion, currentVersion: (current.updated_at as string | null) ?? null, reason: overrideCtx.reason,
+          fields: ["stage", "status"], blockedBy: decided.ok ? [] : decided.code === "hard_gate" ? hard : [decided.message],
+          detail: { from_stage: current.stage ?? null, to_stage: params.targetStage, soft_blockers_passed: soft },
+        },
+        async ({ expectedVersion }) => {
+          const { data: moved, error: moveErr } = await svc
             .from("transactions")
-            .update({
-              stage: params.targetStage,
-              status: mappedStatus,
-              updated_at: new Date().toISOString(),
-            })
+            .update({ stage: params.targetStage, status: mappedStatus, updated_at: stamped })
             .eq("id", params.transactionId)
             .eq("brokerage_id", brokerageId)
+            .eq("updated_at", expectedVersion)
             .select("id")
-          if (updateErr) return { ok: false, error: updateErr.message }
-          if ((moved?.length ?? 0) !== 1) return { ok: false, error: "the transaction did not move (not found in your brokerage)" }
-          return { ok: true }
+          if (moveErr) return { error: "The deal's stage could not be saved right now — nothing was changed. Try again in a moment." }
+          return { rows: (moved ?? []).length, result: null }
         },
-      },
-      { ledger: (await import("@/lib/kernel/action-ledger")).withActionLedger, client: svc },
-    )
+      )
+      overridden = corrected.ok ? { ok: true } : { ok: false, message: corrected.error }
+    } else {
+      const viaOverride = await overrideStatus(
+        overrideInput,
+        {
+          brokerageId, subject: { type: "transaction", id: params.transactionId }, rowVersion: (current.updated_at as string | null) ?? null,
+          systemSource: "transaction-stage-machine", action: "transaction.stage.override",
+          apply: async () => {
+            const { data: moved, error: updateErr } = await svc
+              .from("transactions")
+              .update({
+                stage: params.targetStage,
+                status: mappedStatus,
+                updated_at: new Date().toISOString(),
+              })
+              .eq("id", params.transactionId)
+              .eq("brokerage_id", brokerageId)
+              .select("id")
+            if (updateErr) return { ok: false, error: updateErr.message }
+            if ((moved?.length ?? 0) !== 1) return { ok: false, error: "the transaction did not move (not found in your brokerage)" }
+            return { ok: true }
+          },
+        },
+        { ledger: (await import("@/lib/kernel/action-ledger")).withActionLedger, client: svc },
+      )
+      overridden = viaOverride.ok ? { ok: true } : { ok: false, message: viaOverride.message }
+    }
     if (!overridden.ok) return { success: false, error: overridden.message, ...(hard.length > 0 ? { blockers: hard } : {}) }
     // A deal CLOSED by override records its ACTUAL closing day on the closing-date model (lib/transactions/closing-dates.ts) —
     // a separate, best-effort write so a not-yet-applied column (m927) can never refuse the stage move itself (PGRST204).
@@ -226,6 +265,12 @@ export async function advanceTransactionStage(params: {
   // canTransitionStage whether THIS seat may move THIS deal.
   const auth = await requireCallerTenant(params.brokerageId)
   if (!auth.ok) return { success: false, error: auth.error }
+  // OC-4: a compliance officer moves a stage only as a correction (the override path above — their grant, a reason, the version,
+  // the audit row). This path asks none of those, and the deal desk admits that seat on every deal of the tenant.
+  const { toCanonicalRole } = await import("@/lib/security/types")
+  if (toCanonicalRole(String(auth.userType ?? "")) === "compliance_officer") {
+    return { success: false, error: "A compliance officer moves a deal's stage as a correction: use Override with a written reason — it is checked against your compliance assignment and recorded." }
+  }
 
   const orchestrator = new TransactionOrchestrator({
     transactionId: params.transactionId,

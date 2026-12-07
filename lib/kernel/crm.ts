@@ -111,6 +111,8 @@ export interface CRMContactResult {
    * is the REPORT the ruling asks for — the caller surfaces it, nothing is hidden.
    */
   portalInvite?: { granted: boolean; reason: string; warnings: string[] }
+  /** updateContactRecord: 0 when the update RESOLVED but matched no row (CLAUDE.md §3 — counted, never read as success). */
+  matched?: number
 }
 
 export interface DeduplicateResult {
@@ -1121,6 +1123,9 @@ export async function updateContactRecord(params: {
     tcpa_consent: boolean
     preferred_language: string
   }>
+  /** OC-4 (wave 159 resume): a compliance correction's compare-and-set — the row's updated_at the officer edited. A row changed
+   *  since then matches nothing and comes back `matched: 0` (app/actions/contacts.ts updateContact, the compliance branch). */
+  ifUpdatedAt?: string
 }): Promise<CRMContactResult> {
   const supabase = createServiceClient()
   const now = new Date().toISOString()
@@ -1173,11 +1178,12 @@ export async function updateContactRecord(params: {
   if (params.userType === "agent" && params.agentId) {
     query = query.eq("agent_id", params.agentId)
   }
+  if (params.ifUpdatedAt) query = query.eq("updated_at", params.ifUpdatedAt)
 
   const { data, error } = await query.select().maybeSingle()
 
   if (error || !data) {
-    return { success: false, error: error?.message ?? "Update failed or contact not found" }
+    return { success: false, error: error?.message ?? "Update failed or contact not found", ...(error ? {} : { matched: 0 }) }
   }
 
   // FIELD PROVENANCE (wave 100, lane 100C — THE ONE writer, enrichment-column-map.ts::stampFieldProvenance):
