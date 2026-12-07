@@ -789,7 +789,7 @@ async function main() {
         isa?.ok === false && /ISA assignment is not recorded yet in this workspace — owner action pending/.test(String(isa.error)) && G.__A0.pgrst204Writes === 1
         && ledIsa.length === 1 && ledIsa[0].action === "contact.assignment.isa" && ledIsa[0].status === "failed" && ledIsa[0].outcome === "isa_column_not_recorded",
         { writes: G.__A0.pgrst204Writes, ledIsa, isa: isa?.error })
-      check("§6 D7 …the read's ONE isolated probe (42703) reports isaRecorded: false and offers NO ISA choice (no inert control), while the coordinator choice works today",
+      check("§6 D7 ISA PROBE — the read's ONE isolated probe (42703) reports isaRecorded: false and offers NO ISA choice (no inert control), while the coordinator choice works today",
         read?.ok === true && read.isaRecorded === false && read.isas.length === 0 && read.isaUserId === null && sameSet(read.coordinators.map((c: any) => c.userId), [U_TCA, U_TCA2]) && tc?.ok === true && contactRow(w, C_A3).tc_user_id === U_TCA, { read, tc })
     }
     // SOURCE — the tenant is the SESSION's, every read pinned; the seat spelling is the ONE resolver's.

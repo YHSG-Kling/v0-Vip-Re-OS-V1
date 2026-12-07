@@ -541,7 +541,13 @@ export async function contactHelperAssignmentAction(input: {
       detail: { column: col, from, to, admitted_by: admittedBy },
     },
     async () => {
-      const { data, error } = await svc.from("contacts").update({ [col]: to, updated_at: nowIso }).eq("id", contactId).eq("brokerage_id", B).select("id")
+      // Each column is named literally in its own patch, so the write is attributable to this export (the m1350 pending-use register).
+      const { data, error } = await svc
+        .from("contacts")
+        .update(want === "tc" ? { tc_user_id: to, updated_at: nowIso } : { isa_user_id: to, updated_at: nowIso })
+        .eq("id", contactId)
+        .eq("brokerage_id", B)
+        .select("id")
       if (error) return { n: 0, error: want === "isa" && isAbsentColumn(error) ? ISA_NOT_RECORDED : `The assignment was refused: ${error.message}` }
       return { n: Array.isArray(data) ? data.length : 0, error: null as string | null }
     },
