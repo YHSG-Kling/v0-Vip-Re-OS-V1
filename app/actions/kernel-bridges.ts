@@ -231,6 +231,22 @@ export async function previewOpenHouseQr(params: { qrCodeId: string }): Promise<
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated) return { success: false, error: "Please sign in again." }
   if (!ctx.brokerageId) return { success: false, error: "Your account is not attached to a brokerage." }
+  if (!ctx.userId) return { success: false, error: "Please sign in again." }
+
+  // WAVE 159 (lane 159F3, R2B P2 read): the tenant was the only boundary, so any seat of the brokerage (a vendor, a contact's
+  // portal seat, another office's agent) read any open-house code's scan and lead counts. A code's numbers are its owner's work:
+  // the ONE list scope (lib/auth/agent-work-oversight.ts) must cover the code's agent — or its creator when no agent is named.
+  const svc = createServiceClient()
+  const { data: qrRow, error: qrErr } = await svc.from("qr_codes").select("agent_id, created_by_user_id").eq("id", params.qrCodeId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+  if (qrErr) return { success: false, error: "The QR code could not be read right now." }
+  if (!qrRow) return { success: false, error: "QR code not found." }
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const ls = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+  if (!ls.ok) return { success: false, error: ls.error }
+  const owner = qrRow as { agent_id: string | null; created_by_user_id: string | null }
+  if (!agentWorkInListScope(ls.scope, { brokerageId: ctx.brokerageId, agentId: owner.agent_id, userId: owner.agent_id ? null : owner.created_by_user_id })) {
+    return { success: false, error: "This QR code belongs to an agent outside your oversight." }
+  }
 
   const result = await previewQrAsset({ qrCodeId: params.qrCodeId, brokerageId: ctx.brokerageId })
   if (!result.success || !result.data) {

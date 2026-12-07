@@ -83,19 +83,31 @@ export interface EngageContactResult {
   error?: string
 }
 
-/** Not exported (a "use server" export is an endpoint): network-invoked → session tenant must match. */
+/** Not exported (a "use server" export is an endpoint): network-invoked → session tenant must match.
+ *
+ *  WAVE 159 (lane 159F3, R2C-09 — PROVEN, not a hypothesis). The old test treated "no `next-action` header" as a trusted direct
+ *  call. Next 16 runs a server action WITHOUT that header too: a multipart/form-data POST is a no-JS ("MPA") action, and
+ *  node_modules/next/dist/server/app-render/action-handler.js decodes it with decodeAction(formData), whose bound arguments
+ *  ($ACTION_REF_ / $ACTION_n:) the caller writes — so a forged form named any brokerageId and was trusted. The decision now derives
+ *  from the SESSION first: whenever a session exists, the claimed tenant must be the session's (requireCallerTenant), whatever the
+ *  headers say. Only a call with NO session may keep its brokerageId, and only when nothing marks it network-invoked (neither the
+ *  `next-action` header nor a multipart body) — the stale-contact cron, a webhook, initiateAIISAContactEngagement's gated path.
+ *  No request scope at all (headers() throws) is a direct server-side call. Every other refusal fails closed (§4). */
 async function refuseForeignNetworkTenant(brokerageId: string): Promise<string | null> {
-  let networkInvoked = false
+  let requestHeaders: Headers | null = null
   try {
     const { headers } = await import('next/headers')
-    networkInvoked = Boolean((await headers()).get('next-action'))
+    requestHeaders = (await headers()) as unknown as Headers
   } catch {
-    networkInvoked = false // no request scope → a direct server-side call
+    return null // no request scope → a direct server-side call
   }
-  if (!networkInvoked) return null
+  const contentType: string = (requestHeaders.get('content-type') ?? '').toLowerCase()
+  const networkInvoked: boolean = Boolean(requestHeaders.get('next-action')) || contentType.startsWith('multipart/form-data')
   const { requireCallerTenant } = await import('@/lib/auth/require-caller')
   const caller = await requireCallerTenant(brokerageId)
-  return caller.ok ? null : caller.error
+  if (caller.ok) return null
+  if (caller.reason === 'unauthenticated' && !networkInvoked) return null // no session, not an action POST → trusted server-side
+  return caller.error
 }
 
 export async function engageContact(
@@ -103,9 +115,8 @@ export async function engageContact(
 ): Promise<EngageContactResult> {
   const { contactId, brokerageId, reason, forceChannel, actorId } = params
   // Tenant from the SESSION (CLAUDE.md §4): this is a "use server" export, so it is reachable as a
-  // network endpoint. Invoked over the network it must belong to the caller's own brokerage; a
-  // direct server-side call (the stale-contact cron, initiateAIISAContactEngagement's already-gated
-  // path) carries no `next-action` header and keeps its trusted brokerageId. Fail closed.
+  // network endpoint. With a session, the brokerageId must be the session's; with no session it is
+  // kept only for a call nothing marks network-invoked (see refuseForeignNetworkTenant). Fail closed.
   const tenantRefusal = await refuseForeignNetworkTenant(brokerageId)
   if (tenantRefusal) return { success: false, reason: tenantRefusal }
 

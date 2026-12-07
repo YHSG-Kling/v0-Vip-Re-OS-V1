@@ -144,6 +144,23 @@ export async function sendInboxMessage(params: SendInboxMessageParams): Promise<
   error?: string
 }> {
   try {
+    // WAVE 159 (lane 159F3, R2B-03): REACH OVER THIS CONTACT before anything is sent. The send ran on the session client, and the
+    // contacts SELECT policies admit a coordinator and an office broker tenant-wide (and the compliance officer reads the tenant),
+    // so any of them could e-mail or text ANY contact of the brokerage from the inbox. The ONE contact rule decides
+    // (lib/auth/contact-access.ts assertCanActOnContact, write intent: the contact's agent, their team lead, their office's
+    // broker, the owner of record, an assigned coordinator; a read-only act-as grant refused). The compliance officer reviews
+    // conversations and never replies as the brokerage; non-acting platform staff do not either. The consent and suppression
+    // gates run after this, unchanged (lib/kernel/communications.ts sendInboxReply → evaluateOutboundEligibility, whose stage 1
+    // reads the suppression list BEFORE either e-mail lane — the agent's own mailbox included).
+    const { assertCanActOnContact } = await import("@/lib/auth/contact-access")
+    const access = await assertCanActOnContact(params.contactId, { intent: "write" })
+    if (!access.ok) {
+      return { success: false, error: `This message was not sent: ${access.error}. Only the contact's agent, their team lead or their broker can message this contact.` }
+    }
+    if (access.basis === "compliance_review" || access.basis === "platform_staff_read") {
+      return { success: false, error: "This message was not sent: a compliance officer reviews conversations — the contact's agent or their broker replies." }
+    }
+
     const actorContext = await resolveActorContext()
 
     const result = await sendInboxReply({

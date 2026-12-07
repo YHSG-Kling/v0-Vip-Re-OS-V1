@@ -358,7 +358,11 @@ async function sectionB() {
     const li = await load("app/actions/lead-intelligence.ts")
     let m = as(U_AGENT); let x = await drive(() => li.resolveIdentity("not-a-uuid"))
     check("NEG a malformed signal id is refused, nothing recorded", refused(x) && T(m, "agent_action_ledger").length === 0, x)
+    // WAVE 159 (lane 159F3, R2B-09): a re-match spends on a paid identity match and gives lead reach — the lead desk's act, never
+    // an agent's (CLAUDE.md §5). Re-pointed: the agent is now the NEGATIVE, the broker (on the lead desk) the positive.
     m = as(U_AGENT); x = await drive(() => li.resolveIdentity(SIG1))
+    check("NEG an agent's re-match is refused (leads are the lead desk's), nothing recorded", refused(x) && receipts(m, "lead_intelligence.signal_identity.resolve").length === 0, x)
+    m = as(U_BROKER); x = await drive(() => li.resolveIdentity(SIG1))
     check("POS a staff re-match leaves ONE receipt (session user, session tenant, the signal)", (x.r as any)?.success === true && receipts(m, "lead_intelligence.signal_identity.resolve").length === 1 && receipts(m, "lead_intelligence.signal_identity.resolve")[0].brokerage_id === B1, { x, n: receipts(m, "lead_intelligence.signal_identity.resolve").length })
   })
 
