@@ -770,3 +770,219 @@ function distinct(values: (string | null | undefined)[]): string[] {
   }
   return out
 }
+
+// ═════════════════════════════════════════════════════════════════════════════
+// THE CALL-STOP RULE — one rule, three doors (wave 159 follow-up 2, lane 159A0; review finding R2B-02, integrator ruling
+// 2026-12-07). `call_stop_flag` carries two different things: the PERSON said stop (the STOP webhook
+// app/api/webhooks/inbound-suppression, addSuppression in lib/kernel/compliance/check-suppression.ts, applyLeadOptOut above,
+// the negative-reply halts) and a STAFF-applied hold (the ISA console's "Compliance Hold", the contact panel's switch). Three
+// doors cleared it with one toggle — the contact panel's server action for every seat in reach (the compliance officer
+// included), the handoffs cockpit and the ISA console from the BROWSER client. They no longer share one clearing path:
+//   · a stop whose origin is the person is lifted ONLY by reopenLeadOnInboundConsent above — the person's own message is the
+//     consent signal. No seat, no officer, no toggle.
+//   · a hold a staff seat applied may be lifted by a seat that may apply it, through a SERVER action, ledgered — who, why,
+//     which hold: applyCallStopHold / liftCallStopHold below, called by app/actions/contacts/update-channel-controls.ts
+//     (updateChannelControls and setCallStopHold, the one server door the cockpit and the console now call).
+//   · origin unknown or unreadable → treated as the person's stop (fail closed).
+// THE ORIGIN, read from what is recorded today — no second origin store. Person evidence: on the row, phone_opt_out, dnc_status,
+// a phone (or all-channel) entry in opt_out_channels, or an opt-out stamp that names no channel at all; for a contact, a phone
+// row on contact_suppression_list. A staff hold is proven ONLY by its own ledger row: compliance_events gate
+// `call_stop_hold_applied`, written by applyCallStopHold on a false→true transition, closed by the `call_stop_hold_lifted` row that
+// names it (details.lifted_hold_id) — order-free, so two rows in the same instant cannot be misread. Anything else is unknown.
+// (The opt-out-origin packet of lane 159E2 records WHICH TENANT a platform-list entry came from, not person-versus-staff: it is not
+// this origin, and nothing here waits on it.)
+// ═════════════════════════════════════════════════════════════════════════════
+
+/** Whose record the stop is on. The ledger's entity_type uses the same two words. */
+export type CallStopSubject = "contact" | "lead"
+const CALL_STOP_TABLE: Record<CallStopSubject, "contacts" | "leads"> = { contact: "contacts", lead: "leads" }
+const CALL_STOP_WORD: Record<CallStopSubject, string> = { contact: "contact", lead: "lead" }
+/** compliance_events.gate_name of a staff hold put on / lifted — the only proof a stop is a staff hold. */
+export const CALL_STOP_HOLD_APPLIED = "call_stop_hold_applied"
+export const CALL_STOP_HOLD_LIFTED = "call_stop_hold_lifted"
+
+/** The words for a person's stop — how it IS lifted, never a dead button. */
+export const CALL_STOP_PERSON_REFUSAL =
+  "This person asked us to stop calling, so only they can lift it: when they text or e-mail back asking to hear from us, the stop reopens from their own message. No one can lift it from this screen. Nothing was changed."
+/** The words for a stop whose origin cannot be told (fail closed — it is treated as the person's). */
+export const CALL_STOP_UNKNOWN_REFUSAL =
+  "We cannot tell who put this call stop on, so it is treated as the person's own request and stays on — only their own reply can lift it. Nothing was changed."
+export const CALL_STOP_REASON_REFUSAL = "Lifting a staff hold needs a written reason — it is kept with the record. Nothing was changed."
+
+/** A narrow client shape (the service client in the product; the in-memory client in the guards). */
+type CallStopDb = { from: (table: string) => any }
+
+export type CallStopOrigin =
+  | { ok: true; stopped: false }
+  | { ok: true; stopped: true; origin: "person" | "unknown" }
+  | { ok: true; stopped: true; origin: "staff_hold"; holdId: string; heldBy: string | null; reason: string | null; heldAt: string | null; mirroredLeadIds: string[] }
+  | { ok: false; status: "unreadable" | "not_found"; error: string }
+
+export type CallStopChange =
+  | { ok: true; changed: boolean; warning?: string }
+  | { ok: false; code: "person" | "unknown" | "reason_missing" | "unreadable" | "not_found" | "changed" | "refused"; error: string }
+
+const PHONE_STOP_CHANNELS = new Set(["phone", "all", "voice", "call", "calls"])
+type StopRow = { call_stop_flag?: boolean | null; phone_opt_out?: boolean | null; dnc_status?: boolean | null; opt_out_source?: string | null; opted_out_at?: string | null; opt_out_channels?: unknown }
+
+/** The person's own stop, as the row records it. An opt-out stamp naming no channel cannot be told apart from a call stop → the person's. */
+function personStopOnRow(row: StopRow): boolean {
+  if (row.phone_opt_out === true || row.dnc_status === true) return true
+  const channels = Array.isArray(row.opt_out_channels) ? (row.opt_out_channels as unknown[]).map((c) => String(c).toLowerCase()) : []
+  if (channels.some((c) => PHONE_STOP_CHANNELS.has(c))) return true
+  return channels.length === 0 && (!!row.opted_out_at || String(row.opt_out_source ?? "").trim().length > 0)
+}
+
+/** WHO put this record's call stop on — the person, a staff hold (with which hold), or unknown. Every read pinned to the tenant. */
+export async function readCallStopOrigin(
+  db: CallStopDb,
+  p: { subject: CallStopSubject; id: string; brokerageId: string },
+): Promise<CallStopOrigin> {
+  const word = CALL_STOP_WORD[p.subject]
+  const unreadable = (what: string): CallStopOrigin => ({ ok: false, status: "unreadable", error: `The ${what} could not be read right now, so the call stop is treated as the person's own and stays on. Nothing was changed.` })
+  if (!p.id || !p.brokerageId) return { ok: false, status: "not_found", error: `No ${word} in your brokerage was named. Nothing was changed.` }
+  const { data: row, error } = await db
+    .from(CALL_STOP_TABLE[p.subject])
+    .select("id, call_stop_flag, phone_opt_out, dnc_status, opt_out_source, opted_out_at, opt_out_channels")
+    .eq("id", p.id)
+    .eq("brokerage_id", p.brokerageId)
+    .maybeSingle()
+  if (error) return unreadable(word)
+  if (!row) return { ok: false, status: "not_found", error: `That ${word} is not in your brokerage. Nothing was changed.` }
+  const r = row as StopRow
+  if (r.call_stop_flag !== true) return { ok: true, stopped: false }
+  if (personStopOnRow(r)) return { ok: true, stopped: true, origin: "person" }
+  if (p.subject === "contact") {
+    const { data: sup, error: supError } = await db
+      .from("contact_suppression_list")
+      .select("id, channel")
+      .eq("brokerage_id", p.brokerageId)
+      .eq("contact_id", p.id)
+    if (supError) return unreadable("suppression list")
+    if (((sup ?? []) as Array<{ channel?: string | null }>).some((s) => PHONE_STOP_CHANNELS.has(String(s.channel ?? "").toLowerCase()))) {
+      return { ok: true, stopped: true, origin: "person" }
+    }
+  }
+  const { data: ledger, error: ledgerError } = await db
+    .from("compliance_events")
+    .select("id, gate_name, actor_user_id, details, created_at")
+    .eq("brokerage_id", p.brokerageId)
+    .eq("entity_type", p.subject)
+    .eq("entity_id", p.id)
+    .in("gate_name", [CALL_STOP_HOLD_APPLIED, CALL_STOP_HOLD_LIFTED])
+  if (ledgerError) return unreadable("call-stop record")
+  type Ev = { id: string; gate_name: string; actor_user_id: string | null; details: Record<string, unknown> | null; created_at: string | null }
+  const evs = (ledger ?? []) as Ev[]
+  const closed = new Set(evs.filter((e) => e.gate_name === CALL_STOP_HOLD_LIFTED).map((e) => String(e.details?.lifted_hold_id ?? "")))
+  const open = evs
+    .filter((e) => e.gate_name === CALL_STOP_HOLD_APPLIED && !closed.has(String(e.id)))
+    .sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")))
+  if (open.length === 0) return { ok: true, stopped: true, origin: "unknown" }
+  const h = open[0]
+  const mirrored = Array.isArray(h.details?.mirrored_lead_ids) ? (h.details!.mirrored_lead_ids as unknown[]).map(String) : []
+  return { ok: true, stopped: true, origin: "staff_hold", holdId: String(h.id), heldBy: h.actor_user_id ?? null, reason: typeof h.details?.reason === "string" ? h.details.reason : null, heldAt: h.created_at ?? null, mirroredLeadIds: mirrored }
+}
+
+type CallStopActor = { userId: string; role: string | null }
+type CallStopRequest = { subject: CallStopSubject; id: string; brokerageId: string; actor: CallStopActor; reason?: string | null }
+
+const holdLedgerRow = (p: CallStopRequest, gate: string, now: string, details: Record<string, unknown>) => ({
+  brokerage_id: p.brokerageId,
+  gate_name: gate,
+  allowed: true,
+  violations: [],
+  severity: "info",
+  blocked_reason: gate === CALL_STOP_HOLD_APPLIED ? "A staff hold stops calls to this person" : null,
+  // The REAL seat that acted — never a hardcoded 'agent' (the old toggle wrote 'agent' for every seat: a false record).
+  actor_role: p.actor.role,
+  actor_user_id: p.actor.userId,
+  entity_type: p.subject,
+  entity_id: p.id,
+  message_type: "phone",
+  details: { hold: "staff", ...details },
+  created_at: now,
+})
+
+/**
+ * Put a STAFF hold on — only on a false→true transition (a stop already on, whoever put it there, is left as it is and nothing is
+ * recorded). The row is pinned to its tenant and COUNTED (a 0-row update is a refusal, CLAUDE.md §3); a contact's linked leads
+ * that were not stopped are stopped with it and named on the hold, so lifting it releases exactly those. The ledger row is the
+ * hold's proof of origin: if it cannot be written the stop is taken back off and the caller told — a hold with no record would
+ * read as the person's own stop forever.
+ */
+export async function applyCallStopHold(db: CallStopDb, p: CallStopRequest): Promise<CallStopChange> {
+  const o = await readCallStopOrigin(db, p)
+  if (!o.ok) return { ok: false, code: o.status, error: o.error }
+  if (o.stopped) return { ok: true, changed: false }
+  const table = CALL_STOP_TABLE[p.subject]
+  const now = new Date().toISOString()
+  const { data: set, error } = await db.from(table).update({ call_stop_flag: true, updated_at: now })
+    .eq("id", p.id).eq("brokerage_id", p.brokerageId).or("call_stop_flag.is.null,call_stop_flag.eq.false").select("id")
+  if (error) return { ok: false, code: "refused", error: "The call stop could not be put on right now. Nothing was changed — try again in a moment." }
+  if (((set ?? []) as unknown[]).length === 0) return { ok: false, code: "changed", error: "The call stop was not put on — this record changed since you opened it. Reload and try again." }
+  let mirrored: string[] = []
+  let warning: string | undefined
+  if (p.subject === "contact") {
+    const { data: leads, error: leadsError } = await db.from("leads").select("id, call_stop_flag").eq("contact_id", p.id).eq("brokerage_id", p.brokerageId)
+    if (leadsError) warning = "The call stop is on for this contact, but its lead record could not be read — the lead may still allow calls. Tell your compliance officer."
+    const open = ((leads ?? []) as Array<{ id: string; call_stop_flag?: boolean | null }>).filter((l) => l.call_stop_flag !== true).map((l) => String(l.id))
+    if (open.length > 0) {
+      const { data: done, error: mirrorError } = await db.from("leads").update({ call_stop_flag: true, updated_at: now })
+        .in("id", open).eq("brokerage_id", p.brokerageId).select("id")
+      if (mirrorError) warning = "The call stop is on for this contact, but its lead record refused it — the lead may still allow calls. Tell your compliance officer."
+      mirrored = ((done ?? []) as Array<{ id: string }>).map((l) => String(l.id))
+    }
+  }
+  const { data: rec, error: recError } = await db.from("compliance_events")
+    .insert(holdLedgerRow(p, CALL_STOP_HOLD_APPLIED, now, { reason: String(p.reason ?? "").trim() || null, mirrored_lead_ids: mirrored }))
+    .select("id").maybeSingle()
+  if (recError || !rec) {
+    const { error: backError } = await db.from(table).update({ call_stop_flag: false }).eq("id", p.id).eq("brokerage_id", p.brokerageId).eq("call_stop_flag", true)
+    if (mirrored.length > 0) await db.from("leads").update({ call_stop_flag: false }).in("id", mirrored).eq("brokerage_id", p.brokerageId)
+    return { ok: false, code: "refused", error: backError
+      ? "The call stop is on, but its record could not be saved — it will be treated as the person's own stop. Tell your compliance officer."
+      : "The call stop could not be recorded, so it was not put on. Nothing was changed — try again in a moment." }
+  }
+  return warning ? { ok: true, changed: true, warning } : { ok: true, changed: true }
+}
+
+/**
+ * Lift a STAFF hold — and nothing else. A person's stop or one whose origin cannot be told is refused in words that say how a stop
+ * IS lifted (the person's own reply — reopenLeadOnInboundConsent). A reason is required. The update is pinned to the tenant, to a
+ * stop still on and to a row that has not since recorded the person's own stop, and COUNTED. The lift is ledgered with the hold it
+ * closes; if that record cannot be written the hold is put back on and the caller told. The linked leads the hold stopped are
+ * released only where they record no stop of the person's own.
+ */
+export async function liftCallStopHold(db: CallStopDb, p: CallStopRequest): Promise<CallStopChange> {
+  const o = await readCallStopOrigin(db, p)
+  if (!o.ok) return { ok: false, code: o.status, error: o.error }
+  if (!o.stopped) return { ok: true, changed: false }
+  if (o.origin === "person") return { ok: false, code: "person", error: CALL_STOP_PERSON_REFUSAL }
+  if (o.origin === "unknown") return { ok: false, code: "unknown", error: CALL_STOP_UNKNOWN_REFUSAL }
+  const why = String(p.reason ?? "").trim()
+  if (!why) return { ok: false, code: "reason_missing", error: CALL_STOP_REASON_REFUSAL }
+  const table = CALL_STOP_TABLE[p.subject]
+  const now = new Date().toISOString()
+  const { data: cleared, error } = await db.from(table).update({ call_stop_flag: false, updated_at: now })
+    .eq("id", p.id).eq("brokerage_id", p.brokerageId).eq("call_stop_flag", true)
+    .not("phone_opt_out", "is", true).not("dnc_status", "is", true).select("id")
+  if (error) return { ok: false, code: "refused", error: "The staff hold could not be lifted right now. Nothing was changed — try again in a moment." }
+  if (((cleared ?? []) as unknown[]).length === 0) return { ok: false, code: "changed", error: "The staff hold was not lifted — this record changed since you opened it (the person may have asked to stop). Reload and try again. Nothing was changed." }
+  const { data: rec, error: recError } = await db.from("compliance_events")
+    .insert(holdLedgerRow(p, CALL_STOP_HOLD_LIFTED, now, { reason: why, lifted_hold_id: o.holdId, held_by: o.heldBy, held_at: o.heldAt }))
+    .select("id").maybeSingle()
+  if (recError || !rec) {
+    const { error: backError } = await db.from(table).update({ call_stop_flag: true }).eq("id", p.id).eq("brokerage_id", p.brokerageId)
+    return { ok: false, code: "refused", error: backError
+      ? "The staff hold was lifted, but the lifting could not be recorded. Tell your compliance officer."
+      : "The lifting could not be recorded, so the staff hold stays on. Nothing was changed — try again in a moment." }
+  }
+  let warning: string | undefined
+  if (o.mirroredLeadIds.length > 0) {
+    const { error: mirrorError } = await db.from("leads").update({ call_stop_flag: false, updated_at: now })
+      .in("id", o.mirroredLeadIds).eq("brokerage_id", p.brokerageId).eq("call_stop_flag", true)
+      .not("phone_opt_out", "is", true).not("dnc_status", "is", true)
+    if (mirrorError) warning = "The staff hold is lifted for this contact, but its lead record refused the change — the lead still stops calls. Tell your compliance officer."
+  }
+  return warning ? { ok: true, changed: true, warning } : { ok: true, changed: true }
+}
