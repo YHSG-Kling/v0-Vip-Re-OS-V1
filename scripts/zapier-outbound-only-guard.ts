@@ -128,7 +128,8 @@ const POS: Array<[string, Parameters<typeof isZapierInbound>[0]]> = [
 ]
 for (const [n, r] of POS) check(`POSITIVE: ${n} → inbound Zap (refused)`, isZapierInbound(r))
 const NEG: Array<[string, Parameters<typeof isZapierInbound>[0]]> = [
-  ["UA 'VIP-RE-OS-Webhooks/1.0'", { userAgent: "VIP-RE-OS-Webhooks/1.0" }],
+  // our own webhook delivery's User-Agent (lib/platform/tenant-webhooks.ts — renamed from the retired "VIP-RE-OS-Webhooks/1.0", 159I)
+  ["UA 'VIPAgents.ai-Webhooks/1.0'", { userAgent: "VIPAgents.ai-Webhooks/1.0" }],
   ["UA 'GoHighLevel' + source 'ghl'", { userAgent: "GoHighLevel", source: "ghl" }],
   ["no UA, source 'qr'", { userAgent: undefined, source: "qr" }],
 ]

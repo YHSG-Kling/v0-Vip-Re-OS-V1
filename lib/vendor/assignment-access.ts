@@ -58,7 +58,9 @@
  *   1. user_role_assignments.vendor_id      resolves a logged-in user → vendors row
  *   2. vendor_contact_assignments           the (vendor_id, contact_id) grant with
  *                                           scope + status + per-assignment expiry
- *   3. vendors.access_level                 the PAID bench-wide door
+ *   3. vendors.access_level                 the PAID bench-wide door's CLAIM, opened
+ *                                           only by the gated writer's ledger record
+ *                                           (readPaidContactAccessEvidence, R2E-01)
  *   4. vendors.access_expires_at / status   the whole-vendor time box (engagement
  *                                           ended = every door goes dark at once)
  *
@@ -111,6 +113,65 @@ export const PAID_ACCESS_GRANTED_SCOPES: ReadonlySet<VendorAccessScope> = new Se
  *  door from the paid one rather than seeing an undifferentiated `true`. */
 export type VendorAccessDoor = "assignment" | "paid_brokerage_access"
 
+/**
+ * ── DOOR 2 OPENS ON RECORDED EVIDENCE, NOT ON A COLUMN (wave 159, review finding R2E-01) ──────────────────────────────────
+ *
+ * LIVE FACT (catalog read 2026-12-07): `vendors_tenant_update` has no role predicate (USING and CHECK are only
+ * `brokerage_id = current_user_brokerage_id()`), and authenticated holds column UPDATE on access_level, status, category,
+ * access_expires_at and brokerage_id. So any seat of the tenant — the vendor's own seat included — can PATCH its row to
+ * `access_level = 'brokerage_full_access'` over REST. Read alone, the column is a self-grant of every client's name, e-mail
+ * and phone.
+ *
+ * The ONE gated writer — app/actions/vendor-contact-access.ts setVendorAccessLevelAction, a tenant admin and never the
+ * vendor — records every level it sets on agent_action_ledger under the action named below (law 5: who, why, which policy,
+ * what it cost). No seat can write that table (RLS on, a SELECT policy only: the service role alone inserts), so its row
+ * is evidence a vendor cannot forge. Door 2 opens only when the LATEST executed record of that writer, for THIS vendor in
+ * THIS tenant, names the paid level. A level the row claims and no record backs leaves the vendor its explicit
+ * assignments only, and says so. The database path itself (RLS's vendor_has_contact_access, which still trusts the
+ * column, and the column grants) is the owner's packet m1376.
+ */
+export const VENDOR_ACCESS_LEVEL_LEDGER_ACTION = "vendor.contact_access.set_level"
+
+/** What a vendor is told when its row claims the paid level and no brokerage grant backs it. */
+export const PAID_ACCESS_NOT_EVIDENCED_NOTE =
+  "Your account is marked for bench-wide contact access, but the brokerage has no recorded grant of it — so you see only the contacts you are individually assigned to. Ask the brokerage to confirm the access."
+
+export type PaidContactAccessEvidence =
+  | { ok: true; evidenced: true; ledgerId: string }
+  | { ok: true; evidenced: false; note: string }
+  | { ok: false; error: string }
+
+/**
+ * Is this vendor's paid level backed by the gated writer's record in this tenant? Reads the service client (the caller's).
+ * A read error is returned as `ok: false` — the caller REFUSES on it (fail closed); it is never read as "no evidence".
+ */
+export async function readPaidContactAccessEvidence(
+  svc: SupabaseClient,
+  args: { vendorId: string; brokerageId: string },
+): Promise<PaidContactAccessEvidence> {
+  const notEvidenced: PaidContactAccessEvidence = { ok: true, evidenced: false, note: PAID_ACCESS_NOT_EVIDENCED_NOTE }
+  if (!args.vendorId || !args.brokerageId) return notEvidenced
+  const { data, error } = await svc
+    .from("agent_action_ledger")
+    .select("id, brokerage_id, subject_id, detail")
+    .eq("brokerage_id", args.brokerageId)
+    .eq("action", VENDOR_ACCESS_LEVEL_LEDGER_ACTION)
+    .eq("subject_type", "vendor")
+    .eq("subject_id", args.vendorId)
+    .eq("status", "executed")
+    .order("settled_at", { ascending: false })
+    .limit(1)
+  if (error) return { ok: false, error: error.message }
+  const row = ((data ?? []) as Array<{ id: string; brokerage_id: string | null; subject_id: string | null; detail: Record<string, unknown> | null }>)[0]
+  if (!row) return notEvidenced
+  const d = (row.detail && typeof row.detail === "object" ? row.detail : {}) as Record<string, unknown>
+  // The latest record must name the PAID level, this vendor and this tenant — on the row AND in what the writer recorded.
+  const backs = d.access_level === PAID_CONTACT_ACCESS_LEVEL
+    && d.vendor_id === args.vendorId && d.brokerage_id === args.brokerageId
+    && row.subject_id === args.vendorId && row.brokerage_id === args.brokerageId
+  return backs ? { ok: true, evidenced: true, ledgerId: row.id } : notEvidenced
+}
+
 /** The facts a contact-access verdict is computed from. Separated from the
  *  reads so the rule can be unit-tested without a database. */
 export interface VendorContactAccessFacts {
@@ -125,8 +186,11 @@ export interface VendorContactAccessFacts {
   vendorStatus: string | null
   /** vendors.access_expires_at — the whole-vendor time box. */
   vendorAccessExpiresAt: string | null
-  /** vendors.access_level — door 2. */
+  /** vendors.access_level — door 2's CLAIM. A column any tenant seat can write (R2E-01), so it never opens door 2 alone. */
   vendorAccessLevel: string | null
+  /** TRUE only when the gated writer's executed record backs the paid level for this vendor in this tenant
+   *  (readPaidContactAccessEvidence). Absent or false = not evidenced = door 2 stays shut (fail closed). */
+  paidAccessEvidenced?: boolean
   /** vendors.brokerage_id and the CONTACT's brokerage_id. Door 2 is bench-wide
    *  WITHIN one tenant and must never reach across tenants. */
   vendorBrokerageId: string | null
@@ -202,14 +266,24 @@ export function vendorContactAccessVerdict(
   })
 
   // DOOR 2 — PAID bench-wide access, strictly within the vendor's own tenant.
-  // A null brokerage on either side cannot be matched, so it cannot open.
-  const paidDoorOpen =
+  // A null brokerage on either side cannot be matched, so it cannot open. The
+  // column is only the CLAIM: the door opens on the gated writer's record
+  // (paidAccessEvidenced), never on a value the vendor could have written.
+  const paidLevelClaimed =
     facts.vendorAccessLevel === PAID_CONTACT_ACCESS_LEVEL &&
     !!facts.vendorBrokerageId &&
     !!facts.contactBrokerageId &&
     facts.vendorBrokerageId === facts.contactBrokerageId
+  const paidDoorOpen = paidLevelClaimed && facts.paidAccessEvidenced === true
 
-  if (activeAssignments.length === 0 && !paidDoorOpen) return denyAccess("no_door")
+  if (activeAssignments.length === 0 && !paidDoorOpen) {
+    return denyAccess(
+      "no_door",
+      paidLevelClaimed
+        ? "You are not assigned to this contact, and the bench-wide access on your account has no recorded grant from the brokerage."
+        : undefined,
+    )
+  }
 
   const required = facts.requiredScopes
   if (!required || required.length === 0) {
@@ -343,6 +417,18 @@ async function readVendorContactAccessFacts(
   // there is no vendor, so there is no door. Distinct from the refused read above.
   if (!vendor) return { ...unresolved, resolved: true }
 
+  // 2b. DOOR 2's EVIDENCE (R2E-01) — asked only when the row claims the paid
+  //     level. A refused evidence read is an outage, not "no grant": unresolved.
+  let paidAccessEvidenced = false
+  if (vendor.access_level === PAID_CONTACT_ACCESS_LEVEL && vendor.brokerage_id) {
+    const evidence = await readPaidContactAccessEvidence(svc, { vendorId, brokerageId: vendor.brokerage_id as string })
+    if (!evidence.ok) {
+      console.error("[vendor/assignment-access] paid-access evidence read failed:", evidence.error)
+      return unresolved
+    }
+    paidAccessEvidenced = evidence.evidenced
+  }
+
   // 3. The CONTACT's tenant. Door 2 is bench-wide WITHIN one brokerage and must
   //    never reach across tenants (CLAUDE.md §4), so this comparison is the
   //    tenant boundary on the paid lane and nothing else is.
@@ -376,6 +462,7 @@ async function readVendorContactAccessFacts(
     vendorStatus: (vendor.status as string) ?? null,
     vendorAccessExpiresAt: (vendor.access_expires_at as string) ?? null,
     vendorAccessLevel: (vendor.access_level as string) ?? null,
+    paidAccessEvidenced,
     vendorBrokerageId: (vendor.brokerage_id as string) ?? null,
     contactBrokerageId: (contact?.brokerage_id as string) ?? null,
     assignments: (rows ?? []).map((r: any) => ({

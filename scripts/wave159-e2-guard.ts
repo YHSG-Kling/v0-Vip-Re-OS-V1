@@ -715,7 +715,12 @@ async function main() {
     // 159I merge (fixture only): the ladder also HOLDS every real send until the platform's readiness checklist passes (approved
     // opt-in wording, privacy notice, postal address, sender, deployment, signing key — lib/platform/platform-marketing-loop.ts;
     // wave159-i-guard proves the hold). This guard proves the FOOTER, so it hands the sweep a ready verdict, as it hands it the arbiter.
-    const ladderDeps = { arbitrate: async () => ({ action: "send_now", waitHours: null, decision: null, skippedReason: "the 159E2 guard releases every touch" }), notifyStaff: async () => 0, readiness: { ready: true, checks: [], summary: "Ready to send." } }
+    // 159I P0 (fixture only): the sweep now REFUSES to run without a verified platform initiator, and the follow-up cron hands it the
+    // registered automation key only after verifyCronAuth (wave159-i-guard proves the refusal, the registry and the route). This
+    // guard stands where that cron stands, so it hands the sweep the same initiator, read from the registry rather than spelled here.
+    const LOOP = await load("lib/platform/platform-marketing-loop.ts")
+    const initiator = { kind: "platform_automation", key: LOOP.PLATFORM_FOLLOWUP_AUTOMATION_KEY, verifiedBy: "cron_secret" }
+    const ladderDeps = { arbitrate: async () => ({ action: "send_now", waitHours: null, decision: null, skippedReason: "the 159E2 guard releases every touch" }), notifyStaff: async () => 0, readiness: { ready: true, checks: [], summary: "Ready to send." }, initiator }
     const runSweep = (mem: MemClient) => sweep ? drive(() => sweep(mem, ladderDeps)) : Promise.resolve({ r: undefined as Row | undefined, threw: "runProspectFollowupSweep absent" })
     {
       const { mem, T } = platformWorld()

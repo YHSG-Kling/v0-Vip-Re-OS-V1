@@ -460,7 +460,7 @@ async function notifyVendorOfIssuedCharge(
       .from("vendors").select("name, email").eq("id", p.vendorId).maybeSingle()
     if (!vendorRow?.email) return
     const { dispatchEmail } = await import("@/lib/providers/dispatch")
-    const { DEFAULT_PRODUCT_BRAND } = await import("@/lib/platform/product-brand")
+    const { PLATFORM_CONTROLLER_NAME } = await import("@/lib/kernel/compliance/consent-component") // 159I OC-27: the company sends
     const esc = (s: string) => s.replace(/</g, "&lt;")
     const fromEmail = process.env.SENDGRID_FROM_EMAIL ?? "noreply@vip-re.com"
     await dispatchEmail({
@@ -468,7 +468,7 @@ async function notifyVendorOfIssuedCharge(
       userId: p.userId,
       systemSource: "vendor_charge",
       channelPurpose: "transactional",
-      from: `${DEFAULT_PRODUCT_BRAND.name} <${fromEmail}>`,
+      from: `${PLATFORM_CONTROLLER_NAME} <${fromEmail}>`,
       to: vendorRow.email,
       subject: `Invoice ${p.invoiceNumber} from your brokerage partner — $${p.total.toFixed(2)}`,
       html: `<!DOCTYPE html><html><body style="font-family:system-ui,sans-serif;background:#f9fafb;padding:32px 0">
@@ -1593,7 +1593,7 @@ export async function createAndSendVendorClientInvoice(
     } else {
       try {
         const { dispatchEmail } = await import("@/lib/providers/dispatch")
-        const { DEFAULT_PRODUCT_BRAND } = await import("@/lib/platform/product-brand")
+        const { PLATFORM_CONTROLLER_NAME } = await import("@/lib/kernel/compliance/consent-component") // 159I OC-27: the company sends
         const { data: vendorRow } = await svc
           .from("vendors").select("name").eq("id", actor.vendorId).maybeSingle()
         const vendorName = vendorRow?.name ?? "Your service provider"
@@ -1613,7 +1613,7 @@ export async function createAndSendVendorClientInvoice(
           contactId: contact.id,
           systemSource: "vendor_client_invoice",
           channelPurpose: "transactional",
-          from: `${DEFAULT_PRODUCT_BRAND.name} <${fromEmail}>`,
+          from: `${PLATFORM_CONTROLLER_NAME} <${fromEmail}>`,
           to: contact.email,
           subject: `Invoice ${invoiceNumber} from ${vendorName} — $${totalAmount.toFixed(2)}`,
           html: `<!DOCTYPE html><html><body style="font-family:system-ui,sans-serif;background:#f9fafb;padding:32px 0">

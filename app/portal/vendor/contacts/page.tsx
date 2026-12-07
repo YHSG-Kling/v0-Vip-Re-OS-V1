@@ -65,6 +65,7 @@ export default async function VendorContactsPage() {
           You can only see contacts the brokerage has explicitly assigned to you.
           {r.rows.length === 0 && " No assignments yet — your dashboard will populate as deals come in."}
         </p>
+        {r.notice && <p className="text-sm text-amber-700 mt-2">{r.notice}</p>}
       </div>
 
       {r.rows.length === 0 ? (

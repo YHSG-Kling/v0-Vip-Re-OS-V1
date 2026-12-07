@@ -375,9 +375,14 @@ export function packetOnlySchema(root: string): PacketSchema {
   return { all, boundary, staged, notLive, applied, snap, createdColumns, createdTables, packetCols, packetNames, createdIn }
 }
 
+/** A packet section's heading: `## Packet <ordinal> — …`, or, for a lane that appends at the end without an ordinal (lane 159B2,
+ *  so two lanes writing the same document never renumber each other), `## Packet — m<NNNN>: …` (integrator, def84159d). */
+export const PACKET_SECTION = /^## Packet (?:\d+|— m\d+)/
+export const packetSections = (doc: string) => doc.split(/^(?=## )/m).filter((b) => PACKET_SECTION.test(b))
+
 /** The register, read from each `## Packet` section of the packets document (a register anywhere else is not read). */
 export function packetRegister(root: string): { blocks: string[]; rows: RegisterRow[]; malformed: string[] } {
-  const blocks = (readAt(root, PACKETS_DOC) ?? "").split(/^(?=## )/m).filter((b) => /^## Packet \d+/.test(b))
+  const blocks = packetSections(readAt(root, PACKETS_DOC) ?? "")
   const parsed = blocks.map(registerOf)
   return { blocks, rows: parsed.flatMap((r) => r.rows), malformed: parsed.flatMap((r) => r.malformed) }
 }

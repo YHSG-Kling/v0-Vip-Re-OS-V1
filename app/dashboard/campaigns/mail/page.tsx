@@ -6,7 +6,7 @@ import { MailDashboard } from "./mail-dashboard"
 export const dynamic = "force-dynamic"
 
 export const metadata = {
-  title: "Direct Mail | VIP Agents AI",
+  title: "Direct Mail", // the root layout appends the configured product name
   description: "Manage direct mail campaigns, recipients, tracking, and responses",
 }
 

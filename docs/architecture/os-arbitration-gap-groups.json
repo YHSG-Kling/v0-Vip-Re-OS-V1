@@ -1,16 +1,16 @@
 {
  "generator": "scripts/os-coverage-ledger.ts --write (wave 155, lane 155B1) — GENERATED, do not edit; per-row ledger: coverage/os-arbitration-coverage.json (on demand)",
  "states": {
-  "working": 3011,
+  "working": 3012,
   "owner-held": 63,
   "missing": 59,
-  "partial": 2
+  "partial": 1
  },
  "classification": {
   "OWNER_HELD": 63,
   "DECLARATIVE_READ_ONLY": 54,
   "SIMULATED_ONLY": 4,
-  "EXECUTABLE_GAP": 2,
+  "EXECUTABLE_GAP": 1,
   "UNKNOWN": 1
  },
  "classificationByDomain": {
@@ -22,8 +22,7 @@
   "customer-facing": {
    "SIMULATED_ONLY": 1,
    "OWNER_HELD": 8,
-   "DECLARATIVE_READ_ONLY": 6,
-   "EXECUTABLE_GAP": 1
+   "DECLARATIVE_READ_ONLY": 6
   },
   "recovery": {
    "UNKNOWN": 1,
@@ -52,34 +51,9 @@
   }
  },
  "executableGapRisk": {
-  "P0": 1,
   "P1": 1
  },
  "groups": [
-  {
-   "id": "G10-public-no-decision",
-   "rows": 1,
-   "title": "public / internal endpoints with no session and no decision on the path (tracking beacons, embeds, intake uploads)",
-   "risk": {
-    "P0": 1
-   },
-   "domains": {
-    "customer-facing": 1
-   },
-   "missing": {
-    "decision": 1
-   },
-   "leverage": [
-    "lib/widget/resolve-widget-tenant.ts:67 resolveWidgetTenant",
-    "lib/usage/check-cap.ts:49 checkUsageCap"
-   ],
-   "fix": "resolve the tenant fail-closed from the tenant's own opt-in (resolveWidgetTenant pattern) and cap spend (checkUsageCap) before the write; a rate limit alone is not a decision",
-   "proof": "INJECT-001 canary: a body-supplied tenant is ignored and an un-opted-in slug writes nothing; red where the route trusts the body",
-   "split": "one lane (≤ 25 rows)",
-   "sample": [
-    "provider_egress:dispatchPlatformEmail"
-   ]
-  },
   {
    "id": "G12-session-write-unledgered-P1",
    "rows": 1,
