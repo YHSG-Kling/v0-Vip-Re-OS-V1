@@ -61,7 +61,7 @@ async function authorize(svc: Svc, caller: Caller, offerId: string): Promise<{ o
   } else {
     // Wave 159 lane A2: a roster seat is not tenant-wide reach. The office-aware oversight rule (one rule for every deal
     // record): a broker acts on offers of the offices they oversee, a team lead on their team's, the owner tenant-wide.
-    const reach = await assertOverseesAgentWork(svc, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType }, { agentId: loaded.chain.root.agent_id ?? null }, "offer")
+    const reach = await assertOverseesAgentWork(svc, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType }, { agentId: loaded.chain.root.agent_id ?? null }, "offer", { act: "deal" }) // 159F2 R2A-06: send, counter-back, reply and respond are party acts — compliance reviews, never acts
     if (!reach.ok) return { ok: false, error: reach.error }
   }
   return { ok: true, chain: loaded.chain }

@@ -162,7 +162,7 @@ export async function submitOfferToCompliance(
     if (!onMine) return { success: false, error: "This offer is not assigned to you — a coordinator works only the records assigned to them." }
   } else if (caller.ok) {
     const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
-    const reach = await assertOverseesAgentWork(supabase, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType }, { agentId: (offer.agent_id as string | null) ?? null }, "offer")
+    const reach = await assertOverseesAgentWork(supabase, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType }, { agentId: (offer.agent_id as string | null) ?? null }, "offer", { act: "deal" }) // 159F2 R2A-06: submitting opens the deal — a party act
     if (!reach.ok) return { success: false, error: reach.error }
   }
 

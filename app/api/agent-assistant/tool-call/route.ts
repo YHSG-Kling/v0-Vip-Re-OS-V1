@@ -3343,7 +3343,7 @@ function secretMatches(expected: string, provided: string): boolean {
  * A buyer/seller (a CRM contact) cannot stage or send offers, BBAs, or listing
  * agreements themselves — only the agent assigned to that contact can, or a seat
  * that OVERSEES that agent's work (their team lead, their office's broker, the
- * tenant owner, the compliance officer).
+ * tenant owner — never the compliance officer, who reviews these forms: lane 159F2, act "deal").
  *
  * WAVE 159 (lane 159A3): this admitted `isAdminOrBroker(user_type)` — the roster
  * as a list of seat NAMES, not a reach — so a team lead staged forms for another
@@ -3387,6 +3387,9 @@ async function requireContactOwnership(
     { userId: session.user_id, brokerageId: session.brokerage_id, userType: String(actingUser.user_type) },
     { agentId: contact.agent_id },
     "contact",
+    // WAVE 159 (lane 159F2 — R2A-06, owner OC-4): staging or sending an offer, a buyer's agreement or a listing agreement for
+    // signature is a party act — the compliance officer reviews these forms but does not stage or send them (act "deal").
+    { act: "deal" },
   )
   if (reach.ok) return { ok: true }
 

@@ -56,7 +56,23 @@ const OFFICE_ADMIN_USER_TYPES: ReadonlySet<string> = new Set([...TENANT_ADMIN_US
 
 /** `unreadable` marks a refusal because a READ failed (fail closed) — distinct from "out of reach", so a caller that has another
  *  way to admit (the deal desk's own-deal step) never takes a blind read as a plain "no". */
-type AgentWorkOversight = { ok: true; basis: string } | { ok: false; error: string; unreadable?: true; ownerOutsideTenant?: true }
+type AgentWorkOversight =
+  | { ok: true; basis: string; complianceReview?: true }
+  | { ok: false; error: string; unreadable?: true; ownerOutsideTenant?: true; complianceReview?: true }
+
+/**
+ * WAVE 159 (lane 159F2 — R2A-06, owner OC-4: "compliance needs to also have write capabilities to fix" and "compliance officers
+ * should be able to approve and send the campaigns" — never a deal act). WHAT the door does with the work, so the ONE rule splits
+ * the compliance officer's tenant-wide basis into its read half and its write half:
+ *   · "review" (the default — every existing caller's behaviour, unchanged): a read, a review, a compliance correction or a
+ *     campaign approval / send. The compliance officer is admitted tenant-wide and the answer says so (`complianceReview: true`),
+ *     so a door that writes can route the officer to withComplianceWrite instead of its ordinary path.
+ *   · "deal": the door ACTS on the agent's work as a party to it — accept, counter or reject an offer; record or send a contract,
+ *     an amendment or a signature; move a listing through its lifecycle; submit an offer. The compliance basis REFUSES
+ *     (`complianceReview: true` on the refusal), in words naming who can. Every other seat is judged exactly as under "review".
+ * Mirrors lib/auth/contact-access.ts assertCanActOnContact, whose `basis: "compliance_review"` the contact edit door refuses.
+ */
+export type AgentWorkAct = "review" | "deal"
 
 /** WHOSE work: the owner's users.id (the original form — an appointment's agent_user_id) or `{ agentId }`, the owner's agents.id. */
 export type AgentWorkOwner = string | null | undefined | { agentId: string | null | undefined }
@@ -82,6 +98,7 @@ export async function assertOverseesAgentWork(
   viewer: { userId: string; brokerageId: string; userType: string | null | undefined },
   owner: AgentWorkOwner,
   what = "record",
+  opts?: { act?: AgentWorkAct },
 ): Promise<AgentWorkOversight> {
   if (!viewer.userId || !viewer.brokerageId) return { ok: false, error: "Your seat could not be confirmed." }
   const blind = (error: string): AgentWorkOversight => ({ ok: false, error, unreadable: true })
@@ -148,8 +165,12 @@ export async function assertOverseesAgentWork(
     return { ok: false, error: `This ${what} belongs to an office outside your assignment. The tenant owner can extend your oversight in Settings → Offices.` }
   }
 
-  // The compliance officer: tenant-wide oversight, as on the contact gate.
-  return { ok: true, basis: "compliance officer — tenant-wide oversight" }
+  // The compliance officer: tenant-wide oversight, as on the contact gate — read, review and the compliance correction. A deal
+  // act is never theirs (OC-4, R2A-06): refused in words, before the door reads or writes anything further.
+  if (opts?.act === "deal") {
+    return { ok: false, complianceReview: true, error: `A compliance officer reviews this ${what} and corrects its compliance record, but does not act on it as a party — the ${what}'s agent, their team lead or the office's broker does.` }
+  }
+  return { ok: true, basis: "compliance officer — tenant-wide oversight", complianceReview: true }
 }
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -349,8 +370,9 @@ export async function assertWorksAgentRecord(
   viewer: { userId: string; brokerageId: string; userType: string | null | undefined },
   record: { kind: AssignedRecordKind; id: string; agentId: string | null | undefined },
   what: string = record.kind,
+  opts?: { act?: AgentWorkAct },
 ): Promise<{ ok: true; basis: string } | { ok: false; error: string; unreadable?: true }> {
-  const owner = await assertOverseesAgentWork(svc, viewer, { agentId: record.agentId ?? null }, what)
+  const owner = await assertOverseesAgentWork(svc, viewer, { agentId: record.agentId ?? null }, what, opts)
   if (owner.ok) return { ok: true, basis: owner.basis }
   if (owner.unreadable || !assignedSeatOf(viewer.userType)) return { ok: false, error: owner.error, ...(owner.unreadable ? { unreadable: true as const } : {}) }
   return assertAssignedWork(svc, viewer, { kind: record.kind, id: record.id })
@@ -901,6 +923,16 @@ export async function withComplianceWrite<T>(
     // refused — settled failed, never executed. No idempotency key: every refused attempt is its own row, and a refusal never
     // occupies the success key. The refusal stands whether or not the row could be written.
     if (correction && viewer.userId && viewer.brokerageId) {
+      // WAVE 159 (lane 159F2): the audit row's own loss is never silent. It is written only when the claim is settled; a claim the
+      // ledger REFUSED (the replay hook, read by kind) or could not record at all (an unledgered degrade — no settle) leaves no row,
+      // and that loss is logged ONCE where an operator sees it. The caller's refusal is the same either way.
+      let audited = false
+      let lossLogged = false
+      const auditLost = (why: string): void => {
+        if (lossLogged) return
+        lossLogged = true
+        console.error(`[compliance-write] a REFUSED ${req.act} on ${req.record.table}:${req.record.id} by ${viewer.userId} left NO audit row — ${why}. The refusal (${auth.code}) stands; nothing was changed.`)
+      }
       const { withActionLedger } = await import("@/lib/kernel/action-ledger")
       await withActionLedger<ComplianceRefused>(
         {
@@ -912,9 +944,16 @@ export async function withComplianceWrite<T>(
           detail: { compliance_act: req.act, policy: COMPLIANCE_ACT_POLICY[req.act as ComplianceWriteAct], target: req.target.kind, fields: req.fields ?? [], refused: auth.code, ...(req.detail ?? {}) },
         },
         async () => auth,
-        { settle: (r) => ({ status: "failed", outcome: r.code, error: r.error }), replay: () => auth },
+        {
+          settle: (r) => { audited = true; return { status: "failed", outcome: r.code, error: r.error } },
+          replay: (claim) => {
+            auditLost(claim.kind === "refused" ? `the action ledger refused the row: ${claim.error}` : `the action ledger answered "${claim.kind}" instead of recording it`)
+            return auth
+          },
+        },
         { client: svc },
       )
+      if (!audited) auditLost("the action ledger could not record it (the claim was not written)")
     }
     return auth
   }

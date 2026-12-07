@@ -136,6 +136,25 @@ async function requireListingStageAdvance(
   if (listingError) return { ok: false, error: `Could not read the listing's stage: ${listingError.message}` }
   if (!listing) return { ok: false, error: "Listing not found in your brokerage" }
 
+  // 3b. REACH over THIS listing (wave 159, lane 159F2 — R2E-05). The role table below says WHICH seats may move a listing's stage,
+  //     never WHOSE listing: agent A advanced agent B's listing, closed B's stage history, ran the stage automations on the
+  //     service client and — at LISTING_CANCELLED — withdrew B's seller's presell; an office broker did it across offices. The ONE
+  //     listing reach decides (lib/auth/agent-work-oversight.ts assertWorksAgentRecord — the listing's agent, their team lead, an
+  //     office broker of its office, the tenant owner, a coordinator on an assigned deal), as a DEAL act: the compliance
+  //     officer's review basis does not move a listing. Asked BEFORE any write. A refused read refuses (fail closed).
+  {
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { assertWorksAgentRecord } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertWorksAgentRecord(
+      createServiceClient(),
+      { userId: actor.id, brokerageId: profile.brokerage_id as string, userType: rawUserType },
+      { kind: "listing", id: listingId, agentId: (listing.agent_id as string | null) ?? null },
+      "listing",
+      { act: "deal" },
+    )
+    if (!reach.ok) return { ok: false, error: reach.error }
+  }
+
   const fromStage = ((listing.lifecycle_stage as string | null)?.trim() || null) as ListingStage | null
   if (!fromStage) {
     // listings.lifecycle_stage is NOT NULL with DEFAULT 'LEAD' live, so an empty
@@ -547,6 +566,42 @@ export async function advanceListingStageService(
   const now = new Date().toISOString()
   const completedBy = await resolveHistoryActorUserId(supabase, agentId, gate.actorUserId, gate.brokerageId)
 
+  // ── THE RULING'S GATE (owner 2026-09-05) ────────────────────────────────────
+  // Only a GATED target stage pays for a read; isGatedStage is derived from the map
+  // itself, so an ungated advance costs exactly what it did before. `gate.brokerageId`
+  // here is the one this service already authorized against — the tenant is not
+  // re-derived from anything a caller supplied (§4).
+  const statusGate = await resolveListingStatusGate(supabase, toStage, listingId, gate.brokerageId)
+
+  // THE STAGE WRITE FIRST, COUNTED (wave 159, lane 159F2 — R2E-05; CLAUDE.md §3 "a write that matches NOTHING also resolves").
+  // It ran LAST and uncounted: a row-security refusal or a listing that moved on matched zero rows, resolved with no error, and the
+  // advance reported success after closing the listing's open history row and inserting a new one for a stage it never entered.
+  // It is now a compare-and-set on the stage the gate read (a concurrent advance loses, never doubles), pinned to the tenant,
+  // and exactly one row must move before any history is written or any automation runs.
+  const { data: movedRows, error: stageError } = await supabase
+    .from("listings")
+    .update({
+      lifecycle_stage:   toStage,
+      stage_entered_at:  now,
+      // Keep the coarse listings.status in lockstep with the stage machine —
+      // the same rule lib/kernel/lifecycle.ts applies on its path, from the
+      // same shared map, so the two writers cannot disagree about whether a
+      // listing is publicly live. `statusGate` is resolved above, and only when
+      // the target stage is gated.
+      ...(statusForStage(toStage, statusGate) ? { status: statusForStage(toStage, statusGate) } : {}),
+      updated_at:        now,
+    })
+    .eq("id", listingId)
+    .eq("brokerage_id", gate.brokerageId)
+    .eq("lifecycle_stage", gate.fromStage as string)
+    .select("id")
+  if (stageError) {
+    return { success: false, error: `Could not advance the listing's stage: ${stageError.message}` }
+  }
+  if (((movedRows ?? []) as unknown[]).length !== 1) {
+    return { success: false, error: "The listing's stage did not change — it was moved by someone else since you opened it, or you no longer have access to change it. Reload and try again." }
+  }
+
   // Close the currently-open history row. Every write below is error-checked:
   // an unchecked write is how a stage advance reports success while the audit
   // trail it claims to keep was refused. Live proof that this mattered:
@@ -562,9 +617,10 @@ export async function advanceListingStageService(
     .eq("listing_id", listingId)
     .eq("brokerage_id", gate.brokerageId)
     .is("exited_at", null)
-  if (closeError) {
-    return { success: false, error: `Could not close the previous stage record: ${closeError.message}` }
-  }
+  // The stage has already moved (counted above), so a history write that fails is reported beside the success — never dropped,
+  // never turned into a "failed" advance whose automations then do not run for a stage the listing IS in.
+  const historyWarnings: string[] = []
+  if (closeError) historyWarnings.push(`The previous stage record could not be closed: ${closeError.message}`)
 
   // listing_stage_history is a separate table — its own entered_at/exited_at
   // columns are NOT the listings.* columns being deprecated; keep these.
@@ -584,35 +640,10 @@ export async function advanceListingStageService(
     readiness_failed: gate.readinessFailed,
     notes,
   })
-  if (historyError) {
-    return { success: false, error: `Could not record the stage change: ${historyError.message}` }
-  }
-
-  // ── THE RULING'S GATE (owner 2026-09-05) ────────────────────────────────────
-  // Only a GATED target stage pays for a read; isGatedStage is derived from the map
-  // itself, so an ungated advance costs exactly what it did before. `gate.brokerageId`
-  // here is the one this service already authorized against — the tenant is not
-  // re-derived from anything a caller supplied (§4).
-  const statusGate = await resolveListingStatusGate(supabase, toStage, listingId, gate.brokerageId)
-
-  const { error: stageError } = await supabase
-    .from("listings")
-    .update({
-      lifecycle_stage:   toStage,
-      stage_entered_at:  now,
-      // Keep the coarse listings.status in lockstep with the stage machine —
-      // the same rule lib/kernel/lifecycle.ts applies on its path, from the
-      // same shared map, so the two writers cannot disagree about whether a
-      // listing is publicly live. `statusGate` is resolved above, and only when
-      // the target stage is gated.
-      ...(statusForStage(toStage, statusGate) ? { status: statusForStage(toStage, statusGate) } : {}),
-      updated_at:        now,
-    })
-    .eq("id", listingId)
-    .eq("brokerage_id", gate.brokerageId)
-  if (stageError) {
-    return { success: false, error: `Could not advance the listing's stage: ${stageError.message}` }
-  }
+  if (historyError) historyWarnings.push(`The stage change could not be recorded in the listing's history: ${historyError.message}`)
+  if (historyWarnings.length) console.error(`[advanceListingStageService] listing ${listingId} moved to ${toStage}; ${historyWarnings.join(" ")}`)
+  // TOMBSTONE (wave 159, lane 159F2): the uncounted listings stage UPDATE that stood here MOVED above, ahead of the history
+  // writes, as the counted compare-and-set ("THE STAGE WRITE FIRST, COUNTED").
 
   // Stage automations run at the ACTION layer keyed on the CANONICAL stages
   // (app/actions/listing-lifecycle.ts::fireStageAutomations). The old triggerStageActions switch +
@@ -796,7 +827,7 @@ export async function advanceListingStageService(
 
   revalidatePath(`/listings/${listingId}`)
 
-  return { success: true, stage: toStage, fromStage: gate.fromStage }
+  return { success: true, stage: toStage, fromStage: gate.fromStage, ...(historyWarnings.length ? { warning: historyWarnings.join(" ") } : {}) }
 }
 
 // TOMBSTONE (lane 86F, orphan doctrine §1.1) — `scheduleClosingGift(listingId)`

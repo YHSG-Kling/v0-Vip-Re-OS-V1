@@ -120,6 +120,7 @@ interface ListingActionDenied {
 async function authorizeListingAction(
   supabase: Awaited<ReturnType<typeof createClient>>,
   listingId: string,
+  opts?: { complianceMarketingApproval?: true },
 ): Promise<ListingActionScope | ListingActionDenied> {
   const auth = await requireAuth(supabase)
   if (!auth.ok) return { ok: false, error: "unauthenticated" }
@@ -137,7 +138,25 @@ async function authorizeListingAction(
   if (!listing) return { ok: false, error: "listing_not_found" }
   if (listing.brokerage_id !== auth.brokerageId) return { ok: false, error: "listing_not_in_your_brokerage" }
 
-  return { ok: true, userId: auth.userId, brokerageId: auth.brokerageId, userType: String(auth.userType ?? ""), listingAgentId: (listing as { agent_id?: string | null }).agent_id ?? null }
+  const userType = String(auth.userType ?? "")
+  const listingAgentId = (listing as { agent_id?: string | null }).agent_id ?? null
+  // WAVE 159 (lane 159F2 — R2A-05): the tenant is not the reach. 19 of the 23 doors below stopped at the tenant check, so any seat
+  // of the tenant (an agent on a colleague's listing, an office broker on another office's, a vendor or contact seat) cancelled,
+  // expired, marked under contract or recorded signed another agent's listing. The ONE listing reach now decides — the same rule
+  // app/actions/listings.ts requireListingReach asks: the listing's agent, their team lead, an office broker of its office, the
+  // tenant owner, or a coordinator on a deal ASSIGNED to them (lib/auth/agent-work-oversight.ts assertWorksAgentRecord). These are
+  // DEAL acts (act "deal"): the compliance officer's tenant-wide basis does not move a listing, except the two marketing approvals
+  // that route the officer through the one recorded compliance write (complianceMarketingApproval — it places the officer in their
+  // grant there). Asked on the service client after the session, before any write. A refused read refuses (fail closed).
+  if (opts?.complianceMarketingApproval && (await isComplianceSeat(userType))) {
+    return { ok: true, userId: auth.userId, brokerageId: auth.brokerageId, userType, listingAgentId }
+  }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { assertWorksAgentRecord } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertWorksAgentRecord(createServiceClient(), { userId: auth.userId, brokerageId: auth.brokerageId, userType }, { kind: "listing", id: listingId, agentId: listingAgentId }, "listing", { act: "deal" })
+  if (!reach.ok) return { ok: false, error: reach.error }
+
+  return { ok: true, userId: auth.userId, brokerageId: auth.brokerageId, userType, listingAgentId }
 }
 
 /**
@@ -1322,7 +1341,9 @@ export async function markAgreementSigned(params: {
   }
 
   // ── 7. transitionLifecycle + processKernelEvent ───────────────────────────
-  await transitionLifecycle({
+  // WAVE 159 (lane 159F2 — R2A-05): the stage write is counted now (lib/kernel/lifecycle.ts); its answer is READ here, so a stage
+  // that did not move is reported beside the saved agreement rather than dropped.
+  const signedStage = await transitionLifecycle({
     brokerageId,
     entityType:  "listing_stage_machine",
     entityId:    listingId,
@@ -1343,7 +1364,7 @@ export async function markAgreementSigned(params: {
     },
   })
 
-  await processKernelEvent({
+  if (signedStage.success) await processKernelEvent({
     event:            KernelEvent.LISTING_AGREEMENT_SIGNED,
     brokerageId,
   entityType:       "listing_stage_machine",
@@ -1368,7 +1389,8 @@ export async function markAgreementSigned(params: {
   // The agreement itself saved. If the ledger entry did not, the caller is told so
   // explicitly rather than being handed an unqualified success — a concession the
   // money engine never sees is money the seller is charged anyway.
-  const warnings = [adjustmentWarning, plannedDateWarning, termsWarning].filter((w): w is string => !!w)
+  const stageWarning: string | null = signedStage.success ? null : `The agreement was saved, but the listing's stage did not move to Agreement Signed: ${signedStage.error ?? "the stage change was refused"}`
+  const warnings = [adjustmentWarning, plannedDateWarning, termsWarning, stageWarning].filter((w): w is string => !!w)
   return { success: true, agreementId: agreement.id, ...(warnings.length ? { warning: warnings.join(" ") } : {}) }
 }
 
@@ -1688,7 +1710,7 @@ export async function approveMedia(params: {
   // TENANT GATE — identity from the SESSION, and the listing must belong to it.
   // The userId / brokerageId params are ignored in favour of these; a caller
   // cannot write into another brokerage's ledger by passing its id.
-  const scope = await authorizeListingAction(supabase, listingId)
+  const scope = await authorizeListingAction(supabase, listingId, { complianceMarketingApproval: true })
   if (!scope.ok) return { success: false, error: scope.error }
   const { userId, brokerageId } = scope
   const role = scope.userType
@@ -2051,7 +2073,7 @@ export async function approveOpenHouseMarketing(params: {
   // TENANT GATE — identity from the SESSION, and the listing must belong to it.
   // The userId / brokerageId params are ignored in favour of these; a caller
   // cannot write into another brokerage's ledger by passing its id.
-  const scope = await authorizeListingAction(supabase, listingId)
+  const scope = await authorizeListingAction(supabase, listingId, { complianceMarketingApproval: true })
   if (!scope.ok) return { success: false, error: scope.error }
   const { userId, brokerageId } = scope
   const role = scope.userType
