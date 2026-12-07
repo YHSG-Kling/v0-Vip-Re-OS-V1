@@ -21,11 +21,15 @@
 // Gated to the tenancy principal (broker/admin; solo agent on solo tier; team
 // lead on team tier) or a brokerage manager role — a regular agent can never
 // take another agent's contact. Audited in lifecycle_events; counters honest.
+//
+// contactHelperAssignmentAction (below, wave 159 OC-5) — the contact's transaction
+// coordinator / inside-sales seat: the ONE writer of contacts.tc_user_id and
+// contacts.isa_user_id (its own gate: the contact's agent or an admin in reach).
 
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
-import { assertOverseesAgentWork } from "@/lib/auth/agent-work-oversight"
+import { assertOverseesAgentWork, assertAgentOwnsContact, assignedSeatOf } from "@/lib/auth/agent-work-oversight"
 import { ACTIVE_DEAL_STATUSES, CLOSED_TASK_STATUSES } from "@/lib/agents/agent-deactivation"
 import { revalidatePath } from "next/cache"
 
@@ -400,4 +404,156 @@ export async function reassignContactAction(input: {
   }
   result.ok = true
   return result
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// WHO HELPS ON THIS CONTACT — the transaction coordinator (contacts.tc_user_id) and the inside-sales seat (contacts.isa_user_id).
+// WAVE 159 RESUME (lane 159A0, owner ruling OC-5; integrator — CLAUDE.md §1 rule 2, BUILD the missing half): contacts.tc_user_id
+// had five readers and NO writer — lib/auth/agent-work-oversight.ts resolveAssignedWork, lib/kernel/approval-authority.ts,
+// lib/kernel/compliance/representation-gate.ts, lib/kernel/notification-engine.ts, app/actions/compliance/representation-review.ts
+// — so "a coordinator reaches the contacts ASSIGNED to it" could never become true for a contact. This is the ONE assignment door,
+// beside the agent assignment it extends (reassignContactAction above).
+//   · WHO MAY: the contact's own agent (assertAgentOwnsContact — keyed on the session's users.id), or a brokerage admin whose reach
+//     covers the contact's agent (assertOverseesAgentWork: the owner of record tenant-wide, an office broker for their offices, a
+//     team lead for their teams). Never a coordinator or ISA (they work what they are given; they do not hand it out), never the
+//     compliance officer (reads every contact, changes none), never a tenant from the request: the SESSION's.
+//   · WHOM: a seat of the SAME brokerage — a users.id, never an agents.id (the two are disjoint) — whose seat is a coordinator
+//     (tc_user_id) or a human ISA (isa_user_id), by the one spelling (agent-work-oversight.ts assignedSeatOf).
+//   · HOW: one counted update (a zero-row update is a refusal, said), under withActionLedger (who, why, which rule admitted them,
+//     from → to). The ISA column is OWNER SQL m1350: until it is applied PostgREST refuses the whole write (PGRST204) and this door
+//     says so in words; the read reports `isaRecorded: false` so the picker never shows an inert ISA choice.
+// Omit `set` to READ the current helpers and the choices (the same gate); give `set` to assign (a users.id) or clear (null).
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+export interface ContactHelperChoice {
+  userId: string
+  name: string
+}
+
+export interface ContactHelpersResult {
+  ok: boolean
+  error?: string
+  /** users.id of the assigned coordinator / ISA (null = nobody). */
+  coordinatorUserId: string | null
+  isaUserId: string | null
+  /** false until OWNER SQL m1350 adds contacts.isa_user_id — the ISA choice is not offered while it is false. */
+  isaRecorded: boolean
+  coordinators: ContactHelperChoice[]
+  isas: ContactHelperChoice[]
+  /** set only: whether the row changed (false = it already said that). */
+  changed?: boolean
+}
+
+const ISA_NOT_RECORDED = "ISA assignment is not recorded yet in this workspace — owner action pending."
+/** PostgREST's "no such column" (a write: PGRST204, the whole row refused) / Postgres's (a read: 42703). */
+const isAbsentColumn = (e: { code?: string | null } | null | undefined) => !!e && (e.code === "PGRST204" || e.code === "42703")
+
+export async function contactHelperAssignmentAction(input: {
+  contactId: string
+  set?: { seat: "tc" | "isa"; assigneeUserId: string | null }
+}): Promise<ContactHelpersResult> {
+  const none: ContactHelpersResult = { ok: false, coordinatorUserId: null, isaUserId: null, isaRecorded: false, coordinators: [], isas: [] }
+  const ctx = await getAgentContext()
+  if (!ctx.isAuthenticated || !ctx.userId || !ctx.brokerageId) return { ...none, error: "Not authenticated" }
+  const B = ctx.brokerageId
+  const actorSeat = String(ctx.userType ?? "").trim().toLowerCase()
+  if (assignedSeatOf(actorSeat)) {
+    return { ...none, error: "A coordinator or ISA works the contacts assigned to them — the contact's agent or a broker assigns them." }
+  }
+  if (actorSeat === "compliance_officer") return { ...none, error: "The compliance officer reads every contact but assigns no one to it." }
+  if (input?.set && ctx.isImpersonating && ctx.impersonationMode !== "full") return { ...none, error: "A read-only impersonation changes nothing." }
+  const contactId = typeof input?.contactId === "string" ? input.contactId.trim() : ""
+  if (!contactId) return { ...none, error: "Choose a contact." }
+
+  const svc: Svc = createServiceClient()
+  const { data: c, error: cErr } = await svc.from("contacts").select("id, agent_id, tc_user_id").eq("id", contactId).eq("brokerage_id", B).maybeSingle()
+  if (cErr) return { ...none, error: "The contact could not be read — nothing was changed." }
+  if (!c) return { ...none, error: "Contact not found in your brokerage." }
+  const contact = c as { id: string; agent_id: string | null; tc_user_id: string | null }
+
+  // WHO MAY — the contact's own agent, else a brokerage admin whose reach covers the contact's agent. Fail closed.
+  let admittedBy: string
+  const own = await assertAgentOwnsContact(svc as never, { userId: ctx.userId, brokerageId: B }, contactId)
+  if (own.ok) admittedBy = "the contact's own agent"
+  else if (own.unreadable) return { ...none, error: own.error }
+  else {
+    const reach = await assertOverseesAgentWork(svc as never, { userId: ctx.userId, brokerageId: B, userType: actorSeat }, { agentId: contact.agent_id }, "contact")
+    if (!reach.ok) return { ...none, error: reach.error }
+    admittedBy = reach.basis
+  }
+
+  // THE ISA COLUMN — one isolated read (m1350 is owner-held): absent → isaRecorded false; any other refusal refuses (fail closed).
+  const probe = await svc.from("contacts").select("isa_user_id").eq("id", contactId).eq("brokerage_id", B).maybeSingle()
+  if (probe.error && !isAbsentColumn(probe.error)) return { ...none, error: "The contact's ISA could not be read — nothing was changed." }
+  const isaRecorded = !probe.error
+  const isaUserId = isaRecorded ? ((probe.data as { isa_user_id?: string | null } | null)?.isa_user_id ?? null) : null
+
+  if (!input.set) {
+    const { data: seats, error: sErr } = await svc
+      .from("users")
+      .select("id, user_type, first_name, last_name, email")
+      .eq("brokerage_id", B)
+      .is("deleted_at", null)
+      .limit(1000)
+    if (sErr) return { ...none, error: "Your brokerage's coordinators could not be read." }
+    const rows = (seats ?? []) as Array<{ id: string; user_type: string | null; first_name: string | null; last_name: string | null; email: string | null }>
+    const choice = (u: (typeof rows)[number]): ContactHelperChoice => ({ userId: u.id, name: [u.first_name, u.last_name].filter(Boolean).join(" ").trim() || u.email || "Unnamed seat" })
+    return {
+      ok: true, coordinatorUserId: contact.tc_user_id ?? null, isaUserId, isaRecorded,
+      coordinators: rows.filter((u) => assignedSeatOf(u.user_type) === "tc").map(choice),
+      isas: isaRecorded ? rows.filter((u) => assignedSeatOf(u.user_type) === "isa").map(choice) : [],
+    }
+  }
+
+  const want = input.set.seat === "tc" || input.set.seat === "isa" ? input.set.seat : null
+  if (!want) return { ...none, error: "Choose a transaction coordinator or an inside sales (ISA) seat." }
+  const raw = input.set.assigneeUserId
+  const to = raw === null ? null : typeof raw === "string" && raw.trim() ? raw.trim() : undefined
+  if (to === undefined) return { ...none, error: "Choose a person, or clear the assignment." }
+  if (to) {
+    // A users.id of THIS brokerage whose seat is the one being assigned. An agents.id is not a users.id and is not found here.
+    const { data: u, error: uErr } = await svc.from("users").select("id, user_type").eq("id", to).eq("brokerage_id", B).is("deleted_at", null).maybeSingle()
+    if (uErr) return { ...none, error: "That person could not be read — nothing was changed." }
+    if (!u) return { ...none, error: "That person is not a seat in your brokerage." }
+    if (assignedSeatOf((u as { user_type: string | null }).user_type) !== want) {
+      return { ...none, error: want === "tc" ? "That person is not a transaction coordinator." : "That person is not an inside sales (ISA) seat." }
+    }
+  }
+  const col = want === "tc" ? "tc_user_id" : "isa_user_id"
+  const from = want === "tc" ? contact.tc_user_id ?? null : isaUserId
+  const label = want === "tc" ? "transaction coordinator" : "inside sales (ISA)"
+  const after = (changed: boolean): ContactHelpersResult => ({
+    ok: true, changed, coordinatorUserId: want === "tc" ? to : contact.tc_user_id ?? null, isaUserId: want === "isa" ? to : isaUserId,
+    isaRecorded: want === "isa" ? true : isaRecorded, coordinators: [], isas: [],
+  })
+  // Already so → nothing to write, said. (The ISA column unrecorded: the write below is attempted and its refusal relayed.)
+  if ((want === "tc" || isaRecorded) && from === to) return after(false)
+
+  const nowIso = new Date().toISOString()
+  const { withActionLedger, doorTrust } = await import("@/lib/kernel/action-ledger")
+  const done = await withActionLedger(
+    {
+      brokerageId: B, action: `contact.assignment.${want === "tc" ? "coordinator" : "isa"}`,
+      actor: { type: "user", userId: ctx.userId, agentId: ctx.agentId ?? null }, ...doorTrust("authenticated_session"),
+      subject: { type: "contact", id: contactId }, reasonCode: "HUMAN_REQUESTED", riskClass: "LOW_RISK_WRITE", systemSource: "contact_header_helpers",
+      reasonDetail: `${to ? "assigned" : "cleared"} the contact's ${label} — admitted as ${admittedBy}`,
+      approvalBasis: admittedBy, cycle: `contact_assignment:${contactId}:${col}:${nowIso}`,
+      detail: { column: col, from, to, admitted_by: admittedBy },
+    },
+    async () => {
+      const { data, error } = await svc.from("contacts").update({ [col]: to, updated_at: nowIso }).eq("id", contactId).eq("brokerage_id", B).select("id")
+      if (error) return { n: 0, error: want === "isa" && isAbsentColumn(error) ? ISA_NOT_RECORDED : `The assignment was refused: ${error.message}` }
+      return { n: Array.isArray(data) ? data.length : 0, error: null as string | null }
+    },
+    {
+      settle: (r) => r.n === 1
+        ? { status: "executed", outcome: to ? "contact_helper_assigned" : "contact_helper_cleared" }
+        : { status: "failed", outcome: r.error === ISA_NOT_RECORDED ? "isa_column_not_recorded" : "assignment_matched_nothing", error: r.error ?? "0 rows matched" },
+      replay: (claim) => ({ n: 0, error: claim.kind === "refused" ? `The assignment could not be recorded on the action ledger (${claim.error}) — nothing was changed.` : "This assignment was already made." }),
+    },
+    { client: svc as never },
+  )
+  if (done.n !== 1) return { ...none, error: done.error ?? "That contact was not found in your brokerage — nothing was changed." }
+  revalidatePath(`/crm/contacts/${contactId}`)
+  return after(true)
 }
