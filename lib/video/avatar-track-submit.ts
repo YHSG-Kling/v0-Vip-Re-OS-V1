@@ -266,6 +266,8 @@ export async function submitAvatarTrack(
       expression: presenter.expression ?? "neutral",
       submitOnly: true,
       transparentBackground: keyedWanted,
+      // Wave 159 (159V): a presentation chapter speaks under the `presentation_clips` consent, not narration's.
+      voiceUse: args.videoType === "presentation_chapter" ? "presentation_clips" : "video_narration",
     })
     if (submitted.status === "error" || !submitted.videoId) {
       return { submitted: false, reason: `D-ID submit refused: ${submitted.note ?? "no job id returned"}` }

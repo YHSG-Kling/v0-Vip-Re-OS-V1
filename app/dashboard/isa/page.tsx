@@ -44,10 +44,9 @@ import {
 } from './components/qualification-os'
 import { HandoffQueuePanel } from '@/app/dashboard/voice/isa/handoff-queue-panel'
 import { AIISAConsoleClient, type IsaLedgerHandoff } from './ai-isa-console-client'
-import { loadAiIsaWorkspace } from '@/lib/kernel'
-// COMPLETED_HANDOFFS_BOUND is not re-exported by lib/kernel/index.ts (not this
-// lane's file); the kernel module is imported directly for that one constant.
-import { COMPLETED_HANDOFFS_BOUND } from '@/lib/kernel/ai-isa'
+// Both from the defining module (wave 159, 159P): loadAiIsaWorkspace used to come through the lib/kernel/index.ts barrel,
+// and COMPLETED_HANDOFFS_BOUND, which the barrel never re-exported, was already imported from here.
+import { loadAiIsaWorkspace, COMPLETED_HANDOFFS_BOUND } from '@/lib/kernel/ai-isa'
 import type { ActorRole } from '@/lib/kernel/types'
 import { SpeedToLeadPanel } from './components/speed-to-lead-panel'
 import { ISALeadQueuePanel } from './components/isa-lead-queue-panel'

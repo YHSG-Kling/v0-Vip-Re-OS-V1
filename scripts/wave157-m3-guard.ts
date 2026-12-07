@@ -203,6 +203,12 @@ function world(): MemClient {
       { id: R_FAIL, brokerage_id: B1, agent_user_id: U_AGENT, render_status: "failed", output_url: null, thumbnail_url: null, used_did_avatar: false, used_voiceover: false, input_props: {} },
     ],
     presentation_sections: [], marketing_agent_actions: [], tasks: [], notifications: [], messages: [], email_tracking: [], agent_action_ledger: [],
+    // WAVE 159 (lane 159D) — THE CREATIVITY GATE. Since wave 159 a seller earns the full seven-part series only when at least
+    // three different, evidenced insights about THEM are on file (lib/cma/seller-upgrades.ts arbitrateSellerInsights); a seller
+    // we know nothing about gets the shorter packet (five parts, two held for their answers — scripts/wave159-d-guard.ts T36).
+    // This guard's scenario is the full series, so its sellers ANSWERED the intake. No assertion here changed.
+    seller_intakes: ([[C1, B1], [C2, B1], [C3, B2], [C4, B3], [C5, B4]] as const).map(([c, b], i) => ({ id: `51000000-0000-4000-8000-00000000035${i}`, brokerage_id: b, contact_id: c, calendar_event_id: null, listing_id: null, agent_user_id: null, status: "partial", opened_door: "agent_calendar", requests: [], deferred_at: null,
+      answers: Object.fromEntries(([["preferred_timing", "1-3_months"], ["biggest_worry", "Selling before we have found the next place"], ["home_story", "We rebuilt the back porch ourselves and the morning light fills the kitchen"]] as const).map(([k, v]) => [k, { value: v, said_by: "seller", said_by_user_id: null, door: "agent_calendar", at: iso(-24) }])) })),
     // Two tenants hold a CMA for the SAME contact id-shaped key; tenant B's is newer (an unpinned "latest" read picks it).
     cma_reports: [{ id: CMA_A, brokerage_id: B1, contact_id: C1, created_at: iso(-48) }, { id: CMA_B, brokerage_id: B2, contact_id: C1, created_at: iso(-1) }],
     cma_comparables: [

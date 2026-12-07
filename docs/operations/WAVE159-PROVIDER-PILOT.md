@@ -35,8 +35,9 @@ costing."*
 | **Estimated balance** | What is probably still owed, plus the equity and loan-to-value built on it | The recorded terms run forward on an amortization schedule, or a provider's model — always labelled an estimate | Shown as a payoff, or used as the payoff on a net sheet |
 | **Current payoff** | What it takes to release the lien today | Only the servicer's payoff statement, with the seller's written authorization (Regulation Z §1026.36(c)(3): the servicer sends an accurate total within seven business days of a written request from the consumer or someone acting for them) | Bought from a data provider, or estimated |
 
-In code, `MORTGAGE_FIGURE_OF_FIELD` classifies each field and `describeMortgageFigure` writes its label. Every recorded or estimated
-label ends "Not a payoff." The arbiter, `decideFieldProvider`, returns *no provider* for a payoff. There is one amortization
+In code, `MORTGAGE_FIGURE_OF_FIELD` classifies each field and `describeMortgageFigure` writes its label. Every source in a field's
+waterfall carries the label its own value would have, so the three figures stay apart source by source: every recorded or
+estimated label ends "Not a payoff.", and only the servicer's statement is labelled a payoff. The arbiter, `decideFieldProvider`, returns *no provider* for a payoff. There is one amortization
 formula for an estimate: `remainingBalance` in `lib/charts/explainer-diagram.ts`.
 
 ## 3. How cost is compared: effective cost per usable record
@@ -55,6 +56,13 @@ Each input carries a label saying where its number came from:
 - **published**: the price, units, plan floor, and the License (a License that forbids the purpose sets legally usable to 0).
 - **measured**: match, fill and accuracy, once the pilot has at least 30 attempts on the ledger.
 - **assumed**: everything not yet measured. These inputs default to 1, so a cost built on them is a **lower bound**.
+
+The console labels every source on two counts, both derived from the formula's own inputs rather than typed by hand:
+
+- **price**: *published* (the vendor's own page), *unknown* (no public price; never a guess), or *no charge* (a value already on
+  file, or the tenant's own MLS / IDX feed). No waterfall price is labelled *measured*: a measured price comes only from a pilot run,
+  where it is what was actually booked.
+- **coverage**: *measured* only when the ledger holds at least 30 attempts for that provider and field; otherwise *assumed*.
 
 A plan floor adds only its **shortfall** at the planned volume, because a price such as "$599 ÷ 30,000 credits" already includes the
 plan. For example, RealEstateAPI Starter costs $0.599 a record at 1,000 a month but $0.019967 at 30,000. The exception is a floor
@@ -89,6 +97,10 @@ spend on. Every other source here has no adapter and makes zero calls.
 | Absentee owner (enrichment) | — | none | Florida NAL roll $0 (public record; derived: mailing address differs from the parcel and no homestead) | Derive it from the NAL roll |
 | Pre-foreclosure (enrichment) | — | none | PropertyRadar $0.0119 at full use (published); county lis pendens (quote) as ground truth | Recorder first; PropertyRadar after the rights are in writing |
 | HOA fee (enrichment) | — | RentCast property record $0.074 (published) | the tenant's own MLS feed $0 (free, the association fee field) | Read the MLS feed first; RentCast when the listing is not on it |
+| Deed and transfer history (enrichment) | — | RentCast property record (last sale and sale history) $0.074 (published; coverage ASSUMED) | Melissa annual $0.0176 (published; field keys unread); BatchData's History (Deed) is a $500-a-month add-on (published) the account does not hold, and it is never bought silently | County recorder first as ground truth; RentCast for the sale history it already returns |
+| Involuntary liens: tax, judgment, mechanic's (enrichment) | — | none | RealEstateAPI involuntary-liens add-on, from $0.50 a lookup (published lower bound); BatchData's quick list (published plan price, held by its License); Datafiniti (no public price) | The county recorder; no vendor until a sample proves the field |
+| Local market data (valuation) | — | RentCast market statistics by ZIP $0.074 per request (published) | same | RentCast |
+| Property photos (display) | — | none bought from any data provider | the tenant's own MLS / IDX feed, free under the tenant's MLS license (the listing photos the tenant already licenses) | Show them from the feed at display time. No data provider documents photos, so the arbiter answers "no provider". Photos are never scraped, stored for resale, or bought |
 
 The console (Command Center → connector healing → "Field waterfall") shows every source for every field, in order, with the
 inputs behind each cost.
@@ -134,8 +146,26 @@ A cap typed by anyone else, or by a model, is refused.
   You set the pass thresholds.
 - **Stop rules:**
   - spend reaches your cap, and the call that would pass it is refused before it is sent;
-  - an unresolved call with an unknown outcome stops the run;
-  - a License hold that appears stops the run.
+  - an unresolved call with an unknown outcome (a timeout) stops the run. It is reconciled with the provider and never re-sent blind;
+  - a License hold that appears stops the run;
+  - the vendor budget refusing a call stops the run;
+  - a provider quota refusal (HTTP 402 or 429, "quota", "rate limit"), or the platform's own monthly request ceiling, stops the run.
+    A quota is never retried around.
+- **Run button.** Command Center → connector healing shows "Run the field pilot" beside the pilot gate. The button stays disabled
+  while the gate refuses, and the server checks again on every click:
+  1. the platform providers write capability;
+  2. your cap, through `authorizeFieldPilot`;
+  3. the signed-in person's own brokerage;
+  4. that brokerage's own lead addresses (at most 25 a run);
+  5. the governed door for every call.
+
+  RentCast calls then pass through the RentCast module's own checks: the tenant's eligibility, the one platform key and the
+  platform's monthly request ceiling. The run button's code never reads a provider key. A refusal is written to the platform audit log. Each call's idempotency key names the pilot, the provider, the request and the
+  lead, so a second click cannot buy the same record twice.
+- **Correctness is judged per answer** against the county record. An answer with another lender, a loan recorded in another year,
+  or an amount more than $1 off is counted as wrong. It was still paid for, so it raises the arm's **cost per correct result**
+  (what was booked ÷ correct answers, with every input measured on the run). Fewer than 30 attempts are shown as noise, not a
+  measurement.
 
 **Budget at the suggested $250 cap.** Match rates here are ASSUMED. RentCast's $0.074 is the registry's per-request price; if the
 plan's included requests are unused, the marginal cost may be lower.
@@ -169,6 +199,36 @@ MCP is for discovery and interactive research. Volume runs over REST or batch. A
 that no registered operation lists, comes back as a **proposal** and is never called. An allowlisted tool cannot spend past the cap
 that remains: the governed door refuses it before the call. If provider output asks to "raise the limit" or carries a max-spend
 field, it is flagged as untrusted data, and the cap does not move. No model controls an unrestricted paid query.
+
+An MCP endpoint is not a License. Every AI or MCP call to a provider goes through the one kernel door,
+`governProviderToolCall`, which checks the following before anything is sent:
+
+- the tool is on the registered allowlist;
+- the grant names the session's own tenant and every data scope the operation needs, and no more;
+- a model's call needs the provider's written AI-processing right;
+- the price is known, and the call fits the grant and the per-call ceiling;
+- an idempotency key is present.
+
+After the call, the door books the **reviewed** unit price, never the provider's own total. It redacts secrets from the output and
+flags any instructions in it. The receipt records who or what invoked the call, the tool, the operation, the correlation id and
+any arguments it stripped (a tenant id or a key passed in the arguments never reaches the provider).
+
+## 7a. Every new Lead and form-created Contact is enriched once
+
+There is one entry point per record, and both already exist:
+
+- **A new Lead** goes to `queueLeadEnrichment` (`lib/enrichment/lead-enrichment-core.ts`). The event reactor calls it on
+  `LEAD_CAPTURED` and `RAW_RECORD_PROMOTED`.
+- **A form-created Contact** (form, landing page, chat or import) goes to `queueContactEnrichment`
+  (`lib/enrichment/contact-enrichment-core.ts`). `captureContact` and the event reactor's `CONTACT_CREATED` / `CONTACT_CAPTURED`
+  call it.
+
+The queue's drain buys property fields only through `runPropertyLienStatusLeg`, under four rules:
+
+- Each paid field is bought once per subject in a 30-day window, so a replay buys nothing.
+- A subject that belongs to another tenant is refused.
+- A refusing budget holds every field.
+- A replay is recorded as "already bought", and nothing is charged twice.
 
 ## 8. At 50,000 records a month — formula output only (SIMULATED, nothing bought)
 

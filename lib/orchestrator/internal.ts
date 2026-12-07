@@ -794,6 +794,26 @@ async function handleVideoGenerated(event: Event): Promise<ProcessingResult> {
     const video_url     = playable.videoUrl
     const thumbnail_url = playable.thumbnailUrl
 
+    // ── WAVE 159 (159V): A LANDED CHAPTER MAY COMPLETE THE WHOLE ──────────────
+    // When this render is a chapter of a seller's pre-listing presentation, ask the full-presentation door
+    // (lib/video/playable-video.ts queueFullPresentation, accountable manager asset_manager) whether every
+    // chapter is now playable, of the approved deck version and in order. It refuses with the reasons until
+    // they are, queues ONE assembly when they are, and never queues the same chapter set twice.
+    if (render_id) {
+      try {
+        const { data: sec, error: secErr } = await svc.from("presentation_sections").select("presentation_id").eq("render_id", render_id).eq("brokerage_id", event.brokerage_id).limit(1)
+        const presentationId = !secErr ? ((sec ?? []) as Array<{ presentation_id: string | null }>)[0]?.presentation_id ?? null : null
+        if (secErr) summary.push(`full presentation not checked — ${secErr.message}`)
+        if (presentationId) {
+          const { queueFullPresentation } = await import("@/lib/video/playable-video")
+          const full = await queueFullPresentation(presentationId, { client: svc })
+          summary.push(full.queued ? "full presentation queued" : `full presentation ${full.state}: ${full.reasons[0] ?? ""}`)
+        }
+      } catch (fullErr) {
+        console.error("[handleVideoGenerated] full presentation check failed:", fullErr)
+      }
+    }
+
     // ── 0. THE CONTENT KIT — a finished video is an ANCHOR ASSET: build the
     // proven multi-channel copy around it FIRST (per-channel captions, email
     // subject+blurb, SMS line, portal message — grounded in the video's own
@@ -882,20 +902,36 @@ async function handleVideoGenerated(event: Event): Promise<ProcessingResult> {
             context_summary: `${video_type} video for ${contact.first_name ?? ""} ${contact.last_name ?? ""}`.trim(),
             status:          "pending",
           }
-          if (contact.email) {
+          // WAVE 159 (159V): THE DRAFT CARRIES THE RENDITION, NEVER THE STORED ADDRESS. These drafts used to paste
+          // `video_url` verbatim — for a personal video that is a `docref://` reference in the private bucket (no
+          // e-mail client or phone can open it), and for any video it was a link nobody had checked held a file.
+          // lib/video/playable-video.ts videoForChannels (the ONE call) probes the stored file, seals the player-page
+          // link and words it per channel (e-mail: link + transcript; text: link only — no attachment the carrier was
+          // never asked about). Not playable → no draft, with the reason.
+          const { videoForChannels } = await import("@/lib/video/playable-video")
+          const { rendition, packages: [emailOut, smsOut] } = await videoForChannels(
+            { videoProjectId: video_id ?? null, renderId: render_id ?? null },
+            [{ channel: "email" }, { channel: "sms", carrier: null }],
+            { client: svc, recipientContactId: contact_id },
+          )
+          if (!rendition.playable) summary.push(`per-contact drafts held — ${rendition.reason}`)
+          const emailPkg = rendition.playable ? emailOut : null
+          const smsPkg = rendition.playable ? smsOut : null
+          if (contact.email && emailPkg) {
+            const watch = emailPkg.deliver && emailPkg.channel === "email" ? emailPkg.text : emailPkg.deliver ? "" : emailPkg.fallbackText ?? ""
             await sentinelWrite(svc, svc.from("ai_message_drafts").insert({
               ...sharedRow,
               channel:       "email",
               draft_subject: "I recorded a quick video for you",
-              draft_body:    `Hi ${greeting},\n\nI recorded a short personal video for you — watch it here: ${video_url}\n\n— Your agent`,
+              draft_body:    `Hi ${greeting},\n\nI recorded a short personal video for you.\n\n${watch}\n\n— Your agent`,
             }), { table: "ai_message_drafts", flow: "ai_message_drafts_write", reason: "agent-review draft; the video itself is ready regardless" })
             summary.push("draft email")
           }
-          if (contact.phone) {
+          if (contact.phone && smsPkg && smsPkg.deliver && smsPkg.channel === "sms") {
             await sentinelWrite(svc, svc.from("ai_message_drafts").insert({
               ...sharedRow,
               channel:    "sms",
-              draft_body: `Hi ${greeting}, I recorded a quick video for you — ${video_url}`,
+              draft_body: `Hi ${greeting}, I recorded a quick video for you — ${smsPkg.body}`,
             }), { table: "ai_message_drafts", flow: "ai_message_drafts_write", reason: "agent-review draft; the video itself is ready regardless" })
             summary.push("draft text")
           }

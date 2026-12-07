@@ -337,7 +337,21 @@ async function main() {
     [/convai\/agents\/create|convai\/conversation\/get_signed_url/, "an ElevenLabs agent definition / session URL — billed per conversation minute on the session, not per call"],
     [/^"?\/agents|`\/agents\//, "a D-ID agent definition / client key — billed per streamed minute on the session, not per call"],
   ]
+  // Wave 159 (159V, closing 159M's own regression): REMOVING a provider resource is not a per-call render either. Scoped to the
+  // METHOD and the PATH together — the same path's POST (face creation) stays billable, and a DELETE of any other path stays
+  // billable until it is named here with its reason (control below). A deletion must also never sit behind a spend ceiling:
+  // a departed agent's face is removed whatever the budget says.
+  const NOT_BILLED_DELETE: Array<[RegExp, string]> = [
+    [/^`\/faces\/trinity\/\$\{/, "a Simli face DELETION (docs.simli.com delete-a-face, 204) — lib/providers/simli/faces.ts deleteSimliFace removes a departed agent's face (lib/did/voice-consent.ts revokeAgentLikenessEverywhere); no price is published for a removal, and the booked Simli units are face creation and the session token (driven below)"],
+  ]
   const billable = (x: Site) => x.method !== "GET" && !NOT_BILLED.some(([re]) => re.test(x.path))
+    && !(x.method === "DELETE" && NOT_BILLED_DELETE.some(([re]) => re.test(x.path)))
+  {
+    const site = (method: string, path: string): Site => ({ file: "x.ts", fn: "f", vendor: "simli", family: "video", method, path, line: 1, kind: "gateway" })
+    check("CONTROL: the deletion exemption is a DELETE of a face id only — the face creation POST and a DELETE of any other path stay billable",
+      billable(site("POST", `"/faces/trinity"`)) && !billable(site("DELETE", "`/faces/trinity/${encodeURIComponent(faceId.trim()")) && billable(site("DELETE", `"/videos/abc"`))
+      && sites.some((y) => y.file === "lib/providers/simli/faces.ts" && y.method === "DELETE" && !billable(y)))
+  }
   // A transport's method is its caller's (didRequest takes `init.method ?? "GET"`), so its site is expanded regardless.
   const TRANSPORT_FNS = new Set(["didPost", "didRequest", "transcribeWithScribe", "transcribeWithGatewayWhisper"])
   // A transport (a private wrapper every caller goes through) is attributed to its CALLERS, one hop, by name.

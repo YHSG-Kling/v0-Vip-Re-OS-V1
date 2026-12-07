@@ -102,6 +102,7 @@ import { computeAssemblyTimeline } from "./assembly-timeline"
 import {
   NARRATION_HEADROOM, WORDS_PER_MINUTE, spokenWords, type NarrationBudget,
 } from "./script-structure"
+import { fullPresentationTimeline } from "./full-presentation-composition"
 import { memoryVideoDurationFrames, MEMORY_VIDEO_COVER_SECONDS, MEMORY_VIDEO_OUTRO_SECONDS, MEMORY_VIDEO_MAX_SECONDS, type MemoryVideoTimelineProps } from "./memory-video-composition"
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -126,6 +127,7 @@ export type VideoPurpose =
   | "newsletter"
   | "photo_walkthrough"
   | "listing_presentation_section"
+  | "listing_presentation_full"
   | "testimonial"
   | "neighborhood_spotlight"
   | "buyer_match"
@@ -220,6 +222,17 @@ export const PURPOSE_DURATION_RULES: Record<VideoPurpose, PurposeDurationRule> =
     minSeconds: 20, idealSeconds: 40, maxSeconds: 90,
     why: "A Ken Burns tour of the listing photos with narrated tour beats: 8-15 photos at 3-5 s each. Under 45 s for social, up to 90 s on a listing page.",
     sources: ["peachgum.ai (2026-04): photo-based videos under 45 s social, under 2 min on listing pages", "dunphy.typito.com (2026-07): full tour 60-90 s, 3-5 s per room", "reel-e.ai (2026-03): 8-15 photos ≈ 30-60 s"],
+  },
+  listing_presentation_full: {
+    // Wave 159 (159V): the WHOLE walkthrough — the approved chapters (each a listing_presentation_section) end
+    // to end, with the optional brand cards and the call to action. Its length is the chapters' (planned by
+    // lib/video/full-presentation-composition.ts), never a word budget. These seconds are the BODY — the chapters:
+    // at most 12 sections at their 45 s max. The cards and the call to action are the composition's bookends
+    // (COMPOSITION_DURATION_RULES.FullListingPresentation: 90 frames in front, 90 + 150 behind), so the registered
+    // cap 16530 = 330 + 540 × 30 exactly, and a full presentation can never run past what its chapters may say.
+    minSeconds: 30, idealSeconds: 240, maxSeconds: 12 * 45,
+    why: "The whole narrated pre-listing presentation, chapter after chapter: the 2-5 min a proposal walkthrough earns, never longer than its chapters may run.",
+    sources: ["sendspark.com (2026-04): proposal walkthroughs 2-5 min", "listing_presentation_section above: 5-12 sections of at most 45 s"],
   },
   listing_presentation_section: {
     minSeconds: 15, idealSeconds: 30, maxSeconds: 45,
@@ -436,6 +449,8 @@ export const COMPOSITION_DURATION_RULES: Record<string, CompositionDurationSpec>
   NewsletterDigestVideo:     { purpose: "newsletter", host: "voiceover", introFrames: 60, outroFrames: 90, bodyMode: "narration", narrationFrom: "cover" },
   PartnersMeetingReel:       { purpose: "partners_meeting", host: "voiceover", introFrames: 75, outroFrames: 45, bodyMode: "narration", narrationFrom: "cover" },
   ProductPromoReel:          { purpose: "product_demo", host: "voiceover", introFrames: 0, outroFrames: 120, bodyMode: "narration", note: "the hook shot is narrated, so it is part of the body; only the CTA tile is chrome" },
+  // Wave 159 (159V): the full presentation — its length is its own planned timeline (cards + chapters + call to action).
+  FullListingPresentation:   { purpose: "listing_presentation_full", host: "voiceover", introFrames: 90, outroFrames: 240, bodyMode: "narration", multiClip: true, durationFromProps: (props, fps) => fullPresentationTimeline(props as Parameters<typeof fullPresentationTimeline>[0], fps).totalFrames, note: "the approved chapter clips end to end; each chapter carries its own narration and captions" },
   ListingSectionReel:        { purpose: "listing_presentation_section", host: "voiceover", introFrames: 0, outroFrames: 0, bodyMode: "narration", note: "a single continuous slide — no chrome tiles of its own" },
   // ── Fixed — nothing to derive a body from (published exclusions) ──
   CMAReel:                   { purpose: "cma", host: "silent", introFrames: 90, outroFrames: 30, bodyMode: "fixed", note: "silent chart reel: four 150-frame slides size it (finish-spec captions:false)" },
@@ -491,7 +506,9 @@ export const HOOK_FIRST_MAX_SPEECH_ONSET_SECONDS = 0.5
  * ONE set, ONE number; the proof (scripts/video-hook-window-guard.ts) walks
  * the registry against them and the stitch decision reads them.
  */
-export const SEATED_PURPOSES: ReadonlySet<VideoPurpose> = new Set<VideoPurpose>(["memory", "partners_meeting", "listing_presentation_section", "cma"])
+// Wave 159 (159V): listing_presentation_full is SEATED like the sections it is made of — the seller opens the whole
+// presentation from an e-mail to watch it end to end, and it opens on the tenant's own front card (reference deck p. 1).
+export const SEATED_PURPOSES: ReadonlySet<VideoPurpose> = new Set<VideoPurpose>(["memory", "partners_meeting", "listing_presentation_section", "listing_presentation_full", "cma"])
 
 /** A scroll-format cover that delays the first spoken word ends inside this many seconds.
  * @proofSeam kept exported for scripts/video-hook-window-guard.ts and scripts/video-timeline-integrity-guard.ts, which bound a scroll-format cover that delays the first word (lane 93A).

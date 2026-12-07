@@ -68,10 +68,16 @@ registerHooks({
 const load = async (p: string): Promise<any> => { if (!existsSync(join(ROOT, p))) throw new Error(`${p} does not exist in ${ROOT} (absent at base)`); return import(pathToFileURL(join(ROOT, p)).href) }
 // `T = any` (wave 158 integration): a module loaded by path is `any`, and without a default the type-checker infers `unknown`
 // for whatever a call into it returns — every read of a result below was then a type error the runner (tsx) never reports.
+// RE-ENTRANT (wave 159, lane 159D): `quiet` runs under Promise.all (four pages read at once below). Each call used to save
+// whatever console it found and restore it on finish, so a call that started while another had already muted the console saved
+// the MUTE — and when it finished last it restored the mute for the rest of the run: every later check and the final
+// "N passed, M failed" line were silenced and the run exited 1 with no reason printed (measured when a net sheet grew one page
+// and changed which read finished last). The real console is saved once, by the outermost call, and restored once.
+let quietDepth = 0
+let quietSaved: { w: typeof console.warn; e: typeof console.error; l: typeof console.log } | null = null
 const quiet = async <T = any,>(fn: () => Promise<T>): Promise<T> => {
-  const w = console.warn, e = console.error, l = console.log
-  console.warn = () => {}; console.error = () => {}; console.log = () => {}
-  try { return await fn() } finally { console.warn = w; console.error = e; console.log = l }
+  if (quietDepth++ === 0) { quietSaved = { w: console.warn, e: console.error, l: console.log }; console.warn = () => {}; console.error = () => {}; console.log = () => {} }
+  try { return await fn() } finally { if (--quietDepth === 0 && quietSaved) { console.warn = quietSaved.w; console.error = quietSaved.e; console.log = quietSaved.l; quietSaved = null } }
 }
 const need = (mod: any, ...names: string[]) => { for (const n of names) if (mod?.[n] === undefined) throw new Error(`${n} is not exported (absent at base)`) }
 

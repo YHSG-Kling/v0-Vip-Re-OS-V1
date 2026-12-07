@@ -324,15 +324,21 @@ export async function approveEventMarketing(eventId: string, edits?: Record<stri
     const { resolveEventBrand, HANDOUT_COPY_FIELDS } = await import("@/lib/open-house/event-marketing")
     const brand = await resolveEventBrand(service, ev)
     const promisesHandout = isEventKind(ev.event_type) && EVENT_PRODUCER_REGISTRY[ev.event_type].deliverables.includes("session_handout")
-    const { approverFor } = await import("@/lib/kernel/approval-authority")
+    const { approverFor, permittedApproversInReach } = await import("@/lib/kernel/approval-authority")
     const decision = await approverFor({ brokerageId: ctx.brokerageId, assetKind: "publication", scope: { agentId: ev.agent_id ?? null }, client: service })
     if (!decision.ok) return { success: false, error: decision.reason }
     if (!decision.permittedUserIds.includes(ctx.userId)) return { success: false, error: `You are not an approver of this event's page: ${decision.reason}` }
-    // approverFor names the brokerage roster as oversight approvers of EVERY agent's asset — every office's broker. The reach
-    // rule narrows that to the brokers over THIS agent's office (the owner and their team lead pass it on their own arms).
-    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
-    const reach = await assertOverseesAgentWork(service as never, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType ?? null }, { agentId: ev.agent_id ?? null }, "event")
-    if (!reach.ok) return { success: false, error: reach.error }
+    // approverFor names the brokerage roster as oversight approvers of EVERY agent's asset — every office's broker. The roster is
+    // narrowed to the approvers whose office / team hierarchy covers THIS agent (permittedApproversInReach — the one narrowing
+    // requirePublishApprover applies; the owner and the owning team's lead pass on their own C5 arms).
+    // WAVE 159 resume (lane 159A3 — the "agent-type approver override" question, resolved by the owner's OC-4 direction:
+    // "approval authority comes from the role tiers and grants, never from the approver's agent type alone"). Phase 1 narrowed
+    // with assertOverseesAgentWork, which judges the users.user_type: a seat typed `agent` that holds a tenant-pinned roster
+    // GRANT (user_role_assignments), or leads the owning team (teams.team_lead_id), was refused although C5 names them. The
+    // narrowing now reads the tiers and grants (loadMarketingApproverFacts: user_type + grants, led teams, the hierarchy), so the
+    // grant counts and the agent type alone never does — and an ungranted agent is still not in permittedUserIds at all.
+    const inReach = await permittedApproversInReach(service as never, ctx.brokerageId, decision, { agentId: ev.agent_id ?? null })
+    if (!inReach.includes(ctx.userId)) return { success: false, error: "You are not an approver of this event's page: it belongs to an office or team your approval scope does not cover." }
     const assets = (ev.marketing_assets ?? {}) as Record<string, any>
     const { PUBLISHED_COPY_FIELDS, scanEventCopy } = await import("@/lib/open-house/event-marketing")
     const base = (assets.draft ?? {}) as Record<string, unknown>

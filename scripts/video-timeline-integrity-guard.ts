@@ -148,6 +148,10 @@ const MEMORY_CHAPTERS = [
   { id: "arrival", title: "How did you find it?", sellerWords: "We found it on a rainy Sunday in 1979. The kitchen window looked over the maple.", voiceoverUrl: "https://x/a.mp3", videoUrl: null, durationFrames: chapterDurationFrames(8, 30) },
   { id: "the_people", title: "Who grew up here?", sellerWords: "All three kids learned to ride a bike on that driveway.", voiceoverUrl: "https://x/b.mp3", videoUrl: null, durationFrames: chapterDurationFrames(6, 30) },
 ]
+/** Wave 159 (159V): the full presentation's approved chapters — 8 sections at the section ideal (30 s). */
+const FULL_CHAPTERS = ["Introduction", "Your home", "The market", "Comparable sales", "Pricing", "Marketing plan", "Timeline", "Next steps"]
+  .map((title, i) => ({ title, src: `https://x/chapter-${i + 1}.mp4`, durationSeconds: 30 }))
+const FULL_CARD = { eyebrow: "LISTING PRESENTATION", title: "Fixture Realty", subtitle: null }
 
 interface Staged { id: string; purpose: VideoPurpose; host: "voiceover" | "avatar" | "silent"; props: Record<string, unknown>; plan: BodyVisualPlan; script: string | null; spokenSeconds: number | null }
 
@@ -163,6 +167,19 @@ function stage(id: string, purpose: VideoPurpose): Staged | { error: string } {
     const staged = stageBodyVisualPlan({ compositionId: id, props, purpose, segments: memoryChapterSegments(MEMORY_CHAPTERS) })
     if (!staged.ok) return { error: staged.reason }
     return { id, purpose, host: spec.host, props, plan: staged.plan, script: null, spokenSeconds: null }
+  }
+  if (id === "FullListingPresentation") {
+    // Wave 159 (159V): the whole presentation has no script of its own — its length is its approved chapters'
+    // measured clips end to end (lib/video/full-presentation-composition.ts fullPresentationTimeline), each chapter a
+    // listing_presentation_section that carries its own narration. Staged at the purpose IDEAL (240 s = 8 chapters
+    // of the section ideal 30 s), with both brand cards and the call to action, one segment per chapter weighted by
+    // its measured frames — the memory film's shape. The narrated seconds ARE the chapters', so the ideal-range check
+    // below runs on them rather than being skipped.
+    Object.assign(props, { chapters: FULL_CHAPTERS, frontCard: FULL_CARD, backCard: FULL_CARD, cta: { headline: "Let's prepare for our meeting", line: "Next steps" }, agentName: "Fixture Agent", brand: { brokerageName: "Fixture Realty", primaryColor: "#123456" } })
+    const segments = FULL_CHAPTERS.map((c) => ({ kind: "beat" as const, text: c.title, words: Math.max(1, spokenWords(c.title).length), frames: Math.ceil(c.durationSeconds * 30) }))
+    const staged = stageBodyVisualPlan({ compositionId: id, props, purpose, segments })
+    if (!staged.ok) return { error: staged.reason }
+    return { id, purpose, host: spec.host, props, plan: staged.plan, script: null, spokenSeconds: FULL_CHAPTERS.reduce((n, c) => n + c.durationSeconds, 0) }
   }
   if (spec.bodyMode === "narration") {
     // The IDEAL narrated stretch: for a from-frame-0 narration the cover is part of it.
@@ -410,8 +427,16 @@ console.log("\n── §disclosure · no typed sub-safe corner remains; the slid
       check(`${f}: the disclosure keeps the presenter column (right: stack.presenterRight); the ring reads SLIDE_PRESENTER_PIP, no typed size={280}`,
         /bottom: stack\.disclosureBottom, right: stack\.presenterRight/.test(c) && /size=\{SLIDE_PRESENTER_PIP\.size\}/.test(c) && /ringWidth=\{SLIDE_PRESENTER_PIP\.ringWidth\}/.test(c) && !/size=\{280\}/.test(c))
     }
+    // Wave 159 (159V): ListingSectionReel's deck layout (reference deck pp. 1-15: the presenter circle sits IN the
+    // brand column) keeps its captions out of THAT column — deckColumnWidth, the same width the slide lays the column
+    // out at — and the stacked layout keeps stack.presenterRight. Either arm is the presenter column; a band with no
+    // bandRight, or a typed number, still fails (controls below).
+    const BAND_KEEPS_PRESENTER = /bandRight=\{(?:deck \? deckColumnWidth\([^)]*\) : )?stack\.presenterRight\}/
     check("BuyerConsultationSlide and ListingSectionReel keep their caption band out of the presenter column (CaptionLayer bandRight)",
-      /bandRight=\{stack\.presenterRight\}/.test(code("remotion/BuyerConsultationSlide.tsx")) && /bandRight=\{stack\.presenterRight\}/.test(code("remotion/ListingSectionReel.tsx")))
+      BAND_KEEPS_PRESENTER.test(code("remotion/BuyerConsultationSlide.tsx")) && BAND_KEEPS_PRESENTER.test(code("remotion/ListingSectionReel.tsx")))
+    check("CONTROL: the caption-band finder sees both arms and refuses a typed band or a deck arm with no stacked fallback",
+      BAND_KEEPS_PRESENTER.test("bandRight={stack.presenterRight}") && BAND_KEEPS_PRESENTER.test(`bandRight={deck ? deckColumnWidth(width, kind === "     ") : stack.presenterRight}`)
+      && !BAND_KEEPS_PRESENTER.test("bandRight={360}") && !BAND_KEEPS_PRESENTER.test("bandRight={deck ? deckColumnWidth(width, true) : 0}"))
     check("CaptionLayer honours bandRight and spans the frame by default", /bandRight\?: number/.test(code("remotion/components/CaptionLayer.tsx")) && /right: props\.bandRight \?\? 0/.test(code("remotion/components/CaptionLayer.tsx")))
     // THE DISCLOSURE'S OWN HEIGHT: a real-length line wraps beside the ring; the rows above stand on all of its lines.
     const shortLine = slideDisclosureText({ brokerageName: "Demo Realty", showEhoMark: true, licenseLine: "Lic. #DEMO-0000" })
@@ -559,8 +584,23 @@ console.log("\n── §render91 · what the wave-91 real renders of the remaini
   }
   // A READ, not a type declaration: `.brokerageName` off the brand, or the composed line from the whole brand.
   const READS_NAME = /\.brokerageName\b|slideDisclosureText\((props\.)?brand\)/
-  const noName = Object.entries(VIDEO_COMPOSITION_FILES).filter(([id, f]) => !BROKERAGE_EXCLUSIONS[id] && !READS_NAME.test(code(f)))
-  check(`every tenant film reads the brokerage name it is staged with (${Object.keys(VIDEO_COMPOSITION_FILES).length - Object.keys(BROKERAGE_EXCLUSIONS).length} compositions; ${Object.keys(BROKERAGE_EXCLUSIONS).length} published exclusion)`, noName.length === 0, noName.map(([id]) => id).join(", "))
+  // Wave 159 (159V): INHERITANCE, not exclusion. A film whose every branded frame IS the ONE slide
+  // (remotion/FullListingPresentation.tsx: its cards and call to action are <ListingPresentationSlide>) reads the name
+  // through that slide — but only when it hands the slide the WHOLE staged brand (brand={props.brand}) AND the slide
+  // itself still reads the name. A copied/trimmed brand, or a slide that stopped reading, fails (controls below).
+  const SLIDE_FILE = "remotion/ListingPresentationSlide.tsx"
+  const MOUNTS_SLIDE_WITH_BRAND = /<ListingPresentationSlide\b[^<]*?\bbrand=\{props\.brand\}/
+  const inheritsName = (film: string, slide: string) => MOUNTS_SLIDE_WITH_BRAND.test(film) && READS_NAME.test(slide)
+  const slideCode = code(SLIDE_FILE)
+  const readsOrInherits = (f: string) => READS_NAME.test(code(f)) || inheritsName(code(f), slideCode)
+  const inheriting = Object.entries(VIDEO_COMPOSITION_FILES).filter(([, f]) => !READS_NAME.test(code(f)) && inheritsName(code(f), slideCode)).map(([id]) => id)
+  const noName = Object.entries(VIDEO_COMPOSITION_FILES).filter(([id, f]) => !BROKERAGE_EXCLUSIONS[id] && !readsOrInherits(f))
+  check(`every tenant film reads the brokerage name it is staged with (${Object.keys(VIDEO_COMPOSITION_FILES).length - Object.keys(BROKERAGE_EXCLUSIONS).length} compositions; ${Object.keys(BROKERAGE_EXCLUSIONS).length} published exclusion; ${inheriting.length} through the ONE slide: ${inheriting.join(", ") || "none"})`, noName.length === 0, noName.map(([id]) => id).join(", "))
+  check("CONTROL: inheritance needs the WHOLE brand handed to a slide that reads the name — a trimmed brand, a missing brand, or a slide that stopped reading fails",
+    inheritsName(`<ListingPresentationSlide kind={kind} agentName={props.agentName} brand={props.brand}\n/>`, slideCode)
+    && !inheritsName(`<ListingPresentationSlide kind={kind} brand={{ ...props.brand, brokerageName: "" }} />`, slideCode)
+    && !inheritsName(`<ListingPresentationSlide kind={kind} />\n<Other brand={props.brand} />`, slideCode)
+    && !inheritsName(`<ListingPresentationSlide kind={kind} brand={props.brand} />`, `const footer = brand.imprint`))
   for (const [id, why] of Object.entries(BROKERAGE_EXCLUSIONS)) note(`⊘ ${id} — ${why}`)
   const JL_PRE91 = `brand: {\n primaryColor: string\n accentColor: string\n logoUrl?: string\n agentName?: string\n agentPhone?: string\n showEhoMark?: boolean\n }`
   check("CONTROL: a brand block that DECLARES brokerageName but never reads it fails the reader rule", !READS_NAME.test(JL_PRE91 + "\n brokerageName?: string") && READS_NAME.test("{brand.brokerageName}"))

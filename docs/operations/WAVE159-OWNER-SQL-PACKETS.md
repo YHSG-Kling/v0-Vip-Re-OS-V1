@@ -3,11 +3,31 @@
 **Status: NOT APPLIED.** Every packet below is staged SQL. No lane, agent or integrator runs it.
 
 - **Who runs it:** the owner, or platform-owner execution with the owner's explicit approval recorded first, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`.
-- **What a lane did:** lane 159B only READ the live database, through catalog SELECTs and counts. Every query and every result is in `WAVE159-LIVE-SECURITY-READBACK.md` Appendix A (LR01–LR31, 2026-12-04).
+- **What a lane did:** lane 159B only READ the live database, through catalog SELECTs and counts. Every query and every result is in `WAVE159-LIVE-SECURITY-READBACK.md`:
+  - Appendix A: LR01–LR31, 2026-12-04.
+  - Appendix B: LR45–LR60, 2026-12-07.
+- **Who wrote the packets:**
+  - Packets 1 and 2: lane 159B.
+  - Packets 3–9: other lanes (A0, A4, T, L, D and S).
+  - Lane 159B wrote the owner section for each of Packets 3–9 from that file's own header, plus the live reads LR55, LR56 and LR58–LR60 (2026-12-07). The section cites the file's statements by line rather than copying them, so there is one copy of every statement.
+- **One section per staged file.** The guard reads `supabase/migrations/` and fails until every staged Wave 159 file has its own `## Packet` section here.
+  - Numbers are allocated in `$S/wave159/MIGRATION-NUMBERS.md`.
+  - Lane V (m1355) is not merged yet. Its section is added when it merges.
 - **The guard that holds this:** `scripts/wave159-b-guard.ts` fails when:
   - a staged packet loses its `-- OWNER SQL PACKET — NOT APPLIED — Wave 159` header;
   - a migration newer than the last one applied live carries neither that header nor an owner-approval stamp;
-  - any code in `app/`, `lib/`, `components/`, `hooks/` or `supabase/functions/` names a table, column or function that exists only in a packet.
+  - any code in `app/`, `lib/`, `components/`, `hooks/` or `supabase/functions/` names a table, column or function that exists only in a packet, unless that use is a row under **Code waiting on this packet:** in the packet's own section (below).
+
+**Code waiting on a packet.** Code may use a packet's schema before the owner runs it only when the refusal is read and relayed in words. Such code works before and after the packet; the harm is a refusal that is SWALLOWED (a read that fails a whole list, or a write PostgREST refuses entirely). Each such use is one row in a table under **Code waiting on this packet:** in that packet's section:
+- the file, the exported function, read or write, and the packet-only schema it names;
+- the proof: a guard key in `package.json` and the id of the assertion that drives the absent-column answer through that function (42703 for a read, PGRST204 for a write) and shows the refusal is relayed.
+
+The guard fails on:
+- a use with no row;
+- a row whose code is gone;
+- a row whose schema is already in `scripts/schema-snapshot.ts` — the packet was applied, so delete the row;
+- a row whose guard key or assertion id is missing;
+- a row under a packet whose first line no longer says NOT APPLIED.
 
 **How a packet becomes live.**
 1. The owner runs the BEFORE readback. If any value differs from the expectation, STOP.
@@ -20,12 +40,21 @@
 |---|---|---|---|---|
 | 1 | `supabase/migrations/m1347-an-opt-out-keeps-its-origin-and-is-never-erased.sql` | Adds immutable origin provenance to the platform do-not-contact list. The list can never be deleted from or truncated. **The m1346 FK is kept.** | 0 (LR06) | Low data risk. The superadmin removal door is refused by design. |
 | 2 | `supabase/migrations/m1348-three-more-deal-tables-take-a-row-only-onto-a-deal-the-writer-is-on.sql` | Applies the §R.6 fix to the three deal tables OUTSIDE the WAVE156 packet: `closing_checklist_items`, `transaction_lenders`, `transaction_documents`. | 0 (policies only; LR30: 0 / 1 / 0 rows) | Low. A plain agent loses deal-less `transaction_documents` inserts (0 such rows today). |
+| 3 | `supabase/migrations/m1349-every-owner-of-record-holds-a-recorded-tenant-leadership-grant.sql` (A0, OC-1) | Records a tenant `leadership` grant in `organization_members` for every existing owner of record. | 0 (LR55: would-insert 0, would-upgrade 0) | Low. It is data only. The rollback is keyed on the packet's own evidence markers. |
+| 4 | `supabase/migrations/m1350-a-human-isa-is-assigned-a-contact-by-name.sql` (A0, OC-5) | Adds `contacts.isa_user_id`, with a same-tenant trigger. | 0 (additive column) | Low. See the trigger note under Packet 4. |
+| 5 | `supabase/migrations/m1351-video-templates-tenant-library.sql` (A4) | Adds a nullable owner column, `video_templates.brokerage_id`. | 0 (LR55: 5 rows, all stay NULL) | Low. No rollback is written in the file; the rollback is in Packet 5. |
+| 6 | `supabase/migrations/m1361-contact-type-is-one-of-four.sql` (T) | Tightens `contacts_contact_type_check` to four values or NULL, and sets the AI ISA switch to default ON. | 0 (LR55 census: buyer 2, seller 1, lifetime_customer 1) | Low. The CHECK change needs the vocabulary cache regenerated afterwards. |
+| 7 | `supabase/migrations/m1353-platform-legal-document-set-approval-types.sql` (L) | Gives each of the ten subscriber legal documents that lack one its own approval type: the `platform_contract_templates` contract-type CHECK grows to 13 values. A document receipt in `platform_tos_acceptances` becomes final: no UPDATE or DELETE. | 0 (LR58: 0 templates, 0 acceptances) | Low. Run it only after counsel has approved the documents' words. Regenerate the vocabulary cache afterwards. |
+| 8 | `supabase/migrations/m1354-one-presell-reel-per-section-and-appointment.sql` (D) | Three partial UNIQUE indexes: one part per chapter reel, one released series per appointment and deck kind, and one live meeting CMA reel per presentation. | 0 (LR59: all three tables empty; 0 duplicate groups) | Low. **The file has no rollback**; the exact inverse is in Packet 8. |
+| 9 | `supabase/migrations/m1372-a-marketing-asset-may-be-a-draft.sql` (S) | Adds `draft` to `marketing_assets_approval_status_check`, so the column's own default stops being refused. | 0 (LR60: 0 rows) | Low. **The file's rollback is in words only**; the exact inverse is in Packet 9. Regenerate the vocabulary cache afterwards. |
 
 The Wave 158 migrations that are already live are NOT packets here. Their acceptance and their exact rollback SQL are in `WAVE159-LIVE-SECURITY-READBACK.md` §3.
 
 ---
 
 ## Packet 1 — m1347: an opt-out keeps where it came from, and is never erased (acceptance 19)
+
+File: `supabase/migrations/m1347-an-opt-out-keeps-its-origin-and-is-never-erased.sql` (lane 159B).
 
 **Who runs it:** the owner. The `data_steward` validates the provenance and the `compliance_officer` validates the never-erase rule.
 
@@ -67,6 +96,13 @@ SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'platform_su
 SELECT has_table_privilege('authenticated', 'public.platform_suppression_list', 'TRUNCATE');                                -- false
 SELECT count(*) FROM public.platform_suppression_list;                                                                       -- the BEFORE number
 ```
+- **Positive:** the SQL above returns:
+  - the 2 new columns;
+  - the 3 triggers;
+  - the unchanged FK;
+  - TRUNCATE revoked;
+  - the BEFORE row count.
+- **Negative:** the rehearsal below shows that DELETE, UPDATE and TRUNCATE are each refused (42501), and that a brokerage deletion leaves the origin in place.
 
 **Two-tenant rehearsal.** Run it in ONE transaction that ends in `ROLLBACK`, and save the output:
 1. Insert a throw-away brokerage and one suppression row naming it.
@@ -100,6 +136,8 @@ COMMIT;
 - `reopenLeadOnInboundConsent` (`lib/lead-intent/lead-opt-out.ts:749`) deletes tenant rows when the person consents again. That is a consented lift, not an erasure of the platform wall.
 
 ## Packet 2 — m1348: three more deal tables take a row only onto a deal the writer is on
+
+File: `supabase/migrations/m1348-three-more-deal-tables-take-a-row-only-onto-a-deal-the-writer-is-on.sql` (lane 159B).
 
 **Who runs it:** the owner, with or after the WAVE156 §R.6 packet (still HELD; LR04 and LR46 show it unapplied). The agent statements are the §R.6 text verbatim, applied to three more tables. The broker statements follow §R.6 except for one difference, required by OC-5: `tc` reaches only assigned deals.
 
@@ -138,12 +176,13 @@ SELECT policyname, md5(policyname || cmd || coalesce(qual,'') || coalesce(with_c
 - Run the same SELECT.
   - Five fingerprints change.
   - `trx_broker_transaction_documents` still reads `92f84699…`.
-- Then sign in as a contact seat and as a vendor seat of a test tenant. An INSERT into each table must be refused (42501).
-- Sign in as an agent on deal D of tenant A. Inserting onto deal D succeeds. Inserting onto a deal of tenant B is refused.
-- Assign deal D to a test `tc` seat of tenant A. That seat must:
-  - succeed inserting a checklist row onto D;
-  - be refused (42501) inserting onto an unassigned deal E of tenant A;
-  - read no checklist or lender row of E (OC-5).
+- **Positive:**
+  - Signed in as an agent on deal D of tenant A, inserting onto deal D succeeds.
+  - With deal D assigned to a test `tc` seat of tenant A, that seat succeeds inserting a checklist row onto D.
+- **Negative:**
+  - Signed in as a contact seat and as a vendor seat of a test tenant, an INSERT into each table is refused (42501).
+  - The agent's insert onto a deal of tenant B is refused.
+  - The `tc` seat's insert onto an unassigned deal E of tenant A is refused (42501), and that seat reads no checklist or lender row of E (OC-5).
 
 **Rollback** (exact; restores the LR29 text; reopens cross-tenant inserts, so use it only to undo a measured breakage):
 ```sql
@@ -159,6 +198,288 @@ ALTER POLICY trx_broker_transaction_lenders ON public.transaction_lenders
   WITH CHECK ((brokerage_id = current_user_brokerage_id()) AND (current_user_type() = ANY (ARRAY['broker'::text, 'admin'::text, 'super_admin'::text, 'tc'::text])));
 COMMIT;
 ```
+
+## Packet 3 — m1349: every owner of record holds a recorded tenant leadership grant (lane A0, OC-1)
+
+File: `supabase/migrations/m1349-every-owner-of-record-holds-a-recorded-tenant-leadership-grant.sql`.
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it. The `data_steward` validates that each grant names its record.
+
+**Why** (file lines 6–17):
+- A new tenant's owner already gets the grant from the one creation sink (`lib/kernel/tenant-creation.ts`).
+- This packet records the same grant for every EXISTING owner of record.
+- The only owner-of-record fact the live schema holds is `brokerages.billing_metadata.provisioning.owner_user_id`. A seat that merely claims `broker_owner` with no record is not granted (fail closed), and nothing is granted across tenants.
+- Meanwhile `lib/kernel/resolve-user-office.ts` already treats the owner of record as tenant-wide, so no legitimate owner waits on this packet.
+
+**BEFORE readback.** Run the file's DRY RUN (lines 22–33): two counts, `would_insert` and `would_upgrade`. Quote them, and STOP if either differs from what you expect.
+- LR55 (2026-12-07 18:48 UTC) read them as 0 and 0.
+- The same read found: `organization_members` 0 rows; 0 active tenant leadership rows; 0 brokerages carrying a provisioning owner record.
+- LR56 confirmed every column the INSERT names exists live:
+  - `organization_id` and `organization_type`, which it omits, are nullable;
+  - `access_level`, `scope_kind` and `source` CHECKs admit `leadership`, `tenant` and `provisioning`.
+
+**The change** (cited; one transaction, lines 35–64):
+1. **Lines 37–49.** An owner of record already holding an ACTIVE tenant `member` row has THAT row raised to `leadership`. The prior level is kept in `evidence.m1349_upgraded_from`.
+2. **Lines 51–62.** An owner of record with no active tenant row gets one tenant `leadership` row, with `source = 'provisioning'`. Its evidence is `{basis: owner_of_record, record: …, m1349_backfill: true}`.
+3. Both steps require the user's `brokerage_id` to equal the brokerage's, the brokerage not to be deleted, and the seat to be one of admin / broker / broker_owner / broker_admin.
+
+**AFTER readback.** Run the file's READBACK (lines 66–69). `inserted` must equal the BEFORE `would_insert` and `upgraded` the BEFORE `would_upgrade` — 0 and 0 on today's data.
+- **Positive** (on a test tenant, inside a transaction that ends in ROLLBACK): a brokerage whose provisioning record names its `broker_owner` seat gets one active tenant `leadership` row for that seat.
+- **Negative:** each of these gets NO row:
+  - a seat typed `broker_owner` with no provisioning record;
+  - a provisioning owner whose `users.brokerage_id` is another tenant;
+  - a `team_lead` or `compliance_officer` seat.
+
+**Rollback** (cited, exact inverse): the file's ROLLBACK (lines 71–77).
+- It deletes the rows marked `m1349_backfill`.
+- It restores each upgraded row's level from `m1349_upgraded_from`.
+- **Note:** step 1 overwrites any `basis` / `record` keys a row's evidence already held, and the rollback removes those keys. A row that carried its own `basis` before this packet would lose it. LR55 counts 0 such rows today.
+
+## Packet 4 — m1350: a human ISA is assigned a Contact by name (lane A0, OC-5)
+
+File: `supabase/migrations/m1350-a-human-isa-is-assigned-a-contact-by-name.sql`.
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it.
+
+**Why** (file lines 4–16):
+- OC-5: a named human ISA works only the Contacts explicitly assigned to them.
+- The live schema records a coordinator's assignment, but not a human ISA's. `contacts`, `listings` and `leads` carry no ISA user column.
+
+**BEFORE readback.** Run the file's READBACK queries (lines 38–39) before applying. Both must return 0 rows.
+- LR55 (2026-12-07): `contacts.isa_user_id` 0; trigger `contacts_isa_user_same_tenant` 0; its function 0; index `contacts_isa_user_id_idx` 0.
+
+**The change** (cited; one transaction, lines 18–36):
+1. **Lines 20–21.** A nullable `contacts.isa_user_id uuid → users(id) ON DELETE SET NULL`, with a partial index on `(brokerage_id, isa_user_id)`.
+2. **Lines 23–34.** `contacts_isa_user_same_tenant()`, run BEFORE INSERT OR UPDATE OF `isa_user_id, brokerage_id`. It refuses an assignee who is not a user of the row's brokerage (23503).
+
+**AFTER readback.** The same two queries: 1 column row (`uuid`) and 1 trigger row.
+- **Positive** (a test tenant, inside a transaction that ends in ROLLBACK): assigning a tenant-A contact to a tenant-A ISA seat succeeds.
+- **Negative:**
+  - Assigning a tenant-A contact to a tenant-B user is refused (23503).
+  - Signed in as that ISA seat, no unassigned contact is listed.
+- **Risk to read before applying:** the trigger function is SECURITY INVOKER. Its same-tenant lookup on `public.users` therefore sees only the users rows the WRITER may read. A session-client writer who cannot read the assignee's row would be refused a legitimate assignment. Service-client writes are not affected. The owner may want it SECURITY DEFINER with a pinned `search_path` — A0's lane to decide.
+
+**Rollback** (cited): the file's ROLLBACK (lines 42–48) drops the trigger, function, index and column. Dropping the column loses every assignment recorded since.
+
+**Code waiting on this packet:**
+
+| File | Exported function | Read or write | Packet-only schema | Guard key | Assertion id | What the assertion drives |
+|---|---|---|---|---|---|---|
+| `lib/auth/agent-work-oversight.ts` | `resolveAssignedWork` | read | `contacts.isa_user_id` | `test:wave159-a0` | `CANARY 11 DENIED` | It drives an ISA seat through `resolveAssignedWork` on today's live schema, built with `missingColumns: { contacts: ["isa_user_id"] }`. The read gets 42703. The assertion requires `ok: false` with "not recorded yet": the refusal is relayed in words and no contact is listed. Verified 2026-12-07 by lane 159B: the guard ran 82 passed, 0 failed. |
+| `app/actions/contact-reassignment.ts` | `contactHelperAssignmentAction` | read | `contacts.isa_user_id` | `test:wave159-a0` | `§6 D7 ISA PROBE` | It drives the door's read path (the contact's own agent, no `set`) through the exported action on today's live schema, built with `missingColumns: { contacts: ["isa_user_id"] }`. The one isolated probe gets 42703. The action treats only a missing-column error as "not recorded"; any other refusal refuses the whole read. The assertion requires `ok: true`, `isaRecorded: false`, `isaUserId: null` and no ISA choice listed, while the coordinator choices are still offered and a coordinator assignment on the same contact succeeds. `ok: true` with `isaRecorded: false` can only come from that missing-column branch, so the refusal is relayed as a typed flag, not swallowed into an empty list. Assertion `§6 P2 READ` shows `isaRecorded: true` when the column exists. The dialog's words ("Inside sales (ISA) assignment is not recorded yet in this workspace — owner action pending.", `app/crm/components/reassign-contact-dialog.tsx`) are not asserted by this guard. |
+| `app/actions/contact-reassignment.ts` | `contactHelperAssignmentAction` | write | `contacts.isa_user_id` | `test:wave159-a0` | `§6 D7 ISA BEFORE m1350` | It drives an ISA assignment through the exported action. The UPDATE naming `isa_user_id` is refused PGRST204 (simulated: "Could not find the 'isa_user_id' column of 'contacts' in the schema cache"), and reads keep the in-memory 42703. The assertion requires `ok: false` with "ISA assignment is not recorded yet in this workspace — owner action pending.". It also requires exactly one PGRST204 write attempt, so the write was reached rather than skipped, and exactly one ledger row `contact.assignment.isa`, settled `failed` / `isa_column_not_recorded`, with no executed row. |
+
+Both `contact-reassignment.ts` rows were verified 2026-12-07 by lane 159B on head `f20fff17d`. Each assertion was read in the stripped source of `scripts/wave159-a0-guard.ts`, the action's code paths were read, and the guard was run: 96 passed, 0 failed.
+
+Until the owner runs this packet:
+- an ISA seat sees no assigned contacts and is told why;
+- the assignment dialog offers no ISA choice and says why;
+- an ISA assignment is refused in words.
+
+After the packet is applied and the caches are regenerated, the reads return that ISA's assigned contacts and the assignment is written. All three rows then go STALE and must be deleted.
+
+## Packet 5 — m1351: a brokerage can own its video templates (lane A4)
+
+File: `supabase/migrations/m1351-video-templates-tenant-library.sql`.
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it.
+
+**Why** (file lines 5–15):
+- `video_templates` has no tenant column, so every row is in every tenant's template picker.
+- Wave 159 closed tenant writes to it (fail closed).
+- This packet is the missing half: a nullable owner column. NULL keeps today's meaning, the platform's shared library. A value makes the row that brokerage's own.
+
+**BEFORE readback.** Both must hold; STOP if either differs.
+```sql
+SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'video_templates' AND column_name = 'brokerage_id';  -- 0
+SELECT count(*) FROM public.video_templates;                                                                                                       -- record it (LR55: 5)
+```
+LR55 (2026-12-07): 13 columns, no `brokerage_id`, 5 rows, and index `video_templates_brokerage_id_idx` absent.
+
+**The change** (cited; three idempotent statements):
+1. **Lines 20–21.** `brokerage_id uuid NULL → brokerages(id) ON DELETE CASCADE`.
+2. **Lines 23–25.** A partial index where `brokerage_id IS NOT NULL`.
+3. **Lines 27–28.** A column comment.
+
+The file has no BEGIN/COMMIT. Run it as one script. No row changes, and RLS on `video_templates` is unchanged.
+
+**AFTER readback.**
+- **Positive:** the first query returns 1; the row count equals the BEFORE number; `SELECT count(*) FROM public.video_templates WHERE brokerage_id IS NULL` equals it too (every existing row stays in the shared library).
+- **Negative** (inside a transaction that ends in ROLLBACK): an INSERT naming a brokerage id that does not exist is refused (23503).
+- **After the integrator regenerates the caches and A4's code follow-up lands**, a template saved by tenant A is not listed in tenant B's picker.
+
+**Rollback** (the file carries none; this is its exact inverse — A4's lane should add it to the file):
+```sql
+BEGIN;
+DROP INDEX IF EXISTS public.video_templates_brokerage_id_idx;
+ALTER TABLE public.video_templates DROP COLUMN IF EXISTS brokerage_id;
+COMMIT;
+```
+Dropping the column loses every tenant's ownership of its own templates. The template rows themselves survive.
+- **ON DELETE CASCADE note:** while the column exists, deleting a brokerage deletes that brokerage's own templates. Shared (NULL) rows are untouched.
+
+## Packet 6 — m1361: a contact's type is one of four (lane T)
+
+File: `supabase/migrations/m1361-contact-type-is-one-of-four.sql`.
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt` (file lines 5–6). No lane and no integrator applies it.
+- The code written by lane T works before and after it.
+- `lib/contact-types.ts` `classifyContactType` is the one mapper.
+
+**BEFORE readback** (cited): the file's three BEFORE queries (lines 30–34). LR55 (2026-12-07) read:
+- `contacts_contact_type_check` admits the eight values `buyer, seller, both, lifetime_customer, sphere, vendor, referral_partner, other`.
+- Census: buyer 2, lifetime_customer 1, seller 1. 0 sphere, vendor, referral_partner, other or NULL.
+- `ai_isa_settings.is_active` defaults to `false`, and the table has 0 rows.
+
+So the backfill is expected to touch 0 rows. STOP if the census shows a value you did not expect.
+
+**The change** (cited; one transaction, lines 36–77):
+1. **Lines 39–47.** `sphere` and `referral_partner` become a TAG, and the type becomes NULL.
+2. **Lines 49–58.** `vendor` becomes NULL plus the tag `vendor_review`. The row is not deleted.
+3. **Lines 60–65.** `other` becomes NULL.
+4. Each of steps 1–3 keeps the original in `metadata.contact_type_before_m1361`.
+5. **Lines 67–70.** The CHECK becomes `contact_type IS NULL OR contact_type IN ('buyer','seller','both','lifetime_customer')`.
+6. **Lines 72–75.** `ai_isa_settings.is_active` defaults to `true`. Existing rows are not changed.
+
+**AFTER readback** (cited): the file's AFTER queries (lines 79–86).
+- **Positive:** the census shows only the four values or NULL; the CHECK reads as in line 82; the default reads `true`.
+- **Negative** (inside a transaction that ends in ROLLBACK): an INSERT or UPDATE setting `contact_type = 'sphere'` is refused (23514). A tenant row in `ai_isa_settings` that was `false` stays `false`.
+
+**Then the integrator** regenerates `scripts/check-vocabularies.ts` from live (CLAUDE.md §3) and does the code follow-ups the file names (lines 87–92).
+
+**Rollback** (cited): the file's ROLLBACK (lines 94–106).
+- It restores the eight-value CHECK and each original type from `metadata.contact_type_before_m1361`.
+- It sets the default back to `false`.
+- The tags added in steps 1–2 stay. They are true.
+
+## Packet 7 — m1353: every subscriber legal document can carry its own recorded approval, and a document receipt is never rewritten (lane L)
+
+File: `supabase/migrations/m1353-platform-legal-document-set-approval-types.sql`.
+
+**Who runs it** (file lines 9–13): the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`, and ONLY after licensed counsel has approved the exact words of the documents. No lane and no integrator applies it.
+- Running it approves nothing. It only lets an approval be recorded.
+- Until it runs, 10 of the 12 documents in the v2026-12-07 set can never be binding. `legalDocumentBinding` in `lib/legal/subscription-agreement.ts` calls a document with no approval type "not binding". Production sign-up stays held, which is the safe direction.
+
+**BEFORE readback** (cited): the file's two SELECTs (lines 35–37). STOP if either differs. LR58 (2026-12-07) read:
+- `platform_contract_templates_contract_type_check` admits the three values `subscription_agreement`, `privacy_notice` and `consent_wording`. The table has 0 rows.
+- `platform_tos_acceptances` has no non-internal trigger, and the function `platform_tos_acceptances_document_receipt_is_final` is absent.
+- `platform_tos_acceptances`: 7 columns, 0 rows, 0 document receipts (a `tos_version` containing `@`). Row-level security is on, with 0 policies, so only the service role reaches it.
+- 0 migration rows after m1346.
+
+**The change** (cited; one transaction, lines 50–83):
+1. **Lines 52–59.** The contract-type CHECK gains ten values: each document's own key, from `platform_terms` to `electronic_records_consent`, 13 values in all. The subscription agreement and the platform privacy notice keep their existing types.
+2. **Lines 61–62.** A comment on that constraint.
+3. **Lines 64–76.** `platform_tos_acceptances_document_receipt_is_final()` raises `check_violation` when the OLD row's `tos_version` contains `@`, which is a document receipt. It is SECURITY INVOKER with a pinned `search_path`.
+4. **Lines 78–81.** The trigger of the same name, BEFORE UPDATE OR DELETE, for each row.
+
+No table is created, no column is added, and no policy changes (line 48).
+
+**AFTER readback** (cited): the same two SELECTs (line 38) return thirteen values and one trigger, `platform_tos_acceptances_document_receipt_is_final`.
+- **Positive** (inside a transaction that ends in ROLLBACK):
+  - a `platform_contract_templates` row with `contract_type = 'platform_terms'` passes the CHECK;
+  - a document receipt (`tos_version` like `platform_terms@<label>#<12 hex>`) can be INSERTed;
+  - an UPDATE of an older bare-version terms row (no `@`, such as `2026-07-01`) still succeeds, so the existing re-acceptance upsert keeps working (lines 30–31).
+- **Negative** (same transaction):
+  - an UPDATE or DELETE of that document receipt is refused (23514, "A legal document receipt (…) is final");
+  - a `contract_type` outside the thirteen is refused (23514).
+- **Not covered:** TRUNCATE is not a row event, so the row trigger does not see it. The only reader that matters is the service role, because row-level security is on with no policy.
+
+**Then the integrator** (lines 39–41):
+- regenerates `scripts/check-vocabularies.ts`, because this changes a CHECK;
+- sets `approvalContractType` for each of the ten documents in `PLATFORM_LEGAL_DOCUMENT_ROLES` (`lib/legal/subscription-agreement.ts`) to its own key, in the same change.
+
+Until then, all ten carry `approvalContractType: null`, and no code writes a new value (checked by lane 159B on `f20fff17d`).
+
+**Rollback** (cited): the file's ROLLBACK (lines 42–47). It drops the trigger and function, and puts back the three-value CHECK.
+- The CHECK part works only while no row uses a new value. If one does, the ADD CONSTRAINT fails and the transaction changes nothing.
+- The file writes the rollback with `IN (…)`, which Postgres stores as the same `= ANY (ARRAY[…])` that LR58 read.
+
+## Packet 8 — m1354: one pre-sell reel per section and appointment (lane D)
+
+File: `supabase/migrations/m1354-one-presell-reel-per-section-and-appointment.sql`.
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt` ("after owner-reviewed migration", file line 2). No lane and no integrator applies it.
+- Until it runs, the code enforces each rule itself and fails closed (lines 12–16): `deliverDueSections` → `readDuplicateSeries`, `attachChapterReelsToSections`, and `renderMeetingCmaReelForPresentation`.
+- The packet makes a racing second insert a Postgres refusal (23505) instead of a read (lines 27–28).
+
+**Why** (lines 4–10):
+- `presentation_sections` is already unique on (presentation_id, section_key) (m179).
+- Three things are not: one chapter reel could ride two parts; two released presentations of one kind could run two series for one appointment; and `enqueueCmaReelRender` inserts a fresh meeting CMA reel on every call.
+
+**BEFORE readback** (cited): the file's three PRE-FLIGHT queries (lines 18–25). Each must return zero rows, or the index build fails. Resolve duplicates by hand, never by script. LR59 (2026-12-07) read:
+- 0 duplicate groups for each of the three.
+- All three tables are empty: `presentation_sections` 0 rows, `listing_presentations` 0, `remotion_composition_renders` 0.
+- None of the three new indexes exists, and the m179 UNIQUE (presentation_id, section_key) index is present (1).
+
+**The change** (cited; one transaction, lines 30–47):
+1. **Lines 33–35.** UNIQUE `presentation_sections_one_part_per_chapter_reel` on `body->'chapter_video'->>'ai_video_project_id'`, where it is not null.
+2. **Lines 38–40.** UNIQUE `listing_presentations_one_released_series_per_appointment` on (brokerage_id, appointment_id, coalesce(presentation_type, 'listing')), where an appointment is set and delivery is approved.
+3. **Lines 43–45.** UNIQUE `remotion_renders_one_live_meeting_reel_per_presentation` on (brokerage_id, entity_id), for live `CMAReel` renders of a `listing_presentation` (queued, rendering or succeeded).
+
+The indexes are built without CONCURRENTLY, so each blocks writes to its table while it builds. All three tables are empty today (LR59), so the build is immediate.
+
+**AFTER readback.** `SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname IN ('presentation_sections_one_part_per_chapter_reel', 'listing_presentations_one_released_series_per_appointment', 'remotion_renders_one_live_meeting_reel_per_presentation');` returns 3 rows.
+- **Positive** (inside a transaction that ends in ROLLBACK):
+  - a meeting CMA reel whose earlier reel for the same presentation is `failed` or `cancelled` can be inserted;
+  - a buyer consultation and a listing presentation released for the same appointment can both exist (the deck kind is part of the key).
+- **Negative** (same transaction): each of these is refused (23505):
+  - a second part carrying the same chapter reel;
+  - a second released presentation of the same kind for the same appointment;
+  - a second queued meeting CMA reel for the same presentation.
+
+**Then the integrator** regenerates the schema caches (CLAUDE.md §3; line 27). No CHECK is added, so the vocabulary cache is unchanged.
+
+**Rollback.** The file carries none. This is its exact inverse; lane D should add it to the file:
+```sql
+BEGIN;
+DROP INDEX IF EXISTS public.presentation_sections_one_part_per_chapter_reel;
+DROP INDEX IF EXISTS public.listing_presentations_one_released_series_per_appointment;
+DROP INDEX IF EXISTS public.remotion_renders_one_live_meeting_reel_per_presentation;
+COMMIT;
+```
+No row is lost. The code's own read-based checks keep enforcing each rule.
+
+## Packet 9 — m1372: a marketing asset may be a draft (lane S, Design Studio)
+
+File: `supabase/migrations/m1372-a-marketing-asset-may-be-a-draft.sql`.
+
+**Who runs it** (file lines 5–6): the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it.
+
+**Why** (lines 8–18):
+- `marketing_assets.approval_status` defaults to `'draft'`, a value its own CHECK refuses. So an INSERT that leaves the column out is refused (23514), and every writer must name a status.
+- The code is fail-closed either way. `lib/design-studio/design-store.ts` writes every design as `'pending'` and records an approval request in `metadata.design.approval_request`. `lib/marketing/content-catalog.ts` shows a pending design with no request as "draft". Nothing in the code writes `'draft'`, so this packet changes no row and no reader.
+
+**BEFORE readback.** The file's two VERIFY queries (lines 31–33), plus a row census:
+```sql
+SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'marketing_assets_approval_status_check';   -- 3 values: pending, approved, rejected
+SELECT column_default FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'marketing_assets' AND column_name = 'approval_status';  -- 'draft'::text
+SELECT approval_status, count(*) FROM public.marketing_assets GROUP BY 1;                                       -- record it (LR60: no rows)
+```
+LR60 (2026-12-07) read:
+- the CHECK admits `pending`, `approved` and `rejected`;
+- the default is `'draft'::text`, and the column is NOT NULL;
+- 0 rows, and exactly 1 CHECK names `approval_status`.
+
+STOP if any value differs.
+
+**The change** (cited; one transaction, lines 22–29): **Lines 24–27** drop `marketing_assets_approval_status_check` and add it back with four values: `draft`, `pending`, `approved` and `rejected`.
+
+**AFTER readback.** The same queries: the CHECK lists the four values, and the default still reads `'draft'::text`.
+- **Positive** (inside a transaction that ends in ROLLBACK): an INSERT that names every other required column but leaves `approval_status` out is accepted and stored `'draft'`. Today it is refused (23514).
+- **Negative** (same transaction): `approval_status = 'archived'` is refused (23514).
+
+**Then the integrator** regenerates `scripts/check-vocabularies.ts` (line 6; CLAUDE.md §3).
+
+**Rollback.** The file states it only in words (line 20: "drop the constraint and re-add the three-value form (only if no row holds 'draft')"). This is its exact inverse, restoring the CHECK exactly as LR60 read it; lane S should add it to the file:
+```sql
+BEGIN;
+ALTER TABLE public.marketing_assets DROP CONSTRAINT IF EXISTS marketing_assets_approval_status_check;
+ALTER TABLE public.marketing_assets ADD CONSTRAINT marketing_assets_approval_status_check
+  CHECK (approval_status = ANY (ARRAY['pending'::text, 'approved'::text, 'rejected'::text]));
+COMMIT;
+```
+- If any row holds `'draft'` (`SELECT count(*) FROM public.marketing_assets WHERE approval_status = 'draft'`), the ADD CONSTRAINT fails and the transaction changes nothing.
+- The rollback brings back today's contradiction: the default is refused by the CHECK.
 
 ## Owner actions behind the 2026-12-07 live readback
 None of these adds new SQL. Each cites the owner SQL that already exists, so there is one copy of every statement.
@@ -187,7 +508,25 @@ The verdicts are in `docs/operations/WAVE159-LIVE-SECURITY-READBACK.md` §8. Eve
 - **Do:** `docs/operations/WAVE156-R6-DEAL-TABLE-POLICY-PACKET.md` (OWNER-SQL §R.6).
 - **After:** the packet's own AFTER and two-tenant script.
 - **Rollback:** the packet's own rollback.
-- **OC-5 conflict:** that held text keeps `tc` in its tenant-wide broker tier. Under OC-5, a `tc` reaches only assigned deals. Before running it, the owner should take the same assigned-deal arm Packet 2 now uses, or rule otherwise.
+- **OC-5 conflict — resolve it IN the packet text before the owner runs it.**
+  - The held text (WAVE156 packet §3, and OWNER-SQL §R.6, from which it is copied) gives `tc` TENANT-WIDE reach on five deal tables: `tc` is the last entry of the broker-tier array in both USING and WITH CHECK. OC-5 says a coordinator reaches only the deals assigned to it.
+  - Running the text as written would make the tenant-wide `tc` reach the owner's own signed policy. Exactly these five policies change, and nothing else:
+    1. `trx_broker_transaction_participants` on `public.transaction_participants` (WAVE156 §3 lines 67–69);
+    2. `trx_broker_transaction_deadlines` on `public.transaction_deadlines` (lines 72–74);
+    3. `trx_broker_transaction_title_escrow` on `public.transaction_title_escrow` (lines 77–79);
+    4. `trx_broker_transaction_repair_negotiations` on `public.transaction_repair_negotiations` (lines 82–84);
+    5. `trx_broker_transaction_timeline` on `public.transaction_timeline` (lines 87–89).
+  - **How.** In each of the five, replace the USING and the WITH CHECK with exactly the two expressions of Packet 2's `trx_broker_closing_checklist_items`:
+    - m1348 line 90 for USING;
+    - m1348 line 91 for WITH CHECK.
+    - Neither expression names its table: each reads only the row's `brokerage_id` and `transaction_id`. So the text is the same on all five tables, and is already parse-proved live by LR54.
+    - That means:
+      - `'tc'` leaves the array, which becomes `broker, broker_owner, broker_admin, admin, compliance_officer`;
+      - WITH CHECK keeps "the deal is in the tenant" for that tier;
+      - a new OR-arm admits `current_user_type() = 'tc'` only when `transaction_id` is a deal of the tenant whose `coordinator_id` is one of the caller's `transaction_coordinators` rows, or that has a `transaction_assignments` row naming one.
+  - **Unchanged:** the five `trx_agent_*` statements, the BEFORE read and the rollback text.
+  - **Also re-run with the change:** the packet's §4 seat table measures `tc` as tenant-wide ("allowed" on every operation). Re-measure it, expecting a `tc` seat to be allowed on an assigned deal and refused (42501) on an unassigned deal of the same tenant.
+  - The owner may instead rule that `tc` keeps tenant-wide reach on these five. Either way the ruling is recorded in the packet before it runs. `scripts/wave159-b-guard.ts` §E fails while any WAVE156 broker statement listing `tc` tenant-wide is not named here.
 
 **R-4 — m1348** (Packet 2 above).
 

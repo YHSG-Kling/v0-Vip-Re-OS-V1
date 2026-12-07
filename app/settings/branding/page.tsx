@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { getGlobalSettings } from '@/app/actions/settings/get-global-settings';
+import { getGlobalSettings } from '@/app/actions/settings/global-settings-actions'; // wave 159 (159P): get-global-settings.ts merged there
 import { BrandingForm } from '@/app/components/settings/BrandingForm';
 import { YourWebsiteCard } from '@/app/components/settings/YourWebsiteCard';
 import { BusinessRegistrationCard } from '@/app/components/settings/BusinessRegistrationCard';

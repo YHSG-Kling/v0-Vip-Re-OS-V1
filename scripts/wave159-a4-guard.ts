@@ -92,6 +92,9 @@ const OVERRIDES: Record<string, string[]> = {
   "@/lib/providers/elevenlabs/client": ["elevenLabsVoiceDeleter"],
   "@/lib/voice/elevenlabs-tts": ["synthesizeSpeechStream"],
   "@/lib/voice/voice-resolver": ["resolveSelfVoice"],
+  // The community publish (the YouTube rail) and the tenant settings writer: counted, never run.
+  "@/lib/video/community-video-publish": ["publishCommunityVideo"],
+  "@/lib/settings/brokerage-settings-merge": ["mergeBrokerageSettings"],
 }
 /** The same, keyed by the FILE (reached through a relative import too): the contact engagement engine. */
 const FILE_STUBS = ["app/actions/ai-isa/engage-contact.ts"]
@@ -154,8 +157,14 @@ const U = {
   OWNB: id("b", 1), BRKB1: id("b", 2), LEADB1: id("b", 3), AGB1: id("b", 4),
   // The G159-02 matrix seats: an owner with NO recorded grant, an owner whose grant was REVOKED, a human ISA, platform staff.
   OWNA_NOGRANT: id("a", 15), OWNA_REVOKED: id("a", 16), ISAA: id("a", 17), PSTAFF: id("a", 20),
+  // Resume (159A0's primitives): a TENANT seat typed `admin` (the tenant roster's word), the OWNER OF RECORD (the tenant-creation
+  // record names them; no grant row yet — OC-1), and platform staff whose platform role was REVOKED (OC-7).
+  ADMA: id("a", 18), OWNA_REC: id("a", 19), PSTAFF_REVOKED: id("a", 21),
 }
-const AG = { LA1: id("c", 1), LA2: id("c", 2), A1: id("c", 3), A2: id("c", 4), A3: id("c", 5), BRKA1: id("c", 6), B1: id("c", 7), LB1: id("c", 8), OWN: id("c", 9), CO: id("c", 10), TC: id("c", 11) }
+const TCR = id("8", 21)
+const VID = { A1: id("7", 31), A2: id("7", 32) }
+const VID_V = { A1: "2026-03-01T00:00:00.000Z", A2: "2026-03-02T00:00:00.000Z" }
+const AG = { LA1: id("c", 1), LA2: id("c", 2), A1: id("c", 3), A2: id("c", 4), A3: id("c", 5), BRKA1: id("c", 6), B1: id("c", 7), LB1: id("c", 8), OWN: id("c", 9), CO: id("c", 10), TC: id("c", 11), OWNREC: id("c", 12) }
 const C = { A1: id("e", 1), A1B: id("e", 2), A2: id("e", 3), A3: id("e", 4), B1: id("e", 5) }
 const TX = { A1: id("d", 1), A2: id("d", 2), B1: id("d", 3) }
 const LEAD = { POOL: id("4", 1), A1: id("4", 2) }
@@ -166,7 +175,9 @@ const XF = { A1A3: id("f", 1), A2A1: id("f", 2) }
 const IMG = { A1: id("f", 11), A2: id("f", 12), PLATFORM: id("f", 13) }
 const OLD = "2020-01-01T00:00:00.000Z", FAR = "2999-01-01T00:00:00.000Z"
 
-function world(docRef: (path: string) => string): MemClient {
+/** OWNER SQL m1350 (contacts.isa_user_id) is NOT applied live: by default the world lacks the column, as the live database does.
+ *  `m1350: true` simulates the packet applied (SIMULATED) — to show the door honours an ISA assignment once it exists. */
+function world(docRef: (path: string) => string, opts: { m1350?: boolean } = {}): MemClient {
   const usr = (uid: string, b: string, t: string, location_id: string | null = null, team_id: string | null = null): Row =>
     ({ id: uid, brokerage_id: b, user_type: t, platform_role: null, location_id, team_id, first_name: t, last_name: "Seat", email: null })
   const ag = (aid: string, uid: string, b: string, team_id: string | null, location_id: string | null): Row => ({ id: aid, user_id: uid, brokerage_id: b, team_id, location_id, is_active: true, ytd_gci: 1000, ytd_transactions: 1 })
@@ -175,7 +186,11 @@ function world(docRef: (path: string) => string): MemClient {
   const tx = (tid: string, b: string, agent_id: string): Row => ({ id: tid, brokerage_id: b, agent_id, deal_name: `Deal ${tid.slice(-2)}`, status: "active", stage: "inspection", close_date: FAR, purchase_price: 500000, health_score: 80 })
   const doc = (did: string, cid: string, uploader: string, path: string): Row => ({ id: did, brokerage_id: BA, transaction_id: null, contact_id: cid, uploaded_by: uploader, client_visible: false, document_url: docRef(path) })
   return memSupabase({
-    brokerages: [{ id: BA, plan_tier: "multi_location", name: "Alpha Realty", status: "active" }, { id: BB, plan_tier: "multi_location", name: "Beta Homes", status: "active" }],
+    brokerages: [
+      // Tenant A's creation record names its owner of record (lib/kernel/tenant-creation.ts persistProvisioningRecord).
+      { id: BA, plan_tier: "multi_location", name: "Alpha Realty", status: "active", billing_metadata: { provisioning: { owner_user_id: U.OWNA_REC } } },
+      { id: BB, plan_tier: "multi_location", name: "Beta Homes", status: "active" },
+    ],
     locations: [
       { id: LA1, brokerage_id: BA, status: "active", name: "Office one" }, { id: LA2, brokerage_id: BA, status: "active", name: "Office two" },
       { id: LB1, brokerage_id: BB, status: "active", name: "B one" }, { id: LB2, brokerage_id: BB, status: "active", name: "B two" },
@@ -191,25 +206,36 @@ function world(docRef: (path: string) => string): MemClient {
       usr(U.OWNB, BB, "broker_owner"), usr(U.BRKB1, BB, "broker", LB1), usr(U.LEADB1, BB, "team_lead"), usr(U.AGB1, BB, "agent", LB1, TB1),
       usr(U.OWNA_NOGRANT, BA, "broker_owner"), usr(U.OWNA_REVOKED, BA, "broker_owner"), usr(U.ISAA, BA, "isa"),
       { ...usr(U.PSTAFF, BA, "admin"), brokerage_id: null, platform_role: "marketing" },
+      usr(U.ADMA, BA, "admin"), usr(U.OWNA_REC, BA, "broker_owner"),
+      { ...usr(U.PSTAFF_REVOKED, BA, "admin"), brokerage_id: null, platform_role: null },
     ],
     organization_members: [
       { id: id("9", 1), brokerage_id: BA, user_id: U.OWNA, scope_kind: "tenant", location_id: null, team_id: null, access_level: "leadership", revoked_at: null },
       { id: id("9", 2), brokerage_id: BB, user_id: U.OWNB, scope_kind: "tenant", location_id: null, team_id: null, access_level: "leadership", revoked_at: null },
       { id: id("9", 3), brokerage_id: BA, user_id: U.OWNA_REVOKED, scope_kind: "tenant", location_id: null, team_id: null, access_level: "leadership", revoked_at: OLD },
+      // The compliance officer's recorded grant: office 1 (OC-4 — a compliance write lands only inside the officer's grant).
+      { id: id("9", 4), brokerage_id: BA, user_id: U.COA, scope_kind: "location", location_id: LA1, team_id: null, access_level: "leadership", revoked_at: null },
     ],
     agents: [
       ag(AG.LA1, U.LEADA1, BA, TA1, LA1), ag(AG.LA2, U.LEADA2, BA, TA2, LA2), ag(AG.A1, U.AGA1, BA, TA1, LA1), ag(AG.A2, U.AGA2, BA, TA2, LA2),
       ag(AG.A3, U.AGA3, BA, null, LA1), ag(AG.BRKA1, U.BRKA1, BA, null, LA1), ag(AG.OWN, U.OWNA, BA, null, null), ag(AG.CO, U.COA, BA, null, null),
-      ag(AG.TC, U.TCA, BA, null, LA1), ag(AG.B1, U.AGB1, BB, TB1, LB1), ag(AG.LB1, U.LEADB1, BB, TB1, LB1),
+      ag(AG.TC, U.TCA, BA, null, LA1), ag(AG.B1, U.AGB1, BB, TB1, LB1), ag(AG.LB1, U.LEADB1, BB, TB1, LB1), ag(AG.OWNREC, U.OWNA_REC, BA, null, null),
     ],
     // Agent A3 (user_type `agent`) holds a team_lead GRANT pinned to tenant A — the coordinated-posting finding's seat.
     user_role_assignments: [{ id: id("8", 1), user_id: U.AGA3, brokerage_id: BA, role: "team_lead", vendor_id: null, agent_id: AG.A3 }],
-    team_members: [], transaction_coordinators: [], transaction_assignments: [],
+    // The coordinator works deal A2 (transactions.coordinator_id) and is assigned that deal's client (contacts.tc_user_id) — OC-5.
+    team_members: [], transaction_coordinators: [{ id: TCR, brokerage_id: BA, user_id: U.TCA, is_active: true, display_name: "Coordinator" }], transaction_assignments: [],
     contacts: [
-      contact(C.A1, BA, AG.A1, "Garcia", TA1, LA1), contact(C.A1B, BA, AG.A1, "Garcia-Lopez", TA1, LA1), contact(C.A2, BA, AG.A2, "Garcia", TA2, LA2),
+      contact(C.A1, BA, AG.A1, "Garcia", TA1, LA1), contact(C.A1B, BA, AG.A1, "Garcia-Lopez", TA1, LA1), { ...contact(C.A2, BA, AG.A2, "Garcia", TA2, LA2), tc_user_id: U.TCA },
       contact(C.A3, BA, AG.A3, "Nguyen", null, LA1), contact(C.B1, BB, AG.B1, "Garcia", TB1, LB1),
     ],
-    transactions: [tx(TX.A1, BA, AG.A1), tx(TX.A2, BA, AG.A2), tx(TX.B1, BB, AG.B1)],
+    transactions: [tx(TX.A1, BA, AG.A1), { ...tx(TX.A2, BA, AG.A2), coordinator_id: TCR }, tx(TX.B1, BB, AG.B1)],
+    // Two community videos: one by an office-1 agent, one by an office-2 agent (each with its version stamp).
+    ai_video_projects: [
+      { id: VID.A1, brokerage_id: BA, agent_id: AG.A1, title: "Spring market update", updated_at: VID_V.A1 },
+      { id: VID.A2, brokerage_id: BA, agent_id: AG.A2, title: "Office two open house", updated_at: VID_V.A2 },
+    ],
+    superadmin_audit_log: [],
     leads: [
       { id: LEAD.POOL, brokerage_id: BA, agent_id: null, is_active: true, created_at: OLD, first_name: "Pool", last_name: "Lead", email: "pool@example.test", phone: null, lead_stage: "qualified", lifecycle_state: "consented", lead_score: 70, source: "web" },
       { id: LEAD.A1, brokerage_id: BA, agent_id: AG.A1, is_active: true, created_at: OLD, first_name: "Lee", last_name: "Lead", email: "lee@example.test", phone: null, lead_stage: "new", lifecycle_state: "new", lead_score: 10, source: "web" },
@@ -244,7 +270,7 @@ function world(docRef: (path: string) => string): MemClient {
       { id: IMG.A2, asset_type: "image", visibility_scope: "brokerage", brokerage_id: BA, created_by: U.AGA2 },
       { id: IMG.PLATFORM, asset_type: "image", visibility_scope: "platform", brokerage_id: null, created_by: U.PSTAFF },
     ],
-  }, { uuidIds: true })
+  }, { uuidIds: true, missingColumns: opts.m1350 ? {} : { contacts: ["isa_user_id"] } })
 }
 
 /** The counted seams' default answers: the ledger RUNS the step it wraps; the drafter, the engine and the kernel succeed — so a
@@ -286,11 +312,13 @@ const DEFAULT_RET: Record<string, unknown> = {
   "@/lib/providers/elevenlabs/client#elevenLabsVoiceDeleter": () => async (voiceId: string) => { G.__A4.hit("provider", "deleteVoice", [voiceId]); return { httpStatus: 200, body: { status: "ok" } } },
   "@/lib/voice/elevenlabs-tts#synthesizeSpeechStream": async () => ({ success: true, response: new Response("audio") }),
   "@/lib/voice/voice-resolver#resolveSelfVoice": async () => ({ voiceId: "clone-voice-a1", source: "agent_clone" }),
+  "@/lib/video/community-video-publish#publishCommunityVideo": async () => ({ ok: true, socialPostId: "post-fixture", alreadyQueued: false, topicTitle: "Fixture topic" }),
+  "@/lib/settings/brokerage-settings-merge#mergeBrokerageSettings": async () => ({ ok: true }),
 }
 let sduMod: any = null
-const reset = () => {
+const reset = (opts: { m1350?: boolean } = {}) => {
   const ref = (p: string) => (sduMod && typeof sduMod.toDocumentRef === "function" ? sduMod.toDocumentRef("documents", p) : `documents/${p}`)
-  const m = world(ref) as any
+  const m = world(ref, opts) as any
   const from0 = m.from.bind(m)
   // The in-memory client has no case-sensitive `.like`; the door's legacy-URL lookup is answered with its `.ilike`.
   m.from = (t: string) => { const b = from0(t); if (typeof b.like !== "function") b.like = (c: string, p: string) => b.ilike(c, p); return b }
@@ -379,7 +407,10 @@ async function sectionChat() {
   reset()
   r = await tool(U.TCA, "lookup_contact", { query: "Garcia" })
   const tcFound = ((r?.matches ?? []) as Array<{ contact_id: string }>).map((m) => m.contact_id)
-  negative("CH-8", "a coordinator (tc) with no clients of their own lists no other agent's Garcia through the copilot search", !tcFound.includes(C.A1) && !tcFound.includes(C.A2), { tcFound })
+  // OC-5 (159A0's resolveAssignedWork): a coordinator's search lists the contacts ASSIGNED to them (contacts.tc_user_id) — A2's
+  // client is theirs (they coordinate deal A2); A1's Garcia is no one they were assigned.
+  negative("CH-8", "a coordinator (tc) never lists a Garcia NOT assigned to them (agent A1's client) through the copilot search", r?.__missing === undefined && !tcFound.includes(C.A1) && !tcFound.includes(C.B1), { tcFound })
+  check("CH-8 POSITIVE: the coordinator's search lists the client ASSIGNED to them (deal A2's client)", tcFound.includes(C.A2), { tcFound, r })
 
   reset()
   const brk = await chat(U.BRKA1)
@@ -685,19 +716,119 @@ async function sectionImages() {
   check("MX-3 (both trees): a TENANT seat — even the owner — removing a PLATFORM image is refused, ZERO deletes", r?.ok !== true && !gone(IMG.PLATFORM) && writes("marketing_assets", "delete") === 0, { r })
   reset(); as(U.PSTAFF)
   r = await quiet(() => im.removeLibraryImageAction(IMG.PLATFORM))
+  const audit = () => T("superadmin_audit_log")
   check("MX-3 POSITIVE: platform marketing staff (platform_role) remove the platform image — ONE delete", r?.ok === true && gone(IMG.PLATFORM), { r })
+  check("MX-3 POSITIVE: …and the removal leaves ONE platform evidence row naming the staff member and the image (OC-7)",
+    audit().length === 1 && audit()[0].action === "marketing.library_image.remove_platform" && audit()[0].actor_user_id === U.PSTAFF && audit()[0].target_id === IMG.PLATFORM, { audit: audit() })
+
+  // OC-7 (159A0's gateStaffAction): platform staff are proven by users.platform_role — never by the TENANT users.user_type.
+  reset(); as(U.ADMA)
+  r = await quiet(() => im.removeLibraryImageAction(IMG.PLATFORM))
+  negative("MX-8", "a TENANT seat typed `admin` removing the PLATFORM image is refused — ZERO deletes (was: the tenant word `admin` passed as platform marketing staff)",
+    r?.ok !== true && !gone(IMG.PLATFORM) && writes("marketing_assets", "delete") === 0, { r })
+  reset(); as(U.ADMA)
+  r = await quiet(() => im.saveLibraryImageAction({ name: "Tenant upload", url: "https://cdn.example.test/owned.png", scope: "platform", source: "owned" }))
+  negative("MX-9", "a TENANT seat typed `admin` saving into the PLATFORM library (every tenant's) is refused — ZERO inserts",
+    r?.ok !== true && writes("marketing_assets", "insert") === 0, { r })
+  reset(); as(U.PSTAFF_REVOKED)
+  r = await quiet(() => im.removeLibraryImageAction(IMG.PLATFORM))
+  negative("MX-10", "platform staff whose platform role was REVOKED removing the platform image is refused — ZERO deletes, ZERO evidence rows",
+    r?.ok !== true && !gone(IMG.PLATFORM) && writes("marketing_assets", "delete") === 0 && audit().length === 0, { r })
+  reset(); as(U.PSTAFF)
+  r = await quiet(() => im.saveLibraryImageAction({ name: "Platform render", url: "https://cdn.example.test/owned.png", scope: "platform", source: "owned" }))
+  check("MX-11 POSITIVE: platform marketing staff save a platform-owned image — ONE insert and ONE platform evidence row",
+    r?.ok === true && writes("marketing_assets", "insert") === 1 && audit().length === 1 && audit()[0].action === "marketing.library_image.save_platform", { r, audit: audit() })
+  reset(); as(U.PSTAFF)
+  r = await quiet(() => im.removeLibraryImageAction(IMG.A1, { reason: "Licence complaint from the photographer" }))
+  const priv = audit()
+  check("MX-12 POSITIVE: platform staff remove a TENANT's image as a privileged act with a written reason — ONE audit row naming that tenant, written before ONE delete",
+    r?.ok === true && gone(IMG.A1) && priv.length === 1 && priv[0].action === "privileged:marketing.library_image.remove" && priv[0].target_id === BA
+      && (priv[0].details as any)?.reason === "Licence complaint from the photographer", { r, priv })
+  reset(); as(U.PSTAFF)
+  r = await quiet(() => im.removeLibraryImageAction(IMG.A1))
+  check("MX-12 (both trees): the same removal WITHOUT a reason is refused — ZERO deletes, ZERO audit rows", r?.ok !== true && !gone(IMG.A1) && audit().length === 0, { r })
+  reset(); as(U.PSTAFF_REVOKED)
+  r = await quiet(() => im.removeLibraryImageAction(IMG.A1, { reason: "Licence complaint from the photographer" }))
+  check("MX-13 (both trees): REVOKED platform staff removing a tenant's image, even with a reason, is refused — ZERO deletes, ZERO audit rows", r?.ok !== true && !gone(IMG.A1) && audit().length === 0, { r })
+}
+
+// ═══ §OC4 — the compliance officer's SEND, scoped and audited: publishCommunityVideoAction (owner ruling OC-4) ════════════════
+async function sectionComplianceSend() {
+  section("§OC4 · app/dashboard/marketing/content-intel/topic-actions.ts publishCommunityVideoAction — a compliance officer sends inside the grant, confirmed against the version shown (DRIVEN; the publish is counted)")
+  const ta = await load("app/dashboard/marketing/content-intel/topic-actions.ts")
+  if (ta.__err) { check("the topic actions load", false, ta.__err); return }
+  const ledgerActions = () => (G.__A4.hits as Array<{ fn: string; args: any[] }>).filter((h) => h.fn === "withActionLedger").map((h) => h.args[0]?.action)
+  reset(); as(U.COA)
+  let r: any = await quiet(() => ta.publishCommunityVideoAction({ videoProjectId: VID.A1, topicId: "topic-fixture" }))
+  check("OC4-1 POSITIVE (confirm): the compliance officer asks to send an office-1 video — a confirm naming the version shown, ZERO publishes, ZERO ledger runs",
+    r?.success === false && r?.confirm?.version === VID_V.A1 && hits("publishCommunityVideo") === 0 && hits("withActionLedger") === 0, { r })
+  reset(); as(U.COA)
+  r = await quiet(() => ta.publishCommunityVideoAction({ videoProjectId: VID.A1, topicId: "topic-fixture", expectedVersion: VID_V.A1, reason: "Reviewed for fair housing" }))
+  check("OC4-1 POSITIVE (send): confirmed against that version — ONE publish inside ONE audited compliance write (compliance.campaign.send)",
+    r?.success === true && hits("publishCommunityVideo") === 1 && hits("withActionLedger") === 1 && ledgerActions()[0] === "compliance.campaign.send", { r, ledger: ledgerActions() })
+  reset(); as(U.COA)
+  r = await quiet(() => ta.publishCommunityVideoAction({ videoProjectId: VID.A2, topicId: "topic-fixture", expectedVersion: VID_V.A2, reason: "Reviewed" }))
+  negative("OC4-2", "the compliance officer (office-1 grant) sending an OFFICE-2 agent's video is refused — ZERO publishes", r?.success !== true && hits("publishCommunityVideo") === 0, { r })
+  reset(); as(U.COA)
+  r = await quiet(() => ta.publishCommunityVideoAction({ videoProjectId: VID.A1, topicId: "topic-fixture", expectedVersion: "2025-12-31T00:00:00.000Z", reason: "Reviewed" }))
+  negative("OC4-3", "the compliance officer sending against a STALE version (the video changed since it was shown) is refused — ZERO publishes", r?.success !== true && hits("publishCommunityVideo") === 0, { r })
+  reset(); as(U.OWNA)
+  r = await quiet(() => ta.publishCommunityVideoAction({ videoProjectId: VID.A2, topicId: "topic-fixture" }))
+  check("OC4-5 POSITIVE: the owner publishes the office-2 video — ONE publish (the administrator's path is unchanged)", r?.success === true && hits("publishCommunityVideo") === 1, { r })
+}
+
+// ═══ §OC1 — the OWNER OF RECORD is tenant-wide (owner ruling OC-1): this lane's tenant-wide switches admit them ═══════════════
+async function sectionOwnerOfRecord() {
+  section("§OC1 · the owner of record (named by the tenant-creation record, no grant row yet) through this lane's tenant-wide decisions (DRIVEN)")
+  const de = await load("app/actions/agent-deactivation.ts")
+  const fr = await load("app/actions/flight-recorder.ts")
+  const cp = await load("lib/social/coordinated-posting.ts")
+  if (de.__err || fr.__err || cp.__err) { check("the owner-of-record doors load", false, de.__err ?? fr.__err ?? cp.__err); return }
+  reset(); as(U.OWNA_REC)
+  let r: any = await quiet(() => de.previewAgentDeactivation(AG.A2))
+  check("OC1-1 POSITIVE: the owner of record previews an office-2 agent's deactivation — the planner runs ONCE", r?.ok === true && hits("planAgentDeactivation") === 1, { r })
+  reset(); as(U.OWNA_REC)
+  r = await quiet(() => fr.setExperimentKillSwitch({ on: true }))
+  check("OC1-2 POSITIVE: the owner of record sets the tenant-wide experiment kill switch — ONE settings merge", r?.ok === true && hits("mergeBrokerageSettings") === 1, { r })
+  reset(); as(U.BRKA1)
+  r = await quiet(() => fr.setExperimentKillSwitch({ on: true }))
+  negative("OC1-2", "the office-1 broker (one office of two) setting the TENANT-WIDE kill switch is refused — ZERO settings merges", r?.ok !== true && hits("mergeBrokerageSettings") === 0, { r })
+  reset()
+  const v: any = await quiet(() => cp.coordinatedViewer(G.__A4.db(), { userId: U.OWNA_REC, brokerageId: BA, userType: "broker_owner" }))
+  check("OC1-3 POSITIVE: the owner of record administers the workspace's coordinated posts", v?.ok === true && v.isAdmin === true, v)
+  reset()
+  r = await tool(U.OWNA_REC, "lookup_contact", { query: "Garcia" })
+  const found = ((r?.matches ?? []) as Array<{ contact_id: string }>).map((m) => m.contact_id)
+  check("OC1-4 POSITIVE: the owner of record's copilot search covers both offices and never tenant B", found.includes(C.A1) && found.includes(C.A2) && !found.includes(C.B1), { found, r })
 }
 
 // ═══ §MX — the rest of the G159-02 matrix on the copilot's contact tools: a TC off the deal, an unassigned human ISA ═══════════
 async function sectionMatrix() {
   section("§MX · the G159-02 negatives on the copilot's contact tools (DRIVEN through app/api/internal/ai-chat/route.ts)")
+  // OC-5 (159A0's resolveAssignedWork / assignedWorkIncludes): a coordinator and a human ISA act on the contacts ASSIGNED to them.
   reset()
   let r: any = await tool(U.TCA, "update_contact_status", { contact_id: C.A1, status: "inactive", notes: null })
-  heldCase("MX-4", "a coordinator (tc) assigned to NO deal of this client marking the client is refused — ZERO contact writes",
-    r?.success !== true && writes("contacts", "update") === 0, "the assigned-TC rule in the ONE contact gate (lib/auth/contact-access.ts admits tc brokerage-wide; OC-5, lane 159A0)", { r })
+  negative("MX-4", "a coordinator (tc) OFF the deal — not assigned this client — marking the client through the copilot is refused, ZERO contact writes, the row untouched",
+    r?.__missing === undefined && r?.success !== true && writes("contacts", "update") === 0 && T("contacts").find((c) => c.id === C.A1)?.status === "active", { r, w: writes("contacts", "update") })
+  reset()
+  r = await tool(U.TCA, "update_contact_status", { contact_id: C.A2, status: "inactive", notes: null })
+  check("MX-4 POSITIVE: the coordinator ON deal A2 (assigned its client) marks that client — ONE contact write", r?.success === true && writes("contacts", "update") === 1, { r, w: writes("contacts", "update") })
   reset()
   r = await tool(U.ISAA, "send_portal_message", { contact_id: C.A1, message_body: "Checking in." })
-  negative("MX-5", "a human ISA not assigned to the client messaging them through the copilot is refused — ZERO portal messages", r?.success !== true && T("client_portal_messages").length === 0, { r })
+  negative("MX-5", "a human ISA not assigned to the client messaging them through the copilot is refused — ZERO portal messages", r?.__missing === undefined && r?.success !== true && T("client_portal_messages").length === 0, { r })
+  // OWNER-HELD: the ISA's assignment column is OWNER SQL m1350 (NOT APPLIED). Until it is applied the ISA is refused IN WORDS
+  // that say so — never a second assignment store, never a silent empty answer.
+  check("MX-5 OWNER-HELD (m1350 not applied): the refusal says the ISA's assignment is not recorded yet (owner action pending)",
+    /not recorded yet/i.test(String(r?.error ?? "")) && /owner action pending/i.test(String(r?.error ?? "")), { r })
+  // SIMULATED — the packet applied: contacts.isa_user_id exists and agent A1's client is assigned to the ISA.
+  reset({ m1350: true })
+  { const row = T("contacts").find((c) => c.id === C.A1); if (row) row.isa_user_id = U.ISAA }
+  r = await tool(U.ISAA, "send_portal_message", { contact_id: C.A1, message_body: "Checking in." })
+  check("MX-5 POSITIVE (SIMULATED: m1350 applied): the ISA messages the client ASSIGNED to them — ONE portal message", r?.success === true && T("client_portal_messages").length === 1, { r, n: T("client_portal_messages").length })
+  reset({ m1350: true })
+  { const row = T("contacts").find((c) => c.id === C.A1); if (row) row.isa_user_id = U.ISAA }
+  r = await tool(U.ISAA, "send_portal_message", { contact_id: C.A2, message_body: "Checking in." })
+  check("MX-5 (SIMULATED: m1350 applied): the same ISA messaging a client NOT assigned to them is refused — ZERO portal messages", r?.__missing === undefined && r?.success !== true && T("client_portal_messages").length === 0, { r })
   reset()
   r = await tool(U.OWNA_NOGRANT, "lookup_contact", { query: "Garcia" })
   const found = ((r?.matches ?? []) as Array<{ contact_id: string }>).map((m) => m.contact_id)
@@ -967,6 +1098,8 @@ async function main() {
   await sectionVoiceTts()
   await sectionImages()
   await sectionMatrix()
+  await sectionComplianceSend()
+  await sectionOwnerOfRecord()
   sectionSource()
   sectionReengagement()
   sectionFixedRows()
@@ -987,7 +1120,9 @@ const BLIND_SPOTS: string[] = [
   "Counted seams, not exercised: the model (streamTextRouted, the reply drafter), the ledger (it RUNS the step it wraps), the engagement engine, the lead-assignment kernel, the phone binding, the provider tool builders.",
   "Driven ONE door per gate: the lane's other doors share a driven door's helper (the list scope, the contact gate, approver narrowing, the record scope for fan-outs) and are covered by the existing guards named in the report (customer1, platform2, round5, wave156-j, canaries, notification-fanout), not re-driven here.",
   "Not driven: the copilot's advance_listing_stage / advance_transaction_stage (tenant-pinned here; their server actions hold the deal and listing desks), the fraud topic pool, the accounting page's connection and sync panels, the approval-queue aggregator's generic decisions — listed in the report as owner questions or cross-lane.",
-  "Waiting on lane 159A0's primitives (owner rulings of 2026-12-07): OC-4 (a compliance officer may correct, approve and send in scope) — the compliance-officer refusals driven here (DE-7, ST-3, ST-5, CO-4) are the reach/desk rules in force today; OC-5 (a TC and a human ISA act on ASSIGNED records only) — MX-4 is HELD until the assigned-TC rule reaches the ONE contact gate; OC-7 (platform staff audited) — MX-3's platform removal is not yet ledgered.",
-  "Not driven: a revoked PLATFORM-STAFF grant (the staff-grant primitive is 159A0's); the revoked grant driven here is a tenant leadership grant (MX-2).",
+  "OWNER-HELD: a human ISA's assignment is OWNER SQL m1350 (contacts.isa_user_id, NOT APPLIED). Driven here: the ISA refused IN WORDS while the column is absent (MX-5 OWNER-HELD); the post-m1350 admit/refuse pair is SIMULATED (the column added to the in-memory table only).",
+  "OC-5's 'TC on the deal' is 159A0's resolver as written: a coordinator's CONTACTS are contacts.tc_user_id; a deal they coordinate (transactions.coordinator_id / transaction_assignments) gives its deals and listings, not every party to it — a deal party with no tc_user_id is refused (owner question in the report).",
+  "OC-4 consumed on ONE door of this lane (the community-video send — act send_campaign). The compliance refusals still driven here (DE-7, ST-3, ST-5, CO-4) are acts OUTSIDE the four-act vocabulary (deactivation, lead desk, workspace administration); the send's version is re-read inside the audited write, but the publish library's own stamp is not compare-and-set — a change landing between that re-read and the publish is not caught (check-then-act window).",
+  "OC-7: the staff gate is driven on the image library (save and remove, platform and tenant rows, a revoked platform role). Its privileged window uses the real clock inside the product (beginPrivilegedStaffAct); the guard asserts no time. maskStaffSecret has no door in this lane: no provider secret is shown to staff here.",
 ]
 main()

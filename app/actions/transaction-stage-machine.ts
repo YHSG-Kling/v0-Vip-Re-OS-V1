@@ -126,9 +126,12 @@ export async function advanceTransactionStage(params: {
     if (gatedStage) return { success: false, error: gatedStage }
 
     // C23 — the transaction's OWN gate runs; its hard blockers refuse, its soft ones are passed on the record.
+    // WAVE 159 resume (lane A2, G159-05): `ladder: "report"` — a target off the ladder used to come back as that ONE soft
+    // blocker with every other gate unrun, so this override moved a deal over a FAILED blocking compliance check on a reason
+    // that only SAID compliance was waived. Now the target's own gates all run and their hard blockers refuse.
     const gateCheck = await new TransactionOrchestrator({
       transactionId: params.transactionId, brokerageId, userId: overrideCtx.userId, userRole: overrideCtx.userType,
-    }).checkAdvancement(params.targetStage)
+    }).checkAdvancement(params.targetStage, { ladder: "report" })
     const { hard, soft } = partitionStageBlockers(gateCheck.blockers ?? [])
 
     // FAIL CLOSED (§4) — STAGE_TO_STATUS_MAP lives in transaction-stages.ts, a SEPARATE
