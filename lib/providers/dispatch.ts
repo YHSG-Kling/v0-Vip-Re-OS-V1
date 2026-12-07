@@ -807,6 +807,8 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
     const suppression = await checkSuppression({
       brokerageId: params.brokerageId,
       contactId: params.contactId ?? null,
+      // 159G: a lead-keyed e-mail is judged on the lead's own provenance by the inferred-identity outreach policy.
+      leadId: params.contactId ? null : (params.leadId ?? null),
       email: params.to ?? null,
       phone: null,
       channel: "email",
@@ -1488,6 +1490,8 @@ export async function dispatchDirectMail(
     const mailSuppression = await checkSuppression({
       brokerageId: params.brokerageId,
       contactId:   params.contactId ?? null,
+      // 159G: a lead-keyed piece is judged on the lead's own provenance by the inferred-identity outreach policy.
+      leadId:      params.contactId ? null : (params.leadId ?? null),
       email:       supEmail,
       phone:       supPhone,
       channel:     "mail",

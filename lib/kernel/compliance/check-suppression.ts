@@ -9,6 +9,8 @@
  *   4. contact_suppression_list rows by contact_id, email, or phone
  *   5. platform_suppression_list (wave 148 — the cross-tenant list lib/platform/suppression-list.ts documents as read "before
  *      any outbound channel attempt"; this gate never read it, so a spam-complaint / litigator / federal-DNC entry still sent)
+ *   6. THE INFERRED-IDENTITY OUTREACH POLICY (wave 159, 159G — identityInferredOutreachPolicy below): an address the tenant
+ *      holds only through an inference (a provider match on a public handle) is not contacted on that alone
  *
  * CONTRACT C16 (wave 148, lane 148B): THIS is the one suppression READ every sender rides (lib/providers/dispatch.ts email /
  * SMS / direct mail, the outbound call gates, the campaign scheduler's dispatch, the arbiter's and responder's sends through
@@ -20,12 +22,19 @@
  */
 
 import { createServiceClient } from '@/lib/supabase/service'
+import { IDENTITY_INFERRED_OUTREACH_POLICY, inferredIdentityStamps } from '@/lib/lead-pipeline/social-identity-resolve'
 
 export type SuppressionChannel = 'email' | 'sms' | 'phone' | 'mail'
 
 export interface CheckSuppressionParams {
   brokerageId: string
   contactId?: string | null
+  /**
+   * WAVE 159 (159G) — the LEAD the send is keyed to, when there is no contact. Read only by the inferred-identity outreach
+   * policy (arm 6): an e-mail or a postcard to a lead is judged on the lead's own provenance. Every other arm is unchanged —
+   * the flag arm still reads `contacts` only, and a lead's own suppression rows are reached through its email / phone.
+   */
+  leadId?: string | null
   email?: string | null
   phone?: string | null
   channel: SuppressionChannel
@@ -117,13 +126,15 @@ export async function checkSuppression(
   // still asks the platform list about the person's identities below — never only the ones the caller happened to pass.
   let contactEmail: string | null = null
   let contactPhone: string | null = null
+  // The contact row as read below — arm 6 judges its provenance without a second read.
+  let contactRow: InferredPolicyRecord | null = null
 
   // ── 1. Check contact flags ────────────────────────────────────────────────
   if (params.contactId) {
     const { data: contact, error: contactError } = await supabase
       .from('contacts')
       .select(
-        'email_unsubscribed, email_opt_out, sms_unsubscribed, sms_opt_out, dnc_status, call_stop_flag, phone_opt_out, direct_mail_opt_out, email, phone'
+        'email_unsubscribed, email_opt_out, sms_unsubscribed, sms_opt_out, dnc_status, call_stop_flag, phone_opt_out, direct_mail_opt_out, email, phone, mailing_address, mailing_zip, enrichment_profile'
       )
       .eq('id', params.contactId)
       .maybeSingle()
@@ -144,6 +155,7 @@ export async function checkSuppression(
     if (contact) {
       contactEmail = (contact as { email?: string | null }).email ?? null
       contactPhone = (contact as { phone?: string | null }).phone ?? null
+      contactRow = { ...(contact as Omit<InferredPolicyRecord, 'table' | 'id'>), table: 'contacts', id: params.contactId }
       // 159E2: a VERIFIED transactional email is not bound by the marketing-unsubscribe flags (see transactionalBasis).
       if (params.channel === 'email' && !transactionalEmail) {
         if (contact.email_unsubscribed || contact.email_opt_out) {
@@ -293,7 +305,185 @@ export async function checkSuppression(
     }
   }
 
+  // ── 6. THE INFERRED-IDENTITY OUTREACH POLICY (wave 159, 159G) ─────────────
+  // Last, so every refusal above keeps its own reason (a person who said stop is refused as having said stop). A send keyed
+  // to a contact or a lead is judged on that record; an address-only send on the tenant's records that hold the address.
+  const inferred = await identityInferredOutreachPolicy(supabase, params, contactRow)
+  if (inferred) return inferred
+
   return { suppressed: false }
+}
+
+/** A contact / lead as arm 6 reads it: its address columns and the provenance that says how each address arrived. */
+interface InferredPolicyRecord {
+  table: 'contacts' | 'leads'
+  id: string
+  email?: string | null
+  phone?: string | null
+  mailing_address?: string | null
+  mailing_zip?: string | null
+  enrichment_profile?: unknown
+}
+
+/** The address parts a send or a record carries. */
+interface AddressParts {
+  email?: unknown
+  phone?: unknown
+  mailing_address?: unknown
+  mailing_zip?: unknown
+}
+
+/** The record field that carries the address each channel sends to (enrichment_profile.field_provenance key). */
+const CHANNEL_ADDRESS_FIELD: Record<SuppressionChannel, 'email' | 'phone' | 'mailing_address'> = {
+  email: 'email', sms: 'phone', phone: 'phone', mail: 'mailing_address',
+}
+
+/** The inbound message types (lib/communications/inbound-record.ts MESSAGE_TYPE) that are the person writing PRIVATELY to the
+ *  tenant — a reply. A public comment, a mention or an ad interaction is not the person identifying themselves. */
+const PRIVATE_INBOUND_MESSAGE_TYPES = ['email', 'sms', 'voice', 'social_dm', 'chat']
+/** The same, for a LEAD: `lead_conversation_history.channel` holds the inbound channel itself (inbound-record.ts
+ *  InboundChannel; lib/lead-intent/inbound-lead-intent.ts InboundLeadChannel adds direct_mail — a mailed reply). A public
+ *  comment, a mention or an ad interaction is left out, exactly as for a contact. */
+const PRIVATE_INBOUND_LEAD_CHANNELS = ['email', 'sms', 'whatsapp', 'voice', 'portal', 'social_dm', 'direct_mail']
+
+const lowerTrim = (v: unknown): string => String(v ?? '').trim().toLowerCase()
+const lastTen = (v: unknown): string => String(v ?? '').replace(/\D/g, '').slice(-10)
+const streetKey = (v: unknown): string => lowerTrim(v).replace(/[.,#]/g, ' ').replace(/\s+/g, ' ').trim()
+const zip5 = (v: unknown): string => String(v ?? '').replace(/\D/g, '').slice(0, 5)
+
+/** The comparison key of one address on one channel ('' when the parts do not make one). */
+function addressKey(field: 'email' | 'phone' | 'mailing_address', r: AddressParts): string {
+  if (field === 'email') return lowerTrim(r.email)
+  if (field === 'phone') return lastTen(r.phone)
+  const street = streetKey(r.mailing_address), zip = zip5(r.mailing_zip)
+  return street && zip ? `${street}|${zip}` : ''
+}
+
+/** The tenant's live contacts and leads that hold this address (key-matched), each with its provenance. */
+async function tenantHoldersOf(
+  supabase: any,
+  brokerageId: string,
+  field: 'email' | 'phone' | 'mailing_address',
+  address: AddressParts,
+): Promise<{ rows: InferredPolicyRecord[]; error: string | null }> {
+  const key = addressKey(field, address)
+  const rows: InferredPolicyRecord[] = []
+  for (const table of ['contacts', 'leads'] as const) {
+    let q = supabase.from(table).select('id, email, phone, mailing_address, mailing_zip, enrichment_profile').eq('brokerage_id', brokerageId)
+    if (table === 'contacts') q = q.is('deleted_at', null) // a deleted contact is not an address the tenant holds
+    if (field === 'email') {
+      // Case-insensitive equality: the LIKE wildcards in an address are escaped (lib/contact-pipeline/contact-capture.ts).
+      q = q.ilike('email', String(address.email ?? '').trim().replace(/[\\%_]/g, (c) => `\\${c}`))
+    } else if (field === 'phone') {
+      q = q.in('phone', suppressionPhoneVariants(String(address.phone ?? '')))
+    } else {
+      q = q.ilike('mailing_zip', `${zip5(address.mailing_zip)}%`)
+      const house = /^\s*(\d+)/.exec(String(address.mailing_address ?? ''))?.[1]
+      if (house) q = q.ilike('mailing_address', `${house}%`)
+    }
+    const { data, error } = await q.limit(50)
+    if (error) return { rows: [], error: error.message }
+    for (const h of (data ?? []) as Array<Omit<InferredPolicyRecord, 'table'>>) {
+      if (addressKey(field, h) === key) rows.push({ ...h, table, id: String(h.id) })
+    }
+  }
+  return { rows, error: null }
+}
+
+/**
+ * THE INFERRED-IDENTITY OUTREACH POLICY — ONE named policy (lib/lead-pipeline/social-identity-resolve.ts
+ * IDENTITY_INFERRED_OUTREACH_POLICY holds its name and the owner's switch), enforced here, in the one suppression read every
+ * channel's send door rides.
+ *
+ * REFUSES when the address this send would use is held by the tenant ONLY as an inference — every record that holds it (the
+ * contact / lead the send names, or, for an address-only send, the tenant's records) carries the `person.identity_inferred`
+ * field_provenance stamp for it (a top-tier provider match on a public handle, wave 159) — and the person has not identified
+ * themselves:
+ *   (a) their own recorded consent on such a record (contact_consent_events, consented — a form, a sign-up), or
+ *   (b) the same address held by another contact or lead of this tenant under a stamp that is not an inference (a form
+ *       submission, an import, the person's own entry), or
+ *   (c) a private message from them on such a record — a reply (THE ONE inbound record, lib/communications/inbound-record.ts:
+ *       `messages` for a contact, `lead_conversation_history` for a lead).
+ * With any of them — or when the address was never an inference — the policy steps aside and the normal consent / TCPA /
+ * suppression / over-touch gates decide, exactly as for any address. FAILS CLOSED: a read it needs and cannot make refuses.
+ * The refusal reason starts with the policy's name, so the ledger records it as its own reason.
+ */
+async function identityInferredOutreachPolicy(
+  supabase: any,
+  params: CheckSuppressionParams,
+  contactRow: InferredPolicyRecord | null,
+): Promise<SuppressionResult | null> {
+  const POLICY = IDENTITY_INFERRED_OUTREACH_POLICY
+  if (POLICY.mode !== 'refuse_until_self_identified') return null
+  const refuse = (why: string): SuppressionResult => ({ suppressed: true, reason: `${POLICY.name}: ${why}` })
+  const field = CHANNEL_ADDRESS_FIELD[params.channel]
+  const inferredStamp = (r: InferredPolicyRecord) => inferredIdentityStamps(r.enrichment_profile)[field]
+
+  // The records the send names: the contact row arm 1 already read, and the lead.
+  const named: InferredPolicyRecord[] = []
+  if (contactRow) named.push(contactRow)
+  if (params.leadId) {
+    const { data: lead, error } = await supabase
+      .from('leads')
+      .select('email, phone, mailing_address, mailing_zip, enrichment_profile')
+      .eq('id', params.leadId)
+      .eq('brokerage_id', params.brokerageId)
+      .maybeSingle()
+    if (error) return refuse(`the lead's identity provenance is unreadable — refusing to send (${error.message})`)
+    if (lead) named.push({ ...(lead as Omit<InferredPolicyRecord, 'table' | 'id'>), table: 'leads', id: params.leadId })
+  }
+
+  // The address this send uses: the caller's, else the named record's own.
+  const passed: AddressParts = { email: params.email, phone: params.phone, mailing_address: params.mailingStreet, mailing_zip: params.mailingZip }
+  const address: AddressParts | undefined = addressKey(field, passed) ? passed : named.find((r) => addressKey(field, r) !== '')
+  if (!address) return null
+  const key = addressKey(field, address)
+
+  // Who holds it: the named records that do; for an address-only send (or an address no named record holds), the tenant's.
+  const namedHolders = named.filter((r) => addressKey(field, r) === key)
+  let holders = namedHolders
+  if (holders.length === 0) {
+    const found = await tenantHoldersOf(supabase, params.brokerageId, field, address)
+    if (found.error) return refuse(`the tenant's records for this address are unreadable — refusing to send (${found.error})`)
+    holders = found.rows
+  }
+  const inferred = holders.filter((r) => !!inferredStamp(r))
+  // Never an inference, or also held by a record that is not one — not this policy's send.
+  if (inferred.length === 0 || inferred.length < holders.length) return null
+
+  // (a) the person's own recorded consent, or (c) a private message from them, on a record that holds the address.
+  for (const r of inferred) {
+    const consent = await supabase
+      .from('contact_consent_events')
+      .select('id')
+      .eq('brokerage_id', params.brokerageId)
+      .eq(r.table === 'contacts' ? 'contact_id' : 'lead_id', r.id)
+      .eq('consented', true)
+      .limit(1)
+    if (consent.error) return refuse(`the consent record is unreadable — refusing to send (${consent.error.message})`)
+    if ((consent.data ?? []).length > 0) return null
+    const inbound = r.table === 'contacts'
+      ? await supabase.from('messages').select('id').eq('brokerage_id', params.brokerageId).eq('contact_id', r.id).eq('direction', 'inbound').in('type', PRIVATE_INBOUND_MESSAGE_TYPES).limit(1)
+      : await supabase.from('lead_conversation_history').select('id').eq('brokerage_id', params.brokerageId).eq('lead_id', r.id).eq('direction', 'inbound').in('channel', PRIVATE_INBOUND_LEAD_CHANNELS).limit(1)
+    if (inbound.error) return refuse(`the record of messages from this person is unreadable — refusing to send (${inbound.error.message})`)
+    if ((inbound.data ?? []).length > 0) return null
+  }
+
+  // (b) for a send that names its record: the same address held by ANOTHER record of this tenant that is not an inference.
+  if (namedHolders.length > 0) {
+    const found = await tenantHoldersOf(supabase, params.brokerageId, field, address)
+    if (found.error) return refuse(`the tenant's other records for this address are unreadable — refusing to send (${found.error})`)
+    const namedIds = new Set(named.map((r) => `${r.table}:${r.id}`))
+    if (found.rows.some((h) => !namedIds.has(`${h.table}:${h.id}`) && !inferredStamp(h))) return null
+  }
+
+  const stamp = inferredStamp(inferred[0])
+  const source = typeof stamp?.source === 'string' ? stamp.source : 'a provider'
+  const what = field === 'email' ? 'e-mail address' : field === 'phone' ? 'phone number' : 'mailing address'
+  return refuse(
+    `this ${what} reached the tenant only through an inference (a ${source} match on a public handle, stamped person.identity_inferred) — ` +
+    `no automated outreach on the inference alone until the person identifies themselves (a form, a sign-up, a reply) or the tenant holds the same ${what} from another source`,
+  )
 }
 
 /**

@@ -65,7 +65,9 @@ export function deriveSocialProfileUrl(source: string | null | undefined, userna
 //   · every field a kept match lands is stamped `person.identity_inferred` with its source (enrichment_profile.field_provenance,
 //     THE ONE provenance shape — the contact card shows the stamp beside the value, and lead→contact promotion copies it);
 //   · it reaches outreach only through the dispatcher's normal consent, suppression and over-touch gates: nothing reads the
-//     stamp to skip one.
+//     stamp to skip one. The one reader that ACTS on the stamp adds a refusal — IDENTITY_INFERRED_OUTREACH_POLICY below;
+//   · an inferred address is never "verified": a provider's likelihood is not a deliverability or ownership check, so the
+//     handle path and the enrichment drain write email_verified / mailing_address_verified false for it.
 // Until the owner rules whether such a match may be stored at all, this is the strictest reading that keeps the lane open.
 
 /** PeopleData scores a match 1–10 (`likelihood`, lib/external/peopledata-client.ts mapPeopleDataPerson); 10 is its top tier. */
@@ -88,4 +90,38 @@ export function decideHandleIdentityMatch(m: { provider: string; likelihood: num
     reason: `top-tier ${m.provider} match (${l} of ${HANDLE_IDENTITY_TOP_LIKELIHOOD}) found through ${m.profileUrl ?? 'a public handle'} — stored as an inferred identity`,
     stamp: { source: m.provider, capability: IDENTITY_INFERRED_CAPABILITY, purpose: 'enrichment', matchConfidence: l / 10 },
   }
+}
+
+/** PURE — the field_provenance stamps of a profile that record an INFERRED identity (field → stamp); empty when none. */
+export function inferredIdentityStamps(profile: unknown): Record<string, Record<string, unknown>> {
+  const fp = profile && typeof profile === 'object' ? (profile as { field_provenance?: unknown }).field_provenance : null
+  const out: Record<string, Record<string, unknown>> = {}
+  if (!fp || typeof fp !== 'object') return out
+  for (const [field, stamp] of Object.entries(fp as Record<string, unknown>)) {
+    if (stamp && typeof stamp === 'object' && (stamp as { capability?: unknown }).capability === IDENTITY_INFERRED_CAPABILITY) {
+      out[field] = stamp as Record<string, unknown>
+    }
+  }
+  return out
+}
+
+/**
+ * THE INFERRED-IDENTITY OUTREACH POLICY — the safe default until the owner answers OC-25's question (wave 159, 159G).
+ *
+ * An address (e-mail, phone, mailing address) the tenant holds ONLY through an inference is not contacted by any automated
+ * channel on the strength of that inference. The record may be stored (top tier only) and shown on the Lead Desk with its
+ * provenance; outreach to that address starts when the person identifies themselves (their own recorded consent — a form, a
+ * sign-up — or a private message from them, a reply) or the tenant already holds the same address from another source. A DM is
+ * reply-only by construction (lib/social/dm-dispatch.ts: the person wrote first). Enforced in ONE place:
+ * lib/kernel/compliance/check-suppression.ts identityInferredOutreachPolicy, inside the one suppression read every send door
+ * rides (e-mail, text and direct mail in lib/providers/dispatch.ts; calls in lib/voice/outbound-call-gates.ts). Its refusal
+ * reason starts with `name`, so the ledger records it as its own reason.
+ *
+ * THE OWNER'S ANSWER CHANGES THIS ONE VALUE: 'refuse_until_self_identified' (the default) or 'normal_gates' (the inference is
+ * treated like any other address: the consent, TCPA, suppression and over-touch gates alone decide).
+ */
+export type IdentityInferredOutreachMode = 'refuse_until_self_identified' | 'normal_gates'
+export const IDENTITY_INFERRED_OUTREACH_POLICY: { readonly name: 'identity_inferred_outreach'; readonly mode: IdentityInferredOutreachMode } = {
+  name: 'identity_inferred_outreach',
+  mode: 'refuse_until_self_identified',
 }

@@ -1234,10 +1234,13 @@ async function enrichWithPeopleData(fields: {
         enrichmentConfidence:     data.enrichmentConfidence ?? 0.5,
         // Surface PDL verification + structured mailing so the canonical eligibility gate +
         // AI-ISA channel resolver downstream actually have signal (previously these were dropped).
-        email_verified:           (data as any).emailVerified === true,
+        // Wave 159 (159G, F7): INFERRED IS NOT VERIFIED. PeopleData's flags come from its own likelihood, not from a
+        // deliverability or ownership check on the address; for an identity inferred through a public handle they would turn a
+        // guess into "verified" for every planner that sends on email_verified / mailing_address_verified. Written false.
+        email_verified:           !identityInferred && (data as any).emailVerified === true,
         mailing_address:          (data as any).streetAddress ?? data.address ?? null,
-        mailing_address_verified: (data as any).mailingAddressVerified === true,
-        mailing_address_source:   (data as any).mailingAddressVerified ? 'enrichment' : null,
+        mailing_address_verified: !identityInferred && (data as any).mailingAddressVerified === true,
+        mailing_address_source:   !identityInferred && (data as any).mailingAddressVerified ? 'enrichment' : null,
         peopleDataResult:         data,
         // Lane 83A — the demographic profile the lead insert and the raw row carry forward.
         peopleDataProfile:        buildPeopleDataProfile(data as any),
