@@ -19,6 +19,7 @@ import type { NormalizedPersonIdentity } from '@/lib/kernel/person-identity'
 import { createHash } from 'node:crypto'
 import {
   canonicalConsentPurposes, channelsNamedInConsentText, consentTextHash, purposesNamedInConsentText, type ConsentChannel, type ConsentPurpose,
+  CONSENT_PHONE_COVERED_KEY, consentPhoneDigits,
 } from '@/lib/kernel/compliance/require-contact-consent'
 // C15 (wave 148): the ONE consent component's pure wording + submission contract — the same module the React component imports.
 import {
@@ -1356,7 +1357,8 @@ async function completeConsentedIntake(
         // exactly the channels its wording names (calls / texts — and email or mail when the same sentence names them).
         channels: g.channels ? [...g.channels] : g.family === 'email' ? ['email'] : g.family === 'mail' ? ['direct_mail'] : channelsNamedInConsentText(g.text),
         sourceUrl: input.intake.sourceUrl ?? null,
-        evidence: { ...ev, intake_channel: input.intake.channel, form_owner: input.intake.formOwner ?? null, ...(g.slot ? { consent_box: g.slot } : {}), ...(input.creatorUserId ? { creator_user_id: input.creatorUserId } : {}) },
+        // Wave 159 (159E1, OC-22): a phone grant records the number it covers — the TCPA gate matches a send against it.
+        evidence: { ...ev, intake_channel: input.intake.channel, form_owner: input.intake.formOwner ?? null, ...(g.slot ? { consent_box: g.slot } : {}), ...(input.creatorUserId ? { creator_user_id: input.creatorUserId } : {}), ...(g.family === 'phone' ? { [CONSENT_PHONE_COVERED_KEY]: consentPhoneDigits(input.phone) } : {}) },
         idempotencyKey: input.idempotencyKey ? `${input.idempotencyKey}:${slotKey}` : null,
         personId: input.personId ?? null,
         capturedAt,

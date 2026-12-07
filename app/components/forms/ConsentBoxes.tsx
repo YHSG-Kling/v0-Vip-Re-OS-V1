@@ -23,13 +23,15 @@ import {
   CONSENT_WORDING_HELD_LABEL,
   DEFAULT_OFFERED_CHANNELS,
   EMPTY_CONSENT_VALUE,
+  PLATFORM_CONTROLLER_NAME,
   PRIVACY_NOTICE_HREF,
   SITE_CHOICES_COOKIE,
   SITE_CHOICES_HASH,
   SITE_CHOICES_MAX_AGE_DAYS,
-  SITE_TRACKING_CATEGORY_WORDING,
+  SITE_NOTICE_CATEGORIES,
   consentComponentWording,
   consentSubmissionFor,
+  controllerStatementKey,
   isOptInRegionTimeZone,
   renderSiteWording,
   serializeSiteChoices,
@@ -69,6 +71,9 @@ export interface ConsentBoxesProps {
 export function ConsentBoxes({ door, brandName, value, onChange, offered = DEFAULT_OFFERED_CHANNELS, idPrefix = "consent", className, compact }: ConsentBoxesProps) {
   const wording = useMemo(() => consentComponentWording({ door, brandName }), [door, brandName])
   const phoneNote = useMemo(() => renderSiteWording("phone_field_note", { brandName }), [brandName])
+  // WAVE 159 RESUME (159E1, G159-14 item 4): the form names who is responsible for what it collects — the brokerage as controller
+  // and the platform as its processor (or the platform alone on its own forms).
+  const controller = useMemo(() => renderSiteWording(controllerStatementKey(brandName), { brandName }), [brandName])
   const text = compact ? "text-[11px]" : "text-xs"
   const channels = CONSENT_COMPONENT_CHANNELS.filter((c) => offered.includes(c))
   return (
@@ -110,6 +115,7 @@ export function ConsentBoxes({ door, brandName, value, onChange, offered = DEFAU
           {phoneNote.held ? <span className="ml-1 font-medium">({CONSENT_WORDING_HELD_LABEL})</span> : null}
         </p>
       )}
+      {controller && <ControllerLine line={controller} />}
       {/* WAVE 158 (158J): every form that renders the ONE component links the privacy notice — the server page shows the approved
           notice version, or says plainly that it is still pending approval. The link carries no wording of its own. */}
       <p>
@@ -118,6 +124,15 @@ export function ConsentBoxes({ door, brandName, value, onChange, offered = DEFAU
         </a>
       </p>
     </div>
+  )
+}
+
+function ControllerLine({ line, className }: { line: { key: string; version: string; text: string; held: boolean }; className?: string }) {
+  return (
+    <p className={className} data-consent-wording={line.key} data-consent-version={line.version}>
+      {line.text}
+      {line.held ? <span className="ml-1 font-medium">({CONSENT_WORDING_HELD_LABEL})</span> : null}
+    </p>
   )
 }
 
@@ -267,7 +282,7 @@ export function SiteConsentBanner() {
     setOpen(false)
     setAnnouncement(
       analytics || marketing
-        ? `Your choices are saved: analytics ${analytics ? "on" : "off"}, marketing ${marketing ? "on" : "off"}.`
+        ? `Your choices are saved: analytics ${analytics ? "on" : "off"}, visit linking ${marketing ? "on" : "off"}.`
         : "Your choices are saved: only necessary cookies are used.",
     )
   }, [choices?.gpc, refresh])
@@ -275,15 +290,14 @@ export function SiteConsentBanner() {
   const ack = useMemo(() => renderSiteWording("website_acknowledgment", { brandName: SITE_BRAND }), [])
   const gpcNote = useMemo(() => renderSiteWording("gpc_signal_honored", { brandName: SITE_BRAND }), [])
   const retention = useMemo(() => renderSiteWording("tracking_retention_notice", { brandName: SITE_BRAND }), [])
-  const categoryText = useMemo(
-    () => ({
-      necessary: renderSiteWording(SITE_TRACKING_CATEGORY_WORDING.necessary, { brandName: SITE_BRAND }),
-      analytics: renderSiteWording(SITE_TRACKING_CATEGORY_WORDING.analytics, { brandName: SITE_BRAND }),
-      marketing: renderSiteWording(SITE_TRACKING_CATEGORY_WORDING.marketing, { brandName: SITE_BRAND }),
-    }),
+  // WAVE 159 RESUME (159E1, G159-14 item 4): who is responsible — the platform runs the site; each form names its own controller.
+  const controller = useMemo(() => renderSiteWording("controller_statement_site", { brandName: PLATFORM_CONTROLLER_NAME }), [])
+  // WAVE 159 RESUME (159E1, OC-23): the four categories of lane 159L's draft 05 §3.1, in its order and under its names.
+  const categories = useMemo(
+    () => SITE_NOTICE_CATEGORIES.map((c) => ({ ...c, text: renderSiteWording(c.wording, { brandName: SITE_BRAND }) })),
     [],
   )
-  const held = [ack, gpcNote, retention, categoryText.necessary, categoryText.analytics, categoryText.marketing].some((w) => w?.held)
+  const held = [ack, gpcNote, retention, controller, ...categories.map((c) => c.text)].some((w) => w?.held)
 
   return (
     <>
@@ -306,29 +320,25 @@ export function SiteConsentBanner() {
           {choices?.gpc && gpcNote && (
             <p className="mt-2 rounded-md border border-border p-2" data-gpc-honored="true">{gpcNote.text}</p>
           )}
+          {controller && <p className="mt-2 text-muted-foreground" data-consent-wording={controller.key}>{controller.text}</p>}
           {managing && (
             <div className="mt-3 space-y-2" id="site-consent-categories">
-              <p><span className="font-medium">Always on.</span> {categoryText.necessary?.text}</p>
-              <label htmlFor="site-consent-analytics" className="flex items-start gap-2">
-                <input
-                  id="site-consent-analytics"
-                  type="checkbox"
-                  className="mt-1 h-4 w-4 shrink-0 accent-primary"
-                  checked={draft.analytics}
-                  onChange={(e) => setDraft({ ...draft, analytics: e.target.checked })}
-                />
-                <span>{categoryText.analytics?.text}</span>
-              </label>
-              <label htmlFor="site-consent-marketing" className="flex items-start gap-2">
-                <input
-                  id="site-consent-marketing"
-                  type="checkbox"
-                  className="mt-1 h-4 w-4 shrink-0 accent-primary"
-                  checked={draft.marketing}
-                  onChange={(e) => setDraft({ ...draft, marketing: e.target.checked })}
-                />
-                <span>{categoryText.marketing?.text}</span>
-              </label>
+              {categories.map((c) =>
+                c.switchId === null ? (
+                  <p key={c.wording} data-site-category={c.wording}><span className="font-medium">On.</span> {c.text?.text}</p>
+                ) : (
+                  <label key={c.wording} htmlFor={`site-consent-${c.switchId}`} className="flex items-start gap-2" data-site-category={c.wording}>
+                    <input
+                      id={`site-consent-${c.switchId}`}
+                      type="checkbox"
+                      className="mt-1 h-4 w-4 shrink-0 accent-primary"
+                      checked={draft[c.switchId as "analytics" | "marketing"]}
+                      onChange={(e) => setDraft({ ...draft, [c.switchId as "analytics" | "marketing"]: e.target.checked })}
+                    />
+                    <span>{c.text?.text}</span>
+                  </label>
+                ),
+              )}
               {retention && <p className="text-muted-foreground">{retention.text}</p>}
             </div>
           )}

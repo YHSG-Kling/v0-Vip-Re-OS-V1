@@ -307,7 +307,9 @@ async function main() {
   check("T44 NEGATIVE an AI / cloned-voice call is refused when the person's voice consent does not name an artificial voice", (aiNo.r as any)?.allowed === false && (aiNo.r as any)?.blockReason === "no_consent", aiNo)
   check("T44 POSITIVE CONTROL the same person may be called by a person (the refusal is about the artificial voice, not the call)", notConsentBlocked(humanCall.r), humanCall)
   check("T44 POSITIVE the AI outbound call stack declares its calls artificial-voice at the gate", /artificialVoice:\s*true/.test(code("lib/voice/outbound-call-gates.ts")))
-  // another tenant's contact
+  // another tenant's contact. FIXTURE (wave 159, 159E1, G159-14): since the legacy tcpa_consent flag authorizes nothing by itself,
+  // the owning tenant's positive control needs what any real send needs — a consent record for that contact in its own tenant.
+  mem.tables.contact_consent_events.push({ id: id(), brokerage_id: B2, contact_id: CX, consent_type: "tcpa", consented: true, consent_text: `I agree to texts and calls from Other Realty.`, consent_source: "wave158-j fixture", created_at: iso(-5) })
   const xt = await drive(() => gate.enforceTCPACompliance({ channel: "sms", phone: PHONE, contactId: CX, brokerageId: B1 }))
   const own = await drive(() => gate.enforceTCPACompliance({ channel: "sms", phone: PHONE, contactId: CX, brokerageId: B2 }))
   check("T44 NEGATIVE a send naming ANOTHER tenant's contact is refused (one tenant never rides another's consent)", (xt.r as any)?.allowed === false && /another brokerage/i.test(String((xt.r as any)?.message)), xt)
