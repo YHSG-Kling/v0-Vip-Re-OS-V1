@@ -52,6 +52,9 @@ export interface TenantPolicyDefinition {
   store: TenantPolicyStore
   /** What a missing live value means (shown, never written). */
   defaultNote: string
+  /** Set when re-applying an older version would grant what only a person's explicit choice may grant (a consent): revertPolicy
+   *  (app/actions/admin/tenant-policy.ts) refuses the revert with these words, and the value changes only through its writer. */
+  revertRefused?: string
 }
 
 /** brokerage_settings.settings keys that ARE tenant operating policy (versioned on every change). */
@@ -197,6 +200,13 @@ export const TENANT_POLICY_SETTINGS_KEYS: Record<string, TenantPolicyDefinition>
   // likeness: human_release | autonomous_with_consent, unapproved_artifact: send_alternate | hold_touch, postal_kit { enabled,
   // max_usd_per_kit } }. Read ONLY through lib/listing-presentation/presell-policy.ts loadPresellPolicy (the release proposer, the
   // drip, the postal-kit step); written ONLY by app/actions/command-center.ts setPrelistingPresellPolicyAction (an approver seat).
+  // Wave 159 resume (lane 159A1, owner ruling OC-11): THE OUTSIDE ACCOUNTANT'S STATEMENT SHARES — { shares: [{ id, recipient_email,
+  // report_types, scope_version, status: active | revoked, granted_by_user_id, opted_in_at, recipient_confirmed_at, revoked_at,
+  // revoked_by_user_id }] }. Read ONLY through lib/kernel/financial.ts statementSharesOf (emailFinancialReport admits an outside
+  // address only on an active share naming it); written ONLY by lib/kernel/financial.ts grantFinancialReportShare /
+  // revokeFinancialReportShare (the tenant's books authority, session actor, one ledger row each). Never reverted: a revoked share
+  // returns only by a new explicit opt-in with the address typed twice.
+  financial_statement_shares: { label: "Outside accountant statement shares (who agreed, when, which address, which statement, which version)", store: "brokerage_settings.settings", defaultNote: "no share — the brokerage's statements are e-mailed only to its own finance admins and compliance officer", revertRefused: "A statement share is granted only by a person's explicit choice with the accountant's address typed twice — an older version is never re-applied. Share it again from the financial reports page." },
   prelisting_presell:      { label: "Pre-listing presell release (base programme, cloned-likeness videos, unapproved video, postal kit spend)", store: "brokerage_settings.settings", defaultNote: "a person releases the programme and each likeness video; an unapproved video is replaced by a branded card or text; no postal kit is bought" },
 }
 
