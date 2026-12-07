@@ -327,6 +327,26 @@ export async function assertAssignedWork(
   return { ok: false, error: `This ${record.kind} is not assigned to you — a coordinator or ISA works only the records assigned to them.` }
 }
 
+/**
+ * WAVE 159 resume (lane 159A3 — OC-5 at the people doors). ONE record, the two answers above composed and nothing else: reach
+ * over the record's OWNING agent (assertOverseesAgentWork, `{ agentId }` — own work, led teams, the office scope, the tenant,
+ * compliance) or, for a coordinator / human ISA seat only, the record EXPLICITLY assigned to them (assertAssignedWork —
+ * contacts.tc_user_id; the ISA's contacts.isa_user_id is OWNER SQL m1350, NOT APPLIED, so an ISA is refused in words until it
+ * is). Nothing adjacent: an assigned seat's office, team or tenant never admits. The caller has already read the record INSIDE
+ * the session tenant (its id and its agent_id). A refused read refuses (fail closed); every other seat keeps the owner refusal.
+ */
+export async function assertWorksAgentRecord(
+  svc: Svc,
+  viewer: { userId: string; brokerageId: string; userType: string | null | undefined },
+  record: { kind: AssignedRecordKind; id: string; agentId: string | null | undefined },
+  what: string = record.kind,
+): Promise<{ ok: true; basis: string } | { ok: false; error: string; unreadable?: true }> {
+  const owner = await assertOverseesAgentWork(svc, viewer, { agentId: record.agentId ?? null }, what)
+  if (owner.ok) return { ok: true, basis: owner.basis }
+  if (owner.unreadable || !assignedSeatOf(viewer.userType)) return { ok: false, error: owner.error, ...(owner.unreadable ? { unreadable: true as const } : {}) }
+  return assertAssignedWork(svc, viewer, { kind: record.kind, id: record.id })
+}
+
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 // AN AGENT'S OWN CONTACT (wave 159 resume, lane 159A0 — owner ruling OC-6, ADDENDUM §E: "An agent linked to their own users.id
 // has full ordinary CRUD authority over their Contacts … An agent is never a superuser for other agents' records").

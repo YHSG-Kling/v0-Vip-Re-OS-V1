@@ -324,7 +324,10 @@ for (const fn of ["getHighFatigueBuyers", "getBrokerageFatigueAlerts", "getBroke
       && /if \(!viewer\.ok\) return/.test(body))
   // Wave 159 (159A3) re-anchor to the RULE: the list is the seat's REACH (resolveAgentWorkListScope applied on the owner
   // column) — an agent's own scope is still exactly their own book; a roster seat is no longer "the whole brokerage".
-  check(`${fn} narrows the list to the seat's reach (an agent to their own book)`, /applyAgentWorkListScope\(\w+, viewer\.scope, \{ (agent: "agent_id"|user: "agent_user_id") \}\)/.test(body)
+  // Wave 159 RESUME (159A3, OC-5 — REPLACES the exact `{ agent: "agent_id" }` pin, not removed): a contacts list also admits
+  // the Contacts explicitly ASSIGNED to a coordinator / human ISA (`record: "contact"`, judged by contacts.id); the users.id
+  // alert list is unchanged.
+  check(`${fn} narrows the list to the seat's reach (an agent to their own book)`, /applyAgentWorkListScope\(\w+, viewer\.scope, \{ (agent: "agent_id", record: "contact"|user: "agent_user_id") \}\)/.test(body)
     && !/viewer\.bookAgentId === null/.test(body))
 }
 for (const fn of ["getBuyerFatigueScore", "getBuyerFatigueAlerts", "triggerFatigueCalculation", "getBuyerFatigueAlert", "getReinvigorationSuggestions", "dismissFatigueAlert"]) {
@@ -337,11 +340,14 @@ const vcaAt = actS.indexOf("async function verifyContactAccess(")
 const vca = actS.slice(vcaAt, actS.indexOf("\n}\n", vcaAt))
 // Wave 159 (159A3) re-anchor to the RULE: the one-contact gate asks the ONE reach rule (assertOverseesAgentWork with the
 // contact's agents id — own book for an agent, led teams, office scope) instead of "roster = whole brokerage".
-check("the one-contact gate pins the contact to the session tenant (live), READS the error, and asks the reach rule with the contact's agent (an agent: their book)",
+// Wave 159 RESUME (159A3, owner ruling OC-5 REPLACES the pin above — not removed): the rule is now that reach composed with the
+// record's explicit assignment (lib/auth/agent-work-oversight.ts assertWorksAgentRecord: owner reach, else a coordinator / human
+// ISA on the contact ASSIGNED to them by id). The assertion names the composed call with the contact's id AND its agent.
+check("the one-contact gate pins the contact to the session tenant (live), READS the error, and asks the reach rule (owner reach, or the contact assigned by id) with the contact's id and agent (an agent: their book)",
   /\.eq\("brokerage_id", auth\.brokerageId\)/.test(vca) && /\.is\("deleted_at", null\)/.test(vca)
-    && /if \(error\) return \{ ok: false/.test(vca) && /assertOverseesAgentWork\(\w+[^,]*, auth, \{ agentId: [^\n]*agent_id/.test(vca) && /if \(!reach\.ok\) return \{ ok: false/.test(vca))
+    && /if \(error\) return \{ ok: false/.test(vca) && /assertWorksAgentRecord\(\w+[^,]*, auth, \{ kind: "contact", id: [^\n]*agentId: [^\n]*agent_id/.test(vca) && /if \(!reach\.ok\) return \{ ok: false/.test(vca))
 check("POSITIVE CONTROL: the 87A brokerage-only gate shape is what the finder rejects",
-  !/assertOverseesAgentWork\(/.test(`async function verifyContactAccess(contactId: string, brokerageId: string) { const { data: contact } = await svc.from("contacts").select("brokerage_id").eq("id", contactId).maybeSingle(); return !!contact && contact.brokerage_id === brokerageId }`))
+  !/assertWorksAgentRecord\(/.test(`async function verifyContactAccess(contactId: string, brokerageId: string) { const { data: contact } = await svc.from("contacts").select("brokerage_id").eq("id", contactId).maybeSingle(); return !!contact && contact.brokerage_id === brokerageId }`))
 const doorFull = actS.slice(actS.indexOf("export async function recalculateBrokerageFatigue("))
 const agentPath = doorFull.slice(doorFull.indexOf("if (!tenantWide) {"), doorFull.indexOf("\n  try {\n    const data = await runFatigueSweep(tenantScope(auth.brokerageId"))
 check("the agent's Recalculate: a seat without tenant-wide reach runs the SAME core over THEIR OWN book (resolved from the session), never the whole tenant",

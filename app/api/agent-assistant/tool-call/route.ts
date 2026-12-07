@@ -1611,7 +1611,7 @@ async function lookupContact(
   const { applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
   let q = applyAgentWorkListScope(supabase
     .from("contacts")
-    .select("id, first_name, last_name, email, phone, contact_type, last_contacted_at"), scoped.scope, { agent: "agent_id" })
+    .select("id, first_name, last_name, email, phone, contact_type, last_contacted_at"), scoped.scope, { agent: "agent_id", record: "contact" })
     .limit(5)
 
   if (isPhone) {
@@ -2005,7 +2005,7 @@ async function getRecentMessages(
   const { applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
   let q = applyAgentWorkListScope(supabase
     .from("client_portal_messages")
-    .select("id, contact_id, direction, body, channel, read, created_at"), scoped.scope, { agent: "agent_id" })
+    .select("id, contact_id, direction, body, channel, read, created_at"), scoped.scope, { agent: "agent_id", record: "contact", id: "contact_id" })
     .order("created_at", { ascending: false })
     .limit(10)
   if (contactId) q = q.eq("contact_id", contactId)
@@ -2809,7 +2809,7 @@ async function whosSlipping(
   const { applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
   if (contactIds.length > 0) {
     const { data, error } = await applyAgentWorkListScope(supabase
-      .from("contacts").select("id, first_name, last_name"), scoped.scope, { agent: "agent_id" })
+      .from("contacts").select("id, first_name, last_name"), scoped.scope, { agent: "agent_id", record: "contact" })
       .in("id", contactIds)
     if (error) return { error: "I couldn't read your clients right now.", spoken_summary: "I couldn't read your clients right now — try again in a moment." }
     for (const c of (data ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null }>) {
@@ -2890,7 +2890,7 @@ async function explainTouches(
     if (!scoped.ok) return { error: scoped.error, spoken_summary: scoped.error }
     const { applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
     const { data, error } = await applyAgentWorkListScope(supabase
-      .from("contacts").select("id, first_name, last_name"), scoped.scope, { agent: "agent_id" })
+      .from("contacts").select("id, first_name, last_name"), scoped.scope, { agent: "agent_id", record: "contact" })
       .or(`first_name.ilike.%${q}%,last_name.ilike.%${q}%`)
       .limit(5)
     if (error) return { error: "I couldn't search your contacts right now.", spoken_summary: "I couldn't search your contacts right now — try again in a moment." }
@@ -3247,7 +3247,9 @@ async function speakerListScope(
   if (error || !userType) return { ok: false, error: "I couldn't verify your role, so I won't read that list." }
   const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
   const res = await resolveAgentWorkListScope(supabase as never, { userId: session.user_id, brokerageId: session.brokerage_id, userType })
-  return res.ok ? res : { ok: false, error: "I couldn't confirm which records you work on, so I won't read that list." }
+  // The resolver's own refusal is spoken (plain English) — e.g. a human ISA's "ISA contact assignment is not recorded yet in
+  // this workspace (owner action pending)" until OWNER SQL m1350 is applied (OC-5).
+  return res.ok ? res : { ok: false, error: res.error || "I couldn't confirm which records you work on, so I won't read that list." }
 }
 
 /** The param names that carry a CONTACT id (contacts.id) — the names the Conv-AI tool schemas and the handlers use. */
@@ -3272,10 +3274,16 @@ async function preflightSubjectReach(
   const offerId = idOf("offer_id"), bbaId = idOf("bba_id"), toAgentId = idOf("to_agent_id")
   if (!contactIds.length && !listingIds.length && !documentIds.length && !offerId && !bbaId && !toAgentId) return { ok: true }
 
-  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const { assertOverseesAgentWork, assertWorksAgentRecord } = await import("@/lib/auth/agent-work-oversight")
   const viewer = { userId: session.user_id, brokerageId: session.brokerage_id, userType }
   const oversees = async (agentId: string | null, what: string): Promise<ReachPreflight> => {
     const r = await assertOverseesAgentWork(supabase as never, viewer, { agentId }, what)
+    return r.ok ? { ok: true } : { ok: false, error: r.error }
+  }
+  // OC-5 (wave 159 resume): a contact or listing is ALSO worked by the coordinator / human ISA it is explicitly assigned to —
+  // the record's own id judged by assertAssignedWork, never their office, team or tenant (assertWorksAgentRecord).
+  const works = async (kind: "contact" | "listing", id: string, agentId: string | null): Promise<ReachPreflight> => {
+    const r = await assertWorksAgentRecord(supabase as never, viewer, { kind, id, agentId }, kind)
     return r.ok ? { ok: true } : { ok: false, error: r.error }
   }
   const blind = (what: string): ReachPreflight => ({ ok: false, error: `I couldn't verify you can work with that ${what}, so I won't continue.` })
@@ -3285,13 +3293,13 @@ async function preflightSubjectReach(
     const { data, error } = await supabase.from("contacts").select("id, agent_id").eq("id", contactId).eq("brokerage_id", session.brokerage_id).maybeSingle()
     if (error) return blind("contact")
     if (!data) return outside("contact")
-    return oversees((data as { agent_id?: string | null }).agent_id ?? null, "contact")
+    return works("contact", (data as { id: string }).id, (data as { agent_id?: string | null }).agent_id ?? null)
   }
   const listingReach = async (listingId: string): Promise<ReachPreflight> => {
     const { data, error } = await supabase.from("listings").select("id, agent_id").eq("id", listingId).eq("brokerage_id", session.brokerage_id).maybeSingle()
     if (error) return blind("listing")
     if (!data) return outside("listing")
-    return oversees((data as { agent_id?: string | null }).agent_id ?? null, "listing")
+    return works("listing", (data as { id: string }).id, (data as { agent_id?: string | null }).agent_id ?? null)
   }
 
   for (const id of contactIds) { const r = await contactReach(id); if (!r.ok) return r }
