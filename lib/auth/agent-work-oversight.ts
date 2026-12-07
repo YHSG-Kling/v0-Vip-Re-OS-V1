@@ -228,6 +228,8 @@ function listSeatOf(userType: string | null | undefined): ListSeat {
 //   · human ISA (user_type 'isa'; the AI ISA is a `system` seat) → Contacts: contacts.isa_user_id (OWNER SQL m1350 — NOT
 //     APPLIED: until it is, the read names a column the database lacks and the ISA is REFUSED, never shown a tenant list).
 //     Listings / Deals: none — no explicit ISA assignment exists for them (owner-held, stated, not inferred).
+// THE WRITER of both contact columns is ONE door: app/actions/contact-reassignment.ts contactHelperAssignmentAction (the contact's
+// own agent, or a brokerage admin whose reach covers the contact's agent, assigns or clears them).
 // Every read is pinned to the SESSION tenant and its error read; any refusal is { ok: false } (fail closed), never an empty
 // "nothing assigned".
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -244,7 +246,9 @@ export interface AssignedWorkScope {
 
 /** PURE: which assignment seat a user_type is — a coordinator (any spelling toCanonicalRole maps to `tc`) or a HUMAN ISA.
  *  Exported (wave 159 resume, lane 159A3) so the people doors ask THIS test rather than each spelling its own (CLAUDE.md §6):
- *  lib/auth/contact-access.ts, lib/search/scoped-record-search.ts and app/api/agent-assistant/tool-call/route.ts. */
+ *  lib/auth/contact-access.ts, lib/search/scoped-record-search.ts and app/api/agent-assistant/tool-call/route.ts. The assignment
+ *  door (app/actions/contact-reassignment.ts contactHelperAssignmentAction, lane 159A0) asks it of the assignee and of the session
+ *  seat, so "who may be assigned" and "who works by assignment" cannot disagree. */
 export function assignedSeatOf(userType: string | null | undefined): "tc" | "isa" | null {
   const seat = String(userType ?? "")
   if (seat === "isa") return "isa"
