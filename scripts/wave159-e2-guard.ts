@@ -84,12 +84,13 @@ registerHooks({
 })
 const load = async (p: string): Promise<any> => { const f = join(ROOT, p); if (!existsSync(f)) return {}; return import(pathToFileURL(f).href) }
 const REAL = { warn: console.warn, error: console.error, log: console.log }
-const quiet = async <T>(fn: () => Promise<T>): Promise<T> => {
-  if (process.env.W159E2_DEBUG) return fn()
+// Type-level only: a callback that returns `any` (a dynamically imported module) inferred T as unknown through `() => Promise<T>`.
+const quiet = async <T>(fn: () => Promise<T> | T): Promise<Awaited<T>> => {
+  if (process.env.W159E2_DEBUG) return await fn()
   console.warn = () => {}; console.error = () => {}; console.log = () => {}
   try { return await fn() } finally { console.warn = REAL.warn; console.error = REAL.error; console.log = REAL.log }
 }
-async function drive<T>(fn: () => Promise<T>): Promise<{ r: T | undefined; threw: string | null }> {
+async function drive<T>(fn: () => Promise<T> | T): Promise<{ r: Awaited<T> | undefined; threw: string | null }> {
   try { return { r: await quiet(fn), threw: null } } catch (e) { return { r: undefined, threw: (e as Error)?.message ?? String(e) } }
 }
 

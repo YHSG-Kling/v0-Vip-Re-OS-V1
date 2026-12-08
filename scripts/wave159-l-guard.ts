@@ -466,7 +466,7 @@ const conditionalWholeImport = (src: string): boolean => /\?\s*await\s+import\s*
  * people, platform staff every row (and the read is recorded first), an anonymous caller nothing — and no argument can widen any
  * of them. Two tenants, an outside prospect, and a person whose account email is written in another letter case.
  */
-async function whoMayList(tos: any, quietly: <X>(fn: () => Promise<X>) => Promise<X>) {
+async function whoMayList(tos: any, quietly: <X>(fn: () => Promise<X> | X) => Promise<Awaited<X>>) {
   const T1 = "00000000-0000-4000-8000-0000000000e1", T2 = "00000000-0000-4000-8000-0000000000e2"
   const ADMIN1 = { id: "00000000-0000-4000-8000-0000000000d1", email: "admin1@example.test" }
   const AGENT1 = { id: "00000000-0000-4000-8000-0000000000d2", email: "Agent1@Example.test" }
@@ -767,7 +767,8 @@ async function subscriberLegalSet(ctx: { agreement: any; registry: any; files: s
   const tos = await load("app/actions/public/tos-acceptance.ts")
   const shown = typeof tiers.subscriptionRenewalTerms === "function" ? tiers.subscriptionRenewalTerms({ tier: tiers.publicTierFromRow(tierRow), activation: "trial", billingCycle: "monthly", trialDays: tiers.SELF_SERVE_TRIAL_DAYS }) : ""
   const legal = (over: Record<string, unknown> = {}) => ({ acknowledgments: { terms: true, subscription: true, privacy: true, dpa: true }, documentVersions: versions, via: "person_browser_clickwrap", offer: { tier: "team", activation: "trial", billingCycle: "monthly", customPricingRequested: false, shownTerms: shown }, ...over })
-  const quietly = async <X>(fn: () => Promise<X>): Promise<X> => { const e = console.error; console.error = () => {}; try { return await fn() } finally { console.error = e } }
+  // Type-level only: a callback that returns `any` (a dynamically imported module) inferred X as unknown through `() => Promise<X>`.
+  const quietly = async <X>(fn: () => Promise<X> | X): Promise<Awaited<X>> => { const e = console.error; console.error = () => {}; try { return await fn() } finally { console.error = e } }
   const accept = (l: any, email = "signer@example.test") => quietly(() => tos.recordTosAcceptanceAction({ email, version: "2026-07-01", legal: l }))
   if (typeof tos.recordTosAcceptanceAction === "function") {
     const refusals: Array<[string, any]> = [

@@ -311,7 +311,7 @@ async function main() {
       refused(x) && B.acm.length === 0 && B.compliance === 0 && /office outside your assignment/.test(String(x.r && (x.r as any).error)), { x, acm: B.acm.length })
     fresh(); x = await as(U_BRKA1, () => approve("client_message", M_A1))
     check("A0B-02c POS — the office-1 broker approves a message to an office-1 agent's client: the send is reached once, PINNED to the session tenant",
-      !refused(x) && B.acm.length === 1 && JSON.stringify(B.acm[0]?.[5]) === JSON.stringify({ brokerageId: BA }), { x, acm: B.acm.map((a) => a[5]) })
+      !refused(x) && B.acm.length === 1 && JSON.stringify(B.acm[0]?.[5]) === JSON.stringify({ brokerageId: BA }), { x, acm: B.acm.map((a: unknown[]) => a[5]) })
     fresh(); x = await as(U_OWNA, () => approve("client_message", M_A2))
     check("A0B-02d POS — the tenant owner (leadership grant) approves the office-2 message", !refused(x) && B.acm.length === 1, x)
     fresh(); x = await as(U_BRKA1, () => reject("client_message", M_A2))
@@ -326,7 +326,7 @@ async function main() {
     const M_LEAD_AX = id("4", 132)
     fresh(); seedLeads(); leadMsg(M_LEAD_A1, LD_A1); x = await as(U_BRKA1, () => approve("client_message", M_LEAD_A1))
     check("A0B-02h POS — a broker approves tenant A's message to tenant A's own lead: the lead rule admits it and the send is reached once, pinned to the session tenant",
-      !refused(x) && B.acm.length === 1 && JSON.stringify(B.acm[0]?.[5]) === JSON.stringify({ brokerageId: BA }), { x, acm: B.acm.map((a) => a[5]) })
+      !refused(x) && B.acm.length === 1 && JSON.stringify(B.acm[0]?.[5]) === JSON.stringify({ brokerageId: BA }), { x, acm: B.acm.map((a: unknown[]) => a[5]) })
     fresh(); seedLeads(); leadMsg(M_LEAD_AX, LD_B1); x = await as(U_OWNA, () => approve("client_message", M_LEAD_AX))
     const crossLead = x
     fresh(); seedLeads(); leadMsg(M_LEAD_A1, LD_A1); B.refuse = "leads"; x = await as(U_OWNA, () => approve("client_message", M_LEAD_A1)); B.refuse = null

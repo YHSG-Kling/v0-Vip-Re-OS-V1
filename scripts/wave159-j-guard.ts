@@ -86,7 +86,8 @@ const load = async (p: string): Promise<any> => {
   try { return await import(pathToFileURL(join(ROOT, p)).href) }
   catch (e) { const err = String((e as Error)?.message ?? e).slice(0, 400); check(`module loads: ${p}`, false, err); return {} }
 }
-const quiet = async <T,>(fn: () => Promise<T>): Promise<T> => { const o = { e: console.error, w: console.warn, l: console.log, i: console.info }; console.error = console.warn = console.log = console.info = () => {}; try { return await fn() } finally { console.error = o.e; console.warn = o.w; console.log = o.l; console.info = o.i } }
+// Type-level only: a callback that returns `any` (a dynamically imported module) inferred T as unknown through `() => Promise<T>`.
+const quiet = async <T,>(fn: () => Promise<T> | T): Promise<Awaited<T>> => { const o = { e: console.error, w: console.warn, l: console.log, i: console.info }; console.error = console.warn = console.log = console.info = () => {}; try { return await fn() } finally { console.error = o.e; console.warn = o.w; console.log = o.l; console.info = o.i } }
 const tick = () => new Promise((r) => setTimeout(r, 15))
 
 // ── fixed ids ───────────────────────────────────────────────────────────────────────────────────────────────────────────────

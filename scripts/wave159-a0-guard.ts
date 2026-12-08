@@ -868,7 +868,7 @@ async function main() {
     const ledgerLen = (w: MemClient) => rowsOf(w, "agent_action_ledger").length + rowsOf(w, "action_ledger").length
     const contactOf = (w: MemClient, cid: string) => rowsOf(w, "contacts").find((r) => r.id === cid)!
     const dealOf = (w: MemClient, did: string) => rowsOf(w, "transactions").find((r) => r.id === did)!
-    const wroteTo = (w: MemClient, t: string, from: number) => w.writes.slice(from).filter((x) => x.table === t && x.op !== "select").length
+    const wroteTo = (w: MemClient, t: string, from: number) => w.writes.slice(from).filter((x) => x.table === t && String(x.op) !== "select").length
 
     // K — the kernel act, driven with a compare-and-set write of each door's shape.
     const fixContact = (w: MemClient, s: Seat, cid: string, o: { patch?: Record<string, unknown>; reason?: string | null; expected?: string | null } = {}): Promise<any> => withWorld(w, async () => {
@@ -1247,7 +1247,7 @@ async function main() {
           agent?.mode === "edit" && agent.fields.includes("status") && agent.fields.includes("buyer_stage")
           && tcA?.mode === "edit" && tcA.fields.includes("phone") && !tcA.fields.includes("status") && !tcA.fields.includes("buyer_stage")
           && officer?.mode === "correct" && officer.version === V0 && officer.values?.first_name === "Avery" && officer.fields.includes("legal_first_name") && !officer.fields.includes("agent_id") && ENGLISH(officer.grant)
-          && nones.every((r) => r?.success === true && r.mode === "none" && ENGLISH(r.why)) && w.writes.slice(m).filter((x) => x.op !== "select").length === 0,
+          && nones.every((r) => r?.success === true && r.mode === "none" && ENGLISH(r.why)) && w.writes.slice(m).filter((x) => String(x.op) !== "select").length === 0,
           { agent, tcA, officer: officer && { mode: officer.mode, version: officer.version, grant: officer.grant }, nones: nones.map((r) => r && [r.mode, r.why]) })
       }
       // D — Mark dormant and Archive: the same gap (the kernel pinned only an agent seat), the same rule.
@@ -1306,7 +1306,7 @@ async function main() {
       }
       const leadOf = (w: MemClient, lid: string) => rowsOf(w, "leads").find((r) => r.id === lid)!
       const events = (w: MemClient, gateName?: string) => rowsOf(w, "compliance_events").filter((e) => !gateName || e.gate_name === gateName)
-      const wroteAny = (w: MemClient, from: number) => w.writes.slice(from).filter((x) => x.op !== "select" && ["contacts", "leads", "compliance_events", "contact_suppression_list"].includes(x.table)).length
+      const wroteAny = (w: MemClient, from: number) => w.writes.slice(from).filter((x) => String(x.op) !== "select" && ["contacts", "leads", "compliance_events", "contact_suppression_list"].includes(x.table)).length
       const snap = (w: MemClient) => JSON.stringify([rowsOf(w, "contacts"), rowsOf(w, "leads"), rowsOf(w, "compliance_events")])
 
       // P0 — THE PRIMITIVE: the officer's write refused by default; the read kept; an explicit opt-in admitted.

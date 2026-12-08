@@ -114,7 +114,8 @@ const SEATS: Record<string, { userId: string; userType: string; agentId: string 
   agent: { userId: U_AG, userType: "agent", agentId: AG },
   coordinator: { userId: U_TC, userType: "tc", agentId: null },
 }
-async function asSeat<R>(db: MemClient, seat: keyof typeof SEATS, f: () => Promise<R>): Promise<R> {
+// Type-level only: a callback that returns `any` (a dynamically imported module) inferred R as unknown through `() => Promise<R>`.
+async function asSeat<R>(db: MemClient, seat: keyof typeof SEATS, f: () => Promise<R> | R): Promise<Awaited<R>> {
   const s = SEATS[seat]
   G.__A0R.db = db
   G.__A0R.session = { userId: s.userId, agentId: s.agentId, brokerageId: BA, teamId: null, userType: s.userType, role: s.userType, isAuthenticated: true }

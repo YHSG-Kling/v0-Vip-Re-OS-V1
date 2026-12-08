@@ -141,7 +141,8 @@ for (const k of ["ELEVENLABS_API_KEY", "SIMLI_API_KEY", "DID_API_KEY", "NEXT_PUB
 process.on("unhandledRejection", () => { /* fire-and-forget echoes; fatal to nothing */ })
 
 const load = async (p: string): Promise<any> => { try { return await import(pathToFileURL(join(ROOT, p)).href) } catch (e) { console.log(`  (load ${p} failed: ${(e as Error).message.slice(0, 200)})`); return {} } }
-const quiet = async <T,>(fn: () => Promise<T>): Promise<T> => {
+// Type-level only: a callback that returns `any` (a dynamically imported module) inferred T as unknown through `() => Promise<T>`.
+const quiet = async <T,>(fn: () => Promise<T> | T): Promise<Awaited<T>> => {
   const w = console.warn, e = console.error, l = console.log, i = console.info
   console.warn = () => {}; console.error = () => {}; console.log = () => {}; console.info = () => {}
   try { return await fn() } finally { console.warn = w; console.error = e; console.log = l; console.info = i }

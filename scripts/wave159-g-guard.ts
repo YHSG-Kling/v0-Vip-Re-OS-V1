@@ -175,12 +175,13 @@ registerHooks({
 })
 const has = (p: string) => existsSync(join(ROOT, p))
 const load = async (p: string): Promise<any> => { if (!has(p)) throw new Error(`${p} does not exist in ${ROOT}`); return import(pathToFileURL(join(ROOT, p)).href) }
-async function quiet<T>(fn: () => Promise<T>): Promise<T> {
+// Type-level only: a callback that returns `any` (a dynamically imported module) inferred T as unknown through `() => Promise<T>`.
+async function quiet<T>(fn: () => Promise<T> | T): Promise<Awaited<T>> {
   const w = console.warn, e = console.error, l = console.log, i = console.info
   console.warn = () => {}; console.error = () => {}; console.log = () => {}; console.info = () => {}
   try { return await fn() } finally { console.warn = w; console.error = e; console.log = l; console.info = i }
 }
-async function drive<T>(fn: () => Promise<T>): Promise<{ r: T | undefined; threw: string | null }> {
+async function drive<T>(fn: () => Promise<T> | T): Promise<{ r: Awaited<T> | undefined; threw: string | null }> {
   try { return { r: await quiet(fn), threw: null } } catch (e) { return { r: undefined, threw: (e as Error)?.message ?? String(e) } }
 }
 async function withEnv<T>(names: Record<string, string | null>, fn: () => Promise<T>): Promise<T> {
@@ -190,7 +191,7 @@ async function withEnv<T>(names: Record<string, string | null>, fn: () => Promis
 }
 /** The network is REFUSED for the run: every fetch is recorded and rejected, so a fixture person can never leave the process
  *  (§O and §P assert the record is empty — a refusal here is a finding, not a pass). */
-async function noNetwork<T>(f: () => Promise<T>): Promise<T> {
+async function noNetwork<T>(f: () => Promise<T> | T): Promise<Awaited<T>> {
   const f0 = globalThis.fetch
   globalThis.fetch = (async (input: unknown) => {
     G.__W159G.fetchAttempts.push(String((input as { url?: string } | null)?.url ?? input))
@@ -1389,7 +1390,7 @@ async function main() {
       G.__W159G.inferredOutreachMode = mode
       try { return await f() } finally { G.__W159G.inferredOutreachMode = prev }
     }
-    const at = <T>(f: () => Promise<T>) => drive(() => noNetwork(f))
+    const at = <T>(f: () => Promise<T> | T) => drive(() => noNetwork(f))
     const email = (o: Row, mode: string | null = null) => fn(dispatch, "dispatchEmail") ? withMode(mode, () => at(() => dispatch.dispatchEmail({ brokerageId: B1, subject: `The plan you asked about (${++n})`, html: "<p>Here is the week-by-week plan.</p>", channelPurpose: "conversation", ...o }))) : Promise.resolve({ r: undefined, threw: absent("dispatchEmail") })
     const text = (o: Row, mode: string | null = null) => fn(dispatch, "dispatchSms") ? withMode(mode, () => at(() => dispatch.dispatchSms({ brokerageId: B1, message: `Here is the plan (${++n})`, channelPurpose: "conversation", ...o }))) : Promise.resolve({ r: undefined, threw: absent("dispatchSms") })
     const call = (o: Row, mode: string | null = null) => fn(voice, "placeOutboundAiCall") ? withMode(mode, () => at(() => voice.placeOutboundAiCall(w, { brokerageId: B1, initiatedBy: U1, objective: `Follow up on the plan (${++n})`, ...o }))) : Promise.resolve({ r: undefined, threw: absent("placeOutboundAiCall") })
@@ -1487,8 +1488,8 @@ async function main() {
     if (aros && tA && "scope" in tA) aros(rA.b, tA.scope)
     if (aros && tP && "scope" in tP) aros(rP.b, tP.scope)
     check("Q0 · THE ONE HELPER (lib/kernel/tenant-scope.ts rowOwnerScope / applyRowOwnerScope): a tenant → `brokerage_id = id`; exactly null → the NAMED platform-owned branch (`brokerage_id IS NULL`, a reason required); an empty, blank, missing or non-string tenant — or a platform row with no reason — is REFUSED (TenantScopeRefusal): never the platform's rows, never every tenant's",
-      !!tA && "scope" in tA && tA.scope.kind === "tenant" && JSON.stringify(rA.calls) === JSON.stringify([`eq:brokerage_id=${B1}`])
-        && !!tP && "scope" in tP && tP.scope.kind === "platform_owned" && JSON.stringify(rP.calls) === JSON.stringify(["is:brokerage_id=null"])
+      !!tA && "scope" in tA && tA.scope?.kind === "tenant" && JSON.stringify(rA.calls) === JSON.stringify([`eq:brokerage_id=${B1}`])
+        && !!tP && "scope" in tP && tP.scope?.kind === "platform_owned" && JSON.stringify(rP.calls) === JSON.stringify(["is:brokerage_id=null"])
         && refusedAll.length === 5 && refusedAll.every((t) => "refused" in t && /^TenantScopeRefusal/.test(String(t.refused))),
       ros ? { tenant: tA, platform: tP, refused: refusedAll, tenantCalls: rA.calls, platformCalls: rP.calls } : absent("rowOwnerScope"))
 

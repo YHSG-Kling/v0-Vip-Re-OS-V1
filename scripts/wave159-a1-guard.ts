@@ -757,7 +757,7 @@ async function main() {
   const reachRefused = (r: any) => r?.ok === false && /^forbidden: .*(office outside your assignment|another team|outside your reach|not in your brokerage)/.test(String(r?.error))
   const passedReach = (r: any) => r?.ok === true || (r?.ok === false && !/^forbidden/.test(String(r?.error)) && !r?.__threw)
   const actor = (c: Ctx) => ({ userId: c.userId, agentId: c.agentId, brokerageId: c.brokerageId, userType: c.userType, isTenantPrincipal: c.isTenantPrincipal })
-  const touched = (from: number, table: string) => moneyWrites(from).filter((w) => w.table === table && w.op !== "select").length
+  const touched = (from: number, table: string) => moneyWrites(from).filter((w) => w.table === table && String(w.op) !== "select").length
 
   section("§10 · T46 — the executed agent agreement: effective date, amendment, start date — only for an agent inside the seat's reach")
   {
