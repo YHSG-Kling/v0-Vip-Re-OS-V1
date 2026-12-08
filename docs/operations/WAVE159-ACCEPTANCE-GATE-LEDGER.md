@@ -19,11 +19,11 @@ Rows: 163 = 75 original cases + 60 owner canaries + 23 gates + 5 release states.
 | PASS—CODE | 116 |
 | PASS—RENDERED | 0 |
 | PASS—LIVE READ | 0 |
-| PARTIAL | 13 |
+| PARTIAL | 14 |
 | OWNER-HELD | 21 |
 | NOT RUN | 3 |
 | NOT PROVEN | 2 |
-| FAIL | 7 |
+| FAIL | 6 |
 | PENDING | 1 |
 
 | Proof kind (a row counts once under each kind it names) | Rows |
@@ -245,13 +245,13 @@ Rows: 163 = 75 original cases + 60 owner canaries + 23 gates + 5 release states.
 - **OWNER-HELD — exact owner action:** Owner applies m1378 (cap counter), m1380 (CDA), m1381 (agent fee), m1382 (distributions), m1383 (transaction commissions).
 - **Safe blocked behaviour meanwhile:** The code refuses a figure nobody recorded; the database cannot yet refuse a direct write.
 
-### G159-20 — FAIL
+### G159-20 — PARTIAL
 
 - **Pass condition (short):** OS-wide arbiter autonomy, manager ownership and self-healing.
 - **Lane:** J.
 - **Named evidence:** `test:wave159-j` POS `NC5 · two workers place the SAME outbound call at once` · NEG `NC3 · role revocation of the APPROVER`<br>`test:os-coverage-ledger` POS `G14 LIVE (the rows that showed them)` · NEG `G14 K LIVE NEGATIVE`<br>`test:manager-ownership-matrix` POS `ADVERSE · replay: the reconciled letter is never processed again` · NEG `ADVERSE · model bypass: a FIRST call carrying the model's own`
 - **Exercised:** driven-door, simulated-provider. Providers are SIMULATED and counted; no paid call and no outbound message.
-- **Note:** Two guards of this gate are RED on this tree: test:os-coverage-ledger (171 passed, 2 failed: the rendered docs/architecture/OS-ARBITRATION-COVERAGE.md and os-arbitration-gap-groups.json no longer match the code; 59 rows are still missing in the ledger's own count) and test:manager-ownership-matrix (121 passed, 2 failed: a model-supplied confirm:true on a first call and another session releasing a hold). A red guard is FAIL.
+- **Note:** All three guards are GREEN on the integrated tree (2026-12-08): test:os-coverage-ledger 173/0 with the rendered docs/architecture/OS-ARBITRATION-COVERAGE.md and os-arbitration-gap-groups.json regenerated and equal to the code, no registered executable path with an UNFROZEN gap (112 gapped rows, 59 frozen); test:manager-ownership-matrix 123/0, both ADVERSE checks (a model-supplied confirm:true on a FIRST call changes nothing; another session cannot release this session's hold) passing. PARTIAL, not PASS: the ledger's own count is 3,137 rows, 3,015 working, 59 MISSING (each frozen and named in the rendered ledger, none unfrozen) and 63 OWNER-HELD, so OS-wide autonomy coverage is not complete.
 
 ### G159-21 — PASS—CODE
 
