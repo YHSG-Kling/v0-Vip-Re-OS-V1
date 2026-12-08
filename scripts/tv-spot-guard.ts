@@ -249,9 +249,12 @@ async function main() {
   const masterUrl = tvSpotOf(ready.meta)?.url ?? ""
   const CAMP = "33333333-3333-4333-8333-333333333333"
   const vrow = (over: Record<string, unknown> = {}) => ({ ...row({ video_url: "https://cdn.example/12-oak.mp4", duration_seconds: 15, format: "16:9", listing_id: null, video_metadata: ready.meta }), ...over })
+  // The staged row is targeted by CITY, the only shape a spot staged since 159F5 can carry (the stage() call below stages by
+  // city too). A row still holding `zips` is the legacy shape the same launch gate refuses FIRST (R2D-06, driven in
+  // wave159-f5 ADS-6), which would stop every launch check here before it reached the master it is written to test.
   const adWorld = (over: Record<string, unknown> = {}, o: { refuse?: Record<string, string>; campaign?: Record<string, unknown> | null } = {}) => memSupabase({
     ai_video_projects: [vrow(over)],
-    ad_campaigns: o.campaign === null ? [] : [{ id: CAMP, brokerage_id: B1, platform: "vibe_ctv", status: "draft", daily_budget: 25, targeting_config: { play: "ctv", zips: ["33602"], video_project_id: VID, creative_video_url: "https://cdn.example/12-oak.mp4" }, ...(o.campaign ?? {}) }],
+    ad_campaigns: o.campaign === null ? [] : [{ id: CAMP, brokerage_id: B1, platform: "vibe_ctv", status: "draft", daily_budget: 25, targeting_config: { play: "ctv", cities: ["Tampa"], video_project_id: VID, creative_video_url: "https://cdn.example/12-oak.mp4" }, ...(o.campaign ?? {}) }],
     agent_action_ledger: [],
   }, { uuidIds: true, refuse: o.refuse })
   const stage = (db: ReturnType<typeof adWorld>) => stageCtvCampaign({ brokerageId: B1, agentUserId: U1, videoProjectId: VID, dailyBudgetCents: 2500, targeting: { cities: ["Tampa"] }, client: db as never })
