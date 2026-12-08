@@ -535,3 +535,100 @@ export function privilegedWritesIn(file: string, src: string, lists: Map<string,
   }
   return out
 }
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// WAVE 159, lane 159W — R2E-04 (m1388): THE READ-SIDE CENSUS. m1388 takes SELECT on a table's private columns away from the
+// end-user roles, so a session-client read that names one — or asks for `*`, which the database expands to every column — is
+// REFUSED WHOLE (42501), not trimmed. This is the read-side sibling of privilegedWritesIn above, and it reuses the same chain
+// scanner and the same client classes; it holds NO column list (the list is the packet's own `restricted constant text[]`).
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+/** The column list of a packet's `restricted constant text[] := ARRAY[...]` and the table it is taken from (the packet's
+ *  `REVOKE SELECT ON public.<table>`). Null when the packet carries no such list. */
+export function restrictedListOf(sql: string): { table: string; restricted: string[] } | null {
+  const code = executable(sql)
+  const list = /\brestricted\s+constant\s+text\[\]\s*:=\s*ARRAY\s*\[([^\]]*)\]/.exec(code)
+  const rev = /REVOKE\s+SELECT\s+ON\s+(?:public\.)?(\w+)\s+FROM/i.exec(code)
+  if (!list) return null
+  return { table: rev ? rev[1] : "listings", restricted: [...list[1].matchAll(/'([^']+)'/g)].map((m) => m[1]) }
+}
+
+/** The client a chain runs on, from its receiver — the same reading privilegedWritesIn makes. */
+export function clientOfChain(code: string, bindings: Map<string, ClientClass>, start: number): { client: ClientClass; receiver: string } {
+  const before = code.slice(Math.max(0, start - 200), start)
+  const rec = /([\w$]+(?:\s*\(\s*\))?)\s*(?:\.\s*schema\s*\([^)]*\)\s*)?\s*$/.exec(before.replace(/\s+$/, ""))?.[1]?.replace(/\s+/g, "") ?? "?"
+  const recName = rec.replace(/\(\)$/, "")
+  const client: ClientClass = rec.endsWith("()") ? (recName === "createServiceClient" ? "service" : (bindings.get(recName) ?? (/^createClient$/.test(recName) ? "session" : "unresolved")))
+    : (bindings.get(recName) ?? "unresolved")
+  return { client, receiver: rec }
+}
+
+/** Drop the parenthesised parts of a select list — an embed `seller:contacts(*)` names ANOTHER table's columns. */
+const outerOf = (list: string) => { let d = 0, out = ""; for (const c of list) { if (c === "(") d++; else if (c === ")") d = Math.max(0, d - 1); else if (d === 0) out += c } return out }
+
+export type RestrictedRead = {
+  file: string; line: number; client: ClientClass; receiver: string; parent: string | null
+  /** direct = a chain on the restricted table; embed = the table embedded in another chain's select. */
+  how: "direct" | "embed"
+  /** star = `*` or an empty select; named = a restricted column is in the list; returning-star / returning-named = the same on a
+   *  write that asks for its row back; filter = a restricted column in a filter or an order; dynamic = a column list the scan
+   *  cannot read (a variable) — counted, never guessed. */
+  shape: "star" | "named" | "returning-star" | "returning-named" | "filter" | "dynamic"
+}
+
+/** Every chain in this source that would be REFUSED once SELECT on `restricted` is taken from the end-user roles of `table`,
+ *  classed by client. A SERVICE chain is unaffected (service_role keeps its grant) and is returned too, so a caller can count it. */
+export function restrictedReadsIn(file: string, src: string, table: string, restricted: string[]): RestrictedRead[] {
+  if (!src.includes(table)) return []
+  const code = blankComments(src)
+  const masked = blankStrings(src)
+  const chains = chainsOf(code, masked)
+  const bindings = clientBindings(code)
+  const named = (s: string) => restricted.some((c) => word(c).test(s))
+  const out: RestrictedRead[] = []
+  const callsOf = (own: string, ownCode: string, verb: string): string[] => {
+    const args: string[] = []
+    for (const v of own.matchAll(new RegExp(`\\.\\s*${verb}\\s*(?:<[^>]*>)?\\s*\\(`, "g"))) {
+      const open = v.index! + v[0].length - 1
+      args.push(ownCode.slice(open + 1, balancedEnd(own, open, "(", ")") - 1))
+    }
+    return args
+  }
+  for (const ch of chains) {
+    const own = ownText(masked, ch, chains)
+    const ownCode = ownText(code, ch, chains)
+    const selects = callsOf(own, ownCode, "select")
+    const writes = chainWrites(own)
+    const { client, receiver } = clientOfChain(code, bindings, ch.start)
+    const line = lineAt(code, ch.start)
+    const push = (how: RestrictedRead["how"], shape: RestrictedRead["shape"]) => out.push({ file, line, client, receiver, parent: ch.table, how, shape })
+    if (ch.table === table) {
+      for (const sel of selects) {
+        const top = outerOf(sel)
+        // A column list held in a variable (an identifier, not a string) cannot be read here.
+        const literal = /["'`]/.test(sel) || sel.trim() === ""
+        if (!literal) { push("direct", "dynamic"); continue }
+        if (sel.trim() === "" || /(^|[\s,"'`])\*/.test(top)) push("direct", writes ? "returning-star" : "star")
+        else if (named(top)) push("direct", writes ? "returning-named" : "named")
+      }
+      // A restricted column in a filter or an order needs SELECT on it too: read what is left once every select / write payload is cut.
+      let rest = ownCode
+      for (const v of own.matchAll(/\.\s*(?:select|insert|update|upsert)\s*(?:<[^>]*>)?\s*\(/g)) {
+        const open = v.index! + v[0].length - 1
+        const end = balancedEnd(own, open, "(", ")")
+        rest = rest.slice(0, open) + " ".repeat(end - open) + rest.slice(end)
+      }
+      if (named(rest)) push("direct", "filter")
+    }
+    // An embed of the restricted table inside ANY chain's select list: `listings(*)`, `property:listings(a, b)`, `listings!fk(*)`.
+    for (const sel of selects) {
+      for (const m of sel.matchAll(new RegExp(`(?:^|[\\s,(\`"'])(?:\\w+\\s*:\\s*)?${table}\\s*(?:!\\s*\\w+\\s*)*\\(`, "g"))) {
+        const open = m.index! + m[0].length - 1
+        const inner = sel.slice(open + 1, balancedEnd(sel, open, "(", ")") - 1)
+        const top = outerOf(inner)
+        if (inner.trim() === "" || /(^|[\s,"'`])\*/.test(top)) push("embed", "star")
+        else if (named(top)) push("embed", "named")
+      }
+    }
+  }
+  return out
+}

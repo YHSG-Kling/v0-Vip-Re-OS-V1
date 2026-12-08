@@ -161,7 +161,7 @@ public release. A complete green branch may still be NOT READY for public subscr
   **Apply order, safest first:** (1) the database locks that stop one signed-in person rewriting their own role, split, vendor
   or money rows, in this order: m1373, m1374, m1376, m1370, m1371, m1380, m1382, m1378, m1387, m1379; (2) the narrower reach and
   money locks: m1381, m1383, m1384, m1385, m1386, m1377, m1347, m1348; (3) packets with a dependency: m1349 before m1375, then
-  m1350, m1361, m1351, m1365; m1369 only after the reads named in Packet 19 move to the service path; (4) feature packets that
+  m1350, m1361, m1351, m1365; m1388 after m1375 and m1386, its Part B only after the code table in Packet — m1388 is empty; m1369 only after the reads named in Packet 19 move to the service path; (4) feature packets that
   change no reach: m1372, m1354, m1355, m1360; (5) m1353 last, and only after counsel approves the exact words (step 9). Each
   line's "Needs first" names its own dependency. Registers: every OI-SEC row, OI-04, OI-05, OI-19, OI-23 to OI-26, OI-A0-2, OI-A1-1,
   OI-D-2, OI-K2-1, OI-L-1, OI-S-1 and OI-V-1 (the register says which packet each belongs to).
@@ -231,6 +231,12 @@ public release. A complete green branch may still be NOT READY for public subscr
   - BEFORE: the file's BEFORE readback and WAVE159-OWNER-SQL-PACKETS.md Packet — m1387.
   - AFTER: Positive: an agent creates, updates and defaults their own profile; the render cron still updates rows. Negative: agent B updating or inserting agent A's profile is REFUSED, and a vendor seat reads 0 rows. Run it in tenant A and tenant B.
   - ROLLBACK: the file's own ROLLBACK (restores the 2026-12-07 text), that packet's "Rollback".
+- m1388 status: NOT APPLIED — `m1388-a-listings-private-terms-are-read-only-by-those-who-work-the-listing.sql` (159W R2E-04, P1; register OI-SEC-25); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: Part A makes one reach rule for a listing's private terms (its own agent, the team lead, an office broker, compliance, a coordinator ONLY on a listing it is assigned, platform), a reach-gated read door, a coordinator reading only its assigned listings (OC-5), and listing agreements following the same rule. Part B revokes browser SELECT on `commission_rate`, `seller_walkaway_price` and `showing_instructions`, so the other agents of the brokerage stop reading them.
+  - Needs first: m1349, m1375 and m1386 (Part A's step 0 refuses without the last two). Part B waits for the code: 55 session-client sites in 30 files would be refused whole today; the table is in WAVE159-OWNER-SQL-PACKETS.md Packet — m1388 and `test:wave159-b` prints whether Part B is READY or BLOCKED.
+  - BEFORE: the file's BEFORE readback and WAVE159-OWNER-SQL-PACKETS.md Packet — m1388 (3 listings, 0 listing agreements on 2026-12-08).
+  - AFTER: Positive: an agent reads its own listing's terms through `listing_private_terms`, a coordinator reads exactly the one listing it is assigned, and after Part B every agent still reads the public facts of every listing. Negative: a colleague's listing returns no terms, an unassigned coordinator reads 0 listings, a contact or vendor seat reads 0 rows, and after Part B `select commission_rate` and `select *` on listings are refused (42501) for a signed-in browser.
+  - ROLLBACK: the file's own ROLLBACK (Part B first, then Part A; restores the 2026-12-08 text), that packet's "Rollback".
 - m1379 status: NOT APPLIED — `m1379-a-stop-or-consent-flag-is-written-only-by-the-consent-door.sql` (159B from 159A0's P0; register OI-A0-2); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
   - What it does: a stop-calling or consent flag is changed only by the server's consent door; a signed-in or anonymous browser can no longer clear a person's own STOP.
   - Needs first: lane 159A0's server doors, which the file's header says are on the integration branch; without them the ISA hold toggle and the resume button are refused in words.
@@ -532,7 +538,7 @@ decision or action; the step says how, with its read-back. Engineering rows (EN-
 | 3 | OI-03 |
 | 4 | OI-06 |
 | 5 | OI-09 |
-| 6 — packets, one status line each | OI-SEC-1, OI-SEC-2, OI-SEC-3, OI-SEC-4, OI-SEC-5, OI-SEC-6, OI-SEC-7, OI-SEC-8, OI-SEC-9, OI-SEC-10, OI-SEC-11, OI-SEC-12, OI-SEC-13, OI-SEC-14, OI-SEC-16, OI-SEC-17, OI-SEC-19, OI-SEC-20, OI-SEC-22; OI-04, OI-05, OI-23, OI-24, OI-25, OI-26; OI-A0-2, OI-A1-1, OI-D-2, OI-K2-1, OI-S-1, OI-V-1; OI-L-1 (m1353 waits on counsel) |
+| 6 — packets, one status line each | OI-SEC-1, OI-SEC-2, OI-SEC-3, OI-SEC-4, OI-SEC-5, OI-SEC-6, OI-SEC-7, OI-SEC-8, OI-SEC-9, OI-SEC-10, OI-SEC-11, OI-SEC-12, OI-SEC-13, OI-SEC-14, OI-SEC-16, OI-SEC-17, OI-SEC-19, OI-SEC-20, OI-SEC-22, OI-SEC-25; OI-04, OI-05, OI-23, OI-24, OI-25, OI-26; OI-A0-2, OI-A1-1, OI-D-2, OI-K2-1, OI-S-1, OI-V-1; OI-L-1 (m1353 waits on counsel) |
 | 7 — hardening with no packet yet | OI-07, OI-08, OI-SEC-15, OI-SEC-18, OI-SEC-21, OI-SEC-23, OI-SEC-24, OI-A2-4, OI-F6-1 |
 | 8 | OI-13, OI-29 |
 | 9 — counsel | OI-19, OI-28, OI-30, OI-L-2, OI-E1-2, OI-X3-2 |
