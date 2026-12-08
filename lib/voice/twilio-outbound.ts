@@ -405,13 +405,15 @@ export async function placeWhisperBridgeCall(
   const { data: contactRow, error: contactErr } = await svc.from("contacts")
     .select("id, agent_id, first_name, last_name, phone, deleted_at")
     .eq("id", input.targetId).eq("brokerage_id", viewer.brokerageId).maybeSingle()
-  let leadRow: { id: string; phone: string | null; contact_id: string | null } | null = null
+  type TargetLeadRow = { id: string; phone: string | null; contact_id: string | null }
+  // A named type, not `typeof leadRow`: the initial null narrows `typeof leadRow` to null at the assignment, which made the row `never`.
+  let leadRow: TargetLeadRow | null = null
   let readError: string | null = contactErr?.message ?? null
   if (!contactErr && !contactRow) {
     const { data, error } = await svc.from("leads").select("id, phone, contact_id")
       .eq("id", input.targetId).eq("brokerage_id", viewer.brokerageId).maybeSingle()
     readError = error?.message ?? null
-    leadRow = (data as typeof leadRow) ?? null
+    leadRow = (data as TargetLeadRow | null) ?? null
   }
   const contact = (contactRow as { id: string; agent_id: string | null; first_name: string | null; last_name: string | null; phone: string | null; deleted_at: string | null } | null) ?? null
 

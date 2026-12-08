@@ -237,7 +237,7 @@ const IDX_PLATFORM = "idxbroker"
 
 export async function getIdxBrokerCredentialView(): Promise<{ ok: true; view: IdxBrokerCredentialView | null } | { ok: false; error: string }> {
   const acting = await resolveActingContext()
-  if (!acting.ok) return { ok: false, error: acting.error }
+  if (!acting.ok) return { ok: false, error: acting.error ?? "Not authenticated" }
   const supabase = acting.db
   let brokerageId: string
   try {
@@ -258,7 +258,7 @@ export async function getIdxBrokerCredentialView(): Promise<{ ok: true; view: Id
   if (error) return { ok: false, error: `The IDX Broker connection could not be read: ${error.message}` }
   if (keyedError) return { ok: false, error: `The IDX Broker connection could not be read: ${keyedError.message}` }
   if (!data) return { ok: true, view: null }
-  const row = data as Record<string, unknown>
+  const row = data as unknown as Record<string, unknown> // the select string is built by publicCredentialSelect, which the typed client cannot parse
   const config = (row.config && typeof row.config === "object" && !Array.isArray(row.config) ? row.config : {}) as Record<string, unknown>
   return {
     ok: true,

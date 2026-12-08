@@ -151,6 +151,7 @@ export async function updateTour(tourId: string, updates: any) {
     // WAVE 155 (155R3): the receipt needs the SESSION actor; a signed-out caller already wrote nothing (RLS), so refusing it changes no outcome.
     const ctx = await getAgentContext()
     if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false, error: "Unauthorized" }
+    const tenantId: string = ctx.brokerageId // the checked tenant, held for the ledger callback (a property narrowing does not survive into it)
     const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
     return await ledgerSessionAction({ brokerageId: ctx.brokerageId, action: "showing.tour.update", actor: { type: "user", userId: ctx.userId, agentId: ctx.agentId ?? null }, subject: { type: "tour", id: isValidUUID(tourId) ? tourId : null, ref: isValidUUID(tourId) ? null : "tour" }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
     // WAVE 159 (lane 159F2 — R2E-12): `{ ...updates }` was spread into the row, so a caller mass-assigned agent_id or brokerage_id
@@ -170,7 +171,7 @@ export async function updateTour(tourId: string, updates: any) {
     if (tourReadErr) return { success: false, error: "This tour could not be read — nothing was changed." }
     if (!tourRow) return { success: false, error: "Tour not found in your brokerage" }
     const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
-    const tourReach = await assertOverseesAgentWork(tourSvc, { userId: ctx.userId ?? "", brokerageId: ctx.brokerageId, userType: ctx.userType }, { agentId: (tourRow as { agent_id?: string | null }).agent_id ?? null }, "tour", { act: "deal" })
+    const tourReach = await assertOverseesAgentWork(tourSvc, { userId: ctx.userId ?? "", brokerageId: tenantId, userType: ctx.userType }, { agentId: (tourRow as { agent_id?: string | null }).agent_id ?? null }, "tour", { act: "deal" })
     if (!tourReach.ok) return { success: false, error: tourReach.error }
     const { data, error } = await supabase
       .from("tours")

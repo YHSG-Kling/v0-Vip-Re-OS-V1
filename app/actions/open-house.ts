@@ -750,6 +750,7 @@ export async function sendOpenHouseInvites(openHouseId: string): Promise<{
     const ctx = await getAgentContext()
     if (!ctx.isAuthenticated) return { success: false, error: "Not authenticated" }
     if (!ctx.brokerageId) return { success: false, error: "No brokerage context" }
+    const tenantId: string = ctx.brokerageId // the checked tenant, held for the ledger callback (a property narrowing does not survive into it)
 
     const service = createServiceClient()
 
@@ -799,7 +800,7 @@ export async function sendOpenHouseInvites(openHouseId: string): Promise<{
       // the ONE list scope (lib/auth/agent-work-oversight.ts: led teams, overseen offices, the tenant owner); a seat that oversees
       // nobody's contacts (vendor, contact, the lead desk) is refused in words, never handed the tenant.
       const { resolveAgentWorkListScope, applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
-      const ls = await resolveAgentWorkListScope(service as never, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+      const ls = await resolveAgentWorkListScope(service as never, { userId: ctx.userId, brokerageId: tenantId, userType: ctx.userType })
       if (!ls.ok) return { success: false, error: ls.error }
       if (ls.scope.kind === "none" || ls.scope.kind === "lead_desk") return { success: false, error: "Your seat does not invite contacts — the contacts' agents or their broker do." }
       contactsQuery = applyAgentWorkListScope(contactsQuery, ls.scope, { agent: "agent_id", record: "contact" })

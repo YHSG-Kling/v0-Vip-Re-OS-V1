@@ -169,7 +169,9 @@ export async function assignVendorToContactAction(
   if (contact.brokerage_id !== auth.brokerageId) return { ok: false, error: "Contact belongs to another brokerage" }
 
   // Transaction is optional but must match brokerage if provided
-  let txRow: { id: string; brokerage_id: string | null; contact_id?: string | null; buyer_contact_id?: string | null; seller_contact_id?: string | null } | null = null
+  type DealContactsRow = { id: string; brokerage_id: string | null; contact_id?: string | null; buyer_contact_id?: string | null; seller_contact_id?: string | null }
+  // A named type, not `typeof txRow`: the initial null narrows `typeof txRow` to null at the assignment, which made the row `never`.
+  let txRow: DealContactsRow | null = null
   if (input.transactionId) {
     const { data: tx, error: txErr } = await svc
       .from("transactions")
@@ -181,7 +183,7 @@ export async function assignVendorToContactAction(
     if (tx.brokerage_id !== auth.brokerageId) {
       return { ok: false, error: "Transaction belongs to another brokerage" }
     }
-    txRow = tx as typeof txRow
+    txRow = tx as DealContactsRow
   }
 
   // WAVE 159 (lane 159A3, audit row assignVendorToContactAction:118): the role list said WHO may grant and never WHOSE

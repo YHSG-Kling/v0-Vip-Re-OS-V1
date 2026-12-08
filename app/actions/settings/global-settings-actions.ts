@@ -57,7 +57,7 @@ const DEFAULT_GLOBAL_SETTINGS = {
 /** THE ONE READ behind both doors: the EFFECTIVE identity's brokerage row, through the kernel (single source of truth). */
 async function readActingGlobalSettings(): Promise<{ ok: true; row: GlobalSettingsRow } | { ok: false; error: string }> {
   const ctx = await resolveActingContext()
-  if (!ctx.ok) return { ok: false, error: ctx.error }
+  if (!ctx.ok) return { ok: false, error: ctx.error ?? "Not authenticated" }
   return { ok: true, row: await kernelGetGlobalSettings({ userId: ctx.userId, db: ctx.db }) }
 }
 

@@ -276,7 +276,8 @@ export async function mergeContacts(params: {
     const duplicate = duplicateRes.data
     if (!primary || !duplicate) return { success: false, error: "One or both contacts not found" }
 
-    const auth = await requireMergeAuthority(ctx, primary as any, duplicate as any, svc)
+    // The three fields the authority reads, from the checked context (the tenant is narrowed to non-null by the gate above).
+    const auth = await requireMergeAuthority({ userId: ctx.userId, brokerageId: ctx.brokerageId, role: ctx.role }, primary as any, duplicate as any, svc)
     if (!auth.ok) return { success: false, error: auth.error }
 
     // ── 1. Move ALL child rows first (checked writes — a failure aborts) ──

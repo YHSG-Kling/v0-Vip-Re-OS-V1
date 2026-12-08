@@ -56,10 +56,13 @@ async function runAiIsaComplianceCheck(params: {
   contactId: string
   // 'investor' left this union with m593 — it is a PERSONA now (owner ruling),
   // and a caller describing an investor passes contactType 'buyer' with the
-  // situation on contact_persona. 'lender' predates the live CHECK and is kept
-  // only because this is an INPUT shape; the compliance contact object below
-  // narrows to what the gate admits.
-  contactType?: "buyer" | "seller" | "both" | "vendor" | "lender"
+  // situation on contact_persona. WAVE 159 (integrator, owner ruling "contact types
+  // were only buyer, seller, buyer and seller, Lifetime customer … a lead is a lead,
+  // vendor is a vendor"; m1361): the input is the four contact types the compliance
+  // gate admits. 'vendor' and 'lender' left it — a vendor is a vendor and a lender is
+  // a VENDOR CATEGORY (CLAUDE.md §4), neither is a Contact the ISA reaches. Every
+  // caller in this file passes 'buyer'.
+  contactType?: "buyer" | "seller" | "both" | "lifetime_customer"
   status?: string
   dncStatus?: boolean
   tcpaConsent?: boolean

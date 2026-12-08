@@ -45,6 +45,19 @@ import {
   isCommissionAdjustmentReason,
 } from "@/lib/commission/adjustment-vocabulary"
 import { resolveTotalCommissionRate } from "@/lib/commission/agreement-total-rate"
+import type { ActorRole } from "@/lib/kernel/types"
+
+// The kernel event's actor role, from the SESSION seat's user type (never a role the request names). A kernel role is itself;
+// the two broker tiers are "broker"; any other seat is left unset rather than recorded as a role it is not (the compliance
+// adapter's normalizer defaults to "agent", which would put the wrong actor on the audit record). Module-private: in a
+// "use server" file only exports are endpoints.
+const KERNEL_ACTOR_ROLES: readonly ActorRole[] = ["superadmin", "broker", "admin", "team_lead", "agent", "isa", "tc", "compliance_officer", "vendor", "lender", "title_agent", "contact", "system"]
+function actorRoleOfSeat(userType: string | null | undefined): ActorRole | undefined {
+  const t = String(userType ?? "")
+  if ((KERNEL_ACTOR_ROLES as readonly string[]).includes(t)) return t as ActorRole
+  if (t === "broker_owner" || t === "broker_admin") return "broker"
+  return undefined
+}
 
 // ============================================================================
 // DOMAIN 1: Seller Decision & Commitment
@@ -1136,6 +1149,11 @@ export async function markAgreementSigned(params: {
   if (agreementError) {
     return { success: false, error: agreementError.message }
   }
+  // The insert asks for its row back; a write that returned no row is refused here in words, never carried on as a success
+  // (the retry helper above returns { data, error } apart, so "no error" alone does not prove a row exists).
+  if (!agreement) {
+    return { success: false, error: "The listing agreement could not be confirmed as saved, so nothing else was written. Try again in a moment." }
+  }
 
   // ── 5. INSERT commission_adjustments if applicable ────────────────────────
   //
@@ -1736,7 +1754,7 @@ export async function approveMedia(params: {
     toState:     "MEDIA_APPROVED",
     eventType:   KernelEvent.LISTING_STAGE_CHANGED,
     actorUserId: userId,
-    actorRole:   role,
+    actorRole:   actorRoleOfSeat(role),
     brokerageId,
     metadata: { approved_by_role: role },
   })
@@ -1954,7 +1972,7 @@ export async function activateComingSoon(params: {
     toState:     "COMING_SOON_ACTIVE",
     eventType:   KernelEvent.COMING_SOON_SENT,
     actorUserId: userId,
-    actorRole:   role,
+    actorRole:   actorRoleOfSeat(role),
     brokerageId,
     metadata: {
       activated_by_role: role,
@@ -2104,7 +2122,7 @@ export async function approveOpenHouseMarketing(params: {
     toState:     "OPEN_HOUSE_MARKETING",
     eventType:   KernelEvent.OPEN_HOUSE_MARKETING_STARTED,
     actorUserId: userId,
-    actorRole:   role,
+    actorRole:   actorRoleOfSeat(role),
     brokerageId,
     metadata: { approved_by_role: role },
   })
@@ -2286,7 +2304,7 @@ export async function activateMLS(params: {
     toState:     "MLS_ACTIVE",
     eventType:   KernelEvent.LISTING_PUBLISHED,
     actorUserId: userId,
-    actorRole:   role,
+    actorRole:   actorRoleOfSeat(role),
     brokerageId,
     metadata: { mls_number: mlsNumber },
   })

@@ -22,6 +22,7 @@ import { resolveLeadVisibility, leadIdInScope } from '@/lib/auth/lead-visibility
 import {
   readCallStopOrigin, applyCallStopHold, liftCallStopHold,
   CALL_STOP_PERSON_REFUSAL, CALL_STOP_UNKNOWN_REFUSAL, CALL_STOP_REASON_REFUSAL,
+  type CallStopRequest,
 } from '@/lib/lead-intent/lead-opt-out'
 import { revalidatePath } from 'next/cache'
 
@@ -297,7 +298,7 @@ export async function setCallStopHold(input: SetCallStopHoldInput): Promise<SetC
   const seat = subject === 'contact' ? await authorizeContactAccess(id, 'write') : await authorizeLeadHold(id)
   if (!seat.ok) return { success: false, error: seat.error }
   const svc = createServiceClient()
-  const p = { subject, id, brokerageId: seat.brokerageId, actor: { userId: seat.userId, role: seat.userType }, reason: input.reason ?? null }
+  const p: CallStopRequest = { subject, id, brokerageId: seat.brokerageId, actor: { userId: seat.userId, role: seat.userType }, reason: input.reason ?? null }
   try {
     const done = input.hold === true ? await applyCallStopHold(svc as never, p) : await liftCallStopHold(svc as never, p)
     if (!done.ok) {

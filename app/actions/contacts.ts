@@ -359,11 +359,11 @@ export async function createContact(contactData: {
       contact: data,
       isDuplicate: result.isDuplicate ?? false,
       portalInvite: result.portalInvite ?? null,
-      // R2B-07: said in words, so a ticked box never reads as the person's consent.
-      ...(contactData.tcpa_consent === true ? {
-        consentRecordedAs: "staff_attestation" as const,
-        consentNote: "Recorded as your attestation that this person agreed to be contacted — not the person's own consent. Calls and texts still need their consent, given at a form, a call or a text.",
-      } : {}),
+      // R2B-07: said in words, so a ticked box never reads as the person's consent. Explicit keys (undefined when there was no
+      // attestation), not a conditional spread: a spread here kept the failure results from carrying `contact`, so every caller's
+      // `result.contact` read failed the type-check.
+      consentRecordedAs: contactData.tcpa_consent === true ? ("staff_attestation" as const) : undefined,
+      consentNote: contactData.tcpa_consent === true ? "Recorded as your attestation that this person agreed to be contacted — not the person's own consent. Calls and texts still need their consent, given at a form, a call or a text." : undefined,
     }
   } catch (error: any) {
     return { success: false, error: error.message }

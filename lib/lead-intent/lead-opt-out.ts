@@ -884,7 +884,7 @@ export async function readCallStopOrigin(
 }
 
 type CallStopActor = { userId: string; role: string | null }
-type CallStopRequest = { subject: CallStopSubject; id: string; brokerageId: string; actor: CallStopActor; reason?: string | null }
+export type CallStopRequest = { subject: CallStopSubject; id: string; brokerageId: string; actor: CallStopActor; reason?: string | null }
 
 const holdLedgerRow = (p: CallStopRequest, gate: string, now: string, details: Record<string, unknown>) => ({
   brokerage_id: p.brokerageId,
@@ -964,8 +964,11 @@ export async function liftCallStopHold(db: CallStopDb, p: CallStopRequest): Prom
   const o = await readCallStopOrigin(db, p)
   if (!o.ok) return { ok: false, code: o.status, error: o.error }
   if (!o.stopped) return { ok: true, changed: false }
-  if (o.origin === "person") return { ok: false, code: "person", error: CALL_STOP_PERSON_REFUSAL }
-  if (o.origin === "unknown") return { ok: false, code: "unknown", error: CALL_STOP_UNKNOWN_REFUSAL }
+  // Only a STAFF hold is lifted here: the person's own stop, or one whose origin cannot be told, is refused in its own words.
+  // One check (not two) so the staff hold's fields below are read off the narrowed record.
+  if (o.origin !== "staff_hold") return o.origin === "person"
+    ? { ok: false, code: "person", error: CALL_STOP_PERSON_REFUSAL }
+    : { ok: false, code: "unknown", error: CALL_STOP_UNKNOWN_REFUSAL }
   const why = String(p.reason ?? "").trim()
   if (!why) return { ok: false, code: "reason_missing", error: CALL_STOP_REASON_REFUSAL }
   const table = CALL_STOP_TABLE[p.subject]
