@@ -64,7 +64,17 @@ export async function run() {
     { provider: "voicedrop", category: "other", ready: o.voicedrop ?? true }, { provider: "lob", category: "mail", ready: o.lob ?? true },
   ] })
   const arbitrateSeeded = async (allowed: string[], decide: () => Promise<Record<string, unknown>>, w: { contact?: Record<string, unknown>; lob?: boolean; voicedrop?: boolean; remaining?: number } = {}) => {
-    const seed = { contacts: [consentRow(w.contact)], buyer_fatigue_scores: [{ id: "f1", brokerage_id: B, contact_id: CT, contributing_factors: { saturated_channels: [] }, last_calculated_at: NOW.toISOString() }], signal_reactivations: [] }
+    // Wave 159 (159E1, owner ruling 2026-12-07, addendum §J): contacts.tcpa_consent alone authorizes no text or call — the
+    // arbiter reads phoneConsentEvidenceFor, the person's OWN recorded consent for the channel (and, for an AI call or a voice
+    // drop, wording that names an artificial or prerecorded voice). A fixture whose person consented therefore carries that
+    // record, exactly as the C15 text / call boxes write it; a fixture whose person did NOT consent (tcpa_consent false) has none.
+    const consented = (w.contact?.tcpa_consent ?? true) === true
+    const consentEvents = consented ? [{
+      id: "consent-ct-1", brokerage_id: B, contact_id: CT, consented: true, channels: ["sms", "voice"], purposes: ["real_estate_services"],
+      consent_text: "I agree to receive calls, including autodialed calls and calls using an artificial or prerecorded voice, and text messages about real estate services at the number I provided. Consent is not a condition of any purchase. Reply STOP to stop.",
+      consent_text_version: "c15:2026-12-07", evidence: { phone_covered: "+15555550100" }, created_at: NOW.toISOString(),
+    }] : []
+    const seed = { contacts: [consentRow(w.contact)], contact_consent_events: consentEvents, buyer_fatigue_scores: [{ id: "f1", brokerage_id: B, contact_id: CT, contributing_factors: { saturated_channels: [] }, last_calculated_at: NOW.toISOString() }], signal_reactivations: [] }
     const input = base(allowed)
     const r = await arb.arbitrateAndRecordExperience(memSupabase(seed, { uuidIds: true, stampCreatedAt: true }), {
       brokerageId: B, contactId: CT, input, plan: lap.planNextBestExperience(input), now: NOW, policy, systemSource: "canary",
