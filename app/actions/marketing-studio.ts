@@ -765,14 +765,21 @@ export async function approveAsset(assetId: string) {
   const row = authority.row as Record<string, unknown>
   const priorMeta = row.metadata && typeof row.metadata === "object" && !Array.isArray(row.metadata) ? (row.metadata as Record<string, unknown>) : {}
   const nowIso = new Date().toISOString()
+  // THE ONE WRITE LOCK ON A DESIGN ROW (lib/design-studio/design-store.ts designWriteLock — integrator, 2026-12-08): this
+  // writes back the metadata it READ, so on a Design Studio row an autosave that landed after that read would be undone (the
+  // document and its revision rolled back). The update matches only while the design's write seq is still the one read; a
+  // row with no design matches as before and its metadata is written byte-identical.
+  const { designWriteLock, DESIGN_WRITE_LOCK } = await import("@/lib/design-studio/design-store")
+  const lock = designWriteLock(priorMeta, { ...priorMeta, approval: { fingerprint: marketingAssetFingerprint(row), scope_key: marketingScopeKey(authority.scope), approved_by: userId, approved_at: nowIso, authority: "content_brand", basis: authority.decision.basis } })
   const { data: approved, error } = await supabase
     .from("marketing_assets")
     .update({
       approval_status: "approved",
-      metadata: { ...priorMeta, approval: { fingerprint: marketingAssetFingerprint(row), scope_key: marketingScopeKey(authority.scope), approved_by: userId, approved_at: nowIso, authority: "content_brand", basis: authority.decision.basis } },
+      metadata: lock.metadata,
       updated_at: nowIso,
     })
     .eq("id", assetId)
+    .filter(DESIGN_WRITE_LOCK, lock.op, lock.value)
     .eq("brokerage_id", brokerageId)
     .select("id")
 
@@ -781,7 +788,7 @@ export async function approveAsset(assetId: string) {
     return { success: false, error: error.message }
   }
   if (!approved || approved.length === 0) {
-    return { success: false, error: "That asset is not in your brokerage (or no longer exists); nothing was approved." }
+    return { success: false, error: "That asset is not in your brokerage, no longer exists, or changed while you were approving it; nothing was approved. Reload it and look again." }
   }
 
   return { success: true }
@@ -871,12 +878,17 @@ export async function rejectAsset(assetId: string, reason?: string) {
       ? (current.metadata as Record<string, unknown>)
       : {}
   const nowIso = new Date().toISOString()
-  const merged = {
+  // THE ONE WRITE LOCK ON A DESIGN ROW (designWriteLock, lib/design-studio/design-store.ts): the merge below writes back the
+  // metadata read above, so it matches only while a Design Studio row's write seq is still the one read — an autosave that
+  // landed in between is never undone. A row with no design matches as before, its metadata merged exactly as before.
+  const { designWriteLock, DESIGN_WRITE_LOCK } = await import("@/lib/design-studio/design-store")
+  const lock = designWriteLock(existing, {
     ...existing,
     rejection_reason: reason ?? "Not specified",
     rejected_by: userId ?? null,
     rejected_at: nowIso,
-  }
+  })
+  const merged = lock.metadata
 
   // COUNTED (CLAUDE.md §3): zero rows back is a refusal, not a success.
   const { data: rejected, error } = await supabase
@@ -887,6 +899,7 @@ export async function rejectAsset(assetId: string, reason?: string) {
       updated_at: nowIso,
     })
     .eq("id", assetId)
+    .filter(DESIGN_WRITE_LOCK, lock.op, lock.value)
     .eq("brokerage_id", brokerageId)
     .select("id")
 
@@ -895,7 +908,7 @@ export async function rejectAsset(assetId: string, reason?: string) {
     return { success: false, error: error.message }
   }
   if (!rejected || rejected.length === 0) {
-    return { success: false, error: "That asset is not in your brokerage (or no longer exists); nothing was rejected." }
+    return { success: false, error: "That asset is not in your brokerage, no longer exists, or changed while you were rejecting it; nothing was rejected. Reload it and look again." }
   }
 
   return { success: true }

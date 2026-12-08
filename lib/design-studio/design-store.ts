@@ -140,6 +140,28 @@ async function defaultOversees(svc: Db, actor: DesignActor, ownerUserId: string)
 type Row = Record<string, any>
 const designOf = (row: Row | null | undefined) => (row?.metadata && typeof row.metadata === "object" ? (row.metadata as Row).design : null) as Row | null
 
+/** THE ONE WRITE LOCK ON A DESIGN ROW (integrator, 2026-12-08 — the PR review's third finding, on c446f4ca9). A design lives
+ *  inside marketing_assets.metadata, and every writer of that row rewrites the whole jsonb from what it READ. The save already
+ *  wrote only on the revision it read, but nothing else did: an export receipt, a named version or an approval request that
+ *  READ revision N and wrote after an autosave reached N+1 put revision N's document back and rolled the revision back with it,
+ *  and the Command Center's approve and reject did the same from their own read. A save that landed after one of those
+ *  read the row equally dropped what it had recorded (the receipt, the version, the approval stamp). `metadata.design.seq`
+ *  now advances on EVERY write to a design row — save, QR placement, named version, approval request, export receipt, approve,
+ *  reject — and each write matches only while the stored seq is still the one it read (`is null` for a row written before the
+ *  lock existed, and for a row that carries no design, whose metadata this leaves byte-identical). A write that matches nothing
+ *  wrote nothing: a patch re-reads and re-applies itself to the fresh row, and a save whose revision moved refuses as a conflict.
+ *  `metadata` is not one of MARKETING_ASSET_SUBSTANTIVE_FIELDS, so the seq never re-opens an approval. */
+export const DESIGN_WRITE_LOCK = "metadata->design->>seq" as const
+export function designWriteLock(readMetadata: unknown, nextMetadata: Row): { metadata: Row; op: "is" | "eq"; value: string | null } {
+  const read = readMetadata && typeof readMetadata === "object" && !Array.isArray(readMetadata) ? (readMetadata as Row) : {}
+  const d = read.design && typeof read.design === "object" ? (read.design as Row) : null
+  const seq = d && d.seq !== undefined && d.seq !== null && Number.isFinite(Number(d.seq)) ? Number(d.seq) : null
+  const next = nextMetadata.design && typeof nextMetadata.design === "object" ? { ...nextMetadata, design: { ...(nextMetadata.design as Row), seq: (seq ?? 0) + 1 } } : nextMetadata
+  return { metadata: next, op: seq === null ? "is" : "eq", value: seq === null ? null : String(seq) }
+}
+/** How many times a design write re-reads and re-applies itself after another write took the row first. */
+const DESIGN_WRITE_ATTEMPTS = 3
+
 /** One design row the actor may open — tenant-pinned, owner or overseer. */
 async function openDesignRow(actor: DesignActor, id: string, deps: DesignDeps, purpose: "read" | "write"): Promise<{ ok: true; row: Row } | Fail> {
   if (!actor.userId || !actor.brokerageId) return { ok: false, error: "Sign in to use the Design Studio." }
@@ -428,24 +450,36 @@ async function commitDesignSave(actor: DesignActor, input: { id: string; doc: un
   const lastAt = es ? Date.parse(String(es.last_at ?? "")) : NaN
   const opens = evidence === "edit_session" && (!es || es.by !== actor.userId || !(Date.parse(now) - lastAt <= EDIT_SESSION_GAP_MS))
   const session = opens ? { by: actor.userId, opened_at: now, opened_revision: revision, last_at: now, saves: 1 } : es && evidence === "edit_session" ? { ...es, last_at: now, saves: Number(es.saves ?? 0) + 1 } : es
-  const metadata = { ...(o.row.metadata ?? {}), design: { ...d, doc, revision, saved_at: now, saved_by: actor.userId, digest: designDigest(doc), edit_session: session } }
   // THE REVISION CHECK IS PART OF THE WRITE (integrator, 2026-12-08 — the PR review's finding). The check above compares the
   // revision this call READ; two saves that both started from revision N (two tabs, an autosave racing an explicit save) both
   // pass it, both wrote N+1 and both reported success, and the later one silently replaced the other's edit. The UPDATE now
   // matches only while the stored revision is still the one read, so exactly one of two racing saves lands and the other
   // writes nothing and is told so as a conflict. A design with no stored revision is matched by `is null`, never by "0".
-  const storedRevision = d.revision === undefined || d.revision === null ? null : String(d.revision)
+  // It also carries THE ONE WRITE LOCK (designWriteLock above): when the row moved only because a receipt, a version, an
+  // approval request or an approval decision was recorded (the revision is unchanged), the save re-reads and rebuilds its
+  // metadata on the fresh row, so it keeps what that write recorded instead of writing back the jsonb it first read.
   const write = async (): Promise<{ ok: true; revision: number; warnings: string[]; doc: DesignDocument } | Fail> => {
-    const { data, error } = await deps.client.from("marketing_assets").update({
-      asset_name: doc.title, asset_type: designAssetType(doc.artifactType), preview_text: designWords(doc).slice(0, 4000), listing_id: doc.bindings?.listingId ?? null,
-      variants: { ...(o.row.variants ?? {}), design: { revision, digest: designDigest(doc) } },
-      rights: { source: "render", attribution: "Design Studio (first-party)", images: stamped.images }, metadata, updated_at: now,
-    }).eq("id", input.id).eq("brokerage_id", actor.brokerageId)
-      .filter("metadata->design->>revision", storedRevision === null ? "is" : "eq", storedRevision)
-      .select("id")
-    if (error) return { ok: false, error: `The design was not saved (${error.message}).` }
-    if ((data ?? []).length !== 1) return { ok: false, conflict: true, error: `This design changed while you were saving (another save reached revision ${revision} first), or it is no longer in your workspace. Reload it before saving — nothing was overwritten.` }
-    return { ok: true, revision, warnings: v.warnings, doc }
+    let row = o.row
+    for (let attempt = 0; attempt < DESIGN_WRITE_ATTEMPTS; attempt++) {
+      const fresh = designOf(row)
+      if (!fresh || Number(fresh.revision ?? 0) !== current) break
+      const storedRevision = fresh.revision === undefined || fresh.revision === null ? null : String(fresh.revision)
+      const lock = designWriteLock(row.metadata, { ...(row.metadata ?? {}), design: { ...fresh, doc, revision, saved_at: now, saved_by: actor.userId, digest: designDigest(doc), edit_session: session } })
+      const { data, error } = await deps.client.from("marketing_assets").update({
+        asset_name: doc.title, asset_type: designAssetType(doc.artifactType), preview_text: designWords(doc).slice(0, 4000), listing_id: doc.bindings?.listingId ?? null,
+        variants: { ...(row.variants ?? {}), design: { revision, digest: designDigest(doc) } },
+        rights: { source: "render", attribution: "Design Studio (first-party)", images: stamped.images }, metadata: lock.metadata, updated_at: now,
+      }).eq("id", input.id).eq("brokerage_id", actor.brokerageId)
+        .filter("metadata->design->>revision", storedRevision === null ? "is" : "eq", storedRevision)
+        .filter(DESIGN_WRITE_LOCK, lock.op, lock.value)
+        .select("id")
+      if (error) return { ok: false, error: `The design was not saved (${error.message}).` }
+      if ((data ?? []).length === 1) return { ok: true, revision, warnings: v.warnings, doc }
+      const again = await openDesignRow(actor, input.id, deps, "write")
+      if (!again.ok) break
+      row = again.row
+    }
+    return { ok: false, conflict: true, error: `This design changed while you were saving (another save reached revision ${revision} first), or it is no longer in your workspace. Reload it before saving — nothing was overwritten.` }
   }
   if (!opens) return write()
   return ledgeredDesignAct(actor, deps,
@@ -453,13 +487,29 @@ async function commitDesignSave(actor: DesignActor, input: { id: string; doc: un
     write, (r) => ({ outcome: "design_edit_session_opened", ref: r.ok ? `r${r.revision}` : null }), refusedByLedger)
 }
 
-async function patchDesign(actor: DesignActor, id: string, row: Row, patch: Row, deps: DesignDeps, extra: Row = {}): Promise<Fail | null> {
+/** Record something ON the design (a named version, an approval request, an export receipt) without touching its document.
+ *  `patchOf` is computed from the row AS IT IS when written, never from an earlier read: under THE ONE WRITE LOCK a write that
+ *  lost the row to another one re-reads and re-applies itself, and `patchOf` may refuse when the fresh row makes the patch
+ *  wrong (an approval request for a revision that is no longer the saved one). */
+async function patchDesign(actor: DesignActor, id: string, row: Row, patchOf: (design: Row) => { patch: Row } | Fail, deps: DesignDeps, extra: Row = {}): Promise<Fail | null> {
   const now = (deps.now ?? new Date()).toISOString()
-  const metadata = { ...(row.metadata ?? {}), design: { ...designOf(row), ...patch } }
-  const { data, error } = await deps.client.from("marketing_assets").update({ metadata, updated_at: now, ...extra }).eq("id", id).eq("brokerage_id", actor.brokerageId).select("id")
-  if (error) return { ok: false, error: `The design was not updated (${error.message}).` }
-  if ((data ?? []).length !== 1) return { ok: false, error: "The update matched no design in your workspace." }
-  return null
+  let cur = row
+  for (let attempt = 0; attempt < DESIGN_WRITE_ATTEMPTS; attempt++) {
+    const d = designOf(cur)
+    if (!d) return { ok: false, error: "The update matched no design in your workspace." }
+    const p = patchOf(d)
+    if ("ok" in p) return p
+    const lock = designWriteLock(cur.metadata, { ...(cur.metadata ?? {}), design: { ...d, ...p.patch } })
+    const { data, error } = await deps.client.from("marketing_assets").update({ metadata: lock.metadata, updated_at: now, ...extra }).eq("id", id).eq("brokerage_id", actor.brokerageId)
+      .filter(DESIGN_WRITE_LOCK, lock.op, lock.value)
+      .select("id")
+    if (error) return { ok: false, error: `The design was not updated (${error.message}).` }
+    if ((data ?? []).length === 1) return null
+    const again = await openDesignRow(actor, id, deps, "write")
+    if (!again.ok) return { ok: false, error: "The update matched no design in your workspace." }
+    cur = again.row
+  }
+  return { ok: false, conflict: true, error: "This design kept changing while the change was being recorded. Reload it and try again — nothing was overwritten." }
 }
 
 /** A NAMED VERSION of the saved document (the last 30 are kept). */
@@ -472,7 +522,12 @@ export async function saveDesignVersion(actor: DesignActor, input: { id: string;
   const versions = ((d.versions ?? []) as Row[])
   const n = (versions.reduce((m, v) => Math.max(m, Number(v.n) || 0), 0)) + 1
   const entry = { n, name, at: (deps.now ?? new Date()).toISOString(), by: actor.userId, revision: Number(d.revision ?? 0), digest: designDigest(d.doc), doc: d.doc }
-  const run = async (): Promise<{ ok: true; n: number } | Fail> => (await patchDesign(actor, input.id, o.row, { versions: [...versions, entry].slice(-MAX_VERSIONS) }, deps)) ?? { ok: true, n }
+  // the version list is re-read under the lock: two versions named at once must not both become version n
+  const withEntry = (fresh: Row): { patch: Row } | Fail => {
+    const vs = ((fresh.versions ?? []) as Row[])
+    return vs.some((x) => Number(x.n) === n) ? { ok: false, conflict: true, error: `Another version was saved as version ${n} at the same moment. Name this one again — nothing was overwritten.` } : { patch: { versions: [...vs, entry].slice(-MAX_VERSIONS) } }
+  }
+  const run = async (): Promise<{ ok: true; n: number } | Fail> => (await patchDesign(actor, input.id, o.row, withEntry, deps)) ?? { ok: true, n }
   return ledgeredDesignAct(actor, deps,
     { action: "marketing.design.version_save", id: input.id, cycle: `version:${n}:r${entry.revision}`, reasonDetail: `named version ${n} "${name}" of revision ${entry.revision}`, detail: { design_id: input.id, version: n, version_name: name, revision: entry.revision, digest: entry.digest } },
     run, (r) => ({ outcome: "design_version_saved", ref: r.ok ? `v${r.n}` : null }), refusedByLedger)
@@ -497,7 +552,9 @@ export async function requestDesignApproval(actor: DesignActor, input: { id: str
   if (v.warnings.some((w) => w.startsWith("FAIR_HOUSING"))) return { ok: false, error: "A phrase in this design may steer buyers by a protected class. Reword it before asking for approval." }
   const revision = Number(d.revision ?? 0)
   const request = { revision, digest: designDigest(d.doc), by: actor.userId, at: (deps.now ?? new Date()).toISOString(), note: String(input?.note ?? "").slice(0, 300) || null }
-  const run = async (): Promise<{ ok: true } | Fail> => (await patchDesign(actor, input.id, o.row, { approval_request: request }, deps, { approval_status: "pending" })) ?? { ok: true }
+  // approval is asked for THIS revision: if a save moved the design while the request was being recorded, it refuses
+  const onSameRevision = (fresh: Row): { patch: Row } | Fail => (Number(fresh.revision ?? 0) !== revision ? { ok: false, conflict: true, error: `This design changed while approval was being requested (it is now revision ${Number(fresh.revision ?? 0)}). Reload it and ask again — nothing was overwritten.` } : { patch: { approval_request: request } })
+  const run = async (): Promise<{ ok: true } | Fail> => (await patchDesign(actor, input.id, o.row, onSameRevision, deps, { approval_status: "pending" })) ?? { ok: true }
   return ledgeredDesignAct(actor, deps,
     { action: "marketing.design.approval_request", id: input.id, cycle: `approval_request:r${revision}`, reasonDetail: `approval requested for revision ${revision}`, detail: { design_id: input.id, revision, digest: request.digest, decided_by: "the existing marketing approval door (approveAsset)" } },
     // the same revision asked twice is the same request: an executed one reads as done, anything else refuses
@@ -772,7 +829,8 @@ export async function exportDesign(actor: DesignActor, input: { id: string; form
     let ref: string
     try { ref = await (deps.host ?? defaultHost)(deps.client, path, bytes, mime) } catch (e) { return { ok: false, error: `The file was produced but could not be stored: ${(e as Error)?.message ?? String(e)}` } }
     const receipt = { format, revision, page: format === "png" ? pageIndex + 1 : null, sha256, byte_size: bytes.length, page_count: pageCount, at: now.toISOString(), by: actor.userId, ref, bucket: DESIGN_EXPORT_BUCKET, path }
-    const f = await patchDesign(actor, input.id, o.row, { exports: [...((d.exports ?? []) as Row[]), receipt].slice(-MAX_EXPORTS) }, deps)
+    // the receipt is appended to the receipts AS STORED when it is written (an autosave may have landed while this rendered)
+    const f = await patchDesign(actor, input.id, o.row, (fresh) => ({ patch: { exports: [...((fresh.exports ?? []) as Row[]), receipt].slice(-MAX_EXPORTS) } }), deps)
     if (f) return f
     const safe = doc.title.replace(/[^A-Za-z0-9 _-]+/g, "").trim().replace(/\s+/g, "-").slice(0, 60) || "design"
     return { ok: true, format, bytes, sha256, fileName: `${safe}-r${revision}${format === "png" ? `-page${pageIndex + 1}` : ""}.${ext}`, mime, revision, pageCount, warnings: prep.warnings, ref }

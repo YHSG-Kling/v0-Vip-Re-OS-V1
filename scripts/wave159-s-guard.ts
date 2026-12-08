@@ -556,6 +556,139 @@ async function sectionLedger() {
   check("a save INSIDE an open session never touches the ledger, so a ledger outage cannot fail it", fin.ok === true, fin)
 }
 
+// ═══ §K THE ONE WRITE LOCK ON A DESIGN ROW (the PR review's third finding, on c446f4ca9, 2026-12-08) ═════════════════════════
+// Every OTHER write to a design row — an export receipt, a named version, an approval request — and the Command Center's approve
+// and reject rewrote the whole metadata jsonb from what it READ, so an autosave that landed after that read was undone: the
+// document and its revision rolled back. Each case is driven deterministically: the export case lands a REAL save (saveDesign
+// itself) while the file is being stored; the others land the other write at the moment the write under test issues its UPDATE.
+async function sectionWriteLock() {
+  section("K · the one write lock: no write to a design row puts back the document it read (the PR review's third finding)")
+  const { S } = await modules()
+  const w = await world()
+  const A = actor(UA, BA)
+  const c = await S.createDesign(A, { templateId: "fp-postcard-neighbor" }, w.deps())
+  const r = c.ok ? await S.readDesign(A, c.id, w.deps()) : c
+  if (!r.ok) { check("§K: the design opens", false, r); return }
+  const d0 = JSON.parse(JSON.stringify(r.doc)); d0.bindings.listingId = LA
+  for (const p of d0.pages) for (const l of p.layers) { if (l.kind === "image" && l.role === "photo") l.assetRef = { table: "marketing_assets", id: PHOTO1 }; if (l.kind === "image" && l.role === "logo" && !BRANDS[BA].logoUrl) l.hidden = true; if (l.kind === "qr") l.hidden = true }
+  const words = (doc: any, text: string) => { const x = JSON.parse(JSON.stringify(doc)); x.pages[0].layers.find((l: any) => l.kind === "text").text = text; return x }
+  const s0 = await S.saveDesign(A, { id: c.id, doc: words(d0, "THE EXPORTED WORDS"), baseRevision: r.revision }, w.deps())
+  if (!s0.ok) { check("§K: the fixture design saves", false, s0); return }
+  const design = () => (rowOf(w.db, c.id) as any)?.metadata?.design
+  const textOf = (dd: any) => dd?.doc?.pages?.[0]?.layers?.find((l: any) => l.kind === "text")?.text
+
+  // 1 · EXPORT: an autosave lands while the file is being stored
+  let autosaved: any = null
+  const exp = await S.exportDesign(A, { id: c.id, format: "png", expectRevision: s0.revision }, w.deps({
+    host: async (_s: unknown, path: string) => { autosaved = await S.saveDesign(A, { id: c.id, doc: words(d0, "THE AUTOSAVED WORDS"), baseRevision: s0.revision }, w.deps()); return `docref://documents/${path}` },
+  }))
+  const afterExport = design()
+  check("EXPORT · NEGATIVE (red at the previous code: the receipt write put revision N's document back) an autosave that lands while an export is stored KEEPS its document and its revision",
+    exp.ok === true && autosaved?.ok === true && Number(afterExport?.revision) === s0.revision + 1 && textOf(afterExport) === "THE AUTOSAVED WORDS",
+    { exp: exp.ok ? "ok" : exp, autosaved, revision: afterExport?.revision, text: textOf(afterExport) })
+  check("EXPORT · …and the export's receipt is still recorded, naming the revision it exported (not the one that landed)",
+    exp.ok === true && (afterExport?.exports ?? []).some((x: any) => x.sha256 === exp.sha256 && Number(x.revision) === s0.revision), afterExport?.exports)
+
+  // the other write lands at the moment the write under test issues its first marketing_assets UPDATE
+  const landing = (land: (row: any) => void) => {
+    let fired = false
+    const client = new Proxy(w.db as any, {
+      get(t, p) {
+        if (p !== "from") { const v = Reflect.get(t, p); return typeof v === "function" ? v.bind(t) : v }
+        return (table: string) => {
+          const q = t.from(table)
+          if (table !== "marketing_assets" || fired) return q
+          return new Proxy(q, {
+            get(qt, qp) {
+              if (qp !== "update") { const v = Reflect.get(qt, qp); return typeof v === "function" ? v.bind(qt) : v }
+              return (...args: unknown[]) => { fired = true; land(rowOf(w.db, c.id)); return qt.update(...args) }
+            },
+          })
+        }
+      },
+    })
+    return { client, fired: () => fired }
+  }
+  // what a save landing in between writes, as the save writes it: the document, the revision and the lock's seq move on
+  const autosave = (text: string) => (row: any) => {
+    const dd = row.metadata.design
+    row.metadata = { ...row.metadata, design: { ...dd, doc: words(dd.doc, text), revision: Number(dd.revision) + 1, saved_by: "the-autosave", seq: Number(dd.seq ?? 0) + 1 } }
+  }
+
+  // 2 · NAMED VERSION
+  {
+    const before = design()
+    const L = landing(autosave("AUTOSAVED DURING THE VERSION"))
+    const v = await S.saveDesignVersion(A, { id: c.id, name: "Proof for the seller" }, w.deps({ client: L.client }))
+    const after = design()
+    check("VERSION · NEGATIVE (red at the previous code) a named version recorded while an autosave lands keeps the autosave's document and revision",
+      L.fired() && v.ok === true && Number(after?.revision) === Number(before?.revision) + 1 && textOf(after) === "AUTOSAVED DURING THE VERSION", { fired: L.fired(), v, revision: after?.revision, text: textOf(after) })
+    check("VERSION · …and the version is recorded, a snapshot of the revision it was named from",
+      v.ok === true && (after?.versions ?? []).some((x: any) => x.name === "Proof for the seller" && Number(x.revision) === Number(before?.revision)), after?.versions?.map((x: any) => [x.n, x.name, x.revision]))
+  }
+  // 3 · APPROVAL REQUEST: approval is asked for the revision the person saw, so a save landing in between REFUSES it
+  {
+    const before = design()
+    const status = (rowOf(w.db, c.id) as any)?.approval_status
+    const L = landing(autosave("AUTOSAVED DURING THE REQUEST"))
+    const a = await S.requestDesignApproval(A, { id: c.id }, w.deps({ client: L.client }))
+    const after = design()
+    check("APPROVAL REQUEST · NEGATIVE (red at the previous code: the request wrote the old document back) a request whose revision moved underneath it is refused as a conflict, records no request and keeps the autosave",
+      L.fired() && a.ok === false && a.conflict === true && !after?.approval_request && Number(after?.revision) === Number(before?.revision) + 1 && textOf(after) === "AUTOSAVED DURING THE REQUEST" && (rowOf(w.db, c.id) as any)?.approval_status === status,
+      { fired: L.fired(), a, request: after?.approval_request ?? null, revision: after?.revision, text: textOf(after) })
+    const again = await S.requestDesignApproval(A, { id: c.id }, w.deps())
+    check("APPROVAL REQUEST · POSITIVE CONTROL asked again at the revision that landed, it is recorded for that revision",
+      again.ok === true && Number(design()?.approval_request?.revision) === Number(after?.revision), { again, request: design()?.approval_request })
+  }
+  // 4 · A SAVE that lands after a receipt was recorded keeps the receipt (the revision did not move, only the lock's seq)
+  {
+    const before = design()
+    const receipt = { format: "pdf", revision: Number(before?.revision), sha256: "f".repeat(64), at: "2026-12-07T19:00:00.000Z", by: UA, ref: "docref://documents/planted" }
+    const L = landing((row: any) => { const dd = row.metadata.design; row.metadata = { ...row.metadata, design: { ...dd, exports: [...(dd.exports ?? []), receipt], seq: Number(dd.seq ?? 0) + 1 } } })
+    const s = await S.saveDesign(A, { id: c.id, doc: words(before.doc, "SAVED AFTER THE RECEIPT"), baseRevision: Number(before?.revision) }, w.deps({ client: L.client }))
+    const after = design()
+    check("SAVE · NEGATIVE (red at the previous code: the save wrote back the receipts it had read) a save that lands after another write recorded a receipt keeps that receipt and saves its own edit",
+      L.fired() && s.ok === true && textOf(after) === "SAVED AFTER THE RECEIPT" && Number(after?.revision) === Number(before?.revision) + 1 && (after?.exports ?? []).some((x: any) => x.sha256 === receipt.sha256),
+      { fired: L.fired(), s, text: textOf(after), receipts: (after?.exports ?? []).length })
+  }
+  // 5 · THE LOCK ITSELF, and the Command Center's approve / reject that write back the metadata they read
+  const lockFn = typeof S.designWriteLock === "function" ? S.designWriteLock : null
+  const plain = { asset_kind: "estimate_screenshot", source_url: "https://example.test/x" }
+  const lp = lockFn ? lockFn(plain, { ...plain, approval: { approved_by: "u" } }) : null
+  check("LOCK · a row with NO design is written exactly as before (no seq is added) and matched by `seq is null`, which every such row satisfies",
+    !!lp && lp.op === "is" && lp.value === null && JSON.stringify(lp.metadata) === JSON.stringify({ ...plain, approval: { approved_by: "u" } }), lp)
+  const ll = lockFn ? lockFn({ design: { revision: 4 } }, { design: { revision: 4 }, approval: {} }) : null
+  const ls = lockFn ? lockFn({ design: { revision: 4, seq: 7 } }, { design: { revision: 4, seq: 7 }, approval: {} }) : null
+  check("LOCK · a design written before the lock existed is matched by `is null` and moves to seq 1; a design at seq 7 is matched by `eq 7` and moves to 8",
+    !!ll && ll.op === "is" && ll.metadata.design.seq === 1 && !!ls && ls.op === "eq" && ls.value === "7" && ls.metadata.design.seq === 8, { ll, ls })
+  if (lockFn) {
+    // approveAsset's write, applied as written (its body is judged by source below; its session door is not driven here)
+    const read = JSON.parse(JSON.stringify((rowOf(w.db, c.id) as any).metadata))
+    autosave("AUTOSAVED DURING THE APPROVAL")(rowOf(w.db, c.id))
+    const lock = lockFn(read, { ...read, approval: { fingerprint: "planted", approved_by: UADMIN } })
+    const { data, error } = await (w.db as any).from("marketing_assets").update({ approval_status: "approved", metadata: lock.metadata }).eq("id", c.id).eq("brokerage_id", BA).filter(S.DESIGN_WRITE_LOCK, lock.op, lock.value).select("id")
+    check("APPROVE · NEGATIVE an approval written from a read that an autosave has since overtaken matches nothing, and the autosave stays",
+      !error && (data ?? []).length === 0 && textOf(design()) === "AUTOSAVED DURING THE APPROVAL" && !design()?.approval && !(rowOf(w.db, c.id) as any)?.metadata?.approval, { error, rows: (data ?? []).length, text: textOf(design()) })
+    const fresh = JSON.parse(JSON.stringify((rowOf(w.db, c.id) as any).metadata))
+    const lock2 = lockFn(fresh, { ...fresh, approval: { fingerprint: "planted", approved_by: UADMIN } })
+    const ok = await (w.db as any).from("marketing_assets").update({ approval_status: "approved", metadata: lock2.metadata }).eq("id", c.id).eq("brokerage_id", BA).filter(S.DESIGN_WRITE_LOCK, lock2.op, lock2.value).select("id")
+    check("APPROVE · POSITIVE CONTROL the same approval written from the current row lands, keeps the autosaved document and moves the seq on",
+      !ok.error && (ok.data ?? []).length === 1 && textOf(design()) === "AUTOSAVED DURING THE APPROVAL" && (rowOf(w.db, c.id) as any)?.metadata?.approval?.approved_by === UADMIN && Number(design()?.seq) === Number(fresh.design.seq ?? 0) + 1, ok)
+  }
+  const studio = codeKeepStrings("app/actions/marketing-studio.ts")
+  const body = (name: string) => { const i = studio.indexOf(`export async function ${name}(`); const j = studio.indexOf("\nexport ", i + 1); return i < 0 ? "" : studio.slice(i, j < 0 ? undefined : j) }
+  const locked = (fn: string) => /designWriteLock\(/.test(fn) && /\.from\("marketing_assets"\)\s*\.update\(\{[\s\S]*?\}\)(?:\s*\.(?:eq|filter)\([^)]*\))*?\s*\.filter\(DESIGN_WRITE_LOCK, lock\.op, lock\.value\)(?:\s*\.(?:eq|filter)\([^)]*\))*\s*\.select\("id"\)/.test(fn)
+  check("SOURCE (stripped) · approveAsset and rejectAsset both write through designWriteLock and filter their UPDATE on DESIGN_WRITE_LOCK",
+    locked(body("approveAsset")) && locked(body("rejectAsset")), { approve: locked(body("approveAsset")), reject: locked(body("rejectAsset")) })
+  check("POSITIVE CONTROL · the same finder refuses the previous shape (an UPDATE with no lock filter)",
+    !locked(`export async function approveAsset() { const lock = designWriteLock(a, b); await supabase.from("marketing_assets").update({ metadata: lock.metadata }).eq("id", assetId).eq("brokerage_id", brokerageId).select("id") }`))
+  const store = codeKeepStrings("lib/design-studio/design-store.ts")
+  const updates = store.match(/\.from\("marketing_assets"\)\.update\(/g)?.length ?? 0
+  const lockedUpdates = store.match(/\.filter\(DESIGN_WRITE_LOCK, lock\.op, lock\.value\)/g)?.length ?? 0
+  check("SOURCE (stripped) · every UPDATE of a design row in design-store.ts carries the lock filter (the save and the one patch writer)",
+    updates === 2 && lockedUpdates === updates, { updates, lockedUpdates })
+}
+
 async function sectionWiring() {
   section("W · the session doors, the one mount point, the Command Center")
   const act = codeKeepStrings("app/actions/marketing-studio.ts")
@@ -586,7 +719,7 @@ async function sectionWiring() {
 
 async function main() {
   console.log(`WAVE 159S — the first-party Design Studio (root: ${ROOT === process.cwd() ? "worktree" : ROOT})`)
-  for (const [name, fn] of [["T", sectionTemplates], ["R", sectionRoundTrip], ["N", sectionNegatives], ["V", sectionVendor], ["B", sectionBrands], ["L", sectionLedger], ["W", sectionWiring]] as const) {
+  for (const [name, fn] of [["T", sectionTemplates], ["R", sectionRoundTrip], ["N", sectionNegatives], ["V", sectionVendor], ["B", sectionBrands], ["L", sectionLedger], ["K", sectionWriteLock], ["W", sectionWiring]] as const) {
     try { await fn() } catch (e) { check(`§${name} could not run: ${(e as Error)?.message ?? e}`, false) }
   }
   check("the proof made no network request", G.__S.net.length === 0, G.__S.net)
@@ -595,7 +728,7 @@ async function main() {
   console.log("BLIND SPOTS:")
   console.log("  - SIMULATED: in-memory database and storage; no live RLS, bucket or session. The doors in app/actions/marketing-studio.ts are judged by stripped source; their bodies (design-store.ts) are driven.")
   console.log("  - The listing scope and the oversight rule are test doubles here; the defaults are the canonical resolveAgentWorkListScope / assertOverseesAgentWork, which their own guards prove.")
-  console.log("  - Optimistic concurrency is read-compare-write, not one atomic statement: two saves landing in the same instant can both pass the compare (no row lock in supabase-js).")
+  console.log("  - Optimistic concurrency is in each UPDATE's own filter (the stored revision for a save, the design's write seq for every write), so the database decides which of two racing writes lands. approveAsset / rejectAsset are judged by stripped source and their write shape is driven directly; their session doors are not driven here. A writer OUTSIDE these files that rewrites a design row's metadata without the lock is not seen by this guard.")
   console.log("  - License # presence is checked; WHICH states require what wording on advertising is not (no per-state rule table exists in the repo).")
   console.log("  - Template originality against marketplaces (canary 50) cannot be proved by code: what is proved is first-party authorship tags, no embedded media or URLs, and no reference-brand strings.")
   console.log("  - The editor UI is not driven here; it is judged by source and by the screenshots in the lane's artifacts. The catalog's draft rule is read from source, not driven.")
