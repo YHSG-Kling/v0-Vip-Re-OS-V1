@@ -264,8 +264,10 @@ export default function AgentDashboard() {
             .then((r) => setRevenueProtection(r.data ?? null))
             .catch(() => setRevenueProtection(null))
 
-          // Income Forecast — latest 30/60/90 projection + sphere referral expected
-          getAgentIncomeForecast({ agentId: user.id })
+          // Income Forecast — latest 30/60/90 projection + sphere referral expected.
+          // The action takes the agent seat and the tenant from the SESSION: it has no agent parameter (a users id
+          // here never matched its agents(id) column, so the card was always empty).
+          getAgentIncomeForecast()
             .then((r) => setIncomeForecast(r.data ?? null))
             .catch(() => setIncomeForecast(null))
         }

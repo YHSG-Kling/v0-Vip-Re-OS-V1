@@ -80,6 +80,10 @@ function buildDigestHtml(params: {
   weighted180:    number
   /** What the projection leaves out (sphere contacts with no referral value estimated), or null. */
   projectionNote: string | null
+  /** What the sphere dollars inside the 180-day figure and the projection are based on (the agent's own recorded
+   *  commissions, "based on your N closed deals"), or null when none are counted — then the 180-day figure is the
+   *  pipeline only and says so. */
+  projectionBasisNote: string | null
   actions:        Array<{
     rank: number
     title: string
@@ -149,8 +153,9 @@ function buildDigestHtml(params: {
       &nbsp;·&nbsp;
       <strong>90d:</strong> ${fmtCents(params.weighted90)}
       &nbsp;·&nbsp;
-      <strong>180d (incl. sphere):</strong> ${fmtCents(params.weighted180)}
+      <strong>180d (${params.projectionBasisNote ? "incl. sphere referrals" : "pipeline only"}):</strong> ${fmtCents(params.weighted180)}
     </div>
+    ${params.projectionBasisNote ? `<p style="color:#475569;font-size:12px;margin:6px 0 0 0;">${params.projectionBasisNote}</p>` : ""}
     ${params.projectionNote ? `<p style="color:#b45309;font-size:12px;margin:6px 0 0 0;">${params.projectionNote}</p>` : ""}
 
     <h2 style="font-size:16px;margin:24px 0 4px 0;">Your ${params.actions.length} actions for this week</h2>
@@ -249,6 +254,7 @@ export async function GET(request: NextRequest) {
           weighted90:            g.weighted_90_cents,
           weighted180:           g.weighted_180_cents,
           projectionNote:        g.projection_note,
+          projectionBasisNote:   g.projection_basis_note,
           actions: g.actions.map(a => ({
             rank:        a.action_rank,
             title:       a.action_title,

@@ -323,14 +323,15 @@ export default function LifetimeCustomersPage() {
       //
       // Empty is the honest answer for a user with no agents row: the actions
       // reject an invalid uuid and say so, instead of appearing to work.
-      // The users-class id is already carried separately as currentUserId — see
-      // the NPV call below, which correctly passes authUser.id.
+      // The users-class id is already carried separately as currentUserId. (The
+      // NPV call below passes neither id: its seat comes from the session.)
       setCurrentAgentId(agentRow?.id ?? "")
       setCurrentBrokerageId(userRow?.brokerage_id ?? "")
 
-      // Pull the NPV-ranked sphere (latest snapshots per contact for this agent).
-      // The NPV scorer uses user_id (not agents.id) for agent_id; pass authUser.id.
-      const npvRes = await getAgentLifetimeNpvRanked({ agentId: authUser.id, limit: 100 })
+      // Pull the NPV-ranked sphere (latest row per contact for this agent). The action takes the agent seat and the
+      // tenant from the SESSION — it has no agent parameter. (It used to be handed authUser.id "because the scorer
+      // uses user_id": it does not — lifetime_customer_npv_scores.agent_id FKs agents(id), so that matched nothing.)
+      const npvRes = await getAgentLifetimeNpvRanked({ limit: 100 })
       if (npvRes.success && npvRes.rows) setNpvRows(npvRes.rows)
     }
     resolveAgent()
