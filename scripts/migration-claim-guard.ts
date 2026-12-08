@@ -347,7 +347,14 @@ check("NEGATIVE CONTROL …and does NOT fire on a migration merely being mention
 // 5 + 2 = 7, the exact count. Deliberate bump, named per this guard's own instruction; it drops by one as the owner applies each
 // and restamps its first line `-- OWNER APPROVED AND APPLIED …` (scripts/wave159-b-guard.ts holds that form). Sibling wave-159
 // lanes bump this line for their own packets — the integrator sums them.
-const NOT_APPLIED_BASELINE = 7 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
+// 7 → 36 (wave 159 integrator, 2026-12-08 — the sum the lines above ask for): the tree at 0d67c11a1 + lane 159W holds 36 files
+// claiming NOT APPLIED. The 7 already counted (m739, m771, m795, m855, m875, m1347, m1348) plus the 29 wave-159 packets below, each
+// WRITTEN NOT APPLIED for the OWNER to run in the SQL editor (no lane and no integrator applies them — the addendum withholds live
+// writes): m1349, m1350, m1351, m1353, m1354, m1355, m1360, m1361, m1365, m1369, m1370, m1371, m1372, m1373, m1374, m1375, m1376,
+// m1377, m1378, m1379, m1380, m1381, m1382, m1383, m1384, m1385, m1386, m1387, m1388 (lane 159W, R2E-04 listing private terms).
+// 7 + 29 = 36, the exact count, every file named. It drops by one as the owner applies each and restamps its first line
+// `-- OWNER APPROVED AND APPLIED …`. The packet register is docs/operations/WAVE159-OWNER-SQL-PACKETS.md.
+const NOT_APPLIED_BASELINE = 36 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
 // 1 → 2 (wave 141, lane 141B — immediate operations): m779-user-invitations-failed-dispatch-status.sql,
 // WRITTEN NOT APPLIED — user_invitations.status admits 'failed' (an invite whose email could not be dispatched
 // in the creating request is shown to the admin as FAILED with a Resend, owner ruling 2026-10-14). Deliberate
