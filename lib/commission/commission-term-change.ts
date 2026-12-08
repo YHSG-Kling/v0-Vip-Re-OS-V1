@@ -282,9 +282,11 @@ async function readAttachment(db: Db, brokerageId: string, facts: DealFacts): Pr
   }
   let coordinatorUserIds: string[] = []
   if (facts.coordinatorIds.length) {
-    const { data, error } = await db.from("transaction_coordinators").select("id, user_id, is_active").eq("brokerage_id", brokerageId).in("id", facts.coordinatorIds)
-    if (error) return { ok: false, error: `coordinator_read_refused: ${error.message}` }
-    coordinatorUserIds = ((data ?? []) as Array<{ user_id?: string | null; is_active?: boolean | null }>).filter((r) => r.is_active !== false).map((r) => r.user_id).filter((x): x is string => !!x)
+    // the ONE coordinator crossing (lib/auth/agent-work-oversight.ts): tenant-pinned, ACTIVE rows only
+    const { resolveUserIdsForCoordinatorRecords } = await import("@/lib/auth/agent-work-oversight")
+    const coordinators = await resolveUserIdsForCoordinatorRecords(db, brokerageId, facts.coordinatorIds)
+    if (!coordinators.ok) return { ok: false, error: `coordinator_read_refused: ${coordinators.error}` }
+    coordinatorUserIds = [...new Set(coordinators.userIdByCoordinatorId.values())]
   }
   return { ok: true, teamLeadUserIds, coordinatorUserIds, agentUserIds }
 }

@@ -185,8 +185,8 @@ function world(extra: Record<string, Row[]> = {}): MemClient {
       { id: C_X, brokerage_id: B2, first_name: "Xena", last_name: "Other", mailing_address: "1 Far Rd", mailing_address_verified: true, deleted_at: null },
     ],
     transactions: [
-      { id: TX1, brokerage_id: B1, status: "under_contract", stage: "CLOSING_PREP", deleted_at: null, lost_at: null, close_date: ymd(10), contact_id: C1, buyer_contact_id: C1, deal_type: "buyer", agent_id: AG_A, coordinator_id: AG_TC, property_address: "500 Lake Dr", created_at: new Date().toISOString() },
-      { id: TX2, brokerage_id: B1, status: "under_contract", stage: "CLOSING_PREP", deleted_at: null, lost_at: null, close_date: ymd(12), contact_id: C2, seller_contact_id: C2, deal_type: "seller", agent_id: AG_A, coordinator_id: AG_TC, property_address: "77 Pine Ct", created_at: new Date().toISOString() },
+      { id: TX1, brokerage_id: B1, status: "under_contract", stage: "CLOSING_PREP", deleted_at: null, lost_at: null, close_date: ymd(10), contact_id: C1, buyer_contact_id: C1, deal_type: "buyer", agent_id: AG_A, coordinator_id: TCR, property_address: "500 Lake Dr", created_at: new Date().toISOString() },
+      { id: TX2, brokerage_id: B1, status: "under_contract", stage: "CLOSING_PREP", deleted_at: null, lost_at: null, close_date: ymd(12), contact_id: C2, seller_contact_id: C2, deal_type: "seller", agent_id: AG_A, coordinator_id: null, property_address: "77 Pine Ct", created_at: new Date().toISOString() },
       { id: TX_X, brokerage_id: B2, status: "under_contract", stage: "CLOSING_PREP", deleted_at: null, close_date: ymd(9), contact_id: C_X, deal_type: "buyer", agent_id: AG_X, created_at: new Date().toISOString() },
     ],
     transaction_title_escrow: [
@@ -202,9 +202,11 @@ function world(extra: Record<string, Row[]> = {}): MemClient {
     agent_action_ledger: [], vendor_usage_tracking: [], notifications: [], activities: [],
     // OWNER RULING OC-5 (wave 159 resume): a coordinator works only the deals ASSIGNED to it (lib/auth/agent-work-oversight.ts
     // assertAssignedWork, asked by decideDealDesk). "The deal's TC" below is assigned to TX1 by a transaction_assignments row
-    // naming ITS transaction_coordinators row (the FK the live schema carries); TX2 is not assigned to it. coordinator_id above
-    // keeps the value the deal-team reader (lib/kernel/deal-save-huddle.ts resolveTransactionTeamUsers) crosses for the task's
-    // assignee — §B/§G's "assigned to the deal's TC" — and is not what admits the TC.
+    // naming ITS transaction_coordinators row (the FK the live schema carries); TX2 is not assigned to it and names no coordinator.
+    // TX1's own coordinator_id names the SAME row — transactions.coordinator_id FKs transaction_coordinators.id, never an agents.id
+    // or a users.id (CLAUDE.md §3) — and §B/§G's "assigned to the deal's TC" is that row's user_id, crossed by the ONE coordinator
+    // crossing (lib/auth/agent-work-oversight.ts resolveDealCoordinatorUserIds, asked by lib/kernel/deal-save-huddle.ts
+    // resolveTransactionTeamUsers): tenant-pinned, active rows only. §B's wave-159 NEGATIVES change one of those facts at a time.
     transaction_coordinators: [{ id: TCR, brokerage_id: B1, user_id: U_TC, is_active: true }],
     transaction_assignments: [{ id: TCA1, brokerage_id: B1, transaction_id: TX1, coordinator_id: TCR }],
     ...extra,
@@ -331,6 +333,31 @@ async function sectionB() {
   const b2 = await quiet(() => h.onFinalWalkthroughScheduled(G.__N.mem, { brokerageId: B1, transactionId: TX1, walkthroughDate: ymd(9), actorUserId: U_AGENT }))
   const t2 = giftTasks(TX1)
   check("B2 W157-42 NEG · a RESCHEDULED / repeated walkthrough updates the SAME task — still one", t2.length === 1 && t2[0].id === t1[0].id && b2.outcome === "manual_task" && b2.updated === true && new RegExp(ymd(9)).test(t2[0].description), { n: t2.length, b2 })
+  // WAVE 159 (the coordinator crossing). "The deal's TC" is the PERSON of an ACTIVE transaction_coordinators row, in this tenant,
+  // that the deal names. Each world below changes ONE of those facts; in each the reminder is still created — and goes to the
+  // deal's agent, never to the TC. The last one is the positive control for the finder: the same probe DOES see the TC.
+  const assigneeIn = async (extra: Record<string, Row[]>, mutate?: (m: MemClient) => void) => {
+    fresh({ policy: MANUAL, connected: true, extra })
+    mutate?.(G.__N.mem as MemClient)
+    await quiet(() => h.onFinalWalkthroughScheduled(G.__N.mem, { brokerageId: B1, transactionId: TX1, walkthroughDate: ymd(8), actorUserId: U_AGENT }))
+    const t = giftTasks(TX1)
+    return { tasks: t.length, assignee: (t[0]?.assigned_user_id ?? null) as string | null }
+  }
+  const setTx1Coordinator = (value: string | null, keepJunction: boolean) => (m: MemClient) => {
+    for (const t of m.tables.transactions) if (t.id === TX1) t.coordinator_id = value
+    if (!keepJunction) m.tables.transaction_assignments.length = 0
+  }
+  const toAgentOnly = (r: { tasks: number; assignee: string | null }) => r.tasks === 1 && r.assignee === U_AGENT
+  const inactiveTc = await assigneeIn({ transaction_coordinators: [{ id: TCR, brokerage_id: B1, user_id: U_TC, is_active: false }] })
+  check("B1 NEG (wave 159) · an INACTIVE coordinator row receives nothing — named by the deal's column AND by its assignment row, the reminder still goes to the deal's agent", toAgentOnly(inactiveTc), inactiveTc)
+  const foreignTc = await assigneeIn({ transaction_coordinators: [{ id: TCR, brokerage_id: B2, user_id: U_TC, is_active: true }] })
+  check("B1 NEG (wave 159) · a coordinator row in ANOTHER tenant names nobody here (the crossing is tenant-pinned)", toAgentOnly(foreignTc), foreignTc)
+  const agentsIdInColumn = await assigneeIn({}, setTx1Coordinator(AG_TC, false))
+  check("B1 NEG (wave 159) · coordinator_id holding the TC's agents.id (what this fixture used to seed) is NOT crossed through agents — it names no coordinator", toAgentOnly(agentsIdInColumn), agentsIdInColumn)
+  const usersIdInColumn = await assigneeIn({}, setTx1Coordinator(U_TC, false))
+  check("B1 NEG (wave 159) · coordinator_id holding the TC's users.id is NOT taken for a person — it names no coordinator", toAgentOnly(usersIdInColumn), usersIdInColumn)
+  const junctionOnly = await assigneeIn({}, setTx1Coordinator(null, true))
+  check("B1 POSITIVE CONTROL (wave 159) · assigned ONLY through Settings → Team → TC (the transaction_assignments row; the deal's column empty) IS the deal's TC — the same probe sees it", junctionOnly.tasks === 1 && junctionOnly.assignee === U_TC, junctionOnly)
   fresh({ connected: true })
   const b3 = await quiet(() => h.onFinalWalkthroughScheduled(G.__N.mem, { brokerageId: B1, transactionId: TX1, walkthroughDate: ymd(8), actorUserId: U_AGENT }))
   check("B3 · UNSET policy → nothing: no task, no gift, no provider call (the setup stays pending)", b3.outcome === "policy_not_configured" && T("transaction_tasks").length === 0 && T("client_gifts").length === 0 && G.__N.provider.place === 0, b3)

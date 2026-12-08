@@ -870,9 +870,11 @@ export async function resolveAssignedCoordinators(db: Db, p: { brokerageId: stri
     if (error) return { userIds: [...out], error: `the deal's coordinator could not be read: ${error.message}` }
     const cid = (tx as { coordinator_id?: string | null } | null)?.coordinator_id
     if (cid) {
-      const { data: tc, error: tcErr } = await db.from("transaction_coordinators").select("user_id").eq("id", cid).eq("brokerage_id", p.brokerageId).maybeSingle()
-      if (tcErr) return { userIds: [...out], error: `the deal's coordinator could not be read: ${tcErr.message}` }
-      const uid = (tc as { user_id?: string | null } | null)?.user_id
+      // the ONE coordinator crossing (lib/auth/agent-work-oversight.ts): tenant-pinned, ACTIVE rows only
+      const { resolveUserIdsForCoordinatorRecords } = await import("@/lib/auth/agent-work-oversight")
+      const coordinator = await resolveUserIdsForCoordinatorRecords(db, p.brokerageId, [cid])
+      if (!coordinator.ok) return { userIds: [...out], error: `the deal's coordinator could not be read: ${coordinator.error}` }
+      const uid = coordinator.userIdByCoordinatorId.get(cid)
       if (uid) out.add(uid)
     }
   }

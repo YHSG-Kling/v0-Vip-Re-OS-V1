@@ -55,9 +55,15 @@ export async function recordPortalQuestionReplyAction(input: { taskId: string; s
     allowed = reach.ok
   }
   if (!allowed && ctx.userType === "tc" && task.transaction_id) {
-    const { data: tx } = await svc.from("transactions").select("coordinator_id").eq("id", task.transaction_id).eq("brokerage_id", ctx.brokerageId).maybeSingle()
-    const { data: tc } = tx?.coordinator_id ? await svc.from("transaction_coordinators").select("user_id").eq("id", tx.coordinator_id).eq("brokerage_id", ctx.brokerageId).maybeSingle() : { data: null }
-    allowed = tc?.user_id === ctx.userId
+    // the deal's coordinator, through the ONE coordinator crossing (lib/auth/agent-work-oversight.ts — tenant-pinned, ACTIVE rows
+    // only). FAIL CLOSED: a deal or a crossing that cannot be read admits nobody, and says it could not be read.
+    const { data: tx, error: txErr } = await svc.from("transactions").select("coordinator_id").eq("id", task.transaction_id).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    if (txErr) return { ok: false, error: "The deal's coordinator could not be confirmed just now, so nothing was recorded. Try again shortly." }
+    const coordinatorRecordId = (tx as { coordinator_id?: string | null } | null)?.coordinator_id ?? null
+    const { resolveUserIdsForCoordinatorRecords } = await import("@/lib/auth/agent-work-oversight")
+    const coordinator = await resolveUserIdsForCoordinatorRecords(svc, ctx.brokerageId, [coordinatorRecordId])
+    if (!coordinator.ok) return { ok: false, error: "The deal's coordinator could not be confirmed just now, so nothing was recorded. Try again shortly." }
+    allowed = !!coordinatorRecordId && coordinator.userIdByCoordinatorId.get(coordinatorRecordId) === ctx.userId
   }
   if (!allowed) return { ok: false, error: "Only the assigned agent, the deal's TC or an admin can record this reply" }
   const { recordQuestionReply } = await import("@/lib/portal/question-answer-decision")

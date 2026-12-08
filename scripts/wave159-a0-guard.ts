@@ -44,6 +44,16 @@
  * (reopenLeadOnInboundConsent); a STAFF hold is put on and lifted by seats in reach with ONE ledger row each carrying the REAL seat;
  * an agent never touches a lead's hold; an unknown or unreadable origin refuses; the two browser writes are gone (stripped source).
  *
+ * §10 THE COORDINATOR CROSSING: transactions.coordinator_id / transaction_assignments.coordinator_id FK transaction_coordinators.id —
+ * neither a users.id nor an agents.id (CLAUDE.md §3). The ONE crossing to the person (transaction_coordinators.user_id, same tenant,
+ * ACTIVE rows only) lives beside resolveAssignedWork, with three faces: a person → their rows, rows → the person, a deal → its
+ * coordinators. DRIVEN: each face positive beside its negatives (an INACTIVE row, another tenant's row, a users.id or an agents.id
+ * in the column), fail closed on each refused table, the order a single-assignee caller takes the first of, and the inverse and
+ * forward directions agreeing deal for deal. The coordinator's daily brief is DRIVEN through a recorder that keeps every read's
+ * pins: only the assigned deals are counted, every read is tenant-pinned, an inactive coordinator reads nothing, and a refused
+ * read is "could not be read", never a quiet day. SOURCE (comment-stripped lib/ app/ components/): no second resolver names the
+ * roster table, and no line takes the column for a person — each finder proven on the line it was written for.
+ *
  * Run:          NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-a0-guard.ts
  * Red at base:  W159A0_ROOT=<pre-wave tree> NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-a0-guard.ts
  */
@@ -105,6 +115,8 @@ const STUBS: Record<string, string> = {
   "next/headers": `export async function headers(){ return new Map([["user-agent", "wave159-a0-guard"]]) }`,
   // §6 (the assignment door, a "use server" action): the SESSION seat is the fixture's; nobody signed in reads as unauthenticated.
   "next/cache": "export function revalidatePath(){} export function revalidateTag(){}",
+  // §10 D7 (the coordinator's brief): the one-sentence summary is the model's — never called from a proof; a fixed line stands in.
+  "@/lib/ai/models": `export async function generateTextRouted(){ return { text: "fixture summary" } }`,
   "@/lib/identity/get-agent-context": `export async function getAgentContext(){ return ${S}.session ?? { userId: "", agentId: null, brokerageId: null, teamId: null, userType: "", role: "", isAuthenticated: false } }`,
   // §7: the stage door's fire-and-forget health rescan is counted, never run — a late write must not land in another database.
   "@/lib/deal-health/health-scorer": `export * from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/deal-health/health-scorer.ts")).href)}; export async function calculateDealHealth(){ ${S}.healthCalls = (${S}.healthCalls ?? 0) + 1; return { overallScore: 0, riskLevel: "low", interventions: [] } }`,
@@ -1486,6 +1498,258 @@ async function main() {
     }
   }
 
+  // ═══ §10 — THE COORDINATOR CROSSING ═══════════════════════════════════════════════════════════════════════════════════════
+  // transactions.coordinator_id and transaction_assignments.coordinator_id FK transaction_coordinators.id — a third id class,
+  // neither a users.id nor an agents.id (CLAUDE.md §3). The person is transaction_coordinators.user_id, in the same tenant, and
+  // only a row whose is_active is not false counts. ONE resolver holds that rule (lib/auth/agent-work-oversight.ts), with three
+  // faces: a person → their rows, rows → the person, a deal → its coordinators. This section drives the three faces, drives
+  // the coordinator's daily brief (the reader that filtered the column by the viewer's users.id), and reads every .ts/.tsx
+  // file under lib/ app/ components/ for a second resolver or a line that takes the column for a person.
+  section("§10 · THE COORDINATOR CROSSING — one resolver between a transaction_coordinators row and a person; every reader of coordinator_id rides it")
+  {
+    // The doors are loaded by name (any): `ask` is `quiet` with the answer typed as the door's own (any), read field by field below.
+    const ask = (f: () => Promise<unknown>): Promise<any> => quiet(f)
+    const recordsOf = fn(OV, "resolveCoordinatorRecordIdsForUser"), usersOf = fn(OV, "resolveUserIdsForCoordinatorRecords")
+    const dealCoords = fn(OV, "resolveDealCoordinatorUserIds"), assignedWork = fn(OV, "resolveAssignedWork")
+    check("§10 the crossing's three faces and resolveAssignedWork are exported from lib/auth/agent-work-oversight.ts (red at base)", !!recordsOf && !!usersOf && !!dealCoords && !!assignedWork)
+    const onDeal = (r: any, d: string): string[] | undefined => (r?.ok === true ? r.userIdsByDeal.get(d) : undefined)
+    const same = (a: string[] | undefined, b: string[]) => !!a && sameSet(a, b)
+    const inOrder = (a: string[] | undefined, b: string[]) => JSON.stringify(a ?? null) === JSON.stringify(b)
+    if (recordsOf && usersOf && dealCoords && assignedWork) {
+
+      // D1 — a person → their coordinator rows.
+      const mine = await ask(() => recordsOf(svc(), BA, U_TCA)), off = await ask(() => recordsOf(svc(), BA, U_TCA2))
+      const elsewhere = await ask(() => recordsOf(svc(), BB, U_TCA)), agentSeat = await ask(() => recordsOf(svc(), BA, U_AGA1))
+      check("§10 D1 a PERSON → their ACTIVE coordinator rows in the caller's tenant: the coordinator has their one row; NEGATIVE — a person whose row is INACTIVE has none, the same person asked for in another tenant has none, an agent has none",
+        mine?.ok === true && same(mine.coordinatorIds, [TCR_A]) && off?.ok === true && off.coordinatorIds.length === 0 && elsewhere?.ok === true && elsewhere.coordinatorIds.length === 0 && agentSeat?.ok === true && agentSeat.coordinatorIds.length === 0,
+        { mine, off, elsewhere, agentSeat })
+
+      // D2 — coordinator rows → the person.
+      const crossed = await ask(() => usersOf(svc(), BA, [TCR_A, TCR_A2, AGA1, U_TCA, U_AGA1, null, undefined, TCR_A]))
+      const entries: Array<[string, string]> | null = crossed?.ok === true ? [...crossed.userIdByCoordinatorId.entries()] : null
+      check("§10 D2 coordinator rows → the PERSON (transaction_coordinators.user_id): only the active row crosses; NEGATIVE — an INACTIVE row, an agents.id, a users.id and a blank each cross to NOTHING (a caller can never fall back to the id it held)",
+        !!entries && entries.length === 1 && entries[0][0] === TCR_A && entries[0][1] === U_TCA, entries ?? crossed)
+      const crossedB = await ask(() => usersOf(svc(), BB, [TCR_A]))
+      check("§10 D2 NEGATIVE — tenant A's coordinator row asked for from tenant B crosses to nobody (the read is pinned to the caller's tenant)", crossedB?.ok === true && crossedB.userIdByCoordinatorId.size === 0, crossedB)
+
+      // D3 — a deal → its coordinators.
+      const byDeal = await ask(() => dealCoords(svc(), BA, [DA1, DA2, DA_MIX, DA_NONE, DB1, null]))
+      check("§10 D3 a DEAL → its coordinators as users.id: named by the deal's own column (DA1) or ONLY by an assignment row (DA_MIX) → the coordinator; NEGATIVE — naming an INACTIVE row (DA2) or nobody (DA_NONE) → an empty list; another tenant's deal (DB1) has NO entry",
+        same(onDeal(byDeal, DA1), [U_TCA]) && same(onDeal(byDeal, DA_MIX), [U_TCA]) && onDeal(byDeal, DA2)?.length === 0 && onDeal(byDeal, DA_NONE)?.length === 0 && byDeal?.ok === true && !byDeal.userIdsByDeal.has(DB1),
+        byDeal?.ok === true ? [...byDeal.userIdsByDeal.entries()] : byDeal)
+      const inB = await ask(() => dealCoords(svc(), BB, [DB1, DA1]))
+      check("§10 D3 NEGATIVE — tenant B's deal carries an assignment row naming tenant A's coordinator (the fixture's anomaly): asked for in tenant B it has an entry with NOBODY on it, and tenant A's deal has no entry there",
+        inB?.ok === true && onDeal(inB, DB1)?.length === 0 && !inB.userIdsByDeal.has(DA1), inB?.ok === true ? [...inB.userIdsByDeal.entries()] : inB)
+      const wrongClass = await withWorld(world((s) => {
+        s.transactions.find((t) => t.id === DA_NONE)!.coordinator_id = U_TCA   // the coordinator's users.id in the column
+        s.transactions.find((t) => t.id === DA_BRKOWN)!.coordinator_id = AGA1  // an agents.id in the column
+      }), () => ask(() => dealCoords(svc(), BA, [DA_NONE, DA_BRKOWN, DA1])))
+      check("§10 D3 NEGATIVE (the defect's shape) — a deal whose column holds a users.id, or an agents.id, has NO coordinator: neither id is read as the person; POSITIVE CONTROL — the deal naming the real row beside them still resolves",
+        onDeal(wrongClass, DA_NONE)?.length === 0 && onDeal(wrongClass, DA_BRKOWN)?.length === 0 && same(onDeal(wrongClass, DA1), [U_TCA]), wrongClass?.ok === true ? [...wrongClass.userIdsByDeal.entries()] : wrongClass)
+
+      // D4 — the inverse (resolveAssignedWork: a person's deals) and the forward (a deal's people) are ONE rule.
+      const all = await ask(() => dealCoords(svc(), BA, DEALS_A))
+      const disagree: string[] = []
+      const forwardOf = (userId: string) => DEALS_A.filter((d) => (onDeal(all, d) ?? []).includes(userId))
+      for (const s of [TC, TC2_SEAT]) {
+        const w = await ask(() => assignedWork(svc(), { userId: s.userId, brokerageId: s.brokerageId, userType: s.userType }))
+        if (!(w?.ok === true && sameSet(w.scope.dealIds, forwardOf(s.userId)))) disagree.push(`${s.label}: assigned ${JSON.stringify(w?.ok === true ? w.scope.dealIds : w)} vs crossing ${JSON.stringify(forwardOf(s.userId))}`)
+      }
+      check("§10 D4 ONE RULE FROM BOTH ENDS — for each coordinator seat the deals resolveAssignedWork returns are exactly the deals whose resolveDealCoordinatorUserIds answer names that person (the assigned coordinator: DA1 + DA_MIX; the inactive one: none)",
+        disagree.length === 0 && sameSet(forwardOf(U_TCA), [DA1, DA_MIX]) && forwardOf(U_TCA2).length === 0, { disagree, tc: forwardOf(U_TCA), inactive: forwardOf(U_TCA2) })
+
+      // D5 — a refused read is a refusal (CLAUDE.md §3: supabase-js RESOLVES refusals).
+      const r1 = await withRefused("transaction_coordinators", () => ask(() => recordsOf(svc(), BA, U_TCA)))
+      const r2 = await withRefused("transaction_coordinators", () => ask(() => usersOf(svc(), BA, [TCR_A])))
+      const r3 = await withRefused("transaction_coordinators", () => ask(() => dealCoords(svc(), BA, [DA1])))
+      const r4 = await withRefused("transaction_assignments", () => ask(() => dealCoords(svc(), BA, [DA1])))
+      const r5 = await withRefused("transactions", () => ask(() => dealCoords(svc(), BA, [DA1])))
+      check("§10 D5 FAIL CLOSED — a refused read is { ok: false } naming the table, never 'no coordinator': transaction_coordinators refused to each of the three faces; transaction_assignments, then transactions, refused to the deal face",
+        [r1, r2, r3].every((r) => r?.ok === false && /transaction_coordinators read refused/.test(String(r.error))) && r4?.ok === false && /transaction_assignments read refused/.test(String(r4.error)) && r5?.ok === false && /transactions .*read refused/.test(String(r5.error)),
+        { r1, r2, r3, r4, r5 })
+      const c1 = await ask(() => recordsOf(svc(), BA, U_TCA)), c2 = await ask(() => usersOf(svc(), BA, [TCR_A])), c3 = await ask(() => dealCoords(svc(), BA, [DA1]))
+      check("§10 D5 POSITIVE CONTROL — the same three calls with nothing refused answer ok", c1?.ok === true && c2?.ok === true && c3?.ok === true, { c1, c2, c3 })
+
+      // D6 — the order a single-assignee caller (a task's assignee) takes the first of.
+      const ordered = await withWorld(world((s) => {
+        s.transaction_coordinators.find((r) => r.id === TCR_A2)!.is_active = true
+        s.transaction_assignments.push(
+          { id: id("0", 1), brokerage_id: BA, transaction_id: DA1, coordinator_id: TCR_A2, is_primary: true, assigned_at: "2026-01-02T00:00:00Z" },
+          { id: id("0", 2), brokerage_id: BA, transaction_id: DA_MIX, coordinator_id: TCR_A2, is_primary: true, assigned_at: "2026-01-03T00:00:00Z" },
+          { id: id("0", 3), brokerage_id: BA, transaction_id: DA2, coordinator_id: TCR_A2, is_primary: false, assigned_at: "2026-01-04T00:00:00Z" },
+        )
+      }), () => ask(() => dealCoords(svc(), BA, [DA1, DA_MIX, DA2])))
+      check("§10 D6 ORDER — the deal's own column first, then its assignment rows primary-first: DA1 (column A, a primary assignment B) → [A, B]; DA_MIX (an assignment A, a PRIMARY assignment B) → [B, A]; a coordinator named by the column AND an assignment row (DA2) appears once",
+        inOrder(onDeal(ordered, DA1), [U_TCA, U_TCA2]) && inOrder(onDeal(ordered, DA_MIX), [U_TCA2, U_TCA]) && inOrder(onDeal(ordered, DA2), [U_TCA2]), ordered?.ok === true ? [...ordered.userIdsByDeal.entries()] : ordered)
+    }
+
+    // ── D7: THE COORDINATOR'S DAILY BRIEF, driven (owner ruling OC-5: a coordinator works only the deals assigned to it) ──
+    // The in-memory database has no embed and no head-count, so a thin recorder stands in front of it: it answers the brief's
+    // `transactions!inner(property_address)` embed and its `{ count, head }` read from the same rows, and records every
+    // read's table, its .eq() pins and its .in() lists — so the checks below judge what each read was PINNED to.
+    const BR = await load("lib/intelligence/user-type-briefs/tc-compliance-lender-vendor.ts")
+    const tcBrief = fn(BR, "generateTcBrief")
+    check("§10 D7 the coordinator's brief loads (generateTcBrief)", !!tcBrief, BR.__err)
+    if (tcBrief) {
+      type Q = { table: string; eq: Record<string, unknown>; in: Record<string, string[]> }
+      const recording = (m: MemClient, log: Q[]): MemClient => new Proxy(m as any, { get: (t, k) => (k !== "from" ? t[k] : (table: string) => {
+        const q: Q = { table, eq: {}, in: {} }; log.push(q)
+        const b = t.from(table), sel = b.select, eq = b.eq, inn = b.in, then = b.then
+        let head = false, embed = false
+        b.select = (c?: string, o?: { head?: boolean }) => { head = o?.head === true; embed = /\btransactions!inner\(/.test(c ?? ""); return sel((c ?? "*").replace(/,\s*transactions!inner\([^)]*\)/, "")) }
+        b.eq = (c: string, v: unknown) => { q.eq[c] = v; return eq(c, v) }
+        b.in = (c: string, vs: string[]) => { q.in[c] = [...vs]; return inn(c, vs) }
+        b.then = (res: (v: any) => unknown, rej?: (e: unknown) => unknown) => then((r: any) => {
+          if (r.error || !Array.isArray(r.data)) return res(r)
+          if (head) return res({ data: null, count: r.data.length, error: null })
+          if (embed) return res({ data: r.data.flatMap((row: Row) => { const d = ((t.tables.transactions ?? []) as Row[]).find((x) => x.id === row.transaction_id); return d ? [{ ...row, transactions: { property_address: d.property_address ?? null } }] : [] }), error: null })
+          return res(r)
+        }, rej)
+        return b
+      }) }) as MemClient
+      const soon = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10)
+      const ADDR: Record<string, string> = { [DA1]: "1 Named St", [DA2]: "2 Inactive Rd", [DA_MIX]: "3 Assigned Ave", [DA_NONE]: "4 Nobody Ln", [DB1]: "5 Other Tenant Blvd" }
+      const briefWorld = (mutate?: (s: Record<string, Row[]>) => void) => world((s) => {
+        for (const d of s.transactions) { d.close_date = soon; d.property_address = ADDR[d.id] ?? "9 Elsewhere Ct" }
+        s.deal_health_scores = [
+          { id: id("0", 11), brokerage_id: BA, transaction_id: DA1, overall_score: 20, risk_level: "critical" },
+          { id: id("0", 12), brokerage_id: BA, transaction_id: DA2, overall_score: 10, risk_level: "critical" },
+          { id: id("0", 13), brokerage_id: BA, transaction_id: DA_NONE, overall_score: 30, risk_level: "at_risk" },
+          { id: id("0", 14), brokerage_id: BB, transaction_id: DB1, overall_score: 5, risk_level: "critical" },
+        ]
+        s.proactive_interventions = [
+          { id: id("0", 21), brokerage_id: BA, transaction_id: DA_MIX, issue_detected: "issue on the assigned deal", severity: "high", resolved: false, created_at: "2026-12-01T00:00:00Z" },
+          { id: id("0", 22), brokerage_id: BA, transaction_id: DA2, issue_detected: "issue on another coordinator's deal", severity: "high", resolved: false, created_at: "2026-12-02T00:00:00Z" },
+          { id: id("0", 23), brokerage_id: BB, transaction_id: DB1, issue_detected: "issue in another tenant", severity: "high", resolved: false, created_at: "2026-12-03T00:00:00Z" },
+          // an anomaly: ANOTHER tenant's row naming this coordinator's deal — the tenant pin excludes it.
+          { id: id("0", 24), brokerage_id: BB, transaction_id: DA1, issue_detected: "another tenant's row naming this deal", severity: "high", resolved: false, created_at: "2026-12-04T00:00:00Z" },
+        ]
+        s.ai_daily_briefings = []
+        mutate?.(s)
+      })
+      const runBrief = async (userId: string, o: { mutate?: (s: Record<string, Row[]>) => void; refuse?: string } = {}) => {
+        const log: Q[] = [], w = briefWorld(o.mutate)
+        const go = () => ask(() => tcBrief({ userId, brokerageId: BA, forceRegenerate: true }))
+        const out: any = await withWorld(recording(w, log), () => (o.refuse ? withRefused(o.refuse, go) : go()))
+        return { out, log, saved: w.writes.filter((x) => x.table === "ai_daily_briefings").length }
+      }
+      const metric = (b: any, label: string) => ((b?.metrics ?? []) as Array<{ label: string; value: unknown }>).find((m) => m.label === label)?.value
+      const zeros = (b: any) => ["Active txns", "Closings 7d", "At-risk", "Open interventions"].every((l) => metric(b, l) === 0) && Array.isArray(b?.priorities) && b.priorities.length === 0
+      const DEAL_TABLES = ["deal_health_scores", "proactive_interventions"]
+      const dealReads = (log: Q[]) => log.filter((q) => DEAL_TABLES.includes(q.table))
+
+      const yes = await runBrief(U_TCA)
+      const told = JSON.stringify(yes.out?.priorities ?? yes.out)
+      check("§10 D7 POSITIVE — the assigned coordinator's brief counts ONLY their deals (DA1 by the deal's column, DA_MIX by an assignment row): 2 active, 2 closing this week, 1 at risk, 1 open intervention; it names their deals and nobody else's",
+        metric(yes.out, "Active txns") === 2 && metric(yes.out, "Closings 7d") === 2 && metric(yes.out, "At-risk") === 1 && metric(yes.out, "Open interventions") === 1
+        && told.includes(ADDR[DA1]) && told.includes("issue on the assigned deal") && ![ADDR[DA2], ADDR[DA_NONE], ADDR[DB1], "another coordinator", "another tenant"].some((x) => told.includes(x)), yes.out)
+      const reads = yes.log.filter((q) => q.table !== "ai_daily_briefings")
+      const unpinnedReads = reads.filter((q) => q.eq.brokerage_id !== BA)
+      const strays = reads.filter((q) => (DEAL_TABLES.includes(q.table) && !same(q.in.transaction_id, [DA1, DA_MIX])) || (q.table === "transactions" && !!q.in.id && !q.in.id.every((d) => [DA1, DA_MIX].includes(d))))
+      check(`§10 D7 every read behind that brief is pinned to the SESSION tenant, and each read of deal health and open interventions names exactly the assigned deals (${reads.length} reads recorded; ${dealReads(yes.log).length} of deal health / interventions)`,
+        reads.length >= 6 && dealReads(yes.log).length === 2 && unpinnedReads.length === 0 && strays.length === 0, { unpinnedReads, strays })
+      check("§10 D7 POSITIVE CONTROL — a brief that was read is saved once (so 'not saved' below is a finding, not a blind recorder)", yes.saved === 1, yes.saved)
+
+      const inactive = await runBrief(U_TCA2)
+      check("§10 D7 NEGATIVE — a coordinator whose row is INACTIVE (named on DA2) sees nothing: every count 0, no priority, and deal health / interventions are NOT READ AT ALL (never run without the deal filter)",
+        zeros(inactive.out) && dealReads(inactive.log).length === 0, { out: inactive.out, dealReads: dealReads(inactive.log) })
+      const usersIdInColumn = await runBrief(U_TCA2, { mutate: (s) => { s.transactions.find((t) => t.id === DA2)!.coordinator_id = U_TCA2; s.transactions.find((t) => t.id === DA_NONE)!.coordinator_id = U_TCA2 } })
+      check("§10 D7 NEGATIVE (red at base — the retired filter `coordinator_id = <the viewer's users.id>`) — deals whose column holds the viewer's users.id are NOT theirs: every count 0, no priority",
+        zeros(usersIdInColumn.out) && dealReads(usersIdInColumn.log).length === 0, usersIdInColumn.out)
+      const noRow = await runBrief(U_AGA1)
+      check("§10 D7 NEGATIVE — a person with NO coordinator row (an agent's users.id, who is the agent of DA1) asked for the coordinator's brief sees nothing: every count 0, no priority, deal health / interventions not read",
+        zeros(noRow.out) && dealReads(noRow.log).length === 0, noRow.out)
+      const blindRoster = await runBrief(U_TCA, { refuse: "transaction_coordinators" })
+      const blindHealth = await runBrief(U_TCA, { refuse: "deal_health_scores" })
+      const unreadable = (r: { out: any; saved: number }) => /could not be read/.test(String(r.out?.summary)) && (r.out?.priorities ?? [0]).length === 0 && (r.out?.metrics ?? [0]).length === 0 && r.saved === 0
+      check("§10 D7 FAIL CLOSED — the coordinator roster refused, or one of the four reads refused: the brief says it could not be read, shows no deal and no count, and is NOT saved (the next open reads again) — never 'a quiet day'",
+        unreadable(blindRoster) && dealReads(blindRoster.log).length === 0 && unreadable(blindHealth), { roster: blindRoster.out, health: blindHealth.out, saved: [blindRoster.saved, blindHealth.saved] })
+    }
+
+    // ── the source rules (comment-stripped; a tombstone is not a call site — CLAUDE.md §2) ──
+    const walkSrc = (dir: string, out: string[] = []): string[] => {
+      if (!existsSync(join(ROOT, dir))) return out
+      for (const e of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
+        const p = `${dir}/${e.name}`
+        if (e.isDirectory()) { if (e.name !== "node_modules" && !e.name.startsWith(".")) walkSrc(p, out) } else if (/\.(ts|tsx)$/.test(e.name)) out.push(p)
+      }
+      return out
+    }
+    const files = [...walkSrc("lib"), ...walkSrc("app"), ...walkSrc("components")]
+    const CROSSING = "lib/auth/agent-work-oversight.ts"
+    // The roster's OWN surfaces: they read or write the coordinator ROW itself (its name, its seat, its lifecycle) — not the
+    // crossing from a deal's coordinator_id to a person. Every other file asks the crossing.
+    const ROSTER_SURFACES = [
+      "app/dashboard/settings/team/tc/page.tsx",          // Settings → Team → TC: the roster's own page …
+      "app/dashboard/settings/team/tc/tc-actions.ts",     // … and its add / deactivate / assign actions
+      "lib/kernel/users.ts",                              // seat provisioning writes the coordinator row beside the users row
+      "lib/kernel/tenant-creation-rollback.ts",           // the tenant rollback deletes it
+      "app/dashboard/admin/users/page.tsx",               // the admin user list shows who holds a coordinator row
+      "app/dashboard/transactions/[id]/page.tsx",         // the deal page's "Assign TC" picker lists the roster …
+      "app/actions/multi-persona.ts",                     // … its writer, and the coordinator dashboard's own row
+      "app/dashboard/coordinator/page.tsx",               // the coordinator's dashboard finds its own row
+    ]
+    const namesRoster = (src: string) => /["'`]transaction_coordinators["'`]/.test(src)
+    const naming = files.filter((f) => raw(f).includes("transaction_coordinators") && namesRoster(stripComments(raw(f))))
+    const secondResolvers = naming.filter((f) => f !== CROSSING && !ROSTER_SURFACES.includes(f))
+    const deadEntries = ROSTER_SURFACES.filter((f) => !naming.includes(f))
+    check(`§10 S1 ONE RESOLVER — the roster table is named in code by the crossing, by the roster's own ${ROSTER_SURFACES.length} surfaces (each still naming it — the list cannot hold a dead entry) and by NO other file; ${files.length} .ts/.tsx files under lib/ app/ components/ read, comment-stripped; ${naming.length} name it`,
+      files.length > 1000 && naming.includes(CROSSING) && secondResolvers.length === 0 && deadEntries.length === 0, { secondResolvers, deadEntries })
+    check("§10 S1 POSITIVE CONTROL — the finder recognises a read of the roster table in either quote style, and not a comment or a tombstone naming it",
+      namesRoster(`const r = await svc.from("transaction_coordinators").select("id, user_id")`) && namesRoster(`read('transaction_coordinators', q)`)
+      && !namesRoster(stripComments(`// transaction_coordinators.user_id is the person\nconst x = 1`)) && !namesRoster(stripComments(`/* TOMBSTONE: .from("transaction_coordinators") moved to the crossing */\nconst y = 2`)))
+
+    // The shapes that take the column for a PERSON. Each finder is proven below on the line it was written for, quoted from
+    // the commit before this section existed, and on the survivor that must NOT trip it.
+    const PERSON = /user|agent/i
+    const filteredByPerson = (src: string): string[] => [...src.matchAll(/\.(?:eq|neq|in)\(\s*["'](?:\w+\.)?coordinator_id["']\s*,\s*([^)]*)\)/g)].filter((m) => PERSON.test(m[1])).map((m) => m[0])
+    const comparedToPerson = (src: string): string[] => [
+      ...src.matchAll(/\bcoordinator_id\s*\)?\s*(?:===|!==|==|!=)\s*([\w.?!()[\]]+)/g),
+      ...src.matchAll(/([\w.?!()[\]]+)\s*(?:===|!==|==|!=)\s*\(?[\w.?!\s]*\bcoordinator_id\b/g),
+    ].filter((m) => PERSON.test(m[1])).map((m) => m[0])
+    const toldAsPerson = (src: string): string[] => [...src.matchAll(/\b\w*(?:recipient|user|notif|audience|assignee|watcher)\w*\.(?:add|push)\(\s*[\w.?!()\s]*\bcoordinator_id\b[^)]*\)/gi)].map((m) => m[0])
+    const aliasedToPerson = (src: string): string[] => src.split("\n").filter((l) =>
+      /\b\w*(?:user|agent|assignee|recipient)\w*\s*(?::[^=\n]+)?=\s*\(?[\w.?!\s()]*?\bcoordinator_id\b(?:\s+as\s+[\w |]+)?\)?(?:\s*\?\?\s*null)?\s*;?\s*$/i.test(l)
+      || /\b\w*(?:user|agent|assignee|recipient)\w*\s*:\s*[\w.?!]*\bcoordinator_id\b\s*(?:\?\?\s*null\s*)?[,}]/i.test(l))
+    const lookedUpAsPerson = (src: string): string[] => [
+      ...src.matchAll(/\b(?:agentIdToUser|resolveUserIdForAgentRecord|resolveUserIdsForAgentRecords)\([^)]*\bcoordinator_id\b/g),
+      ...src.matchAll(/\.from\(\s*["'](?:users|agents)["']\s*\)(?:(?!\.from\()[^;]){0,300}?\.(?:eq|in)\(\s*["'](?:id|user_id)["']\s*,\s*[^)]*\bcoordinator_id\b/g),
+    ].map((m) => m[0])
+    const crossings = (src: string): string[] => [...filteredByPerson(src), ...comparedToPerson(src), ...toldAsPerson(src), ...aliasedToPerson(src), ...lookedUpAsPerson(src)]
+    const naming2 = files.filter((f) => raw(f).includes("coordinator_id"))
+    const hits = naming2.flatMap((f) => crossings(stripComments(raw(f))).map((h) => `${f}: ${h.trim().slice(0, 150)}`))
+    check(`§10 S2 NO CLASS CROSSING — in the ${naming2.length} file(s) naming coordinator_id (of ${files.length} read, comment-stripped) no line filters the column by a person, compares it to one, puts it in a recipient list, names it as a user/agent value or hands it to a users/agents lookup`,
+      naming2.length > 10 && hits.length === 0, hits.slice(0, 8))
+    check("§10 S2 POSITIVE CONTROL — each finder recognises the line it was written for (the nine lines this lane retired, quoted from the commit before it)",
+      filteredByPerson(`.eq("coordinator_id", params.userId)`).length === 1 && filteredByPerson(`.eq("transactions.coordinator_id", params.userId)`).length === 1
+      && comparedToPerson(`return !!(txn as { coordinator_id?: string | null } | null)?.coordinator_id && (txn as { coordinator_id?: string | null }).coordinator_id === auth.userId`).length === 1
+      && toldAsPerson(`if (txn?.coordinator_id) recipients.add(txn.coordinator_id)`).length === 1 && toldAsPerson(`if (txn.coordinator_id) recipients.push(txn.coordinator_id)`).length === 1
+      && aliasedToPerson(`  const tcUserId = (txnFull as any)?.coordinator_id ?? null`).length === 1 && aliasedToPerson(`          assigneeUserId = tx?.coordinator_id ?? null`).length === 1
+      && lookedUpAsPerson(`let coordinatorUserId = await agentIdToUser(supabase, row.coordinator_id as string | null)`).length === 1
+      && lookedUpAsPerson(`const { data: u } = await supabase.from("users").select("id").eq("id", row.coordinator_id as string).maybeSingle()`).length === 1
+      // …and the shapes nobody had written yet: the comparison the other way round, and the value named as a person in an object.
+      && comparedToPerson(`if (auth.userId === t.coordinator_id) return true`).length === 1 && aliasedToPerson(`    user_id: txn.coordinator_id,`).length === 1)
+    check("§10 S2 NEGATIVE CONTROL — the finders do not accuse the survivors: a filter by coordinator rows, the crossing's own lookup, a typeof test, a coordinator-row comparison, the row list the crossing builds, and the deal page's own alias",
+      crossings(`svc.from("transactions").select("id").eq("brokerage_id", b).in("coordinator_id", mine.coordinatorIds)`).length === 0
+      && crossings(`const coordinatorUserId: string | null = t.coordinator_id ? coordinator.userIdByCoordinatorId.get(t.coordinator_id) ?? null : null`).length === 0
+      && crossings(`agentIds, coordinatorIds: typeof row.coordinator_id === "string" ? [row.coordinator_id] : [], teamIds: [],`).length === 0
+      && crossings(`return assignments.filter((a) => a.coordinator_id === coordinatorId)`).length === 0
+      && crossings(`if (onDeal && a.coordinator_id && !onDeal.includes(a.coordinator_id)) onDeal.push(a.coordinator_id)`).length === 0
+      && crossings(`const currentCoordinatorId = txnCoordinatorRow?.coordinator_id ?? null`).length === 0
+      && crossings(`agentId: d.agent_id ?? null, coordinatorUserId: d.coordinator_id ? coordUser.get(String(d.coordinator_id)) ?? null : null })`).length === 0)
+
+    // The four readers this lane was opened for each ride the crossing (the three notifiers are DRIVEN by their own proofs:
+    // test:deal-save-huddle, test:wave157-n, test:wave158-m and the cda-closing canary; the brief is driven above).
+    const ridesBoth = (src: string) => /\bresolveDealCoordinatorUserIds\(/.test(src) && /\bresolveUserIds?ForAgentRecords?\(/.test(src)
+    const huddle = stripComments(raw("lib/kernel/deal-save-huddle.ts")), escalation = stripComments(raw("lib/transactions/notification-service.ts")), reaper = stripComments(raw("lib/transactions/cda-delivery-reaper.ts"))
+    const briefSrc = stripComments(raw("lib/intelligence/user-type-briefs/tc-compliance-lender-vendor.ts"))
+    check("§10 S3 the save huddle's deal team, the delivery-failure escalation and the CDA delivery reaper each cross the coordinator through resolveDealCoordinatorUserIds and the agent through lib/kernel/agent-identity; the coordinator's brief asks resolveAssignedWork and names coordinator_id nowhere",
+      ridesBoth(huddle) && ridesBoth(escalation) && ridesBoth(reaper) && /\bresolveAssignedWork\(/.test(briefSrc) && !/coordinator_id/.test(briefSrc),
+      { huddle: ridesBoth(huddle), escalation: ridesBoth(escalation), reaper: ridesBoth(reaper), brief: /\bresolveAssignedWork\(/.test(briefSrc), briefNamesColumn: /coordinator_id/.test(briefSrc) })
+    check("§10 S3 POSITIVE CONTROL — the finder needs BOTH crossings: the coordinator's alone, or the agent's alone, does not pass",
+      !ridesBoth(`const c = await resolveDealCoordinatorUserIds(svc, b, [id])`) && !ridesBoth(`const u = await resolveUserIdForAgentRecord(svc, row.agent_id)`) && ridesBoth(`await resolveUserIdsForAgentRecords(s, b, [a]); await resolveDealCoordinatorUserIds(s, b, [t])`))
+  }
+
   // ═══ §4 — nothing written; the source rules ══════════════════════════════════════════════════════════════════════════════
   section("§4 · no write, no restated roster, every read pinned to the session tenant (comment-stripped source)")
   check("the three primitives WROTE NOTHING across every call above", (G.__A0.mem as MemClient).writes.length === 0, (G.__A0.mem as MemClient).writes.slice(0, 3))
@@ -1515,7 +1779,15 @@ async function main() {
   its own form); a deal is placed by its PRIMARY agent (agent_id, else the first side) on both deal rules; no live readback.
   §9: the two client components are judged by their comment-stripped source and the server door they call, not rendered; the race
   between the origin read and the lift (the person stopping in between) is held by the lift's own predicates, not driven; a staff
-  hold left open by the person's reopen and followed by an evidence-less system stop would read as that staff hold (none live).`)
+  hold left open by the person's reopen and followed by an evidence-less system stop would read as that staff hold (none live).
+  §10: the source finders read one line (the users/agents lookup: one statement) — a column value carried through a neutrally named
+  variable, a recipient list under another name, or a table name held in a variable is not seen; a quoted call inside a string
+  would be counted (none today). The brief's embed and head-count are answered by the recorder from the same rows, not by
+  PostgREST; its cache is read by user and day with no tenant pin (forceRegenerate skips it here). The CLOSING gates and the
+  tutor read the deal's own column only — a coordinator assigned ONLY by an assignment row is on the deal desk and in every
+  notice, and is not admitted at those gates (an owner decision, not judged here). The three notifiers are driven by their own
+  proofs (test:deal-save-huddle, test:wave157-n, test:wave158-m, the cda-closing canary); the "use server" portal doors and the
+  delivery-failure escalation are held by S2/S3 alone. Nothing here is a live readback: the tenant has 0 coordinator rows.`)
   process.exit(failed ? 1 : 0)
 }
 main().catch((e) => { console.error(e); process.exit(1) })

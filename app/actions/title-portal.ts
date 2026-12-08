@@ -413,20 +413,28 @@ async function attachFinalStatementFromTitle(
       }
     } catch (e) { console.error("[title-portal] documents-rail bridge threw (the close holds on the unread statement):", e instanceof Error ? e.message : String(e)) }
   }
-  const { data: txn } = await supabase
+  const { data: txn, error: txnErr } = await supabase
     .from("transactions")
-    .select("agent_id, coordinator_id, property_address")
+    .select("agent_id, property_address")
     .eq("id", args.transactionId)
     .eq("brokerage_id", args.brokerageId)
     .maybeSingle()
-  const t = txn as { agent_id?: string | null; coordinator_id?: string | null; property_address?: string | null } | null
+  if (txnErr) console.error(`[title-portal] the deal could not be read for the final_cd_received bell: ${txnErr.message}`)
+  const t = txn as { agent_id?: string | null; property_address?: string | null } | null
   const recipients = new Set<string>()
   if (t?.agent_id) {
     const { resolveUserIdForAgentRecord } = await import("@/lib/kernel/agent-identity")
     const agentUserId = await resolveUserIdForAgentRecord(supabase, t.agent_id)
     if (agentUserId) recipients.add(agentUserId)
   }
-  if (t?.coordinator_id) recipients.add(t.coordinator_id)
+  // The deal's coordinator: transactions.coordinator_id FKs transaction_coordinators.id — it is NOT a users.id and was added
+  // here as one, so the bell could never reach the coordinator. Crossed through the ONE coordinator crossing
+  // (lib/auth/agent-work-oversight.ts resolveDealCoordinatorUserIds — tenant-pinned, ACTIVE rows only, the deal's column and its
+  // transaction_assignments rows). A crossing that cannot be read rings nobody on its behalf and says so.
+  const { resolveDealCoordinatorUserIds } = await import("@/lib/auth/agent-work-oversight")
+  const dealCoordinators = await resolveDealCoordinatorUserIds(supabase, args.brokerageId, [args.transactionId])
+  if (!dealCoordinators.ok) console.error(`[title-portal] the deal's coordinator could not be resolved — no coordinator bell for the final statement: ${dealCoordinators.error}`)
+  else for (const coordinatorUserId of dealCoordinators.userIdsByDeal.get(args.transactionId) ?? []) recipients.add(coordinatorUserId)
   for (const userId of recipients) {
     const { error: bellErr } = await supabase.from("notifications").insert({
       user_id: userId,

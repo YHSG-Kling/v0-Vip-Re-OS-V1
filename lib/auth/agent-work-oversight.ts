@@ -279,6 +279,135 @@ export function assignedSeatOf(userType: string | null | undefined): "tc" | "isa
   return toCanonicalRole(seat) === "tc" ? "tc" : null
 }
 
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// THE COORDINATOR CROSSING — the ONE crossing between a transaction_coordinators row and a PERSON, from either end (wave 159).
+//
+// transactions.coordinator_id and transaction_assignments.coordinator_id FK transaction_coordinators.id (scripts/schema-fk-map.ts).
+// That id is NOT a users.id and NOT an agents.id — the three classes are disjoint (CLAUDE.md §3) — so neither column is ever
+// compared to a person's id, nor written where one is expected. The PERSON is transaction_coordinators.user_id, read INSIDE the
+// tenant, and only a row whose is_active is not false counts: an inactive coordinator row assigns nothing and names nobody.
+// resolveAssignedWork (below) asks this from the person's end. The three answers here are the same rule for a caller that holds
+// another end of it, so no reader spells the crossing — or its "active" test — a second time (CLAUDE.md §6):
+//   · resolveCoordinatorRecordIdsForUser   a person → their ACTIVE coordinator rows (where resolveAssignedWork starts);
+//   · resolveUserIdsForCoordinatorRecords  coordinator ids → the people (a caller already holding a deal's coordinator_id) — the
+//                                          sibling of lib/kernel/agent-identity.ts resolveUserIdsForAgentRecords, same shape;
+//   · resolveDealCoordinatorUserIds        deals → the people assigned to each, by BOTH facts resolveAssignedWork reads (the
+//                                          deal's own coordinator_id and its transaction_assignments rows), so "this deal is in
+//                                          that coordinator's assigned work" and "that coordinator is on this deal" are one answer.
+// WHAT IT REPLACED: readers that took the column for another id class — lib/kernel/deal-save-huddle.ts crossed it as an agents.id
+// or else a users.id, the delivery-failure and CDA-deadline bells and the title / preliminary-statement bells wrote it into a
+// users.id recipient, the workflow task step into an assignee, the preliminary-statement gate compared it to the session's
+// users.id, and the coordinator's own brief filtered it by the viewer's users.id — none of which can match a real assignment — and
+// the doors that crossed it correctly but each in their own words, most without the "active" test (the closing question's gates,
+// the governing-terms and representation-review notices, the portal answer's deal context, the deal-parties packet, the
+// commission-term and addendum deal teams, deal-work ownership, the marketing approver's facts, the staff learning context).
+// NOT HERE, by design: the surfaces that manage or show the roster ROW itself and never cross it to a person — Settings → Team →
+// TC, seat provisioning (lib/kernel/users.ts), the deal page's "Assign TC" picker and its writer (app/actions/multi-persona.ts),
+// and the coordinator dashboard's own profile read.
+// Every read is tenant-pinned and its error is read: a refused read is { ok: false }, never an empty answer that would read as
+// "no coordinator" (CLAUDE.md §3, §4).
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Any client that can read a table — the session's, the service client, or a door's own narrowed `{ from }` view of one. */
+type TableReader = { from: (table: string) => any }
+type CoordinatorRecord = { id: string; user_id: string | null }
+const COORDINATOR_ID_CHUNK = 200
+
+/** THE ONE READ: this tenant's ACTIVE transaction_coordinators rows — a person's, or the rows these ids name. */
+async function readActiveCoordinatorRecords(
+  svc: TableReader,
+  brokerageId: string,
+  by: { userId: string } | { ids: string[] },
+): Promise<{ ok: true; rows: CoordinatorRecord[] } | { ok: false; error: string }> {
+  const rows: CoordinatorRecord[] = []
+  const take = (res: { data: unknown; error: { message?: string } | null }): string | null => {
+    if (res.error) return `transaction_coordinators read refused: ${res.error.message ?? "unknown error"}`
+    for (const r of (res.data ?? []) as Array<{ id: string; user_id: string | null; is_active?: boolean | null }>) {
+      if (r.is_active !== false) rows.push({ id: r.id, user_id: r.user_id ?? null })
+    }
+    return null
+  }
+  const read = () => svc.from("transaction_coordinators").select("id, user_id, is_active").eq("brokerage_id", brokerageId)
+  if ("userId" in by) {
+    const refused = take(await read().eq("user_id", by.userId))
+    if (refused) return { ok: false, error: refused }
+    return { ok: true, rows }
+  }
+  for (let i = 0; i < by.ids.length; i += COORDINATOR_ID_CHUNK) {
+    const refused = take(await read().in("id", by.ids.slice(i, i + COORDINATOR_ID_CHUNK)))
+    if (refused) return { ok: false, error: refused }
+  }
+  return { ok: true, rows }
+}
+
+/** A person → the ids of their ACTIVE coordinator rows in this tenant (empty: they coordinate nothing here). */
+export async function resolveCoordinatorRecordIdsForUser(
+  svc: TableReader,
+  brokerageId: string,
+  userId: string,
+): Promise<{ ok: true; coordinatorIds: string[] } | { ok: false; error: string }> {
+  if (!brokerageId || !userId) return { ok: true, coordinatorIds: [] }
+  const read = await readActiveCoordinatorRecords(svc, brokerageId, { userId })
+  if (!read.ok) return read
+  return { ok: true, coordinatorIds: read.rows.map((r) => r.id) }
+}
+
+/**
+ * transaction_coordinators.id → users.id, batched and tenant-pinned. A coordinator id missing from the map is a row that is
+ * inactive, gone, without a person, or another tenant's — callers must NOT substitute the coordinator id for it.
+ */
+export async function resolveUserIdsForCoordinatorRecords(
+  svc: TableReader,
+  brokerageId: string,
+  coordinatorRecordIds: ReadonlyArray<string | null | undefined>,
+): Promise<{ ok: true; userIdByCoordinatorId: Map<string, string> } | { ok: false; error: string }> {
+  const userIdByCoordinatorId = new Map<string, string>()
+  const ids = [...new Set(coordinatorRecordIds.filter((x): x is string => typeof x === "string" && !!x))]
+  if (!brokerageId || ids.length === 0) return { ok: true, userIdByCoordinatorId }
+  const read = await readActiveCoordinatorRecords(svc, brokerageId, { ids })
+  if (!read.ok) return read
+  for (const r of read.rows) if (r.user_id) userIdByCoordinatorId.set(r.id, r.user_id)
+  return { ok: true, userIdByCoordinatorId }
+}
+
+/**
+ * WHO COORDINATES THESE DEALS — each deal's ACTIVE assigned coordinators as users.id, the deal's own coordinator_id first, then
+ * its transaction_assignments rows (primary first, then oldest). A deal that is not this tenant's has no entry; a deal with no
+ * active coordinator has an empty one. The assignment row is tenant-pinned and the deal it names must be this tenant's too.
+ */
+export async function resolveDealCoordinatorUserIds(
+  svc: TableReader,
+  brokerageId: string,
+  transactionIds: ReadonlyArray<string | null | undefined>,
+): Promise<{ ok: true; userIdsByDeal: Map<string, string[]> } | { ok: false; error: string }> {
+  const userIdsByDeal = new Map<string, string[]>()
+  const dealIds = [...new Set(transactionIds.filter((x): x is string => typeof x === "string" && !!x))]
+  if (!brokerageId || dealIds.length === 0) return { ok: true, userIdsByDeal }
+  const coordinatorIdsByDeal = new Map<string, string[]>()
+  for (let i = 0; i < dealIds.length; i += COORDINATOR_ID_CHUNK) {
+    const chunk = dealIds.slice(i, i + COORDINATOR_ID_CHUNK)
+    const [named, asg] = await Promise.all([
+      svc.from("transactions").select("id, coordinator_id").eq("brokerage_id", brokerageId).in("id", chunk),
+      svc.from("transaction_assignments").select("transaction_id, coordinator_id, is_primary, assigned_at").eq("brokerage_id", brokerageId).in("transaction_id", chunk),
+    ])
+    if (named.error) return { ok: false, error: `transactions (the deal's coordinator) read refused: ${named.error.message}` }
+    if (asg.error) return { ok: false, error: `transaction_assignments read refused: ${asg.error.message}` }
+    for (const t of (named.data ?? []) as Array<{ id: string; coordinator_id: string | null }>) coordinatorIdsByDeal.set(t.id, t.coordinator_id ? [t.coordinator_id] : [])
+    const assignments = ((asg.data ?? []) as Array<{ transaction_id: string | null; coordinator_id: string | null; is_primary?: boolean | null; assigned_at?: string | null }>)
+      .slice().sort((a, b) => Number(b.is_primary === true) - Number(a.is_primary === true) || String(a.assigned_at ?? "").localeCompare(String(b.assigned_at ?? "")))
+    for (const a of assignments) {
+      const onDeal = a.transaction_id ? coordinatorIdsByDeal.get(a.transaction_id) : undefined
+      if (onDeal && a.coordinator_id && !onDeal.includes(a.coordinator_id)) onDeal.push(a.coordinator_id)
+    }
+  }
+  const crossed = await resolveUserIdsForCoordinatorRecords(svc, brokerageId, [...coordinatorIdsByDeal.values()].flat())
+  if (!crossed.ok) return crossed
+  for (const [dealId, coordinatorIds] of coordinatorIdsByDeal) {
+    userIdsByDeal.set(dealId, [...new Set(coordinatorIds.map((id) => crossed.userIdByCoordinatorId.get(id)).filter((x): x is string => !!x))])
+  }
+  return { ok: true, userIdsByDeal }
+}
+
 /** The records explicitly assigned to the SESSION's coordinator / human ISA in their own tenant. */
 export async function resolveAssignedWork(
   svc: Svc,
@@ -301,12 +430,12 @@ export async function resolveAssignedWork(
   }
 
   const [coordRes, contactRes] = await Promise.all([
-    svc.from("transaction_coordinators").select("id, is_active").eq("user_id", userId).eq("brokerage_id", brokerageId),
+    resolveCoordinatorRecordIdsForUser(svc, brokerageId, userId),
     svc.from("contacts").select("id").eq("brokerage_id", brokerageId).eq("tc_user_id", userId),
   ])
-  if (coordRes.error) return blind("deals")
+  if (!coordRes.ok) return blind("deals")
   if (contactRes.error) return blind("contacts")
-  const coordIds = ((coordRes.data ?? []) as Array<{ id: string; is_active: boolean | null }>).filter((c) => c.is_active !== false).map((c) => c.id)
+  const coordIds = coordRes.coordinatorIds
   const contactIds = ((contactRes.data ?? []) as Array<{ id: string }>).map((r) => r.id)
   const deals = new Map<string, string | null>()
   if (coordIds.length) {

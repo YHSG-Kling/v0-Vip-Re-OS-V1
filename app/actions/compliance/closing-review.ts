@@ -40,12 +40,12 @@ async function gateDeal(transactionId: string): Promise<Gate> {
   if (error) return { ok: false, error: "The deal couldn't be read just now. Try again shortly." }
   if (!tx) return { ok: false, error: "This deal isn't in your account." }
   const t = tx as { agent_id: string | null; buyer_agent_id: string | null; seller_agent_id: string | null; coordinator_id: string | null }
-  let coordinatorUserId: string | null = null
-  if (t.coordinator_id) {
-    const { data: tc, error: tcErr } = await svc.from("transaction_coordinators").select("user_id").eq("id", t.coordinator_id).eq("brokerage_id", B).maybeSingle()
-    if (tcErr) return { ok: false, error: "The deal team couldn't be read just now. Try again shortly." }
-    coordinatorUserId = (tc as { user_id?: string | null } | null)?.user_id ?? null
-  }
+  // transactions.coordinator_id FKs transaction_coordinators.id; the PERSON is crossed through the ONE coordinator crossing
+  // (lib/auth/agent-work-oversight.ts — tenant-pinned, ACTIVE rows only: an inactive coordinator row is not the deal's coordinator).
+  const { resolveUserIdsForCoordinatorRecords } = await import("@/lib/auth/agent-work-oversight")
+  const coordinator = await resolveUserIdsForCoordinatorRecords(svc, B, [t.coordinator_id])
+  if (!coordinator.ok) return { ok: false, error: "The deal team couldn't be read just now. Try again shortly." }
+  const coordinatorUserId: string | null = t.coordinator_id ? coordinator.userIdByCoordinatorId.get(t.coordinator_id) ?? null : null
   const { mayAttestClosing, closingStaffReach } = await import("@/lib/commission/closing-verification")
   if (!mayAttestClosing(s.actor, { agentIds: [t.agent_id, t.buyer_agent_id, t.seller_agent_id], coordinatorUserId })) return { ok: false, error: "Only the deal's agent, its TC or your compliance team can see this closing review." }
   // WAVE 159 (159A1, the closing-question root): the roster says who may be asked, the deal desk which deals — a team lead does

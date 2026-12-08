@@ -27,12 +27,12 @@ async function gate(transactionId: string) {
   if (error) return { ok: false as const, error: `transaction_read_refused: ${error.message}` }
   if (!txn) return { ok: false as const, error: "transaction_not_found" }
   const t = txn as Record<string, any>
-  let coordinatorUserId: string | null = null
-  if (t.coordinator_id) {
-    const { data: tc, error: tcErr } = await db.from("transaction_coordinators").select("user_id").eq("id", t.coordinator_id).eq("brokerage_id", s.actor.brokerageId).maybeSingle()
-    if (tcErr) return { ok: false as const, error: `coordinator_read_refused: ${tcErr.message}` }
-    coordinatorUserId = (tc as { user_id?: string | null } | null)?.user_id ?? null
-  }
+  // transactions.coordinator_id FKs transaction_coordinators.id; the PERSON is crossed through the ONE coordinator crossing
+  // (lib/auth/agent-work-oversight.ts — tenant-pinned, ACTIVE rows only: an inactive coordinator row is not the deal's coordinator).
+  const { resolveUserIdsForCoordinatorRecords } = await import("@/lib/auth/agent-work-oversight")
+  const coordinator = await resolveUserIdsForCoordinatorRecords(db, s.actor.brokerageId, [t.coordinator_id])
+  if (!coordinator.ok) return { ok: false as const, error: `coordinator_read_refused: ${coordinator.error}` }
+  const coordinatorUserId: string | null = t.coordinator_id ? coordinator.userIdByCoordinatorId.get(t.coordinator_id) ?? null : null
   // WAVE 159 (159A1, row 80): the roster decides who may be asked, the deal desk which deals — this gate serves the READ of the
   // five layers too, and another office's or team's agreed terms are a disclosure whether or not the write is gated.
   const { mayAttestClosing, closingStaffReach } = await import("@/lib/commission/closing-verification")

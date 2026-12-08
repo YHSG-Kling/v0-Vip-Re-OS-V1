@@ -275,12 +275,12 @@ export async function recordClosingAttestation(
   if (tErr) return { ok: false, error: `transaction_read_refused: ${tErr.message}` }
   if (!txn) return { ok: false, error: "transaction_not_found" }
   const t = txn as Record<string, any>
-  let coordinatorUserId: string | null = null
-  if (t.coordinator_id) {
-    const { data: tc, error: tcErr } = await db.from("transaction_coordinators").select("user_id").eq("id", t.coordinator_id).eq("brokerage_id", actor.brokerageId).maybeSingle()
-    if (tcErr) return { ok: false, error: `coordinator_read_refused: ${tcErr.message}` }
-    coordinatorUserId = (tc as { user_id?: string | null } | null)?.user_id ?? null
-  }
+  // transactions.coordinator_id FKs transaction_coordinators.id; the PERSON is crossed through the ONE coordinator crossing
+  // (lib/auth/agent-work-oversight.ts — tenant-pinned, ACTIVE rows only: an inactive coordinator row is not the deal's coordinator).
+  const { resolveUserIdsForCoordinatorRecords } = await import("@/lib/auth/agent-work-oversight")
+  const coordinator = await resolveUserIdsForCoordinatorRecords(db, actor.brokerageId, [t.coordinator_id])
+  if (!coordinator.ok) return { ok: false, error: `coordinator_read_refused: ${coordinator.error}` }
+  const coordinatorUserId: string | null = t.coordinator_id ? coordinator.userIdByCoordinatorId.get(t.coordinator_id) ?? null : null
   const reach = await closingStaffReach(actor, input.transactionId, { agentIds: [t.agent_id, t.buyer_agent_id, t.seller_agent_id], coordinatorUserId })
   if (!reach.ok) return reach
   const verification = await buildClosingVerification(db, actor.brokerageId, input.transactionId)
