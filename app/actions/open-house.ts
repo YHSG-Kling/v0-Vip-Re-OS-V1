@@ -827,9 +827,11 @@ export async function sendOpenHouseInvites(openHouseId: string): Promise<{
     // send invites for a brokerage that is not their own) — at which point
     // `ctx.brokerageId` would start filing rows across the boundary silently.
     //
-    // `agent_id` stays the CALLER's: it records who sent the invitation, which
-    // is a different question from which tenant owns it, and `agents.id` and
-    // `brokerages.id` are disjoint id spaces that must never be bridged.
+    // WHO SENT IT (wave 159, integrator): this row used to carry `agent_id: ctx.agentId`, but
+    // public.open_house_invitations has NO agent_id column (read live 2026-12-08, catalog only;
+    // scripts/schema-snapshot.ts agrees) — so PostgREST refused the WHOLE upsert (PGRST204,
+    // CLAUDE.md §3) and no invitation row was ever written by this door. The sender is recorded
+    // where it has a column: the action-ledger receipt's actor (open_house.invitation.send).
     //
     // WAVE 159 (lane 159X2, X2-06 / R2E-13): STAGED IS NOT SENT. Every row used to be written with sent_at = now() and the door
     // returned `sent: contacts.length` — with NO send anywhere (the event analytics then counted "invites sent" that never left).
@@ -840,7 +842,6 @@ export async function sendOpenHouseInvites(openHouseId: string): Promise<{
       event_id: openHouseId,
       contact_id: c.id,
       brokerage_id: event.brokerage_id,
-      agent_id: ctx.agentId,
       channel: "email",
       status: "queued",
       sent_at: null,

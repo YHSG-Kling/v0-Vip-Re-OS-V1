@@ -229,6 +229,11 @@ stubModule("@/lib/ai", `export * from ${JSON.stringify(pathToFileURL(join(ROOT, 
 stubModule("@/lib/kernel/notification-engine", `export * from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/kernel/notification-engine.ts")).href)}; export async function processKernelEvent() { globalThis.__R19.event++; return { ok: true } }`)
 stubModule("next/cache", "export const revalidatePath = () => {}; export const revalidateTag = () => {}; export const unstable_cache = (f) => f; export const unstable_noStore = () => {}")
 stubModule("next/headers", "export const cookies = async () => ({ get: () => undefined, getAll: () => [], has: () => false, set: () => {}, delete: () => {} }); export const headers = async () => new Headers()")
+// THE INVITATION SENDER (wave 159, integrator): since lane 159X2 (X2-06) sendOpenHouseInvites marks a row sent — and succeeds —
+// only when the ONE invitation sender returns a provider message id. That sender's own gates (consent, suppression, the CAN-SPAM
+// footer) are driven in test:wave159-x2; HERE only the provider leg is simulated and counted, so this driver still measures what it
+// exists for: one visible receipt per call. A REAL send refused by its gates settles the receipt failed — see X2's guard.
+stubModule("@/lib/communications/send-invitation", `export * from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/communications/send-invitation.ts")).href)}; export async function sendOpenHouseInvitation(p) { const s = globalThis.__R19; s.invites = (s.invites ?? 0) + 1; return { success: true, email: { delivered: true, messageId: "SIMULATED-INV-" + String(p?.contactId ?? "").slice(-4) } } }`)
 
 const B = "b1550000-0000-4000-8000-0000000000f9"
 const B2 = "b2550000-0000-4000-8000-0000000000f9" // another tenant, for the negatives

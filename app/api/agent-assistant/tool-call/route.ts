@@ -3518,7 +3518,16 @@ async function preflightSubjectReach(
     else if (doc.transaction_id) {
       const { loadDealWorkAccess } = await import("@/lib/auth/deal-work-ownership")
       const deal = await loadDealWorkAccess(supabase as never, { userId: session.user_id, brokerageId: session.brokerage_id, userType, transactionId: doc.transaction_id })
-      r = deal.ok && deal.access.capabilities.read ? { ok: true } : { ok: false, error: deal.ok ? "That document belongs to a deal you don't work on." : "I couldn't verify you work on that document's deal, so I won't continue." }
+      // WAVE 159 (integrator, closing lane 159X2's OPEN item): the deal branch asks the SAME act as every other branch. A READ tool
+      // needs the deal's `read`; a WRITE tool needs `assist` (tasks, documents, follow-ups — lib/auth/deal-work-ownership.ts), so a
+      // compliance officer's review reach, which reads every deal, cannot fill a deal document's field through the assistant.
+      const dealCapOk = deal.ok && (act === "review" ? deal.access.capabilities.read : deal.access.capabilities.assist)
+      r = dealCapOk ? { ok: true } : {
+        ok: false,
+        error: !deal.ok ? "I couldn't verify you work on that document's deal, so I won't continue."
+          : deal.access.capabilities.read ? "You can review that document's deal, but this tool changes it — that's for the people working the deal."
+          : "That document belongs to a deal you don't work on.",
+      }
       // OC-5 (wave 159 resume, lane 159A3): a coordinator / human ISA works only a deal EXPLICITLY assigned to it. The deal gate
       // still lets a bare `tc` seat assist every deal of the tenant (its `assisting_tc` role — lane 159A2's gate, CROSS-LANE);
       // this door narrows on top of it with the gate's own explicit-assignment fact (`assignedTc`). An ISA has no deal assignment.

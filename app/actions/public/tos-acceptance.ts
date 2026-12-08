@@ -346,7 +346,7 @@ export async function listTosAcceptancesAction(limit = 200, view: "platform" | "
       const { data: roster, error: rosterErr } = await svc.from("users").select("email, user_type").eq("brokerage_id", brokerageId).limit(1001)
       if (rosterErr) return { ok: false, error: "Your brokerage's people could not be read, so nothing is shown. Please try again." }
       if ((roster ?? []).length > 1000) return { ok: false, error: "Your brokerage has more people than this list can show at once." }
-      const staffRows = ((roster ?? []) as Array<{ email?: string | null; user_type?: string | null }>).filter((r) => typeof r.user_type === "string" && r.user_type !== "" && !EXTERNAL_SEAT_USER_TYPES.has(r.user_type))
+      const staffRows = ((roster ?? []) as Array<{ email?: string | null; user_type?: string | null }>).filter((r) => (r.user_type ? !EXTERNAL_SEAT_USER_TYPES.has(r.user_type) : false))
       emails = [...new Set(staffRows.map((r) => String(r.email ?? "").trim().toLowerCase()).filter(Boolean))]
     }
   }

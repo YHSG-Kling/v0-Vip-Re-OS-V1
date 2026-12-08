@@ -774,9 +774,11 @@ async function main() {
         { id: SB, brokerage_id: B1, agent_id: null, user_id: UB, conversation_id: "conv-b", tool_call_count: 0, ended_at: null, started_at: new Date().toISOString() },
       ],
       // Wave 159 (159A3): the boundary now asks SUBJECT REACH (assertOverseesAgentWork) — so the world carries real owners:
-      // C1 is agent A's own contact, and the second session is a seat that oversees it (the tenant's compliance officer,
-      // staff lane, no agents row) — the hold semantics below are unchanged.
-      users: [{ id: UA, user_type: "agent", brokerage_id: B1 }, { id: UB, user_type: "compliance_officer", brokerage_id: B1 }],
+      // C1 is agent A's own contact, and the second session is a seat that oversees it WITH WRITE REACH (the tenant's broker,
+      // staff lane, no agents row) — the hold semantics below are unchanged. It was the compliance officer until lane 159X2
+      // (X2-12) made a WRITE tool ask act "deal" at subject reach: the officer's review reach is now refused there, before any
+      // hold (proved in test:wave159-x2 X2-12b), so it can no longer stand in for "another session that reaches the contact".
+      users: [{ id: UA, user_type: "agent", brokerage_id: B1 }, { id: UB, user_type: "broker", brokerage_id: B1 }],
       agents: [{ id: "ag-a", user_id: UA, brokerage_id: B1, team_id: null }],
       contacts: [{ id: C1, brokerage_id: B1, agent_id: "ag-a" }, { id: C2, brokerage_id: B2 }],
       agent_assistant_tool_calls: [], agent_action_ledger: [], self_heal_events: [], tenant_policy_versions: [],

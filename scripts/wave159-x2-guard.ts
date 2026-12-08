@@ -25,6 +25,7 @@
  */
 import { registerHooks } from "node:module"
 import { readFileSync, existsSync, statSync } from "node:fs"
+import { SCHEMA_SNAPSHOT } from "./schema-snapshot"
 import { pathToFileURL } from "node:url"
 import { join } from "node:path"
 import { stripComments } from "./strip-comments"
@@ -149,7 +150,7 @@ const AGA_L1 = id("c", 1), AGA_L2 = id("c", 2), AGA1 = id("c", 3), AGA2 = id("c"
 const C_A1 = id("e", 1), C_A2 = id("e", 2), C_A3 = id("e", 3), C_B1 = id("e", 4), C_SELF = id("e", 5)
 const LS_A1 = id("8", 1), LS_A2 = id("8", 2), LS_B1 = id("8", 3)
 const Q_A1 = id("7", 1), Q_A2 = id("7", 2)
-const DL_A1 = id("5", 1), DL_A2 = id("5", 2)
+const DL_A1 = id("5", 1), DL_A2 = id("5", 2), DL_DOC = id("5", 21), DOC_DL = id("5", 22), DOC_CL = id("5", 23)
 const SH_A1 = id("6", 1), SH_A2 = id("6", 2), TR_A1 = id("6", 3), TR_A2 = id("6", 4), OH_A1 = id("6", 5)
 const VEN1 = id("d", 1), ERN1 = id("d", 2), INV_DRAFT = id("d", 3), INV_SUB = id("d", 4), INV_DISPUTED = id("d", 5)
 const SS_CO = id("f", 1), SS_A1 = id("f", 2)
@@ -213,6 +214,13 @@ function seed(): Record<string, Row[]> {
       { id: DL_C3, brokerage_id: BA, agent_id: AGA2, status: "funded", close_date: TODAY },
       { id: DL_CB, brokerage_id: BB, agent_id: AGB1, status: "closed", close_date: TODAY },
       { id: DL_OLD, brokerage_id: BA, agent_id: AGA1, status: "closed", close_date: "2025-01-15" },
+      // X2-12e: a LIVE deal of agent 1 whose packet is attached to the deal only (no contact, no listing).
+      { id: DL_DOC, brokerage_id: BA, agent_id: AGA1, buyer_agent_id: null, seller_agent_id: null, coordinator_id: null, status: "under_contract", stage: null },
+    ],
+    documents: [
+      { id: DOC_DL, brokerage_id: BA, contact_id: null, listing_id: null, transaction_id: DL_DOC, document_type: "offer", status: "draft", state_code: "TX", content: { fields: {} }, metadata: {} },
+      // …and a packet attached only to agent 1's CLOSED deal (DL_C1): every seat on it reads it; nobody works it any more.
+      { id: DOC_CL, brokerage_id: BA, contact_id: null, listing_id: null, transaction_id: DL_C1, document_type: "offer", status: "draft", state_code: "TX", content: { fields: {} }, metadata: {} },
     ],
     agent_commissions: [{ id: id("5", 19), brokerage_id: BA, agent_id: AGA1, transaction_id: DL_C1, gross_commission: 9000, close_date: TODAY, status: "pending" }],
     compliance_flags: [],
@@ -442,6 +450,13 @@ async function main(): Promise<void> {
       inv.r?.notSent === 1 && self.status === "queued" && self.sent_at == null && !self.message_id, { r: inv.r, self })
     check("X2-06g POSITIVE — each staged invitation goes through THE invitation sender (2 calls); the one it delivered reads 'sent' with its message id; sent = 1; the event moves to marketing",
       inv.r?.success === true && inv.r.sent === 1 && inv.c.invite === 2 && a1.status === "sent" && !!a1.sent_at && String(a1.message_id ?? "").startsWith("SIMULATED-INV") && (T("open_house_events")[0] ?? {}).status === "marketing", { r: inv.r, a1, invite: inv.c.invite })
+    // X2-06i (integrator, 2026-12-08): every column the door writes EXISTS on the live table. The row carried `agent_id`, which
+    // public.open_house_invitations does not have (catalog read 2026-12-08; scripts/schema-snapshot.ts), so PostgREST refused the
+    // whole upsert (PGRST204) — this in-memory client accepts any column, so nothing here had noticed.
+    const liveCols = new Set(SCHEMA_SNAPSHOT.open_house_invitations ?? [])
+    const absentCols = (rs: Row[]): string[] => [...new Set(rs.flatMap((r) => Object.keys(r)))].filter((k) => !liveCols.has(k))
+    check("X2-06i every column the invitation rows carry is a live column of open_house_invitations (red at base: agent_id)", liveCols.size > 0 && rows.length > 0 && absentCols(rows).length === 0, absentCols(rows))
+    check("X2-06i POSITIVE CONTROL — the finder names a column the table does not have", absentCols([{ event_id: "e", agent_id: "a" }]).join(",") === "agent_id")
     fresh()
     G.__X2.invite[C_A1] = { success: false, error: "SIMULATED: suppressed" }; G.__X2.invite[C_SELF] = { success: false, error: "SIMULATED: suppressed" }
     const none = await as(AG1, () => invite!(OH_A1), { keepWorld: true })
@@ -568,6 +583,28 @@ async function main(): Promise<void> {
     const actFromTool = (s: string): boolean => { const i = s.indexOf("async function preflightSubjectReach"); return i >= 0 && /riskClassForTool\(toolName\)\s*===\s*"READ"\s*\?\s*"review"\s*:\s*"deal"/.test(s.slice(i, i + 4000)) }
     check("X2-12d the preflight's act comes from the tool's own risk class (comment-stripped; red at base)", actFromTool(rc))
     check("X2-12d POSITIVE CONTROL — the finder needs the derivation inside the preflight", !actFromTool(`async function preflightSubjectReach(){ const act = "review" }`) && actFromTool(`async function preflightSubjectReach(){ const act = riskClassForTool(toolName) === "READ" ? "review" : "deal" }`))
+
+    // X2-12e — the DOCUMENT → DEAL branch (a packet attached to a deal only) asks the same act: review → `read`, write → `assist`.
+    // The seats that reach this branch holding `read` without `assist` are the people on a CLOSED deal (the deal desk's own rule:
+    // assist is for a live deal) — the compliance officer's review reach is stopped earlier by the persona gate for this tool.
+    const fieldsOf = (docId: string): unknown => JSON.stringify((T("documents").find((d) => d.id === docId) as Row | undefined)?.content ?? null)
+    const closedBefore = fieldsOf(DOC_CL)
+    const agClosedFill = await call("conv-a1", "fill_form_field", { document_id: DOC_CL, field_name: "earnest_money", value: "5000" })
+    const agClosedFillDenied = denied()
+    check("X2-12e NEGATIVE (red at base) — agent 1 filling a field on a packet attached ONLY to their CLOSED deal is denied AT SUBJECT REACH in words (they read the deal; nobody works a closed deal), the denial audited, the packet untouched",
+      !!agClosedFillDenied && /review that document's deal/.test(JSON.stringify(agClosedFillDenied?.tool_output ?? agClosedFill.r?.body ?? "")) && fieldsOf(DOC_CL) === closedBefore, { agClosedFill: agClosedFill.r?.body })
+    const coFill = await call("conv-co-a", "fill_form_field", { document_id: DOC_DL, field_name: "earnest_money", value: "5000" })
+    check("X2-12e NEGATIVE — the compliance officer's assistant filling the live deal's packet is refused (by the persona gate first), the packet untouched",
+      !!coFill.r?.body?.result?.error || !!coFill.r?.body?.error, { coFill: coFill.r?.body })
+    const coFormRead = await call("conv-co-a", "read_form_status", { document_id: DOC_DL })
+    const coFormReadDenied = denied()
+    const agFill = await call("conv-a1", "fill_form_field", { document_id: DOC_DL, field_name: "earnest_money", value: "5000" })
+    const agFillDenied = denied()
+    check("X2-12e POSITIVE — the compliance officer's READ tool on the live deal's packet passes subject reach; agent 1, who leads the LIVE deal, is not denied at subject reach when filling it",
+      !coFormReadDenied && !agFillDenied, { coFormRead: coFormRead.r?.body, agFill: agFill.r?.body })
+    const docBranchActAware = (s: string): boolean => { const i = s.indexOf("for (const id of documentIds)"); return i >= 0 && /act === "review" \? deal\.access\.capabilities\.read : deal\.access\.capabilities\.assist/.test(s.slice(i, i + 2500)) }
+    check("X2-12f the document → deal branch picks the capability from the act (comment-stripped)", docBranchActAware(rc))
+    check("X2-12f POSITIVE CONTROL — the finder fails on the read-only form", !docBranchActAware(`for (const id of documentIds) { r = deal.ok && deal.access.capabilities.read ? { ok: true } : no }`))
   }
 
   // ═══ X2-13 — the brokerage GCI total says what is not in it ═══════════════════════════════════════════════════════════════
