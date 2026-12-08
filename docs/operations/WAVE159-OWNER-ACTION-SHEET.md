@@ -34,11 +34,11 @@ public release. A complete green branch may still be NOT READY for public subscr
 <!-- release-states:start -->
 | State | Status | Date | Origin | Reader | Evidence |
 |---|---|---|---|---|---|
-| CODE GREEN | NOT MET | 2026-12-07 | — | integrator | pending: no Wave 159 commit is certified. The last certified commit, 250763069d73a6168cb02d70d3b57bfaa5e7a207, is the PRE-Wave-159 tree (its row in WAVE158-OWNER-ACTION-SHEET.md reads superseded). The integrator alone writes this row MET, in a sheet-only commit, after the full chain ends with its green exit line and CI finishes green, both halves and the build, on the exact pushed Wave 159 commit. |
+| CODE GREEN | MET | 2026-12-08 | ci | integrator | head 1047a8b54470baa919393eaf16a1a9ac02f99f10: guards run 48069110951 green, both halves; build run 48069110812 green; chain log final line GUARD_EXIT=0 |
 | SECURITY READBACK GREEN | NOT MET | 2026-12-07 | live_read | lane 159B (postgres, read-only SELECTs) | read 2026-12-07 17:54–17:59 UTC on hrvaqgvukzxfskkcrwbt (LR45–LR54): the five private document buckets have 19 bucket-wide PERMISSIVE policies and 0 RESTRICTIVE; listing-media has 4 PERMISSIVE and 0 RESTRICTIVE; §R.6 not applied (all 10 fingerprints equal 2026-12-04); m1347 and m1348 not applied; 4 portal seed seats unlinked; 0 policies name an office; anon holds TRUNCATE on 809 of 813 public tables; the two-tenant live checks NOT RUN. Open: R-1 … R-8 of WAVE159-OWNER-SQL-PACKETS.md. |
 | LEGAL/LICENSING READY | NOT MET | — | — | — | no counsel sign-off of any exact versioned document and no provider licence or contract recorded (steps 9 and 10) |
 | PREVIEW LIVE VERIFIED | NOT MET | — | — | — | no deployment exists; the owner-approved manual E2E has not run (steps 13 and 14) |
-| PUBLIC RELEASE AUTHORIZED | NOT MET | — | — | — | the owner has not said go; the other four states are NOT MET and blockers are open |
+| PUBLIC RELEASE AUTHORIZED | NOT MET | — | — | — | the owner has not said go; three of the other four states are NOT MET and blockers are open |
 <!-- release-states:end -->
 
 ### How CODE GREEN is written MET, and what may change after it
@@ -55,6 +55,33 @@ public release. A complete green branch may still be NOT READY for public subscr
   OWNER-SQL status line or a migration header, so commit those BEFORE the commit you certify.
 - **A shallow checkout refuses.** When a checkout does not hold the certified commit, the row reads NOT MET (unknown means
   refused). CI's chain halves check out full history for this reason (CLAUDE.md §8).
+
+### What was run on the certified commit
+
+The final report (`WAVE159-FINAL-REPORT.md`, section 3) could not quote these, because it is part of the commit they judge.
+The integrator records them here on 2026-12-08. Everything below is SIMULATED proof (guards in memory, counted provider
+stubs), except the CI runs, which are GitHub's own. CODE GREEN says the code and its guards are green. It does not say the live
+database is safe, the legal text is approved, a preview works, or that release is authorized. Those are the four rows below it,
+and none of them is MET.
+
+- **Certified commit:** `1047a8b54470baa919393eaf16a1a9ac02f99f10`. It carries the final report.
+- **It is the third head pushed for this wave.** The first, `61359bc92`, ended the full chain at `GUARD_EXIT=0` and was green
+  in CI. The pull request's automated review then found two real defects in it: a Design Studio save that lost edits under a
+  race, and a private video player that admitted reviewers by user type instead of by the reach rule. The second, `c446f4ca9`,
+  fixed both, ended the chain at `GUARD_EXIT=0` and was green in CI (guards runs 48023568095 and 48023582072, build run
+  48023582067). The review of that head found a third defect of the same family as the first: an export receipt, a named
+  version, an approval request, and the Command Center's approve and reject each wrote back the design they had read, so an
+  autosave that landed meanwhile was undone. `1047a8b5` fixes it with one write lock on a design row (final report, section 3,
+  items 1 to 3). Each fix has a check that is red at the old code.
+- **The full chain**, alone on a clean tree: `NODE_OPTIONS="--max-old-space-size=14336" npm run guard`, 2026-12-08 11:50:44 to
+  13:20:08 UTC, 1,106 script headers (the chain and its 1,105 steps), final line `GUARD_EXIT=0`, and the tree was still
+  clean afterwards. Its first step is the type-check, both programs. Two earlier runs on the same commit were killed by worker
+  restarts at steps 72 and 91. They printed no exit line, and neither one is evidence.
+- **CI on that exact commit**, both green: guards run 48069096520 (push) and 48069110951 (pull request), each with both halves
+  and the verdict job green; build run 48069110812 (both halves green; the full build is skipped by design). The automated
+  review of this head raised no new finding.
+- **What CODE GREEN does not cover:** the six FAIL rows, the PARTIAL rows and the OWNER-HELD rows of the acceptance ledger
+  stay as they are. Every Wave 159 database packet is NOT APPLIED. The application was never started here.
 
 ## Step 1 — the five private document buckets (readback R-1; OWNER-SQL §F, then §G, in the order of §N.1)
 
@@ -553,7 +580,7 @@ decision or action; the step says how, with its read-back. Engineering rows (EN-
 
 | Gate | Release state | Steps | State today |
 |---|---|---|---|
-| G159-R1 | CODE GREEN | the integrator's certification (table above) | NOT MET — no Wave 159 commit certified |
+| G159-R1 | CODE GREEN | the integrator's certification (table above) | MET 2026-12-08 — head `1047a8b5`; guards runs 48069096520 (push) and 48069110951 (pull request) green, both halves; build run 48069110812 green; the full chain ended `GUARD_EXIT=0` |
 | G159-R2 | SECURITY READBACK GREEN | 1, 2, 3, 4, 6, 7, 14 (two-tenant checks) | NOT MET — read 2026-12-07 by lane 159B |
 | G159-R3 | LEGAL/LICENSING READY | 9, 10 | NOT MET — no counsel sign-off, no licence |
 | G159-R4 | PREVIEW LIVE VERIFIED | 8, 12, 13, 14 | NOT MET — no deployment |
