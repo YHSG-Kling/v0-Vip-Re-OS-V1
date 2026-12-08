@@ -429,14 +429,21 @@ async function commitDesignSave(actor: DesignActor, input: { id: string; doc: un
   const opens = evidence === "edit_session" && (!es || es.by !== actor.userId || !(Date.parse(now) - lastAt <= EDIT_SESSION_GAP_MS))
   const session = opens ? { by: actor.userId, opened_at: now, opened_revision: revision, last_at: now, saves: 1 } : es && evidence === "edit_session" ? { ...es, last_at: now, saves: Number(es.saves ?? 0) + 1 } : es
   const metadata = { ...(o.row.metadata ?? {}), design: { ...d, doc, revision, saved_at: now, saved_by: actor.userId, digest: designDigest(doc), edit_session: session } }
+  // THE REVISION CHECK IS PART OF THE WRITE (integrator, 2026-12-08 — the PR review's finding). The check above compares the
+  // revision this call READ; two saves that both started from revision N (two tabs, an autosave racing an explicit save) both
+  // pass it, both wrote N+1 and both reported success, and the later one silently replaced the other's edit. The UPDATE now
+  // matches only while the stored revision is still the one read, so exactly one of two racing saves lands and the other
+  // writes nothing and is told so as a conflict. A design with no stored revision is matched by `is null`, never by "0".
   const write = async (): Promise<{ ok: true; revision: number; warnings: string[]; doc: DesignDocument } | Fail> => {
-    const { data, error } = await deps.client.from("marketing_assets").update({
+    const update = deps.client.from("marketing_assets").update({
       asset_name: doc.title, asset_type: designAssetType(doc.artifactType), preview_text: designWords(doc).slice(0, 4000), listing_id: doc.bindings?.listingId ?? null,
       variants: { ...(o.row.variants ?? {}), design: { revision, digest: designDigest(doc) } },
       rights: { source: "render", attribution: "Design Studio (first-party)", images: stamped.images }, metadata, updated_at: now,
-    }).eq("id", input.id).eq("brokerage_id", actor.brokerageId).select("id")
+    }).eq("id", input.id).eq("brokerage_id", actor.brokerageId)
+    const storedRevision = d.revision === undefined || d.revision === null ? null : String(d.revision)
+    const { data, error } = await (storedRevision === null ? update.is("metadata->design->>revision", null) : update.eq("metadata->design->>revision", storedRevision)).select("id")
     if (error) return { ok: false, error: `The design was not saved (${error.message}).` }
-    if ((data ?? []).length !== 1) return { ok: false, error: "The save matched no design in your workspace — nothing was saved." }
+    if ((data ?? []).length !== 1) return { ok: false, conflict: true, error: `This design changed while you were saving (another save reached revision ${revision} first), or it is no longer in your workspace. Reload it before saving — nothing was overwritten.` }
     return { ok: true, revision, warnings: v.warnings, doc }
   }
   if (!opens) return write()

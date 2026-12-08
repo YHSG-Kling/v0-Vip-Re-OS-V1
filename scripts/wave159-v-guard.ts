@@ -214,9 +214,33 @@ async function main() {
     const decide = (grant: any, viewer: any) => PV.decideVideoPlayerAccess?.({ grant, row, viewer })
     check("PLAYER-POS · a valid grant opens the page for the person holding the link", decide(valid, null)?.allow === true && valid.state === "valid", valid)
     check("PLAYER-NEG · DENIED: the same grant after its expiry — the recipient is told the link expired", expired.state === "expired" && decide(expired, null)?.allow === false && /expired/.test(decide(expired, null)?.message ?? ""), expired)
-    check("PLAYER-POS · …but the video's own agent, signed in to that tenant, still reviews it (as reviewer)", decide(expired, { userId: AGENT_U, brokerageId: BRK, mayReviewTenant: false })?.as === "reviewer")
-    check("PLAYER-POS · …and so does a tenant reviewer (admin seat) of that tenant", decide(expired, { userId: OTHER_U, brokerageId: BRK, mayReviewTenant: true })?.allow === true)
-    check("PLAYER-NEG · DENIED: an admin of ANOTHER tenant gets nothing from an expired link", decide(expired, { userId: OTHER_U, brokerageId: BRK2, mayReviewTenant: true })?.allow === false)
+    check("PLAYER-POS · …but the video's own agent, signed in to that tenant, still reviews it (as reviewer)", decide(expired, { userId: AGENT_U, brokerageId: BRK, overseesAgent: false })?.as === "reviewer")
+    check("PLAYER-POS · …and so does a seat the reach rule admits over the video's agent, in that tenant", decide(expired, { userId: OTHER_U, brokerageId: BRK, overseesAgent: true })?.allow === true)
+    check("PLAYER-NEG · DENIED: a seat of that tenant the reach rule does NOT admit over the agent (another team's lead, another office's broker) gets nothing from an expired link", decide(expired, { userId: OTHER_U, brokerageId: BRK, overseesAgent: false })?.allow === false)
+    check("PLAYER-NEG · DENIED: an admin of ANOTHER tenant gets nothing from an expired link", decide(expired, { userId: OTHER_U, brokerageId: BRK2, overseesAgent: true })?.allow === false)
+    // WHO counts as overseeing the agent (the PR review's finding on 61359bc92, 2026-12-08): the reach rule, asked about THIS
+    // video's agent from the SESSION seat — never the user-type roster. The rule's own team / office / owner answers are driven
+    // in test:wave159-a0; here: the player asks it, with the right owner and seat, and fails closed on everything it cannot use.
+    {
+      const asked: any[] = []
+      const rule = (answer: { ok: boolean } | "throw") => async (_s: unknown, v: any, owner: string | null, what: string) => { asked.push({ v, owner, what }); if (answer === "throw") throw new Error("reach read failed"); return answer }
+      const lead = { userId: OTHER_U, brokerageId: BRK, userType: "team_lead" }
+      const vrow = { brokerageId: BRK, agentUserId: AGENT_U }
+      const admitted = await PV.playerViewerOversees?.({} as never, lead, vrow, rule({ ok: true }))
+      const call = asked[0] ?? {}
+      check("PLAYER-REACH · POSITIVE the player asks the ONE reach rule about THIS video's agent (its users.id), with the viewer's session seat, and a yes admits",
+        admitted === true && call.owner === AGENT_U && call.v?.userId === OTHER_U && call.v?.brokerageId === BRK && call.v?.userType === "team_lead" && call.what === "video", call)
+      check("PLAYER-REACH · NEGATIVE (red at the previous code: any seat on the admin roster was a reviewer) a refusal from the rule — another team's lead, another office's broker — is not a reviewer",
+        (await PV.playerViewerOversees?.({} as never, lead, vrow, rule({ ok: false }))) === false)
+      const before = asked.length
+      check("PLAYER-REACH · NEGATIVE a seat of ANOTHER tenant is refused before the rule is asked; so is a seat with no tenant",
+        (await PV.playerViewerOversees?.({} as never, { ...lead, brokerageId: BRK2 }, vrow, rule({ ok: true }))) === false && (await PV.playerViewerOversees?.({} as never, { ...lead, brokerageId: null }, vrow, rule({ ok: true }))) === false && asked.length === before)
+      check("PLAYER-REACH · FAIL CLOSED a reach that cannot be read (the rule throws) is not a reviewer",
+        (await PV.playerViewerOversees?.({} as never, lead, vrow, rule("throw"))) === false)
+      const pageCode = code("app/v/[slug]/page.tsx")
+      check("PLAYER-REACH · the /v/watch viewer is judged by playerViewerOversees over the rendition's agent, and the page no longer admits by TENANT_ADMIN_USER_TYPES",
+        /playerViewerOversees\(/.test(pageCode) && !/TENANT_ADMIN_USER_TYPES/.test(pageCode) && /playerViewer\(playable \?/.test(pageCode))
+    }
     const forged = sealer ? sealer.seal(JSON.stringify({ k: "doc-share-v1", r: "docref://personal-videos/x.mp4", p: "personal_video", b: BRK, i: "row-1", c: CONTACT, e: 9e9 })) : ""
     check("PLAYER-NEG · DENIED: a DOCUMENT share grant is not a player grant; plain JSON is not sealed", open(forged, now)?.state === "invalid" && open(JSON.stringify({ k: "video-player-v1", s: "p", i: "row-1", b: BRK, c: null, e: 9e9 }), now)?.state === "invalid")
     check("PLAYER-NEG · DENIED: a valid grant whose row is now in another tenant (or gone) opens nothing", decide(valid, null)?.allow === true && PV.decideVideoPlayerAccess?.({ grant: valid, row: { ...row, brokerageId: BRK2 }, viewer: null })?.allow === false && PV.decideVideoPlayerAccess?.({ grant: valid, row: null, viewer: null })?.allow === false)

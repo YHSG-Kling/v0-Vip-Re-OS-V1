@@ -50,11 +50,18 @@ export interface MemOptions {
 
 type Filter = (row: Row) => boolean
 
-/** A column value, honouring PostgREST's JSON text path `col->>key` (lane 87F; plain columns unchanged). */
+/** A column value, honouring PostgREST's JSON text path `col->>key` (lane 87F; plain columns unchanged), and a NESTED one,
+ *  `col->a->b->>key` (wave 159 integrator: the Design Studio save is conditional on `metadata->design->>revision`), walked
+ *  object by object exactly as PostgREST's `->` does; a missing step reads as absent, never as a match. */
 function val(row: Row, col: string): any {
   const i = col.indexOf("->>")
   if (i < 0) return row[col]
-  const obj = row[col.slice(0, i)]
+  const [column, ...steps] = col.slice(0, i).split("->")
+  let obj: unknown = row[column]
+  for (const step of steps) {
+    if (!obj || typeof obj !== "object") return undefined
+    obj = (obj as Row)[step]
+  }
   if (!obj || typeof obj !== "object") return undefined
   const v = (obj as Row)[col.slice(i + 3)]
   return v === undefined || v === null ? v : typeof v === "string" ? v : String(v)

@@ -534,22 +534,48 @@ export async function videoForChannels(
 }
 
 /**
+ * WHO REVIEWS A PRIVATE VIDEO PAST ITS LINK'S EXPIRY (integrator, 2026-12-08 — the PR review's finding on the private player).
+ * The player admitted any seat on the tenant admin roster by its USER TYPE, so a team lead, or a broker pinned to one office,
+ * holding an expired link kept watching another team's or another office's personal video. Reach is the owner's rule
+ * (OC-1 to OC-4): the owner sees the tenant, an office broker their office, a team lead their team, the compliance officer
+ * reviews tenant-wide, an agent their own work. This asks THAT rule — assertOverseesAgentWork, the one reach rule every
+ * agent-work door asks — about THIS video's agent, from the viewer's SESSION seat. Fails closed: another tenant, no seat, a
+ * refusal, or a reach that cannot be read all answer false. `oversees` is injectable for the guard only.
+ */
+export async function playerViewerOversees(
+  svc: Svc,
+  viewer: { userId: string; brokerageId: string | null; userType: string | null },
+  row: { brokerageId: string; agentUserId: string | null },
+  oversees?: (svc: Svc, viewer: { userId: string; brokerageId: string; userType: string | null }, owner: string | null, what: string) => Promise<{ ok: boolean }>,
+): Promise<boolean> {
+  if (!viewer.userId || !viewer.brokerageId || viewer.brokerageId !== row.brokerageId) return false
+  const ask = oversees ?? (async (s, v, owner, what) => (await import("@/lib/auth/agent-work-oversight")).assertOverseesAgentWork(s as never, v, owner, what))
+  try {
+    const r = await ask(svc, { userId: viewer.userId, brokerageId: viewer.brokerageId, userType: viewer.userType }, row.agentUserId, "video")
+    return r.ok === true
+  } catch {
+    return false
+  }
+}
+
+/**
  * PURE. May this viewer watch through this player grant? A valid grant opens it for anyone holding the link — that IS the
  * capability the e-mail or text carried. An EXPIRED grant closes it for a recipient but not for review: a signed-in seat of
- * the video's OWN tenant who is its agent or one of the tenant's reviewers keeps watching. Fails closed on everything else
- * (forged grant, a row that is gone or now in another tenant, a contact that no longer matches).
+ * the video's OWN tenant who is its agent, or whom the reach rule admits over its agent (`overseesAgent`, from
+ * playerViewerOversees above — never a user type), keeps watching. Fails closed on everything else (forged grant, a row that
+ * is gone or now in another tenant, a contact that no longer matches).
  */
 export function decideVideoPlayerAccess(i: {
   grant: { state: "valid" | "expired"; claim: { brokerageId: string; contactId: string | null } } | { state: "invalid" }
   row: { brokerageId: string; contactId: string | null; agentUserId: string | null } | null
-  viewer: { userId: string; brokerageId: string | null; mayReviewTenant: boolean } | null
+  viewer: { userId: string; brokerageId: string | null; overseesAgent: boolean } | null
 }): { allow: true; as: "recipient" | "reviewer" } | { allow: false; message: string } {
   if (i.grant.state === "invalid") return { allow: false, message: "This video link isn't valid. Please ask the sender for a new one." }
   const row = i.row
   if (!row || row.brokerageId !== i.grant.claim.brokerageId || (i.grant.claim.contactId && row.contactId !== i.grant.claim.contactId)) {
     return { allow: false, message: "This video is no longer available." }
   }
-  const reviewer = !!i.viewer && i.viewer.brokerageId === row.brokerageId && (i.viewer.mayReviewTenant || (!!row.agentUserId && row.agentUserId === i.viewer.userId))
+  const reviewer = !!i.viewer && i.viewer.brokerageId === row.brokerageId && (i.viewer.overseesAgent || (!!row.agentUserId && row.agentUserId === i.viewer.userId))
   if (i.grant.state === "valid") return { allow: true, as: reviewer ? "reviewer" : "recipient" }
   if (reviewer) return { allow: true, as: "reviewer" }
   return { allow: false, message: "This video link has expired. Please ask your agent to send you a new one." }

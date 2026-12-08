@@ -327,6 +327,41 @@ async function sectionNegatives() {
   check("NEGATIVE · another agent in the same tenant who does not oversee the owner cannot edit it", !s2.ok && /another agent/.test(s2.error) && JSON.stringify(rowOf(w.db, c.id)) === before, s2)
   const ok2 = await S.saveDesign(actor(UADMIN, BA, "broker"), { id: c.id, doc: base(), baseRevision: 1 }, w.deps())
   check("[control] a seat that oversees the owner's work CAN save it (the refusal above is the oversight rule, not a broken save)", ok2.ok === true, ok2)
+  // RACE (the PR review's finding on 61359bc92, 2026-12-08): another save lands BETWEEN this save's read and its write — two tabs,
+  // or an autosave racing an explicit save. Driven deterministically: the client lands the other save at the moment this save
+  // issues its UPDATE, so both saves read the same revision and both pass the read-time check.
+  {
+    const cur = Number(rowOf(w.db, c.id)?.metadata?.design?.revision ?? 0)
+    let interleaved = false
+    const racing = new Proxy(w.db as any, {
+      get(t, p) {
+        if (p !== "from") { const v = Reflect.get(t, p); return typeof v === "function" ? v.bind(t) : v }
+        return (table: string) => {
+          const q = t.from(table)
+          if (table !== "marketing_assets" || interleaved) return q
+          return new Proxy(q, {
+            get(qt, qp) {
+              if (qp !== "update") { const v = Reflect.get(qt, qp); return typeof v === "function" ? v.bind(qt) : v }
+              return (...args: unknown[]) => {
+                interleaved = true
+                const r = rowOf(w.db, c.id) as any
+                r.metadata = { ...r.metadata, design: { ...r.metadata.design, revision: cur + 1, saved_by: "the-other-tab" } }
+                return qt.update(...args)
+              }
+            },
+          })
+        }
+      },
+    })
+    const lost = await S.saveDesign(actor(UADMIN, BA, "broker"), { id: c.id, doc: base(), baseRevision: cur }, { ...w.deps(), client: racing })
+    const landed = rowOf(w.db, c.id) as any
+    check("RACE · NEGATIVE (red at the previous code: both saves reported revision N+1 and the later replaced the other's edit) a save whose revision moved between its read and its write is refused as a conflict and writes nothing",
+      interleaved && !lost.ok && lost.conflict === true && landed?.metadata?.design?.saved_by === "the-other-tab" && Number(landed?.metadata?.design?.revision) === cur + 1,
+      { interleaved, lost, savedBy: landed?.metadata?.design?.saved_by, revision: landed?.metadata?.design?.revision })
+    const reloaded = await S.saveDesign(actor(UADMIN, BA, "broker"), { id: c.id, doc: base(), baseRevision: cur + 1 }, w.deps())
+    check("RACE · POSITIVE CONTROL the same save, reloaded at the revision that landed, saves and moves the revision on by one (the refusal is the race, not a broken save)",
+      reloaded.ok === true && reloaded.revision === cur + 2, reloaded)
+  }
   const badId = await S.readDesign(A, "not-a-uuid", w.deps())
   check("NEGATIVE · a malformed design id is refused before any read", !badId.ok)
   // fair housing

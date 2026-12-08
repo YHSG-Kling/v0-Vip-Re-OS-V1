@@ -307,16 +307,20 @@ async function loadProjectPage(
 // a signed-in reviewer of the video's own tenant keeps watching. Never indexed, no structured data, nothing about a listing.
 const PLAYER_SLUG = "watch"
 
-async function playerViewer(): Promise<{ userId: string; brokerageId: string | null; mayReviewTenant: boolean } | null> {
+// The viewer, from the SESSION, and whether the one reach rule admits them over THIS video's agent (playerViewerOversees —
+// never a user type: a team lead reviews their team's videos, an office broker their office's, the owner the tenant's).
+async function playerViewer(row: { brokerageId: string; agentUserId: string | null } | null): Promise<{ userId: string; brokerageId: string | null; overseesAgent: boolean } | null> {
   try {
     const { createClient } = await import("@/lib/supabase/server")
     const { data: { user } } = await (await createClient()).auth.getUser()
     if (!user) return null
-    const { data, error } = await createServiceClient().from("users").select("brokerage_id, user_type").eq("id", user.id).maybeSingle()
+    const svc = createServiceClient()
+    const { data, error } = await svc.from("users").select("brokerage_id, user_type").eq("id", user.id).maybeSingle()
     if (error || !data) return null
-    const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
     const u = data as { brokerage_id: string | null; user_type: string | null }
-    return { userId: user.id, brokerageId: u.brokerage_id, mayReviewTenant: TENANT_ADMIN_USER_TYPES.has(u.user_type ?? "") }
+    const { playerViewerOversees } = await import("@/lib/video/playable-video")
+    const overseesAgent = row ? await playerViewerOversees(svc, { userId: user.id, brokerageId: u.brokerage_id, userType: u.user_type }, row) : false
+    return { userId: user.id, brokerageId: u.brokerage_id, overseesAgent }
   } catch { return null }
 }
 
@@ -336,7 +340,7 @@ async function PrivatePlayerPage({ grant }: { grant: string }) {
   const access = decideVideoPlayerAccess({
     grant: opened,
     row: playable ? { brokerageId: playable.brokerageId, contactId: playable.contactId, agentUserId: playable.agentUserId } : null,
-    viewer: await playerViewer(),
+    viewer: await playerViewer(playable ? { brokerageId: playable.brokerageId, agentUserId: playable.agentUserId } : null),
   })
   const shell = (children: ReactNode) => (
     <main style={{ maxWidth: 880, margin: "0 auto", padding: "24px 16px", fontFamily: "system-ui, sans-serif" }}>{children}</main>
