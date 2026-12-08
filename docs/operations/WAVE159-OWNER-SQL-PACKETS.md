@@ -11,7 +11,7 @@
   - Packets 3–10: other lanes (A0, A4, T, L, D, S and A1).
   - Packets 11 and 12: lanes V and K2 wrote the files; lane 159B wrote their sections from the files and LR70 / LR71.
   - Packets 13–18 (m1373–m1377, m1379): lane 159B, from the independent review's live-reach findings (A, B, C, R2E-01, R2E-02) and lane 159A0's consent finding. Each section carries its column split, its census of session-client writers, and its read-backs.
-  - The sections headed `## Packet — m13NN` near the end: lane 159B2 (m1378, m1380–m1387). They carry no ordinal, so they are never renumbered.
+  - The sections headed `## Packet — m13NN` near the end: lane 159B2 (m1378, m1380–m1387); the m1388 section is lane 159W's (R2E-04). They carry no ordinal, so they are never renumbered.
   - Packet 19 (m1369): lane 159A4 wrote the file and its section. It was headed "Packet 11" when it landed; lane 159B renumbered it to 19 (file order) so every ordinal is unique.
   - Packets 20 and 21 (m1370, m1371): lane 159B, from the catalog sweep (LR89, LR90, LR92, LR93).
   - Lane 159B wrote the owner section for each of Packets 3–9 from that file's own header, plus the live reads LR55, LR56 and LR58–LR60 (2026-12-07). The section cites the file's statements by line rather than copying them, so there is one copy of every statement.
@@ -65,6 +65,7 @@ The guard fails on:
 | 19 | `supabase/migrations/m1369-a-stored-secret-is-not-readable-by-a-signed-in-browser.sql` (A4) | Revokes browser SELECT on the provider-secret columns of nine tables (see the section). | 0 (grants only) | See Packet 19. |
 | 20 | `supabase/migrations/m1370-a-lead-score-is-moved-only-by-staff-of-the-contacts-tenant.sql` | **P0.** `adjust_lead_score` is no longer callable signed out, and a signed-in caller must be tenant staff of the contact's tenant. `search_path` pinned. | 0 (LR89, LR92) | Low. The one caller (a staff seat's feedback analysis) is unchanged. |
 | 21 | `supabase/migrations/m1371-an-invitation-never-seats-someone-above-what-its-inviter-may-assign.sql` | **P0 role.** A team lead's invitation is only of a type a team lead may assign (the `inviteUser` bound) and names the team lead as inviter; nobody writes a `superadmin` invitation. | 0 (LR90, LR93: 0 invitations) | Low. Every writer is on the service client. |
+| 22 | `supabase/migrations/m1388-a-listings-private-terms-are-read-only-by-those-who-work-the-listing.sql` (159W, R2E-04) | **P1.** Part A: one reach rule for a listing's private terms (own agent, team lead, office broker, compliance, an ASSIGNED coordinator, platform), a reach-gated read door, a coordinator reads only its assigned listings (OC-5), listing agreements follow the same rule. Part B: revokes browser SELECT on `commission_rate`, `seller_walkaway_price`, `showing_instructions`. | 0 (LR-W1 to LR-W12, 2026-12-08: 3 listings, 0 agreements, 0 coordinators) | Part A low. **Part B is blocked by 55 session-client sites in 30 files** (the table in Packet m1388). Apply after m1349, m1375 and m1386. |
 
 **Apply order for Packets 13–18:** m1373, then m1374, m1376, m1377 and m1379 (any order; m1379's code precondition is met at e0d13fbab), then m1375 only after m1349 (Packet 3). The P0s first: m1373, m1374, m1376, m1379. **Packets 20 and 21** (m1370, m1371) depend on nothing and may run any time; both are P0.
 
@@ -1711,30 +1712,88 @@ loses writes.
 **Owner one-liner.** Anyone in the brokerage can replace an agent's cloned voice, and the system then speaks as that agent in that
 voice. This packet stops that. Until you run it, an agent's voice is only as safe as the screen.
 
-## Owner question — every agent reads every listing's private terms (lane 159B2, R2E-04; no packet drafted)
+## Packet — m1388: a listing's private terms are read only by those who work the listing (lane 159W, R2E-04, P1)
 
-LIVE READ 2026-12-07T21:25:32Z (`pg_policies` on `listings`, 15 policies; 3 rows in `listings`):
-- `agent_read_own_listings` (SELECT) is `user_type = 'agent' AND brokerage_id = <the caller's tenant>` — despite its name, every
-  agent reads EVERY listing of the tenant, `commission_rate`, `seller_walkaway_price` and `showing_instructions` included.
-- `broker_read_brokerage_listings`, `broker_update_brokerage_listings`, `broker_delete_brokerage_listings`: broker and
-  broker_owner read, change and delete every listing of the tenant, across offices (OC-2).
-- `tc_read_brokerage_listings`: a TC reads tenant-wide (OC-5 says assigned deals only). `compliance_read_brokerage_listings`:
-  tenant-wide read (OC-4 read-only — consistent). `team_leader_read_team_listings`: led team only (correct).
-- `agent_update_own_listings` / `agent_delete_own_listings` are truly own (`agent_id = the caller's agents.id`).
+File: `supabase/migrations/m1388-a-listings-private-terms-are-read-only-by-those-who-work-the-listing.sql` (lane 159W; R2E-04, P1). This section replaces the earlier "Owner question — every agent reads every listing's private terms" (lane 159B2, no packet drafted). The question is answered by the owner's own rulings, quoted in the file's header: OC-5 ("transaction coordinators and human isas have access to the contacts, listings and deals they are assigned to"), CLAUDE.md §5 (commission shown to the agent's own and the team lead's teams', never another agent's), OC-2 ("owners should be tenant wide and brokers should be per location") and OC-4 (compliance reviews tenant-wide).
 
-**What a fix would cost, and what it would break.**
-1. *A column-safe view.* Leave row reach as it is (agents of a tenant do need to see each other's listings for showings and
-   co-op), but stop selecting the three private columns from the table: a `listings_public` view without them, and REVOKE SELECT
-   on those three columns from `authenticated` (with the table SELECT replaced by a column list). Cost: every session-client
-   reader that selects `*` or those columns must move to the view or the service client — the listings table has many readers
-   (not counted here; a lane must census them first). Breaks: any screen that shows an agent their OWN walk-away price through a
-   session `select("*")` until it reads it on the service client after an ownership check.
-2. *A policy by assignment and office.* Agent reads own listings + listings marked shareable; broker by office; TC by assigned
-   deal. Cost: there is no office anchor on `listings` in the database (R-7: 0 policies name a location), so the office half needs
-   a column and a backfill first. Breaks: the agent-side "all brokerage listings" lists, buyer-side showing booking on a
-   colleague's listing, and the broker's cross-office view — each needs a ruling.
-Recommendation: rule first whether agents may see colleagues' listings at all (product), then option 1 for the three private
-columns (small, does not change who sees which listing). Nothing is drafted blind.
+**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor. No lane and no integrator applies it. **Two parts, each its own transaction.** Part A (the reach rule, the read door, two row policies) changes no column grant and breaks no reader; it can run alone. Part B (the column revoke that actually hides the three terms) must not run until the CODE PRECONDITION table below has no BREAKS row left. **Apply order:** m1349, m1375, m1386, then m1388 (Part A's step 0 refuses without m1375 and without m1386).
+
+**How it extends m1386 (one canonical path).** m1386 restricts contact and vendor seats on `listing_agreements` and the showing tables by `ALTER POLICY … is_tenant_staff_seat()`. It does not touch `public.listings` (the earlier brief said it did; it does not), and a staff seat, every agent, still reads every agreement. m1388 uses the same style (a policy predicate over a `SECURITY DEFINER` helper with a pinned `search_path`, as m1375 does), supersedes exactly one of m1386's eighteen policies (`listing_agreements_tenant_select`) and takes the office arm from m1375's `broker_office_reaches_contact()` rather than writing a second office resolver. m1386 is not edited: it stays a correct first step and runs first. The column mechanism is m1369's (a table-level REVOKE cannot be narrowed by a column REVOKE, so the table grant goes and every other column is granted back by name).
+
+**Why** (file header). LIVE READ 2026-12-08T01:05:44Z (`pg_policies` on `listings`, 15 policies; 3 rows): `agent_read_own_listings` is `user_type = 'agent' AND brokerage_id = <the caller's tenant>`, so every agent reads every listing row, `commission_rate`, `seller_walkaway_price` and `showing_instructions` included; `tc_read_brokerage_listings` reads the whole tenant (OC-5 says assigned only). LIVE READ 2026-12-08T01:05:57Z: `anon` and `authenticated` hold SELECT on all 73 columns at table level. LIVE READ 2026-12-08T01:09:36Z: 6 agent, 1 broker, 1 tc, 1 team_lead, 1 compliance_officer, 3 admin, 4 contact, 4 vendor, 2 system seats.
+
+**The rule.** Who may read a listing's private terms: (1) its own agent; (2) the team lead of its team or its agent's team; (3) a broker or broker_owner by office (m1375's rule); (4) a compliance officer, tenant-wide; (5) a coordinator only on a listing it is assigned (an active `transaction_coordinators` row, on a transaction of the listing, by `transactions.coordinator_id` or `transaction_assignments` — exactly `resolveAssignedWork`); (6) platform staff (`is_platform_admin()`). A human ISA has no listing assignment anywhere in the repo (`resolveAssignedWork` returns `listingIds: []` for the ISA seat), so it reads no listing's terms: fail closed. A contact or a vendor seat matches none. Everyone else in the tenant still reads the public facts. The rule lives in ONE function, `listing_private_terms_reachable(listing_id)`; `listing_private_terms(uuid[])` is the read door and the `listing_agreements` select policy asks the same function.
+
+**BEFORE readback** (file header). Expect, and STOP if any differs:
+```sql
+SELECT policyname, md5(policyname || cmd || coalesce(qual,'') || coalesce(with_check,'')) FROM pg_policies
+ WHERE schemaname = 'public' AND tablename = 'listings' AND policyname = 'tc_read_brokerage_listings';   -- 658e31ae2a93d58207314f1f203fc6a1
+SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public'
+   AND p.proname IN ('listing_private_terms','listing_private_terms_reachable','tc_assigned_to_listing');   -- 0
+SELECT has_column_privilege('authenticated','public.listings','commission_rate','SELECT');                  -- t
+SELECT count(*) FROM public.listing_agreements;                                                             -- 0
+```
+Also m1375 and m1386 applied (the file's step 0 checks both and refuses otherwise).
+
+**The change.** Part A: three `SECURITY DEFINER` functions (`tc_assigned_to_listing`, `listing_private_terms_reachable`, `listing_private_terms`), EXECUTE for `authenticated` and `service_role` only; `tc_read_brokerage_listings` gains the assigned-listing arm; `listing_agreements_tenant_select` becomes tenant AND (the listing's terms reachable OR the agreement's own agent OR the seller's own agreement). Part B: `REVOKE SELECT ON public.listings` from `anon` and `authenticated`, then `GRANT SELECT (<the 70 other columns>)`, the column list derived from the catalog at run time, never typed. The one list is `restricted constant text[]` in Part B.
+
+**AFTER readback.**
+- **Positive (Part A):** a test agent reads exactly its own listing through `listing_private_terms(ARRAY[<own listing>])`; a coordinator seat reads exactly 1 listing after a service write assigns it a transaction on one test listing.
+- **Negative (Part A):** the same agent reads 0 rows for a colleague's listing; an unassigned coordinator reads 0 listings (OC-5); a contact seat and a vendor seat read 0 rows from the door; a second agent reads 0 `listing_agreements` for the first agent's listing.
+- **Positive (Part B):** `SELECT id, list_price, address FROM public.listings` as an agent still returns every listing of the tenant (public facts); `commission_rate` through the door returns 1 row for the agent's own listing; `service_role` still reads `commission_rate`; `authenticated` holds exactly 70 SELECT columns.
+- **Negative (Part B):** as an agent, `SELECT commission_rate FROM public.listings` and `SELECT * FROM public.listings` are refused with 42501; `has_column_privilege` is false for the three columns for `authenticated` and `anon`, true for `service_role`.
+
+**Rollback** (file header, exact). Part B: revoke the column grants, grant table-level SELECT back to `anon` and `authenticated`. Part A: `tc_read_brokerage_listings` back to `(is_tc_role() AND has_brokerage_access(brokerage_id))`; `listing_agreements_tenant_select` back to m1386's text; drop the three functions.
+
+**What stays open (not decided here).** Row reach for the PUBLIC facts of a listing is unchanged: every agent still reads every listing of the tenant (showings and co-op need it), a broker reads across offices (OC-2) on the listing row, and an `admin` / `broker_admin` seat has no listing policy at all. `marketing_budget`, `appointment_notes` and `metadata` are not restricted. `showing_instructions` is on the list because the earlier owner question named it; if the owner rules that a colleague's agent must read it to book a showing, remove it from the `restricted` list and from the door's return list before Part B.
+
+**CODE PRECONDITION** (Part B only; Part A breaks nothing). This is not a pending-use register: the packet creates no table or column. It is a census of every chain that asks for a restricted column, or for `*`, of `listings` — directly, or embedded in another table's select. The database expands `*` to every column, so ONE revoked column refuses the whole request (42501, not a trimmed row). Comment-stripped (`scripts/strip-comments.ts`), 5,460 files in `app/ lib/ components/ hooks/ supabase/functions/`: **78 chains, 15 on the service client (unaffected), 50 on a session client, 13 whose client the scanner cannot read.** After hand resolution **55 sites in 30 files BREAK and must move first**: read the terms through `listing_private_terms()` or on the service client behind the existing reach rule (`assertOverseesAgentWork` / `assertAssignedWork`, tenant from the SESSION), and name public columns instead of `*`. NOT fixed in this lane: moving 30 files blind, with no type-check allowed, is the larger risk. The table is re-derived by `scripts/wave159-b-guard.ts` section H every run; a file or a count that differs fails it, so the table cannot go stale. Some embeds (`listings(*)` inside a table with more than one foreign key to `listings`) already fail today with PGRST201; those are listed too, because the fix is the same.
+
+**Session-client readers of the restricted columns:**
+
+| file | sites | client | what the site asks for | verdict once SELECT on the restricted columns is revoked |
+|---|---|---|---|---|
+| `app/actions/ai-calendar-management.ts` | 1 | session | embed of listings in showings: star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/ai-client-portal.ts` | 1 | session | star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/ai-content-generation.tsx` | 2 | session | star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/ai-market-intelligence.ts` | 1 | session | star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/ai-marketing-automation.ts` | 1 | session | star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/ai-offer-creation.ts` | 1 | session | star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/ai-showing-management.ts` | 3 | session | embed of listings in showings: star; embed of listings in showing_feedback_requests: star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/ai-transaction-coordinator.ts` | 4 | session | embed of listings in transactions: star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/ai-vendor-management.ts` | 1 | session | star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/assistant.ts` | 1 | unresolved | star | session (createServerClient is lib/supabase/server's own alias): BREAKS |
+| `app/actions/cma-presentation/cma-generator.ts` | 1 | session | star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/cma-presentation/presentation-assembler.ts` | 2 | session | star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/copilot.ts` | 1 | session | star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/email-campaigns.ts` | 1 | session | embed of listings in transactions: star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/listing-video.ts` | 2 | session | embed of listings in transactions: star; star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/listings-kernel.ts` | 1 | session | returning-star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/marketing-package-automation.ts` | 3 | session | embed of listings in transactions: star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/mls-check.ts` | 1 | session | named | session client: BREAKS (42501 for the whole request) |
+| `app/actions/open-house-automation.ts` | 9 | session | star; embed of listings in open_house_events: star | session client: BREAKS (42501 for the whole request) |
+| `app/dashboard/listings/[id]/offers/page.tsx` | 1 | session | named | session client: BREAKS (42501 for the whole request) |
+| `app/dashboard/listings/[id]/showings/page.tsx` | 1 | session | named | session client: BREAKS (42501 for the whole request) |
+| `lib/agent-action-queue/composer.ts` | 1 | unresolved | named | reached on the session client (app/actions/agent-action-queue.ts, app/api/agent-assistant/tool-call/route.ts): BREAKS |
+| `lib/application/listings.ts` | 2 | session | star; returning-star | session client: BREAKS (42501 for the whole request) |
+| `lib/application/transactions.ts` | 2 | session | embed of listings in transactions: star | session client: BREAKS (42501 for the whole request) |
+| `lib/commission/commission-term-change.ts` | 1 | unresolved | named | every caller passes createServiceClient() (app/actions/transactions.ts:494, :526): keeps working |
+| `lib/communications/send-invitation.ts` | 3 | session | embed of listings in open_house_events: star | session client: BREAKS (42501 for the whole request) |
+| `lib/kernel/appraiser-packet.ts` | 1 | unresolved | star | client defaults to createServiceClient() (lines 469, 976): keeps working |
+| `lib/kernel/compliance/representation-gate.ts` | 1 | unresolved | named | service from app/actions/compliance/representation-review.ts; session from lib/listings/listing-compliance-loop.ts callers (app/actions/seller-listing/execution-engine.ts, lib/kernel/listings.ts): BREAKS on those |
+| `lib/kernel/listings.ts` | 4 | session | returning-star; star | session client: BREAKS (42501 for the whole request) |
+| `lib/kernel/offer-net-sheet.ts` | 1 | unresolved | named | callers pass the service client (present-to-seller svc, the cron's createServiceClient, manager-signals Svc): keeps working |
+| `lib/listing-lifecycle/readiness-checker.ts` | 1 | unresolved | named | reached on the session client (app/actions/listing-lifecycle-core.ts, lib/application/listing-lifecycle.ts): BREAKS |
+| `lib/listings/expiry-decision.ts` | 1 | unresolved | named | the one caller is the cron route on createServiceClient(): keeps working |
+| `lib/managers/deliberation.ts` | 1 | unresolved | named | Svc is ReturnType<typeof createServiceClient>: keeps working |
+| `lib/offers/closing-cost-accuracy.ts` | 1 | unresolved | named | UNRESOLVED (generic client type; the callers seen pass svc) |
+| `lib/services/content-generation.service.ts` | 1 | session | star | session client: BREAKS (42501 for the whole request) |
+| `lib/transactions/closing-compliance.ts` | 1 | unresolved | named | UNRESOLVED (generic client type; lib/documents/scan-uploaded-document.ts:528 passes `supabase`): treat as BREAKS until proven service |
+| `lib/voice/reception-inventory.ts` | 2 | unresolved | dynamic | UNRESOLVED (a column list held in a variable; the parameter is named svc) |
+
+**Blind spots (published beside the number).** The scan reads supabase-js chains whose table is a string literal: `.from("listings")` and an embed written `listings(...)`, `alias:listings(...)`, `listings!fk(...)`. It does NOT see an embed through a foreign-key column name (`listing:listing_id(*)`), a `.from(<variable>)`, a view or an RPC that selects from `listings` on the session client (none exists in the catalog: LIVE READ 2026-12-08, no public view or function body names the three columns), a PostgREST call made from outside this repository, or a restricted column named only in a spread or a constant column list (`dynamic`: 2 service-side and 2 unresolved sites are counted, not guessed). A client held in a parameter is `unresolved` and was resolved by hand by reading its callers (the verdict column); the hand verdicts are not re-derived by the guard, the file list and counts are. Writers need no census: m1388 revokes SELECT only, so an INSERT or UPDATE that does not ask for its row back keeps working; one that does (`returning-star`) is in the table. `listing_agreements` and `tc_read_brokerage_listings` change ROWS, not columns, so a reader there sees fewer rows, never an error.
+
+**Owner one-liner.** Every agent in your brokerage can read every listing's commission rate and the seller's walk-away price, and your transaction coordinator can read the whole book. Part A of this packet makes a coordinator see only the listings it is assigned, and ties the listing agreements to the same rule. Part B is what hides the numbers, and it cannot run until the code that reads them is moved; the table above is that work. Until Part B runs, the private terms are readable through the API.
 
 ---
 

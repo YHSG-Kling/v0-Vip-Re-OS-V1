@@ -34,6 +34,11 @@
  *       self-service are disjoint and together are the table's columns; a stop/consent list is re-derived from the snapshot.
  *       The census finds every write of a listed column in product code and classes its client (service, session, unresolved);
  *       a session-client write of a privileged column must be named in the packet's census table.
+ *   §H  (wave 159, lane 159W, R2E-04 / m1388) A packet that REVOKES SELECT on a table's private columns carries its list once
+ *       (`restricted constant text[]`), the list names real columns, its read door returns exactly that list, and the READ-SIDE
+ *       census (scripts/packet-register.ts restrictedReadsIn: every session-client chain asking for `*` or a restricted column,
+ *       directly or embedded) equals the table in the packet's own section, file by file and count by count. The guard prints
+ *       whether the packet's Part B is READY or BLOCKED, and fails if the section's own number does not sum from its table.
  *   §G  The shared register: scripts/schema-drift-guard.ts asks the same module (acceptedPendingUses) whether a packet-only
  *       column is a registered pending use, and every use §B accepts is also accepted there.
  * The parsers, the register reader and the packet-only schema live in scripts/packet-register.ts — one module, imported by this
@@ -59,7 +64,7 @@ const raw = (f: string) => { const p = join(ROOT, f); return existsSync(p) ? rea
 import {
   APPROVAL, CODE_DIRS, HEADER, MIG_DIR, PACKETS_DOC, READBACK, REGISTER_HEADING, cacheAlreadyHolds, createdBy, executable, firstLine,
   isNewName, legacyMigrations, judgeAccepted, judgeRegister, migrations, packetColumnUses, packetOnlySchema, packetRegister, pendingUsesIn, privilegedListsOf,
-  privilegedWritesIn, registerIO, registerOf, sameUse, stagedSqlAdmitted, useKey, walk,
+  privilegedWritesIn, registerIO, registerOf, restrictedListOf, restrictedReadsIn, sameUse, stagedSqlAdmitted, useKey, walk,
   type PacketColumn, type PendingUse, type PrivilegedList, type RegisterIO, type RegisterRow,
 } from "./packet-register"
 
@@ -454,6 +459,88 @@ function main() {
       { ok: ok.refused, unreg: unreg.refused, gone: gone.refused, stamped: stamped.refused, mixed: mixed.refused })
   }
 
+  // ══ §H ═══════════════════════════════════════════════════════════════════
+  section("§H A PACKET THAT REVOKES SELECT ON A TABLE'S PRIVATE COLUMNS: ITS LIST IS REAL, ITS DOOR RETURNS THE LIST, AND EVERY SESSION-CLIENT READER IS IN ITS CENSUS (R2E-04, m1388)")
+  // The list is read ONLY from the packet's own `restricted constant text[] := ARRAY[...]` and the `REVOKE SELECT ON public.<t>` beside
+  // it (scripts/packet-register.ts restrictedListOf) — no column name is restated here. A table SELECT with `*` is expanded to every
+  // column, so one revoked column refuses the whole request: every session-client chain that asks for `*` or a restricted column of
+  // the table, directly or embedded, must be named in the packet's own section, with its file, its site count and its verdict.
+  const REVOKERS = packets.map((m) => ({ m, r: restrictedListOf(m.sql) })).filter((x) => x.r !== null) as Array<{ m: typeof packets[number]; r: { table: string; restricted: string[] } }>
+  check("at least one staged packet revokes SELECT on private columns (the denominator is not zero)", REVOKERS.length > 0, packets.map((p) => p.file))
+  const CENSUS_H = "Session-client readers of the restricted columns:"
+  const rowsOfCensus = (block: string) => {
+    const i = block.split("\n").findIndex((l) => l.replace(/[*#_]/g, "").trim() === CENSUS_H)
+    if (i < 0) return null
+    const out = new Map<string, { sites: number; client: string; verdict: string }>()
+    for (const l of block.split("\n").slice(i + 1)) {
+      if (/^## /.test(l)) break
+      const c = l.split("|").map((x) => x.trim())
+      const f = /^`([^`]+)`$/.exec(c[1] ?? "")?.[1]
+      if (f && /^\d+$/.test(c[2] ?? "")) out.set(f, { sites: Number(c[2]), client: c[3] ?? "", verdict: c[5] ?? "" })
+    }
+    return out
+  }
+  const BREAKS = (verdict: string) => /BREAKS/.test(verdict) && !/keeps working/.test(verdict)
+  for (const { m, r } of REVOKERS) {
+    const cols = snap.get(r.table) ?? new Set<string>()
+    const unknown = r.restricted.filter((c) => !cols.has(c))
+    check(`${m.file}: every restricted name is a real column of ${r.table} (scripts/schema-snapshot.ts)`, r.restricted.length > 0 && unknown.length === 0, unknown)
+    // The read door returns exactly the restricted columns (and the listing id), so nothing hidden is unreachable and nothing else leaks.
+    const door = /RETURNS\s+TABLE\s*\(([^)]*)\)/i.exec(executable(m.sql))
+    const doorCols = door ? door[1].split(",").map((x) => x.trim().split(/\s+/)[0]).filter((c) => c !== "listing_id") : []
+    check(`${m.file}: the read door returns exactly the restricted columns (a hidden column with no door, or a door that returns more, fails)`,
+      doorCols.length > 0 && [...doorCols].sort().join() === [...r.restricted].sort().join(), { doorCols, restricted: r.restricted })
+    const block = packetBlocks.find((b) => b.includes(m.file))
+    const doc = block ? rowsOfCensus(block) : null
+    check(`${m.file}: its own section carries the census heading "${CENSUS_H}" with a table`, !!doc && doc.size > 0, doc?.size)
+    const found = files.flatMap((f) => restrictedReadsIn(f, readFileSync(join(ROOT, f), "utf8"), r.table, r.restricted)).filter((u) => u.client !== "service")
+    const derived = new Map<string, { sites: number; clients: Set<string> }>()
+    for (const u of found) { const d = derived.get(u.file) ?? { sites: 0, clients: new Set<string>() }; d.sites++; d.clients.add(u.client); derived.set(u.file, d) }
+    const nSession = found.filter((u) => u.client === "session").length
+    const nUnres = found.filter((u) => u.client === "unresolved").length
+    console.log(`  · census of ${r.table}: ${found.length} non-service chain(s) in ${derived.size} file(s) over ${files.length} files — session ${nSession}, unresolved ${nUnres}`)
+    const missing = [...derived].filter(([f]) => !doc?.has(f)).map(([f, d]) => `${f} (${d.sites} site(s), ${[...d.clients].join("/")}) is read-refused after the packet and is not in the table`)
+    const stale = [...(doc ?? [])].filter(([f]) => !derived.has(f)).map(([f]) => `${f} is in the table and no longer has a chain that asks for a restricted column or '*' (moved: delete the row)`)
+    const drift = [...derived].filter(([f, d]) => doc?.has(f) && doc.get(f)!.sites !== d.sites).map(([f, d]) => `${f}: the table says ${doc!.get(f)!.sites}, the code has ${d.sites}`)
+    check(`${m.file}: every non-service reader of a restricted column or '*' is named in the census table, with the site count the code has (a count that moves is the finding)`,
+      !!doc && missing.length === 0 && stale.length === 0 && drift.length === 0, { missing, stale, drift })
+    // The prose's own number is the table's number.
+    const breakRows = [...(doc ?? [])].filter(([, v]) => BREAKS(v.verdict))
+    const breakSites = breakRows.reduce((n, [, v]) => n + v.sites, 0)
+    const stated = new RegExp(`\\*\\*${breakSites} sites in ${breakRows.length} files BREAK`)
+    check(`${m.file}: the section states the number of sites and files that BREAK exactly as its own table sums them (${breakSites} in ${breakRows.length})`, !!block && stated.test(block), { breakSites, breakFiles: breakRows.length })
+    check(`${m.file}: every census row carries a verdict (BREAKS, keeps working, or UNRESOLVED) — none is left blank`,
+      !!doc && [...doc.values()].every((v) => /BREAKS|keeps working|UNRESOLVED/.test(v.verdict)), [...(doc ?? [])].filter(([, v]) => !/BREAKS|keeps working|UNRESOLVED/.test(v.verdict)).map(([f]) => f))
+    console.log(`  · ${m.file}: PART B is ${breakRows.length === 0 ? "READY — no BREAKS row left" : `BLOCKED — ${breakSites} site(s) in ${breakRows.length} file(s) BREAK`}`)
+  }
+  {
+    const T = "listings", R = ["commission_rate", "seller_walkaway_price", "showing_instructions"]
+    const run = (src: string) => restrictedReadsIn("spec.ts", src, T, R)
+    const sess = `import { createClient } from "@/lib/supabase/server"\nexport async function a() {\n  const supabase = await createClient()\n  return supabase.from("listings").select("*").eq("id", "x")\n}`
+    const embed = `import { createClient } from "@/lib/supabase/server"\nexport async function a() {\n  const supabase = await createClient()\n  return supabase.from("transactions").select("*, listings(*)").eq("id", "x")\n}`
+    const named = `import { createClient } from "@/lib/supabase/server"\nexport async function a() {\n  const supabase = await createClient()\n  return supabase.from("listings").select("id, list_price, commission_rate")\n}`
+    const returning = `import { createClient } from "@/lib/supabase/server"\nexport async function a() {\n  const supabase = await createClient()\n  return supabase.from("listings").update({ status: "x" }).eq("id", "x").select().single()\n}`
+    const filter = `import { createClient } from "@/lib/supabase/server"\nexport async function a() {\n  const supabase = await createClient()\n  return supabase.from("listings").select("id").gt("commission_rate", 2)\n}`
+    const svc = `import { createServiceClient } from "@/lib/supabase/service"\nexport async function a() {\n  const svc = createServiceClient()\n  return svc.from("listings").select("*")\n}`
+    const clean = `import { createClient } from "@/lib/supabase/server"\nexport async function a() {\n  const supabase = await createClient()\n  return supabase.from("listings").select("id, address, list_price, seller:contacts(*)").eq("id", "x")\n}`
+    const writeOnly = `import { createClient } from "@/lib/supabase/server"\nexport async function a() {\n  const supabase = await createClient()\n  return supabase.from("listings").update({ commission_rate: 3 }).eq("id", "x")\n}`
+    const tomb = `import { createClient } from "@/lib/supabase/server"\n// supabase.from("listings").select("*") — TOMBSTONE: moved behind the door\nexport const x = 1`
+    const sp = (s: string) => run(s).filter((u) => u.client === "session").map((u) => `${u.how}/${u.shape}`).join()
+    check("POSITIVE CONTROL (census): a session `select(\"*\")` of the table, an embed `listings(*)` in another table's select, a named restricted column, a write that asks for its row back, and a restricted column in a filter are each caught as SESSION",
+      sp(sess) === "direct/star" && sp(embed) === "embed/star" && sp(named) === "direct/named" && sp(returning) === "direct/returning-star" && sp(filter) === "direct/filter",
+      { sess: sp(sess), embed: sp(embed), named: sp(named), returning: sp(returning), filter: sp(filter) })
+    check("POSITIVE CONTROL (census): the same `*` on the service client is SERVICE (unaffected); an explicit public column list, another table's `(*)` embed inside a listings select, a write that does not ask for its row back, and a tombstone are not reads",
+      run(svc).length === 1 && run(svc)[0].client === "service" && run(clean).length === 0 && run(writeOnly).length === 0 && run(tomb).length === 0,
+      { svc: run(svc), clean: run(clean), writeOnly: run(writeOnly), tomb: run(tomb) })
+    const specSql = `${HEADER}\nDO $$\nDECLARE\n  restricted constant text[] := ARRAY['a_secret', 'b_secret'];\nBEGIN\n  REVOKE SELECT ON public.widgets FROM anon, authenticated;\nEND $$;\n-- restricted constant text[] := ARRAY['commented'];`
+    const parsed = restrictedListOf(specSql)
+    check("POSITIVE CONTROL (list): the packet's restricted list and its table are read from executable SQL (a commented list is not read); a packet with no list yields none",
+      parsed?.table === "widgets" && parsed.restricted.join() === "a_secret,b_secret" && restrictedListOf(`${HEADER}\nselect 1;`) === null, parsed)
+    const rows = rowsOfCensus(`## Packet — m9999\n**${CENSUS_H}**\n\n| file | sites | client | what | verdict |\n|---|---|---|---|---|\n| \`lib/a.ts\` | 2 | session | star | BREAKS |\n| \`lib/b.ts\` | 1 | unresolved | named | keeps working |\n\n## next\n| \`lib/c.ts\` | 9 | x | y | BREAKS |`)
+    check("POSITIVE CONTROL (table): the census table reader takes file, site count and verdict, and stops at the next section",
+      rows?.size === 2 && rows.get("lib/a.ts")?.sites === 2 && BREAKS(rows.get("lib/a.ts")!.verdict) && !BREAKS(rows.get("lib/b.ts")!.verdict) && !rows.has("lib/c.ts"), rows ? [...rows] : null)
+  }
+
   console.log("\n──────────────────────────────────────────────────")
   if (fails.length) { console.log("FAILURES:"); fails.forEach((f) => console.log("  - " + f)) }
   console.log(`${passed} passed, ${failed} failed`)
@@ -473,6 +560,9 @@ function main() {
     updates or deletes, is a write. A packet function reached by .rpc() is classed a read.
   · The applied boundary comes from the readback document's LAST APPLIED LIVE MIGRATION line. The owner or integrator moves that
     line when a migration is applied. A stale line keeps the gate stricter, never looser.
+  · §H (the read-side census) reads supabase-js chains whose table is a string literal and an embed written "listings(...)". It does
+    not see an embed through a foreign-key column name, a .from(<variable>), a client held in a parameter (counted "unresolved"; the
+    verdict is by hand), or a PostgREST call from outside the repository. The hand verdicts are not re-derived.
   · scripts/ is NOT scanned for packet-only names. Guards and fixtures may name them; only the product code is held.
   · A packet COLUMN is judged only where its table can be resolved:
       - a .from("<table>") chain;

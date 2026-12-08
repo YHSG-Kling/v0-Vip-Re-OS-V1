@@ -55,6 +55,7 @@ Each row below was read from the database on 2026-12-07 by lane 159B or the inte
 | OI-SEC-22 | 159F1 / 159B2 (m1383) | The database still lets a deal's own agent write that deal's commission rows. Closed by the same packet as OI-SEC-10. | App doors refuse. | High, money / none | OPEN |
 | OI-SEC-23 | 159F5 | The document access log (`document_audit_trail`) has no brokerage column, so the database cannot limit it by tenant. Needs a packet that is not drafted. | The app's read filters by the tenant's own documents. | Medium / none | OPEN |
 | OI-SEC-24 | 159F6 | The database's own "is this a brokerage staff seat" function admits a `support` seat and names two seat types the app cannot store (`title_agent`, `superadmin`). The app's staff floor uses its own list. Needs a packet that is not drafted. | App doors are judged by the app's list; database policies that call the function still admit `support`. | Medium / none | OPEN |
+| OI-SEC-25 | 159W (m1388) | Run packet m1388 (R2E-04). Every agent in the brokerage can read every listing's commission rate, the seller's walk-away price and the showing instructions, and a transaction coordinator reads the whole tenant's listings. Part A (the rule: own agent, team lead, office broker, compliance, an assigned coordinator, platform; the listing agreements follow it) can run first. Part B (hides the three columns) waits for 55 code sites in 30 files to move. | The app screens limit who sees a listing's terms; the database path stays open. | High / none | OPEN |
 
 ## Open, engineering and informational items
 

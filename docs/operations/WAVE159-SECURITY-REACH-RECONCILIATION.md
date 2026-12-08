@@ -147,7 +147,7 @@ Findings by id, and what closed each:
 | R2E-01 | E | app/actions/vendor-contact-access.ts :: listVendorAssignedContactsAction | owner SQL packet m1376 (NOT APPLIED); code half by the lane named in the register |
 | R2E-02 | E | app/actions/seller-showings.ts :: getListingShowings | owner SQL packet m1377 (NOT APPLIED); code half by the lane named in the register |
 | R2E-03 | E | vendor_contact_assignments policy | owner SQL packet m1384 (NOT APPLIED) |
-| R2E-04 | E | app/actions/listings.ts :: getListings | not named in any repair or leftover ledger: NOT PROVEN closed in code (exception ledger section 2) |
+| R2E-04 | E | app/actions/listings.ts :: getListings | owner SQL packet m1388 (NOT APPLIED): Part A is safe to run first; Part B waits for the session-client census in Packet — m1388 (55 sites in 30 files). Not closed in code |
 | R2E-05 | E | app/actions/listing-lifecycle.ts :: advanceListingStage | 159F2 FIXED; 159F2 FIXED |
 | R2E-06 | E | app/actions/vendor-contact-access.ts :: setVendorAccessLevelAction | not named in any repair or leftover ledger: NOT PROVEN closed in code (exception ledger section 2) |
 | R2E-07 | E | app/actions/buyer-property-search.ts :: searchPropertiesWithNaturalLanguage | 159F3 FIXED |
@@ -181,6 +181,7 @@ No code change can close a policy, grant or function that the database itself ho
 | any seat approves or deletes any campaign | m1385 | OI-SEC-12 |
 | a vendor or client login reads commission terms and showing data | m1386 | OI-SEC-13 |
 | a voice profile written by someone other than its agent | m1387 | OI-SEC-16 |
+| every agent reads every listing's private terms; a coordinator reads the whole tenant | m1388 | OI-SEC-25 |
 | 24 stored secret columns readable by a signed-in browser | m1369 | OI-SEC-17 |
 | the lead-score function open to every role | m1370 | OI-SEC-19 |
 | an invitation row seats someone above its inviter | m1371 | OI-SEC-20 |
