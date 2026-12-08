@@ -313,6 +313,12 @@ async function bankSocialPost(
   const { error: poolErr } = await supabase
     .from('batchdata_motivated_sellers_raw')
     .insert({
+      // THE POOL'S TENANT STAMP, STATED (lane 159U): the platform pool is anonymous BY RULING (see the TENANCY note above), so the
+      // writer says NULL out loud. Its readers fence on this column — lead-intelligence.ts getMotivatedSellers / getDashboardStats
+      // read `brokerage_id IS NULL` (any seat) or `NULL OR the session tenant` (the lead desk) — so the stamp this door writes
+      // and the fence they read are one rule in two places; a door that ever stamped a tenant here would move the row out of the
+      // pool every non-desk seat is allowed to see.
+      brokerage_id: null,
       first_name: null,
       last_name: null,
       email: null,

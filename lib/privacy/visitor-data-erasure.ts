@@ -147,8 +147,9 @@ export const TRACKING_IDENTIFIER_TABLES = [
   { table: "chat_sessions", columns: ["visitor_fingerprint"], at: "created_at", purpose: "website chat session" },
 ] as const
 
-/** Consent / legal evidence that keeps its IP as proof — never swept by this rule (listed so the census can see them). */
-export const TRACKING_RETENTION_LEGAL_HOLD = [
+/** Consent / legal evidence that keeps its IP as proof — never swept by this rule. READ by sweepTrackingIdentifierRetention,
+ *  which refuses (fail closed) if a table or table.column it is about to clear is on this list (lane 159U — it was a list nothing read). */
+const TRACKING_RETENTION_LEGAL_HOLD = [
   "contact_consent_events", "privacy_acceptances", "leads.tcpa_consent_ip", "contacts.tcpa_consent_ip", "form_submissions",
   "terms acceptances", "audit logs", "data_subject_requests",
 ] as const
@@ -197,6 +198,12 @@ export async function sweepTrackingIdentifierRetention(client: Client, opts: { n
     for (const col of t.columns) {
       const key = `${t.table}.${col}`
       cleared[key] = 0
+      // THE LEGAL-HOLD LIST IS AN INVARIANT, NOT A COMMENT: a table or column listed as consent / legal evidence is never cleared
+      // here. Nothing in TRACKING_IDENTIFIER_TABLES overlaps it today; if an edit ever made one overlap, the sweep refuses rather
+      // than null a held identifier.
+      if ((TRACKING_RETENTION_LEGAL_HOLD as readonly string[]).includes(t.table) || (TRACKING_RETENTION_LEGAL_HOLD as readonly string[]).includes(key)) {
+        return { ok: false, error: `${key} is on the legal-hold list — it is never swept`, cleared }
+      }
       // NOT IN never matches a NULL brokerage_id in Postgres, so a row with no tenant gets its own default-window pass.
       const passes: Array<{ label: string; days: number; scope: (q: any) => any }> = custom.length === 0
         ? [{ label: "default", days: defaultDays, scope: (q) => q }]

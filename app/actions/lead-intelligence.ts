@@ -2313,6 +2313,22 @@ export async function createUnifiedLeadProfile(input: { contactId: string; sourc
   let profile = existing
 
   if (!profile) {
+    // THE PROFILE'S LINEAGE (wave 159, lane 159U — the writer for unified_lead_profile.lead_id, which lib/security/rbac.ts
+    // decideResourcePermission reads and which m611's FK and the OC3 history carry (`.eq("lead_id", …)`) both key on; no code
+    // wrote it). The lead this contact came from is the one whose `contact_id` is this contact, read inside the SESSION tenant
+    // (never the body). A contact with no originating lead (a contact created directly) leaves it NULL; a refused read refuses.
+    const { data: originLead, error: originLeadError } = await supabase
+      .from("leads")
+      .select("id")
+      .eq("contact_id", contact.id)
+      .eq("brokerage_id", auth.brokerageId)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle()
+    if (originLeadError) {
+      console.error("[lead-intelligence] Originating-lead read error:", originLeadError)
+      return { success: false, error: "The contact's originating lead could not be read — no profile was created." }
+    }
     // DESTRUCTURE THE ERROR. This was `const { data: newProfile } = …` followed
     // by `profile.id` — an RLS/constraint refusal came back as data:null and
     // the next line threw a TypeError instead of reporting the refusal.
@@ -2322,6 +2338,7 @@ export async function createUnifiedLeadProfile(input: { contactId: string; sourc
         brokerage_id: auth.brokerageId,
         contact_id: contact.id,
         lead_source: leadSource,
+        lead_id: (originLead as { id: string } | null)?.id ?? null,
         confidence_score: 0,
         intent_type: "unknown",
         intent_strength: "researching",

@@ -169,8 +169,10 @@ async function assertTwinAssignable(
 
 export async function createEmbed(params: {
   label: string
-  scope: "personal" | "brokerage"
+  scope: "personal" | "brokerage" | "team"
   defaultTwinId?: string | null
+  /** scope "team" only — the team this embed belongs to. Judged against the SESSION tenant's own teams and the caller's reach. */
+  teamId?: string | null
 }): Promise<{ ok: boolean; widget?: EmbedWidget; error?: string }> {
   const ctx = await resolveWriteContextForTenant()
   if (!ctx.ok) return { ok: false, error: "Unauthorized" }
@@ -186,6 +188,20 @@ export async function createEmbed(params: {
       return { ok: false, error: "Only the tenant owner, or a broker with oversight of every office, can create a brokerage-wide embed." }
     }
   }
+  // A TEAM'S EMBED (wave 159, lane 159U — the writer for the team_id the reach rules above already read): no agent, the team
+  // stamped. The team must be one of the SESSION tenant's own teams (embedReach reads them by ctx.brokerageId — never the body)
+  // and inside the caller's reach for a write; a refused read refuses (fail closed).
+  let teamId: string | null = null
+  if (params.scope === "team") {
+    if (!isAdminOrBroker({ user_type: ctx.userType })) return { ok: false, error: "Only brokers / admins / team leads can create a team embed" }
+    const reach = await embedReach(createServiceClient(), ctx)
+    if (!reach.ok) return { ok: false, error: reach.error }
+    teamId = typeof params.teamId === "string" ? params.teamId : null
+    if (!teamId || !reach.office.has(teamId)) return { ok: false, error: "Pick one of your brokerage's teams for a team embed" }
+    if (!embedInReach(reach, { agent_id: null, team_id: teamId }, "write")) {
+      return { ok: false, error: "That team is outside the teams and offices you manage." }
+    }
+  }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const r = await ledgerSessionAction<{ ok: boolean; widget?: EmbedWidget; error?: string }>({ brokerageId: ctx.brokerageId, action: "tenant.embed_widget.create", actor: { type: "user", userId: ctx.actorUserId }, subject: { type: "embed_widget" }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { scope: params.scope, ...(ctx.impersonatorUserId ? { acting_as_user_id: ctx.userId } : {}) } }, async () => {
 
@@ -198,6 +214,9 @@ export async function createEmbed(params: {
   // creation so the admin never ships a widget that cannot greet anyone.
   if (params.scope === "brokerage" && !params.defaultTwinId) {
     return { ok: false, error: "Pick the twin that will greet visitors — a brokerage-wide embed has no owner agent to inherit from" }
+  }
+  if (params.scope === "team" && !params.defaultTwinId) {
+    return { ok: false, error: "Pick the twin that will greet visitors — a team embed has no owner agent to inherit from" }
   }
   if (params.defaultTwinId) {
     // A personal embed speaks for its owner (the caller); a brokerage-wide one fronts only the caller's own twin (R2C-08).
@@ -216,6 +235,7 @@ export async function createEmbed(params: {
     if (!ctx.agentId) return { ok: false, error: "No agent profile for this user" }
     insert.agent_id = ctx.agentId
   }
+  if (teamId) insert.team_id = teamId
 
   const { data, error } = await supabase
     .from("embed_widgets")

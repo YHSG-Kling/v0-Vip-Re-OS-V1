@@ -1105,11 +1105,11 @@ export interface ClosingCostEstimateInput {
 // writing their own sentence. A variable the caller does not hold is never invented: the sentence falls back to neutral
 // words ("this brokerage") or drops the clause (a range), and the missing variable is listed in `missing`.
 export const ESTIMATE_DISCLAIMER_STATUS = "Draft — pending counsel review" as const
-export const ESTIMATE_DISCLAIMER_SOURCE = "Estimate disclaimers draft (version 2026-12-04, section 3), pending counsel review" as const
-export type EstimateDisclaimerKind = "homeValue" | "rent" | "sellerCma" | "buyerClosingCosts" | "sellerNetSheet" | "calculator"
-export const ESTIMATE_DISCLAIMER_KINDS: readonly EstimateDisclaimerKind[] = Object.freeze(["homeValue", "rent", "sellerCma", "buyerClosingCosts", "sellerNetSheet", "calculator"])
+const ESTIMATE_DISCLAIMER_SOURCE = "Estimate disclaimers draft (version 2026-12-04, section 3), pending counsel review" as const // rides on every disclaimer as `.source` (159U: it was exported to nobody)
+const ESTIMATE_DISCLAIMER_KINDS = Object.freeze(["homeValue", "rent", "sellerCma", "buyerClosingCosts", "sellerNetSheet", "calculator"] as const) // the ONE roster; the type below derives from it
+export type EstimateDisclaimerKind = (typeof ESTIMATE_DISCLAIMER_KINDS)[number]
 export interface EstimateDisclaimerVars { sourceName?: string | null; asOfDate?: string | null; range?: string | null; brokerageName?: string | null; agentName?: string | null }
-export interface EstimateDisclaimer { kind: EstimateDisclaimerKind; draftSection: string; text: string; display: string; status: typeof ESTIMATE_DISCLAIMER_STATUS; missing: Array<keyof EstimateDisclaimerVars> }
+export interface EstimateDisclaimer { kind: EstimateDisclaimerKind; draftSection: string; text: string; display: string; status: typeof ESTIMATE_DISCLAIMER_STATUS; source: typeof ESTIMATE_DISCLAIMER_SOURCE; missing: Array<keyof EstimateDisclaimerVars> }
 const DISCLAIMER_SECTION: Record<EstimateDisclaimerKind, string> = { homeValue: "3.1", rent: "3.2", sellerCma: "3.3", buyerClosingCosts: "3.4", sellerNetSheet: "3.5", calculator: "3.6" }
 const DISCLAIMER_NEEDS: Record<EstimateDisclaimerKind, Array<keyof EstimateDisclaimerVars>> = {
   homeValue: ["sourceName", "asOfDate", "range", "brokerageName"], rent: ["sourceName", "asOfDate", "range"], sellerCma: ["agentName", "brokerageName"],
@@ -1130,7 +1130,7 @@ export function estimateDisclaimer(kind: EstimateDisclaimerKind, vars: EstimateD
     : kind === "buyerClosingCosts" ? `Estimated closing costs: a planning estimate built from ${src} and customary costs in your state. It is not a Loan Estimate or a Closing Disclosure. Your lender must give you a Loan Estimate after you apply and a Closing Disclosure before closing; use those for your actual costs. Lines marked 'not provided' are not included.`
     : kind === "sellerNetSheet" ? "Estimated net proceeds: an estimate, not a settlement statement or Closing Disclosure. It uses the figures shown and their sources; lines marked 'not provided' are not included and will reduce or change your proceeds. Your mortgage payoff comes only from your lender's payoff statement. Commission shown is an example unless it is the figure in your signed agreement; commission is negotiable."
     : "Educational estimate only, from the figures you entered and the assumptions shown. It is not a loan offer, an approval, an appraisal, or legal, tax or financial advice. Talk to a lender for loan terms."
-  return { kind, draftSection: DISCLAIMER_SECTION[kind], text, display: `${text} (${ESTIMATE_DISCLAIMER_STATUS}.)`, status: ESTIMATE_DISCLAIMER_STATUS, missing }
+  return { kind, draftSection: DISCLAIMER_SECTION[kind], text, display: `${text} (${ESTIMATE_DISCLAIMER_STATUS}.)`, status: ESTIMATE_DISCLAIMER_STATUS, source: ESTIMATE_DISCLAIMER_SOURCE, missing }
 }
 
 export const NEEDS_AGENT_REVIEW = "NEEDS_AGENT_REVIEW" as const

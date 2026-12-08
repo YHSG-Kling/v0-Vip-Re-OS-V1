@@ -11,7 +11,8 @@ import { z } from "zod"
 // THE SPEND ACTOR — SESSION, never `params.agentId` (§4). This file already
 // resolves it this way further down; hoisted to a static import so the AI
 // ledger's tenant has one provenance in this module, not two.
-import { getAgentContext } from "@/lib/identity/get-agent-context"
+// (159F6 swapped every call to getStaffAgentContext below; the bare getAgentContext import it left
+// behind is removed — survivor: lib/auth/require-caller.ts::getStaffAgentContext.)
 import { SPHERE_CONTACT_TYPES } from "@/lib/contact-types"
 import { getStaffAgentContext } from "@/lib/auth/require-caller"
 

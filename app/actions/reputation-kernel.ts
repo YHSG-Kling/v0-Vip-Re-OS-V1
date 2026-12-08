@@ -580,46 +580,20 @@ export async function loadNoteHistoryAction(contactId: string): Promise<{
   // for word and the dialog could not warn them.
   const { data, error } = await service
     .from("thank_you_notes")
-    .select("id, occasion, channel, subject, body, status, sent_at, created_at, ai_generated, source, template_id, transaction_id, email_queue_id")
+    .select("id, occasion, channel, subject, body, status, sent_at, created_at, ai_generated, source, template_id, transaction_id")
     .eq("contact_id", contactId)
     .eq("agent_id",   actor.agentId)
     .order("created_at", { ascending: false })
     .limit(10)
 
   if (error) return { success: false, error: error.message }
-  const notes = (data ?? []) as Array<Record<string, unknown> & { email_queue_id: string | null }>
-
-  // email_queue_id is the note's delivery linkage: the email branch stamps the
-  // note 'sent' the moment the QUEUE row exists, so the queue row's own status
-  // is the delivery truth — a note showing "sent" whose queue row still says
-  // 'pending' or 'failed' never reached the contact. Best-effort attach; the
-  // error is read (§3) and a refusal degrades to no delivery detail, never to
-  // a fabricated one.
-  const queueIds = notes
-    .map((n) => n.email_queue_id)
-    .filter((id): id is string => typeof id === "string" && id.length > 0)
-  const deliveryById = new Map<string, string | null>()
-  if (queueIds.length > 0) {
-    const { data: queueRows, error: queueErr } = await service
-      .from("email_queue")
-      .select("id, status")
-      .in("id", queueIds)
-    if (queueErr) {
-      console.error("[reputation-kernel] email_queue delivery read refused:", queueErr.message)
-    } else {
-      for (const q of (queueRows ?? []) as Array<{ id: string; status: string | null }>) {
-        deliveryById.set(q.id, q.status ?? null)
-      }
-    }
-  }
-
-  return {
-    success: true,
-    notes: notes.map((n) => ({
-      ...n,
-      delivery_status: n.email_queue_id ? (deliveryById.get(n.email_queue_id) ?? null) : null,
-    })),
-  }
+  // TOMBSTONE (wave 159, lane 159U): this read used to follow thank_you_notes.email_queue_id to the email_queue row for a
+  // "delivery_status" annotation. The only writer of that column — the email branch's own email_queue insert — was retired by
+  // 159F5 (R2D-04: notes go through dispatchEmail, which has no queue row), so a note written since carries no queue id and the
+  // follow could never fire for it. The delivery truth now lives ON the note: its `status` / `sent_at`, stamped from the
+  // dispatcher's verdict in sendThankYouNoteAction (the `mailNoteStampErr` update above). Only pre-159F5 rows held a queue id;
+  // their `status` ('sent' at queue time) is still returned unchanged.
+  return { success: true, notes: (data ?? []) as any[] }
 }
 
 // ─── GIFT ACTIONS ─────────────────────────────────────────────────────────────
