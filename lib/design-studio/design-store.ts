@@ -434,14 +434,15 @@ async function commitDesignSave(actor: DesignActor, input: { id: string; doc: un
   // pass it, both wrote N+1 and both reported success, and the later one silently replaced the other's edit. The UPDATE now
   // matches only while the stored revision is still the one read, so exactly one of two racing saves lands and the other
   // writes nothing and is told so as a conflict. A design with no stored revision is matched by `is null`, never by "0".
+  const storedRevision = d.revision === undefined || d.revision === null ? null : String(d.revision)
   const write = async (): Promise<{ ok: true; revision: number; warnings: string[]; doc: DesignDocument } | Fail> => {
-    const update = deps.client.from("marketing_assets").update({
+    const { data, error } = await deps.client.from("marketing_assets").update({
       asset_name: doc.title, asset_type: designAssetType(doc.artifactType), preview_text: designWords(doc).slice(0, 4000), listing_id: doc.bindings?.listingId ?? null,
       variants: { ...(o.row.variants ?? {}), design: { revision, digest: designDigest(doc) } },
       rights: { source: "render", attribution: "Design Studio (first-party)", images: stamped.images }, metadata, updated_at: now,
     }).eq("id", input.id).eq("brokerage_id", actor.brokerageId)
-    const storedRevision = d.revision === undefined || d.revision === null ? null : String(d.revision)
-    const { data, error } = await (storedRevision === null ? update.is("metadata->design->>revision", null) : update.eq("metadata->design->>revision", storedRevision)).select("id")
+      .filter("metadata->design->>revision", storedRevision === null ? "is" : "eq", storedRevision)
+      .select("id")
     if (error) return { ok: false, error: `The design was not saved (${error.message}).` }
     if ((data ?? []).length !== 1) return { ok: false, conflict: true, error: `This design changed while you were saving (another save reached revision ${revision} first), or it is no longer in your workspace. Reload it before saving — nothing was overwritten.` }
     return { ok: true, revision, warnings: v.warnings, doc }
