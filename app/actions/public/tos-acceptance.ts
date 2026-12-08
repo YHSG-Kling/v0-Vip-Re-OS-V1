@@ -166,11 +166,13 @@ async function upsertTosAcceptance(svc: any, row: Record<string, unknown>, sha25
   // R2C-01 (wave 159, 159F4): a PUBLIC acceptance is insert-if-absent — an existing receipt (its time, network address, browser
   // and fingerprint) is evidence and is never overwritten by whoever submits that email next. Only the person's own signed-in
   // acceptance (acceptCurrentTosAsCurrentUserAction) refreshes their own row.
-  const opts = mode === "insert_if_absent" ? { onConflict: "email,tos_version", ignoreDuplicates: true } : { onConflict: "email,tos_version" }
-  const first = await svc.from("platform_tos_acceptances").upsert({ ...row, content_sha256: sha256 }, opts).select("id")
+  // The conflict target is written AT each upsert (after its .from), not hoisted above it: the upsert-conflict-target guard reads
+  // the table from the nearest preceding .from literal, and a hoisted literal sat under the platform_settings read instead.
+  const ignoreDuplicates = mode === "insert_if_absent"
+  const first = await svc.from("platform_tos_acceptances").upsert({ ...row, content_sha256: sha256 }, { onConflict: "email,tos_version", ignoreDuplicates }).select("id")
   const absent = first.error && (first.error.code === "PGRST204" || first.error.code === "42703") && /content_sha256/.test(first.error.message ?? "")
   if (!absent) return { data: first.data, error: first.error, hashStored: !first.error }
-  const again = await svc.from("platform_tos_acceptances").upsert(row, opts).select("id")
+  const again = await svc.from("platform_tos_acceptances").upsert(row, { onConflict: "email,tos_version", ignoreDuplicates }).select("id")
   return { data: again.data, error: again.error, hashStored: false }
 }
 

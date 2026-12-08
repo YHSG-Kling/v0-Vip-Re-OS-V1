@@ -70,7 +70,9 @@ export const ACCEPTANCE: Row[] = [
     proofs: [P("a", "T01 POSITIVE — the tenant OWNER (tenant leadership grant) acts on office 1's, office 2's and an office-less Contact",
       "T01 NEGATIVE — office 1's broker is REFUSED office 2's Contact, in words naming the office assignment")] },
   { id: "T02", what: "Off-office / off-tenant and delegated-staff attacks are denied", verdict: "met",
-    proofs: [P("a", "T02 DELEGATED STAFF — an office-1 staff member (member grant) acts on office 1's Contact (positive)",
+    // Wave 159 (lane 159A3, owner ruling OC-5 — "transaction coordinators and human isas have access to the contacts, listings
+    // and deals they are assigned to"): the positive half now proves the ASSIGNED Contact, not office membership.
+    proofs: [P("a", "T02 DELEGATED STAFF — an office-1 coordinator acts on the Contact ASSIGNED to them (positive)",
       "T02 NEGATIVE — another tenant's admin is refused this tenant's Contact and holds no role on its deal")] },
   { id: "T03", what: "A specific approved deal is moved to the new brokerage", verdict: "met",
     proofs: [P("a", "T03 EXECUTED — the decision is SPLIT (under contract, money and documents stay): a NEW active case in the new brokerage",

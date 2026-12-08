@@ -238,6 +238,9 @@ const nextConfig: NextConfig = {
     "/api/internal/remotion/**": [
       "./remotion/**/*.{ts,tsx}",
       "./lib/{ai,charts,format,remotion,video}/**/*.{ts,tsx}",
+      // Wave 159: remotion/ProductPromoReel.tsx reads the configurable product name (DEFAULT_PRODUCT_BRAND). ONE file, no
+      // imports of its own — not all of lib/platform, which would spend the function budget on server modules nothing renders.
+      "./lib/platform/product-brand.ts",
       "./public/fonts/inter/**/*",
       "./node_modules/@remotion/media/**/*",
       "./node_modules/@remotion/motion-blur/**/*",
