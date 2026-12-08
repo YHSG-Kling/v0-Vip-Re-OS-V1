@@ -374,19 +374,33 @@ export class NotificationService {
     })
   }
 
+  /**
+   * A milestone is past its date — told to the DEAL's people, resolved here from the deal (resolveDealNoticeRecipients below).
+   *
+   * WHAT THIS REPLACED: the caller passed `agentId: txn.agent_id` and that id went straight into recipientIds. It is an
+   * agents.id; recipientIds are users.id (notifications.user_id FKs users), and the two classes are DISJOINT (CLAUDE.md §3), so
+   * the notice reached nobody. `propertyAddress` was the deal's uuid ("address resolved downstream" — nothing did), and `tcId`
+   * was never passed, so the coordinator was never told. All three now come from the deal itself, inside the tenant; no caller
+   * hands this an id it could get wrong. `brokerUserId` is an explicit users.id for a CRITICAL milestone — no caller passes one
+   * today (unresolved: which broker that is).
+   * Returns how many people were addressed; 0 with `error` when the deal could not be read.
+   */
   async notifyMilestoneOverdue(params: {
     transactionId: string
     brokerageId: string
-    agentId: string
-    tcId?: string
-    brokerId?: string
     milestoneName: string
-    propertyAddress: string
     isCritical: boolean
-  }): Promise<void> {
-    const recipients = [params.agentId]
-    if (params.tcId) recipients.push(params.tcId)
-    if (params.isCritical && params.brokerId) recipients.push(params.brokerId)
+    brokerUserId?: string
+  }): Promise<{ notified: number; error?: string }> {
+    const people = await this.dealPeopleFor("milestone overdue notice", params.brokerageId, params.transactionId)
+    if (!people.ok) return { notified: 0, error: people.error }
+    const recipients = [...people.recipientUserIds]
+    if (params.isCritical && params.brokerUserId && !recipients.includes(params.brokerUserId)) recipients.push(params.brokerUserId)
+    if (recipients.length === 0) {
+      console.warn(`[NotificationService] milestone overdue notice for transaction ${params.transactionId} not sent — the deal has no agent or coordinator with a login`)
+      return { notified: 0 }
+    }
+    const where = people.propertyAddress ?? "this transaction"
 
     await this.sendMultiChannelNotification({
       transactionId: params.transactionId,
@@ -394,28 +408,32 @@ export class NotificationService {
       recipientIds: recipients,
       eventType: "transaction.milestone.overdue",
       title: `${params.isCritical ? "CRITICAL " : ""}Milestone Overdue`,
-      message: `Milestone "${params.milestoneName}" is overdue for ${params.propertyAddress}`,
+      message: `Milestone "${params.milestoneName}" is overdue for ${where}`,
       priority: params.isCritical ? "urgent" : "high",
       metadata: { 
-        transaction_address: params.propertyAddress,
+        transaction_address: people.propertyAddress,
         milestone_name: params.milestoneName,
         is_critical: params.isCritical
       }
     })
+    return { notified: recipients.length }
   }
 
+  /** A milestone is due soon — told to the DEAL's people, exactly as notifyMilestoneOverdue above (same defect, same repair). */
   async notifyMilestoneWarning(params: {
     transactionId: string
     brokerageId: string
-    agentId: string
-    tcId?: string
     milestoneName: string
-    propertyAddress: string
     dueDate: string
     hoursUntilDue: number
-  }): Promise<void> {
-    const recipients = [params.agentId]
-    if (params.tcId) recipients.push(params.tcId)
+  }): Promise<{ notified: number; error?: string }> {
+    const people = await this.dealPeopleFor("milestone warning", params.brokerageId, params.transactionId)
+    if (!people.ok) return { notified: 0, error: people.error }
+    const recipients = people.recipientUserIds
+    if (recipients.length === 0) {
+      console.warn(`[NotificationService] milestone warning for transaction ${params.transactionId} not sent — the deal has no agent or coordinator with a login`)
+      return { notified: 0 }
+    }
 
     await this.sendMultiChannelNotification({
       transactionId: params.transactionId,
@@ -423,15 +441,70 @@ export class NotificationService {
       recipientIds: recipients,
       eventType: "transaction.milestone.warning",
       title: "Milestone Due Soon",
-      message: `Milestone "${params.milestoneName}" is due in ${params.hoursUntilDue} hours for ${params.propertyAddress}`,
+      message: `Milestone "${params.milestoneName}" is due in ${params.hoursUntilDue} hours for ${people.propertyAddress ?? "this transaction"}`,
       priority: "high",
       metadata: { 
-        transaction_address: params.propertyAddress,
+        transaction_address: people.propertyAddress,
         milestone_name: params.milestoneName,
         due_date: params.dueDate
       }
     })
+    return { notified: recipients.length }
   }
+
+  /** The deal's people for one notice, with every person who could not be resolved logged by name (never silently dropped). */
+  private async dealPeopleFor(notice: string, brokerageId: string, transactionId: string): Promise<DealNoticeRecipients> {
+    const people = await resolveDealNoticeRecipients(this.supabase, brokerageId, transactionId)
+    if (!people.ok) console.error(`[NotificationService] ${notice} for transaction ${transactionId} not sent — ${people.error}`)
+    else for (const who of people.unresolved) console.error(`[NotificationService] ${notice} for transaction ${transactionId}: ${who} — not told`)
+    return people
+  }
+}
+
+type DealNoticeRecipients =
+  | { ok: true; agentUserId: string | null; coordinatorUserIds: string[]; recipientUserIds: string[]; propertyAddress: string | null; unresolved: string[] }
+  | { ok: false; error: string }
+
+/**
+ * WHO IS TOLD ABOUT A DEAL — its agent and its ACTIVE coordinators, as users.id, inside the tenant. The one place a deal's
+ * notices find their people; every deal notice in this module asks it.
+ *
+ * Three id classes, two crossings (CLAUDE.md §3 — none of the three is another):
+ *   · transactions.agent_id is an agents.id → lib/kernel/agent-identity.ts resolveUserIdsForAgentRecords (agents.user_id);
+ *   · the deal's coordinator is a transaction_coordinators row (transactions.coordinator_id, or a transaction_assignments row)
+ *     → lib/auth/agent-work-oversight.ts resolveDealCoordinatorUserIds (transaction_coordinators.user_id, ACTIVE rows only).
+ * FAIL CLOSED: a deal that cannot be read, or is not this tenant's, is { ok: false } — nobody is told. A PERSON whose crossing
+ * cannot be read is left out and named in `unresolved`; the others are still told. An id of another class is never used.
+ */
+async function resolveDealNoticeRecipients(
+  svc: { from: (table: string) => any },
+  brokerageId: string,
+  transactionId: string,
+): Promise<DealNoticeRecipients> {
+  if (!brokerageId || !transactionId) return { ok: false, error: "no deal named (a tenant and a transaction are both required)" }
+  const { data: txn, error } = await svc
+    .from("transactions")
+    .select("id, agent_id, property_address")
+    .eq("id", transactionId)
+    .eq("brokerage_id", brokerageId)
+    .maybeSingle()
+  if (error) return { ok: false, error: `the deal could not be read: ${error.message}` }
+  if (!txn) return { ok: false, error: `transaction ${transactionId} is not in brokerage ${brokerageId}` }
+  const { resolveUserIdsForAgentRecords } = await import("@/lib/kernel/agent-identity")
+  const { resolveDealCoordinatorUserIds } = await import("@/lib/auth/agent-work-oversight")
+  const agentRecordId = ((txn as { agent_id?: string | null }).agent_id as string | null) ?? null
+  const [agents, coordinators] = await Promise.all([
+    resolveUserIdsForAgentRecords(svc, brokerageId, agentRecordId ? [agentRecordId] : []),
+    resolveDealCoordinatorUserIds(svc, brokerageId, [transactionId]),
+  ])
+  const unresolved: string[] = []
+  if (!agents.ok) unresolved.push(`the deal's agent could not be resolved (${agents.error})`)
+  if (!coordinators.ok) unresolved.push(`the deal's coordinator could not be resolved (${coordinators.error})`)
+  const agentUserId = agents.ok && agentRecordId ? agents.userIdByAgentId.get(agentRecordId) ?? null : null
+  const coordinatorUserIds = coordinators.ok ? coordinators.userIdsByDeal.get(transactionId) ?? [] : []
+  const recipientUserIds = Array.from(new Set([agentUserId, ...coordinatorUserIds].filter((id): id is string => !!id)))
+  const propertyAddress = ((txn as { property_address?: string | null }).property_address as string | null) ?? null
+  return { ok: true, agentUserId, coordinatorUserIds, recipientUserIds, propertyAddress, unresolved }
 }
 
 /**
@@ -490,40 +563,17 @@ export async function escalateFailedNotificationDeliveries(
   for (const g of groups.values()) {
     if (g.count < failureThreshold) continue
 
-    // Tenant-scoped lookup of who to alert — explicit columns, brokerage
-    // filter matches the failing rows' own brokerage_id (§4).
-    const { data: txn, error: txnError } = await supabase
-      .from("transactions")
-      .select("id, agent_id, property_address, brokerage_id")
-      .eq("id", g.transactionId)
-      .eq("brokerage_id", g.brokerageId)
-      .maybeSingle()
-    if (txnError) {
-      console.error(`[NotificationService] escalation for transaction ${g.transactionId} skipped — the deal could not be read: ${txnError.message}`)
+    // WHO — people, not rows (CLAUDE.md §3), inside the failing rows' own tenant (§4): the deal's agent and its active
+    // coordinators as users.id, through the one deal-recipient resolver above (resolveDealNoticeRecipients). This used to push
+    // transactions.agent_id (an agents.id) and transactions.coordinator_id (a transaction_coordinators.id) straight into the
+    // recipient list, so the alert was addressed to nobody. FAIL CLOSED: an unreadable deal alerts nobody and says so.
+    const people = await resolveDealNoticeRecipients(supabase, g.brokerageId, g.transactionId)
+    if (!people.ok) {
+      console.error(`[NotificationService] escalation for transaction ${g.transactionId} skipped — ${people.error}`)
       continue
     }
-    if (!txn) continue
-
-    // WHO — people, not rows (CLAUDE.md §3). recipientIds are users.id; transactions.agent_id is an agents.id and the deal's
-    // coordinator is a transaction_coordinators row, and neither is a users.id. This pushed both ids straight in, so the alert
-    // was addressed to nobody. Each is crossed through its ONE resolver, inside the failing rows' own tenant:
-    //   · the agent       → lib/kernel/agent-identity.ts (agents.user_id);
-    //   · the coordinator → lib/auth/agent-work-oversight.ts resolveDealCoordinatorUserIds (ACTIVE rows only, by the deal's own
-    //                       coordinator_id and its transaction_assignments rows).
-    // FAIL CLOSED: a crossing that cannot be read names nobody and says so — an id of another class is never substituted.
-    const { resolveUserIdsForAgentRecords } = await import("@/lib/kernel/agent-identity")
-    const { resolveDealCoordinatorUserIds } = await import("@/lib/auth/agent-work-oversight")
-    const agentRecordId = (txn.agent_id as string | null) ?? null
-    const [agents, coordinators] = await Promise.all([
-      resolveUserIdsForAgentRecords(supabase, g.brokerageId, agentRecordId ? [agentRecordId] : []),
-      resolveDealCoordinatorUserIds(supabase, g.brokerageId, [g.transactionId]),
-    ])
-    if (!agents.ok) console.error(`[NotificationService] escalation for transaction ${g.transactionId}: the deal's agent could not be resolved — not alerted: ${agents.error}`)
-    if (!coordinators.ok) console.error(`[NotificationService] escalation for transaction ${g.transactionId}: the deal's coordinator could not be resolved — not alerted: ${coordinators.error}`)
-    const recipients = Array.from(new Set([
-      ...(agents.ok && agentRecordId ? [agents.userIdByAgentId.get(agentRecordId)] : []),
-      ...(coordinators.ok ? coordinators.userIdsByDeal.get(g.transactionId) ?? [] : []),
-    ].filter((id): id is string => !!id)))
+    for (const who of people.unresolved) console.error(`[NotificationService] escalation for transaction ${g.transactionId}: ${who} — not alerted`)
+    const recipients = people.recipientUserIds
     if (recipients.length === 0) {
       console.warn(`[NotificationService] escalation for transaction ${g.transactionId} skipped — no agent or coordinator with a login to alert`)
       continue
@@ -535,7 +585,7 @@ export async function escalateFailedNotificationDeliveries(
       recipientIds: recipients,
       eventType: "transaction.notification.delivery_failed",
       title: "Client notification delivery failing",
-      message: `${g.count} ${g.channel} notifications for ${txn.property_address ?? "this transaction"} failed to deliver. Contact the client directly.`,
+      message: `${g.count} ${g.channel} notifications for ${people.propertyAddress ?? "this transaction"} failed to deliver. Contact the client directly.`,
       priority: "high",
       metadata: { failed_channel: g.channel, failure_count: g.count, last_error: g.lastError },
     })
