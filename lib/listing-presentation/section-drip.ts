@@ -2319,7 +2319,7 @@ async function readTouchTranscript(supabase: ReturnType<typeof createServiceClie
 }
 
 /** What the receipt names as the presentation's next step after this part. */
-export type NextTrigger =
+type NextTrigger =
   | { kind: "next_part"; section_key: string; title: string | null; scheduled_for: string | null }
   | { kind: "terminal"; outcome: "last_part_before_appointment" | "last_part_no_appointment"; appointment_at: string | null }
   | { kind: "held_parts"; held: number; reason: string }

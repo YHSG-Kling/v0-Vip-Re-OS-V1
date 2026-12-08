@@ -84,7 +84,8 @@ export const DESIGN_ARTIFACT_TYPES = {
 } as const satisfies Record<string, { label: string; audience: "seller" | "buyer" | "general"; listing: boolean; mailed: boolean }>
 export type DesignArtifactType = keyof typeof DESIGN_ARTIFACT_TYPES
 const isDesignArtifactType = (v: unknown): v is DesignArtifactType => typeof v === "string" && Object.prototype.hasOwnProperty.call(DESIGN_ARTIFACT_TYPES, v)
-/** The seven box-kit pieces (OC-30), in the owner's order. */
+/** The seven box-kit pieces (OC-30), in the owner's order.
+ *  @proofSeam scripts/wave159-s-guard.ts asserts all seven have a gallery template and are listed here; this mirrors the survivor lib/listing-presentation/presell-policy.ts:324 BOX_KIT_PIECES, kept as its own literal because this module is pure and client-reached. */
 export const BOX_KIT_DESIGN_TYPES = ["pre_listing_presentation", "seller_discovery", "vip_pre_listing_experience_lid", "home_description_brochure", "prep_your_home_brochure", "just_listed_postcard", "just_listed_sign"] as const
 
 // ─── The imprint (locked compliance footer) ──────────────────────────────────────────────────────────────────────────────────
@@ -392,7 +393,7 @@ function qrModules(payload: string): { n: number; on: (r: number, c: number) => 
   const mods = qr.modules as unknown as { size: number; get(r: number, c: number): number | boolean }
   return { n: mods.size, on: (r, c) => !!mods.get(r, c) }
 }
-export const QR_QUIET = 4
+const QR_QUIET = 4
 
 // ─── SVG (the editor canvas and the PNG export draw this) ───────────────────────────────────────────────────────────────────
 

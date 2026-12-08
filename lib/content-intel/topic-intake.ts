@@ -536,7 +536,7 @@ function formatFamilyOf(brief: Record<string, unknown>, categories: readonly str
   return keys.map((k) => FORMAT_LABELS[k])
 }
 
-export interface TopicPoolCard {
+interface TopicPoolCard {
   version: 1
   angle: string | null
   public_question: string | null

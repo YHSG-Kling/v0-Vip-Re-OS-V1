@@ -30,7 +30,6 @@ import {
 } from "@/lib/listings/price-improvement-label"
 import { SOCIAL_POST_CHAR_LIMITS, SOCIAL_POST_CHAR_LIMIT_DEFAULT } from "@/lib/constants"
 import { analyzeContentQuality, type QualityScore } from "@/lib/quality-checker"
-import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { requireStaffCallerTenant, getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // Lane 99B — BOOKED HERE, ONCE. The four generators below were on the unbooking shim;

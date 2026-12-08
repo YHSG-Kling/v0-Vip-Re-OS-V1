@@ -32,6 +32,9 @@ import { registerHooks } from "node:module"
 import { randomUUID } from "node:crypto"
 import { stripComments, blankStrings } from "./strip-comments"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
+// PROOF REACH (lane 159U): this guard loads lib/providers/campaign-purpose.ts at runtime (load() below), so the static import graph cannot see it; this
+// erased type-only import states the dependency (no runtime effect) so scripts/opposite-missing-census.ts counts PROMOTIONAL_BLOCK_ATTR as read by a proof.
+import type {} from "../lib/providers/campaign-purpose"
 
 const ROOT = process.env.W159E2_ROOT || process.cwd()
 let passed = 0, failed = 0

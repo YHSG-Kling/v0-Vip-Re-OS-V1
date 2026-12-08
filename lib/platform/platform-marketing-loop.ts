@@ -89,7 +89,7 @@ export function isPlatformSendKind(kind: unknown): kind is PlatformSendKind {
  * The intro's basis is the person's own request, so such a prospect gets no automated intro — platform staff reach them in person,
  * and only a recorded opt-in on approved wording would cover an automated email.
  */
-export const PLATFORM_NOT_ASKED_SOURCE = /scrape|_intent$|^referral:/i
+const PLATFORM_NOT_ASKED_SOURCE = /scrape|_intent$|^referral:/i
 
 /** PURE — did this platform prospect ask about the platform themselves (site form, demo request, reception call, chat)? */
 function platformProspectAskedThemselves(source: string | null | undefined): boolean {
@@ -128,7 +128,7 @@ export type PlatformReadinessKey = "opt_in_wording" | "privacy_notice" | "postal
 export interface PlatformReadinessCheck { key: PlatformReadinessKey; label: string; ok: boolean; detail: string }
 export interface PlatformSendReadiness { ready: boolean; checks: PlatformReadinessCheck[]; summary: string }
 
-export interface PlatformReadinessFacts {
+interface PlatformReadinessFacts {
   /** resolveConsentWordingActivation(platform_marketing_email_opt_in).state, or "unreadable". */
   optInWording: string
   optInWordingReason?: string | null

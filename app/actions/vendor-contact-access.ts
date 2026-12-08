@@ -545,7 +545,7 @@ export async function setVendorAccessLevelAction(
 
 // ── READ (vendor side) ───────────────────────────────────────────────────────
 
-export interface VendorAssignedContactRow {
+interface VendorAssignedContactRow {
   /** NULL for a contact reached through the PAID bench-wide door: there is no
    *  assignment row behind it, and inventing an id would make a revoke button
    *  that revokes nothing. */
