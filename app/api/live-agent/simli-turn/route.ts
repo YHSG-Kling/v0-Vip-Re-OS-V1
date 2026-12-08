@@ -36,7 +36,7 @@ import { type NextRequest, NextResponse } from "next/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveOpenSimliSession, issueSimliSpeechTurn, preflightLiveAgentSpeech } from "@/lib/did/live-session-metering"
 import { checkPublicRateLimit } from "@/lib/security/public-rate-limit"
-import { withActionLedger } from "@/lib/kernel/action-ledger"
+import { withActionLedger, doorTrust } from "@/lib/kernel/action-ledger"
 import { createHash, randomUUID } from "node:crypto"
 
 export const runtime = "nodejs"
@@ -210,7 +210,9 @@ export async function POST(request: NextRequest) {
         {
           brokerageId: session.brokerageId,
           action: "voice.live_agent.speech_turn_issued",
-          actor: { type: "system" },
+          // ORIGIN TRUST (wave156-m §I): anyone holding a live session id reaches this door, so the turn is the visitor's input,
+          // never verified first-party — the same class the sibling embed session doors state.
+          actor: { type: "system" }, ...doorTrust("anonymous_public_request"),
           subject: { type: "live_agent_turn", id: null, ref: session.id },
           idempotencyKey: `simli-speech-turn:${session.id}:${randomUUID()}`,
           systemSource: "simli_live_agent",

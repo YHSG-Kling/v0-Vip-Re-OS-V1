@@ -126,11 +126,11 @@ None — every level the ruling names reaches every domain it should, on a real 
 
 ## Classification — every unfinished / not-configured / not-available sentence (ruling 9, lane 147H)
 
-Owner ruling 9 (2026-10-31): *"Build the missing capabilities and the ones that say 'not available yet'. Every exposed function works, gives an honest configuration message, or leaves the advertised launch surface."* Population: every line of STRIPPED source in `app/**` carrying the honest-state phrase family (and every "not available yet" line in `lib/**`) — 194 sentences (49 on screens, 145 server refusals a screen relays). Each sits in exactly one class, **derived from code** for 130 (an env var the runtime reads, a fail-closed tenant guard, a connection / provider probe, a migration stamp) and from the published allow-list (`CLASSIFIED_SURFACES`) for 64. A missing credential is configuration, never an engineering failure.
+Owner ruling 9 (2026-10-31): *"Build the missing capabilities and the ones that say 'not available yet'. Every exposed function works, gives an honest configuration message, or leaves the advertised launch surface."* Population: every line of STRIPPED source in `app/**` carrying the honest-state phrase family (and every "not available yet" line in `lib/**`) — 193 sentences (49 on screens, 144 server refusals a screen relays). Each sits in exactly one class, **derived from code** for 129 (an env var the runtime reads, a fail-closed tenant guard, a connection / provider probe, a migration stamp) and from the published allow-list (`CLASSIFIED_SURFACES`) for 64. A missing credential is configuration, never an engineering failure.
 
 | class | sentences |
 |---|---|
-| implemented-missing-owner-config | 192 |
+| implemented-missing-owner-config | 191 |
 | present-but-unwired | 0 |
 | incomplete-code | 0 |
 | missing-reader/writer/evidence | 0 |
@@ -168,7 +168,7 @@ Owner ruling 9 (2026-10-31): *"Build the missing capabilities and the ones that 
 | `app/actions/admin/run-scrape-test.ts` | 241 | server | not configured | implemented-missing-owner-config | code | platform env CRON_SECRET, VERCEL_URL | kept: names the variable |
 | `app/actions/ai-isa.ts` | 772 | server | not configured | implemented-missing-owner-config | allow-list | the postcard front + back are DISTINCT Lob template ids by platform env NAME (LOB_POSTCARD_FRONT_TEMPLATE_ID / LOB_POSTCARD_BACK_TEMPLATE_ID) resolved by lib/direct-mail/piece-type.ts routeMailFormat — the env check sits in that module, outside this line's window (wave 150, lane 150Z: the test postcard rides the ONE format router, 150R Outside-lane 6) | kept: honest refusal relaying the router's reason before any spend |
 | `app/actions/ai-listing-intake.ts` | 626, 737 | server | not configured | implemented-missing-owner-config | allow-list | Dotloop is a brokerage connection (Settings › Integrations) | kept: names where to connect it |
-| `app/actions/ai-newsletter.ts` | 621, 1273 | server | not configured | implemented-missing-owner-config | code | platform env NEWSLETTER_FROM_DOMAIN | kept: honest configuration copy (derived) |
+| `app/actions/ai-newsletter.ts` | 621 | server | not configured | implemented-missing-owner-config | code | platform env NEWSLETTER_FROM_DOMAIN | kept: honest configuration copy (derived) |
 | `app/actions/ai-offer-creation.ts` | 399 | server | not configured | implemented-missing-owner-config | allow-list | Dotloop is a brokerage connection (Settings › Integrations) | kept: names where to connect it |
 | `app/actions/avatar-voice-catalog.ts` | 46 | server | isn't available yet | implemented-missing-owner-config | allow-list | the platform's avatar-video provider is not connected; the catalog tells a tenant the capability status, never the variable or the provider's error (wave 157, lane 157L: Connected means the provider confirmed it) | kept: honest capability status relayed by the voice / avatar pickers |
 | `app/actions/billing.ts` | 53, 86, 651 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
@@ -178,7 +178,7 @@ Owner ruling 9 (2026-10-31): *"Build the missing capabilities and the ones that 
 | `app/actions/buyer-offer/handle-multi-offer.ts` | 166 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
 | `app/actions/buyer-offer/track-offer-lifecycle.ts` | 102 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
 | `app/actions/buyer-offers.ts` | 83 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
-| `app/actions/collaborative-search.ts` | 62, 203, 257, 300, 320, 345, 375, 440, 512, 647 | server | not configured | implemented-missing-owner-config | code | platform env COLLABORATIVE_SEARCH_ENABLED | kept: honest configuration copy (derived) |
+| `app/actions/collaborative-search.ts` | 62, 203, 257, 300, 320, 345, 375, 454, 537, 672 | server | not configured | implemented-missing-owner-config | code | platform env COLLABORATIVE_SEARCH_ENABLED | kept: honest configuration copy (derived) |
 | `app/actions/command-center.ts` | 376 | server | not configured | implemented-missing-owner-config | allow-list | the platform's letter / postcard mail templates are not configured, so a pre-listing postal kit cannot be printed; the presell settings panel lists it under what is still needed (wave 157, lane 157M.3 — the kit is OFF by default) | kept: the settings panel IS the configuration surface, and nothing is ordered while it reads this |
 | `app/actions/contact-quick-actions.ts` | 109 | server | not configured | implemented-missing-owner-config | code | platform env LOB_API_KEY | kept: honest configuration copy (derived) |
 | `app/actions/crm-connect.ts` | 122 | server | not configured | implemented-missing-owner-config | allow-list | secret storage (SECRETS_ENCRYPTION_KEY) is not configured, so an API secret cannot be stored safely | kept: honest refusal |
@@ -188,7 +188,7 @@ Owner ruling 9 (2026-10-31): *"Build the missing capabilities and the ones that 
 | `app/actions/home-value.ts` | 835 | server | not configured | implemented-missing-owner-config | code | platform env NEXT_PUBLIC_APP_URL | kept: honest configuration copy (derived) |
 | `app/actions/income-engine.ts` | 39 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
 | `app/actions/investor-buybox-preview.ts` | 86 | server | not configured | implemented-missing-owner-config | code | tenant / provider connection probe (unconfigured) | kept: honest refusal (the card relays it) |
-| `app/actions/lead-intelligence.ts` | 2994 | server | not configured | implemented-missing-owner-config | code | platform env BATCHDATA_API_KEY | kept: names the variable where the line can |
+| `app/actions/lead-intelligence.ts` | 3011 | server | not configured | implemented-missing-owner-config | code | platform env BATCHDATA_API_KEY | kept: names the variable where the line can |
 | `app/actions/lead-quick-actions.ts` | 135 | server | not configured | implemented-missing-owner-config | code | platform env LOB_API_KEY | kept: honest configuration copy (derived) |
 | `app/actions/learning-modules-approvals.ts` | 53 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
 | `app/actions/learning-modules.ts` | 104 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
@@ -316,7 +316,7 @@ A fallback naming an APPLIED migration fires only on a database missing it — d
 | `app/actions/content-studio.ts:117` | m872 | applied |
 | `app/actions/fair-housing-older-persons.ts:60` | m846 | applied |
 | `app/actions/lead-intelligence.ts:1110` | m629 | applied |
-| `app/actions/seller-listing/execution-engine.ts:1238` | m856 | applied |
+| `app/actions/seller-listing/execution-engine.ts:1242` | m856 | applied |
 | `app/actions/transactions/tax-proration.ts:79` | m873 | applied |
 | `app/actions/vendor-portfolio.ts:35` | m906 | applied |
 | `app/actions/vendor-w9.ts:172` | m275 | applied |
