@@ -191,8 +191,59 @@ function retypedRostersIn(source: string): number {
     "app/api/cron/support-sla/route.ts",
     "app/api/cron/platform-sentinel/route.ts",
   ].filter((p) => existsSync(join(ROOT, p)))
-  const arms = SURFACES.flatMap((p) => supportTypeArmsIn(raw(p)).map((ln) => `${p}:${ln}`))
-  check(`no support surface admits by user TYPE 'support' (${SURFACES.length} files, found ${arms.length})`, arms.length === 0, arms.join(", "))
+  // WAVE 159 (lane 159A4, owner Q33: "support queues: tenant-wide only to support roles of that tenant"): the tenant's OWN
+  // 'support' seat reads every ticket OF ITS TENANT. That one arm lives in support.ts resolveDeskReach, AFTER the platform
+  // verdict has returned — so the scope it widens is the single tenant resolveQueueScope already pinned — and every caller
+  // ANDs the desk reach with the tenant predicate (proved just below). It is the ONLY exempt place: the same literal anywhere
+  // else, or inside resolveDeskReach BEFORE the platform return, is still a cross-tenant admission and fails this check.
+  const supRaw = existsSync(join(ROOT, "app/actions/support.ts")) ? blankComments(raw("app/actions/support.ts")) : ""
+  const deskReachSpan = (code: string): { start: number; end: number; afterPlatform: number } | null => {
+    const start = code.search(/async function resolveDeskReach\(\s*ctx:[^)]*?scope:\s*Exclude<TicketQueueScope,\s*\{\s*kind:\s*"refused"\s*\}>,?\s*\)/)
+    if (start < 0) return null
+    const nextFn = code.slice(start + 1).search(/\n(?:export\s+)?(?:async\s+)?function\s/)
+    const end = nextFn < 0 ? code.length : start + 1 + nextFn
+    const plat = code.slice(start, end).search(/if \(scope\.kind === "platform"\) return/)
+    return { start, end, afterPlatform: plat < 0 ? Infinity : start + plat }
+  }
+  const lineOf = (code: string, ln: number) => code.split("\n").slice(0, ln - 1).join("\n").length + 1
+  const tenantPinnedDeskArm = (code: string, ln: number): boolean => {
+    const span = deskReachSpan(code)
+    const at = lineOf(code, ln)
+    return !!span && at > span.afterPlatform && at < span.end
+  }
+  const arms = SURFACES.flatMap((p) =>
+    supportTypeArmsIn(raw(p))
+      .filter((ln) => !(p === "app/actions/support.ts" && tenantPinnedDeskArm(supRaw, ln)))
+      .map((ln) => `${p}:${ln}`))
+  check(`no support surface admits by user TYPE 'support' (${SURFACES.length} files, found ${arms.length}; the tenant-pinned desk-reach arm excepted)`, arms.length === 0, arms.join(", "))
+  {
+    // …and the exception is only as safe as its callers: each function that resolves the desk reach first resolves the
+    // queue scope and refuses "refused", then pins what it reads or writes to that scope's tenant.
+    const callers = [...supRaw.matchAll(/\bresolveDeskReach\(ctx, scope\)/g)].map((m) => m.index!)
+    const enclosing = (at: number) => {
+      const before = supRaw.slice(0, at)
+      const s0 = Math.max(before.lastIndexOf("\nexport async function "), before.lastIndexOf("\nasync function "))
+      const rest = supRaw.slice(at)
+      const n = rest.search(/\n(?:export\s+)?(?:async\s+)?function\s/)
+      return supRaw.slice(s0, n < 0 ? supRaw.length : at + n)
+    }
+    const pinned = (fn: string) =>
+      /resolveQueueScope\(ctx\)/.test(fn) && /scope\.kind (?:===|!==) "(?:refused|tenant)"/.test(fn) &&
+      /scopeTicketQuery\(|ticketWithinScope\(|\.eq\("brokerage_id", scope\.brokerageId\)/.test(fn)
+    const unpinned = callers.filter((at) => !pinned(enclosing(at)))
+    check(`every resolveDeskReach caller resolves the queue scope, refuses "refused" and pins to the scope's tenant (${callers.length} callers, ${unpinned.length} unpinned)`,
+      callers.length >= 1 && unpinned.length === 0)
+    check("POSITIVE CONTROL: a caller that reads tickets with no tenant predicate is caught",
+      !pinned('async function x() {\n  const scope = await resolveQueueScope(ctx)\n  if (scope.kind === "refused") return\n  const desk = await resolveDeskReach(ctx, scope)\n  svc.from("support_tickets").select("*")\n}'))
+    const planted = 'async function resolveDeskReach(\n  ctx: { userId: string | null; userType: string },\n  scope: Exclude<TicketQueueScope, { kind: "refused" }>,\n): Promise<X> {\n  if (ctx.userType === "support") return all\n  if (scope.kind === "platform") return all\n}\n'
+    check("POSITIVE CONTROL: the same arm BEFORE the platform return is NOT excepted",
+      supportTypeArmsIn(planted).filter((ln) => !tenantPinnedDeskArm(blankComments(planted), ln)).length === 1)
+    const plantedAfter = planted.replace('  if (ctx.userType === "support") return all\n  if (scope.kind === "platform") return all\n', '  if (scope.kind === "platform") return all\n  if (ctx.userType === "support") return all\n')
+    check("CONTROL: …and AFTER it (the tenant-pinned shape) it is excepted",
+      supportTypeArmsIn(plantedAfter).filter((ln) => !tenantPinnedDeskArm(blankComments(plantedAfter), ln)).length === 0)
+    check("POSITIVE CONTROL: the pre-fix arm in any other function is still flagged",
+      supportTypeArmsIn('async function canSee(ctx) {\n  if (ctx.userType === "support") return true\n}\n').filter((ln) => !tenantPinnedDeskArm('async function canSee(ctx) {\n  if (ctx.userType === "support") return true\n}\n', ln)).length === 1)
+  }
   const retyped = SURFACES.filter((p) => retypedRostersIn(raw(p)) > 0)
   check(`no support surface re-types the office roster beside "support" (found ${retyped.length})`, retyped.length === 0, retyped.join(", "))
 

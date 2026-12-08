@@ -146,8 +146,12 @@ function testSourceWiring() {
   check("handle-inbound-email.ts: a NON-converted outcome (ambiguous/nurtured/halted-elsewhere) falls through to the AI reply + dispatch — the ISA-reply-only path",
     /await checkMaxTouches\(/.test(handler) && /await dispatchEmail\(/.test(handler))
 
-  check("handle-inbound-email.ts: trusted-internal auth gate (CRON_SECRET) OR an authenticated session — never an open door",
-    /params\.internalSecret === cronSecret/.test(handler) && /getAgentContext\(\)/.test(handler))
+  // Wave 159 (159X3, R2C-14): the CRON_SECRET compare is the ONE constant-time compare (lib/security/constant-time.ts
+  // secretsEqual); a plain `===` is the timing-leak shape X3 retired, so it no longer satisfies this check.
+  check("handle-inbound-email.ts: trusted-internal auth gate (CRON_SECRET, constant-time) OR an authenticated session — never an open door",
+    /secretsEqual\(params\.internalSecret, cronSecret\)/.test(handler) && /getAgentContext\(\)/.test(handler))
+  check("POSITIVE CONTROL: the plain `===` compare X3 retired does NOT satisfy the gate check",
+    !/secretsEqual\(params\.internalSecret, cronSecret\)/.test("params.internalSecret === cronSecret"))
 
   const classifier = stripped("lib/ai-isa/inbound-intent-classifier.ts")
   check("inbound-intent-classifier.ts: positive route calls the CANONICAL converters (never a second conversion path)",

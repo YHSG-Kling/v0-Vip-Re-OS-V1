@@ -334,7 +334,9 @@ function blockerLayer() {
   const stc = code("app/actions/buyer-offer/submit-to-compliance.ts")
   const gateAt = stc.indexOf("await requireCallerTenant()")
   check("submitOfferToCompliance gates on the session (requireCallerTenant) BEFORE createServiceClient()", gateAt > 0 && gateAt < stc.indexOf("createServiceClient()"))
-  check("…and refuses a foreign offer (session tenant must own the offer) + a sessionless caller without the presented secret", /offer\.brokerage_id !== sessionTenant/.test(stc) && /internalSecret === cronSecret/.test(stc) && /!caller\.ok && !presentedInternal/.test(stc))
+  check("…and refuses a foreign offer (session tenant must own the offer) + a sessionless caller without the presented secret", /offer\.brokerage_id !== sessionTenant/.test(stc) && /secretsEqual\(internalSecret, cronSecret\)/.test(stc) && /!caller\.ok && !presentedInternal/.test(stc))
+  check("POSITIVE CONTROL: a plain `===` secret compare (the timing-leak shape 159X3 retired) does not satisfy the offer-door check",
+    !/secretsEqual\(internalSecret, cronSecret\)/.test("const presentedInternal = !!cronSecret && !!internalSecret && internalSecret === cronSecret"))
   check("the only sessionless caller (auto-execute-offer) PRESENTS CRON_SECRET", /internalSecret:\s*process\.env\.CRON_SECRET/.test(code("lib/transactions/auto-execute-offer.ts")))
   check("the userId attribution is the session user unless the caller is on the tenant-admin roster (TENANT_ADMIN_USER_TYPES, not a retyped list)", /TENANT_ADMIN_USER_TYPES\.has\(caller\.userType/.test(stc) && !/\["broker",\s*"broker_admin"/.test(stc))
   // direct-mail.ts — trackDelivery: the shared-secret gate precedes the service client
