@@ -646,6 +646,12 @@ export async function ensureCtvBroadcastReady(input: {
   // Every TV connection rides THIS gate (wave 146, ruling 8): vibe_ctv, groundtruth, stackadapt — nothing else.
   if (!isCtvTvPlatform(campaign.platform)) return { ok: false, reason: `campaign platform is '${campaign.platform}', not a TV connection (${CTV_TV_PLATFORMS.join(", ")})` }
   const cfg = campaign.targeting_config ?? {}
+  // THE ONE HOUSING RULE AT THE AUTHORITATIVE WRITE (wave 159 integrator — R2D-06 residual): 159F5 refuses a ZIP when a spot is
+  // STAGED, but a draft staged before that kept its `zips`, and lib/providers/vibe.ts sends them on as zip_codes. Every TV launch
+  // door runs this gate before any provider is asked, so a legacy row is refused here — restaged by DMA or city — never broadcast.
+  const stagedZips = Array.isArray(cfg.zips) ? (cfg.zips as unknown[]).map((z) => String(z ?? "")) : []
+  const housing = housingTargetingViolations("ctv", { zips: stagedZips })
+  if (housing.length > 0) return { ok: false, reason: `${housing.join("; ")} — this spot was staged before the rule; stage it again by DMA or city` }
   // Contract C5: a TOPIC spot re-reads its approval at the authoritative write — an approval revoked (or a topic
   // rejected) after staging never broadcasts. Both launch doors run this gate.
   const topicId = typeof cfg.topic_id === "string" && cfg.topic_id ? cfg.topic_id : null

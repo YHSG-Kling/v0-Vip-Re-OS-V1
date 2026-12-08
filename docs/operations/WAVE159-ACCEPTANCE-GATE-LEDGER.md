@@ -20,10 +20,10 @@ Rows: 163 = 75 original cases + 60 owner canaries + 23 gates + 5 release states.
 | PASS—RENDERED | 0 |
 | PASS—LIVE READ | 0 |
 | PARTIAL | 13 |
-| OWNER-HELD | 20 |
+| OWNER-HELD | 21 |
 | NOT RUN | 3 |
 | NOT PROVEN | 2 |
-| FAIL | 8 |
+| FAIL | 7 |
 | PENDING | 1 |
 
 | Proof kind (a row counts once under each kind it names) | Rows |
@@ -180,15 +180,17 @@ Rows: 163 = 75 original cases + 60 owner canaries + 23 gates + 5 release states.
 - **Named evidence:** `test:wave159-k2` POS `DECISION (review request): same door, planner review_ask` · NEG `NEGATIVE · CROSS-TENANT: an approver from another workspace is refused`
 - **Exercised:** driven-door, simulated-provider. Providers are SIMULATED and counted; no paid call and no outbound message.
 
-### G159-14 — FAIL
+### G159-14 — OWNER-HELD
 
 - **Pass condition (short):** Lawful form capture, phone, IP/cookies and communication suppression.
 - **Lane:** E2.
-- **Named evidence:** `test:wave159-e1` POS `T46 POSITIVE the store holds each of the` · NEG `T46 NEGATIVE Global Privacy Control`<br>`test:wave159-e2` POS `T49 POSITIVE` · NEG `T49 NEGATIVE`
+- **Named evidence:** `test:wave159-e1` POS `T46 POSITIVE the store holds each of the` · NEG `T46 NEGATIVE Global Privacy Control`<br>`test:wave159-e2` POS `T49 POSITIVE` · NEG `T49 NEGATIVE`<br>`test:wave159-f5` POS `ADS-6 POSITIVE CONTROL` · NEG `a LEGACY CTV draft still carrying ZIPs is refused at the broadcast gate`
 - **Exercised:** driven-door.
 - **Review findings on this gate:**
-  - R2D-06 (P1) — OPEN — housing ads: new rows refuse ZIPs; legacy draft rows are not swept.
-- **Note:** OPEN P1 residual: legacy draft rows (R2D-06) are not covered by the new housing-ad rule; new rows are. The consent flag and stop-flag database halves are m1379 (OWNER-HELD).
+  - R2D-06 (P1) — FIXED-IN-CODE; red on unfixed code: `test:wave159-f5` NEG `a LEGACY CTV draft still carrying ZIPs is refused at the broadcast gate` — housing ads: new rows refuse ZIPs; a legacy CTV draft still carrying ZIPs is now refused at the broadcast gate every TV launch door runs (Meta and Google re-validate at launch).
+- **Note:** R2D-06 residual closed in code by the integrator (2026-12-08): a legacy CTV draft still carrying ZIPs is refused at ensureCtvBroadcastReady, the gate every TV launch door runs (Meta and Google already re-validate at launch). The consent flag and stop-flag database halves are m1379 (OWNER-HELD).
+- **OWNER-HELD — exact owner action:** Owner applies m1379 (owner step 6, Packet 18): a stop, opt-out, DNC or TCPA column on contacts and leads is written only by the consent doors.
+- **Safe blocked behaviour meanwhile:** Until then the app's own doors write those columns only through the consent doors; a direct signed-in database write is the open half.
 
 ### G159-15 — OWNER-HELD
 
@@ -267,8 +269,7 @@ Rows: 163 = 75 original cases + 60 owner canaries + 23 gates + 5 release states.
 - **Review findings on this gate:**
   - R2E-04 (P1) — OPEN — every agent reads every listing's private terms; a TC reads tenant-wide. An owner question, no packet drafted.
   - R2A-06 (P1) — OPEN — the compliance officer may open a deal through submitOfferToCompliance; left on the review basis pending an owner ruling.
-  - R2D-06 (P1) — OPEN — housing ads: new rows refuse ZIPs; legacy draft rows are not swept.
-- **Note:** Open P1 findings remain (R2E-04, R2A-06 residual, R2D-06 legacy) and two blind assertions are repaired only if the mutation re-runs below turn red. A gate with an OPEN P0/P1 is FAIL.
+- **Note:** Open P1 findings remain (R2E-04, R2A-06 residual; R2D-06 closed in code 2026-12-08) and two blind assertions are repaired only if the mutation re-runs below turn red. A gate with an OPEN P0/P1 is FAIL.
 
 ### G159-R1 — PENDING
 
@@ -335,11 +336,11 @@ Rows: 163 = 75 original cases + 60 owner canaries + 23 gates + 5 release states.
 | R2B-02 | P1 | G159-02, G159-14 | FIXED-IN-CODE | — | `test:wave159-a0` NEG `§9 · R2B-02` — a compliance officer could write outside the one compliance write, including clearing a stop flag. |
 | R2B-06 | P1 | G159-20 | FIXED-IN-CODE | — | `test:wave159-t` NEG `R2B-06` — lane T rounds. |
 | R2C-18 | P1 | G159-02 | CLOSED | — | `test:text-command-door` NEG `POSITIVE CONTROL` — a text never acts as a platform account (closed by b23312fb6). |
-| R2D-06 | P1 | G159-14 | OPEN | — | housing ads: new rows refuse ZIPs; legacy draft rows are not swept. |
+| R2D-06 | P1 | G159-14 | FIXED-IN-CODE | — | `test:wave159-f5` NEG `a LEGACY CTV draft still carrying ZIPs is refused at the broadcast gate` — housing ads: new rows refuse ZIPs; a legacy CTV draft still carrying ZIPs is now refused at the broadcast gate every TV launch door runs (Meta and Google re-validate at launch). |
 | R2E-01 | P0 | G159-01 | OWNER-HELD | m1376 | vendors: tenant update has no role check and the access columns are grantable. |
 | R2E-02 | P1 | G159-01 | OWNER-HELD | m1377 | showings and open-house family: a row can be set to no tenant. |
 | R2E-04 | P1 | G159-02, G159-03, G159-22 | OPEN | — | every agent reads every listing's private terms; a TC reads tenant-wide. An owner question, no packet drafted. |
-| R2E-13 | P2 | G159-13 | OPEN | — | aiSendShowingConfirmation records sent with no dispatch. |
+| R2E-13 | P2 | G159-13 | FIXED-IN-CODE | — | `test:wave159-x2` NEG `X2-06c NEGATIVE` — aiSendShowingConfirmation records sent with no dispatch — fixed by 159X2 (X2-06): the ONE dispatcher is called and 'sent' is written only on a provider message id; otherwise 'failed' with the reason and the showing is not confirmed. |
 
 ## What lights up when the owner applies a packet
 

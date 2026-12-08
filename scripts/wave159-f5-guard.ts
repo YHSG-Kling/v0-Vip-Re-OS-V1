@@ -432,6 +432,21 @@ async function sectionHousingAds(): Promise<void> {
   reset()
   const r: any = await quiet(() => ctv.stageCtvCampaign({ brokerageId: BA, agentUserId: U.AGA1, listingId: null, videoProjectId: id("f", 20), dailyBudgetCents: 2000, targeting: { zips: ["32501", "32502"] }, client: G.__F5.db() }))
   negative("ADS-5", "staging a CTV spot targeted by ZIP is refused in words before ANY read or write", r?.success === false && /zip/i.test(errText(r)) && allWrites() === 0, { r, writes: allWrites() })
+
+  // ADS-6 — the R2D-06 RESIDUAL (wave 159 integrator): a spot staged BEFORE 159F5 kept its `zips`, and lib/providers/vibe.ts sends
+  // them as zip_codes. ensureCtvBroadcastReady — the gate every TV launch door runs before any provider is asked — now refuses it.
+  reset()
+  const LEG = id("f", 21), LEG_CITY = id("f", 22)
+  const tbl = (G.__F5.mem as MemClient).tables
+  tbl.ad_campaigns = tbl.ad_campaigns ?? []
+  T("ad_campaigns").push({ id: LEG, brokerage_id: BA, platform: "vibe_ctv", status: "draft", targeting_config: { zips: ["32501"], dmas: [], cities: [], video_project_id: id("f", 20) } })
+  T("ad_campaigns").push({ id: LEG_CITY, brokerage_id: BA, platform: "vibe_ctv", status: "draft", targeting_config: { zips: [], dmas: [], cities: ["Pensacola"], video_project_id: id("f", 20) } })
+  const legacy: any = await quiet(() => ctv.ensureCtvBroadcastReady({ campaignId: LEG, brokerageId: BA, client: G.__F5.db() }))
+  negative("ADS-6", "a LEGACY CTV draft still carrying ZIPs is refused at the broadcast gate every TV launch door runs — before its video is read or any provider is asked, 0 writes",
+    legacy?.ok === false && /zip/i.test(String(legacy?.reason ?? "")) && allWrites() === 0, { legacy, writes: allWrites() })
+  const cityOnly: any = await quiet(() => ctv.ensureCtvBroadcastReady({ campaignId: LEG_CITY, brokerageId: BA, client: G.__F5.db() }))
+  check("ADS-6 POSITIVE CONTROL: the same draft targeted by CITY passes the housing rule and reaches the next gate (its video) — so only the ZIP refused the legacy row",
+    cityOnly?.ok === false && /video/i.test(String(cityOnly?.reason ?? "")) && !/zip/i.test(String(cityOnly?.reason ?? "")), cityOnly)
 }
 
 // ═══ §LM — R2D-07: lead magnets — work reach, and redirect / QR targets on this site or the tenant's verified domain ══════════
