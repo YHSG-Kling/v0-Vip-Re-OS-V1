@@ -272,7 +272,10 @@ async function main() {
       check("no topic = the pre-145 listing / video path, unchanged (stages, no topic stamped)", r.success && !(db.tables.ad_campaigns[0]?.targeting_config as Record<string, unknown>)?.topic_id, r.success ? "" : r.error)
     }
     // LAUNCH re-reads the approval at the authoritative write (both launch doors share ensureCtvBroadcastReady).
-    const staged = { id: CAMP, brokerage_id: B1, platform: "vibe_ctv", status: "draft", daily_budget: 25, targeting_config: { play: "ctv", zips: ["33602"], video_project_id: VID, topic_id: TOPIC, creative_video_url: video.video_url } }
+    // The staged row is targeted by CITY — the only shape a spot staged since 159F5 can carry. A row still holding `zips` is
+    // the legacy shape the same gate now refuses first (R2D-06; driven in wave159-f5 ADS-6), which would stop these two
+    // checks before they reach the topic, so they would no longer be testing the approval at all.
+    const staged = { id: CAMP, brokerage_id: B1, platform: "vibe_ctv", status: "draft", daily_budget: 25, targeting_config: { play: "ctv", cities: ["Tampa"], video_project_id: VID, topic_id: TOPIC, creative_video_url: video.video_url } }
     {
       const db = world({ approvals: [approval({ reviewed_at: "2026-10-20T00:00:00Z" }), approval({ status: "rejected", reviewed_at: "2026-10-26T13:00:00Z" })], campaign: staged })
       const g = await ensureCtvBroadcastReady({ campaignId: CAMP, brokerageId: B1, client: db as never })

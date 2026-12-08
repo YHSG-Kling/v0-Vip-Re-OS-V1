@@ -166,7 +166,7 @@ Owner ruling 9 (2026-10-31): *"Build the missing capabilities and the ones that 
 | `app/actions/admin/invitations.ts` | 33 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
 | `app/actions/admin/manager-evals.ts` | 103, 331, 368, 426, 519, 661, 677, 719, 777, 812, 846, 909 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
 | `app/actions/admin/run-scrape-test.ts` | 241 | server | not configured | implemented-missing-owner-config | code | platform env CRON_SECRET, VERCEL_URL | kept: names the variable |
-| `app/actions/ai-isa.ts` | 772 | server | not configured | implemented-missing-owner-config | allow-list | the postcard front + back are DISTINCT Lob template ids by platform env NAME (LOB_POSTCARD_FRONT_TEMPLATE_ID / LOB_POSTCARD_BACK_TEMPLATE_ID) resolved by lib/direct-mail/piece-type.ts routeMailFormat — the env check sits in that module, outside this line's window (wave 150, lane 150Z: the test postcard rides the ONE format router, 150R Outside-lane 6) | kept: honest refusal relaying the router's reason before any spend |
+| `app/actions/ai-isa.ts` | 775 | server | not configured | implemented-missing-owner-config | allow-list | the postcard front + back are DISTINCT Lob template ids by platform env NAME (LOB_POSTCARD_FRONT_TEMPLATE_ID / LOB_POSTCARD_BACK_TEMPLATE_ID) resolved by lib/direct-mail/piece-type.ts routeMailFormat — the env check sits in that module, outside this line's window (wave 150, lane 150Z: the test postcard rides the ONE format router, 150R Outside-lane 6) | kept: honest refusal relaying the router's reason before any spend |
 | `app/actions/ai-listing-intake.ts` | 626, 737 | server | not configured | implemented-missing-owner-config | allow-list | Dotloop is a brokerage connection (Settings › Integrations) | kept: names where to connect it |
 | `app/actions/ai-newsletter.ts` | 621 | server | not configured | implemented-missing-owner-config | code | platform env NEWSLETTER_FROM_DOMAIN | kept: honest configuration copy (derived) |
 | `app/actions/ai-offer-creation.ts` | 399 | server | not configured | implemented-missing-owner-config | allow-list | Dotloop is a brokerage connection (Settings › Integrations) | kept: names where to connect it |
@@ -316,7 +316,7 @@ A fallback naming an APPLIED migration fires only on a database missing it — d
 | `app/actions/content-studio.ts:117` | m872 | applied |
 | `app/actions/fair-housing-older-persons.ts:60` | m846 | applied |
 | `app/actions/lead-intelligence.ts:1110` | m629 | applied |
-| `app/actions/seller-listing/execution-engine.ts:1242` | m856 | applied |
+| `app/actions/seller-listing/execution-engine.ts:1260` | m856 | applied |
 | `app/actions/transactions/tax-proration.ts:79` | m873 | applied |
 | `app/actions/vendor-portfolio.ts:35` | m906 | applied |
 | `app/actions/vendor-w9.ts:172` | m275 | applied |

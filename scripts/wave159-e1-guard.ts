@@ -158,6 +158,30 @@ async function drive<T = any>(fn: () => Promise<T>): Promise<{ r: T | undefined;
   try { return { r: await quiet(fn), threw: null } } catch (e) { return { r: undefined, threw: (e as Error)?.message ?? String(e) } }
 }
 const tryLoad = async (p: string): Promise<any> => { try { return await quiet(() => load(p)) } catch (e) { return { __err: String((e as Error)?.message ?? e) } } }
+// THE WALL CLOCK, PINNED FOR ONE DRIVEN CALL (integrator, 2026-12-08). A human "Send" passes the send gate, and the gate's
+// quiet-hours rule (lib/communication/call-compliance.ts checkQuietHours, 8am to 9pm at the recipient) reads `new Date()`. The
+// fixtures' numbers are +1305 (Florida), so a check run between 9pm and 8am Eastern was refused by quiet hours BEFORE the
+// provider — red at night and green by day on identical code. The clock moves FORWARD to the next 17:00 UTC (noon in New
+// York, 9am in Los Angeles) for the call only, so a consent record stamped at NOW stays in the past, and it is restored in
+// `finally`. The assertion it serves is unchanged: the ask must reach the provider. Quiet hours keep their own driven tests.
+const REAL_DATE = Date
+const atDaytime = async <T>(fn: () => Promise<T> | T): Promise<Awaited<T>> => {
+  const real = REAL_DATE.now()
+  const noonEastern = new REAL_DATE(real)
+  noonEastern.setUTCHours(17, 0, 0, 0)
+  if (noonEastern.getTime() < real) noonEastern.setUTCDate(noonEastern.getUTCDate() + 1)
+  const offset = noonEastern.getTime() - real
+  class ShiftedDate extends REAL_DATE {
+    constructor(...a: unknown[]) {
+      if (a.length === 0) super(REAL_DATE.now() + offset)
+      else if (a.length === 1) super(a[0] as string | number | Date)
+      else super(...(a as [number, number, number?, number?, number?, number?, number?]))
+    }
+    static now(): number { return REAL_DATE.now() + offset }
+  }
+  globalThis.Date = ShiftedDate as DateConstructor
+  try { return await fn() } finally { globalThis.Date = REAL_DATE }
+}
 
 /** The choice cookie, built by hand (so the base run, which has no serializer, still sends the same bytes). */
 const choiceCookie = (ack: string, analytics: boolean, marketing: boolean, gpcSeen: boolean) =>
@@ -1106,7 +1130,7 @@ async function main() {
       G.__E1.mem = client
       const sentBefore = (G.__E1.smsSends ?? []).length
       try {
-        const res = await drive(() => ll.sendReviewRequestService(rid, "google"))
+        const res = await drive(() => atDaytime(() => ll.sendReviewRequestService(rid, "google")))
         // The text, once chosen, goes through the send gate to a provider adapter — every adapter is SIMULATED and counted here.
         const reachedAdapter = ((G.__E1.smsSends ?? []) as Row[]).slice(sentBefore).filter((s) => String(s.to ?? "").replace(/\D/g, "").endsWith(String(c?.phone ?? "").replace(/\D/g, "").slice(-10))).length
         return { error: String((res.r as any)?.error ?? ""), success: (res.r as any)?.success ?? null, threw: res.threw, reachedAdapter }
@@ -1122,6 +1146,9 @@ async function main() {
       NO_CHANNEL.test(rOla.error) && rOla.reachedAdapter === 0 && choseText(rIvy), { ola: rOla, ivy: rIvy })
     check("FU3 LIFECYCLE THIRD STATE an unreadable record: \"Consent not loaded: …\", never \"no text-consented phone\"; nothing reaches a provider",
       /^Consent not loaded:/.test(rUnread.error) && !NO_CHANNEL.test(rUnread.error) && rUnread.reachedAdapter === 0, rUnread)
+    const pinnedHour = await atDaytime(() => Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hour12: false }).format(new Date())))
+    check("FU3 LIFECYCLE CLOCK the pinned instant is inside the Florida recipient's 8am-9pm window (a red above is the code, never the hour the chain ran) and the real clock is back after it",
+      pinnedHour >= 8 && pinnedHour < 21 && globalThis.Date === REAL_DATE, { pinnedHour })
 
     // ── ITEM 3: the source-only sites that are ONE call from a driven test, now driven (the static list in I3 stays — never lowered) ──
     // customer-360 (the consent slice an agent reads on the person's page)
