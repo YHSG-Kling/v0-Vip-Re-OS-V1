@@ -309,7 +309,18 @@ async function main() {
       if (!/\bboolean\b|!!|&&|\|\|/.test(expr)) continue // not a trust verdict (e.g. a header value)
       // The SECRET itself must be one side of a strict comparison — an `===`
       // elsewhere in the verdict (e.g. actorUserId === 'system') proves nothing.
-      if (!/(process\.env\.CRON_SECRET|\bcronSecret\b)\s*===|===\s*(process\.env\.CRON_SECRET|\bcronSecret\b)/.test(expr)) out.push(m[1])
+      // Wave 159 (159X3) moved these compares onto the ONE constant-time helper,
+      // `secretsEqual(presented, expected)` (lib/security/constant-time.ts). That form
+      // counts only when (a) it is the shared helper, imported from that module — a
+      // local function of the same name proves nothing — and (b) exactly ONE argument
+      // is the secret and the other is something else the caller passed;
+      // `secretsEqual(cronSecret, cronSecret)` is the env-only defect again.
+      const SECRET = /^(process\.env\.CRON_SECRET|cronSecret)$/
+      const sharedHelper = /import\s*\{[^}]*\bsecretsEqual\b[^}]*\}\s*from\s*["'](@\/|(\.\.\/)+)lib\/security\/constant-time["']/.test(stripComments(src)) // comments stripped (a quoted import in a tombstone is not an import); strings kept — the module path is one
+      const constantTime = sharedHelper && [...expr.matchAll(/\bsecretsEqual\(\s*([\w$.?]+)\s*,\s*([\w$.?]+)\s*\)/g)]
+        .some((c) => SECRET.test(c[1]) !== SECRET.test(c[2]))
+      const strict = /(process\.env\.CRON_SECRET|\bcronSecret\b)\s*===|===\s*(process\.env\.CRON_SECRET|\bcronSecret\b)/.test(expr)
+      if (!strict && !constantTime) out.push(m[1])
     }
     return out
   }
@@ -322,6 +333,17 @@ async function main() {
     envOnlyTrust("const isSystemCaller =\n    params.actorUserId === 'system' && !!process.env.CRON_SECRET;").length === 1)
   ok("CONTROL: the fixed shape passes",
     envOnlyTrust("const cronSecret = process.env.CRON_SECRET;\nconst isTrustedInternal = !hasSession && !!cronSecret && opts?.internalSecret === cronSecret;").length === 0)
+  const CT_IMPORT = 'import { secretsEqual } from "@/lib/security/constant-time"\n'
+  ok("CONTROL: the constant-time fixed shape passes (shared helper, caller value vs secret)",
+    envOnlyTrust(CT_IMPORT + "const cronSecret = process.env.CRON_SECRET;\nconst isTrustedInternal = !hasSession && !!cronSecret && !!opts?.internalSecret && secretsEqual(opts.internalSecret, cronSecret)").length === 0)
+  ok("CONTROL: secretsEqual(cronSecret, cronSecret) — the secret against itself — is caught",
+    envOnlyTrust(CT_IMPORT + "const cronSecret = process.env.CRON_SECRET;\nconst isTrustedInternal = !hasSession && !!cronSecret && secretsEqual(cronSecret, cronSecret)").join() === "isTrustedInternal")
+  ok("CONTROL: a secretsEqual that is NOT the shared helper (no import from lib/security/constant-time) is caught",
+    envOnlyTrust("const secretsEqual = (a: string, b: string) => true\nconst cronSecret = process.env.CRON_SECRET;\nconst isTrustedInternal = !!cronSecret && secretsEqual(opts.internalSecret, cronSecret)").join() === "isTrustedInternal")
+  ok("CONTROL: an import that exists only inside a comment does not count as the shared helper",
+    envOnlyTrust("// import { secretsEqual } from \"@/lib/security/constant-time\"\nconst cronSecret = process.env.CRON_SECRET;\nconst isTrustedInternal = !!cronSecret && secretsEqual(opts.internalSecret, cronSecret)").join() === "isTrustedInternal")
+  ok("CONTROL: a secretsEqual between two caller values (the secret only checked for presence) is caught",
+    envOnlyTrust(CT_IMPORT + "const cronSecret = process.env.CRON_SECRET;\nconst isTrustedInternal = !!cronSecret && secretsEqual(opts.internalSecret, opts.other)").join() === "isTrustedInternal")
   for (const [f, needle] of [
     ["lib/ai-isa/speed-to-lead.ts", /doLeadEngagement\([^)]*internalSecret:\s*process\.env\.CRON_SECRET/],
     ["lib/ai-isa/convert-buyer-lead-on-intent.ts", /actorUserId:\s*"system",[\s\S]{0,120}internalSecret:\s*process\.env\.CRON_SECRET/],

@@ -1061,7 +1061,9 @@ export async function markAgreementSigned(params: {
   // THE INSERT'S COLUMNS ARE WRITTEN HERE, AT THE CALL SITE (lane 159A1, after test:writerless-arrivals went blind): this was a
   // `Record<string, unknown>` row spread into the insert — a mass-assignment shape whose keys no reader of the call site can see.
   // Every column is named below; the two m1365 columns ride ONE conditional literal, named only when the office is recorded.
-  const insertAgreement = (withOffice: boolean) => supabase.from("listing_agreements").insert({
+  // The builder is awaited HERE and its { data, error } handed back whole — the refusal is read at the write, never dropped (swallowed-refusal-census).
+  const insertAgreement = async (withOffice: boolean) => {
+    const { data, error } = await supabase.from("listing_agreements").insert({
       listing_id:                  listingId,
       brokerage_id:                brokerageId,
       // THE SELLER, STAMPED ON THE AGREEMENT. This is the only insert of
@@ -1121,6 +1123,8 @@ export async function markAgreementSigned(params: {
       compliance_passed:           true,
       ...(withOffice ? { location_id: responsible.office.locationId, responsible_brokerage: responsibleBrokerageRecord(responsible.office) } : {}),
   }).select("id").single()
+    return { data, error }
+  }
   let { data: agreement, error: agreementError } = await insertAgreement(true)
   if (agreementError && responsibleBrokerageColumnsAbsent(agreementError)) {
     if (responsible.office.basis === "agent_office") {

@@ -263,10 +263,11 @@ export async function aggregatePerformance(): Promise<{ topics_updated: number; 
       assetTenant,
     })
     try {
-      const scoreQ = svc.from("content_topic_bank")
+      // The builder rides INSIDE sentinelWrite (which reads the error and ledgers a loss) — not bound to a name first, where the
+      // refusal census cannot follow it into the wrapper.
+      await sentinelWrite(svc, applyRowOwnerScope(svc.from("content_topic_bank")
         .update({ performance_score: Math.max(0, Math.min(30, Math.round(score))) })
-        .eq("id", topicId)
-      await sentinelWrite(svc, applyRowOwnerScope(scoreQ, owner), { table: "content_topic_bank", flow: "content_topic_bank_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
+        .eq("id", topicId), owner), { table: "content_topic_bank", flow: "content_topic_bank_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
       updated++
     } catch (e) {
       console.error(`[performance-aggregator] update score failed for topic ${topicId}:`, (e as Error).message)

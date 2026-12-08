@@ -861,7 +861,9 @@ export async function initiateVendorPayout(params: {
   // replay hook READS the claim: anything but a fresh claim (a replay, an in-flight or refused claim) writes NO row and returns the
   // claim's own refusal, so the claimed earnings are given back below. Stripe keeps its own ledgered transfer (ledgerToolCall).
   const payoutRowId = crypto.randomUUID()
-  const writePayoutRow = async () => svc
+  // The builder is awaited HERE and its { data, error } handed back whole — the refusal is read at the write (swallowed-refusal-census).
+  const writePayoutRow = async () => {
+    const { data, error } = await svc
     .from("vendor_payouts")
     .insert({
       id: payoutRowId,
@@ -887,6 +889,8 @@ export async function initiateVendorPayout(params: {
     })
     .select("id")
     .single()
+    return { data, error }
+  }
   type PayoutRowWrite = { data: { id: string } | null; error: { message: string } | null }
   const written: PayoutRowWrite = method === "stripe"
     ? ((await writePayoutRow()) as PayoutRowWrite)

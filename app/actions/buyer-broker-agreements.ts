@@ -193,7 +193,9 @@ export async function createBBADraftAction(input: CreateBBAInput): Promise<
   // exactly as before (its one office is the tenant); a multi-office tenant is refused — the record cannot yet say which office.
   // THE COLUMNS ARE WRITTEN AT THE CALL SITE (lane 159A1): no `Record<string, unknown>` row spread into the insert — every column is
   // named here, and the two m1365 columns ride ONE conditional literal, named only when the office is recorded.
-  const insertDraft = (withOffice: boolean) => svc.from("buyer_broker_agreements").insert({
+  // The builder is awaited HERE and its { data, error } handed back whole — the refusal is read at the write, never dropped (swallowed-refusal-census).
+  const insertDraft = async (withOffice: boolean) => {
+    const { data, error } = await svc.from("buyer_broker_agreements").insert({
       brokerage_id:            auth.brokerageId,
       buyer_contact_id:        input.buyerContactId,
       agent_id:                agentId,
@@ -211,6 +213,8 @@ export async function createBBADraftAction(input: CreateBBAInput): Promise<
       notes:                   input.notes ?? null,
       ...(withOffice ? { location_id: office.locationId, responsible_brokerage: responsibleBrokerageRecord(office) } : {}),
   }).select("id").single()
+    return { data, error }
+  }
   let { data: inserted, error } = await insertDraft(true)
   if (error && responsibleBrokerageColumnsAbsent(error)) {
     if (office.basis === "agent_office") {

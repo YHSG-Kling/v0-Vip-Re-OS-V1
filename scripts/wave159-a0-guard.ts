@@ -1389,6 +1389,46 @@ async function main() {
         check("§9 S4 POSITIVE — a STAFF hold put on by a seat in reach (the contact's own agent, through the contact panel): the contact's calls stop, its unstopped lead (the converted twin) stops with it and is named on the hold, ONE ledger row (call_stop_hold_applied) with the REAL seat ('agent' — no longer hardcoded), the actor and the contact; the panel now reads the origin 'staff_hold'",
           on?.success === true && contactOf(w, C_A1).call_stop_flag === true && leadOf(w, L_A2).call_stop_flag === true && applied.length === 1 && applied[0].actor_role === "agent" && applied[0].actor_user_id === U_AGA1
           && applied[0].entity_type === "contact" && applied[0].entity_id === C_A1 && JSON.stringify((applied[0].details as Row | undefined)?.mirrored_lead_ids) === JSON.stringify([L_A2]) && read?.callStopOrigin === "staff_hold", { on, applied, read })
+        // S4b — THE HOLD'S RECORD REFUSED (wave 159 integrator, swallowed-refusal-census): the stop is taken back off the contact
+        // AND its mirrored lead, and the caller is told the truth about each. The mirrored-lead rollback used to drop its result, so
+        // a refused release still said "Nothing was changed" while the lead stayed stopped with no record — read as the PERSON's
+        // own stop forever. Driven straight through applyCallStopHold with a scripted client (the refusal is chosen per write).
+        {
+          const applyHold = fn(LOO, "applyCallStopHold")
+          const scripted = (refuse: (table: string, op: string, patch: Row | undefined) => boolean) => {
+            const ops: Array<{ table: string; op: string; patch?: Row }> = []
+            const db = { from(table: string) {
+              let op = "select"; let patch: Row | undefined
+              const b: Record<string, unknown> = {}
+              for (const k of ["select", "eq", "in", "or", "maybeSingle", "single"]) b[k] = () => b
+              b.update = (x: Row) => { op = "update"; patch = x; return b }
+              b.insert = (x: Row) => { op = "insert"; patch = x; return b }
+              b.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => {
+                ops.push({ table, op, patch })
+                const error = refuse(table, op, patch) ? { message: "permission denied (fixture)" } : null
+                const data = error ? null
+                  : table === "contacts" && op === "select" ? { id: "c-1", call_stop_flag: false }
+                  : table === "leads" && op === "select" ? [{ id: "l-1", call_stop_flag: false }]
+                  : (table === "contacts" || table === "leads") && op === "update" ? [{ id: table === "leads" ? "l-1" : "c-1" }]
+                  : table === "compliance_events" ? null // the hold's record: refused below, or resolved with no row
+                  : null
+                return Promise.resolve({ data, error }).then(res, rej)
+              }
+              return b
+            } }
+            return { db, ops }
+          }
+          const req = { subject: "contact", id: "c-1", brokerageId: BA, actor: { userId: U_OWNA, role: "broker_owner" }, reason: "fixture" }
+          const ledgerOnly = scripted((t, o) => t === "compliance_events" && o === "insert")
+          const r1 = applyHold ? await applyHold(ledgerOnly.db, req) : null
+          const released = (x: { ops: Array<{ table: string; op: string; patch?: Row }> }, t: string) => x.ops.some((w) => w.table === t && w.op === "update" && w.patch?.call_stop_flag === false)
+          check("§9 S4b POSITIVE CONTROL — the hold's record refused, both rollbacks land: refused, 'Nothing was changed', and the contact AND its mirrored lead are released",
+            r1?.ok === false && /Nothing was changed/.test(String(r1?.error)) && released(ledgerOnly, "contacts") && released(ledgerOnly, "leads"), r1)
+          const leadStuck = scripted((t, o, x) => (t === "compliance_events" && o === "insert") || (t === "leads" && o === "update" && x?.call_stop_flag === false))
+          const r2 = applyHold ? await applyHold(leadStuck.db, req) : null
+          check("§9 S4b NEGATIVE — the mirrored lead's release ALSO refused: the caller is told the lead stays stopped as the person's own (never 'Nothing was changed')",
+            r2?.ok === false && !/Nothing was changed/.test(String(r2?.error)) && /linked lead/.test(String(r2?.error)) && /compliance officer/.test(String(r2?.error)), r2)
+        }
         const again = await signedIn(w, AG1S, () => call(ucc, { contactId: C_A1, callStopFlag: true }))
         check("§9 S4 a hold asked for on a stop already on changes nothing and records nothing (recorded only on its false→true transition)", again?.success === true && events(w, "call_stop_hold_applied").length === 1, again)
         const m = w.writes.length

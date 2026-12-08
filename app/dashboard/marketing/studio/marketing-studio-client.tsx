@@ -315,8 +315,8 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
   // TOMBSTONE (orphan doctrine §1.3, unread-state-census) — `isRegistryOpen`
   // was never read: the registry was never a dialog. Linking an item to a
   // campaign now lives in the Command Center (wave 159, 159K2 — survivor:
-  // components/content-command-center.tsx linkToCampaign), not a modal this
-  // flag could have gated.
+  // app/dashboard/marketing/studio/components/content-command-center.tsx:241
+  // linkToCampaign), not a modal this flag could have gated.
   const [isQrLinkOpen, setIsQrLinkOpen] = useState(false)
   const [selectedAssetForQr, setSelectedAssetForQr] = useState<string | null>(null)
   const [qrLinkError, setQrLinkError] = useState<string | null>(null)

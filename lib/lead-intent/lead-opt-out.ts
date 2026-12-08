@@ -938,10 +938,17 @@ export async function applyCallStopHold(db: CallStopDb, p: CallStopRequest): Pro
     .select("id").maybeSingle()
   if (recError || !rec) {
     const { error: backError } = await db.from(table).update({ call_stop_flag: false }).eq("id", p.id).eq("brokerage_id", p.brokerageId).eq("call_stop_flag", true)
-    if (mirrored.length > 0) await db.from("leads").update({ call_stop_flag: false }).in("id", mirrored).eq("brokerage_id", p.brokerageId)
+    // The mirrored leads are taken back off too, and THAT refusal is read: a lead left stopped with no hold record reads as the
+    // person's own stop forever — exactly what the contact's own rollback above guards against — so "Nothing was changed" would
+    // be false. (Wave 159: this rollback used to drop its result.)
+    const { error: mirrorBackError } = mirrored.length > 0
+      ? await db.from("leads").update({ call_stop_flag: false }).in("id", mirrored).eq("brokerage_id", p.brokerageId)
+      : { error: null }
     return { ok: false, code: "refused", error: backError
       ? "The call stop is on, but its record could not be saved — it will be treated as the person's own stop. Tell your compliance officer."
-      : "The call stop could not be recorded, so it was not put on. Nothing was changed — try again in a moment." }
+      : mirrorBackError
+        ? "The call stop could not be recorded. It was taken back off this contact, but its linked lead could not be released — the lead will be treated as the person's own stop. Tell your compliance officer."
+        : "The call stop could not be recorded, so it was not put on. Nothing was changed — try again in a moment." }
   }
   return warning ? { ok: true, changed: true, warning } : { ok: true, changed: true }
 }
