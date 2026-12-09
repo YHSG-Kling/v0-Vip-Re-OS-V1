@@ -2125,3 +2125,58 @@ SELECT qual, with_check FROM pg_policies WHERE schemaname = 'public' AND tablena
 **Rollback** (file lines 88–93, exact inverse): restore the LR93 text of `user_invitations_tenant_write`.
 
 **Code waiting on this packet:** none (no schema added).
+
+## Packet — m1404: an SSO domain routes logins only once its tenant proves it by DNS (lane Y7B)
+
+File: `supabase/migrations/m1404-an-sso-domain-routes-logins-only-once-its-tenant-proves-it-by-dns.sql` (round Y, lane Y7B; owner ruling Q3, addendum DG-03).
+
+**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor. No lane and no integrator applies it. Run m1405 right after it.
+
+**Why** (file header). Ruling Q3: the platform hosts no tenant domain; a tenant proves it controls its own e-mail domain, it does not point that domain at us. Until now the only "proof" was an active custom domain of the same name (R2C-07, lane 159F4), and `UNIQUE(email_domain)` let the first tenant to TYPE a domain hold it forever, unproven. There is no column that records a proof.
+
+**BEFORE readback** (file lines 37–48): `domain_proof` absent; the unique constraints (record `UNIQUE (email_domain)`'s name); the indexes, policies and anon/authenticated grants of the table (record them); the status inventory; no duplicate `email_domain`.
+
+**The change.** (1) `domain_proof jsonb` with a shape CHECK (NULL or an object with `v = 1`): the one-time TXT challenge, its status, the authoritative name servers, the stored evidence of every check, the pinned issuer and audience, the subdomains approved by name, the quarantine record. (2) `UNIQUE(email_domain)` becomes a partial unique index on proven domains (`domain_proof->'primary'->>'status' = 'verified'`): unproven claims coexist, the first proof holds the domain. (3) Trigger `tenant_sso_identity_domain_free`: one workspace per identity domain, primary or approved subdomain (23505). (4) Trigger `tenant_sso_connections_service_only`: anon and authenticated never insert, update or delete a connection, so a browser session cannot forge a proof (42501). The product writes the table only on the service client (2 files).
+
+**AFTER readback** (file lines 49–58).
+- **Positive:** the column exists; the partial index and both triggers exist; `UNIQUE (brokerage_id)` remains; in a rolled-back transaction two unproven claims of one domain by two test brokerages both insert.
+- **Negative:** the second of two proven claims of one domain is refused 23505; a malformed `domain_proof` is refused 23514; a signed-in browser's `PATCH` or `POST` on the table is refused 42501.
+
+**Rollback** (file lines 59–73, exact): drop both triggers, both functions and the partial index; restore `UNIQUE (email_domain)` under its recorded name; drop the CHECK and the column. Every SSO sign-in is then refused again by the code (absent column, fail closed).
+
+**Risk.** None for password, magic-link or OAuth sign-in. Before the packet the code refuses every SSO sign-in and the card says why (`SSO_PROOF_UNAVAILABLE`); after it, SSO works only for domains proven by DNS.
+
+**Code waiting on this packet:**
+
+| file | exported function | read or write | packet-only schema | guard key | assertion id |
+|---|---|---|---|---|---|
+| `lib/platform/tenant-sso.ts` | `readSsoConnections` | read | `tenant_sso_connections.domain_proof` | `test:wave159-y7b` | `Y7B-P1 readSsoConnections relays the absent domain_proof column` |
+| `lib/platform/tenant-sso.ts` | `writeSsoDomainProof` | write | `tenant_sso_connections.domain_proof` | `test:wave159-y7b` | `Y7B-P2 writeSsoDomainProof relays the absent domain_proof column` |
+
+Every other door reaches the column only through these two functions (`app/actions/tenant-sso.ts`, `app/auth/callback/route.ts`); before the packet the read answers "proof unavailable" in words and the write answers `SSO_PROOF_UNAVAILABLE` — nothing is saved and no sign-in is routed.
+
+**Owner one-liner.** Today a workspace can type a company's e-mail domain and, on a project with SAML on, send that company's sign-ins to an identity provider it chose. After this packet a domain signs in only once its owner has published our one-time DNS record — and nobody has to point a website at us.
+
+## Packet — m1405: a legacy SSO connection is quarantined until its domain is proven (lane Y7B)
+
+File: `supabase/migrations/m1405-a-legacy-sso-connection-is-quarantined-until-its-domain-is-proven.sql` (round Y, lane Y7B; addendum DG-05, owner ruling Q5). Data only; needs m1404.
+
+**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor, right after m1404. Two parts, each its own transaction: Part A records the quarantine; Part B (recommended) ends the sessions a quarantined connection admitted.
+
+**Why.** Every existing connection was saved before proof was required; an `active` one routes its domain's sign-ins with no proof. The code already refuses them at `/auth/callback` (fail closed); this packet records it per row, without deleting anything, and issues each a fresh challenge.
+
+**BEFORE readback** (file lines 36–44): m1404 applied (1 row); the status inventory; the rows Part A changes (`domain_proof IS NULL`); the SSO sessions Part B ends, by provider.
+
+**The change.** Part A: each row with no proof gets a `domain_proof` with a fresh 64-hex-character challenge for its own `email_domain` (7-day expiry), and — when it was `active`/`error` or holds a provider — a quarantine record holding what it was (status, provider id, activation time, error); `active`/`error` become `pending` with a plain sentence saying how to re-prove; the provider id is KEPT so the proven connection adopts it and its users keep their sign-in identities. Part B: deletes from `auth.sessions` the sessions of SSO identities whose provider belongs to a quarantined connection.
+
+**How a broker re-proves it.** Settings → Users → SSO / SAML shows "Paused for re-proof" and the record `_vipagents-sso.<domain>` with its value. Publish it at the domain's DNS provider, press Verify: the platform reads it from the domain's authoritative name servers, stores the evidence, adopts the kept provider (or registers a new one for the proven domain only), pins issuer and audience, and sets the row active; the quarantine record keeps its history with `released_at`.
+
+**AFTER readback** (file lines 45–53).
+- **Positive:** no row has a NULL `domain_proof`; the row count is unchanged; every formerly active/error row is `pending`, quarantined, with its provider id kept in both places; tokens are distinct.
+- **Negative:** no row is `active` without a verified proof; after Part B no session remains for a quarantined provider; an SSO sign-in on a quarantined domain lands on `/login?sso=refused`.
+
+**Rollback** (file lines 54–65, exact for Part A): each row restored from its own quarantine record and `domain_proof` set back to NULL; Part B cannot be undone (people sign in again). A rolled-back row is still refused by the code.
+
+**Code waiting on this packet:** none (it adds no schema; the code already treats every unproven row as quarantined).
+
+**Owner one-liner.** Every SSO connection set up before today stops signing people in until its workspace proves it owns the domain; nothing is deleted, and the broker turns it back on from the same settings card.
