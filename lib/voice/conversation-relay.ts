@@ -141,20 +141,34 @@ function conversationRelayTtsAttrs(
  */
 export async function gatedPhoneVoiceAttrs(
   svc: unknown,
-  a: { voiceId: string | null | undefined; tenantId: string | null },
+  a: {
+    voiceId: string | null | undefined; tenantId: string | null
+    /** Wave 159 (Y8, DG-02): which way the call goes — a grant names inbound (customer service) and outbound calls apart.
+     *  Omitted = judged as BOTH (the widest reach), so an unlabelled call never passes on a narrower grant. */
+    direction?: "inbound" | "outbound"
+  },
   env: { ELEVENLABS_API_KEY?: string } = process.env as any,
-): Promise<{ attrs: ConversationRelayTtsAttrs; neutralVoiceLabel?: string; refusedCode?: string }> {
+): Promise<{
+  attrs: ConversationRelayTtsAttrs; neutralVoiceLabel?: string; refusedCode?: string
+  /** Wave 159 (Y8): every phone voice DISCLOSES automation; only a clone granted for this call may speak AS the agent. */
+  presentation?: { discloseAutomation: true; mayPresentAsAgent: boolean; disclosure: string }
+}> {
   const asked = (a.voiceId ?? "").trim()
-  if (!asked) return { attrs: conversationRelayTtsAttrs(null, env) }
+  const stock = { discloseAutomation: true as const, mayPresentAsAgent: false, disclosure: "You're speaking with an AI assistant, not a person." }
+  if (!asked) return { attrs: conversationRelayTtsAttrs(null, env), presentation: stock }
   try {
-    const { gateClonedVoice } = await import("@/lib/did/speech-route")
-    // direct: Twilio speaks the id through OUR ElevenLabs credential, where an unrecorded id could be any tenant's clone.
-    const d = await gateClonedVoice(svc as never, { voiceId: asked, tenantId: a.tenantId, use: "ai_isa_phone", direct: true })
-    if (d.allowed) return { attrs: conversationRelayTtsAttrs(d.voiceId, env) }
-    return { attrs: conversationRelayTtsAttrs(d.neutralVoiceId, env), neutralVoiceLabel: d.neutralVoiceLabel, refusedCode: d.code }
+    const { checkTwinGrant } = await import("@/lib/did/speech-route")
+    // THE GRANT LEDGER, asked at CALL time (DG-02) — direct: Twilio speaks the id through OUR ElevenLabs credential, where an
+    // unrecorded id could be any tenant's clone. The words on a call are the model's own.
+    const d = await checkTwinGrant(svc as never, {
+      voiceId: asked, tenantId: a.tenantId, use: "ai_isa_phone", direct: true, phase: "call", scriptClass: "model_generated",
+      channel: a.direction === "inbound" ? "phone_inbound" : a.direction === "outbound" ? "phone_outbound" : null,
+    })
+    if (d.allowed) return { attrs: conversationRelayTtsAttrs(d.voice.voiceId, env), presentation: d.presentation }
+    return { attrs: conversationRelayTtsAttrs(d.neutralVoiceId, env), neutralVoiceLabel: d.neutralVoiceLabel, refusedCode: d.code, presentation: d.presentation }
   } catch {
     const { NEUTRAL_STOCK_VOICE_LABEL } = await import("@/lib/did/speech-route").catch(() => ({ NEUTRAL_STOCK_VOICE_LABEL: "a standard AI voice (not the agent's own voice)" }))
-    return { attrs: conversationRelayTtsAttrs(FALLBACK_VOICE_ID, env), neutralVoiceLabel: NEUTRAL_STOCK_VOICE_LABEL, refusedCode: "voice_consent_unverifiable" }
+    return { attrs: conversationRelayTtsAttrs(FALLBACK_VOICE_ID, env), neutralVoiceLabel: NEUTRAL_STOCK_VOICE_LABEL, refusedCode: "voice_consent_unverifiable", presentation: stock }
   }
 }
 

@@ -30,7 +30,8 @@ const xml = (body: string, status = 200) => new NextResponse(body, { status, hea
 // passes no voice id (stock voice, nothing to gate).
 const answerTwiml = async (svc: unknown, tenantId: string | null, firstMessage: string, turnUrl: string, elevenlabsVoiceId?: string | null) => {
   if (!relayConfigured()) return twimlGatherTurn(firstMessage, turnUrl)
-  const gated = await gatedPhoneVoiceAttrs(svc, { voiceId: elevenlabsVoiceId, tenantId })
+  // Wave 159 (Y8, DG-02): the grant names inbound calls (customer service) apart from outbound ones.
+  const gated = await gatedPhoneVoiceAttrs(svc, { voiceId: elevenlabsVoiceId, tenantId, direction: "inbound" })
   if (gated.neutralVoiceLabel) console.warn(`[voice/inbound] cloned voice refused (${gated.refusedCode}); speaking ${gated.neutralVoiceLabel}`)
   const tts = gated.attrs
   return twimlConnectRelay(
