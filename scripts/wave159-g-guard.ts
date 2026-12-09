@@ -221,6 +221,25 @@ function world(seed: Record<string, Row[]>): MemClient {
   return w
 }
 /**
+ * WAVE 159 ROUND Y (lane Y10 — owner ruling DG-06, SUPERSEDING the OC-25 "keep Reddit for scraping content and users" ruling this
+ * guard's §M / §Q were written under): an automated Reddit read now runs ONLY inside the platform's recorded, CO-SIGNED Reddit data
+ * agreement (lib/content-intel/reddit-scraper.ts decideRedditAccess — two superadmin_audit_log rows: the licensing owner records,
+ * a second staff member co-signs). The topic door's positives below therefore seed that record; WITHOUT it the same door makes ZERO
+ * Reddit requests (driven, with a positive control, in scripts/wave159-y10-guard.ts N20). Fixed past dates — no clock.
+ */
+function redditPlatformLicenseRows(subreddits: string[]): Row[] {
+  const licenseId = id()
+  const license = {
+    agreementKind: "commercial_data_agreement", agreementReference: "W159G-FIXTURE-0001", counterparty: "Fixture counterparty", signedOn: "2026-01-02T00:00:00.000Z",
+    endpoints: ["subreddit_top_listing"], purposes: ["topic_research"], subreddits, rateLimitPerMinute: 60, retentionDays: 30, deletionPropagationHours: 24,
+    aiUse: "derived_topics_only", effectiveAt: "2026-01-02T00:00:00.000Z", expiresAt: null,
+  }
+  return [
+    { id: id(), action: "platform.data_license.reddit.recorded", actor_user_id: id(), actor_email: null, target_type: "platform_data_license", target_id: licenseId, created_at: "2026-01-02T00:00:00.000Z", details: { license_id: licenseId, license, staff_role: "providers" } },
+    { id: id(), action: "platform.data_license.reddit.cosigned", actor_user_id: id(), actor_email: null, target_type: "platform_data_license", target_id: licenseId, created_at: "2026-01-03T00:00:00.000Z", details: { license_id: licenseId, staff_role: "sentinel" } },
+  ]
+}
+/**
  * EXACT COUNTS for the in-memory client. scripts/in-memory-supabase.ts ignores `select(cols, { count: "exact", head })` — every
  * such query reads `count: undefined`, which the over-touch cap, the newsletter cooldown and the stager's once-a-day check all read
  * as ZERO (measured in §N's first run: a reader with three e-mails in the window was mailed a fourth). This wraps one world so a
@@ -767,6 +786,8 @@ async function main() {
       ],
       contact_suppression_list: [{ id: id(), brokerage_id: B1, contact_id: C3, email: "reader-three@guard.invalid", channel: "email", reason: "unsubscribed" }],
       platform_suppression_list: [],
+      // Y10 (DG-06): the platform's co-signed Reddit agreement covering this community for topic research (see redditPlatformLicenseRows).
+      superadmin_audit_log: redditPlatformLicenseRows(["pensacola"]),
     })
     const SELF = "We keep hearing different things about flood zones and insurance quotes near the river."
     const child = (d: Row) => ({ data: { over_18: false, stickied: false, url: "https://www.reddit.com/r/Pensacola", created_utc: Math.floor(NOW.getTime() / 1000) - 2 * 86_400, subreddit: "Pensacola", ...d } })
@@ -1126,7 +1147,7 @@ async function main() {
     G.__W159G.ctx = null
   }
 
-  // ══ §O OC-25 / G159-17 (follow-up) — a handle is not a name: the PeopleData lookup of a Reddit handle ═══════════════════════
+  // ══ §O OC-25 / G159-17 (follow-up) — a handle is not a name: the PeopleData lookup of a public social handle ═══════════════════════
   section("§O OC-25 — a public handle + own statement stays a person signal; a provider match is kept only at the top tier, stamped, and gated")
   // The inferred lead the REAL pipeline (and the REAL drain) wrote — §P judges the outreach policy on exactly that record.
   let o3Lead: Row | null = null
@@ -1147,20 +1168,26 @@ async function main() {
       own ? { scope: own.scope, disposition: own.disposition } : absent("classifyEvidenceSignal"))
 
     // O2 · the rule, pure: the provider's TOP tier is kept and stamped; anything below — or unscored — is discarded.
-    const v10 = decide?.({ provider: "peopledata", likelihood: TOP, profileUrl: "https://www.reddit.com/user/eglin_bound" })
-    const v9 = decide?.({ provider: "peopledata", likelihood: TOP - 1, profileUrl: "https://www.reddit.com/user/eglin_bound" })
-    const vNone = decide?.({ provider: "peopledata", likelihood: null, profileUrl: "https://www.reddit.com/user/eglin_bound" })
+    const v10 = decide?.({ provider: "peopledata", likelihood: TOP, profileUrl: "https://www.instagram.com/eglin_bound" })
+    const v9 = decide?.({ provider: "peopledata", likelihood: TOP - 1, profileUrl: "https://www.instagram.com/eglin_bound" })
+    const vNone = decide?.({ provider: "peopledata", likelihood: null, profileUrl: "https://www.instagram.com/eglin_bound" })
     check("OC-25 RULE · a handle match is kept ONLY at the provider's top tier (10 of 10 on PeopleData's scale) and carries the identity_inferred stamp with its source; one below the top, or unscored, is discarded",
       TOP === 10 && v10?.keep === true && v10.stamp?.capability === CAP && CAP === "person.identity_inferred" && v10.stamp?.source === "peopledata" && v9?.keep === false && /discarded, nothing stored/.test(String(v9?.reason)) && vNone?.keep === false,
       { TOP, v10, v9, vNone })
 
-    // O3 · THE REAL raw-record pipeline (lib/lead-pipeline/pipeline-processor.ts processRawRecord) on a handle-only Reddit record.
+    // O3 · THE REAL raw-record pipeline (lib/lead-pipeline/pipeline-processor.ts processRawRecord) on a handle-only social record.
+    // RE-POINTED (wave 159 round Y, lane Y10 — owner ruling DG-06 + the integrator: "ZERO automated Reddit calls and no
+    // handle→person resolution", SUPERSEDING the OC-25 ruling this section was written under): a REDDIT handle is never looked up
+    // at all now (lib/lead-pipeline/social-identity-resolve.ts NO_HANDLE_IDENTITY_SOURCES — driven, with its positive control, in
+    // scripts/wave159-y10-guard.ts N20). The inference rules this section proves (top tier only, discard below it, stamp
+    // identity_inferred, born unconsented, inferred is not verified) still bind every handle source that MAY be resolved, so the
+    // same records are now an Instagram handle (instagram_intent). Every assertion is unchanged.
     // The platform PeopleData account is dormant by declaration — first proved here (zero lookups) — then switched ON for the run
     // (SIMULATED license) so the path that would run after activation is the one judged.
     // F7: the person carries a structured street address, so PeopleData's own mapping calls BOTH the e-mail and the address
     // "verified" on its likelihood alone (the positive control below proves it does).
     const PERSON = { id: "pdl-sim-1", full_name: "dana rivera", first_name: "dana", last_name: "rivera", emails: [{ address: "dana.rivera@guard-mail.com", type: "personal" }], phone_numbers: ["+18505550142"], birth_year: 1986, sex: "female", job_title: "nurse", location_locality: "pace", location_region: "florida", location_street_address: "14 harbor view dr", location_postal_code: "32571" }
-    const rawRow = (rid: string, handle: string): Row => ({ id: rid, brokerage_id: B1, source: "reddit_intent", source_channel: "reddit_intent", source_origin: "brokerage", processing_status: "pending", created_at: iso(0), observed_at: iso(0), signal_at: iso(-1), raw_data: { text: STATEMENT }, normalized_preview: { username: handle, city: "Pace", state: "FL", intentType: "selling", intentSignals: ["selling"], sourceUrl: "https://www.reddit.com/r/Pensacola/comments/o1/pcs/" }, lead_id: null, error_message: null })
+    const rawRow = (rid: string, handle: string): Row => ({ id: rid, brokerage_id: B1, source: "instagram_intent", source_channel: "instagram_intent", source_origin: "brokerage", processing_status: "pending", created_at: iso(0), observed_at: iso(0), signal_at: iso(-1), raw_data: { text: STATEMENT }, normalized_preview: { username: handle, city: "Pace", state: "FL", intentType: "selling", intentSignals: ["selling"], sourceUrl: "https://www.instagram.com/p/o1pcs/" }, lead_id: null, error_message: null })
     const R0 = id(), R1 = id(), R2 = id(), R3 = id(), R4 = id(), CH = id()
     const w = world({
       users: [{ id: U1, brokerage_id: B1, user_type: "agent", status: "active", deleted_at: null }],
@@ -1185,7 +1212,7 @@ async function main() {
     // dormant by declaration: zero lookups, nothing stored, the record stays raw with its handle and its words
     G.__W159G.pdlReply = reply(10, PERSON)
     const d0 = processRaw ? await run(R0) : { r: undefined, threw: absent("processRawRecord") }
-    check("OC-25 · TODAY the platform PeopleData account is dormant: a handle-only Reddit record makes ZERO lookups, stores no name, and stays raw with its handle and its own words",
+    check("OC-25 · TODAY the platform PeopleData account is dormant: a handle-only social record makes ZERO lookups, stores no name, and stays raw with its handle and its own words",
       !d0.threw && G.__W159G.pdlCalls.length === 0 && !leadOf(R0) && rawOf(R0)?.processing_status === "insufficient_identity_for_promotion" && rawOf(R0)?.normalized_preview?.username === "eglin_bound" && rawOf(R0)?.raw_data?.text === STATEMENT && !anywhere("rivera"),
       { threw: d0.threw, lookups: G.__W159G.pdlCalls.length, status: rawOf(R0)?.processing_status })
 
@@ -1196,7 +1223,7 @@ async function main() {
       const d1 = await run(R1)
       const asked = (G.__W159G.pdlCalls as Row[])[0]
       check("OC-25 · the handle lookup asks for the TOP tier only (min_likelihood 10, by profile URL, no name/e-mail/phone sent); a lower match is not returned — nothing billed, nothing stored, the record stays raw",
-        !d1.threw && G.__W159G.pdlCalls.length === 1 && asked?.minLikelihood === TOP && asked?.profile === "https://www.reddit.com/user/pace_mover" && !asked?.name && !asked?.email && !asked?.phone && !leadOf(R1) && rawOf(R1)?.processing_status === "insufficient_identity_for_promotion" && !anywhere("rivera"),
+        !d1.threw && G.__W159G.pdlCalls.length === 1 && asked?.minLikelihood === TOP && asked?.profile === "https://www.instagram.com/pace_mover" && !asked?.name && !asked?.email && !asked?.phone && !leadOf(R1) && rawOf(R1)?.processing_status === "insufficient_identity_for_promotion" && !anywhere("rivera"),
         { threw: d1.threw, asked, status: rawOf(R1)?.processing_status })
 
       // NEGATIVE CONTROL: a provider that answers BELOW the asked tier anyway — the match is discarded before anything is built
@@ -1499,6 +1526,8 @@ async function main() {
     const wr = world({
       users: [{ id: U1, brokerage_id: B1, user_type: "agent", status: "active", deleted_at: null }],
       content_topic_sources: [src(RA, "TenantA", { brokerage_id: B1 }), src(RP, "PlatformOwn", { brokerage_id: null }), src(RE, "EmptyTenant", { brokerage_id: "" }), src(RU, "MissingTenant", {})],
+      // Y10 (DG-06): an agreement covering every public community — so what refuses EmptyTenant / MissingTenant is the tenant rule, not the license.
+      superadmin_audit_log: redditPlatformLicenseRows(["*"]),
     })
     const town: Record<string, string> = { TenantA: "Pace", PlatformOwn: "Milton", EmptyTenant: "Navarre", MissingTenant: "Gulf Breeze" }
     G.__W159G.connectorCalls = []; G.__W159G.fetchAttempts = []
@@ -1523,7 +1552,7 @@ async function main() {
       !qt && bankBy(RP).length >= 1 && bankBy(RP).every((t) => t.brokerage_id === null) && !!stampOf(RP),
       { topics: bankBy(RP).map((t) => t.brokerage_id), stamp: stampOf(RP) })
     check("Q1 REDDIT NEGATIVE · a source row with an EMPTY or a MISSING tenant is REFUSED before anything: 0 Reddit reads for it, nothing filed, nothing stamped, and the run report names the refusal (POSITIVE CONTROL: the same run read the two good sources — exactly those)",
-      !qt && refusedRow(RE) && refusedRow(RU) && bankBy(RE).length === 0 && bankBy(RU).length === 0 && !stampOf(RE) && !stampOf(RU) && JSON.stringify(subsAsked) === JSON.stringify(["PlatformOwn", "TenantA"]),
+      !qt && refusedRow(RE) && refusedRow(RU) && bankBy(RE).length === 0 && bankBy(RU).length === 0 && !stampOf(RE) && !stampOf(RU) && JSON.stringify(subsAsked.map((x) => x.toLowerCase())) === JSON.stringify(["platformown", "tenanta"]) /* Y10: the gate asks Reddit for the normalized (lower-case) community name; Reddit names are case-insensitive */,
       { asked: subsAsked, empty: qres.find((r) => r.source_id === RE), missing: qres.find((r) => r.source_id === RU) })
 
     // ── Q2 · the Apify topic door, driven the same way (a non-idea actor: the run itself is the counted seam)
@@ -1595,8 +1624,8 @@ async function main() {
     terms still say what the row summarizes.
   · The checkpoint's topic-only purpose still lets a public Nextdoor post through if a NEW caller skips the door — §D's
     stripped-source rule (every caller decides rights first; nobody else uses the purpose) is what holds that line.
-  · The Reddit producer runs on public listing JSON with no API agreement on record (ladder status "terms not verified"); it is
-    listed, not gated, here.
+  · The Reddit producer runs ONLY inside the platform's recorded, co-signed Reddit data agreement (wave 159 round Y, DG-06); §M and
+    §Q seed that record so the door runs. Without it the door makes zero requests — proved in test:wave159-y10, not here.
   · Spend authority is judged on the source TYPE (Apify actor, YouTube search); a per-run budget edited later through another
     path is not seen here — the create and switch-on doors are the two this guard drives.
   · The QR attribution counts distinct visitor keys as the scan route stores them; a visitor who clears cookies counts twice.

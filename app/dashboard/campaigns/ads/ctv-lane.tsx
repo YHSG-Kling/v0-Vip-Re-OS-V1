@@ -30,6 +30,8 @@ import {
   stageCtvCampaignAction,
   markCtvCampaignLaunchedAction,
   dispatchCtvCampaignAction,
+  forkCtvCampaignAction,
+  approveCtvCampaignVersionAction,
 } from "@/app/actions/ctv-ads"
 // The TV-ready master (wave 143 lane 143F; surfaced here in wave 144 — lane 144H Outside-lane 6): launch is refused until
 // a READY master exists, so the lane offers to make it beside the launch button.
@@ -77,7 +79,11 @@ export function CtvLane({ vibeConnected, eligibleVideos, ctvCampaigns }: CtvLane
   const [dailyBudget, setDailyBudget] = useState("25")
   const [dmas, setDmas] = useState("")
   const [cities, setCities] = useState("")
-  const [zips, setZips] = useState("")
+  // DG-07 (wave 159, lane Y10): a housing ad never targets ZIP codes, so the form no longer offers them. A legacy spot that
+  // still carries ZIPs gets a "Make a city/region version" form instead (the original is kept as it is).
+  const [forkFor, setForkFor] = useState<string | null>(null)
+  const [forkDmas, setForkDmas] = useState("")
+  const [forkCities, setForkCities] = useState("")
   const [isStaging, setIsStaging] = useState(false)
   const [launchPackage, setLaunchPackage] = useState<CtvLaunchPackage | null>(null)
   const [busyCampaignId, setBusyCampaignId] = useState<string | null>(null)
@@ -123,7 +129,7 @@ export function CtvLane({ vibeConnected, eligibleVideos, ctvCampaigns }: CtvLane
       listingId: selectedVideo?.listing_id ?? null,
       campaignName: campaignName.trim() || undefined,
       dailyBudgetCents: budgetCents,
-      targeting: { dmas: splitList(dmas), cities: splitList(cities), zips: splitList(zips) },
+      targeting: { dmas: splitList(dmas), cities: splitList(cities) },
     })
     setIsStaging(false)
     if (result.success && result.package) {
@@ -146,6 +152,41 @@ export function CtvLane({ vibeConnected, eligibleVideos, ctvCampaigns }: CtvLane
     } else {
       toast.error(result.error || "Could not mark as launched")
     }
+  }
+
+  const openFork = (campaignId: string, tc: Record<string, unknown>) => {
+    setForkFor(campaignId)
+    setForkDmas(Array.isArray(tc.dmas) ? (tc.dmas as string[]).join(", ") : "")
+    setForkCities(Array.isArray(tc.cities) ? (tc.cities as string[]).join(", ") : "")
+  }
+
+  const handleFork = async (campaignId: string) => {
+    setBusyCampaignId(campaignId)
+    const result = await forkCtvCampaignAction({ campaignId, dmas: splitList(forkDmas), cities: splitList(forkCities) })
+    setBusyCampaignId(null)
+    if (!result.success) {
+      setRefusals((r) => ({ ...r, [campaignId]: `New version not made: ${result.error}` }))
+      toast.error(result.error || "The new version was not made")
+      return
+    }
+    setForkFor(null)
+    setRefusals((r) => { const next = { ...r }; delete next[campaignId]; return next })
+    toast.success(`City/region version made — it needs its own approval before launch (${result.approvers ?? "an approver of this spot"})`)
+    router.refresh()
+  }
+
+  const handleApproveVersion = async (campaignId: string) => {
+    setBusyCampaignId(campaignId)
+    const result = await approveCtvCampaignVersionAction(campaignId)
+    setBusyCampaignId(null)
+    if (!result.success) {
+      setRefusals((r) => ({ ...r, [campaignId]: `Not approved: ${result.error}` }))
+      toast.error(result.error || "The version was not approved")
+      return
+    }
+    setRefusals((r) => { const next = { ...r }; delete next[campaignId]; return next })
+    toast.success("This version is approved — it can launch")
+    router.refresh()
   }
 
   const handleTryDispatch = async (campaignId: string) => {
@@ -274,11 +315,10 @@ export function CtvLane({ vibeConnected, eligibleVideos, ctvCampaigns }: CtvLane
                   <Label>Cities (comma-separated)</Label>
                   <Input placeholder="Folsom, El Dorado Hills" value={cities} onChange={(e) => setCities(e.target.value)} />
                 </div>
-                <div className="space-y-2">
-                  <Label>ZIP codes (comma-separated)</Label>
-                  <Input placeholder="95630, 95762" value={zips} onChange={(e) => setZips(e.target.value)} />
-                </div>
               </div>
+              <p className="text-xs text-muted-foreground">
+                Housing ads target by region (DMA) or city — never by ZIP code, age or gender (Fair Housing).
+              </p>
               <Button onClick={handleStage} disabled={isStaging}>
                 {isStaging ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Rocket className="h-4 w-4 mr-2" />}
                 Stage Launch Package
@@ -375,6 +415,11 @@ export function CtvLane({ vibeConnected, eligibleVideos, ctvCampaigns }: CtvLane
               ]
                 .filter(Boolean)
                 .join(" · ")
+              // DG-07: a draft still targeting ZIP codes is never launched from here (every launch door refuses it); a
+              // corrected version launches only once a person approves THAT version (the server re-checks the approval).
+              const targetsZips = Array.isArray(tc.zips) && tc.zips.length > 0
+              const isVersion = typeof tc.forked_from_campaign_id === "string" && tc.forked_from_campaign_id.length > 0
+              const versionNumber = typeof tc.version === "number" ? tc.version : null
               return (
                 <div key={c.id} className="flex flex-wrap items-center justify-between gap-3 border rounded-lg p-3">
                   <div className="min-w-0">
@@ -399,11 +444,43 @@ export function CtvLane({ vibeConnected, eligibleVideos, ctvCampaigns }: CtvLane
                           {creativeSource === "tv_master" ? "TV master" : "Social cut — needs a TV master"}
                         </Badge>
                       )}
+                      {targetsZips && (
+                        <Badge variant="outline" className="text-destructive">Targets ZIP codes — cannot launch</Badge>
+                      )}
+                      {isVersion && (
+                        <Badge variant="outline">{versionNumber ? `City/region version ${versionNumber}` : "City/region version"}</Badge>
+                      )}
                     </div>
                     <p className="text-xs text-muted-foreground mt-1">
                       {geo || "No geography recorded"}
                       {c.daily_budget != null && ` · $${Number(c.daily_budget).toLocaleString()}/day`}
                     </p>
+                    {targetsZips && c.status === "draft" && (
+                      <p className="text-xs text-muted-foreground mt-1">
+                        Housing ads cannot target ZIP codes. This spot is kept exactly as it is; make a city or region version
+                        of it, then a person who approves this spot approves the new version before it launches.
+                      </p>
+                    )}
+                    {forkFor === c.id && (
+                      <div className="mt-2 grid gap-2 md:grid-cols-2">
+                        <div className="space-y-1">
+                          <Label>Regions (DMAs, comma-separated)</Label>
+                          <Input value={forkDmas} onChange={(e) => setForkDmas(e.target.value)} placeholder="Sacramento-Stockton-Modesto" />
+                        </div>
+                        <div className="space-y-1">
+                          <Label>Cities (comma-separated)</Label>
+                          <Input value={forkCities} onChange={(e) => setForkCities(e.target.value)} placeholder="Folsom, El Dorado Hills" />
+                        </div>
+                        <div className="flex gap-2 md:col-span-2">
+                          <Button size="sm" onClick={() => handleFork(c.id)} disabled={busyCampaignId === c.id}>
+                            Make this version
+                          </Button>
+                          <Button size="sm" variant="outline" onClick={() => setForkFor(null)}>
+                            Cancel
+                          </Button>
+                        </div>
+                      </div>
+                    )}
                     {refusals[c.id] && <p className="text-xs text-destructive mt-1" role="alert">{refusals[c.id]}</p>}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -414,8 +491,31 @@ export function CtvLane({ vibeConnected, eligibleVideos, ctvCampaigns }: CtvLane
                         </a>
                       </Button>
                     )}
-                    {c.status === "draft" && (
+                    {c.status === "draft" && targetsZips && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => openFork(c.id, tc)}
+                        disabled={busyCampaignId === c.id}
+                        title="Make a new draft of this spot that targets regions or cities; this one is kept unchanged"
+                      >
+                        Make a city/region version
+                      </Button>
+                    )}
+                    {c.status === "draft" && !targetsZips && (
                       <>
+                        {isVersion && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => handleApproveVersion(c.id)}
+                            disabled={busyCampaignId === c.id}
+                            title="Approve this version as it is now — a later change to its geography, budget, video or provider needs a new approval"
+                          >
+                            <CheckCircle className="h-4 w-4 mr-1" />
+                            Approve this version
+                          </Button>
+                        )}
                         {creativeSource !== "tv_master" && videoProjectId && (
                           <Button
                             variant="outline"

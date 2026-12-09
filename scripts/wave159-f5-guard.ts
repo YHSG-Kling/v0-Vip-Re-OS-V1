@@ -383,12 +383,25 @@ async function sectionReddit(): Promise<void> {
     { id: "p2", subreddit: "pensacola", author: "teen_poster", url: "https://www.reddit.com/r/pensacola/p2", title: "My parents want to buy", selftext: "I'm 15 and we are looking to buy a house in Pensacola, I need my own room." },
     { id: "p3", subreddit: "pensacola", author: "market_watcher", url: "https://www.reddit.com/r/pensacola/p3", title: "Prices", selftext: "Home prices in Pensacola keep rising this year." },
   ] })
-  r = await quiet(() => mod.sourceReddit(["pensacola", "tampa"], ["buy"], market, { authorizations: [auth], now: new Date("2026-12-02T00:00:00.000Z") }))
+  // RE-POINTED (wave 159 round Y, lane Y10 — owner ruling DG-06, which SUPERSEDES the "keep Reddit for … users" ruling this section
+  // was written under): (1) a tenant's authorization is reached only INSIDE the platform's co-signed Reddit agreement, so the
+  // positive now carries one (lib/content-intel/reddit-scraper.ts RedditPlatformLicense, handed in pre-read as `redditPlatform`);
+  // (2) no Reddit handle is kept at all, so a kept or dropped post is identified by its post id (sourceRecordId), and the check
+  // that the minor is "named nowhere" is now that NO record carries ANY author. Nothing is weaker: each claim is the same or stricter.
+  const platformLicense = {
+    licenseId: "lic-reddit-f5", agreement: { kind: "commercial_data_agreement", reference: "F5-FIXTURE-0001", counterparty: "Fixture counterparty", signedOn: "2026-11-01T00:00:00.000Z" },
+    endpoints: ["subreddit_post_search"], purposes: ["lead_signal"], subreddits: ["pensacola"], rateLimitPerMinute: 10, retentionDays: 30, deletionPropagationHours: 24,
+    aiUse: "model_input", effectiveAt: "2026-11-01T00:00:00.000Z", expiresAt: null,
+    recordedBy: { userId: "staff-licensing", email: null, role: "providers" }, recordedAt: "2026-11-01T00:00:00.000Z",
+    cosignedBy: { userId: "staff-oversight", email: null, role: "sentinel" }, cosignedAt: "2026-11-02T00:00:00.000Z", revokedAt: null, revokedBy: null, revokeReason: null,
+  }
+  r = await quiet(() => mod.sourceReddit(["pensacola", "tampa"], ["buy"], market, { authorizations: [auth], now: new Date("2026-12-02T00:00:00.000Z"), redditPlatform: { licenses: [platformLicense], readError: null } }))
   const call = hitList("scrapeRedditPosts")[0]?.args[0] as any
   check("RED-2 POSITIVE: an authorized subreddit reaches the scraper once — ONLY the authorized one", hits("scrapeRedditPosts") === 1 && JSON.stringify(call?.subreddits) === JSON.stringify(["pensacola"]), call)
-  const authors = (r?.records ?? []).map((x: any) => x.username)
-  negative("RED-2", "an author who says they are under 18 is DROPPED and named nowhere", !authors.includes("teen_poster") && (r?.minorsDropped ?? 0) >= 1, { authors, minors: r?.minorsDropped })
-  check("RED-2 POSITIVE CONTROL: the adult first-person housing need is kept, stamped with its authorization", authors.includes("adult_mover") && (r?.records ?? []).every((x: any) => x.rawPayload?.source_authorization_id === "auth-reddit-1"), { authors })
+  const postIds = (r?.records ?? []).map((x: any) => x.sourceRecordId)
+  const anyAuthor = (r?.records ?? []).some((x: any) => x.username != null || /teen_poster|adult_mover|market_watcher/.test(JSON.stringify(x)))
+  negative("RED-2", "an author who says they are under 18 is DROPPED and named nowhere (no record carries any author at all)", !postIds.includes("reddit-p2") && !anyAuthor && (r?.minorsDropped ?? 0) >= 1, { postIds, anyAuthor, minors: r?.minorsDropped })
+  check("RED-2 POSITIVE CONTROL: the adult first-person housing need is kept, stamped with its authorization", postIds.includes("reddit-p1") && (r?.records ?? []).every((x: any) => x.rawPayload?.source_authorization_id === "auth-reddit-1"), { postIds })
   check("RED-2 the unauthorized subreddit is refused by name", (r?.refused ?? []).some((x: any) => /tampa/i.test(String(x.subreddit))), r?.refused)
 
   // The manual door's spend ceiling and fence, read from STRIPPED source (a tombstone is not a call site).

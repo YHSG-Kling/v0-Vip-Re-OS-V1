@@ -915,3 +915,206 @@ export async function resolveAgentMarketingGrant(client: Db | undefined, input: 
   }
   return { ok: false, code: firstFail?.code ?? "no_grant", reason: firstFail?.reason ?? "no grant is in force" }
 }
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// A SCHEDULER IS NOT AN APPROVER — THE STANDING AUTOMATION POLICY (wave 159, lane Y10 — owner ruling DG-08, gate G159-N22)
+//
+// DG-08: "A scheduled campaign with no recorded valid approval is HELD_UNAPPROVED, and a notification and an owner task are
+// created. A standing automation policy may authorize eligible low-risk sends. Each send cites the standing authorization and
+// the current artifact revision. The cron identity is recorded as executor only. Changed recipients, claims, spend, targeting,
+// provider or permission cause a new decision."
+//
+// EXTENDS the C5 answer above (never a second approver resolver). A scheduled send goes out on exactly one of two authorities:
+//   human_approval   a PERSON's recorded approval (actor type user, a users.id) of the CURRENT revision of the artifact, by
+//                    someone who may STILL approve it (the caller re-checks permission at send time and states it here);
+//   standing_policy  a standing automation policy the brokerage recorded (publication_approval.standing_automation) that covers
+//                    this EXACT class — channel, purpose, audience, template (no free text), sender, recipient ceiling — signed by
+//                    a roster seat that still holds the seat, in force (effective, not expired, not revoked), whose digest matches
+//                    both the stored body and the ledger receipt the recording door wrote under the signer's session.
+// Anything else is HELD_UNAPPROVED, with every reason said. A scheduler, cron, executor or model is NEVER the approver: the
+// decision names a person (the approver, or the policy's signer) and the caller records the cron as the EXECUTOR only.
+// This module DECIDES and stores nothing (its contract above); the recording door is app/actions/email-campaigns.ts
+// recordStandingEmailAutomationPolicy / revokeStandingEmailAutomationPolicy, the send door lib/marketing/email-campaign-sender.ts.
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+/** publication_approval.<this> holds the tenant's standing automation policies (an array). */
+export const STANDING_AUTOMATION_KEY = "standing_automation" as const
+/** The ledger receipts the recording door writes (the signature's provenance) and the revocation. */
+export const STANDING_AUTOMATION_ACTIONS = { record: "marketing.standing_automation.record", revoke: "marketing.standing_automation.revoke" } as const
+/** The held decision's name (DG-08). Stored as email_campaigns.status 'paused' + approval_status 'pending' (existing vocabulary). */
+export const SCHEDULED_SEND_HELD = "HELD_UNAPPROVED" as const
+export const STANDING_AUTOMATION_CHANNELS = ["email"] as const
+/** email_campaigns.campaign_format values a standing policy may cover (a transactional message is not marketing). */
+export const STANDING_AUTOMATION_PURPOSES = ["one_off", "drip", "segmented", "event_triggered"] as const
+/** The one consent rule every policy carries — fixed, never waivable: consent and suppression are checked per recipient at the
+ *  moment of the send (lib/providers/dispatch.ts dispatchEmail), and no standing policy can say otherwise. */
+export const STANDING_AUTOMATION_CONSENT_RULE = "per_recipient_consent_and_suppression_checked_at_send" as const
+/** A policy's sender list names agents.id values, or this word for the brokerage's own campaigns (no agent). */
+export const STANDING_AUTOMATION_BROKERAGE_SENDER = "brokerage" as const
+/** Hard bounds the recording door enforces (a standing policy is for LOW-RISK sends). */
+export const STANDING_AUTOMATION_LIMITS = { maxRecipients: 5000, maxDays: 365 } as const
+
+export interface StandingAutomationClass {
+  channel: (typeof STANDING_AUTOMATION_CHANNELS)[number]
+  purposes: string[]
+  audience: { segment_ids: string[]; subscriber_list: boolean }
+  template_ids: string[]
+  senders: string[]
+  max_recipients: number
+  effective_from: string
+  expires_at: string
+}
+export interface StandingAutomationPolicy extends StandingAutomationClass {
+  id: string
+  consent_rule: typeof STANDING_AUTOMATION_CONSENT_RULE
+  signed_by: string
+  signer_user_type: string
+  signed_at: string
+  digest: string
+  revoked_at?: string | null
+  revoked_by?: string | null
+  revoke_reason?: string | null
+}
+
+const isUuidLike = (s: unknown) => typeof s === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)
+const uniqSorted = (xs: unknown): string[] => (Array.isArray(xs) ? [...new Set(xs.map((x) => String(x ?? "").trim()).filter(Boolean))].sort() : [])
+
+/** PURE. The class a person asks to authorize, checked against the bounds — every problem said in words. */
+export function validateStandingAutomationClass(input: Record<string, unknown>, now: Date): { ok: true; value: StandingAutomationClass } | { ok: false; errors: string[] } {
+  const errors: string[] = []
+  const channel = String(input.channel ?? "")
+  if (!(STANDING_AUTOMATION_CHANNELS as readonly string[]).includes(channel)) errors.push("a standing policy covers email campaigns only")
+  const purposes = uniqSorted(input.purposes)
+  if (purposes.length === 0) errors.push("name the kind of campaign it covers (one-off, drip, segmented or event-triggered)")
+  if (purposes.some((p) => !(STANDING_AUTOMATION_PURPOSES as readonly string[]).includes(p))) errors.push("a standing policy covers one-off, drip, segmented or event-triggered marketing only")
+  const aud = (input.audience ?? {}) as { segment_ids?: unknown; subscriber_list?: unknown }
+  const segmentIds = uniqSorted(aud.segment_ids)
+  const subscriberList = aud.subscriber_list === true
+  if (segmentIds.some((s) => !isUuidLike(s))) errors.push("an audience segment is not a valid segment")
+  if (segmentIds.length === 0 && !subscriberList) errors.push("name the audience it covers (a saved segment, or the subscriber list)")
+  const templateIds = uniqSorted(input.template_ids)
+  if (templateIds.length === 0) errors.push("name the email templates it covers — a standing policy never covers free-written copy")
+  if (templateIds.some((s) => !isUuidLike(s))) errors.push("a template is not a valid template")
+  const senders = uniqSorted(input.senders)
+  if (senders.length === 0) errors.push("name whose campaigns it covers (the brokerage, or specific agents)")
+  if (senders.some((s) => s !== STANDING_AUTOMATION_BROKERAGE_SENDER && !isUuidLike(s))) errors.push("a sender is not a valid agent")
+  const maxRecipients = Number(input.max_recipients)
+  if (!Number.isInteger(maxRecipients) || maxRecipients < 1 || maxRecipients > STANDING_AUTOMATION_LIMITS.maxRecipients) errors.push(`set a recipient ceiling per send between 1 and ${STANDING_AUTOMATION_LIMITS.maxRecipients}`)
+  const from = Date.parse(String(input.effective_from ?? ""))
+  const until = Date.parse(String(input.expires_at ?? ""))
+  if (!Number.isFinite(from) || !Number.isFinite(until)) errors.push("set when it starts and when it expires")
+  else {
+    if (until <= from) errors.push("it must expire after it starts")
+    if (until <= now.getTime()) errors.push("it has already expired")
+    if (until - from > STANDING_AUTOMATION_LIMITS.maxDays * 86_400_000) errors.push(`it may last at most ${STANDING_AUTOMATION_LIMITS.maxDays} days — renew it after that`)
+  }
+  if (errors.length) return { ok: false, errors }
+  return {
+    ok: true,
+    value: {
+      channel: channel as StandingAutomationClass["channel"], purposes, audience: { segment_ids: segmentIds, subscriber_list: subscriberList },
+      template_ids: templateIds, senders, max_recipients: maxRecipients,
+      effective_from: new Date(from).toISOString(), expires_at: new Date(until).toISOString(),
+    },
+  }
+}
+
+/** The signed body: everything that defines the class and who signed it — NOT the revocation fields (revoking never re-signs). */
+function standingPolicySignedBody(p: Omit<StandingAutomationPolicy, "digest" | "revoked_at" | "revoked_by" | "revoke_reason">): string {
+  return JSON.stringify([
+    ["id", p.id], ["channel", p.channel], ["purposes", uniqSorted(p.purposes)],
+    ["audience", { segment_ids: uniqSorted(p.audience?.segment_ids), subscriber_list: p.audience?.subscriber_list === true }],
+    ["template_ids", uniqSorted(p.template_ids)], ["senders", uniqSorted(p.senders)], ["max_recipients", Number(p.max_recipients)],
+    ["effective_from", p.effective_from], ["expires_at", p.expires_at], ["consent_rule", p.consent_rule],
+    ["signed_by", p.signed_by], ["signer_user_type", p.signer_user_type], ["signed_at", p.signed_at],
+  ])
+}
+
+/** SHA-256 over the signed body (Web Crypto — the same in the server, the edge and the guards). `sha256:<hex>`. */
+export async function standingAutomationDigest(p: Omit<StandingAutomationPolicy, "digest" | "revoked_at" | "revoked_by" | "revoke_reason">): Promise<string> {
+  const bytes = new TextEncoder().encode(standingPolicySignedBody(p))
+  const hash = await globalThis.crypto.subtle.digest("SHA-256", bytes)
+  return `sha256:${[...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("")}`
+}
+
+/** PURE. The tenant's stored policies (malformed entries are dropped — they authorize nothing). */
+export function parseStandingAutomationPolicies(settings: unknown): StandingAutomationPolicy[] {
+  const pol = (settings && typeof settings === "object" ? (settings as Record<string, unknown>)[PUBLICATION_APPROVAL_POLICY_KEY] : null) as Record<string, unknown> | null
+  const list = pol && Array.isArray(pol[STANDING_AUTOMATION_KEY]) ? (pol[STANDING_AUTOMATION_KEY] as unknown[]) : []
+  return list.filter((p): p is StandingAutomationPolicy => {
+    const x = p as Partial<StandingAutomationPolicy> | null
+    return !!x && typeof x.id === "string" && typeof x.digest === "string" && typeof x.signed_by === "string" && typeof x.signed_at === "string" && Array.isArray(x.purposes) && Array.isArray(x.template_ids) && Array.isArray(x.senders) && !!x.audience
+  })
+}
+
+/** May this person SIGN (and keep signing) a standing policy for this tenant? A brokerage-level approver: a roster seat or a
+ *  role grant pinned to this tenant (the same list brokerage approval uses). Fail closed: an unreadable roster says no. */
+export async function standingPolicySignerPermitted(client: Db | undefined, brokerageId: string, userId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+  if (!brokerageId || !userId) return { ok: false, reason: "no tenant or no person" }
+  const svc = await db(client)
+  const roster = await brokerageApprovers(svc, brokerageId)
+  if (!roster.ok) return { ok: false, reason: roster.reason }
+  return roster.ids.includes(userId) ? { ok: true } : { ok: false, reason: "only a broker, an admin or a compliance officer of the brokerage records a standing automation policy" }
+}
+
+/** The facts the send door gathered (each READ, permission RE-CHECKED at send time). */
+export interface ScheduledSendFacts {
+  now: Date
+  channel: "email"
+  purpose: string | null
+  revision: string
+  audience: { segmentId: string | null; subscriberList: boolean; handPicked: boolean }
+  templateId: string | null
+  /** The copy that goes out is exactly the template's (no free-written words). */
+  copyFromTemplate: boolean
+  /** agents.id of the campaign's agent, or "brokerage". */
+  sender: string
+  humanApproval: { approverUserId: string | null; actorType: string | null; revision: string | null; stillPermitted: boolean; permissionNote?: string | null } | null
+  policies: Array<{ policy: StandingAutomationPolicy; digestMatches: boolean; receiptMatches: boolean; revokedOnLedger: boolean; signerStillPermitted: boolean }>
+}
+
+export type ScheduledSendDecision =
+  | { decision: "send"; basis: "human_approval"; approverUserId: string; revision: string; maxRecipients: null; reasons: string[] }
+  | { decision: "send"; basis: "standing_policy"; policyId: string; policyDigest: string; signerUserId: string; signedAt: string; revision: string; maxRecipients: number; reasons: string[] }
+  | { decision: typeof SCHEDULED_SEND_HELD; revision: string; reasons: string[] }
+
+/**
+ * PURE. DG-08: may a SCHEDULED send go out, and on whose authority? A person's approval of THIS revision first; else the
+ * one standing policy whose class covers this exact send; else HELD_UNAPPROVED with every reason (in plain words).
+ */
+export function decideScheduledSendAuthority(f: ScheduledSendFacts): ScheduledSendDecision {
+  const reasons: string[] = []
+  const h = f.humanApproval
+  if (!h) reasons.push("no person has approved this campaign")
+  else if (!h.approverUserId || h.actorType !== "user") reasons.push("the recorded approval names no person — a scheduler, a system job or a model never approves a send")
+  else if (!h.revision) reasons.push("it was approved before its version was recorded, so the approval cannot show it covers what would go out now")
+  else if (h.revision !== f.revision) reasons.push("it changed after it was approved (its words, template, audience or sender) — the change needs a new approval")
+  else if (!h.stillPermitted) reasons.push(`the person who approved it can no longer approve it${h.permissionNote ? ` (${h.permissionNote})` : ""}`)
+  else return { decision: "send", basis: "human_approval", approverUserId: h.approverUserId, revision: f.revision, maxRecipients: null, reasons: [] }
+
+  if (f.policies.length === 0) reasons.push("no standing automation policy is on record")
+  const t = f.now.getTime()
+  for (const { policy: p, digestMatches, receiptMatches, revokedOnLedger, signerStillPermitted } of f.policies) {
+    const why: string[] = []
+    if (p.revoked_at || revokedOnLedger) why.push("it was revoked")
+    if (!digestMatches) why.push("its stored terms no longer match what was signed")
+    if (!receiptMatches) why.push("no signing record matches it")
+    if (!signerStillPermitted) why.push("the person who signed it no longer holds a brokerage approver seat")
+    const from = Date.parse(p.effective_from), until = Date.parse(p.expires_at)
+    if (!(Number.isFinite(from) && from <= t)) why.push("it is not in force yet")
+    if (!(Number.isFinite(until) && until > t)) why.push("it has expired")
+    if (p.channel !== f.channel) why.push("it does not cover this channel")
+    if (!f.purpose || !p.purposes.includes(f.purpose)) why.push("it does not cover this kind of campaign")
+    if (f.audience.handPicked) why.push("a hand-picked recipient list is not a class a standing policy covers")
+    else if (f.audience.segmentId ? !p.audience.segment_ids.includes(f.audience.segmentId) : !(f.audience.subscriberList && p.audience.subscriber_list)) why.push("it does not cover this audience")
+    if (!f.templateId || !p.template_ids.includes(f.templateId)) why.push("it does not cover this template")
+    else if (!f.copyFromTemplate) why.push("the campaign carries free-written copy, which a standing policy never covers")
+    if (!p.senders.includes(f.sender)) why.push("it does not cover this sender")
+    if (p.consent_rule !== STANDING_AUTOMATION_CONSENT_RULE) why.push("its consent rule is not the platform's")
+    if (why.length === 0) {
+      return { decision: "send", basis: "standing_policy", policyId: p.id, policyDigest: p.digest, signerUserId: p.signed_by, signedAt: p.signed_at, revision: f.revision, maxRecipients: p.max_recipients, reasons }
+    }
+    reasons.push(`the standing policy signed ${p.signed_at.slice(0, 10)} does not authorize it: ${why.join("; ")}`)
+  }
+  return { decision: SCHEDULED_SEND_HELD, revision: f.revision, reasons }
+}

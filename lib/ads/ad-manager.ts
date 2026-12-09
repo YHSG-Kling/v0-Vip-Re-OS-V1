@@ -246,6 +246,14 @@ export async function proposeAdLaunches(
   let proposed = 0
   for (const c of rows) {
     if (Number(c.daily_budget ?? 0) <= 0) continue
+    // DG-07 (wave 159, lane Y10 — G159-N21, THE SCHEDULE DOOR): a TV spot still targeting ZIP codes, or a corrected version
+    // without its own approval of its current revision, is never proposed for launch — the person approving the proposal
+    // would be approving a broadcast every provider door refuses. The same check the launch doors ask (ctvLaunchPolicyCheck).
+    if (c.platform === "vibe_ctv" || TV_CONNECTION_PLATFORMS.has(c.platform)) {
+      const { ctvLaunchPolicyCheck } = await import("@/lib/ads/ctv-campaign")
+      const policy = await ctvLaunchPolicyCheck({ campaignId: c.id, brokerageId, client: supabase })
+      if (!policy.ok) continue
+    }
     let ready = false
     let why = ""
     if (c.platform === "chatgpt") {
