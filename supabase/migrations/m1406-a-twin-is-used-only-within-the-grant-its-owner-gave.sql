@@ -4,7 +4,7 @@
 -- WHO RUNS IT: the OWNER, in the Supabase SQL editor of project hrvaqgvukzxfskkcrwbt, after reading
 -- docs/operations/WAVE159-OWNER-SQL-PACKETS.md, "Packet — m1406". No lane and no integrator applies it. Apply BEFORE m1407.
 --
--- WHY. agent_voice_consents (m1125, applied 2026-11-30; m1261, applied 2026-12-03) records THAT a person consented to their
+-- WHY. agent_voice_consents (m1125, live since 2026-11-30; m1261, live since 2026-12-03) records THAT a person consented to their
 -- cloned VOICE, for which USES and until when. It does not record WHERE the twin may appear (in the app, the client portal,
 -- e-mail, text, inbound or outbound calls, a named website), TO WHOM (self, own team, known contacts, leads, the public),
 -- WITH WHICH WORDS (reviewed by the person, an approved template, model-written), the device and network it was given from,

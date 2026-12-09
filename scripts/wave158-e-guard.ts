@@ -396,7 +396,8 @@ async function main() {
     const n0 = await drive(() => orch.narratePresentationSections(P_NARR, svc()))
     check("T09 (negative, red at base) — NO live voice consent → the agent's cloned voice is never synthesized and the refusal is said",
       G.__W158E.voiceovers === 0 && n0.r?.hasVoiceClone === false && (n0.r?.refusals ?? []).some((x: Row) => x.step === "voice_consent"), n0.r ?? n0.threw)
-    T("agent_voice_consents").push({ id: u("7", 1), elevenlabs_voice_id: VOICE, consent_version: "v1", revoked_at: null })
+    // m1125: a consent names its consenter (NOT NULL); a row with none is staff evidence, never a grant (Wave 159 Y8, m1406).
+    T("agent_voice_consents").push({ id: u("7", 1), elevenlabs_voice_id: VOICE, consent_version: "v1", consented_by_user_id: U_AGENT, revoked_at: null })
     const n1 = await drive(() => orch.narratePresentationSections(P_NARR, svc()))
     check("T09 (positive control) — with live consent the same presentation is narrated in the agent's voice (the gate can say yes)", G.__W158E.voiceovers === 1 && n1.r?.hasVoiceClone === true, n1.r ?? n1.threw)
     T("agent_voice_consents")[0].revoked_at = iso(-1)
@@ -530,8 +531,9 @@ async function main() {
     check("T13 — \"review pending — sends anyway\" re-examined: a flagged likeness nobody has seen is NOT released by tenant policy alone", d({ likeness: true, consentAtSend: "live", reviewPending: true, policy: PA }).approved === false)
     check("[control] a branded card with no cloned face or voice still rides the released programme", d({ likeness: false, policy: P }).approved === true)
     if (fn(policy, "readLikenessConsentAtSend")) {
-      const live = await policy.readLikenessConsentAtSend(memSupabase({ agent_voice_consents: [{ elevenlabs_voice_id: "v", consent_version: "v1", revoked_at: null }] }), "v")
-      const gone = await policy.readLikenessConsentAtSend(memSupabase({ agent_voice_consents: [{ elevenlabs_voice_id: "v", consent_version: "v1", revoked_at: iso(-1) }] }), "v")
+      // m1125: a consent names its consenter (NOT NULL); a row with none is staff evidence, never a grant (Wave 159 Y8, m1406).
+      const live = await policy.readLikenessConsentAtSend(memSupabase({ agent_voice_consents: [{ elevenlabs_voice_id: "v", consent_version: "v1", consented_by_user_id: U_AGENT, revoked_at: null }] }), "v")
+      const gone = await policy.readLikenessConsentAtSend(memSupabase({ agent_voice_consents: [{ elevenlabs_voice_id: "v", consent_version: "v1", consented_by_user_id: U_AGENT, revoked_at: iso(-1) }] }), "v")
       const none = await policy.readLikenessConsentAtSend(memSupabase({}), null)
       const refused = await quiet(() => policy.readLikenessConsentAtSend(memSupabase({}, { refuse: { agent_voice_consents: "permission denied" } }), "v"))
       check("T13 — consent at send goes through THE gate (lib/did/voice-consent.ts): live / revoked / no voice → missing / a refused read → unreadable", live === "live" && gone === "revoked" && none === "missing" && refused === "unreadable", { live, gone, none, refused })

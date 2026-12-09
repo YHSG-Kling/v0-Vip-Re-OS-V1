@@ -492,7 +492,9 @@ async function readLikenessGrant(
 ): Promise<{ ok: true; granted: true; evidence: string; grant: { rowId: string; version: string; evidenceSha256: string | null } } | { ok: true; granted: false; ledger: "applied" | "not_applied" } | { ok: false; tenantMessage: string }> {
   const { readTwinGrantTerms, grantRowIsLive } = await import("./voice-consent")
   const g = await readTwinGrantTerms(svc, { brokerageId: a.tenantId, likenessId: a.likenessId })
-  if (g.ledger === "unreadable") return { ok: false, tenantMessage: "We couldn't confirm the grant for this twin's face, so nothing was rendered or charged. Please try again in a moment." }
+  // ONE phrase for "the consent ledger can't be read", whichever path reached it first (CLAUDE.md §6) — the face's grant lives in
+  // the same ledger as the voice's consent (agent_voice_consents), and it is the same person's.
+  if (g.ledger === "unreadable") return { ok: false, tenantMessage: "We couldn't confirm the voice owner's consent for this twin's face (its grant record couldn't be read), so nothing was rendered or charged. Please try again in a moment." }
   if (g.ledger === "not_applied" || g.rows.length === 0) return { ok: true, granted: false, ledger: g.ledger }
   const now = a.now ?? new Date()
   const live = g.rows.filter((r) => grantRowIsLive(r, now))

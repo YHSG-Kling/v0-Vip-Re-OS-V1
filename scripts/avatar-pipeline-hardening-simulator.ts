@@ -1278,9 +1278,11 @@ function v3Section() {
   const inboundRoute = readStripped("app/api/voice/twilio/inbound/route.ts")
   // Wave 158 (158G): the route now reaches conversationRelayTtsAttrs THROUGH gatedPhoneVoiceAttrs (the cloned-voice consent
   // gate, Wave 157 §9 #3) — the rule asserted is unchanged: the resolved voice id is wired into twimlConnectRelay.
+  // Wave 159 (Y8, DG-02): re-pinned to the grant check's shape — the route also names the call's direction (a grant names inbound
+  // and outbound apart), and the gate's allowed voice is `d.voice.voiceId` with its presentation. Same rule, same three parts.
   check("the inbound webhook actually calls conversationRelayTtsAttrs (through the wave-158 consent gate gatedPhoneVoiceAttrs) and threads its output into twimlConnectRelay (wired, not just defined)",
-    /gatedPhoneVoiceAttrs\(svc, \{ voiceId: elevenlabsVoiceId, tenantId \}\)/.test(inboundRoute) &&
-    /return \{ attrs: conversationRelayTtsAttrs\(d\.voiceId, env\) \}/.test(conversationRelay) &&
+    /gatedPhoneVoiceAttrs\(svc, \{ voiceId: elevenlabsVoiceId, tenantId, direction: "inbound" \}\)/.test(inboundRoute) &&
+    /return \{ attrs: conversationRelayTtsAttrs\(d\.voice\.voiceId, env\), presentation: d\.presentation \}/.test(conversationRelay) &&
     /tts\.ttsProvider,\s*\n?\s*tts\.elevenlabsTextNormalization,/.test(inboundRoute))
   check("the tenant-scope call site passes ctx.identity.elevenlabsVoiceId — the value resolveInboundContext ALREADY resolved and previously discarded",
     /answerTwiml\(svc, ctx\.brokerageId, firstMessage, turnUrl, ctx\.identity\.elevenlabsVoiceId\)/.test(inboundRoute))

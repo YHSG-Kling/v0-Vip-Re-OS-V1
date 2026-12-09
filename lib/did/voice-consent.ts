@@ -106,13 +106,21 @@ export async function readTwinGrantTerms(
   svc: Svc, by: { ids: string[] } | { brokerageId: string; likenessId: string } | { brokerageId: string; agentId: string },
 ): Promise<{ ledger: "applied"; rows: TwinGrantLedgerRow[] } | { ledger: "not_applied"; rows: [] } | { ledger: "unreadable"; error: string }> {
   if ("ids" in by && by.ids.length === 0) return { ledger: "applied", rows: [] }
-  const q = svc.from("agent_voice_consents")
-    .select("id, brokerage_id, agent_id, elevenlabs_voice_id, consented_by_user_id, voice_owner_user_id, consented_at, revoked_at, allowed_uses, expires_at, twin_grant, evidence_sha256, likeness_ids")
-  const { data, error } = "ids" in by
-    ? await q.in("id", by.ids)
-    : "likenessId" in by
-      ? await q.eq("brokerage_id", by.brokerageId).contains("likeness_ids", [by.likenessId])
-      : await q.eq("brokerage_id", by.brokerageId).eq("agent_id", by.agentId)
+  let data: unknown[] | null = null
+  let error: { code?: string; message?: string } | null = null
+  try {
+    const q = svc.from("agent_voice_consents")
+      .select("id, brokerage_id, agent_id, elevenlabs_voice_id, consented_by_user_id, voice_owner_user_id, consented_at, revoked_at, allowed_uses, expires_at, twin_grant, evidence_sha256, likeness_ids")
+    ;({ data, error } = "ids" in by
+      ? await q.in("id", by.ids)
+      : "likenessId" in by
+        ? await q.eq("brokerage_id", by.brokerageId).contains("likeness_ids", [by.likenessId])
+        : await q.eq("brokerage_id", by.brokerageId).eq("agent_id", by.agentId))
+  } catch (e) {
+    // A client that THROWS is a read that could not run — unreadable, and every caller fails closed on it (never a throw out of
+    // a gate, which would read as a crash rather than a refusal).
+    return { ledger: "unreadable", error: String((e as Error)?.message ?? e) }
+  }
   if (error) {
     const e = error as { code?: string; message?: string }
     if (e.code === "42703" || /column .* does not exist/i.test(e.message ?? "")) return { ledger: "not_applied", rows: [] }
