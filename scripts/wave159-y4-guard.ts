@@ -65,15 +65,15 @@ const U_OTHER_BROKER = u("a", 8), U_OTHER_AGENT = u("a", 9), U_CONTACT_SEAT = u(
 const AG = { agent: u("e", 1), agent2: u("e", 2), agent3: u("e", 3), tl: u("e", 4), mentor: u("e", 7), other: u("e", 9), broker: u("e", 5) }
 const C1 = u("c", 1), C2 = u("c", 2)
 const COURSE = u("d", 1), COURSE_OTHER_TENANT = u("d", 2), COURSE_OTHER_TEAM = u("d", 3)
-const TPL = u("f", 1), TPL_OTHER_TENANT = u("f", 2), TPL_UNPROVEN = u("f", 3)
+const TPL = u("f", 1), TPL_OTHER_TENANT = u("f", 2), TPL_UNPROVEN = u("f", 3), TPL_GLOBAL = u("f", 4)
 const QUIZ = [{ q: "What do you do first when a seller says the price is too high?", choices: ["Argue", "Ask what they are comparing to", "Hang up"], correct_idx: 1, explainer: "Questions first." }]
 const CLEAN_BODY = "# Opening a buyer consultation\n\n## Ask before you tell\nStart every first meeting by asking what the buyer already knows about the area.\n\n## Close with one next step\nAgree one dated next step before you leave."
 const REGULATED_BODY = "# Commission talk\n\nWhen a seller asks about commission, explain that the commission is negotiable and always disclose it in writing before the listing agreement."
 
-function world(opts: { courses?: boolean; templates?: boolean; mentorStatus?: string } = {}): MemClient {
+function world(opts: { courses?: boolean; templates?: boolean; mentorStatus?: string; refuse?: Record<string, string> } = {}): MemClient {
   const withCourses = opts.courses !== false, withTemplates = opts.templates !== false
   const usr = (id: string, brokerage: string, type: string, team: string | null, first: string) => ({ id, brokerage_id: brokerage, user_type: type, platform_role: null, team_id: team, location_id: null, first_name: first, last_name: "Fixture", email: `${first.toLowerCase()}@example.test`, created_at: "2026-01-01T00:00:00.000Z" })
-  const ag = (id: string, user: string, brokerage: string, team: string | null) => ({ id, user_id: user, brokerage_id: brokerage, team_id: team, location_id: null, first_name: "A", last_name: "G", email: `${id.slice(0, 6)}@example.test` })
+  const ag = (id: string, user: string, brokerage: string, team: string | null) => ({ id, user_id: user, brokerage_id: brokerage, team_id: team, location_id: null, is_active: true, first_name: "A", last_name: "G", email: `${id.slice(0, 6)}@example.test` })
   return memSupabase({
     brokerages: [{ id: B1, name: "Fixture Realty", plan_tier: "brokerage" }, { id: B2, name: "Other Realty", plan_tier: "brokerage" }],
     users: [
@@ -103,10 +103,12 @@ function world(opts: { courses?: boolean; templates?: boolean; mentorStatus?: st
       { id: TPL, template_name: "Price objection reply script", template_type: "script", template_body: "Ask what they are comparing to.", brokerage_id: B1, author_user_id: U_BROKER, visibility: "brokerage_only", rating: 4.6, usage_count: 12, metadata: {} },
       { id: TPL_OTHER_TENANT, template_name: "Price objection killer pricing", template_type: "script", template_body: "x", brokerage_id: B2, author_user_id: U_OTHER_BROKER, visibility: "brokerage_only", rating: 5, usage_count: 99, metadata: {} },
       { id: TPL_UNPROVEN, template_name: "Price objection draft pricing", template_type: "script", template_body: "x", brokerage_id: B1, author_user_id: U_BROKER, visibility: "brokerage_only", rating: 3, usage_count: 1, metadata: {} },
+      { id: TPL_GLOBAL, template_name: "Opener script for buyer meetings", template_type: "playbook", template_body: "Ask before you tell.", brokerage_id: B2, author_user_id: U_OTHER_BROKER, visibility: "global", rating: 4.8, usage_count: 20, metadata: {} },
     ] : [],
+    plan_tasks: [], showings: [], showing_feedback: [], transactions: [], transaction_deadlines: [], transaction_documents: [], contact_consent_events: [], agent_client_messages: [], mentor_sessions: [],
     tasks: [], notifications: [], agent_action_ledger: [], call_coaching_insights: [], agent_certifications: [],
     ai_tool_usage: [], feature_usage: [], activities: [], communications: [], messages: [],
-  }, { uuidIds: true, stampCreatedAt: true, refuse: {} })
+  }, { uuidIds: true, stampCreatedAt: true, refuse: opts.refuse ?? {} })
 }
 
 // ── the seams (installed BEFORE any app module loads) ───────────────────────────────────────────────────────────────
@@ -250,6 +252,7 @@ async function n10() {
     check("N10 NEGATIVE the mentor's task carries NO client information (no contact name, email, phone, id)", !/Sam|Buyerson|example\.test|5555550123/.test(JSON.stringify(mt)) && !String(JSON.stringify(mt)).includes(C1), mt)
     check("N10 NEGATIVE accepting awards NOTHING (no points / badge / certification write)", awardWrites(svc().writes.slice(mark2)).length === 0, svc().writes.slice(mark2).map((w) => w.table))
     check("positive control: the award finder DOES see a planted award write", awardWrites([{ table: "agent_points", op: "insert" }, { table: "tasks", op: "insert" }]).length === 1)
+    check("N10 NEGATIVE accepting a moment logs NO mentor session — the held-session award (logMentorSession) cannot fire on an accept, a view or a scheduling", !svc().writes.slice(mark2).some((w) => w.table === "mentor_sessions") && rows("mentor_sessions").length === 0, svc().writes.slice(mark2).map((w) => w.table))
     await drive(() => respond(id, "accepted")); await drive(() => respond(id, "ignored"))
     check("N10 NEGATIVE a decision is once-only: accepting again or then ignoring changes nothing (1 assignment, 1 mentor task)", rows("learning_assignments").length === 1 && rows("tasks").filter((t) => t.source === "coaching_mentor_checkin").length === 1)
 
@@ -547,12 +550,162 @@ async function n14() {
   check("no model, mailer or network call at any N14 door", G.__Y4.model === 0 && G.__Y4.mail === 0 && G.__Y4.net === 0, { model: G.__Y4.model, mail: G.__Y4.mail, net: G.__Y4.net })
 }
 
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// FOLLOW-UP 1 — the three evidence detectors (delayed_showing, expired_consent, missed_document), driven through the REAL weekly
+// sweep (runAgentCoaching → runMomentSweep → detectors → routeTeachableMoment). `now` is the real clock; every seeded time is an
+// OFFSET from it (never a calendar date).
+const DAY = 86_400_000
+const iso = (now: Date, offsetDays: number) => new Date(now.getTime() + offsetDays * DAY).toISOString()
+const dayOnly = (now: Date, offsetDays: number) => iso(now, offsetDays).slice(0, 10)
+const kindTasks = (kind: string) => rows("tasks").filter((t) => t.source === "coaching_moment" && (t.tags ?? []).includes(kind))
+
+async function evidenceDetectors() {
+  const AC = await load("lib/kernel/agent-coaching.ts")
+  const run = fn(AC, "runAgentCoaching"), listMoments = fn(AC, "listMyCoachingMoments")
+  const sweep = async (now: Date) => (await drive(() => run(B1, { now }, svc()))).r as { errors: string[]; moments?: { raised: number; errors: string[] } } | undefined
+  const base = (now: Date) => ({ brokerage_id: B1, created_at: iso(now, -30) })
+  const showing = (now: Date, o: Row): Row => ({ id: u("5", 40 + Math.floor(Math.random() * 50)), brokerage_id: B1, agent_id: AG.agent, status: "scheduled", scheduled_at: iso(now, -5), completed_at: null, feedback: null, rating: null, buyer_interest_level: null, ...o })
+
+  section("N10 · DETECTOR delayed_showing — a showing past its window with no completion, no outcome and no feedback")
+  {
+    const now = new Date()
+    fresh(U_AGENT)
+    const s1 = showing(now, { id: u("5", 31) })
+    rows("showings").push(s1)
+    const r = await sweep(now)
+    const mine = kindTasks("delayed_showing")
+    check("N10 POSITIVE a showing 5 days past with nothing recorded raises ONE delayed_showing moment for ITS agent, evidence = the showing id", mine.length === 1 && mine[0].assigned_to_agent_id === AG.agent && String(mine[0].description).includes(s1.id), { n: mine.length, errors: r?.errors })
+    const p = (((await drive(() => listMoments(svc(), { brokerageId: B1, userId: U_AGENT }))).r as any[]) ?? []).find((m) => m.kind === "delayed_showing")
+    check("N10 POSITIVE it carries why it fits and one next action, offers the agent's course/mentor/template exactly as every moment does, and is not yet decided", !!p && p.why.length >= 1 && /showing/i.test(p.nextAction) && p.state === "shown" && p.clientDataShared === false, p)
+    check("N10 POSITIVE the sweep reports it raised (moments.raised >= 1)", (r?.moments?.raised ?? 0) >= 1, r?.moments)
+    await sweep(now)
+    check("N10 POSITIVE running the sweep again the same week does not nudge twice", kindTasks("delayed_showing").length === 1)
+
+    fresh(U_AGENT)
+    rows("showings").push(
+      showing(now, { id: u("5", 32), status: "completed", completed_at: iso(now, -4) }),
+      showing(now, { id: u("5", 33) }),
+      showing(now, { id: u("5", 34), scheduled_at: iso(now, -0.04) }),
+      showing(now, { id: u("5", 35), status: "cancelled" }),
+      showing(now, { id: u("5", 36), rating: 4 }),
+      showing(now, { id: u("5", 37), buyer_interest_level: "like_it" }),
+      showing(now, { id: u("5", 38), brokerage_id: B2 }),
+    )
+    rows("showing_feedback").push({ id: u("5", 60), showing_id: u("5", 33), brokerage_id: B1 })
+    await sweep(now)
+    check("N10 NEGATIVE completed, cancelled, rated, interest-recorded, feedback-answered, too-recent and another tenant's showings raise NO delayed_showing moment", kindTasks("delayed_showing").length === 0, kindTasks("delayed_showing").length)
+  }
+
+  section("N10 · DETECTOR missed_document — a deadline past due whose document is not on file")
+  {
+    const now = new Date()
+    const T = u("6", 1)
+    fresh(U_AGENT)
+    rows("transactions").push({ id: T, brokerage_id: B1, agent_id: AG.agent2 })
+    rows("transaction_deadlines").push({ id: u("6", 11), brokerage_id: B1, transaction_id: T, deadline_type: "inspection", deadline_date: dayOnly(now, -3), status: "pending", source_document_id: null, extension_date: null })
+    rows("transaction_documents").push({ id: u("6", 21), brokerage_id: B1, transaction_id: T, doc_type: "inspection_report", status: "requested" })
+    const r = await sweep(now)
+    const mine = kindTasks("missed_document")
+    check("N10 POSITIVE a past-due deadline with its document still requested raises a missed_document moment for the DEAL'S agent (not the first agent in the roster)", mine.length === 1 && mine[0].assigned_to_agent_id === AG.agent2, { n: mine.length, to: mine[0]?.assigned_to_agent_id, errors: r?.errors })
+    const p = (((await drive(() => listMoments(svc(), { brokerageId: B1, userId: U_AGENT2 }))).r as any[]) ?? []).find((m) => m.kind === "missed_document")
+    check("N10 POSITIVE it says why and gives one next action", !!p && p.why.length >= 1 && /document|checklist/i.test(p.nextAction), p)
+
+    fresh(U_AGENT)
+    const T2 = u("6", 2), T3 = u("6", 3), T4 = u("6", 4), T5 = u("6", 5), T6 = u("6", 6), T7 = u("6", 7)
+    rows("transactions").push(...[T2, T3, T4, T5, T6].map((id) => ({ id, brokerage_id: B1, agent_id: AG.agent })), { id: T7, brokerage_id: B2, agent_id: AG.other })
+    rows("transaction_deadlines").push(
+      { id: u("6", 12), brokerage_id: B1, transaction_id: T2, deadline_type: "x", deadline_date: dayOnly(now, 4), status: "pending", extension_date: null, source_document_id: null },
+      { id: u("6", 13), brokerage_id: B1, transaction_id: T3, deadline_type: "x", deadline_date: dayOnly(now, -3), status: "completed", extension_date: null, source_document_id: null },
+      { id: u("6", 14), brokerage_id: B1, transaction_id: T4, deadline_type: "x", deadline_date: dayOnly(now, -3), status: "pending", extension_date: null, source_document_id: u("6", 24) },
+      { id: u("6", 15), brokerage_id: B1, transaction_id: T5, deadline_type: "x", deadline_date: dayOnly(now, -3), status: "pending", extension_date: null, source_document_id: null },
+      { id: u("6", 16), brokerage_id: B1, transaction_id: T6, deadline_type: "x", deadline_date: dayOnly(now, -9), status: "extended", extension_date: dayOnly(now, 3), source_document_id: null },
+      { id: u("6", 17), brokerage_id: B2, transaction_id: T7, deadline_type: "x", deadline_date: dayOnly(now, -3), status: "pending", extension_date: null, source_document_id: null },
+    )
+    rows("transaction_documents").push(
+      { id: u("6", 22), brokerage_id: B1, transaction_id: T2, doc_type: "d", status: "requested" },
+      { id: u("6", 24), brokerage_id: B1, transaction_id: T4, doc_type: "d", status: "approved" },
+      { id: u("6", 26), brokerage_id: B1, transaction_id: T6, doc_type: "d", status: "requested" },
+      { id: u("6", 27), brokerage_id: B2, transaction_id: T7, doc_type: "d", status: "requested" },
+    )
+    await sweep(now)
+    check("N10 NEGATIVE a future deadline, a completed one, one whose own document is approved, one past due with nothing owed on the deal, one EXTENDED to a future date, and another tenant's raise NO missed_document moment", kindTasks("missed_document").length === 0, kindTasks("missed_document").map((t) => t.assigned_to_agent_id))
+  }
+
+  section("N10 · DETECTOR expired_consent — the consent door says withdrawn or opted out, for a contact the agent works")
+  {
+    const now = new Date()
+    const consent = (o: Row): Row => ({ id: u("8", 40 + Math.floor(Math.random() * 50)), brokerage_id: B1, contact_id: C1, consent_type: "email", consented: true, channels: ["email"], purposes: ["real_estate_services"], created_at: iso(now, -20), ...o })
+    fresh(U_AGENT)
+    Object.assign(rows("contacts")[0], { last_contacted_at: iso(now, -5) })
+    rows("contact_consent_events").push(consent({}), consent({ consent_type: "email_unsubscribe", consented: false, channels: [], purposes: [], created_at: iso(now, -2) }))
+    const r = await sweep(now)
+    const mine = kindTasks("expired_consent")
+    check("N10 POSITIVE a contact the agent contacted 5 days ago whose newest consent row is a WITHDRAWAL raises an expired_consent moment for THEIR agent", mine.length === 1 && mine[0].assigned_to_agent_id === AG.agent && String(mine[0].description).includes(C1), { n: mine.length, errors: r?.errors })
+    const p = (((await drive(() => listMoments(svc(), { brokerageId: B1, userId: U_AGENT }))).r as any[]) ?? []).find((m) => m.kind === "expired_consent")
+    check("N10 POSITIVE it says why and tells the agent to renew through the consent form, not by text or call", !!p && /consent form/i.test(p.nextAction), p?.nextAction)
+    check("N10 NEGATIVE the moment names no contact (no name, email, phone) — only the agent's own evidence pointer", !/Sam|Buyerson|example\.test|5555550123/.test(JSON.stringify(p)), p)
+
+    fresh(U_AGENT)
+    Object.assign(rows("contacts")[0], { last_contacted_at: iso(now, -5), tcpa_consent: true })
+    Object.assign(rows("contacts")[1], { last_contacted_at: iso(now, -5) })
+    rows("contact_consent_events").push(consent({}))
+    await sweep(now)
+    check("N10 NEGATIVE a contact with a live consent on the ledger, and one with NO ledger row (a bare tcpa flag is not a record), raise no expired_consent moment", kindTasks("expired_consent").length === 0, kindTasks("expired_consent").length)
+
+    fresh(U_AGENT)
+    Object.assign(rows("contacts")[0], { last_contacted_at: iso(now, -90) })
+    rows("contact_consent_events").push(consent({}), consent({ consent_type: "email_unsubscribe", consented: false, channels: [], purposes: [], created_at: iso(now, -2) }))
+    await sweep(now)
+    check("N10 NEGATIVE a withdrawn contact the agent has NOT contacted inside 30 days is not the agent's moment", kindTasks("expired_consent").length === 0)
+
+    fresh(U_AGENT, { refuse: { contact_consent_events: "permission denied" } })
+    Object.assign(rows("contacts")[0], { last_contacted_at: iso(now, -5) })
+    const bad = await sweep(now)
+    check("N10 NEGATIVE an UNREADABLE consent record raises nothing and SAYS it could not look (never 'no lapse', never a guess)", kindTasks("expired_consent").length === 0 && (bad?.errors ?? []).some((e) => /consent record could not be read/.test(e)), bad?.errors)
+  }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// FOLLOW-UP 2 — the template marketplace: tenant from the SESSION, search text is data.
+async function marketplace() {
+  const AC2 = await load("app/actions/academy.ts")
+  const list = fn(AC2, "getMarketplaceTemplates"), clone = fn(AC2, "cloneTemplate")
+  const ids = async (f?: Row) => (((await drive(() => list(f))).r as Array<{ id: string }> | undefined) ?? []).map((t) => t.id)
+  const tenantTight = typeof AC2?.getMarketplaceTemplates === "function"
+
+  section("N10 · TEMPLATE MARKETPLACE — another tenant's brokerage_only template is never listed or cloned; the search is not filter syntax")
+  fresh(U_AGENT)
+  const mine = await ids()
+  check("N10 POSITIVE the session's tenant sees its own brokerage_only template and every global one", mine.includes(TPL) && mine.includes(TPL_GLOBAL) && mine.includes(TPL_UNPROVEN), mine)
+  check("N10 NEGATIVE … and NOT another tenant's brokerage_only template (red at base: the filter was `visibility in (global, brokerage_only)` and RLS alone kept the rest out)", tenantTight && !mine.includes(TPL_OTHER_TENANT), mine)
+  sit(U_OTHER_BROKER)
+  const theirs = await ids()
+  check("N10 POSITIVE the other tenant sees its own brokerage_only template and the global one", theirs.includes(TPL_OTHER_TENANT) && theirs.includes(TPL_GLOBAL), theirs)
+  check("N10 NEGATIVE … and not this tenant's brokerage_only templates", tenantTight && !theirs.includes(TPL) && !theirs.includes(TPL_UNPROVEN), theirs)
+  sit(null)
+  const anon = await drive(() => list())
+  check("N10 NEGATIVE with no session the list holds no brokerage_only template at all (global only)", tenantTight && !anon.threw && !((anon.r as Array<{ id: string }>) ?? []).some((t) => t.id === TPL || t.id === TPL_OTHER_TENANT), anon)
+  sit(U_AGENT)
+  const found = await ids({ searchQuery: "Price objection reply" })
+  check("N10 POSITIVE a plain search finds the tenant's template by name", found.includes(TPL) && !found.includes(TPL_GLOBAL), found)
+  const injected = await drive(() => list({ searchQuery: "zzz,visibility.eq.global,x" }))
+  check("N10 NEGATIVE a search with a comma and a filter term in it is DATA: it matches nothing instead of rewriting the filter (red at base: the raw text became `visibility.eq.global`)", tenantTight && !injected.threw && Array.isArray(injected.r) && (injected.r as unknown[]).length === 0, injected)
+  const paren = await drive(() => list({ searchQuery: "a),template_name.ilike.%" }))
+  check("N10 NEGATIVE … and a bracket / percent in the search cannot widen it either", tenantTight && !paren.threw && Array.isArray(paren.r) && (paren.r as unknown[]).length === 0, paren)
+  const own = await drive(() => clone(TPL_OTHER_TENANT))
+  check("N10 NEGATIVE cloning ANOTHER tenant's brokerage_only template by its id is 'not found' and writes no playbook (red at base)", (own.r as any)?.error === "Template not found" && rows("plan_tasks").length === 0, own)
+  const ok = await drive(() => clone(TPL))
+  check("N10 POSITIVE the session's own tenant's template clones into ITS tenant (stamped with the session's brokerage)", (ok.r as any)?.success === true && rows("plan_tasks").length === 1 && rows("plan_tasks")[0].brokerage_id === B1, ok)
+  const glob = await drive(() => clone(TPL_GLOBAL))
+  check("N10 POSITIVE a global template clones too (positive control for the refusal above)", (glob.r as any)?.success === true && rows("plan_tasks").length === 2, glob)
+}
+
 async function main() {
   console.log(`ROOT ${ROOT}`)
   const AP = await load("lib/knowledge/article-publication.ts")
   const AC = await load("lib/kernel/agent-coaching.ts")
   // a section that crashes is a failure with its message — never a silent stop that hides the sections after it
-  for (const [name, run] of [["pure rules", () => pureRules(AP, AC)], ["N10", n10], ["N14", n14]] as Array<[string, () => Promise<void>]>) {
+  for (const [name, run] of [["pure rules", () => pureRules(AP, AC)], ["N10", n10], ["N10 detectors", evidenceDetectors], ["N10 marketplace", marketplace], ["N14", n14]] as Array<[string, () => Promise<void>]>) {
     try { await run() } catch (e) { check(`${name} ran to the end`, false, (e as Error).message) }
   }
   console.log(`\nRESULT: ${passed} passed, ${failed} failed`)

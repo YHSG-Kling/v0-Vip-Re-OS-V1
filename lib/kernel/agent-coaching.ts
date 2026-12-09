@@ -1245,6 +1245,9 @@ async function runMomentSweep(svc: Svc, brokerageId: string, statsList: AgentCoa
       try { const r = await routeTeachableMoment(svc, { brokerageId, agentUserId: userId, kind: mo.kind, baseline: mo.baseline, now }); if (r.ok && !r.deduped) out.raised++; else if (!r.ok) out.errors.push(r.error) } catch (e) { out.errors.push((e as Error).message) }
     }
   }
+  for (const ev of await detectEvidenceMoments(svc, brokerageId, now, out.errors)) {
+    try { const r = await routeTeachableMoment(svc, { brokerageId, agentUserId: ev.agentUserId, kind: ev.kind, sourceRef: ev.sourceRef, now }); if (r.ok && !r.deduped) out.raised++; else if (!r.ok) out.errors.push(r.error) } catch (e) { out.errors.push((e as Error).message) }
+  }
   const { data: open } = await svc.from("tasks").select("id, description, assigned_to_agent_id").eq("brokerage_id", brokerageId).eq("source", MOMENT_SOURCE).in("status", ["pending", "completed"]).limit(500)
   for (const r of (open ?? []) as Array<{ id: string; description: string | null; assigned_to_agent_id: string | null }>) {
     try {
@@ -1276,4 +1279,98 @@ async function suggestArticleAdaptations(svc: Svc, brokerageId: string): Promise
     else sent++
   }
   return sent
+}
+
+// ─── THE THREE EVIDENCE DETECTORS (wave 159, round Y, lane Y4 — follow-up 1) ─────────────────────────────────────────────
+// Each reads a signal some existing door WRITES, and names the agent it belongs to (the agent's own record — the sourceRef is an
+// id, never a name or a detail). A read that is refused skips that detector and says so: "could not look" is never "found
+// nothing", and never a moment.
+//   delayed_showing  showings (app/actions/showings.ts writes the row; completeShowing / the feedback form close it): a showing
+//                    whose time passed SHOWING_GRACE_DAYS ago and which has no completion, no outcome on the row and no
+//                    showing_feedback row.
+//   missed_document  transaction_deadlines (lib/documents/deadline-derivation.ts + kernel-review-core.ts write them) still
+//                    open past their (extended) date, whose document is not on file: the deadline's own source document when
+//                    it names one, else any document of that deal still missing / requested / rejected.
+//   expired_consent  the ONE consent door (consentScopeFor + answerConsentQuestion, lib/kernel/compliance/require-contact-consent.ts)
+//                    answers 'withdrawn' or 'channel_opt_out' for a contact the agent contacted inside CONSENT_WORKED_DAYS.
+//                    Consent that merely "ages out" has no rule and no writer in this codebase, so no moment is raised for age.
+const SHOWING_GRACE_DAYS = 2
+const CONSENT_WORKED_DAYS = 30
+const DOCUMENT_ON_FILE = new Set(["uploaded", "under_review", "approved", "pending_signature"])
+const DOCUMENT_STILL_OWED = new Set(["missing", "requested", "rejected"])
+
+interface EvidenceMoment { agentUserId: string; kind: TeachableMomentKind; sourceRef: string }
+
+async function detectEvidenceMoments(svc: Svc, brokerageId: string, now: Date, errors: string[]): Promise<EvidenceMoment[]> {
+  const found: EvidenceMoment[] = []
+  const { data: ag, error: agErr } = await svc.from("agents").select("id, user_id").eq("brokerage_id", brokerageId).limit(2000)
+  if (agErr) { errors.push(`evidence detectors skipped — roster read refused: ${agErr.message}`); return found }
+  const userOf = new Map(((ag ?? []) as Array<{ id: string; user_id: string | null }>).filter((a) => a.user_id).map((a) => [a.id, a.user_id as string]))
+  const today = now.toISOString().slice(0, 10)
+
+  // delayed_showing
+  {
+    const cutoff = new Date(now.getTime() - SHOWING_GRACE_DAYS * 86_400_000).toISOString()
+    const { data, error } = await svc.from("showings").select("id, agent_id, status, scheduled_at, completed_at, feedback, rating, buyer_interest_level").eq("brokerage_id", brokerageId).is("completed_at", null).lte("scheduled_at", cutoff).limit(500)
+    if (error) errors.push(`delayed_showing skipped — showings read refused: ${error.message}`)
+    else {
+      const open = ((data ?? []) as Array<{ id: string; agent_id: string | null; status: string | null; feedback: unknown; rating: number | null; buyer_interest_level: string | null }>)
+        .filter((s) => s.agent_id && !["completed", "cancelled", "canceled", "no_show", "needs_reschedule"].includes(String(s.status ?? "")) && !s.feedback && s.rating == null && !s.buyer_interest_level)
+      const { data: fb, error: fbErr } = open.length ? await svc.from("showing_feedback").select("showing_id").in("showing_id", open.map((s) => s.id)) : { data: [], error: null }
+      if (fbErr) errors.push(`delayed_showing skipped — feedback read refused: ${fbErr.message}`)
+      else {
+        const answered = new Set(((fb ?? []) as Array<{ showing_id: string }>).map((f) => f.showing_id))
+        for (const s of open) { const u = userOf.get(s.agent_id as string); if (u && !answered.has(s.id)) found.push({ agentUserId: u, kind: "delayed_showing", sourceRef: s.id }) }
+      }
+    }
+  }
+
+  // missed_document
+  {
+    const { data, error } = await svc.from("transaction_deadlines").select("id, transaction_id, deadline_date, extension_date, status, source_document_id").eq("brokerage_id", brokerageId).in("status", ["pending", "extended"]).limit(500)
+    if (error) errors.push(`missed_document skipped — deadlines read refused: ${error.message}`)
+    else {
+      const late = ((data ?? []) as Array<{ id: string; transaction_id: string; deadline_date: string | null; extension_date: string | null; status: string; source_document_id: string | null }>)
+        .filter((d) => { const due = (d.status === "extended" && d.extension_date ? d.extension_date : d.deadline_date) ?? ""; return due !== "" && due.slice(0, 10) < today })
+      if (late.length > 0) {
+        const txIds = [...new Set(late.map((d) => d.transaction_id))]
+        const [tx, docs] = await Promise.all([
+          svc.from("transactions").select("id, agent_id").eq("brokerage_id", brokerageId).in("id", txIds),
+          svc.from("transaction_documents").select("id, transaction_id, status").eq("brokerage_id", brokerageId).in("transaction_id", txIds),
+        ])
+        if (tx.error || docs.error) errors.push(`missed_document skipped — deal or document read refused: ${(tx.error ?? docs.error)?.message}`)
+        else {
+          const agentOfTx = new Map(((tx.data ?? []) as Array<{ id: string; agent_id: string | null }>).map((t) => [t.id, t.agent_id]))
+          const docRows = (docs.data ?? []) as Array<{ id: string; transaction_id: string; status: string | null }>
+          for (const d of late) {
+            const owed = d.source_document_id
+              ? !DOCUMENT_ON_FILE.has(String(docRows.find((x) => x.id === d.source_document_id)?.status ?? "missing"))
+              : docRows.some((x) => x.transaction_id === d.transaction_id && DOCUMENT_STILL_OWED.has(String(x.status ?? "")))
+            const agentId = agentOfTx.get(d.transaction_id)
+            const u = agentId ? userOf.get(agentId) : undefined
+            if (owed && u) found.push({ agentUserId: u, kind: "missed_document", sourceRef: d.id })
+          }
+        }
+      }
+    }
+  }
+
+  // expired_consent — the consent door answers; nothing is inferred from a flag, a demo row or a date
+  {
+    const since = new Date(now.getTime() - CONSENT_WORKED_DAYS * 86_400_000).toISOString()
+    const { data, error } = await svc.from("contacts").select("id, agent_id").eq("brokerage_id", brokerageId).is("deleted_at", null).not("agent_id", "is", null).gte("last_contacted_at", since).limit(300)
+    if (error) errors.push(`expired_consent skipped — contacts read refused: ${error.message}`)
+    else {
+      const { consentScopeFor, answerConsentQuestion } = await import("@/lib/kernel/compliance/require-contact-consent")
+      for (const c of (data ?? []) as Array<{ id: string; agent_id: string | null }>) {
+        const u = c.agent_id ? userOf.get(c.agent_id) : undefined
+        if (!u) continue
+        const scope = await consentScopeFor(svc as never, { brokerageId, contactId: c.id })
+        if (scope.error) { errors.push(`expired_consent skipped for one contact — the consent record could not be read: ${scope.error}`); continue }
+        const lapsed = (["sms", "voice", "email"] as const).some((channel) => { const b = answerConsentQuestion(scope, { channel, purpose: "real_estate_services" }).basis; return b === "withdrawn" || b === "channel_opt_out" })
+        if (lapsed) found.push({ agentUserId: u, kind: "expired_consent", sourceRef: c.id })
+      }
+    }
+  }
+  return found
 }
