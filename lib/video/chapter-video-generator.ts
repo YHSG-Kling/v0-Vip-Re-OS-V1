@@ -69,7 +69,12 @@ export interface ChapterVideoInput {
   brokerageId: string
   agentUserId: string | null
   contactId: string | null
+  /** WAVE 159 (round Y, Y1B — G159-N04): REQUIRED in effect — no presentation, no approved deck, no chapter. */
   presentationId?: string
+  /**
+   * The caller's chapter list. WAVE 159 (Y1B): it no longer decides what is rendered or spoken — the chapters are derived from
+   * the APPROVED seller deck (section-drip planApprovedDeckChapters). Kept for the chain's executor seam and its proofs.
+   */
   chapters: PresentationChapter[]
   presentationContent?: string
   propertyData?: {
@@ -87,12 +92,42 @@ export interface ChapterVideoResult {
   videoIds: string[]
   chapterTitles: string[]
   error?: string
+  /** WAVE 159 (Y1B — G159-N04 NEGATIVE): true when NOTHING was made because no person-approved full deck exists (or a newer
+   *  version awaits approval). Not a failure of the run — a hold, with the reason in `error`. */
+  held?: boolean
+  /** WAVE 159 (Y1B): index-aligned with videoIds — which approved deck version, which plan chapter, which idempotency key. */
+  deckChapters?: Array<{ index: number; of: number; title: string; leadKey: string; covers: string[]; deckVersion: string; deckSha256: string; idempotencyKey: string; estimatedSeconds: number; reused: boolean }>
 }
 
 export async function generatePropertyChapterVideos(
-  input: ChapterVideoInput
+  input: ChapterVideoInput,
+  /** The service client (a proof passes its in-memory one). Production: the platform service client. */
+  deps: { client?: ReturnType<typeof createServiceClient> } = {},
 ): Promise<ChapterVideoResult> {
-  const svc = createServiceClient()
+  // ─── G159-N04: NO CHAPTER BEFORE A PERSON APPROVED THE FULL DECK (wave 159, round Y, lane Y1B) ─────────────────────────
+  // The FIRST thing this generator does — before any script, row, meter or provider call. The chapters, their boundaries and
+  // their spoken words come from the EXACT approved seller deck (section-drip planApprovedDeckChapters → readApprovedDeck →
+  // lib/documents/presentation-deck.ts getApprovedDeck). No presentation, no approved deck, a newer version awaiting approval,
+  // an incomplete deck or an unreadable one → HELD: nothing rendered, nothing written, the reason returned.
+  if (!input.presentationId) {
+    return { success: false, held: true, videoIds: [], chapterTitles: [], error: "Held — no presentation was named, so no approved deck exists to make chapters from" }
+  }
+  const svc = deps.client ?? createServiceClient()
+  const { planApprovedDeckChapters } = await import("@/lib/listing-presentation/section-drip")
+  const deckPlan = await planApprovedDeckChapters(svc, { presentationId: input.presentationId, brokerageId: input.brokerageId })
+  if (!deckPlan.ok) {
+    return { success: false, held: true, videoIds: [], chapterTitles: [], error: `Held — chapters are made only from the full presentation deck a person approved: ${deckPlan.reason}` }
+  }
+  // Each chapter speaks its APPROVED words verbatim (never re-written by a model); a chapter with no approved words is not made.
+  // A plan whose every chapter has already gone (or finally failed) needs no clip — nothing is made or paid for (a hold, said).
+  if (deckPlan.chapters.length === 0) {
+    return { success: false, held: true, videoIds: [], chapterTitles: [], deckChapters: [], error: "Held — no chapter of this plan is still to be sent, so no clip is needed" }
+  }
+  const deckChapters = deckPlan.chapters.filter((c) => c.narrationSource.trim().length > 0)
+  if (deckChapters.length === 0) {
+    return { success: false, held: true, videoIds: [], chapterTitles: [], error: "Held — the approved deck has no words to narrate for this plan's chapters" }
+  }
+  input = { ...input, chapters: deckChapters.map((c) => ({ title: c.title, focus: c.leadKey, script: c.narrationSource })) }
 
   // Resolve agent name for script personalization. The voice + avatar IDs
   // live on agent_voice_profiles and are resolved again at dispatch time by
@@ -169,7 +204,8 @@ export async function generatePropertyChapterVideos(
   const { gateVideoCreation, meterVideoCreation } = await import("@/lib/video/video-metering")
   const videoMeter = await gateVideoCreation({
     brokerageId: input.brokerageId,
-    plannedSeconds: CHAPTER_TARGET_SECONDS_MAX * Math.max(1, input.chapters.length),
+    // WAVE 159 (Y1B): what the approved words need (spoken pace, caption legibility, slide dwell) — not a flat per-clip guess.
+    plannedSeconds: deckChapters.reduce((a, c) => a + c.estimatedSeconds, 0),
   })
   if (!videoMeter.allowed) {
     return {
@@ -191,9 +227,11 @@ export async function generatePropertyChapterVideos(
    *  so a partial run (chapters 1 and 3 submitted, 2 refused) reported "1, 2":
    *  the refused chapter named as a success and the submitted one dropped. */
   const succeededTitles: string[] = []
+  const madeChapters: NonNullable<ChapterVideoResult["deckChapters"]> = []
 
   for (let i = 0; i < input.chapters.length; i++) {
     const chapter = input.chapters[i]
+    const dc = deckChapters[i]
     chapterTitles.push(chapter.title)
 
     // Held outside the try so a THROW between the insert and the provider
@@ -201,6 +239,18 @@ export async function generatePropertyChapterVideos(
     // any of them can throw) can still tell the truth on the row instead of
     // abandoning it at 'queued'.
     let projectId: string | null = null
+
+    // IDEMPOTENT ON (appointment, deck version, chapter) — WAVE 159 (Y1B). A chapter clip already made (or in flight) for this
+    // exact key is reused, never paid for twice; a FAILED one may be made again. A refused read makes nothing (fail closed).
+    const { data: prior, error: priorErr } = await svc
+      .from("ai_video_projects").select("id, status").eq("brokerage_id", input.brokerageId).eq("video_metadata->>idempotency_key", dc.idempotencyKey).limit(5)
+    if (priorErr) { failures.push(`${chapter.title} (its earlier clip could not be checked: ${priorErr.message})`); continue }
+    const reusable = ((prior ?? []) as Array<{ id: string; status: string | null }>).find((p) => p.status !== "failed")
+    if (reusable) {
+      videoIds.push(reusable.id); succeededTitles.push(chapter.title)
+      madeChapters.push({ index: dc.index, of: dc.of, title: dc.title, leadKey: dc.leadKey, covers: dc.covers, deckVersion: dc.deckVersion, deckSha256: dc.deckSha256, idempotencyKey: dc.idempotencyKey, estimatedSeconds: dc.estimatedSeconds, reused: true })
+      continue
+    }
 
     try {
       const script =
@@ -254,7 +304,8 @@ export async function generatePropertyChapterVideos(
           script_content:   script,
           video_type:       "presentation_chapter",
           status:           "queued",
-          duration_seconds: estimateDurationFromScript(script),
+          // WAVE 159 (Y1B): the length the approved words need — spoken pace AND caption legibility (chapterDurationSeconds).
+          duration_seconds: Math.max(estimateDurationFromScript(script), dc.estimatedSeconds),
           usage_intent:     "public_marketing",
           audience_type:    "customer_facing",
           // 'needs_review', not 'failed': the postcheck is advisory and the
@@ -274,6 +325,13 @@ export async function generatePropertyChapterVideos(
             chapter_title:   chapter.title,
             chapter_focus:   chapter.focus,
             presentation_id: input.presentationId,
+            // WAVE 159 (Y1B — G159-N04 POSITIVE): every chapter carries the approved deck it was made from, and its key.
+            deck_version:      dc.deckVersion,
+            deck_sha256:       dc.deckSha256,
+            deck_section_keys: dc.deckSectionKeys,
+            plan_covers:       dc.covers,
+            idempotency_key:   dc.idempotencyKey,
+            estimated_seconds: dc.estimatedSeconds,
           },
         })
         .select("id")
@@ -364,6 +422,7 @@ export async function generatePropertyChapterVideos(
 
       videoIds.push(project.id)
       succeededTitles.push(chapter.title)
+      madeChapters.push({ index: dc.index, of: dc.of, title: dc.title, leadKey: dc.leadKey, covers: dc.covers, deckVersion: dc.deckVersion, deckSha256: dc.deckSha256, idempotencyKey: dc.idempotencyKey, estimatedSeconds: dc.estimatedSeconds, reused: false })
 
       // COUNTED only now — the render is real and pollable (never throws).
       await meterVideoCreation({
@@ -430,6 +489,7 @@ export async function generatePropertyChapterVideos(
     videoIds,
     chapterTitles: succeededTitles,
     error: failures.length > 0 ? `${failures.length} chapter(s) failed: ${failures.join(", ")}` : undefined,
+    deckChapters: madeChapters,
   }
 }
 

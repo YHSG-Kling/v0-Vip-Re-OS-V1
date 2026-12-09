@@ -548,7 +548,14 @@ async function section8(cat: any) {
   // ── APPOINTMENT PREP: the REAL section planner, then the REAL per-section arbiter (SIMULATED model) ──
   const plan = drip.planPresentationSections({ presentationId: LP, brokerageId: "bA", contactId: CA, appointmentAt: at(8), now: NOW8, channel: "email" }) as any[]
   const scheduled = plan.filter((p) => p.status === "scheduled")
-  check("CANARY 44 · APPOINTMENT PREP: with an 8-day runway every chapter is scheduled BEFORE the appointment, never two on one tick", scheduled.length === plan.length && plan.length >= 5 && scheduled.every((p) => Date.parse(p.scheduled_for) < Date.parse(at(8))) && new Set(scheduled.map((p) => p.scheduled_for)).size === scheduled.length, plan.map((p) => `${p.section_key}:${p.status}`))
+  // WAVE 159 (round Y, lane Y1B — G159-N05, owner 2026-12-09 "one chapter about every other day"): the scheduled rows are the
+  // CHAPTER MESSAGES (about four in eight days); every other section rides inside one of them, named on its row. Held no weaker:
+  // every section is in a chapter scheduled before the appointment, never two chapters on one tick (nor on one day).
+  const covers44 = new Map(scheduled.map((p) => [p.section_key, (p.body?.plan?.chapter?.covers ?? []) as string[]]))
+  check("CANARY 44 · APPOINTMENT PREP: with an 8-day runway every chapter is scheduled BEFORE the appointment, never two on one tick",
+    plan.length >= 5 && scheduled.length >= 3 && plan.every((p) => p.status === "scheduled" || (p.body?.plan?.state === "carried_in_chapter" && (covers44.get(p.body?.plan?.chapter?.lead_key) ?? []).includes(p.section_key)))
+      && scheduled.every((p) => Date.parse(p.scheduled_for) < Date.parse(at(8))) && new Set(scheduled.map((p) => p.scheduled_for)).size === scheduled.length && new Set(scheduled.map((p) => p.scheduled_for.slice(0, 10))).size === scheduled.length,
+    plan.map((p) => `${p.section_key}:${p.status}`))
   const moved = drip.planPresentationSections({ presentationId: LP, brokerageId: "bA", contactId: CA, appointmentAt: at(4), now: NOW8, channel: "email" }) as any[]
   check("CANARY 45 · RESCHEDULED: the re-plan lands every scheduled chapter before the NEW appointment (no stale chapter after it)", moved.filter((p) => p.status === "scheduled").every((p) => Date.parse(p.scheduled_for) < Date.parse(at(4))) && moved.some((p) => p.status === "scheduled"))
   const shortNotice = drip.planPresentationSections({ presentationId: LP, brokerageId: "bA", contactId: CA, appointmentAt: at(0.75), now: NOW8, channel: "email", shortNoticeAcknowledged: true }) as any[]

@@ -550,6 +550,7 @@ const BOX_WHY: Record<string, string> = {
   runway_too_short_for_postal_delivery: "the meeting is too soon for a box to arrive in time",
   box_kit_qr_destination_unknown: "the seller's digital packet page is not known yet, so the box's QR code would have nowhere to point",
   box_kit_print_not_approved: "the printed pieces are not all approved by a person yet, so paid printing cannot start",
+  buyer_consultation_no_box_kit: "this is a buyer consultation — a seller's box kit is never sent to a buyer",
 }
 
 /** PURE — ship a box, or send the digital kit? Every unmet condition is named. `now` is the caller's clock. */
@@ -588,7 +589,16 @@ export type BoxKitPlan = BoxKitDecision & { shipment: { orderId: string | null; 
  * The chain's door (send_pre_listing_kit): decide, and only on "ship" call the contracted provider ONCE under an idempotency
  * key. An unknown outcome is NOT retried here (reconcile with the provider first). Returns what may be claimed.
  */
-export async function planPrelistingBoxKit(a: { brokerageId: string; contactId: string; appointmentId: string | null; policy: PresellPolicy; verifiedAddress: boolean; appointmentAt: string; now: Date; costUsd?: number | null; provider?: BoxKitProvider; qrDestination?: string | null; printGrant?: { approved: boolean; pending: string[] } | null; documents?: ReadonlyArray<{ piece: string; documentId: string }> | null }): Promise<BoxKitPlan> {
+export async function planPrelistingBoxKit(a: { brokerageId: string; contactId: string; appointmentId: string | null; policy: PresellPolicy; verifiedAddress: boolean; appointmentAt: string; now: Date; costUsd?: number | null; provider?: BoxKitProvider; qrDestination?: string | null; printGrant?: { approved: boolean; pending: string[] } | null; documents?: ReadonlyArray<{ piece: string; documentId: string }> | null; /** WAVE 159 (round Y — G159-N01, written by lane Y1A, folded in by Y1B): the appointment's type ("buyer_consultation" for a buyer consultation). */ appointmentType?: string | null }): Promise<BoxKitPlan> {
+  // G159-N01 — A BUYER CONSULTATION NEVER GETS A SELLER'S BOX, through ANY door (wave 159, round Y; lane Y1A's change in this
+  // file, folded in by Y1B). Refused before a decision, a ledger claim or a provider call — the buyer has their own pack.
+  if (isBuyerConsultationType(a.appointmentType)) {
+    return {
+      mode: "digital", reasons: ["buyer_consultation_no_box_kit"], latestArrival: a.now.toISOString(), agentNotice: null,
+      shipment: { orderId: null, carrierReceipt: null, tracking: null, outcomeUnknown: false, error: null },
+      claim: boxKitDeliveryClaim({ orderId: null, carrierReceipt: null, deliveryScanAt: null }),
+    }
+  }
   const provider = a.provider ?? DORMANT_BOX_KIT_PROVIDER
   const d = decideBoxKit({ policy: a.policy, verifiedAddress: a.verifiedAddress, appointmentAt: a.appointmentAt, now: a.now, costUsd: a.costUsd ?? provider.quoteUsd ?? null, provider, ...("qrDestination" in a ? { qrDestination: a.qrDestination ?? null } : {}), ...("printGrant" in a ? { printGrant: a.printGrant ?? null } : {}) })
   const none = { orderId: null, carrierReceipt: null, tracking: null, outcomeUnknown: false, error: null }

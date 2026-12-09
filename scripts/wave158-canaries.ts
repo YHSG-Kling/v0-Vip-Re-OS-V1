@@ -97,10 +97,10 @@ export const ACCEPTANCE: Row[] = [
     proofs: [P("e", "T08 — the no-upgrades plan is built on what they DID tell us (roof age, heating/air age, the repair they named)",
       "T08 — three plans: named updates / said none / not asked — different bases and NO shared item between the upgrades and no-upgrades plans")] },
   { id: "T09", what: "A 7-full-day presell produces spaced agent-avatar chapters and no invented value", verdict: "met",
-    proofs: [P("e", "T09 — 7 chapters, all scheduled, strictly spaced, every one before the meeting's buffer, every one price-withheld",
+    proofs: [P("e", "T09 — 7 sections, every one price-withheld: chapter messages strictly spaced on alternate days before the meeting's buffer, the rest carried inside them", // wave 159 Y1B: the label follows the amended rule (scripts/wave158-e-guard.ts T09)
       "T09 — the chain never RENDERS a price chapter (generation filters through the rule; default chapters carry seller_prep, not pricing_strategy)")] },
   { id: "T10", what: "A reschedule safely recomputes the unsent touches", verdict: "met",
-    proofs: [P("e", "T10 POSITIVE — the same tick DOES send the programme's unsent touches", "T10 NEGATIVE (red at base) — on a reschedule a touch already SENT is never sent again"),
+    proofs: [P("e", "T10 POSITIVE — the programme's unsent touches DO go (the rule is not a blanket stop", /* wave 159 Y1B: amended label (one chapter a day) */ "T10 NEGATIVE (red at base) — on a reschedule a touch already SENT is never sent again"),
       P("e", "T10 POSITIVE — a live booking with a consenting seller IS re-planned", "T10 NEGATIVE (red at base) — a CANCELLED appointment's touches are not re-planned")] },
   { id: "T11", what: "A short-notice waiver produces an honest compressed substitute with explicit agent approval", verdict: "met",
     proofs: [P("e", "T11 (positive) — acknowledged: an honest compressed series (fewer touches, the rest not in runway, never a full programme)",
