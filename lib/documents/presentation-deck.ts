@@ -377,6 +377,147 @@ export async function produceListingPresentationDeck(
   }
 }
 
+// ─── THE APPROVED DECK — the interface lane Y1B narrates from (wave 159, round Y, lane Y1A; owner addendum 2026-12-09 §1B/§1E) ─────
+//
+// WHAT WAS WRONG: the deck was one file for every reader — the agent's meeting copy (value range, net-sheet figures, commission)
+// was the same bytes a seller-facing clip, QR page or email chapter would have narrated from, and nothing told a downstream reader
+// WHICH version a person had approved, or whether the deck still had every chapter of a full listing presentation.
+//
+// NOW: a deck is produced per AUDIENCE. `agent_meeting` is the presentation's own version line (source id = the presentation id —
+// every existing reader of that line is unchanged) and may carry the private net-sheet appendix. `seller_distribution` is its own
+// version line (source id = `<presentation id>--seller_distribution`) and carries NO seller figure: no value range, no net proceeds,
+// no closing-cost dollars, no commission, no payoff. Every version records its sections ({ key, title, order, narrationSource }) on
+// `detail.sections`; the seller variant's narrationSource is the seller-safe text of that chapter and nothing else.
+//
+// getApprovedDeck is the ONE accessor a narrator / clip / chapter reader calls. It answers only with a seller_distribution version
+// a PERSON approved (approval bound to that version's sha256 — artifactStateOf), whose sections are the FULL deck; anything else is
+// a refusal with a code and a plain-English reason. It never answers with the agent_meeting bytes.
+
+/** The two audiences a listing deck is produced for. */
+export const DECK_AUDIENCES = ["agent_meeting", "seller_distribution"] as const
+export type DeckAudience = (typeof DECK_AUDIENCES)[number]
+const SELLER_DECK_SOURCE_SUFFIX = "--seller_distribution"
+/** PURE: the version line a deck audience lives on (kind presentation_deck, metadata.source_id). @proofSeam */
+export function deckSourceIdOf(presentationId: string, audience: DeckAudience): string {
+  return audience === "seller_distribution" ? `${presentationId}${SELLER_DECK_SOURCE_SUFFIX}` : presentationId
+}
+
+/**
+ * THE FULL DECK — every chapter a listing presentation carries, in order, whatever the appointment's distance (owner §1B: "never
+ * shortened because the appointment is near"). A chapter whose facts are not on file is still present: it says what will be
+ * covered in the meeting and is marked as a discussion item — nothing is invented to fill it.
+ */
+export const FULL_DECK_SECTIONS = [
+  { key: "property_story", title: "Your home's story" },
+  { key: "cma_explanation", title: "How the price is worked out" },
+  { key: "local_market", title: "Your local market" },
+  { key: "comparable_sales", title: "Comparable sales" },
+  { key: "marketing_plan", title: "The marketing plan" },
+  { key: "selling_process", title: "How the sale works" },
+  { key: "net_sheet", title: "Your net sheet" },
+  { key: "agent_team", title: "Your agent and team" },
+  { key: "next_steps", title: "Next steps" },
+] as const
+export type DeckSectionKey = (typeof FULL_DECK_SECTIONS)[number]["key"]
+/** One chapter of a produced deck: its key, printed title, 1-based order, and the text a narrator may speak for it. */
+export interface DeckSection { key: DeckSectionKey; title: string; order: number; narrationSource: string }
+
+export type ApprovedDeckRefusalCode =
+  | "bad_input" | "not_found" | "ambiguous" | "buyer_consultation" | "unreadable" | "not_produced" | "not_approved" | "awaiting_approval" | "incomplete"
+export type ApprovedDeck = {
+  ok: true
+  presentationId: string
+  appointmentId: string | null
+  audience: "seller_distribution"
+  documentId: string
+  version: number
+  sha256: string
+  approvedAt: string
+  /** users.id of the person who approved these exact bytes (never a manager, scheduler or model — those are refused). */
+  approvedBy: string
+  approvalBasis: string
+  sections: DeckSection[]
+  /** The agent's private meeting copy of the same presentation, for reference only — never narrated. */
+  agentMeeting: { documentId: string; version: number; sha256: string; state: string } | null
+}
+export type ApprovedDeckRefusal = { ok: false; code: ApprovedDeckRefusalCode; reason: string; awaitingVersion?: number | null; approvedVersion?: number | null }
+
+const PERSON_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** PURE: the stored sections of a version, checked against the full deck — null when a chapter is missing or empty. @proofSeam */
+export function fullDeckSectionsOf(detail: Record<string, unknown> | null | undefined): DeckSection[] | null {
+  const raw = Array.isArray(detail?.sections) ? (detail!.sections as Array<Record<string, unknown>>) : null
+  if (!raw) return null
+  const sections = raw
+    .map((s) => ({ key: String(s?.key ?? "") as DeckSectionKey, title: String(s?.title ?? "").trim(), order: Number(s?.order), narrationSource: String(s?.narrationSource ?? "").trim() }))
+    .filter((s) => s.title && s.narrationSource && Number.isInteger(s.order))
+    .sort((a, b) => a.order - b.order)
+  return FULL_DECK_SECTIONS.every((f) => sections.some((s) => s.key === f.key)) ? sections : null
+}
+
+/**
+ * The approved, seller-safe deck for a presentation — by `presentationId`, by `appointmentId` (listing_presentations.appointment_id)
+ * or by `listingId` (listings.appointment_event_id → the presentation booked for it). `brokerageId` is the caller's SESSION tenant;
+ * every read is pinned to it and a read that fails refuses (fail closed). Exactly one key.
+ */
+export async function getApprovedDeck(
+  input: { brokerageId: string; presentationId?: string | null; appointmentId?: string | null; listingId?: string | null },
+  deps: { client?: Db } = {},
+): Promise<ApprovedDeck | ApprovedDeckRefusal> {
+  const keys = [input.presentationId, input.appointmentId, input.listingId].filter((k) => typeof k === "string" && k.trim())
+  if (!input.brokerageId || keys.length !== 1) return { ok: false, code: "bad_input", reason: "Name the workspace and exactly one of the presentation, the appointment or the listing." }
+  try {
+    const svc = await db(deps.client)
+    let appointmentId = input.appointmentId ?? null
+    if (input.listingId) {
+      const l = await svc.from("listings").select("id, appointment_event_id").eq("id", input.listingId).eq("brokerage_id", input.brokerageId).maybeSingle()
+      if (l.error) return { ok: false, code: "unreadable", reason: `The listing could not be read (${l.error.message}).` }
+      if (!l.data) return { ok: false, code: "not_found", reason: "That listing is not in your workspace." }
+      appointmentId = (l.data as { appointment_event_id?: string | null }).appointment_event_id ?? null
+      if (!appointmentId) return { ok: false, code: "not_found", reason: "That listing has no listing appointment on file, so no presentation deck is tied to it." }
+    }
+    let q = svc.from("listing_presentations").select("id, appointment_id, presentation_type").eq("brokerage_id", input.brokerageId)
+    q = input.presentationId ? q.eq("id", input.presentationId) : q.eq("appointment_id", appointmentId)
+    const p = await q.limit(2)
+    if (p.error) return { ok: false, code: "unreadable", reason: `The presentation could not be read (${p.error.message}).` }
+    const rows = (p.data ?? []) as Array<{ id: string; appointment_id: string | null; presentation_type: string | null }>
+    if (rows.length === 0) return { ok: false, code: "not_found", reason: "No listing presentation is on file for that in your workspace." }
+    if (rows.length > 1) return { ok: false, code: "ambiguous", reason: "More than one listing presentation is on file for that appointment — name the presentation." }
+    const pres = rows[0]
+    const { isBuyerConsultationType } = await import("@/lib/listing-presentation/presell-policy")
+    if (isBuyerConsultationType(pres.presentation_type)) return { ok: false, code: "buyer_consultation", reason: "This is a buyer consultation — it has its own consultation deck and no seller listing deck." }
+
+    const { readArtifactVersions, artifactStateOf } = await import("./artifact-producer")
+    const seller = await readArtifactVersions(svc, input.brokerageId, "presentation_deck", deckSourceIdOf(pres.id, "seller_distribution"))
+    if (!seller.ok) return { ok: false, code: "unreadable", reason: `The deck's versions could not be read (${seller.error}).` }
+    if (!seller.rows.length) return { ok: false, code: "not_produced", reason: "No seller copy of this presentation's deck has been produced yet." }
+    const byVersion = [...seller.rows].sort((a, b) => b.record.version - a.record.version)
+    const latest = byVersion[0]
+    const st = artifactStateOf(latest.record)
+    const approvedOlder = byVersion.find((r) => ["approved", "delivered"].includes(artifactStateOf(r.record).state))
+    if (st.state !== "approved" && st.state !== "delivered") {
+      // A NEWER version (a late seller answer, a corrected fact) is never covered by the approval of an older one — fail closed.
+      if (approvedOlder) return { ok: false, code: "awaiting_approval", reason: `Version ${latest.record.version} of the deck is waiting for approval; version ${approvedOlder.record.version} was approved but is no longer the current deck.`, awaitingVersion: latest.record.version, approvedVersion: approvedOlder.record.version }
+      return { ok: false, code: "not_approved", reason: `The deck (version ${latest.record.version}) has not been approved: ${st.reason}.`, awaitingVersion: latest.record.version, approvedVersion: null }
+    }
+    const appr = latest.record.approval!
+    if (!PERSON_ID.test(String(appr.by ?? ""))) return { ok: false, code: "not_approved", reason: "The approval on file does not name a person, so it does not count as an approval." }
+    const sections = fullDeckSectionsOf(latest.record.detail)
+    if (!sections) return { ok: false, code: "incomplete", reason: `Version ${latest.record.version} of the deck does not carry every chapter of a full listing presentation — rebuild it.` }
+
+    const agent = await readArtifactVersions(svc, input.brokerageId, "presentation_deck", deckSourceIdOf(pres.id, "agent_meeting"))
+    const agentLatest = agent.ok ? [...agent.rows].sort((a, b) => b.record.version - a.record.version)[0] ?? null : null
+    return {
+      ok: true, presentationId: pres.id, appointmentId: pres.appointment_id ?? appointmentId ?? null, audience: "seller_distribution",
+      documentId: latest.id, version: latest.record.version, sha256: latest.record.sha256, approvedAt: appr.at, approvedBy: appr.by, approvalBasis: appr.basis,
+      sections,
+      agentMeeting: agentLatest ? { documentId: agentLatest.id, version: agentLatest.record.version, sha256: agentLatest.record.sha256, state: artifactStateOf(agentLatest.record).state } : null,
+    }
+  } catch (e) {
+    return { ok: false, code: "unreadable", reason: `The deck could not be read (${(e as Error)?.message ?? String(e)}).` }
+  }
+}
+
 export const EDUCATIONAL_DECK_PURPOSES = ["buyer_education", "seller_education", "buyer_consultation", "recruiting", "local_market"] as const
 export type EducationalDeckPurpose = (typeof EDUCATIONAL_DECK_PURPOSES)[number]
 
