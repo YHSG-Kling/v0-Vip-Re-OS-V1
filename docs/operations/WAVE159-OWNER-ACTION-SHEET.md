@@ -181,7 +181,7 @@ and none of them is MET.
 - **Live today:** the list of files comes from **reading the directory** `supabase/migrations/` for files whose first line names
   Wave 159, or whose number is above the last migration applied live (m1346, applied live 2026-12-03, per the readback). A directory read **says
   nothing about the database**. The database read is lane 159B's of 2026-12-07 (LR50): 0 migration-history rows newer than
-  m1346, so none of these packets had been run on that date. There are 30 files today; each has its own line below, and the
+  m1346, so none of these packets had been run on that date. There are 31 files today; each has its own line below, and the
   integrator's allocation of numbers is in the lane report (no two files share a number; the video-templates packet first
   filed as m1347 is m1351, register EN-03, closed). `test:wave159-o` fails unless every such file has its status line below and
   the line's state matches the file's own first line; a packet a later lane brings turns it red until its line is added.
@@ -189,7 +189,7 @@ and none of them is MET.
   or money rows, in this order: m1373, m1374, m1376, m1370, m1371, m1380, m1382, m1378, m1387, m1379; (2) the narrower reach and
   money locks: m1381, m1383, m1384, m1385, m1386, m1377, m1347, m1348; (3) packets with a dependency: m1349 before m1375, then
   m1350, m1361, m1351, m1365; m1388 after m1375 and m1386, its Part B only after the code table in Packet — m1388 is empty; m1369 only after the reads named in Packet 19 move to the service path; (4) feature packets that
-  change no reach: m1372, m1354, m1355, m1360, m1402, m1403; (5) m1353 last, and only after counsel approves the exact words (step 9). Each
+  change no reach: m1372, m1354, m1355, m1360, m1402, m1403; (5) m1353 last among the packets that change behaviour, and only after counsel approves the exact words (step 9); (6) m1414, Step 7's TRUNCATE sweep, after every packet above has run and its AFTER passed, so the N28 AFTER run finds it last. Each
   line's "Needs first" names its own dependency. Registers: every OI-SEC row, OI-04, OI-05, OI-19, OI-23 to OI-26, OI-A0-2, OI-A1-1,
   OI-D-2, OI-K2-1, OI-L-1, OI-S-1 and OI-V-1 (the register says which packet each belongs to).
 - **Who:** the owner, or platform-owner execution with the owner's explicit approval recorded first, in the Supabase SQL editor
@@ -402,6 +402,12 @@ and none of them is MET.
   - BEFORE: the file's BEFORE readback (B1–B4) and WAVE159-OWNER-SQL-PACKETS.md Packet — m1403. B3 lists active lines of tenants that have left; release those through the product, never by SQL.
   - AFTER: Positive: the index is valid, the rule is validated, and the same number stored inactive beside its active row is admitted. Negative: the same number stored active a second time is REFUSED (23505), and a team line with no team is REFUSED (23514). Try the second copy from tenant B for tenant A's number.
   - ROLLBACK: the file's own ROLLBACK (drops the index concurrently, then the rule), that packet's "Rollback". Regenerate the vocabulary cache once it runs.
+- m1414 status: NOT APPLIED — `m1414-signed-in-and-anonymous-seats-can-no-longer-truncate-a-table.sql` (Wave 159 round Y lane Y12; readback R-8, LR51; register OI-08; Step 7); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: `anon` and `authenticated` lose the TRUNCATE privilege on every public table, and the default table privileges of the roles that create tables stop handing it out again. `service_role` and `postgres` are never named and keep theirs.
+  - Needs first: none for correctness; run it last so the N28 AFTER run covers it. Step 0 of the file refuses, changing nothing, if a role it does not know hands TRUNCATE out by default, if the person running it may not act as such a role (the platform role `supabase_admin` excepted: postgres may not act as it, so its default is reported as a named residual, not refused on — integrator correction 2026-12-09 from a read-only live read), or if a table that exposes TRUNCATE belongs to a role the person may not revoke for.
+  - BEFORE: the file's BEFORE readback, which is LR51's SQL verbatim, and WAVE159-OWNER-SQL-PACKETS.md Packet — m1414 (LR51: anon 809 and authenticated 810 of 813 public tables, 0 public functions naming TRUNCATE). Save the names of the tables that do not hold it today.
+  - AFTER: Positive: `service_role` still holds TRUNCATE on the same number of tables as before, `authenticated` still holds select, insert, update and delete where it did, and `scripts/n28-live-probe.ts --mode after` reports `TR-anon` and `TR-authenticated` PASS. Negative: the LR51 SQL reads 0 and 0; the default-privilege read returns no row granting TRUNCATE to `anon`, `authenticated` or PUBLIC; a table made in a non-production branch gives neither role TRUNCATE. Run the N28 probe with tenant A's seat and tenant B's seat.
+  - ROLLBACK: the file's own ROLLBACK (grants TRUNCATE back; re-revoke the table names saved at BEFORE to restore the exact shape), Packet — m1414 "Rollback".
 
 ## Step 7 — database hardening found by the 2026-12-07 readback (no packet yet)
 
@@ -414,7 +420,8 @@ and none of them is MET.
 - **Who:** the owner decides; a lane then drafts the packet; the owner runs it.
 - **Before:** LR49 and LR51 as recorded in readback Appendix B.
 - **Do:** decide (a) whether offices get an anchor column on deals, vendors and both agreement tables so a policy can name the
-  office, (b) whether to run a `REVOKE TRUNCATE` sweep from `anon` and `authenticated`, (c) whether to pin the helper's
+  office, (b) whether to run a `REVOKE TRUNCATE` sweep from `anon` and `authenticated` (drafted since 2026-12-09 as the packet
+  m1414, not applied: its status line is in Step 6, and it runs last in Step 6's apply order), (c) whether to pin the helper's
   `search_path`. Each becomes a drafted packet, never SQL typed on this sheet.
 - **After:** Positive: the re-read shows the chosen change (an office-naming policy; 0 TRUNCATE grants to `anon`). Negative,
   with two tenants: an office broker of tenant A office 1 is REFUSED tenant A office 2's deal and every tenant B row at the
@@ -748,8 +755,8 @@ says so in its "Today" cell.
   safe — STOP and report it.
 - **Expected AFTER:** `N28=PASS` only once every packet the file assumes has run and the TRUNCATE sweep has a packet and has run.
   Rows `TR-anon` and `TR-authenticated` read the TRUNCATE privilege on every public table (LR51 on 2026-12-07: 809 and 810 of
-  813), and Step 7 has no packet yet, so AFTER stays BLOCKED on those two rows until one exists. The storage rows likewise wait
-  on Steps 1 and 2.
+  813), and Step 7's sweep is the packet m1414 (not applied), so AFTER stays BLOCKED on those two rows until it has run. The
+  storage rows likewise wait on Steps 1 and 2.
 - **Save:** both output files and both judge lines, in the owner folder; name where they are in the Step 6 status lines of the
   packets the AFTER run covered, the way Step 6 records a packet's AFTER.
 - **Rollback:** none needed; the run leaves nothing behind. If psql stops on an error, the disconnect rolls the transaction back.
