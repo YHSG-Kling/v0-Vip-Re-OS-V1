@@ -29,6 +29,10 @@
 import QRCode from "qrcode"
 import { hasFairHousingViolation } from "@/lib/compliance/client-text-guard"
 import { SELLER_SECTIONS, BUYER_SECTIONS, PRESENTATION_SECTION_KEYS, PREP_STEPS, AGENT_TEAM, NEWSLETTER_COPY, BUYER_PLANNING_ROWS, BUYER_COMPARISON_ROWS, type TemplateSection } from "./template-copy"
+// Round Y follow-up (integrator, 2026-12-09): the newsletter's sections are the ONE section model, and a printed QR code is held to
+// the ONE placement minimum. Both are pure leaves (no imports), so this module stays client-safe.
+import { ALL_SECTION_TYPES, type NewsletterSectionTypeDef } from "@/lib/kernel/newsletter/section-types"
+import { QR_PLACEMENT_MINIMUMS } from "@/lib/marketing/qr-contract"
 
 export const DESIGN_SCHEMA = "design_document/v1" as const
 const DESIGN_TEMPLATE_AUTHOR = "lane 159S" as const
@@ -138,9 +142,34 @@ export const DESIGN_FIELDS = {
   "brand.display_name": "Brand name", "brand.website": "Website", "brand.tagline": "Tagline",
   "listing.address": "Listing address", "listing.city_state": "City and state", "listing.price": "List price",
   "listing.beds": "Bedrooms", "listing.baths": "Bathrooms", "listing.sqft": "Square feet",
+  // Round Y follow-up: the sender's mailing address (the brokerages row the email footer reads), the newsletter issue (its send
+  // record), and the market snapshot (the market twin's reading — each label is the twin's own, so an asking price is never
+  // printed as a sale price).
+  "brokerage.postal_address": "Office mailing address",
+  "issue.label": "Newsletter issue",
+  "market.active_listings": "Active listings", "market.new_listings_30d": "New listings (30 days)",
+  "market.median_asking_price": "Median asking price (homes listed for sale)", "market.avg_days_on_market": "Average days on market (listings)",
+  "market.source": "Market source and date",
 } as const
 export type DesignFieldKey = keyof typeof DESIGN_FIELDS
 const isDesignFieldKey = (v: unknown): v is DesignFieldKey => typeof v === "string" && Object.prototype.hasOwnProperty.call(DESIGN_FIELDS, v)
+/** Fields a SOURCED reading fills. With no source they print BLANK and the export goes on (a figure is never invented, and an
+ *  empty market reading is not a reason to stop a newsletter); every other field with no value refuses the export. */
+export const DESIGN_SOURCED_FIELDS: ReadonlySet<DesignFieldKey> = new Set(["market.active_listings", "market.new_listings_30d", "market.median_asking_price", "market.avg_days_on_market", "market.source"])
+
+/** A market reading for the snapshot (lib/market-reports/market-twin.ts loadMarketTwin, mapped by the store): one ZIP, its
+ *  source and as-of date, and the figures the reading carried, already formatted. A figure the reading lacks is absent. */
+export interface DesignMarketFacts {
+  zip: string
+  asOf: string
+  source: string
+  figures: Partial<Record<"active_listings" | "new_listings_30d" | "median_asking_price" | "avg_days_on_market", string>>
+}
+/** Facts beyond the brand and the listing that a design binds to, read by the server at render (null = not bound / not read). */
+export interface DesignBoundFacts {
+  issue?: { id: string; label: string } | null
+  market?: DesignMarketFacts | null
+}
 
 /** The tenant's brand kit as the studio reads it (lib/branding/resolve-brand-context.ts resolveBrandContext, mapped). */
 export interface DesignBrand {
@@ -160,10 +189,13 @@ export interface DesignBrand {
   logoUrl: string | null
   fairHousing: string
   fontFamily: string | null
+  /** The sender's MAILABLE postal address (street, city, state and a 5-digit ZIP) from the brokerages row — the same columns and
+   *  the same rule the email footer uses (assemble-email.ts senderIdentityFrom). Absent or null = not on file. */
+  postalAddress?: string | null
 }
 
-/** A listing's facts for binding (read under the session's listing scope). */
-export interface DesignListingFacts { id: string; address: string | null; city: string | null; state: string | null; price: number | null; beds: number | null; baths: number | null; sqft: number | null }
+/** A listing's facts for binding (read under the session's listing scope). `zip` places the market snapshot. */
+export interface DesignListingFacts { id: string; address: string | null; city: string | null; state: string | null; price: number | null; beds: number | null; baths: number | null; sqft: number | null; zip?: string | null }
 
 // ─── Layers ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -207,8 +239,9 @@ export interface DesignDocument {
   size: DesignSizeKey
   title: string
   pages: DesignPage[]
-  /** The record the data fields bind to (null = brand / agent fields only). */
-  bindings: { listingId: string | null }
+  /** The record the data fields bind to (null = brand / agent fields only); `issueId` = the newsletter issue
+   *  (newsletter_campaigns) whose send record labels a newsletter. */
+  bindings: { listingId: string | null; issueId?: string | null }
   template: { id: string; origin: "first-party" | "tenant"; author: string; label: string } | null
 }
 
@@ -298,10 +331,20 @@ export function resolveColor(c: DesignColor | null | undefined, brand: Pick<Desi
 export const isDesignColor = (v: unknown): v is DesignColor => typeof v === "string" && ((BRAND_COLOR_TOKENS as readonly string[]).includes(v) || HEX.test(v))
 
 const money = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`
-/** PURE — a bound field's value, or null when the record does not carry it (the export refuses; nothing is invented). */
-export function resolveField(field: DesignFieldKey, brand: DesignBrand, listing: DesignListingFacts | null): string | null {
+/** PURE — a bound field's value, or null when the record does not carry it (the export refuses — or, for a SOURCED field, prints
+ *  it blank; nothing is invented). `facts` = the issue and market reading the server read for this render. */
+export function resolveField(field: DesignFieldKey, brand: DesignBrand, listing: DesignListingFacts | null, facts: DesignBoundFacts | null = null): string | null {
   const v = (x: unknown) => (typeof x === "string" && x.trim() ? x.trim() : null)
+  const m = facts?.market ?? null
   switch (field) {
+    case "brokerage.postal_address": return v(brand.postalAddress)
+    case "issue.label": return v(facts?.issue?.label)
+    case "market.active_listings": return v(m?.figures.active_listings)
+    case "market.new_listings_30d": return v(m?.figures.new_listings_30d)
+    case "market.median_asking_price": return v(m?.figures.median_asking_price)
+    case "market.avg_days_on_market": return v(m?.figures.avg_days_on_market)
+    // The source line exists only when the reading carried at least one figure — a source under four blanks would vouch for nothing.
+    case "market.source": return m && Object.values(m.figures).some((x) => v(x)) && v(m.source) && v(m.asOf) ? `Source: ${m.source}, ZIP ${m.zip}, as of ${m.asOf}.` : null
     case "agent.name": return v(brand.agentName)
     case "agent.phone": return v(brand.phone)
     case "agent.license": return v(brand.licenseLine)
@@ -418,6 +461,8 @@ const SAFE_HREF = /^(https:\/\/[^\s"'<>]+|data:image\/(png|jpeg);base64,[A-Za-z0
 interface SvgContext {
   brand: DesignBrand
   listing: DesignListingFacts | null
+  /** The issue and market reading read for this render (absent in the editor until the server supplies them). */
+  facts?: DesignBoundFacts | null
   /** image layer id → what to draw (a data URI on export; the media URL in the editor). Missing = the editor's placeholder. */
   images?: Record<string, { href: string; width: number; height: number } | undefined>
   /** "editor" draws placeholders for an unchosen photo, an unplaced QR and an unbound field; "export" never reaches them
@@ -446,7 +491,7 @@ function layerSvg(l: DesignLayer, ctx: SvgContext): string {
       return textSvg(placeLines(layoutText(t, l.fontSize, l.w), l, l.fontSize, l.align, l.lineHeight ?? 1.25, !!l.bold), col(l.color) ?? "#12223a")
     }
     case "field": {
-      const v = resolveField(l.field, ctx.brand, ctx.listing)
+      const v = resolveField(l.field, ctx.brand, ctx.listing, ctx.facts ?? null)
       const shown = v ? `${l.prefix ?? ""}${v}` : ctx.mode === "editor" ? `[${DESIGN_FIELDS[l.field]}]` : ""
       return textSvg(placeLines(layoutText(shown, l.fontSize, l.w), l, l.fontSize, l.align, 1.2, !!l.bold), v ? col(l.color) ?? "#12223a" : "#9aa3b2")
     }
@@ -544,6 +589,8 @@ export function validateDesignStructure(doc: unknown, brand: DesignBrand | null)
   if (errors.length) return { ok: false, errors, warnings, doc: null }
   if (d.pages.length > DESIGN_LIMITS.pages) errors.push(`A design can have at most ${DESIGN_LIMITS.pages} pages.`)
   if (typeof d.title !== "string" || !d.title.trim() || d.title.length > DESIGN_LIMITS.title) errors.push("Give the design a title (up to 120 characters).")
+  const issueId = (d.bindings as { issueId?: unknown } | null | undefined)?.issueId
+  if (issueId != null && (typeof issueId !== "string" || !/^[0-9a-f-]{36}$/i.test(issueId))) errors.push("The newsletter issue this design names is not a record the studio can read.")
   const size = DESIGN_SIZES[d.size]
   const required = requiredDisclaimers(d.artifactType)
   const ids = new Set<string>()
@@ -616,6 +663,47 @@ export function validateDesignStructure(doc: unknown, brand: DesignBrand | null)
   const words = designWords(d)
   if (hasFairHousingViolation(words)) warnings.push("FAIR_HOUSING: a phrase in this design may steer buyers by a protected class. It cannot be exported or approved until it is reworded.")
   return { ok: errors.length === 0, errors, warnings, doc: d }
+}
+
+/** The seller piece types whose gallery template carries a QR slot — DERIVED from the first-party gallery (built once, lazily), so a
+ *  seller template that gains or loses its slot changes this set with it. Never a hand list. */
+let sellerQrTypes: ReadonlySet<DesignArtifactType> | null = null
+/** The box's three inserts, which travel in the seller's box though their audience is general.
+ *  @proofSeam scripts/wave159-y2-guard.ts holds this equal to lib/listing-presentation/box-kit-pieces.ts SELLER_BOX_INSERTS (kept as
+ *  its own literal because this module is pure and client-reached). */
+const BOX_INSERT_DESIGN_TYPES: readonly DesignArtifactType[] = ["welcome_note", "agent_team_brochure", "property_showcase"]
+function sellerQrDesignTypes(): ReadonlySet<DesignArtifactType> {
+  const seller = (t: DesignArtifactType) => DESIGN_ARTIFACT_TYPES[t].audience === "seller" || (BOX_KIT_DESIGN_TYPES as readonly string[]).includes(t) || BOX_INSERT_DESIGN_TYPES.includes(t)
+  if (!sellerQrTypes) sellerQrTypes = new Set(DESIGN_TEMPLATES.filter((t) => seller(t.artifactType) && t.build().pages.some((p) => p.layers.some((l) => l.kind === "qr"))).map((t) => t.artifactType))
+  return sellerQrTypes
+}
+/**
+ * PURE — G159-N01 at the studio's export door: a SELLER piece made from a gallery template that carries a QR slot must print a
+ * code a phone can scan. Refused, each in plain words: the code removed, hidden, smaller than the placement minimum
+ * (lib/marketing/qr-contract.ts QR_PLACEMENT_MINIMUMS — 0.8 in printed; on screen, two pixels a module of the smallest code),
+ * not wholly inside the page's safe edge, or with any later layer drawn over it. Empty for every other piece.
+ */
+export function sellerQrProblems(doc: DesignDocument): string[] {
+  if (!sellerQrDesignTypes().has(doc.artifactType)) return []
+  const size = DESIGN_SIZES[doc.size]
+  const what = DESIGN_ARTIFACT_TYPES[doc.artifactType].label.toLowerCase()
+  const out: string[] = []
+  const qrs = doc.pages.flatMap((p, pi) => p.layers.map((l, li) => ({ l, li, pi, page: p })).filter((x) => x.l.kind === "qr"))
+  if (!qrs.length) return [`This ${what} has no QR code — the seller reaches you by scanning it. Add a QR code and place it from the panel.`]
+  // The smallest code: version 1 (21 modules) plus the 4-module quiet zone each side.
+  const minSide = size.print ? QR_PLACEMENT_MINIMUMS.printMinSideIn * 72 : QR_PLACEMENT_MINIMUMS.screenModulePx * (21 + 2 * QR_QUIET)
+  const inset = size.safe * (size.print ? 0.5 : 0.25)
+  for (const { l, li, pi, page: p } of qrs) {
+    const where = `Page ${pi + 1}, "${String(l.name ?? "QR code").slice(0, 40)}"`
+    const side = Math.min(l.w, l.h)
+    if (l.hidden) { out.push(`${where}: the QR code is hidden — show it; a printed seller piece without its code gives the seller no way to reach you.`); continue }
+    if (!(side >= minSide)) { out.push(`${where}: the QR code is ${size.print ? `${(Math.max(0, side) / 72).toFixed(2)} in` : `${Math.round(Math.max(0, side))} px`} across — under the ${size.print ? `${QR_PLACEMENT_MINIMUMS.printMinSideIn} in` : `${Math.round(minSide)} px`} a phone can read. Make it larger.`); continue }
+    const box = { x: l.x, y: l.y, w: side, h: side }
+    if (box.x < inset - 0.5 || box.y < inset - 0.5 || box.x + box.w > size.width - inset + 0.5 || box.y + box.h > size.height - inset + 0.5) { out.push(`${where}: the QR code runs off the page — move it fully inside the page's safe edge.`); continue }
+    const over = p.layers.slice(li + 1).find((o) => o && !o.hidden && overlaps(o, box) && !(o.kind === "shape" && (o.fill == null || (o.opacity ?? 1) === 0) && !o.stroke))
+    if (over) out.push(`${where}: "${String(over.name ?? over.kind).slice(0, 40)}" is drawn over the QR code — move it, or send it behind, so the code can be scanned.`)
+  }
+  return out
 }
 
 /** PURE — every word a person typed into the design (what the fair-housing gate and the approval's content gate read). */
@@ -832,6 +920,182 @@ function agentTeamBack(t: DesignTemplate, z: DesignSize): DesignPage {
     txt("QR caption", "Scan to reach your agent", 400, 660, 176, 24, 9, { align: "center", color: "muted" }),
     pImprint(t.artifactType, z),
   ])
+}
+
+// ── THE MARKET NEWSLETTER, composed FROM the one newsletter section model (lib/kernel/newsletter/section-types.ts — the taxonomy the
+//    newsletter generators, the assembler and the section planner write). Round Y follow-up (integrator, 2026-12-09): the owner's
+//    words on the reference — it does not have our sections, but its layout is good. So the LAYOUT is a masthead, tinted section
+//    panels paired two-up where a section is short, and a closing agent block; the SECTIONS are the model's, in its default order.
+//    A section the model gains appears here with its own label and description; one it drops disappears. Each section's panel
+//    grows to absorb its page's leftover height, so no page ends on an empty half. ─────────────────────────────────────────────
+
+/** The newsletter's sections in the model's default order. `custom` (a section the generator could not classify) is not a slot. */
+const newsletterSections = (): NewsletterSectionTypeDef[] => ALL_SECTION_TYPES.filter((d) => d.key !== "custom").sort((a, b) => a.defaultOrder - b.defaultOrder)
+const nlLabel = (d: NewsletterSectionTypeDef) => NEWSLETTER_COPY.readerLabels[d.key] ?? d.label
+/** Sections that take the full width; every other section is a half panel, paired with its neighbor when that one is half too. */
+const NL_FULL_WIDTH = new Set(["agent_intro", "market_update", "new_listings", "property_highlight", "tips", "testimonial", "community_eats", "cta"])
+/** The market snapshot's figures — the twin's labels, read from the field vocabulary (one wording). */
+const NL_MARKET_TILES = ["market.active_listings", "market.new_listings_30d", "market.median_asking_price", "market.avg_days_on_market"] as const
+interface NlBlock { half: boolean; grow: number; minH: (w: number) => number; build: (x: number, y: number, w: number, h: number) => L[] }
+
+function newsletterPages(t: DesignTemplate, z: DesignSize): DesignPage[] {
+  const P = 12, G = 12, HEAD = 30, X = 36, W = z.width - 2 * X, HALF = (W - G) / 2
+  const IMPRINT_FS = 6.5
+  const BOTTOM = z.height - z.safe - IMPRINT_FS * 1.3 * 4 - 10
+  const START_FIRST = 138, START_NEXT = 46, CLOSE_H = 180
+  const SLOT = 11, SLH = 1.35
+  const tH = (s: string, size: number, w: number, lh = 1.25) => layoutText(s, size, w).length * lineAdvance(size, lh)
+  const slotOf = (d: NewsletterSectionTypeDef) => NEWSLETTER_COPY.slots[d.key] ?? d.description
+  const panel = (d: NewsletterSectionTypeDef, x: number, y: number, w: number, h: number, fill: DesignColor = "paper") => shp(`Panel: ${nlLabel(d)}`, "rect", x, y, w, h, fill, { radius: 8 })
+  const head = (d: NewsletterSectionTypeDef, x: number, y: number, w: number, color: DesignColor = "brand:accent") => eyebrow(nlLabel(d), x + P, y + P, w - 2 * P, 9, color)
+  const slotTxt = (d: NewsletterSectionTypeDef, x: number, y: number, w: number, h: number, size = SLOT) => txt(`Slot: ${nlLabel(d)}`, slotOf(d), x, y, w, Math.max(size * 1.4, h), size, { lineHeight: SLH })
+
+  const generic = (d: NewsletterSectionTypeDef, size = SLOT): NlBlock => ({
+    half: true, grow: 1, minH: (w) => HEAD + tH(slotOf(d), size, w - 2 * P, SLH) + P,
+    build: (x, y, w, h) => [panel(d, x, y, w, h), head(d, x, y, w), slotTxt(d, x + P, y + HEAD, w - 2 * P, h - HEAD - P, size)],
+  })
+  const BUILD: Record<string, (d: NewsletterSectionTypeDef) => NlBlock> = {
+    agent_intro: (d) => {
+      const PH = 64, tw = (w: number) => w - 2 * P - PH - 16
+      return { half: false, grow: 1, minH: (w) => HEAD + Math.max(PH, tH(slotOf(d), SLOT, tw(w), SLH) + 24) + P,
+        build: (x, y, w, h) => [panel(d, x, y, w, h), head(d, x, y, w), photo("Agent photo", x + P, y + HEAD, PH, PH, { mask: "circle" }),
+          slotTxt(d, x + P + PH + 16, y + HEAD, tw(w), h - HEAD - P - 24), fld("Signature", "agent.name", x + P + PH + 16, y + h - P - 18, tw(w), 16, 11, { bold: true, color: "brand:primary" })] }
+    },
+    market_update: (d) => {
+      const TILE_H = 92, GAP = 10
+      return { half: false, grow: 0, minH: (w) => HEAD + 24 + tH(NEWSLETTER_COPY.snapshotSub, 9, w - 2 * P, 1.3) + 8 + TILE_H + 8 + 12 + P,
+        build: (x, y, w, h) => {
+          let cy = y + HEAD
+          const out: L[] = [panel(d, x, y, w, h), head(d, x, y, w), fld("Area", "listing.city_state", x + P, cy, w - 2 * P, 22, 17, { prefix: "Around ", bold: true, color: "brand:primary" })]
+          cy += 24
+          const nh = tH(NEWSLETTER_COPY.snapshotSub, 9, w - 2 * P, 1.3)
+          out.push(txt("Snapshot note", NEWSLETTER_COPY.snapshotSub, x + P, cy, w - 2 * P, nh, 9, { color: "muted", lineHeight: 1.3 }))
+          cy += nh + 8
+          const tw = (w - 2 * P - (NL_MARKET_TILES.length - 1) * GAP) / NL_MARKET_TILES.length
+          NL_MARKET_TILES.forEach((f, i) => {
+            const tx = x + P + i * (tw + GAP)
+            out.push(shp(`Tile: ${DESIGN_FIELDS[f]}`, "rect", tx, cy, tw, TILE_H, "white", { radius: 6 }),
+              fld(`Figure: ${DESIGN_FIELDS[f]}`, f, tx + 10, cy + 10, tw - 20, 24, 18, { bold: true, color: "brand:primary" }),
+              txt(`Tile label: ${DESIGN_FIELDS[f]}`, DESIGN_FIELDS[f], tx + 10, cy + 40, tw - 20, TILE_H - 46, 8.5))
+          })
+          cy += TILE_H + 8
+          out.push(fld("Market source", "market.source", x + P, cy, w - 2 * P, 12, 8, { color: "muted" }))
+          return out
+        } }
+    },
+    property_highlight: (d) => {
+      const col = (w: number) => (w - 2 * P) * 0.48
+      return { half: false, grow: 3, minH: () => HEAD + 132 + P,
+        build: (x, y, w, h) => {
+          const rx = x + P + col(w) + 16, rw = w - 2 * P - col(w) - 16, top = y + HEAD
+          return [panel(d, x, y, w, h), head(d, x, y, w), photo("Featured photo", x + P, top, col(w), h - HEAD - P),
+            fld("Featured address", "listing.address", rx, top, rw, 36, 15, { bold: true, color: "brand:primary" }), fld("Featured city", "listing.city_state", rx, top + 40, rw, 16, 10, { color: "muted" }),
+            fld("Featured price", "listing.price", rx, top + 60, rw, 24, 18, { bold: true }), fld("Featured beds", "listing.beds", rx, top + 90, rw / 2, 16, 10.5), fld("Featured baths", "listing.baths", rx + rw / 2, top + 90, rw / 2, 16, 10.5),
+            fld("Featured size", "listing.sqft", rx, top + 110, rw, 16, 10.5)]
+        } }
+    },
+    local_event: (d) => {
+      const ROW = 38, note = (w: number) => tH(NEWSLETTER_COPY.eventsSub, 9, w - 2 * P, 1.3)
+      return { half: true, grow: 0, minH: (w) => HEAD + note(w) + 6 + 3 * ROW + P,
+        build: (x, y, w, h) => {
+          const out: L[] = [panel(d, x, y, w, h), head(d, x, y, w), txt("Events note", NEWSLETTER_COPY.eventsSub, x + P, y + HEAD, w - 2 * P, note(w), 9, { color: "muted", lineHeight: 1.3 })]
+          const top = y + HEAD + note(w) + 6
+          for (let i = 0; i < 3; i++) out.push(ico("calendar", x + P, top + i * ROW, 20), txt(`Event ${i + 1}`, NEWSLETTER_COPY.eventLine, x + P + 28, top + i * ROW, w - 2 * P - 28, 15, 10, { bold: true }),
+            txt(`Event source ${i + 1}`, NEWSLETTER_COPY.eventSource, x + P + 28, top + i * ROW + 16, w - 2 * P - 28, 13, 8.5, { color: "muted" }))
+          return out
+        } }
+    },
+    neighborhood_spotlight: (d) => ({ half: true, grow: 2, minH: (w) => HEAD + 100 + 8 + tH(slotOf(d), SLOT, w - 2 * P, SLH) + P,
+      build: (x, y, w, h) => {
+        const th = tH(slotOf(d), SLOT, w - 2 * P, SLH), ph = h - HEAD - P - th - 8
+        return [panel(d, x, y, w, h), head(d, x, y, w), photo("Neighborhood photo", x + P, y + HEAD, w - 2 * P, ph), slotTxt(d, x + P, y + HEAD + ph + 8, w - 2 * P, th)]
+      } }),
+    tips: (d) => {
+      const FS = 10.5, COLS = 3, CG = 14
+      const cw = (w: number) => (w - 2 * P - (COLS - 1) * CG) / COLS
+      const rowsOf = (w: number) => {
+        const rs: Array<{ items: typeof NEWSLETTER_COPY.tips; h: number }> = []
+        for (let i = 0; i < NEWSLETTER_COPY.tips.length; i += COLS) { const items = NEWSLETTER_COPY.tips.slice(i, i + COLS); rs.push({ items, h: Math.max(...items.map((c) => FS * 1.75 + tH(c.text, FS * 0.9, cw(w) - FS * 1.1, 1.35))) + 4 }) }
+        return rs
+      }
+      return { half: false, grow: 0, minH: (w) => HEAD + rowsOf(w).reduce((a, r) => a + r.h + 12, -12) + P,
+        build: (x, y, w, h) => {
+          const out: L[] = [panel(d, x, y, w, h), head(d, x, y, w)]
+          let cy = y + HEAD
+          for (const r of rowsOf(w)) { r.items.forEach((c, i) => out.push(...card(c.title, c.text, x + P + i * (cw(w) + CG), cy, cw(w), r.h, FS))); cy += r.h + 12 }
+          return out
+        } }
+    },
+    testimonial: (d) => ({ ...generic(d, 12.5), half: false }),
+    community_eats: (d) => {
+      const col = (w: number) => (w - 2 * P) * 0.42, tw = (w: number) => w - 2 * P - col(w) - 16
+      return { half: false, grow: 2, minH: (w) => HEAD + Math.max(110, 26 + tH(slotOf(d), SLOT, tw(w), SLH)) + P,
+        build: (x, y, w, h) => [panel(d, x, y, w, h), head(d, x, y, w), photo("Community photo", x + P, y + HEAD, col(w), h - HEAD - P),
+          ico("pin", x + P + col(w) + 16, y + HEAD, 20), slotTxt(d, x + P + col(w) + 16, y + HEAD + 26, tw(w), h - HEAD - P - 26)] }
+    },
+    cta: (d) => {
+      const QS = 96, tw = (w: number) => w - 2 * P - QS - 24
+      return { half: false, grow: 1, minH: (w) => HEAD + Math.max(tH(NEWSLETTER_COPY.cta, 15, tw(w), 1.3), QS + 18) + P,
+        build: (x, y, w, h) => [shp(`Panel: ${nlLabel(d)}`, "rect", x, y, w, h, "brand:primary", { radius: 10 }), head(d, x, y, w, "white"),
+          txt("Call to action text", NEWSLETTER_COPY.cta, x + P, y + HEAD, tw(w), h - HEAD - P, 15, { bold: true, color: "white", lineHeight: 1.3 }),
+          qr(x + w - P - QS, y + HEAD, QS), txt("QR caption", NEWSLETTER_COPY.ctaQr, x + w - P - QS - 20, y + HEAD + QS + 4, QS + 40, 14, 8.5, { align: "center", color: "white" })] }
+    },
+  }
+  // rows: a half section pairs with the next when that one is half too; a lone half takes the full width
+  const blocks = newsletterSections().map((d) => { const b = (BUILD[d.key] ?? generic)(d); return { ...b, half: b.half && !NL_FULL_WIDTH.has(d.key) } })
+  type Row = { items: NlBlock[]; width: number; minH: number; grow: number }
+  const rows: Row[] = []
+  for (let i = 0; i < blocks.length; i++) {
+    const pair = blocks[i].half && blocks[i + 1]?.half
+    const items = pair ? [blocks[i], blocks[i + 1]] : [blocks[i]]
+    if (pair) i++
+    const width = pair ? HALF : W
+    rows.push({ items, width, minH: Math.max(...items.map((b) => b.minH(width))), grow: items.reduce((a, b) => a + b.grow, 0) })
+  }
+  // pages: fill each page in order; the closing agent block sits at the foot of the last page (the last row moves with it when
+  // it does not fit beside)
+  const startOf = (pi: number) => (pi === 0 ? START_FIRST : START_NEXT)
+  const pages: Row[][] = [[]]
+  let y = START_FIRST
+  for (const r of rows) {
+    if (y + r.minH > BOTTOM && pages[pages.length - 1].length) { pages.push([]); y = START_NEXT }
+    pages[pages.length - 1].push(r); y += r.minH + G
+  }
+  const usedTo = (rs: Row[], pi: number) => startOf(pi) + rs.reduce((a, r) => a + r.minH + G, 0)
+  if (usedTo(pages[pages.length - 1], pages.length - 1) + CLOSE_H > BOTTOM) {
+    const last = pages[pages.length - 1]
+    pages.push(last.length > 1 ? [last.pop()!] : [])
+  }
+  const secs = newsletterSections()
+  return pages.map((rs, pi) => {
+    const isLast = pi === pages.length - 1
+    const limit = isLast ? BOTTOM - CLOSE_H - G : BOTTOM
+    const slack = Math.max(0, limit + G - usedTo(rs, pi))
+    const weight = rs.reduce((a, r) => a + r.grow, 0)
+    const layers: L[] = pi === 0
+      ? [shp("Masthead", "rect", 0, 0, z.width, 122, "brand:primary"), shp("Masthead rule", "rect", 0, 122, z.width, 4, "brand:accent"), logo(X, 26, 110, 60),
+          fld("Brand", "brand.display_name", 164, 20, z.width - 164 - X, 28, 22, { bold: true, color: "white" }), txt("Masthead line", NEWSLETTER_COPY.mastheadLine, 164, 50, 250, 16, 11, { color: "white" }),
+          fld("Issue", "issue.label", 164, 68, z.width - 164 - X, 16, 10, { bold: true, color: "white" }),
+          txt("In this issue", `${NEWSLETTER_COPY.contentsTitle}: ${secs.map(nlLabel).join(" · ")}`, 164, 88, z.width - 164 - X, 30, 8, { color: "white" })]
+      : [shp("Top bar", "rect", 0, 0, z.width, 10, "brand:primary"), fld("Running head", "brand.display_name", X, 20, 300, 14, 9, { bold: true, color: "brand:primary" }),
+          fld("Running issue", "issue.label", X + W - 300, 20, 300, 14, 9, { align: "right", color: "muted" })]
+    let cy = startOf(pi)
+    for (const r of rs) {
+      const h = r.minH + (weight > 0 ? (slack * r.grow) / weight : slack / rs.length)
+      r.items.forEach((b, i) => layers.push(...b.build(X + i * (r.width + G), cy, r.width, h)))
+      cy += h + G
+    }
+    if (isLast) {
+      const fy = BOTTOM - CLOSE_H
+      layers.push(shp("Footer rule", "rule", X, fy, W, 0.8, "muted"), eyebrow("Your agent", X, fy + 10, 300, 9), ...contactBlock(X, fy + 28, 300, 11),
+        fld("License", "agent.license", X, fy + 100, 300, 14, 9.5, { color: "muted" }), logo(X + W - 140, fy + 30, 140, 56),
+        txt("Unsubscribe", NEWSLETTER_COPY.unsubscribe, X, fy + 124, W, 24, 8.5, { color: "muted", lineHeight: 1.3 }),
+        fld("Mailing address", "brokerage.postal_address", X, fy + 150, W, 13, 8.5, { prefix: NEWSLETTER_COPY.postalPrefix, bold: true }),
+        fld("Brokerage of record", "brokerage.name", X, fy + 165, W, 13, 8.5, { color: "muted" }))
+    }
+    layers.push(pImprint(t.artifactType, z, IMPRINT_FS))
+    return page(pi === 0 ? "Front" : isLast ? "Back" : `Inside ${pi}`, layers)
+  })
 }
 
 const TEMPLATE_DEFS: Array<Omit<DesignTemplate, "build" | "origin" | "author"> & { author?: typeof DESIGN_TEMPLATE_AUTHOR_Y2; pages: (t: DesignTemplate, z: DesignSize) => DesignPage[] }> = [
@@ -1142,40 +1406,8 @@ const TEMPLATE_DEFS: Array<Omit<DesignTemplate, "build" | "origin" | "author"> &
         page("Next step", [eyebrow("Your next step", 72, 56, 800, 18), txt("Heading", "Start your saved search today", 72, 84, 1100, 60, 40, { bold: true, color: "brand:primary" }), ...contactBlock(72, 200, 600, 22), qr(900, 180, 260), txt("QR caption", "Scan to start your search", 860, 450, 340, 30, 18, { align: "center", color: "muted" }), im()]),
       ]
     } },
-  { id: "fp-newsletter-market-letter", artifactType: "market_newsletter", label: "Market newsletter", description: "An original two-page newsletter: a market snapshot with a source under every figure, a featured listing bound to the listing record, home tips, local events, your agent block, a call to action and a compliance footer with the unsubscribe line and your mailing address.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_Y2,
-    pages: (t, z) => {
-      const im = () => pImprint(t.artifactType, z)
-      return [
-        page("Front", [
-          shp("Masthead", "rect", 0, 0, 612, 104, "brand:primary"), shp("Masthead rule", "rect", 0, 104, 612, 4, "brand:accent"), logo(36, 22, 110, 60),
-          fld("Brand", "brand.display_name", 164, 26, 420, 28, 22, { bold: true, color: "white" }), txt("Masthead line", "Home and market notes", 164, 58, 260, 18, 12, { color: "white" }), txt("Issue", "Issue: month and year", 420, 58, 156, 18, 10, { color: "white", align: "right" }),
-          eyebrow("Market snapshot", 36, 126, 300, 10), fld("Area", "listing.city_state", 36, 144, 540, 26, 20, { prefix: "Around ", bold: true, color: "brand:primary" }),
-          txt("Snapshot note", NEWSLETTER_COPY.snapshotSub, 36, 172, 540, 28, 9.5, { color: "muted", lineHeight: 1.3 }),
-          ...NEWSLETTER_COPY.snapshotTiles.flatMap((label, i) => { const x = 36 + i * 138; return [shp(`Tile ${i + 1}`, "rect", x, 204, 126, 104, "paper", { radius: 8 }), txt(`Figure ${i + 1}`, "—", x + 12, 214, 102, 34, 26, { bold: true, color: "brand:primary" }), txt(`Label ${i + 1}`, label, x + 12, 252, 102, 28, 9.5, { lineHeight: 1.2 }), txt(`Source ${i + 1}`, "Source and as-of date", x + 12, 284, 102, 16, 7.5, { color: "muted" })] }),
-          eyebrow("Featured listing", 36, 326, 300, 10), photo("Featured photo", 36, 344, 270, 180),
-          fld("Featured address", "listing.address", 322, 344, 254, 40, 15, { bold: true, color: "brand:primary" }), fld("Featured city", "listing.city_state", 322, 388, 254, 16, 10, { color: "muted" }),
-          fld("Featured price", "listing.price", 322, 410, 254, 24, 18, { bold: true }), fld("Featured beds", "listing.beds", 322, 440, 120, 16, 10.5), fld("Featured baths", "listing.baths", 442, 440, 120, 16, 10.5), fld("Featured size", "listing.sqft", 322, 460, 254, 16, 10.5),
-          txt("More listings", "More listings: add one line each (address, price and one fact) from the listing record.", 322, 486, 254, 36, 9.5, { color: "muted", lineHeight: 1.3 }),
-          eyebrow("Home tips", 36, 544, 300, 10),
-          ...NEWSLETTER_COPY.tips.flatMap((x, i) => card(x.title, x.text, 36 + i * 184, 562, 168, 150, 11)),
-          im(),
-        ]),
-        page("Back", [
-          shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Local events", 36, 36, 300, 10),
-          txt("Events note", NEWSLETTER_COPY.eventsSub, 36, 54, 540, 18, 9.5, { color: "muted" }),
-          ...[0, 1, 2].flatMap((i) => [ico("calendar", 36, 84 + i * 50, 22), txt(`Event ${i + 1}`, "Event name · day and time · place", 70, 84 + i * 50, 506, 18, 12, { bold: true }), txt(`Event source ${i + 1}`, "From the organizer's public notice", 70, 104 + i * 50, 506, 14, 9, { color: "muted" })]),
-          eyebrow("Your agent", 36, 246, 300, 10), photo("Agent photo", 36, 266, 110, 110, { mask: "circle" }),
-          ...contactBlock(166, 266, 260, 11), fld("License", "agent.license", 166, 350, 260, 16, 9.5, { color: "muted" }), logo(446, 270, 130, 50),
-          shp("Call to action", "rect", 36, 400, 540, 130, "brand:primary", { radius: 10 }),
-          txt("Call to action text", NEWSLETTER_COPY.cta, 56, 424, 360, 90, 15, { bold: true, color: "white", lineHeight: 1.3 }), qr(456, 416, 100),
-          shp("Footer rule", "rule", 36, 560, 540, 0.8, "muted"),
-          txt("Unsubscribe", NEWSLETTER_COPY.unsubscribe, 36, 572, 540, 34, 8.5, { color: "muted", lineHeight: 1.3 }),
-          txt("Postal address", NEWSLETTER_COPY.postalAddress, 36, 612, 540, 16, 8.5, { bold: true, color: "ink" }),
-          fld("Brokerage of record", "brokerage.name", 36, 632, 540, 16, 8.5, { color: "muted" }),
-          im(),
-        ]),
-      ]
-    } },
+  { id: "fp-newsletter-market-letter", artifactType: "market_newsletter", label: "Market newsletter", description: "An original newsletter built from the platform's newsletter sections, in their order: a note from you, a market update read from the market reading (its source and date printed, a figure it lacks left blank), new listings, a featured listing bound to its record, local news and events, a neighborhood spotlight, mortgage rates, home tips, a client's words, a local favorite and a call to action, then your agent block and the compliance footer with the unsubscribe line and your office mailing address. The issue line comes from the issue's send record.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_Y2,
+    pages: (t, z) => newsletterPages(t, z) },
 ]
 
 /** The gallery: one or more genuinely different first-party templates per artifact type (and the seven box-kit pieces). */

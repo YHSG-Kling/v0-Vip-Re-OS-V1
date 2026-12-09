@@ -211,18 +211,44 @@ export const AGENT_TEAM = Object.freeze({
   promises: Object.freeze(["Updates on the schedule you choose", "Showing feedback passed on when buyers' agents share it", "Every offer presented to you, with its terms side by side", "Written terms before you sign anything"]),
 })
 
-// ─── THE NEWSLETTER (original layout; sections the owner named) ────────────────────────────────────────────────────────────
+// ─── THE NEWSLETTER (an original layout; its SECTIONS are the platform's one section model) ──────────────────────────────────
+//
+// Which sections print, and in what order, is NOT decided here: it is lib/kernel/newsletter/section-types.ts
+// NEWSLETTER_SECTION_TYPES (the canonical taxonomy every newsletter generator writes), read by the gallery template. This holds
+// only the WORDS a reader sees in a section's slot before the agent fills it. The market figures' labels are the market twin's
+// own (lib/market-reports/market-twin.ts), carried by the studio's data fields — never typed here.
 
 export const NEWSLETTER_COPY = Object.freeze({
-  snapshotSub: "Figures come from the market report named under each one, with its date. A figure with no source is left blank.",
-  snapshotTiles: Object.freeze(["Homes for sale", "Homes sold last month", "Median sale price", "Typical days on market"]),
+  mastheadLine: "Home and market notes",
+  contentsTitle: "In this issue",
+  snapshotSub: "Figures come from the market reading named under them, with its date. A figure with no source is left blank.",
+  /** What a reader sees above a section, where the section model's own label is a working name (it is otherwise the label). */
+  readerLabels: Object.freeze({ agent_intro: "A note from your agent", tips: "Home tips", cta: "Your next step" } as Record<string, string>),
+  /** What each slot asks the agent for, before it is filled. A section model key with no line here shows its own description. */
+  slots: Object.freeze({
+    agent_intro: "Your opening note: two or three sentences on what this issue covers and why it matters to the people reading it.",
+    new_listings: "Each new listing from its record: the address, the price and one fact. A home that is no longer active comes out before sending.",
+    local_news: "One local news item in your own words, with its public source named.",
+    neighborhood_spotlight: "One neighborhood's parks, shops, roads or new building, from public sources. Describe places, never the people who live there.",
+    mortgage_rates: "A current rate from a named lender source, with its date. A rate shown here is not an offer of credit; a licensed loan officer quotes terms.",
+    testimonial: "A past client's own words, quoted with their written permission, and their name only if they agree to it.",
+    community_eats: "A local café or restaurant you like, with its street and hours from its own listing.",
+  } as Record<string, string>),
   tips: Object.freeze([
     { title: "Check the gutters", text: "Clear leaves before the next heavy rain so water drains away from the foundation." },
     { title: "Change the filters", text: "A fresh heating and cooling filter every few months helps the system run efficiently." },
     { title: "Find your records", text: "Keep receipts and permits for past work together. They help at insurance and sale time." },
+    { title: "Test the alarms", text: "Press the test button on each smoke and carbon monoxide alarm once a month, and change batteries once a year." },
+    { title: "Know your shut-offs", text: "Find the main water valve and the electrical panel now, before you need them in a hurry." },
+    { title: "Look at the caulk", text: "Fresh caulk around tubs, sinks and windows keeps water out of the walls and floors." },
   ] as TemplateCard[]),
   eventsSub: "Listed from each organizer's own public notice. Check times with the organizer before you go.",
+  eventLine: "Event name · day and time · place",
+  eventSource: "From the organizer's public notice",
   cta: "Thinking about a move, or curious what your home could sell for? Ask for a review of your options. There is no obligation.",
-  unsubscribe: "You are receiving this because you asked to hear from us. To stop, reply with the word unsubscribe or use the link in the email version, and you will be removed.",
-  postalAddress: "Mailing address: brokerage street address, city, state and ZIP (required before sending)",
+  ctaQr: "Scan to ask for your review",
+  /** The email edition carries the one-click unsubscribe link (lib/kernel/communications/assemble-email.ts); the printed edition
+   *  names it and the reply that works without it. */
+  unsubscribe: "You are receiving this because you asked to hear from us. To stop, use the unsubscribe link at the foot of the email edition, or reply with the word unsubscribe, and you will be removed.",
+  postalPrefix: "Mailing address: ",
 })

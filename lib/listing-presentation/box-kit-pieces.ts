@@ -138,7 +138,8 @@ function kitCommon(f: MeetingKitFacts, ctx: BoxKitPieceContext) {
     said: (v: string | null | undefined) => (v && v.trim() && !sellerWordsWithheld(v) ? v.trim() : null),
     recSrc: p.sourceNote ? `${p.sourceNote.replace(/\s*\(cached\)/i, "")}${p.isEstimate ? " — an estimate, to verify" : ""}` : null,
     qrBlock: (piece: BoxKitPrintedPiece, caption: string): PrintBlock | null => { const q = ctx.qr[piece]; return q ? { kind: "qr", scanUrl: q.scanUrl, caption, sideInches: q.sideInches } : null },
-    base: { brand, disclaimers: [] as string[], createdAt: ctx.createdAt ?? null },
+    // Every piece of the box goes to the print vendor: 0.125 in bleed, art to the edge, words in the safe zone (artifact-pdf).
+    base: { brand, disclaimers: [] as string[], createdAt: ctx.createdAt ?? null, bleed: true },
   }
 }
 

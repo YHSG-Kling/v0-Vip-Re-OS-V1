@@ -133,8 +133,10 @@ function escapeHtml(s: string): string {
 
 type BrokerageIdentityRow = { name?: string | null; dba?: string | null; address?: string | null; address_line2?: string | null; city?: string | null; state?: string | null; zip?: string | null }
 
-/** PURE — the sender's business name and a mailable postal address (street + city/state + a 5-digit ZIP), or null each. */
-function senderIdentityFrom(row: BrokerageIdentityRow | null): { senderName: string | null; postalAddress: string | null } {
+/** PURE — the sender's business name and a mailable postal address (street + city/state + a 5-digit ZIP), or null each.
+ *  Exported (wave 159 round Y, lane Y2): the Design Studio's printed and email newsletter read the sender's address by THIS rule
+ *  from the same row (lib/design-studio/design-store.ts prepareExport), so the page and the email footer can never disagree. */
+export function senderIdentityFrom(row: BrokerageIdentityRow | null): { senderName: string | null; postalAddress: string | null } {
   const t = (v: string | null | undefined) => String(v ?? '').trim()
   const senderName = t(row?.dba) || t(row?.name) || null
   const street = [t(row?.address), t(row?.address_line2)].filter(Boolean).join(', ')

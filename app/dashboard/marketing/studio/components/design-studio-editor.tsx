@@ -28,7 +28,7 @@ import {
 
 type MediaItem = { table: "marketing_assets" | "listing_media"; id: string; label: string; url: string; thumbUrl: string | null; rights: { basis: string; holder: string; credit?: string | null; licenseRef?: string | null }; listingId: string | null }
 type Studio = { brand: DesignBrand; templates: Array<{ id: string; label: string; description: string; artifactType: string; size: string; origin: string; author: string }>; tenantTemplates: Array<{ id: string; label: string; artifactType: string; shared: boolean; doc: DesignDocument }>; designs: Array<{ id: string; title: string; artifactType: string; revision: number; updatedAt: string | null; approval: string }> }
-type Opened = { id: string; revision: number; versions: Array<{ n: number; name: string; at: string; revision: number }>; exports: Array<{ format: string; revision: number; sha256: string; at: string; byteSize: number }>; approval: string; brand: DesignBrand; media: MediaItem[]; listings: DesignListingFacts[] }
+type Opened = { id: string; revision: number; versions: Array<{ n: number; name: string; at: string; revision: number }>; exports: Array<{ format: string; revision: number; sha256: string; at: string; byteSize: number }>; approval: string; brand: DesignBrand; media: MediaItem[]; listings: DesignListingFacts[]; issues: Array<{ id: string; label: string }> }
 type SaveState = "saved" | "unsaved" | "saving" | "refused" | "conflict"
 
 const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
@@ -93,7 +93,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
     setBusy(null)
     if (!r.ok) { setMessage(r.error); return }
     const o = r as unknown as Opened & { doc: DesignDocument }
-    setOpened({ id: o.id, revision: o.revision, versions: o.versions, exports: o.exports, approval: o.approval, brand: o.brand, media: o.media, listings: o.listings })
+    setOpened({ id: o.id, revision: o.revision, versions: o.versions, exports: o.exports, approval: o.approval, brand: o.brand, media: o.media, listings: o.listings, issues: o.issues ?? [] })
     revisionRef.current = o.revision
     savedJsonRef.current = JSON.stringify(o.doc)
     setDoc(o.doc); setPast([]); setFuture([]); setPageIndex(0); setSelectedId(null); setSaveState("saved")
@@ -189,7 +189,10 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
     }
     return m
   }, [page, brand?.logoUrl])
-  const svg = useMemo(() => (doc && brand && size ? pageSvg(doc, pageIndex, { brand, listing, images, mode: "editor" }, { pixelWidth: Math.round(size.width * scale) }) : ""), [doc, brand, listing, images, pageIndex, scale, size])
+  // The issue line previews the chosen issue's label (the export re-reads it from the issue's send record).
+  const issue = useMemo(() => (doc?.bindings.issueId ? opened?.issues.find((x) => x.id === doc.bindings.issueId) ?? null : null), [doc?.bindings.issueId, opened?.issues])
+  const printsIssue = useMemo(() => !!doc?.pages.some((p) => p.layers.some((l) => l.kind === "field" && l.field === "issue.label")), [doc])
+  const svg = useMemo(() => (doc && brand && size ? pageSvg(doc, pageIndex, { brand, listing, facts: { issue }, images, mode: "editor" }, { pixelWidth: Math.round(size.width * scale) }) : ""), [doc, brand, listing, issue, images, pageIndex, scale, size])
   const check = useMemo(() => (doc && brand ? validateDesignStructure(doc, brand) : null), [doc, brand])
 
   // ── layer operations ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -648,10 +651,19 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
 
           <section aria-labelledby="ds-data" className="rounded-xl border border-border p-3 text-sm">
             <h4 id="ds-data" className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Data fields come from</h4>
-            <select aria-label="Listing the data fields use" value={doc.bindings.listingId ?? ""} onChange={(e) => commit({ ...doc, bindings: { listingId: e.target.value || null } })} className={`mt-2 h-9 w-full rounded-md border border-input bg-background px-2 text-sm ${focusRing}`}>
+            <select aria-label="Listing the data fields use" value={doc.bindings.listingId ?? ""} onChange={(e) => commit({ ...doc, bindings: { ...doc.bindings, listingId: e.target.value || null } })} className={`mt-2 h-9 w-full rounded-md border border-input bg-background px-2 text-sm ${focusRing}`}>
               <option value="">No listing (agent and brand fields only)</option>
               {opened.listings.map((l) => <option key={l.id} value={l.id}>{[l.address, l.city].filter(Boolean).join(", ") || "Listing without an address"}</option>)}
             </select>
+            {printsIssue ? (
+              <>
+                <select aria-label="Newsletter issue this design is for" value={doc.bindings.issueId ?? ""} onChange={(e) => commit({ ...doc, bindings: { ...doc.bindings, issueId: e.target.value || null } })} className={`mt-2 h-9 w-full rounded-md border border-input bg-background px-2 text-sm ${focusRing}`}>
+                  <option value="">Choose the newsletter issue</option>
+                  {opened.issues.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+                </select>
+                <p className="mt-1 text-xs text-muted-foreground">{opened.issues.length ? "The issue line prints from the issue's own record." : "No newsletter issue yet. Create the issue first, then choose it here."}</p>
+              </>
+            ) : null}
           </section>
 
           <section aria-labelledby="ds-brand" className="rounded-xl border border-border p-3 text-sm">
