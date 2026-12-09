@@ -76,8 +76,17 @@ export async function enterTenantAction(params: {
   if (!params.brokerageId) return { ok: false, error: "Target brokerage required" }
 
   const svc = createServiceClient()
-  const { data: brk } = await svc.from("brokerages").select("id, name").eq("id", params.brokerageId).maybeSingle()
+  const { data: brk, error: brkErr } = await svc.from("brokerages").select("id, name, is_demo").eq("id", params.brokerageId).maybeSingle()
+  if (brkErr) return { ok: false, error: "Could not read that workspace right now. Nothing was opened; try again." }
   if (!brk) return { ok: false, error: "Brokerage not found" }
+  // WAVE 159 ROUND Y (addendum DG-09, "role-appropriate tenant selection"; finding of lane Y6): entering a customer's
+  // workspace opens its people and records, so it is a support act — the `impersonate` capability (support, admin,
+  // superadmin; lib/platform/platform-staff-roster.ts CAPS). A demo workspace (brokerages.is_demo, set only by
+  // lib/platform/demo-tenant-provisioning.ts) is a showroom any platform staff seat may tour, marketing included.
+  // Only an explicit true is a demo: a missing or null flag is a customer's workspace (fail closed).
+  if (!platformStaffCan(auth.role, "impersonate") && (brk as any).is_demo !== true) {
+    return { ok: false, error: "Opening a customer's workspace is a support act, and your platform role may tour demo workspaces only. Nothing was opened." }
+  }
   // A named target user must actually belong to the target tenant.
   let redirectTo = "/dashboard"
   if (params.targetUserId) {

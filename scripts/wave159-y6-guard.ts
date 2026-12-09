@@ -441,6 +441,30 @@ async function main() {
     check("N25 CONTROL — the listing's own agent (no session) writes exactly as before: one entry, no acted_as, nobody notified", agent?.success === true && !!own && !((own.metadata ?? {}) as any).acted_as && rowsOf(w4, "notifications").length === 0, agent)
   }
   {
+    // DG-09 "role-appropriate tenant selection": entering a customer's workspace is a support act (`impersonate`); a demo
+    // workspace (brokerages.is_demo true) is a showroom any staff seat tours. Integrator, 2026-12-09, from Y6's finding.
+    const enterDoor = fn(SA, "enterTenantAction")
+    const BDEMO = id("1", 9)
+    const sessionsOf = (w: MemClient) => rowsOf(w, "platform_impersonation_sessions")
+    const withDemo = () => world((s) => { s.brokerages.push({ id: BDEMO, plan_tier: "solo_agent", billing_metadata: {}, name: "Showroom", is_demo: true }) })
+    const wM = withDemo()
+    const mktReal = await staffIn(wM, U_MKT, () => call(enterDoor, { brokerageId: BA, mode: "full", reason: "look around" }))
+    check("N25 NEGATIVE (DG-09) — a marketing platform seat (no act-in-a-tenant capability) cannot open a customer's workspace: refused in words, NO session row, nothing audited (RED AT BASE: it opened one)",
+      mktReal?.ok === false && ENGLISH(mktReal.error) && sessionsOf(wM).length === 0 && grantRows(wM, "impersonation.enter").length === 0, { mktReal, sessions: sessionsOf(wM).length })
+    const wF = world((s) => { (s.brokerages[0] as any).is_demo = null })
+    const mktNull = await staffIn(wF, U_MKT, () => call(enterDoor, { brokerageId: BA, mode: "full", reason: "look around" }))
+    check("N25 NEGATIVE (fail closed) — a workspace whose demo flag is null is a customer's workspace: the marketing seat is refused, no session row",
+      mktNull?.ok === false && sessionsOf(wF).length === 0, mktNull)
+    const wD = withDemo()
+    const mktDemo = await staffIn(wD, U_MKT, () => call(enterDoor, { brokerageId: BDEMO, mode: "full", reason: "demo showcase live tour" }))
+    check("N25 POSITIVE (DG-09) — the same marketing seat tours the demo workspace: one session row on the showroom, actor the marketing seat",
+      mktDemo?.ok === true && sessionsOf(wD).length === 1 && sessionsOf(wD)[0].target_brokerage_id === BDEMO && sessionsOf(wD)[0].actor_user_id === U_MKT, { mktDemo, sessions: sessionsOf(wD) })
+    const wS = withDemo()
+    const sup = await staffIn(wS, U_STAFF, () => call(enterDoor, { brokerageId: BA, mode: "full", reason: "Tenant asked support to repair the presentation log" }))
+    check("N25 POSITIVE (DG-09) — a support seat (holds `impersonate`) opens the customer's workspace: one session row on tenant A, actor the support seat",
+      sup?.ok === true && sessionsOf(wS).length === 1 && sessionsOf(wS)[0].target_brokerage_id === BA && sessionsOf(wS)[0].actor_user_id === U_STAFF, { sup, sessions: sessionsOf(wS) })
+  }
+  {
     const sdg = code("app/actions/seller-decision-governance.ts")
     check("N25 POSITIVE CONTROL — the second-resolver finder sees the session table read in lib/platform/impersonation.ts", /from\("platform_impersonation_sessions"\)/.test(code("lib/platform/impersonation.ts")))
     check("N25 — ONE act-as resolver: the seller-decision doors read no session table themselves (they ask resolveActiveImpersonation / resolveSupportGrant)",
