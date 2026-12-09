@@ -1399,6 +1399,17 @@ async function loadPayoutGateInputs(
   | { ok: true; timing: "at_closing_per_cda" | "after_brokerage_receipt"; cda: { status?: string | null; broker_approved_at?: string | null; sent_to_title_at?: string | null; field_values?: unknown } | null; closedVerified: boolean }
   | { ok: false; error: string }
 > {
+  // WAVE 159 (lane Y3 — owner addendum 2026-12-09 §2A: "freeze suspicious payouts pending required authority"): the closed-deal
+  // commission reconciler is asked FIRST, by every payout writer that shares this gate (markCommissionPaid,
+  // initiateCommissionPayout, commissionPayoutStanding → the settlement ledger's brokerage legs). A deal in CLOSED — PAYOUT REVIEW
+  // (missing / zero-unexplained / presumed-rate / conflicting / duplicate / changed obligations / an unreadable fact) pays nothing
+  // until finance resolves it. The hold reads; it never writes and never decides an amount. It fails CLOSED.
+  const heldTransactionId = (commission.transaction_id as string | null | undefined) ?? null
+  if (heldTransactionId) {
+    const { commissionExceptionHold } = await import("@/lib/finance/commission-leak-reaper")
+    const hold = await commissionExceptionHold(supabase as never, brokerageId, heldTransactionId)
+    if (hold.held) return { ok: false, error: hold.reason ?? "commission_exception: the deal's commission is under payout review" }
+  }
   const { data: brk, error: brkErr } = await supabase.from("brokerages").select("*").eq("id", brokerageId).maybeSingle()
   if (brkErr) return { ok: false, error: `payout_policy_read_refused: ${brkErr.message}` }
   const b = (brk ?? {}) as { offers_cda?: boolean | null; commission_payout_timing?: unknown }
