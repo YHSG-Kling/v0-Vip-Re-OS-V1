@@ -273,11 +273,11 @@ add("render", "config", [
   ["CHROMIUM_PACK_URL", "URL of the @sparticuz/chromium pack tarball for Vercel renders; a default constant ships (lib/remotion/chromium-executable.ts:106).", "OPTIONAL"],
   ["CHROMIUM_EXECUTABLE_PATH", "Local/self-hosted chromium binary for direct puppeteer launches (lib/remotion/chromium-executable.ts:109).", "OPTIONAL"],
   ["PLAYWRIGHT_BROWSERS_PATH", "Playwright browser cache the chromium resolver scans when no explicit path is set (CI/dev containers).", "OPTIONAL"],
-  ["SCREENSHOT_PROVIDER", "The literal 'hosted' routes public-page captures to a ScreenshotOne-shaped API; anything else = puppeteer (lib/assets/screenshot-capture.ts:796).", "OPTIONAL"],
-  ["SCREENSHOT_API_URL", "Base URL of the hosted screenshot API (lib/assets/screenshot-capture.ts:770).", "OPTIONAL"],
+  ["SCREENSHOT_PROVIDER", "The literal 'hosted' routes public-page captures to a ScreenshotOne-shaped API; anything else = puppeteer (lib/assets/screenshot-capture.ts:767).", "OPTIONAL"],
+  ["SCREENSHOT_API_URL", "Base URL of the hosted screenshot API (lib/assets/screenshot-capture.ts:741).", "OPTIONAL"],
 ])
 add("render", "secret", [
-  ["SCREENSHOT_API_KEY", "Key for the hosted screenshot API (lib/assets/screenshot-capture.ts:771).", "OPTIONAL"],
+  ["SCREENSHOT_API_KEY", "Key for the hosted screenshot API (lib/assets/screenshot-capture.ts:742).", "OPTIONAL"],
 ])
 add("render", "provided", [
   ["AWS_LAMBDA_FUNCTION_NAME", "Set by the Lambda-based runtime; with VERCEL it selects the serverless chromium path (lib/remotion/chromium-executable.ts:52).", "PROVIDED"],

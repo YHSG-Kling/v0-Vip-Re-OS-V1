@@ -728,7 +728,7 @@ async function main() {
   }, { uuidIds: true, stampCreatedAt: true })
   const resetSso = (domains: Row[] = []) => {
     G.__F4.seat = seatOwner; G.__F4.ssoRegister = []; G.__F4.mem = ssoWorld(domains)
-    G.__F4.dns = { zones: { "harbor.example": ["ns1.harbor-dns.example"] }, hosts: { "ns1.harbor-dns.example": "192.0.2.53" }, txt: {}, queries: 0 }
+    G.__F4.dns = { zones: { "harbor.example": ["ns1.harbor-dns.example"] }, hosts: { "ns1.harbor-dns.example": "45.79.10.53" }, txt: {}, queries: 0 }
   }
   const connOf = () => (G.__F4.mem.tables.tenant_sso_connections as Row[])[0]
   if (typeof sso.configureSsoAction === "function") {

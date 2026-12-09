@@ -230,6 +230,7 @@ const CHECK_WORDS: Record<string, string> = {
   ns_changed: "Your domain's name servers changed, so ownership must be proven again with a new record.",
   cname_refused: "The record name is an alias pointing somewhere else; publish the TXT record directly on that name.",
   alias_refused: "This domain is an alias of another host, so its owner cannot be proven here.",
+  address_refused: "Your domain's DNS pointed at an address that is not on the public Internet, so it was not asked.",
   lookup_failed: "Your domain's name servers could not be reached at the last check.",
 }
 

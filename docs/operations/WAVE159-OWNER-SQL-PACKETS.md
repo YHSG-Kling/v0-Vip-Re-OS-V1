@@ -760,7 +760,7 @@ $function$
 | `app/actions/vendor-invite.ts:232` | At acceptance (acceptVendorInvitation, service client). Until the vendor accepts, the row reads `contact` with no tenant. That is safe: the auth callback honours `next` first, and the accept flow refuses only a tenant mismatch. |
 | `app/actions/admin/create-subscriber.ts:271` | Re-invites a seat whose row is already written; its metadata seed becomes moot. |
 | `app/login/page.tsx:167`, `app/portal/login/page.tsx:42`, `lib/portal/portal-invite-core.ts:257` (`signInWithOtp`) | A self-created account is a `contact` with no tenant until a server door types it. |
-| `lib/assets/screenshot-capture.ts:825` (`generateLink`) | An existing demo owner; it creates nobody. |
+| `lib/assets/screenshot-capture.ts:796` (`generateLink`) | An existing demo owner; it creates nobody. |
 
 **AFTER readback** (file lines 150–165):
 ```sql

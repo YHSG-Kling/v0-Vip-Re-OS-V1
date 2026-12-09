@@ -31,6 +31,7 @@ import "server-only"
 import { createHash, randomBytes } from "node:crypto"
 import { domainToASCII, domainToUnicode } from "node:url"
 import { Resolver } from "node:dns/promises"
+import { isIpv4MappedIpv6, isPublicHostName, isPublicIpAddress } from "@/lib/net/public-address"
 
 // ── PURE: email-domain validation ────────────────────────────────────────────
 
@@ -490,7 +491,7 @@ export const SSO_PROOF_UNAVAILABLE =
 
 export type SsoProofStatus = "pending" | "verified" | "lapsed"
 export type SsoCheckOutcome =
-  | "verified" | "not_found" | "expired" | "lapsed" | "ns_changed" | "cname_refused" | "alias_refused" | "lookup_failed"
+  | "verified" | "not_found" | "expired" | "lapsed" | "ns_changed" | "cname_refused" | "alias_refused" | "address_refused" | "lookup_failed"
 
 export interface SsoRegistrationPin {
   /** The identity backend's provider id this proof was registered under. */
@@ -687,7 +688,9 @@ export type SsoDnsLookup =
       /** The identity FQDN itself is an alias of another host. */
       hostCname: string | null
     }
-  | { ok: false; recordName: string; error: string }
+  /** `refused`: the zone pointed somewhere that is not the public Internet, so nothing was asked there (a decision, not an
+   *  outage — it never reads as a transient failure). */
+  | { ok: false; recordName: string; error: string; refused?: true }
 
 /** The one capability the proof needs from DNS. Injected for tests; the product passes productionSsoDnsResolver. */
 export interface SsoDnsResolver {
@@ -723,13 +726,25 @@ async function authoritativeChallengeLookup(fqdn: string): Promise<SsoDnsLookup>
   }
   if (!zone || ns.length === 0) return { ok: false, recordName, error: "no authoritative name servers were found for this domain" }
 
-  let lastError = "none of the authoritative name servers answered"
+  // EVERY name server's address is resolved and judged BEFORE any question is asked. A zone that names an address off the
+  // public Internet — private, loopback, link-local, CGNAT, a cloud metadata address (169.254.169.254, fd00:ec2::254),
+  // unique-local, or ANY IPv4-mapped IPv6 address (a name server publishes an A record; an IPv4 dressed as IPv6 is a
+  // disguise even when the IPv4 is public) — is refused WHOLE (fail closed): no query is sent to it, or to its siblings.
+  const servers: Array<{ host: string; ips: string[] }> = []
   for (const host of ns.slice(0, 4)) {
     let ips: string[] = []
     try { ips = await system.resolve4(host) } catch { try { ips = await system.resolve6(host) } catch { continue } }
-    if (ips.length === 0) continue
+    const inward = ips.find((ip) => !isPublicIpAddress(ip) || isIpv4MappedIpv6(ip))
+    if (inward) {
+      return { ok: false, recordName, refused: true, error: `the name server ${host} has the address ${inward}, which is not on the public Internet, so it was not asked` }
+    }
+    if (ips.length > 0) servers.push({ host, ips: ips.slice(0, 2) })
+  }
+
+  let lastError = "none of the authoritative name servers answered"
+  for (const { host, ips } of servers) {
     const auth = new Resolver({ timeout: DNS_TIMEOUT_MS, tries: 1 })
-    auth.setServers(ips.slice(0, 2))
+    auth.setServers(ips)
     const aliasOf = async (name: string): Promise<string | null | "error"> => {
       try { const c = await auth.resolveCname(name); return c[0] ? bare(c[0]) : null }
       catch (e) { return ABSENT_DNS.has(dnsCode(e)) ? null : "error" }
@@ -737,6 +752,11 @@ async function authoritativeChallengeLookup(fqdn: string): Promise<SsoDnsLookup>
     const cname = await aliasOf(recordName)
     const hostCname = await aliasOf(fqdn)
     if (cname === "error" || hostCname === "error") { lastError = `${host} did not answer`; continue }
+    // An alias is never followed; one that points off the public Internet is named as such rather than as a plain alias.
+    const inwardAlias = [cname, hostCname].find((t): t is string => !!t && !isPublicHostName(t))
+    if (inwardAlias) {
+      return { ok: false, recordName, refused: true, error: `an alias points at ${inwardAlias}, which is not on the public Internet, so it was not followed` }
+    }
     let txt: string[] = []
     try {
       txt = (await auth.resolveTxt(recordName)).map((chunks) => chunks.join(""))
@@ -762,6 +782,7 @@ const OUTCOME_SENTENCE: Record<SsoCheckOutcome, string> = {
   ns_changed: "Your domain's authoritative name servers changed since it was proven. That can mean the domain changed hands, so single sign-on is paused and a NEW value has been issued — publish it to prove ownership again.",
   cname_refused: "The challenge name is an alias (CNAME) pointing somewhere else. The TXT record must sit directly on the exact name shown, in your own DNS.",
   alias_refused: "This hostname is an alias (CNAME) of another host, so its owner cannot be proven here. Prove the domain your e-mail addresses actually use.",
+  address_refused: "Your domain's DNS points at an address that is not on the public Internet (a private, local or cloud-internal network), so it was not asked and nothing is proven. Use public name servers for your domain, then try again.",
   lookup_failed: "Your domain's name servers could not be reached just now. Nothing was changed — try again in a few minutes.",
 }
 
@@ -794,6 +815,12 @@ export async function runSsoDomainCheck(
     return finish(null)
   }
   const lookup = await resolver.lookupChallenge(p.fqdn)
+  if (!lookup.ok && lookup.refused) {
+    // Fail closed: a refusal is a decision about where the zone points, not an outage, so a proven domain lapses at once.
+    outcome = "address_refused"
+    if (p.status === "verified") lapse()
+    return finish(lookup)
+  }
   if (!lookup.ok) {
     outcome = "lookup_failed"
     if (p.status === "verified" && !(nowMs - ms(p.last_verified_at) <= SSO_PROOF_MAX_AGE_MS)) { outcome = "lapsed"; lapse() }

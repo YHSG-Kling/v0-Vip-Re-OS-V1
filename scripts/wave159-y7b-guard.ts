@@ -6,7 +6,9 @@
  *             from the domain's AUTHORITATIVE name servers, that it controls that exact name (owner ruling Q3, addendum DG-03).
  *             Exact FQDN, punycode; no public suffix, no homograph; a proven parent approves named subdomains only; one tenant
  *             per identity domain; the issuer and the audience pinned at registration are checked at the callback; the proof is
- *             re-checked, expires, lapses on a change of control, refuses aliases. The platform hosts no tenant domain.
+ *             re-checked, expires, lapses on a change of control, refuses aliases. The platform hosts no tenant domain. The
+ *             resolver sends no query to, and follows no alias into, an address off the public Internet (private, loopback,
+ *             link-local, CGNAT, cloud metadata, unique-local, IPv4-mapped): it refuses, fail closed, in plain words.
  *   G159-N19 (SSO half)  A legacy SSO connection that was never proven stops working (fail closed) WITHOUT being deleted: it is
  *             quarantined, a status check never re-activates it, and the broker re-proves it from the same card (DG-05, Q5).
  *
@@ -59,6 +61,8 @@ const W = G.__Y7B = {
   /** DNS world: zone → NS hosts; NS host → IP; record name → TXT values; name → CNAME target. */
   zones: {} as Record<string, string[]>,
   hosts: {} as Record<string, string>,
+  /** NS host → IPv6 address (answered by resolve6 when resolve4 has nothing). */
+  hosts6: {} as Record<string, string>,
   txt: {} as Record<string, string[]>,
   cname: {} as Record<string, string>,
   dnsDown: false,
@@ -79,8 +83,8 @@ const DNS_STUB = `
     setServers(s) { this.servers = [...s]; W.dnsLog.push({ op: 'setServers', servers: [...s] }) }
     async resolveNs(name) { W.dnsLog.push({ op: 'resolveNs', name }); if (W.dnsDown) throw err('ETIMEOUT'); if (W.zones[name]) return [...W.zones[name]]; throw err(zoneOf(name) ? 'ENODATA' : 'ENOTFOUND') }
     async resolve4(host) { W.dnsLog.push({ op: 'resolve4', name: host }); if (W.hosts[host]) return [W.hosts[host]]; throw err('ENOTFOUND') }
-    async resolve6(host) { W.dnsLog.push({ op: 'resolve6', name: host }); throw err('ENODATA') }
-    authoritative(name) { const z = zoneOf(name); return !!z && !!this.servers && this.servers.some((ip) => (W.zones[z] || []).some((h) => W.hosts[h] === ip)) }
+    async resolve6(host) { W.dnsLog.push({ op: 'resolve6', name: host }); if (W.hosts6[host]) return [W.hosts6[host]]; throw err('ENODATA') }
+    authoritative(name) { const z = zoneOf(name); return !!z && !!this.servers && this.servers.some((ip) => (W.zones[z] || []).some((h) => W.hosts[h] === ip || W.hosts6[h] === ip)) }
     async resolveTxt(name) { W.dnsLog.push({ op: 'resolveTxt', name, servers: this.servers }); if (!this.authoritative(name)) throw err('EREFUSED'); if (W.txt[name]) return W.txt[name].map((v) => [v]); throw err('ENODATA') }
     async resolveCname(name) { W.dnsLog.push({ op: 'resolveCname', name, servers: this.servers }); if (!this.authoritative(name)) throw err('EREFUSED'); if (W.cname[name]) return [W.cname[name]]; throw err('ENODATA') }
   }
@@ -144,7 +148,8 @@ const META1 = "https://idp.harbor.example/saml/metadata", ENTITY1 = "https://idp
 const META2 = "https://idp.bayview.example/saml/metadata", ENTITY2 = "https://idp.bayview.example/entity"
 const META4 = "https://idp.legacy.example/saml/metadata", ENTITY4 = "https://idp.legacy.example/entity"
 const META5 = "https://idp.lagoon.example/saml/metadata"
-const IDP_ENTITY: Record<string, string> = { [META1]: ENTITY1, [META2]: ENTITY2, [META4]: ENTITY4, [META5]: "https://idp.lagoon.example/entity" }
+const META6 = "https://idp.reef.example/saml/metadata", ENTITY6 = "https://idp.reef.example/entity"
+const IDP_ENTITY: Record<string, string> = { [META1]: ENTITY1, [META2]: ENTITY2, [META4]: ENTITY4, [META5]: "https://idp.lagoon.example/entity", [META6]: ENTITY6 }
 const providers = new Map<string, Row>()
 let provSeq = 0
 const admin: Array<{ method: string; id: string | null; body: any }> = []
@@ -187,6 +192,7 @@ const sha = (t: string) => createHash("sha256").update(t).digest("hex")
 // ── the world ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const T1 = "11111111-0000-4000-8000-0000000000a1", T2 = "11111111-0000-4000-8000-0000000000a2", T3 = "11111111-0000-4000-8000-0000000000a3"
 const T4 = "11111111-0000-4000-8000-0000000000a4", TD = "11111111-0000-4000-8000-0000000000d1", T5 = "11111111-0000-4000-8000-0000000000a5"
+const T6 = "11111111-0000-4000-8000-0000000000a6", U6 = "aaaaaaaa-0000-4000-8000-0000000000a6"
 const U1 = "aaaaaaaa-0000-4000-8000-0000000000a1", U2 = "aaaaaaaa-0000-4000-8000-0000000000a2", U4 = "aaaaaaaa-0000-4000-8000-0000000000a4"
 const UD = "aaaaaaaa-0000-4000-8000-0000000000d1", UA = "aaaaaaaa-0000-4000-8000-0000000000b1", U5 = "aaaaaaaa-0000-4000-8000-0000000000a5"
 const owner = (userId: string, brokerageId: string): Row => ({ userId, actorUserId: userId, agentId: null, brokerageId, userType: "broker_owner" })
@@ -194,6 +200,7 @@ const agentSeat = (userId: string, brokerageId: string): Row => ({ userId, actor
 const brokerages = (): Row[] => [
   { id: T1, plan_tier: "brokerage", is_demo: false }, { id: T2, plan_tier: "brokerage", is_demo: false }, { id: T3, plan_tier: "brokerage", is_demo: false },
   { id: T4, plan_tier: "brokerage", is_demo: false }, { id: T5, plan_tier: "brokerage", is_demo: false }, { id: TD, plan_tier: "brokerage", is_demo: true },
+  { id: T6, plan_tier: "brokerage", is_demo: false },
 ]
 function world(conns: Row[] = [], missingProof = false): MemClient {
   const db = memSupabase({ brokerages: brokerages(), tenant_sso_connections: conns, audit_log: [], users: [], agent_onboarding: [] },
@@ -286,8 +293,8 @@ async function main() {
   section("G159-N17 — a domain routes sign-ins only once its tenant proves it by a TXT record on its authoritative name servers")
   W.mem = world()
   providers.clear(); admin.length = 0; W.dnsLog.length = 0
-  dnsZone("harbor.example", [["ns1.harbor-dns.example", "192.0.2.53"], ["ns2.harbor-dns.example", "192.0.2.54"]])
-  dnsZone("bayview.example", [["ns1.bayview-dns.example", "198.51.100.53"]])
+  dnsZone("harbor.example", [["ns1.harbor-dns.example", "45.79.10.53"], ["ns2.harbor-dns.example", "45.79.10.54"]])
+  dnsZone("bayview.example", [["ns1.bayview-dns.example", "45.79.11.53"]])
   W.seat = owner(U1, T1)
   const c1 = await quiet(() => sso.configureSsoAction?.("Harbor.Example.", META1)) as any
   const rec1 = c1?.connection?.challenge
@@ -305,8 +312,8 @@ async function main() {
       ev0?.outcome === "not_found" && ev0?.record_name === "_vipagents-sso.harbor.example" && ev0?.zone === "harbor.example" &&
       JSON.stringify(ev0?.authoritative_ns) === JSON.stringify(["ns1.harbor-dns.example", "ns2.harbor-dns.example"]) && ev0?.matched === false, { v0: v0?.connection, ev0 })
   check("N17 the check was asked of the zone's AUTHORITATIVE server by address (setServers to its IP), never of a recursive cache",
-    W.dnsLog.some((d) => d.op === "setServers" && JSON.stringify(d.servers) === JSON.stringify(["192.0.2.53"])) &&
-      W.dnsLog.filter((d) => d.op === "resolveTxt").every((d) => JSON.stringify(d.servers) === JSON.stringify(["192.0.2.53"])), W.dnsLog)
+    W.dnsLog.some((d) => d.op === "setServers" && JSON.stringify(d.servers) === JSON.stringify(["45.79.10.53"])) &&
+      W.dnsLog.filter((d) => d.op === "resolveTxt").every((d) => JSON.stringify(d.servers) === JSON.stringify(["45.79.10.53"])), W.dnsLog)
   const q0 = dnsQueries()
   const vCool = await quiet(() => sso.verifySsoDomainAction?.()) as any
   check("N17 NEGATIVE a second Verify inside the cooldown asks DNS nothing (rate limit) and says so in words",
@@ -406,7 +413,7 @@ async function main() {
 
   // Expired challenge; CNAME; copied value; demo; forged proof; agent seat; resolver injection.
   W.seat = owner(U5, T5)
-  dnsZone("lagoon.example", [["ns1.lagoon-dns.example", "203.0.113.53"]])
+  dnsZone("lagoon.example", [["ns1.lagoon-dns.example", "45.79.12.53"]])
   const c5 = await quiet(() => sso.configureSsoAction?.("lagoon.example", META5)) as any
   const oldValue = c5?.connection?.challenge?.recordValue ?? "missing"
   advance(8 * DAY)
@@ -418,7 +425,7 @@ async function main() {
       connOf(T5)?.status === "pending" && (connOf(T5)?.domain_proof?.checks ?? []).slice(-1)[0]?.outcome === "expired", v5?.connection)
   const newValue = v5?.connection?.challenge?.recordValue ?? "missing"
   delete W.txt["_vipagents-sso.lagoon.example"]
-  W.cname["_vipagents-sso.lagoon.example"] = "proofs.someone-else.example"
+  W.cname["_vipagents-sso.lagoon.example"] = "proofs.someone-else.net" // a PUBLIC alias target: refused as an alias, not as an address
   advance(20 * SEC)
   const v5c = await quiet(() => sso.verifySsoDomainAction?.()) as any
   check("N17 NEGATIVE a challenge name that is an ALIAS (CNAME) into someone else's zone is refused", v5c?.connection?.domainProven === false && (connOf(T5)?.domain_proof?.checks ?? []).slice(-1)[0]?.outcome === "cname_refused", v5c?.connection)
@@ -527,7 +534,7 @@ async function main() {
   // Freshness at the callback: a change of control lapses the proof, detaches the provider, refuses.
   advance(25 * HOUR)
   W.zones["harbor.example"] = ["ns1.new-owner-dns.example"]
-  W.hosts["ns1.new-owner-dns.example"] = "198.51.100.99"
+  W.hosts["ns1.new-owner-dns.example"] = "45.79.19.99"
   const delBefore = deletes().length
   W.invites.length = 0; W.signOuts.length = 0
   const cbNs = await callback(UA)
@@ -536,7 +543,7 @@ async function main() {
     pathOf(cbNs.location) === "/login?sso=refused" && W.invites.length === 0 && deletes().length === delBefore + 1 && rowNs?.status === "pending" && !rowNs?.supabase_sso_provider_id &&
       rowNs?.domain_proof?.primary?.token !== tokT1 && (rowNs?.domain_proof?.checks ?? []).slice(-1)[0]?.outcome === "ns_changed", { cbNs, row: { status: rowNs?.status, provider: rowNs?.supabase_sso_provider_id } })
   check("N17 the recheck at the callback went through the production resolver to the NEW authoritative server",
-    W.dnsLog.some((d) => d.op === "setServers" && JSON.stringify(d.servers) === JSON.stringify(["198.51.100.99"])))
+    W.dnsLog.some((d) => d.op === "setServers" && JSON.stringify(d.servers) === JSON.stringify(["45.79.19.99"])))
   const pNs = await quiet(() => sso.checkSsoDomainAction?.("ana@harbor.example")) as any
   check("N17 NEGATIVE after the lapse the login page no longer offers SSO for the domain", pNs?.ssoAvailable === false, pNs)
   // A transient DNS failure inside the proof's max age does not lock a proven tenant out (and is recorded).
@@ -563,9 +570,126 @@ async function main() {
     check(`ROUTE the callback's next=${JSON.stringify(nx)} lands on ${want} on this origin (no open redirect)`, pathOf(r.location) === want, r.location)
   }
 
+  // ════ G159-N17 — NO QUESTION TO AN ADDRESS OFF THE PUBLIC INTERNET ══════════════════════════════════════════════════════
+  section("G159-N17 — the resolver never sends a query to, or follows an alias into, an address that is not on the public Internet")
+  {
+    // The one public-address test, pure (no DNS here: these are literals).
+    const net = await load("lib/net/public-address.ts")
+    const hasNet = typeof net?.isPublicIpAddress === "function" && typeof net?.isPublicHostName === "function" && typeof net?.isIpv4MappedIpv6 === "function"
+    const pub = (ip: string) => (hasNet ? net.isPublicIpAddress(ip) === true : true)
+    const INWARD: Array<[string, string]> = [
+      ["RFC 1918 10/8", "10.0.0.53"], ["RFC 1918 172.16/12", "172.16.0.1"], ["RFC 1918 192.168/16", "192.168.1.1"], ["loopback", "127.0.0.1"],
+      ["unspecified", "0.0.0.0"], ["link-local", "169.254.10.10"], ["cloud metadata", "169.254.169.254"], ["CGNAT", "100.64.0.1"],
+      ["IPv6 loopback", "::1"], ["IPv6 unspecified", "::"], ["IPv6 link-local", "fe80::1"], ["IPv6 unique-local", "fc00::1"],
+      ["EC2 IPv6 metadata", "fd00:ec2::254"], ["IPv4-mapped loopback", "::ffff:127.0.0.1"], ["IPv4-mapped metadata, hex spelling", "::ffff:a9fe:a9fe"],
+      ["IPv4-mapped private, long spelling", "0:0:0:0:0:ffff:0a00:0001"], ["NAT64 of loopback", "64:ff9b::7f00:1"], ["6to4 of a private address", "2002:a00:1::1"],
+      ["a name, not an address", "ns1.reef-dns.example"],
+    ]
+    const wrongly = INWARD.filter(([, ip]) => pub(ip))
+    check(`N17 NEGATIVE lib/net/public-address.ts isPublicIpAddress refuses every inward class (${INWARD.length}: private, loopback, link-local, cloud metadata, CGNAT, unique-local, IPv4-mapped in every spelling, NAT64, 6to4)`,
+      hasNet && wrongly.length === 0, wrongly)
+    const PUBLIC = ["45.79.10.53", "8.8.8.8", "2606:4700:4700::1111", "2001:4860:4860::8888"]
+    check("N17 POSITIVE CONTROL the same test accepts public IPv4 and IPv6 addresses", hasNet && PUBLIC.every(pub), PUBLIC.filter((ip) => !pub(ip)))
+    check("N17 isIpv4MappedIpv6 names the disguise in every spelling (and nothing else), so the resolver can refuse a mapped AAAA answer even of a public IPv4",
+      hasNet && ["::ffff:8.8.8.8", "::ffff:0808:0808", "0:0:0:0:0:ffff:808:808"].every((ip) => net.isIpv4MappedIpv6(ip) === true) &&
+        ["8.8.8.8", "2606:4700:4700::1111", "::1", "64:ff9b::808:808"].every((ip) => net.isIpv4MappedIpv6(ip) === false))
+    check("N17 isPublicHostName refuses an internal name or a non-public literal as an alias target, and accepts a public one",
+      hasNet && ["metadata.google.internal", "localhost", "printer.corp", "10.0.0.5", "fd00:ec2::254", "[::1]"].every((h) => net.isPublicHostName(h) === false) &&
+        ["proofs.someone-else.net", "8.8.8.8"].every((h) => net.isPublicHostName(h) === true))
+    const leaf = stripComments(read("lib/net/public-address.ts"))
+    const leafImports = [...leaf.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["']([^"']+)["']/g)].map((m) => m[1])
+    check("N17 the public-address module is a dependency-free leaf (its only import is node:net)", !!leaf && JSON.stringify(leafImports) === JSON.stringify(["node:net"]), leafImports)
+    const cap = stripComments(read("lib/assets/screenshot-capture.ts"))
+    check("N17 screenshot-capture imports the moved test and re-exports isPublicIpAddress (its callers are unchanged) and no longer defines its own",
+      /import\s*\{[^}]*\bisPublicIpAddress\b[^}]*\}\s*from\s*["']@\/lib\/net\/public-address["']/.test(cap) && /export\s*\{\s*isPublicIpAddress\s*\}/.test(cap) &&
+        !/function\s+isPublicIpAddress\b/.test(cap) && !/NON_PUBLIC_NAME_SUFFIXES\s*=/.test(cap))
+
+    // Through the door: the settings card's Verify, the production resolver, the counted DNS stub.
+    W.seat = owner(U6, T6)
+    const NS = "ns1.reef-dns.example", NS2 = "ns2.reef-dns.example", PUB4 = "45.79.14.53", PUB6 = "2606:4700:4700::1111"
+    const nsWorld = (entries: Array<[string, string | null, string | null]>) => {
+      W.zones["reef.example"] = entries.map(([h]) => h)
+      for (const [h, v4, v6] of entries) { if (v4) W.hosts[h] = v4; else delete W.hosts[h]; if (v6) W.hosts6[h] = v6; else delete W.hosts6[h] }
+    }
+    nsWorld([[NS, PUB4, null]])
+    const c6 = await quiet(() => sso.configureSsoAction?.("reef.example", META6)) as any
+    publish("_vipagents-sso.reef.example", c6?.connection?.challenge?.recordValue ?? "missing")
+    const lastCheck = () => (connOf(T6)?.domain_proof?.checks ?? []).slice(-1)[0]
+    const CASES: Array<[string, Array<[string, string | null, string | null]>, string]> = [
+      ["a private name-server address (A 10.0.0.53)", [[NS, "10.0.0.53", null]], "10.0.0.53"],
+      ["the cloud metadata address (A 169.254.169.254)", [[NS, "169.254.169.254", null]], "169.254.169.254"],
+      ["a CGNAT address (A 100.64.0.53)", [[NS, "100.64.0.53", null]], "100.64.0.53"],
+      ["a loopback address (A 127.0.0.1)", [[NS, "127.0.0.1", null]], "127.0.0.1"],
+      ["the EC2 IPv6 metadata address (AAAA fd00:ec2::254)", [[NS, null, "fd00:ec2::254"]], "fd00:ec2::254"],
+      ["a unique-local IPv6 address (AAAA fc00::53)", [[NS, null, "fc00::53"]], "fc00::53"],
+      ["a link-local IPv6 address (AAAA fe80::53)", [[NS, null, "fe80::53"]], "fe80::53"],
+      ["an IPv4-mapped loopback (AAAA ::ffff:127.0.0.1)", [[NS, null, "::ffff:127.0.0.1"]], "::ffff:127.0.0.1"],
+      ["an IPv4-mapped PUBLIC address (AAAA ::ffff:45.79.14.53 — the disguise itself is refused)", [[NS, null, "::ffff:45.79.14.53"]], "::ffff:45.79.14.53"],
+      ["one public and one private name server (the public sibling is not asked either)", [[NS, PUB4, null], [NS2, null, "fd00:ec2::254"]], "fd00:ec2::254"],
+    ]
+    for (const [label, entries, bad] of CASES) {
+      nsWorld(entries)
+      advance(20 * SEC)
+      const from = W.dnsLog.length, postsBefore = posts().length
+      const v = await quiet(() => sso.verifySsoDomainAction?.()) as any
+      const slice = W.dnsLog.slice(from)
+      const asked = slice.filter((d) => d.op === "setServers" || d.op === "resolveTxt" || d.op === "resolveCname")
+      const ev = lastCheck()
+      check(`N17 NEGATIVE ${label}: refused (fail closed) in plain words, nothing proven or registered, and NO query was sent to any of the zone's name servers`,
+        v?.ok === true && v.connection?.domainProven === false && connOf(T6)?.status === "pending" && posts().length === postsBefore &&
+          ev?.outcome === "address_refused" && String(ev?.error ?? "").includes(bad) && /not on the public Internet/.test(v?.message ?? "") &&
+          /not on the public Internet/.test(connOf(T6)?.error_detail ?? "") && asked.length === 0 &&
+          slice.some((d) => (d.op === "resolve4" || d.op === "resolve6") && d.name === NS),
+        { outcome: ev?.outcome, error: ev?.error, message: v?.message, asked })
+    }
+    nsWorld([[NS, PUB4, null]])
+    for (const [label, name, target] of [
+      ["the challenge name is an alias of a cloud-internal name", "_vipagents-sso.reef.example", "metadata.google.internal"],
+      ["the domain itself is an alias of an internal host", "reef.example", "localhost"],
+      ["the challenge name is an alias whose target is a private address", "_vipagents-sso.reef.example", "10.0.0.5"],
+    ] as const) {
+      W.cname[name] = target
+      advance(20 * SEC)
+      const from = W.dnsLog.length
+      const v = await quiet(() => sso.verifySsoDomainAction?.()) as any
+      delete W.cname[name]
+      const slice = W.dnsLog.slice(from)
+      const ev = lastCheck()
+      check(`N17 NEGATIVE ${label} (${target}): refused as off the public Internet, the alias is NOT followed (no query names it), nothing proven`,
+        v?.connection?.domainProven === false && ev?.outcome === "address_refused" && String(ev?.error ?? "").includes(target) &&
+          !slice.some((d) => d.name === target) && !slice.some((d) => d.op === "resolveTxt"), { outcome: ev?.outcome, error: ev?.error })
+    }
+    advance(20 * SEC)
+    const postsOk = posts().length
+    const vOk = await quiet(() => sso.verifySsoDomainAction?.()) as any
+    check(`N17 POSITIVE CONTROL the same zone on a PUBLIC name-server address proves the domain (so the refusals above were the address rule, not a broken resolver): asked of ${PUB4}, connected, one registration`,
+      vOk?.connection?.phase === "connected" && lastCheck()?.outcome === "verified" && posts().length === postsOk + 1 &&
+        W.dnsLog.some((d) => d.op === "setServers" && JSON.stringify(d.servers) === JSON.stringify([PUB4])), { phase: vOk?.connection?.phase, outcome: lastCheck()?.outcome })
+    nsWorld([[NS, null, PUB6]])
+    advance(20 * SEC)
+    const vOk6 = await quiet(() => sso.verifySsoDomainAction?.()) as any
+    check(`N17 POSITIVE CONTROL a PUBLIC IPv6-only name server (AAAA ${PUB6}) is asked, and the proof holds`,
+      vOk6?.connection?.phase === "connected" && lastCheck()?.outcome === "verified" && W.dnsLog.some((d) => d.op === "setServers" && JSON.stringify(d.servers) === JSON.stringify([PUB6])),
+      { phase: vOk6?.connection?.phase, outcome: lastCheck()?.outcome })
+    ssoUser("u-reef", "rae@reef.example", connOf(T6)?.supabase_sso_provider_id ?? "prov-none", ENTITY6)
+    W.invites.length = 0; W.signOuts.length = 0
+    const cbReef = await callback("u-reef")
+    advance(25 * HOUR)
+    nsWorld([[NS, "169.254.169.254", null]])
+    const delBefore6 = deletes().length, fromCb = W.dnsLog.length
+    W.invites.length = 0; W.signOuts.length = 0
+    const cbMeta = await callback("u-reef")
+    const r6 = connOf(T6)
+    check("N17 NEGATIVE at the callback's re-check (inside the proof's 7-day age, where an outage would still admit), a name server now at the metadata address is refused AT ONCE: sign-in refused, provider DETACHED, row pending, nothing sent there",
+      pathOf(cbReef.location) === "/dashboard" && pathOf(cbMeta.location) === "/login?sso=refused" && W.invites.length === 0 && deletes().length === delBefore6 + 1 &&
+        r6?.status === "pending" && !r6?.supabase_sso_provider_id && lastCheck()?.outcome === "address_refused" &&
+        !W.dnsLog.slice(fromCb).some((d) => d.op === "setServers" || d.op === "resolveTxt" || d.op === "resolveCname"),
+      { cbReef: cbReef.location, cbMeta: cbMeta.location, status: r6?.status, outcome: lastCheck()?.outcome })
+  }
+
   // ════ G159-N19 — LEGACY QUARANTINE ═══════════════════════════════════════════════════════════════════════════════════════
   section("G159-N19 (SSO) — a legacy connection never proven stops working without being deleted, and is re-proven from the card")
-  dnsZone("legacy.example", [["ns1.legacy-dns.example", "192.0.2.80"]])
+  dnsZone("legacy.example", [["ns1.legacy-dns.example", "45.79.13.80"]])
   providers.set("legacy-prov", { id: "legacy-prov", saml: { entity_id: ENTITY4, metadata_url: META4 }, domains: ["legacy.example"] })
   W.mem!.tables.tenant_sso_connections.push({ id: "c-legacy", brokerage_id: T4, email_domain: "legacy.example", provider_type: "saml", supabase_sso_provider_id: "legacy-prov",
     metadata_url: META4, status: "active", error_detail: null, created_by: U4, created_at: "2029-06-01T00:00:00.000Z", updated_at: "2029-06-01T00:00:00.000Z", activated_at: "2029-06-01T00:00:00.000Z", domain_proof: null })
@@ -662,6 +786,9 @@ async function main() {
   - "The production resolver is the only one reachable" is proven for the SSO seam: its own module imports no other DNS user, the seam
     (lookupChallenge) is defined nowhere else in the doors' import closure, and the doors pass productionSsoDnsResolver. Three OTHER modules in
     that closure use DNS for unrelated jobs (an e-mail MX check, two outbound-address SSRF checks); they are listed above, not judged.
+  - The address rule judges the AUTHORITATIVE servers the zone names (every A/AAAA answer for them, before any question) and every alias
+    target. The platform's own recursive resolver, used only to FIND those servers (NS and A/AAAA lookups), is not judged: it is the
+    deployment's configured resolver, often a private address by design, and it is never chosen by a tenant.
   - The import closure is a text walk of static, re-export and dynamic imports with literal specifiers; an import whose specifier is computed
     at run time is invisible to it (the run-time loader record covers what actually loaded here).
   - The public-suffix list is a curated subset (the full PSL is not a product dependency); the TXT proof is the boundary that holds regardless.
