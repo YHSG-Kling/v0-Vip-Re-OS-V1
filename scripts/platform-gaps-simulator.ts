@@ -9,6 +9,7 @@ import { rollupRevenueAnalytics } from "../lib/platform/revenue-analytics"
 import { composeProductVideoSpec } from "../lib/platform/product-content"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
+import { stripComments } from "./strip-comments"
 let passed = 0, failed = 0
 const failures: string[] = []
 function check(n: string, c: boolean, d?: string) { if (c) { passed++; console.log(`  ✓ ${n}`) } else { failed++; failures.push(n + (d ? ` — ${d}` : "")); console.log(`  ✗ ${n}${d ? ` — ${d}` : ""}`) } }
@@ -34,28 +35,27 @@ async function main() {
   check("signup REQUIRES ToS checkbox + records acceptance of the CURRENT version before provisioning",
     /tosAccepted/.test(signup) && /recordTosAcceptanceAction/.test(signup) && /getCurrentTosVersionAction/.test(signup) && /disabled=\{isPending \|\| !tosAccepted\}/.test(signup))
   const tosAct = readFileSync(join(process.cwd(), "app/actions/public/tos-acceptance.ts"), "utf8")
-  check("acceptance is idempotent per (email, version) + captures IP/UA", /onConflict: "email,tos_version"/.test(tosAct) && /x-forwarded-for/.test(tosAct))
+  // WAVE 159 ROUND Y (lane Y9, DG-04): the rule was "idempotent per (email, version)" — an upsert on that pair, which let the
+  // signed-in banner OVERWRITE a person's earlier receipt. The rule now is APPEND-ONLY: the acceptance file inserts and never
+  // upserts (read from comment-stripped source, so a tombstone naming the old upsert does not count). The behaviour — a repeat keeps
+  // the earlier receipt unchanged, v1 and v2 are two receipts — is driven in scripts/wave159-y9-guard.ts N18.
+  const tosCode = stripComments(tosAct)
+  check("acceptance is append-only (inserts, never upserts) + captures IP/UA",
+    !/\.upsert\(/.test(tosCode) && /from\("platform_tos_acceptances"\)\.insert\(/.test(tosCode) && /x-forwarded-for/.test(tosCode))
+  check("POSITIVE CONTROL: the append-only rule rejects the old upsert shape",
+    /\.upsert\(/.test(`svc.from("platform_tos_acceptances").upsert(row, { onConflict: "email,tos_version" })`))
   const reel = readFileSync(join(process.cwd(), "remotion/ProductPromoReel.tsx"), "utf8")
   check("reel: optional Ken Burns platform-screenshot slideshow with honest grid fallback",
     /imageUrls\?/.test(reel) && /KenBurnsShot/.test(reel) && /\(imageUrls \?\? \[\]\)\.length > 0/.test(reel))
   const spec = composeProductVideoSpec("ai_team", "vertical", undefined, null, ["https://cdn.example.com/shot1.png"])
   check("video spec threads imageUrls into the composition props", (spec.inputProps as any).imageUrls?.length === 1)
 
-  const hasCreds = !!process.env.SUPABASE_SERVICE_ROLE_KEY && !!(process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL)
-  if (!hasCreds) { console.log("  ⏭  live skipped (no creds)"); report(); return }
-  const { createServiceClient } = await import("../lib/supabase/service")
-  const svc = createServiceClient()
-  const email = `tosprobe_${Date.now()}@probe.local`
-  try {
-    await svc.from("platform_tos_acceptances").upsert({ email, tos_version: "vTEST" }, { onConflict: "email,tos_version" })
-    await svc.from("platform_tos_acceptances").upsert({ email, tos_version: "vTEST" }, { onConflict: "email,tos_version" })
-    const { count } = await svc.from("platform_tos_acceptances").select("id", { count: "exact", head: true }).eq("email", email)
-    check("live: acceptance recorded ONCE despite double-submit (idempotent)", count === 1)
-  } finally {
-    await svc.from("platform_tos_acceptances").delete().eq("email", email)
-    const { count } = await svc.from("platform_tos_acceptances").select("id", { count: "exact", head: true }).eq("email", email)
-    check("cleanup — 0 rows remain", (count ?? 0) === 0)
-  }
+  // TOMBSTONE (wave 159 round Y, lane Y9 — DG-04): a live probe here upserted two "vTEST" receipts on (email, tos_version) into the
+  // legal acceptance store, asserted ONE row (idempotent) and deleted it. All three steps contradict the rule now in force: a repeat
+  // is its own receipt, the conflict target is dropped by owner SQL packet m1408, and once m1408 is applied a receipt can never be
+  // deleted (its trigger refuses DELETE) — so the probe would leave legal evidence it could not clean up. Its survivors: the
+  // append-only behaviour driven in scripts/wave159-y9-guard.ts N18 (in memory, the live unique index modelled), and m1408's own
+  // AFTER readback (two receipts of one version insert; UPDATE and DELETE are refused), run by the owner inside a ROLLBACK.
   report()
 }
 main().catch((e) => { console.error(e); process.exit(1) })

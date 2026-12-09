@@ -93,7 +93,7 @@ The store entry `tcpa_express_written_consent` asks whether an amendment publish
 ## Code this draft describes
 
 - `lib/kernel/compliance/consent-component.ts::consentComponentWording` — the live C15 sentences.
-- `lib/kernel/compliance/consent-component.ts::CONSENT_COMPONENT_VERSION` — `c15:2026-12-07` (since 2026-12-07; `c15:2026-11-01` is kept in `CONSENT_COMPONENT_PREVIOUS_VERSIONS` and still renders word for word for the receipts stored under it).
+- `lib/kernel/compliance/consent-component.ts::CONSENT_COMPONENT_VERSION` — `c15:2026-12-09` (since 2026-12-09, owner ruling Q4 and addendum §4: two unchecked, optional boxes — Box A, messages about the person's own request; Box B, marketing calls and texts, naming automated technology and artificial, prerecorded or AI-generated voices — plus a separate marketing-email choice, each naming one sender; COUNSEL REVIEW REQUIRED. `c15:2026-12-07` and `c15:2026-11-01` are kept in `CONSENT_COMPONENT_PREVIOUS_VERSIONS` and still render word for word for the receipts stored under them).
 - `lib/kernel/compliance/consent-component.ts::CONSENT_WORDING_HELD_LABEL` — what a held wording shows.
 - `lib/kernel/compliance/consent-component.ts::CONSENT_DOOR_COLLECTS` — the capture doors (web form, lead magnet, QR landing, embed widget, chat widget, home value, showing request, listing inquiry, agent profile, open house kiosk, event registration).
 - `lib/kernel/compliance/check-suppression.ts::addSuppression` — how an opt-out is stored.

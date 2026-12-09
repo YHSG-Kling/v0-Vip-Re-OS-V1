@@ -646,20 +646,10 @@ async function main() {
         { id: "acc-vendor", email: "lender@bank.example", tos_version: "2026-07-01", ip_address: "192.0.2.30", user_agent: "ua", content_sha256: null, accepted_at: "2026-11-04T00:00:00Z" },
       ],
       superadmin_audit_log: [],
-    }, { uuidIds: true, stampCreatedAt: true })
-    // PostgREST's ON CONFLICT DO NOTHING (ignoreDuplicates) is modelled here; the in-memory client merges every upsert.
-    const from0 = (db as any).from.bind(db)
-    ;(db as any).from = (t: string) => {
-      const b = from0(t)
-      if (t !== "platform_tos_acceptances") return b
-      const up = b.upsert.bind(b)
-      b.upsert = (rows: Row | Row[], o?: { onConflict?: string; ignoreDuplicates?: boolean }) => {
-        const list = Array.isArray(rows) ? rows : [rows]
-        const keep = o?.ignoreDuplicates ? list.filter((r) => !(db.tables.platform_tos_acceptances as Row[]).some((x) => x.email === r.email && x.tos_version === r.tos_version)) : list
-        return up(keep.length ? keep : [], o)
-      }
-      return b
-    }
+    // WAVE 159 ROUND Y (Y9, DG-04): the door now INSERTS every receipt (append-only, never an upsert), so the ON CONFLICT DO
+    // NOTHING shim that stood here modelled code that is gone (tombstone; survivor: the in-memory client's `unique` option). The
+    // live (email, tos_version) unique index is modelled instead — a repeat INSERT is refused 23505 as the database refuses it.
+    }, { uuidIds: true, stampCreatedAt: true, unique: { platform_tos_acceptances: [["email", "tos_version"]] } })
     return db
   }
   const resetTos = (sessionUser: Row | null) => { G.__F4.mem = tosWorld(); G.__F4.user = sessionUser; G.__F4.headers = { "x-forwarded-for": freshIp(), "user-agent": "stranger-browser" } }
@@ -671,9 +661,14 @@ async function main() {
     // A2 — THE EXPLOIT: a stranger re-submits a recorded email; the receipt's evidence must not change.
     resetTos(null)
     const a2 = await quiet(() => tos.recordTosAcceptanceAction({ email: "pre@prospect.example", version: "2026-07-01" }))
-    const pre = accRow("pre@prospect.example")[0]
-    check("A2 NEGATIVE (the R2C-01 exploit) a second public acceptance for a recorded email never overwrites the receipt (address, browser, fingerprint unchanged)",
-      pre?.ip_address === VICTIM_IP && pre?.user_agent === "victim-browser" && pre?.content_sha256 === "victim-hash" && accRow("pre@prospect.example").length === 1, { a2, pre })
+    const pre = accRow("pre@prospect.example").find((r) => r.id === "acc-pre")
+    const appended = accRow("pre@prospect.example").filter((r) => r.id !== "acc-pre")
+    // DG-04 (wave 159 round Y): the receipt is the RULE — the earlier receipt is never rewritten; a second acceptance, if recorded at
+    // all, is its OWN row (a new id, its own address and browser), never a change to the first. (Was: "exactly one row" — a waypoint
+    // of the upsert era; the append-only receipt keeps both events.)
+    check("A2 NEGATIVE (the R2C-01 exploit) a second public acceptance for a recorded email never overwrites the receipt (address, browser, fingerprint, time unchanged); anything it records is a separate new row",
+      pre?.ip_address === VICTIM_IP && pre?.user_agent === "victim-browser" && pre?.content_sha256 === "victim-hash" && pre?.accepted_at === "2026-11-01T00:00:00Z" && pre?.tos_version === "2026-07-01"
+      && appended.every((r) => r.ip_address !== VICTIM_IP && r.user_agent === "stranger-browser" && r.tos_version !== "2026-07-01"), { a2, pre, appended })
     // A3 — an existing person's email, with no session (or someone else's): refused, nothing written.
     resetTos(null)
     const before = (G.__F4.mem.tables.platform_tos_acceptances as Row[]).length

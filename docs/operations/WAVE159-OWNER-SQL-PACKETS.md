@@ -2125,3 +2125,29 @@ SELECT qual, with_check FROM pg_policies WHERE schemaname = 'public' AND tablena
 **Rollback** (file lines 88–93, exact inverse): restore the LR93 text of `user_invitations_tenant_write`.
 
 **Code waiting on this packet:** none (no schema added).
+
+## Packet — m1408: a legal acceptance receipt is an append-only event (round Y, lane Y9, DG-04, G159-N18)
+
+File: `supabase/migrations/m1408-legal-acceptance-receipts-are-append-only.sql` (round Y, lane Y9). Binding text: addendum 2026-12-09 §3 DG-04 — append-only acceptance events, revisions distinguishable, "the `(email, tos_version)` upsert goes".
+
+**Who runs it** (file lines 6–7): the owner, as `postgres`, in the Supabase SQL editor. No lane and no integrator applies it. It approves no legal text.
+
+**Why** (file lines 9–18). The table's unnamed `UNIQUE (email, tos_version)` (from `scripts/l23-s01-tos-revenue.sql`) let the old upsert overwrite a person's earlier receipt from the signed-in banner, and refuses a second acceptance of the same version. The code already inserts only (`app/actions/public/tos-acceptance.ts` `appendReceipts`) and works before and after this packet: before it, a repeat is refused 23505, the earlier receipt is kept, and an older bare-version terms row is written under its text key (`<version>#<first twelve characters of the fingerprint>`).
+
+**BEFORE readback** (file lines 34–45). STOP if any differs: the primary key, exactly one `UNIQUE (email, tos_version)` and the m1066 `content_sha256` CHECK; no trigger, or only m1353's `platform_tos_acceptances_document_receipt_is_final`; row-level security on; record the receipt counts (all, document receipts, text-keyed terms receipts).
+
+**The change** (one transaction):
+1. Drops every UNIQUE constraint and unique index whose columns are exactly `(email, tos_version)`, found from the catalog (the name was chosen by Postgres). A check refuses the whole packet if a non-primary unique index remains.
+2. Adds the NON-unique lookup index `platform_tos_acceptances_email_version_idx`.
+3. `platform_tos_acceptances_receipt_is_final()` (pinned `search_path`) refuses UPDATE and DELETE on every row and TRUNCATE on the table (23514). It extends m1353, which covered document receipts only; m1353's trigger and function are dropped if present. Running m1353 later re-adds its narrower trigger beside this one, which is harmless.
+No table, column or policy is added.
+
+**AFTER readback** (file lines 47–62), in one transaction that ends in ROLLBACK:
+- **Positive:** two receipts of the same email and version insert (2 rows) — a repeat acceptance is its own event.
+- **Negative:** an UPDATE of either receipt is refused 23514 ("A legal acceptance receipt is final … (UPDATE)"); a DELETE is refused 23514.
+
+**Rollback** (file lines 64–74): only while no `(email, tos_version)` pair repeats (the file's first SELECT must return 0 rows; otherwise STOP — restoring the index would mean deleting acceptance evidence). Drop both triggers, the function and the lookup index; re-add `UNIQUE (email, tos_version)`; re-run m1353 lines 64–81 if it had been applied.
+
+**Then the integrator:** regenerate `scripts/unique-indexes.ts` (its `platform_tos_acceptances` entry loses `email,tos_version`). No CHECK changes.
+
+**Code waiting on this packet:** none (no schema added; the code inserts only and works with the index present or dropped).

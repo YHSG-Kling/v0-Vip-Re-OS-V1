@@ -2,7 +2,17 @@
 
 // ToS ACCEPTANCE TRACKING — a durable record of WHO accepted WHICH terms version
 // WHEN (with IP/UA), captured at signup. Current version lives on
-// platform_settings.tos_version; acceptance is idempotent per (email, version).
+// platform_settings.tos_version.
+//
+// WAVE 159 ROUND Y (lane Y9, DG-04 / owner ruling Q4, 2026-12-09): EVERY ACCEPTANCE IS ITS OWN APPEND-ONLY EVENT. The receipt is
+// INSERTED — never upserted on (email, version), never updated, never overwritten — so a person's acceptance of v1 and of v2 are
+// two rows with two fingerprints, and accepting again is a new row. While the live database still holds the old unique index on
+// (email, tos_version) a repeat of the SAME version and text is refused by it (23505): the earlier receipt stays exactly as it was
+// and the repeat is preserved on its evidence row; owner SQL packet m1408 drops that index and makes the table append-only. Each
+// event's evidence row carries the rest of DG-04 — tenant, actor, document kind, version, fingerprint, the terms presented, the
+// box / click evidence and the source. A published version whose text no longer matches what was accepted under it BLOCKS
+// acceptance (observedLegalVersionConflict below; the rule is lib/legal/subscription-agreement.ts legalVersionConflictIn) until a
+// new version is published.
 
 import { createServiceClient } from "@/lib/supabase/service"
 import { createClient } from "@/lib/supabase/server"
@@ -23,9 +33,9 @@ export async function getCurrentTosVersionAction(): Promise<{ ok: true; version:
  * row), the version label of every document the page linked, and the plan and renewal sentence the subscription box showed. The
  * server re-derives everything that matters: the documents and their fingerprints from the generated texts, the binding state from
  * the approval records, the renewal sentence from the catalog (the page's words must equal it). Then each document becomes its own
- * receipt row in platform_tos_acceptances ("<key>@<version>#<fingerprint prefix>", fingerprint, time, network address, browser), written as
- * insert-if-absent so a receipt is never overwritten, and the evidence row names every document, the boxes, the sentence and
- * whether anything was binding (nothing is, until counsel approves the exact words).
+ * receipt row in platform_tos_acceptances ("<key>@<version>#<fingerprint prefix>", fingerprint, time, network address, browser), INSERTED
+ * (appendReceipts — never an upsert) so a receipt is never overwritten, and the evidence row names every document, the boxes, the
+ * sentence and whether anything was binding (nothing is, until counsel approves the exact words).
  */
 type SignupLegalSubmission = {
   acknowledgments: Record<string, unknown>
@@ -34,7 +44,7 @@ type SignupLegalSubmission = {
   offer: { tier: string; activation: string; billingCycle: string; customPricingRequested?: boolean; shownTerms: string }
 }
 
-/** PUBLIC: record a ToS acceptance (idempotent per email+version); with `legal`, the sign-up's document receipts as well. */
+/** PUBLIC: record a ToS acceptance (an append-only event); with `legal`, the sign-up's document receipts as well. */
 export async function recordTosAcceptanceAction(input: { email: string; version: string; legal?: SignupLegalSubmission | null }): Promise<{ ok: boolean; error?: string; documents?: number; binding?: boolean }> {
   const email = (input.email ?? "").trim().toLowerCase()
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: "Valid email required" }
@@ -59,11 +69,14 @@ export async function recordTosAcceptanceAction(input: { email: string; version:
   // session — a stranger cannot record a legal acceptance in someone else's name. An unreadable check refuses (fail closed).
   const owner = await existingPersonForEmail(svc, email)
   if (!owner.ok) return { ok: false, error: "We could not check this email just now — your acceptance was NOT recorded. Please try again." }
+  let actor: { userId: string; tenantId: string | null } | null = null
   if (owner.exists) {
     const { data: { user: sessionUser } } = await (await createClient()).auth.getUser()
     if (!sessionUser?.email || sessionUser.email.trim().toLowerCase() !== email) {
       return { ok: false, error: "This email already has an account — sign in to accept the terms as yourself. Nothing was recorded." }
     }
+    // DG-04: the actor is the signed-in person; the tenant is that person's own row (the email the session proved), never a body.
+    actor = { userId: sessionUser.id, tenantId: owner.brokerageId }
   }
   // WAVE 156 (lane 156O) — the version the browser names is a CLAIM: it must be the version the platform serves now, and the hash
   // is of the text served for it, computed here (never sent by the browser). An unknown, stale or tampered version is refused.
@@ -72,42 +85,151 @@ export async function recordTosAcceptanceAction(input: { email: string; version:
   // The clickwrap is admitted (or refused, with nothing written) BEFORE any row lands.
   const legal = input.legal ? await admitSignupClickwrap(svc, input.legal) : null
   if (legal && !legal.ok) return { ok: false, error: legal.error }
+  // DG-04: an observed fingerprint mismatch under a published version blocks the acceptance — checked BEFORE anything is written.
+  const observed = await observedLegalVersionConflict(svc, legal?.ok ? legal.documents : [])
+  if (!observed.ok) return { ok: false, error: "The earlier acceptances of these terms could not be checked — your acceptance was NOT recorded. Please try again." }
+  if (observed.conflict) return { ok: false, error: observed.message }
   const hdrs = await headers()
   const ip_address = hdrs.get("x-forwarded-for") ?? hdrs.get("x-real-ip")
   const user_agent = hdrs.get("user-agent")
   let documentRows = 0
+  let documents: AppendedReceipts | null = null
   if (legal?.ok) {
     const rows = legal.agreement.legalReceiptRows(legal.state, legal.submission, { email, ip_address, user_agent })
-    const { error: docErr } = await svc.from("platform_tos_acceptances").upsert(rows, { onConflict: "email,tos_version", ignoreDuplicates: true })
-    if (docErr) return { ok: false, error: "Your acceptance of the documents could not be recorded — nothing was created. Please try again." }
+    documents = await appendReceipts(svc, rows)
+    if (documents.error) return { ok: false, error: "Your acceptance of the documents could not be fully recorded — please try again." }
     documentRows = rows.length
   }
-  const { data: accepted, error, hashStored } = await upsertTosAcceptance(svc, {
-    email, tos_version: served.version, ip_address, user_agent,
-  }, served.sha256, "insert_if_absent")
-  if (error) return { ok: false, error: error.message }
+  const terms = await appendReceipts(svc, [{ email, tos_version: served.version, content_sha256: served.sha256, ip_address, user_agent }])
+  if (terms.error) return { ok: false, error: terms.error.message }
   const { recordPlatformEvidence } = await import("@/lib/platform/staff-action-gate")
-  await recordPlatformEvidence({
+  const recorded = await recordPlatformEvidence({
     actorUserId: null, actorEmail: "public:platform-tos-acceptance", action: "platform_tos.accepted", targetType: "platform_tos_acceptance",
-    targetId: ((accepted ?? []) as Array<{ id: string }>)[0]?.id ?? null,
-    details: { tos_version: served.version, content_sha256: served.sha256, hash_on_row: hashStored, door: door.basis, ...(legal?.ok ? { legal_documents: legal.evidence } : {}) },
+    targetId: terms.stored[0]?.id ?? null,
+    details: {
+      tos_version: served.version, content_sha256: served.sha256, hash_on_row: terms.hashStored, door: door.basis, ...(legal?.ok ? { legal_documents: legal.evidence } : {}),
+      acceptance_event: acceptanceEvent({
+        tenantId: actor?.tenantId ?? null, actorUserId: actor?.userId ?? null, source: "public_signup", version: served.version, sha256: served.sha256,
+        clickEvidence: legal?.ok ? { via: legal.evidence.via, boxes: legal.evidence.acknowledgments } : { via: "public_terms_acceptance" },
+        documents: legal?.ok ? legal.documents : [], receipts: [terms, ...(documents ? [documents] : [])],
+      }),
+    },
   })
+  if (recorded && (recorded as { ok?: boolean }).ok === false) return { ok: false, error: "Your acceptance was recorded, but its evidence could not be written — please try again." }
   return legal?.ok ? { ok: true, documents: documentRows, binding: legal.allBinding } : { ok: true }
+}
+
+/** The receipts one append wrote, the versions the live unique index kept as they were (a repeat of the same version and text),
+ *  whether the fingerprint column took the hash, and the refusal that stopped it (if any). */
+type AppendedReceipts = { stored: Array<{ id: string; tos_version: string }>; keptPrior: string[]; hashStored: boolean; error: { message: string } | null }
+type ReceiptRow = { email: string; tos_version: string; content_sha256: string; ip_address: string | null; user_agent: string | null }
+
+/** The older terms receipt keyed by its text: "<bare version>#<first twelve characters of the fingerprint>" — written when the bare
+ *  version is already on record for this email, so a second TEXT under the same version is its own receipt (DG-04: revisions are
+ *  distinguishable) and the first is never rewritten. The document receipts carry the fingerprint in their key already. */
+function termsFingerprintKey(version: string, sha256: string): string {
+  return `${version}#${sha256.slice(0, 12)}`
+}
+/** The bare terms version a receipt key names ("2026-07-01#c1f39669c784" → "2026-07-01"); a document receipt is returned as is. */
+function termsVersionOfKey(tosVersion: string): string {
+  const m = /^([^@#]+)#[0-9a-f]{12}$/.exec(tosVersion)
+  return m ? m[1] : tosVersion
+}
+
+/**
+ * DG-04 — THE ONE RECEIPT WRITER: INSERT, one row per document, never an upsert and never an update. Before m1066 the hash column
+ * is absent and PostgREST refuses the WHOLE write (PGRST204 / 42703, CLAUDE.md §3) — then the same row is written without it (the
+ * hash rides the evidence row). While the old (email, tos_version) unique index is live, a repeat is refused 23505 and the EARLIER
+ * receipt is kept exactly as it was (never overwritten): an older terms row is then written under its text key
+ * (termsFingerprintKey), and when that is on record too — the same version AND the same text — the repeat is named in `keptPrior`
+ * so its evidence row records it. Any other refusal stops and is returned (read, never swallowed).
+ */
+async function appendReceipts(svc: any, rows: readonly ReceiptRow[]): Promise<AppendedReceipts> {
+  const out: AppendedReceipts = { stored: [], keptPrior: [], hashStored: true, error: null }
+  const insertOne = async (row: ReceiptRow) => {
+    const r = await svc.from("platform_tos_acceptances").insert(row).select("id, tos_version")
+    if (!(r.error && (r.error.code === "PGRST204" || r.error.code === "42703") && /content_sha256/.test(r.error.message ?? ""))) return r
+    const { content_sha256: _hash, ...bare } = row
+    out.hashStored = false
+    return svc.from("platform_tos_acceptances").insert(bare).select("id, tos_version")
+  }
+  for (const row of rows) {
+    let r = await insertOne(row)
+    if (r.error?.code === "23505" && !/[@#]/.test(row.tos_version)) r = await insertOne({ ...row, tos_version: termsFingerprintKey(row.tos_version, row.content_sha256) })
+    if (r.error?.code === "23505") { out.keptPrior.push(row.tos_version); continue }
+    if (r.error) { out.error = { message: r.error.message ?? "the acceptance store refused the receipt" }; return out }
+    const got = (r.data ?? []) as Array<{ id: string; tos_version: string }>
+    if (!got.length) { out.error = { message: "the acceptance store returned no receipt" }; return out }
+    out.stored.push(...got)
+  }
+  return out
+}
+
+/**
+ * DG-04 — "an observed hash mismatch on an existing version is a deployment error that blocks acceptance until a new version is
+ * published". Reads the receipts already on record (anyone's) for each document's exact version label and hands them to the one
+ * rule, legalVersionConflictIn (lib/legal/subscription-agreement.ts). A read that cannot be made REFUSES (fail closed): "nobody
+ * checked" never reads as "no mismatch". Not exported — in a "use server" file every export is a public endpoint.
+ */
+async function observedLegalVersionConflict(
+  svc: any,
+  documents: ReadonlyArray<{ key: string; title: string; versionLabel: string; sha256: string }>,
+): Promise<{ ok: true; conflict: false } | { ok: true; conflict: true; message: string } | { ok: false }> {
+  if (!documents.length) return { ok: true, conflict: false }
+  try {
+    const rows: Array<{ tos_version: string; content_sha256: string | null }> = []
+    for (const d of documents) {
+      const { data, error } = await svc.from("platform_tos_acceptances").select("tos_version, content_sha256").ilike("tos_version", `${d.key}@${d.versionLabel}#%`).limit(200)
+      if (error) return { ok: false }
+      rows.push(...((data ?? []) as typeof rows))
+    }
+    const { legalVersionConflictIn, legalVersionConflictMessage } = await import("@/lib/legal/subscription-agreement")
+    const what = legalVersionConflictIn(documents, rows)
+    return what ? { ok: true, conflict: true, message: legalVersionConflictMessage(what) } : { ok: true, conflict: false }
+  } catch {
+    return { ok: false }
+  }
+}
+
+/**
+ * DG-04 — THE ACCEPTANCE EVENT as its evidence row records it: tenant (from the session, null before an account exists), the actor
+ * (the signed-in person; no invite identity is verified on this door, so none is claimed), each document's kind, version and text
+ * fingerprint, the terms presented (title, Document ID and the page that renders that exact version), the box / click evidence,
+ * the source, and which receipts this event wrote or found already on record. Network address and browser are on the receipt rows
+ * (the consent and acceptance proof the privacy notice discloses), never copied here.
+ */
+function acceptanceEvent(input: {
+  tenantId: string | null; actorUserId: string | null; source: string; version: string; sha256: string; clickEvidence: Record<string, unknown>
+  documents: ReadonlyArray<{ key: string; title: string; versionLabel: string; documentId: string; sha256: string }>; receipts: readonly AppendedReceipts[]
+}): Record<string, unknown> {
+  return {
+    append_only: true, tenant_id: input.tenantId, actor_user_id: input.actorUserId, verified_invite_identity: null, source: input.source,
+    acceptance_timestamp: new Date().toISOString(),
+    documents: [
+      { document_kind: "platform_terms_notice", version: input.version, sha256_text_hash: input.sha256, terms_presented: { href: "/legal", version: input.version } },
+      ...input.documents.map((d) => ({ document_kind: d.key, version: d.versionLabel, sha256_text_hash: d.sha256, terms_presented: { title: d.title, document_id: d.documentId, href: `/legal?document=${encodeURIComponent(d.key)}&version=${encodeURIComponent(d.versionLabel)}#document` } })),
+    ],
+    click_evidence: input.clickEvidence,
+    receipts_written: input.receipts.flatMap((r) => r.stored.map((s) => s.id)),
+    receipts_already_on_record: input.receipts.flatMap((r) => r.keptPrior),
+    ip_and_browser: "on each receipt row",
+  }
 }
 
 /** Seats outside the tenant's staff (R2C-16): their acceptance evidence is never listed to a tenant administrator. */
 const EXTERNAL_SEAT_USER_TYPES: ReadonlySet<string> = new Set(["contact", "vendor"])
 
-/** Whether an email already belongs to a person on this platform (users.email, stored lower-case). Errors are read. */
-async function existingPersonForEmail(svc: any, email: string): Promise<{ ok: true; exists: boolean } | { ok: false }> {
-  const { data, error } = await svc.from("users").select("id").eq("email", email).limit(1)
+/** Whether an email already belongs to a person on this platform (users.email, stored lower-case), and that person's tenant. Errors are read. */
+async function existingPersonForEmail(svc: any, email: string): Promise<{ ok: true; exists: boolean; brokerageId: string | null } | { ok: false }> {
+  const { data, error } = await svc.from("users").select("id, brokerage_id").eq("email", email).limit(1)
   if (error) return { ok: false }
-  return { ok: true, exists: Array.isArray(data) && data.length > 0 }
+  const row = Array.isArray(data) ? (data[0] as { brokerage_id?: unknown } | undefined) : undefined
+  return { ok: true, exists: !!row, brokerageId: typeof row?.brokerage_id === "string" ? row.brokerage_id : null }
 }
 
 /** The admitted clickwrap: the verified document state, the person's submission, and the evidence the receipt row carries. */
 async function admitSignupClickwrap(svc: any, legal: SignupLegalSubmission): Promise<
-  | { ok: true; agreement: typeof import("@/lib/legal/subscription-agreement"); state: Extract<import("@/lib/legal/subscription-agreement").LegalDocumentState, { ok: true }>; submission: import("@/lib/legal/subscription-agreement").ClickwrapSubmission; allBinding: boolean; evidence: Record<string, unknown> }
+  | { ok: true; agreement: typeof import("@/lib/legal/subscription-agreement"); state: Extract<import("@/lib/legal/subscription-agreement").LegalDocumentState, { ok: true }>; submission: import("@/lib/legal/subscription-agreement").ClickwrapSubmission; allBinding: boolean; evidence: Record<string, unknown>; documents: import("@/lib/legal/subscription-agreement").LegalDocumentStatus[] }
   | { ok: false; error: string }
 > {
   const agreement = await import("@/lib/legal/subscription-agreement")
@@ -131,6 +253,8 @@ async function admitSignupClickwrap(svc: any, legal: SignupLegalSubmission): Pro
   const rows = agreement.legalReceiptRows(state, submission, { email: "", ip_address: null, user_agent: null })
   return {
     ok: true, agreement, state, submission, allBinding: plan.allBinding,
+    // The documents this acceptance writes a receipt for (one per document the boxes covered) — what the DG-04 event names.
+    documents: state.documents.filter((d) => rows.some((r) => r.tos_version === agreement.legalReceiptVersionKey(d))),
     evidence: {
       via: agreement.PERSON_CLICKWRAP_SUBMISSION, binding_required: state.bindingRequired, all_binding: plan.allBinding,
       acknowledgments: Object.fromEntries(agreement.SIGNUP_ACKNOWLEDGMENT_GROUPS.map((g) => [g, legal.acknowledgments?.[g] === true])),
@@ -160,21 +284,11 @@ async function servedTermsHash(svc: any, claimed: string | null): Promise<{ ok: 
   return { ok: true, version: current, sha256: createHash("sha256").update(text, "utf8").digest("hex") }
 }
 
-/** The acceptance upsert WITH the hash; before m1066 is applied the column is absent and PostgREST refuses the WHOLE write
- *  (PGRST204 / 42703, CLAUDE.md §3) — then the same row is written without it, so an acceptance is never lost. */
-async function upsertTosAcceptance(svc: any, row: Record<string, unknown>, sha256: string, mode: "insert_if_absent" | "own_session" = "own_session"): Promise<{ data: unknown; error: { message: string } | null; hashStored: boolean }> {
-  // R2C-01 (wave 159, 159F4): a PUBLIC acceptance is insert-if-absent — an existing receipt (its time, network address, browser
-  // and fingerprint) is evidence and is never overwritten by whoever submits that email next. Only the person's own signed-in
-  // acceptance (acceptCurrentTosAsCurrentUserAction) refreshes their own row.
-  // The conflict target is written AT each upsert (after its .from), not hoisted above it: the upsert-conflict-target guard reads
-  // the table from the nearest preceding .from literal, and a hoisted literal sat under the platform_settings read instead.
-  const ignoreDuplicates = mode === "insert_if_absent"
-  const first = await svc.from("platform_tos_acceptances").upsert({ ...row, content_sha256: sha256 }, { onConflict: "email,tos_version", ignoreDuplicates }).select("id")
-  const absent = first.error && (first.error.code === "PGRST204" || first.error.code === "42703") && /content_sha256/.test(first.error.message ?? "")
-  if (!absent) return { data: first.data, error: first.error, hashStored: !first.error }
-  const again = await svc.from("platform_tos_acceptances").upsert(row, { onConflict: "email,tos_version", ignoreDuplicates }).select("id")
-  return { data: again.data, error: again.error, hashStored: false }
-}
+// TOMBSTONE (wave 159 round Y, lane Y9 — DG-04): upsertTosAcceptance wrote the receipt with an upsert on (email, tos_version) —
+// insert-if-absent for the public door, and an OVERWRITE of the person's own earlier receipt (its time, network address, browser
+// and fingerprint) from the signed-in banner. Its survivor is appendReceipts above in this file: insert only, the PGRST204 / 42703
+// fingerprint fallback kept, an earlier receipt never rewritten. The live unique index it relied on is dropped by owner SQL packet
+// supabase/migrations/m1408-legal-acceptance-receipts-are-append-only.sql.
 
 /**
  * READER — the re-prompt gate. Renders as `<TosReacceptanceBanner>` on every
@@ -203,7 +317,7 @@ export async function checkCurrentUserTosStatusAction(): Promise<
   const svc = createServiceClient()
   const served = await servedTermsHash(svc, null)
   if (!served.ok) return { ok: true, needsAcceptance: true, currentVersion: "", fingerprint: "unreadable" }
-  const row = await readTosAcceptance(svc, user.email.trim().toLowerCase(), served.version)
+  const row = await readTosAcceptance(svc, user.email.trim().toLowerCase(), served.version, served.sha256)
   const fingerprint = tosFingerprint(row, served.sha256)
   // WAVE 159 (lane 159L resumed) — THE DOCUMENT RE-PROMPT. The person's own documents (terms and its policies, the privacy and
   // cookie notices) whose current version label and fingerprint they hold no receipt for are asked again — in production only
@@ -235,20 +349,25 @@ function tosFingerprint(row: TosRowRead, servedSha256: string): TosFingerprint {
   return row.sha256 === servedSha256 ? "match" : "different_text"
 }
 
-/** The acceptance row for (email, version). Before m1066 the hash column is absent (PGRST204 / 42703 refuses the whole read):
- *  the row is re-read without it and reported unfingerprinted. Any other refusal is "unreadable" (fail closed: ask again). */
-async function readTosAcceptance(svc: any, email: string, version: string): Promise<TosRowRead> {
-  const first = await svc.from("platform_tos_acceptances").select("id, content_sha256").eq("email", email).eq("tos_version", version).maybeSingle()
-  let data = first.data, error = first.error
+/** The person's acceptances of (email, version) — DG-04 keeps EVERY receipt, so there can be several: the bare version, its text
+ *  key (termsFingerprintKey) and, once m1408 drops the unique index, repeats. One whose fingerprint is the served one is a match;
+ *  only unfingerprinted rows (written before m1066) read "not_fingerprinted"; otherwise the different text is reported. Before
+ *  m1066 the hash column is absent (PGRST204 / 42703 refuses the whole read): the rows are re-read without it. Any other refusal is
+ *  "unreadable" (fail closed: ask again). */
+async function readTosAcceptance(svc: any, email: string, version: string, servedSha256: string): Promise<TosRowRead> {
+  const keys = [version, termsFingerprintKey(version, servedSha256)]
+  const first = await svc.from("platform_tos_acceptances").select("id, content_sha256").eq("email", email).in("tos_version", keys).limit(100)
+  let data = first.data as Array<{ content_sha256?: unknown }> | null, error = first.error
   if (error && (error.code === "PGRST204" || error.code === "42703") && /content_sha256/.test(error.message ?? "")) {
-    const again = await svc.from("platform_tos_acceptances").select("id").eq("email", email).eq("tos_version", version).maybeSingle()
-    data = again.data ? { ...again.data, content_sha256: null } : again.data
+    const again = await svc.from("platform_tos_acceptances").select("id").eq("email", email).in("tos_version", keys).limit(100)
+    data = again.data ? (again.data as Array<Record<string, unknown>>).map((r) => ({ ...r, content_sha256: null })) : again.data
     error = again.error
   }
   if (error) return { state: "unreadable" }
-  if (!data) return { state: "none" }
-  const h = (data as { content_sha256?: unknown }).content_sha256
-  return { state: "row", sha256: typeof h === "string" ? h : null }
+  const hashes = (data ?? []).map((r) => (typeof r.content_sha256 === "string" ? r.content_sha256 : null))
+  if (!hashes.length) return { state: "none" }
+  if (hashes.includes(servedSha256)) return { state: "row", sha256: servedSha256 }
+  return { state: "row", sha256: hashes.find((h): h is string => h !== null) ?? null }
 }
 
 /** Accept the CURRENT terms version as the signed-in user (session email — §4). */
@@ -256,37 +375,53 @@ export async function acceptCurrentTosAsCurrentUserAction(): Promise<{ ok: boole
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user?.email) return { ok: false, error: "Not authenticated" }
-  const sessionEmail = user.email
-  const run = async (user = { email: sessionEmail }): Promise<{ ok: boolean; error?: string }> => {
-
-  const svc = createServiceClient()
-  // WAVE 156 (lane 156O): the current version and the sha256 of its served text, server-side; a refused settings read refuses.
-  const served = await servedTermsHash(svc, null)
-  if (!served.ok) return { ok: false, error: served.error }
-
-  const hdrs = await headers()
-  const { error } = await upsertTosAcceptance(svc, {
-    email: user.email.trim().toLowerCase(),
-    tos_version: served.version,
-    ip_address: hdrs.get("x-forwarded-for") ?? hdrs.get("x-real-ip"),
-    user_agent: hdrs.get("user-agent"),
-  }, served.sha256)
-  if (error) return { ok: false, error: error.message }
-  // WAVE 159 (lane 159L resumed): the person's own click on the banner also acknowledges every document version it listed — one
-  // receipt per document, insert-if-absent, the fingerprint computed here. Unverifiable documents refuse (nothing pretends to pass).
-  const pending = await pendingPersonalDocuments(svc, user.email)
-  if (!pending.ok) return { ok: false, error: "The current legal documents could not be verified — your acknowledgment was not recorded. Please try again." }
-  if (pending.documents.length) {
-    const { legalReceiptVersionKey } = await import("@/lib/legal/subscription-agreement")
-    const rows = pending.documents.map((d) => ({ email: user.email.trim().toLowerCase(), tos_version: legalReceiptVersionKey(d), content_sha256: d.sha256, ip_address: hdrs.get("x-forwarded-for") ?? hdrs.get("x-real-ip"), user_agent: hdrs.get("user-agent") }))
-    const { error: docErr } = await svc.from("platform_tos_acceptances").upsert(rows, { onConflict: "email,tos_version", ignoreDuplicates: true })
-    if (docErr) return { ok: false, error: "Your acknowledgment of the updated documents could not be recorded — please try again." }
-  }
-  return { ok: true }
-  }
-  // The receipt names the tenant of the SESSION user; platform staff (no brokerage) have no valid ledger row and accept unrecorded.
+  const sessionEmail = user.email.trim().toLowerCase()
+  // The receipt names the tenant of the SESSION user; platform staff (no brokerage) have no valid ledger row — their acceptance
+  // event is still written to the platform evidence row (below), with no tenant.
   const { data: tosUser } = await supabase.from("users").select("brokerage_id").eq("id", user.id).maybeSingle()
-  if (!tosUser?.brokerage_id) return run()
+  const tenantId = typeof tosUser?.brokerage_id === "string" ? tosUser.brokerage_id : null
+  const run = async (): Promise<{ ok: boolean; error?: string }> => {
+    const svc = createServiceClient()
+    // WAVE 156 (lane 156O): the current version and the sha256 of its served text, server-side; a refused settings read refuses.
+    const served = await servedTermsHash(svc, null)
+    if (!served.ok) return { ok: false, error: served.error }
+    // WAVE 159 (lane 159L resumed): the person's own click on the banner also acknowledges every document version it listed — one
+    // receipt per document, the fingerprint computed here. Unverifiable documents refuse (nothing pretends to pass).
+    const pending = await pendingPersonalDocuments(svc, sessionEmail)
+    if (!pending.ok) return { ok: false, error: "The current legal documents could not be verified — your acknowledgment was not recorded. Please try again." }
+    // DG-04 (wave 159 round Y, Y9): a text that changed under a published version blocks the acceptance before anything is written.
+    const observed = await observedLegalVersionConflict(svc, pending.documents)
+    if (!observed.ok) return { ok: false, error: "The earlier acceptances of these documents could not be checked — your acknowledgment was not recorded. Please try again." }
+    if (observed.conflict) return { ok: false, error: observed.message }
+    const { legalReceiptVersionKey } = await import("@/lib/legal/subscription-agreement")
+    const hdrs = await headers()
+    const ip_address = hdrs.get("x-forwarded-for") ?? hdrs.get("x-real-ip")
+    const user_agent = hdrs.get("user-agent")
+    // DG-04: APPEND — a new receipt beside the earlier ones; the person's earlier receipt is never refreshed or rewritten.
+    const terms = await appendReceipts(svc, [{ email: sessionEmail, tos_version: served.version, content_sha256: served.sha256, ip_address, user_agent }])
+    if (terms.error) return { ok: false, error: terms.error.message }
+    const documents = pending.documents.length
+      ? await appendReceipts(svc, pending.documents.map((d) => ({ email: sessionEmail, tos_version: legalReceiptVersionKey(d), content_sha256: d.sha256, ip_address, user_agent })))
+      : null
+    if (documents?.error) return { ok: false, error: "Your acknowledgment of the updated documents could not be recorded — please try again." }
+    const { recordPlatformEvidence } = await import("@/lib/platform/staff-action-gate")
+    const recorded = await recordPlatformEvidence({
+      actorUserId: user.id, actorEmail: "session:platform-tos-reacceptance", action: "platform_tos.accepted", targetType: "platform_tos_acceptance",
+      targetId: terms.stored[0]?.id ?? null,
+      details: {
+        tos_version: served.version, content_sha256: served.sha256, hash_on_row: terms.hashStored,
+        acceptance_event: acceptanceEvent({
+          tenantId, actorUserId: user.id, source: "reacceptance_banner", version: served.version, sha256: served.sha256,
+          clickEvidence: { via: "the signed-in person's own click on the banner's accept button" },
+          documents: pending.documents.map((d) => ({ key: d.key, title: d.title, versionLabel: d.versionLabel, documentId: d.documentId, sha256: d.sha256 })),
+          receipts: [terms, ...(documents ? [documents] : [])],
+        }),
+      },
+    })
+    if (recorded && (recorded as { ok?: boolean }).ok === false) return { ok: false, error: "Your acceptance was recorded, but its evidence could not be written — please try again." }
+    return { ok: true }
+  }
+  if (!tenantId) return run()
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const lr = await ledgerSessionAction({ brokerageId: tosUser.brokerage_id as string, action: "platform.tos_acceptance.accept", actor: { type: "user", userId: user.id }, subject: { type: "user", id: user.id }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED" }, run)
   return "ok" in lr ? lr : { ok: false, error: lr.error ?? "This acceptance was not recorded — please try again" }
@@ -376,10 +511,11 @@ export async function listTosAcceptancesAction(limit = 200, view: "platform" | "
     const fingerprint: TosFingerprint | "earlier_version" = receipt
       ? (!docState?.ok ? "unreadable" : !doc || doc.versionLabel !== receipt.versionLabel ? "earlier_version" : tosFingerprint({ state: "row", sha256: content_sha256 }, doc.sha256))
       : !served.ok ? "unreadable"
-      : r.tos_version !== served.version ? (content_sha256 ? "earlier_version" : "not_fingerprinted")
+      : termsVersionOfKey(String(r.tos_version ?? "")) !== served.version ? (content_sha256 ? "earlier_version" : "not_fingerprinted")
       : tosFingerprint({ state: "row", sha256: content_sha256 }, served.sha256)
     const document = receipt ? `${doc?.title ?? "An earlier legal document"} (version ${receipt.versionLabel})` : null
-    return { id: r.id, email: r.email, tos_version: r.tos_version, document, ip_address: r.ip_address ?? null, user_agent: r.user_agent ?? null, accepted_at: r.accepted_at, content_sha256, fingerprint }
+    // DG-04: an older terms receipt keyed by its text ("2026-07-01#…") is shown under its bare version, classified like the others.
+    return { id: r.id, email: r.email, tos_version: receipt ? r.tos_version : termsVersionOfKey(String(r.tos_version ?? "")), document, ip_address: r.ip_address ?? null, user_agent: r.user_agent ?? null, accepted_at: r.accepted_at, content_sha256, fingerprint }
   })
   if (staff) {
     // The platform-wide read is evidenced BEFORE it is shown: who read it, which list, how many rows. No row is copied into the

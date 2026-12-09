@@ -21,6 +21,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Analytics } from "@vercel/analytics/next"
 import {
   CONSENT_COMPONENT_CHANNELS,
+  CONSENT_COUNSEL_REVIEW_LABEL,
+  CONSENT_TERMS_HREF,
   CONSENT_WORDING_HELD_LABEL,
   DEFAULT_OFFERED_CHANNELS,
   EMPTY_CONSENT_VALUE,
@@ -45,6 +47,8 @@ import {
   type ConsentComponentSubmission,
   type ConsentComponentValue,
   type ConsentDoorKey,
+  type ConsentTickBox,
+  type ConsentTickEvent,
   type SiteTrackingChoices,
 } from "@/lib/kernel/compliance/consent-component"
 
@@ -70,19 +74,85 @@ export interface ConsentBoxesProps {
   compact?: boolean
   /** WAVE 159 (159I): the notice this form links — the consumer notice unless the door names another (the recruiting page). */
   noticeHref?: string
+  /** WAVE 159 ROUND Y (Y9): told of every box the PERSON changes — the unchecked → checked evidence (useConsentBoxes keeps it). */
+  onTick?: (t: ConsentTickEvent) => void
 }
 
-export function ConsentBoxes({ door, brandName, value, onChange, offered = DEFAULT_OFFERED_CHANNELS, idPrefix = "consent", className, compact, noticeHref = PRIVACY_NOTICE_HREF }: ConsentBoxesProps) {
+/** One optional box of the c15:2026-12-09 structure: a native checkbox inside its label (the whole label is the target). */
+function ConsentCheck({ id, box, title, text, checked, onToggle }: { id: string; box: ConsentTickBox; title: string; text: string; checked: boolean; onToggle: (next: boolean, via: ConsentTickEvent["via"]) => void }) {
+  return (
+    <label htmlFor={id} className="flex min-h-6 cursor-pointer items-start gap-2.5 rounded-md p-1.5 hover:bg-muted/50" data-consent-box={box}>
+      <input
+        id={id}
+        type="checkbox"
+        className="mt-0.5 h-5 w-5 shrink-0 accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+        checked={checked}
+        onChange={(e) => onToggle(e.target.checked, (e.nativeEvent as MouseEvent).detail > 0 ? "pointer" : "keyboard")}
+      />
+      <span><span className="font-semibold text-foreground">{title}</span> {text}</span>
+    </label>
+  )
+}
+
+export function ConsentBoxes({ door, brandName, value, onChange, offered = DEFAULT_OFFERED_CHANNELS, idPrefix = "consent", className, compact, noticeHref = PRIVACY_NOTICE_HREF, onTick }: ConsentBoxesProps) {
   const wording = useMemo(() => consentComponentWording({ door, brandName }), [door, brandName])
   const phoneNote = useMemo(() => renderSiteWording("phone_field_note", { brandName }), [brandName])
   // WAVE 159 RESUME (159E1, G159-14 item 4): the form names who is responsible for what it collects — the brokerage as controller
   // and the platform as its processor (or the platform alone on its own forms).
   const controller = useMemo(() => renderSiteWording(controllerStatementKey(brandName), { brandName }), [brandName])
-  const text = compact ? "text-[11px]" : "text-xs"
+  // Wave 159 round Y (Y9): the two boxes are legal text a person must be able to read — never below 12px, even in a widget.
+  const text = wording.boxA !== null ? (compact ? "text-xs leading-relaxed" : "text-sm leading-relaxed") : compact ? "text-[11px]" : "text-xs"
   const channels = CONSENT_COMPONENT_CHANNELS.filter((c) => offered.includes(c))
   // C15 c15:2026-12-07 (owner ruling G159-14): the words are drafts pending counsel, so they carry the held label; the structure
   // (a notice, then separate unchecked optional boxes) is live.
   const wordsHeld = consentWordingEntry("c15_form_consent")?.status !== "live_predates_store"
+  const tick = (box: ConsentTickBox, next: boolean, via: ConsentTickEvent["via"]) =>
+    onTick?.({ box, from: next ? "unchecked" : "checked", to: next ? "checked" : "unchecked", client_at_ms: Date.now(), via })
+  if (wording.boxA !== null) {
+    // WAVE 159 ROUND Y (Y9, addendum §4): THE TWO BOXES — Box A (service messages) and Box B (marketing calls and texts), each
+    // unchecked and optional, then the separate marketing-email choice; one named sender; the legal links beside them; the
+    // product-draft words labelled COUNSEL REVIEW REQUIRED. Box B is ONE box: its text and call rows tick together.
+    const phoneBox = offered.includes("sms") || offered.includes("voice")
+    const boxB = value.marketing.sms === true && value.marketing.voice === true
+    return (
+      <div className={`space-y-2 ${text} text-muted-foreground ${className ?? ""}`} data-consent-component={wording.version} data-consent-sender={wording.brandName}>
+        <p className="text-foreground" data-consent-service-notice={wording.version}>{wording.serviceDelivery}</p>
+        <fieldset className="space-y-1 rounded-md border border-border p-2" data-consent-two-box={wording.version}>
+          <legend className="px-1 font-medium text-foreground">{wording.marketingLead}</legend>
+          <ConsentCheck id={`${idPrefix}-box-a`} box="box_a" title="Service and appointment messages." text={wording.boxA}
+            checked={value.serviceUpdates === true}
+            onToggle={(next, via) => { tick("box_a", next, via); onChange({ ...value, serviceUpdates: next }) }} />
+          {phoneBox && (
+            <ConsentCheck id={`${idPrefix}-box-b`} box="box_b" title="Marketing calls and texts." text={wording.marketing.sms}
+              checked={boxB}
+              onToggle={(next, via) => { tick("box_b", next, via); onChange({ ...value, marketing: { ...value.marketing, sms: next && offered.includes("sms"), voice: next && offered.includes("voice") } }) }} />
+          )}
+          {offered.includes("email") && (
+            <ConsentCheck id={`${idPrefix}-marketing-email`} box="marketing_email" title="Marketing email." text={wording.marketing.email.replace(/^Marketing email: /, "")}
+              checked={value.marketing.email === true}
+              onToggle={(next, via) => { tick("marketing_email", next, via); onChange({ ...value, marketing: { ...value.marketing, email: next } }) }} />
+          )}
+          {offered.includes("direct_mail") && (
+            <ConsentCheck id={`${idPrefix}-direct-mail`} box="direct_mail" title="Mail." text={wording.marketing.direct_mail.replace(/^By mail: /, "")}
+              checked={value.marketing.direct_mail === true}
+              onToggle={(next, via) => { tick("direct_mail", next, via); onChange({ ...value, marketing: { ...value.marketing, direct_mail: next } }) }} />
+          )}
+        </fieldset>
+        <p>{wording.footer}</p>
+        {phoneNote && (
+          <p id={`${idPrefix}-phone-note`} data-consent-wording={phoneNote.key} data-consent-version={phoneNote.version}>{phoneNote.text}</p>
+        )}
+        {controller && <p data-consent-wording={controller.key} data-consent-version={controller.version}>{controller.text}</p>}
+        <p className="flex flex-wrap gap-x-4 gap-y-1">
+          <a href={noticeHref} className="underline underline-offset-2 hover:text-foreground" data-privacy-notice-link={door}>Privacy Notice and requests</a>
+          <a href={CONSENT_TERMS_HREF} className="underline underline-offset-2 hover:text-foreground" data-terms-link={door}>Terms</a>
+        </p>
+        <p className="font-medium text-foreground" data-consent-counsel-review={wording.version}>
+          {CONSENT_COUNSEL_REVIEW_LABEL}{wordsHeld ? ` — ${CONSENT_WORDING_HELD_LABEL}` : ""}
+        </p>
+      </div>
+    )
+  }
   return (
     <div className={`space-y-2 ${text} text-muted-foreground ${className ?? ""}`} data-consent-component={wording.version}>
       {wording.serviceIsNotice ? (
@@ -163,12 +233,15 @@ export function useConsentBoxes(door: ConsentDoorKey, brandName: string, offered
   setValue: (v: ConsentComponentValue) => void
   serviceGiven: boolean
   submission: ConsentComponentSubmission
-  boxProps: Pick<ConsentBoxesProps, "door" | "brandName" | "value" | "onChange" | "offered">
+  boxProps: Pick<ConsentBoxesProps, "door" | "brandName" | "value" | "onChange" | "offered" | "onTick">
 } {
   const [value, setValue] = useState<ConsentComponentValue>(EMPTY_CONSENT_VALUE)
-  const submission = useMemo(() => consentSubmissionFor(value, { door, brandName, offered }), [value, door, brandName, offered])
+  // Wave 159 round Y (Y9): every box change the person makes, in order — the unchecked → checked evidence the server stores.
+  const [ticks, setTicks] = useState<ConsentTickEvent[]>([])
+  const onTick = useCallback((t: ConsentTickEvent) => setTicks((prev) => [...prev, t].slice(-40)), [])
+  const submission = useMemo(() => consentSubmissionFor(value, { door, brandName, offered, ticks }), [value, door, brandName, offered, ticks])
   // c15:2026-12-07: the service line is a notice, so there is no box to wait for — the submission records the request itself.
-  return { value, setValue, serviceGiven: submission.service_delivery, submission, boxProps: { door, brandName, value, onChange: setValue, offered } }
+  return { value, setValue, serviceGiven: submission.service_delivery, submission, boxProps: { door, brandName, value, onChange: setValue, offered, onTick } }
 }
 
 /** The wording-store key of the line every chat widget shows when it opens (wave 159, 159E1). */
@@ -318,7 +391,10 @@ export function SiteConsentBanner() {
     () => SITE_NOTICE_CATEGORIES.map((c) => ({ ...c, text: renderSiteWording(c.wording, { brandName: SITE_BRAND }) })),
     [],
   )
-  const held = [ack, gpcNote, retention, controller, ...categories.map((c) => c.text)].some((w) => w?.held)
+  // WAVE 159 ROUND Y (Y9, addendum §4): where a choice reaches — this browser and this site; a widget inside another business's site
+  // counts only a choice made here (siteAnalyticsMayLoad); a cookie, a QR scan or an anonymous visit is never an identity.
+  const embedScope = useMemo(() => renderSiteWording("cookie_embed_scope", { brandName: SITE_BRAND.toLowerCase() }), [])
+  const held = [ack, gpcNote, retention, controller, embedScope, ...categories.map((c) => c.text)].some((w) => w?.held)
 
   return (
     <>
@@ -361,6 +437,7 @@ export function SiteConsentBanner() {
                 ),
               )}
               {retention && <p className="text-muted-foreground">{retention.text}</p>}
+              {embedScope && <p className="text-muted-foreground" data-consent-wording={embedScope.key}>{embedScope.text}</p>}
             </div>
           )}
           <div className="mt-3 flex flex-wrap gap-2">
