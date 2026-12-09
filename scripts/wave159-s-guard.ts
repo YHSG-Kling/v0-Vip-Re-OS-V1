@@ -82,7 +82,7 @@ const BA = id("a", 1), BB = id("b", 1), BC = id("c", 1)
 const UA = id("1", 1), UA2 = id("1", 2), UADMIN = id("1", 3), UB = id("2", 1), UC = id("3", 1)
 const LA = id("4", 1), LB = id("4", 2), LC = id("4", 3)
 const PHOTO1 = id("5", 1), PHOTO2 = id("5", 2), NORIGHTS = id("5", 3), OTHERTENANT = id("5", 4), LOWRES = id("5", 5), PHOTOB = id("5", 6), PHOTOC = id("5", 7), PHOTOA_PDF = id("5", 8)
-const QRA = id("6", 1), QRB = id("6", 2)
+const QRA = id("6", 1), QRB = id("6", 2), QRC = id("6", 3)
 const STORE = "https://store.fixture.test"
 const BRANDS: Record<string, any> = {
   [BA]: { brokerageName: "Harborline Realty Partners LLC", displayName: "Harborline Home Group", agentName: "Morgan Avery", phone: "(555) 010-2244", website: "harborline.example", tagline: "Coastal homes, plainly told", licenseLine: "License # SA-0099887 (FL)", brokerageLicenseLine: "Brokerage License # BK-1122334 (FL)", primary: "#0b3d5c", secondary: "#c2a060", accent: "#2f8f83", logoUrl: `${STORE}/a/logo.png`, fairHousing: "Equal Housing Opportunity.", fontFamily: null },
@@ -119,7 +119,7 @@ async function world() {
       { id: LC, brokerage_id: BC, address: "7 Lantern Court", city: "Bayside", state: "CA", list_price: 1185000, bedrooms: 3, bathrooms: 2.5, sqft: 1960, deleted_at: null },
     ],
     listing_media: [], qr_codes: [
-      { id: QRA, slug: "hbr-flyer", brokerage_id: BA, is_active: true }, { id: QRB, slug: "cds-flyer", brokerage_id: BB, is_active: true },
+      { id: QRA, slug: "hbr-flyer", brokerage_id: BA, is_active: true }, { id: QRB, slug: "cds-flyer", brokerage_id: BB, is_active: true }, { id: QRC, slug: "lbp-box", brokerage_id: BC, is_active: true },
     ],
   }, { uuidIds: true })
   const stored: Array<{ path: string; bytes: Uint8Array; contentType: string }> = []
@@ -130,7 +130,7 @@ async function world() {
     brand: async (actor: any, owner: string) => ({ ...BRANDS[BRAND_OF_USER[owner] ?? actor.brokerageId], ...(brandOverride[owner] ?? {}) }),
     fetchImage: async (u: string) => files[u] ?? null,
     host: async (_s: unknown, path: string, bytes: Uint8Array, contentType: string) => { stored.push({ path, bytes, contentType }); return `docref://documents/${path}` },
-    mintQr: async (args: any) => (args.brokerageId === BA ? { status: "placed", qrCodeId: QRA, slug: "hbr-flyer", scanUrl: "https://app.example.test/qr/hbr-flyer" } : { status: "placed", qrCodeId: QRB, slug: "cds-flyer", scanUrl: "https://app.example.test/qr/cds-flyer" }),
+    mintQr: async (args: any) => (args.brokerageId === BA ? { status: "placed", qrCodeId: QRA, slug: "hbr-flyer", scanUrl: "https://app.example.test/qr/hbr-flyer" } : args.brokerageId === BC ? { status: "placed", qrCodeId: QRC, slug: "lbp-box", scanUrl: "https://app.example.test/qr/lbp-box" } : { status: "placed", qrCodeId: QRB, slug: "cds-flyer", scanUrl: "https://app.example.test/qr/cds-flyer" }),
     listingScope: async (_svc: unknown, actor: any) => ({ ok: true, apply: (q: any) => q.eq("brokerage_id", actor.brokerageId) }),
     oversees: async (_svc: unknown, actor: any) => (actor.userType === "broker" || actor.userType === "broker_admin" ? { ok: true } : { ok: false, error: "You can't edit another agent's design." }),
     ...over,
@@ -164,10 +164,13 @@ async function sectionTemplates() {
   check(`exactly one template per artifact type (${types.length} types, ${D.DESIGN_TEMPLATES.length} templates)`, types.length >= 23 && D.DESIGN_TEMPLATES.length === types.length && types.every((t) => byType.get(t) === 1), Object.fromEntries(byType))
   const boxKit = ["pre_listing_presentation", "seller_discovery", "vip_pre_listing_experience_lid", "home_description_brochure", "prep_your_home_brochure", "just_listed_postcard", "just_listed_sign"]
   check("the seven seller box-kit pieces (OC-30, lane 159D's piece keys) each have a template", boxKit.every((k) => byType.get(k) === 1) && boxKit.every((k) => (D.BOX_KIT_DESIGN_TYPES as string[]).includes(k)))
-  check("every template is tagged origin: first-party with its author lane (159S)", D.DESIGN_TEMPLATES.every((t: any) => t.origin === "first-party" && t.author === "lane 159S"))
+  // Rule, not waypoint (wave 159 round Y, lane Y2 added and rewrote templates): every first-party template names the wave-159 lane
+  // that wrote it, and the original 159S gallery keeps its author on every template Y2 did not rewrite.
+  const Y2_IDS = new Set(["fp-box-pre-listing-presentation", "fp-box-seller-discovery", "fp-box-home-description", "fp-box-welcome-note", "fp-agent-team-brochure", "fp-property-showcase", "fp-seller-guide", "fp-buyer-guide", "fp-buyer-consultation-worksheet", "fp-newsletter-market-letter"])
+  check("every template is tagged origin: first-party with its author lane (159S, or 159Y2 for the round-Y templates)", D.DESIGN_TEMPLATES.every((t: any) => t.origin === "first-party" && /^lane 159[A-Z0-9]+$/.test(t.author) && t.build().template?.author === t.author && (Y2_IDS.has(t.id) || t.author === "lane 159S")))
   const bad: string[] = []
   for (const b of [BA, BB, BC]) for (const t of D.DESIGN_TEMPLATES) { const v = D.validateDesignStructure(t.build(), BRANDS[b]); if (!v.ok) bad.push(`${t.id}@${BRANDS[b].displayName}: ${v.errors[0]}`) }
-  check("every template passes the save-time structure rules under all three fixture brands (69 checks)", bad.length === 0, bad.slice(0, 5))
+  check(`every template passes the save-time structure rules under all three fixture brands (${3 * D.DESIGN_TEMPLATES.length} checks)`, bad.length === 0, bad.slice(0, 5))
   const docs = D.DESIGN_TEMPLATES.map((t: any) => t.build())
   check("no template carries a photo, a URL or a pasted logo — every image slot is empty until the tenant fills it from its own media", docs.every((d: any) => d.pages.every((p: any) => p.layers.every((l: any) => l.kind !== "image" || (l.role === "photo" ? l.src === null && l.assetRef === null : l.src === "brand:logo" && l.assetRef === null)))))
   const pageSigs = new Set(docs.map((d: any) => JSON.stringify(d.pages[0].layers.map((l: any) => [l.kind, Math.round(l.x / 20), Math.round(l.y / 20)]))))
@@ -434,9 +437,17 @@ async function sectionBrands() {
     const c = await S.createDesign(A, { templateId: tpl }, w.deps())
     const r = c.ok ? await S.readDesign(A, c.id, w.deps()) : c
     if (!r.ok) { check(`${BRANDS[b].displayName}: the design opens`, false, r); continue }
+    const sellerPiece = tpl === "fp-box-lid"
     const d = JSON.parse(JSON.stringify(r.doc)); d.bindings.listingId = li
-    for (const p of d.pages) for (const l of p.layers) { if (l.kind === "image" && l.role === "photo") l.assetRef = { table: "marketing_assets", id: ph }; if (l.kind === "image" && l.role === "logo" && !BRANDS[b].logoUrl) l.hidden = true; if (l.kind === "qr") l.hidden = true }
-    const s = await S.saveDesign(A, { id: c.id, doc: d, baseRevision: r.revision }, w.deps())
+    for (const p of d.pages) for (const l of p.layers) { if (l.kind === "image" && l.role === "photo") l.assetRef = { table: "marketing_assets", id: ph }; if (l.kind === "image" && l.role === "logo" && !BRANDS[b].logoUrl) l.hidden = true; if (l.kind === "qr" && !sellerPiece) l.hidden = true }
+    let s = await S.saveDesign(A, { id: c.id, doc: d, baseRevision: r.revision }, w.deps())
+    // Round Y (G159-N01): a SELLER piece may not leave the studio without its code (the export door refuses a hidden or unplaced one),
+    // so the box lid has its code PLACED through the studio's one minter door instead of hidden; every other template hides it.
+    if (s.ok && sellerPiece) {
+      const ql = d.pages.flatMap((p: any) => p.layers).find((l: any) => l.kind === "qr")
+      const q = ql ? await S.placeDesignQr(A, { id: c.id, pageIndex: 0, layerId: ql.id, destinationUrl: "https://lumenbay.example/seller-plan" }, w.deps()) : { ok: false, error: "no QR layer" }
+      s = q.ok ? { ...s, revision: q.revision } : q
+    }
     const pdf = s.ok ? await S.exportDesign(A, { id: c.id, format: "pdf", expectRevision: s.revision }, w.deps()) : s
     const png = s.ok ? await S.exportDesign(A, { id: c.id, format: "png", expectRevision: s.revision }, w.deps()) : s
     const text = pdf.ok ? (await pdfPages(pdf.bytes)).join(" ") : ""
@@ -461,7 +472,7 @@ async function sectionBrands() {
   const own = c.ok ? await S.saveDesignAsTemplate(actor(UA, BA), { id: (await S.createDesign(actor(UA, BA), { templateId: "fp-flyer-feature" }, w.deps())).id, name: "Mine" }, w.deps()) : c
   check("an agent's template stays the agent's (visibility agent)", own.ok && own.shared === false && rowOf(w.db, own.templateId)?.visibility_scope === "agent", own)
   const studio = await S.loadDesignStudio(actor(UB, BB), w.deps())
-  check("the outsider's studio lists the 23 first-party templates and none of the other tenant's", studio.ok && studio.templates.length === 23 && studio.tenantTemplates.length === 0, studio.ok ? studio.tenantTemplates : studio)
+  check(`the outsider's studio lists every first-party template (${(await modules()).D.DESIGN_TEMPLATES.length}, at least the original 23) and none of the other tenant's`, studio.ok && studio.templates.length === (await modules()).D.DESIGN_TEMPLATES.length && studio.templates.length >= 23 && studio.tenantTemplates.length === 0, studio.ok ? studio.tenantTemplates : studio)
 }
 
 // ═══ §W WIRING — the doors, the one mount point, the catalog ═══════════════════════════════════════════════════════════════

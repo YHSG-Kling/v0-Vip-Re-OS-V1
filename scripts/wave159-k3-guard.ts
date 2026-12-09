@@ -19,8 +19,9 @@
  *       version never printed opens nothing; a chapter whose clip is not verified playable reads "being prepared".
  *   §C  the 159D handoff (2) — once the home is public, the Just Listed postcard / sign code opens the PUBLIC listing (the same code
  *       row, re-routed by the scan door); before that, or for any other piece, or another tenant's listing, it does not.
- *   §D  the 159D handoff (3) — approving the seventh box-kit piece through the ONE approval door (approveArtifact) re-enters the
- *       booking chain's order step: six approvals → no order; the seventh → ONE order naming the seven approved files and the
+ *   §D  the 159D handoff (3) — approving the LAST printed box-kit piece (the seven and, since wave 159 round Y, the inserts:
+ *       box-kit-pieces SELLER_BOX_KIT_PRINTED) through the ONE approval door (approveArtifact) re-enters the booking chain's order
+ *       step: every earlier approval → no order; the last → ONE order naming every approved file and the
  *       versioned packet; a second approval run → no second order; with no contracted provider (the production default) → no paid
  *       print, the agent told why. The provider is a COUNTED, SIMULATED fixture.
  *   §E  G159-18 — the portal answer door (lib/portal/question-answer-decision.ts, wave 155F, the survivor): a grounded question is
@@ -447,10 +448,14 @@ async function main() {
     /readBoxKitLiveDestination\(/.test(scan) && /targetUrl:\s*liveTarget\s*\?\?\s*qr\.target_url/.test(scan) && !/mintTrackedQr\(|resolveArtifactQrSlot\(/.test(scan))
 
   // ═══ §D — APPROVING THE SEVENTH PIECE RE-ENTERS THE ORDER STEP ═══════════════════════════════════════════════════════════
-  section("§D approve the seventh box-kit piece → the chain's order step (handoff 3), SIMULATED provider")
-  const PIECES: string[] = pp?.BOX_KIT_PIECES ? [...pp.BOX_KIT_PIECES] : []
+  section("§D approve the last printed box-kit piece → the chain's order step (handoff 3), SIMULATED provider")
+  // THE PRINTED SET, DERIVED (wave 159 round Y, lane Y2): the owner's seven plus the inserts the box now carries
+  // (box-kit-pieces SELLER_BOX_KIT_PRINTED), so "the LAST approval places the order" holds for whatever the box prints — never a
+  // count pinned to the day it had seven (CLAUDE.md §2). The print grant waits on every printed piece.
+  const PIECES: string[] = Array.isArray(bkp?.SELLER_BOX_KIT_PRINTED) ? [...bkp.SELLER_BOX_KIT_PRINTED] : pp?.BOX_KIT_PIECES ? [...pp.BOX_KIT_PIECES] : []
+  const N = PIECES.length
   const approve = fn(prod, "approveArtifact"), reenter = fn(prod, "reenterBoxKitOrder")
-  if (approve && reenter && PIECES.length === 7) {
+  if (approve && reenter && N >= 7 && PIECES.slice(0, 7).join(",") === [...(pp?.BOX_KIT_PIECES ?? [])].join(",")) {
     const kv = "0f1e2d3c4b5a6978"
     const sha = (i: number) => String(i).repeat(64).slice(0, 64)
     const docRow = (i: number, piece: string) => ({ id: u("6", i + 1), brokerage_id: B1, document_type: "seller_box_kit_piece", contact_id: C1, metadata: { artifact: {
@@ -480,20 +485,20 @@ async function main() {
     G.__K3.mem = memSupabase(seedKit(true), LEDGER_UNIQUE)
     const mk = G.__K3.mem as MemClient
     const notes = await runApprovals(mk, provider)
-    check("HANDOFF 3 NEGATIVE (red at base) — approvals one to six re-enter and HOLD: no order, the pending pieces named", orders.length <= 1 && notes.slice(0, 6).every((n) => /waiting for approval/.test(n)), notes.slice(0, 6))
-    check("HANDOFF 3 POSITIVE (red at base) — the SEVENTH approval re-enters the chain's order step: ONE order naming all seven approved files and the versioned packet (SIMULATED provider)",
-      orders.length === 1 && (orders[0].documents ?? []).length === 7 && orders[0].qrDestination === `${ORIGIN}/portal/listing-plan/${P1}?v=${kv}` && /order step ran/.test(notes[6] ?? ""), { orders: orders.length, note: notes[6], order: orders[0] && { q: orders[0].qrDestination, docs: (orders[0].documents ?? []).length } })
+    check(`HANDOFF 3 NEGATIVE (red at base) — approvals one to ${N - 1} re-enter and HOLD: no order, the pending pieces named`, orders.length <= 1 && notes.length === N && notes.slice(0, N - 1).every((n) => /waiting for approval/.test(n)), notes.slice(0, N - 1))
+    check(`HANDOFF 3 POSITIVE (red at base) — the LAST approval (${N} of ${N}: the seven and the inserts) re-enters the chain's order step: ONE order naming every approved file and the versioned packet (SIMULATED provider)`,
+      orders.length === 1 && (orders[0].documents ?? []).length === N && orders[0].qrDestination === `${ORIGIN}/portal/listing-plan/${P1}?v=${kv}` && /order step ran/.test(notes[N - 1] ?? ""), { orders: orders.length, note: notes[N - 1], order: orders[0] && { q: orders[0].qrDestination, docs: (orders[0].documents ?? []).length } })
     const again = await drive(() => reenter(mk, B1, mk.tables.generated_documents.find((d) => d.document_type === "seller_box_kit_piece")!.metadata.artifact, { now: NOW, provider }))
     check("HANDOFF 3 NEGATIVE — a second re-entry for the same appointment places NO second order (the chain's one-order-per-appointment ledger)", orders.length === 1, { orders: orders.length, again: again.r ?? again.threw })
     G.__K3.mem = memSupabase(seedKit(true), LEDGER_UNIQUE)
     const md = G.__K3.mem as MemClient
     const dormant = await runApprovals(md, undefined)
-    check("HANDOFF 3 NEGATIVE — with no contracted provider (the production default) all seven approved → no paid print; the agent is told the kit goes digital",
-      orders.length === 1 && /held/.test(dormant[6] ?? "") && (md.tables.notifications ?? []).some((n) => n.type === "prelisting_box_kit_digital" && n.user_id === U_AGENT), { note: dormant[6], n: (md.tables.notifications ?? []).map((n) => n.type) })
+    check("HANDOFF 3 NEGATIVE — with no contracted provider (the production default) every printed piece approved → no paid print; the agent is told the kit goes digital",
+      orders.length === 1 && /held/.test(dormant[N - 1] ?? "") && (md.tables.notifications ?? []).some((n) => n.type === "prelisting_box_kit_digital" && n.user_id === U_AGENT), { note: dormant[N - 1], n: (md.tables.notifications ?? []).map((n) => n.type) })
     G.__K3.mem = memSupabase(seedKit(false), LEDGER_UNIQUE)
     const mo = G.__K3.mem as MemClient
     const off = await runApprovals(mo, provider)
-    check("HANDOFF 3 NEGATIVE — the tenant has the box kit OFF: seven approvals still place no order", orders.length === 1 && !/order step ran$/.test(off[6] ?? "") && /held/.test(off[6] ?? ""), off[6])
+    check("HANDOFF 3 NEGATIVE — the tenant has the box kit OFF: every approval still places no order", orders.length === 1 && !/order step ran$/.test(off[N - 1] ?? "") && /held/.test(off[N - 1] ?? ""), off[N - 1])
   } else check("HANDOFF 3 (red at base) — the approval door re-enters the box-kit order step (reenterBoxKitOrder)", false, { approve: !!approve, reenter: !!reenter, pieces: PIECES.length })
   check("HANDOFF 3 WIRING (red at base) — approveArtifact hands a seller_box_kit_piece to the chain (reenterBoxKitAfterApproval → planBoxKitForChain with the APPROVED files, no re-render) (stripped source)",
     /seller_box_kit_piece[\s\S]{0,120}onBoxKitPieceApproved\s*\?\?\s*reenterBoxKitOrder/.test(code("lib/documents/artifact-producer.ts").replace(/"[^"]*"/g, (m) => m)) || (/onBoxKitPieceApproved \?\? reenterBoxKitOrder/.test(src("lib/documents/artifact-producer.ts")) && /approvedKit:\s*\{/.test(src("lib/workflow-orchestrator/chains/listing-appt-prep.ts")) && /if \(opts\?\.approvedKit\)/.test(src("lib/workflow-orchestrator/chains/listing-appt-prep.ts"))))

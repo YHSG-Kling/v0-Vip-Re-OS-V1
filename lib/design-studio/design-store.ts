@@ -40,7 +40,9 @@
 import {
   DESIGN_SCHEMA, DESIGN_SIZES, DESIGN_ARTIFACT_TYPES, DESIGN_TEMPLATES, ICON_PATHS, PRINT_PPI_REFUSE, PRINT_PPI_WARN, designTemplateById, validateDesignStructure,
   designWords, designDigest, resolveField, imageRect, effectivePpi, shapePath, imprintLines, ehoMarkPath, placeLines, layoutText, resolveColor, pageSvg, bleedExtend,
+  DESIGN_SOURCED_FIELDS, sellerQrProblems,
   type DesignDocument, type DesignBrand, type DesignListingFacts, type DesignImageRights, type ImageLayer, type DesignLayer, type DesignArtifactType,
+  type DesignBoundFacts, type DesignMarketFacts, type DesignFieldKey,
 } from "./design-document"
 
 type Db = { from: (t: string) => any; storage?: any }
@@ -62,6 +64,9 @@ export interface DesignDeps {
   listingScope?: (svc: Db, actor: DesignActor) => Promise<{ ok: true; apply: <Q>(q: Q) => Q } | { ok: false; error: string }>
   /** Oversight of another agent's work (default: assertOverseesAgentWork). */
   oversees?: (svc: Db, actor: DesignActor, ownerUserId: string) => Promise<{ ok: boolean; error?: string }>
+  /** THE market reading for one ZIP (default: lib/market-reports/market-twin.ts loadMarketTwin with NO provider read — the export
+   *  reads what the tenant already holds and never spends a metered call). */
+  marketTwin?: (svc: Db, a: { brokerageId: string; zip: string }) => Promise<{ zips: Array<Record<string, any>> } | null>
 }
 type Fail = { ok: false; error: string; errors?: string[]; conflict?: boolean }
 
@@ -128,6 +133,10 @@ async function defaultListingScope(svc: Db, actor: DesignActor) {
   const r = await resolveAgentWorkListScope(svc as never, { userId: actor.userId, brokerageId: actor.brokerageId, userType: actor.userType })
   if (!r.ok) return { ok: false as const, error: r.error }
   return { ok: true as const, apply: <Q,>(q: Q) => applyAgentWorkListScope(q, r.scope, { agent: "agent_id", record: "listing" }) }
+}
+async function defaultMarketTwin(svc: Db, a: { brokerageId: string; zip: string }) {
+  const { loadMarketTwin } = await import("@/lib/market-reports/market-twin")
+  return loadMarketTwin(svc, { brokerageId: a.brokerageId, zips: [a.zip], allowProviderRead: false }) as unknown as { zips: Array<Record<string, any>> }
 }
 async function defaultOversees(svc: Db, actor: DesignActor, ownerUserId: string) {
   const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
@@ -238,11 +247,47 @@ async function listDesignMedia(actor: DesignActor, deps: DesignDeps, brokerageNa
 async function listDesignListings(actor: DesignActor, deps: DesignDeps): Promise<{ ok: true; items: DesignListingFacts[] } | Fail> {
   const scope = await (deps.listingScope ?? defaultListingScope)(deps.client, actor)
   if (!scope.ok) return { ok: false, error: scope.error }
-  const r = await scope.apply(deps.client.from("listings").select("id, address, city, state, list_price, bedrooms, bathrooms, sqft").eq("brokerage_id", actor.brokerageId).is("deleted_at", null)).limit(200)
+  const r = await scope.apply(deps.client.from("listings").select("id, address, city, state, zip, list_price, bedrooms, bathrooms, sqft").eq("brokerage_id", actor.brokerageId).is("deleted_at", null)).limit(200)
   if (r.error) return { ok: false, error: `Your listings could not be read (${r.error.message}).` }
   return { ok: true, items: ((r.data ?? []) as Row[]).map(listingFacts) }
 }
-const listingFacts = (r: Row): DesignListingFacts => ({ id: String(r.id), address: r.address ?? null, city: r.city ?? null, state: r.state ?? null, price: r.list_price == null ? null : Number(r.list_price), beds: r.bedrooms == null ? null : Number(r.bedrooms), baths: r.bathrooms == null ? null : Number(r.bathrooms), sqft: r.sqft == null ? null : Number(r.sqft) })
+const listingFacts = (r: Row): DesignListingFacts => ({ id: String(r.id), address: r.address ?? null, city: r.city ?? null, state: r.state ?? null, price: r.list_price == null ? null : Number(r.list_price), beds: r.bedrooms == null ? null : Number(r.bedrooms), baths: r.bathrooms == null ? null : Number(r.bathrooms), sqft: r.sqft == null ? null : Number(r.sqft), zip: r.zip == null ? null : String(r.zip) })
+
+/** The newsletter issues a design may name (newsletter_campaigns — the issue and its send record): this tenant's, and only the
+ *  brokerage's own issues or the seat's own. The label is the record's: its name, and the month it sends when one is set. */
+interface DesignIssue { id: string; label: string; status: string | null; sendDate: string | null }
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+function issueOf(r: Row): DesignIssue | null {
+  const name = String(r.campaign_name ?? "").trim()
+  const d = typeof r.send_date === "string" && /^\d{4}-\d{2}-\d{2}/.test(r.send_date) ? r.send_date.slice(0, 10) : null
+  const month = d ? `${MONTHS[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}` : null
+  const label = [name, month].filter(Boolean).join(" · ")
+  return label ? { id: String(r.id), label, status: r.status ?? null, sendDate: d } : null
+}
+async function listDesignIssues(actor: DesignActor, deps: DesignDeps): Promise<{ ok: true; items: DesignIssue[] } | Fail> {
+  const r = await deps.client.from("newsletter_campaigns").select("id, brokerage_id, agent_id, campaign_name, send_date, status").eq("brokerage_id", actor.brokerageId).order("created_at", { ascending: false }).limit(100)
+  if (r.error) return { ok: false, error: `Your newsletter issues could not be read (${r.error.message}).` }
+  const items = ((r.data ?? []) as Row[]).filter((x) => x.agent_id == null || (actor.agentId != null && x.agent_id === actor.agentId)).map(issueOf).filter((x): x is DesignIssue => !!x)
+  return { ok: true, items }
+}
+
+/** PURE — the market twin's reading for one ZIP as the snapshot prints it: the twin's own figures (listing statistics), formatted,
+ *  with the reading's source and as-of date. No reading, or a reading with no date, is null — the snapshot then prints blanks. */
+function marketFactsFrom(zip: Row | null | undefined): DesignMarketFacts | null {
+  if (!zip || zip.via === "none" || typeof zip.asOf !== "string" || !zip.asOf) return null
+  const l = (zip.listing ?? {}) as Record<string, { value?: unknown } | null>
+  const n = (f: { value?: unknown } | null | undefined) => (f && Number.isFinite(Number(f.value)) && Number(f.value) > 0 ? Number(f.value) : null)
+  const figures: DesignMarketFacts["figures"] = {}
+  const count = (x: number | null) => (x == null ? undefined : Math.round(x).toLocaleString("en-US"))
+  figures.active_listings = count(n(l.activeListings))
+  figures.new_listings_30d = count(n(l.newListings30d))
+  const price = n(l.medianAskingPrice)
+  figures.median_asking_price = price == null ? undefined : `$${Math.round(price).toLocaleString("en-US")}`
+  const dom = n(l.avgDaysOnMarket)
+  figures.avg_days_on_market = dom == null ? undefined : `${Math.round(dom)} days`
+  const provider = zip.source?.provider === "rentcast" ? "RentCast listing statistics" : zip.source?.provider === "tenant_market_data" ? "RentCast listing statistics (your stored reading)" : null
+  return provider ? { zip: String(zip.zip), asOf: zip.asOf, source: provider, figures } : null
+}
 
 interface DesignSummary { id: string; title: string; artifactType: string; revision: number; updatedAt: string | null; approval: "draft" | "awaiting_approval" | "approved" | "rejected" | "reopened"; ownerIsMe: boolean }
 function approvalOf(row: Row, approvalReopened: (row: Row) => boolean): DesignSummary["approval"] {
@@ -373,13 +418,17 @@ export async function readDesign(actor: DesignActor, id: string, deps: DesignDep
   const [media, listings] = await Promise.all([listDesignMedia(actor, deps, brand.brokerageName), listDesignListings(actor, deps)])
   if (!media.ok) return media
   if (!listings.ok) return listings
+  // The issue picker is read only for a piece that prints an issue line (a refused read there refuses the open — fail closed).
+  const needsIssue = ((d.doc as DesignDocument)?.pages ?? []).some((p) => p.layers.some((l) => l.kind === "field" && l.field === "issue.label"))
+  const issues = needsIssue ? await listDesignIssues(actor, deps) : { ok: true as const, items: [] as DesignIssue[] }
+  if (!issues.ok) return issues
   const { marketingApprovalReopened } = await import("@/lib/kernel/approval-authority")
   return {
     ok: true as const, id, doc: d.doc as DesignDocument, revision: Number(d.revision ?? 0), savedAt: d.saved_at ?? null,
     versions: ((d.versions ?? []) as Row[]).map((v) => ({ n: Number(v.n), name: String(v.name), at: String(v.at), revision: Number(v.revision) })),
     exports: ((d.exports ?? []) as Row[]).map((x) => ({ format: String(x.format), revision: Number(x.revision), sha256: String(x.sha256), at: String(x.at), byteSize: Number(x.byte_size) })),
     approval: approvalOf(o.row, (x) => marketingApprovalReopened(x, actor.brokerageId).reopened), approvalRequest: d.approval_request ?? null,
-    brand, media: media.items, listings: listings.items,
+    brand, media: media.items, listings: listings.items, issues: issues.items,
   }
 }
 
@@ -419,6 +468,11 @@ async function stampFacts(actor: DesignActor, doc: DesignDocument, deps: DesignD
     const l = await listDesignListings(actor, deps)
     if (!l.ok) return l
     if (!l.items.some((x) => x.id === doc.bindings.listingId)) errors.push("The listing this design is bound to is not one you can use.")
+  }
+  if (doc.bindings?.issueId) {
+    const is = await listDesignIssues(actor, deps)
+    if (!is.ok) return is
+    if (!is.items.some((x) => x.id === doc.bindings.issueId)) errors.push("The newsletter issue this design names is not one of your workspace's issues — choose it again.")
   }
   return errors.length ? { ok: false, error: errors[0], errors } : { ok: true, doc: stamped, images }
 }
@@ -623,7 +677,7 @@ export async function placeDesignQr(actor: DesignActor, input: { id: string; pag
 // ─── export ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 interface ResolvedImage { bytes: Uint8Array; kind: "png" | "jpg"; width: number; height: number }
-interface DesignRenderContext { brand: DesignBrand; listing: DesignListingFacts | null; images: Record<string, ResolvedImage>; font?: Uint8Array | null; createdAt?: Date | null }
+interface DesignRenderContext { brand: DesignBrand; listing: DesignListingFacts | null; facts?: DesignBoundFacts | null; images: Record<string, ResolvedImage>; font?: Uint8Array | null; createdAt?: Date | null }
 
 /** Image bytes → a PNG or JPEG the PDF and SVG can carry, with its pixel size (sharp re-encodes anything else to PNG). */
 async function normaliseImage(bytes: Uint8Array): Promise<ResolvedImage | null> {
@@ -642,7 +696,7 @@ async function normaliseImage(bytes: Uint8Array): Promise<ResolvedImage | null> 
 async function prepareExport(actor: DesignActor, row: Row, deps: DesignDeps, format: "pdf" | "png"): Promise<{ ok: true; doc: DesignDocument; ctx: DesignRenderContext; warnings: string[] } | Fail> {
   const d = designOf(row)!
   const doc = d.doc as DesignDocument
-  const brand = await (deps.brand ?? defaultBrand)(actor, String(row.agent_user_id))
+  let brand = await (deps.brand ?? defaultBrand)(actor, String(row.agent_user_id))
   const v = validateDesignStructure(doc, brand)
   if (!v.ok) return { ok: false, error: v.errors[0], errors: v.errors }
   const errors: string[] = []
@@ -660,10 +714,41 @@ async function prepareExport(actor: DesignActor, row: Row, deps: DesignDeps, for
     listing = l.items.find((x) => x.id === doc.bindings.listingId) ?? null
   }
   const layers = st.doc.pages.flatMap((p, pi) => p.layers.map((l) => ({ l, pi })))
+  const bound = new Set(layers.filter(({ l }) => l.kind === "field" && !l.hidden).map(({ l }) => (l as { field: DesignFieldKey }).field))
+  // Round Y follow-up — THE FACTS BEYOND THE BRAND AND THE LISTING, read only when the page prints them:
+  //   the sender's mailing address: the brokerages row by its key, composed by the email footer's own rule (assemble-email.ts
+  //     senderIdentityFrom), so the printed page and the email footer carry the same address or neither does;
+  //   the issue line: the bound newsletter_campaigns row (tenant-pinned, re-read here — never the client's label);
+  //   the market snapshot: the market twin for the bound listing's ZIP (no provider read; a figure the reading lacks prints blank).
+  if (bound.has("brokerage.postal_address")) {
+    const { data: firm, error: firmErr } = await deps.client.from("brokerages").select("name, dba, address, address_line2, city, state, zip").eq("id", actor.brokerageId).maybeSingle()
+    if (firmErr) return { ok: false, error: `Your office mailing address could not be read (${firmErr.message}). Nothing is produced without it.` }
+    const { senderIdentityFrom } = await import("@/lib/kernel/communications/assemble-email")
+    brand = { ...brand, postalAddress: senderIdentityFrom((firm ?? null) as never).postalAddress }
+  }
+  const facts: DesignBoundFacts = {}
+  if (bound.has("issue.label") && doc.bindings?.issueId) {
+    const is = await listDesignIssues(actor, deps)
+    if (!is.ok) return is
+    const hit = is.items.find((x) => x.id === doc.bindings.issueId)
+    facts.issue = hit ? { id: hit.id, label: hit.label } : null
+  }
+  if ([...bound].some((f) => f.startsWith("market.")) && listing?.zip && /^\d{5}$/.test(listing.zip)) {
+    const twin = await (deps.marketTwin ?? defaultMarketTwin)(deps.client, { brokerageId: actor.brokerageId, zip: listing.zip }).catch(() => null)
+    facts.market = marketFactsFrom(twin?.zips?.find((z) => String(z.zip) === listing!.zip))
+  }
+  if ([...bound].some((f) => f.startsWith("market.")) && !Object.values(facts.market?.figures ?? {}).some(Boolean)) warnings.push("No market reading is on file for this listing's ZIP, so the market figures print blank. A figure is never filled in without its source.")
   for (const { l, pi } of layers) {
-    if (l.kind === "field" && !l.hidden && !resolveField(l.field, brand, listing)) errors.push(`Page ${pi + 1}, "${l.name}": ${l.field.startsWith("listing.") && !listing ? "bind the design to a listing first" : "the record has no value for this field"} — nothing is printed in its place.`)
+    if (l.kind === "field" && !l.hidden && !DESIGN_SOURCED_FIELDS.has(l.field) && !resolveField(l.field, brand, listing, facts)) {
+      const why = l.field === "brokerage.postal_address" ? "add your office mailing address (street, city, state and ZIP) in your brokerage settings. A newsletter is never printed or emailed without it"
+        : l.field === "issue.label" ? "choose the newsletter issue this design is for. The issue line comes from that issue's send record"
+        : l.field.startsWith("listing.") && !listing ? "bind the design to a listing first" : "the record has no value for this field"
+      errors.push(`Page ${pi + 1}, "${l.name}": ${why} — nothing is printed in its place.`)
+    }
     if (l.kind === "qr" && !l.hidden && (!l.scanUrl || !l.qrCodeId)) errors.push(`Page ${pi + 1}, "${l.name}": place the QR code from the panel (or remove the layer).`)
   }
+  // G159-N01 at this door: a seller piece's code must be there, visible, large enough, on the page and uncovered.
+  errors.push(...sellerQrProblems(st.doc))
   const qrIds = [...new Set(layers.map((x) => x.l).filter((l) => l.kind === "qr" && l.qrCodeId).map((l) => (l as any).qrCodeId as string))]
   if (qrIds.length) {
     const { data, error } = await deps.client.from("qr_codes").select("id, is_active").eq("brokerage_id", actor.brokerageId).in("id", qrIds)
@@ -693,7 +778,7 @@ async function prepareExport(actor: DesignActor, row: Row, deps: DesignDeps, for
     images[l.id] = img
   }
   if (errors.length) return { ok: false, error: errors[0], errors }
-  return { ok: true, doc: st.doc, ctx: { brand, listing, images, font: deps.font }, warnings }
+  return { ok: true, doc: st.doc, ctx: { brand, listing, facts, images, font: deps.font }, warnings }
 }
 
 /** PURE-ish (pdf-lib, no I/O) — THE PDF of a design, drawn on the artifact-pdf kit: every page with the print bleed (trim and
@@ -721,7 +806,7 @@ async function renderDesignPdf(doc: DesignDocument, ctx: DesignRenderContext) {
       if (l.hidden && l.kind !== "imprint") continue
       switch (l.kind) {
         case "text": case "field": {
-          const s = l.kind === "text" ? (l.caps ? l.text.toUpperCase() : l.text) : `${l.prefix ?? ""}${resolveField(l.field, ctx.brand, ctx.listing) ?? ""}`
+          const s = l.kind === "text" ? (l.caps ? l.text.toUpperCase() : l.text) : `${l.prefix ?? ""}${resolveField(l.field, ctx.brand, ctx.listing, ctx.facts ?? null) ?? ""}`
           const lines = placeLines(layoutText(s, l.fontSize, l.w), l, l.fontSize, l.align, l.kind === "text" ? l.lineHeight ?? 1.25 : 1.2, !!l.bold)
           const color = col(resolveColor(l.color, ctx.brand)) ?? rgb(0, 0, 0)
           for (const ln of lines) if (ln.text) text(k, page, ln.text, X(ln.x), Y(ln.baseline), ln.size, { bold: ln.bold, color })
@@ -785,7 +870,7 @@ export async function renderDesignPng(doc: DesignDocument, pageIndex: number, ct
   const pixelWidth = size.print ? Math.round((size.width / 72) * 150) : size.width
   const images: Record<string, { href: string; width: number; height: number }> = {}
   for (const [id, img] of Object.entries(ctx.images)) images[id] = { href: `data:image/${img.kind === "png" ? "png" : "jpeg"};base64,${Buffer.from(img.bytes).toString("base64")}`, width: img.width, height: img.height }
-  const svg = pageSvg(doc, pageIndex, { brand: ctx.brand, listing: ctx.listing, images, mode: "export" }, { pixelWidth })
+  const svg = pageSvg(doc, pageIndex, { brand: ctx.brand, listing: ctx.listing, facts: ctx.facts ?? null, images, mode: "export" }, { pixelWidth })
   const sharp = (await import("sharp")).default
   const out = await sharp(Buffer.from(svg)).png().toBuffer({ resolveWithObject: true })
   const { createHash } = await import("node:crypto")

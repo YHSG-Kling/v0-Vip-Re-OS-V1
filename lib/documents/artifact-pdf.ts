@@ -33,7 +33,7 @@
  * brand + page size in; bytes + page count + sha256 (+ toc) out. Documented at their signatures.
  */
 import {
-  PDFDocument, PDFFont, PDFPage, PDFName, PDFString, StandardFonts, rgb, type RGB,
+  PDFDocument, PDFFont, PDFPage, PDFName, PDFString, PDFArray, PDFDict, StandardFonts, rgb, type RGB,
   pushGraphicsState, popGraphicsState, setTextRenderingMode, TextRenderingMode, setLineWidth, setStrokingColor, setFillingColor,
   rectangle, fill, beginMarkedContent, endMarkedContent,
 } from "pdf-lib"
@@ -1144,6 +1144,26 @@ export interface PrintPieceInput {
   /** A label carried on every page, top right (e.g. "PREVIEW — NOT YET LISTED"). */
   banner?: string | null
   createdAt?: Date | null
+  /** A piece that goes to the PRINT VENDOR (wave 159 round Y follow-up): the sheet is the trim plus a 0.125 in bleed on every side
+   *  (MediaBox / CropBox / BleedBox), the TrimBox is the finished size, background art that touches a trim edge runs on into the
+   *  bleed, and every word stays inside the 0.125 in safe zone within the trim. Absent = a screen or office-printer PDF, page = trim. */
+  bleed?: boolean
+}
+
+/** 0.125 in — the print vendor's bleed, and the safe zone inside the trim that no word crosses. */
+const PRINT_BLEED_PT = 0.125 * 72
+
+/** Move every annotation (the QR's link) by the same offset as the page's content (pdf-lib's translateContent moves only the
+ *  content streams). */
+function shiftAnnotations(page: PDFPage, dx: number, dy: number): void {
+  const annots = page.node.Annots()
+  for (let i = 0; annots && i < annots.size(); i++) {
+    const a = annots.lookup(i, PDFDict)
+    const r = a.lookupMaybe(PDFName.of("Rect"), PDFArray)
+    if (!r) continue
+    const b = r.asRectangle()
+    a.set(PDFName.of("Rect"), page.doc.context.obj([b.x + dx, b.y + dy, b.x + b.width + dx, b.y + b.height + dy]))
+  }
 }
 
 type PrintUnit = { h: number; draw: (p: PDFPage, x: number, top: number) => void }
@@ -1169,6 +1189,18 @@ export async function renderPrintPiecePdf(input: PrintPieceInput, opts: { font?:
   const pages: PDFPage[] = []
   const toc: Array<{ title: string; page: number }> = []
   const s = input.layout === "faces" ? W / 648 : input.layout === "panels" ? 0.86 : W < 500 ? 0.86 : 1
+  // THE BLEED: art is drawn in trim coordinates; a filled band that touches a trim edge is drawn on past it by the bleed, and the
+  // finished pages are shifted onto the larger sheet at the end (so no layout below changes and no word moves toward an edge).
+  const B = input.bleed ? PRINT_BLEED_PT : 0
+  const edge = <T extends { x: number; y: number; width: number; height: number }>(o: T): T => {
+    if (!B) return o
+    let { x, y, width, height } = o
+    if (x <= 0.5) { width += x + B; x = -B }
+    if (y <= 0.5) { height += y + B; y = -B }
+    if (x + width >= W - 0.5) width = W + B - x
+    if (y + height >= H - 0.5) height = H + B - y
+    return { ...o, x, y, width, height }
+  }
 
   // ── units: every block becomes measured, drawable units (a page may break BETWEEN units, never inside one) ──
   const unitsOf = (b: PrintBlock, cw: number): PrintUnit[] => {
@@ -1320,15 +1352,15 @@ export async function renderPrintPiecePdf(input: PrintPieceInput, opts: { font?:
         y -= 8 * s
       }
       const bandH = 70 * s
-      p.drawRectangle({ x: 0, y: 0, width: W, height: bandH, color: k.accent })
-      p.drawRectangle({ x: 0, y: bandH, width: W, height: 3 * s, color: second })
+      p.drawRectangle(edge({ x: 0, y: 0, width: W, height: bandH, color: k.accent }))
+      p.drawRectangle(edge({ x: 0, y: bandH, width: W, height: 3 * s, color: second }))
       const bl = nameLines(k, [c.band ?? [input.brand.agentName, input.brand.tagline].filter(Boolean).join("  |  ")], 11 * s, CW)
       bl.slice(0, 3).forEach((ln, i) => text(k, p, ln, MX, bandH - 28 * s - i * 14 * s, 11 * s, { color: WHITE }))
       bannerOn(p, MX, H - 14 * s, W - MX)
     }
     const newPage = (pg: PrintPiecePage, cont: boolean): { p: PDFPage; y: number } => {
       const p = doc.addPage([W, H]); pages.push(p)
-      p.drawRectangle({ x: 0, y: H - 6 * s, width: W, height: 6 * s, color: k.accent })
+      p.drawRectangle(edge({ x: 0, y: H - 6 * s, width: W, height: 6 * s, color: k.accent }))
       bannerOn(p, MX, H - 12 * s, W - MX)
       const head = headOf(cont ? { ...pg, heading: `${pg.heading} (continued)`, subheading: null } : pg, CW, false)
       head.draw(p, MX, TOP)
@@ -1371,8 +1403,8 @@ export async function renderPrintPiecePdf(input: PrintPieceInput, opts: { font?:
     input.pages.forEach((pg, idx) => {
       if (idx % per === 0) {
         const p = doc.addPage([W, H]); pages.push(p)
-        p.drawRectangle({ x: 0, y: 0, width: W, height: bandH + fl.length * 9 * s, color: k.accent })
-        p.drawRectangle({ x: 0, y: bandH + fl.length * 9 * s, width: W, height: 2.4 * s, color: second })
+        p.drawRectangle(edge({ x: 0, y: 0, width: W, height: bandH + fl.length * 9 * s, color: k.accent }))
+        p.drawRectangle(edge({ x: 0, y: bandH + fl.length * 9 * s, width: W, height: 2.4 * s, color: second }))
         fl.forEach((ln, j) => text(k, p, ln, M, bandH + (fl.length - 1 - j) * 9 * s - 4 * s, (input.layout === "panels" ? 7 : 8.5) * s, { color: WHITE }))
         for (let c = 1; c < per; c++) p.drawRectangle({ x: c * pw, y: bandH + 30 * s, width: 0.5, height: H - bandH - 60 * s, color: FAINT })
         bannerOn(p, M, H - 10 * s, W - M)
@@ -1396,6 +1428,13 @@ export async function renderPrintPiecePdf(input: PrintPieceInput, opts: { font?:
         for (const ln of dl) { text(k, p, ln, x, dy, 7 * s, { color: MUTE }); dy -= 9 * s }
       }
     })
+  }
+
+  if (B) for (const p of pages) {
+    p.translateContent(B, B)
+    shiftAnnotations(p, B, B)
+    p.setMediaBox(0, 0, W + 2 * B, H + 2 * B); p.setCropBox(0, 0, W + 2 * B, H + 2 * B); p.setBleedBox(0, 0, W + 2 * B, H + 2 * B)
+    p.setTrimBox(B, B, W, H)
   }
 
   return finish(k, {
