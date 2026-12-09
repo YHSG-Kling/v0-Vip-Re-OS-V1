@@ -62,6 +62,8 @@ const TC1 = id()
 const D_OK = id(), D_MISS = id(), D_CDA_OK = id(), D_CDA_CONF = id(), D_ZG = id(), D_LATE = id(), D_ZERO = id(), D_SELF = id()
 const AC_CDA_OK = id(), AC_CDA_CONF = id(), AC_ZG = id(), AC_LATE = id()
 const DOC_Z_OK = id(), DOC_Z_PEND = id(), DOC_SELF_OK = id(), DOC_OTHER = id()
+/** C14 — approved documents that are NOT an agreement, waiver or commission record, and an undeclared upload named as a waiver. */
+const DOC_Z_INSP = id(), DOC_Z_PHOTO = id(), DOC_SELF_UPLOAD = id()
 const FIGURES = ["9,500", "9500", "11,400", "11400"] // what a presumed 2.5 % / 3 % of D_MISS's $380,000 would have been
 
 // ── seams (installed BEFORE any product module loads) ──────────────────────────────────────────────────────────────────────────
@@ -195,6 +197,9 @@ function seedTables(): Record<string, Row[]> {
       { id: DOC_Z_PEND, brokerage_id: B1, transaction_id: D_ZERO, status: "under_review", doc_type: "commission_waiver", doc_label: "Waiver (unreviewed)" },
       { id: DOC_SELF_OK, brokerage_id: B1, transaction_id: D_SELF, status: "approved", doc_type: "commission_waiver", doc_label: "Signed commission waiver" },
       { id: DOC_OTHER, brokerage_id: B1, transaction_id: D_CDA_OK, status: "approved", doc_type: "commission_waiver", doc_label: "A different deal's waiver" },
+      { id: DOC_Z_INSP, brokerage_id: B1, transaction_id: D_ZERO, status: "approved", doc_type: "inspection_report", doc_label: "Commission waiver (really the home inspection)" },
+      { id: DOC_Z_PHOTO, brokerage_id: B1, transaction_id: D_ZERO, status: "approved", doc_type: "upload", doc_label: "IMG_2034.jpg" },
+      { id: DOC_SELF_UPLOAD, brokerage_id: B1, transaction_id: D_SELF, status: "approved", doc_type: "upload", doc_label: "Signed Commission Waiver.pdf" },
     ],
     teams: [],
     agent_action_ledger: [],
@@ -496,6 +501,24 @@ async function main() {
     pend.r?.success === false && /not been reviewed and approved/.test(String(pend.r?.error)) && other.r?.success === false && /not on this deal/.test(String(other.r?.error))
       && short.r?.success === false && /at least 20 characters/.test(String(short.r?.error)) && ledger(ATTEST, D_ZERO).length === 0,
     { pend: pend.r ?? pend.threw, other: other.r ?? other.threw, short: short.r ?? short.threw })
+  {
+    // C14: approval is not relevance. An approved inspection report — even one whose NAME claims to be a waiver — and an untyped photo
+    // upload explain nothing about a zero commission, and the attestation form must not offer them.
+    const insp = await attest(U_FIN, D_ZERO, [{ kind: "transaction_document", id: DOC_Z_INSP }])
+    const photo = await attest(U_FIN, D_ZERO, [{ kind: "transaction_document", id: DOC_Z_PHOTO }])
+    const mixed = await attest(U_FIN, D_ZERO, [{ kind: "transaction_document", id: DOC_Z_OK }, { kind: "transaction_document", id: DOC_Z_PHOTO }])
+    const NOT_AGREEMENT = /not an agreement, waiver or commission record/
+    check("C14 NEGATIVE an approved INSPECTION REPORT is refused as zero-fee evidence even though its name says 'commission waiver' (the declared type decides)",
+      insp.r?.success === false && NOT_AGREEMENT.test(String(insp.r?.error)) && ledger(ATTEST, D_ZERO).length === 0, insp.r ?? insp.threw)
+    check("C14 NEGATIVE an approved untyped PHOTO upload (IMG_2034.jpg) is refused, alone and beside a genuine waiver (every piece must explain the zero)",
+      photo.r?.success === false && NOT_AGREEMENT.test(String(photo.r?.error)) && mixed.r?.success === false && NOT_AGREEMENT.test(String(mixed.r?.error))
+        && ledger(ATTEST, D_ZERO).length === 0, { photo: photo.r ?? photo.threw, mixed: mixed.r ?? mixed.threw })
+    as(U_FIN)
+    const q = typeof actions.getCommissionExceptionAction === "function" ? await drive(() => actions.getCommissionExceptionAction()) : { r: undefined, threw: "ABSENT AT BASE" }
+    const z = ((q.r as { exceptions?: Array<{ transactionId: string; documents: Array<{ id: string }> }> } | undefined)?.exceptions ?? []).find((x) => x.transactionId === D_ZERO)
+    check("C14 NEGATIVE the attestation form offers neither the inspection report nor the photo — only the signed waiver (the offer list and the re-check are one rule)",
+      !!z && z.documents.map((d) => d.id).join(",") === DOC_Z_OK, z?.documents ?? q.r ?? q.threw)
+  }
   check("N09 NEGATIVE after every refusal the exception still stands (no resolve) and the payout view still reads CLOSED — PAYOUT REVIEW",
     ledger(RESOLVE, D_ZERO).length === 0 && tasks(D_ZERO).some((t) => t.status === "pending"))
   // POSITIVE
@@ -511,8 +534,10 @@ async function main() {
   check("N09 POSITIVE the deal now reads 'Closed — zero commission, attested' with a receipt citing the attestation, and compliance is told",
     good.r?.label === "Closed — zero commission, attested" && ledger(RECEIPT, D_ZERO).some((r) => r.detail?.attestation_id === att[0]?.id)
       && T("notifications").some((n) => n.entity_id === D_ZERO && n.user_id === U_COMP && /attested/i.test(String(n.title))), good.r)
-  const selfCtl = await attest(U_FIN2, D_SELF, [{ kind: "transaction_document", id: DOC_SELF_OK }])
+  const selfCtl = await attest(U_FIN2, D_SELF, [{ kind: "transaction_document", id: DOC_SELF_OK }, { kind: "transaction_document", id: DOC_SELF_UPLOAD }])
   check("N09 POSITIVE CONTROL (self-approval): ANOTHER finance admin attests the broker's own deal — accepted", selfCtl.r?.success === true && ledger(ATTEST, D_SELF).length === 1, selfCtl.r ?? selfCtl.threw)
+  check("C14 POSITIVE an UNTYPED deal-page upload approved under the name 'Signed Commission Waiver.pdf' still counts (the reviewer approved it as one) — the ordinary upload path is not cut off",
+    selfCtl.r?.success === true && (ledger(ATTEST, D_SELF)[0]?.detail?.evidence ?? []).some((e: { id?: string }) => e?.id === DOC_SELF_UPLOAD), ledger(ATTEST, D_SELF).map((r) => r.detail?.evidence))
   // The attestation is re-verified on every read: evidence withdrawn → it explains nothing → the exception is raised again.
   as(U_FIN)
   const viewBefore = typeof actions.getCommissionExceptionAction === "function" ? await drive(() => actions.getCommissionExceptionAction(D_ZERO)) : { r: undefined, threw: "ABSENT AT BASE" }

@@ -71,6 +71,24 @@ const ZERO_FEE_EVIDENCE_KINDS = ["transaction_document", "commission_adjustment"
 type ZeroFeeEvidenceKind = (typeof ZERO_FEE_EVIDENCE_KINDS)[number]
 interface ZeroFeeEvidence { kind: ZeroFeeEvidenceKind; id: string }
 
+/**
+ * Which deal documents can EXPLAIN a zero commission: an agreement, a waiver or a commission record — never a photo, an inspection,
+ * an insurance binder or a closing statement merely because it was approved (review finding C14). transaction_documents.doc_type is
+ * free text (no CHECK; tenant classification rules name their own types), so the class is read from its words: a named agreement-class
+ * type, or any type carrying one of these words. A document with NO declared type (the deal page files every upload as "upload") is
+ * judged by the name its reviewer approved it under; a declared non-agreement type is refused whatever its name claims.
+ */
+const ZERO_FEE_DOC_TYPES = new Set(["purchase_agreement", "contract", "addendum", "amendment", "listing_agreement", "buyer_representation_agreement",
+  "buyer_representation", "counter_offer", "acceptance", "lease_agreement", "cda", "cda_signed_external", "commission_waiver", "commission_agreement", "referral_agreement"])
+const ZERO_FEE_DOC_WORDS = new Set(["agreement", "agreements", "waiver", "waivers", "contract", "contracts", "addendum", "amendment", "cda", "commission", "referral", "concession"])
+const UNDECLARED_DOC_TYPES = new Set(["", "upload", "other", "unknown", "document", "file"])
+const docWords = (v: string) => v.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
+function explainsZeroFee(docType: string | null | undefined, label: string | null | undefined): boolean {
+  const type = docWords(String(docType ?? "")).join("_")
+  if (!UNDECLARED_DOC_TYPES.has(type)) return ZERO_FEE_DOC_TYPES.has(type) || type.split("_").some((w) => ZERO_FEE_DOC_WORDS.has(w))
+  return docWords(String(label ?? "")).some((w) => ZERO_FEE_DOC_WORDS.has(w))
+}
+
 const DAY_MS = 86_400_000
 const ymd = (d: Date) => d.toISOString().slice(0, 10)
 
@@ -171,11 +189,12 @@ async function verifyZeroFeeEvidence(svc: Svc, brokerageId: string, deal: DealRo
     const kind = String(e?.kind ?? ""), id = String(e?.id ?? "")
     if (!id) { problems.push("a piece of evidence has no record"); continue }
     if (kind === "transaction_document") {
-      const { data, error } = await svc.from("transaction_documents").select("id, transaction_id, status").eq("id", id).eq("brokerage_id", brokerageId).maybeSingle()
-      const r = data as { transaction_id?: string | null; status?: string | null } | null
+      const { data, error } = await svc.from("transaction_documents").select("id, transaction_id, status, doc_type, doc_label").eq("id", id).eq("brokerage_id", brokerageId).maybeSingle()
+      const r = data as { transaction_id?: string | null; status?: string | null; doc_type?: string | null; doc_label?: string | null } | null
       if (error) problems.push("a document could not be read")
       else if (!r || r.transaction_id !== deal.id) problems.push("a document is not on this deal")
       else if (r.status !== "approved") problems.push("a document has not been reviewed and approved")
+      else if (!explainsZeroFee(r.doc_type, r.doc_label)) problems.push("a document is not an agreement, waiver or commission record")
     } else if (kind === "commission_adjustment") {
       const { data, error } = await svc.from("commission_adjustments").select("id, transaction_id, approval_status, evidence_document_id").eq("id", id).eq("brokerage_id", brokerageId).maybeSingle()
       const r = data as { transaction_id?: string | null; approval_status?: string | null; evidence_document_id?: string | null } | null
@@ -534,9 +553,11 @@ export async function listOpenCommissionExceptions(svc: Svc, brokerageId: string
     let documents: Array<{ id: string; label: string }> = []
     if (attestable) {
       const { data: docs, error: docErr } = await svc.from("transaction_documents").select("id, doc_label, doc_type")
-        .eq("brokerage_id", brokerageId).eq("transaction_id", transactionId).eq("status", "approved").limit(25)
+        .eq("brokerage_id", brokerageId).eq("transaction_id", transactionId).eq("status", "approved").limit(200)
       // A refused read offers NO evidence (the form then has nothing to submit) — never a guessed list.
-      if (!docErr) documents = ((docs ?? []) as Array<{ id: string; doc_label: string | null; doc_type: string | null }>).map((d) => ({ id: d.id, label: d.doc_label || (d.doc_type ? d.doc_type.replace(/_/g, " ") : "Approved document") }))
+      // Only documents that CAN explain a zero are offered (the same rule the attestation re-checks) — never every approved file.
+      if (!docErr) documents = ((docs ?? []) as Array<{ id: string; doc_label: string | null; doc_type: string | null }>).filter((d) => explainsZeroFee(d.doc_type, d.doc_label))
+        .map((d) => ({ id: d.id, label: d.doc_label || (d.doc_type ? d.doc_type.replace(/_/g, " ") : "Approved document") }))
     }
     exceptions.push({ transactionId, where: deal?.property_address || "A closed deal", label: verdict.label, findings: verdict.findings.map((x) => x.sentence),
       payoutsFrozen: verdict.freeze, deadline: task.due_date, taskId: task.id, attestable, documents })
