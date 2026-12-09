@@ -14,10 +14,23 @@
 // "consented" (CLAUDE.md §4). Columns per supabase/migrations/m1125 (applied live 2026-11-30) and, wave 158, m1261 (WRITTEN,
 // not applied — readConsentRows reads its columns by name and treats only "undefined column" as "not applied yet").
 
+//
+// WAVE 159 (round Y, lane Y8 — DG-02): this table is also THE DIGITAL-TWIN GRANT LEDGER. Extended, not replaced (CLAUDE.md §1:
+// the survivor). m1406 (an owner packet, NOT APPLIED) adds `twin_grant` (where / to whom / which words — contract.ts
+// TwinGrantTerms), `evidence_sha256` (the fingerprint of exactly what was granted) and `likeness_ids` (the faces the grant
+// covers); m1407 makes every row append-only (a row is never edited or deleted — a change is a new row, a withdrawal is a
+// one-time stamp). A row whose consenter is EMPTY is staff-recorded EVIDENCE awaiting the person's own confirmation: it is never
+// live, whoever wrote it (staff record evidence; they never consent for the person).
+//   readTwinGrantTerms     ← readVoiceConsent (every gate), readVoiceConsentRecords (the card), lib/did/speech-route.ts
+//                            resolveLikenessOwnership (the face), the withdrawal doors below
+//   recordTwinGrantEvidence ← app/actions/twin-studio.ts recordTwinGrantEvidenceForAgent (staff, compliance / admin seats)
+
 import type { SupabaseClient } from "@supabase/supabase-js"
 import {
   VOICE_CONSENT_WORDING, voiceConsentWordingStatus, grantedVoiceUses, providerRequirementFor, providerStatementFor,
   CLONED_VOICE_USES, LEGACY_CONSENT_USES, DELEGATED_PVC_REFUSAL, type ClonedVoiceUse, type ProviderChallengeKind,
+  TWIN_GRANT_WORDING, TWIN_CHANNELS, TWIN_RECIPIENT_CLASSES, TWIN_SCRIPT_CLASSES, normalizeGrantDomain, twinGrantTermsOf,
+  twinGrantEvidenceText, type TwinGrantTerms, type TwinChannel, type TwinRecipientClass, type TwinScriptClass,
 } from "./contract"
 
 type Svc = SupabaseClient<any, any, any>
@@ -46,6 +59,75 @@ export interface VoiceConsentFacts {
   cloneAccount: "voice_owner_own_account" | "platform_account" | null
   /** true when the row predates m1261 (no provider columns written). */
   legacy: boolean
+  /** Wave 159 (Y8, DG-02): the twin grant on this row. `terms: null` = a consent recorded before the grant ledger (or the
+   *  ledger's columns are not applied yet — `ledger: "not_applied"`). Absent = a caller that built facts by hand. */
+  grant?: TwinGrantFacts | null
+}
+
+/** The DG-02 grant facts of one ledger row (m1406 columns), as readTwinGrantTerms returns them. */
+export interface TwinGrantFacts {
+  ledger: "applied" | "not_applied"
+  rowId: string
+  terms: TwinGrantTerms | null
+  evidenceSha256: string | null
+  likenessIds: string[]
+}
+
+/** One ledger row as the grant reader returns it: the m1125 / m1261 facts plus the m1406 grant. */
+export interface TwinGrantLedgerRow {
+  id: string
+  brokerageId: string | null
+  agentId: string | null
+  voiceId: string | null
+  /** null = staff-recorded evidence awaiting the person's own confirmation (never live). */
+  consentedByUserId: string | null
+  voiceOwnerUserId: string | null
+  consentedAt: string | null
+  revokedAt: string | null
+  allowedUses: ClonedVoiceUse[]
+  expiresAt: string | null
+  terms: TwinGrantTerms | null
+  evidenceSha256: string | null
+  likenessIds: string[]
+}
+
+/** PURE. Is this ledger row the one that lets the twin speak / appear NOW: not withdrawn, given by a person, not ended. */
+export function grantRowIsLive(r: Pick<TwinGrantLedgerRow, "revokedAt" | "consentedByUserId" | "expiresAt">, now: Date): boolean {
+  return !r.revokedAt && !!r.consentedByUserId && !(r.expiresAt && Date.parse(r.expiresAt) <= now.getTime())
+}
+
+/**
+ * THE ONE READ of the grant ledger's DG-02 columns (m1406 — an owner packet, NOT APPLIED). Postgres' "undefined column"
+ * refusal (42703) is the packet not applied yet and is RELAYED as `ledger: "not_applied"` — every caller says so in words; any
+ * other refusal is `unreadable`, and every caller fails closed on it. By row ids (the gate, the card), by a face (likeness id),
+ * or by an agent (the leave door), always inside one tenant except the by-id read, whose ids came from a tenant-scoped read.
+ */
+export async function readTwinGrantTerms(
+  svc: Svc, by: { ids: string[] } | { brokerageId: string; likenessId: string } | { brokerageId: string; agentId: string },
+): Promise<{ ledger: "applied"; rows: TwinGrantLedgerRow[] } | { ledger: "not_applied"; rows: [] } | { ledger: "unreadable"; error: string }> {
+  if ("ids" in by && by.ids.length === 0) return { ledger: "applied", rows: [] }
+  const q = svc.from("agent_voice_consents")
+    .select("id, brokerage_id, agent_id, elevenlabs_voice_id, consented_by_user_id, voice_owner_user_id, consented_at, revoked_at, allowed_uses, expires_at, twin_grant, evidence_sha256, likeness_ids")
+  const { data, error } = "ids" in by
+    ? await q.in("id", by.ids)
+    : "likenessId" in by
+      ? await q.eq("brokerage_id", by.brokerageId).contains("likeness_ids", [by.likenessId])
+      : await q.eq("brokerage_id", by.brokerageId).eq("agent_id", by.agentId)
+  if (error) {
+    const e = error as { code?: string; message?: string }
+    if (e.code === "42703" || /column .* does not exist/i.test(e.message ?? "")) return { ledger: "not_applied", rows: [] }
+    return { ledger: "unreadable", error: e.message ?? "twin grant unreadable" }
+  }
+  return {
+    ledger: "applied",
+    rows: ((data ?? []) as Array<Record<string, any>>).map((r) => ({
+      id: String(r.id), brokerageId: r.brokerage_id ?? null, agentId: r.agent_id ?? null, voiceId: r.elevenlabs_voice_id ?? null,
+      consentedByUserId: r.consented_by_user_id ?? null, voiceOwnerUserId: r.voice_owner_user_id ?? null,
+      consentedAt: r.consented_at ?? null, revokedAt: r.revoked_at ?? null, allowedUses: grantedVoiceUses(r.allowed_uses),
+      expiresAt: r.expires_at ?? null, terms: twinGrantTermsOf(r.twin_grant), evidenceSha256: typeof r.evidence_sha256 === "string" ? r.evidence_sha256 : null,
+      likenessIds: Array.isArray(r.likeness_ids) ? r.likeness_ids.filter((x: unknown): x is string => typeof x === "string") : [],
+    })),
+  }
 }
 
 /**
@@ -121,14 +203,23 @@ export async function readVoiceConsent(
   if (read.error) return { state: "unreadable", detail: read.error }
   let rows = read.rows
   if (scope && "brokerageId" in scope) rows = rows.filter((r) => consentRowInScope(r, scope.brokerageId))
-  const live = rows.find((r) => !r.revoked_at)
+  // Wave 159 (Y8): a row with NO consenter is staff-recorded evidence awaiting the person (m1406) — never the live consent.
+  const live = rows.find((r) => !r.revoked_at && r.consented_by_user_id)
   if (live) {
-    const facts = factsOf(live)
+    // THE GRANT, read at use time on every gate (DG-02). A refused read fails closed; an unapplied ledger is said as such.
+    const g = await readTwinGrantTerms(svc, { ids: [String(live.id)] })
+    if (g.ledger === "unreadable") return { state: "unreadable", detail: g.error }
+    const row = g.ledger === "applied" ? g.rows.find((x) => x.id === String(live.id)) : undefined
+    const facts: VoiceConsentFacts = {
+      ...factsOf(live),
+      grant: { ledger: g.ledger, rowId: String(live.id), terms: row?.terms ?? null, evidenceSha256: row?.evidenceSha256 ?? null, likenessIds: row?.likenessIds ?? [] },
+    }
     const now = (scope?.now ?? new Date()).getTime()
     if (facts.expiresAt && Date.parse(facts.expiresAt) <= now) return { state: "expired", version: live.consent_version, facts }
     return { state: "live", version: live.consent_version, facts }
   }
-  return { state: rows.length ? "revoked" : "missing" }
+  // Withdrawn = a consent a person gave was taken back. Rows that only ever awaited the person are "missing", not "revoked".
+  return { state: rows.some((r) => r.revoked_at && r.consented_by_user_id) ? "revoked" : "missing" }
 }
 
 /**
@@ -155,6 +246,16 @@ export type VoiceConsentRecord = {
   forThisAgent: boolean | null
   revokedAt: string | null
   revokedBy: "you" | "someone_else" | null
+  /** Wave 159 (Y8, DG-02): what the live row grants (channels, sites, audiences, script kinds) and its receipt — or why not.
+   *  `ledger: "not_applied"` = the grant ledger isn't switched on yet (owner packet m1406). */
+  twinGrant?: {
+    ledger: "applied" | "not_applied"
+    terms: TwinGrantTerms | null
+    evidenceSha256: string | null
+    likenessIds: string[]
+    /** Staff recorded evidence for this voice and the person has not confirmed it themselves yet. */
+    awaitingYou: boolean
+  }
 }
 
 type ConsentRow = {
@@ -175,8 +276,9 @@ type ConsentRow = {
 /** PURE. Fold one voice's consent rows into what its owner is shown. The live row wins; else the most recently withdrawn. */
 function describeVoiceConsent(rows: ConsentRow[], viewer: { userId: string; agentId: string | null }, now: Date = new Date()): VoiceConsentRecord {
   const who = (id: string | null): "you" | "someone_else" | null => (id ? (id === viewer.userId ? "you" : "someone_else") : null)
-  const live = rows.find((r) => !r.revoked_at)
-  const latestRevoked = [...rows].filter((r) => r.revoked_at).sort((a, b) => String(b.revoked_at).localeCompare(String(a.revoked_at)))[0]
+  // Wave 159 (Y8): the same live rule as the gate — a row with no consenter is evidence awaiting the person, never consent.
+  const live = rows.find((r) => !r.revoked_at && r.consented_by_user_id)
+  const latestRevoked = [...rows].filter((r) => r.revoked_at && r.consented_by_user_id).sort((a, b) => String(b.revoked_at).localeCompare(String(a.revoked_at)))[0]
   const r = live ?? latestRevoked
   if (!r) return { state: "missing", confirmedAt: null, confirmedBy: null, source: null, wordingApproved: null, forThisAgent: null, revokedAt: null, revokedBy: null }
   const expired = !!live && !!live.expires_at && Date.parse(live.expires_at) <= now.getTime()
@@ -204,9 +306,21 @@ export async function readVoiceConsentRecords(svc: Svc, a: { brokerageId: string
   const read = await readConsentRows(svc, { brokerageId: a.brokerageId, voiceIds: a.voiceIds })
   if (read.error) return null
   // THE ONE SCOPE RULE (consentRowInScope) — the same predicate the gate applies.
-  const rows = (read.rows as ConsentRow[]).filter((r) => consentRowInScope(r, a.brokerageId))
+  const rows = (read.rows as Array<ConsentRow & { id?: string }>).filter((r) => consentRowInScope(r, a.brokerageId))
+  // Wave 159 (Y8): the grant terms of these rows — the card shows what was granted and the receipt. Fail closed as above.
+  const g = await readTwinGrantTerms(svc, { ids: rows.map((r) => String(r.id ?? "")).filter(Boolean) })
+  if (g.ledger === "unreadable") return null
+  const grantById = new Map(g.ledger === "applied" ? g.rows.map((x) => [x.id, x]) : [])
   for (const v of a.voiceIds) {
-    out.set(v, describeVoiceConsent(rows.filter((r) => r.elevenlabs_voice_id === v), { userId: a.viewerUserId, agentId: a.viewerAgentId }))
+    const mine = rows.filter((r) => r.elevenlabs_voice_id === v)
+    const rec = describeVoiceConsent(mine, { userId: a.viewerUserId, agentId: a.viewerAgentId })
+    const live = mine.find((r) => !r.revoked_at && r.consented_by_user_id)
+    const t = live ? grantById.get(String(live.id)) : undefined
+    rec.twinGrant = {
+      ledger: g.ledger, terms: t?.terms ?? null, evidenceSha256: t?.evidenceSha256 ?? null, likenessIds: t?.likenessIds ?? [],
+      awaitingYou: mine.some((r) => !r.revoked_at && !r.consented_by_user_id),
+    }
+    out.set(v, rec)
   }
   return out
 }
@@ -215,11 +329,12 @@ export async function readVoiceConsentRecords(svc: Svc, a: { brokerageId: string
  * Record a consent for ONE voice. The version must be the wording the person was actually shown (the current one) —
  * an unknown or stale version is refused, never stored as if it were. Idempotent: a voice that already has a live
  * consent returns ok without a second row (the m1125 partial unique index would refuse one anyway).
+ * Wave 159 (Y8): `voiceId` may be null only for a twin grant that covers faces alone (`twinGrant.likenessIds`).
  */
 export async function recordVoiceConsent(svc: Svc, a: {
   brokerageId: string
   agentId: string | null
-  voiceId: string
+  voiceId: string | null
   consentedByUserId: string
   version: string
   source: "enrollment" | "confirmation"
@@ -232,7 +347,10 @@ export async function recordVoiceConsent(svc: Svc, a: {
   voiceOwnerUserId?: string | null
   /** What the PROVIDER required, what was shown, and the provider's own answer (validated by verifyProviderChallenge). */
   providerChallenge?: ProviderChallengeEvidence
-}): Promise<{ ok: true; alreadyLive: boolean } | { ok: false; error: string; code?: VoiceConsentRecordRefusal }> {
+  /** Wave 159 (Y8, DG-02): the twin grant — where, to whom, with which words, and which faces. Given by the person whose voice /
+   *  face it is, in their own session (consentedByUserId); the evidence fingerprint is computed HERE, never taken from a caller. */
+  twinGrant?: TwinGrantInput
+}): Promise<{ ok: true; alreadyLive: boolean; evidenceSha256?: string } | { ok: false; error: string; code?: VoiceConsentRecordRefusal }> {
   if (a.version !== VOICE_CONSENT_WORDING.version) {
     return { ok: false, code: "wording_stale", error: "That consent wording is out of date — reload the page and confirm again." }
   }
@@ -240,6 +358,17 @@ export async function recordVoiceConsent(svc: Svc, a: {
   if (owner !== a.consentedByUserId) {
     return { ok: false, code: "not_the_voice_owner", error: "Only the person whose voice it is can give consent for it to be cloned and used. Ask them to sign in and confirm it themselves." }
   }
+  if (a.twinGrant) return recordTwinGrant(svc, { ...a, twinGrant: a.twinGrant, owner })
+  if (!a.voiceId) return { ok: false, code: "uses_invalid", error: "Choose the cloned voice this consent is for." }
+  return recordVoiceOnlyConsent(svc, { ...a, voiceId: a.voiceId, owner })
+}
+
+/** The pre-DG-02 consent (no twin grant): the m1125 / m1261 row shape, unchanged since wave 158. Callers: recordVoiceConsent. */
+async function recordVoiceOnlyConsent(svc: Svc, a: {
+  brokerageId: string; agentId: string | null; voiceId: string; consentedByUserId: string; version: string; source: "enrollment" | "confirmation"
+  allowedUses?: ClonedVoiceUse[]; expiresAt?: string | null; providerChallenge?: ProviderChallengeEvidence; owner: string
+}): Promise<{ ok: true; alreadyLive: boolean } | { ok: false; error: string; code?: VoiceConsentRecordRefusal }> {
+  const owner = a.owner
   const uses = a.allowedUses ?? [...LEGACY_CONSENT_USES]
   if (!uses.length || uses.some((u) => !(CLONED_VOICE_USES as readonly string[]).includes(u))) {
     return { ok: false, code: "uses_invalid", error: "Choose at least one way this voice may be used." }
@@ -310,6 +439,9 @@ export type VoiceConsentRecordRefusal =
   | "wording_stale" | "not_the_voice_owner" | "uses_invalid" | "expiry_invalid"
   | "provider_unknown" | "provider_path_held" | "challenge_version_stale" | "statement_mismatch" | "statement_language_unverified"
   | "provider_response_missing" | "provider_refused" | "verified_voice_mismatch" | "delegated_clone_refused"
+  // wave 159 (Y8, DG-02)
+  | "twin_grant_wording_stale" | "twin_grant_scope_invalid" | "twin_grant_domain_invalid" | "twin_grant_not_switched_on"
+  | "twin_grant_staff_is_not_consent" | "twin_grant_evidence_missing"
 
 /**
  * What a provider required, what the owner was shown, and the provider's OWN answer. `textShown` is the provider's fixed
@@ -374,6 +506,216 @@ export function verifyProviderChallenge(e: ProviderChallengeEvidence, voiceId: s
       provider_verified_at: needsProvider ? new Date().toISOString() : null,
     },
   }
+}
+
+// ─── WAVE 159 (round Y, lane Y8 — DG-02): WRITING THE TWIN GRANT ─────────────────────────────────────────────────────────
+
+/** What a grant form sends: the reach the person ticked, the faces it covers, and the device it came from. */
+export interface TwinGrantInput {
+  grantVersion: string
+  channels: TwinChannel[]
+  domains?: string[]
+  recipientClasses: TwinRecipientClass[]
+  scriptClasses: TwinScriptClass[]
+  /** D-ID avatar ids / Simli face ids of the twin(s) this grant covers (the person's own — the caller checks). */
+  likenessIds?: string[]
+  /** Read from the request by the server (never typed by the person): recorded under TWIN_GRANT_WORDING.deviceNotice. */
+  device: { ip: string | null; userAgent: string | null }
+  recordingMethod?: "grantor_in_app_click" | "grantor_enrollment"
+}
+
+type GrantRefusal = { ok: false; code: VoiceConsentRecordRefusal; error: string }
+
+/** PURE. The grant input checked against the vocabulary, its domains normalised. A website channel needs at least one site. */
+export function validateTwinGrantInput(t: Omit<TwinGrantInput, "device" | "recordingMethod">):
+  | { ok: true; channels: TwinChannel[]; domains: string[]; recipientClasses: TwinRecipientClass[]; scriptClasses: TwinScriptClass[]; likenessIds: string[] }
+  | GrantRefusal {
+  if (t.grantVersion !== TWIN_GRANT_WORDING.version) return { ok: false, code: "twin_grant_wording_stale", error: "The twin grant wording has changed since this page loaded — reload and confirm again. Nothing was recorded." }
+  const inVocab = <T extends string>(xs: unknown, vocab: readonly T[]) => Array.isArray(xs) && xs.length > 0 && xs.every((x) => (vocab as readonly string[]).includes(String(x)))
+  if (!inVocab(t.channels, TWIN_CHANNELS)) return { ok: false, code: "twin_grant_scope_invalid", error: "Choose at least one place your twin may be used. Nothing was recorded." }
+  if (!inVocab(t.recipientClasses, TWIN_RECIPIENT_CLASSES)) return { ok: false, code: "twin_grant_scope_invalid", error: "Choose who your twin may speak to. Nothing was recorded." }
+  if (!inVocab(t.scriptClasses, TWIN_SCRIPT_CLASSES)) return { ok: false, code: "twin_grant_scope_invalid", error: "Choose what kind of words your twin may say. Nothing was recorded." }
+  const raw = (t.domains ?? []).map((d) => String(d ?? "").trim()).filter(Boolean)
+  const domains = raw.map((d) => normalizeGrantDomain(d))
+  if (domains.some((d) => d === null)) return { ok: false, code: "twin_grant_domain_invalid", error: "One of the websites isn't a web address we can recognise (for example: example.com). Nothing was recorded." }
+  if (t.channels.includes("website_embed") && domains.length === 0) return { ok: false, code: "twin_grant_domain_invalid", error: "Name the website(s) your twin may appear on. Nothing was recorded." }
+  if (!t.channels.includes("website_embed") && domains.length > 0) return { ok: false, code: "twin_grant_domain_invalid", error: "Websites are named only when the website widget is ticked. Nothing was recorded." }
+  const likenessIds = [...new Set((t.likenessIds ?? []).map((x) => String(x ?? "").trim()).filter(Boolean))]
+  return { ok: true, channels: [...new Set(t.channels)], domains: [...new Set(domains as string[])], recipientClasses: [...new Set(t.recipientClasses)], scriptClasses: [...new Set(t.scriptClasses)], likenessIds }
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const buf = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("")
+}
+
+/**
+ * THE ONE WRITER of the grant ledger's DG-02 columns (m1406 — an owner packet, NOT APPLIED). Two kinds of row, each with its
+ * invariants enforced HERE so no caller can write the other:
+ *   · `grant`    — the person's own grant: consenter = grantor = the identity it was given under = the hand that recorded it.
+ *   · `evidence` — staff-recorded evidence: NO consenter (it is never live, m1406's CHECK holds that too), recorded by someone
+ *                  who is NOT the grantor, method `staff_recorded_evidence`.
+ * The evidence fingerprint (`evidence_sha256`) is computed here over contract.ts twinGrantEvidenceText. An INSERT naming an
+ * absent column is refused ENTIRELY (PGRST204, CLAUDE.md §3) — relayed as "not switched on yet", never retried without the
+ * grant (which would record a wider consent than the person gave).
+ */
+export async function writeTwinGrantRow(svc: Svc, r: {
+  kind: "grant" | "evidence"
+  brokerageId: string
+  agentId: string | null
+  voiceId: string | null
+  grantorUserId: string
+  /** The grantor (kind grant) or the staff member (kind evidence) — the session user either way. */
+  recordedByUserId: string
+  source: "enrollment" | "confirmation" | null
+  allowedUses: ClonedVoiceUse[]
+  expiresAt: string | null
+  terms: Omit<TwinGrantTerms, "identity" | "recordedByUserId" | "recordingMethod" | "device" | "grantVersion"> & { device: { ip: string | null; userAgent: string | null } }
+  recordingMethod: TwinGrantTerms["recordingMethod"]
+  likenessIds: string[]
+  /** m1261 provider facts carried onto the row (a grant re-confirmed for a voice the provider already verified). */
+  providerCols?: Record<string, unknown>
+}): Promise<{ ok: true; rowId: string; evidenceSha256: string } | GrantRefusal> {
+  if (!r.voiceId && r.likenessIds.length === 0) return { ok: false, code: "twin_grant_scope_invalid", error: "A twin grant names the voice or the face it covers. Nothing was recorded." }
+  if (r.kind === "grant" && (r.recordedByUserId !== r.grantorUserId || r.recordingMethod === "staff_recorded_evidence")) {
+    return { ok: false, code: "twin_grant_staff_is_not_consent", error: "Only the person whose voice or face it is can grant its use, from their own account. Staff can record evidence for them to confirm. Nothing was recorded." }
+  }
+  if (r.kind === "evidence" && (r.recordedByUserId === r.grantorUserId || r.recordingMethod !== "staff_recorded_evidence" || !(r.terms.evidenceNote ?? "").trim())) {
+    return { ok: false, code: "twin_grant_evidence_missing", error: "Staff evidence names what was witnessed (for example, a signed release) and is recorded by someone other than the person. Nothing was recorded." }
+  }
+  const recordedAt = new Date().toISOString()
+  const terms: TwinGrantTerms = {
+    grantVersion: TWIN_GRANT_WORDING.version,
+    channels: r.terms.channels, domains: r.terms.domains, recipientClasses: r.terms.recipientClasses, scriptClasses: r.terms.scriptClasses,
+    identity: { method: "authenticated_session", userId: r.grantorUserId },
+    recordingMethod: r.recordingMethod,
+    recordedByUserId: r.recordedByUserId,
+    device: { ip: r.terms.device.ip, userAgent: r.terms.device.userAgent, noticeVersion: TWIN_GRANT_WORDING.version },
+    evidenceNote: r.kind === "evidence" ? String(r.terms.evidenceNote ?? "").trim().slice(0, 2000) : null,
+  }
+  const evidenceSha256 = await sha256Hex(twinGrantEvidenceText({
+    brokerageId: r.brokerageId, agentId: r.agentId, voiceId: r.voiceId, likenessIds: r.likenessIds, grantorUserId: r.grantorUserId,
+    uses: r.allowedUses, expiresAt: r.expiresAt, consentVersion: VOICE_CONSENT_WORDING.version, terms, recordedAt,
+  }))
+  const { data, error } = await svc.from("agent_voice_consents").insert({
+    brokerage_id: r.brokerageId,
+    agent_id: r.agentId,
+    elevenlabs_voice_id: r.voiceId,
+    consent_version: VOICE_CONSENT_WORDING.version,
+    wording_status: voiceConsentWordingStatus(),
+    // EVIDENCE IS NOT CONSENT: a staff-recorded row names no consenter and no door — it waits for the person.
+    consented_by_user_id: r.kind === "grant" ? r.grantorUserId : null,
+    consented_at: recordedAt,
+    source: r.kind === "grant" ? r.source : null,
+    voice_owner_user_id: r.grantorUserId,
+    allowed_uses: r.allowedUses,
+    expires_at: r.expiresAt,
+    ...(r.providerCols ?? {}),
+    twin_grant: terms,
+    evidence_sha256: evidenceSha256,
+    likeness_ids: r.likenessIds,
+  }).select("id")
+  if (error) {
+    const code = (error as { code?: string }).code
+    if (code === "PGRST204" || code === "42703") return { ok: false, code: "twin_grant_not_switched_on", error: "The twin grant record (which channels, websites, audiences and kinds of script your twin may use) isn't switched on yet — a platform update is pending. Nothing was recorded, and your twin is not used anywhere it wasn't already allowed." }
+    return { ok: false, code: "twin_grant_not_switched_on", error: "The twin grant can't be recorded right now — please try again shortly. Nothing was recorded." }
+  }
+  const id = ((data ?? []) as Array<{ id?: string }>)[0]?.id
+  if (!id) return { ok: false, code: "twin_grant_not_switched_on", error: "The twin grant was not recorded." }
+  return { ok: true, rowId: String(id), evidenceSha256 }
+}
+
+/** Revoke these ledger rows (in this tenant, still live) by id — a one-time stamp, counted (CLAUDE.md §3: an UPDATE matching
+ *  nothing also resolves). Non-exported: the doors are revokeClonedVoiceEverywhere / revokeTwinLikenessEverywhere. */
+async function withdrawRowsById(svc: Svc, a: { brokerageId: string; ids: string[]; revokedByUserId: string }): Promise<{ ok: true; ids: string[] } | { ok: false; error: string }> {
+  if (!a.ids.length) return { ok: true, ids: [] }
+  const { data, error } = await svc.from("agent_voice_consents")
+    .update({ revoked_at: new Date().toISOString(), revoked_by_user_id: a.revokedByUserId })
+    .in("id", a.ids).eq("brokerage_id", a.brokerageId).is("revoked_at", null).select("id")
+  if (error) return { ok: false, error: "The twin grant could not be withdrawn right now — please try again shortly." }
+  return { ok: true, ids: ((data ?? []) as Array<{ id: string }>).map((x) => String(x.id)) }
+}
+
+/** The person's own grant: validated, every live row for the same voice or faces superseded (kept as history), then written. */
+async function recordTwinGrant(svc: Svc, a: {
+  brokerageId: string; agentId: string | null; voiceId: string | null; consentedByUserId: string; owner: string
+  source: "enrollment" | "confirmation"; allowedUses?: ClonedVoiceUse[]; expiresAt?: string | null; twinGrant: TwinGrantInput
+  providerChallenge?: ProviderChallengeEvidence
+}): Promise<{ ok: true; alreadyLive: boolean; evidenceSha256?: string } | GrantRefusal | { ok: false; error: string; code?: VoiceConsentRecordRefusal }> {
+  const v = validateTwinGrantInput(a.twinGrant)
+  if (!v.ok) return v
+  if (!a.voiceId && v.likenessIds.length === 0) return { ok: false, code: "twin_grant_scope_invalid", error: "Choose the voice or the face this grant covers. Nothing was recorded." }
+  const uses = a.allowedUses ?? [...LEGACY_CONSENT_USES]
+  if (!uses.length || uses.some((u) => !(CLONED_VOICE_USES as readonly string[]).includes(u))) return { ok: false, code: "uses_invalid", error: "Choose at least one way your twin may be used." }
+  if (a.expiresAt != null && !(Date.parse(a.expiresAt) > Date.now())) return { ok: false, code: "expiry_invalid", error: "The grant's end date must be in the future." }
+  let providerCols: Record<string, unknown> = {}
+  if (a.providerChallenge && a.voiceId) {
+    const pv = verifyProviderChallenge(a.providerChallenge, a.voiceId)
+    if (!pv.ok) return { ok: false, code: pv.code, error: pv.error }
+    providerCols = pv.columns
+  } else if (a.voiceId) {
+    // The same carry-forward of the PROVIDER's verification as a plain consent (never of the person's will).
+    const prior = await readConsentRows(svc, { voiceId: a.voiceId })
+    if (prior.error) return { ok: false, error: "Your twin grant can't be recorded right now — please try again shortly." }
+    const carried = prior.rows
+      .filter((r) => consentRowInScope(r, a.brokerageId) && r.provider && r.voice_owner_user_id === a.owner && r.provider_verified_voice_id === a.voiceId)
+      .sort((x, y) => String(y.consented_at ?? "").localeCompare(String(x.consented_at ?? "")))[0]
+    if (carried) providerCols = {
+      provider: carried.provider, provider_product: carried.provider_product, challenge_kind: carried.challenge_kind,
+      challenge_version: carried.challenge_version, provider_verification_status: carried.provider_verification_status,
+      provider_verified_voice_id: carried.provider_verified_voice_id, clone_account: carried.clone_account,
+      provider_response: { carried_forward_from_consent_id: carried.id },
+    }
+  }
+  // SUPERSEDE: every row still standing for this voice (live or awaiting) and every live grant naming one of these faces. The
+  // old rows stay as history (m1407: a row is never edited or deleted, only stamped withdrawn).
+  const supersede = new Set<string>()
+  if (a.voiceId) {
+    const rows = await readConsentRows(svc, { brokerageId: a.brokerageId, voiceIds: [a.voiceId] })
+    if (rows.error) return { ok: false, error: "Your twin grant can't be recorded right now — please try again shortly." }
+    for (const r of rows.rows) if (!r.revoked_at && consentRowInScope(r, a.brokerageId)) supersede.add(String(r.id))
+  }
+  for (const face of v.likenessIds) {
+    const g = await readTwinGrantTerms(svc, { brokerageId: a.brokerageId, likenessId: face })
+    if (g.ledger === "unreadable") return { ok: false, error: "Your twin grant can't be recorded right now — please try again shortly." }
+    if (g.ledger === "not_applied") return { ok: false, code: "twin_grant_not_switched_on", error: "The twin grant record isn't switched on yet — a platform update is pending. Nothing was recorded." }
+    for (const r of g.rows) if (!r.revokedAt) supersede.add(r.id)
+  }
+  // Never withdraw what stands before the new grant can be written: an unapplied ledger refuses here, with the old consent intact.
+  const probe = await readTwinGrantTerms(svc, { ids: [...supersede] })
+  if (probe.ledger === "unreadable") return { ok: false, error: "Your twin grant can't be recorded right now — please try again shortly." }
+  if (probe.ledger === "not_applied") return { ok: false, code: "twin_grant_not_switched_on", error: "The twin grant record (which channels, websites, audiences and kinds of script your twin may use) isn't switched on yet — a platform update is pending. Nothing was recorded, and your existing consent is unchanged." }
+  const w = await withdrawRowsById(svc, { brokerageId: a.brokerageId, ids: [...supersede], revokedByUserId: a.consentedByUserId })
+  if (!w.ok) return { ok: false, error: w.error }
+  const written = await writeTwinGrantRow(svc, {
+    kind: "grant", brokerageId: a.brokerageId, agentId: a.agentId, voiceId: a.voiceId, grantorUserId: a.owner, recordedByUserId: a.consentedByUserId,
+    source: a.source, allowedUses: uses, expiresAt: a.expiresAt ?? null,
+    terms: { channels: v.channels, domains: v.domains, recipientClasses: v.recipientClasses, scriptClasses: v.scriptClasses, device: a.twinGrant.device },
+    recordingMethod: a.twinGrant.recordingMethod ?? "grantor_in_app_click", likenessIds: v.likenessIds, providerCols,
+  })
+  if (!written.ok) return written
+  return { ok: true, alreadyLive: false, evidenceSha256: written.evidenceSha256 }
+}
+
+/**
+ * STAFF RECORD EVIDENCE — THEY NEVER CONSENT FOR THE PERSON (DG-02, owner 2026-12-09). A compliance / admin seat records what it
+ * witnessed (a signed release, an in-person recording) against a person's voice or face. The row is written with NO consenter,
+ * so it is never live: the person still confirms the grant themselves (Settings → Twin Studio), which supersedes it. Callers
+ * gate the seat first (app/actions/twin-studio.ts recordTwinGrantEvidenceForAgent).
+ */
+export async function recordTwinGrantEvidence(svc: Svc, a: {
+  brokerageId: string; agentId: string; voiceId: string | null; grantorUserId: string; recordedByUserId: string
+  evidenceNote: string; allowedUses: ClonedVoiceUse[]; expiresAt?: string | null; twinGrant: TwinGrantInput
+}): Promise<{ ok: true; rowId: string; evidenceSha256: string } | GrantRefusal> {
+  const v = validateTwinGrantInput(a.twinGrant)
+  if (!v.ok) return v
+  if (!a.allowedUses.length || a.allowedUses.some((u) => !(CLONED_VOICE_USES as readonly string[]).includes(u))) return { ok: false, code: "uses_invalid", error: "Name at least one use the evidence covers." }
+  return writeTwinGrantRow(svc, {
+    kind: "evidence", brokerageId: a.brokerageId, agentId: a.agentId, voiceId: a.voiceId, grantorUserId: a.grantorUserId,
+    recordedByUserId: a.recordedByUserId, source: null, allowedUses: a.allowedUses, expiresAt: a.expiresAt ?? null,
+    terms: { channels: v.channels, domains: v.domains, recipientClasses: v.recipientClasses, scriptClasses: v.scriptClasses, device: a.twinGrant.device, evidenceNote: a.evidenceNote },
+    recordingMethod: "staff_recorded_evidence", likenessIds: v.likenessIds,
+  })
 }
 
 /** Withdraw every live consent for this voice. Counts what it changed: 0 rows means there was nothing live to withdraw.
@@ -447,6 +789,13 @@ export async function revokeClonedVoiceEverywhere(svc: Svc, a: {
     reach.providerVoice = { attempted: false, reason: "no verified provider deletion call is wired" }
     reach.humanTasks.push(`Delete voice ${a.voiceId} from the platform's ElevenLabs account (its owner withdrew consent). Until then it cannot speak here: every route asks the consent gate.`)
   }
+  // Wave 159 (Y8, DG-02): the FACES the withdrawn grant covered leave with it — the gate refuses them at once (the row is
+  // withdrawn), and the provider-side deletion is a workflow record a person completes (no verified D-ID deletion call).
+  const faces = await readTwinGrantTerms(svc, { ids: w.ids ?? [] })
+  if (faces.ledger === "unreadable") reach.errors.push(`the faces this grant covered could not be read: ${faces.error}`)
+  else for (const f of new Set(faces.rows.flatMap((r) => r.likenessIds))) {
+    reach.humanTasks.push(`Delete the twin's face ${f} at its provider (D-ID / Simli) — its owner withdrew the grant. Until then it cannot appear here: every route asks the grant ledger.`)
+  }
   // Each human task is a REAL task row a person sees on the brokerage's task board — never only a string in a JSON column.
   for (const title of reach.humanTasks) {
     const t = await svc.from("tasks").insert({
@@ -462,6 +811,45 @@ export async function revokeClonedVoiceEverywhere(svc: Svc, a: {
     if (stamp.error) reach.errors.push(`revocation reach not stamped on the consent row: ${stamp.error.message}`)
   }
   return { ok: true, reach }
+}
+
+/**
+ * A FACE'S GRANT IS WITHDRAWN (wave 159, Y8 — DG-02). The face-only counterpart of revokeClonedVoiceEverywhere: every live
+ * ledger row naming this face in this tenant is stamped withdrawn (every gate obeys it on the next render, call or playback);
+ * a row that also covers a cloned voice goes through revokeClonedVoiceEverywhere, so its narration and provider voice are
+ * reached too; the provider-side deletion of the face is a HUMAN TASK (the provider step is owner-held — no verified call).
+ * An unapplied ledger is said as such (there is no grant row to withdraw); a refused read fails closed.
+ */
+export async function revokeTwinLikenessEverywhere(svc: Svc, a: { brokerageId: string; likenessId: string; revokedByUserId: string; deleteProviderVoice?: ProviderDeletion | null }):
+  Promise<{ ok: true; withdrawn: number; humanTaskIds: string[]; voices: string[]; errors: string[] } | { ok: false; error: string }> {
+  const g = await readTwinGrantTerms(svc, { brokerageId: a.brokerageId, likenessId: a.likenessId })
+  if (g.ledger === "unreadable") return { ok: false, error: "The twin grant couldn't be read, so nothing was withdrawn. Please try again shortly." }
+  if (g.ledger === "not_applied") return { ok: false, error: "The twin grant record isn't switched on yet (a platform update is pending), so there is no face grant to withdraw." }
+  const standing = g.rows.filter((r) => !r.revokedAt)
+  const voices = [...new Set(standing.map((r) => r.voiceId).filter((x): x is string => !!x))]
+  let withdrawn = 0
+  const humanTaskIds: string[] = []
+  const errors: string[] = []
+  for (const voiceId of voices) {
+    const r = await revokeClonedVoiceEverywhere(svc, { brokerageId: a.brokerageId, voiceId, revokedByUserId: a.revokedByUserId, deleteProviderVoice: a.deleteProviderVoice ?? null })
+    if (!r.ok) return r
+    withdrawn += r.reach.consentRowsWithdrawn
+    humanTaskIds.push(...r.reach.humanTaskIds)
+  }
+  const faceOnly = standing.filter((r) => !r.voiceId).map((r) => r.id)
+  const w = await withdrawRowsById(svc, { brokerageId: a.brokerageId, ids: faceOnly, revokedByUserId: a.revokedByUserId })
+  if (!w.ok) return w
+  withdrawn += w.ids.length
+  if (w.ids.length) {
+    const title = `Delete the twin's face ${a.likenessId} at its provider (D-ID / Simli) — its owner withdrew the grant. Until then it cannot appear here: every route asks the grant ledger.`
+    const t = await svc.from("tasks").insert({
+      brokerage_id: a.brokerageId, title: title.slice(0, 200), description: title, status: "pending", priority: "high",
+      assignee_type: "agent", source: "voice_revocation", auto_generated: true, due_date: new Date().toISOString(),
+    }).select("id").maybeSingle()
+    if (t.error) errors.push(`human task not written: ${t.error.message}`)
+    else if ((t.data as { id?: string } | null)?.id) humanTaskIds.push((t.data as { id: string }).id)
+  }
+  return { ok: true, withdrawn, humanTaskIds, voices, errors }
 }
 
 /**
@@ -537,6 +925,18 @@ export async function revokeAgentLikenessEverywhere(svc: Svc, a: {
       task("Withdraw the departed agent's cloned-voice consent by hand — the automatic withdrawal was refused.",
         `Withdraw consent for cloned voice ${voiceId} by hand (Settings → Twin Studio) — the automatic withdrawal was refused.`)
     }
+  }
+
+  // ── Wave 159 (Y8, DG-02): grants that cover only a FACE (no voice) — withdrawn too, so the ledger refuses them at once ──────
+  const faceGrants = await readTwinGrantTerms(svc, { brokerageId: a.brokerageId, agentId: a.agentId })
+  if (faceGrants.ledger === "unreadable") {
+    out.errors.push(`face grants could not be listed: ${faceGrants.error}`)
+    task("Withdraw the departed agent's face grants by hand (Settings → Twin Studio) — the automatic withdrawal could not read them.")
+  } else if (faceGrants.ledger === "applied") {
+    const ids = faceGrants.rows.filter((r) => !r.revokedAt && !r.voiceId).map((r) => r.id)
+    const w = await withdrawRowsById(svc, { brokerageId: a.brokerageId, ids, revokedByUserId: a.revokedByUserId })
+    if (!w.ok) { out.errors.push(`face grants not withdrawn: ${w.error}`); task("Withdraw the departed agent's face grants by hand — the automatic withdrawal was refused.") }
+    else if (w.ids.length !== ids.length) out.errors.push(`face grants: ${ids.length} standing, ${w.ids.length} withdrawn`)
   }
 
   // ── Faces: the agent's twins in this tenant ────────────────────────────────────────────────────────────────────────────
