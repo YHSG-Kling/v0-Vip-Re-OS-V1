@@ -173,7 +173,7 @@ async function sectionCopy() {
   check(`every printed string of the shared copy (${words.length} strings) is whole, plain English and US-spelled: no cut, no snake_case, no "licence", no exclamation mark, no cliché`,
     words.length > 100 && bad(CUT).length === 0 && bad(SNAKE).length === 0 && bad(/licence/i).length === 0 && bad(/!/).length === 0 && bad(CLICHE).length === 0, { cut: bad(CUT), snake: bad(SNAKE), licence: bad(/licence/i), bang: bad(/!/), cliche: bad(CLICHE) })
   check("the shared copy states no invented figure: no dollar amount and no percentage anywhere (a number a reader could act on comes from a record, never from template text)", bad(DOLLAR).length === 0 && bad(PERCENT).length === 0, { dollar: bad(DOLLAR), percent: bad(PERCENT) })
-  check("fair housing: no string of the shared copy trips the one fair-housing gate (client-text-guard hasFairHousingViolation)", words.every((s) => !FH.hasFairHousingViolation(s)), words.filter((s) => FH.hasFairHousingViolation(s)).slice(0, 3))
+  check("fair housing: no string of the shared copy trips the one fair-housing gate (client-text-guard hasFairHousingViolation)", words.length > 100 && words.every((s) =>!FH.hasFairHousingViolation(s)), words.filter((s) => FH.hasFairHousingViolation(s)).slice(0, 3))
   check("[control] the reference-identity finder sees the reference subscriber in a specimen", REF_IDENTITY.test("The Kling Group | AXEN Realty | Deborah"))
   const owned = ["lib/design-studio/template-copy.ts", "lib/listing-presentation/box-kit-pieces.ts", "lib/design-studio/design-document.ts"]
   check("no reference subscriber's name, brand or slogan in the shared copy, the box composer or the gallery — read RAW, comments included", owned.every((f) => raw(f) !== "" && !REF_IDENTITY.test(raw(f))), owned.filter((f) => raw(f) === "" || REF_IDENTITY.test(raw(f))))
@@ -227,7 +227,7 @@ async function sectionBox() {
   const of = (p: string) => rendered.find((r) => r.piece === p)
   const flat = (p: string) => (of(p)?.text ?? []).join(" ")
   boxPresentationText = flat("pre_listing_presentation")
-  check(`every printed piece RENDERS through the one print renderer (artifact-pdf renderPrintPiecePdf): ${rendered.length} PDFs in ${OUT}`, rendered.length === PRINTED.length && renderErrors.length === 0, renderErrors)
+  check(`every printed piece RENDERS through the one print renderer (artifact-pdf renderPrintPiecePdf): ${rendered.length} PDFs in ${OUT}`, PRINTED.length > 0 && rendered.length === PRINTED.length && renderErrors.length === 0, renderErrors)
   const sizes = AP.PRINT_PIECE_SIZES ?? {}
   check("PAGES AND SIZE: each PDF's page count is what the renderer reported, and every page is its piece's printed size (artifact-pdf PRINT_PIECE_SIZES)",
     rendered.length > 0 && rendered.every((r) => r.pages === r.pdfPages && r.pages >= 1 && r.dims.every(([w, h]) => w === sizes[r.size]?.width && h === sizes[r.size]?.height)), rendered.map((r) => [r.piece, r.size, r.pages, r.dims[0]]))
@@ -242,7 +242,7 @@ async function sectionBox() {
     check("[control] the PDF QR decoder decodes a reference encoding it was not told and refuses noise", decodeQrMatrix(referenceMatrix(ref)) === ref && decodeQrMatrix(Array.from({ length: 25 }, () => Array(25).fill(false))) === null)
   }
   check("N01 POSITIVE — every printed piece's QR DECODES, from the PDF's own vector modules, to the code minted for THAT piece, and its link annotation is the same address (the seven and the inserts)",
-    rendered.length === PRINTED.length && rendered.every((r) => r.decoded.length >= 1 && r.decoded.every((d) => d === r.scan) && r.uris.includes(r.scan)) && new Set(rendered.map((r) => r.scan)).size === PRINTED.length, rendered.map((r) => [r.piece, r.decoded, r.scan]))
+    PRINTED.length > 0 && rendered.length === PRINTED.length && rendered.every((r) => r.decoded.length >= 1 && r.decoded.every((d) => d === r.scan) && r.uris.includes(r.scan)) && new Set(rendered.map((r) => r.scan)).size === PRINTED.length, rendered.map((r) => [r.piece, r.decoded, r.scan]))
   {
     const bare = compose(f, { ...ctx, qr: {} })
     check("N01 NEGATIVE — a printed piece with NO code is refused, never printed bare: with no codes every one of the printed pieces is refused, naming the QR", bare.length === PRINTED.length && bare.every((b: any) => !b.ok && /QR|code/i.test(String(b.reason))), bare.map((b: any) => [b.piece, b.ok]))
@@ -271,14 +271,14 @@ async function sectionBox() {
   const aText = JSON.stringify(authorized.find((b: any) => b.piece === "pre_listing_presentation")?.input ?? "")
   check("[control] the seller-figure finder sees the seller's list prices in the AUTHORIZED presentation (same composer, pricing shared) and a dollar amount in a specimen", LIST_PRICES.some((n) => figRe(n).test(aText)) && DOLLAR.test("Proceeds about $493,000"))
   check("PRICE NEGATIVE — advance material states none of the seller's figures (list prices, proceeds, CMA range, comparable sale or adjusted prices) on ANY printed piece's rendered page",
-    all.length === PRINTED.length && all.every((p) => SELLER_FIGURES.every((n) => !figRe(n).test(p.text))), all.map((p) => [p.piece, SELLER_FIGURES.filter((n) => figRe(n).test(p.text))]).filter(([, h]) => (h as number[]).length))
+    all.length > 0 && all.length === PRINTED.length && all.every((p) => SELLER_FIGURES.every((n) => !figRe(n).test(p.text))), all.map((p) => [p.piece, SELLER_FIGURES.filter((n) => figRe(n).test(p.text))]).filter(([, h]) => (h as number[]).length))
   check("PRICE NEGATIVE — the inserts print no dollar amount at all (the showcase says the price is set together at the meeting)",
     INSERTS.every((k) => !DOLLAR.test(flat(k))) && has(flat("property_showcase"), "Set together with the owners at our meeting"), INSERTS.map((k) => [k, (flat(k).match(/\$\s?[\d,]+/g) ?? []).slice(0, 3)]))
   check("[control] the household's story IS in the seller's own presentation (the finder below can see it)", has(flat("pre_listing_presentation"), "We planted the oak by the driveway"))
   check("FAIR HOUSING — the showcase quotes the HOME's strengths (attributed, owner-stated), never the household's story; neither do the welcome note or the brochure",
     has(flat("property_showcase"), STRENGTH) && /owner-stated/.test(flat("property_showcase")) && ["property_showcase", "welcome_note", "agent_team_brochure"].every((k) => !has(flat(k), "We planted the oak") && !has(flat(k), "two dogs")), flat("property_showcase").slice(0, 400))
   check("[control] the fair-housing gate flags a specimen", FH.hasFairHousingViolation("Perfect for young families, near great schools"))
-  check("FAIR HOUSING — no rendered page of any printed piece trips the fair-housing gate", all.every((p) => !FH.hasFairHousingViolation(p.text)), all.filter((p) => FH.hasFairHousingViolation(p.text)).map((p) => p.piece))
+  check("FAIR HOUSING — no rendered page of any printed piece trips the fair-housing gate", all.length > 0 && all.every((p) => !FH.hasFairHousingViolation(p.text)), all.filter((p) => FH.hasFairHousingViolation(p.text)).map((p) => p.piece))
   // bound data fields resolve to the record (never blank, never a placeholder token)
   const welcome = flat("welcome_note"), brochure = flat("agent_team_brochure"), showcase = flat("property_showcase")
   const ctl = await AP.renderPrintPiecePdf({ title: "control", size: "letter", layout: "pages", brand: KIT_BRAND_A, disclaimers: [], createdAt: NOW, pages: [{ eyebrow: "Control", heading: "Prepared by The Kling Group for undefined", subheading: null, blocks: [{ kind: "paragraphs", items: ["Answers at your meeting on March…"] }] }] }, { font })
@@ -288,8 +288,8 @@ async function sectionBox() {
     ["Jordan Ellis", "41 Heron Point Lane", "December 15", "Casey", KIT_BRAND_A.licenseLine, KIT_BRAND_A.agentPhone, KIT_BRAND_A.agentEmail].every((s) => has(welcome, s)), welcome.slice(0, 500))
   check("BOUND FIELDS — the brochure prints the agent, the brokerage and License #; the showcase prints the record's bedrooms, bathrooms, living area and year with its source",
     ["Casey Lindqvist", "Northgate Home Partners", KIT_BRAND_A.licenseLine].every((s) => has(brochure, s)) && ["3 bedrooms / 2 bathrooms", "1,920 sq ft", "1998", "County public record"].every((s) => has(showcase, s)), showcase.slice(0, 400))
-  check("BOUND FIELDS — no rendered page of any printed piece carries an unresolved value (undefined, null, NaN, [object]) or a cut word", all.every((p) => !BROKEN.test(p.text) && !CUT.test(p.text)), all.filter((p) => BROKEN.test(p.text) || CUT.test(p.text)).map((p) => [p.piece, (p.text.match(BROKEN) ?? p.text.match(CUT))?.[0]]))
-  check("NO REFERENCE IDENTITY — no rendered page of any printed piece names the reference subscriber", all.every((p) => !REF_IDENTITY.test(p.text)), all.filter((p) => REF_IDENTITY.test(p.text)).map((p) => p.piece))
+  check("BOUND FIELDS — no rendered page of any printed piece carries an unresolved value (undefined, null, NaN, [object]) or a cut word", all.length > 0 && all.every((p) => !BROKEN.test(p.text) && !CUT.test(p.text)), all.filter((p) => BROKEN.test(p.text) || CUT.test(p.text)).map((p) => [p.piece, (p.text.match(BROKEN) ?? p.text.match(CUT))?.[0]]))
+  check("NO REFERENCE IDENTITY — no rendered page of any printed piece names the reference subscriber", all.length > 0 && all.every((p) => !REF_IDENTITY.test(p.text)), all.filter((p) => REF_IDENTITY.test(p.text)).map((p) => p.piece))
   const seen = visibleText(builds.map((b) => b.input))
   check("[control] the snake_case finder sees an internal key in a specimen", SNAKE.test("Your next_home_secured answer"))
   check(`PLAIN ENGLISH — every string a person reads in the printed pieces (${seen.length} strings) has no snake_case key, no code path, no "licence"`, seen.length > 100 && !seen.some((s) => SNAKE.test(s) || /\blib\//.test(s) || /licence/i.test(s)), seen.filter((s) => SNAKE.test(s) || /\blib\//.test(s) || /licence/i.test(s)).slice(0, 5))
@@ -434,9 +434,9 @@ async function sectionGallery() {
   const words = targets.map((tid) => ({ tid, w: D.designWords(D.DESIGN_TEMPLATES.find((x: any) => x.id === tid).build()) as string }))
   check(`the templates' own words (${targets.length} templates) state no invented figure, are whole, US-spelled and plain English: no $ or %, no cut, no "licence", no snake_case, no exclamation mark, no cliché`,
     words.length > 0 && words.every(({ w }) => !DOLLAR.test(w) && !PERCENT.test(w) && !CUT.test(w) && !/licence/i.test(w) && !SNAKE.test(w) && !/!/.test(w) && !CLICHE.test(w)), words.filter(({ w }) => DOLLAR.test(w) || PERCENT.test(w) || CUT.test(w) || /licence/i.test(w) || SNAKE.test(w) || /!/.test(w) || CLICHE.test(w)).map(({ tid, w }) => [tid, (w.match(DOLLAR) ?? w.match(PERCENT) ?? w.match(CUT) ?? w.match(/licence/i) ?? w.match(SNAKE) ?? w.match(/!/) ?? w.match(CLICHE))?.[0]]))
-  check("fair housing: no template's own words trip the fair-housing gate", words.every(({ w }) => !FH.hasFairHousingViolation(w)), words.filter(({ w }) => FH.hasFairHousingViolation(w)).map(({ tid }) => tid))
+  check("fair housing: no template's own words trip the fair-housing gate", words.length > 0 && words.every(({ w }) => !FH.hasFairHousingViolation(w)), words.filter(({ w }) => FH.hasFairHousingViolation(w)).map(({ tid }) => tid))
   check("NO TENANT IDENTITY — every template is built without a brand: no name, logo file, photo or URL is baked in (the brand kit fills them at render time)",
-    targets.every((tid) => { const d = D.DESIGN_TEMPLATES.find((x: any) => x.id === tid).build(); return !REF_IDENTITY.test(JSON.stringify(d)) && d.pages.every((p: any) => p.layers.every((l: any) => l.kind !== "image" || (l.role === "photo" ? l.src === null : l.src === "brand:logo"))) }))
+    targets.length > 0 && targets.every((tid) => { const d = D.DESIGN_TEMPLATES.find((x: any) => x.id === tid).build(); return !REF_IDENTITY.test(JSON.stringify(d)) && d.pages.every((p: any) => p.layers.every((l: any) => l.kind !== "image" || (l.role === "photo" ? l.src === null : l.src === "brand:logo"))) }))
 
   const w = await studioWorld()
   const results: Rendered[] = []
@@ -459,8 +459,8 @@ async function sectionGallery() {
   check("N01 NEGATIVE — a seller box template is NEVER exported before its QR is placed: the export door refuses and says to place the code; [control] the same design exports once it is placed (above)",
     sellerOk.length > 0 && sellerOk.every((r) => r.refusedBeforeQr !== null && /place the QR code/i.test(r.refusedBeforeQr)), sellerOk.map((r) => [r.id, r.refusedBeforeQr?.slice(0, 80)]))
   check("PNG — page 1 of every template rasterises (print at 150 dpi of the trim, screen at native pixels) and is not blank", ok.length > 0 && ok.every((r) => r.pngW === (r.print ? Math.round((D.DESIGN_SIZES[r.size].width / 72) * 150) : D.DESIGN_SIZES[r.size].width) && r.pngStdev > 5), ok.map((r) => [r.id, r.pngW, Math.round(r.pngStdev)]))
-  check("NO REFERENCE IDENTITY — no rendered page of any template names the reference subscriber", ok.every((r) => !REF_IDENTITY.test(r.texts.join(" "))), ok.filter((r) => REF_IDENTITY.test(r.texts.join(" "))).map((r) => r.id))
-  check("FAIR HOUSING — no rendered page of any template trips the fair-housing gate", ok.every((r) => !FH.hasFairHousingViolation(r.texts.join(" "))))
+  check("NO REFERENCE IDENTITY — no rendered page of any template names the reference subscriber", ok.length > 0 && ok.every((r) => !REF_IDENTITY.test(r.texts.join(" "))), ok.filter((r) => REF_IDENTITY.test(r.texts.join(" "))).map((r) => r.id))
+  check("FAIR HOUSING — no rendered page of any template trips the fair-housing gate", ok.length > 0 && ok.every((r) => !FH.hasFairHousingViolation(r.texts.join(" "))))
 
   // content structure, read back from the PDFs
   const textOf = (tid: string) => ok.find((r) => r.id === tid)?.texts.join(" ") ?? ""
