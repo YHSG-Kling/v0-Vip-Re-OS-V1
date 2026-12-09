@@ -59,6 +59,8 @@ type Grant = { verb: "GRANT" | "REVOKE"; privs: Array<{ priv: string; cols: stri
 type Policy = { verb: "ALTER" | "CREATE" | "DROP"; name: string; table: string; command: string; expr: string }
 export type PartFacts = {
   file: string; n: number; packet: string; token: string; rank: string | null; stamped: boolean
+  /** The part is the R-8 TRUNCATE sweep: it revokes TRUNCATE on every public table from anon and authenticated (m1414). */
+  sweep: boolean
   policies: Policy[]; triggerTables: string[]; created: { functions: string[]; triggers: string[] }
   privileged: PrivilegedList[]; restricted: { table: string; restricted: string[] } | null; grants: Grant[]
   governed: string[]; office: Array<{ table: string; ops: ScopeOp[] }>; outside: Array<{ table: string; ops: ScopeOp[] }>
@@ -116,6 +118,11 @@ export function partsOf(sql: string): Array<{ part: string | null; text: string 
   if (marks.length === 0) return [{ part: null, text: sql }]
   return marks.map((m, i) => ({ part: m[1], text: (i === 0 ? sql.slice(0, m.index) : "") + sql.slice(m.index!, i + 1 < marks.length ? marks[i + 1].index : sql.length) }))
 }
+
+/** RULE: the R-8 sweep is the part whose own code revokes TRUNCATE on ALL tables of public from anon and authenticated (m1414). Reads
+ *  comment-stripped code, so a tombstone or a rollback note in a comment is never the sweep. The TR-anon / TR-authenticated probes read the
+ *  privilege live on every public table, so they are this part's AFTER proof and the part is not reported as unprobed. */
+export const isTruncateSweep = (code: string) => /\bREVOKE\s+TRUNCATE\s+ON\s+ALL\s+TABLES\s+IN\s+SCHEMA\s+public\s+FROM\s+(?=[^;]*\banon\b)(?=[^;]*\bauthenticated\b)/i.test(code)
 
 /** Top-level statements of comment-stripped SQL, plus the statements inside each DO block (m1388 Part B revokes inside one). */
 function statementsDeep(code: string): string[] {
@@ -235,7 +242,7 @@ export function buildPlan(root: string): Plan {
       const scoped = (m: Map<string, Set<ScopeOp>>) => [...m].filter(([, ops]) => ops.size > 0).sort(([a], [b]) => a.localeCompare(b)).map(([table, ops]) => ({ table, ops: order.filter((o) => ops.has(o)) }))
       const statics = policies.filter((x) => x.expr).map((x) => { const v = classifyPolicyExpression(inline(x.expr, bodies)); return { table: x.table, policy: x.name, tenantTested: v.tenantTested, crossTenant: v.crossTenant } })
       parts.push({
-        file: m.file, n: m.n, packet, token: p.part ? `${id}${p.part}` : id, rank, stamped: m.state === "stamped",
+        file: m.file, n: m.n, packet, token: p.part ? `${id}${p.part}` : id, rank, stamped: m.state === "stamped", sweep: isTruncateSweep(code),
         policies, triggerTables, created: createdBy(p.text), privileged, restricted: restrictedListOf(p.text), grants,
         governed, office: scoped(officeMap), outside: scoped(outsideMap), statics,
       })
@@ -382,10 +389,10 @@ export function coverage(probes: Probe[]): { present: string[]; missing: string[
   return { present: [...present], missing: RELEASE_BLOCKING_CLASSES.filter((c) => !present.includes(c)) }
 }
 /** Parts that were discovered but carry no gating probe at all (published beside the count, never hidden). */
-export const unprobed = (plan: Plan, probes: Probe[]) => plan.parts.filter((p) => !probes.some((x) => x.packet === p.packet && x.gating)).map((p) => p.packet)
+export const unprobed = (plan: Plan, probes: Probe[]) => plan.parts.filter((p) => !probes.some((x) => x.gating && (x.packet === p.packet || (p.sweep && x.packet === "R-8")))).map((p) => p.packet)
 /** Per part: how many gating negatives and how many positives it has (a probe PAIR is at least one of each). */
 export function pairs(plan: Plan, probes: Probe[]) {
-  return plan.parts.map((p) => ({ packet: p.packet, token: p.token, rank: p.rank, neg: probes.filter((x) => x.packet === p.packet && x.gating && x.expect === "REFUSED").length, pos: probes.filter((x) => x.packet === p.packet && x.gating && x.expect === "ALLOWED").length }))
+  return plan.parts.map((p) => ({ packet: p.packet, token: p.token, rank: p.rank, neg: probes.filter((x) => (x.packet === p.packet || (p.sweep && x.packet === "R-8")) && x.gating && x.expect === "REFUSED").length, pos: probes.filter((x) => (x.packet === p.packet || (p.sweep && x.packet === "R-8")) && x.gating && x.expect === "ALLOWED").length }))
 }
 
 /* ══ THE EMITTED FILE ═════════════════════════════════════════════════════════════════════════════════════════════════════ */

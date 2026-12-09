@@ -24,6 +24,11 @@
  *   §H  the owner instructions: one section headed exactly "N28 — two-tenant live probe (owner-run)", with the commands, the
  *       output location, PASS / BLOCKED and the BEFORE → Step 6 → AFTER order; no pasted SQL, no undated live claim.
  *   §I  the generator is pure: no client, no fetch, no child process, no environment read.
+ *   §J  the R-8 TRUNCATE sweep (follow-up): the owner SQL packet m1414 is one transaction that refuses past an unknown default-privilege
+ *       grantor, revokes TRUNCATE from anon / authenticated / PUBLIC on every public table and in the default privileges, never names
+ *       service_role or postgres, carries LR51's SQL verbatim as its BEFORE, expects 0 / 0 after, and has a rollback; the generator
+ *       discovers it as the sweep; the sheet and the packets document carry it; and a stripped-source scan of app/, lib/, scripts/ and
+ *       supabase/functions proves no code sends a TRUNCATE through anon or authenticated — with a planted statement as positive control.
  *
  * RED AT BASE: W159Y12_ROOT=<base tree> runs the same checks there; the generator and the sheet section do not exist, so §A, §H
  * and everything that needs the generator fail.
@@ -449,6 +454,116 @@ function sectionI() {
   check("I3 it writes exactly one file, from the CLI only", (code.match(/\bwriteFileSync\(/g) ?? []).length === 1 && /export function cli\b[\s\S]*writeFileSync\(out, sql\)/.test(code))
 }
 
+/* ══ §J THE R-8 TRUNCATE SWEEP (m1414) ═════════════════════════════════════════════════════════════════════════════════════ */
+
+const M1414 = "supabase/migrations/m1414-signed-in-and-anonymous-seats-can-no-longer-truncate-a-table.sql"
+/** A TRUNCATE a database client could send: a string literal shaped like the statement (`TRUNCATE TABLE …`, `TRUNCATE public.x`,
+ *  a literal that is nothing but `TRUNCATE <name>`), or a call of a function whose name says it. Prose that merely contains the word
+ *  ("TRUNCATE is revoked from anon") is not a statement. Read from `stringLiterals` and comment-blanked
+ *  code, so a comment, a tombstone and Tailwind's `truncate` class (lower case, followed by a class) are not hits. */
+const STATEMENT_KEYWORD = /\btruncate\s+(?:table|only)\b|\btruncate\s+"?public"?\./i
+const STATEMENT_BARE = /^\s*TRUNCATE\s+[\w."]+(?:\s*,\s*[\w."]+)*\s*(?:RESTART\s+IDENTITY|CASCADE|;)?\s*$/ // upper case only: "truncate block" is a class name
+const STATEMENT = { test: (t: string) => STATEMENT_KEYWORD.test(t) || STATEMENT_BARE.test(t) }
+function truncateHits(root: string, tops: string[], strings: any, blank: any): { hits: Array<{ file: string; text: string }>; files: number; absent: string[] } {
+  const hits: Array<{ file: string; text: string }> = []
+  const absent: string[] = []
+  let files = 0
+  const walk = (dir: string, rel: string) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (e.name === "node_modules" || e.name === ".next" || e.name === "migrations") continue
+      const r = `${rel}/${e.name}`
+      if (e.isDirectory()) { walk(join(dir, e.name), r); continue }
+      if (!/\.(?:ts|tsx|js|jsx|mjs|cjs|sql)$/.test(e.name)) continue
+      files++
+      const src = readFileSync(join(dir, e.name), "utf8")
+      if (!/truncate/i.test(src)) continue
+      for (const l of strings(src)) if (STATEMENT.test(l.text)) hits.push({ file: r, text: l.text.slice(0, 80) })
+      for (const m of blank(src).matchAll(/\.truncate\s*\(|\brpc\s*\(\s*["'`][^"'`]*truncate/gi)) hits.push({ file: r, text: m[0] })
+    }
+  }
+  for (const t of tops) { if (existsSync(join(root, t))) walk(join(root, t), t); else absent.push(t) }
+  return { hits, files, absent }
+}
+/** A real client call, read from code with comments AND strings blanked, so a guard that only NAMES createClient in a fixture or a regex is not one. */
+const opensClient = (src: string) => { const code = typeof strip.blankStrings === "function" && typeof strip.blankComments === "function" ? strip.blankStrings(strip.blankComments(src)) : src; return /\bcreate\w*Client\s*\(|\bnew\s+Pool\s*\(/.test(code) }
+
+function sectionJ() {
+  section("§J the R-8 TRUNCATE sweep — owner SQL packet m1414, NOT APPLIED")
+  const sql = raw(M1414)
+  check("J1 the packet file exists, its first line is exactly the owner-packet header every staged-SQL guard admits (packet-register stagedSqlAdmitted compares it whole), and line 2 names round Y, lane Y12",
+    sql.split("\n")[0] === "-- OWNER SQL PACKET — NOT APPLIED — Wave 159" && sql.split("\n")[1] === "-- Round Y, lane Y12." && typeof reg.stagedSqlAdmitted === "function" && reg.stagedSqlAdmitted(sql) === true, sql.split("\n").slice(0, 2))
+  const code: string = typeof seg.stripSqlComments === "function" ? seg.stripSqlComments(sql) : sql
+  const stmts: string[] = typeof seg.sqlStatements === "function" ? seg.sqlStatements(code) : []
+  check("J2 one transaction: BEGIN is the first statement, COMMIT the last, and neither appears anywhere else (comment-stripped; an EXECUTE string is code)",
+    stmts.length > 0 && /^BEGIN$/i.test(stmts[0].trim()) && /^COMMIT$/i.test(stmts[stmts.length - 1].trim()) && (code.match(/\bBEGIN\s*;/gi) ?? []).length === 1 && (code.match(/\bCOMMIT\b/gi) ?? []).length === 1, stmts.map((x) => x.slice(0, 30)))
+  const revoke = /\bREVOKE\s+TRUNCATE\s+ON\s+ALL\s+TABLES\s+IN\s+SCHEMA\s+public\s+FROM\s+anon\s*,\s*authenticated\s*,\s*PUBLIC\s*;/i.exec(code)
+  check("J3 it revokes TRUNCATE ON ALL TABLES IN SCHEMA public from anon, authenticated and PUBLIC", !!revoke)
+  const alter = /ALTER\s+DEFAULT\s+PRIVILEGES\s+FOR\s+ROLE\s+%I\s+%s\s+REVOKE\s+TRUNCATE\s+ON\s+TABLES\s+FROM\s+anon\s*,\s*authenticated\s*,\s*PUBLIC/i.test(code) && /pg_default_acl/.test(code)
+  check("J4 it changes the default privileges of each role pg_default_acl shows handing TRUNCATE out, so a new table does not re-acquire it", alter)
+  const step0 = /DO\s+\$m1414_0\$[\s\S]*?\$m1414_0\$/i.exec(code)?.[0] ?? ""
+  check("J5 step 0 reads pg_default_acl and REFUSES past a grantor other than postgres and supabase_admin, naming each (RAISE EXCEPTION with the role list), before the REVOKE",
+    /pg_default_acl/.test(step0) && /NOT IN \('postgres', 'supabase_admin'\)/.test(step0) && /RAISE EXCEPTION 'm1414 refused: default table privileges of role\(s\) %/.test(step0) && revoke !== null && code.indexOf(step0) >= 0 && code.indexOf(step0) < revoke.index)
+  check("J6 step 0 also refuses when the runner may not act as a grantor or revoke on a table's owner (a silent no-op is a refusal, not a pass), and records service_role's count",
+    /pg_has_role\(current_user, d\.defaclrole/.test(step0) && /pg_has_role\(current_user, c\.relowner/.test(step0) && /service_role_truncate_before/.test(step0))
+  const post = /DO\s+\$m1414_3\$[\s\S]*?\$m1414_3\$/i.exec(code)?.[0] ?? ""
+  check("J7 a post-check inside the transaction raises unless anon and authenticated hold TRUNCATE on 0 tables, no default grants it, and service_role's count is unchanged, and it runs after the REVOKE",
+    /anon_n <> 0 OR auth_n <> 0 OR defaults_n <> 0/.test(post) && /svc_n <> current_setting\('m1414\.service_role_truncate_before'\)/.test(post) && revoke !== null && code.indexOf(post) > revoke.index)
+  const named = [...code.matchAll(/\b(?:REVOKE|GRANT)\b[^;]*?\b(?:FROM|TO)\b[^;]*;|ALTER\s+DEFAULT\s+PRIVILEGES[^;]*;/gi)].map((m) => m[0]).filter((x) => /\b(?:service_role|postgres|supabase_admin)\b/i.test(x))
+  const otherRevokes = (list: string[]) => list.filter((x) => /^REVOKE\b/i.test(x.trim()) && !/^REVOKE\s+TRUNCATE\b/i.test(x.trim()))
+  check("J8 service_role, postgres and supabase_admin are never named in a REVOKE, GRANT or ALTER DEFAULT PRIVILEGES statement, and no privilege but TRUNCATE is revoked", named.length === 0 && otherRevokes(stmts).length === 0, { named, otherRevokes: otherRevokes(stmts) })
+  check("J9 POSITIVE CONTROL — J8's finder sees a planted REVOKE from service_role and a planted default-privilege change for postgres",
+    [...`REVOKE TRUNCATE ON ALL TABLES IN SCHEMA public FROM anon, service_role;\n`.matchAll(/\b(?:REVOKE|GRANT)\b[^;]*?\b(?:FROM|TO)\b[^;]*;/gi)].some((m) => /service_role/.test(m[0])) && otherRevokes(["REVOKE SELECT ON public.x FROM anon"]).length === 1 && otherRevokes(["REVOKE TRUNCATE ON public.x FROM anon"]).length === 0)
+  // LR51's SQL verbatim, read from the readback (never retyped here).
+  const rb = raw(reg.READBACK ?? "docs/operations/WAVE159-LIVE-SECURITY-READBACK.md")
+  const lr51 = /## LR51 [^\n]*\n```sql\n([^\n]+)\n```/.exec(rb)?.[1] ?? ""
+  check("J10 the BEFORE readback is LR51's SQL VERBATIM (extracted from the readback document, so a retyped query fails)", lr51.length > 200 && sql.includes(`--   ${lr51}\n`), { lr51Length: lr51.length })
+  check("J11 POSITIVE CONTROL — one changed character in LR51's SQL is not found in the packet", lr51.length > 200 && !sql.includes(`--   ${lr51.replace("anon_truncate_tables", "anon_truncate_tablez")}\n`))
+  check("J12 AFTER expects 0 and 0 (anon_truncate_tables 0 and authenticated_truncate_tables 0), a service_role positive, and the packet carries a rollback with both GRANT and default-privilege grants",
+    /anon_truncate_tables 0 and authenticated_truncate_tables 0/.test(sql) && /service_role still holds TRUNCATE on the same number/.test(sql) && /^-- ROLLBACK/m.test(sql) && /GRANT TRUNCATE ON ALL TABLES IN SCHEMA public TO anon, authenticated;/.test(sql) && /ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT TRUNCATE/.test(sql))
+  check("J13 it is NOT claimed applied anywhere (claimOf reads not_applied) and carries the packet's who-runs-it line", typeof status.claimOf === "function" && status.claimOf(sql) === "not_applied" && /WHO RUNS IT: the OWNER/.test(sql), typeof status.claimOf === "function" ? status.claimOf(sql) : "claimOf absent")
+
+  // The generator discovers it as the sweep, so AFTER can PASS once it has run.
+  const part = (plan?.parts ?? []).find((p: any) => p.n === 1414)
+  check("J14 the generator discovers m1414 like any packet and recognises it as the R-8 sweep", !!part && part.sweep === true, part && { packet: part.packet, sweep: part.sweep })
+  check("J15 it is not reported as discovered-with-no-gating-probe: the TR-anon / TR-authenticated rows read the privilege live and are its proof (BEFORE and AFTER)",
+    !!part && !gen.unprobed(plan, probesB).includes(part.packet) && !gen.unprobed(plan, probesA).includes(part.packet) && ["TR-anon", "TR-authenticated"].every((id) => probesA.some((p: any) => p.id === id && p.gating && p.expect === "REFUSED")))
+  const isSweep = gen.isTruncateSweep
+  check("J16 POSITIVE CONTROL — isTruncateSweep is true for the packet's own code and for the sweep on both roles; false for a comment naming it, a revoke from anon alone, and one table",
+    typeof isSweep === "function" && isSweep(code) === true && isSweep("REVOKE TRUNCATE ON ALL TABLES IN SCHEMA public FROM anon, authenticated;") === true &&
+    isSweep(typeof seg.stripSqlComments === "function" ? seg.stripSqlComments("-- REVOKE TRUNCATE ON ALL TABLES IN SCHEMA public FROM anon, authenticated;\nSELECT 1;") : "") === false &&
+    isSweep("REVOKE TRUNCATE ON ALL TABLES IN SCHEMA public FROM anon;") === false && isSweep("REVOKE TRUNCATE ON public.leads FROM anon, authenticated;") === false)
+  const fx = fixtureRoot()
+  try {
+    const fplan = gen.buildPlan(fx)
+    const fpart = fplan.parts.find((p: any) => p.n === 1414)
+    check("J17 the fixture copy of the tree discovers m1414 too, and the m9999 round-Y fixture beside it is not mistaken for the sweep", !!fpart && fpart.sweep === true && fplan.parts.filter((p: any) => p.sweep).length === 1)
+  } finally { rmSync(fx, { recursive: true, force: true }) }
+
+  // Where code could send a TRUNCATE: stripped-source scan, with its positive control.
+  const strings = typeof strip.stringLiterals === "function" ? (src: string) => strip.stringLiterals(src) : () => []
+  const blank = typeof strip.blankComments === "function" ? (src: string) => strip.blankComments(src) : (src: string) => src
+  const ctl = mkdtempSync(join(tmpdir(), "n28-y12-truncate-"))
+  try {
+    mkdirSync(join(ctl, "app"), { recursive: true }); mkdirSync(join(ctl, "lib"), { recursive: true }); mkdirSync(join(ctl, "supabase/functions"), { recursive: true })
+    writeFileSync(join(ctl, "app/a.ts"), 'export const q = "TRUNCATE TABLE public.leads"\n')
+    writeFileSync(join(ctl, "app/b.tsx"), 'export const t = (n: string) => `truncate table ${n}`\n')
+    writeFileSync(join(ctl, "lib/c.ts"), 'export const r = (c: any) => c.rpc("truncate_everything")\n')
+    writeFileSync(join(ctl, "supabase/functions/d.ts"), "export const s = 'TRUNCATE ONLY public.contacts'\n")
+    writeFileSync(join(ctl, "lib/clean.ts"), '// TRUNCATE TABLE public.leads — a comment, not a call\nexport const cls = "truncate font-medium max-w-[150px]"\nexport const blk = "truncate block"\n/* TRUNCATE public.x */\n')
+    writeFileSync(join(ctl, "lib/bare.ts"), 'export const e = "TRUNCATE leads"\n')
+    const planted = truncateHits(ctl, ["app", "lib", "supabase/functions"], strings, blank)
+    const files = new Set(planted.hits.map((h) => h.file))
+    check("J18 POSITIVE CONTROL — the finder sees a planted statement literal, a template literal, an rpc named for it and a single-quoted one in supabase/functions and a bare upper-case one, and nothing in a comment or Tailwind's truncate / truncate block classes",
+      files.has("app/a.ts") && files.has("app/b.tsx") && files.has("lib/c.ts") && files.has("supabase/functions/d.ts") && files.has("lib/bare.ts") && !files.has("lib/clean.ts"), planted.hits)
+  } finally { rmSync(ctl, { recursive: true, force: true }) }
+  const real = truncateHits(ROOT, ["app", "lib", "supabase/functions"], strings, blank)
+  check(`J19 no string literal or call in app/, lib/ or supabase/functions sends a TRUNCATE (${real.files} files scanned; absent directories: ${real.absent.join(", ") || "none"})`, real.files > 1000 && real.hits.length === 0, real.hits.slice(0, 5))
+  const scr = truncateHits(ROOT, ["scripts"], strings, blank)
+  const clientHits = [...new Set(scr.hits.map((h) => h.file))].filter((f) => opensClient(raw(f)))
+  check(`J20 no script that holds a TRUNCATE statement opens a database client (${scr.files} script files scanned, ${new Set(scr.hits.map((h) => h.file)).size} hold the word, all guards, fixtures or the probe generator)`, scr.files > 100 && clientHits.length === 0, clientHits)
+  check("J21 POSITIVE CONTROL — opensClient sees a createClient call and a createServiceClient call, and not a fixture string or a comment that only names one", opensClient("const c = createClient(url, key)") && opensClient("const c = createServiceClient()") && !opensClient('const f = "createClient(url, key)" // createClient(a)\nconst x = 1'))
+}
+
 async function main() {
   console.log(`wave159-y12-guard — ROOT=${ROOT}`)
   const gitBefore = gitStatus()
@@ -459,7 +574,7 @@ async function main() {
       try { fn() } catch (e) { check(`${name} ran to completion`, false, (e as Error)?.stack?.split("\n").slice(0, 3).join(" | ")) }
     }
   } else check("§B–§G need the generator: skipped, which is a failure", false)
-  for (const [name, fn] of [["§H", sectionH], ["§I", sectionI]] as Array<[string, () => void]>) {
+  for (const [name, fn] of [["§H", sectionH], ["§I", sectionI], ["§J", sectionJ]] as Array<[string, () => void]>) {
     try { fn() } catch (e) { check(`${name} ran to completion`, false, (e as Error)?.stack?.split("\n").slice(0, 3).join(" | ")) }
   }
   check("Z1 the guard wrote nothing into the repository (git status is the same before and after)", gitStatus() === gitBefore)
@@ -474,7 +589,8 @@ async function main() {
   console.log("  · Postgres type resolution, column existence in dynamic SQL and trigger side effects are not checked here (lane Y12 parsed the emitted file with libpg_query outside the guard; that is not repeated in CI).")
   console.log("  · Probe tables come from the packets' own text and scripts/schema-snapshot.ts: a table a packet creates, a packet with no named BEFORE/AFTER, or a table without brokerage_id + id gets no cross-tenant probe — each is listed in the file header, never hidden.")
   console.log("  · No cross-tenant INSERT probe; office probes cover read / update / delete; a function's own tenant check (m1370) is covered only by its EXECUTE privilege probes; TRUNCATE is judged by privilege (and, with the flag, on pg_temp copies).")
-  console.log("  · Empty demo tables print INCONCLUSIVE, which blocks: the owner seeds demo rows through the product. R-8 (the TRUNCATE sweep) has no packet, so an AFTER run stays BLOCKED on TR-anon / TR-authenticated until one exists.")
+  console.log("  · §J: the TRUNCATE scan reads string literals shaped like the statement and rpc names; SQL assembled from fragments, functions inside the database (LR51 counted 0 on 2026-12-07; the owner repeats it at BEFORE) and anything run as service_role or postgres are not seen. supabase/functions does not exist in this tree, so that directory contributes 0 files. m1414's SQL is judged as text and was parsed with libpg_query outside the repository; it has not been run.")
+  console.log("  · Empty demo tables print INCONCLUSIVE, which blocks: the owner seeds demo rows through the product. The R-8 TRUNCATE sweep is the owner SQL packet m1414 (NOT APPLIED), so an AFTER run stays BLOCKED on TR-anon / TR-authenticated until the owner has run it.")
   if (failed) { console.log(`FAILED:\n  - ${fails.join("\n  - ")}`); process.exit(1) }
 }
 

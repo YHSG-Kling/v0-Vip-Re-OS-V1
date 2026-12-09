@@ -1797,6 +1797,32 @@ Also m1375 and m1386 applied (the file's step 0 checks both and refuses otherwis
 
 ---
 
+## Packet — m1414: signed-in and anonymous seats can no longer truncate a table (lane Y12, R-8, register OI-08)
+
+File: `supabase/migrations/m1414-signed-in-and-anonymous-seats-can-no-longer-truncate-a-table.sql` (Wave 159 round Y, lane Y12; Step 7 of the owner sheet; no P-rank, it is hardening).
+
+**Who runs it:** the owner, as the `postgres` role, in the SQL editor. No lane and no integrator applies it. Nothing in the file has been run: it was only parsed outside the repository.
+
+**Why** (file lines 9–17). TRUNCATE is not a row-level-security command, so no policy can refuse it. LR51 (2026-12-07) read `anon` holding it on 809 of 813 public tables and `authenticated` on 810, with 0 public function bodies naming it. The public API exposes no TRUNCATE and no code here sends one (guard `test:wave159-y12` section J scans `app/`, `lib/`, `scripts/` and `supabase/functions`), so today it is an unused default; it stays a hole for any future path to a role that holds it. The default comes from the default table privileges of the roles that create tables in `public`, so every new table gets it again until those are changed too.
+
+**BEFORE readback** (file lines 31–43): LR51's SQL verbatim; STOP unless `anon_truncate_tables` and `authenticated_truncate_tables` are above 0 and `public_functions_mentioning_truncate` is 0 (a function body naming it needs a lane to say whether it runs as the caller). Then read which roles hand TRUNCATE out by default (`pg_default_acl`) and save the names of the tables that do not hold the privilege today (4 for `anon` and 3 for `authenticated` on 2026-12-07), so a rollback can be exact.
+
+**The change** (file lines 65–155), one transaction.
+- **Step 0** refuses, changing nothing, when a role other than `postgres` or `supabase_admin` hands TRUNCATE to `anon`, `authenticated` or PUBLIC by default (it names each such role and never guesses), when the person running the file may not act as a role whose default must change, or when a table that exposes TRUNCATE belongs to a role the person may not revoke for (a silent no-op otherwise). It records how many tables `service_role` holds TRUNCATE on.
+- **Step 1** `REVOKE TRUNCATE ON ALL TABLES IN SCHEMA public FROM anon, authenticated, PUBLIC`.
+- **Step 2** for each role step 0 found handing it out, `ALTER DEFAULT PRIVILEGES … IN SCHEMA public` (and global where the default is global) `REVOKE TRUNCATE ON TABLES FROM anon, authenticated, PUBLIC`, so a table created later does not re-acquire it.
+- **Step 3** a post-check raises, and so undoes everything, unless `anon` and `authenticated` hold it on 0 tables, no default grants it, and `service_role` holds it on as many tables as before. `service_role` and `postgres` are never named. Every other privilege is untouched.
+
+**AFTER readback** (file lines 44–51).
+- **Positive:** `service_role` still holds TRUNCATE on the same number of tables; `authenticated` still holds select, insert, update and delete where it did; a table created by `postgres` in a non-production branch does not give `anon` or `authenticated` TRUNCATE; `scripts/n28-live-probe.ts --mode after` reports `TR-anon` and `TR-authenticated` PASS (the probe discovers this file like any packet and reads the privilege live on every public table).
+- **Negative:** the LR51 SQL reads `anon_truncate_tables` 0 and `authenticated_truncate_tables` 0; the default-privilege read returns no row for `anon`, `authenticated` or PUBLIC; the N28 `--truncate-temp-copy` run reports every governed table REFUSED, for tenant A's seat and tenant B's.
+
+**Rollback** (file lines 52–59): `GRANT TRUNCATE ON ALL TABLES IN SCHEMA public TO anon, authenticated` plus the default-privilege grants for the roles step 0 named. That is slightly wider than 2026-12-07 (it also reaches the 4 and 3 tables that never held it), so re-run the REVOKE for the table names saved at BEFORE to restore the exact shape.
+
+**Risk.** No spend. Proof that no code needs TRUNCATE through `anon` or `authenticated`: guard section J reads comment-stripped source and finds 0 string literals in `app/`, `lib/` and `supabase/functions` that send a TRUNCATE statement or call a function named for one, with a planted statement as its positive control. The scripts that hold the word are guards and the probe generator, none of which opens a database client. Blind spots: SQL assembled from fragments, functions in the database (LR51 counted 0 on 2026-12-07, a read the owner repeats at BEFORE), and anything run as `service_role` or `postgres`, which this packet does not touch. A table created later by a role step 0 did not find is not covered by step 2; the AFTER read catches that.
+
+**Owner one-liner.** Any signed-in person, and any anonymous visitor, is allowed by default to empty a whole table for every brokerage at once, if a way to ask ever appears. Nothing here asks today. This packet takes the permission away, and stops new tables from getting it back.
+
 ## Packet 19 — m1369: a stored secret is not readable by a signed-in browser (lane 159A4)
 
 File: `supabase/migrations/m1369-a-stored-secret-is-not-readable-by-a-signed-in-browser.sql`.
