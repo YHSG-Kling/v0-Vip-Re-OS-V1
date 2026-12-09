@@ -3056,6 +3056,8 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                     </div>
                   )}
 
+                  <StandingAutomationPanel segments={audienceSegments} />
+
                   {emailCampaigns.length === 0 ? (
                     <p className="text-muted-foreground text-center py-6 text-sm">
                       No email campaigns yet — create one to get started.
@@ -5071,5 +5073,105 @@ function EmailCampaignSendButton({ campaignId, campaignName, version, onDone }: 
       </Button>
       {error ? <span className="text-xs text-destructive">{error}</span> : null}
     </span>
+  )
+}
+
+// ═══ WAVE 159 (lane Y11, gate N27 — owner ruling DG-08 / G159-N22): THE STANDING AUTOMATION POLICY SCREEN ═══
+// The two doors lane Y10 built (app/actions/email-campaigns.ts recordStandingEmailAutomationPolicy / revokeStandingEmailAutomationPolicy)
+// had no screen, so no approver could ever authorize the class a scheduled send needs — every scheduled send stayed HELD_UNAPPROVED.
+// This is that screen. A brokerage approver (broker, admin, compliance officer) signs ONE exact class: purposes, audience, templates (never free-written copy),
+// senders, a per-send recipient ceiling, a start and an expiry. The scheduler is the EXECUTOR only; consent and suppression are still
+// checked per recipient at send time. The server refuses anyone who is not an approver and shows its reason verbatim.
+function StandingAutomationPanel({ segments }: { segments: Array<{ segmentId: string; memberCount: number }> }) {
+  const [state, setState] = useState<Awaited<ReturnType<typeof import("@/app/actions/email-campaigns").listStandingEmailAutomationPolicies>> | null>(null)
+  const [pending, startTransition] = useTransition()
+  const [error, setError] = useState<string | null>(null)
+  const [purposes, setPurposes] = useState<string[]>([])
+  const [templateIds, setTemplateIds] = useState<string[]>([])
+  const [segmentIds, setSegmentIds] = useState<string[]>([])
+  const [subscriberList, setSubscriberList] = useState(false)
+  const [maxRecipients, setMaxRecipients] = useState("500")
+  const [effectiveFrom, setEffectiveFrom] = useState("")
+  const [expiresAt, setExpiresAt] = useState("")
+  const [revokeWhy, setRevokeWhy] = useState("")
+  const PURPOSE_CHOICES: Array<[string, string]> = [["one_off", "One-off"], ["drip", "Drip"], ["segmented", "Segmented"], ["event_triggered", "Event-triggered"]]
+  const toggle = (list: string[], set: (v: string[]) => void, v: string) => set(list.includes(v) ? list.filter((x) => x !== v) : [...list, v])
+
+  const refresh = () => {
+    import("@/app/actions/email-campaigns").then(({ listStandingEmailAutomationPolicies }) => listStandingEmailAutomationPolicies()).then(setState)
+  }
+  useEffect(() => { refresh() }, [])
+
+  const sign = () => {
+    setError(null)
+    startTransition(async () => {
+      const { recordStandingEmailAutomationPolicy } = await import("@/app/actions/email-campaigns")
+      const r = await recordStandingEmailAutomationPolicy({
+        purposes, segmentIds, subscriberList, templateIds, senders: ["brokerage"], maxRecipients: Number(maxRecipients),
+        effectiveFrom: effectiveFrom ? new Date(effectiveFrom).toISOString() : "", expiresAt: expiresAt ? new Date(expiresAt).toISOString() : "",
+      })
+      if (!r.success) setError(r.error)
+      else refresh()
+    })
+  }
+  const revoke = (id: string) => {
+    setError(null)
+    startTransition(async () => {
+      const { revokeStandingEmailAutomationPolicy } = await import("@/app/actions/email-campaigns")
+      const r = await revokeStandingEmailAutomationPolicy(id, revokeWhy)
+      if (!r.success) setError(r.error)
+      else { setRevokeWhy(""); refresh() }
+    })
+  }
+
+  const loaded = state && state.success ? state : null
+  return (
+    <div className="rounded-lg border p-3 space-y-3">
+      <div>
+        <p className="text-sm font-semibold">Standing automation</p>
+        <p className="text-xs text-muted-foreground">
+          A broker, admin or compliance officer can pre-approve one exact class of scheduled email — the templates, audience, senders and a recipient ceiling —
+          for a limited time. Without one, a scheduled campaign is held until a person approves it. Each recipient&apos;s consent and opt-outs are still checked at send time.
+        </p>
+      </div>
+      {state && !state.success ? <p className="text-xs text-destructive">{state.error}</p> : null}
+      {error ? <p className="text-xs text-destructive" role="alert">{error}</p> : null}
+      {loaded ? (
+        <ul className="space-y-1.5">
+          {loaded.policies.length === 0 ? <li className="text-xs text-muted-foreground">No standing policy is on record.</li> : null}
+          {loaded.policies.map((p) => (
+            <li key={p.id} className="flex flex-wrap items-center gap-2 text-xs rounded border px-2 py-1.5">
+              <span className="font-medium">{p.purposes.join(", ")}</span>
+              <span className="text-muted-foreground">up to {p.maxRecipients} recipients · {p.effectiveFrom.slice(0, 10)} to {p.expiresAt.slice(0, 10)} · {p.templateIds.length} template(s)</span>
+              <span className="rounded bg-muted px-1.5 py-0.5">{p.revokedAt ? "revoked" : "active"}</span>
+              {!p.revokedAt ? (
+                <Button size="sm" variant="outline" className="h-7" disabled={pending || revokeWhy.trim().length < 4} title="Write the reason below first" onClick={() => revoke(p.id)}>Revoke</Button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <Input placeholder="Reason for revoking (required to revoke)" value={revokeWhy} onChange={(e) => setRevokeWhy(e.target.value)} />
+      <div className="grid gap-2 sm:grid-cols-2">
+        <fieldset className="text-xs"><legend className="text-muted-foreground">Covers</legend>
+          {PURPOSE_CHOICES.map(([v, label]) => <label key={v} className="mr-3 inline-flex items-center gap-1"><input type="checkbox" checked={purposes.includes(v)} onChange={() => toggle(purposes, setPurposes, v)} />{label}</label>)}
+        </fieldset>
+        <fieldset className="text-xs"><legend className="text-muted-foreground">Audience</legend>
+          <label className="mr-3 inline-flex items-center gap-1"><input type="checkbox" checked={subscriberList} onChange={(e) => setSubscriberList(e.target.checked)} />Subscriber list</label>
+          {segments.map((sg) => <label key={sg.segmentId} className="mr-3 inline-flex items-center gap-1"><input type="checkbox" checked={segmentIds.includes(sg.segmentId)} onChange={() => toggle(segmentIds, setSegmentIds, sg.segmentId)} />Segment {sg.segmentId.slice(0, 8)} ({sg.memberCount})</label>)}
+        </fieldset>
+        <fieldset className="text-xs sm:col-span-2"><legend className="text-muted-foreground">Templates (a policy never covers free-written copy)</legend>
+          {loaded && loaded.templates.length === 0 ? <span className="text-muted-foreground">You have no email templates yet.</span> : null}
+          {loaded?.templates.map((t) => <label key={t.id} className="mr-3 inline-flex items-center gap-1"><input type="checkbox" checked={templateIds.includes(t.id)} onChange={() => toggle(templateIds, setTemplateIds, t.id)} />{t.name}</label>)}
+        </fieldset>
+        <label className="text-xs"><span className="text-muted-foreground">Recipient ceiling per send</span>
+          <Input type="number" min={1} value={maxRecipients} onChange={(e) => setMaxRecipients(e.target.value)} /></label>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="text-xs"><span className="text-muted-foreground">Starts</span><Input type="date" value={effectiveFrom} onChange={(e) => setEffectiveFrom(e.target.value)} /></label>
+          <label className="text-xs"><span className="text-muted-foreground">Expires</span><Input type="date" value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} /></label>
+        </div>
+      </div>
+      <Button size="sm" disabled={pending} onClick={sign}>Sign standing policy</Button>
+    </div>
   )
 }

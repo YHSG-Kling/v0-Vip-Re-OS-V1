@@ -560,6 +560,31 @@ export async function recordStandingEmailAutomationPolicy(input: {
   }
 }
 
+/** WAVE 159 (lane Y11, gate N27): the READER of what the two doors below write — the studio's "Standing automation" panel
+ *  (app/dashboard/marketing/studio/marketing-studio-client.tsx StandingAutomationPanel) lists the tenant's policies with their
+ *  signer, window and revocation, and the tenant's own templates a policy may name. A refused read is reported, never "none". */
+export async function listStandingEmailAutomationPolicies(): Promise<
+  | { success: true; policies: Array<{ id: string; purposes: string[]; templateIds: string[]; maxRecipients: number; effectiveFrom: string; expiresAt: string; signedAt: string; revokedAt: string | null }>; templates: Array<{ id: string; name: string }> }
+  | { success: false; error: string }
+> {
+  try {
+    const auth = await requireCaller()
+    if (!auth.ok) return { success: false, error: auth.error }
+    const supabase = await createClient()
+    const { data: st, error: stErr } = await supabase.from("brokerage_settings").select("settings").eq("brokerage_id", auth.brokerageId).maybeSingle()
+    if (stErr) return { success: false, error: `The standing policies could not be read (${stErr.message}).` }
+    const { parseStandingAutomationPolicies } = await import("@/lib/kernel/approval-authority")
+    const { data: tpl, error: tplErr } = await supabase.from("email_templates").select("id, name").eq("brokerage_id", auth.brokerageId).limit(200)
+    if (tplErr) return { success: false, error: `Your email templates could not be read (${tplErr.message}).` }
+    const policies = parseStandingAutomationPolicies((st as { settings?: unknown } | null)?.settings).map((p) => ({
+      id: p.id, purposes: p.purposes, templateIds: p.template_ids, maxRecipients: p.max_recipients, effectiveFrom: p.effective_from, expiresAt: p.expires_at, signedAt: p.signed_at, revokedAt: p.revoked_at ?? null,
+    }))
+    return { success: true, policies, templates: ((tpl ?? []) as Array<{ id: string; name: string | null }>).map((t) => ({ id: t.id, name: t.name ?? t.id })) }
+  } catch (error) {
+    return handleError(error, "listStandingEmailAutomationPolicies") as { success: false; error: string }
+  }
+}
+
 export async function revokeStandingEmailAutomationPolicy(policyId: string, reason: string): Promise<{ success: true } | { success: false; error: string }> {
   try {
     if (!isValidUUID(policyId)) return { success: false, error: "Invalid policy" }

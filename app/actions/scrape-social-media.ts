@@ -444,6 +444,20 @@ export async function revokeRedditPlatformLicense(licenseId: string, reason: str
   return { success: true, licenseId }
 }
 
+/** WAVE 159 (lane Y11, gate N27): the READER of what the three license doors above write (superadmin_audit_log) — the platform panel
+ *  (app/dashboard/superadmin/platform/reddit-license-panel.tsx) lists every agreement with its co-sign / revocation state so the
+ *  second seat can see what is waiting for it. Either licensing seat reads; a refused read is reported, never rendered as "none". */
+export async function listRedditPlatformLicenses(): Promise<{ success: true; licenses: Array<{ licenseId: string; reference: string; counterparty: string; effectiveAt: string; expiresAt: string | null; recordedByEmail: string | null; cosigned: boolean; revoked: boolean }> } | { success: false; error: string }> {
+  const { gateStaffAction } = await import('@/lib/platform/staff-action-gate')
+  let gate = await gateStaffAction('providers')
+  if (!gate.ok) gate = await gateStaffAction('sentinel')
+  if (!gate.ok) return { success: false, error: gate.error }
+  const { loadRedditLicenseState } = await import('@/lib/content-intel/reddit-scraper')
+  const state = await loadRedditLicenseState()
+  if (state.readError) return { success: false, error: `The agreements could not be read (${state.readError}).` }
+  return { success: true, licenses: state.licenses.map((l) => ({ licenseId: l.licenseId, reference: l.agreement.reference, counterparty: l.agreement.counterparty, effectiveAt: l.effectiveAt, expiresAt: l.expiresAt, recordedByEmail: l.recordedBy.email, cosigned: !!l.cosignedBy, revoked: !!l.revokedAt })) }
+}
+
 /** Reddit (or a person) reports a thread deleted: it is retired wherever a topic cites it, and the act is recorded. */
 export async function reportRedditContentDeletion(permalink: string): Promise<{ success: boolean; retired?: number; error?: string }> {
   const { gateStaffAction } = await import('@/lib/platform/staff-action-gate')

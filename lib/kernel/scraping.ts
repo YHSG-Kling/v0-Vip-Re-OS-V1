@@ -24,6 +24,7 @@
 import { createServiceClient } from '@/lib/supabase/service'
 import { applyTenantScope, scopeBrokerageId, type TenantScope } from '@/lib/kernel/tenant-scope'
 import { KernelEvent } from '@/lib/kernel/events'
+import { notifyBrokerageAdmins } from '@/lib/notifications/brokerage-admins'
 import { sentinelWrite } from '@/lib/kernel/write-sentinel'
 import { recordMatchesTerritory, recencyWindowForSource, sourceRightsFor } from '@/lib/lead-pipeline/source-intent-map'
 import { resolveScrapeTerritoriesFrom } from '@/lib/lead-pipeline/scrape-territories'
@@ -521,6 +522,16 @@ export async function runScrapeSourcesChronologically(
           metadata:    { market_name: market.name, spend: market.spend_this_month, budget: market.monthly_budget_usd },
           created_at:  new Date().toISOString(),
         })
+        if (market.brokerage_id) {
+          await notifyBrokerageAdmins(supabase as never, market.brokerage_id, {
+            type: 'scraping_budget_exhausted',
+            title: 'Scraping budget exhausted',
+            body: `${market.name} has spent $${market.spend_this_month} of its $${market.monthly_budget_usd} monthly budget; runs are paused until it is raised or the month turns.`,
+            entityType: 'system',
+            entityId: market.id,
+            priority: 'medium',
+          })
+        }
         continue
       }
 
@@ -1010,6 +1021,18 @@ export async function ingestRawSourceBatch(
       metadata:    { source: params.source, error: batchError.message },
       created_at:  new Date().toISOString(),
     })
+    // WAVE 159 (Y11, addendum §5): a failed source run leaves a gap in the tenant's lead intake — the lifecycle echo is a
+    // record, this is the person it reaches. A platform-pool run (no brokerage) has no tenant admin to tell.
+    if (params.brokerageId) {
+      await notifyBrokerageAdmins(supabase as never, params.brokerageId, {
+        type: 'scrape_source_run_failed',
+        title: 'A lead source run failed',
+        body: `Source ${params.source} failed: ${batchError.message}`,
+        entityType: 'system',
+        entityId: params.marketId,
+        priority: 'high',
+      })
+    }
   }
 
   return result
