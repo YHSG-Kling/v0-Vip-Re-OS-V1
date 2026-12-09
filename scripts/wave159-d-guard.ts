@@ -28,10 +28,10 @@ import { existsSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { registerHooks, createRequire } from "node:module"
-import { inflateSync } from "node:zlib"
 import { stripComments, blankStrings } from "./strip-comments"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
 import { mentionsFigure, figureFinderControl } from "./figure-absence"
+import { decodeQrMatrix, pdfQrCodes, referenceMatrix } from "./pdf-qr-decode"
 
 const ROOT = process.env.W159D_ROOT || process.cwd()
 const ORIGIN = "https://app.test"
@@ -164,87 +164,9 @@ const fn = (m: any, k: string) => (m && typeof m[k] === "function" ? m[k] : null
 // out of the content stream, rebuilds the module matrix and DECODES it (format bits → mask → codewords → de-interleave → segments),
 // with no knowledge of what was encoded. Versions 1–6 at error-correction level M (the one level the engine draws); anything else
 // decodes to null. The control below proves the decoder on reference encodings before it is trusted on a PDF.
+// TOMBSTONE (wave 159 round Y, lane Y2): decodeQrMatrix, pdfQrCodes and referenceMatrix moved, unchanged, to the one shared reader
+// scripts/pdf-qr-decode.ts:1 (imported above) so the Y2 template proof decodes the same way; the control below still proves it first.
 const reqCwd = createRequire(join(process.cwd(), "package.json"))
-type Mat = boolean[][]
-function decodeQrMatrix(mat: Mat): string | null {
-  const n = mat.length, ver = (n - 17) / 4
-  if (!Number.isInteger(ver) || ver < 1 || ver > 6 || mat.some((r) => r.length !== n)) return null
-  let fmt = 0
-  for (let i = 0; i < 15; i++) { const r = i < 6 ? i : i < 8 ? i + 1 : n - 15 + i; if (mat[r][8]) fmt |= 1 << i }
-  const bch = (d: number) => { let v = d << 10; for (let b = 14; b >= 10; b--) if (v & (1 << b)) v ^= 0b10100110111 << (b - 10); return ((d << 10) | v) ^ 0x5412 }
-  let best = { d: 99, ec: -1, mask: -1 }
-  for (let ec = 0; ec < 4; ec++) for (let mk = 0; mk < 8; mk++) { let x = bch((ec << 3) | mk) ^ fmt, d = 0; while (x) { d += x & 1; x >>>= 1 } if (d < best.d) best = { d, ec, mask: mk } }
-  if (best.d > 3 || best.ec !== 0) return null
-  const res: Mat = Array.from({ length: n }, () => Array(n).fill(false))
-  const box = (r0: number, c0: number, h: number, w: number) => { for (let r = r0; r < r0 + h; r++) for (let c = c0; c < c0 + w; c++) if (r >= 0 && c >= 0 && r < n && c < n) res[r][c] = true }
-  box(0, 0, 9, 9); box(0, n - 8, 9, 8); box(n - 8, 0, 8, 9)
-  for (let i = 0; i < n; i++) { res[6][i] = true; res[i][6] = true }
-  const al = ([[], [], [6, 18], [6, 22], [6, 26], [6, 30], [6, 34]] as number[][])[ver]
-  const last = al[al.length - 1]
-  for (const r of al) for (const c of al) { if ((r === 6 && c === 6) || (r === 6 && c === last) || (r === last && c === 6)) continue; box(r - 2, c - 2, 5, 5) }
-  const MASKS: Array<(i: number, j: number) => boolean> = [(i, j) => (i + j) % 2 === 0, (i) => i % 2 === 0, (_i, j) => j % 3 === 0, (i, j) => (i + j) % 3 === 0, (i, j) => (Math.floor(i / 2) + Math.floor(j / 3)) % 2 === 0, (i, j) => (i * j) % 2 + (i * j) % 3 === 0, (i, j) => ((i * j) % 2 + (i * j) % 3) % 2 === 0, (i, j) => ((i * j) % 3 + (i + j) % 2) % 2 === 0]
-  const M = MASKS[best.mask]
-  const bits: number[] = []
-  let inc = -1, row = n - 1
-  for (let col = n - 1; col > 0; col -= 2) {
-    if (col === 6) col--
-    for (;;) {
-      for (let c = 0; c < 2; c++) { const cc = col - c; if (!res[row][cc]) bits.push(mat[row][cc] !== M(row, cc) ? 1 : 0) }
-      row += inc
-      if (row < 0 || row >= n) { row -= inc; inc = -inc; break }
-    }
-  }
-  const cw: number[] = []
-  for (let i = 0; i + 8 <= bits.length; i += 8) cw.push(bits.slice(i, i + 8).reduce((a, b) => (a << 1) | b, 0))
-  const [nb, per] = ([[0, 0], [1, 16], [1, 28], [1, 44], [2, 32], [2, 43], [4, 27]] as number[][])[ver]
-  const data: number[] = []
-  for (let b = 0; b < nb; b++) for (let i = 0; i < per; i++) data.push(cw[i * nb + b])
-  const bs = data.flatMap((x) => Array.from({ length: 8 }, (_, k) => (x >> (7 - k)) & 1))
-  let p = 0
-  const take = (k: number) => { let v = 0; for (let i = 0; i < k; i++) v = (v << 1) | (bs[p++] ?? 0); return v }
-  const AN = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:"
-  let out = ""
-  while (p + 4 <= bs.length) {
-    const mode = take(4)
-    if (mode === 0) break
-    if (mode === 4) { const len = take(8); const bytes: number[] = []; for (let i = 0; i < len; i++) bytes.push(take(8)); out += Buffer.from(bytes).toString("utf8") }
-    else if (mode === 1) { let len = take(10); while (len >= 3) { out += String(take(10)).padStart(3, "0"); len -= 3 } if (len === 2) out += String(take(7)).padStart(2, "0"); else if (len === 1) out += String(take(4)) }
-    else if (mode === 2) { let len = take(9); while (len >= 2) { const v = take(11); out += AN[Math.floor(v / 45)] + AN[v % 45]; len -= 2 } if (len === 1) out += AN[take(6)] }
-    else return null
-  }
-  return out
-}
-/** Every /VipQr vector block of a PDF rebuilt as a module matrix, and every link annotation's URI. */
-async function pdfQrCodes(bytes: Uint8Array): Promise<{ matrices: Mat[]; uris: string[]; pages: number }> {
-  const { PDFDocument, PDFName, PDFRawStream, PDFDict, PDFString, PDFHexString } = reqCwd("pdf-lib")
-  const doc = await PDFDocument.load(bytes)
-  const matrices: Mat[] = []
-  for (const [, obj] of doc.context.enumerateIndirectObjects()) {
-    if (!(obj instanceof PDFRawStream)) continue
-    let text: string
-    try { text = Buffer.from(obj.dict.get(PDFName.of("Filter")) ? inflateSync(obj.contents) : obj.contents).toString("latin1") } catch { continue }
-    for (const block of text.split("/VipQr BMC").slice(1)) {
-      const rects = [...block.split("EMC")[0].matchAll(/(-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) re/g)].map((m) => m.slice(1, 5).map(Number))
-      if (!rects.length) continue
-      const m = rects[0][2], minX = Math.min(...rects.map((r) => r[0])), top = Math.max(...rects.map((r) => r[1] + r[3]))
-      const cells = rects.map((r) => [Math.round((top - (r[1] + r[3])) / m), Math.round((r[0] - minX) / m)])
-      const n = Math.max(...cells.map((c) => Math.max(c[0], c[1]))) + 1
-      const mat: Mat = Array.from({ length: n }, () => Array(n).fill(false))
-      for (const [r, c] of cells) mat[r][c] = true
-      matrices.push(mat)
-    }
-  }
-  const uris: string[] = []
-  for (const page of doc.getPages()) {
-    const annots = page.node.Annots()
-    for (let i = 0; annots && i < annots.size(); i++) {
-      const a = annots.lookup(i, PDFDict)
-      const uri = a.lookupMaybe(PDFName.of("A"), PDFDict)?.lookupMaybe(PDFName.of("URI"), PDFString, PDFHexString)
-      if (uri) uris.push(uri.decodeText())
-    }
-  }
-  return { matrices, uris, pages: doc.getPageCount() }
-}
 /** The text a reader can extract from each page of a PDF (pdf-parse over the stored bytes; one line per baseline). The reader
  *  READS bytes; it never composes them. pdf.js is handed a fresh Uint8Array, never a Node Buffer (wave157-d measured a small
  *  Buffer misread after larger documents). */
@@ -263,7 +185,6 @@ async function pdfPageTexts(bytes: Uint8Array): Promise<string[]> {
   }))
   return pages
 }
-const referenceMatrix = (text: string): Mat => { const q = reqCwd("qrcode").create(text, { errorCorrectionLevel: "M" }); const n = q.modules.size; return Array.from({ length: n }, (_, r) => Array.from({ length: n }, (_, c) => !!q.modules.get(r, c))) }
 
 // ── TIME: from the run ───────────────────────────────────────────────────────────────────────────────────────────────────
 const NOW = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000)
@@ -798,6 +719,11 @@ async function main() {
   const kw = kitWorld()
   G.__W159D.mem = kw
   const bkp = await tryLoad("lib/listing-presentation/box-kit-pieces.ts")
+  // THE PRINTED SET, DERIVED (wave 159 round Y, lane Y2): the owner's seven pieces plus the inserts the box now carries
+  // (box-kit-pieces SELLER_BOX_KIT_PRINTED). Every count below is this list's length — the rule "one rendered, coded, approved
+  // document per printed piece" — never a number pinned to the day the list had seven (CLAUDE.md §2: no waypoint pins).
+  const PRINTED: string[] = Array.isArray(bkp?.SELLER_BOX_KIT_PRINTED) ? [...bkp.SELLER_BOX_KIT_PRINTED] : [...(pp?.BOX_KIT_PIECES ?? [])]
+  const NP = PRINTED.length
   const apdf = await tryLoad("lib/documents/artifact-pdf.ts")
   const prod = await tryLoad("lib/documents/artifact-producer.ts")
   const chainMod = await tryLoad("lib/workflow-orchestrator/chains/listing-appt-prep.ts")
@@ -826,12 +752,13 @@ async function main() {
   else {
     const r = await drive(() => bkp.assembleSellerBoxKit({ brokerageId: B1, presentationId: P_K, actorUserId: U_AGENT, actorUserType: "agent", origin: ORIGIN }, { client: kw, now: NOW, font, host: docHost }))
     bk = r.r
-    const names = ["Pre-Listing Presentation", "Seller Discovery", "VIP Pre-Listing Experience (the box lid)", "Home Description Brochure", "Prep Your Home to Sell Brochure", "Just Listed Postcard", "Just Listed Sign"]
-    check("OC-30 POSITIVE (red at base) — the seven owner-named pieces, each rendered, verified and stored as private client material for THIS appointment",
-      bk?.ok === true && bk.pieces.length === 7 && bk.pieces.map((p: Row) => p.label).join("|") === names.join("|") && bk.pieces.every((p: Row) => p.ok && p.state === "rendered_verified" && p.pageCount >= 1 && p.bytes?.length > 1000) && docsOf("seller_box_kit_piece", P_K).length === 7 && docsOf("seller_box_kit_piece", P_K).every((d) => d.metadata?.artifact?.privacy_class === "private_client" && d.metadata?.artifact?.detail?.appointment_id === E_K && !d.metadata?.artifact?.superseded_by && d.metadata?.artifact?.version === 1),
+    const seven = ["Pre-Listing Presentation", "Seller Discovery", "VIP Pre-Listing Experience (the box lid)", "Home Description Brochure", "Prep Your Home to Sell Brochure", "Just Listed Postcard", "Just Listed Sign"]
+    const names = [...seven, ...PRINTED.slice(7).map((k) => bkp?.SELLER_BOX_INSERT_LABEL?.[k] ?? k)]
+    check("OC-30 POSITIVE (red at base) — the seven owner-named pieces first, then the box's inserts: each rendered, verified and stored as private client material for THIS appointment",
+      bk?.ok === true && NP >= 7 && PRINTED.slice(0, 7).join(",") === (pp?.BOX_KIT_PIECES ?? []).join(",") && bk.pieces.length === NP && bk.pieces.map((p: Row) => p.label).join("|") === names.join("|") && bk.pieces.every((p: Row) => p.ok && p.state === "rendered_verified" && p.pageCount >= 1 && p.bytes?.length > 1000) && docsOf("seller_box_kit_piece", P_K).length === NP && docsOf("seller_box_kit_piece", P_K).every((d) => d.metadata?.artifact?.privacy_class === "private_client" && d.metadata?.artifact?.detail?.appointment_id === E_K && !d.metadata?.artifact?.superseded_by && d.metadata?.artifact?.version === 1),
       bk?.ok ? bk.pieces.map((p: Row) => [p.piece, p.state, p.pageCount, p.reason]) : bk ?? r.threw)
     const sizes = bk?.ok ? bk.pieces.map((p: Row) => docsOf("seller_box_kit_piece", P_K).find((d) => d.id === p.documentId)?.metadata?.artifact?.detail?.page_size) : []
-    check("OC-30 — each piece in its own printed format (letter presentation and questionnaire, half-letter booklet, tri-fold, 12×9 lid, 6×9 postcard, 24×18 sign)", sizes.join(",") === "letter,letter,box_lid_12x9,half_letter,trifold_letter,postcard_6x9,sign_24x18", sizes)
+    check("OC-30 — each piece in its own printed format (letter presentation and questionnaire, half-letter booklet, tri-fold, 12×9 lid, 6×9 postcard, 24×18 sign; every insert a letter sheet for the presentation folder)", sizes.length === NP && sizes.slice(0, 7).join(",") === "letter,letter,box_lid_12x9,half_letter,trifold_letter,postcard_6x9,sign_24x18" && sizes.slice(7).every((x) => x === "letter"), sizes)
     const subj = fn(kit, "resolveKitSubject") ? await kit.resolveKitSubject(kw, { brokerageId: B1, presentationId: P_K }) : null
     const facts = subj?.ok ? await quiet(() => kit.loadMeetingKitFacts(kw, { brokerageId: B1, ...subj }, { now: NOW })) : null
     const brandA = { primaryColor: "#1f3a5f", accentColor: "#c8a24a", brokerageName: "Harbour & Co.", agentName: "Dana Reyes", agentPhone: "555-0100", agentEmail: "dana@harbour.test", licenseLine: "License #SL0012345 (FL)", showEhoMark: true }
@@ -934,11 +861,11 @@ async function main() {
       decoded.push({ piece: p.piece, scan: p.scanUrl, got: q.matrices.map((m) => decodeQrMatrix(m) ?? "<undecodable>"), uris: q.uris, target: qrRow?.target_url ?? null })
     }
     check("CANARY 46 POSITIVE (red at base) — every piece's printed QR DECODES (from the PDF's own vector modules) to its tracked code, and its link annotation is the same address",
-      decoded.length === 7 && decoded.every((d) => d.got.length >= 1 && d.got.every((g) => g === d.scan) && d.uris.includes(d.scan)), decoded.map((d) => [d.piece, d.got, d.scan]))
-    check("CANARY 46 POSITIVE (red at base) — all seven codes resolve to ONE address: the seller's digital packet at THIS kit version (the email's plan page + ?v=)",
-      codes.length === 7 && decoded.every((d) => d.target === bk.packetUrl) && bk.packetUrl === `${base}?v=${v}` && /^[0-9a-f]{16}$/.test(v), { packet: bk.packetUrl, targets: decoded.map((d) => d.target) })
-    check("G159-10 — tracked scan attribution without inventing identity: one code per piece (seven distinct), minted by the ONE minter for this seller's appointment, naming no lead",
-      new Set(codes.map((c) => c.slug)).size === 7 && codes.every((c) => String(c.mint_context?.variant).startsWith("box_kit:") && String(c.mint_context?.variant).endsWith(`:${E_K}`) && c.mint_context?.contact_id === C_K && !c.mint_context?.lead_id) && (kw.tables.qr_scans ?? []).length === 0,
+      decoded.length === NP && decoded.every((d) => d.got.length >= 1 && d.got.every((g) => g === d.scan) && d.uris.includes(d.scan)), decoded.map((d) => [d.piece, d.got, d.scan]))
+    check("CANARY 46 POSITIVE (red at base) — every printed piece's code (the seven and the inserts) resolves to ONE address: the seller's digital packet at THIS kit version (the email's plan page + ?v=)",
+      codes.length === NP && decoded.every((d) => d.target === bk.packetUrl) && bk.packetUrl === `${base}?v=${v}` && /^[0-9a-f]{16}$/.test(v), { packet: bk.packetUrl, targets: decoded.map((d) => d.target) })
+    check("G159-10 — tracked scan attribution without inventing identity: one code per printed piece (all distinct), minted by the ONE minter for this seller's appointment, naming no lead",
+      new Set(codes.map((c) => c.slug)).size === NP && codes.every((c) => String(c.mint_context?.variant).startsWith("box_kit:") && String(c.mint_context?.variant).endsWith(`:${E_K}`) && c.mint_context?.contact_id === C_K && !c.mint_context?.lead_id) && (kw.tables.qr_scans ?? []).length === 0,
       codes.map((c) => c.mint_context?.variant))
     check("G159-10 — the box kit mints through the ONE QR authority (resolveArtifactQrSlot) — no second minter (stripped source)", /resolveArtifactQrSlot\(/.test(code("lib/listing-presentation/box-kit-pieces.ts")) && !/QRCode\.create|toDataURL\(/.test(code("lib/listing-presentation/box-kit-pieces.ts")))
 
@@ -950,10 +877,10 @@ async function main() {
     const g0 = fn(bkp, "sellerBoxKitPrintGrant") ? await bkp.sellerBoxKitPrintGrant(kw, { brokerageId: B1, presentationId: P_K, kitVersion: v }) : null
     const before = fn(chainMod, "planBoxKitForChain") ? await drive(() => chainMod.planBoxKitForChain(kw, ctxK, policyOn, true, K_APPT, { provider, now: NOW, packet: { presentationId: P_K, origin: ORIGIN }, boxKitDeps: { font, host: docHost } })) : { r: null, threw: "absent" }
     check("G159-10 NEGATIVE (red at base) — paid print NEVER starts without a person's approval of the pieces: rendered-only pieces → no order, the reason said to the agent",
-      g0?.approved === false && g0.pending.length === 7 && before.r?.mode === "digital" && before.r.reasons.includes("box_kit_print_not_approved") && orders.length === 0 && (kw.tables.notifications ?? []).some((x) => x.type === "prelisting_box_kit_digital" && /approved by a person/.test(String(x.body))),
+      g0?.approved === false && g0.pending.length === NP && before.r?.mode === "digital" && before.r.reasons.includes("box_kit_print_not_approved") && orders.length === 0 && (kw.tables.notifications ?? []).some((x) => x.type === "prelisting_box_kit_digital" && /approved by a person/.test(String(x.body))),
       { g0, r: before.r ? { mode: before.r.mode, reasons: before.r.reasons } : before.threw, orders: orders.length })
-    check("OC-30 — re-running the booking chain over unchanged facts re-renders the same bytes and REUSES each piece's row (seven rows, none superseded — piece two never supersedes piece one)",
-      docsOf("seller_box_kit_piece", P_K).length === 7 && docsOf("seller_box_kit_piece", P_K).every((d) => !d.metadata?.artifact?.superseded_by) && new Set(docsOf("seller_box_kit_piece", P_K).map((d) => d.metadata?.artifact?.version_key)).size === 7,
+    check("OC-30 — re-running the booking chain over unchanged facts re-renders the same bytes and REUSES each piece's row (one row per printed piece, none superseded — piece two never supersedes piece one)",
+      docsOf("seller_box_kit_piece", P_K).length === NP && docsOf("seller_box_kit_piece", P_K).every((d) => !d.metadata?.artifact?.superseded_by) && new Set(docsOf("seller_box_kit_piece", P_K).map((d) => d.metadata?.artifact?.version_key)).size === NP,
       docsOf("seller_box_kit_piece", P_K).map((d) => [d.metadata?.artifact?.version_key, d.metadata?.artifact?.version, d.metadata?.artifact?.superseded_by]))
     const approvals: Row[] = []
     for (const p of bk.pieces as Row[]) {
@@ -962,8 +889,8 @@ async function main() {
     }
     const g1 = await bkp.sellerBoxKitPrintGrant(kw, { brokerageId: B1, presentationId: P_K, kitVersion: v })
     const after = await drive(() => chainMod.planBoxKitForChain(kw, ctxK, policyOn, true, K_APPT, { provider, now: NOW, packet: { presentationId: P_K, origin: ORIGIN }, boxKitDeps: { font, host: docHost } }))
-    check("G159-10 POSITIVE — once the agent approved all seven, provider + budget + grant → ONE order, its QR destination the same versioned packet, the seven approved PDFs named",
-      g1.approved === true && after.r?.mode === "ship" && orders.length === 1 && orders[0].qrDestination === bk.packetUrl && (orders[0].documents ?? []).length === 7 && (orders[0].documents as Row[]).every((d) => bk.pieces.some((p: Row) => p.documentId === d.documentId)),
+    check("G159-10 POSITIVE — once the agent approved every printed piece, provider + budget + grant → ONE order, its QR destination the same versioned packet, every approved PDF named",
+      g1.approved === true && after.r?.mode === "ship" && orders.length === 1 && orders[0].qrDestination === bk.packetUrl && (orders[0].documents ?? []).length === NP && (orders[0].documents as Row[]).every((d) => bk.pieces.some((p: Row) => p.documentId === d.documentId)),
       { g1, mode: after.r?.mode, reasons: after.r?.reasons, order: orders[0] })
     const noBudget = pp.decideBoxKit({ policy: { ...policyOn, boxKit: { ...policyOn.boxKit, maxUsdPerKit: null } }, verifiedAddress: true, appointmentAt: K_APPT, now: NOW, costUsd: 42, provider, qrDestination: bk.packetUrl, printGrant: g1 })
     const noProvider = pp.decideBoxKit({ policy: policyOn, verifiedAddress: true, appointmentAt: K_APPT, now: NOW, costUsd: 42, provider: { key: null, contracted: false }, qrDestination: bk.packetUrl, printGrant: g1 })

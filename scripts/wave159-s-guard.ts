@@ -164,10 +164,13 @@ async function sectionTemplates() {
   check(`exactly one template per artifact type (${types.length} types, ${D.DESIGN_TEMPLATES.length} templates)`, types.length >= 23 && D.DESIGN_TEMPLATES.length === types.length && types.every((t) => byType.get(t) === 1), Object.fromEntries(byType))
   const boxKit = ["pre_listing_presentation", "seller_discovery", "vip_pre_listing_experience_lid", "home_description_brochure", "prep_your_home_brochure", "just_listed_postcard", "just_listed_sign"]
   check("the seven seller box-kit pieces (OC-30, lane 159D's piece keys) each have a template", boxKit.every((k) => byType.get(k) === 1) && boxKit.every((k) => (D.BOX_KIT_DESIGN_TYPES as string[]).includes(k)))
-  check("every template is tagged origin: first-party with its author lane (159S)", D.DESIGN_TEMPLATES.every((t: any) => t.origin === "first-party" && t.author === "lane 159S"))
+  // Rule, not waypoint (wave 159 round Y, lane Y2 added and rewrote templates): every first-party template names the wave-159 lane
+  // that wrote it, and the original 159S gallery keeps its author on every template Y2 did not rewrite.
+  const Y2_IDS = new Set(["fp-box-pre-listing-presentation", "fp-box-seller-discovery", "fp-box-home-description", "fp-box-welcome-note", "fp-agent-team-brochure", "fp-property-showcase", "fp-seller-guide", "fp-buyer-guide", "fp-buyer-consultation-worksheet", "fp-newsletter-market-letter"])
+  check("every template is tagged origin: first-party with its author lane (159S, or 159Y2 for the round-Y templates)", D.DESIGN_TEMPLATES.every((t: any) => t.origin === "first-party" && /^lane 159[A-Z0-9]+$/.test(t.author) && t.build().template?.author === t.author && (Y2_IDS.has(t.id) || t.author === "lane 159S")))
   const bad: string[] = []
   for (const b of [BA, BB, BC]) for (const t of D.DESIGN_TEMPLATES) { const v = D.validateDesignStructure(t.build(), BRANDS[b]); if (!v.ok) bad.push(`${t.id}@${BRANDS[b].displayName}: ${v.errors[0]}`) }
-  check("every template passes the save-time structure rules under all three fixture brands (69 checks)", bad.length === 0, bad.slice(0, 5))
+  check(`every template passes the save-time structure rules under all three fixture brands (${3 * D.DESIGN_TEMPLATES.length} checks)`, bad.length === 0, bad.slice(0, 5))
   const docs = D.DESIGN_TEMPLATES.map((t: any) => t.build())
   check("no template carries a photo, a URL or a pasted logo — every image slot is empty until the tenant fills it from its own media", docs.every((d: any) => d.pages.every((p: any) => p.layers.every((l: any) => l.kind !== "image" || (l.role === "photo" ? l.src === null && l.assetRef === null : l.src === "brand:logo" && l.assetRef === null)))))
   const pageSigs = new Set(docs.map((d: any) => JSON.stringify(d.pages[0].layers.map((l: any) => [l.kind, Math.round(l.x / 20), Math.round(l.y / 20)]))))
@@ -461,7 +464,7 @@ async function sectionBrands() {
   const own = c.ok ? await S.saveDesignAsTemplate(actor(UA, BA), { id: (await S.createDesign(actor(UA, BA), { templateId: "fp-flyer-feature" }, w.deps())).id, name: "Mine" }, w.deps()) : c
   check("an agent's template stays the agent's (visibility agent)", own.ok && own.shared === false && rowOf(w.db, own.templateId)?.visibility_scope === "agent", own)
   const studio = await S.loadDesignStudio(actor(UB, BB), w.deps())
-  check("the outsider's studio lists the 23 first-party templates and none of the other tenant's", studio.ok && studio.templates.length === 23 && studio.tenantTemplates.length === 0, studio.ok ? studio.tenantTemplates : studio)
+  check(`the outsider's studio lists every first-party template (${(await modules()).D.DESIGN_TEMPLATES.length}, at least the original 23) and none of the other tenant's`, studio.ok && studio.templates.length === (await modules()).D.DESIGN_TEMPLATES.length && studio.templates.length >= 23 && studio.tenantTemplates.length === 0, studio.ok ? studio.tenantTemplates : studio)
 }
 
 // ═══ §W WIRING — the doors, the one mount point, the catalog ═══════════════════════════════════════════════════════════════

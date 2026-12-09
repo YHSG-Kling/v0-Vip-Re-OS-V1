@@ -17,7 +17,10 @@
  * and what the server rasterises for PNG (lib/design-studio/design-store.ts); the PDF is drawn by the store on the artifact-pdf
  * kit from the same layer list and the same text layout.
  *
- * TEMPLATES are first-party originals written for this product (origin first-party, author lane 159S). They take structure and
+ * TEMPLATES are first-party originals written for this product (origin first-party; author lane 159S, and lane 159Y2 for the
+ * round-Y additions and upgrades — the box inserts, the seller and buyer guides, the buyer consultation worksheet, the market
+ * newsletter, and the fuller box pieces, whose explanatory words come from the ONE shared copy lib/design-studio/template-copy.ts
+ * that the printed seller box also reads). They take structure and
  * hierarchy lessons from the owner's reference pieces (a strong cover panel with a large photo, curved brand bands, icon rows, a
  * readable contact block, a small capitalised section label over a heading) and NOTHING else: every colour is a brand token,
  * every name, phone, License # and logo comes from the tenant's brand kit at render time, and no reference words, photos or
@@ -25,9 +28,12 @@
  */
 import QRCode from "qrcode"
 import { hasFairHousingViolation } from "@/lib/compliance/client-text-guard"
+import { SELLER_SECTIONS, BUYER_SECTIONS, PRESENTATION_SECTION_KEYS, PREP_STEPS, AGENT_TEAM, NEWSLETTER_COPY, BUYER_PLANNING_ROWS, BUYER_COMPARISON_ROWS, type TemplateSection } from "./template-copy"
 
 export const DESIGN_SCHEMA = "design_document/v1" as const
 const DESIGN_TEMPLATE_AUTHOR = "lane 159S" as const
+/** Round Y (owner 2026-12-09 point 3): the templates lane Y2 added or rewrote carry their own author. */
+const DESIGN_TEMPLATE_AUTHOR_Y2 = "lane 159Y2" as const
 
 // ─── Sizes ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -81,6 +87,14 @@ export const DESIGN_ARTIFACT_TYPES = {
   prep_your_home_brochure: { label: "Prep your home to sell (box kit)", audience: "seller", listing: false, mailed: false },
   just_listed_postcard: { label: "Just listed postcard (box kit)", audience: "seller", listing: true, mailed: true },
   just_listed_sign: { label: "Just listed sign (box kit)", audience: "seller", listing: true, mailed: false },
+  // Round Y (lane Y2): the box inserts (box-kit-pieces SELLER_BOX_INSERTS), the guides, the buyer's digital worksheet, the newsletter.
+  welcome_note: { label: "Welcome note (box kit insert)", audience: "seller", listing: false, mailed: false },
+  agent_team_brochure: { label: "Agent and team brochure", audience: "general", listing: false, mailed: false },
+  property_showcase: { label: "Property showcase", audience: "general", listing: true, mailed: false },
+  seller_guide: { label: "Seller guide", audience: "seller", listing: false, mailed: false },
+  buyer_guide: { label: "Buyer guide", audience: "buyer", listing: false, mailed: false },
+  buyer_consultation_worksheet: { label: "Buyer consultation planning worksheet (digital)", audience: "buyer", listing: false, mailed: false },
+  market_newsletter: { label: "Market newsletter", audience: "general", listing: true, mailed: true },
 } as const satisfies Record<string, { label: string; audience: "seller" | "buyer" | "general"; listing: boolean; mailed: boolean }>
 export type DesignArtifactType = keyof typeof DESIGN_ARTIFACT_TYPES
 const isDesignArtifactType = (v: unknown): v is DesignArtifactType => typeof v === "string" && Object.prototype.hasOwnProperty.call(DESIGN_ARTIFACT_TYPES, v)
@@ -107,7 +121,7 @@ function requiredDisclaimers(type: DesignArtifactType): DesignDisclaimerKey[] {
   if (t.listing) out.push("listing_facts")
   if (type === "cma_slides") out.push("cma")
   if (type === "pre_listing_presentation" || type === "seller_discovery") out.push("estimates")
-  if (t.mailed || type === "lead_magnet") out.push("not_solicitation")
+  if (t.mailed || type === "lead_magnet" || type === "seller_guide") out.push("not_solicitation")
   return out
 }
 
@@ -687,7 +701,7 @@ export function applyBrandKit(doc: DesignDocument): DesignDocument {
 
 // ═══ THE TEMPLATE GALLERY (first-party originals) ═══════════════════════════════════════════════════════════════════════════
 
-interface DesignTemplate { id: string; artifactType: DesignArtifactType; label: string; description: string; size: DesignSizeKey; origin: "first-party"; author: typeof DESIGN_TEMPLATE_AUTHOR; build: () => DesignDocument }
+interface DesignTemplate { id: string; artifactType: DesignArtifactType; label: string; description: string; size: DesignSizeKey; origin: "first-party"; author: typeof DESIGN_TEMPLATE_AUTHOR | typeof DESIGN_TEMPLATE_AUTHOR_Y2; build: () => DesignDocument }
 
 type L = DesignLayer
 let seq = 0
@@ -728,11 +742,99 @@ const card = (title: string, body: string, x: number, y: number, w: number, h: n
   txt(`Card title: ${title}`, title, x + fs * 1.1, y, w - fs * 1.1, fs * 1.6, fs * 1.15, { bold: true, color: "brand:primary" }),
   txt(`Card text: ${title}`, body, x + fs * 1.1, y + fs * 1.75, w - fs * 1.1, h - fs * 1.75, fs * 0.9, { color: "ink", lineHeight: 1.35 }),
 ]
-const doc0 = (t: DesignTemplate, pages: DesignPage[]): DesignDocument => ({ schema: DESIGN_SCHEMA, artifactType: t.artifactType, size: t.size, title: t.label, pages, bindings: { listingId: null }, template: { id: t.id, origin: "first-party", author: DESIGN_TEMPLATE_AUTHOR, label: t.label } })
+const doc0 = (t: DesignTemplate, pages: DesignPage[]): DesignDocument => ({ schema: DESIGN_SCHEMA, artifactType: t.artifactType, size: t.size, title: t.label, pages, bindings: { listingId: null }, template: { id: t.id, origin: "first-party", author: t.author, label: t.label } })
 /** Print imprint across the bottom inside the safe area. */
 const pImprint = (type: DesignArtifactType, sz: DesignSize, fs = 6.5, color: DesignColor = "ink") => imprint(type, sz.safe, sz.height - sz.safe - fs * 1.3 * 4, sz.width - 2 * sz.safe, fs * 1.3 * 4, fs, color)
 
-const TEMPLATE_DEFS: Array<Omit<DesignTemplate, "build" | "origin" | "author"> & { pages: (t: DesignTemplate, z: DesignSize) => DesignPage[] }> = [
+// ── Round Y (lane Y2) helpers. Every explanatory word below comes from lib/design-studio/template-copy.ts — the same words the
+//    printed seller box reads — so the gallery and the box never say the same thing two ways. ────────────────────────────────
+const copyOf = (k: string, from: readonly TemplateSection[] = SELLER_SECTIONS): TemplateSection => {
+  const s = from.find((x) => x.key === k)
+  if (!s) throw new Error(`template-copy has no section "${k}"`)
+  return s
+}
+/** A letter teaching page from one shared section: top bar, section label, heading, one line, three cards (and a chapter number). */
+function teachPage(t: DesignTemplate, z: DesignSize, s: TemplateSection, n: number | null = null): DesignPage {
+  return page(s.heading, [
+    shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"),
+    ...(n != null ? [txt("Chapter number", String(n).padStart(2, "0"), 506, 34, 70, 40, 30, { bold: true, color: "brand:accent", align: "right" })] : []),
+    eyebrow(s.eyebrow, 36, 44, 440, 10),
+    txt("Heading", s.heading, 36, 62, 460, 64, 26, { bold: true, color: "brand:primary", lineHeight: 1.15 }),
+    txt("Subheading", s.sub, 36, 132, 540, 40, 13, { color: "brand:accent", lineHeight: 1.35 }),
+    ...s.cards.flatMap((c, i) => card(c.title, c.text, 36, 196 + i * 150, 540, 120, 13)),
+    pImprint(t.artifactType, z),
+  ])
+}
+/** Write-in questions: a bold prompt and a line to write on, `step` apart. */
+function writeIns(labels: readonly string[], x: number, y: number, w: number, step: number, fs = 12): L[] {
+  return labels.flatMap((label, i) => [
+    txt(`Question: ${label}`, label, x, y + i * step, w, fs * 1.6, fs, { bold: true, color: "brand:primary" }),
+    shp(`Line: ${label}`, "rule", x, y + i * step + step - 14, w, 0.8, "muted"),
+  ])
+}
+/** A 16:9 worksheet slide (the buyer consultation worksheet's grammar): heading, one line, three numbered cards, a chapter panel. */
+function slidePage(t: DesignTemplate, s: TemplateSection, n: number): DesignPage {
+  return page(s.heading, [
+    shp("Chapter panel", "rect", 1080, 0, 200, 720, "brand:primary"),
+    txt("Chapter number", String(n).padStart(2, "0"), 1100, 60, 160, 110, 96, { bold: true, color: "brand:accent", align: "center" }),
+    eyebrow(s.eyebrow, 72, 56, 960, 18),
+    txt("Heading", s.heading, 72, 84, 960, 60, 40, { bold: true, color: "brand:primary" }),
+    txt("Subheading", s.sub, 72, 150, 960, 56, 20, { color: "muted", lineHeight: 1.3 }),
+    ...s.cards.flatMap((c, i) => {
+      const x = 72 + i * 330
+      return [
+        txt(`Number ${i + 1}`, `0${i + 1}`, x, 230, 100, 56, 44, { bold: true, color: "brand:accent" }),
+        shp(`Rule ${i + 1}`, "rule", x, 292, 290, 2, "brand:primary"),
+        txt(`Card title ${i + 1}`, c.title, x, 306, 290, 60, 23, { bold: true, color: "brand:primary", lineHeight: 1.15 }),
+        txt(`Card text ${i + 1}`, c.text, x, 372, 290, 250, 18, { lineHeight: 1.35 }),
+      ]
+    }),
+    imprint(t.artifactType, 48, 640, 1000, 64, 14),
+  ])
+}
+/** A guide's contents page: each chapter's number and heading, in order. */
+function contentsPage(t: DesignTemplate, z: DesignSize, sections: readonly TemplateSection[], extra: readonly string[]): DesignPage {
+  const rows = [...sections.map((s) => s.heading), ...extra]
+  const half = Math.ceil(rows.length / 2)
+  const col = (items: string[], start: number) => items.map((h, i) => `${String(start + i).padStart(2, "0")}   ${h}`).join("\n")
+  return page("Contents", [
+    shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Inside this guide", 36, 44, 400, 10),
+    txt("Heading", "Contents", 36, 62, 540, 40, 28, { bold: true, color: "brand:primary" }),
+    txt("Contents left", col(rows.slice(0, half), 1), 36, 120, 262, 560, 10.5, { lineHeight: 2 }),
+    txt("Contents right", col(rows.slice(half), half + 1), 314, 120, 262, 560, 10.5, { lineHeight: 2 }),
+    pImprint(t.artifactType, z),
+  ])
+}
+/** The agent-and-team pages (box insert, presentation insert, gallery brochure). Names and License # are bound fields. */
+function agentTeamFront(t: DesignTemplate, z: DesignSize): DesignPage {
+  return page("Meet your agent", [
+    shp("Header", "rect", 0, 0, 612, 300, "brand:primary"), shp("Header curve", "band", 0, 250, 612, 90, "brand:primary"),
+    photo("Agent photo", 400, 54, 176, 176, { mask: "circle" }),
+    eyebrow("Meet your agent", 36, 60, 330, 11, "white"),
+    fld("Agent", "agent.name", 36, 84, 340, 44, 30, { bold: true, color: "white" }),
+    fld("License", "agent.license", 36, 136, 340, 18, 11, { color: "white" }),
+    fld("Brokerage", "brokerage.name", 36, 158, 340, 18, 11, { color: "white" }),
+    txt("Promise", AGENT_TEAM.meetSub, 36, 192, 340, 50, 12, { color: "white", lineHeight: 1.35 }),
+    ...card(AGENT_TEAM.decisions.title, AGENT_TEAM.decisions.text, 36, 370, 540, 110, 13),
+    ...card(AGENT_TEAM.tools.title, AGENT_TEAM.tools.text, 36, 500, 540, 110, 13),
+    logo(36, 640, 150, 56),
+    pImprint(t.artifactType, z),
+  ])
+}
+function agentTeamBack(t: DesignTemplate, z: DesignSize): DesignPage {
+  return page("The team", [
+    shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("The team behind your sale", 36, 44, 400, 10),
+    txt("Heading", "Who does what", 36, 62, 540, 40, 28, { bold: true, color: "brand:primary" }),
+    ...AGENT_TEAM.roles.flatMap((r, i) => card(r.title, r.text, 36 + (i % 2) * 280, 120 + Math.floor(i / 2) * 150, 260, 130, 12)),
+    eyebrow("What you can expect", 36, 432, 400, 10),
+    ...AGENT_TEAM.promises.flatMap((x, i) => [ico("check", 36, 452 + i * 30, 18), txt(`Promise ${i + 1}`, x, 62, 454 + i * 30, 300, 20, 12)]),
+    ...contactBlock(380, 452, 196, 10), qr(440, 560, 96),
+    txt("QR caption", "Scan to reach your agent", 400, 660, 176, 24, 9, { align: "center", color: "muted" }),
+    pImprint(t.artifactType, z),
+  ])
+}
+
+const TEMPLATE_DEFS: Array<Omit<DesignTemplate, "build" | "origin" | "author"> & { author?: typeof DESIGN_TEMPLATE_AUTHOR_Y2; pages: (t: DesignTemplate, z: DesignSize) => DesignPage[] }> = [
   { id: "fp-flyer-feature", artifactType: "flyer", label: "Feature flyer", description: "A full-width photo, a curved brand band, the address and price from the listing, three fact icons and your contact block.", size: "letter",
     pages: (t, z) => [page("Front", [
       photo("Hero photo", 0, 0, 612, 400),
@@ -883,36 +985,48 @@ const TEMPLATE_DEFS: Array<Omit<DesignTemplate, "build" | "origin" | "author"> &
   { id: "fp-email-header", artifactType: "email_header", label: "Email header", description: "A brand header with your logo and name for the top of an email; the imprint sits on the band below.", size: "email_header_600x200",
     pages: (t, z) => [page("Header", [shp("Band", "rect", 0, 0, 600, 200, "brand:primary"), shp("Wave", "band", 0, 70, 600, 30, "brand:accent"), logo(24, 14, 120, 48), fld("Brand", "brand.display_name", 160, 22, 420, 30, 22, { bold: true, color: "white" }), imprint(t.artifactType, 16, 100, 568, 92, 14, "white")])] },
   // ── THE SELLER BOX KIT (OC-30) — seven pieces, each with a QR to the seller's digital kit ────────────────────────────────
-  { id: "fp-box-pre-listing-presentation", artifactType: "pre_listing_presentation", label: "Pre-listing presentation", description: "Cover, a welcome with three promise cards, the process as an icon row, and the next step with the QR to the digital kit.", size: "letter",
+  { id: "fp-box-pre-listing-presentation", artifactType: "pre_listing_presentation", label: "Pre-listing presentation", description: "Cover, welcome, meet your agent, the process, then pricing, preparation, marketing, showings, offers, closing and money explained one page at a time, a plan to fill in together and the QR to the digital kit.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_Y2,
     pages: (t, z) => {
       const im = () => pImprint(t.artifactType, z)
+      const chapters = PRESENTATION_SECTION_KEYS.map((k, i) => teachPage(t, z, copyOf(k), i + 1))
       return [
         page("Cover", [logo(206, 60, 200, 80), txt("Title", "Your pre-listing plan", 36, 200, 540, 60, 40, { bold: true, color: "brand:primary" }), txt("Subtitle", "Built around your goals and your home", 36, 262, 540, 30, 16, { color: "brand:accent" }), photo("Agent or home photo", 166, 320, 280, 280, { mask: "circle" }), shp("Footer band", "rect", 0, 630, 612, 70, "brand:primary"), fld("Agent", "agent.name", 36, 650, 300, 30, 18, { color: "white" }), im()]),
         page("Welcome", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Welcome", 36, 48, 300, 10), txt("Heading", "We start with you", 36, 66, 540, 44, 30, { color: "brand:primary" }), txt("Subheading", "A plan, not a pitch.", 36, 116, 540, 24, 13, { color: "brand:accent" }), ...card("Your goals", "Timing, price expectations and what success means to you — in your words.", 36, 170, 540, 110, 12), ...card("Your options", "The choices in front of you and their trade-offs, before anything is signed.", 36, 300, 540, 110, 12), ...card("Your next step", "A short questionnaire so our meeting is about your home, not general talk.", 36, 430, 540, 110, 12), im()]),
+        agentTeamFront(t, z),
         page("Process", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("How it works", 36, 48, 300, 10), txt("Heading", "From today to the closing table", 36, 66, 540, 44, 28, { color: "brand:primary" }), ...iconRows([["home", "Understand the home", "Its story, its updates, what a buyer will ask."], ["tag", "Price it with evidence", "Recent nearby sales and today's competition."], ["camera", "Prepare and present", "Repairs, staging and photography."], ["calendar", "Market and show", "Launch, showings and feedback."], ["key", "Negotiate and close", "Offers, inspections and the hand-over."]], 36, 130, 540, 96, 50), im()]),
+        ...chapters,
+        page("Your plan", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Consultation", 36, 48, 300, 10), txt("Heading", "Your plan, filled in together", 36, 66, 540, 44, 28, { color: "brand:primary" }), txt("Subheading", "We complete this page at our meeting. Nothing on it is decided before then.", 36, 116, 540, 24, 13, { color: "brand:accent" }), ...writeIns(["Target date to list", "Price range we agree on", "Work to finish before photos", "Next actions, and who does each", "Questions to answer before you decide"], 36, 170, 540, 100), im()]),
         page("Next step", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Your next step", 36, 48, 300, 10), txt("Heading", "See your plan online", 36, 66, 540, 44, 28, { color: "brand:primary" }), txt("Body", "Scan the code to open the same plan as this box, with each short video and its words.", 36, 120, 300, 90, 13, { lineHeight: 1.45 }), qr(400, 110, 150), ...contactBlock(36, 260, 340, 13), im()]),
       ]
     } },
-  { id: "fp-box-seller-discovery", artifactType: "seller_discovery", label: "Seller discovery", description: "A cover and two pages of questions with write-in lines, so the meeting starts from the seller's own answers.", size: "letter",
+  { id: "fp-box-seller-discovery", artifactType: "seller_discovery", label: "Seller discovery", description: "A cover with a QR to answer online, and six pages of questions with write-in lines (goals, the home, systems, ownership, insurance and money, what stays and marketing), so the meeting starts from the seller's own answers.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_Y2,
     pages: (t, z) => {
       const im = () => pImprint(t.artifactType, z)
       const q = (label: string, y: number): L[] => [txt(`Question: ${label}`, label, 36, y, 540, 22, 13, { bold: true, color: "brand:primary" }), shp(`Line 1: ${label}`, "rule", 36, y + 46, 540, 0.8, "muted"), shp(`Line 2: ${label}`, "rule", 36, y + 76, 540, 0.8, "muted")]
       return [
-        page("Cover", [shp("Band", "band", 0, 0, 612, 240, "brand:primary", { flip: true }), logo(36, 40, 150, 60), txt("Title", "Getting to know your home and your goals", 36, 290, 540, 100, 34, { bold: true, color: "brand:primary" }), txt("Prepared for", "Prepared for: ", 36, 410, 540, 26, 14), fld("Agent", "agent.name", 36, 460, 400, 26, 16, { color: "brand:accent" }), im()]),
+        page("Cover", [shp("Band", "band", 0, 0, 612, 240, "brand:primary", { flip: true }), logo(36, 40, 150, 60), txt("Title", "Getting to know your home and your goals", 36, 290, 540, 100, 34, { bold: true, color: "brand:primary" }), txt("Prepared for", "Prepared for: ", 36, 410, 540, 26, 14), fld("Agent", "agent.name", 36, 460, 400, 26, 16, { color: "brand:accent" }), txt("QR caption", "Prefer to answer online? Scan the code. Your answers update your plan.", 36, 590, 400, 44, 13, { color: "muted", lineHeight: 1.3 }), qr(468, 560, 108), im()]),
         page("Your goals", [eyebrow("Your goals", 36, 40, 300, 10), ...q("What would make this sale a success for you?", 70), ...q("When would you ideally like to move?", 170), ...q("Have you found your next home?", 270), ...q("What concerns you most about selling?", 370), im()]),
         page("Your home", [eyebrow("Your home", 36, 40, 300, 10), ...q("What do you love most about the home?", 70), ...q("What has been updated, and roughly when?", 170), ...q("Is there anything a buyer should know?", 270), ...q("Pets, access or association rules to plan around?", 370), im()]),
+        page("Systems", [eyebrow("Systems and condition", 36, 40, 300, 10), ...q("Roof: about what year, and is there a receipt?", 70), ...q("Heating and air, water heater: about what year?", 170), ...q("Known repairs, leaks or past water damage?", 270), ...q("Permits for past work?", 370), txt("Note", "This does not replace the disclosures your state requires.", 36, 480, 540, 20, 10, { color: "muted" }), im()]),
+        page("Ownership", [eyebrow("Ownership and association", 36, 40, 300, 10), ...q("Everyone named on the deed", 70), ...q("Association name, contact and approval rules", 170), ...q("Leases, liens or equipment contracts (such as solar)", 270), ...q("Flood zone and insurance claims, if you know them", 370), im()]),
+        page("Money", [eyebrow("Your financial picture", 36, 40, 300, 10), txt("Note", "Estimates only. Please do not write account numbers here.", 36, 56, 540, 20, 11, { color: "brand:accent" }), ...q("Lender for each loan on the home", 90), ...q("What do you need the sale to cover?", 190), ...q("Credits or repairs you would consider offering", 290), ...q("Your timing for the move", 390), im()]),
+        page("Stays and marketing", [eyebrow("What stays, and how it is shown", 36, 40, 300, 10), ...q("Appliances and fixtures that stay", 70), ...q("Items you plan to take with you", 170), ...q("Rooms or items to keep out of photos", 270), ...q("Open houses: yes, no or ask me first", 370), im()]),
       ]
     } },
   { id: "fp-box-lid", artifactType: "vip_pre_listing_experience_lid", label: "Pre-listing box lid", description: "The box lid: your logo, a large title, who it is prepared for, the address and a QR to the digital kit.", size: "box_lid_12x9",
     pages: (t, z) => [page("Lid", [shp("Corner", "ellipse", 640, -160, 360, 360, "brand:secondary", { opacity: 0.45 }), shp("Top band", "rect", 0, 0, 864, 24, "brand:primary"), logo(332, 50, 200, 90), txt("Title", "Your home. Your next chapter.", 60, 190, 744, 70, 52, { color: "brand:primary" }), eyebrow("Your pre-listing experience", 60, 276, 744, 18), shp("Rule", "rule", 60, 330, 744, 2, "brand:accent"), txt("Prepared for", "Prepared for: ", 60, 350, 560, 34, 22), fld("Address", "listing.address", 60, 392, 560, 34, 22), qr(684, 360, 120), fld("Agent", "agent.name", 60, 470, 500, 26, 16, { color: "muted" }), imprint(t.artifactType, 60, 540, 744, 60, 9)])] },
-  { id: "fp-box-home-description", artifactType: "home_description_brochure", label: "Home description brochure", description: "A booklet that tells the home's story: cover photo, the rooms, the updates and the area.", size: "half_letter",
+  { id: "fp-box-home-description", artifactType: "home_description_brochure", label: "Home description brochure", description: "An eight-page booklet that tells the home's story: cover photo, the rooms, the facts from the listing, the updates, inside and outside, the area and a notes page.", size: "half_letter", author: DESIGN_TEMPLATE_AUTHOR_Y2,
     pages: (t, z) => {
       const im = () => pImprint(t.artifactType, z, 6)
       return [
         page("Cover", [photo("Cover photo", 0, 0, 396, 380), shp("Band", "band", 0, 320, 396, 100, "brand:primary"), fld("Address", "listing.address", 30, 430, 336, 50, 20, { bold: true, color: "brand:primary" }), fld("City", "listing.city_state", 30, 484, 336, 20, 11, { color: "muted" }), logo(30, 516, 110, 30), im()]),
         page("The rooms", [eyebrow("The rooms", 30, 36, 300, 9), txt("Heading", "How the home lives", 30, 52, 336, 34, 20, { bold: true, color: "brand:primary" }), photo("Room photo", 30, 96, 336, 190), txt("Body", "Walk the reader through the main rooms in the order a visitor sees them.", 30, 296, 336, 200, 11, { lineHeight: 1.5 }), im()]),
         page("Updates", [eyebrow("Updates", 30, 36, 300, 9), txt("Heading", "What has been done", 30, 52, 336, 34, 20, { bold: true, color: "brand:primary" }), ...iconRows([["tools", "Update", "What and when, as the seller recorded it."], ["tools", "Update", "What and when, as the seller recorded it."], ["tools", "Update", "What and when, as the seller recorded it."]], 30, 100, 336, 84, 40), im()]),
+        page("Highlights", [eyebrow("Property highlights", 30, 36, 300, 9), txt("Heading", "The facts", 30, 52, 336, 34, 20, { bold: true, color: "brand:primary" }), ico("tag", 30, 104, 22), fld("Price", "listing.price", 62, 106, 300, 20, 14, { bold: true }), ico("home", 30, 140, 22), fld("Beds", "listing.beds", 62, 142, 300, 20, 13), ico("star", 30, 176, 22), fld("Baths", "listing.baths", 62, 178, 300, 20, 13), ico("box", 30, 212, 22), fld("Square feet", "listing.sqft", 62, 214, 300, 20, 13), photo("Feature photo", 30, 260, 336, 220), im()]),
+        page("Inside", [eyebrow("Inside the home", 30, 36, 300, 9), txt("Heading", "Room by room", 30, 52, 336, 34, 20, { bold: true, color: "brand:primary" }), ...writeIns(["Kitchen and dining", "Primary bedroom and bath", "Other bedrooms and bathrooms", "Flooring and recent updates"], 30, 100, 336, 96, 11), im()]),
+        page("Outside", [eyebrow("Outdoor living", 30, 36, 300, 9), txt("Heading", "Beyond the back door", 30, 52, 336, 34, 20, { bold: true, color: "brand:primary" }), ...writeIns(["Lot and landscaping", "Porch, patio or pool", "Parking and storage", "Other improvements"], 30, 100, 336, 96, 11), im()]),
         page("The area", [eyebrow("The area", 30, 36, 300, 9), txt("Heading", "Around the home", 30, 52, 336, 34, 20, { bold: true, color: "brand:primary" }), txt("Body", "Parks, shops and routes nearby, with distances a buyer can check.", 30, 96, 336, 200, 11, { lineHeight: 1.5 }), qr(138, 330, 120), im()]),
+        page("Notes", [eyebrow("Your notes", 30, 36, 300, 9), txt("Heading", "For your walk-through", 30, 52, 336, 34, 20, { bold: true, color: "brand:primary" }), ...writeIns(["Favorite features", "Questions about the property", "Information to request"], 30, 100, 336, 110, 11), ...contactBlock(30, 440, 336, 9), im()]),
       ]
     } },
   { id: "fp-box-prep-trifold", artifactType: "prep_your_home_brochure", label: "Prep your home to sell", description: "A tri-fold: a cover with a curved band, a welcome and contact panel, and an icon-row checklist inside.", size: "trifold_letter",
@@ -924,22 +1038,149 @@ const TEMPLATE_DEFS: Array<Omit<DesignTemplate, "build" | "origin" | "author"> &
         imprint(t.artifactType, 18, 520, 228, 74, 6.5),
       ]),
       page("Inside", [eyebrow("Before we list", 26, 30, 740, 12), txt("Heading", "A simple checklist", 26, 52, 740, 40, 26, { bold: true, color: "brand:primary" }),
-        ...iconRows([["box", "Clear the clutter", "Pack what you will not need for a few months."], ["sparkle", "Deep clean", "Kitchens, baths, windows and floors."], ["home", "First impression", "Entry, lawn, front door and lighting."]], 26, 110, 360, 120, 56),
-        ...iconRows([["tools", "Small repairs", "Leaks, sticking doors, chipped paint."], ["camera", "Photo-ready", "Open blinds, clear counters, lights on."], ["key", "Showing-ready", "A plan for pets, valuables and keys."]], 410, 110, 360, 120, 56),
+        ...iconRows(PREP_STEPS.slice(0, 3).map((x, i): [DesignIcon, string, string] => [(["box", "sparkle", "home"] as const)[i], x.title, x.text]), 26, 110, 360, 120, 56),
+        ...iconRows(PREP_STEPS.slice(3, 6).map((x, i): [DesignIcon, string, string] => [(["tools", "camera", "key"] as const)[i], x.title, x.text]), 410, 110, 360, 120, 56),
         imprint(t.artifactType, 18, 520, 756, 74, 6.5)]),
     ] },
   { id: "fp-box-just-listed-postcard", artifactType: "just_listed_postcard", label: "Just listed postcard", description: "Front: photo, JUST LISTED and the address. Back: the facts from the listing, your contact block and a QR.", size: "postcard_6x9",
     pages: (t, z) => [
       page("Front", [photo("Photo", 0, 0, 648, 432), shp("Band", "band", 0, 280, 648, 152, "brand:primary"), eyebrow("Just listed", 30, 326, 400, 14, "white"), fld("Address", "listing.address", 30, 348, 588, 30, 24, { bold: true, color: "white" }), imprint(t.artifactType, 30, 386, 588, 36, 6, "white")]),
-      page("Back", [fld("Price", "listing.price", 30, 30, 290, 30, 22, { bold: true, color: "brand:primary" }), fld("Beds", "listing.beds", 30, 70, 140, 18, 12), fld("Baths", "listing.baths", 30, 92, 140, 18, 12), fld("Square feet", "listing.sqft", 30, 114, 200, 18, 12), ...contactBlock(30, 150, 290, 10), qr(230, 30, 80), shp("Mailing panel", "rect", 360, 120, 270, 170, null, { stroke: "muted", strokeWidth: 0.8 }), txt("Mailing note", "Mailing panel — keep clear for the address and postage.", 370, 130, 250, 30, 8, { color: "muted" }), imprint(t.artifactType, 30, 330, 588, 72, 6.5)]),
+      page("Back", [fld("Price", "listing.price", 30, 30, 290, 30, 22, { bold: true, color: "brand:primary" }), fld("Beds", "listing.beds", 30, 70, 140, 18, 12), fld("Baths", "listing.baths", 30, 92, 140, 18, 12), fld("Square feet", "listing.sqft", 30, 114, 200, 18, 12), ...contactBlock(30, 150, 290, 10), txt("Neighbor note", "Curious what a new listing nearby means for your own home? Ask for a conversation. There is no obligation.", 30, 226, 300, 60, 10, { lineHeight: 1.35 }), qr(230, 30, 80), shp("Mailing panel", "rect", 360, 120, 270, 170, null, { stroke: "muted", strokeWidth: 0.8 }), txt("Mailing note", "Mailing panel — keep clear for the address and postage.", 370, 130, 250, 30, 8, { color: "muted" }), imprint(t.artifactType, 30, 330, 588, 72, 6.5)]),
     ] },
   { id: "fp-box-just-listed-sign", artifactType: "just_listed_sign", label: "Just listed sign", description: "A 24×18 in yard sign: JUST LISTED, your logo and phone, and a large QR to the listing.", size: "sign_24x18",
     pages: (t, z) => [page("Sign", [shp("Band", "rect", 0, 0, 1728, 420, "brand:primary"), txt("Headline", "JUST LISTED", 90, 110, 1548, 220, 190, { bold: true, color: "white", align: "center" }), logo(90, 520, 500, 200), fld("Phone", "agent.phone", 90, 780, 900, 120, 100, { bold: true, color: "brand:primary" }), fld("Agent", "agent.name", 90, 920, 900, 80, 60), qr(1240, 480, 400), imprint(t.artifactType, 90, 1110, 1548, 130, 20)])] },
+  // ── ROUND Y (lane Y2; owner 2026-12-09 point 3) — the box inserts, the guides, the buyer's digital worksheet, the newsletter ──
+  { id: "fp-box-welcome-note", artifactType: "welcome_note", label: "Welcome note", description: "A one-page letter for the top of the box: your logo, a note from you, what is inside and what happens at the meeting, your contact details and a QR to the digital kit.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_Y2,
+    pages: (t, z) => [page("Note", [
+      shp("Side rule", "rect", 0, 0, 14, 792, "brand:primary"), logo(36, 40, 160, 60),
+      eyebrow("Welcome", 36, 128, 300, 11),
+      fld("Heading", "agent.name", 36, 148, 540, 40, 28, { prefix: "A note from ", bold: true, color: "brand:primary" }),
+      shp("Rule", "rule", 36, 196, 80, 2.5, "brand:accent"),
+      txt("Letter", "Thank you for asking me to help you plan the sale of your home. Selling a home is a personal decision, and this plan starts from what you have told me so far.\n\nInside you will find your pre-listing presentation, a short questionnaire about the home, an introduction to who will work with you and a guide to preparing for photos. Read them when it suits you, and answer the questions only as far as you are comfortable.\n\nWhen we meet, we will go through your timing, the home itself, how buyers will find it and what selling could mean for you financially. Nothing is decided until you decide it.\n\nWith thanks,", 36, 220, 540, 300, 12.5, { lineHeight: 1.5 }),
+      fld("Signature", "agent.name", 36, 540, 300, 30, 20, { bold: true, color: "brand:primary" }),
+      fld("License", "agent.license", 36, 574, 300, 16, 10, { color: "muted" }),
+      ico("phone", 36, 604, 16), fld("Phone", "agent.phone", 60, 605, 260, 16, 11),
+      ico("globe", 36, 630, 16), fld("Website", "brand.website", 60, 631, 260, 16, 11),
+      qr(470, 560, 100), txt("QR caption", "Scan to open your plan online", 440, 664, 150, 26, 9, { align: "center", color: "muted" }),
+      pImprint(t.artifactType, z),
+    ])] },
+  { id: "fp-agent-team-brochure", artifactType: "agent_team_brochure", label: "Agent and team brochure", description: "Two pages for the box or the presentation folder: you, your License # and brokerage, how decisions are made, who does what, and what a client can expect — with a QR.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_Y2,
+    pages: (t, z) => [agentTeamFront(t, z), agentTeamBack(t, z)] },
+  { id: "fp-property-showcase", artifactType: "property_showcase", label: "Property showcase", description: "A one-page showcase: the address and price from the listing, a large photo, beds, baths and square feet, three highlights a buyer can verify, a short description, your contact block and a QR.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_Y2,
+    pages: (t, z) => [page("Showcase", [
+      eyebrow("Property showcase", 36, 32, 300, 10), txt("Kicker", "Just listed", 36, 48, 300, 40, 30, { bold: true, color: "brand:primary" }),
+      fld("Address", "listing.address", 36, 92, 380, 26, 18, { bold: true }), fld("City", "listing.city_state", 36, 120, 380, 18, 11, { color: "muted" }),
+      fld("Price", "listing.price", 376, 96, 200, 30, 22, { bold: true, color: "brand:primary", align: "right" }),
+      photo("Lead photo", 36, 150, 540, 300),
+      shp("Fact bar", "rect", 36, 462, 540, 44, "paper"),
+      ico("home", 52, 473, 22), fld("Beds", "listing.beds", 80, 476, 120, 18, 12),
+      ico("star", 230, 473, 22), fld("Baths", "listing.baths", 258, 476, 120, 18, 12),
+      ico("tag", 400, 473, 22), fld("Square feet", "listing.sqft", 428, 476, 140, 18, 12),
+      eyebrow("Three highlights", 36, 522, 300, 10),
+      txt("Highlight 1", "A feature a buyer can see and verify, such as an updated kitchen, with its year.", 36, 540, 330, 30, 10.5, { lineHeight: 1.35 }),
+      txt("Highlight 2", "A second feature, such as the lot, the layout or the light, in plain words.", 36, 574, 330, 30, 10.5, { lineHeight: 1.35 }),
+      txt("Highlight 3", "A third feature, such as storage, parking or outdoor space.", 36, 608, 330, 30, 10.5, { lineHeight: 1.35 }),
+      txt("Description", "Describe the home in two sentences a buyer can check against the photos and the facts above.", 36, 646, 330, 40, 10.5, { color: "muted", lineHeight: 1.35 }),
+      ...contactBlock(390, 530, 186, 9), qr(476, 610, 90),
+      pImprint(t.artifactType, z),
+    ])] },
+  { id: "fp-seller-guide", artifactType: "seller_guide", label: "Seller guide", description: "A 24-page guide for sellers: a cover, contents, nineteen one-page chapters from first goals to moving day, a prep checklist, a goals worksheet and a back page with your contact block and QR.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_Y2,
+    pages: (t, z) => {
+      const im = () => pImprint(t.artifactType, z)
+      return [
+        page("Cover", [shp("Cover field", "rect", 0, 0, 612, 470, "brand:primary"), logo(36, 36, 150, 60), eyebrow("Seller guide", 36, 186, 400, 12, "white"),
+          txt("Title", "Selling your home, step by step", 36, 210, 540, 110, 40, { bold: true, color: "white", lineHeight: 1.1 }),
+          shp("Cover band", "band", 0, 410, 612, 120, "brand:accent"),
+          txt("Subtitle", "What happens, in what order, and what you decide at each step.", 36, 548, 540, 40, 15, { color: "muted" }),
+          fld("Agent", "agent.name", 36, 620, 360, 26, 16, { bold: true, color: "brand:primary" }), fld("Brand", "brand.display_name", 36, 648, 360, 18, 11, { color: "muted" }), im()]),
+        contentsPage(t, z, SELLER_SECTIONS, ["Your prep checklist", "Your goals worksheet"]),
+        ...SELLER_SECTIONS.map((sec, i) => teachPage(t, z, sec, i + 1)),
+        page("Prep checklist", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Worksheet", 36, 44, 300, 10), txt("Heading", "Your prep checklist", 36, 62, 540, 40, 28, { bold: true, color: "brand:primary" }),
+          ...PREP_STEPS.flatMap((x, i) => [shp(`Box ${i + 1}`, "rect", 36, 130 + i * 84, 18, 18, null, { stroke: "brand:primary", strokeWidth: 1.2 }), txt(`Step ${i + 1}`, x.title, 66, 128 + i * 84, 500, 22, 14, { bold: true, color: "brand:primary" }), txt(`Detail ${i + 1}`, x.text, 66, 152 + i * 84, 500, 20, 11, { color: "muted" })]), im()]),
+        page("Goals worksheet", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Worksheet", 36, 44, 300, 10), txt("Heading", "Your goals worksheet", 36, 62, 540, 40, 28, { bold: true, color: "brand:primary" }),
+          ...writeIns(["When do you need to move?", "Is your next home secured?", "What must the sale cover?", "What would make this sale a success?", "What worries you most?", "Questions for your agent"], 36, 120, 540, 96), im()]),
+        page("Back", [shp("Back field", "rect", 0, 0, 612, 300, "brand:primary"), txt("Back title", "Questions at any step? Ask a person.", 36, 110, 540, 80, 30, { bold: true, color: "white" }), ...contactBlock(36, 340, 330, 13), qr(420, 340, 150), fld("License", "agent.license", 36, 470, 330, 18, 10, { color: "muted" }), logo(36, 560, 160, 60), im()]),
+      ]
+    } },
+  { id: "fp-buyer-guide", artifactType: "buyer_guide", label: "Buyer guide", description: "A guide for buyers: a cover, contents, sixteen one-page chapters from representation to the first months of owning, three worksheets (home search, budget, tour and compare) and a back page with your contact block and QR.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_Y2,
+    pages: (t, z) => {
+      const im = () => pImprint(t.artifactType, z)
+      const cols = ["Home A", "Home B", "Home C"]
+      return [
+        page("Cover", [photo("Cover photo", 0, 0, 612, 420), shp("Cover band", "band", 0, 360, 612, 130, "brand:primary"), eyebrow("Buyer guide", 36, 400, 400, 12, "white"),
+          txt("Title", "Buying a home, with a plan", 36, 500, 540, 90, 38, { bold: true, color: "brand:primary", lineHeight: 1.1 }),
+          txt("Subtitle", "Representation, money, the search, the offer and closing, one step at a time.", 36, 596, 540, 40, 14, { color: "muted" }),
+          fld("Agent", "agent.name", 36, 650, 300, 24, 15, { bold: true, color: "brand:primary" }), logo(430, 640, 146, 54), im()]),
+        contentsPage(t, z, BUYER_SECTIONS, ["Your home search worksheet", "Your budget worksheet", "Tour and compare"]),
+        ...BUYER_SECTIONS.map((sec, i) => teachPage(t, z, sec, i + 1)),
+        page("Search worksheet", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Worksheet", 36, 44, 300, 10), txt("Heading", "Your home search worksheet", 36, 62, 540, 40, 28, { bold: true, color: "brand:primary" }), ...writeIns(BUYER_PLANNING_ROWS, 36, 120, 540, 110), im()]),
+        page("Budget worksheet", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Worksheet", 36, 44, 300, 10), txt("Heading", "Your budget worksheet", 36, 62, 540, 40, 28, { bold: true, color: "brand:primary" }),
+          txt("Note", "Fill this in with your lender. Your own comfort, not the approval amount, sets the number.", 36, 104, 540, 20, 11, { color: "brand:accent" }),
+          ...writeIns(["Monthly payment you are comfortable with", "Property taxes, insurance and dues each month", "Cash for the down payment and closing costs", "Cash to keep in reserve after closing", "Lender and loan program"], 36, 140, 540, 104), im()]),
+        page("Tour and compare", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Worksheet", 36, 44, 300, 10), txt("Heading", "Tour and compare", 36, 62, 540, 40, 28, { bold: true, color: "brand:primary" }),
+          ...cols.map((c, i) => txt(`Column ${c}`, c, 216 + i * 120, 120, 110, 20, 13, { bold: true, color: "brand:primary" })),
+          ...BUYER_COMPARISON_ROWS.flatMap((r, i) => [txt(`Row ${i + 1}`, r, 36, 160 + i * 88, 170, 40, 11, { bold: true }), shp(`Row line ${i + 1}`, "rule", 36, 230 + i * 88, 540, 0.8, "muted")]),
+          ...[0, 1, 2].map((i) => shp(`Column line ${i + 1}`, "rule", 208 + i * 120, 120, 0.8, 640, "muted")), im()]),
+        page("Back", [shp("Back band", "band", 0, 0, 612, 220, "brand:primary", { flip: true }), txt("Back title", "Ready when you are", 36, 250, 540, 50, 30, { bold: true, color: "brand:primary" }), ...contactBlock(36, 320, 330, 13), qr(420, 320, 150), fld("License", "agent.license", 36, 450, 330, 18, 10, { color: "muted" }), im()]),
+      ]
+    } },
+  { id: "fp-buyer-consultation-worksheet", artifactType: "buyer_consultation_worksheet", label: "Buyer consultation planning worksheet", description: "A 16:9 digital worksheet to share on screen or send after the meeting: a title slide, the roadmap, sixteen numbered chapter slides, a planning worksheet, a home comparison and the next step with a QR. Buyer material only — never in a seller's box.", size: "slide_16x9", author: DESIGN_TEMPLATE_AUTHOR_Y2,
+    pages: (t, z) => {
+      const im = () => imprint(t.artifactType, 48, 640, 1000, 64, 14)
+      return [
+        page("Title", [shp("Right field", "rect", 720, 0, 560, 720, "brand:primary"), photo("Agent photo", 860, 150, 280, 280, { mask: "circle" }), logo(880, 520, 240, 80),
+          eyebrow("Buyer consultation", 72, 150, 600, 20), txt("Title", "Your home search, planned together", 72, 186, 600, 200, 52, { bold: true, color: "brand:primary", lineHeight: 1.1 }),
+          shp("Rule", "rule", 72, 410, 120, 3, "brand:accent"), fld("Agent", "agent.name", 72, 436, 600, 40, 26), fld("License", "agent.license", 72, 480, 600, 24, 16, { color: "muted" }),
+          imprint(t.artifactType, 48, 612, 640, 96, 14)]),
+        page("Roadmap", [eyebrow("The roadmap", 72, 56, 800, 18), txt("Heading", "Five steps from today to the keys", 72, 84, 1100, 60, 40, { bold: true, color: "brand:primary" }),
+          ...iconRows([["check", "Plan", "Your priorities, timing and representation, in writing."], ["tag", "Finance", "A budget you are comfortable with and a preapproval."], ["pin", "Search", "Saved searches, tours and an honest comparison."], ["mail", "Offer", "Price and terms built from evidence."], ["key", "Close", "Inspections, appraisal, title and the keys."]], 72, 160, 1100, 92, 64), im()]),
+        ...BUYER_SECTIONS.map((sec, i) => slidePage(t, sec, i + 1)),
+        page("Planning worksheet", [eyebrow("Planning worksheet", 72, 56, 800, 18), txt("Heading", "Your plan, in your words", 72, 84, 1100, 60, 40, { bold: true, color: "brand:primary" }), ...writeIns(BUYER_PLANNING_ROWS, 72, 170, 1136, 90, 22), im()]),
+        page("Property comparison", [eyebrow("Property comparison", 72, 56, 800, 18), txt("Heading", "Comparing the homes you toured", 72, 84, 1100, 60, 40, { bold: true, color: "brand:primary" }),
+          ...["Home A", "Home B", "Home C"].map((c, i) => txt(`Column ${c}`, c, 432 + i * 260, 160, 240, 30, 22, { bold: true, color: "brand:primary" })),
+          ...BUYER_COMPARISON_ROWS.flatMap((r, i) => [txt(`Row ${i + 1}`, r, 72, 204 + i * 70, 340, 30, 18, { bold: true }), shp(`Row line ${i + 1}`, "rule", 72, 240 + i * 70, 1136, 1, "muted")]), im()]),
+        page("Next step", [eyebrow("Your next step", 72, 56, 800, 18), txt("Heading", "Start your saved search today", 72, 84, 1100, 60, 40, { bold: true, color: "brand:primary" }), ...contactBlock(72, 200, 600, 22), qr(900, 180, 260), txt("QR caption", "Scan to start your search", 860, 450, 340, 30, 18, { align: "center", color: "muted" }), im()]),
+      ]
+    } },
+  { id: "fp-newsletter-market-letter", artifactType: "market_newsletter", label: "Market newsletter", description: "An original two-page newsletter: a market snapshot with a source under every figure, a featured listing bound to the listing record, home tips, local events, your agent block, a call to action and a compliance footer with the unsubscribe line and your mailing address.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_Y2,
+    pages: (t, z) => {
+      const im = () => pImprint(t.artifactType, z)
+      return [
+        page("Front", [
+          shp("Masthead", "rect", 0, 0, 612, 104, "brand:primary"), shp("Masthead rule", "rect", 0, 104, 612, 4, "brand:accent"), logo(36, 22, 110, 60),
+          fld("Brand", "brand.display_name", 164, 26, 420, 28, 22, { bold: true, color: "white" }), txt("Masthead line", "Home and market notes", 164, 58, 260, 18, 12, { color: "white" }), txt("Issue", "Issue: month and year", 420, 58, 156, 18, 10, { color: "white", align: "right" }),
+          eyebrow("Market snapshot", 36, 126, 300, 10), fld("Area", "listing.city_state", 36, 144, 540, 26, 20, { prefix: "Around ", bold: true, color: "brand:primary" }),
+          txt("Snapshot note", NEWSLETTER_COPY.snapshotSub, 36, 172, 540, 28, 9.5, { color: "muted", lineHeight: 1.3 }),
+          ...NEWSLETTER_COPY.snapshotTiles.flatMap((label, i) => { const x = 36 + i * 138; return [shp(`Tile ${i + 1}`, "rect", x, 204, 126, 104, "paper", { radius: 8 }), txt(`Figure ${i + 1}`, "—", x + 12, 214, 102, 34, 26, { bold: true, color: "brand:primary" }), txt(`Label ${i + 1}`, label, x + 12, 252, 102, 28, 9.5, { lineHeight: 1.2 }), txt(`Source ${i + 1}`, "Source and as-of date", x + 12, 284, 102, 16, 7.5, { color: "muted" })] }),
+          eyebrow("Featured listing", 36, 326, 300, 10), photo("Featured photo", 36, 344, 270, 180),
+          fld("Featured address", "listing.address", 322, 344, 254, 40, 15, { bold: true, color: "brand:primary" }), fld("Featured city", "listing.city_state", 322, 388, 254, 16, 10, { color: "muted" }),
+          fld("Featured price", "listing.price", 322, 410, 254, 24, 18, { bold: true }), fld("Featured beds", "listing.beds", 322, 440, 120, 16, 10.5), fld("Featured baths", "listing.baths", 442, 440, 120, 16, 10.5), fld("Featured size", "listing.sqft", 322, 460, 254, 16, 10.5),
+          txt("More listings", "More listings: add one line each (address, price and one fact) from the listing record.", 322, 486, 254, 36, 9.5, { color: "muted", lineHeight: 1.3 }),
+          eyebrow("Home tips", 36, 544, 300, 10),
+          ...NEWSLETTER_COPY.tips.flatMap((x, i) => card(x.title, x.text, 36 + i * 184, 562, 168, 150, 11)),
+          im(),
+        ]),
+        page("Back", [
+          shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Local events", 36, 36, 300, 10),
+          txt("Events note", NEWSLETTER_COPY.eventsSub, 36, 54, 540, 18, 9.5, { color: "muted" }),
+          ...[0, 1, 2].flatMap((i) => [ico("calendar", 36, 84 + i * 50, 22), txt(`Event ${i + 1}`, "Event name · day and time · place", 70, 84 + i * 50, 506, 18, 12, { bold: true }), txt(`Event source ${i + 1}`, "From the organizer's public notice", 70, 104 + i * 50, 506, 14, 9, { color: "muted" })]),
+          eyebrow("Your agent", 36, 246, 300, 10), photo("Agent photo", 36, 266, 110, 110, { mask: "circle" }),
+          ...contactBlock(166, 266, 260, 11), fld("License", "agent.license", 166, 350, 260, 16, 9.5, { color: "muted" }), logo(446, 270, 130, 50),
+          shp("Call to action", "rect", 36, 400, 540, 130, "brand:primary", { radius: 10 }),
+          txt("Call to action text", NEWSLETTER_COPY.cta, 56, 424, 360, 90, 15, { bold: true, color: "white", lineHeight: 1.3 }), qr(456, 416, 100),
+          shp("Footer rule", "rule", 36, 560, 540, 0.8, "muted"),
+          txt("Unsubscribe", NEWSLETTER_COPY.unsubscribe, 36, 572, 540, 34, 8.5, { color: "muted", lineHeight: 1.3 }),
+          txt("Postal address", NEWSLETTER_COPY.postalAddress, 36, 612, 540, 16, 8.5, { bold: true, color: "ink" }),
+          fld("Brokerage of record", "brokerage.name", 36, 632, 540, 16, 8.5, { color: "muted" }),
+          im(),
+        ]),
+      ]
+    } },
 ]
 
 /** The gallery: one or more genuinely different first-party templates per artifact type (and the seven box-kit pieces). */
 export const DESIGN_TEMPLATES: readonly DesignTemplate[] = TEMPLATE_DEFS.map((d) => {
-  const t: DesignTemplate = { id: d.id, artifactType: d.artifactType, label: d.label, description: d.description, size: d.size, origin: "first-party", author: DESIGN_TEMPLATE_AUTHOR, build: () => ({} as DesignDocument) }
+  const t: DesignTemplate = { id: d.id, artifactType: d.artifactType, label: d.label, description: d.description, size: d.size, origin: "first-party", author: d.author ?? DESIGN_TEMPLATE_AUTHOR, build: () => ({} as DesignDocument) }
   t.build = () => { seq = 0; return doc0(t, d.pages(t, DESIGN_SIZES[d.size])) }
   return t
 })

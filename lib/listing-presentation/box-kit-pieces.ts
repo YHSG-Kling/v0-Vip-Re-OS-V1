@@ -10,17 +10,25 @@
  *
  * STRUCTURE, NOT WORDS. The owner's reference pages (one subscriber's brand) set the section order and hierarchy each piece
  * follows; nothing of theirs is printed. Every line is either the seller's own recorded answer (with who said it and when), the
- * public record or the CMA engine with its source, the 159C closing-cost producer's own words, the tenant's brand kit, or a
- * plain explanation of what happens next. A fact nobody gave us is a BLANK labelled "to confirm together" — never a guess — and
- * the blanks become ONE task for the agent (meeting-kit syncEvidenceTask, surface "box_kit").
+ * public record or the CMA engine with its source, the 159C closing-cost producer's own words, the tenant's brand kit, the
+ * shared explanatory copy (lib/design-studio/template-copy.ts — original words in the order of the owner's seller handbook and
+ * presentation, the same words the Design Studio gallery prints), or a plain explanation of what happens next. A fact nobody gave
+ * us is a BLANK labelled "to confirm together" — never a guess — and the blanks become ONE task for the agent (meeting-kit
+ * syncEvidenceTask, surface "box_kit").
+ *
+ * THE INSERTS (wave 159 round Y, lane Y2; owner message 2026-12-09 point 3). Beside the owner's seven named pieces the box carries
+ * three letter-size inserts — a Welcome Note, the Agent and Team Brochure (whose pages the presentation also prints: the
+ * "presentation insert") and a Property Showcase preview — returned by sellerBoxKitPieceInputs after the seven, each with its own QR from the
+ * same minter to the same versioned packet. SELLER_BOX_KIT_PRINTED is the whole printed set; the print grant waits on all of it.
  *
  * PRICE. Advance seller material carries no price (wave 158 integrator ruling; G159-07): the presentation prints the 159C
  * estimate's cost lines (what each is, who usually pays, how it is figured, its source) and says the net range is reviewed at
  * the meeting. Only `pricing: "authorized"` — the agent's recorded private share for the CURRENT kit version
  * (decideSellerPacketAccess) — prints the 159C net ranges.
  *
- * THE DOORS: sellerBoxKitPieceInputs (PURE composer) · assembleSellerBoxKit (render + store every piece through the artifact
- * producer, under the kit's authority) · sellerBoxKitPrintGrant (paid print starts only when a person approved all seven) ·
+ * THE DOORS: sellerBoxKitPieceInputs (the PURE composer of every printed piece) · assembleSellerBoxKit (render + store every
+ * printed piece through the artifact producer, under the kit's authority) · sellerBoxKitPrintGrant (paid print starts only when a
+ * person approved every printed piece) ·
  * readSellerPacketAccess (what an old or current QR may open). Accountable manager: listing_concierge (meeting-kit
  * MEETING_KIT_MANAGER); the pieces are private client material (grant kind `meeting_kit`).
  */
@@ -34,18 +42,34 @@ import {
 } from "./meeting-kit"
 import { sellerChapterFacts } from "@/lib/cma/seller-upgrades"
 import { estimateClosingCosts, estimatePanelRows, estimateRangeText, type ClosingCostEstimate } from "@/lib/offers/net-sheet-calc"
+import { SELLER_SECTIONS, PRESENTATION_SECTION_KEYS, AGENT_TEAM, PREP_STEPS, type TemplateSection } from "@/lib/design-studio/template-copy"
 
 type Db = { from: (table: string) => any }
 
+/** The three letter-size INSERTS the box carries beside the owner's seven pieces (lane Y2, owner 2026-12-09 point 3). Their codes
+ *  are minted exactly like a piece's (variant box_kit:<insert>:<appointment>); presell-policy boxKitPieceOfVariant does not name
+ *  them, so a scan of an insert is read under the plan's own access rules — the same as the presentation's code. */
+export const SELLER_BOX_INSERTS = ["welcome_note", "agent_team_brochure", "property_showcase"] as const
+export type SellerBoxInsert = (typeof SELLER_BOX_INSERTS)[number]
+export const SELLER_BOX_INSERT_LABEL: Readonly<Record<SellerBoxInsert, string>> = Object.freeze({
+  welcome_note: "Welcome Note", agent_team_brochure: "Agent and Team Brochure", property_showcase: "Property Showcase (preview)",
+})
+/** Everything the box prints: the owner's seven (presell-policy BOX_KIT_PIECES, the survivor) then the inserts. */
+export type BoxKitPrintedPiece = BoxKitPiece | SellerBoxInsert
+export const SELLER_BOX_KIT_PRINTED: readonly BoxKitPrintedPiece[] = Object.freeze([...BOX_KIT_PIECES, ...SELLER_BOX_INSERTS])
+const isInsert = (p: BoxKitPrintedPiece): p is SellerBoxInsert => (SELLER_BOX_INSERTS as readonly string[]).includes(p)
+/** A printed piece's label: the owner's name for one of the seven, SELLER_BOX_INSERT_LABEL for an insert. */
+const boxKitPrintedLabel = (p: BoxKitPrintedPiece): string => (isInsert(p) ? SELLER_BOX_INSERT_LABEL[p] : BOX_KIT_PIECE_LABEL[p])
+
 /** The printed size each piece's code is minted for (qr-contract qrPlacementFit) — and drawn at. */
-export const BOX_KIT_QR_SIDE_IN: Readonly<Record<BoxKitPiece, number>> = Object.freeze({
+export const BOX_KIT_QR_SIDE_IN: Readonly<Record<BoxKitPrintedPiece, number>> = Object.freeze({
   pre_listing_presentation: 1.25, seller_discovery: 1.25, vip_pre_listing_experience_lid: 1.8, home_description_brochure: 1,
-  prep_your_home_brochure: 1, just_listed_postcard: 1, just_listed_sign: 4,
+  prep_your_home_brochure: 1, just_listed_postcard: 1, just_listed_sign: 4, welcome_note: 1, agent_team_brochure: 1, property_showcase: 1.25,
 })
 /** The ONE QR slot of a mailed box piece. */
 export const BOX_KIT_QR_SLOT = "mail_panel" as const
 /** mint_context.variant of a piece's code: the piece and the appointment it was printed for (read back by readSellerPacketAccess). */
-const boxKitQrVariant = (piece: BoxKitPiece, appointmentId: string) => `box_kit:${piece}:${appointmentId}`
+const boxKitQrVariant = (piece: BoxKitPrintedPiece, appointmentId: string) => `box_kit:${piece}:${appointmentId}`
 /** ONE wording per missing home fact (inspected 2026-12-07: three pieces asked for the bedrooms three different ways, and the
  *  agent's evidence task listed the same gap three times). */
 const BLANK_BEDS_BATHS = "the home's bedrooms and bathrooms"
@@ -54,14 +78,14 @@ const BLANK_LIVING_AREA = "the living area"
 export interface BoxKitPieceContext {
   brand: ClientPdfBrand
   /** Each piece's tracked code (scan URL + the size it was minted for). A piece without its code is refused — never printed bare. */
-  qr: Partial<Record<BoxKitPiece, { scanUrl: string; sideInches: number }>>
+  qr: Partial<Record<BoxKitPrintedPiece, { scanUrl: string; sideInches: number }>>
   /** "withheld" (default — advance material) or "authorized" (the agent's recorded private share for the current kit version). */
   pricing?: "withheld" | "authorized"
   createdAt?: Date | null
 }
 export type BoxKitPieceBuild =
-  | { piece: BoxKitPiece; ok: true; input: PrintPieceInput; blanks: string[]; sources: string[] }
-  | { piece: BoxKitPiece; ok: false; reason: string }
+  | { piece: BoxKitPrintedPiece; ok: true; input: PrintPieceInput; blanks: string[]; sources: string[] }
+  | { piece: BoxKitPrintedPiece; ok: false; reason: string }
 
 const TOLD_TITLE: Record<string, string> = {
   "intake:sale_goals": "What success looks like for you", "intake:preferred_timing": "Your timing", "intake:next_home_secured": "Your next home",
@@ -73,6 +97,50 @@ const sourceName = (s: string | null): string => (!s ? "source not recorded" : /
 /** A code path never reaches a person (159C's regional-default source names its file). */
 const plain = (s: string) => s.replace(/\s*\([^()]*\blib\/[^()]*\)/g, "").replace(/\s*\blib\/[\w./-]+/g, "")
 const monthOf = (iso: string | null) => (iso ? (dateLabel(`${iso.slice(0, 10)}T12:00:00Z`) ?? iso.slice(0, 10)).replace(/^(\w+) \d+, (\d{4})$/, "$1 $2") : "date not recorded")
+
+/** One explanatory page from the shared copy (lib/design-studio/template-copy.ts): eyebrow, heading, one line, three cards. */
+const sectionPage = (s: TemplateSection): PrintPiecePage => ({ eyebrow: s.eyebrow, heading: s.heading, subheading: s.sub, blocks: [{ kind: "cards", items: s.cards.map((c) => ({ title: c.title, text: c.text })) }] })
+const sectionPages = (keys: readonly string[]): Record<string, PrintPiecePage> =>
+  Object.fromEntries(keys.map((k) => SELLER_SECTIONS.find((s) => s.key === k)).filter((s): s is TemplateSection => !!s).map((s) => [s.key, sectionPage(s)]))
+
+/**
+ * THE AGENT AND TEAM PAGES — one source for the Agent and Team Brochure insert and the presentation's own pages (the "presentation
+ * insert"). Every name, License # and contact is the tenant's brand kit; the roles are the work a sale needs, never a claimed
+ * headcount or a promised result.
+ */
+function agentTeamPages(brand: ClientPdfBrand, agent: string): PrintPiecePage[] {
+  const contact = [brand.licenseLine, brand.agentPhone, brand.agentEmail].filter(Boolean).join(" · ")
+  const firm = brand.brokerageName && brand.brokerageName !== agent ? brand.brokerageName : null
+  return [
+    { eyebrow: "Meet your agent", heading: `${agent}, working for you`, subheading: AGENT_TEAM.meetSub, blocks: [{ kind: "cards", items: [
+      { title: agent, text: contact || "Contact details are on the footer of every page." },
+      ...(firm ? [{ title: firm, text: "The brokerage your agent works under. Its name is on every agreement you sign, and it supervises the work." }] : []),
+      { ...AGENT_TEAM.decisions }, { ...AGENT_TEAM.tools },
+    ] }] },
+    { eyebrow: "The team behind your sale", heading: "Who does what", subheading: "The work a sale needs, and who you can ask about each part.", blocks: [
+      { kind: "cards", items: AGENT_TEAM.roles.map((r) => ({ ...r })) },
+      { kind: "checklist", items: [...AGENT_TEAM.promises] },
+    ] },
+  ]
+}
+
+/** What every composer reads from the one fact snapshot — computed the same way for the seven pieces and the inserts. */
+function kitCommon(f: MeetingKitFacts, ctx: BoxKitPieceContext) {
+  const brand = ctx.brand
+  const c = kitContext(f, brand)
+  const it = f.intake
+  const p = f.property
+  return {
+    brand, c, it, p, agent: c.agent, appt: c.appt,
+    fact: (id: string) => c.facts.find((x) => x.id === id) ?? null,
+    address: String(f.presentation.property_address ?? "").trim() || null,
+    seller: f.contactName && f.contactName.trim() ? f.contactName.trim() : null,
+    said: (v: string | null | undefined) => (v && v.trim() && !sellerWordsWithheld(v) ? v.trim() : null),
+    recSrc: p.sourceNote ? `${p.sourceNote.replace(/\s*\(cached\)/i, "")}${p.isEstimate ? " — an estimate, to verify" : ""}` : null,
+    qrBlock: (piece: BoxKitPrintedPiece, caption: string): PrintBlock | null => { const q = ctx.qr[piece]; return q ? { kind: "qr", scanUrl: q.scanUrl, caption, sideInches: q.sideInches } : null },
+    base: { brand, disclaimers: [] as string[], createdAt: ctx.createdAt ?? null },
+  }
+}
 
 /** The 159C estimate for the seller's target option: the one stored on the row, else the producer CALLED for that row. */
 function sellerEstimates(f: MeetingKitFacts): Array<{ label: string; listPrice: number; est: ClosingCostEstimate }> {
@@ -92,27 +160,20 @@ function sellerEstimates(f: MeetingKitFacts): Array<{ label: string; listPrice: 
 }
 
 /**
- * PURE — the seven pieces, composed from ONE fact snapshot (meeting-kit kitFactsOf over loadMeetingKitFacts) and the seller's own
- * answers (seller-upgrades sellerChapterFacts), each with the blanks it leaves for the seller to confirm and its sources.
+ * PURE — every printed piece (the seven, then the inserts: SELLER_BOX_KIT_PRINTED order), composed from ONE fact snapshot
+ * (meeting-kit kitFactsOf over loadMeetingKitFacts) and the seller's own answers (seller-upgrades sellerChapterFacts), each with the
+ * blanks it leaves for the seller to confirm and its sources.
  *
- * @proofSeam scripts/wave159-d-guard.ts drives the PURE composer on fixture facts; the production caller is assembleSellerBoxKit in this file.
+ * @proofSeam scripts/wave159-d-guard.ts and scripts/wave159-y2-guard.ts drive the PURE composer on fixture facts; the production caller is assembleSellerBoxKit in this file.
  */
 export function sellerBoxKitPieceInputs(f: MeetingKitFacts, ctx: BoxKitPieceContext): BoxKitPieceBuild[] {
-  const brand = ctx.brand
-  const c = kitContext(f, brand)
-  const fact = (id: string) => c.facts.find((x) => x.id === id) ?? null
-  const address = String(f.presentation.property_address ?? "").trim() || null
-  const seller = f.contactName && f.contactName.trim() ? f.contactName.trim() : null
-  const it = f.intake
+  const { brand, c, fact, address, seller, it, said, p, recSrc, qrBlock, base } = kitCommon(f, ctx)
   const ch = it ? sellerChapterFacts({ answers: it.answers as never, upgrades: it.upgrades as never, upgradesBasis: it.upgradesBasis }) : null
-  const said = (v: string | null | undefined) => (v && v.trim() && !sellerWordsWithheld(v) ? v.trim() : null)
   const told = (key: string) => (it?.sources?.[key] ? `told by ${writtenSource(it.sources[key])}` : "told at booking")
   const answer = (key: string, v: string | null | undefined) => { const s = said(v); return s ? `“${s}” (${told(key)})` : null }
   const agent = c.agent
   const appt = c.appt
   const pricing = ctx.pricing ?? "withheld"
-  const p = f.property
-  const recSrc = p.sourceNote ? `${p.sourceNote.replace(/\s*\(cached\)/i, "")}${p.isEstimate ? " — an estimate, to verify" : ""}` : null
   const closed = f.cma.comps.filter((x) => (x.status ?? "closed") === "closed" && x.saleDate && x.source)
   const analysisDate = f.cma.report?.created_at ? dateLabel(String(f.cma.report.created_at)) : null
   const ests = sellerEstimates(f)
@@ -127,11 +188,10 @@ export function sellerBoxKitPieceInputs(f: MeetingKitFacts, ctx: BoxKitPieceCont
     { title: agent, text: [brand.licenseLine, brand.agentPhone, brand.agentEmail].filter(Boolean).join(" · ") || "Contact details are on the footer of every page." },
     ...(brand.brokerageName && brand.brokerageName !== agent ? [{ title: brand.brokerageName, text: "Your agent's brokerage — the firm named on every agreement you sign." }] : []),
   ]
-  const qrBlock = (piece: BoxKitPiece, caption: string): PrintBlock | null => { const q = ctx.qr[piece]; return q ? { kind: "qr", scanUrl: q.scanUrl, caption, sideInches: q.sideInches } : null }
   const QR_CAPTION = "Scan to open your plan online — the same plan as this box, with every short video and its words."
   const out: BoxKitPieceBuild[] = []
   const refuse = (piece: BoxKitPiece, reason: string) => out.push({ piece, ok: false, reason })
-  const base = { brand, disclaimers: [] as string[], createdAt: ctx.createdAt ?? null }
+  const edu = sectionPages(PRESENTATION_SECTION_KEYS)
 
   // ── 1 · Pre-Listing Presentation (ref-pre-listing-presentation.pdf: cover → welcome → approach → discovery → pricing → financial →
   //        preparation → marketing → showings → consultation → next steps) ──────────────────────────────────────────────────
@@ -189,17 +249,26 @@ export function sellerBoxKitPieceInputs(f: MeetingKitFacts, ctx: BoxKitPieceCont
       ]
       const pages: PrintPiecePage[] = [
         { eyebrow: "Welcome", heading: "What you told us", subheading: "This plan starts from your answers — each one is printed with who gave it and when.", blocks: [{ kind: "cards", items: toldCards }] },
-        { eyebrow: "Our approach", heading: "Who will work with you", subheading: "Pricing and representation decisions stay with people, and with you.", blocks: [{ kind: "cards", items: contactCards }] },
+        // THE PRESENTATION INSERT: the same two pages the Agent and Team Brochure prints (agentTeamPages), then the approach.
+        ...agentTeamPages(brand, agent),
+        edu.approach,
         { eyebrow: "Discovery", heading: "Your home's story", subheading: storyCards.length ? "The record and what you told us, side by side." : "We have not heard your home's story yet.", blocks: storyCards.length ? [{ kind: "cards", items: storyCards }] : [{ kind: "fields", items: [{ label: "What makes the home yours", value: null }, { label: "Updates since you bought it", value: null }] }] },
         ...(pause.length ? [{ eyebrow: "Discovery", heading: "What we will prepare for", subheading: "Raised early, so a buyer's question has an answer before it is asked.", blocks: [{ kind: "cards" as const, items: pause }] }] : []),
+        edu.value_vs_appraisal, edu.cma_method, edu.pricing_strategies,
         { eyebrow: "Pricing", heading: "The market around your home", subheading: "Recorded sales and competing listings — the evidence the price conversation starts from.", blocks: market },
         { eyebrow: "Financial", heading: "What selling costs, line by line", subheading: "Your state and county's closing costs, from the closing-cost estimate.", blocks: financial },
+        edu.proceeds, edu.compensation,
         { eyebrow: "Preparation", heading: "Your prep plan", subheading: "Each step rests on something you told us — nothing generic.", blocks: prep.length ? [{ kind: "checklist", items: prep.map((l) => l.text) }] : [{ kind: "fields", items: [{ label: "What to prepare before photos", value: null }] }] },
+        edu.photo_ready, edu.repairs, edu.staging,
+        edu.launch_plan, edu.storytelling,
         { eyebrow: "Marketing", heading: "Where buyers will find your home", subheading: "Only channels connected to your agent's account are named.", blocks: [channels.length ? { kind: "cards", items: channels.map((x) => ({ title: x.value, text: x.sourceLabel })) } : { kind: "fields", items: [{ label: "Marketing channels", value: null }] }] },
+        edu.reach, edu.communication,
         { eyebrow: "Showings", heading: "Showings on your terms", subheading: "Access, notice and privacy, set once and kept.", blocks: showing.length ? [{ kind: "cards", items: showing }] : [{ kind: "fields", items: [{ label: "Notice you need before a showing", value: null }, { label: "Pets and access", value: null }] }] },
+        edu.showing_safety, edu.offers, edu.under_contract, edu.local_rules,
         { eyebrow: "Consultation", heading: "What to bring to our meeting", subheading: appt ? `Our meeting: ${appt}.` : "We will confirm the meeting time with you.", blocks: [{ kind: "checklist", items: bring }] },
+        { eyebrow: "Consultation", heading: "Your plan, filled in together", subheading: "We complete this page at our meeting. Nothing on it is decided before then.", blocks: [{ kind: "fields", items: [{ label: "Target date to list", value: null }, { label: "Price range we agree on", value: null }, { label: "Work to finish before photos", value: null }, { label: "Next actions, and who does each", value: null }] }] },
         { eyebrow: "Next step", heading: "Your next step", subheading: next ? next.text : "Scan the code to open your plan and tell us anything we have missed.", blocks: [q] },
-      ]
+      ].filter((x): x is PrintPiecePage => !!x)
       out.push({ piece, ok: true, blanks, sources: ["The seller's own answers (seller intake), each with who gave it and when", ...(recSrc ? [`Property record: ${recSrc}`] : []), ...(closed.length ? ["The comparative market analysis's recorded sales"] : []), ...(target ? ["The closing-cost estimate (state, county and city rules)"] : [])],
         input: { ...base, title: `Pre-Listing Presentation — ${address ?? "your home"}`, size: "letter", layout: "pages", disclaimers: [priceNote, statedNote],
           cover: { title: "Pre-Listing Presentation", subtitle: address ? `A plan for selling ${address}` : "A plan for selling your home", preparedFor: seller, address, band }, pages } })
@@ -223,8 +292,17 @@ export function sellerBoxKitPieceInputs(f: MeetingKitFacts, ctx: BoxKitPieceCont
         { eyebrow: "Seller discovery", heading: "Your priorities", subheading: "What would make this a successful sale?", blocks: [{ kind: "fields", items: [field("Ideal outcome", val("sale_goals"), "what would make this sale a success for the seller"), field("Biggest concern", val("biggest_worry")), field("Target net proceeds (if known)", null)] }] },
         { eyebrow: "Seller discovery", heading: "Property basics", subheading: "From the public record — tell us what it gets wrong.", blocks: [{ kind: "fields", items: [field("Bedrooms", rec(p.beds, "bedrooms"), BLANK_BEDS_BATHS), field("Bathrooms", rec(p.baths, "bathrooms")), field("Living area", rec(p.sqft, "sq ft"), BLANK_LIVING_AREA), field("Year built", p.yearBuilt != null && recSrc ? `${p.yearBuilt} (${recSrc})` : null)] }] },
         { eyebrow: "Seller discovery", heading: "Updates and systems", subheading: "Years and records, where you have them.", blocks: [{ kind: "fields", items: [field("Updates since you bought the home", (it?.upgrades ?? []).length ? (it!.upgrades.map((u) => u.description).filter((d) => !sellerWordsWithheld(d)).join("; ") + ` (${told("upgrades")})`) : it?.upgradesBasis === "no_upgrades" ? `None since buying (${told("upgrades")})` : null, "updates since the seller bought the home"), field("Roof — about what year", val("roof_year"), "the roof's age"), field("Heating and air — about what year", val("hvac_year")), field("Windows — about what year", val("windows_year"))] }] },
-        { eyebrow: "Seller discovery", heading: "Condition", subheading: "This does not replace the disclosures the law requires.", blocks: [{ kind: "fields", items: [field("Repairs you know are needed", val("repairs_needed")), field("What may give a buyer pause", val("likely_objections")), field("Past water or insurance claims", null)] }] },
-        { eyebrow: "Seller discovery", heading: "Showings and marketing", subheading: "How buyers see the home is your call.", blocks: [{ kind: "fields", items: [field("How you want buyers to see it", val("showing_preference"), "showing preferences"), field("Access, pets or the association", val("access_hoa")), field("What you love most about the home", val("home_strengths")), field("What a buyer would not expect", val("unusual_features"))] }] },
+        // The owner's discovery workbook asks one topic a page; these write-in pages follow its order (interior, exterior, systems,
+        // ownership, insurance, money, what stays, marketing, notes). A write-in is the seller's to fill — not an agent blank.
+        { eyebrow: "Seller discovery", heading: "Inside the home", subheading: "The rooms a buyer will ask about first.", blocks: [{ kind: "fields", items: [field("Kitchen: updates and appliances", null), field("Primary bedroom and bath", null), field("Other bedrooms and bathrooms", null), field("Flooring and finishes", null), field("Rooms that work as an office or bonus space", null)] }] },
+        { eyebrow: "Seller discovery", heading: "Outside and the lot", subheading: "What a buyer sees from the street and the back door.", blocks: [{ kind: "fields", items: [field("Lot, landscaping and fencing", null), field("Porch, deck, patio or pool", null), field("Garage, parking and storage", null), field("Drainage or standing water after rain", null)] }] },
+        { eyebrow: "Seller discovery", heading: "Condition", subheading: "This does not replace the disclosures the law requires.", blocks: [{ kind: "fields", items: [field("Repairs you know are needed", val("repairs_needed")), field("What may give a buyer pause", val("likely_objections")), field("Past leaks or water damage", null)] }] },
+        { eyebrow: "Seller discovery", heading: "Ownership and association", subheading: "Who signs, and who else must approve.", blocks: [{ kind: "fields", items: [field("Everyone named on the deed", null), field("Association name and contact", null), field("Does the association approve a sale?", null), field("Leases, liens or equipment contracts (such as solar)", null)] }] },
+        { eyebrow: "Seller discovery", heading: "Insurance and risk", subheading: "Questions a buyer's insurer is likely to ask.", blocks: [{ kind: "fields", items: [field("Flood zone, if you know it", null), field("Storm or wind protection", null), field("Insurance claims in the last five years", null)] }] },
+        { eyebrow: "Seller discovery", heading: "Your financial picture", subheading: "Estimates only. Please do not write account numbers here.", blocks: [{ kind: "fields", items: [field("Lender for each loan on the home", null), field("A second loan or credit line on the home", null), field("Costs you want the sale to cover", null), field("Credits or repairs you would consider offering", null)] }] },
+        { eyebrow: "Seller discovery", heading: "What stays and what goes", subheading: "Settled now, so it never surprises a buyer later.", blocks: [{ kind: "fields", items: [field("Appliances that stay", null), field("Fixtures or furniture you plan to take", null), field("Items you would include if asked", null)] }] },
+        { eyebrow: "Seller discovery", heading: "Showings and marketing", subheading: "How buyers see the home is your call.", blocks: [{ kind: "fields", items: [field("How you want buyers to see it", val("showing_preference"), "showing preferences"), field("Access, pets or the association", val("access_hoa")), field("What you love most about the home", val("home_strengths")), field("What a buyer would not expect", val("unusual_features")), field("Rooms or items to keep out of photos", null), field("Open houses: yes, no or ask me first", null)] }] },
+        { eyebrow: "Seller discovery", heading: "Notes for our meeting", subheading: "Anything else you want to cover.", blocks: [{ kind: "fields", items: [field("Questions for our meeting", null), field("Notes", null)] }] },
         { eyebrow: "Seller discovery", heading: "Questions still open", subheading: "Answer here, or online with the code below.", blocks: [{ kind: "fields", items: (it?.questions ?? []).slice(0, 6).map((x) => ({ label: x.ask, value: null })) }, q] },
       ]
       out.push({ piece, ok: true, blanks, sources: ["The seller's own answers (seller intake)", ...(recSrc ? [`Property record: ${recSrc}`] : [])],
@@ -240,7 +318,7 @@ export function sellerBoxKitPieceInputs(f: MeetingKitFacts, ctx: BoxKitPieceCont
     if (!q) refuse(piece, "the piece's tracked QR code could not be placed — a box piece is never printed without it")
     else out.push({ piece, ok: true, blanks: [], sources: ["The appointment and the seller's record"], input: { ...base, title: `VIP Pre-Listing Experience — ${address ?? "your home"}`, size: "box_lid_12x9", layout: "faces", disclaimers: [],
       pages: [{ mark: true, eyebrow: "VIP Pre-Listing Experience", heading: address ? `A plan made for ${address}` : "A plan made for your home", subheading: [seller ? `Prepared for ${seller}` : null, appt ? `Our meeting: ${appt}` : null].filter(Boolean).join(" · ") || null,
-        blocks: [{ kind: "paragraphs", items: ["Inside: your Pre-Listing Presentation, your Seller Discovery questions, a Home Description Brochure, your Prep Your Home to Sell guide, and previews of your Just Listed postcard and sign."] }, q] }] } })
+        blocks: [{ kind: "paragraphs", items: ["Inside: a welcome note, your Pre-Listing Presentation, your Seller Discovery questions, an introduction to your agent and team, a Home Description Brochure, a property showcase preview, your Prep Your Home to Sell guide, and previews of your Just Listed postcard and sign."] }, q] }] } })
   }
 
   // ── 4 · Home Description Brochure (ref-home-description-booklet.pdf: cover → welcome → highlights → interior → outdoor → notes → back) ──
@@ -269,8 +347,12 @@ export function sellerBoxKitPieceInputs(f: MeetingKitFacts, ctx: BoxKitPieceCont
           ...(fact("intake:roof_year") ? [{ title: "Roof", text: `Put on about ${fact("intake:roof_year")!.value} (${fact("intake:roof_year")!.sourceLabel}).` }] : []),
           ...(fact("intake:hvac_year") ? [{ title: "Heating and air", text: `Installed about ${fact("intake:hvac_year")!.value} (${fact("intake:hvac_year")!.sourceLabel}).` }] : []),
         ] }] },
+        // The owner's booklet walks the inside, then the outside (its pages 4 and 5). Write-ins until the owners describe them —
+        // never filled from a guess.
+        { heading: "Inside the home", subheading: "Room by room, as the owners describe it.", blocks: [{ kind: "fields", items: [{ label: "Kitchen and dining", value: null }, { label: "Primary bedroom and bath", value: null }, { label: "Other bedrooms and bathrooms", value: null }, { label: "Flooring and recent updates", value: null }] }] },
+        { heading: "Outdoor living", subheading: "The lot and everything beyond the back door.", blocks: [{ kind: "fields", items: [{ label: "Lot and landscaping", value: null }, { label: "Porch, patio or pool", value: null }, { label: "Parking and storage", value: null }, { label: "Other improvements", value: null }] }] },
         { heading: "Photography", subheading: "Real photographs of this home are taken after the owners approve the plan.", blocks: [{ kind: "paragraphs", items: ["No stock or sample photo stands in for this home. The photo pages of this brochure are printed once the listing photographs are approved."] }] },
-        { heading: "Your notes", subheading: "For your walk-through.", blocks: [{ kind: "fields", items: [{ label: "Favourite features", value: null }, { label: "Questions about the property", value: null }] }] },
+        { heading: "Your notes", subheading: "For your walk-through.", blocks: [{ kind: "fields", items: [{ label: "Favorite features", value: null }, { label: "Questions about the property", value: null }, { label: "Information to request", value: null }] }] },
         { heading: agent, subheading: brand.brokerageName && brand.brokerageName !== agent ? brand.brokerageName : null, blocks: [{ kind: "cards", items: contactCards.slice(0, 1) }, q] },
       ]
       out.push({ piece, ok: true, blanks, sources: [...(recSrc ? [`Property record: ${recSrc}`] : []), "The owners' own answers (seller intake)"],
@@ -297,14 +379,14 @@ export function sellerBoxKitPieceInputs(f: MeetingKitFacts, ctx: BoxKitPieceCont
           fact("intake:home_strengths") ? { title: "Show it first", text: short(`“${fact("intake:home_strengths")!.value}”`, 120) } : { title: "Show it first", text: "To confirm together." },
           fact("intake:biggest_worry") ? { title: "Your concern, planned for", text: short(`“${fact("intake:biggest_worry")!.value}”`, 120) } : { title: "Your concern", text: "To confirm together." },
         ] }] },
-        { eyebrow: "Records", heading: "Repairs and records", blocks: [{ kind: "cards", items: [
+        // The reference tri-fold's checklist panel: the six steps every home needs (template-copy PREP_STEPS — the same words the
+        // gallery's tri-fold prints). Cards, not a checklist: the checklist above is THIS seller's plan, and stays whole.
+        { eyebrow: "Before photos", heading: "Six steps every home needs", blocks: [{ kind: "cards", items: PREP_STEPS.map((x) => ({ title: x.title, text: x.text })) }] },
+        { eyebrow: "Records and showings", heading: "Repairs, records, showings", blocks: [{ kind: "cards", items: [
           { title: "Roof", text: fact("intake:roof_year") ? `About ${fact("intake:roof_year")!.value} — keep the receipt handy.` : "Year to confirm together." },
           { title: "Heating and air", text: fact("intake:hvac_year") ? `About ${fact("intake:hvac_year")!.value}.` : "Year to confirm together." },
           { title: "Updates", text: (it?.upgrades ?? []).length ? short(`${it!.upgrades.length} update${it!.upgrades.length === 1 ? "" : "s"} on file — receipts and photos help buyers trust them.`) : "To confirm together." },
-        ] }] },
-        { eyebrow: "Showings", heading: "Photo day and showings", blocks: [{ kind: "cards", items: [
-          answer("showing_preference", ch?.showing) ? { title: "Your showing terms", text: short(answer("showing_preference", ch?.showing)!, 130) } : { title: "Your showing terms", text: "To confirm together." },
-          { title: "Before photos", text: "Put away mail, medicine and anything with your name or account numbers on it." },
+          answer("showing_preference", ch?.showing) ? { title: "Your showing terms", text: short(answer("showing_preference", ch?.showing)!, 110) } : { title: "Your showing terms", text: "To confirm together." },
         ] }] },
       ]
       out.push({ piece, ok: true, blanks, sources: ["The seller's own answers (seller intake) and the prep plan built from them"],
@@ -328,7 +410,7 @@ export function sellerBoxKitPieceInputs(f: MeetingKitFacts, ctx: BoxKitPieceCont
       input: { ...base, title: `Just Listed Postcard (preview) — ${address ?? "your home"}`, size: "postcard_6x9", layout: "faces", banner: preview, disclaimers: ["Mailed only after the home is listed and the seller approves this card."],
         pages: [
           { mark: true, eyebrow: "Just listed", heading: address ?? "Your home", subheading: highlights || "Details to confirm together", blocks: story ? [{ kind: "paragraphs", items: [`“${story.length > 160 ? `${story.slice(0, 159).replace(/\s+\S*$/, "")}…` : story}”`] }] : [] },
-          { eyebrow: "Presented by", heading: agent, subheading: [brand.agentPhone, brand.agentEmail].filter(Boolean).join(" · ") || null, blocks: [qp] },
+          { eyebrow: "Presented by", heading: agent, subheading: [brand.agentPhone, brand.agentEmail].filter(Boolean).join(" · ") || null, blocks: [{ kind: "paragraphs", items: ["Curious what a new listing nearby means for your own home? Ask for a conversation. There is no obligation."] }, qp] },
         ] } })
     const sg: BoxKitPiece = "just_listed_sign"
     const qs = qrBlock(sg, "Scan for details")
@@ -337,7 +419,94 @@ export function sellerBoxKitPieceInputs(f: MeetingKitFacts, ctx: BoxKitPieceCont
       input: { ...base, title: `Just Listed Sign (preview) — ${address ?? "your home"}`, size: "sign_24x18", layout: "faces", banner: preview, disclaimers: ["Placed only where permitted and with the seller's approval."],
         pages: [{ mark: true, eyebrow: "Just listed", heading: agent, subheading: brand.agentPhone ?? "Phone to confirm in the brand kit", blocks: [qs] }] } })
   }
-  return BOX_KIT_PIECES.map((piece) => out.find((x) => x.piece === piece)!).filter(Boolean)
+  // The whole printed set, in SELLER_BOX_KIT_PRINTED order: the owner's seven, then the inserts (one composer door, one snapshot).
+  return [...BOX_KIT_PIECES.map((piece) => out.find((x) => x.piece === piece)!).filter(Boolean), ...insertPieceInputs(f, ctx)]
+}
+
+/**
+ * PURE — the three INSERTS (lane Y2, owner 2026-12-09 point 3), composed from the same fact snapshot and brand as the seven pieces
+ * and returned by sellerBoxKitPieceInputs after them (module-private: the one door is sellerBoxKitPieceInputs).
+ * Each is letter size and carries its own QR to the same versioned packet; a missing code refuses the insert, never prints it bare.
+ * Advance material like the rest of the box: no price, no estimate figure, and a mailer-style rule for the showcase — it quotes
+ * the HOME's strengths, never the household's story.
+ */
+function insertPieceInputs(f: MeetingKitFacts, ctx: BoxKitPieceContext): BoxKitPieceBuild[] {
+  const { brand, agent, appt, fact, address, seller, it, said, p, recSrc, qrBlock, base } = kitCommon(f, ctx)
+  const out: BoxKitPieceBuild[] = []
+  const refuse = (piece: SellerBoxInsert) => out.push({ piece, ok: false, reason: "the piece's tracked QR code could not be placed — a box piece is never printed without it" })
+  const contact = [brand.licenseLine, brand.agentPhone, brand.agentEmail].filter(Boolean).join(" · ") || "Contact details are on the footer of every page."
+  const firstName = (brand.agentName ?? "").trim().split(/\s+/)[0] || agent
+  const band = [agent, brand.agentName && brand.brokerageName !== agent ? brand.brokerageName : null].filter(Boolean).join("  |  ")
+
+  // ── Welcome Note (ref welcome note: WELCOME · a note from the agent · thanks · three paragraphs · sign-off) ──────────────────
+  {
+    const q = qrBlock("welcome_note", "Scan to open your plan online — the same plan as this box.")
+    if (!q) refuse("welcome_note")
+    else out.push({ piece: "welcome_note", ok: true, blanks: [], sources: ["The appointment, the seller's record and the tenant's brand kit"],
+      input: { ...base, title: `Welcome Note — ${address ?? "your home"}`, size: "letter", layout: "pages", disclaimers: [],
+        pages: [{ eyebrow: "Welcome", heading: `A note from ${firstName}`, subheading: seller ? `For ${seller}` : address ? `For the owners of ${address}` : null, blocks: [
+          { kind: "paragraphs", items: [
+            `Thank you for asking me to help you plan the sale of ${address ?? "your home"}. Selling a home is a personal decision, and everything in this box starts from what you have told me so far.`,
+            "Inside you will find your Pre-Listing Presentation, the Seller Discovery questions, an introduction to who will work with you, a draft description of the home, a preview of how it could be presented, and a guide to preparing it. Read them when it suits you, and answer the discovery questions only as far as you are comfortable.",
+            `When we meet${appt ? ` on ${appt}` : ""}, we will go through your timing, the home itself, how buyers will find it and what selling could mean for you financially. Nothing is decided until you decide it.`,
+            "With thanks,",
+          ] },
+          { kind: "cards", items: [{ title: agent, text: contact }] },
+          q,
+        ] }] } })
+  }
+
+  // ── Agent and Team Brochure (the box insert; the presentation prints the same two pages) ────────────────────────────────────
+  {
+    const q = qrBlock("agent_team_brochure", "Scan to see your plan and reach your agent.")
+    if (!q) refuse("agent_team_brochure")
+    else {
+      const pages = agentTeamPages(brand, agent)
+      pages[pages.length - 1] = { ...pages[pages.length - 1], blocks: [...pages[pages.length - 1].blocks, q] }
+      out.push({ piece: "agent_team_brochure", ok: true, blanks: [], sources: ["The tenant's brand kit (names, License #, contact)"],
+        input: { ...base, title: `Meet Your Agent and Team — ${address ?? "your home"}`, size: "letter", layout: "pages", disclaimers: [],
+          cover: { title: "Meet Your Agent and Team", subtitle: "Who will work on your sale, and how", preparedFor: seller, address, band }, pages } })
+    }
+  }
+
+  // ── Property Showcase (ref property showcase: eyebrow · address · facts · three highlights · description · agent) — a PREVIEW ──
+  {
+    const q = qrBlock("property_showcase", "Scan for the plan behind this home.")
+    if (!q) refuse("property_showcase")
+    else {
+      const blanks: string[] = []
+      const bb = p.beds != null || p.baths != null ? [p.beds != null ? `${p.beds} bedrooms` : null, p.baths != null ? `${p.baths} bathrooms` : null].filter(Boolean).join(" / ") : null
+      if (!bb) blanks.push(BLANK_BEDS_BATHS)
+      if (p.sqft == null) blanks.push(BLANK_LIVING_AREA)
+      // The home's strengths only (the postcard's rule): a household's story can signal familial status, so it stays in the
+      // seller's own pieces.
+      const strength = said(fact("intake:home_strengths")?.value ?? null)
+      const upg = (it?.upgrades ?? []).map((u) => u.description).filter((d) => !sellerWordsWithheld(d))
+      const recordLine = [p.beds != null ? `${p.beds} bedrooms` : null, p.baths != null ? `${p.baths} bathrooms` : null, p.sqft != null ? `${Math.round(p.sqft).toLocaleString("en-US")} sq ft` : null, p.yearBuilt != null ? `built in ${p.yearBuilt}` : null].filter(Boolean).join(", ")
+      const highlights = [
+        recordLine && recSrc ? { title: "From the property record", text: `${recordLine} (${recSrc}).` } : null,
+        strength ? { title: "What the owners love", text: `“${strength}” (owner-stated)` } : null,
+        upg.length ? { title: "Updates", text: `${upg.slice(0, 3).join("; ")} (owner-stated; receipts to confirm).` } : null,
+      ].filter((x): x is { title: string; text: string } => !!x)
+      if (!highlights.length) highlights.push({ title: "Highlights", text: "To confirm together. Three highlights are chosen with the owners, each with its source." })
+      out.push({ piece: "property_showcase", ok: true, blanks, sources: [...(recSrc ? [`Property record: ${recSrc}`] : []), "The owners' own answers (seller intake)"],
+        input: { ...base, title: `Property Showcase (preview) — ${address ?? "your home"}`, size: "letter", layout: "pages", banner: "Preview for the seller — not yet listed",
+          disclaimers: ["A preview for the owners' review. It is not an advertisement until they approve it.", "Facts are from the property record and the owners. Buyers should verify them."],
+          pages: [{ eyebrow: "Property showcase", heading: address ?? "Your home", subheading: "A preview of how your home could be presented, for your review.", blocks: [
+            { kind: "facts", items: [
+              { label: "Offered at", value: "Set together with the owners at our meeting" },
+              { label: "Bedrooms / bathrooms", value: bb ?? "To confirm together" },
+              { label: "Living area", value: p.sqft != null ? `${Math.round(p.sqft).toLocaleString("en-US")} sq ft` : "To confirm together" },
+              { label: "Year built", value: p.yearBuilt != null ? String(p.yearBuilt) : "To confirm together" },
+            ] },
+            { kind: "cards", items: highlights },
+            { kind: "paragraphs", items: ["The lead photograph and the full description are added once the owners approve the listing photos and the words."] },
+            { kind: "cards", items: [{ title: agent, text: contact }] },
+            q,
+          ] }] } })
+    }
+  }
+  return SELLER_BOX_INSERTS.map((piece) => out.find((x) => x.piece === piece)!).filter(Boolean)
 }
 
 // ─── The door: render and store every piece ──────────────────────────────────────────────────────────────────────────────
@@ -355,7 +524,7 @@ export interface BoxKitDeps {
   qrResolver?: (args: import("@/lib/marketing/tracked-qr").ResolveArtifactQrArgs, svc: Db) => Promise<import("@/lib/marketing/tracked-qr").ArtifactQrSlotResult>
   pricing?: "withheld" | "authorized"
 }
-export interface BoxKitPieceOutcome { piece: BoxKitPiece; label: string; ok: boolean; state: string; documentId: string | null; reason: string | null; blanks: string[]; qrCodeId: string | null; scanUrl: string | null; pageCount: number | null; bytes: Uint8Array | null }
+export interface BoxKitPieceOutcome { piece: BoxKitPrintedPiece; label: string; ok: boolean; state: string; documentId: string | null; reason: string | null; blanks: string[]; qrCodeId: string | null; scanUrl: string | null; pageCount: number | null; bytes: Uint8Array | null }
 export type AssembleBoxKitResult =
   | { ok: true; presentationId: string; kitVersion: string; packetUrl: string; pieces: BoxKitPieceOutcome[]; blanks: string[]; evidence: { taskId: string | null; action: string; error: string | null } }
   | { ok: false; error: string }
@@ -372,7 +541,7 @@ async function currentPacketVersion(svc: Db, presentationId: string, brokerageId
 }
 
 /**
- * assembleSellerBoxKit — render the seven pieces for one booked seller appointment and store each through the artifact producer
+ * assembleSellerBoxKit — render every printed piece (the seven and the inserts) for one booked seller appointment and store each through the artifact producer
  * (verified bytes, private client class, the kit's grant). Every piece's QR comes from the ONE minter and resolves to the same
  * versioned packet address. A buyer consultation is refused. Blanks become ONE evidence task. Never throws.
  */
@@ -403,19 +572,20 @@ export async function assembleSellerBoxKit(input: AssembleBoxKitInput, deps: Box
     if (!packetUrl) return { ok: false, error: "The app's address is not configured, so the box's QR codes would point nowhere — nothing was printed." }
     const resolveQr = deps.qrResolver ?? (async (a, c) => (await import("@/lib/marketing/tracked-qr")).resolveArtifactQrSlot(a, c as never))
     const qr: BoxKitPieceContext["qr"] = {}
-    const qrMeta = new Map<BoxKitPiece, { id: string; slug: string; scanUrl: string; targetUrl: string } | { reason: string }>()
-    for (const piece of BOX_KIT_PIECES) {
+    const qrMeta = new Map<BoxKitPrintedPiece, { id: string; slug: string; scanUrl: string; targetUrl: string } | { reason: string }>()
+    for (const piece of SELLER_BOX_KIT_PRINTED) {
       const r = await resolveQr({ brokerageId: input.brokerageId, sourceTable: "listing_presentations", sourceId: String(pres.id), slot: BOX_KIT_QR_SLOT, destinationUrl: packetUrl, destinationType: "landing_page", purpose: "campaign",
         creatorUserId: f.principalUserId, contactId: pres.contact_id ?? null, variant: boxKitQrVariant(piece, String(pres.appointment_id)), size: { sideInches: BOX_KIT_QR_SIDE_IN[piece] }, origin: origin ?? undefined }, svc)
       if (r.status === "placed") { qr[piece] = { scanUrl: r.scanUrl, sideInches: BOX_KIT_QR_SIDE_IN[piece] }; qrMeta.set(piece, { id: r.qrCodeId, slug: r.slug, scanUrl: r.scanUrl, targetUrl: r.targetUrl }) }
       else qrMeta.set(piece, { reason: r.reason })
     }
-    const builds = sellerBoxKitPieceInputs(f, { brand, qr, pricing: deps.pricing ?? "withheld", createdAt: now })
+    const pieceCtx: BoxKitPieceContext = { brand, qr, pricing: deps.pricing ?? "withheld", createdAt: now }
+    const builds = sellerBoxKitPieceInputs(f, pieceCtx)
     const font = deps.font !== undefined ? deps.font : await loadPrintFont()
     const principalAgentId = await agentIdOf(svc as never, input.brokerageId, f.principalUserId)
     const pieces: BoxKitPieceOutcome[] = []
     for (const b of builds) {
-      const label = BOX_KIT_PIECE_LABEL[b.piece]
+      const label = boxKitPrintedLabel(b.piece)
       const m = qrMeta.get(b.piece)
       const code = m && "id" in m ? m : null
       if (!b.ok) { pieces.push({ piece: b.piece, label, ok: false, state: "refused", documentId: null, reason: code ? b.reason : `${b.reason} (${m && "reason" in m ? m.reason : "no code"})`, blanks: [], qrCodeId: null, scanUrl: null, pageCount: null, bytes: null }); continue }
@@ -440,19 +610,19 @@ export async function assembleSellerBoxKit(input: AssembleBoxKitInput, deps: Box
 }
 
 /**
- * THE PRINT GRANT (OC-30: "paid print/fulfilment never starts without provider + budget + grant"). Approved only when every one
- * of the seven pieces for the CURRENT kit version is stored and APPROVED by a person (artifact record; a render is never an
- * approval). Fail closed: an unreadable library is not approved.
+ * THE PRINT GRANT (OC-30: "paid print/fulfilment never starts without provider + budget + grant"). Approved only when every
+ * printed piece (the seven and the inserts, SELLER_BOX_KIT_PRINTED) for the CURRENT kit version is stored and APPROVED by a
+ * person (artifact record; a render is never an approval). Fail closed: an unreadable library is not approved.
  */
 export async function sellerBoxKitPrintGrant(svc: Db, a: { brokerageId: string; presentationId: string; kitVersion: string }): Promise<{ approved: boolean; pending: string[] }> {
   const { data, error } = await svc.from("generated_documents").select("id, document_type, metadata").eq("brokerage_id", a.brokerageId).eq("document_type", "seller_box_kit_piece").limit(200)
   if (error) return { approved: false, pending: ["the printed pieces could not be read"] }
   const { artifactStateOf } = await import("@/lib/documents/artifact-producer")
   const pending: string[] = []
-  for (const piece of BOX_KIT_PIECES) {
+  for (const piece of SELLER_BOX_KIT_PRINTED) {
     const rows = ((data ?? []) as Array<Record<string, any>>).filter((r) => r.metadata?.artifact?.detail?.piece === piece && r.metadata?.artifact?.detail?.kit_version === a.kitVersion && String(r.metadata?.artifact?.detail?.presentation_id ?? "") === a.presentationId)
     const ok = rows.some((r) => ["approved", "delivered"].includes(artifactStateOf(r.metadata.artifact).state))
-    if (!ok) pending.push(BOX_KIT_PIECE_LABEL[piece])
+    if (!ok) pending.push(boxKitPrintedLabel(piece))
   }
   return { approved: pending.length === 0, pending }
 }
