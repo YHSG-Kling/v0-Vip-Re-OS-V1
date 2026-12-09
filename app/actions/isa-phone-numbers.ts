@@ -153,7 +153,7 @@ export async function createIsaPhoneNumber(params: {
    *  registered and the number will not receive calls or texts. */
   twilioNumberSid?: string
   department?: string
-}): Promise<{ success: boolean; id?: string; error?: string }> {
+}): Promise<{ success: boolean; id?: string; error?: string; twilioNumberSid?: string }> {
   const auth = await requireBrokerageAdmin()
   if (!auth.ok) return { success: false, error: auth.error }
 
@@ -187,10 +187,8 @@ export async function createIsaPhoneNumber(params: {
       return { success: false, error: "You can register lines only for the teams, offices and agents you oversee — a brokerage-wide line needs a tenant-wide admin." }
     }
   }
-  // The SID is an OPAQUE TWILIO identifier, not a row in our tables, so there
-  // is no ownership lookup to do — the previous one pointed at
-  // platform_credentials and could never match. What we can check is its shape,
-  // which catches the common paste error early instead of at bind time.
+  // The SID's shape catches the common paste error early. (Wave 159 round Y, Y7A: the SID is no longer TAKEN from the admin —
+  // the carrier's own answer supplies it below, and a typed one must match it.)
   const sid = params.twilioNumberSid?.trim() || null
   if (sid && !/^PN[0-9a-fA-F]{32}$/.test(sid)) {
     return {
@@ -202,7 +200,8 @@ export async function createIsaPhoneNumber(params: {
   // R2C-12 (wave 159, 159F4) — THE GLOBAL COLLISION GUARD its sibling door has (lib/voice/number-provisioning.ts attachOwnedNumber
   // GUARD 1), deliberately NOT tenant-scoped: one active number belongs to one workspace. Both stored spellings are checked (this
   // door writes the last 10 digits; the sibling writes every digit typed), so a number is never registered twice by spelling it
-  // differently. A refused read refuses (fail closed). The carrier ownership proof (GUARD 2) is not added here — ledgered OPEN.
+  // differently. A refused read refuses (fail closed). (Round Y, Y7A: the carrier ownership proof — GUARD 2 — now runs too,
+  // through the one attach door below.)
   {
     // R2C-12 rest (159X3): the one stored spelling (digitsOf above) is the one looked up — no second list of spellings.
     const stored = digitsOf(String(params.phoneNumber ?? ""))
@@ -218,28 +217,32 @@ export async function createIsaPhoneNumber(params: {
   // WAVE 155 (lane 155R4, G12): ONE agent_action_ledger receipt per inventory write through ledgerSessionAction
   // (lib/kernel/action-ledger.ts, the one helper) — session user + tenant from requireBrokerageAdmin; the number's last four
   // digits and scope only (never the Twilio SID). NO cycle / idempotencyKey: a re-registration or re-toggle runs and records again.
+  // WAVE 159 round Y (lane Y7A — G159-N26): NUMBER CONTROL IS PROVED BEFORE OWNERSHIP MOVES. This door used to insert whatever
+  // number and SID the admin typed — so a tenant could register a number it does not hold (another tenant's line that is not
+  // yet active here, a number mid-port, a stale port that never completed) and the inbound lane would route that number's
+  // calls and texts into this tenant. TOMBSTONE: the direct tenant_phone_numbers insert that stood here is gone. SURVIVOR:
+  // lib/voice/number-provisioning.ts attachOwnedNumber — the one attach door: GUARD 1 (one active row per number, platform-
+  // wide), GUARD 2 (the number must be in THIS tenant's own telephony account — the carrier's answer supplies the SID, a typed
+  // SID must match it), the webhook binding, the event line and the carrier registration kickoff. A port that has not landed
+  // in the account is refused the same way. The admin's scope (brokerage / team / agent) and department ride through.
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-  return ledgerSessionAction({ brokerageId: auth.brokerageId, action: "voice.phone_number.register", actor: { type: "user", userId: auth.userId }, subject: { type: "tenant_phone_number" }, riskClass: "COMMUNICATION", reasonCode: "HUMAN_REQUESTED", detail: { scope_type: params.scopeType, team_id: params.teamId ?? null, agent_user_id: params.agentUserId ?? null, number_last4: digitsOf(params.phoneNumber).slice(-4), number_source: params.numberSource, sid_present: !!sid } }, async () => {
-  const { data, error } = await supabase
-    .from("tenant_phone_numbers")
-    .insert({
-      brokerage_id: auth.brokerageId,
-      team_id: params.teamId ?? null,
-      agent_user_id: params.agentUserId ?? null,
-      scope_type: params.scopeType,
-      phone_number: params.phoneNumber,
-      phone_digits: digitsOf(params.phoneNumber),
-      number_source: params.numberSource,
-      twilio_number_sid: sid,
-      department: params.department ?? null,
-      is_active: true,
-    })
-    .select("id")
-    .single()
-
-  if (error) return { success: false, error: error.message }
+  return ledgerSessionAction({ brokerageId: auth.brokerageId, action: "voice.phone_number.register", actor: { type: "user", userId: auth.userId }, subject: { type: "tenant_phone_number" }, riskClass: "COMMUNICATION", reasonCode: "HUMAN_REQUESTED", detail: { scope_type: params.scopeType, team_id: params.teamId ?? null, agent_user_id: params.agentUserId ?? null, number_last4: digitsOf(params.phoneNumber).slice(-4), number_source: params.numberSource, sid_present: !!sid, control_proof: "carrier_account" } }, async () => {
+  const { attachOwnedNumber } = await import("@/lib/voice/number-provisioning")
+  const attached = await attachOwnedNumber(supabase, {
+    brokerageId: auth.brokerageId,
+    phoneNumber: String(params.phoneNumber ?? ""),
+    scopeType: params.scopeType,
+    agentUserId: params.scopeType === "agent" ? params.agentUserId ?? null : null,
+    teamId: params.scopeType === "team" ? params.teamId ?? null : null,
+    department: params.department ?? null,
+    retireAgentCurrent: false,
+    claimedSid: sid,
+    source: params.numberSource === "ported" ? "ported_in" : "manually_added",
+    eventSource: "settings.isa_calling",
+  })
+  if (!attached.ok) return { success: false, error: attached.error }
   revalidatePath("/dashboard/settings/isa-calling")
-  return { success: true, id: data?.id }
+  return { success: true, id: attached.numberRowId ?? undefined, twilioNumberSid: attached.twilioSid }
   })
 }
 

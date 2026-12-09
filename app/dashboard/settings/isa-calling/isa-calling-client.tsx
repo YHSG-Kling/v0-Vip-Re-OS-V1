@@ -162,7 +162,8 @@ export function IsaCallingClient(props: Props) {
           phone_number: newPhoneNumber,
           phone_digits: newPhoneNumber.replace(/\D/g, "").slice(-10),
           number_source: newSource,
-          twilio_number_sid: newTwilioSid || null,
+          // Wave 159 round Y (Y7A): the ID your telephony account reported for this number — never just what was typed.
+          twilio_number_sid: result.twilioNumberSid ?? null,
           department: newDepartment,
           is_active: true,
           created_at: new Date().toISOString(),
@@ -308,8 +309,10 @@ export function IsaCallingClient(props: Props) {
                         onChange={(e) => setNewTwilioSid(e.target.value)}
                       />
                       <p className="text-[11px] text-muted-foreground mt-1">
-                        Without it the number is listed but its webhooks cannot be
-                        registered, so it will not receive calls or texts until you add it.
+                        Before a number is added we confirm it is in your own telephony
+                        account and read its ID from there. A number that isn&apos;t in your
+                        account yet — including a transfer that hasn&apos;t finished — can&apos;t be
+                        added. If you enter an ID, it must match the one your account reports.
                       </p>
                     </div>
 

@@ -2125,3 +2125,95 @@ SELECT qual, with_check FROM pg_policies WHERE schemaname = 'public' AND tablena
 **Rollback** (file lines 88–93, exact inverse): restore the LR93 text of `user_invitations_tenant_write`.
 
 **Code waiting on this packet:** none (no schema added).
+
+## Packet — m1402: a website runs the live agent only after its owner proves it (lane Y7A, round Y, G159-N16 / N19)
+
+File: `supabase/migrations/m1402-a-website-runs-the-live-agent-only-after-its-owner-proves-it.sql` (wave 159 round Y, lane Y7A).
+
+**Who runs it:** the owner, in the SQL editor, as postgres. No lane and no integrator applies it. No live read was made by the lane.
+
+**Why** (file lines 10–22). The code already fails closed without it. The live agent runs on a website outside the platform only
+when the widget's tenant has PROVED that exact host and, for an agent's or a team's embed, GRANTED it for live voice. The record is
+`tenant_custom_domains.verification.ownership` / `.grants`, an existing jsonb column. Every website already typed into
+`embed_widgets.allowed_domains` is held to text chat until a new proof. This packet adds the database's half of three of those rules.
+
+**BEFORE readback** (file lines 24–39):
+- B1: RLS is on for both tables.
+- B2: the ownership states stored.
+- B3: rows STEP 1 would reject (must be 0).
+- B4: duplicate ticket ids STEP 2 would reject (must be 0).
+- B5: the legacy inventory, meaning every embed that lists a website.
+
+Rows this packet changes: **0** on `tenant_custom_domains` and `embed_sessions`. It adds one `audit_log` line per B5 row.
+
+**The change** (one transaction, file lines 41–78):
+- **STEP 1:** a CHECK that a `proved` ownership record carries the person who ran the check, a sha-256 of its evidence and a
+  lapse date. Added NOT VALID, then VALIDATE.
+- **STEP 1b:** a CHECK on the ownership state vocabulary.
+- **STEP 2:** a unique index `(embed_widget_id, metadata->>'ticket_jti')` that closes the race between the session route's replay
+  read and its insert.
+- **STEP 3:** the legacy inventory, written as `embed_origins_quarantined` audit lines with `user_id` NULL. No person or scheduler
+  is recorded as having approved anything, and nothing on `embed_widgets` changes.
+
+**AFTER readback** (file lines 80–101):
+- **Positive:** A1 shows both constraints validated.
+- **Positive:** A2 shows the index exists.
+- **Positive:** A3 equals B5's count.
+- **Positive:** A4, a proved row with its person, evidence and lapse date, inserts (rolled back).
+- **Negative:** A5, a row saying `proved` with no person and no evidence, is refused 23514.
+- **Negative:** A6, a second session row with the same ticket id for the same embed, is refused 23505.
+- After applying, the integrator regenerates the CHECK vocabulary cache (CLAUDE.md §3).
+
+**Rollback** (file lines 103–111): drop both constraints and the index; the audit lines are history and stay. The code keeps
+enforcing every rule. Only the STEP 2 race reopens, bounded by the per-IP and per-widget throttles.
+
+**Code waiting on this packet:** none. The code names nothing the packet creates. It reads `23505` generically, and its
+replay read uses the existing `embed_sessions.metadata` column.
+
+**Owner one-liner.** A widget used to run the paid live video agent on any website typed into it. Now a website must be proved
+by its owner (a DNS record or a file) and granted to the agent before that happens. This packet makes the database refuse a proof
+with no evidence, and a credential used twice.
+
+## Packet — m1403: one active row per phone number (lane Y7A, round Y, G159-N26)
+
+File: `supabase/migrations/m1403-one-active-row-per-phone-number.sql` (wave 159 round Y, lane Y7A).
+
+**Who runs it:** the owner, in the SQL editor, as postgres. No lane and no integrator applies it. No live read was made by the lane.
+
+**Why** (file lines 9–15). Every door that adds a number the tenant already holds goes through
+`lib/voice/number-provisioning.ts` `attachOwnedNumber`:
+- GUARD 1 refuses a number that is active anywhere on the platform.
+- GUARD 2 refuses a number that is not in THIS tenant's own carrier account. That includes a port that has not landed.
+- The SID stored is the carrier's. A typed SID that differs is refused.
+
+The code cannot close the race between GUARD 1's read and the insert. This index does.
+
+**BEFORE readback** (file lines 17–29):
+- B1: numbers active more than once (must be 0; STEP 1 refuses otherwise).
+- B2: scoped lines with no owner (must be 0).
+- B3: active lines of a tenant that has left. This is owner review; a carrier release is a provider action, never SQL.
+- B4: RLS is on.
+
+Rows this packet changes: **0**.
+
+**The change** (file lines 31–51):
+- **STEP 1:** a guard block that refuses while B1 has rows.
+- **STEP 2:** `create unique index concurrently … (phone_digits) where is_active and phone_digits is not null`. Run it on its own,
+  outside a transaction.
+- **STEP 3:** a CHECK that a team line names its team and an agent line names its agent. Added NOT VALID, then VALIDATE.
+
+**AFTER readback** (file lines 53–70):
+- **Positive:** A1–A3 show the index exists and is valid, and the constraint is validated.
+- **Positive:** A4, the same number stored INACTIVE beside its active row, is admitted (rolled back).
+- **Negative:** A5, the same number stored ACTIVE a second time, is refused 23505.
+- **Negative:** A6, a team line with no team, is refused 23514.
+- After applying, the integrator regenerates the CHECK vocabulary cache.
+
+**Rollback** (file lines 71–75): drop the index (concurrently) and the constraint. GUARD 1 and GUARD 2 still refuse in code. Only
+the read-then-insert race reopens.
+
+**Code waiting on this packet:** none. `attachOwnedNumber` already reads a `23505` from its insert as "already in use on this
+platform".
+
+**Owner one-liner.** A phone number can be live in one workspace only, and only once the carrier confirms the workspace holds it.
+This packet makes the database refuse a second live copy, even when two requests arrive at the same moment.

@@ -404,10 +404,17 @@ export async function attachOwnedNumber(
   params: {
     brokerageId: string
     phoneNumber: string
-    /** 'agent' needs agentUserId (+ agentId for the audit FK); else brokerage inventory. */
-    scopeType: "agent" | "brokerage"
+    /** 'agent' needs agentUserId (+ agentId for the audit FK); 'team' needs teamId; else brokerage inventory. */
+    scopeType: "agent" | "brokerage" | "team"
     agentUserId?: string | null
     agentId?: string | null
+    /** teams.id — the caller has already proved it is the session tenant's (wave 159 round Y, Y7A). */
+    teamId?: string | null
+    department?: string | null
+    /** Retire the agent's current active line first (the agent-phone door: one line per agent). Default true. */
+    retireAgentCurrent?: boolean
+    /** A SID the admin typed — when given it must be the SID the carrier reports for this number in the tenant's account. */
+    claimedSid?: string | null
     source: "manually_added" | "ported_in"
     eventSource: string
   },
@@ -439,8 +446,15 @@ export async function attachOwnedNumber(
   if (!own.ok) return { ok: false, error: `Could not verify the number with the carrier (${own.status ?? "—"}) — nothing was added.` }
   if (!own.data) return { ok: false, error: "That number isn't in your telephony account. Numbers must be owned by your brokerage before they can be added." }
   const verifiedSid = own.data.sid
+  // Wave 159 round Y (Y7A — G159-N26): a typed SID is a claim, the carrier's answer is the fact. A mismatch is somebody
+  // else's number (or a paste error) — refused, nothing added.
+  const claimed = params.claimedSid?.trim() || null
+  if (claimed && claimed !== verifiedSid) {
+    return { ok: false, error: "The number ID you entered doesn't match the one your telephony account reports for this number — nothing was added." }
+  }
+  if (params.scopeType === "team" && !params.teamId) return { ok: false, error: "Team not found" }
 
-  if (params.scopeType === "agent") {
+  if (params.scopeType === "agent" && params.retireAgentCurrent !== false) {
     if (!params.agentUserId) return { ok: false, error: "Agent not found" }
     // Deactivate any existing active number for this agent (read the refusal).
     const { error: deErr } = await svc.from("tenant_phone_numbers").update({ is_active: false })
@@ -453,17 +467,20 @@ export async function attachOwnedNumber(
     .from("tenant_phone_numbers")
     .insert({
       agent_user_id: params.scopeType === "agent" ? params.agentUserId : null,
+      team_id: params.scopeType === "team" ? params.teamId : null,
       brokerage_id: params.brokerageId,
       scope_type: params.scopeType,
       phone_number: cleaned,
       phone_digits: digits,
       twilio_number_sid: verifiedSid,
       number_source: params.source === "ported_in" ? "ported" : "byoc_twilio",
+      department: params.department ?? null,
       is_active: true,
     })
     .select("id")
     .single()
-  if (error) return { ok: false, error: error.message }
+  // 23505: the one-active-row-per-number index (owner packet m1403) caught a race GUARD 1 could not see.
+  if (error) return { ok: false, error: (error as { code?: string }).code === "23505" ? "That number is already in use on this platform" : error.message }
 
   let bound = false
   let bindNote: string | undefined
