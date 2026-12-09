@@ -72,6 +72,18 @@ export const TENANT_POLICY_SETTINGS_KEYS: Record<string, TenantPolicyDefinition>
   direct_mail_sender_address: { label: "Direct-mail sender (return) address", store: "direct_mail_sender_addresses", defaultNote: "none approved — the dispatcher refuses the send by name (never the platform's address)" },
   ai_agent_capabilities:   { label: "AI agent capabilities (enabled / custom tools)", store: "brokerage_settings.settings", defaultNote: "every catalogue capability enabled, no custom tools" },
   lead_routing:            { label: "Lead routing switches (mailbox-owner preference)", store: "brokerage_settings.settings", defaultNote: "mailbox-owner preference ON" },
+  // Wave 159 round Y (lane Y5, G159-N11): which of the tenant's agent ZIP territories (Settings → Territories, the agent-grain
+  // rows of subscriber_service_areas) ROUTE leads, and on what terms — { claims: { [claimId]: { eligible, officeId, startsOn,
+  // endsOn, capacity, priority, fallbackAgentUserId } } }. Read by lib/lead-assignment/routing-profiles.ts loadTerritoryRouting
+  // (the territory rung of lib/lead-assignment/tier-routing.ts and contact-assignment.ts); written ONLY by
+  // app/actions/settings/territories.ts setTerritoryRoutingTerms (a brokerage admin; mergeBrokerageSettings, policy named). An
+  // agent's own claim routes nothing until an admin approves it here — leads belong to the brokerage.
+  territory_routing:       { label: "Territory lead routing (which agent ZIP territories receive leads, and on what terms)", store: "brokerage_settings.settings", defaultNote: "no territory routes leads — the assignment rules and the default method decide" },
+  // Wave 159 round Y (lane Y5, G159-N12): the transaction-coordinator pools — { pools: { tenant | <office id>: { method,
+  // members: [{ coordinatorId, weight, agentIds, dealTypes, unavailable }], fallbackCoordinatorId } } }. Read by
+  // lib/transactions/tc-pool.ts applyTcAssignmentPools (an admin's "Apply pools now" and the hourly closing watchtower);
+  // written ONLY by app/dashboard/settings/team/tc/tc-actions.ts saveTcAssignmentPool (mergeBrokerageSettings, policy named).
+  tc_assignment_pools:     { label: "Transaction coordinator pools (who coordinates new deals, per office)", store: "brokerage_settings.settings", defaultNote: "no pool — a person assigns every deal's coordinator by hand" },
   contact_fatigue_weights: { label: "Contact fatigue weights", store: "brokerage_settings.settings", defaultNote: "platform default weights" },
   topic_video_cadence:     { label: "Topic video cadence", store: "brokerage_settings.settings", defaultNote: "platform default cadence" },
   vendor_tier_pricing:     { label: "Vendor tier pricing overrides", store: "brokerage_settings.settings", defaultNote: "platform default vendor prices" },

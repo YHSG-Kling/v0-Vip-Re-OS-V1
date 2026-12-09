@@ -114,80 +114,32 @@ export async function deleteTransactionCoordinator(coordinatorId: string) {
   })
 }
 
-export async function assignTransactionToCoordinator(data: AssignTransactionData) {
+export async function assignTransactionToCoordinator(data: AssignTransactionData & { reason?: string | null }) {
   const gate = await requireTcAdmin(data.brokerageId)
   const { resultFamily: familyOf } = await import("@/lib/kernel/action-ledger")
-  return familyOf(!gate.ok ? { success: false, error: gate.error } : await ledgered("session", { action: "transaction.coordinator.assign", subject: { type: "transaction", id: data.transactionId }, riskClass: "LOW_RISK_WRITE", detail: { coordinator_id: data.coordinatorId } }, async () => {
-  const supabase = gate.supabase
-
-  // Both rows must be the SESSION tenant's (§4): another tenant's deal or coordinator finds nothing.
-  const { data: deal, error: dealError } = await supabase
-    .from("transactions").select("id").eq("id", data.transactionId).eq("brokerage_id", gate.brokerageId).maybeSingle()
-  if (dealError) return { success: false, error: dealError.message }
-  if (!deal) return { success: false, error: "Transaction not found" }
-
-  // Check coordinator capacity
-  const { data: coordinator } = await supabase
-    .from("transaction_coordinators")
-    .select("max_active_deals, is_active")
-    .eq("id", data.coordinatorId)
-    .eq("brokerage_id", gate.brokerageId)
-    .maybeSingle()
-
-  if (!coordinator) {
-    return { success: false, error: "Coordinator not found" }
-  }
-
-  if (!coordinator.is_active) {
-    return { success: false, error: "Coordinator is inactive" }
-  }
-
-  // Count current assignments
-  const { count } = await supabase
+  // WAVE 159 round Y (lane Y5, G159-N12): gate first — the assigner's own scope must hold the deal (an office broker assigns
+  // their office's deals), then THE ONE WRITER. TOMBSTONE: the body that lived here (its own coordinator read, a capacity
+  // count over EVERY junction row of every tenant and every closed deal, a `.single()` duplicate check whose error was never
+  // read, and a junction insert that never set transactions.coordinator_id) is lib/transactions/tc-pool.ts
+  // writeCoordinatorAssignment — the same writer the deal page's "Assign TC" panel (app/actions/multi-persona.ts) calls.
+  const reach = gate.ok ? await requireDealAssigner(gate, data.transactionId) : null
+  return familyOf(!gate.ok ? { success: false, error: gate.error } : !reach?.ok ? { success: false, error: reach?.error ?? "That deal is not one you assign coordinators for" } : await ledgered("session", { action: "transaction.coordinator.assign", subject: { type: "transaction", id: data.transactionId }, riskClass: "LOW_RISK_WRITE", detail: { coordinator_id: data.coordinatorId, override_reason: reach.overrideReason(data.reason) } }, async () => {
+  const written = await reach.writeCoordinatorAssignment(reach.svc, { brokerageId: gate.brokerageId, transactionId: data.transactionId, coordinatorId: data.coordinatorId, assignedByUserId: gate.userId, enforceCapacity: true })
+  if (!written.ok) return { success: false, error: written.error }
+  if (written.alreadyPrimary) return { success: false, error: "Transaction is already assigned to this coordinator" }
+  const { data: assignment, error } = await reach.svc
     .from("transaction_assignments")
-    .select("*", { count: "exact", head: true })
-    .eq("coordinator_id", data.coordinatorId)
-
-  if (count !== null && count >= coordinator.max_active_deals) {
-    return {
-      success: false,
-      error: `Coordinator has reached maximum capacity of ${coordinator.max_active_deals} deals`,
-    }
-  }
-
-  // Check if already assigned
-  const { data: existing } = await supabase
-    .from("transaction_assignments")
-    .select("id")
+    .select("id, transaction_id, coordinator_id, is_primary, assigned_at")
     .eq("transaction_id", data.transactionId)
     .eq("coordinator_id", data.coordinatorId)
-    .single()
-
-  if (existing) {
-    return { success: false, error: "Transaction is already assigned to this coordinator" }
-  }
-
-  // Create assignment (assigned_by is the SESSION user; the tenant is the session's)
-  const { data: assignment, error } = await supabase
-    .from("transaction_assignments")
-    .insert({
-      transaction_id: data.transactionId,
-      coordinator_id: data.coordinatorId,
-      brokerage_id: gate.brokerageId,
-      assigned_by: gate.userId,
-      is_primary: true,
-    })
-    .select()
-    .single()
-
-  if (error) {
-    console.error("Error assigning transaction:", error)
-    return { success: false, error: error.message }
-  }
+    .eq("brokerage_id", gate.brokerageId)
+    .maybeSingle()
+  if (error) return { success: false, error: `The coordinator was assigned, but the assignment could not be read back: ${error.message}` }
 
   revalidatePath("/dashboard/settings/team/tc")
   revalidatePath("/dashboard/coordinator")
-  return { success: true, assignment }
+  revalidatePath("/dashboard/transactions")
+  return { success: true, assignment: (assignment ?? undefined) as { id: string; transaction_id: string; coordinator_id: string; is_primary: boolean; assigned_at: string } | undefined }
   }))
 }
 
@@ -211,6 +163,92 @@ export async function unassignTransactionFromCoordinator(assignmentId: string) {
   })
 }
 
+// ─── COORDINATOR POOLS (wave 159 round Y, lane Y5, G159-N12) ─────────────────────────────────────────────────────────────────
+// The tenant's TC pool policy (lib/transactions/tc-pool.ts; brokerage_settings.settings.tc_assignment_pools, a VERSIONED tenant
+// policy key). Saved by an admin whose writable scope holds the pool's office; every coordinator, agent and office it names
+// must be this tenant's (and, for an office pool, that office's). "Half an office" is the roster an admin types here — the
+// pool never reads a name.
+
+export async function saveTcAssignmentPool(input: { scope: string; pool: unknown | null; reason?: string | null }): Promise<{ success: boolean; error?: string }> {
+  const gate = await requireTcAdmin()
+  if (!gate.ok) return { success: false, error: gate.error }
+  const tc = await import("@/lib/transactions/tc-pool")
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const assigner = await tc.authorizeTcAssigner(svc, { userId: gate.userId, brokerageId: gate.brokerageId, userType: gate.userType })
+  if (!assigner.ok) return { success: false, error: assigner.error }
+  const scope = typeof input?.scope === "string" ? input.scope.trim() : ""
+  if (!scope) return { success: false, error: "Choose which office the pool is for." }
+  if (!tc.poolScopeInReach(assigner.scope, scope)) return { success: false, error: "That office's pool is not yours to set." }
+  if (scope !== tc.TC_POOL_TENANT_SCOPE) {
+    const { data: office, error: officeError } = await svc.from("locations").select("id").eq("id", scope).eq("brokerage_id", gate.brokerageId).maybeSingle()
+    if (officeError) return { success: false, error: `Your offices could not be read: ${officeError.message}` }
+    if (!office) return { success: false, error: "That office is not in your brokerage." }
+  }
+  let pool: import("@/lib/transactions/tc-pool").TcPool | null = null
+  if (input.pool !== null && input.pool !== undefined) {
+    const parsed = tc.parseTcPool(input.pool)
+    if (!parsed.ok) return { success: false, error: parsed.error }
+    pool = parsed.pool
+    const named = [...new Set([...pool.members.map((m) => m.coordinatorId), ...(pool.fallbackCoordinatorId ? [pool.fallbackCoordinatorId] : [])])]
+    const { data: ours, error: oursError } = await svc.from("transaction_coordinators").select("id").eq("brokerage_id", gate.brokerageId).in("id", named)
+    if (oursError) return { success: false, error: `Your coordinators could not be read: ${oursError.message}` }
+    const known = new Set(((ours ?? []) as Array<{ id: string }>).map((c) => c.id))
+    if (named.some((id) => !known.has(id))) return { success: false, error: "The pool names a coordinator who is not in your brokerage." }
+    for (const agentId of pool.members.flatMap((m) => m.agentIds)) {
+      if (!assigner.scope.agentIds.includes(agentId)) return { success: false, error: "The pool lists an agent outside the offices you manage." }
+      if (scope !== tc.TC_POOL_TENANT_SCOPE && assigner.scope.agentOffice[agentId] !== scope) return { success: false, error: "An office's pool lists only that office's agents." }
+    }
+  }
+  const reason = tc.overrideReason(input.reason)
+  const saved = pool
+  return ledgered("session", { action: "transaction.coordinator_pool.save", subject: { type: "brokerage", ref: scope }, riskClass: "LOW_RISK_WRITE", detail: { pool_scope: scope, method: saved?.method ?? null, members: saved?.members.length ?? 0, removed: saved === null, reason } }, async () => {
+    const { mergeBrokerageSettings } = await import("@/lib/settings/brokerage-settings-merge")
+    const merged = await mergeBrokerageSettings(svc, gate.brokerageId, (current) => {
+      const pools: Record<string, unknown> = { ...tc.parseTcPoolPolicy(current[tc.TC_POOL_POLICY_KEY]).policy.pools }
+      if (saved) pools[scope] = saved
+      else delete pools[scope]
+      return { [tc.TC_POOL_POLICY_KEY]: { pools } }
+    }, { policy: { type: "user", userId: gate.userId, reason } })
+    if (!merged.ok) return { success: false, error: merged.error }
+    revalidatePath("/dashboard/settings/team/tc")
+    return { success: true }
+  })
+}
+
+/** Run the saved pools now, as the person pressing the button (their offices only). */
+export async function applyTcAssignmentPool(): Promise<{ success: boolean; error?: string; assigned?: string[]; held?: string[]; failed?: string[] }> {
+  const gate = await requireTcAdmin()
+  if (!gate.ok) return { success: false, error: gate.error }
+  const tc = await import("@/lib/transactions/tc-pool")
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const assigner = await tc.authorizeTcAssigner(svc, { userId: gate.userId, brokerageId: gate.brokerageId, userType: gate.userType })
+  if (!assigner.ok) return { success: false, error: assigner.error }
+  const onlyScopes = assigner.scope.kind === "tenant" ? null : [...assigner.scope.locationIds]
+  return ledgered("session", { action: "transaction.coordinator_pool.apply", subject: { type: "brokerage", id: gate.brokerageId }, riskClass: "LOW_RISK_WRITE", detail: { offices: onlyScopes ? onlyScopes.length : "all" } }, async () => {
+    const r = await tc.applyTcAssignmentPools(svc, gate.brokerageId, { onDate: new Date().toISOString().slice(0, 10), actor: { kind: "person", userId: gate.userId }, onlyScopes })
+    if (!r.ok) return { success: false, error: r.error }
+    revalidatePath("/dashboard/settings/team/tc")
+    revalidatePath("/dashboard/coordinator")
+    return { success: true, assigned: r.assigned.map((a) => a.words), held: r.held.map((h) => h.words), failed: r.failed.map((f) => f.words) }
+  })
+}
+
+/** The assigner's scope must hold the deal (gate first), then the one writer on the service client. Not exported. */
+async function requireDealAssigner(gate: { brokerageId: string; userId: string; userType: string | null }, transactionId: string) {
+  const tc = await import("@/lib/transactions/tc-pool")
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const assigner = await tc.authorizeTcAssigner(svc, { userId: gate.userId, brokerageId: gate.brokerageId, userType: gate.userType })
+  if (!assigner.ok) return { ok: false as const, error: assigner.error }
+  const { data: deal, error } = await svc.from("transactions").select("id, agent_id, buyer_agent_id, seller_agent_id").eq("id", transactionId).eq("brokerage_id", gate.brokerageId).maybeSingle()
+  if (error) return { ok: false as const, error: `The transaction could not be read: ${error.message}` }
+  if (!deal) return { ok: false as const, error: "Transaction not found" }
+  if (!(await tc.dealInAssignerReach(assigner.scope, deal))) return { ok: false as const, error: "That deal is not one you assign coordinators for" }
+  return { ok: true as const, svc, writeCoordinatorAssignment: tc.writeCoordinatorAssignment, overrideReason: tc.overrideReason }
+}
+
 /**
  * WAVE 155 (lane 155S2): THE GATE every export here runs FIRST. Each one is a public endpoint ("use server") and until
  * this lane none read the session: brokerageId came from the body and update / delete / unassign were keyed on an id
@@ -225,7 +263,7 @@ async function requireTcAdmin(claimedBrokerageId?: string | null) {
   if (!isAdminOrBroker({ user_type: caller.userType })) {
     return { ok: false as const, error: "Only brokers and admins can manage transaction coordinators" }
   }
-  return { ok: true as const, brokerageId: caller.brokerageId, userId: caller.userId, supabase: caller.supabase }
+  return { ok: true as const, brokerageId: caller.brokerageId, userId: caller.userId, userType: caller.userType ?? null, supabase: caller.supabase }
 }
 
 /**

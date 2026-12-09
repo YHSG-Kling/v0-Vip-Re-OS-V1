@@ -1705,6 +1705,8 @@ async function main() {
       "app/dashboard/transactions/[id]/page.tsx",         // the deal page's "Assign TC" picker lists the roster …
       "app/actions/multi-persona.ts",                     // … its writer, and the coordinator dashboard's own row
       "app/dashboard/coordinator/page.tsx",               // the coordinator's dashboard finds its own row
+      "lib/transactions/tc-pool.ts",                      // THE assignment writer (moved out of multi-persona, wave 159 Y5) and
+                                                          // the TC pool's roster facts: active, deal limit, live load
     ]
     const namesRoster = (src: string) => /["'`]transaction_coordinators["'`]/.test(src)
     const naming = files.filter((f) => raw(f).includes("transaction_coordinators") && namesRoster(stripComments(raw(f))))

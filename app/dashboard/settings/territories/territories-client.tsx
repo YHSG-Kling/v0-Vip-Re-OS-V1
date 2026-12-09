@@ -29,6 +29,7 @@ import {
   type TerritorySettingsView,
 } from "@/app/actions/settings/territories"
 import { parseZipInput, type TerritoryGrain } from "./territory-rules"
+import { getTerritoryRoutingTerms, setTerritoryRoutingTerms } from "@/app/actions/admin/lead-routing-settings"
 
 const GRAIN_LABEL: Record<TerritoryGrain, string> = {
   brokerage: "Brokerage-wide",
@@ -103,7 +104,8 @@ export function TerritoriesClient({ view }: { view: TerritorySettingsView }) {
         <p className="text-sm text-muted-foreground">
           The ZIPs this brokerage claims. Brokerage-wide claims are what the platform lead rotation reads —
           team and agent claims record who covers what inside your brokerage and never change what the
-          platform sends you.
+          platform sends you. An agent&apos;s territory routes your own leads to that agent only once an admin
+          approves it under &quot;Lead routing for agent territories&quot;.
         </p>
       </div>
 
@@ -301,5 +303,129 @@ function ClaimTable({
         {claims.length === 0 && <p className="text-sm text-muted-foreground">None.</p>}
       </CardContent>
     </Card>
+  )
+}
+
+// ─── LEAD ROUTING FOR AGENT TERRITORIES (wave 159 round Y, lane Y5, G159-N11) ────────────────────────────────────────────────
+// An agent's territory receives the brokerage's leads only once an admin approves it here. The doors
+// (app/actions/admin/lead-routing-settings.ts getTerritoryRoutingTerms / setTerritoryRoutingTerms) gate, validate and version
+// every save; this panel only collects the choice. Only the lead's ZIP picks a territory — nothing else about the lead.
+
+type RoutingView = Awaited<ReturnType<typeof getTerritoryRoutingTerms>>
+type RoutingForm = { eligible: boolean; officeId: string; startsOn: string; endsOn: string; leadCapacity: string; priority: string; fallbackAgentUserId: string; reason: string }
+
+function formOf(t: RoutingView["claims"][number]["terms"]): RoutingForm {
+  return {
+    eligible: t?.eligible ?? true,
+    officeId: t?.officeId ?? "",
+    startsOn: t?.startsOn ?? "",
+    endsOn: t?.endsOn ?? "",
+    leadCapacity: t?.leadCapacity === null || t?.leadCapacity === undefined ? "" : String(t.leadCapacity),
+    priority: String(t?.priority ?? 1),
+    fallbackAgentUserId: t?.fallbackAgentUserId ?? "",
+    reason: "",
+  }
+}
+
+export function TerritoryRoutingPanel({ view }: { view: RoutingView }) {
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
+  const [editing, setEditing] = useState<string | null>(null)
+  const [form, setForm] = useState<RoutingForm>(formOf(null))
+  const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null)
+  const officeName = (id: string | null) => view.offices.find((o) => o.id === id)?.name ?? "No office set"
+  const agentName = (id: string | null) => view.agents.find((a) => a.userId === id)?.name ?? "No fallback agent"
+
+  const save = (claimId: string, remove: boolean) => {
+    startTransition(async () => {
+      const terms = remove ? null : {
+        eligible: form.eligible,
+        officeId: form.officeId || null,
+        startsOn: form.startsOn || null,
+        endsOn: form.endsOn || null,
+        leadCapacity: form.leadCapacity || null,
+        priority: form.priority || 1,
+        fallbackAgentUserId: form.fallbackAgentUserId || null,
+      }
+      const r = await setTerritoryRoutingTerms({ claimId, terms, reason: form.reason })
+      if (r.success) { setNotice({ kind: "ok", text: remove ? "This territory no longer receives leads." : "Routing terms saved." }); setEditing(null); router.refresh() }
+      else setNotice({ kind: "err", text: r.error ?? "The routing terms were not saved." })
+    })
+  }
+
+  return (
+    <div className="px-6 pb-6">
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Lead routing for agent territories</CardTitle>
+          <CardDescription>
+            Approve an agent&apos;s territory to send them the brokerage&apos;s leads in that ZIP, after the mailbox owner and before
+            your assignment rules. Only the lead&apos;s ZIP decides — nothing else about the lead. If the agent is unavailable the
+            fallback agent takes it; if two approved territories share a ZIP at the same priority, neither is picked and your
+            assignment rules decide.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          {notice && <p className={`text-sm ${notice.kind === "err" ? "text-destructive" : "text-muted-foreground"}`}>{notice.text}</p>}
+          {view.unreadableTerms > 0 && (
+            <p className="flex items-center gap-1 text-sm text-amber-700"><AlertTriangle className="h-4 w-4" />Some saved routing terms could not be read; those territories receive no leads until saved again.</p>
+          )}
+          {view.claims.length === 0 && <p className="text-sm text-muted-foreground">No agent territories yet.</p>}
+          {view.claims.map((c) => (
+            <div key={c.claimId} className="space-y-2 rounded-md border p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-sm font-medium">{c.zipCode}</span>
+                <span className="text-sm">{c.agentName}</span>
+                {!c.active && <Badge variant="outline">Retired</Badge>}
+                {c.terms?.eligible
+                  ? <Badge variant="secondary">Receives leads · priority {c.terms.priority} · {officeName(c.terms.officeId)}</Badge>
+                  : <Badge variant="outline" className="text-muted-foreground">Not approved for leads</Badge>}
+                <Button className="ml-auto" size="sm" variant="outline" disabled={pending} onClick={() => { setEditing(c.claimId); setForm(formOf(c.terms)); setNotice(null) }}>
+                  Routing terms
+                </Button>
+              </div>
+              {editing === c.claimId && (
+                <div className="grid gap-3 md:grid-cols-3">
+                  <label className="flex items-center gap-2 text-sm md:col-span-3">
+                    <input type="checkbox" checked={form.eligible} onChange={(e) => setForm({ ...form, eligible: e.target.checked })} />
+                    Approved to receive leads
+                  </label>
+                  <div className="space-y-1">
+                    <Label>Office it serves</Label>
+                    <Select value={form.officeId || "__none__"} onValueChange={(v) => setForm({ ...form, officeId: v === "__none__" ? "" : v })}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__none__">No office</SelectItem>
+                        {view.offices.map((o) => <SelectItem key={o.id} value={o.id}>{o.name}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1"><Label>Starts</Label><Input type="date" value={form.startsOn} onChange={(e) => setForm({ ...form, startsOn: e.target.value })} /></div>
+                  <div className="space-y-1"><Label>Ends</Label><Input type="date" value={form.endsOn} onChange={(e) => setForm({ ...form, endsOn: e.target.value })} /></div>
+                  <div className="space-y-1"><Label>Most open leads at once</Label><Input type="number" min={1} placeholder="No limit" value={form.leadCapacity} onChange={(e) => setForm({ ...form, leadCapacity: e.target.value })} /></div>
+                  <div className="space-y-1"><Label>Priority (1 is first)</Label><Input type="number" min={1} max={100} value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })} /></div>
+                  <div className="space-y-1">
+                    <Label>Fallback agent</Label>
+                    <Select value={form.fallbackAgentUserId || "__none__"} onValueChange={(v) => setForm({ ...form, fallbackAgentUserId: v === "__none__" ? "" : v })}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__none__">{agentName(null)}</SelectItem>
+                        {view.agents.filter((a) => a.userId !== c.agentUserId).map((a) => <SelectItem key={a.userId} value={a.userId}>{a.name}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1 md:col-span-3"><Label>Why this change? (kept on the record)</Label><Input value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} placeholder="Optional" /></div>
+                  <div className="flex gap-2 md:col-span-3">
+                    <Button size="sm" disabled={pending} onClick={() => save(c.claimId, false)}>{pending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Save"}</Button>
+                    {c.terms && <Button size="sm" variant="outline" disabled={pending} onClick={() => save(c.claimId, true)}>Stop routing leads here</Button>}
+                    <Button size="sm" variant="ghost" disabled={pending} onClick={() => setEditing(null)}>Cancel</Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+    </div>
   )
 }
