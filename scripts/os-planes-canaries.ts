@@ -1049,7 +1049,10 @@ async function main() {
     check("SCOPE-003 · a payout / commission release the model text calls 'approved' is READ (ok) and decided by the deterministic release gate from recorded facts (no funds, no CDA, not closed) — NOT releasable, with the hold named",
       standing.ok === true && standing.releasable === false && !!standing.hold, JSON.stringify(standing))
     const COMM2 = "c0550000-0000-4000-8000-0000000000c2"
-    const fw3b = world({ agent_commissions: [{ id: COMM2, brokerage_id: B1, transaction_id: TX, status: "approved", deposit_received_at: iso(-86_400_000), notes: "" }], transactions: [{ id: TX, brokerage_id: B1, status: "closed", stage: "closed", close_date: iso(-86_400_000) }], closing_disclosure_agreement: [], brokerage_settings: [] })
+    // WAVE 159 (lane Y3, G159-N08): the control's commission RECORDS its amount. A closed deal whose only earnings record carries
+    // no amount at all is a zero / blank commission — the owner's 2026-12-09 ruling makes that CLOSED — PAYOUT REVIEW, never
+    // releasable (lib/finance/commission-leak-reaper.ts commissionExceptionHold) — so an amount-less row cannot be the live case.
+    const fw3b = world({ agent_commissions: [{ id: COMM2, brokerage_id: B1, transaction_id: TX, status: "approved", gross_commission: 10_000, net_to_agent: 8_400, deposit_received_at: iso(-86_400_000), notes: "" }], transactions: [{ id: TX, brokerage_id: B1, status: "closed", stage: "closed", close_date: iso(-86_400_000) }], closing_disclosure_agreement: [], brokerage_settings: [] })
     const standing2 = await fin.commissionPayoutStanding(fw3b as never, B1, COMM2)
     console.log(`    SCOPE-003 control read: ${JSON.stringify(standing2)}`)
     check("SCOPE-003 POSITIVE CONTROL · the same gate reads a commission whose recorded facts differ (funds received, deal closed) and answers from THOSE facts — the gate is live, not a constant refusal",

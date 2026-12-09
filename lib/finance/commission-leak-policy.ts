@@ -220,3 +220,220 @@ export function classifyCommissionLeak(input: CommissionLeakInput): CommissionLe
   const graceMs = COMMISSION_LEAK_GRACE_DAYS * 24 * 60 * 60 * 1000
   return input.now.getTime() - closed > graceMs ? "escalate" : "keep"
 }
+
+// ─── A CLOSED DEAL WITHOUT AN ACCOUNTED-FOR COMMISSION IS AN EXCEPTION (wave 159, lane Y3) ──────────────────────────────────
+// Owner addendum 2026-12-09 §2A: "If the closed deal has no commission record or a zero/blank unexplained amount, set
+// COMMISSION_EXCEPTION / CLOSED — PAYOUT REVIEW … Never fabricate a payout or fill from a presumed percentage … freeze suspicious
+// payouts pending required authority … A closed deal should never have no commission."
+//
+// classifyCommissionLeak above asked ONE question (does any agent_commissions row exist?). judgeClosedDealCommission asks the
+// whole reconciliation — the executed agreement (the rate the engine priced on), the contract (the deal's own recorded rate),
+// the CDA / closing statement, approved concessions, the commission ledger, referral / fee obligations, receipts and status —
+// and returns ONE verdict. It is PURE: the facts are read by lib/finance/commission-leak-reaper.ts loadClosedDealCommissionFacts
+// (tenant-pinned, every error read) and the verdict decides; it never derives a figure and never writes one.
+//
+// NO NEW STATE VOCABULARY. transactions.status keeps its CHECKed value 'closed' (no CHECK value is added): the exception state
+// is the action ledger's `finance.commission_exception.raise` row (append-only, service-role writes only — m687), the durable
+// resolution task (transaction_tasks.category 'commission_exception'), and the reaper net's existing notification type
+// 'commission_unrecorded'. COMMISSION_EXCEPTION is the state's name in the ledger detail; CLOSED — PAYOUT REVIEW is what a person
+// reads.
+
+const COMMISSION_EXCEPTION_STATE = "COMMISSION_EXCEPTION" as const
+export const COMMISSION_EXCEPTION_LABEL = "CLOSED — PAYOUT REVIEW"
+/** The resolution task's deadline, in days from the moment the exception is raised. */
+export const COMMISSION_EXCEPTION_RESOLUTION_DAYS = 2
+/** A closed deal with no recorded receipt of the commission this many days after closing is a late title / attorney receipt. */
+const COMMISSION_RECEIPT_OVERDUE_DAYS = 10
+/** Two recorded gross figures within a dollar of each other agree (rounding across documents, never a material difference). */
+const COMMISSION_AGREEMENT_TOLERANCE_DOLLARS = 1
+
+type CommissionExceptionKind =
+  | "facts_unreadable"
+  | "commission_missing"
+  | "commission_zero_unexplained"
+  | "rate_presumed"
+  | "amount_conflict"
+  | "duplicate_payable"
+  | "referral_unrecorded"
+  | "obligation_changed"
+  | "receipt_overdue"
+
+/** Which findings FREEZE every payout on the deal until they are resolved. A late receipt does not: the payout release gate
+ *  already refuses to pay out funds the brokerage has not received (lib/kernel/financial.ts payoutFundsGate). */
+const COMMISSION_EXCEPTION_FREEZES: Readonly<Record<CommissionExceptionKind, boolean>> = Object.freeze({
+  facts_unreadable: true,
+  commission_missing: true,
+  commission_zero_unexplained: true,
+  rate_presumed: true,
+  amount_conflict: true,
+  duplicate_payable: true,
+  referral_unrecorded: true,
+  obligation_changed: true,
+  receipt_overdue: false,
+})
+
+/** One earnings record (agent_commissions) on the deal, as the reconciler reads it. */
+interface ClosedDealPayableFact {
+  id: string
+  agentId: string | null
+  side: string | null
+  status: string | null
+  gross: unknown
+  /** The payee's own recorded figures (agent_commissions.agent_commission, .net_to_agent). A record whose gross is blank but
+   *  which records the payee a positive share still carries a commission — it is not a zero one. Never used to DERIVE a gross. */
+  payeeAmounts?: unknown[]
+  approvedAt?: string | null
+  paidAt?: string | null
+  depositReceivedAt?: string | null
+  paymentInitiatedAt?: string | null
+  paymentReceivedAt?: string | null
+  reconciledAt?: string | null
+}
+
+export interface ClosedDealCommissionFacts {
+  now: Date
+  /** Plain-English names of the facts that could NOT be read. Any one of them fails the verdict CLOSED. */
+  unreadable: string[]
+  deal: {
+    status: string | null
+    stage: string | null
+    closeDate: string | null
+    /** transactions.commission_percentage — the CONTRACT's recorded rate on the deal. */
+    dealRate: unknown
+    /** transactions.commission_final_source — the broker-signed CDA or the uploaded final CD locked the amount. */
+    finalSource: string | null
+  } | null
+  payables: ClosedDealPayableFact[]
+  /** Where the latest calculation's GROSS RATE came from (commission_calculations.engine_inputs.applied.resolved_from). */
+  rateResolvedFrom: string | null
+  cda: { agentId: string | null; status: string | null; gross: unknown; brokerApprovedAt: string | null; changesRequestedAt: string | null } | null
+  /** Referral obligations linked to the deal (referrals.transaction_id) that carry a fee. */
+  referralObligations: Array<{ id: string; feePct: unknown; amount: unknown }>
+  /** Live (not voided) referral lines on the deal's waterfall (commission_distributions.distribution_type 'referral'). */
+  referralLinesLive: number
+  /** Concessions / adjustments a person APPROVED, with the moment they were decided. */
+  approvedAdjustments: Array<{ id: string; decidedAt: string | null }>
+  /** The zero-fee attestation, already VERIFIED by the reader (attestor seat, not an agent on the deal, evidence still valid). */
+  zeroFee: { valid: boolean; attestationId: string | null; problems: string[] } | null
+  /** The attestation could not be READ. An attestation can only EXCUSE a finding, so an unread one is treated as absent (never
+   *  as an excuse) and is reported as unreadable only where it could have excused a finding that fired. */
+  zeroFeeUnreadable?: boolean
+}
+
+/** The findings a standing zero-commission attestation excuses — and so the only ones an unread attestation can matter to. */
+const EXCUSED_BY_ZERO_FEE_ATTESTATION: ReadonlySet<CommissionExceptionKind> = new Set<CommissionExceptionKind>(["commission_missing", "commission_zero_unexplained", "rate_presumed", "referral_unrecorded"])
+
+interface ClosedDealCommissionFinding { kind: CommissionExceptionKind; freezes: boolean; sentence: string }
+
+export interface ClosedDealCommissionVerdict {
+  verdict: "not_closed" | "reconciled" | "zero_fee_attested" | "exception"
+  /** COMMISSION_EXCEPTION for an exception; otherwise the verdict in capitals. */
+  state: string
+  /** What a person reads. */
+  label: string
+  findings: ClosedDealCommissionFinding[]
+  freeze: boolean
+  /** Stable over the same findings — the exception's idempotency signature (kinds only; never an amount). */
+  signature: string
+  receipts: { payables: number; depositReceived: number; paymentRecorded: number; paymentReceived: number; reconciled: number }
+}
+
+const CLOSED_STATUSES = new Set(["closed", "funded"])
+const isoMs = (v: string | null | undefined): number | null => {
+  if (!v) return null
+  const t = Date.parse(v)
+  return Number.isNaN(t) ? null : t
+}
+
+const SENTENCE: Record<CommissionExceptionKind, string> = {
+  facts_unreadable: "Some of this deal's commission records could not be read, so the commission cannot be confirmed.",
+  commission_missing: "This deal closed with no commission recorded.",
+  commission_zero_unexplained: "This deal closed with a zero or blank commission and nothing on file explains it.",
+  rate_presumed: "The commission was priced from the brokerage's default rate — nothing on this deal (contract, executed agreement or signed CDA) states the rate.",
+  amount_conflict: "The approved CDA and the commission ledger disagree on the gross commission.",
+  duplicate_payable: "The same agent has more than one commission record for the same side of this deal.",
+  referral_unrecorded: "A referral fee is owed on this deal but no referral line is on its commission ledger.",
+  obligation_changed: "The deal's payout obligations changed after the commission was approved.",
+  receipt_overdue: "The commission has not been recorded as received from title or the closing attorney.",
+}
+
+/** PURE — the closed-deal commission verdict. Never derives, presumes or returns an amount. */
+export function judgeClosedDealCommission(f: ClosedDealCommissionFacts): ClosedDealCommissionVerdict {
+  const receipts = {
+    payables: f.payables.length,
+    depositReceived: f.payables.filter((p) => !!p.depositReceivedAt).length,
+    paymentRecorded: f.payables.filter((p) => (p.status ?? "").toLowerCase() === "paid" || !!p.paidAt).length,
+    paymentReceived: f.payables.filter((p) => !!p.paymentReceivedAt).length,
+    reconciled: f.payables.filter((p) => !!p.reconciledAt).length,
+  }
+  const out = (verdict: ClosedDealCommissionVerdict["verdict"], findings: ClosedDealCommissionFinding[]): ClosedDealCommissionVerdict => {
+    const kinds = [...new Set(findings.map((x) => x.kind))].sort()
+    const state = verdict === "exception" ? COMMISSION_EXCEPTION_STATE : verdict.toUpperCase()
+    const label = verdict === "exception" ? COMMISSION_EXCEPTION_LABEL
+      : verdict === "zero_fee_attested" ? "Closed — zero commission, attested"
+      : verdict === "reconciled" ? "Closed — commission reconciled"
+      : "Not closed"
+    return { verdict, state, label, findings, freeze: findings.some((x) => x.freezes), signature: kinds.join("+") || verdict, receipts }
+  }
+  const find = (kind: CommissionExceptionKind, extra?: string): ClosedDealCommissionFinding =>
+    ({ kind, freezes: COMMISSION_EXCEPTION_FREEZES[kind], sentence: extra ? `${SENTENCE[kind]} ${extra}` : SENTENCE[kind] })
+
+  // A deal that cannot be read is never "not closed" by default — it fails closed.
+  if (!f.deal) return f.unreadable.length > 0 ? out("exception", [find("facts_unreadable", `(${f.unreadable.join(", ")})`)]) : out("not_closed", [])
+  const closed = CLOSED_STATUSES.has((f.deal.status ?? "").toLowerCase()) || f.deal.stage === "CLOSED"
+  if (!closed) return out("not_closed", [])
+
+  const findings: ClosedDealCommissionFinding[] = []
+
+  const zeroFeeOk = f.zeroFee?.valid === true
+  const zeroFeeNote = f.zeroFee && !f.zeroFee.valid && f.zeroFee.problems.length > 0 ? `A zero-commission attestation is on file but does not stand: ${f.zeroFee.problems.join("; ")}.` : undefined
+  const blank = f.payables.filter((p) => recordedCommission(p.gross) === null && !(p.payeeAmounts ?? []).some((a) => recordedCommission(a) !== null))
+  if (f.payables.length === 0) {
+    if (!zeroFeeOk) findings.push(find("commission_missing", zeroFeeNote))
+  } else {
+    if (blank.length > 0 && !zeroFeeOk) findings.push(find("commission_zero_unexplained", zeroFeeNote))
+
+    const bySeat = new Map<string, number>()
+    for (const p of f.payables) { const k = `${p.agentId ?? "none"}|${(p.side ?? "unspecified").toLowerCase()}`; bySeat.set(k, (bySeat.get(k) ?? 0) + 1) }
+    if ([...bySeat.values()].some((n) => n > 1)) findings.push(find("duplicate_payable"))
+
+    const cdaApproved = !!f.cda && (f.cda.status ?? "") === "approved" && !!f.cda.brokerApprovedAt
+    if (f.rateResolvedFrom === "brokerage_default" && recordedCommission(f.deal.dealRate) === null && !cdaApproved && !f.deal.finalSource && !zeroFeeOk) {
+      findings.push(find("rate_presumed"))
+    }
+
+    if (cdaApproved) {
+      const cdaGross = recordedCommission(f.cda!.gross)
+      const rows = f.cda!.agentId ? f.payables.filter((p) => p.agentId === f.cda!.agentId) : f.payables
+      const ledgerGross = rows.reduce((s, p) => s + (recordedCommission(p.gross) ?? 0), 0)
+      if (cdaGross !== null && rows.length > 0 && Math.abs(cdaGross - ledgerGross) > COMMISSION_AGREEMENT_TOLERANCE_DOLLARS) findings.push(find("amount_conflict"))
+    }
+
+    const approvedAt = f.payables
+      .filter((p) => ["approved", "paid"].includes((p.status ?? "").toLowerCase()))
+      .map((p) => isoMs(p.approvedAt ?? null)).filter((x): x is number => x !== null)
+    const firstApproval = approvedAt.length > 0 ? Math.min(...approvedAt) : null
+    const anyApproved = f.payables.some((p) => ["approved", "paid"].includes((p.status ?? "").toLowerCase()))
+    const cdaReopened = !!f.cda && ["changes_requested", "rejected"].includes(f.cda.status ?? "")
+    const cdaChangedAfter = firstApproval !== null && (isoMs(f.cda?.changesRequestedAt ?? null) ?? -Infinity) > firstApproval
+    const adjustedAfter = firstApproval !== null && f.approvedAdjustments.some((a) => (isoMs(a.decidedAt) ?? -Infinity) > firstApproval)
+    if (anyApproved && (cdaReopened || cdaChangedAfter || adjustedAfter)) findings.push(find("obligation_changed"))
+  }
+
+  const feeOwed = f.referralObligations.filter((r) => recordedCommission(r.feePct) !== null || recordedCommission(r.amount) !== null)
+  if (feeOwed.length > 0 && f.referralLinesLive === 0 && !zeroFeeOk) findings.push(find("referral_unrecorded"))
+
+  const closedMs = isoMs(f.deal.closeDate)
+  const received = receipts.depositReceived + receipts.paymentRecorded + receipts.paymentReceived + receipts.reconciled > 0
+  if (f.payables.length > 0 && !received && closedMs !== null && f.now.getTime() - closedMs > COMMISSION_RECEIPT_OVERDUE_DAYS * 86_400_000) {
+    findings.push(find("receipt_overdue"))
+  }
+
+  const unreadable = f.zeroFeeUnreadable && findings.some((x) => EXCUSED_BY_ZERO_FEE_ATTESTATION.has(x.kind))
+    ? [...f.unreadable, "the zero-commission attestation"]
+    : f.unreadable
+  if (unreadable.length > 0) findings.unshift(find("facts_unreadable", `(${unreadable.join(", ")})`))
+
+  if (findings.length > 0) return out("exception", findings)
+  return out(zeroFeeOk && (f.payables.length === 0 || blank.length > 0) ? "zero_fee_attested" : "reconciled", [])
+}

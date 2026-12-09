@@ -1132,7 +1132,7 @@ export async function closeTransactionCommand(params: {
   brokerageId:   string
   agentId:       string
   reason?:       string
-}): Promise<KernelTxResult<void>> {
+}): Promise<KernelTxResult<{ commission: CloseCommissionOutcome | null }>> {
   try {
     const supabase = await createServiceClient()
 
@@ -1438,16 +1438,44 @@ export async function closeTransactionCommand(params: {
       }
     }
 
-    // 3. Commission records — recalculate + upsert transaction_commissions rows.
-    //    Prior to this fix, a transaction could close with zero commission
-    //    records, which meant the agent had no payable to track.
+    // 3. Commission at close — THE SAME at-close sequence the gated door runs (lib/transactions/stage-progression.ts advanceStage
+    //    → CLOSED): the ONE engine's FINAL calculation (it prices from the agreement in force or refuses by name — it never
+    //    presumes a rate over an executed agreement), the deal stamp, then finalizeCommissionAtClose, which RECONCILES the close
+    //    (wave 159, lane Y3 — owner addendum 2026-12-09 §2A, G159-N08). WAS: a PREVIEW recalculation inside `try {} catch {}`
+    //    whose result was never read, and `{ success: true }` — so a deal closed by this button recorded no payable at all and
+    //    nobody was told: the silent CLOSED-success. Now every refusal is read and logged by name, and the close reports its
+    //    commission verdict (CLOSED — PAYOUT REVIEW, with the findings in words) to its caller. The deal really did close (the
+    //    gate above verified it); a commission exception does not unwind it — it freezes the payout and tells the people who
+    //    resolve it (the reconciler's task + alerts).
+    let commissionAtClose: CloseCommissionOutcome | null = null
     try {
-      await recalculateCommissionStateCommand({
+      const { calculateCommission } = await import("@/lib/commission/engine")
+      const priced = await calculateCommission({ transactionId: params.transactionId, brokerageId: params.brokerageId, calculationMode: "final", triggeredBy: params.agentId })
+      if (!priced?.success) console.error(`[transactions] final commission calculation at close refused for ${params.transactionId}: ${(priced as { error?: string } | undefined)?.error ?? "no result"}`)
+    } catch (e) {
+      console.error(`[transactions] final commission calculation at close threw for ${params.transactionId}: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    try {
+      const stamped = await recalculateCommissionStateCommand({
         transactionId: params.transactionId,
         brokerageId:   params.brokerageId,
         agentId:       params.agentId,
       })
-    } catch {}
+      if (!stamped.success) console.error(`[transactions] commission stamp at close not written for ${params.transactionId}: ${stamped.error ?? "unknown"}`)
+    } catch (e) {
+      console.error(`[transactions] commission stamp at close threw for ${params.transactionId}: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    try {
+      const { finalizeCommissionAtClose } = await import("@/lib/commission/reconcile-tracking")
+      const fin = await finalizeCommissionAtClose(supabase, { transactionId: params.transactionId, brokerageId: params.brokerageId, actorUserId: params.agentId })
+      const rec = (fin as { reconciliation?: CloseCommissionOutcome | null } | undefined)?.reconciliation ?? null
+      commissionAtClose = rec
+        ? { state: rec.state, label: rec.label, findings: rec.findings, frozen: rec.frozen }
+        : { state: "UNRECONCILED", label: "CLOSED — PAYOUT REVIEW", findings: ["The commission at this close could not be reconciled — finance must confirm it before any payout."], frozen: true }
+    } catch (e) {
+      console.error(`[transactions] commission reconciliation at close threw for ${params.transactionId}: ${e instanceof Error ? e.message : String(e)}`)
+      commissionAtClose = { state: "UNRECONCILED", label: "CLOSED — PAYOUT REVIEW", findings: ["The commission at this close could not be reconciled — finance must confirm it before any payout."], frozen: true }
+    }
 
     // 4. TOMBSTONE (wave 142, lane 142C): the lifetime-customer touchpoint schedule (3-day, 30-day,
     //    6-month, anniversary, 18-month referral ask) that stood here moved to the survivor
@@ -1507,10 +1535,18 @@ export async function closeTransactionCommand(params: {
     //    elapsed — it asks the agent's client(s) (seller side → seller, buyer side → buyer, dual → both), once, on one
     //    platform with a real link, screened for incentive / gating, through dispatchEmail / dispatchSms.
 
-    return { success: true }
+    return { success: true, data: { commission: commissionAtClose } }
   } catch (e: any) {
     return { success: false, error: e?.message ?? "Unknown error in closeTransactionCommand" }
   }
+}
+
+/** What a close reports about its commission (wave 159, lane Y3): the reconciler's verdict in words — never an amount. */
+interface CloseCommissionOutcome {
+  state: string
+  label: string
+  findings: string[]
+  frozen: boolean
 }
 
 // ─── reopenTransactionCommand ─────────────────────────────────────────────────

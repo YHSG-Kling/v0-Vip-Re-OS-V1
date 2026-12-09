@@ -42,6 +42,11 @@ export const SIGNAL_REGISTRY: Record<string, SignalSpec> = {
   // Wave 142 (lane 142C): the CDA delivery reaper (lib/transactions/cda-delivery-reaper.ts) — a CDA whose closing-anchored
   // deadline is at risk; the TC/agent bell and the admin escalation already rang, this is the finance desk's feed line.
   cda_deadline_at_risk:         { consumers: ["finance_manager"], disposition: "feed_only", kind: "update", what: "a CDA's closing-anchored delivery deadline is at risk (due soon or overdue) — surfaced for the finance desk; the TC/agent were belled by the reaper" },
+  // Wave 159 (lane Y3, G159-N08): the closed-deal commission reconciler (lib/finance/commission-leak-reaper.ts
+  // reconcileClosedDealCommission) — a CLOSED deal whose commission is missing, zero and unexplained, presumed, in conflict
+  // with the CDA, duplicated, or changed after approval is held in CLOSED — PAYOUT REVIEW. The finance desk owns it
+  // (task + bell); this line tells the deal coordinator and the compliance gate on the feed. No amount rides the payload.
+  commission_exception_escalated: { consumers: [], disposition: "feed_only", kind: "escalation", what: "a closed deal's commission is not accounted for (missing, zero and unexplained, presumed rate, CDA/ledger conflict, duplicate payable, changed obligation, or receipt overdue) — the deal is held in CLOSED — PAYOUT REVIEW, its payouts are frozen, and finance holds a critical task with a deadline; the deal coordinator and compliance read it on the feed. Raised again only when the findings change or the task's deadline passes" },
   delegation_escalated:         { consumers: [], disposition: "feed_only", kind: "escalation", what: "a delegation went ESCALATED — its deadline passed with no return (the ONE stale-run reaper sweeps it), the work ran past the delegation's budget, the chain that served it stalled or failed, or a manager raised it. The mission it serves is escalated through escalateMission (its owner manager + the human); a pre-mission delegation is raised to the requesting manager on this signal" },
   // ── Controlled autonomous budgeting (wave 108, lane 108F) — lib/kernel/autonomy-budgets.ts
   //    deliverAutonomyBudgetReport, on the nightly brokerage-pl-rollup tick. Finance WATCHES every

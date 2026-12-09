@@ -388,6 +388,14 @@ export async function recordSettlementPayment(
       if (!standing.releasable) return { ok: false, error: `payout_not_released: ${standing.hold ?? "the commission is not released for payout"}` }
     }
   }
+  if (edge.payer.type === "team") {
+    // WAVE 159 Y3 (G159-N08): a TEAM remittance is money leaving the books too. The brokerage leg above reaches the commission
+    // exception freeze through commissionPayoutStanding → loadPayoutGateInputs; the team leg asks the same hold directly, so a
+    // deal under CLOSED — PAYOUT REVIEW pays nobody down the graph. Settlement-agent receipts (money ARRIVING) are not frozen.
+    const { commissionExceptionHold } = await import("@/lib/finance/commission-leak-reaper")
+    const hold = await commissionExceptionHold(svc as never, actor.brokerageId, input.transactionId)
+    if (hold.held) return { ok: false, error: hold.reason ?? "commission_exception: the deal's commission is under payout review" }
+  }
 
   const row = {
     brokerage_id: actor.brokerageId, transaction_id: input.transactionId, edge_key: edge.key, leg: edge.leg,

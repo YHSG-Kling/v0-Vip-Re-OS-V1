@@ -580,6 +580,86 @@ export async function recordCommissionDepositReceivedAction(
   }
 }
 
+/**
+ * WAVE 159 (lane Y3, G159-N09) — attest that a CLOSED deal genuinely carried NO commission. The seat and the tenant are the
+ * SESSION's (getFinancialActorContext; a body brokerage id is not even accepted). The kernel decides everything else
+ * (lib/finance/commission-leak-reaper.ts attestZeroFeeClose): only the brokerage's finance admin, never the compliance officer,
+ * never an agent on the deal (no self-approval), against executed evidence on THIS deal, with a written statement. A refused
+ * attempt is still a ledger receipt (ledgerSessionAction settles the refusal), so who tried is on the record.
+ */
+export async function attestZeroFeeCloseAction(input: { transactionId: string; evidence: Array<{ kind: string; id: string }>; statement: string }) {
+  try {
+    const ctx = await getFinancialActorContext()
+    if (!UUID_SHAPE.test(String(input?.transactionId ?? ""))) return { success: false as const, error: "Choose the closed deal to attest." }
+    const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+    const act = async () => {
+      const { createServiceClient } = await import("@/lib/supabase/service")
+      const { attestZeroFeeClose } = await import("@/lib/finance/commission-leak-reaper")
+      const r = await attestZeroFeeClose(createServiceClient(), {
+        actor: { userId: ctx.userId, agentId: ctx.agentId ?? null, brokerageId: ctx.brokerageId, userType: String(ctx.userType), isTenantPrincipal: ctx.isTenantPrincipal ?? null },
+        transactionId: input.transactionId,
+        evidence: (Array.isArray(input.evidence) ? input.evidence : []) as never,
+        statement: String(input.statement ?? ""),
+      })
+      if (!r.ok) return { success: false as const, error: r.error }
+      return { success: true as const, attestationId: r.attestationId, label: r.verdict.label, findings: r.verdict.findings.map((f) => f.sentence) }
+    }
+    return (await ledgerSessionAction({ brokerageId: ctx.brokerageId, action: "finance.commission_zero_fee.submit", actor: { type: "user", userId: ctx.userId, agentId: ctx.agentId ?? null }, subject: { type: "transaction", id: input.transactionId }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED" }, act)) as Awaited<ReturnType<typeof act>> | { success: false; error: string }
+  } catch (error) {
+    return { success: false as const, error: String(error) }
+  }
+}
+
+/**
+ * WAVE 159 (lane Y3, G159-N08) — where a closed deal's commission stands: reconciled, zero fee attested, or CLOSED — PAYOUT
+ * REVIEW with every finding in plain English and each payable's state. Read-only (it records nothing). Reach: the deal's own
+ * agent, or a seat whose books reach covers the deal's agent (the finance admin; the compliance officer reads). No amount is
+ * returned — the agent sees their own figures on the earnings ledger, never here.
+ * With NO deal named it is the payout review QUEUE (the payouts page's panel): the tenant's open exceptions, each with its
+ * findings, deadline, task and — where the only problem is a zero commission — the deal's approved documents for the
+ * attestation form. The queue is brokerage-wide money, so it is the finance tier's alone (isBrokerageFinanceAdmin, from the
+ * session), checked before the service client is built.
+ */
+export async function getCommissionExceptionAction(transactionId?: string) {
+  try {
+    const ctx = await getFinancialActorContext()
+    if (transactionId === undefined || transactionId === null || transactionId === "") {
+      if (!isBrokerageFinanceAdmin({ user_type: ctx.userType, is_tenant_principal: ctx.isTenantPrincipal })) {
+        return { success: false as const, error: "Only the brokerage's finance admin sees the payout review queue." }
+      }
+      const { createServiceClient } = await import("@/lib/supabase/service")
+      const { listOpenCommissionExceptions } = await import("@/lib/finance/commission-leak-reaper")
+      const q = await listOpenCommissionExceptions(createServiceClient(), ctx.brokerageId)
+      if (!q.ok) return { success: false as const, error: q.error }
+      return { success: true as const, exceptions: q.exceptions }
+    }
+    if (!UUID_SHAPE.test(String(transactionId ?? ""))) return { success: false as const, error: "Choose a deal." }
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const svc = createServiceClient()
+    const { data: deal, error: dealErr } = await svc.from("transactions").select("id, agent_id, buyer_agent_id, seller_agent_id").eq("id", transactionId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    if (dealErr) return { success: false as const, error: "The deal could not be read." }
+    if (!deal) return { success: false as const, error: "That deal is not in your brokerage." }
+    const d = deal as { agent_id?: string | null; buyer_agent_id?: string | null; seller_agent_id?: string | null }
+    const ownDeal = !!ctx.agentId && [d.agent_id, d.buyer_agent_id, d.seller_agent_id].includes(ctx.agentId)
+    if (!ownDeal) {
+      const reach = await assertBooksReach(svc, ctx, { pinned: true, agentId: d.agent_id ?? null }, "deal")
+      if (!reach.ok) return { success: false as const, error: reach.error }
+    }
+    const { readClosedDealCommission } = await import("@/lib/finance/commission-leak-reaper")
+    const r = await readClosedDealCommission(svc, ctx.brokerageId, transactionId)
+    return {
+      success: true as const,
+      verdict: r.verdict.verdict,
+      label: r.verdict.label,
+      payoutsFrozen: r.verdict.freeze,
+      findings: r.verdict.findings.map((f) => f.sentence),
+      payables: r.payableStates.map((p) => ({ state: p.label, held: p.held })),
+    }
+  } catch (error) {
+    return { success: false as const, error: String(error) }
+  }
+}
+
 // TOMBSTONE (orphan doctrine §1.1 — wave 152, lane 152D)
 // `createExpenseRecordAction` deleted. SURVIVOR: app/actions/financials.ts:logScopedExpense — the ONE business_expenses
 // writer for all three scopes. This action's only caller was app/actions/ai-financial-management.ts createExpense
