@@ -67,6 +67,14 @@ export interface Twin {
   /** Wave 157 (157X3): the record behind voiceConsent — when / by whom / which door / wording approved / who withdrew.
    *  Set by listMyTwins for a cloned voice whose consent read succeeded. */
   voiceConsentRecord?: import("@/lib/did/voice-consent").VoiceConsentRecord
+  /** Wave 159 (Y8, DG-02): what the twin grant ledger holds for this twin's FACE (its voice's grant rides voiceConsentRecord).
+   *  "not_switched_on" = the ledger's columns are not applied yet (owner packet m1406); "unknown" = the read was refused. */
+  likenessGrant?: {
+    state: "granted" | "withdrawn" | "awaiting_you" | "none" | "not_switched_on" | "unknown"
+    terms: import("@/lib/did/contract").TwinGrantTerms | null
+    evidenceSha256: string | null
+    grantedAt: string | null
+  }
 }
 
 function rowToTwin(row: any): Twin {
@@ -128,6 +136,23 @@ export async function listMyTwins(): Promise<{ twins: Twin[]; error?: string }> 
     if (!records || !rec) { t.voiceConsent = "unknown"; continue }
     t.voiceConsent = rec.state
     t.voiceConsentRecord = rec
+  }
+  // Wave 159 (Y8, DG-02): each FACE's grant, from the ledger, in the session tenant — fail closed ("unknown"), and an unapplied
+  // ledger is said as such, never shown as granted.
+  const { readTwinGrantTerms, grantRowIsLive } = await import("@/lib/did/voice-consent")
+  const ledger = ctx.brokerageId ? await readTwinGrantTerms(supabase, { brokerageId: ctx.brokerageId, agentId: ctx.agentId }) : null
+  const now = new Date()
+  for (const t of twins) {
+    const faces = [t.didAvatarId].filter((x): x is string => !!x)
+    if (!faces.length) continue
+    if (!ledger || ledger.ledger === "unreadable") { t.likenessGrant = { state: "unknown", terms: null, evidenceSha256: null, grantedAt: null }; continue }
+    if (ledger.ledger === "not_applied") { t.likenessGrant = { state: "not_switched_on", terms: null, evidenceSha256: null, grantedAt: null }; continue }
+    const rows = ledger.rows.filter((r) => r.likenessIds.some((id) => faces.includes(id)))
+    const live = rows.find((r) => grantRowIsLive(r, now))
+    t.likenessGrant = {
+      state: live ? "granted" : rows.some((r) => !r.revokedAt && !r.consentedByUserId) ? "awaiting_you" : rows.length ? "withdrawn" : "none",
+      terms: live?.terms ?? null, evidenceSha256: live?.evidenceSha256 ?? null, grantedAt: live?.consentedAt ?? null,
+    }
   }
   return { twins }
 }
@@ -700,6 +725,179 @@ export async function withdrawMyVoiceConsent(params: { voiceId: string }): Promi
   if (r.reach.consentRowsWithdrawn === 0) return { ok: false, error: "There was no active consent to withdraw." }
   revalidatePath("/dashboard/settings/twin-studio")
   return { ok: true }
+  }).then((r) => ("success" in r ? { ok: false as const, error: r.error ?? "Not recorded" } : r))
+}
+
+// ─── WAVE 159 (round Y, lane Y8 — DG-02): THE TWIN GRANT ─────────────────────────────────────────────────────────────
+
+/** The network address and device the request came from — read by the server, never typed by the person. Recorded under
+ *  TWIN_GRANT_WORDING.deviceNotice. Not exported ("use server": every export is a public endpoint). */
+async function requestDevice(): Promise<{ ip: string | null; userAgent: string | null }> {
+  try {
+    const { headers } = await import("next/headers")
+    const h = await headers()
+    const ip = String(h.get("x-forwarded-for") ?? h.get("x-real-ip") ?? "").split(",")[0].trim() || null
+    const ua = String(h.get("user-agent") ?? "").slice(0, 400) || null
+    return { ip, userAgent: ua }
+  } catch {
+    return { ip: null, userAgent: null }
+  }
+}
+
+type GrantChoice = {
+  grantVersion: string
+  uses: string[]
+  channels: string[]
+  domains?: string[]
+  recipientClasses: string[]
+  scriptClasses: string[]
+  expiresAt?: string | null
+}
+
+/** One of MY twins, in MY session tenant, for a grant or a withdrawal. A support session acting as the agent is refused —
+ *  a grant is never given on someone's behalf. Not exported. */
+async function ownTwinForGrant(twinId: string): Promise<
+  | { ok: true; ctx: { brokerageId: string; agentId: string; userId: string; actorUserId: string }; voiceId: string | null; likenessIds: string[] }
+  | { ok: false; error: string }> {
+  const ctx = await resolveWriteContextForTenant()
+  if (!ctx.ok || !ctx.agentId) return { ok: false, error: "Unauthorized" }
+  if (ctx.actorUserId !== ctx.userId) return { ok: false, error: "Only the person whose twin it is can give or withdraw its grant — it can't be done on their behalf." }
+  const { data: twin, error } = await createServiceClient().from("agent_avatar_assets")
+    .select("id, agent_id, brokerage_id, voice_id, did_avatar_id, simli_face_id")
+    .eq("id", String(twinId ?? "").trim()).eq("agent_id", ctx.agentId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: "That twin could not be read right now — nothing was changed." }
+  if (!twin) return { ok: false, error: "Twin not found" }
+  const row = twin as { voice_id?: string | null; did_avatar_id?: string | null; simli_face_id?: string | null }
+  const { liveAgentSpeaksThroughOurKey } = await import("@/lib/did/speech-route")
+  let voiceId: string | null = null
+  if (liveAgentSpeaksThroughOurKey(row.voice_id)) {
+    const own = await ownVoiceForConsent(String(row.voice_id))
+    if (!own.ok) return { ok: false, error: own.error }
+    voiceId = String(row.voice_id).trim()
+  }
+  const likenessIds = [row.did_avatar_id, row.simli_face_id].filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+  if (!voiceId && !likenessIds.length) return { ok: false, error: "This twin has no cloned voice or face yet, so there is nothing to grant." }
+  return { ok: true, ctx: { brokerageId: ctx.brokerageId, agentId: ctx.agentId, userId: ctx.userId, actorUserId: ctx.actorUserId }, voiceId, likenessIds }
+}
+
+/**
+ * THE PERSON'S OWN GRANT (DG-02). The twin's owner ticks where their twin may be used (channels, named websites), to whom, with
+ * which kinds of words, for which uses and until when — and confirms it themselves. It covers the twin's cloned voice (when it
+ * has one) and its face(s). The ledger computes the evidence fingerprint and keeps the device and time; the previous grant is
+ * kept as history, never edited. Every render, call and playback asks this grant at use time (lib/did/speech-route.ts
+ * checkTwinGrant).
+ */
+export async function confirmMyTwinGrant(params: GrantChoice & { twinId: string; version: string }): Promise<{ ok: boolean; error?: string; evidenceSha256?: string }> {
+  const gate = await ownTwinForGrant(params.twinId)
+  if (!gate.ok) return { ok: false, error: gate.error }
+  const { ctx, voiceId, likenessIds } = gate
+  const device = await requestDevice()
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  return ledgerSessionAction<Awaited<ReturnType<typeof confirmMyTwinGrant>>>({ brokerageId: ctx.brokerageId, action: "avatar.twin_grant.confirm", actor: { type: "user", userId: ctx.actorUserId, agentId: ctx.agentId }, subject: { type: "voice_clone", id: null, ref: params.twinId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED" }, async () => {
+    const { recordVoiceConsent } = await import("@/lib/did/voice-consent")
+    const r = await recordVoiceConsent(createServiceClient(), {
+      brokerageId: ctx.brokerageId, agentId: ctx.agentId, voiceId, consentedByUserId: ctx.userId, voiceOwnerUserId: ctx.userId,
+      version: params.version, source: "confirmation",
+      allowedUses: (Array.isArray(params.uses) ? params.uses : []) as import("@/lib/did/contract").ClonedVoiceUse[],
+      ...(params.expiresAt ? { expiresAt: params.expiresAt } : {}),
+      twinGrant: {
+        grantVersion: params.grantVersion,
+        channels: (params.channels ?? []) as import("@/lib/did/contract").TwinChannel[],
+        domains: params.domains ?? [],
+        recipientClasses: (params.recipientClasses ?? []) as import("@/lib/did/contract").TwinRecipientClass[],
+        scriptClasses: (params.scriptClasses ?? []) as import("@/lib/did/contract").TwinScriptClass[],
+        likenessIds, device, recordingMethod: "grantor_in_app_click",
+      },
+    })
+    if (!r.ok) return { ok: false, error: r.error }
+    revalidatePath("/dashboard/settings/twin-studio")
+    return { ok: true, evidenceSha256: r.evidenceSha256 }
+  }).then((r) => ("success" in r ? { ok: false as const, error: r.error ?? "Not recorded" } : r))
+}
+
+/**
+ * WITHDRAW MY TWIN'S GRANT — voice and face at once (DG-02 "revoke disables all paths at once"). The grant rows are stamped
+ * withdrawn (every gate obeys on the next render, call or playback), cached narration in the voice is purged, the provider
+ * voice is deleted through the platform seam (else a human task), and the face's provider-side deletion is a human task.
+ */
+export async function withdrawMyTwinGrant(params: { twinId: string }): Promise<{ ok: boolean; error?: string; withdrawn?: number }> {
+  const gate = await ownTwinForGrant(params.twinId)
+  if (!gate.ok) return { ok: false, error: gate.error }
+  const { ctx, voiceId, likenessIds } = gate
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  return ledgerSessionAction<Awaited<ReturnType<typeof withdrawMyTwinGrant>>>({ brokerageId: ctx.brokerageId, action: "avatar.twin_grant.withdraw", actor: { type: "user", userId: ctx.actorUserId, agentId: ctx.agentId }, subject: { type: "voice_clone", id: null, ref: params.twinId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED" }, async () => {
+    const { revokeClonedVoiceEverywhere, revokeTwinLikenessEverywhere } = await import("@/lib/did/voice-consent")
+    const { elevenLabsVoiceDeleter } = await import("@/lib/providers/elevenlabs/client")
+    const svc = createServiceClient()
+    let withdrawn = 0
+    if (voiceId) {
+      const r = await revokeClonedVoiceEverywhere(svc, { brokerageId: ctx.brokerageId, voiceId, revokedByUserId: ctx.userId, deleteProviderVoice: elevenLabsVoiceDeleter() })
+      if (!r.ok) return { ok: false, error: r.error }
+      withdrawn += r.reach.consentRowsWithdrawn
+    }
+    // "Revoke disables all paths at once" (DG-02): every face is tried, and ONE face whose grant could not be withdrawn makes the
+    // whole answer a refusal that says what WAS withdrawn — never "withdrawn" while a face still holds a live grant.
+    const faceFailures: string[] = []
+    for (const likenessId of likenessIds) {
+      const r = await revokeTwinLikenessEverywhere(svc, { brokerageId: ctx.brokerageId, likenessId, revokedByUserId: ctx.userId, deleteProviderVoice: elevenLabsVoiceDeleter() })
+      if (r.ok) withdrawn += r.withdrawn
+      else faceFailures.push(r.error)
+    }
+    if (faceFailures.length > 0) {
+      revalidatePath("/dashboard/settings/twin-studio")
+      return { ok: false, withdrawn, error: `${withdrawn > 0 ? `${withdrawn} grant(s) were withdrawn, but ` : ""}the grant for ${faceFailures.length === 1 ? "this twin's face" : `${faceFailures.length} of this twin's faces`} could not be withdrawn right now (${faceFailures[0]}). Try again — until it succeeds that face's grant still stands.` }
+    }
+    if (withdrawn === 0) return { ok: false, error: "There was no active grant to withdraw." }
+    revalidatePath("/dashboard/settings/twin-studio")
+    return { ok: true, withdrawn }
+  }).then((r) => ("success" in r ? { ok: false as const, error: r.error ?? "Not recorded" } : r))
+}
+
+/**
+ * STAFF RECORD EVIDENCE — THEY NEVER CONSENT FOR THE PERSON (DG-02). A tenant staff seat (TENANT_ADMIN_USER_TYPES — compliance,
+ * admin, broker; a team lead for their own teams' agents) records what it witnessed — a signed release, an in-person recording —
+ * against an agent's twin it oversees. The row is written with NO consenter, so nothing it says lets the twin speak or appear:
+ * the agent confirms the grant themselves (confirmMyTwinGrant). Tenant from the session; a support session is refused.
+ */
+export async function recordTwinGrantEvidenceForAgent(params: GrantChoice & { twinId: string; evidenceNote: string }): Promise<{ ok: boolean; error?: string; evidenceSha256?: string }> {
+  const ctx = await resolveWriteContextForTenant()
+  if (!ctx.ok) return { ok: false, error: "Unauthorized" }
+  if (ctx.isImpersonating || ctx.actorUserId !== ctx.userId) return { ok: false, error: "Twin evidence is recorded by staff in their own session, not while acting as someone else." }
+  const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+  if (!TENANT_ADMIN_USER_TYPES.has(String(ctx.userType ?? ""))) return { ok: false, error: "Only brokerage staff (a compliance officer or an admin seat) record evidence for an agent's twin." }
+  const svc = createServiceClient()
+  const { data: twin, error } = await svc.from("agent_avatar_assets").select("id, agent_id, voice_id, did_avatar_id, simli_face_id")
+    .eq("id", String(params.twinId ?? "").trim()).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: "That twin could not be read right now — nothing was recorded." }
+  if (!twin) return { ok: false, error: "Twin not found" }
+  const row = twin as { agent_id: string; voice_id?: string | null; did_avatar_id?: string | null; simli_face_id?: string | null }
+  const scope = await twinApprovalScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+  if (!scope.ok) return { ok: false, error: scope.error }
+  const { agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  if (!agentWorkInListScope(scope.scope, { agentId: row.agent_id })) return { ok: false, error: "That twin belongs to an agent outside the teams or offices you oversee." }
+  const { data: agent, error: agentErr } = await svc.from("agents").select("id, user_id").eq("id", row.agent_id).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+  if (agentErr || !(agent as { user_id?: string | null } | null)?.user_id) return { ok: false, error: "The twin's agent could not be confirmed — nothing was recorded." }
+  const grantorUserId = String((agent as { user_id: string }).user_id)
+  if (grantorUserId === ctx.userId) return { ok: false, error: "This is your own twin — confirm its grant yourself in Twin Studio." }
+  const { liveAgentSpeaksThroughOurKey } = await import("@/lib/did/speech-route")
+  const voiceId = liveAgentSpeaksThroughOurKey(row.voice_id) ? String(row.voice_id).trim() : null
+  const likenessIds = [row.did_avatar_id, row.simli_face_id].filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+  const device = await requestDevice()
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  return ledgerSessionAction<Awaited<ReturnType<typeof recordTwinGrantEvidenceForAgent>>>({ brokerageId: ctx.brokerageId, action: "avatar.twin_grant.evidence", actor: { type: "user", userId: ctx.userId, agentId: ctx.agentId ?? null }, subject: { type: "voice_clone", id: null, ref: params.twinId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED" }, async () => {
+    const { recordTwinGrantEvidence } = await import("@/lib/did/voice-consent")
+    const r = await recordTwinGrantEvidence(svc, {
+      brokerageId: ctx.brokerageId, agentId: row.agent_id, voiceId, grantorUserId, recordedByUserId: ctx.userId,
+      evidenceNote: String(params.evidenceNote ?? ""), allowedUses: (params.uses ?? []) as import("@/lib/did/contract").ClonedVoiceUse[],
+      expiresAt: params.expiresAt ?? null,
+      twinGrant: {
+        grantVersion: params.grantVersion, channels: (params.channels ?? []) as import("@/lib/did/contract").TwinChannel[], domains: params.domains ?? [],
+        recipientClasses: (params.recipientClasses ?? []) as import("@/lib/did/contract").TwinRecipientClass[],
+        scriptClasses: (params.scriptClasses ?? []) as import("@/lib/did/contract").TwinScriptClass[], likenessIds, device,
+      },
+    })
+    if (!r.ok) return { ok: false, error: r.error }
+    return { ok: true, evidenceSha256: r.evidenceSha256 }
   }).then((r) => ("success" in r ? { ok: false as const, error: r.error ?? "Not recorded" } : r))
 }
 

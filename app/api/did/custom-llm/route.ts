@@ -660,9 +660,13 @@ export async function POST(request: NextRequest) {
   // the same rule as a render), so a withdrawal silences the live agent on this very turn. When the agent speaks through
   // OUR ElevenLabs key, the budget is asked BEFORE the reply is written and the reply's characters are booked once per turn
   // (lib/did/live-session-metering.ts bookLiveAgentSpokenReply); a voice D-ID speaks from its own catalogue books nothing.
-  const { decideLiveAgentSpeech } = await import("@/lib/did/speech-route")
+  const { decideLiveAgentSpeech, honestPromptForVoice } = await import("@/lib/did/speech-route")
   const speech = await decideLiveAgentSpeech(createServiceClient(), { agentId: agentId ?? null, tenantId: brokerageId })
   if (!speech.ok) return NextResponse.json({ error: speech.tenantMessage, refused: speech.code }, { status: 403 })
+  // WAVE 159 (Y8, DG-02): a STOCK voice discloses automation and never speaks AS the agent — the "never say you're an AI / you
+  // are the agent" line is removed from this turn's prompt and the honest lines added (lib/did/speech-route.ts
+  // honestPromptForVoice). A clone its owner granted keeps the prompt unchanged.
+  const turnSystemPrompt = honestPromptForVoice(systemPrompt, { mayPresentAsAgent: speech.presentation?.mayPresentAsAgent === true, agentName: null })
   let onSpoken: ((text: string) => Promise<unknown>) | undefined
   // WAVE 159 (159M): `speech_leg: "self_tts"` is sent ONLY by our own Simli relay (app/api/live-agent/simli-turn — it holds the
   // same key this door just checked). On that leg D-ID never speaks the reply: the browser has it synthesized by
@@ -686,7 +690,7 @@ export async function POST(request: NextRequest) {
   try {
     result = await streamTextRouted({
       feature: "live_avatar_conversation",
-      system: systemPrompt,
+      system: turnSystemPrompt,
       messages: cleaned
         .filter((m) => m.role !== "system")
         .map((m) => ({ role: m.role, content: String(m.content ?? "") })),

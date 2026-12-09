@@ -30,7 +30,8 @@ const xml = (body: string, status = 200) => new NextResponse(body, { status, hea
 // already required before the dial (outbound-call-gates step 3); this is the second, separate consent.
 const answerOutboundTwiml = async (svc: unknown, tenantId: string, opener: string, turnUrl: string, elevenlabsVoiceId?: string | null) => {
   if (!relayConfigured()) return twimlGatherTurn(opener, turnUrl)
-  const gated = await gatedPhoneVoiceAttrs(svc, { voiceId: elevenlabsVoiceId, tenantId })
+  // Wave 159 (Y8, DG-02): the grant names outbound calls apart from inbound ones.
+  const gated = await gatedPhoneVoiceAttrs(svc, { voiceId: elevenlabsVoiceId, tenantId, direction: "outbound" })
   if (gated.neutralVoiceLabel) console.warn(`[voice/outbound] cloned voice refused (${gated.refusedCode}); speaking ${gated.neutralVoiceLabel}`)
   const tts = gated.attrs
   return twimlConnectRelay(

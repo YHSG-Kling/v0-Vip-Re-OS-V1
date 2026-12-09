@@ -44,8 +44,14 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { ASSISTANT_VOICE_OPTIONS, ASSISTANT_EXPRESSIVE_AVATARS } from "@/lib/video/assistant-options"
-import { providerRequirementFor, DELEGATED_PVC_REFUSAL, type ClonedVoiceUse } from "./contract"
+import {
+  providerRequirementFor, DELEGATED_PVC_REFUSAL, twinGrantGap, PRE_LEDGER_CONSENT_DECISION, normalizeGrantDomain,
+  type ClonedVoiceUse, type TwinUseContext, type TwinChannel, type TwinRecipientClass, type TwinScriptClass, type TwinUsePhase,
+} from "./contract"
 import type { VoiceConsentFacts } from "./voice-consent"
+
+/** The DG-02 vocabulary a caller of checkTwinGrant names its request in — re-exported so a door imports ONE module. */
+export type { TwinUseContext, TwinChannel, TwinRecipientClass, TwinScriptClass, TwinUsePhase }
 
 /** Cheapest first by separately billed operations (`billedOperations.length`): integrated = cached = 1 < external-key =
  *  standalone = 2 — the ONLY verified cost fact; prices are estimates. */
@@ -98,6 +104,11 @@ export type SpeechRefusalCode =
   | "voice_provider_attestation_stale"
   | "voice_verification_mismatch"
   | "voice_unrecorded_for_direct_synthesis"
+  // wave 159 (round Y, lane Y8 — DG-02, the twin grant ledger)
+  | "twin_grant_not_covering"
+  | "twin_grant_missing"
+  | "twin_tenant_unresolved"
+  | "likeness_not_allowed"
 
 export type SpeechRouteDecision =
   | {
@@ -132,6 +143,8 @@ export interface SpeechRouteInput {
   use?: ClonedVoiceUse
   /** The instant a consent's expiry is judged at (defaults to the real clock). */
   now?: Date
+  /** Wave 159 (Y8, DG-02): where this render goes, to whom, with whose words. Omitted = the widest reach of the use. */
+  context?: TwinUseContext
 }
 
 /**
@@ -140,6 +153,30 @@ export interface SpeechRouteInput {
  * asks with, so an unlabelled call can never pass on a narrower grant than its output may reach.
  */
 export type VoiceUseRequest = ClonedVoiceUse | readonly ClonedVoiceUse[] | "self_preview"
+
+const PRE_LEDGER_SITE_REFUSAL = "This twin was consented to before website grants existed, so it can't appear on a website. Its owner names the website(s) in Settings → Twin Studio. Nothing was shown or charged."
+const LEDGER_OFF_SITE_REFUSAL = "Twins on websites need a grant that names the site, and that grant record isn't switched on yet (a platform update is pending). Nothing was shown or charged."
+
+/**
+ * PURE (wave 159, Y8 — DG-02). The ledger's answer for one live consent at one use: a grant row (m1406 `twin_grant`) is judged
+ * by contract.ts twinGrantGap on every dimension; a row with no grant — recorded before the ledger, or the ledger's columns are
+ * not applied yet — is honoured as it was (PRE_LEDGER_CONSENT_DECISION) except on a named website, which only a grant can reach.
+ * null = covered.
+ */
+function twinGrantRefusal(f: VoiceConsentFacts, uses: readonly ClonedVoiceUse[], ctx: TwinUseContext): { code: SpeechRefusalCode; tenantMessage: string } | null {
+  const g = f.grant ?? null
+  if (g?.terms) {
+    const gap = twinGrantGap(g.terms, uses, ctx, f.voiceOwnerUserId ?? f.consentedByUserId ?? null)
+    return gap ? { code: "twin_grant_not_covering", tenantMessage: gap.tenantMessage } : null
+  }
+  if (PRE_LEDGER_CONSENT_DECISION === "regrant_required") {
+    return { code: "twin_grant_missing", tenantMessage: "This twin's owner needs to grant where and how it may be used (Settings → Twin Studio) before it is used again. Until then a standard AI voice is used, labelled as such, or nothing is sent. Nothing was charged." }
+  }
+  if (ctx.channel === "website_embed" || (ctx.domain ?? "").trim()) {
+    return { code: "twin_grant_missing", tenantMessage: g?.ledger === "not_applied" ? LEDGER_OFF_SITE_REFUSAL : PRE_LEDGER_SITE_REFUSAL }
+  }
+  return null
+}
 
 /**
  * PURE (wave 158, lane 158G). May THIS clone speak for THIS tenant, speaker and use — ownership, licence, the recorded consent,
@@ -150,7 +187,7 @@ export type VoiceUseRequest = ClonedVoiceUse | readonly ClonedVoiceUse[] | "self
  */
 export function decideCloneEligibility(
   v: Extract<VoiceOwnership, { kind: "clone" }>,
-  a: { tenantId: string | null; speakerUserId?: string | null; use: VoiceUseRequest; now?: Date },
+  a: { tenantId: string | null; speakerUserId?: string | null; use: VoiceUseRequest; now?: Date; context?: TwinUseContext },
 ): { code: SpeechRefusalCode; tenantMessage: string } | null {
   const no = (code: SpeechRefusalCode, tenantMessage: string) => ({ code, tenantMessage })
   const tenants = [...new Set(v.ownerTenantIds)]
@@ -179,7 +216,8 @@ export function decideCloneEligibility(
     return no("voice_consent_missing", "Please confirm your voice consent before this cloned voice is used — one click (\"Confirm voice consent\") on your twin's card in Settings → Twin Studio. Nothing was rendered or charged.")
   }
   const f = v.consentFacts ?? null
-  if (!f) return null // a pre-158 caller that resolved ownership without facts: the m1125 rule (live) is all it can judge
+  // a pre-158 caller that resolved ownership without facts: the m1125 rule (live) is all it can judge — never a named website.
+  if (!f) return a.context?.channel === "website_embed" ? no("twin_grant_missing", PRE_LEDGER_SITE_REFUSAL) : null
   // WAVE 159 (159F4 — R3-02): THE CONSENT MUST BE THE VOICE OWNER'S OWN. readVoiceConsent finds the row by voice id and tenant,
   // and nothing compared the person on that row with the agent(s) the clone belongs to — so a clone one agent made and pinned
   // onto another agent's profile spoke as that agent on the strength of the first agent's consent. A row naming someone else
@@ -192,6 +230,13 @@ export function decideCloneEligibility(
   }
   if (a.use !== "self_preview" && !(Array.isArray(a.use) ? a.use : [a.use]).every((u) => f.allowedUses.includes(u))) {
     return no("voice_use_not_granted", "The voice owner hasn't agreed to this cloned voice being used for this. They can add it in Settings → Twin Studio; until then a standard voice is used, or nothing is sent. Nothing was charged.")
+  }
+  // WAVE 159 (round Y, lane Y8 — DG-02): THE GRANT'S REACH, read from the ledger at USE time. A grant row is judged on every
+  // dimension (channel, website, recipients, who wrote the words) at the widest reach the caller did not narrow; a consent
+  // recorded before the ledger keeps its wave-158 meaning (PRE_LEDGER_CONSENT_DECISION) but never reaches a named website.
+  if (a.use !== "self_preview") {
+    const refusal = twinGrantRefusal(f, Array.isArray(a.use) ? a.use : [a.use as ClonedVoiceUse], a.context ?? {})
+    if (refusal) return refusal
   }
   {
     // A consent recorded before wave 158 names no provider: every clone then was an ElevenLabs INSTANT clone made in the
@@ -247,7 +292,7 @@ export function chooseSpeechRoute(input: SpeechRouteInput): SpeechRouteDecision 
   // granted and the provider attestation — all in decideCloneEligibility, the one rule every route shares. Checked before
   // EVERY route a clone can take — the cached-audio route included, so a withdrawal is honoured by the very next render even
   // when the narration was already bought. A clone enrolled before consent was recorded is NOT grandfathered.
-  const ineligible = decideCloneEligibility(v, { tenantId: input.tenantId, speakerUserId: input.speakerUserId, use: input.use ?? "video_narration", now: input.now })
+  const ineligible = decideCloneEligibility(v, { tenantId: input.tenantId, speakerUserId: input.speakerUserId, use: input.use ?? "video_narration", now: input.now, context: input.context })
   if (ineligible) return refuse(ineligible.code, ineligible.tenantMessage)
   if (input.cachedAudio) {
     return {
@@ -380,19 +425,30 @@ function isPublicPresenter(actorId: string): boolean {
  */
 export async function resolveLikenessOwnership(
   svc: SupabaseClient<any, any, any>,
-  a: { actorId: string; tenantId: string | null; speakerUserId?: string | null },
+  a: {
+    actorId: string; tenantId: string | null; speakerUserId?: string | null
+    /** Wave 159 (Y8, DG-02): what the face is shown FOR, where, to whom — judged against its grant when it has one. */
+    use?: ClonedVoiceUse | readonly ClonedVoiceUse[]; context?: TwinUseContext; now?: Date
+  },
 ): Promise<LikenessDecision> {
   const actorId = a.actorId.trim()
   if (isPublicPresenter(actorId)) return { ok: true, evidence: "public D-ID presenter" }
+  const unreadable: LikenessDecision = { ok: false, tenantMessage: "We couldn't confirm whose avatar that is, so nothing was rendered or charged. Please try again in a moment." }
   const reads = await Promise.all([
     svc.from("agent_avatar_assets").select("agent_id, brokerage_id, status").eq("did_avatar_id", actorId),
     svc.from("agent_voice_profiles").select("agent_id, brokerage_id").eq("did_avatar_id", actorId),
     svc.from("ai_identity_profiles").select("brokerage_id").eq("did_expressive_avatar_id", actorId),
   ]) as Read[]
   const bad = reads.find((r) => r.error)
-  if (bad) return { ok: false, tenantMessage: "We couldn't confirm whose avatar that is, so nothing was rendered or charged. Please try again in a moment." }
+  if (bad) return unreadable
   const [assets, profiles, identities] = reads.map((r) => r.data ?? [])
-  if (assets.length + profiles.length + identities.length === 0) return { ok: true, evidence: "not a recorded tenant avatar (D-ID gallery presenter)" }
+  // WAVE 159 (Y8 — DG-02): THE FACE'S GRANT, read from the ledger at use time (an unapplied ledger = no grant rows yet).
+  const ledger = a.tenantId ? await readLikenessGrant(svc, { tenantId: a.tenantId, likenessId: actorId, use: a.use ?? "video_narration", context: a.context ?? {}, now: a.now }) : null
+  if (ledger && !ledger.ok) return ledger
+  if (assets.length + profiles.length + identities.length === 0) {
+    if (ledger?.ok && ledger.granted) return { ok: true, evidence: ledger.evidence }
+    return { ok: true, evidence: "not a recorded tenant avatar (D-ID gallery presenter)" }
+  }
   const tenants = new Set([...assets, ...profiles, ...identities].map((r) => r.brokerage_id))
   if (!a.tenantId || tenants.size !== 1 || !tenants.has(a.tenantId)) {
     return { ok: false, tenantMessage: "That avatar belongs to someone outside your account, so it can't be used. Choose your own avatar in Settings → Voice & Avatar." }
@@ -401,20 +457,77 @@ export async function resolveLikenessOwnership(
     return { ok: false, tenantMessage: "That avatar isn't active (it was removed or never finished). Choose a ready avatar in Settings → Voice & Avatar. Nothing was rendered or charged." }
   }
   const agentIds = [...new Set([...assets, ...profiles].map((r) => r.agent_id).filter(Boolean))]
-  if (a.speakerUserId && agentIds.length > 0 && identities.length === 0) {
-    const ag = (await svc.from("agents").select("id, user_id").in("id", agentIds)) as Read
-    if (ag.error) return { ok: false, tenantMessage: "We couldn't confirm whose avatar that is, so nothing was rendered or charged. Please try again in a moment." }
-    if (!(ag.data ?? []).some((r) => r.user_id === a.speakerUserId)) {
+  if (agentIds.length > 0 && identities.length === 0) {
+    const ag = (await svc.from("agents").select("id, user_id, is_active").in("id", agentIds)) as Read
+    if (ag.error) return unreadable
+    const owners = ag.data ?? []
+    // AN AGENT WHO LEFT TAKES THEIR FACE (DG-02 "revoke or leave disables all paths"): a twin whose every owning agent is
+    // deactivated is refused even with no grant row (a consent recorded before the ledger has none to withdraw).
+    if (owners.length > 0 && owners.every((r) => r.is_active === false)) {
+      return { ok: false, tenantMessage: "That avatar belongs to an agent who is no longer active here, so it can't be used. Nothing was rendered or charged." }
+    }
+    if (a.speakerUserId && !owners.some((r) => r.user_id === a.speakerUserId)) {
       return { ok: false, tenantMessage: "That avatar belongs to another agent. A video can only show its own agent — choose that agent's avatar." }
     }
   }
+  if (ledger?.ok && ledger.granted) return { ok: true, evidence: ledger.evidence }
+  // No grant row for this face. A named website needs one (DG-02); everywhere else the pre-ledger rule above stands.
+  if (a.context?.channel === "website_embed" || (a.context?.domain ?? "").trim()) {
+    return { ok: false, tenantMessage: ledger?.ok && ledger.ledger === "not_applied" ? LEDGER_OFF_SITE_REFUSAL : "This twin's face has no grant naming this website, so it can't appear here. Its owner names the website(s) in Settings → Twin Studio. Nothing was shown or charged." }
+  }
+  if (PRE_LEDGER_CONSENT_DECISION === "regrant_required" && identities.length === 0) {
+    return { ok: false, tenantMessage: "This twin's owner needs to grant where and how their face may be used (Settings → Twin Studio) before it is used again. Nothing was rendered or charged." }
+  }
   return { ok: true, evidence: identities.length ? "the tenant's AI identity avatar" : "the tenant's own ready avatar" }
+}
+
+/**
+ * The ledger's answer for one FACE (wave 159, Y8 — DG-02): its live grant in this tenant covers this use → `granted`; rows name
+ * it but none is live (withdrawn, ended, or staff evidence still awaiting the person) → refused; no rows / ledger not applied →
+ * `granted: false` (the caller's pre-ledger rules decide). A refused read fails closed.
+ */
+async function readLikenessGrant(
+  svc: SupabaseClient<any, any, any>,
+  a: { tenantId: string; likenessId: string; use: ClonedVoiceUse | readonly ClonedVoiceUse[]; context: TwinUseContext; now?: Date },
+): Promise<{ ok: true; granted: true; evidence: string; grant: { rowId: string; version: string; evidenceSha256: string | null } } | { ok: true; granted: false; ledger: "applied" | "not_applied" } | { ok: false; tenantMessage: string }> {
+  const { readTwinGrantTerms, grantRowIsLive } = await import("./voice-consent")
+  const g = await readTwinGrantTerms(svc, { brokerageId: a.tenantId, likenessId: a.likenessId })
+  // ONE phrase for "the consent ledger can't be read", whichever path reached it first (CLAUDE.md §6) — the face's grant lives in
+  // the same ledger as the voice's consent (agent_voice_consents), and it is the same person's.
+  if (g.ledger === "unreadable") return { ok: false, tenantMessage: "We couldn't confirm the voice owner's consent for this twin's face (its grant record couldn't be read), so nothing was rendered or charged. Please try again in a moment." }
+  if (g.ledger === "not_applied" || g.rows.length === 0) return { ok: true, granted: false, ledger: g.ledger }
+  const now = a.now ?? new Date()
+  const live = g.rows.filter((r) => grantRowIsLive(r, now))
+  if (live.length === 0) {
+    const awaiting = g.rows.some((r) => !r.revokedAt && !r.consentedByUserId)
+    return { ok: false, tenantMessage: awaiting
+      ? "Evidence for this twin's face was recorded by staff, but its owner hasn't confirmed the grant themselves yet — so it can't be used. They confirm it in Settings → Twin Studio. Nothing was rendered or charged."
+      : "The owner of this twin's face has withdrawn (or let end) their grant, so it can't be used. Nothing was rendered or charged." }
+  }
+  const uses = Array.isArray(a.use) ? a.use : [a.use as ClonedVoiceUse]
+  let lastGap = "This twin's face isn't granted for this use."
+  for (const r of live) {
+    if (!uses.every((u) => r.allowedUses.includes(u))) { lastGap = "The owner of this twin hasn't agreed to their face being used for this. They can add it in Settings → Twin Studio. Nothing was rendered or charged."; continue }
+    if (!r.terms) {
+      // A row with no terms is a pre-ledger consent that happens to list the face — never a website.
+      if (a.context.channel === "website_embed" || (a.context.domain ?? "").trim()) { lastGap = PRE_LEDGER_SITE_REFUSAL; continue }
+      return { ok: true, granted: true, evidence: `twin grant ${r.id} (recorded before the grant ledger)`, grant: { rowId: r.id, version: "pre-ledger", evidenceSha256: r.evidenceSha256 } }
+    }
+    const gap = twinGrantGap(r.terms, uses, a.context, r.voiceOwnerUserId ?? r.consentedByUserId)
+    if (gap) { lastGap = gap.tenantMessage; continue }
+    return { ok: true, granted: true, evidence: `twin grant ${r.id}`, grant: { rowId: r.id, version: r.terms.grantVersion, evidenceSha256: r.evidenceSha256 } }
+  }
+  return { ok: false, tenantMessage: lastGap }
 }
 
 // ─── The LIVE D-ID Agent's voice (wave 157 round 2) ──────────────────────────────────────────────────────────────────
 
 export type LiveAgentSpeechDecision =
-  | { ok: true; voiceId: string | null; speaksThroughOurKey: boolean }
+  | {
+      ok: true; voiceId: string | null; speaksThroughOurKey: boolean
+      /** Wave 159 (Y8): how the live agent must present itself — a stock voice discloses automation and never speaks AS the agent. */
+      presentation?: TwinPresentation
+    }
   | { ok: false; code: SpeechRefusalCode; tenantMessage: string }
 
 /**
@@ -426,9 +539,16 @@ export type LiveAgentSpeechDecision =
  */
 export async function decideLiveAgentSpeech(
   svc: SupabaseClient<any, any, any>,
-  a: { agentId: string | null; tenantId: string; voiceId?: string | null },
+  a: {
+    agentId: string | null; tenantId: string; voiceId?: string | null
+    /** Wave 159 (Y8, DG-02): where this live agent is speaking (a website widget names its domain). Omitted = in-app / portal. */
+    context?: TwinUseContext
+  },
 ): Promise<LiveAgentSpeechDecision> {
-  if (!a.agentId) return { ok: true, voiceId: a.voiceId ?? null, speaksThroughOurKey: liveAgentSpeaksThroughOurKey(a.voiceId) }
+  if (!a.agentId) {
+    // No agent behind it (the platform's own agent): a clone cannot be judged, so only a stock voice is presented — as an AI.
+    return { ok: true, voiceId: a.voiceId ?? null, speaksThroughOurKey: liveAgentSpeaksThroughOurKey(a.voiceId), presentation: stockPresentation() }
+  }
   const unreadable = (): LiveAgentSpeechDecision => ({ ok: false, code: "voice_ownership_unreadable", tenantMessage: "The live agent's voice couldn't be confirmed right now. Please try again in a moment." })
   const ag = (await svc.from("agents").select("id, user_id, voice_id").eq("id", a.agentId)) as Read
   if (ag.error) return unreadable()
@@ -445,16 +565,26 @@ export async function decideLiveAgentSpeech(
     }
   }
   const speaksThroughOurKey = liveAgentSpeaksThroughOurKey(voiceId)
-  if (!speaksThroughOurKey) return { ok: true, voiceId: voiceId ?? null, speaksThroughOurKey }
+  // A STOCK voice (a premade, or D-ID's default): no clone consent is needed for an eligible tenant — and it speaks as the
+  // agent's AI assistant, never as the agent (DG-02). A website widget still needs a named site.
+  if (!speaksThroughOurKey) {
+    if (a.context?.channel === "website_embed" && !normalizeGrantDomain(a.context.domain)) {
+      return { ok: false, code: "twin_grant_not_covering", tenantMessage: "A website widget names the website it is shown on; this one didn't, so the live agent did not start." }
+    }
+    return { ok: true, voiceId: voiceId ?? null, speaksThroughOurKey, presentation: stockPresentation() }
+  }
   const speakerUserId = agentRow?.user_id ?? null
   const owned = await resolveVoiceOwnership(svc, { voiceId, speakerUserId, tenantId: a.tenantId })
   const d = chooseSpeechRoute({
     voice: owned, tenantId: a.tenantId, speakerUserId,
     elevenLabsKeyConfigured: !!(process.env.ELEVENLABS_API_KEY ?? "").trim(), didConfigured: true,
-    use: "live_avatar_agent",
+    use: "live_avatar_agent", context: { scriptClass: "model_generated", phase: "call", ...(a.context ?? {}) },
   })
   if (!d.ok) return { ok: false, code: d.code, tenantMessage: d.tenantMessage }
-  return { ok: true, voiceId: voiceId ?? null, speaksThroughOurKey }
+  return {
+    ok: true, voiceId: voiceId ?? null, speaksThroughOurKey,
+    presentation: { discloseAutomation: true, mayPresentAsAgent: true, persona: "agents_digital_twin", voiceLabel: "the agent's own voice (an AI digital twin, used with their permission)", disclosure: TWIN_DISCLOSURE },
+  }
 }
 
 // ─── THE CLONED-VOICE GATE at the provider boundary (wave 158, lane 158G) ────────────────────────────────────────────
@@ -465,7 +595,11 @@ export const NEUTRAL_STOCK_VOICE_ID = "21m00Tcm4TlvDq8ikWAM"
 export const NEUTRAL_STOCK_VOICE_LABEL = "a standard AI voice (not the agent's own voice)"
 
 export type ClonedVoiceGateDecision =
-  | { allowed: true; voiceId: string | null; kind: "none" | "stock" | "clone" }
+  | {
+      allowed: true; voiceId: string | null; kind: "none" | "stock" | "clone"
+      /** Wave 159 (Y8): the ledger row that let a clone speak — its id, grant version and evidence fingerprint (null = none). */
+      grant?: { rowId: string; version: string; evidenceSha256: string | null } | null
+    }
   | { allowed: false; code: SpeechRefusalCode; tenantMessage: string; neutralVoiceId: string; neutralVoiceLabel: string }
 
 /**
@@ -481,7 +615,7 @@ export type ClonedVoiceGateDecision =
  */
 export async function gateClonedVoice(
   svc: SupabaseClient<any, any, any>,
-  a: { voiceId: string | null | undefined; tenantId: string | null; speakerUserId?: string | null; use: VoiceUseRequest; direct?: boolean; now?: Date },
+  a: { voiceId: string | null | undefined; tenantId: string | null; speakerUserId?: string | null; use: VoiceUseRequest; direct?: boolean; now?: Date; context?: TwinUseContext },
 ): Promise<ClonedVoiceGateDecision> {
   const voiceId = (a.voiceId ?? "").trim()
   const refuse = (code: SpeechRefusalCode, tenantMessage: string): ClonedVoiceGateDecision =>
@@ -495,7 +629,142 @@ export async function gateClonedVoice(
     if (a.direct) return refuse("voice_unrecorded_for_direct_synthesis", "That voice isn't one of the standard voices or a cloned voice recorded in your account, so it wasn't used.")
     return { allowed: true, voiceId, kind: "stock" }
   }
-  const ineligible = decideCloneEligibility(owned, { tenantId: a.tenantId, speakerUserId: a.speakerUserId ?? null, use: a.use, now: a.now })
+  const ineligible = decideCloneEligibility(owned, { tenantId: a.tenantId, speakerUserId: a.speakerUserId ?? null, use: a.use, now: a.now, context: a.context })
   if (ineligible) return refuse(ineligible.code, ineligible.tenantMessage)
-  return { allowed: true, voiceId, kind: "clone" }
+  const g = owned.consentFacts?.grant ?? null
+  return { allowed: true, voiceId, kind: "clone", grant: g ? { rowId: g.rowId, version: g.terms?.grantVersion ?? "pre-ledger", evidenceSha256: g.evidenceSha256 } : null }
+}
+
+// ─── THE TWIN GRANT CHECK — THE ONE INTERFACE EVERY RENDER, CALL AND PLAYBACK DOOR ASKS (wave 159, round Y, lane Y8 — DG-02) ─
+
+/** How the output must present itself. Every twin or stock voice DISCLOSES that it is automated; only a clone or face its
+ *  owner granted for this exact reach may speak AS the agent. A stock voice never does (it is "<agent>'s AI assistant"). */
+export interface TwinPresentation {
+  discloseAutomation: true
+  mayPresentAsAgent: boolean
+  persona: "agents_ai_assistant" | "agents_digital_twin"
+  /** What the voice is called wherever it is named (never the agent's own voice for a stock voice). */
+  voiceLabel: string
+  /** The sentence the output opens with (phone / live) or shows beside the player (widget, page). */
+  disclosure: string
+}
+
+export const STOCK_VOICE_DISCLOSURE = "You're speaking with an AI assistant, not a person."
+export const TWIN_DISCLOSURE = "You're hearing an AI digital twin, made and used with this person's permission."
+
+/** PURE. The presentation of a stock (licensed catalogue) voice: discloses automation, never the agent. */
+export function stockPresentation(): TwinPresentation {
+  return { discloseAutomation: true, mayPresentAsAgent: false, persona: "agents_ai_assistant", voiceLabel: NEUTRAL_STOCK_VOICE_LABEL, disclosure: STOCK_VOICE_DISCLOSURE }
+}
+
+export interface TwinGrantRequest extends TwinUseContext {
+  /** The tenant the output is FOR — the session's, or the job / embed row's. Never a request body. */
+  tenantId: string | null
+  /** users.id of the agent the output speaks or appears AS (agents.id and users.id are disjoint — CLAUDE.md §3). */
+  speakerUserId?: string | null
+  /** The voice asked for: a clone, a licensed stock voice, or none (the speaker's own clone is never substituted by omission). */
+  voiceId?: string | null
+  /** The face asked for: a D-ID avatar id (a public presenter, the tenant's avatar, or an agent's twin). */
+  likenessId?: string | null
+  /** WHAT FOR — the grant's purposes (contract.ts CLONED_VOICE_USES; DG02_PURPOSES groups them). A list = every one must be granted. */
+  use: ClonedVoiceUse | readonly ClonedVoiceUse[]
+  /** The caller will speak the voice through OUR ElevenLabs key (an unrecorded id is then refused). */
+  direct?: boolean
+  now?: Date
+}
+
+export type TwinGrantDecision =
+  | {
+      allowed: true
+      voice: { kind: "none" | "stock" | "clone"; voiceId: string | null }
+      likeness: { likenessId: string | null; evidence: string }
+      /** The ledger row(s) that permitted the clone / face (null for stock and pre-ledger consents with no row). */
+      grant: { rowId: string; version: string; evidenceSha256: string | null } | null
+      presentation: TwinPresentation
+      phase: TwinUsePhase | null
+    }
+  | {
+      allowed: false
+      code: SpeechRefusalCode
+      tenantMessage: string
+      /** The permitted fallback: a licensed stock voice, spoken AS an AI assistant (stockPresentation) — or hold. */
+      neutralVoiceId: string
+      neutralVoiceLabel: string
+      presentation: TwinPresentation
+      phase: TwinUsePhase | null
+    }
+
+/**
+ * THE GRANT CHECK (DG-02). Every door that renders, calls with, or plays back a twin's voice or face asks this AT USE TIME —
+ * never "it was allowed when it was queued". Composes the survivors, never a second gate: the voice through gateClonedVoice
+ * (ownership → licence → the person's own live consent → uses → provider attestation → the grant's reach), the face through
+ * resolveLikenessOwnership (tenant → ready → agent still active → its grant's reach). A licensed stock voice needs no clone
+ * consent — only a resolved tenant — and is presented as an AI assistant, never as the agent. A refusal names the permitted
+ * neutral stock voice; the caller speaks THAT (labelled) or holds — never the refused clone, never the refused face.
+ * @proofSeam scripts/wave159-y8-guard.ts drives checkTwinGrant through its callers (gatedPhoneVoiceAttrs, renderVoiceDrop, decideLiveAgentSpeech) and directly for the widget / playback shapes Y7A and Y1B call.
+ */
+export async function checkTwinGrant(svc: SupabaseClient<any, any, any>, req: TwinGrantRequest): Promise<TwinGrantDecision> {
+  const phase = req.phase ?? null
+  const refuse = (code: SpeechRefusalCode, tenantMessage: string): TwinGrantDecision =>
+    ({ allowed: false, code, tenantMessage, neutralVoiceId: NEUTRAL_STOCK_VOICE_ID, neutralVoiceLabel: NEUTRAL_STOCK_VOICE_LABEL, presentation: stockPresentation(), phase })
+  // ELIGIBLE TENANT: the stock catalogue is licensed to the PLATFORM for its tenants — an output with no resolved tenant is
+  // nobody's, and is refused (fail closed), stock voice included.
+  if (!req.tenantId) return refuse("twin_tenant_unresolved", "We couldn't tell which account this is for, so nothing was rendered, played or charged.")
+  if (req.channel === "website_embed" && !normalizeGrantDomain(req.domain)) {
+    return refuse("twin_grant_not_covering", "A website widget names the website it is shown on; this one didn't, so nothing was shown or charged.")
+  }
+  const context: TwinUseContext = { channel: req.channel ?? null, domain: req.domain ?? null, recipientClass: req.recipientClass ?? null, scriptClass: req.scriptClass ?? null, phase }
+  const voice = await gateClonedVoice(svc, { voiceId: req.voiceId, tenantId: req.tenantId, speakerUserId: req.speakerUserId ?? null, use: req.use, direct: req.direct, now: req.now, context })
+  if (!voice.allowed) return { ...refuse(voice.code, voice.tenantMessage) }
+  let likeness: { likenessId: string | null; evidence: string } = { likenessId: null, evidence: "no face" }
+  let faceGranted = false
+  if ((req.likenessId ?? "").trim()) {
+    const face = await resolveLikenessOwnership(svc, { actorId: String(req.likenessId), tenantId: req.tenantId, speakerUserId: req.speakerUserId ?? null, use: req.use, context, now: req.now })
+    if (!face.ok) return refuse("likeness_not_allowed", face.tenantMessage)
+    likeness = { likenessId: String(req.likenessId).trim(), evidence: face.evidence }
+    faceGranted = /^twin grant /.test(face.evidence) || face.evidence === "the tenant's own ready avatar"
+  }
+  const isClone = voice.kind === "clone"
+  const presentation: TwinPresentation = isClone
+    ? { discloseAutomation: true, mayPresentAsAgent: likeness.likenessId === null || faceGranted, persona: "agents_digital_twin", voiceLabel: "the agent's own voice (an AI digital twin, used with their permission)", disclosure: TWIN_DISCLOSURE }
+    : stockPresentation()
+  return { allowed: true, voice: { kind: voice.kind, voiceId: voice.voiceId }, likeness, grant: voice.grant ?? null, presentation, phase }
+}
+
+// ─── A STOCK VOICE NEVER SPOOFS THE AGENT (wave 159, Y8 — DG-02) ─────────────────────────────────────────────────────────
+
+/**
+ * PURE. Does this line present a stock-voiced assistant AS the agent — a first-person claim to be the named agent, or a denial
+ * of being an AI? The detector the live / phone / widget prompts are held to; a positive control lives in the guard.
+ * "You are the agent's AI assistant" (a possessive) is NOT a claim to be the agent — the honesty lines themselves say it.
+ */
+export function presentsAsAgent(text: string, agentName: string | null | undefined): boolean {
+  const t = ` ${String(text ?? "").toLowerCase().replace(/[’']/g, "'")} `
+  const denies = /\b(i'?m|i am) (not|never) (an? )?(ai|bot|robot|automated|virtual)\b|\bnever (say|admit|reveal|mention) (that )?you('| a)re an? (ai|bot)\b|\bnever refer to yourself as an? ai\b|\byou are (speaking )?as the agent\b(?!')|\byou are the agent\b(?!')|\byou are not an ai\b/.test(t)
+  const name = String(agentName ?? "").trim().toLowerCase()
+  const first = name.split(/\s+/)[0] ?? ""
+  const claims = !!name && [name, first].filter((n) => n.length >= 2).some((n) =>
+    new RegExp(`\\b(i'?m|i am|this is|my name is|it'?s)\\s+${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b(?!'s)(?!\\s*'s)`).test(t))
+  return denies || claims
+}
+
+/** The honest lines a stock-voiced assistant is given in place of any "you ARE the agent / never say you are an AI" rule. */
+export function stockVoiceHonestyLines(agentName: string | null | undefined): string {
+  const who = String(agentName ?? "").trim() || "the agent"
+  return [
+    `You are ${who}'s AI assistant, speaking in a standard AI voice — not ${who}'s own voice.`,
+    `If asked, say plainly that you are an AI assistant working for ${who}. Never claim to be ${who}, and never deny being an AI.`,
+    `Open the conversation by saying you are ${who}'s AI assistant.`,
+  ].join("\n")
+}
+
+/**
+ * PURE. A live / chat / phone system prompt made honest for a STOCK voice: every line that tells the model to deny being an AI or
+ * to BE the agent is removed (the platform agent's precedent, app/api/did/custom-llm PLATFORM_SPOKEN_DELIVERY, drops rule 3), and
+ * the honesty lines are added. A granted clone's prompt is returned unchanged (its disclosure is the owner-held decision).
+ */
+export function honestPromptForVoice(prompt: string, a: { mayPresentAsAgent: boolean; agentName?: string | null }): string {
+  if (a.mayPresentAsAgent) return prompt
+  const kept = prompt.split("\n").filter((line) => !presentsAsAgent(line, null))
+  return `${kept.join("\n")}\n\n${stockVoiceHonestyLines(a.agentName)}`
 }

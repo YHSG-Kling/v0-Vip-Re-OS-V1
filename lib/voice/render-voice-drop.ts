@@ -52,6 +52,9 @@ export interface RenderVoiceDropInput {
   /** Wave 158 (158G): what the drop is FOR, for the cloned-voice gate. Default `ai_isa_phone` (the AMD voicemail on an AI-ISA
    *  call — this primitive's reason to exist); the ringless-drop rail passes the same. */
   voiceUse?: import("@/lib/did/contract").ClonedVoiceUse
+  /** Wave 159 (Y8, DG-02): who wrote the words. Default `approved_template` (a drop is a fixed script with names filled in);
+   *  a caller whose model wrote the drop says `model_generated`, and the grant must allow that. */
+  scriptClass?: import("@/lib/did/contract").TwinScriptClass
 }
 
 export type RenderVoiceDropResult =
@@ -75,9 +78,28 @@ export async function renderVoiceDrop(input: RenderVoiceDropInput): Promise<Rend
   const paced = withNaturalPauses(script, modelId)
 
   const { synthesizeSpeech, FALLBACK_VOICE_ID } = await import("@/lib/voice/elevenlabs-tts")
+  // Wave 159 (Y8, DG-02): THE GRANT LEDGER, asked at RENDER time. A voicemail drop goes out on an outbound call, to leads, in
+  // words a template wrote: a clone whose grant does not cover that is NOT rendered — the neutral stock voice speaks instead,
+  // labelled, and the drop is never passed off as the agent's own voice. A check that cannot run degrades the same way.
+  let voiceId = (input.voiceId ?? "").trim() || null
+  let ledgerLabel: string | undefined
+  if (voiceId) {
+    try {
+      const { checkTwinGrant } = await import("@/lib/did/speech-route")
+      const { createServiceClient } = await import("@/lib/supabase/service")
+      const d = await checkTwinGrant(createServiceClient() as never, {
+        voiceId, tenantId: input.brokerageId, use: input.voiceUse ?? "ai_isa_phone", direct: true,
+        phase: "render", channel: "phone_outbound", scriptClass: input.scriptClass ?? "approved_template",
+      })
+      if (!d.allowed) { voiceId = d.neutralVoiceId; ledgerLabel = d.neutralVoiceLabel }
+    } catch {
+      voiceId = null
+      ledgerLabel = "a standard AI voice (not the agent's own voice)"
+    }
+  }
   const result = await synthesizeSpeech({
     text: paced,
-    voiceId: (input.voiceId ?? "").trim() || FALLBACK_VOICE_ID,
+    voiceId: voiceId || FALLBACK_VOICE_ID,
     modelId,
     brokerageId: input.brokerageId,
     // Wave 158 (158G): the clone speaks only under its owner's live consent for the phone; otherwise the neutral stock voice
@@ -85,7 +107,7 @@ export async function renderVoiceDrop(input: RenderVoiceDropInput): Promise<Rend
     voiceUse: input.voiceUse ?? "ai_isa_phone",
     onCloneRefused: "neutral",
   })
-  const neutralVoiceLabel = result.voiceGate && result.voiceGate.decision === "neutral_substituted" ? result.voiceGate.label : undefined
+  const neutralVoiceLabel = ledgerLabel ?? (result.voiceGate && result.voiceGate.decision === "neutral_substituted" ? result.voiceGate.label : undefined)
   if (!result.success || !result.audioBuffer) {
     return { ok: false, error: result.error ?? `renderVoiceDrop synthesis failed (${result.errorCode ?? "unknown"})` }
   }

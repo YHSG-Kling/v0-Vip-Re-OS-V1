@@ -367,7 +367,9 @@ check("NEGATIVE CONTROL …and does NOT fire on a migration merely being mention
 // (ended_at / ended_by on transaction_assignments; the code fails closed without it). 44 + 1 = 45, every file named.
 // 45 → 46 (round Y follow-up, lane Y12, R-8 / OI-08): m1414-signed-in-and-anonymous-seats-can-no-longer-truncate-a-table.sql
 // (anon and authenticated lose TRUNCATE on public tables; Step 7 of the owner sheet). 45 + 1 = 46, every file named.
-const NOT_APPLIED_BASELINE = 46 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
+// 46 → 48 (round Y, lane Y8, addendum DG-02): m1406-a-twin-is-used-only-within-the-grant-its-owner-gave.sql and
+// m1407-a-twin-grant-is-never-rewritten-and-its-evidence-is-not-read-tenant-wide.sql. 46 + 2 = 48, every file named.
+const NOT_APPLIED_BASELINE = 48 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
 // 1 → 2 (wave 141, lane 141B — immediate operations): m779-user-invitations-failed-dispatch-status.sql,
 // WRITTEN NOT APPLIED — user_invitations.status admits 'failed' (an invite whose email could not be dispatched
 // in the creating request is shown to the admin as FAILED with a Resend, owner ruling 2026-10-14). Deliberate

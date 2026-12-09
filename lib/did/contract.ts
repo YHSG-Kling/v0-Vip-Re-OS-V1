@@ -527,3 +527,220 @@ export function providerRequirementFor(provider: string | null | undefined, prod
 export function providerStatementFor(req: VoiceCloneProviderRequirement, language?: string | null): string | null {
   return req.statements[(language ?? "english").trim().toLowerCase()] ?? null
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// WAVE 159 (round Y, lane Y8 — DG-02) — THE DIGITAL-TWIN GRANT: WHERE, TO WHOM AND WITH WHAT WORDS A TWIN MAY SPEAK OR APPEAR
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// ONE VOCABULARY (CLAUDE.md §6). The addendum's four PURPOSES are not a second spelling of what a voice may be used for — they
+// are CLONED_VOICE_USES (above), grouped. What DG-02 adds is the REACH of a use: the CHANNEL it goes out on, the WEBSITE it is
+// embedded in, the RECIPIENTS who hear it, and WHO WROTE the words. A grant (agent_voice_consents, the survivor ledger; m1406
+// adds the columns) names all four, and the gate (lib/did/speech-route.ts decideCloneEligibility / checkTwinGrant) refuses any
+// use outside them — at render, at call and at playback.
+
+/** Where the twin's output goes out. `website_embed` is the only channel that also needs a named website (a domain). */
+export const TWIN_CHANNELS = [
+  "in_app", "client_portal", "email", "text_message", "phone_inbound", "phone_outbound", "website_embed", "social_post", "print_qr_page",
+] as const
+export type TwinChannel = (typeof TWIN_CHANNELS)[number]
+export const TWIN_CHANNEL_LABELS: Record<TwinChannel, string> = {
+  in_app: "Inside this app",
+  client_portal: "Your clients' portal",
+  email: "Email",
+  text_message: "Text messages",
+  phone_inbound: "Phone calls people make to you (customer service)",
+  phone_outbound: "Phone calls placed to people (outbound calls and voicemail drops)",
+  website_embed: "A chat or video widget on a website you name",
+  social_post: "Social media posts",
+  print_qr_page: "A page opened from a printed QR code",
+}
+
+/** Who hears or sees it — ORDERED narrowest first. A grant of a wider class covers every narrower one. */
+export const TWIN_RECIPIENT_CLASSES = ["self", "own_team", "known_contacts", "leads", "public"] as const
+export type TwinRecipientClass = (typeof TWIN_RECIPIENT_CLASSES)[number]
+export const TWIN_RECIPIENT_CLASS_LABELS: Record<TwinRecipientClass, string> = {
+  self: "Only me",
+  own_team: "My own team and brokerage staff",
+  known_contacts: "My existing clients and contacts",
+  leads: "New leads who have not worked with me yet",
+  public: "Anyone (public posts and websites)",
+}
+
+/** Who wrote the words — ORDERED most-reviewed first. Allowing words a model writes covers a template and a reviewed script. */
+export const TWIN_SCRIPT_CLASSES = ["reviewed_by_person", "approved_template", "model_generated"] as const
+export type TwinScriptClass = (typeof TWIN_SCRIPT_CLASSES)[number]
+export const TWIN_SCRIPT_CLASS_LABELS: Record<TwinScriptClass, string> = {
+  reviewed_by_person: "Only words a person has read and approved",
+  approved_template: "Approved templates (fixed wording with names and details filled in)",
+  model_generated: "Words the AI writes on its own, live (chat, calls)",
+}
+
+/** Where the ledger is asked. Every one of the three asks at USE time — never "it was allowed when it was queued". */
+export const TWIN_USE_PHASES = ["render", "call", "playback"] as const
+export type TwinUsePhase = (typeof TWIN_USE_PHASES)[number]
+
+/**
+ * THE WIDEST REACH a use may have when its caller does not say where it is going. An unlabelled caller is judged as if its output
+ * reaches all of it, so a narrower grant can never be stretched by omission (the same rule as VoiceUseRequest's list form).
+ * `website_embed` is never assumed: it needs a named site, so only a caller that states the channel AND the domain can reach it.
+ */
+export const USE_REACH: Record<ClonedVoiceUse, { channels: readonly TwinChannel[]; recipientClass: TwinRecipientClass; scriptClass: TwinScriptClass }> = {
+  video_narration: { channels: ["in_app", "client_portal", "email", "text_message", "social_post"], recipientClass: "public", scriptClass: "model_generated" },
+  presentation_clips: { channels: ["in_app", "client_portal", "email", "text_message"], recipientClass: "leads", scriptClass: "model_generated" },
+  marketing_reels: { channels: ["social_post", "email", "text_message", "in_app"], recipientClass: "public", scriptClass: "model_generated" },
+  standalone_tts: { channels: ["in_app", "client_portal", "email", "text_message", "print_qr_page"], recipientClass: "public", scriptClass: "model_generated" },
+  ai_isa_phone: { channels: ["phone_inbound", "phone_outbound"], recipientClass: "leads", scriptClass: "model_generated" },
+  live_avatar_agent: { channels: ["in_app", "client_portal"], recipientClass: "leads", scriptClass: "model_generated" },
+}
+
+/**
+ * The addendum's four PURPOSES (DG-02), as the uses and channels they are made of — the crosswalk the grant form groups its
+ * choices by. Not a second vocabulary: a grant stores uses (CLONED_VOICE_USES) and channels (TWIN_CHANNELS), never these keys.
+ */
+export const DG02_PURPOSES: Record<"personal_clip" | "presentation_narration" | "customer_service" | "outbound_calls", { label: string; uses: readonly ClonedVoiceUse[]; channels: readonly TwinChannel[] }> = {
+  personal_clip: { label: "Personal video clips and spoken messages", uses: ["video_narration", "marketing_reels", "standalone_tts"], channels: ["in_app", "email", "text_message", "social_post", "print_qr_page"] },
+  presentation_narration: { label: "Narrating listing presentations", uses: ["presentation_clips"], channels: ["in_app", "client_portal", "email", "text_message"] },
+  customer_service: { label: "Answering questions (live video agent, chat widget, inbound calls)", uses: ["live_avatar_agent", "ai_isa_phone"], channels: ["in_app", "client_portal", "phone_inbound", "website_embed"] },
+  outbound_calls: { label: "Outbound calls and voicemail drops", uses: ["ai_isa_phone"], channels: ["phone_outbound"] },
+}
+
+/**
+ * The grant's wording VERSION. Counsel's text, not ours — the same rule as VOICE_CONSENT_WORDING: pending until approved, and a
+ * grant recorded under any other version is not honoured (the person grants again). `deviceNotice` is shown beside the button,
+ * because the grant records the network address and device it was given from (the evidence the ledger keeps).
+ */
+export const TWIN_GRANT_WORDING = {
+  version: "twin-grant-2026-12-09.pending",
+  approval: "PENDING OWNER / COUNSEL APPROVAL" as "PENDING OWNER / COUNSEL APPROVAL" | "APPROVED",
+  attestation: "This is my own voice and likeness. I allow my digital twin to speak or appear for me only on the channels, websites, audiences and kinds of script I have ticked, until the end date I set or until I withdraw it.",
+  deviceNotice: "When you confirm, we keep a record of this grant: the time, your account, the network address and the device you confirmed from, and a fingerprint of exactly what you agreed to.",
+}
+export type TwinGrantWording = typeof TWIN_GRANT_WORDING
+/** Every grant version the gate honours. A row under any other version is refused (a re-grant). */
+export const TWIN_GRANT_VERSIONS: readonly string[] = [TWIN_GRANT_WORDING.version]
+
+/**
+ * THE OWNER'S SWITCH for consents recorded BEFORE the grant ledger (every row with no `twin_grant`). "honoured_within_wording":
+ * such a row speaks exactly as it did before DG-02 — for its uses, on the channels those uses reach — but NEVER on a named
+ * website (website_embed needs a grant that names the site). "regrant_required": no pre-ledger row speaks; every owner grants
+ * again under TWIN_GRANT_WORDING. A code change the owner signs.
+ */
+export const PRE_LEDGER_CONSENT_DECISION = "honoured_within_wording" as "honoured_within_wording" | "regrant_required"
+
+/** How a grant was captured. Staff may RECORD evidence (`staff_recorded_evidence`); only the person's own action grants. */
+export const TWIN_GRANT_RECORDING_METHODS = ["grantor_in_app_click", "grantor_enrollment", "staff_recorded_evidence"] as const
+export type TwinGrantRecordingMethod = (typeof TWIN_GRANT_RECORDING_METHODS)[number]
+
+/** The terms one grant row carries (m1406 `twin_grant`). Everything here is part of the evidence fingerprint. */
+export interface TwinGrantTerms {
+  grantVersion: string
+  channels: TwinChannel[]
+  /** Exact website hosts (normalizeGrantDomain) — required for `website_embed`. */
+  domains: string[]
+  recipientClasses: TwinRecipientClass[]
+  scriptClasses: TwinScriptClass[]
+  /** How the grantor's identity was established at the moment of the grant. */
+  identity: { method: "authenticated_session"; userId: string }
+  recordingMethod: TwinGrantRecordingMethod
+  /** users.id of the person who pressed the button (the grantor, or the staff member who recorded evidence). */
+  recordedByUserId: string
+  /** The network address and device the grant came from, recorded under TWIN_GRANT_WORDING.deviceNotice. */
+  device: { ip: string | null; userAgent: string | null; noticeVersion: string }
+  /** Staff-recorded evidence only: what was witnessed (a signed release, an in-person recording) — never a consent. */
+  evidenceNote?: string | null
+}
+
+/** PURE. A website host as the grant stores it: lower case, no scheme / path / port / leading "www." — or null if not a host. */
+export function normalizeGrantDomain(input: string | null | undefined): string | null {
+  let s = String(input ?? "").trim().toLowerCase()
+  if (!s) return null
+  s = s.replace(/^[a-z][a-z0-9+.-]*:\/\//, "").split(/[/?#]/)[0].replace(/:\d+$/, "").replace(/\.$/, "").replace(/^www\./, "")
+  if (!/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(s)) return null
+  return s
+}
+
+/** PURE. The terms as stored, filtered to the vocabulary (anything else is dropped, so it can only NARROW a grant). */
+export function twinGrantTermsOf(raw: unknown): TwinGrantTerms | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
+  const r = raw as Record<string, any>
+  const pick = <T extends string>(xs: unknown, vocab: readonly T[]): T[] => (Array.isArray(xs) ? xs.filter((x): x is T => (vocab as readonly string[]).includes(String(x))) : [])
+  const identity = r.identity && typeof r.identity === "object" && typeof r.identity.userId === "string" ? { method: "authenticated_session" as const, userId: r.identity.userId as string } : null
+  if (!identity || typeof r.grantVersion !== "string" || typeof r.recordedByUserId !== "string") return null
+  return {
+    grantVersion: r.grantVersion,
+    channels: pick(r.channels, TWIN_CHANNELS),
+    domains: (Array.isArray(r.domains) ? r.domains : []).map((d: unknown) => normalizeGrantDomain(String(d))).filter((d: string | null): d is string => !!d),
+    recipientClasses: pick(r.recipientClasses, TWIN_RECIPIENT_CLASSES),
+    scriptClasses: pick(r.scriptClasses, TWIN_SCRIPT_CLASSES),
+    identity,
+    // An unknown method reads as staff evidence — the reading that can never grant (fail closed).
+    recordingMethod: (TWIN_GRANT_RECORDING_METHODS as readonly string[]).includes(r.recordingMethod) ? r.recordingMethod : "staff_recorded_evidence",
+    recordedByUserId: r.recordedByUserId,
+    device: { ip: typeof r.device?.ip === "string" ? r.device.ip : null, userAgent: typeof r.device?.userAgent === "string" ? r.device.userAgent : null, noticeVersion: String(r.device?.noticeVersion ?? "") },
+    evidenceNote: typeof r.evidenceNote === "string" ? r.evidenceNote : null,
+  }
+}
+
+/** What a use is being asked for: the dimensions DG-02 judges. Omitted = the widest reach of the use (USE_REACH). */
+export interface TwinUseContext {
+  channel?: TwinChannel | null
+  domain?: string | null
+  recipientClass?: TwinRecipientClass | null
+  scriptClass?: TwinScriptClass | null
+  phase?: TwinUsePhase | null
+}
+
+export type TwinGrantGap = "grant_version" | "channel" | "domain" | "recipient_class" | "script_class" | "grantor"
+
+const rankIn = <T extends string>(vocab: readonly T[], x: T) => vocab.indexOf(x)
+
+/**
+ * PURE. Does this grant cover this use, here, for these people, with these words? Every dimension the caller states is checked;
+ * every one it leaves out is checked at the widest reach of the use. null = covered. `grantorUserId` is the person whose voice /
+ * face it is: a grant counts only when that person's own session gave it (staff-recorded evidence never does).
+ * @proofSeam scripts/wave159-y8-guard.ts calls twinGrantGap directly on fixture terms; production caller: lib/did/speech-route.ts decideCloneEligibility, checkTwinGrant.
+ */
+export function twinGrantGap(
+  terms: TwinGrantTerms, uses: readonly ClonedVoiceUse[], ctx: TwinUseContext, grantorUserId: string | null,
+): { gap: TwinGrantGap; tenantMessage: string } | null {
+  if (!TWIN_GRANT_VERSIONS.includes(terms.grantVersion)) {
+    return { gap: "grant_version", tenantMessage: "This twin grant was recorded under wording that has since changed, so it can't be used. The owner grants it again in Settings → Twin Studio. Nothing was rendered, sent or charged." }
+  }
+  if (!grantorUserId || terms.identity.userId !== grantorUserId || terms.recordedByUserId !== grantorUserId || terms.recordingMethod === "staff_recorded_evidence") {
+    return { gap: "grantor", tenantMessage: "This twin grant was not given by the person whose voice or face it is (staff recorded evidence, which is not consent). The owner confirms it themselves in Settings → Twin Studio. Nothing was rendered, sent or charged." }
+  }
+  const channels = ctx.channel ? [ctx.channel] : [...new Set(uses.flatMap((u) => USE_REACH[u].channels))]
+  const missing = channels.filter((c) => !terms.channels.includes(c))
+  if (missing.length) {
+    return { gap: "channel", tenantMessage: `The owner of this twin hasn't allowed it on: ${missing.map((c) => TWIN_CHANNEL_LABELS[c].toLowerCase()).join("; ")}. They can add it in Settings → Twin Studio; until then a standard AI voice is used, labelled as such, or nothing is sent. Nothing was charged.` }
+  }
+  if (channels.includes("website_embed")) {
+    const host = normalizeGrantDomain(ctx.domain)
+    if (!host || !terms.domains.includes(host)) {
+      return { gap: "domain", tenantMessage: `The owner of this twin hasn't allowed it on ${host ? `the website ${host}` : "a website it can't identify"}. A twin appears only on the websites its owner named in Settings → Twin Studio. Nothing was shown or charged.` }
+    }
+  }
+  const widest = <T extends string>(vocab: readonly T[], xs: T[], fallback: T): T => xs.sort((a, b) => rankIn(vocab, b) - rankIn(vocab, a))[0] ?? fallback
+  const wantRecipients = ctx.recipientClass ?? widest(TWIN_RECIPIENT_CLASSES, uses.map((u) => USE_REACH[u].recipientClass), "public")
+  if (!terms.recipientClasses.some((g) => rankIn(TWIN_RECIPIENT_CLASSES, g) >= rankIn(TWIN_RECIPIENT_CLASSES, wantRecipients))) {
+    return { gap: "recipient_class", tenantMessage: `The owner of this twin hasn't allowed it to reach ${TWIN_RECIPIENT_CLASS_LABELS[wantRecipients].toLowerCase()}. They can widen it in Settings → Twin Studio. Nothing was rendered, sent or charged.` }
+  }
+  const wantScript = ctx.scriptClass ?? widest(TWIN_SCRIPT_CLASSES, uses.map((u) => USE_REACH[u].scriptClass), "model_generated")
+  if (!terms.scriptClasses.some((g) => rankIn(TWIN_SCRIPT_CLASSES, g) >= rankIn(TWIN_SCRIPT_CLASSES, wantScript))) {
+    return { gap: "script_class", tenantMessage: `The owner of this twin hasn't allowed it to say ${TWIN_SCRIPT_CLASS_LABELS[wantScript].toLowerCase()}. They can widen it in Settings → Twin Studio. Nothing was rendered, sent or charged.` }
+  }
+  return null
+}
+
+/**
+ * PURE. The canonical text the evidence fingerprint (`evidence_sha256`, m1406) is taken over: who, whose, what, where, until
+ * when, under which wording — keys sorted, arrays sorted, so the same grant always hashes the same and any change does not.
+ */
+export function twinGrantEvidenceText(a: {
+  brokerageId: string; agentId: string | null; voiceId: string | null; likenessIds: readonly string[]; grantorUserId: string
+  uses: readonly ClonedVoiceUse[]; expiresAt: string | null; consentVersion: string; terms: TwinGrantTerms; recordedAt: string
+}): string {
+  const sortDeep = (v: unknown): unknown => Array.isArray(v) ? v.map(sortDeep).sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)))
+    : v && typeof v === "object" ? Object.fromEntries(Object.keys(v as object).sort().map((k) => [k, sortDeep((v as Record<string, unknown>)[k])])) : v ?? null
+  return JSON.stringify(sortDeep({ ...a, likenessIds: [...a.likenessIds], uses: [...a.uses] }))
+}

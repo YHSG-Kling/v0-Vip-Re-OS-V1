@@ -10,12 +10,15 @@ import {
 } from "@/app/components/ui/dialog"
 import { toast } from "sonner"
 import { approveTwin, rejectTwin, type Twin } from "@/app/actions/twin-studio"
+import { TwinEvidenceForm, type TwinGrantVocabulary } from "./twin-grant-panel"
 
 interface Props {
   twins: Twin[]
+  /** Wave 159 (Y8, DG-02): the twin grant vocabulary, for the staff evidence form. */
+  grantVocabulary?: TwinGrantVocabulary
 }
 
-export function ApprovalQueue({ twins }: Props) {
+export function ApprovalQueue({ twins, grantVocabulary }: Props) {
   if (twins.length === 0) {
     return (
       <div className="rounded-lg border border-dashed py-12 px-6 text-center bg-muted/20">
@@ -31,13 +34,13 @@ export function ApprovalQueue({ twins }: Props) {
   return (
     <div className="space-y-3">
       {twins.map((twin) => (
-        <ApprovalRow key={twin.id} twin={twin} />
+        <ApprovalRow key={twin.id} twin={twin} grantVocabulary={grantVocabulary} />
       ))}
     </div>
   )
 }
 
-function ApprovalRow({ twin }: { twin: Twin }) {
+function ApprovalRow({ twin, grantVocabulary }: { twin: Twin; grantVocabulary?: TwinGrantVocabulary }) {
   const [pending, startTransition] = useTransition()
   const [rejectOpen, setRejectOpen] = useState(false)
   const [reason, setReason] = useState("")
@@ -110,6 +113,8 @@ function ApprovalRow({ twin }: { twin: Twin }) {
         >
           <XCircle className="h-4 w-4" /> Reject
         </Button>
+        {/* Wave 159 (Y8, DG-02): staff RECORD evidence for the agent's twin — never consent; the agent confirms it themselves. */}
+        {grantVocabulary && <TwinEvidenceForm twin={twin} vocabulary={grantVocabulary} />}
       </div>
 
       <Dialog open={rejectOpen} onOpenChange={setRejectOpen}>

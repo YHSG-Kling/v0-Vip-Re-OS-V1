@@ -21,15 +21,18 @@ import { toast } from "sonner"
 import { setDefaultTwin, deleteTwin, updateTwinDetails, confirmMyVoiceConsent, withdrawMyVoiceConsent, type Twin } from "@/app/actions/twin-studio"
 import type { VoiceConsentWording } from "@/lib/did/contract"
 import { TwinVoiceStep } from "./twin-voice-step"
+import { TwinGrantPanel, type TwinGrantVocabulary } from "./twin-grant-panel"
 
 interface Props {
   twin: Twin
   canEdit: boolean
   /** The ONE consent wording (lib/did/contract.ts VOICE_CONSENT_WORDING), handed down from the server page. */
   consentWording: VoiceConsentWording
+  /** Wave 159 (Y8, DG-02): the twin grant vocabulary, handed down from the server page. Absent = no grant panel. */
+  grantVocabulary?: TwinGrantVocabulary
 }
 
-export function TwinCard({ twin, canEdit, consentWording: VOICE_CONSENT_WORDING }: Props) {
+export function TwinCard({ twin, canEdit, consentWording: VOICE_CONSENT_WORDING, grantVocabulary }: Props) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [hoverPreview, setHoverPreview] = useState(false)
@@ -243,6 +246,9 @@ export function TwinCard({ twin, canEdit, consentWording: VOICE_CONSENT_WORDING 
             )}
           </div>
         )}
+
+        {/* THE TWIN GRANT (wave 159, Y8 — DG-02): where, to whom and with which words this twin's voice and face may be used. */}
+        {canEdit && grantVocabulary && <TwinGrantPanel twin={twin} vocabulary={grantVocabulary} />}
 
         {twin.approvalStatus === "rejected" && twin.rejectionReason && (
           <div className="mt-2 rounded border border-destructive/40 bg-destructive/5 px-2 py-1.5 text-xs text-destructive flex gap-1.5">

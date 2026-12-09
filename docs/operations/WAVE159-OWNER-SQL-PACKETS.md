@@ -2435,3 +2435,108 @@ File: `supabase/migrations/m1415-a-reassigned-coordinators-assignment-is-ended-n
 Until the packet is applied, a non-primary row admits nobody (fail closed), and a named-helper request is refused. Ending a previous primary works either way: it is demoted, and the live read keeps primaries only.
 
 **Owner one-liner.** When you hand a deal to a different coordinator, the old one stops seeing it, unless you choose to keep them on as a named helper. Nothing is deleted, and the history stays.
+
+---
+
+## Packet — m1406: a twin is used only within the grant its owner gave (lane Y8, DG-02, gate G159-N15)
+
+File: `supabase/migrations/m1406-a-twin-is-used-only-within-the-grant-its-owner-gave.sql` (wave 159 round Y, lane Y8; addendum 2026-12-09 §3 DG-02).
+
+**Who runs it:** the owner, in the Supabase SQL editor. No lane and no integrator applies it. **Apply order:** m1406, then m1407.
+
+**Why** (file lines 7–35). `agent_voice_consents` records that a person consented to their cloned voice, for which uses and
+until when. It does not record where the twin may appear (in the app, the client portal, email, text, inbound or outbound
+calls, a named website), to whom (self, own team, known contacts, leads, the public), with which words (reviewed by a person,
+an approved template, written by the AI), the device and network the grant came from, who recorded it and how, a fingerprint
+of the evidence, or which faces it covers. DG-02 needs all of that in one versioned ledger, asked at every render, call and
+playback (`lib/did/speech-route.ts` `checkTwinGrant`). The packet extends the existing table; it does not add a second one.
+
+**BEFORE readback** (file lines 49–65; STOP if any differs): the column query returns 3 rows (`consented_by_user_id` NO,
+`elevenlabs_voice_id` NO, `source` NO; the three new columns absent); 29 columns; the `agent_voice_consents_one_live` index is
+`WHERE (revoked_at IS NULL)`; record the row and live-row counts; the six constraint names return 0 rows.
+
+**The change** (one transaction, file lines 118–197):
+- three columns: `twin_grant jsonb` (the terms, exactly `lib/did/contract.ts` `TwinGrantTerms`), `evidence_sha256 text` (the
+  fingerprint the one writer computes), `likeness_ids text[] NOT NULL DEFAULT '{}'` (the faces it covers, GIN-indexed);
+- `elevenlabs_voice_id`, `consented_by_user_id` and `source` lose NOT NULL — a face-only grant names no voice, and STAFF
+  EVIDENCE IS NOT CONSENT: a row staff record has no consenter and no door, so it is never live;
+- six CHECKs hold that shape in the database: a null consenter exists only on a `staff_recorded_evidence` row; a consent row's
+  grant names the consenter as both the identity and the hand that recorded it; a staff row's recorder is not the person; the
+  terms carry a method, an identity and non-empty channels / audiences / script kinds; the fingerprint is 64 hex; a row names a
+  voice or a face;
+- `agent_voice_consents_one_live` is re-created so an evidence row and a face-only row never collide with the one live consent.
+Nothing is backfilled; every existing row satisfies every new CHECK.
+
+**AFTER readback** (file lines 67–89): 6 column rows (the three NOT NULLs dropped, the three columns present), 32 columns, 6
+constraints, the new index predicate, `agent_voice_consents_likeness_ids` present, row counts unchanged.
+- **Positive:** inside `BEGIN … ROLLBACK`, a face-only grant by its owner inserts 1 row; a staff evidence row (no consenter, no
+  source, recorded by a staff user) inserts 1 row.
+- **Negative:** each refused 23514 — a null consenter with no grant; a consenter on a `staff_recorded_evidence` row; a grant
+  whose identity is not the consenter; a staff row recorded by the person themself; no voice and no face; a malformed
+  fingerprint; terms with no fingerprint or an empty channel list; a consent row with no source.
+
+**Rollback** (file lines 91–116, run after m1407's rollback): refuses itself while any face-only or staff-evidence row exists
+(export them first — consent history is evidence), then drops the indexes, constraints and columns and restores the three NOT
+NULLs and the m1125 index. Destructive: every grant's terms and fingerprint are lost; the consent rows stay.
+
+**Until the owner runs it** (the code fails closed and says so): the grant reader gets 42703 and every surface says the grant
+record "isn't switched on yet"; the writer gets PGRST204 and records nothing (it never retries without the grant, which would
+record a wider consent than the person gave); a person's grant is refused BEFORE their existing consent is withdrawn; a website
+widget in a twin's voice or face is refused; a face with no ledger row is judged by the pre-ledger rules (tenant, ready, its
+agent still active). Voice consents recorded before the ledger keep working within their wording, never on a website
+(`PRE_LEDGER_CONSENT_DECISION`, the owner's switch). A licensed stock voice needs none of this.
+
+**Owner-held beside the SQL:** counsel's grant wording (`TWIN_GRANT_WORDING`, version `twin-grant-2026-12-09.pending`), the
+pre-ledger switch, and the provider-side deletion of a withdrawn voice or face (a human task row is written today).
+
+**Code waiting on this packet:**
+
+| File | Exported function | Read or write | Packet-only schema | Guard key | Assertion id | What the assertion drives |
+|---|---|---|---|---|---|---|
+| `lib/did/voice-consent.ts` | `readTwinGrantTerms` | read | `agent_voice_consents.twin_grant` | `test:wave159-y8` | `REGISTER READ twin_grant` | It drives `readTwinGrantTerms` on a world built with `missingColumns: { agent_voice_consents: ["twin_grant"] }` — today's live schema. The read gets 42703. The assertion requires `ledger: "not_applied"` with no rows and no throw; the Twin Studio record (`readVoiceConsentRecords`) carries `twinGrant.ledger: "not_applied"`; the person's grant (`recordVoiceConsent` with a twin grant) is refused with "isn't switched on yet … your existing consent is unchanged", no row inserted and the existing consent still live; a website widget is refused with "that grant record isn't switched on yet"; and an in-app use of the pre-ledger consent still speaks. |
+| `lib/did/voice-consent.ts` | `readTwinGrantTerms` | read | `agent_voice_consents.evidence_sha256` | `test:wave159-y8` | `REGISTER READ evidence_sha256` | The same drive, with `missingColumns: { agent_voice_consents: ["evidence_sha256"] }`: 42703, the same `not_applied` relay, the same refusal words, the existing consent untouched. |
+| `lib/did/voice-consent.ts` | `readTwinGrantTerms` | read | `agent_voice_consents.likeness_ids` | `test:wave159-y8` | `REGISTER READ likeness_ids` | The same drive, with `missingColumns: { agent_voice_consents: ["likeness_ids"] }`: 42703, the same `not_applied` relay, the same refusal words, the existing consent untouched. |
+| `lib/did/voice-consent.ts` | `writeTwinGrantRow` | write | `agent_voice_consents.twin_grant` | `test:wave159-y8` | `REGISTER WRITE twin_grant` | It drives `writeTwinGrantRow`, and `recordTwinGrantEvidence` which calls it, with a client whose INSERT naming `twin_grant` is refused PGRST204 (simulated: "Could not find the 'twin_grant' column of 'agent_voice_consents' in the schema cache"; the in-memory fake itself answers 42703, which the writer treats the same). The assertion requires `ok: false`, code `twin_grant_not_switched_on`, the words "isn't switched on yet" and "Nothing was recorded", exactly one INSERT attempt (the write was reached, not skipped), and no row added. |
+| `lib/did/voice-consent.ts` | `writeTwinGrantRow` | write | `agent_voice_consents.evidence_sha256` | `test:wave159-y8` | `REGISTER WRITE evidence_sha256` | The same drive, with the INSERT naming `evidence_sha256` refused PGRST204 (simulated): the same code, the same words, one attempt, no row. |
+| `lib/did/voice-consent.ts` | `writeTwinGrantRow` | write | `agent_voice_consents.likeness_ids` | `test:wave159-y8` | `REGISTER WRITE likeness_ids` | The same drive, with the INSERT naming `likeness_ids` refused PGRST204 (simulated): the same code, the same words, one attempt, no row. |
+
+`test:wave159-y8` is not yet a script in `package.json` (an integrator file). Until the integrator adds
+`"test:wave159-y8": "tsx scripts/wave159-y8-guard.ts"`, rule (3) of the register reports these six rows as unproven.
+
+## Packet — m1407: a twin grant is never rewritten, and its evidence is not read tenant-wide (lane Y8, DG-02)
+
+File: `supabase/migrations/m1407-a-twin-grant-is-never-rewritten-and-its-evidence-is-not-read-tenant-wide.sql` (wave 159 round Y, lane Y8).
+
+**Who runs it:** the owner, in the Supabase SQL editor, AFTER m1406. No lane and no integrator applies it.
+
+**Why** (file lines 7–30). (1) Nothing in the database stops a consent row being edited or deleted — a service-role write could
+widen a recorded grant, move it to another person, un-withdraw it or erase it, and the record would show only the result. The
+code never does (every grant is a new row; the old one is stamped withdrawn), but "the code never does" is not evidence. (2)
+The m1125 read policy lets every member of the tenant read every row; after m1406 a row holds the grantor's network address and
+device and staff evidence notes.
+
+**BEFORE readback** (file lines 32–42; STOP if any differs): one policy, `agent_voice_consents_tenant_read` (tenant only); no
+user trigger; record the two privilege checks; `twin_grant` exists (m1406 applied); the three helper functions exist.
+
+**The change** (one transaction, file lines 73–133): a trigger function and two triggers make the table append-only — UPDATE may
+change only the one-time withdrawal stamp (`revoked_at`, `revoked_by_user_id`) and its reach (`revocation_reach`); a withdrawal
+is final; DELETE is refused except the cascade from deleting the tenant or the agent (`pg_trigger_depth() > 1`); TRUNCATE is
+refused. The read policy is re-created: the row's tenant AND (the row's own person — voice owner, consenter or the agent's own
+seat — OR a tenant admin seat, exactly `TENANT_ADMIN_USER_TYPES`). `anon` and `authenticated` lose INSERT, UPDATE, DELETE and
+TRUNCATE.
+
+**AFTER readback** (file lines 44–59): one policy naming the four helpers; both triggers present; both privilege checks false.
+- **Positive:** inside `BEGIN … ROLLBACK`, the withdrawal stamp on a live row (1 row), a `revocation_reach` stamp (1 row), deleting
+  a test tenant (its rows cascade); the row's own agent and a compliance officer of the tenant each read the row.
+- **Negative:** each refused 42501 — changing `allowed_uses`, widening `twin_grant`, un-withdrawing a withdrawn row, deleting a row,
+  truncating the table; another agent of the same tenant reads 0 rows.
+
+**Rollback** (file lines 61–71, exact inverse): drops both triggers and the function, re-creates the m1125 policy, restores the
+grants to the values the BEFORE readback recorded.
+
+**Writers and readers it keeps working** (read 2026-12-09): every write is the service client in `lib/did/voice-consent.ts` —
+inserts (`recordVoiceOnlyConsent`, `writeTwinGrantRow`), the withdrawal stamp (`withdrawRowsById`, `withdrawVoiceConsent`, both
+`.is("revoked_at", null)`), the reach stamp (`revokeClonedVoiceEverywhere`). No code path deletes a row. Every reader is the
+service client; `app/actions/privacy/data-subject-requests.ts:488` reads only.
+
+**Code waiting on this packet:** none (no column added).

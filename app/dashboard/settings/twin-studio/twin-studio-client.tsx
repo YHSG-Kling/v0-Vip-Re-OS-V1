@@ -10,6 +10,7 @@ import { TwinCard } from "./components/twin-card"
 import { TwinWizard } from "./components/twin-wizard"
 import type { VoiceConsentWording } from "@/lib/did/contract"
 import { ApprovalQueue } from "./components/approval-queue"
+import type { TwinGrantVocabulary } from "./components/twin-grant-panel"
 
 interface Props {
   twins: Twin[]
@@ -17,9 +18,11 @@ interface Props {
   canApprove: boolean
   /** The ONE consent wording (lib/did/contract.ts VOICE_CONSENT_WORDING), read by the server page and handed down. */
   consentWording: VoiceConsentWording
+  /** Wave 159 (Y8, DG-02): the twin grant vocabulary (lib/did/contract.ts), read by the server page and handed down. */
+  grantVocabulary: TwinGrantVocabulary
 }
 
-export function TwinStudioClient({ twins, pending, canApprove, consentWording }: Props) {
+export function TwinStudioClient({ twins, pending, canApprove, consentWording, grantVocabulary }: Props) {
   const [wizardOpen, setWizardOpen] = useState(false)
 
   return (
@@ -54,7 +57,7 @@ export function TwinStudioClient({ twins, pending, canApprove, consentWording }:
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {twins.map((twin) => (
-              <TwinCard key={twin.id} twin={twin} canEdit consentWording={consentWording} />
+              <TwinCard key={twin.id} twin={twin} canEdit consentWording={consentWording} grantVocabulary={grantVocabulary} />
             ))}
           </div>
         )}
@@ -62,7 +65,7 @@ export function TwinStudioClient({ twins, pending, canApprove, consentWording }:
 
       {canApprove && (
         <TabsContent value="approvals">
-          <ApprovalQueue twins={pending} />
+          <ApprovalQueue twins={pending} grantVocabulary={grantVocabulary} />
         </TabsContent>
       )}
 
