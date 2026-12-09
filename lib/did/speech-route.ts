@@ -734,10 +734,11 @@ export async function checkTwinGrant(svc: SupabaseClient<any, any, any>, req: Tw
 /**
  * PURE. Does this line present a stock-voiced assistant AS the agent — a first-person claim to be the named agent, or a denial
  * of being an AI? The detector the live / phone / widget prompts are held to; a positive control lives in the guard.
+ * "You are the agent's AI assistant" (a possessive) is NOT a claim to be the agent — the honesty lines themselves say it.
  */
 export function presentsAsAgent(text: string, agentName: string | null | undefined): boolean {
   const t = ` ${String(text ?? "").toLowerCase().replace(/[’']/g, "'")} `
-  const denies = /\b(i'?m|i am) (not|never) (an? )?(ai|bot|robot|automated|virtual)\b|\bnever (say|admit|reveal|mention) (that )?you('| a)re an? (ai|bot)\b|\bnever refer to yourself as an? ai\b|\byou are (speaking )?as the agent\b|\byou are the agent\b|\byou are not an ai\b/.test(t)
+  const denies = /\b(i'?m|i am) (not|never) (an? )?(ai|bot|robot|automated|virtual)\b|\bnever (say|admit|reveal|mention) (that )?you('| a)re an? (ai|bot)\b|\bnever refer to yourself as an? ai\b|\byou are (speaking )?as the agent\b(?!')|\byou are the agent\b(?!')|\byou are not an ai\b/.test(t)
   const name = String(agentName ?? "").trim().toLowerCase()
   const first = name.split(/\s+/)[0] ?? ""
   const claims = !!name && [name, first].filter((n) => n.length >= 2).some((n) =>
