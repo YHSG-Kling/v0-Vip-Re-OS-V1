@@ -20,6 +20,7 @@ import { revalidatePath } from "next/cache"
 import { createServiceClient } from "@/lib/supabase/service"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { KernelEvent } from "@/lib/kernel/events"
+import { notifyBrokerageAdmins } from "@/lib/notifications/brokerage-admins"
 import { isValidUUID } from "@/lib/validations"
 import type { VoiceTrainingJobStatus, VoiceProfileTrainingStatus } from "@/app/actions/video-voice.types"
 
@@ -189,6 +190,19 @@ export async function updateTrainingJobStatus(
     },
     auditOnly: true,
   }).then(k.asWriteResult)), { table: "lifecycle_events", flow: "lifecycle_events_echo", reason: "lifecycle_events audit echo of a change the caller already made; a lost row is ledgered (service client) or logged (user client), never silently dropped" })
+
+  // WAVE 159 (Y11, addendum §5 "an observation-only outcome must not leave an obligation unattended"): a failed training
+  // job is paid-for work that did not land. The audit echo above is a record; this is the person it reaches.
+  if (status === "failed") {
+    await notifyBrokerageAdmins(supabase as never, job.brokerage_id, {
+      type: "voice_clone_training_failed",
+      title: "Voice clone training failed",
+      body: errorMessage ? `A voice clone training job failed: ${errorMessage}` : "A voice clone training job failed.",
+      entityType: "voice_training",
+      entityId: trainingId,
+      priority: "high",
+    })
+  }
 
   // Fire VOICE_CLONE_READY if completed with acceptable quality
   if (status === "completed") {

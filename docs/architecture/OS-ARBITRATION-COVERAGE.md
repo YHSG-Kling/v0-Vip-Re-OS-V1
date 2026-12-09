@@ -5,24 +5,24 @@
 
 ## 1. Totals (numerator / denominator)
 
-Rows: **3137** — working **3015** · partial **0** · missing **59** · owner-held **63**. Consequential rows: 2774.
+Rows: **3170** — working **3049** · partial **0** · missing **59** · owner-held **62**. Consequential rows: 2806.
 
 | population | rows / scanned |
 |---|---|
 | cron | 219 |
 | kernel_event | 361 |
 | orchestrator_event | 8 |
-| manager_signal | 328 |
+| manager_signal | 329 |
 | capability | 11 |
 | assistant_tool | 59 |
 | provider_egress | 7 |
 | http | 126 |
 | webhook | 28 |
-| server_action | 1990 |
-| server_action (read-only, not rows) | 1206 |
+| server_action | 2022 |
+| server_action (read-only, not rows) | 1212 |
 | capability (catalog-only, not callable — not rows) | 48 |
 | use-server modules scanned | 677 |
-| runtime files scanned | 5533 |
+| runtime files scanned | 5542 |
 
 | trigger kind | rows | working | partial | missing |
 |---|---|---|---|---|
@@ -31,13 +31,13 @@ Rows: **3137** — working **3015** · partial **0** · missing **59** · owner-
 | cron | 219 | 219 | 0 | 0 |
 | http | 126 | 120 | 0 | 5 |
 | kernel_event | 361 | 269 | 0 | 54 |
-| manager_signal | 328 | 328 | 0 | 0 |
+| manager_signal | 329 | 329 | 0 | 0 |
 | orchestrator_event | 8 | 8 | 0 | 0 |
 | provider_egress | 7 | 7 | 0 | 0 |
-| server_action | 1990 | 1966 | 0 | 0 |
+| server_action | 2022 | 1999 | 0 | 0 |
 | webhook | 28 | 28 | 0 | 0 |
 
-Missing links across all rows: worker 82 · owner 24 · trigger 6 · evidence 2.
+Missing links across all rows: worker 82 · owner 23 · trigger 6 · evidence 2.
 
 ## 2. Kernel-to-customer map (existing components, by contract step)
 
@@ -48,7 +48,7 @@ Missing links across all rows: worker 82 · owner 24 · trigger 6 · evidence 2.
 | BUILD TYPED ACTION · SELECT MANAGER | `resolveCronManager` @ lib/kernel/manager-registry.ts:3611 · `requestDelegation` @ lib/kernel/manager-delegation.ts:408 · `capabilityOwner` @ lib/agentic-os/capability-ownership.ts:117 |
 | CHECK AUTHORITY / POLICY / BUDGET | `isToolAllowedAtAuthority` @ lib/ai-isa/persona-tool-policy.ts:616 · `autonomyDecision` @ lib/managers/autonomy-gate.ts:91 · `approverFor` @ lib/kernel/approval-authority.ts:118 |
 | COORDINATE OR HOLD | `arbitratePlannedTouch` @ lib/ai-isa/followup-arbiter.ts:1892 · `evaluateApprovalSla` @ lib/kernel/approval-sla.ts:17 |
-| EXECUTE THROUGH ONE WRITER / EGRESS | `dispatchEmail` @ lib/providers/dispatch.ts:430 · `dispatchSms` @ lib/providers/dispatch.ts:431 · `callConnector` @ lib/agentic-os/connector-gateway.ts:315 |
+| EXECUTE THROUGH ONE WRITER / EGRESS | `dispatchEmail` @ lib/providers/dispatch.ts:430 · `dispatchSms` @ lib/providers/dispatch.ts:431 · `callConnector` @ lib/agentic-os/connector-gateway.ts:312 |
 | VERIFY · LEDGER · READER | `withActionLedger` @ lib/kernel/action-ledger.ts:631 · `ledgerToolCall` @ lib/kernel/action-ledger.ts:727 |
 | RECOVER / LEARN | `runIngressReconciliation` @ lib/kernel/ingress-reconciliation.ts:288 · `redispatchSendIntent` @ lib/providers/dispatch.ts:426 |
 
@@ -56,62 +56,62 @@ Missing links across all rows: worker 82 · owner 24 · trigger 6 · evidence 2.
 
 | plane | rows | working | partial | missing |
 |---|---|---|---|---|
-| P1 platform · billing · metering | 777 | 762 | 0 | 4 |
-| P2 tenant provisioning · seats · offices · websites | 352 | 342 | 0 | 3 |
-| P3 command center · NL / voice · tasks · approvals | 747 | 732 | 0 | 14 |
-| P4 raw acquisition · RawData · Raw Lead · Lead | 522 | 503 | 0 | 17 |
-| P5 prospects · contacts · portal · conversation | 915 | 897 | 0 | 7 |
-| P6 marketing · content · channels · ads | 1002 | 991 | 0 | 2 |
+| P1 platform · billing · metering | 790 | 776 | 0 | 4 |
+| P2 tenant provisioning · seats · offices · websites | 368 | 359 | 0 | 3 |
+| P3 command center · NL / voice · tasks · approvals | 763 | 748 | 0 | 14 |
+| P4 raw acquisition · RawData · Raw Lead · Lead | 529 | 509 | 0 | 17 |
+| P5 prospects · contacts · portal · conversation | 917 | 899 | 0 | 7 |
+| P6 marketing · content · channels · ads | 1012 | 1000 | 0 | 2 |
 | P7 listings · shopping agent · MLS / IDX | 553 | 549 | 0 | 2 |
-| P8 offers · transactions · documents · closing | 985 | 976 | 0 | 1 |
-| P9 commission · settlement · brokerage finance | 470 | 461 | 0 | 6 |
-| P10 recruiting · gamification · support · ops | 1018 | 991 | 0 | 8 |
+| P8 offers · transactions · documents · closing | 989 | 980 | 0 | 1 |
+| P9 commission · settlement · brokerage finance | 472 | 463 | 0 | 6 |
+| P10 recruiting · gamification · support · ops | 1030 | 1003 | 0 | 8 |
 
-Unclassified rows (no plane matcher): 232.
+Unclassified rows (no plane matcher): 235.
 
 ## 4. The A7.1 surfaces
 
 | surface | rows | working | partial | missing | example working row / exact missing link |
 |---|---|---|---|---|---|
 | SaaS subscriber lifecycle | 353 | 347 | 0 | 3 | `server_action:app/actions/admin/subscription-agreement.ts#signSubscriptionAgreementAction` @ app/actions/admin/subscription-agreement.ts:213 |
-| Organization and membership | 120 | 112 | 0 | 6 | `server_action:app/actions/admin/invitations.ts#revokeInvitationAction` @ app/actions/admin/invitations.ts:198 |
-| Tenant website / landing / IDX | 248 | 239 | 0 | 4 | `http:/api/form-wizard/intake-notes` @ app/api/form-wizard/intake-notes/route.ts:20 |
-| Platform provider fabric | 242 | 236 | 0 | 3 | `server_action:app/actions/ai-calendar-management.ts#syncCalendar` @ app/actions/ai-calendar-management.ts:935 |
-| Platform security | 361 | 347 | 0 | 0 | `http:/api/seed/users` @ app/api/seed/users/route.ts:8 |
-| Kernel supervisor / mission board | 159 | 151 | 0 | 8 | `manager_signal:mission_escalated` @ lib/kernel/signal-registry.ts:34 |
-| Manager-to-manager bus | 903 | 894 | 0 | 4 | `kernel_event:agent_escalated_to_human` @ lib/kernel/event-reactor.ts:2456 |
+| Organization and membership | 120 | 113 | 0 | 6 | `server_action:app/actions/admin/invitations.ts#revokeInvitationAction` @ app/actions/admin/invitations.ts:198 |
+| Tenant website / landing / IDX | 258 | 249 | 0 | 4 | `http:/api/form-wizard/intake-notes` @ app/api/form-wizard/intake-notes/route.ts:20 |
+| Platform provider fabric | 246 | 240 | 0 | 3 | `server_action:app/actions/ai-calendar-management.ts#syncCalendar` @ app/actions/ai-calendar-management.ts:935 |
+| Platform security | 387 | 374 | 0 | 0 | `http:/api/seed/users` @ app/api/seed/users/route.ts:8 |
+| Kernel supervisor / mission board | 160 | 152 | 0 | 8 | `manager_signal:mission_escalated` @ lib/kernel/signal-registry.ts:34 |
+| Manager-to-manager bus | 906 | 898 | 0 | 4 | `kernel_event:agent_escalated_to_human` @ lib/kernel/event-reactor.ts:2456 |
 | Cron / scheduling / watchers | 285 | 282 | 0 | 3 | `cron:/api/cron/marketing-agent-weekly` @ app/api/cron/marketing-agent-weekly/route.ts:33 |
-| Natural-language and voice command | 311 | 307 | 0 | 4 | `assistant_tool:explain_touches` @ app/api/agent-assistant/tool-call/route.ts:887 |
-| Raw external research | 50 | 42 | 0 | 8 | `capability:vendor:web_research` @ vendor manifest (buildFullActionManifest) |
+| Natural-language and voice command | 314 | 310 | 0 | 4 | `assistant_tool:explain_touches` @ app/api/agent-assistant/tool-call/route.ts:887 |
+| Raw external research | 54 | 45 | 0 | 8 | `capability:vendor:web_research` @ vendor manifest (buildFullActionManifest) |
 | RawData and identity | 87 | 84 | 0 | 2 | `capability:vendor:lead_skip_trace` @ vendor manifest (buildFullActionManifest) |
 | Raw Lead to Lead | 95 | 95 | 0 | 0 | `server_action:app/actions/leads.ts#qualifyLead` @ app/actions/leads.ts:230 |
-| Lead to Contact | 217 | 216 | 0 | 0 | `capability:app:agent_coaching_assign` @ lib/agentic-os/app-capability-registry.ts:229 |
-| Existing Contact / Customer 360 | 532 | 524 | 0 | 7 | `kernel_event:contact_channel_opt_out` @ lib/kernel/event-reactor.ts:1272 |
+| Lead to Contact | 221 | 220 | 0 | 0 | `capability:app:agent_coaching_assign` @ lib/agentic-os/app-capability-registry.ts:229 |
+| Existing Contact / Customer 360 | 534 | 526 | 0 | 7 | `kernel_event:contact_channel_opt_out` @ lib/kernel/event-reactor.ts:1272 |
 | Conversation / AI ISA | 178 | 177 | 0 | 1 | `server_action:app/actions/ai-communication-hub.ts#markConversationRead` @ app/actions/ai-communication-hub.ts:417 |
 | Consumer portals / stage education, collaboration | 318 | 317 | 0 | 1 | `orchestrator_event:journey.all_tasks_done` @ lib/orchestrator/internal.ts:312 |
 | Shopping Agent / property search | 28 | 27 | 0 | 0 | `kernel_event:buyer_search_configured` @ lib/kernel/event-reactor.ts:260 |
-| Market Twin / intelligence graph | 53 | 51 | 0 | 0 | `server_action:app/actions/admin/brokerage-intelligence-doors.ts#seedFarmTerritoriesFromServiceAreaAction` @ app/actions/admin/brokerage-intelligence-doors.ts:39 |
-| Content-topic pool | 106 | 106 | 0 | 0 | `server_action:app/actions/content-intel/sources.ts#createContentSource` @ app/actions/content-intel/sources.ts:70 |
+| Market Twin / intelligence graph | 56 | 54 | 0 | 0 | `server_action:app/actions/admin/brokerage-intelligence-doors.ts#seedFarmTerritoriesFromServiceAreaAction` @ app/actions/admin/brokerage-intelligence-doors.ts:39 |
+| Content-topic pool | 107 | 107 | 0 | 0 | `server_action:app/actions/content-intel/sources.ts#createContentSource` @ app/actions/content-intel/sources.ts:70 |
 | Brand / asset studio | 314 | 312 | 0 | 0 | `http:/api/did/agents/session/heartbeat` @ app/api/did/agents/session/heartbeat/route.ts:24 |
-| Paid advertising | 167 | 165 | 0 | 2 | `capability:app:ad_campaign_launch` @ lib/agentic-os/app-capability-registry.ts:222 |
-| Outbound channels | 1141 | 1117 | 0 | 4 | `http:/api/admin/qr-codes` @ app/api/admin/qr-codes/route.ts:41 |
+| Paid advertising | 169 | 167 | 0 | 2 | `capability:app:ad_campaign_launch` @ lib/agentic-os/app-capability-registry.ts:222 |
+| Outbound channels | 1154 | 1129 | 0 | 4 | `http:/api/admin/qr-codes` @ app/api/admin/qr-codes/route.ts:41 |
 | Campaign bundles / Refurbish / Omnipresence | 70 | 70 | 0 | 0 | `server_action:app/actions/ai-lead-nurturing.ts#aiGenerateDripCampaign` @ app/actions/ai-lead-nurturing.ts:123 |
 | Events and community intelligence | 67 | 65 | 0 | 1 | `server_action:app/actions/open-house-automation.ts#monitorCompetingEvents` @ app/actions/open-house-automation.ts:1644 |
 | Circle learning and top producers | 10 | 10 | 0 | 0 | `server_action:app/actions/events-and-circles.ts#revokeCircleTacticAction` @ app/actions/events-and-circles.ts:153 |
 | Listing lifecycle | 369 | 368 | 0 | 0 | `kernel_event:listing_created` @ lib/kernel/event-fanout.ts:226 |
 | Offers / counters | 427 | 424 | 0 | 1 | `http:/api/approvals/counter` @ app/api/approvals/counter/route.ts:21 |
-| Transaction / deal coordination | 381 | 380 | 0 | 0 | `server_action:app/actions/ai-closing-workflow.ts#aiGenerateClosingChecklist` @ app/actions/ai-closing-workflow.ts:26 |
-| Addenda / document intelligence | 178 | 178 | 0 | 0 | `kernel_event:document_requested` @ lib/kernel/event-fanout.ts:588 |
+| Transaction / deal coordination | 384 | 383 | 0 | 0 | `server_action:app/actions/ai-closing-workflow.ts#aiGenerateClosingChecklist` @ app/actions/ai-closing-workflow.ts:26 |
+| Addenda / document intelligence | 180 | 180 | 0 | 0 | `kernel_event:document_requested` @ lib/kernel/event-fanout.ts:588 |
 | Compliance and CDA | 461 | 454 | 0 | 1 | `http:/api/compliance/flags` @ app/api/compliance/flags/route.ts:30 |
 | Lender / title / insurance | 92 | 92 | 0 | 0 | `kernel_event:appraisal_gap_detected` @ lib/kernel/event-fanout.ts:458 |
-| Commission and settlement | 98 | 94 | 0 | 4 | `manager_signal:agent_crushed_cap` @ lib/kernel/signal-registry.ts:112 |
-| Brokerage finance | 107 | 105 | 0 | 2 | `http:/api/accounting/sync` @ app/api/accounting/sync/route.ts:26 |
+| Commission and settlement | 99 | 95 | 0 | 4 | `manager_signal:agent_crushed_cap` @ lib/kernel/signal-registry.ts:117 |
+| Brokerage finance | 108 | 106 | 0 | 2 | `http:/api/accounting/sync` @ app/api/accounting/sync/route.ts:26 |
 | ROI and budgets | 24 | 23 | 0 | 1 | `kernel_event:campaign_roi_updated` @ lib/kernel/event-reactor.ts:1065 |
-| Gamification / Academy | 187 | 175 | 0 | 2 | `server_action:app/actions/academy.ts#addTemplateFeedback` @ app/actions/academy.ts:236 |
-| Recruitment / onboarding | 82 | 79 | 0 | 0 | `capability:app:recruit_outreach` @ lib/agentic-os/app-capability-registry.ts:216 |
-| Sphere / lifetime / reviews | 132 | 128 | 0 | 0 | `kernel_event:anniversary_triggered` @ lib/kernel/event-fanout.ts:661 |
-| Support / education | 22 | 22 | 0 | 0 | `server_action:app/actions/knowledge/search.ts#backfillAllEmbeddings` @ app/actions/knowledge/search.ts:808 |
-| Operations and incidents | 642 | 633 | 0 | 3 | `http:/api/blog/track-share` @ app/api/blog/track-share/route.ts:26 |
+| Gamification / Academy | 187 | 175 | 0 | 2 | `server_action:app/actions/academy.ts#addTemplateFeedback` @ app/actions/academy.ts:254 |
+| Recruitment / onboarding | 84 | 81 | 0 | 0 | `capability:app:recruit_outreach` @ lib/agentic-os/app-capability-registry.ts:216 |
+| Sphere / lifetime / reviews | 133 | 129 | 0 | 0 | `kernel_event:anniversary_triggered` @ lib/kernel/event-fanout.ts:661 |
+| Support / education | 23 | 23 | 0 | 0 | `server_action:app/actions/knowledge/search.ts#backfillAllEmbeddings` @ app/actions/knowledge/search.ts:824 |
+| Operations and incidents | 651 | 643 | 0 | 3 | `http:/api/blog/track-share` @ app/api/blog/track-share/route.ts:26 |
 | Audit / security / production | 24 | 24 | 0 | 0 | `server_action:app/actions/campaign-readiness.ts#batchEvaluateContentReadiness` @ app/actions/campaign-readiness.ts:134 |
 
 ## 5. Human-versus-autonomy decision matrix (driven through the real deciders, SIMULATED inputs)
@@ -153,7 +153,7 @@ Approval SLA (lib/kernel/approval-sla.ts evaluateApprovalSla, default windows): 
 
 Deterministic outbound chain (never an LLM): `autonomyGate` @ lib/providers/dispatch.ts:470 → `deconflictGate` @ lib/providers/dispatch.ts:678 → `checkSuppression` @ lib/providers/dispatch.ts:868 → `evaluateOutboundCompliance` @ lib/providers/dispatch.ts:898 → `contentSafetyBackstop` @ lib/providers/dispatch.ts:1033 → `channelRefusalForRecipient` @ lib/providers/dispatch.ts:1402 → `requireConsentForVideoAvatarSource` @ lib/providers/dispatch.ts:2244.
 
-Per row: 944 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 65 rows hold for a human approver on the path; 2074 rows are decided by the signed-in person.
+Per row: 945 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 69 rows hold for a human approver on the path; 2103 rows are decided by the signed-in person.
 
 ## 6. Gap list (ranked by consequence; top 60 — the full set is the JSON)
 
@@ -221,7 +221,7 @@ Per row: 944 rows start without a person (cron / event / signal / webhook), of w
 
 ## 7. Per-plane rows (state ≠ working; working rows are in the JSON)
 
-### P1 platform · billing · metering — 12 not working
+### P1 platform · billing · metering — 10 not working
 
 | row | state | missing | manager | decision owner | entrypoint |
 |---|---|---|---|---|---|
@@ -229,8 +229,6 @@ Per row: 944 rows start without a person (cron / event / signal / webhook), of w
 | `http:/api/v1/[resource]` | missing | trigger | campaign_orchestrator | session actor (createClient() from "@/lib/supabase/server" @ lib/kerne | app/api/v1/[resource]/route.ts:11 |
 | `kernel_event:subscription_reminder_sent` | owner-held | worker | unresolved: it writes no table, and no registry names an own | unresolved: no authority / approval / spend / compliance / arbiter cal | lib/kernel/events.ts |
 | `kernel_event:webhook_subscription_auto_disabled` | missing | worker | unresolved: it writes no table, and no registry names an own | unresolved: no authority / approval / spend / compliance / arbiter cal | lib/kernel/events.ts |
-| `server_action:app/actions/admin/create-subscriber.ts#retrySubscriberInvite` | owner-held | owner | unresolved: it writes only carriers / unstewarded tables (ag | session actor (requirePlatform* @ lib/platform/approval-tiers-platform | app/actions/admin/create-subscriber.ts:221 |
-| `server_action:app/actions/superadmin/ai-ops.ts#replaySignalAction` | owner-held | owner | unresolved: it writes only carriers / unstewarded tables (ma | session actor (requirePlatform* @ lib/platform/approval-tiers-platform | app/actions/superadmin/ai-ops.ts:103 |
 | `server_action:app/actions/superadmin/ai-ops.ts#runCredentialRefreshAction` | owner-held | owner | unresolved: it writes only carriers / unstewarded tables (ag | session actor (requirePlatform* @ lib/platform/approval-tiers-platform | app/actions/superadmin/ai-ops.ts:85 |
 | `server_action:app/actions/superadmin/platform-announcements.ts#postPlatformAnnouncementAction` | owner-held | owner | unresolved: it writes only carriers / unstewarded tables (su | session actor (requirePlatform* @ app/actions/superadmin/platform-anno | app/actions/superadmin/platform-announcements.ts:18 |
 | `server_action:app/actions/superadmin/platform-reception.ts#bindPlatformReceptionAction` | owner-held | owner | unresolved: it writes only carriers / unstewarded tables (ag | session actor (requirePlatform* @ lib/platform/approval-tiers-platform | app/actions/superadmin/platform-reception.ts:35 |
@@ -264,7 +262,7 @@ Per row: 944 rows start without a person (cron / event / signal / webhook), of w
 | `kernel_event:voice_clone_training_completed` | missing | worker | unresolved: it writes no table, and no registry names an own | unresolved: no authority / approval / spend / compliance / arbiter cal | lib/kernel/events.ts |
 | `kernel_event:voice_clone_training_failed` | missing | worker | unresolved: it writes no table, and no registry names an own | unresolved: no authority / approval / spend / compliance / arbiter cal | lib/kernel/events.ts |
 
-### P4 raw acquisition · RawData · Raw Lead · Lead — 18 not working
+### P4 raw acquisition · RawData · Raw Lead · Lead — 19 not working
 
 | row | state | missing | manager | decision owner | entrypoint |
 |---|---|---|---|---|---|
@@ -286,6 +284,7 @@ Per row: 944 rows start without a person (cron / event / signal / webhook), of w
 | `kernel_event:scraping_cron_started` | missing | worker | unresolved: it writes no table, and no registry names an own | unresolved: no authority / approval / spend / compliance / arbiter cal | lib/kernel/events.ts |
 | `kernel_event:unknown_sender_identified_as_lead` | missing | worker | unresolved: it writes no table, and no registry names an own | unresolved: no authority / approval / spend / compliance / arbiter cal | lib/kernel/events.ts |
 | `server_action:app/actions/lead-intelligence.ts#resolveIdentity` | owner-held | trigger | data_steward | session actor (requireCaller @ app/actions/lead-intelligence.ts:180) | app/actions/lead-intelligence.ts:2562 |
+| `server_action:app/actions/scrape-social-media.ts#recordRedditPlatformLicense` | owner-held | owner | unresolved: it writes only carriers / unstewarded tables (su | session actor (auth.getUser @ lib/platform/staff-action-gate.ts:41) | app/actions/scrape-social-media.ts:389 |
 
 ### P5 prospects · contacts · portal · conversation — 13 not working
 
@@ -397,16 +396,16 @@ Per row: 944 rows start without a person (cron / event / signal / webhook), of w
 
 An ADDITIONAL column: it never changes a verdict above and never widens the baseline. Rules: `classify()` and `GROUPS` in the generator; the checked-in summary is `docs/architecture/os-arbitration-gap-groups.json`.
 
-Open rows: OWNER_HELD **63** · DECLARATIVE_READ_ONLY **54** · SIMULATED_ONLY **4** · UNKNOWN **1**.
+Open rows: OWNER_HELD **62** · DECLARATIVE_READ_ONLY **54** · SIMULATED_ONLY **4** · UNKNOWN **1**.
 
 | domain (directive B2) | EXECUTABLE_GAP | DECLARATIVE_READ_ONLY | LEGACY_ORPHAN | SIMULATED_ONLY | OWNER_HELD | UNKNOWN |
 |---|---|---|---|---|---|---|
-| acquisition | 0 | 16 | 0 | 0 | 2 | 0 |
+| acquisition | 0 | 16 | 0 | 0 | 3 | 0 |
 | customer-facing | 0 | 6 | 0 | 1 | 8 | 0 |
 | education | 0 | 0 | 0 | 1 | 3 | 0 |
 | finance | 0 | 5 | 0 | 1 | 3 | 0 |
 | marketing | 0 | 2 | 0 | 0 | 6 | 0 |
-| platform | 0 | 25 | 0 | 1 | 30 | 0 |
+| platform | 0 | 25 | 0 | 1 | 28 | 0 |
 | recovery | 0 | 0 | 0 | 0 | 3 | 1 |
 | transaction | 0 | 0 | 0 | 0 | 8 | 0 |
 
@@ -418,10 +417,11 @@ Open rows: OWNER_HELD **63** · DECLARATIVE_READ_ONLY **54** · SIMULATED_ONLY *
 | DECLARATIVE_READ_ONLY | 54 | 54× every emission site passes `auditOnly: true` (lib/kernel/emit.ts shouldFanOut skips the reactor): the lifecycle_events row IS the record; no |
 | LEGACY_ORPHAN | 0 | — |
 | SIMULATED_ONLY | 4 | 1× fully linked in code; its caller is outside the app by design: a tenant's external MCP client holding a tenant-minted agent credential — rec · 1× fully linked in code; its caller is outside the app by design: a tenant's own integration holding a tenant-minted API credential (the endpoi · 1× fully linked in code; its caller is outside the app by design: inbound provider webhooks registered in th |
-| OWNER_HELD | 63 | 28× OWNER_HELD entry: owner-held by the event-claims ledger (scripts/event-claims-ledger.ts EVENT_OWNER_HELD, ratcheted by test:event-claims): r · 9× OWNER_HELD entry: owner-held pending owner decision 2 (the same question as referral_converted): the award is decided by LIFECYCLE_AWARD_RUL · 4× OWNER_HELD entry: owner-held pending owner ruling (lane 155R22 part 3 — the census could not derive an a |
+| OWNER_HELD | 62 | 28× OWNER_HELD entry: owner-held by the event-claims ledger (scripts/event-claims-ledger.ts EVENT_OWNER_HELD, ratcheted by test:event-claims): r · 9× OWNER_HELD entry: owner-held pending owner decision 2 (the same question as referral_converted): the award is decided by LIFECYCLE_AWARD_RUL · 4× OWNER_HELD entry: owner-held pending owner ruling (lane 155R22 part 3 — the census could not derive an a |
 | UNKNOWN | 1 | 1× http: the caller may be outside the repo (provider console, external client, another scheduler) — unreferenced is not dead (CLAUDE.md §1) |
 
 - **evidenceCreditedByAnEventsDomainTable**: 0 rows — a record-suffixed table that runtime code REWRITES (a domain table: calendar_events, open_house_events, voice_calls …) taken as evidence — 0 by construction since lane 155R16 (isLogTable); a non-zero count means the predicate was bypassed
 - **evidenceCreditedByAnAppendOnlySuffixTable**: 92 rows — evidence is a write to a record-suffixed table that is not a log BY NAME but that no runtime code rewrites (append-only: compliance_events, contact_consent_events, usage_events …). Taken as a ledger by rule; a gate's own ledger (compliance_events) evidences the decision on the path, not the action's outcome
-- **autonomousConsequentialWithoutRecovery**: 323 rows — recovery is REPORTED per row but is not a judged link (ECC agent-architecture-audit layer 12 cross-check): a failed autonomous run with no retry / sweep / escalation on its path
+- **autonomousConsequentialWithoutRecovery**: 203 rows — recovery is REPORTED per row but is not a judged link (ECC agent-architecture-audit layer 12 cross-check): a failed autonomous run with no retry / sweep / escalation on its path. `rows` = rows with NO retry path at all (after the §5 rule binds each kind to its VERIFIED cron_manager survivor); a kind with no verified survivor (a kernel event's fan-out failure is logged, never re-driven) stays counted, never hidden
+- **observationOnlyEvents**: 54 rows — addendum §5: an observation-only outcome must not leave an obligation unattended — a fact is a closed record; an obligation-shaped name is closed only when its emitting function attends it (observationVerdict)
 

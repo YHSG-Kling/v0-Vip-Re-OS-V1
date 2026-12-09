@@ -22,6 +22,8 @@ import { getPlatformProviderConfig, PLATFORM_PROVIDER_SPEC } from "@/lib/platfor
 import { PlatformProvidersPanel } from "./platform-providers-panel"
 import { loadStatusNotice } from "@/lib/platform/status-notice"
 import { StatusNoticePanel } from "./status-notice-panel"
+import { RedditLicensePanel } from "./reddit-license-panel"
+import { REDDIT_ENDPOINTS, REDDIT_ENDPOINT_LABELS, REDDIT_PURPOSES, REDDIT_PURPOSE_LABELS, REDDIT_AI_USES, REDDIT_AI_USE_LABELS } from "@/lib/content-intel/reddit-scraper"
 import { createServiceClient } from "@/lib/supabase/service"
 import { getPredictionAccuracyReport, composePredictionTrustChip } from "@/lib/analytics/prediction-accuracy"
 import { PredictionAccuracyPanel } from "@/components/analytics/prediction-accuracy-panel"
@@ -232,6 +234,11 @@ export default async function SuperadminPlatformPage() {
 
       {/* TENANT STATUS NOTICE — the incident broadcast every tenant sees on /dashboard/whats-new */}
       <StatusNoticePanel initial={statusNotice} />
+      <RedditLicensePanel
+        endpoints={REDDIT_ENDPOINTS.map((v) => ({ value: v, label: REDDIT_ENDPOINT_LABELS[v] }))}
+        purposes={REDDIT_PURPOSES.map((v) => ({ value: v, label: REDDIT_PURPOSE_LABELS[v] }))}
+        aiUses={REDDIT_AI_USES.map((v) => ({ value: v, label: REDDIT_AI_USE_LABELS[v] }))}
+      />
 
       {/* PLATFORM PROVIDERS — channel enablement + default vendors (read by resolveProvider at runtime) */}
       <PlatformProvidersPanel spec={PLATFORM_PROVIDER_SPEC} initial={platformProviders} />

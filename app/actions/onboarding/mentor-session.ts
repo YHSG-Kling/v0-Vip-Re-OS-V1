@@ -340,9 +340,18 @@ export async function respondToCoachingMomentAction(
   if (!caller.ok) return { ok: false, error: caller.error }
   if (event !== "viewed" && event !== "accepted" && event !== "ignored") return { ok: false, error: "Choose view, accept or not now." }
   const { recordMomentFeedback } = await import("@/lib/kernel/agent-coaching")
-  const r = await recordMomentFeedback(createServiceClient(), { brokerageId: caller.brokerageId, userId: caller.userId, momentId, event })
-  if (!r.ok) return { ok: false, error: r.error }
-  return { ok: true, state: r.plan.state, enrolled: !!r.plan.course?.enrolled, mentorAsked: event === "accepted" && !!r.plan.mentor }
+  type Out = { ok: true; state: string; enrolled: boolean; mentorAsked: boolean } | { ok: false; error: string }
+  const respond = async (): Promise<Out> => {
+    const r = await recordMomentFeedback(createServiceClient(), { brokerageId: caller.brokerageId, userId: caller.userId, momentId, event })
+    if (!r.ok) return { ok: false, error: r.error }
+    return { ok: true, state: r.plan.state, enrolled: !!r.plan.course?.enrolled, mentorAsked: event === "accepted" && !!r.plan.mentor }
+  }
+  // WAVE 159 (lane Y11, gate N27): a DECISION (accept / not now) is a receipted act — it enrols the agent and asks a mentor. A bare view
+  // is a display, not a decision (addendum §2B), so it leaves no receipt.
+  if (event === "viewed") return respond()
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const r = await ledgerSessionAction({ brokerageId: caller.brokerageId, action: `coaching.moment.${event}`, actor: { type: "user", userId: caller.userId }, subject: { type: "coaching_moment", id: momentId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, respond)
+  return "ok" in r ? r : { ok: false, error: r.error ?? "Not run" }
 }
 
 /** The AGENT shares ONE of their own clients with their assigned mentor for a limited time. The contact gate runs first. */
@@ -356,7 +365,11 @@ export async function shareClientWithMentorAction(
   const gate = await assertCanActOnContact(contactId, { intent: "read" })
   if (!gate.ok) return { ok: false, error: gate.error }
   const { grantMentorClientContext } = await import("@/lib/kernel/agent-coaching")
-  return grantMentorClientContext(createServiceClient(), { brokerageId: caller.brokerageId, userId: caller.userId, momentId, contactId })
+  // WAVE 159 (lane Y11, gate N27): sharing a client with a mentor is a time-limited access GRANT — it leaves a receipt naming the moment and the contact.
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const r = await ledgerSessionAction({ brokerageId: caller.brokerageId, action: "coaching.mentor_client_context.grant", actor: { type: "user", userId: caller.userId }, subject: { type: "contact", id: contactId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { moment_id: momentId } },
+    () => grantMentorClientContext(createServiceClient(), { brokerageId: caller.brokerageId, userId: caller.userId, momentId, contactId }))
+  return "ok" in r ? r : { ok: false, error: r.error ?? "Not run" }
 }
 
 /** The MENTOR reads the redacted card of a client the agent shared. No grant, no card. */

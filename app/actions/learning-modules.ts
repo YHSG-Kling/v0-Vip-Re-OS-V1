@@ -313,10 +313,15 @@ export async function updateOwnKnowledgeDraftAction(
   if (patch?.title !== undefined) update.title = String(patch.title).trim()
   if (patch?.summary !== undefined) update.summary = patch.summary
   if (patch?.body !== undefined) update.body = String(patch.body).trim()
-  const { data: changed, error } = await svc.from("learning_modules").update(update).eq("id", id).eq("brokerage_id", who.brokerageId).eq("authored_by", who.userId).select("id")
-  if (error) return { ok: false, error: error.message }
-  if (!changed || changed.length === 0) return { ok: false, error: "Article not found" }
-  return { ok: true }
+  // WAVE 159 (lane Y11, gate N27): the author's edit of a draft leaves the same receipt its sibling doors (draft, submit, share) leave.
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const r = await ledgerSessionAction({ brokerageId: who.brokerageId, action: "knowledge.article.update_draft", actor: { type: "user", userId: who.userId }, subject: { type: "learning_module", id }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async (): Promise<{ ok: true } | { ok: false; error: string }> => {
+    const { data: changed, error } = await svc.from("learning_modules").update(update).eq("id", id).eq("brokerage_id", who.brokerageId).eq("authored_by", who.userId).select("id")
+    if (error) return { ok: false, error: error.message }
+    if (!changed || changed.length === 0) return { ok: false, error: "Article not found" }
+    return { ok: true }
+  })
+  return "ok" in r ? r : { ok: false, error: r.error ?? "Not run" }
 }
 
 export async function submitKnowledgeForReviewAction(
@@ -397,10 +402,15 @@ export async function withdrawKnowledgeShareAction(moduleId: string): Promise<{ 
   const mr = await moduleReach(svc, auth)
   if (!mr.ok) return mr
   if (mr.reach.scope.kind !== "tenant" || !mr.reach.scope.canWrite) return { ok: false, error: "Only a tenant-wide seat can withdraw a shared article." }
-  const { data, error } = await svc.from("template_marketplace").update({ visibility: "private" }).eq("brokerage_id", auth.brokerageId).eq("template_type", "knowledge_article").eq("metadata->>source_module_id", moduleId).select("id")
-  if (error) return { ok: false, error: error.message }
-  if (!data || data.length === 0) return { ok: false, error: "That article was not shared." }
-  return { ok: true }
+  // WAVE 159 (lane Y11, gate N27): opting back out is the mirror of sharing and leaves the same receipt (knowledge.article.share_cross_tenant).
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const r = await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "knowledge.article.withdraw_share", actor: { type: "user", userId: auth.userId }, subject: { type: "learning_module", id: moduleId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async (): Promise<{ ok: true } | { ok: false; error: string }> => {
+    const { data, error } = await svc.from("template_marketplace").update({ visibility: "private" }).eq("brokerage_id", auth.brokerageId).eq("template_type", "knowledge_article").eq("metadata->>source_module_id", moduleId).select("id")
+    if (error) return { ok: false, error: error.message }
+    if (!data || data.length === 0) return { ok: false, error: "That article was not shared." }
+    return { ok: true }
+  })
+  return "ok" in r ? r : { ok: false, error: r.error ?? "Not run" }
 }
 
 // ─── Publish (multi-channel fan-out) ────────────────────────────────────────
