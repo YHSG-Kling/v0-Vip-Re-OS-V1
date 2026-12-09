@@ -524,14 +524,22 @@ export async function POST(request: NextRequest) {
   let ctx: ContactContext | null = null
   let embedCtx: EmbedContext | null = null
   let resolvedContactId = markerContactId
+  // The contact an embed session's capture linked — used ONLY to tell the agent who escalated (below), never to load a byte
+  // about that contact into the conversation.
+  let embedLinkedContactId: string | null = null
 
   if (embedSessionId) {
     embedCtx = await loadEmbedContext(embedSessionId)
     if (!embedCtx) return NextResponse.json({ error: "unresolvable session" }, { status: 403 })
-    // Authoritative contact link written by /api/embed/capture, when the
-    // client's own marker hasn't caught up yet (e.g. this is the very next
-    // turn right after capture and the widget hasn't re-sent one).
-    resolvedContactId = resolvedContactId ?? embedCtx.contactId
+    // WAVE 159 round Y (lane Y7A — G159-N16 "a forged public key cannot read client data"). An embed session is a PUBLIC door:
+    // its contact link is written by /api/embed/capture, which dedups a visitor-CLAIMED email or phone onto an existing
+    // contact. Loading that contact here (as this used to — resolvedContactId = embedCtx.contactId) recited the claimed
+    // person's open transaction (address, status, closing date), milestones and active listing, and scoped the brand
+    // notes, the playbook and the free tools to them — to whoever typed their email on a public website. The embed visitor
+    // now talks as ANONYMOUS on every turn: no contact context, no contact-scoped notes, tools or memory. A known client gets
+    // their own data through the authenticated portal door (the contact marker + its server-minted live session, below).
+    embedLinkedContactId = embedCtx.contactId
+    resolvedContactId = null
   }
 
   // R2C-02: a contact marker with no embed session is honoured only beside the server record the authenticated portal door
@@ -608,7 +616,7 @@ export async function POST(request: NextRequest) {
 
   if (latestUserText && detectsEscalation(latestUserText)) {
     notifyAgentOfEscalation({
-      agentUserId, brokerageId, contactId: resolvedContactId, contactName,
+      agentUserId, brokerageId, contactId: resolvedContactId ?? embedLinkedContactId, contactName,
       latestText: latestUserText, source: isAnonymous ? "embed" : "portal",
     }).catch(() => {})
   }

@@ -354,7 +354,12 @@ check("NEGATIVE CONTROL …and does NOT fire on a migration merely being mention
 // m1377, m1378, m1379, m1380, m1381, m1382, m1383, m1384, m1385, m1386, m1387, m1388 (lane 159W, R2E-04 listing private terms).
 // 7 + 29 = 36, the exact count, every file named. It drops by one as the owner applies each and restamps its first line
 // `-- OWNER APPROVED AND APPLIED …`. The packet register is docs/operations/WAVE159-OWNER-SQL-PACKETS.md.
-const NOT_APPLIED_BASELINE = 36 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
+// 36 → 38 (wave 159 round Y, lane Y7A — owner SQL packets, NOT APPLIED; the OWNER runs them): the tree at 697aa7fc0 holds 36;
+// this lane adds m1402-a-website-runs-the-live-agent-only-after-its-owner-proves-it.sql (a proof needs its person and evidence,
+// one session per embed credential, the legacy embed inventory) and m1403-one-active-row-per-phone-number.sql (one active row per
+// number, a scoped line names its owner). 36 + 2 = 38, the exact count. Deliberate bump, named per this guard's own instruction;
+// sibling round-Y lanes bump this line for their own packets — the integrator sums them.
+const NOT_APPLIED_BASELINE = 38 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
 // 1 → 2 (wave 141, lane 141B — immediate operations): m779-user-invitations-failed-dispatch-status.sql,
 // WRITTEN NOT APPLIED — user_invitations.status admits 'failed' (an invite whose email could not be dispatched
 // in the creating request is shown to the admin as FAILED with a Resend, owner ruling 2026-10-14). Deliberate

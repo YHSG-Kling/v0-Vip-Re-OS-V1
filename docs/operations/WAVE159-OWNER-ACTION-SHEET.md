@@ -189,7 +189,7 @@ and none of them is MET.
   or money rows, in this order: m1373, m1374, m1376, m1370, m1371, m1380, m1382, m1378, m1387, m1379; (2) the narrower reach and
   money locks: m1381, m1383, m1384, m1385, m1386, m1377, m1347, m1348; (3) packets with a dependency: m1349 before m1375, then
   m1350, m1361, m1351, m1365; m1388 after m1375 and m1386, its Part B only after the code table in Packet — m1388 is empty; m1369 only after the reads named in Packet 19 move to the service path; (4) feature packets that
-  change no reach: m1372, m1354, m1355, m1360; (5) m1353 last, and only after counsel approves the exact words (step 9). Each
+  change no reach: m1372, m1354, m1355, m1360, m1402, m1403; (5) m1353 last, and only after counsel approves the exact words (step 9). Each
   line's "Needs first" names its own dependency. Registers: every OI-SEC row, OI-04, OI-05, OI-19, OI-23 to OI-26, OI-A0-2, OI-A1-1,
   OI-D-2, OI-K2-1, OI-L-1, OI-S-1 and OI-V-1 (the register says which packet each belongs to).
 - **Who:** the owner, or platform-owner execution with the owner's explicit approval recorded first, in the Supabase SQL editor
@@ -390,6 +390,18 @@ and none of them is MET.
   - BEFORE: the file's BEFORE readback and WAVE159-OWNER-SQL-PACKETS.md Packet 7 (three values and no trigger; STOP if either differs).
   - AFTER: Positive: the CHECK lists thirteen values and the one receipt trigger reads back. Negative: rewriting a stored receipt is REFUSED, for tenant A's and tenant B's receipts alike.
   - ROLLBACK: the file's own ROLLBACK (the CHECK part only while no row uses a new value), Packet 7 "Rollback". Regenerate the vocabulary cache once it runs.
+- m1402 status: NOT APPLIED — `m1402-a-website-runs-the-live-agent-only-after-its-owner-proves-it.sql` (round Y, lane Y7A, G159-N16 and G159-N19); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: the database refuses a website "proof" stored with no person who ran the check and no evidence, and refuses a second live session made from the same embed credential. It also writes the legacy inventory down: one history line for each embed that lists a website. The code already holds those websites to text chat until they are proved again.
+  - Needs first: none. The code already enforces every rule without it; this is the database's half.
+  - BEFORE: the file's BEFORE readback (B1–B5) and WAVE159-OWNER-SQL-PACKETS.md Packet — m1402. B3 and B4 must be 0; B5 is the list of legacy embed websites.
+  - AFTER: Positive: both rules and the index read back, there is one inventory line per B5 row, and a proved record with its person and evidence is admitted. Negative: a record that says "proved" with no person or evidence is REFUSED (23514), and a second session with the same credential is REFUSED (23505). Run the proof checks with a tenant A row and again with a tenant B row.
+  - ROLLBACK: the file's own ROLLBACK (drops both rules and the index; the inventory lines are history and stay), that packet's "Rollback". Regenerate the vocabulary cache once it runs.
+- m1403 status: NOT APPLIED — `m1403-one-active-row-per-phone-number.sql` (round Y, lane Y7A, G159-N26); first line `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`
+  - What it does: a phone number can be active on one row only, platform-wide. That closes the moment when two workspaces add the same number at once. It also makes every team line name its team and every agent line name its agent.
+  - Needs first: none. B1 must be 0, and the file refuses to continue otherwise. STEP 2 runs on its own, outside a transaction.
+  - BEFORE: the file's BEFORE readback (B1–B4) and WAVE159-OWNER-SQL-PACKETS.md Packet — m1403. B3 lists active lines of tenants that have left; release those through the product, never by SQL.
+  - AFTER: Positive: the index is valid, the rule is validated, and the same number stored inactive beside its active row is admitted. Negative: the same number stored active a second time is REFUSED (23505), and a team line with no team is REFUSED (23514). Try the second copy from tenant B for tenant A's number.
+  - ROLLBACK: the file's own ROLLBACK (drops the index concurrently, then the rule), that packet's "Rollback". Regenerate the vocabulary cache once it runs.
 
 ## Step 7 — database hardening found by the 2026-12-07 readback (no packet yet)
 

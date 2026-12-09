@@ -7,8 +7,12 @@
  * Authorization is enforced via:
  *   - publicId must resolve to an active embed_widgets row
  *   - per-IP and per-widget throttles, a per-widget hourly mint bound (wave 159, 159F4)
- *   - the embedding origin, judged by the iframe page from the browser's Referer and sealed in a
- *     signed ticket, must be the tenant's own site or on widget.allowed_domains (never body.origin)
+ *   - an Origin header that is this app (our own iframe's POST) — a missing Origin is refused (wave 159 round Y, Y7A)
+ *   - the embedding origin, judged by the iframe page from the browser's Referer and sealed in a signed, tenant-bound,
+ *     single-use ticket, must be the tenant's own site, or a host the widget lists AND its tenant PROVED it owns AND — for an
+ *     agent's or a team's widget — GRANTED to that agent / team for live voice (lib/widget/resolve-widget-tenant.ts
+ *     decideEmbedLiveOrigin; never body.origin). A legacy listed host with no proof is quarantined: text chat only.
+ *   - the widget's tenant must be open (not deleted, archived, cancelled or suspended) — nothing runs on after exit
  *   - cap check on live_avatar_sessions before issuing the key
  *
  * Returns: { didAgentId, clientKey, sessionId }
@@ -25,7 +29,8 @@ import { resolveFaceRenderProvider, simliFaceRenderAdapter } from "@/lib/live-ag
 import { openSimliFailover } from "@/lib/live-agent/face-render"
 import { endLiveAgentSession } from "@/lib/did/live-session-metering"
 import { checkPublicRateLimit, callerIpFrom } from "@/lib/security/public-rate-limit"
-import { decideEmbedLiveOrigin, verifyEmbedOriginTicket, widgetCallOriginAllowed } from "@/lib/widget/resolve-widget-tenant"
+import { decideEmbedLiveOrigin, embedTenantOpen, verifyEmbedOriginTicket, widgetCallOriginAllowed, type EmbedDomainRow } from "@/lib/widget/resolve-widget-tenant"
+import { embedOriginHost } from "@/lib/platform/custom-domains"
 
 export const runtime = "nodejs"
 
@@ -91,42 +96,77 @@ export async function POST(request: NextRequest) {
       )
     }
   }
-  if (!widgetCallOriginAllowed(request)) {
+  // Wave 159 round Y (lane Y7A — G159-N16): the Origin must be PRESENT and ours. A browser stamps Origin on every POST, so a
+  // call without one is not our iframe (curl, a server-side script) and is refused before any read.
+  if (!widgetCallOriginAllowed(request, { requireOrigin: true })) {
     return NextResponse.json({ error: "This chat can only be started from its own window." }, { status: 403 })
   }
 
   const supabase = createServiceClient()
+  const unavailable = () => NextResponse.json({ error: "This chat is temporarily unavailable. Please try again later." }, { status: 503 })
 
   // ── Resolve embed config ────────────────────────────────────────────────
   const { data: widget, error: widgetErr } = await supabase
     .from("embed_widgets")
-    .select("id, brokerage_id, agent_id, default_twin_id, allowed_domains, is_active")
+    .select("id, brokerage_id, agent_id, team_id, default_twin_id, allowed_domains, is_active")
     .eq("public_id", body.publicId)
     .maybeSingle()
 
-  if (widgetErr) {
-    return NextResponse.json({ error: "This chat is temporarily unavailable. Please try again later." }, { status: 503 })
-  }
+  if (widgetErr) return unavailable()
   if (!widget || !widget.is_active) {
     return NextResponse.json({ error: "Embed not found" }, { status: 404 })
   }
 
-  // ── Origin (wave 159, 159F4 — R2C-03): judged from the browser's own Referer on the iframe load, sealed by the iframe page
-  // into a signed ticket (lib/widget/resolve-widget-tenant.ts decideEmbedLiveOrigin). `body.origin` is never consulted: it
-  // is the caller's own typing, and leaving it out used to skip the check. No ticket, no allowed domains, or a parent not
-  // on the list → no paid live session (the text chat still answers).
-  const allowed = (widget.allowed_domains ?? []) as string[]
-  const originVerdict = decideEmbedLiveOrigin(allowed, verifyEmbedOriginTicket(body.originTicket ?? null, body.publicId))
+  // ── The widget's tenant (Y7A): read once, for the exit check and the text fail-over handle. A refused read refuses.
+  const { data: tenantRow, error: tenantErr } = await supabase
+    .from("brokerages").select("slug, status, deleted_at, is_active, is_demo").eq("id", widget.brokerage_id).maybeSingle()
+  if (tenantErr) return unavailable()
+  const tenantOpen = embedTenantOpen(tenantRow as { status?: string | null; deleted_at?: string | null; is_active?: boolean | null } | null)
+
+  // ── Origin (wave 159, 159F4 — R2C-03; round Y, Y7A — G159-N16/N19): judged from the browser's own Referer on the iframe
+  // load, sealed by the iframe page into a signed, tenant-bound, single-use ticket. `body.origin` is never consulted. The
+  // ticket's tenant must be the widget's; its jti must not have minted a session already; a foreign parent must be listed,
+  // PROVED by this tenant and (agent / team widget) GRANTED for live voice (lib/widget/resolve-widget-tenant.ts).
+  const ticket = verifyEmbedOriginTicket(body.originTicket ?? null, body.publicId, Date.now(), widget.brokerage_id)
+  let ticketAlreadyUsed = false
+  let domainRows: EmbedDomainRow[] = []
+  if (ticket) {
+    const { data: used, error: usedErr } = await supabase
+      .from("embed_sessions").select("id").eq("embed_widget_id", widget.id).eq("metadata->>ticket_jti", ticket.jti).limit(1)
+    if (usedErr) return unavailable()
+    ticketAlreadyUsed = (used ?? []).length > 0
+    const host = ticket.ownSite ? null : embedOriginHost(ticket.parentOrigin)
+    if (host) {
+      // EXACT host, under THIS tenant only — another tenant's proof of the same name is never read here.
+      const { data: rows, error: rowsErr } = await supabase
+        .from("tenant_custom_domains").select("id, domain, brokerage_id, status, verification")
+        .eq("brokerage_id", widget.brokerage_id).eq("domain", host).neq("status", "removed")
+      if (rowsErr) return unavailable()
+      domainRows = (rows ?? []) as EmbedDomainRow[]
+    }
+  }
+  const originVerdict = decideEmbedLiveOrigin({
+    ticket, ticketAlreadyUsed, domainRows, now: new Date(),
+    widget: { brokerageId: widget.brokerage_id, agentId: widget.agent_id ?? null, teamId: (widget as { team_id?: string | null }).team_id ?? null, allowedDomains: (widget.allowed_domains ?? []) as string[] },
+    tenant: { open: tenantOpen, isDemo: (tenantRow as { is_demo?: boolean | null } | null)?.is_demo === true },
+  })
   if (!originVerdict.ok) {
-    // The text fail-over handle (the same one every refusal below carries) so the visitor still gets the text chat — a
-    // no-domains widget is a real configuration state, not an attack. The brokerage's public slug only; nothing paid.
-    const { data: slugRow } = await supabase.from("brokerages").select("slug").eq("id", widget.brokerage_id).maybeSingle()
+    // The text fail-over handle (the same one every refusal below carries) so the visitor still gets the text chat — an
+    // unverified or legacy website is a real configuration state, not an attack. The public slug only; nothing paid. A tenant
+    // that has left gets no handle: nothing keeps answering for it.
     return NextResponse.json(
-      { error: originVerdict.error, code: originVerdict.reason, fallback: { brokerageSlug: slugRow?.slug ?? null, agentId: widget.agent_id ?? null } },
+      { error: originVerdict.error, code: originVerdict.reason, fallback: tenantOpen ? { brokerageSlug: tenantRow?.slug ?? null, agentId: widget.agent_id ?? null } : null },
       { status: 403 },
     )
   }
   const judgedOrigin: string | null = originVerdict.origin
+  // Recorded on the session row: the jti that is now spent, and which proof admitted the parent (evidence, law 5).
+  const ticketEvidence = {
+    ticket_jti: ticket?.jti ?? null,
+    origin_proof: originVerdict.proof === "own_site" ? "own_site" : `verified:${originVerdict.proof.host}`,
+    domain_row_id: originVerdict.proof === "own_site" ? null : originVerdict.proof.domainRowId,
+    domain_grant_id: originVerdict.proof === "own_site" ? null : originVerdict.proof.grantId,
+  }
 
   // ── Bounded per widget per hour (wave 159, 159F4 — R2C-03), counted off embed_sessions (one row per minted live session,
   // both legs) so it holds across instances, and checked before any paid call. Inside the tenant's live-avatar cap below.
@@ -156,10 +196,8 @@ export async function POST(request: NextRequest) {
   // token and fall back to the EXISTING text chat (/api/widget/message) the
   // moment the D-ID leg fails — never a dead avatar bubble. Best-effort: a
   // brokerage row that can't be read still lets the D-ID attempt proceed,
-  // it just has no text door to fall back to if D-ID fails too.
-  const { data: brokerageRow } = await supabase
-    .from("brokerages").select("slug").eq("id", widget.brokerage_id).maybeSingle()
-  const fallback = { brokerageSlug: brokerageRow?.slug ?? null, agentId: widget.agent_id ?? null }
+  // it just has no text door to fall back to if D-ID fails too. (Y7A: the tenant row read once above.)
+  const fallback = { brokerageSlug: tenantRow?.slug ?? null, agentId: widget.agent_id ?? null }
 
   // ── Cap check ───────────────────────────────────────────────────────────
   const cap = await checkUsageCap({
@@ -276,7 +314,7 @@ export async function POST(request: NextRequest) {
         visitor_id: body.visitorId,
         origin: judgedOrigin,
         referrer: body.referrer ?? null,
-        metadata: { page_url: body.pageUrl ?? null, face_render_provider: "simli" },
+        metadata: { page_url: body.pageUrl ?? null, face_render_provider: "simli", ...ticketEvidence },
         user_agent: request.headers.get("user-agent") ?? null,
         did_session_ref: simliResult.faceId,
       })
@@ -363,8 +401,9 @@ export async function POST(request: NextRequest) {
       visitor_id: body.visitorId,
       origin: judgedOrigin,
       referrer: body.referrer ?? null,
-      // embed_sessions has no page_url column — keep the full URL in metadata.
-      metadata: { page_url: body.pageUrl ?? null },
+      // embed_sessions has no page_url column — keep the full URL in metadata. The spent ticket id and the proof that
+      // admitted the parent ride beside it (Y7A: the replay check above reads ticket_jti).
+      metadata: { page_url: body.pageUrl ?? null, ...ticketEvidence },
       user_agent: request.headers.get("user-agent") ?? null,
       did_session_ref: ensured.didAgentId,
     })

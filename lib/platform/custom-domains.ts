@@ -21,7 +21,10 @@
 // active | error | removed); the actions layer (app/actions/custom-domains.ts)
 // owns the row lifecycle, this module owns validation + the Vercel wire.
 
+import { createHash } from "node:crypto"
+import { domainToUnicode } from "node:url"
 import { DEFAULT_PRODUCT_BRAND } from "@/lib/platform/product-brand"
+import type { PinnedTransport } from "@/lib/assets/screenshot-capture"
 
 // ── DNS targets (Vercel's standard, documented targets) ──────────────────────
 
@@ -79,6 +82,9 @@ export function validateCustomDomain(raw: string, reservedHosts: readonly string
   if (d === "vercel.app" || d.endsWith(".vercel.app")) {
     return { ok: false, error: "vercel.app domains can't be connected — use a domain you own" }
   }
+  // WAVE 159 (lane Y7A — G159-N16): a public suffix is nobody's website, and a look-alike spelling is somebody else's.
+  const refusal = domainHostRefusal(d)
+  if (refusal) return { ok: false, error: refusal }
   for (const reserved of reservedHosts) {
     const r = reserved.trim().toLowerCase()
     if (!r) continue
@@ -755,4 +761,379 @@ export async function removeDomainFromProject(
   } catch (e) {
     return { configured: true, ok: false, error: e instanceof Error ? e.message : "Could not reach the Vercel API" }
   }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// DOMAIN OWNERSHIP PROOF, AND GRANTS OF A PROVED DOMAIN (wave 159, round Y, lane Y7A — G159-N16 / N19 / N26)
+//
+// The platform hosts no tenant website and no tenant DNS (owner, wave 141). A tenant embeds the text or live widget on a
+// site it runs elsewhere — so before the agent's live voice, face or clone runs on that site, the tenant must PROVE it
+// controls the exact host. One registry, not a second one (law 2): the proof lives on the tenant's tenant_custom_domains row
+// for that host, under `verification.ownership`; the grants of that host to an agent or a team under `verification.grants`.
+// A host connected only for embeds carries `verification.site_routing: false`: it is never attached to the routing project,
+// never counted against the storefront cap and never served (only 'active' is served, and an embed-only row never gets there).
+//
+// HOW A HOST IS PROVED — either, on the EXACT host, never a parent, a sibling or a suffix:
+//   · a TXT record at `_embed-verification.<host>` whose value is `embed-verification=<token>`, or
+//   · the same line served at `https://<host>/.well-known/embed-verification.txt` (no redirect followed — a redirect is
+//     where a host it does not control would answer for it).
+// Both lookups go through injectable seams (`resolver`, `fetcher`), so a guard proves the rule with no internet. The record
+// and file names are neutral (no product name — host branding stays the tenant's).
+//
+// WHAT COUNTS AS PROVED (ownershipIsLive — fail closed): state 'proved', a proof time, the PERSON who ran the check
+// (users.id — never a scheduler, a model or a seed row), evidence of the same method, not revoked, and not lapsed. A proof
+// lapses DOMAIN_PROOF_VALID_MS after it was made: a domain that changed hands stops working instead of working forever.
+// Status 'removed' kills it too (the caller reads only non-removed rows).
+//
+// GRANTS (liveDomainGrant): a brokerage-wide widget is the tenant's own configuration and needs none. An agent's or a team's
+// widget needs a live grant of that host to THAT agent (agents.id) or team (teams.id) carrying the scope the use needs —
+// 'voice' for the live agent. Grants are appended, never edited; a revocation stamps `revoked_at`/`revoked_by_user_id` and
+// keeps the row (history kept). Every grant expires (at most DOMAIN_GRANT_MAX_MS).
+// ═════════════════════════════════════════════════════════════════════════════
+
+export const DOMAIN_PROOF_RECORD_LABEL = "_embed-verification"
+export const DOMAIN_PROOF_WELL_KNOWN_PATH = "/.well-known/embed-verification.txt"
+/** A challenge not proved within a week is dead; the tenant creates a new one. */
+export const DOMAIN_PROOF_CHALLENGE_TTL_MS = 7 * 24 * 60 * 60 * 1000
+/** A proof is re-checked at least this often or it lapses (a domain can change hands). */
+export const DOMAIN_PROOF_VALID_MS = 90 * 24 * 60 * 60 * 1000
+/** No grant outlives a year without being granted again. */
+export const DOMAIN_GRANT_MAX_MS = 365 * 24 * 60 * 60 * 1000
+
+export const DOMAIN_PROOF_METHODS = ["dns_txt", "well_known"] as const
+export type DomainProofMethod = (typeof DOMAIN_PROOF_METHODS)[number]
+
+/** @proofSeam the vocabulary the grant action and the embed session judge against */
+export const DOMAIN_GRANT_SCOPES = ["marketing", "website", "voice", "callback", "inbox_routing", "a2p"] as const
+export type DomainGrantScope = (typeof DOMAIN_GRANT_SCOPES)[number]
+export const DOMAIN_GRANT_SCOPE_LABELS: Record<DomainGrantScope, string> = {
+  marketing: "Marketing pages",
+  website: "Website chat",
+  voice: "Live voice and video",
+  callback: "Callback requests",
+  inbox_routing: "Inbox routing",
+  a2p: "Business texting registration",
+}
+
+export interface DomainOwnershipRecord {
+  method: DomainProofMethod
+  token: string
+  issued_at: string
+  challenge_expires_at: string
+  state: "pending" | "proved" | "revoked"
+  proved_at: string | null
+  /** users.id of the person who ran the successful check — never a system or model actor. */
+  proved_by_user_id: string | null
+  evidence: { method: DomainProofMethod; observed_sha256: string; checked_at: string } | null
+  lapses_at: string | null
+  revoked_at: string | null
+  revoked_by_user_id: string | null
+}
+
+export interface DomainGrant {
+  id: string
+  grantee_kind: "agent" | "team"
+  /** agents.id for an agent, teams.id for a team. */
+  grantee_id: string
+  scopes: DomainGrantScope[]
+  granted_by_user_id: string
+  granted_at: string
+  expires_at: string
+  revoked_at: string | null
+  revoked_by_user_id: string | null
+}
+
+// ── PURE: host refusal (public suffix, look-alike spelling) ──────────────────
+
+/**
+ * Hosts that are a PUBLIC SUFFIX — a registry or a shared host under which anyone can register a name. Proving one would
+ * "prove" every site under it. CURATED, NOT THE FULL PUBLIC SUFFIX LIST (no dependency is added for it): the single-label
+ * TLDs are already refused by the two-label minimum, and this list carries the common multi-label registries and the shared
+ * hosting suffixes. BLIND SPOT, published: a public suffix not on this list is not refused here — but proof is per EXACT
+ * host, so proving such a suffix still grants nothing under it.
+ */
+const PUBLIC_SUFFIX_HOSTS: ReadonlySet<string> = new Set([
+  "co.uk", "org.uk", "me.uk", "ltd.uk", "plc.uk", "net.uk", "ac.uk", "gov.uk", "sch.uk",
+  "com.au", "net.au", "org.au", "id.au", "asn.au", "co.nz", "net.nz", "org.nz", "co.za", "org.za",
+  "com.br", "com.mx", "com.ar", "com.co", "com.pe", "co.jp", "ne.jp", "or.jp", "co.in", "net.in", "org.in",
+  "co.kr", "com.cn", "com.hk", "com.sg", "com.my", "com.ph", "com.tw", "co.il", "com.tr", "com.pl", "co.at",
+  "us.com", "uk.com", "eu.com", "gb.net", "us.org",
+  "github.io", "gitlab.io", "netlify.app", "netlify.com", "pages.dev", "workers.dev", "herokuapp.com", "vercel.app",
+  "azurewebsites.net", "cloudapp.net", "cloudfront.net", "amazonaws.com", "s3.amazonaws.com", "elasticbeanstalk.com",
+  "firebaseapp.com", "web.app", "appspot.com", "blogspot.com", "wordpress.com", "wixsite.com", "squarespace.com",
+  "weebly.com", "webflow.io", "myshopify.com", "godaddysites.com", "glitch.me", "repl.co", "onrender.com", "fly.dev",
+  "surge.sh", "ngrok.io", "ngrok-free.app", "trycloudflare.com", "duckdns.org", "no-ip.org", "ddns.net", "carrd.co",
+])
+
+/** Letters of non-Latin alphabets that read as Latin letters (the common homograph set — a curated, published list). */
+const LATIN_LOOKALIKES = new Set(Array.from("аеорсухіјѕԁԛԝһӏүвкмнтьαοριυνκτχβεηօսհոզ"))
+
+function letterScript(ch: string): "latin" | "cyrillic" | "greek" | "armenian" | "cherokee" | "other" | null {
+  const c = ch.codePointAt(0) ?? 0
+  if ((c >= 0x30 && c <= 0x39) || ch === "-") return null
+  if ((c >= 0x61 && c <= 0x7a) || (c >= 0xc0 && c <= 0x24f)) return "latin"
+  if (c >= 0x400 && c <= 0x52f) return "cyrillic"
+  if (c >= 0x370 && c <= 0x3ff) return "greek"
+  if (c >= 0x530 && c <= 0x58f) return "armenian"
+  if ((c >= 0x13a0 && c <= 0x13ff) || (c >= 0xab70 && c <= 0xabbf)) return "cherokee"
+  return "other"
+}
+
+/**
+ * PURE. Why this exact host may not be connected or proved, or null. (1) It IS a public suffix. (2) A punycode label that
+ * does not decode, that is not in its normalized form, that mixes alphabets, or that is spelled entirely in letters which
+ * imitate Latin ones (the homograph that reads as a real brokerage's name). Labels are compared EXACTLY — never a suffix
+ * test against another tenant's host.
+ */
+export function domainHostRefusal(host: string): string | null {
+  const h = String(host ?? "").trim().toLowerCase().replace(/\.$/, "")
+  if (PUBLIC_SUFFIX_HOSTS.has(h)) {
+    return "That is a shared address that many websites sit under, not a website of your own — enter your site's full address, e.g. www.yourbrokerage.com"
+  }
+  for (const label of h.split(".")) {
+    if (!label.startsWith("xn--")) continue
+    const unicode = domainToUnicode(label)
+    if (!unicode || unicode === label || unicode.normalize("NFKC") !== unicode) {
+      return "That domain uses an encoded spelling that could not be checked — enter the address exactly as your website shows it."
+    }
+    const scripts = new Set<string>()
+    let letters = 0, lookalikes = 0
+    for (const ch of Array.from(unicode)) {
+      const s = letterScript(ch)
+      if (!s) continue
+      scripts.add(s)
+      letters++
+      if (LATIN_LOOKALIKES.has(ch)) lookalikes++
+    }
+    if (scripts.size > 1) {
+      return "That domain mixes letters from different alphabets, a common way to imitate another website's name — it can't be connected."
+    }
+    if (scripts.has("cherokee") || (letters > 0 && lookalikes === letters && !scripts.has("latin"))) {
+      return "That domain is spelled in letters that imitate another website's name — it can't be connected."
+    }
+  }
+  return null
+}
+
+/**
+ * PURE. The exact host of an embedding page's origin, for an EXACT comparison (no suffix match, ever), or null. HTTPS only:
+ * a live agent never runs on a page that could be rewritten in transit. No port, no credentials, no IP literal, no localhost.
+ */
+export function embedOriginHost(origin: string | null | undefined): string | null {
+  if (!origin) return null
+  let u: URL
+  try { u = new URL(origin) } catch { return null }
+  if (u.protocol !== "https:" || u.port || u.username || u.password) return null
+  const host = u.hostname.toLowerCase().replace(/\.$/, "")
+  if (!host || host === "localhost" || /^[0-9.]+$/.test(host) || host.startsWith("[")) return null
+  return host
+}
+
+export function domainProofRecordName(host: string): string {
+  return `${DOMAIN_PROOF_RECORD_LABEL}.${host}`
+}
+export function domainProofFileUrl(host: string): string {
+  return `https://${host}${DOMAIN_PROOF_WELL_KNOWN_PATH}`
+}
+export function domainProofExpectedValue(token: string): string {
+  return `embed-verification=${token}`
+}
+
+/** PURE. A new, unproved challenge. The caller supplies the random token (server-side `randomBytes`). */
+export function mintDomainOwnershipChallenge(method: DomainProofMethod, token: string, now: Date): DomainOwnershipRecord {
+  return {
+    method, token,
+    issued_at: now.toISOString(),
+    challenge_expires_at: new Date(now.getTime() + DOMAIN_PROOF_CHALLENGE_TTL_MS).toISOString(),
+    state: "pending", proved_at: null, proved_by_user_id: null, evidence: null, lapses_at: null,
+    revoked_at: null, revoked_by_user_id: null,
+  }
+}
+
+/** PURE. The record as stored, or null when it is not one (a malformed or hand-typed blob counts as nothing). */
+export function readDomainOwnership(raw: unknown): DomainOwnershipRecord | null {
+  if (!raw || typeof raw !== "object") return null
+  const o = raw as Record<string, unknown>
+  if (!DOMAIN_PROOF_METHODS.includes(o.method as DomainProofMethod) || typeof o.token !== "string" || o.token.length < 16) return null
+  if (o.state !== "pending" && o.state !== "proved" && o.state !== "revoked") return null
+  return o as unknown as DomainOwnershipRecord
+}
+
+const PERSON_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** PURE. Is this host's ownership proved NOW — by a person, with evidence, not revoked, not lapsed? Fail closed. */
+export function ownershipIsLive(raw: unknown, now: Date): boolean {
+  const o = readDomainOwnership(raw)
+  if (!o || o.state !== "proved" || o.revoked_at) return false
+  if (!o.proved_at || !o.lapses_at || !o.proved_by_user_id || !PERSON_ID_RE.test(o.proved_by_user_id)) return false
+  if (!o.evidence || o.evidence.method !== o.method || !/^[0-9a-f]{64}$/.test(String(o.evidence.observed_sha256 ?? ""))) return false
+  const lapses = Date.parse(o.lapses_at)
+  return Number.isFinite(lapses) && lapses > now.getTime()
+}
+
+/** PURE. The stored grants, malformed entries dropped. */
+export function readDomainGrants(raw: unknown): DomainGrant[] {
+  if (!Array.isArray(raw)) return []
+  return raw.filter((g): g is DomainGrant => !!g && typeof g === "object"
+    && (g.grantee_kind === "agent" || g.grantee_kind === "team") && typeof g.grantee_id === "string"
+    && Array.isArray(g.scopes) && typeof g.granted_by_user_id === "string" && typeof g.expires_at === "string")
+}
+
+/** PURE. The live grant of this host to this agent / team carrying this scope, or null (revoked, expired or absent). */
+export function liveDomainGrant(
+  rawGrants: unknown, grantee: { kind: "agent" | "team"; id: string | null | undefined }, scope: DomainGrantScope, now: Date,
+): DomainGrant | null {
+  if (!grantee.id) return null
+  for (const g of readDomainGrants(rawGrants)) {
+    if (g.grantee_kind !== grantee.kind || g.grantee_id !== grantee.id || g.revoked_at) continue
+    if (!g.scopes.includes(scope)) continue
+    const exp = Date.parse(g.expires_at)
+    if (Number.isFinite(exp) && exp > now.getTime()) return g
+  }
+  return null
+}
+
+// ── THE CHECK — injectable seams, fail closed ────────────────────────────────
+
+/** The seam a guard replaces: TXT answers as node:dns returns them (each record a list of chunks). */
+export interface DomainProofResolver {
+  resolveTxt(host: string): Promise<string[][]>
+}
+export type DomainProofFetch = (url: string, init: RequestInit) => Promise<Response>
+
+export interface DomainProofResult {
+  /** false = the check itself could not run (no resolver, a broken lookup, the site unreachable) — never "proved". */
+  checked: boolean
+  proved: boolean
+  /** Tenant-safe sentence. */
+  reason: string
+  evidence: { method: DomainProofMethod; observed_sha256: string; checked_at: string } | null
+}
+
+async function defaultTxtResolver(): Promise<DomainProofResolver | null> {
+  try {
+    const { promises } = await import("node:dns")
+    return { resolveTxt: (h) => promises.resolveTxt(h) }
+  } catch {
+    return null
+  }
+}
+
+const PROOF_FILE_MAX_BYTES = 4096
+
+/**
+ * The default well-known fetch: THE platform's public-network fetch (lib/assets/screenshot-capture.ts fetchPinned — law 2, one
+ * canonical path, never a second SSRF guard). The host is a name a TENANT typed, so the server must never be steered at a private
+ * address: the URL rule runs first, every address the name resolves to must be public, and the connection is made to that ONE
+ * pinned address (no second lookup to rebind), with redirects not followed. A refusal is a lookup that could not run (checked:false).
+ */
+async function defaultPinnedProofFetch(
+  lookupHost?: (host: string) => Promise<string[]>,
+  transport?: PinnedTransport,
+): Promise<DomainProofFetch | null> {
+  try {
+    const { fetchPinned, createHostPinner } = await import("@/lib/assets/screenshot-capture")
+    const lookup = lookupHost ?? (async (h: string) => {
+      const { promises } = await import("node:dns")
+      return (await promises.lookup(h, { all: true })).map((a) => a.address)
+    })
+    const pin = createHostPinner(lookup)
+    return async (url: string) => {
+      const r = await fetchPinned(url, { pin, transport, method: "GET", headers: { accept: "text/plain" }, timeoutMs: 8000 })
+      if (!r.ok) throw new Error(r.reason)
+      const { status, headers, body } = r.response
+      return new Response(status === 200 ? body.subarray(0, PROOF_FILE_MAX_BYTES).toString("utf8") : null, { status, headers })
+    }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Run the ownership check for THIS host and THIS challenge. Exactly one name is asked: the TXT record under the host itself,
+ * or the file on the host itself over HTTPS with redirects refused (through the pinned public-network fetch above). A lookup that
+ * cannot run reports checked:false. `fetcher` replaces the whole well-known fetch; `lookupHost` / `transport` replace only the
+ * pinned fetch's DNS answers and connection (guards drive the private-address refusal through them).
+ */
+export async function proveDomainOwnership(
+  host: string,
+  rawOwnership: unknown,
+  opts: {
+    resolver?: DomainProofResolver; fetcher?: DomainProofFetch; now?: Date
+    lookupHost?: (host: string) => Promise<string[]>; transport?: PinnedTransport
+  } = {},
+): Promise<DomainProofResult> {
+  const now = opts.now ?? new Date()
+  const checkedAt = now.toISOString()
+  const o = readDomainOwnership(rawOwnership)
+  if (!o || o.state === "revoked") {
+    return { checked: false, proved: false, reason: "There is no verification code for this website yet — create one first.", evidence: null }
+  }
+  if (o.state === "pending" && Date.parse(o.challenge_expires_at) <= now.getTime()) {
+    return { checked: false, proved: false, reason: "This verification code has expired — create a new one and add it again.", evidence: null }
+  }
+  const expected = domainProofExpectedValue(o.token)
+  const seal = (observed: string) => ({ method: o.method, observed_sha256: createHash("sha256").update(observed, "utf8").digest("hex"), checked_at: checkedAt })
+
+  if (o.method === "dns_txt") {
+    const resolver = opts.resolver ?? (await defaultTxtResolver())
+    const name = domainProofRecordName(host)
+    if (!resolver) return { checked: false, proved: false, reason: `The DNS check could not run from here — ${name} was not checked.`, evidence: null }
+    let records: string[][]
+    try {
+      records = await resolver.resolveTxt(name)
+    } catch (e) {
+      const code = String((e as { code?: string })?.code ?? "")
+      if (DNS_NO_RECORD_CODES.has(code)) {
+        return { checked: true, proved: false, reason: `No TXT record is visible yet at ${name}. Add it at your DNS provider, then check again.`, evidence: null }
+      }
+      return { checked: false, proved: false, reason: `DNS for ${host} could not be read right now — try again in a minute. Nothing was changed.`, evidence: null }
+    }
+    const values = (records ?? []).map((chunks) => (Array.isArray(chunks) ? chunks.join("") : String(chunks)).trim())
+    if (values.includes(expected)) return { checked: true, proved: true, reason: `The TXT record at ${name} matches — ${host} is verified.`, evidence: seal(expected) }
+    return { checked: true, proved: false, reason: `A TXT record at ${name} is visible, but it does not carry this website's code. Copy the value shown here exactly.`, evidence: null }
+  }
+
+  const fetcher: DomainProofFetch | null = opts.fetcher ?? (await defaultPinnedProofFetch(opts.lookupHost, opts.transport))
+  const url = domainProofFileUrl(host)
+  if (!fetcher) return { checked: false, proved: false, reason: `The website check could not run from here — ${url} was not checked.`, evidence: null }
+  let res: Response
+  try {
+    res = await fetcher(url, { method: "GET", redirect: "manual", headers: { accept: "text/plain" }, signal: AbortSignal.timeout(8000) })
+  } catch {
+    return { checked: false, proved: false, reason: `${host} could not be reached over HTTPS right now — try again in a minute. Nothing was changed.`, evidence: null }
+  }
+  if (res.status >= 300 && res.status < 400) {
+    return { checked: true, proved: false, reason: `${url} redirects somewhere else. The file must be served at exactly that address, with no redirect.`, evidence: null }
+  }
+  if (res.status !== 200) {
+    return { checked: true, proved: false, reason: `${url} is not there yet (the site answered ${res.status}). Upload the file, then check again.`, evidence: null }
+  }
+  const text = (await res.text().catch(() => "")).slice(0, PROOF_FILE_MAX_BYTES)
+  const firstLine = text.split(/\r?\n/)[0]?.trim() ?? ""
+  if (firstLine === expected) return { checked: true, proved: true, reason: `The file at ${url} matches — ${host} is verified.`, evidence: seal(expected) }
+  return { checked: true, proved: false, reason: `The file at ${url} does not carry this website's code. Its first line must be exactly the value shown here.`, evidence: null }
+}
+
+/** PURE. The stored record after a check run by the person `userId`: proved (with evidence and a lapse date) or as it was. */
+export function settleDomainOwnership(rawOwnership: unknown, result: DomainProofResult, userId: string, now: Date): DomainOwnershipRecord | null {
+  const o = readDomainOwnership(rawOwnership)
+  if (!o) return null
+  if (!result.proved || !result.evidence) return o
+  return {
+    ...o,
+    state: "proved",
+    proved_at: now.toISOString(),
+    proved_by_user_id: userId,
+    evidence: result.evidence,
+    lapses_at: new Date(now.getTime() + DOMAIN_PROOF_VALID_MS).toISOString(),
+    revoked_at: null,
+    revoked_by_user_id: null,
+  }
+}
+
+/** PURE. A row connected for embeds only — never attached to routing, never served, never counted against the storefront cap. */
+export function isEmbedOnlyDomainRow(row: { verification?: unknown } | null | undefined): boolean {
+  const v = row?.verification
+  return !!v && typeof v === "object" && (v as Record<string, unknown>).site_routing === false
 }
