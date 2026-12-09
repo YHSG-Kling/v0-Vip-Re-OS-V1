@@ -456,8 +456,12 @@ async function main() {
     const mRich = await drive(() => drip.materializePresentationSections(P_RICH, svc()))
     const thin = rowsOf(P_THIN), rich = rowsOf(P_RICH)
     const held = thin.filter((s) => s.body?.plan?.state === "held_needs_seller_facts")
-    check("T36 NEGATIVE (red at base) — a seller we know nothing about: the series goes SHORTER (five parts scheduled) and the rest are HELD, saying what is missing — never padded",
-      thin.filter((s) => s.status === "scheduled").length === 5 && held.length === 2 && held.every((s) => s.status === "pending" && Array.isArray(s.body.plan.missing) && s.body.plan.missing.length > 0) && mThin.r?.creativity?.verdict === "shorter", { statuses: thin.map((s) => [s.section_key, s.status, s.body?.plan?.state]), r: mThin.r ?? mThin.threw })
+    // WAVE 159 (round Y, lane Y1B — addendum §1B "seller intake is a bonus, NOT a dependency", §1D "may not skip required content from
+    // the deck"). This read "the series goes SHORTER (five parts scheduled) and the rest are HELD". Held now, no weaker in spirit:
+    // a seller we know nothing about still gets EVERY part planned and scheduled — none held for answers — while the verdict and
+    // the missing questions stay on the packet (information for the agent's task, never a gate).
+    check("T36 NEGATIVE (red at base) — a seller we know nothing about: NO part is held for their answers — all seven are scheduled — and the packet still says what is missing (information, not a gate)",
+      thin.length === 7 && held.length === 0 && thin.every((s) => s.status === "scheduled") && mThin.r?.creativity?.verdict === "shorter" && (mThin.r?.creativity?.missing?.length ?? 0) > 0, { statuses: thin.map((s) => [s.section_key, s.status, s.body?.plan?.state]), r: mThin.r ?? mThin.threw })
     check("T36 POSITIVE — the seller who answered gets the full seven, every part scheduled", rich.length === 7 && rich.every((s) => s.status === "scheduled") && mRich.r?.creativity?.verdict === "full", { n: rich.length, r: mRich.r?.creativity })
     const chain = src("lib/workflow-orchestrator/chains/listing-appt-prep.ts")
     check("T36 — the booking chain files the missing-information request when the gate says shorter (one presell evidence task, stripped source)", /syncEvidenceTask\([\s\S]{0,800}surface:\s*"presell"/.test(chain) && /creativity\.missing/.test(chain))
@@ -590,9 +594,11 @@ async function main() {
     // ═══ T36 — the held parts come back once the seller answers ══════════════════════════════════════════════════════
     if (SU && fn(drip, "rebuildStaleSections")) {
       T("seller_intakes").push(intake(u("6", 2), B1, C_THIN, RICH_ANSWERS))
+      // A part an EARLIER plan held for the seller's answers (rows written before addendum §1B) is released — no new plan writes the hold.
+      for (const r of rowsOf(P_THIN).slice(-2)) { r.status = "pending"; r.body = { ...r.body, plan: { state: "held_needs_seller_facts", reason: "written by an earlier plan" } } }
       const rb = await drive(() => drip.rebuildStaleSections(P_THIN, svc(), { now: NOW }))
       const after = rowsOf(P_THIN)
-      check("T36 POSITIVE — once the seller's answers carry three insights, the two held parts are RELEASED onto the remaining runway (scheduled before the meeting)",
+      check("T36 POSITIVE — a part an earlier plan held for the seller's answers is RELEASED onto the remaining runway (scheduled before the meeting)",
         rb.r?.released === 2 && after.filter((s) => s.status === "scheduled").length === 7 && !after.some((s) => s.body?.plan?.state === "held_needs_seller_facts"), { rb: rb.r ?? rb.threw, st: after.map((s) => s.status) })
     } else check("T36 — the rebuild/release door exists (absent at base)", false)
 
@@ -605,8 +611,8 @@ async function main() {
     await drive(() => drip.materializePresentationSections(P_THIN2, svc()))
     const rp = await drive(() => drip.replanOutstandingSections(P_THIN2, iso(APPT_H + 96), svc(), { now: NOW }))
     const re = rowsOf(P_THIN2)
-    check("T41 NEGATIVE (red at base) — a reschedule never schedules a part HELD for the seller's answers", re.filter((s) => s.body?.plan?.state === "held_needs_seller_facts").length === 2 && re.filter((s) => s.body?.plan?.state === "held_needs_seller_facts").every((s) => s.status === "pending"), { rp: rp.r, st: re.map((s) => [s.section_key, s.status, s.body?.plan?.state]) })
-    check("T41 POSITIVE — the parts that may go are re-planned onto the NEW date (later than before, before the new meeting)", rp.r?.ok === true && rp.r.replanned === 5 && re.filter((s) => s.status === "scheduled").every((s) => new Date(s.scheduled_for).getTime() <= at(APPT_H + 96 - 12).getTime()) && re.some((s) => s.status === "scheduled" && new Date(s.scheduled_for).getTime() > at(APPT_H - 12).getTime()), rp.r)
+    check("T41 NEGATIVE (red at base) — a reschedule holds no part for the seller's answers either (addendum §1B): every part is re-planned, none left pending for them", re.filter((s) => s.body?.plan?.state === "held_needs_seller_facts").length === 0 && re.every((s) => s.status === "scheduled"), { rp: rp.r, st: re.map((s) => [s.section_key, s.status, s.body?.plan?.state]) })
+    check("T41 POSITIVE — the parts are re-planned onto the NEW date (later than before, before the new meeting)", rp.r?.ok === true && rp.r.replanned === 7 && re.filter((s) => s.status === "scheduled").every((s) => new Date(s.scheduled_for).getTime() <= at(APPT_H + 96 - 12).getTime()) && re.some((s) => s.status === "scheduled" && new Date(s.scheduled_for).getTime() > at(APPT_H - 12).getTime()), rp.r)
     const wd = await drive(() => drip.withdrawOutstandingSections(P_THIN2, "appointment_cancelled", svc(), { now: NOW }))
     check("T40 NEGATIVE — a cancellation withdraws EVERY unsent part, the held ones too, with the reason; none stays scheduled", wd.r?.ok === true && rowsOf(P_THIN2).every((s) => s.status === "pending" && s.body?.plan?.state === "withdrawn_cancelled" && s.body?.plan?.reason === "appointment_cancelled"), wd.r)
     const delivered = rowsOf(P_RICH).filter((s) => s.status === "delivered").length

@@ -393,6 +393,14 @@ export async function recordSellerIntakeAnswers(svc: IntakeDb, p: {
     .eq("id", t.row.id).eq("brokerage_id", t.row.brokerage_id).select("id")
   if (up.error) return { ok: false, reason: `Your answers weren't saved (${up.error.message}). Please try again.` }
   if (!Array.isArray(up.data) || up.data.length !== 1) return { ok: false, reason: "Your answers weren't saved. Please try again." }
+  // WAVE 159 (round Y, Y1B — G159-N03): a late answer lays the booking's kit out again → a NEW, UNAPPROVED deck version; chapters
+  // built from it hold until a person approves it. The answers are saved either way: a refused re-layout is logged, never thrown.
+  try {
+    const { reassembleKitAfterSellerIntake } = await import("@/lib/listing-presentation/meeting-kit")
+    const k = await reassembleKitAfterSellerIntake(svc, { brokerageId: t.row.brokerage_id, contactId: t.row.contact_id ?? null, calendarEventId: t.row.calendar_event_id ?? null }, { now: p.now })
+    if (!k.ok) console.warn("[seller-intake] kit not re-laid-out after the answers:", k.error)
+    else for (const r of k.refused) console.warn("[seller-intake] kit piece refused after the answers:", r)
+  } catch (e) { console.warn("[seller-intake] kit re-layout failed after the answers:", (e as Error)?.message ?? e) }
   return { ok: true, intakeId: t.row.id, recorded, dropped: v.dropped, status }
 }
 

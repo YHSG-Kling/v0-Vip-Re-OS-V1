@@ -1375,9 +1375,11 @@ export interface MaterializeResult {
   packet?: { version: string; deck: "buyer_consultation" | "listing" }
 }
 
-/** WAVE 159 (159D): the parts of the SHORTER high-value set — each stands on facts held without the seller's own story. */
-export const SHORTER_PACKET_SECTION_KEYS: readonly string[] = Object.freeze(["intro", "market", "cma", "process", "closing"])
-/** WAVE 159 (159D): body.plan.state of a part the shorter packet holds until the seller's answers arrive (one vocabulary, §6). */
+// TOMBSTONE (wave 159, round Y, lane Y1B — CLAUDE.md §1 case 3): SHORTER_PACKET_SECTION_KEYS named the five parts a thin seller's
+// "shorter" series kept while two were held for answers. Addendum §1B ("seller intake is a bonus, NOT a dependency") and §1D ("may not
+// skip required content from the deck") retired the shorter series. SURVIVOR: materializePresentationSections (this file) now plans
+// every part for every seller; the verdict only rides the packet stamp and the agent's missing-information request.
+/** WAVE 159 (159D): body.plan.state a part an EARLIER plan held for the seller's answers (kept only to release those legacy rows; no new plan writes it). */
 export const HELD_NEEDS_SELLER_FACTS = "held_needs_seller_facts"
 
 /**
@@ -1496,7 +1498,6 @@ export async function materializePresentationSections(
   let sellerPrep: PlanInput["sellerPrep"] = null
   let creativity: import("@/lib/cma/seller-upgrades").SellerInsightVerdict | null = null
   let intakeAnswers: unknown = null
-  let heldForFacts: SectionSpec[] = []
   if (!buyerDeck && pres.contact_id) {
     const { readSellerIntakeFacts, sellerPrepRecommendations, arbitrateSellerInsights } = await import("@/lib/cma/seller-upgrades")
     const facts = await readSellerIntakeFacts({ brokerageId, contactId: pres.contact_id as string }, supabase)
@@ -1516,11 +1517,11 @@ export async function materializePresentationSections(
       console.error(`[section-drip] presentation ${presentationId}: market facts for the creativity gate unreadable (${e instanceof Error ? e.message : String(e)}) — no market insight counted`)
     }
     creativity =arbitrateSellerInsights(facts, { market: mk ? { comparableCount: mk.comparableCount, medianDaysOnMarket: mk.medianDaysOnMarket, source: mk.attribution || "recorded sales in the agent's market analysis" } : null })
-    if (creativity.verdict === "shorter") {
-      const full = sections ?? SECTION_SEQUENCE
-      sections = full.filter((s) => SHORTER_PACKET_SECTION_KEYS.includes(s.key))
-      heldForFacts = full.filter((s) => !SHORTER_PACKET_SECTION_KEYS.includes(s.key))
-    }
+    // WAVE 159 (round Y, Y1B — addendum §1B "Seller intake is a bonus, NOT a dependency … do not block or defer … seller presell
+    // campaign waiting for the answers", §1D "may not … skip required content from the deck"): a thin seller no longer gets a
+    // SHORTER series with two parts held for answers that may never come. Every part of the programme is planned and told; the
+    // chapters speak only the approved deck (whose missing facts are marked discussion items), so no generic filler is added.
+    // The verdict stays on the packet stamp and the missing-information request is still filed for the agent — as information.
   }
   const packetVersion = presentationPacketVersion({ presentationType: opts.presentationType ?? null, slideDeck: (presRow as { slide_deck?: unknown }).slide_deck ?? null, intakeAnswers })
   const shortNoticeAcknowledged = await readShortNoticeAcknowledged(supabase, brokerageId, (presRow as { appointment_id?: string | null }).appointment_id ?? null)
@@ -1548,14 +1549,6 @@ export async function materializePresentationSections(
   // THE PARTS THE SHORTER PACKET HOLDS stay on the plan as 'pending' rows that say why and what is missing — never sent, never
   // padded with generic copy. When the seller's answers arrive the packet version moves, the sender rebuilds, and
   // rebuildStaleSections releases them onto the remaining runway once the gate passes.
-  const heldAt = appointmentAt && Number.isFinite(new Date(appointmentAt).getTime()) ? new Date(Math.max(Date.now(), new Date(appointmentAt).getTime() - 12 * 3_600_000)).toISOString() : new Date().toISOString()
-  for (const s of heldForFacts) {
-    plannedRaw.push({
-      presentation_id: presentationId, brokerage_id: brokerageId, contact_id: pres.contact_id ?? null, section_key: s.key, section_order: plannedRaw.length, title: s.title,
-      body: scrubSuggestedPriceKeys({ ...s.body, plan: { state: HELD_NEEDS_SELLER_FACTS, reason: "fewer than three different, evidenced things about this seller — this part waits for their answers", missing: (creativity?.missing ?? []).slice(0, 6) } }) as Record<string, unknown>,
-      channel: plannedRaw[0]?.channel ?? "both", price_withheld: true, status: "pending", scheduled_for: heldAt,
-    })
-  }
   const deckStamp = approvedDeck?.ok ? { version: approvedDeck.deck.version, sha256: approvedDeck.deck.sha256, approved_at: approvedDeck.deck.approvedAt } : null
   const planned = plannedRaw.map((p) => ({ ...p, body: { ...p.body, ...(deckStamp ? { approved_deck: deckStamp } : {}), packet:{ version: packetVersion, deck: buyerDeck ? "buyer_consultation" : "listing", built_at: new Date().toISOString(), ...(creativity ? { creativity: { verdict: creativity.verdict, insights: creativity.insights.length, kinds: creativity.insights.map((i) => i.kind), rule: creativity.rule } } : {}) } } }))
 
@@ -2043,11 +2036,9 @@ export async function rebuildStaleSections(presentationId: string, client?: Retu
   let released = 0
   const held = ((rows ?? []) as WaitingRow[]).filter((r) => !sectionWasSent(r) && sectionPlanState(bodies.get(r.id) ?? r.body) === HELD_NEEDS_SELLER_FACTS)
   if (facts && held.length) {
-    const { arbitrateSellerInsights } = await import("@/lib/cma/seller-upgrades")
-    let mk: Awaited<ReturnType<typeof import("./section-render").premeetingMarketFacts>> = null
-    try { mk = await (await import("./section-render")).premeetingMarketFacts(presentationId, supabase) } catch (e) { console.error(`[section-drip] market facts unreadable for ${presentationId} (${e instanceof Error ? e.message : String(e)})`) }
-    const verdict = arbitrateSellerInsights(facts, { now, market: mk ? { comparableCount: mk.comparableCount, medianDaysOnMarket: mk.medianDaysOnMarket, source: mk.attribution || "recorded sales in the agent's market analysis" } : null })
-    if (verdict.verdict === "full") {
+    // WAVE 159 (Y1B — addendum §1B): a part an earlier plan held "for the seller's answers" is released whatever the answers say —
+    // the intake is a bonus, never a dependency. (No new plan holds a part for them; this clears rows an earlier plan wrote.)
+    {
       for (const r of held) {
         const { plan: _hold, ...rest } = (bodies.get(r.id) ?? r.body ?? {}) as Record<string, unknown>
         const { data: up, error: uErr } = await supabase.from("presentation_sections").update({ body: rest, render_id: null }).eq("id", r.id).eq("brokerage_id", brokerageId).eq("status", "pending").select("id")

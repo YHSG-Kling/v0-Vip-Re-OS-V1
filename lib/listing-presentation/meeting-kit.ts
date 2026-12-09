@@ -1363,6 +1363,33 @@ export interface AssembleInput {
    */
   asManager?: typeof MEETING_KIT_MANAGER | null
 }
+/**
+ * WAVE 159 (round Y, Y1B — handed over by Y1A, G159-N03): THE SELLER'S LATE ANSWER MAKES A NEW DECK VERSION. After a seller-intake
+ * answer is recorded, the booking's presentation kit is laid out again from the new facts. The new deck version is UNAPPROVED
+ * (produceArtifact never approves), so every chapter built from it holds (getApprovedDeck → awaiting_approval) until a person
+ * approves it; the previously approved version keeps serving what was already sent. An unchanged kit is reused (content key),
+ * so this is idempotent. Buyer consultations have no seller kit and are skipped. A refused step is returned, never thrown —
+ * the answers are already saved and the caller must not report them lost.
+ */
+export async function reassembleKitAfterSellerIntake(svc: Db, p: { brokerageId: string; contactId: string | null; calendarEventId?: string | null }, deps: MeetingKitDeps = {}): Promise<{ ok: true; presentationIds: string[]; refused: string[] } | { ok: false; error: string }> {
+  if (!p.brokerageId || !p.contactId) return { ok: true, presentationIds: [], refused: [] }
+  let q = svc.from("listing_presentations").select("id, presentation_type, status, appointment_at").eq("brokerage_id", p.brokerageId).eq("contact_id", p.contactId).neq("status", "abandoned")
+  if (p.calendarEventId) q = q.eq("appointment_id", p.calendarEventId)
+  const { data, error } = await q
+  if (error) return { ok: false, error: `The booking's presentation could not be read (${error.message}).` }
+  const { isBuyerConsultationType } = await import("@/lib/listing-presentation/presell-policy")
+  const now = (deps.now ?? new Date()).getTime()
+  const rows = ((data ?? []) as Array<{ id: string; presentation_type?: string | null; appointment_at?: string | null }>)
+    .filter((r) => !isBuyerConsultationType(r.presentation_type) && (!r.appointment_at || Date.parse(r.appointment_at) > now))
+  const refused: string[] = []
+  const done: string[] = []
+  for (const r of rows) {
+    const a = await assembleMeetingKit({ brokerageId: p.brokerageId, actorUserId: `manager:${MEETING_KIT_MANAGER}`, actorUserType: null, presentationId: r.id, asManager: MEETING_KIT_MANAGER }, { ...deps, client: svc })
+    if (a.ok) done.push(r.id); else refused.push(`${r.id}: ${a.error}`)
+  }
+  return { ok: true, presentationIds: done, refused }
+}
+
 export interface PieceOutcome { piece: MeetingKitPiece | "print_pack"; ok: boolean; state: ArtifactState | "missing" | "refused" | "render_failed"; documentId: string | null; reused: boolean; reason: string | null; missing: string[]; printReady: boolean | null; pageCount: number | null }
 export type AssembleResult = { ok: true; presentationId: string; principalUserId: string; pieces: PieceOutcome[] } | { ok: false; error: string }
 
