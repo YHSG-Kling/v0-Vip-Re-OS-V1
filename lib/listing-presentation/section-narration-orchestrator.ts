@@ -170,6 +170,14 @@ export type NarrationRefusalStep =
 export async function narratePresentationSections(
   presentationId: string,
   client?: ReturnType<typeof createServiceClient>,
+  /**
+   * WAVE 159 (round Y, lane Y1B — G159-N04; integrator: "Narrate ONLY from getApprovedDeck(...).sections[].narrationSource").
+   * `deckNarration` is the approved deck's narration source per drip section key (section-drip deckNarrationBySectionKey). When
+   * it is given, the ONLY words a voice speaks for a section are those — a section with no approved words is narrated by no one
+   * (on-screen only) and the render's own script is never voiced. Every production caller (section-drip materialize and rebuild)
+   * passes it, and only once a person has approved the deck; scripts/wave159-y1b-guard.ts reads both call sites.
+   */
+  opts: { deckNarration?: Record<string, string> | null } = {},
 ): Promise<NarrateResult> {
   const supabase = client ?? createServiceClient()
   const empty: NarrateResult = { sections: 0, avatarNarrated: 0, voiceOnly: 0, onScreenOnly: 0, hasVoiceClone: false, hasAvatarSource: false, avatarSubmitted: 0, avatarSkipped: [], refusals: [] }
@@ -262,7 +270,8 @@ export async function narratePresentationSections(
     // overrun is trimmed at a sentence boundary and logged rather than cut
     // mid-word. Idempotent: a script already within budget passes through
     // untouched, so this is a no-op for every row written after the cap.
-    const rawScript = (props.narrationScript as string | undefined)?.trim() ?? ""
+    const deckWords = opts.deckNarration ? (opts.deckNarration[String(props.sectionKey ?? "")] ?? "").trim() : null
+    const rawScript = deckWords !== null ? deckWords : ((props.narrationScript as string | undefined)?.trim() ?? "")
     const fit = fitNarrationToBudget(rawScript, sectionNarrationBudget(r.composition_id))
     if (fit.note) console.warn(`[section-narration-orchestrator] render ${r.id} — ${fit.note}`)
     const script = fit.script
@@ -403,7 +412,8 @@ export async function narratePresentationSections(
       // trimmed it, and the avatar is about to speak the trimmed text, so the
       // row must not keep the untrimmed version as its record of what was said.
       // In voice_only mode the synthesis branch above already did this.
-      if (!synthesizeVoiceover && script && script !== rawScript) {
+      // WAVE 159 (Y1B): compared with what the ROW holds, so approved-deck words replace the render's own script on the record too.
+      if (!synthesizeVoiceover && script && script !== ((props.narrationScript as string | undefined)?.trim() ?? "")) {
         const { error: sErr } = await supabase.from("remotion_composition_renders")
           .update({ input_props: { ...props, narrationScript: script } })
           .eq("id", r.id)

@@ -511,6 +511,12 @@ export const listingApptPrepChain: WorkflowChain = {
           propertyData: ctx.metadata.property_data,
         })
 
+        // WAVE 159 (round Y, Y1B — G159-N04): NO APPROVED FULL DECK, NO CHAPTER. The generator HOLDS (nothing rendered, nothing
+        // written) until a person approves the seller deck; that is not a failed run — the drip is still planned (enroll_drip)
+        // and its parts go as cards, and the chapters are made from the approved deck once it exists.
+        if (!result.success && result.held) {
+          return { success: true, output: { held: true, reason: result.error ?? "the full presentation deck has not been approved", videoIds: [], chapterTitles: [], chapters, deckChapters: [] } }
+        }
         if (!result.success) {
           return { success: false, error: result.error }
         }
@@ -518,6 +524,8 @@ export const listingApptPrepChain: WorkflowChain = {
         return {
           success: true,
           output: {
+            // WAVE 159 (Y1B): index-aligned with videoIds — the approved deck version, plan chapter and idempotency key of each.
+            deckChapters: result.deckChapters ?? [],
             videoIds: result.videoIds,
             // chapterTitles is index-aligned with videoIds (succeededTitles in
             // chapter-video-generator) — a partial run reports the chapters that
@@ -555,7 +563,9 @@ export const listingApptPrepChain: WorkflowChain = {
       handler: async (ctx) => {
         const videos = ctx.previousStepOutputs.generate_chapter_videos
         let apptDate = ctx.metadata.appointment_date
-        if (!videos?.videoIds?.length) {
+        // A HELD chapter step (no approved deck yet — wave 159, Y1B) still plans the drip; only a step that produced nothing
+        // WITHOUT saying why stops here.
+        if (!videos?.videoIds?.length && !videos?.held) {
           return { success: false, error: "No chapter videos available for drip" }
         }
         if (!apptDate) {
@@ -617,9 +627,14 @@ export const listingApptPrepChain: WorkflowChain = {
         const focusByTitle = new Map<string, string | undefined>()
         for (const c of chapters) if (!focusByTitle.has(c.title)) focusByTitle.set(c.title, c.focus)
 
-        const reels = (videos.videoIds as string[]).map((videoId, i) => {
+        // WAVE 159 (Y1B): a clip made from the approved deck lands on the LEAD part of its plan chapter (its focus is that part's
+        // key) and carries the deck version, sha256 and idempotency key onto the link — the sender holds a clip whose version is
+        // no longer the approved one, and a new version's clips replace the unsent ones (attachChapterReelsToSections).
+        const deckChapters: Array<{ leadKey?: string; deckVersion?: string; deckSha256?: string; idempotencyKey?: string }> = videos.deckChapters ?? []
+        const reels = ((videos.videoIds ?? []) as string[]).map((videoId, i) => {
           const title = videos.chapterTitles?.[i] ?? `Chapter ${i + 1}`
-          return { videoId, title, focus: focusByTitle.get(title) ?? null, chapterIndex: i }
+          const dc = deckChapters[i]
+          return { videoId, title, focus: dc?.leadKey ?? focusByTitle.get(title) ?? null, chapterIndex: i, deckVersion: dc?.deckVersion ?? null, deckSha256: dc?.deckSha256 ?? null, idempotencyKey: dc?.idempotencyKey ?? null }
         })
 
         const attached = await attachChapterReelsToSections(presentationId, reels, svc)
@@ -676,14 +691,22 @@ export const listingApptPrepChain: WorkflowChain = {
         }
         const condensed = rowsRead.some((r) => programmeOf(r.body) === "condensed" || programmeOf(r.body) === "appointment_passed")
         const scheduledCount = rowsRead.filter((r) => r.status === "scheduled").length
-        const pendingCount = rowsRead.filter((r) => r.status === "pending").length
+        // WAVE 159 (round Y, Y1B — G159-N05/N06): a part that rides INSIDE a chapter message is 'pending' by design (it is never
+        // sent on its own) — it is CARRIED, not held back. Only a part no chapter carries is held.
+        const stateOf = (b: Record<string, unknown> | null) => {
+          const p = b && typeof b === "object" ? (b as Record<string, unknown>).plan : null
+          return p && typeof p === "object" ? String((p as Record<string, unknown>).state ?? "") : ""
+        }
+        const { CARRIED_IN_CHAPTER } = await import("@/lib/listing-presentation/section-drip")
+        const carriedCount = rowsRead.filter((r) => r.status === "pending" && stateOf(r.body) === CARRIED_IN_CHAPTER).length
+        const pendingCount = rowsRead.filter((r) => r.status === "pending" && stateOf(r.body) !== CARRIED_IN_CHAPTER).length
         const presell = (ctx.metadata.presell_programme ?? null) as Record<string, unknown> | null
         const fullProgramme = !planErr && rowsRead.length > 0 && !condensed && pendingCount === 0 && presell?.full_programme_available !== false
         if (!fullProgramme && ctx.agentUserId) {
           const { error: nErr } = await svc.from("notifications").insert({
             user_id: ctx.agentUserId, brokerage_id: ctx.brokerageId, type: "listing_presell_condensed",
             title: "The full seven-day seller programme is not running for this appointment",
-            body: `This listing appointment is too close for the full pre-appointment programme. ${scheduledCount} touch(es) are planned before the meeting${pendingCount ? ` and ${pendingCount} are held back for lack of time` : ""}; cover the rest in person.`,
+            body: `This listing appointment is too close for the full pre-appointment programme, so the whole presentation goes in ${scheduledCount} longer chapter${scheduledCount === 1 ? "" : "s"} (at most one a day)${carriedCount ? `, carrying ${carriedCount} more part${carriedCount === 1 ? "" : "s"} inside them` : ""}${pendingCount ? `; ${pendingCount} part${pendingCount === 1 ? " is" : "s are"} held back` : ""}. The seller can also open the full presentation on demand from their plan page.`,
             priority: "high", entity_type: "listing_presentation", entity_id: presentationId, is_read: false, channel: "in_app",
           })
           if (nErr) console.error(`[listing-appt-prep] condensed-programme notice NOT written for ${presentationId}: ${nErr.message}`)
@@ -1040,7 +1063,25 @@ export async function planBoxKitForChain(svc: Svc, ctx: { brokerageId: string; c
       packet = { qrDestination: sellerDigitalPacketUrl(origin, opts.packet.presentationId) }
     }
   }
-  const plan = await shipPrelistingBoxKit(svc, { brokerageId: ctx.brokerageId, contactId: ctx.contactId!, appointmentId: apptId, policy, verifiedAddress, appointmentAt, now: opts?.now ?? new Date(), provider: opts?.provider, ...packet })
+  // G159-N01 (wave 159, round Y — lane Y1A's change, folded in by Y1B): THE APPOINTMENT'S TYPE rides into the box decision, so a
+  // buyer consultation is refused a seller's box at planPrelistingBoxKit whatever door reached it. Read tenant-pinned from the
+  // booking (event_type) and the presentation (presentation_type — the ONE buyer test, isBuyerConsultationType). A read that is
+  // refused orders no box (the print grant is named and not approved, with the reason) — fail closed.
+  let appointmentType: string | null = null
+  {
+    const { isBuyerConsultationType } = await import("@/lib/listing-presentation/presell-policy")
+    const presId = opts?.packet?.presentationId ?? null
+    const [bk, pr] = await Promise.all([
+      apptId ? svc.from("calendar_events").select("id, event_type").eq("id", apptId).eq("brokerage_id", ctx.brokerageId).maybeSingle() : Promise.resolve({ data: null, error: null }),
+      presId ? svc.from("listing_presentations").select("id, presentation_type").eq("id", presId).eq("brokerage_id", ctx.brokerageId).maybeSingle() : Promise.resolve({ data: null, error: null }),
+    ])
+    const readErr = (bk as { error?: { message: string } | null }).error ?? (pr as { error?: { message: string } | null }).error ?? null
+    if (readErr) packet = { ...packet, printGrant: { approved: false, pending: [`the appointment's type could not be read (${readErr.message}), so no box is ordered`] } }
+    const presentationType = ((pr as { data?: { presentation_type?: string | null } | null }).data ?? null)?.presentation_type ?? null
+    appointmentType = isBuyerConsultationType(presentationType) ? presentationType : (((bk as { data?: { event_type?: string | null } | null }).data ?? null)?.event_type ?? null)
+  }
+  const shipArgs = { brokerageId: ctx.brokerageId, contactId: ctx.contactId!, appointmentId: apptId, policy, verifiedAddress, appointmentAt, now: opts?.now ?? new Date(), provider: opts?.provider, ...packet, appointmentType }
+  const plan = await shipPrelistingBoxKit(svc, shipArgs)
   let noticeWritten = false
   if (plan.record && !plan.record.replayed && ctx.agentUserId) {
     const { error } = await svc.from("notifications").insert({

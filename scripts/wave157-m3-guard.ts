@@ -34,6 +34,10 @@ import { pathToFileURL } from "node:url"
 import { registerHooks } from "node:module"
 import { stripComments } from "./strip-comments"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
+import { makeSimulatedPlaybackFetch } from "./simulated-playback-fetch"
+// WAVE 159 (round Y, lane Y1B): the sender now PROBES the stored file before a video rides a touch (readVideoRendition). The
+// probe reads SIMULATED files (scripts/simulated-playback-fetch.ts) — never the network; an address it was not told about is a 404.
+const SIMULATED_PLAYBACK = makeSimulatedPlaybackFetch()
 
 const ROOT = process.env.W157M3_ROOT || process.cwd()
 // The portal link the drip composes needs the app origin (the drip refuses to email a link that resolves nowhere).
@@ -166,6 +170,12 @@ async function drive(fn: () => Promise<any>): Promise<{ r: any; threw: string | 
 const NOW = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000)
 const at = (h: number) => new Date(NOW.getTime() + h * 3_600_000)
 const iso = (h: number) => at(h).toISOString()
+// WAVE 159 (round Y, lane Y1B — G159-N05, owner 2026-12-09: "one chapter about every other day"). This guard drives the SENDER
+// touch by touch: seven touches, each carrying a different video situation. An eight-day booking now gets about four chapter
+// messages (the rest ride inside them), so the bookings here are FIFTEEN days out — the real planner then gives seven chapters
+// of one section each, on alternate days, and every per-touch assertion below still meets the touch it was written for.
+// (The eight-day cadence itself is asserted in scripts/wave157-m1-guard.ts F1 and scripts/wave158-e-guard.ts T09.)
+const APPT_H = 15 * 24
 const T = (t: string): Row[] => (G.__M3.mem as MemClient).tables[t] ?? []
 const deliverAll = async () => ({ optionId: "deliver", channel: "email", format: null, waitHours: null, rationale: "the next part of the plan helps the seller now", evidence: ["history", "journey"], confidence: 0.9 })
 
@@ -185,10 +195,10 @@ function world(): MemClient {
     ],
     agents: [{ id: A1, user_id: U_AGENT, brokerage_id: B1 }, { id: A_OTHER, user_id: U_OTHER, brokerage_id: B1 }],
     contacts: [C1, C2, C3, C4, C5].map((id, i) => ({ id, brokerage_id: i === 2 ? B2 : i === 3 ? B3 : i === 4 ? B4 : B1, email: `seller${i + 1}@home.test`, email_opt_out: false, email_unsubscribed: false, opted_out_at: null, deleted_at: null, dnc_status: false, first_name: "Sam", last_name: "Seller" })),
-    calendar_events: [E1, E5, E6].map((id) => ({ id, brokerage_id: B1, status: "scheduled", metadata: {}, entity_type: "contact", entity_id: C1, agent_user_id: U_AGENT, start_at: iso(192) })),
+    calendar_events: [E1, E5, E6].map((id) => ({ id, brokerage_id: B1, status: "scheduled", metadata: {}, entity_type: "contact", entity_id: C1, agent_user_id: U_AGENT, start_at: iso(APPT_H) })),
     listing_presentations: [
-      pres(P1, B1, C1, E1, 192), pres(P2, B2, C3, null, 192), pres(P3, B1, C1, null, -2),
-      pres(P4, B3, C4, null, 192, { agent_id: null }), pres(P5, B1, C2, E5, 192), pres(P6, B1, C1, E6, 192), pres(P7, B1, C1, null, 192), pres(P8, B4, C5, null, 192, { agent_id: null }),
+      pres(P1, B1, C1, E1, APPT_H), pres(P2, B2, C3, null, APPT_H), pres(P3, B1, C1, null, -2),
+      pres(P4, B3, C4, null, APPT_H, { agent_id: null }), pres(P5, B1, C2, E5, APPT_H), pres(P6, B1, C1, E6, APPT_H), pres(P7, B1, C1, null, APPT_H), pres(P8, B4, C5, null, APPT_H, { agent_id: null }),
     ],
     ai_video_projects: [
       { id: V_OK, brokerage_id: B1, agent_id: A1, status: "completed", video_url: "https://bucket.test/intro-reel.mp4", thumbnail_url: "https://bucket.test/intro-reel.jpg", compliance_status: "passed", approval_status: "approved", video_provider: "did", provider_metadata: {} },
@@ -234,7 +244,7 @@ async function main() {
   for (const p of [P1, P2, P3, P4, P5, P6, P7, P8]) await drive(() => drip.materializePresentationSections(p, svc()))
   const secs = (p: string) => T("presentation_sections").filter((s) => s.presentation_id === p).sort((a, b) => a.section_order - b.section_order)
   const sec = (p: string, k: string) => secs(p).find((s) => s.section_key === k)!
-  check("[setup] the real planner wrote seven scheduled, price-withheld sections for the 8-day booking", secs(P1).length === 7 && secs(P1).every((s) => s.status === "scheduled" && s.price_withheld === true), secs(P1).map((s) => s.status))
+  check("[setup] the real planner wrote seven scheduled, price-withheld sections for the fifteen-day booking (seven alternate days → seven one-section chapters)", secs(P1).length === 7 && secs(P1).every((s) => s.status === "scheduled" && s.price_withheld === true), secs(P1).map((s) => s.status))
   // The videos each touch would carry (the chain's attach step and the renderer write these links in production).
   sec(P1, "intro").body = { ...sec(P1, "intro").body, chapter_video: { ai_video_project_id: V_OK, chapter_index: 0, chapter_title: "Meet Dana" } }
   sec(P1, "market").render_id = R_PENDING
@@ -249,7 +259,7 @@ async function main() {
   const firstDue = sec(P1, "intro").scheduled_for as string
   const hoursToFirst = (Date.parse(firstDue) - NOW.getTime()) / 3_600_000
   G.__M3.clock = NOW
-  const held0 = await drive(() => drip.deliverDueSections({ now: at(200), decide: deliverAll }, svc()))
+  const held0 = await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: at(APPT_H + 8), decide: deliverAll }, svc()))
   check("F3 (negative) — before any release NOTHING reaches the seller, even with every touch due", G.__M3.sends.length === 0 && held0.r?.delivered === 0, held0.r ?? held0.threw)
   const prop = await drive(() => rel.proposePrelistingDeliveryWhenReady(P1, svc(), { now: NOW }))
   check("W157-52 (positive; negative red at base) — a render still RENDERING does not block the base programme: the release is proposed now", prop.r?.proposed === true, prop.r ?? prop.threw)
@@ -300,19 +310,19 @@ async function main() {
   const p1SentAt = (k: string) => G.__M3.sends.filter((s: Row) => s.metadata?.presentation_id === P1 && s.metadata?.section_key === k).length
   for (const k of order) {
     const t = tickAt(k); G.__M3.clock = t
-    results[k] = (await drive(() => drip.deliverDueSections({ now: t, decide: deliverAll }, svc()))).r
+    results[k] = (await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: t, decide: deliverAll }, svc()))).r
     if (k === "market") {
       check("W157-46 (negative) — a touch whose only video is still RENDERING waits (bounded), it is not sent as 'delivered' with a missing video", sec(P1, "market").status === "scheduled" && p1SentAt("market") === 0, results.market)
     }
     const later = new Date(Date.parse(sec(P1, k).scheduled_for) + 3 * 3_600_000 + 60_000); G.__M3.clock = later
-    results[`${k}2`] = (await drive(() => drip.deliverDueSections({ now: later, decide: deliverAll }, svc()))).r
+    results[`${k}2`] = (await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: later, decide: deliverAll }, svc()))).r
   }
   const mine = sendsFor("seller1@home.test")
   check("F3 / W157-46 (positive) — exactly ONE email per touch to the seller, through dispatchEmail, from THIS agent and THIS tenant", mine.length === 7 && mine.every((s: Row) => s.from === "dana@harbour.test" && s.brokerageId === B1 && s.systemSource === "prelisting_drip"), mine.map((s: Row) => [s.from, s.brokerageId]))
   const gapsOf = (ats: string[]) => { const t = ats.map((a) => Date.parse(a)).sort((a, b) => a - b); return t.slice(1).map((x, i) => (x - t[i]) / 3_600_000) }
   const spaced = (ats: string[]) => { const g = gapsOf(ats); return g.length === ats.length - 1 && g.every((h) => h >= 12) }
   const gaps = gapsOf(mine.map((s: Row) => s.at))
-  check("F3 (positive) — the emails are SPACED on the plan (every gap ≥ 12h; the 8-day runway carries all seven)", gaps.length === 6 && spaced(mine.map((s: Row) => s.at)), gaps.map((g: number) => Math.round(g)))
+  check("F3 (positive) — the emails are SPACED on the plan (every gap ≥ 12h; the fifteen-day runway carries all seven, one every other day)", gaps.length === 6 && spaced(mine.map((s: Row) => s.at)), gaps.map((g: number) => Math.round(g)))
   check("[control] the spacing check is not blind — the same seven sends in ONE tick (the base planner's 'all due now') fail it", !spaced(mine.map(() => iso(1))))
   const sentRows = secs(P1)
   const html = (k: string) => String(mine.find((s: Row) => s.metadata?.section_key === k)?.html ?? "")
@@ -354,12 +364,12 @@ async function main() {
   T("listing_presentations").find((p) => p.id === P4)!.delivery_approved_at = NOW.toISOString()
   const s4 = sec(P4, "intro"); s4.body = { ...s4.body, chapter_video: { ai_video_project_id: V_LIKE2, chapter_index: 0, chapter_title: "Hello" } }
   const t4 = new Date(Date.parse(s4.scheduled_for) + 60_000); G.__M3.clock = t4
-  const h4 = (await drive(() => drip.deliverDueSections({ now: t4, decide: deliverAll }, svc()))).r
+  const h4 = (await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: t4, decide: deliverAll }, svc()))).r
   check("F8 (positive; absent at base) — HELD honestly: the touch waits for the approval (counted heldForApproval), nothing is sent, a person is assigned",
     h4?.heldForApproval === 1 && sendsFor("seller4@home.test").length === 0 && T("tasks").some((t) => (t.tags ?? []).includes(`presell_approval:likeness_release:${V_LIKE2}`) && t.status === "pending"), h4)
   T("ai_video_projects").find((v) => v.id === V_LIKE2)!.approval_status = "approved" // the existing approval door's write (approveMarketingAssetAction) — SIMULATED
   const t4b = new Date(t4.getTime() + 30 * 60_000); G.__M3.clock = t4b
-  await drive(() => drip.deliverDueSections({ now: t4b, decide: deliverAll }, svc()))
+  await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: t4b, decide: deliverAll }, svc()))
   check("F8 (positive) — once a person approved it, the likeness reel rides its touch", sendsFor("seller4@home.test").length === 1 && String(sendsFor("seller4@home.test")[0].html).includes("held-likeness.mp4"))
   if (policyMod) {
     const d = policyMod.decideTouchVideo({ primary: { state: "ready", releasable: false, reason: "unapproved", artifactState: "held_for_approval" }, brandedCardReady: false, policy: { ...policyMod.DEFAULT_PRESELL_POLICY, unapprovedArtifact: "hold_touch" }, now: at(10), dueAt: iso(0), appointmentAt: iso(192), waitHours: 3 })
@@ -372,12 +382,12 @@ async function main() {
   section("§E · OPT-OUT / CANCEL / POSTAL (F6 / W157-50 send side, ruling 7)")
   for (const p of [P5, P6]) T("listing_presentations").find((x) => x.id === p)!.delivery_approved_at = NOW.toISOString()
   const t5 = new Date(Date.parse(sec(P5, "intro").scheduled_for) + 60_000); G.__M3.clock = t5
-  await drive(() => drip.deliverDueSections({ now: t5, decide: deliverAll }, svc()))
+  await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: t5, decide: deliverAll }, svc()))
   check("[control] before the opt-out the seller's due touch DOES go (the stop is not blind)", sendsFor("seller2@home.test").length === 1)
   T("contacts").find((c) => c.id === C2)!.email_unsubscribed = true
   T("calendar_events").find((e) => e.id === E6)!.status = "cancelled"
   const portalBefore = G.__M3.portal, sendsBefore = G.__M3.sends.length
-  const after = (await drive(() => drip.deliverDueSections({ now: at(200), decide: deliverAll }, svc()))).r
+  const after = (await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: at(APPT_H + 8), decide: deliverAll }, svc()))).r
   const p5 = secs(P5), p6 = secs(P6)
   check("F6 (negative, red at base) — after the Contact OPTED OUT and after the appointment was CANCELLED the drip makes ZERO send attempts and ZERO portal posts",
     G.__M3.sends.slice(sendsBefore).every((s: Row) => s.to !== "seller2@home.test" && !(s.metadata?.presentation_id === P6)) && G.__M3.sends.slice(sendsBefore).filter((s: Row) => [P5, P6].includes(s.metadata?.presentation_id)).length === 0 && G.__M3.portal - portalBefore === G.__M3.sends.slice(sendsBefore).length, { after })
@@ -424,12 +434,12 @@ async function main() {
   // The seller wrote back AFTER part 1 (dated relative to t7 so it is inside the thread's reply window).
   T("messages").push({ id: u("6", 1), brokerage_id: B1, contact_id: C1, direction: "inbound", sender_type: "contact", created_at: new Date(t7.getTime() - 60 * 60_000).toISOString(), body: "Thanks! When would photos happen? I'm curious." })
   const sendsB7 = G.__M3.sends.length, nB7 = T("notifications").filter((n) => n.type === "prelisting_presell_held_for_agent").length
-  const r7 = (await drive(() => drip.deliverDueSections({ now: t7, decide: deliverAll }, svc()))).r
+  const r7 = (await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: t7, decide: deliverAll }, svc()))).r
   const p7Sent = () => G.__M3.sends.slice(sendsB7).filter((s: Row) => s.metadata?.presentation_id === P7).length
   check("rule 4 (negative; absent at base) — the seller REPLIED since the last part: the next automated part is NOT sent, it is HELD for the agent (pending, reason on the row — not consumed)",
     r7?.heldForAgent >= 1 && p7Sent() === 0 && sec(P7, "market").status === "pending" && sec(P7, "market").body?.delivery_decision?.state === "held_seller_replied", { r7, d: sec(P7, "market").body?.delivery_decision })
   const t7b = new Date(Date.parse(sec(P7, "credibility").scheduled_for) + 60_000)
-  await drive(() => drip.deliverDueSections({ now: new Date(Math.min(t7b.getTime(), t7.getTime() + 3_600_000)), decide: deliverAll }, svc()))
+  await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: new Date(Math.min(t7b.getTime(), t7.getTime() + 3_600_000)), decide: deliverAll }, svc()))
   check("rule 4 — the agent is told ONCE per reply (a second tick does not repeat the notice)", T("notifications").filter((n) => n.type === "prelisting_presell_held_for_agent").length - nB7 === 1, T("notifications").filter((n) => n.type === "prelisting_presell_held_for_agent").map((n) => n.title))
   const rs = await drive(() => drip.replanOutstandingSections(P7, iso(240), svc(), { now: t7 }))
   check("rule 4 — a reschedule does not slip a held part back onto the plan behind the agent's back", sec(P7, "market").status === "pending" && sec(P7, "market").body?.delivery_decision?.state === "held_seller_replied", rs.r ?? rs.threw)
@@ -442,7 +452,7 @@ async function main() {
   const tk = new Date(Date.parse(sec(P7, "market").scheduled_for) + 60_000)
   T("messages").push({ id: u("6", 3), brokerage_id: B1, contact_id: C1, direction: "outbound", sender_type: "user", created_at: new Date(tk.getTime() - 5 * 60_000).toISOString(), body: "Hi Sam — happy to walk you through photos on Thursday." })
   const sendsTk = G.__M3.sends.length
-  await drive(() => drip.deliverDueSections({ now: tk, decide: deliverAll }, svc()))
+  await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: tk, decide: deliverAll }, svc()))
   check("rule 4 (negative; absent at base) — the AGENT TOOK OVER: the drip pauses with the reason (paused_agent_takeover), nothing automated is sent over them",
     G.__M3.sends.slice(sendsTk).filter((s: Row) => s.metadata?.presentation_id === P7).length === 0 && secs(P7).some((s) => s.body?.delivery_decision?.state === "paused_agent_takeover"), secs(P7).map((s) => [s.section_key, s.status, s.body?.delivery_decision?.state]))
 
@@ -451,20 +461,20 @@ async function main() {
   G.__M3.lapsed.add(B4)
   const s8 = sec(P8, "intro"), t8 = new Date(Date.parse(s8.scheduled_for) + 60_000)
   const sends8 = G.__M3.sends.length, portal8 = G.__M3.portal
-  const r8 = (await drive(() => drip.deliverDueSections({ now: t8, decide: deliverAll }, svc()))).r
+  const r8 = (await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: t8, decide: deliverAll }, svc()))).r
   check("157J (negative; red at base) — a lapsed sender's due part is NOT claimed: no portal card, no send, the row stays scheduled with the gate's reason",
     sec(P8, "intro").status === "scheduled" && sec(P8, "intro").body?.send_gate?.reason === "subscription_lapsed" && G.__M3.sends.slice(sends8).every((s: Row) => s.metadata?.presentation_id !== P8) && r8?.entitlementRefused >= 1 && G.__M3.portal === portal8, { r8, row: sec(P8, "intro") })
   G.__M3.lapsed.delete(B4)
   sec(P8, "market").body = { ...sec(P8, "market").body, plan: { state: "held_sender_departed", reason: "the sending agent left the workspace" } }
   sec(P8, "market").scheduled_for = s8.scheduled_for
-  const r8b = (await drive(() => drip.deliverDueSections({ now: t8, decide: deliverAll }, svc()))).r
+  const r8b = (await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: t8, decide: deliverAll }, svc()))).r
   check("[control] once entitled, the same due part IS sent", G.__M3.sends.slice(sends8).some((s: Row) => s.metadata?.presentation_id === P8 && s.metadata?.section_key === "intro"), r8b)
   check("157J (negative) — a part in a plan state this drip does not know (held_sender_departed) is NEVER released", sec(P8, "market").status === "scheduled" && !G.__M3.sends.some((s: Row) => s.metadata?.presentation_id === P8 && s.metadata?.section_key === "market") && r8b?.notReleasable >= 1, r8b)
   // A send the PROVIDER refuses: no delivery recorded, no video claimed, the failure on the row.
   G.__M3.failFor.add("seller5@home.test")
   sec(P8, "credibility").scheduled_for = s8.scheduled_for
   const recBefore = G.__M3.deliveryRecords.length
-  await drive(() => drip.deliverDueSections({ now: t8, decide: deliverAll }, svc()))
+  await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: t8, decide: deliverAll }, svc()))
   const ed8 = sec(P8, "credibility").body?.email_delivery
   check("W157-35 / W157-53 (negative) — a send the provider REFUSED records NO artifact delivery and claims no video ('not_sent', the error on the row)",
     G.__M3.deliveryRecords.length === recBefore && ed8?.ok === false && ed8?.video?.state === "not_sent" && /refused/.test(String(ed8?.error)), ed8)
@@ -475,12 +485,15 @@ async function main() {
   if (engMod && outcomeMod) {
     const introRow = sec(P1, "intro")
     const mid = String(introRow.body?.email_delivery?.message_id ?? "").split(".")[0]
+    // WAVE 159 (Y1B): the provider's events are dated AFTER the touch went (one, two and three hours later). The first touch now
+    // goes about two days out on the fifteen-day runway, so fixed hours from NOW would precede the send itself.
+    const sentH = (Date.parse(String(introRow.body?.email_delivery?.attempted_at ?? NOW.toISOString())) - NOW.getTime()) / 3_600_000
     T("email_tracking").push(
-      { id: u("5", 1), brokerage_id: B1, contact_id: C1, event_type: "delivered", event_at: iso(30), url: null, metadata: { sg_message_id: mid } },
-      { id: u("5", 2), brokerage_id: B1, contact_id: C1, event_type: "open", event_at: iso(31), url: null, metadata: { sg_message_id: mid } },
-      { id: u("5", 3), brokerage_id: B1, contact_id: C1, event_type: "click", event_at: iso(32), url: "https://bucket.test/intro-reel.mp4", metadata: { sg_message_id: mid } },
+      { id: u("5", 1), brokerage_id: B1, contact_id: C1, event_type: "delivered", event_at: iso(sentH + 1), url: null, metadata: { sg_message_id: mid } },
+      { id: u("5", 2), brokerage_id: B1, contact_id: C1, event_type: "open", event_at: iso(sentH + 2), url: null, metadata: { sg_message_id: mid } },
+      { id: u("5", 3), brokerage_id: B1, contact_id: C1, event_type: "click", event_at: iso(sentH + 3), url: "https://bucket.test/intro-reel.mp4", metadata: { sg_message_id: mid } },
     )
-    T("messages").push({ id: u("6", 2), brokerage_id: B1, contact_id: C1, direction: "inbound", created_at: iso(60), body: "Do we need to repaint before photos? Also, how long do homes sit here?\n> Will you quote this old question?\nOn Mon, Dana wrote: anything else?" })
+    T("messages").push({ id: u("6", 2), brokerage_id: B1, contact_id: C1, direction: "inbound", created_at: iso(sentH + 4), body: "Do we need to repaint before photos? Also, how long do homes sit here?\n> Will you quote this old question?\nOn Mon, Dana wrote: anything else?" })
     const eng = (await drive(() => engMod.readPresellEngagement(svc(), P1))).r
     const intro = eng?.sections?.find((s: Row) => s.sectionKey === "intro")
     check("ruling 6 (positive; absent at base) — each fact at its recorded confidence: sender receipt, provider-reported delivery, a WEAK open, a STRONG video click",
@@ -496,13 +509,13 @@ async function main() {
     const good = outcomeMod.validateMeetingOutcome({ decision: "listing_agreement_signed", agreed: "List at the agreed strategy on the 1st", actionItems: [{ what: "Order photos", owner: "Dana", dueDate: iso(240).slice(0, 10) }], openQuestions: ["HOA approval for the sign?"] })
     const followDecide = async () => ({ optionId: "agent_follow_up", channel: "human_task", format: null, waitHours: null, rationale: "the agent owns the photo order they recorded", evidence: ["journey", "moment"], confidence: 0.9 })
     // Fresh outstanding touches on P1 for the transition (E1 is P1's booking).
-    const out = (await drive(() => outcomeMod.recordMeetingOutcome(svc(), { brokerageId: B1, appointmentId: E1, actorUserId: U_AGENT, outcome: good.value, now: at(200) }, { decide: followDecide }))).r
+    const out = (await drive(() => outcomeMod.recordMeetingOutcome(svc(), { brokerageId: B1, appointmentId: E1, actorUserId: U_AGENT, outcome: good.value, now: at(APPT_H + 8) }, { decide: followDecide }))).r
     const ev1 = T("calendar_events").find((e) => e.id === E1)!
     check("ruling 6 (positive; absent at base) — the AGENT's recorded outcome holds the decision, what was agreed, owned + dated action items and open questions",
       out?.ok === true && ev1.metadata?.meeting_outcome?.decision === "listing_agreement_signed" && ev1.metadata.meeting_outcome.action_items[0]?.owner === "Dana" && !!ev1.metadata.meeting_outcome.action_items[0]?.due_date && ev1.metadata.meeting_outcome.recorded_by === U_AGENT, out)
     check("ruling 6 — a signed agreement hands the seller to the listing / COMPLIANCE gate, never a new seller presell", out?.transition?.stage === "listing_compliance_review" && out?.transition?.gate === "representation_review" && out?.transition?.startsSellerPresell === false)
     check("ruling 6 — the follow-on is the ARBITER's proposal FROM the outcome, its basis shown (nothing sent, no timer)", out?.followOn?.optionId === "agent_follow_up" && out?.followOn?.basis?.some((b: string) => b.startsWith("decision: listing_agreement_signed")) && ev1.metadata.meeting_outcome.follow_on_proposal?.optionId === "agent_follow_up", out?.followOn)
-    const cross = (await drive(() => outcomeMod.recordMeetingOutcome(svc(), { brokerageId: B2, appointmentId: E1, actorUserId: U_AGENT, outcome: good.value, now: at(200) }))).r
+    const cross = (await drive(() => outcomeMod.recordMeetingOutcome(svc(), { brokerageId: B2, appointmentId: E1, actorUserId: U_AGENT, outcome: good.value, now: at(APPT_H + 8) }))).r
     check("ruling 6 (negative) — another tenant cannot record an outcome on this booking", cross?.ok === false && /not in your brokerage/.test(String(cross?.error)), cross)
     const mo = src("lib/listing-presentation/meeting-outcome.ts")
     check("ruling 6 (negative) — no independent follow-up timer in the outcome path (no setTimeout / scheduled send / cadence)", mo.length > 0 && !/setTimeout|setInterval|scheduled_for|send_after|follow_up_at/.test(mo))

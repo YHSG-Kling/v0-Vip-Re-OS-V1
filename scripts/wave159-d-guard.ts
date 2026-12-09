@@ -32,6 +32,10 @@ import { inflateSync } from "node:zlib"
 import { stripComments, blankStrings } from "./strip-comments"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
 import { mentionsFigure, figureFinderControl } from "./figure-absence"
+import { makeSimulatedPlaybackFetch } from "./simulated-playback-fetch"
+// WAVE 159 (round Y, lane Y1B): the sender now PROBES the stored file before a video rides a touch (readVideoRendition). The
+// probe reads SIMULATED files (scripts/simulated-playback-fetch.ts) — never the network; an address it was not told about is a 404.
+const SIMULATED_PLAYBACK = makeSimulatedPlaybackFetch()
 
 const ROOT = process.env.W159D_ROOT || process.cwd()
 const ORIGIN = "https://app.test"
@@ -267,6 +271,12 @@ const referenceMatrix = (text: string): Mat => { const q = reqCwd("qrcode").crea
 
 // ── TIME: from the run ───────────────────────────────────────────────────────────────────────────────────────────────────
 const NOW = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000)
+// WAVE 159 (round Y, lane Y1B — G159-N05, owner 2026-12-09: "one chapter about every other day"). The series here is driven
+// part by part (each part's own clip, receipt, next trigger and send window). An eight-day booking now gets about four chapter
+// messages with the other parts riding inside them, so these bookings are FIFTEEN days out: the real planner then gives one
+// chapter per part on alternate days and every per-part assertion meets the part it was written for. (The eight-day cadence
+// itself is asserted in scripts/wave157-m1-guard.ts F1, scripts/wave158-e-guard.ts T09 and scripts/wave159-y1b-guard.ts.)
+const APPT_H = 15 * 24
 const at = (h: number) => new Date(NOW.getTime() + h * 3_600_000)
 const iso = (h: number) => at(h).toISOString()
 const T = (t: string): Row[] => (G.__W159D.mem as MemClient).tables[t] ?? []
@@ -283,7 +293,7 @@ const intake = (id: string, b: string, c: string, answers: Row) => ({ id, broker
 
 function world(): MemClient {
   const pres = (id: string, c: string, ev: string | null, apptH: number, over: Row = {}): Row => ({ id, brokerage_id: B1, contact_id: c, agent_id: A1, agent_user_id: U_AGENT, property_address: "742 Evergreen Ter, Pace FL", presentation_type: "listing", appointment_at: iso(apptH), appointment_id: ev, delivery_approved_at: null, cma_low_value: 500000, cma_mid_value: 525000, cma_high_value: 550000, cma_narrative: "Steady demand.", slide_deck: { slides: [{ title: "Your home", layout: "content" }] }, state: "FL", status: "ready", built_at: iso(-2), created_at: iso(-2), ...over })
-  const ev = (id: string, c: string, over: Row = {}): Row => ({ id, brokerage_id: B1, status: "scheduled", metadata: { lead_time_policy: { mode: "standard", full_programme_available: true } }, entity_type: "contact", entity_id: c, agent_user_id: U_AGENT, start_at: iso(192), ...over })
+  const ev = (id: string, c: string, over: Row = {}): Row => ({ id, brokerage_id: B1, status: "scheduled", metadata: { lead_time_policy: { mode: "standard", full_programme_available: true } }, entity_type: "contact", entity_id: c, agent_user_id: U_AGENT, start_at: iso(APPT_H), ...over })
   return memSupabase({
     brokerages: [{ id: B1, name: "Harbour & Co." }, { id: B2, name: "Second Realty" }],
     users: [{ id: U_AGENT, brokerage_id: B1, user_type: "agent", first_name: "Dana", last_name: "Reyes", email: "dana@harbour.test" }],
@@ -292,9 +302,9 @@ function world(): MemClient {
     calendar_events: [ev(E_RICH, C_RICH), ev(E_THIN, C_THIN), ev(E_FIX, C_FIX), ev(E_DUP, C_DUP), ev(E_Q, C_Q)],
     listings: [],
     listing_presentations: [
-      pres(P_RICH, C_RICH, E_RICH, 192), pres(P_THIN, C_THIN, E_THIN, 192), pres(P_FIX, C_FIX, E_FIX, 192),
-      pres(P_BUY, C_BUY, null, 192, { presentation_type: "buyer_consultation", property_address: null, cma_low_value: null, cma_mid_value: null, cma_high_value: null }),
-      pres(P_DUP1, C_DUP, E_DUP, 192), pres(P_DUP2, C_DUP, E_DUP, 192), pres(P_Q, C_Q, E_Q, 192), pres(P_MIS, C_RICH, null, 192),
+      pres(P_RICH, C_RICH, E_RICH, APPT_H), pres(P_THIN, C_THIN, E_THIN, APPT_H), pres(P_FIX, C_FIX, E_FIX, APPT_H),
+      pres(P_BUY, C_BUY, null, APPT_H, { presentation_type: "buyer_consultation", property_address: null, cma_low_value: null, cma_mid_value: null, cma_high_value: null }),
+      pres(P_DUP1, C_DUP, E_DUP, APPT_H), pres(P_DUP2, C_DUP, E_DUP, APPT_H), pres(P_Q, C_Q, E_Q, APPT_H), pres(P_MIS, C_RICH, null, APPT_H),
     ],
     seller_intakes: [intake(u("6", 1), B1, C_RICH, RICH_ANSWERS), intake(u("6", 3), B1, C_FIX, RICH_ANSWERS), intake(u("6", 5), B1, C_DUP, RICH_ANSWERS), intake(u("6", 6), B1, C_Q, RICH_ANSWERS)],
     ai_video_projects: [
@@ -506,7 +516,7 @@ async function main() {
     T("listing_presentations").find((p) => p.id === P_BUY)!.delivery_approved_at = iso(-1)
     for (const s of rowsOf(P_BUY)) if (s.section_key !== "cma") s.scheduled_for = iso(500)
     G.__W159D.sends = []
-    const tb = await drive(() => drip.deliverDueSections({ now: NOW, decide: deliverAll }, svc()))
+    const tb = await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: NOW, decide: deliverAll }, svc()))
     check("T45 NEGATIVE (red at base) — a seller part riding a buyer consultation is held as the WRONG DECK and nothing is sent", tb.r?.wrongDeck === 1 && G.__W159D.sends.length === 0 && rowsOf(P_BUY).find((s) => s.section_key === "cma")?.status === "scheduled", { r: tb.r ?? tb.threw, sends: G.__W159D.sends.length })
     T("listing_presentations").find((p) => p.id === P_BUY)!.delivery_approved_at = null
 
@@ -518,7 +528,7 @@ async function main() {
     const intro = rowsOf(P_RICH)[0]
     intro.body = { ...intro.body, chapter_video: { ai_video_project_id: V_OK, chapter_index: 0, chapter_title: "Meet Dana" } }
     G.__W159D.sends = []
-    const t1 = await drive(() => drip.deliverDueSections({ now: NOW, decide: deliverAll }, svc()))
+    const t1 = await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: NOW, decide: deliverAll }, svc()))
     const mail = G.__W159D.sends.find((m: Row) => m.to === "seller1@home.test")
     const rec = rowsOf(P_RICH)[0].body?.email_delivery
     const packetUrl = fn(pp, "sellerDigitalPacketUrl") ? pp.sellerDigitalPacketUrl(ORIGIN, P_RICH) : "__none__"
@@ -529,12 +539,14 @@ async function main() {
     check("T39 POSITIVE (red at base) — the durable receipt names the NEXT trigger: the next part and when it is planned", rec?.next_trigger?.kind === "next_part" && rec.next_trigger.section_key === second.section_key && rec.next_trigger.scheduled_for === second.scheduled_for, rec?.next_trigger)
     check("T35 POSITIVE — the receipt records the packet version the part was sent from (the same snapshot)", rec?.packet_version === intro.body?.packet?.version && typeof rec?.packet_version === "string", rec?.packet_version)
     const full = rowsOf(P_RICH).map((s) => new Date(s.scheduled_for).getTime())
-    check("T39 POSITIVE — the full timed drip: seven parts, strictly in order, ≥ 12h apart, the last before the meeting's buffer", full.length === 7 && full.slice(1).every((t, i) => i === 0 || t - full[i] >= 12 * 3_600_000 - 1) && full.every((t) => t <= at(192 - 12).getTime()), rowsOf(P_RICH).map((s) => s.scheduled_for))
+    check("T39 POSITIVE — the full timed drip: seven parts, strictly in order, ≥ 12h apart, the last before the meeting's buffer", full.length === 7 && full.slice(1).every((t, i) => i === 0 || t - full[i] >= 12 * 3_600_000 - 1) && full.every((t) => t <= at(APPT_H - 12).getTime()), rowsOf(P_RICH).map((s) => s.scheduled_for))
     // The LAST part: everything else already went → terminal outcome.
     for (const s of rowsOf(P_RICH).slice(1, 6)) { s.status = "delivered"; s.delivered_at = iso(-2) }
     const last = rowsOf(P_RICH)[6]; last.scheduled_for = iso(-1)
     G.__W159D.sends = []
-    await drive(() => drip.deliverDueSections({ now: NOW, decide: deliverAll }, svc()))
+    // WAVE 159 (Y1B — G159-N05 "never more than one chapter message per seller per day"): this seller already received the first
+    // part today, so the last one is sent on their NEXT day (a tick today holds it — asserted in scripts/wave159-y1b-guard.ts).
+    await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: at(24), decide: deliverAll }, svc()))
     const lastRec = rowsOf(P_RICH)[6].body?.email_delivery
     check("T39 POSITIVE (red at base) — the last clip before the appointment is a TERMINAL outcome on its receipt, with the appointment time", lastRec?.next_trigger?.kind === "terminal" && lastRec.next_trigger.outcome === "last_part_before_appointment" && lastRec.next_trigger.appointment_at === pRich.appointment_at, lastRec?.next_trigger)
     check("T38 NEGATIVE — a touch with no video claims no transcript (nothing printed, the reason on the receipt)", lastRec?.transcript?.included === false && !/The words of this video/.test(String(G.__W159D.sends[0]?.html ?? "")), lastRec?.transcript)
@@ -546,7 +558,7 @@ async function main() {
     for (const s of rowsOf(P_Q)) s.scheduled_for = s.section_order === 0 ? iso(-1) : iso(500)
     rowsOf(P_Q)[0].body = { ...rowsOf(P_Q)[0].body, chapter_video: { ai_video_project_id: V_QUEUED, chapter_index: 0, chapter_title: "Meet Dana" } }
     G.__W159D.sends = []
-    await drive(() => drip.deliverDueSections({ now: NOW, decide: deliverAll }, svc()))
+    await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: NOW, decide: deliverAll }, svc()))
     const qMail = G.__W159D.sends.find((m: Row) => m.to === "seller6@home.test")
     const qRec = rowsOf(P_Q)[0].body?.email_delivery
     check("T38 NEGATIVE — a QUEUED clip is not playable: it does not ride, no 'video sent' is claimed, and its script is never printed as a transcript",
@@ -563,7 +575,7 @@ async function main() {
     const fixIntake = T("seller_intakes").find((r) => r.contact_id === C_FIX)!
     const corr = SU ? await drive(() => SU.recordSellerIntakeAnswers(svc(), { target: { brokerageId: B1, intakeId: fixIntake.id }, speaker: "agent", speakerUserId: U_AGENT, door: "agent_calendar", answers: { biggest_worry: "The roof inspection" }, now: NOW })) : { r: null }
     G.__W159D.sends = []; G.__W159D.sectionRenders = []
-    const tf = await drive(() => drip.deliverDueSections({ now: NOW, decide: deliverAll }, svc()))
+    const tf = await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: NOW, decide: deliverAll }, svc()))
     const fixed = rowsOf(P_FIX)
     check("T34 NEGATIVE (red at base) — after the agent's correction, the stale part is NOT sent: it is rebuilt (new version, re-rendered) and the agent is told",
       corr.r?.ok === true && tf.r?.staleRebuilt >= 1 && !G.__W159D.sends.some((m: Row) => m.to === "seller3@home.test") && fixed.every((s) => s.status !== "delivered") && fixed[0].body?.packet?.version !== oldVer && fixed[0].body?.packet?.rebuilt_from === oldVer && G.__W159D.sectionRenders.includes(P_FIX) && T("notifications").some((n) => n.type === "prelisting_presell_rebuilt" && n.entity_id === P_FIX && n.user_id === U_AGENT),
@@ -571,7 +583,7 @@ async function main() {
     check("T37 NEGATIVE (red at base) — the avatar clip recorded from the old snapshot is unlinked (kept on the row, said) — never silently dropped, never sent", !fixed[0].body?.chapter_video && fixed[0].body?.chapter_video_superseded?.ai_video_project_id === V_OK && /earlier version/.test(String(T("notifications").find((n) => n.entity_id === P_FIX)?.body)), fixed[0].body)
     check("T34 POSITIVE — the agent's correction is attributed (agent, door, when) and the seller's own answer survives on its history", fixIntake.answers.biggest_worry?.said_by === "agent" && fixIntake.answers.biggest_worry?.history?.[0]?.said_by === "seller", fixIntake.answers.biggest_worry)
     G.__W159D.sends = []
-    await drive(() => drip.deliverDueSections({ now: NOW, decide: deliverAll }, svc()))
+    await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: NOW, decide: deliverAll }, svc()))
     const fixMail = G.__W159D.sends.find((m: Row) => m.to === "seller3@home.test")
     check("T37 POSITIVE — the next tick sends the rebuilt part from the CURRENT snapshot, without the old clip", !!fixMail && !String(fixMail.html).includes("meet-dana.mp4") && rowsOf(P_FIX)[0].body?.email_delivery?.packet_version === rowsOf(P_FIX)[0].body?.packet?.version, { sent: !!fixMail })
 
@@ -591,10 +603,10 @@ async function main() {
     T("listing_presentations").push({ ...T("listing_presentations").find((p) => p.id === P_THIN)!, id: P_THIN2, contact_id: u("c", 9), appointment_id: null, delivery_approved_at: null })
     T("contacts").push({ id: u("c", 9), brokerage_id: B1, email: "seller9@home.test", email_opt_out: false, email_unsubscribed: false, opted_out_at: null, deleted_at: null, dnc_status: false })
     await drive(() => drip.materializePresentationSections(P_THIN2, svc()))
-    const rp = await drive(() => drip.replanOutstandingSections(P_THIN2, iso(24 * 12), svc(), { now: NOW }))
+    const rp = await drive(() => drip.replanOutstandingSections(P_THIN2, iso(APPT_H + 96), svc(), { now: NOW }))
     const re = rowsOf(P_THIN2)
     check("T41 NEGATIVE (red at base) — a reschedule never schedules a part HELD for the seller's answers", re.filter((s) => s.body?.plan?.state === "held_needs_seller_facts").length === 2 && re.filter((s) => s.body?.plan?.state === "held_needs_seller_facts").every((s) => s.status === "pending"), { rp: rp.r, st: re.map((s) => [s.section_key, s.status, s.body?.plan?.state]) })
-    check("T41 POSITIVE — the parts that may go are re-planned onto the NEW date (later than before, before the new meeting)", rp.r?.ok === true && rp.r.replanned === 5 && re.filter((s) => s.status === "scheduled").every((s) => new Date(s.scheduled_for).getTime() <= at(24 * 12 - 12).getTime()) && re.some((s) => s.status === "scheduled" && new Date(s.scheduled_for).getTime() > at(192 - 12).getTime()), rp.r)
+    check("T41 POSITIVE — the parts that may go are re-planned onto the NEW date (later than before, before the new meeting)", rp.r?.ok === true && rp.r.replanned === 5 && re.filter((s) => s.status === "scheduled").every((s) => new Date(s.scheduled_for).getTime() <= at(APPT_H + 96 - 12).getTime()) && re.some((s) => s.status === "scheduled" && new Date(s.scheduled_for).getTime() > at(APPT_H - 12).getTime()), rp.r)
     const wd = await drive(() => drip.withdrawOutstandingSections(P_THIN2, "appointment_cancelled", svc(), { now: NOW }))
     check("T40 NEGATIVE — a cancellation withdraws EVERY unsent part, the held ones too, with the reason; none stays scheduled", wd.r?.ok === true && rowsOf(P_THIN2).every((s) => s.status === "pending" && s.body?.plan?.state === "withdrawn_cancelled" && s.body?.plan?.reason === "appointment_cancelled"), wd.r)
     const delivered = rowsOf(P_RICH).filter((s) => s.status === "delivered").length
@@ -610,7 +622,7 @@ async function main() {
     for (const s of rowsOf(P_DUP2)) s.scheduled_for = s.section_order === 0 ? iso(-1) : iso(500)
     for (const s of rowsOf(P_DUP1)) if (s.status !== "delivered") s.scheduled_for = iso(500)
     G.__W159D.sends = []
-    const td = await drive(() => drip.deliverDueSections({ now: NOW, decide: deliverAll }, svc()))
+    const td = await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: NOW, decide: deliverAll }, svc()))
     check("NEGATIVE (red at base) — a SECOND released series for the same appointment never sends (counted not releasable)", !G.__W159D.sends.some((m: Row) => m.to === "seller5@home.test") && rowsOf(P_DUP2)[0].status === "scheduled" && td.r?.notReleasable >= 1, { r: td.r ?? td.threw })
     const mig = existsSync(join(ROOT, "supabase/migrations")) ? (await import("node:fs")).readdirSync(join(ROOT, "supabase/migrations")).find((f) => /one-presell-reel-per-section-and-appointment/.test(f)) : undefined
     const migText = mig ? readFileSync(join(ROOT, "supabase/migrations", mig), "utf8") : ""
@@ -704,8 +716,8 @@ async function main() {
     const C44 = u("c", 44), E44 = u("d", 44), P44 = u("f", 44)
     T("contacts").push({ id: C44, brokerage_id: B1, email: "seller44@home.test", email_opt_out: false, email_unsubscribed: false, opted_out_at: null, deleted_at: null, dnc_status: false, first_name: "Kim", last_name: "Seller" })
     // The booking carries the seller's zone (America/Chicago): the tenant's send window (follow-up policy, 8–21) is read in it.
-    T("calendar_events").push({ id: E44, brokerage_id: B1, status: "scheduled", timezone_name: "America/Chicago", metadata: { lead_time_policy: { mode: "standard", full_programme_available: true } }, entity_type: "contact", entity_id: C44, agent_user_id: U_AGENT, start_at: iso(192) })
-    T("listing_presentations").push({ ...T("listing_presentations").find((p) => p.id === P_RICH)!, id: P44, contact_id: C44, appointment_id: E44, appointment_at: iso(192), delivery_approved_at: null, status: "ready" })
+    T("calendar_events").push({ id: E44, brokerage_id: B1, status: "scheduled", timezone_name: "America/Chicago", metadata: { lead_time_policy: { mode: "standard", full_programme_available: true } }, entity_type: "contact", entity_id: C44, agent_user_id: U_AGENT, start_at: iso(APPT_H) })
+    T("listing_presentations").push({ ...T("listing_presentations").find((p) => p.id === P_RICH)!, id: P44, contact_id: C44, appointment_id: E44, appointment_at: iso(APPT_H), delivery_approved_at: null, status: "ready" })
     T("seller_intakes").push(intake(u("6", 44), B1, C44, RICH_ANSWERS))
     await drive(() => drip.materializePresentationSections(P44, svc()))
     T("listing_presentations").find((p) => p.id === P44)!.delivery_approved_at = iso(-1)
@@ -717,7 +729,7 @@ async function main() {
     while (chicagoHour(night) !== 2) night += 3_600_000
     const p0 = rowsOf(P44)[0]
     p0.scheduled_for = new Date(night - 60_000).toISOString()
-    const qh = await drive(() => drip.deliverDueSections({ now: new Date(night), decide: deliverAll }, svc()))
+    const qh = await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: new Date(night), decide: deliverAll }, svc()))
     const moved = rowsOf(P44)[0]
     check("CANARY 44 NEGATIVE (red at base) — a part due at 2 a.m. in the seller's zone is NOT sent: its row moves to the moment the tenant's send window opens (8 a.m. there), counted",
       moved.status === "scheduled" && !G.__W159D.sends.some((m: Row) => m.to === "seller44@home.test") && qh.r?.heldQuietHours === 1 && chicagoHour(new Date(moved.scheduled_for).getTime()) === 8 && new Date(moved.scheduled_for).getTime() > night, { r: qh.r ?? qh.threw, at: moved.scheduled_for })
@@ -726,11 +738,11 @@ async function main() {
     for (let k = 0; k < 7; k++) {
       for (let tries = 0; tries < 3 && rowsOf(P44)[k].status === "scheduled"; tries++) {
         const due = new Date(new Date(rowsOf(P44)[k].scheduled_for).getTime() + 60_000)
-        await drive(() => drip.deliverDueSections({ now: due, decide: deliverAll }, svc()))
+        await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: due, decide: deliverAll }, svc()))
       }
       perTick.push(rowsOf(P44).filter((x) => x.status === "delivered").length)
     }
-    const r44 = rowsOf(P44), appt44 = at(192).getTime()
+    const r44 = rowsOf(P44), appt44 = at(APPT_H).getTime()
     const mails44 = G.__W159D.sends.filter((m: Row) => m.to === "seller44@home.test")
     const sentAt = (s: Row) => new Date(String(s.body?.email_delivery?.attempted_at ?? "")).getTime()
     check("CANARY 44 POSITIVE — all seven chapters delivered, each receipt dated BEFORE the appointment, naming its provider message and a clip the resolver verified playable",
@@ -750,10 +762,10 @@ async function main() {
   if (!fn(drip, "replanOutstandingSections")) check("CANARY 45 — the re-planner exists", false)
   else {
     const C45 = u("c", 45), E45 = u("d", 45), P45 = u("f", 45), V_DATED = u("9", 45)
-    const oldDay = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", month: "long", day: "numeric" }).format(at(192))
+    const oldDay = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", month: "long", day: "numeric" }).format(at(APPT_H))
     T("contacts").push({ id: C45, brokerage_id: B1, email: "seller45@home.test", email_opt_out: false, email_unsubscribed: false, opted_out_at: null, deleted_at: null, dnc_status: false, first_name: "Lee", last_name: "Seller" })
-    T("calendar_events").push({ id: E45, brokerage_id: B1, status: "scheduled", timezone_name: "America/Chicago", metadata: { lead_time_policy: { mode: "standard", full_programme_available: true } }, entity_type: "contact", entity_id: C45, agent_user_id: U_AGENT, start_at: iso(192) })
-    T("listing_presentations").push({ ...T("listing_presentations").find((p) => p.id === P_RICH)!, id: P45, contact_id: C45, appointment_id: E45, appointment_at: iso(192), delivery_approved_at: null, status: "ready" })
+    T("calendar_events").push({ id: E45, brokerage_id: B1, status: "scheduled", timezone_name: "America/Chicago", metadata: { lead_time_policy: { mode: "standard", full_programme_available: true } }, entity_type: "contact", entity_id: C45, agent_user_id: U_AGENT, start_at: iso(APPT_H) })
+    T("listing_presentations").push({ ...T("listing_presentations").find((p) => p.id === P_RICH)!, id: P45, contact_id: C45, appointment_id: E45, appointment_at: iso(APPT_H), delivery_approved_at: null, status: "ready" })
     T("seller_intakes").push(intake(u("6", 45), B1, C45, RICH_ANSWERS))
     T("ai_video_projects").push({ ...T("ai_video_projects").find((v) => v.id === V_OK)!, id: V_DATED, video_url: "https://bucket.test/dated-clip.mp4", script_content: `Hi, I'm Dana Reyes. I will see you on ${oldDay} at your kitchen table.` })
     await drive(() => drip.materializePresentationSections(P45, svc()))
@@ -766,21 +778,21 @@ async function main() {
       let last = new Date(0)
       for (let tries = 0; tries < 3 && rowsOf(P45)[k].status === "scheduled"; tries++) {
         last = new Date(new Date(rowsOf(P45)[k].scheduled_for).getTime() + 60_000)
-        await drive(() => drip.deliverDueSections({ now: last, decide: deliverAll }, svc()))
+        await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: last, decide: deliverAll }, svc()))
       }
       return last
     }
     G.__W159D.sends = []
     const due0 = await sendPart(0)
     const sent0 = rowsOf(P45)[0]
-    const NEW45 = iso(192 + 96)
+    const NEW45 = iso(APPT_H + 96)
     const rp45 = await drive(() => drip.replanOutstandingSections(P45, NEW45, svc(), { now: due0 }))
     const a45 = rowsOf(P45)
     check("CANARY 45 NEGATIVE (red at base) — the clip that says the OLD day is unlinked from its unsent part (kept on the row, said), and the agent is told",
       rp45.r?.ok === true && rp45.r?.staleClips === 1 && !a45[1].body?.chapter_video && a45[1].body?.chapter_video_superseded?.ai_video_project_id === V_DATED && /earlier appointment day/.test(String(a45[1].body?.chapter_video_superseded?.reason)) && T("notifications").some((x) => x.entity_id === P45 && /old appointment day/.test(String(x.title))),
       { r: rp45.r ?? rp45.threw, b1: a45[1].body?.chapter_video, s1: a45[1].body?.chapter_video_superseded })
     check("CANARY 45 POSITIVE — re-arbitrated, not blanket: a clip that names no day keeps riding; the sent part keeps its receipt; every unsent part lands before the NEW meeting's buffer",
-      a45[2].body?.chapter_video?.ai_video_project_id === V_OK && a45[0].status === "delivered" && a45[0].delivered_at === sent0.delivered_at && a45.slice(1).every((s) => s.status !== "scheduled" || new Date(s.scheduled_for).getTime() <= at(192 + 96 - 12).getTime()) && rp45.r?.replanned === 6,
+      a45[2].body?.chapter_video?.ai_video_project_id === V_OK && a45[0].status === "delivered" && a45[0].delivered_at === sent0.delivered_at && a45.slice(1).every((s) => s.status !== "scheduled" || new Date(s.scheduled_for).getTime() <= at(APPT_H + 96 - 12).getTime()) && rp45.r?.replanned === 6,
       { replanned: rp45.r?.replanned, st: a45.map((s) => [s.section_key, s.status, s.scheduled_for]) })
     G.__W159D.sends = []
     await sendPart(1)

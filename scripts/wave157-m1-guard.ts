@@ -322,8 +322,15 @@ async function sectionC(drip: any) {
 
   const eight = plan(at(8 * 24))
   const s8 = sched(eight)
-  check("F1 — an eight-day booking plans seven scoped seller-safe sections, all scheduled, spread before appointment − buffer",
-    eight.length === 7 && s8.length === 7 && s8.every((t: number, i: number) => i === 0 || t > s8[i - 1]) && s8[6] <= at(8 * 24 - 12).getTime() + 1000 && eight.every((s: any) => s.price_withheld === true))
+  // WAVE 159 (round Y, lane Y1B — G159-N05, owner 2026-12-09 "one chapter about every other day"). This read "seven sections, ALL
+  // scheduled" — seven messages in eight days. The rule held now, no weaker: seven scoped seller-safe sections; the scheduled
+  // ones (the chapter messages) go on ALTERNATE days (≥ 2 days apart — never two in a day), every one before appointment −
+  // buffer; every other section rides INSIDE a scheduled chapter that names it, so the whole deck still reaches the seller.
+  const leads8 = new Map(eight.filter((s: any) => s.status === "scheduled").map((s: any) => [s.section_key, (s.body?.plan?.chapter?.covers ?? []) as string[]]))
+  check("F1 — an eight-day booking plans seven scoped seller-safe sections: chapter messages on alternate days before appointment − buffer, every other section carried inside one",
+    eight.length === 7 && s8.length >= 3 && s8.length <= 4 && s8.every((t: number, i: number) => i === 0 || t - s8[i - 1] >= 2 * 86_400_000 - 2 * 3_600_000) && s8[s8.length - 1] <= at(8 * 24 - 12).getTime() + 1000 && eight.every((s: any) => s.price_withheld === true)
+      && eight.every((s: any) => s.status === "scheduled" || (s.body?.plan?.state === "carried_in_chapter" && (leads8.get(s.body?.plan?.chapter?.lead_key) ?? []).includes(s.section_key))),
+    { scheduled: s8.length })
   check("F1 — no section of an eight-day plan lands on the booking instant", onInstant(eight) === 0)
 
   const inBuffer = plan(at(10))
@@ -333,8 +340,13 @@ async function sectionC(drip: any) {
   check("F4 / W157-45 (red at base) — a three-day runway gets a SMALLER subset (< 7) at ≥ 12 h spacing, the first not at the booking instant",
     s3.length > 0 && s3.length < 7 && s3.every((t: number, i: number) => (i === 0 ? t - now.getTime() : t - s3[i - 1]) >= 12 * 3_600_000 - 1000), { scheduled: s3.length })
   const held = three.filter((s: any) => s.status === "pending")
+  // WAVE 159 (Y1B — G159-N06): a short runway no longer drops sections; it sends fewer, LONGER chapters. Each pending row is
+  // still never sent on its own and still says why — now either the scheduled chapter that carries it (named on the row) or, when
+  // no chapter can, not_in_runway with the reason.
+  const leads3 = new Map(three.filter((s: any) => s.status === "scheduled").map((s: any) => [s.section_key, (s.body?.plan?.chapter?.covers ?? []) as string[]]))
   check("F4 — the sections the runway cannot carry are kept on the plan as 'pending' (never sent), each saying why",
-    held.length === 7 - s3.length && held.every((s: any) => s.body?.plan?.state === "not_in_runway"))
+    held.length === 7 - s3.length && held.every((s: any) => typeof s.body?.plan?.reason === "string" && s.body.plan.reason.length > 0
+      && (s.body?.plan?.state === "not_in_runway" || (s.body?.plan?.state === "carried_in_chapter" && (leads3.get(s.body?.plan?.chapter?.lead_key) ?? []).includes(s.section_key)))))
   if (typeof drip.describeSectionRunway === "function") {
     const r = drip.describeSectionRunway({ appointmentAt: at(72), now })
     check("F4 — a condensed plan never reports a full programme", r.mode === "condensed" && r.fullProgramme === false)
@@ -574,7 +586,11 @@ async function sectionI(chain: any) {
     check(`F5 / rule 2 (${ordering}) — the rebook records NO second event and starts NO second run`, T("lifecycle_events").length === 1 && T("workflow_runs").length === 1 && re.r?.status === "rescheduled" && re.r?.adoptedRuns === 1, { status: re.r?.status ?? re.threw, events: T("lifecycle_events").length, runs: T("workflow_runs").length })
     check(`F5 / rule 2 (${ordering}) — exactly ONE CMA and ONE presentation, and the presentation belongs to the NEW booking`, spend.cma === 1 && spend.presentations === 1 && pres.length === 1 && pres[0].appointment_id === NEW, { cma: spend.cma, presentations: spend.presentations, appt: pres[0]?.appointment_id })
     const sched = T("presentation_sections").filter((s) => s.status === "scheduled")
-    check(`F5 (${ordering}) — the drip counts down to the NEW date (every scheduled part before the new appointment − buffer, some after the old one)`, sched.length === 7 && sched.every((s) => Date.parse(s.scheduled_for) <= Date.parse(daysOut(12)) - 12 * 3_600_000 + 1000) && sched.some((s) => Date.parse(s.scheduled_for) > Date.parse(daysOut(9))))
+    // WAVE 159 (Y1B — G159-N05): twelve days out is a normal runway — chapter messages on alternate days (not seven parts), every
+    // section either scheduled or carried inside a scheduled chapter. The countdown rule is unchanged and still asserted.
+    const allSecs = T("presentation_sections")
+    const leadsF5 = new Map(sched.map((s) => [s.section_key, (s.body?.plan?.chapter?.covers ?? []) as string[]]))
+    check(`F5 (${ordering}) — the drip counts down to the NEW date (every scheduled part before the new appointment − buffer, some after the old one)`, allSecs.length === 7 && sched.length >= 3 && allSecs.every((s) => s.status === "scheduled" || (s.body?.plan?.state === "carried_in_chapter" && (leadsF5.get(s.body?.plan?.chapter?.lead_key) ?? []).includes(s.section_key))) && sched.every((s) => Date.parse(s.scheduled_for) <= Date.parse(daysOut(12)) - 12 * 3_600_000 + 1000) && sched.some((s) => Date.parse(s.scheduled_for) > Date.parse(daysOut(9))), { scheduled: sched.length, all: allSecs.length })
   }
   chain.setListingApptPrepExecutors(null)
 }
@@ -597,8 +613,11 @@ async function sectionJ(chain: any) {
   if (runId) await runSteps(chain, runId)
   const secs = T("presentation_sections")
   const reels = secs.filter((s) => s.body?.chapter_video?.ai_video_project_id)
-  check("F1 — through the real door: ONE event, ONE run, ONE CMA, ONE presentation, SEVEN scheduled sections, FOUR chapter reels on four sections, origin agent_calendar",
-    T("lifecycle_events").length === 1 && T("workflow_runs").length === 1 && spend.cma === 1 && spend.presentations === 1 && secs.length === 7 && secs.every((s) => s.status === "scheduled") && reels.length === 4 && new Set(reels.map((s) => s.section_key)).size === 4 && T("lifecycle_events")[0]?.metadata?.seller_prep?.origin === "agent_calendar",
+  // WAVE 159 (Y1B — G159-N05): "SEVEN scheduled" was seven messages in eight days; now every one of the seven sections is a
+  // scheduled chapter message or rides inside one (named on the row) — the same seven, none dropped, at most one a day.
+  const leadsJ = new Map(secs.filter((s) => s.status === "scheduled").map((s) => [s.section_key, (s.body?.plan?.chapter?.covers ?? []) as string[]]))
+  check("F1 — through the real door: ONE event, ONE run, ONE CMA, ONE presentation, SEVEN sections (scheduled chapters, the rest carried inside them), FOUR chapter reels on four sections, origin agent_calendar",
+    T("lifecycle_events").length === 1 && T("workflow_runs").length === 1 && spend.cma === 1 && spend.presentations === 1 && secs.length === 7 && secs.every((s) => s.status === "scheduled" || (s.body?.plan?.state === "carried_in_chapter" && (leadsJ.get(s.body?.plan?.chapter?.lead_key) ?? []).includes(s.section_key))) && leadsJ.size >= 3 && reels.length === 4 && new Set(reels.map((s) => s.section_key)).size === 4 && T("lifecycle_events")[0]?.metadata?.seller_prep?.origin === "agent_calendar",
     { events: T("lifecycle_events").length, runs: T("workflow_runs").length, cma: spend.cma, pres: spend.presentations, secs: secs.length, reels: reels.length })
   // Re-firing the SAME booking (a retried trigger, the safety net) is deduped: no second event, run or CMA.
   const refire = await drive(() => chain.fireListingAppointmentSetForBooking(G.__M.mem, { calendarEventId: row.id, expectedBrokerageId: B1, origin: "cron_safety_net" }))

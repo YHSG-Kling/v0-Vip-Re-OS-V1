@@ -36,6 +36,10 @@ import { registerHooks } from "node:module"
 import { stripComments } from "./strip-comments"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
 import { mentionsFigure, figureFinderControl } from "./figure-absence"
+import { makeSimulatedPlaybackFetch } from "./simulated-playback-fetch"
+// WAVE 159 (round Y, lane Y1B): the sender now PROBES the stored file before a video rides a touch (readVideoRendition). The
+// probe reads SIMULATED files (scripts/simulated-playback-fetch.ts) — never the network; an address it was not told about is a 404.
+const SIMULATED_PLAYBACK = makeSimulatedPlaybackFetch()
 
 const ROOT = process.env.W158E_ROOT || process.cwd()
 process.env.NEXT_PUBLIC_APP_URL = "https://app.test"
@@ -353,9 +357,16 @@ async function main() {
     try {
     const prep = { basis: "seller_upgrades", items: [{ title: "Gather the paperwork for your kitchen counters", why: "Your $40,000 kitchen, shown as you described it", basis: "your update" }] }
     const plan = drip.planPresentationSections({ presentationId: P_OK, brokerageId: B1, contactId: C4, appointmentAt: iso(8 * 24), now: NOW, sellerPrep: prep })
-    const times = plan.map((s: Row) => Date.parse(s.scheduled_for))
-    check("T09 — 7 chapters, all scheduled, strictly spaced, every one before the meeting's buffer, every one price-withheld",
-      plan.length === 7 && plan.every((s: Row) => s.status === "scheduled" && s.price_withheld === true) && times.every((t: number, i: number) => i === 0 || t > times[i - 1]) && times.every((t: number) => t <= at(8 * 24 - 12).getTime()), plan.map((s: Row) => [s.section_key, s.status]))
+    // WAVE 159 (round Y, lane Y1B — G159-N05, owner 2026-12-09 "one chapter about every other day"). This read "7 chapters, ALL
+    // scheduled" — seven messages in eight days. Held now, no weaker: all seven sections price-withheld; the scheduled ones (the
+    // chapter messages) strictly spaced on ALTERNATE days (≥ 2 days apart), every one before the meeting's buffer; every other
+    // section carried inside a scheduled chapter that names it — the whole series still reaches the seller.
+    const schedRows = plan.filter((s: Row) => s.status === "scheduled")
+    const times = schedRows.map((s: Row) => Date.parse(s.scheduled_for))
+    const leadsT09 = new Map(schedRows.map((s: Row) => [s.section_key, (s.body?.plan?.chapter?.covers ?? []) as string[]]))
+    check("T09 — 7 sections, every one price-withheld: chapter messages strictly spaced on alternate days before the meeting's buffer, the rest carried inside them",
+      plan.length === 7 && plan.every((s: Row) => s.price_withheld === true && (s.status === "scheduled" || (s.body?.plan?.state === "carried_in_chapter" && (leadsT09.get(s.body?.plan?.chapter?.lead_key) ?? []).includes(s.section_key))))
+        && times.length >= 3 && times.every((t: number, i: number) => i === 0 || t - times[i - 1] >= 2 * 86_400_000 - 2 * 3_600_000) && times.every((t: number) => t <= at(8 * 24 - 12).getTime()), plan.map((s: Row) => [s.section_key, s.status]))
     const cma = plan.find((s: Row) => s.section_key === "cma")
     check("T09 — the old CMA touch is the SELLER-PREP chapter (market-only, built on their answers) and its copy carries no figure",
       cma?.title === "Getting Your Home Ready" && cma?.body?.chapter === "seller_prep" && cma?.body?.market_only === true && cma?.body?.seller_prep?.items?.length === 1 && !mentionsFigure(JSON.stringify(cma.body), /40,?000/), cma?.body)
@@ -417,8 +428,20 @@ async function main() {
     const before = secs().map((s) => s.scheduled_for)
     const rp = await drive(() => drip.replanOutstandingSections(P_RES, iso(10 * 24), svc(), { now: NOW }))
     const after = secs()
+    // WAVE 159 (round Y, lane Y1B — G159-N05). "Moved" was read as "every unsent row's time CHANGED". Chapters now go on alternate
+    // days counted back from the appointment, so a two-day reschedule lands some chapters on the very same calendar days — a
+    // correct re-plan that the old proxy called a failure. The rule asserted now, no weaker: every unsent row carries a chapter OF
+    // THE NEW RUNWAY (named on the row, and the scheduled ones at that chapter's time), and the series now reaches past the OLD
+    // appointment (it counts down to the new date).
+    const newChapters = ((rp.r?.runway?.chapters ?? []) as Row[])
+    const onNewRunway = after.slice(1).every((s) => {
+      const c = s.body?.plan?.chapter
+      const ch = newChapters.find((x) => x.at === c?.at && (x.covers as string[]).includes(s.section_key))
+      return !!ch && (s.status === "scheduled" ? s.scheduled_for === ch.at : s.status === "pending" && s.body?.plan?.state === "carried_in_chapter")
+    })
+    const lastSched = Math.max(...after.slice(1).filter((s) => s.status === "scheduled").map((s) => Date.parse(s.scheduled_for)))
     check("T10 — the sent touch keeps its row, date and receipt exactly; the six unsent touches move onto the new runway",
-      rp.r?.ok === true && rp.r.replanned === 6 && after[0].status === "delivered" && after[0].scheduled_for === before[0] && after[0].body?.email_delivery?.message_id === "sg-keep" && after.slice(1).every((s, i) => s.scheduled_for !== before[i + 1]), rp.r ?? rp.threw)
+      rp.r?.ok === true && rp.r.replanned === 6 && after[0].status === "delivered" && after[0].scheduled_for === before[0] && after[0].body?.email_delivery?.message_id === "sg-keep" && onNewRunway && lastSched > Date.parse(iso(192)), { rp: rp.r ?? rp.threw, onNewRunway, lastSched: new Date(lastSched).toISOString() })
 
     // ── SECOND FOLLOW-UP: T10 driven through the send side ──────────────────────────────────────────────────────────────
     // (1) a touch already SENT is never sent again — the classic sent row (status delivered) AND a row whose receipt says it was
@@ -428,19 +451,29 @@ async function main() {
     const sS = () => T("presentation_sections").filter((s) => s.presentation_id === P_T10S).sort((a, b) => a.section_order - b.section_order)
     const [s0, s1] = sS()
     if (s0) Object.assign(s0, { status: "delivered", delivered_at: iso(-30), body: { ...s0.body, email_delivery: { ok: true, message_id: "sg-sent-0", attempted_at: iso(-30) } } })
-    if (s1) Object.assign(s1, { body: { ...s1.body, email_delivery: { ok: true, message_id: "sg-sent-1", attempted_at: iso(-20) } } })
+    // WAVE 159 (Y1B): the second section now rides INSIDE the first chapter ('pending', carried) — so the fixture states what this
+    // case is about explicitly: its status still reads 'scheduled' (a plan state the sender releases) while its receipt says sent.
+    if (s1) Object.assign(s1, { status: "scheduled", body: { ...s1.body, plan: { ...(s1.body?.plan ?? {}), state: "scheduled" }, email_delivery: { ok: true, message_id: "sg-sent-1", attempted_at: iso(-20) } } })
     const rpS = await drive(() => drip.replanOutstandingSections(P_T10S, iso(10 * 24), svc(), { now: NOW }))
     const s1After = sS()[1]
     T("listing_presentations").find((p) => p.id === P_T10S)!.delivery_approved_at = iso(-1)
     for (const s of sS()) s.scheduled_for = iso(-1)
     const sendsBefore = G.__W158E.sends.length
-    const tS = await drive(() => drip.deliverDueSections({ now: NOW, decide: deliverAll }, svc()))
-    const tSends = G.__W158E.sends.slice(sendsBefore).filter((m: Row) => m.metadata?.presentation_id === P_T10S)
+    const tS = await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: NOW, decide: deliverAll }, svc()))
+    const tSends1 = G.__W158E.sends.slice(sendsBefore).filter((m: Row) => m.metadata?.presentation_id === P_T10S)
+    // WAVE 159 (Y1B — G159-N05 "never more than one chapter message per seller per day"): this seller (C1) already received a part
+    // TODAY on another presentation (P_RES's delivered touch), so today's tick may send them nothing more. The same programme is
+    // therefore also ticked on the seller's NEXT day: the unsent touches must go then — one, never the sent ones.
+    const sendsMid = G.__W158E.sends.length
+    const tS2 = await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: at(24), decide: deliverAll }, svc()))
+    const tSends2 = G.__W158E.sends.slice(sendsMid).filter((m: Row) => m.metadata?.presentation_id === P_T10S)
+    const tSends = [...tSends1, ...tSends2]
     const resent = tSends.filter((m: Row) => m.metadata?.section_key === s0?.section_key || m.metadata?.section_key === s1?.section_key)
     check("T10 NEGATIVE (red at base) — on a reschedule a touch already SENT is never sent again: neither the delivered touch nor the touch whose receipt says sent (status still 'scheduled') is re-planned or re-sent",
       !!s0 && !!s1 && rpS.r?.ok === true && resent.length === 0 && s1After?.body?.email_delivery?.message_id === "sg-sent-1", { resent: resent.map((m: Row) => m.metadata?.section_key), rp: rpS.r ?? rpS.threw, tick: tS.r ?? tS.threw })
-    check("T10 POSITIVE — the same tick DOES send the programme's unsent touches (the rule is not a blanket stop; the finder sees a send)",
-      tSends.length >= 1 && tSends.every((m: Row) => m.metadata?.section_key !== s0?.section_key && m.metadata?.section_key !== s1?.section_key), tSends.map((m: Row) => m.metadata?.section_key))
+    check("T10 POSITIVE — the programme's unsent touches DO go (the rule is not a blanket stop; the finder sees a send) — at most one a day: today's tick sends one or says the seller already had today's (held, counted), the next day's sends one",
+      tSends.length >= 1 && tSends1.length <= 1 && tSends2.length === 1 && (tSends1.length === 1 || (tS.r?.heldDailyCap ?? 0) >= 1) && tSends.every((m: Row) => m.metadata?.section_key !== s0?.section_key && m.metadata?.section_key !== s1?.section_key),
+      { today: tSends1.map((m: Row) => m.metadata?.section_key), nextDay: tSends2.map((m: Row) => m.metadata?.section_key), tick: tS.r ?? tS.threw, tick2: tS2.r ?? tS2.threw })
     check("[control] the re-send finder sees a re-send: a sends list carrying the sent touch's key is flagged",
       [{ metadata: { presentation_id: P_T10S, section_key: s0?.section_key } }].filter((m: Row) => m.metadata?.section_key === s0?.section_key).length === 1)
 
@@ -501,7 +534,7 @@ async function main() {
     intro(P_OK).body = { ...intro(P_OK).body, chapter_video: { ai_video_project_id: V_OK, chapter_index: 0, chapter_title: "Meet Dana" } }
     intro(P_STALE).body = { ...intro(P_STALE).body, chapter_video: { ai_video_project_id: V_STALE, chapter_index: 0, chapter_title: "Meet Dana" } }
     G.__W158E.sends = []
-    const tick = await drive(() => drip.deliverDueSections({ now: NOW, decide: deliverAll }, svc()))
+    const tick = await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: NOW, decide: deliverAll }, svc()))
     const to = (c: number) => G.__W158E.sends.filter((m: Row) => m.to === `seller${c}@home.test`)
     check("T12 (negative, red at base) — the SOLD listing's seller receives nothing, and its outstanding touches are withdrawn with the reason",
       to(2).length === 0 && T("presentation_sections").filter((x) => x.presentation_id === P_SOLD).every((x) => x.status !== "delivered") && T("presentation_sections").some((x) => x.presentation_id === P_SOLD && /listing_closed_or_cancelled/.test(JSON.stringify(x.body?.plan ?? {}))), { sends: to(2).length, tick: tick.r ?? tick.threw })
@@ -559,7 +592,7 @@ async function main() {
     const introOf = (p: string) => T("presentation_sections").find((s) => s.presentation_id === p && s.section_order === 0)!
     for (const k of CASES) introOf(k.p).body = { ...introOf(k.p).body, chapter_video: { ai_video_project_id: k.v, chapter_index: 0, chapter_title: "Meet Dana" } }
     const before13 = G.__W158E.sends.length
-    const t13 = await drive(() => drip.deliverDueSections({ now: NOW, decide: deliverAll }, svc()))
+    const t13 = await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: NOW, decide: deliverAll }, svc()))
     const sent13 = G.__W158E.sends.slice(before13)
     for (const k of CASES) {
       const mail = sent13.filter((m: Row) => m.to === `seller${k.c}@home.test`)
