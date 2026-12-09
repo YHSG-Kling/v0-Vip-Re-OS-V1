@@ -142,18 +142,20 @@ export async function loadDealWorkAccess(svc: Svc, input: { userId: string; brok
   const t = tx as { id: string; agent_id: string | null; buyer_agent_id?: string | null; seller_agent_id?: string | null; coordinator_id: string | null; status: string | null; stage: string | null }
   // This person's coordinator rows come from the ONE coordinator crossing (agent-work-oversight.ts, the same read
   // resolveAssignedWork makes): tenant-pinned, and an INACTIVE coordinator row assigns nothing.
-  const { resolveCoordinatorRecordIdsForUser } = await import("@/lib/auth/agent-work-oversight")
+  const { resolveCoordinatorRecordIdsForUser, readLiveAssignmentRows } = await import("@/lib/auth/agent-work-oversight")
   const [meAgent, meTc, grants, assigned] = await Promise.all([
     svc.from("agents").select("id").eq("user_id", userId).eq("brokerage_id", brokerageId).maybeSingle(),
     resolveCoordinatorRecordIdsForUser(svc, brokerageId, userId),
     svc.from("user_role_assignments").select("role, brokerage_id").eq("user_id", userId),
-    svc.from("transaction_assignments").select("coordinator_id").eq("transaction_id", transactionId).eq("brokerage_id", brokerageId),
+    // ENDED rows admit nobody (wave 159 round Y follow-up, Y5): the ONE live-assignment read, lib/auth/agent-work-oversight.ts.
+    readLiveAssignmentRows(svc, brokerageId, { transactionIds: [transactionId] }),
   ])
-  for (const r of [meAgent, grants, assigned]) if (r.error) return { ok: false, error: `the deal roles could not be read: ${r.error.message}` }
+  for (const r of [meAgent, grants]) if (r.error) return { ok: false, error: `the deal roles could not be read: ${r.error.message}` }
+  if (!assigned.ok) return { ok: false, error: `the deal roles could not be read: ${assigned.error}` }
   if (!meTc.ok) return { ok: false, error: `the deal roles could not be read: ${meTc.error}` }
   const myAgentId = ((meAgent.data ?? null) as { id?: string } | null)?.id ?? null
   const myTcIds = new Set(meTc.coordinatorIds)
-  const assignedTcIds = new Set([t.coordinator_id, ...((assigned.data ?? []) as Array<{ coordinator_id: string | null }>).map((r) => r.coordinator_id)].filter((x): x is string => !!x))
+  const assignedTcIds = new Set([t.coordinator_id, ...assigned.rows.map((r) => r.coordinator_id)].filter((x): x is string => !!x))
   const grantedRoles = ((grants.data ?? []) as Array<{ role: string | null; brokerage_id: string | null }>).filter((g) => g.brokerage_id === brokerageId && g.role).map((g) => String(g.role))
 
   // ONE DEAL ROSTER (wave 156, lane 156E). "Is this person an agent ON the deal" is the deal desk's own definition

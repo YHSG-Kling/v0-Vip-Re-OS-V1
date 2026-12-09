@@ -463,9 +463,9 @@ const CHECKS: Check[] = [
     breaks: {
       file: F.tcPool,
       find: `    .from("transaction_assignments")
-    .upsert(`,
+    .upsert(live.endedAtColumn`,
       replace: `    .from("transaction_assignments_disabled")
-    .upsert(`,
+    .upsert(live.endedAtColumn`,
     },
   },
   {

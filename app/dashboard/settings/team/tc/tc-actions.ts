@@ -114,7 +114,7 @@ export async function deleteTransactionCoordinator(coordinatorId: string) {
   })
 }
 
-export async function assignTransactionToCoordinator(data: AssignTransactionData & { reason?: string | null }) {
+export async function assignTransactionToCoordinator(data: AssignTransactionData & { reason?: string | null; keepPreviousAsHelper?: boolean }) {
   const gate = await requireTcAdmin(data.brokerageId)
   const { resultFamily: familyOf } = await import("@/lib/kernel/action-ledger")
   // WAVE 159 round Y (lane Y5, G159-N12): gate first — the assigner's own scope must hold the deal (an office broker assigns
@@ -123,8 +123,8 @@ export async function assignTransactionToCoordinator(data: AssignTransactionData
   // read, and a junction insert that never set transactions.coordinator_id) is lib/transactions/tc-pool.ts
   // writeCoordinatorAssignment — the same writer the deal page's "Assign TC" panel (app/actions/multi-persona.ts) calls.
   const reach = gate.ok ? await requireDealAssigner(gate, data.transactionId) : null
-  return familyOf(!gate.ok ? { success: false, error: gate.error } : !reach?.ok ? { success: false, error: reach?.error ?? "That deal is not one you assign coordinators for" } : await ledgered("session", { action: "transaction.coordinator.assign", subject: { type: "transaction", id: data.transactionId }, riskClass: "LOW_RISK_WRITE", detail: { coordinator_id: data.coordinatorId, override_reason: reach.overrideReason(data.reason) } }, async () => {
-  const written = await reach.writeCoordinatorAssignment(reach.svc, { brokerageId: gate.brokerageId, transactionId: data.transactionId, coordinatorId: data.coordinatorId, assignedByUserId: gate.userId, enforceCapacity: true })
+  return familyOf(!gate.ok ? { success: false, error: gate.error } : !reach?.ok ? { success: false, error: reach?.error ?? "That deal is not one you assign coordinators for" } : await ledgered("session", { action: "transaction.coordinator.assign", subject: { type: "transaction", id: data.transactionId }, riskClass: "LOW_RISK_WRITE", detail: { coordinator_id: data.coordinatorId, override_reason: reach.overrideReason(data.reason), previous_coordinator: data.keepPreviousAsHelper === true ? "kept_as_named_helper" : "access_ended" } }, async () => {
+  const written = await reach.writeCoordinatorAssignment(reach.svc, { brokerageId: gate.brokerageId, transactionId: data.transactionId, coordinatorId: data.coordinatorId, assignedByUserId: gate.userId, enforceCapacity: true, keepPreviousAsHelper: data.keepPreviousAsHelper === true })
   if (!written.ok) return { success: false, error: written.error }
   if (written.alreadyPrimary) return { success: false, error: "Transaction is already assigned to this coordinator" }
   const { data: assignment, error } = await reach.svc
