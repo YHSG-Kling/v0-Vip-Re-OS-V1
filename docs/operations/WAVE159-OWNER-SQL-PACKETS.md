@@ -1797,6 +1797,54 @@ Also m1375 and m1386 applied (the file's step 0 checks both and refuses otherwis
 
 ---
 
+## Packet — m1398: a coordinator reads only the deals assigned to it (lane Y5)
+
+File: `supabase/migrations/m1398-a-coordinator-reads-only-the-deals-assigned-to-it.sql` (round Y, lane Y5, gate G159-N12).
+
+**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor. One transaction. Independent of m1399.
+
+**Why.** OC-5: "transaction coordinators and human isas have access to the contacts, listings and deals they are assigned to." G159-N12's negative: two coordinators of one office must not read each other's unassigned deals by virtue of the same-office role alone. LIVE READ LR18: `transactions_brokerage_staff_read` is `has_brokerage_access(brokerage_id) AND (can_read_brokerage_books() OR is_tc_role())`, so every coordinator reads every deal of the tenant through PostgREST. LIVE READ LR52: 1 `tc` seat, 0 coordinator rows, 0 assignments.
+
+**BEFORE readback.** `transactions_brokerage_staff_read` exists and its qual names `is_tc_role()`; no function `tc_assigned_to_transaction`; 1 `tc` seat; 0 coordinator rows. The file's step 0 refuses otherwise.
+
+**The change.** One `SECURITY DEFINER` function, `tc_assigned_to_transaction(transaction_id, brokerage_id)` (an active coordinator row of the caller, in the deal's tenant, is the deal's `coordinator_id` or holds a `transaction_assignments` row on it — the same "assigned" as `resolveAssignedWork` and m1388's `tc_assigned_to_listing`), EXECUTE for `authenticated` and `service_role` only. `transactions_brokerage_staff_read` becomes `has_brokerage_access(brokerage_id) AND (can_read_brokerage_books() OR tc_assigned_to_transaction(id, brokerage_id))`.
+
+**AFTER readback.**
+- **Positive:** a coordinator assigned one test deal reads exactly 1 transaction; a broker still reads every deal of the tenant.
+- **Negative:** a second coordinator of the same office with no assignment reads 0 transactions, and 0 when it names the first one's deal.
+
+**Rollback** (file header, exact). Put the policy's USING back to the `is_tc_role()` arm, then drop the function.
+
+**Not changed here.** `users_insert_transactions` keeps its `is_tc_role()` arm (a coordinator can still open a deal file; that is a product decision). The deal-document tables carry their own coordinator arms (m1348, Packet 2).
+
+**Owner one-liner.** Today every transaction coordinator in your brokerage can read every deal through the API. After this runs, a coordinator reads only the deals you assigned to it; brokers and finance staff still read every deal.
+
+---
+
+## Packet — m1399: the coordinator roster and deal assignments are written by admins (lane Y5)
+
+File: `supabase/migrations/m1399-the-coordinator-roster-and-deal-assignments-are-written-by-admins.sql` (round Y, lane Y5, gate G159-N12).
+
+**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor. One transaction. Independent of m1398.
+
+**Why.** LIVE READ LR52: `transaction_assignments.tca_brokerage` and `transaction_coordinators.tc_brokerage` are each the table's only policy — ALL, PERMISSIVE, `{public}`, qual `(brokerage_id = current_user_brokerage_id())`. Any signed-in seat of the tenant, a coordinator included, can insert an assignment row naming itself on any deal, or edit the roster, whatever the app's gate says. The app now assigns only through `lib/transactions/tc-pool.ts` (seat gate first, then the service client).
+
+**BEFORE readback.** Exactly 2 policies on the two tables, `tca_brokerage` and `tc_brokerage`; 0 coordinators and 0 assignments (LR52). The file's step 0 refuses otherwise.
+
+**The change.** Each table: the ALL policy is replaced by a tenant SELECT policy and an ALL policy for `brokerage_id = current_user_brokerage_id() AND is_brokerage_admin()` in both USING and WITH CHECK. `is_brokerage_admin()` is the SQL mirror of `TENANT_ADMIN_USER_TYPES` (m602), the same roster the roster page's gate (`isAdminOrBroker`) reads.
+
+**AFTER readback.**
+- **Positive:** a coordinator still reads its own roster row; a broker inserts an assignment for a coordinator of its tenant (1 row).
+- **Negative:** a coordinator's INSERT of an assignment naming itself is refused (42501); an agent's UPDATE of a roster row changes 0 rows.
+
+**Rollback** (file header, exact). Drop the four new policies and recreate `tca_brokerage` and `tc_brokerage` as LR52 read them.
+
+**Code precondition** (session-client writers of the two tables, this lane's scan): `app/dashboard/settings/team/tc/tc-actions.ts` (create, update and delete a coordinator, unassign) writes on the session client behind `requireTcAdmin`, whose roster is `is_brokerage_admin()`'s, so it keeps working. `lib/transactions/tc-pool.ts` and `lib/kernel/users.ts` write on the service client and are unaffected. No other file writes either table.
+
+**Owner one-liner.** Today anyone signed in to your brokerage can put themselves on a deal as its coordinator through the API. After this runs, only your admins can change who coordinates a deal or who is on the coordinator list.
+
+---
+
 ## Packet 19 — m1369: a stored secret is not readable by a signed-in browser (lane 159A4)
 
 File: `supabase/migrations/m1369-a-stored-secret-is-not-readable-by-a-signed-in-browser.sql`.

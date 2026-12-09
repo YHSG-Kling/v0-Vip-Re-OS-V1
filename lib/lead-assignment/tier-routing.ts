@@ -87,6 +87,8 @@ import { assignByDefaultMethod } from "./default-assignment"
 import { evaluateAssignmentEligibility, type LeadRoutingHints } from "./rule-matcher"
 import { handleLeadAssigned } from "@/lib/kernel/lead-acquisition-handlers"
 import { decideMailboxOwnerPreference, loadMailboxOwnerFacts } from "./mailbox-owner-preference"
+import { decideTerritoryAssignment } from "./rule-matcher"
+import { loadTerritoryClaimFacts } from "./routing-profiles"
 
 type Svc = ReturnType<typeof createServiceClient>
 
@@ -231,6 +233,29 @@ async function activeTeamMembers(supabase: Svc, brokerageId: string, teamId: str
 }
 
 /**
+ * TERRITORY RUNG (wave 159 round Y, lane Y5, gate G159-N11; manager: data_steward). An admin-APPROVED agent ZIP territory
+ * (Settings → Territories: the claim, and its routing terms in the versioned tenant policy `territory_routing`) takes the lead,
+ * within the tier's routing pool — after the mailbox-owner rung, ahead of the assignment rules. The decision is the pure
+ * decideTerritoryAssignment (./rule-matcher.ts): the lead's ZIP picks the claim and NOTHING else about the lead is read.
+ * When it cannot pick (no usable ZIP, no claim, not approved, out of its dates, wrong office, an equal-priority OVERLAP, nobody
+ * available) the lead falls through to the rules → the default method → a person, and when the ZIP is claimed the finding is
+ * appended to routing_reason (`note`). A refused read HOLDS the lead for a person — never a pick on facts nobody saw.
+ */
+async function territoryRung(
+  supabase: Svc,
+  brokerageId: string,
+  lead: LeadRoutingHints & { id: string },
+  pool: { agentIds?: string[] | null },
+): Promise<{ kind: "assign"; agentId: string; reason: string } | { kind: "hold"; reason: string } | { kind: "none"; note: string }> {
+  const facts = await loadTerritoryClaimFacts(supabase, brokerageId, lead.property_zip_code, pool)
+  if (!facts.ok) return { kind: "hold", reason: `territory: ${facts.error} — held for a person rather than routed on a guess` }
+  const d = decideTerritoryAssignment({ zip: lead.property_zip_code, onDate: new Date().toISOString().slice(0, 10), claims: facts.claims })
+  if (d.kind === "assign") return { kind: "assign", agentId: d.agentId, reason: d.reason }
+  // No claim on the ZIP (or no ZIP): the territory had nothing to say, and every existing reason stays as it was.
+  return { kind: "none", note: d.why === "no_zip" || d.why === "no_territory" ? "" : `; ${d.reason}` }
+}
+
+/**
  * THE resolver. Decides WHO gets the lead, from the tenant's TIER and the
  * settings that tier makes authoritative. Pure decision — no writes, no
  * lifecycle, no contact. autoAssignLead below is what commits it.
@@ -302,6 +327,16 @@ async function resolveTierRouting(
         }
       }
 
+      // TERRITORY RUNG (wave 159 Y5, G159-N11) — an approved agent ZIP territory, within the team's board only.
+      const territory = await territoryRung(supabase, brokerageId, lead, { agentIds: pool })
+      if (territory.kind === "assign") {
+        return { tier, agentId: territory.agentId, method: "geo_based", ruleId: null, held: false, routingReason: `team tier${scopeNote} — ${territory.reason}` }
+      }
+      if (territory.kind === "hold") {
+        return { tier, agentId: null, method: "manual", ruleId: null, held: true, routingReason: `team tier${scopeNote} — ${territory.reason}` }
+      }
+      const tNote = territory.note
+
       // Rules first — a team lead's explicit rule outranks their default policy.
       const ruled = await resolveAgentByRules(supabase, brokerageId, lead as never)
       if (ruled.error) {
@@ -310,7 +345,7 @@ async function resolveTierRouting(
       if (ruled.held) {
         return {
           tier, agentId: null, method: "manual", ruleId: ruled.ruleId, held: true,
-          routingReason: ruled.reason ?? "a matched rule is set to manual — the lead is held for the team lead to route",
+          routingReason: `${ruled.reason ?? "a matched rule is set to manual — the lead is held for the team lead to route"}${tNote}`,
         }
       }
       // TEAMS SEE ONLY THEIR OWN BOARD: a rule that picks someone outside the
@@ -320,7 +355,7 @@ async function resolveTierRouting(
         const n = normalizeAssignmentMethod(ruled.method ?? "rule_match")
         return {
           tier, agentId: ruled.agentId, method: n.method, ruleId: ruled.ruleId, held: false,
-          routingReason: [`team tier${scopeNote} — matched rule, routed within the team`, ...n.detail].join("; "),
+          routingReason: [`team tier${scopeNote} — matched rule, routed within the team${tNote}`, ...n.detail].join("; "),
         }
       }
       const rejectedNote = ruled.agentId
@@ -333,14 +368,14 @@ async function resolveTierRouting(
         if (pick.held) {
           return {
             tier, agentId: null, method: "manual", ruleId: null, held: true,
-            routingReason: `team tier${scopeNote} — the team lead's default method is Manual; the lead is held for a person${rejectedNote}`,
+            routingReason: `team tier${scopeNote} — the team lead's default method is Manual; the lead is held for a person${rejectedNote}${tNote}`,
           }
         }
         if (pick.agentId) {
           const n = normalizeAssignmentMethod(pick.method)
           return {
             tier, agentId: pick.agentId, method: n.method, ruleId: null, held: false,
-            routingReason: [`team tier${scopeNote} — the team lead's default method, applied within the team${rejectedNote}`, ...n.detail].join("; "),
+            routingReason: [`team tier${scopeNote} — the team lead's default method, applied within the team${rejectedNote}${tNote}`, ...n.detail].join("; "),
           }
         }
       }
@@ -352,7 +387,7 @@ async function resolveTierRouting(
       if (leadAgentId) {
         return {
           tier, agentId: leadAgentId, method: "team_lead", ruleId: null, held: false,
-          routingReason: `team tier${scopeNote} — no routable team member; the team lead takes it${rejectedNote}`,
+          routingReason: `team tier${scopeNote} — no routable team member; the team lead takes it${rejectedNote}${tNote}`,
         }
       }
       return none(
@@ -383,21 +418,32 @@ async function resolveTierRouting(
     }
   }
 
+  // TERRITORY RUNG (wave 159 Y5, G159-N11) — an approved agent ZIP territory, across the tenant's active agents; the claim's
+  // office (its terms) is what scopes it to an office of a multi-location brokerage.
+  const territory = await territoryRung(supabase, brokerageId, lead, {})
+  if (territory.kind === "assign") {
+    return { tier, agentId: territory.agentId, method: "geo_based", ruleId: null, held: false, routingReason: `${tierNote}; ${territory.reason}` }
+  }
+  if (territory.kind === "hold") {
+    return { tier, agentId: null, method: "manual", ruleId: null, held: true, routingReason: `${tierNote}; ${territory.reason}` }
+  }
+  const tNote = territory.note
+
   const ruled = await resolveAgentByRules(supabase, brokerageId, lead as never)
   if (ruled.error) {
-    return { ...none("load_balance", `${tierNote}; rule pass failed: ${ruled.error}`), error: ruled.error }
+    return { ...none("load_balance", `${tierNote}; rule pass failed: ${ruled.error}${tNote}`), error: ruled.error }
   }
   if (ruled.held) {
     return {
       tier, agentId: null, method: "manual", ruleId: ruled.ruleId, held: true,
-      routingReason: ruled.reason ?? `${tierNote}; a matched rule is set to manual — held for a person to route`,
+      routingReason: `${ruled.reason ?? `${tierNote}; a matched rule is set to manual — held for a person to route`}${tNote}`,
     }
   }
   if (ruled.agentId) {
     const n = normalizeAssignmentMethod(ruled.method ?? "rule_match")
     return {
       tier, agentId: ruled.agentId, method: n.method, ruleId: ruled.ruleId, held: false,
-      routingReason: [`${tierNote}; matched rule`, ...n.detail].join("; "),
+      routingReason: [`${tierNote}; matched rule${tNote}`, ...n.detail].join("; "),
     }
   }
 
@@ -405,16 +451,16 @@ async function resolveTierRouting(
   if (fallback.held) {
     return {
       tier, agentId: null, method: "manual", ruleId: null, held: true,
-      routingReason: `${tierNote}; the default method is Manual — the lead is held for a person to route`,
+      routingReason: `${tierNote}; the default method is Manual — the lead is held for a person to route${tNote}`,
     }
   }
   if (!fallback.agentId) {
-    return none("load_balance", `${tierNote}; no eligible agent found`)
+    return none("load_balance", `${tierNote}; no eligible agent found${tNote}`)
   }
   const n = normalizeAssignmentMethod(fallback.method)
   return {
     tier, agentId: fallback.agentId, method: n.method, ruleId: null, held: false,
-    routingReason: [`${tierNote}; default policy`, ...n.detail].join("; "),
+    routingReason: [`${tierNote}; default policy${tNote}`, ...n.detail].join("; "),
   }
 }
 

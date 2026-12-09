@@ -30,14 +30,14 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { createServiceClient } from "@/lib/supabase/service"
-import { teamScopeAllows, pickAgentForRule } from "./rule-matcher"
+import { teamScopeAllows, pickAgentForRule, decideTerritoryAssignment } from "./rule-matcher"
 import { selectAgentByCapacity, resolveBrokerageMaxLoad } from "./capacity-pick"
 // TOMBSTONE (orphan doctrine §1.3 — functionality already lives elsewhere).
 // `toRoutingProfiles`, `ROUTING_PROFILE_COLUMNS` and the type `AgentProfileForRouting`
 // were imported here and read by NOTHING in this file. The one shared profile loader,
 // lib/lead-assignment/routing-profiles.ts:19 (loadRoutingProfiles), owns all three and
 // is the survivor; this file calls it below. Deleting the leftover binding loses nothing.
-import { loadRoutingProfiles } from "./routing-profiles"
+import { loadRoutingProfiles, loadTerritoryClaimFacts } from "./routing-profiles"
 import { assignByDefaultMethod } from "./default-assignment"
 import { resolveSoloAgentOwner } from "./solo-agent"
 import { resolvePlanTier } from "@/lib/billing/plan-tier"
@@ -64,6 +64,8 @@ export interface ResolveAgentForContactResult {
     | "owner"
     | "solo_agent"
     | "rule"
+    /** An admin-approved agent ZIP territory took it (wave 159 Y5, G159-N11). */
+    | "territory"
     | "team_load_balance"
     | "team_lead"
     | "load_balance"
@@ -133,6 +135,18 @@ export async function resolveAgentForContact(
       .is("deleted_at", null)
       .limit(2))
     if (onlyTeam?.length === 1) teamHint = onlyTeam[0].id
+  }
+
+  // 2c. TERRITORY (wave 159 round Y, lane Y5, G159-N11) — the SAME rung the lead resolver runs (tier-routing.ts territoryRung):
+  //     an admin-approved agent ZIP territory, within the contact's team affinity when it has one. One loader, one pure decider
+  //     (./routing-profiles.ts loadTerritoryClaimFacts, ./rule-matcher.ts decideTerritoryAssignment), so a lead and a contact
+  //     in the same ZIP cannot come to different answers. A refused read throws (assignmentRead's rule: no pick on a guess);
+  //     anything the territory cannot decide falls through to the rules below.
+  {
+    const facts = await loadTerritoryClaimFacts(supabase, brokerageId, propertyZipCode, { teamId: teamHint })
+    if (!facts.ok) throw new Error(`resolveAgentForContact: ${facts.error} (no agent picked on a guess)`)
+    const territory = decideTerritoryAssignment({ zip: propertyZipCode, onDate: new Date().toISOString().slice(0, 10), claims: facts.claims })
+    if (territory.kind === "assign") return { agentId: territory.agentId, method: "territory", teamId: teamHint }
   }
 
   // 3. Assignment rules — evaluate in priority order. We have limited hints

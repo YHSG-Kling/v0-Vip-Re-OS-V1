@@ -463,3 +463,180 @@ export function previewRuleRouting(
   }
   return { rule: null, agentId: null, method: 'load_balance' }
 }
+
+// ─── TERRITORY ROUTING (wave 159 round Y, lane Y5, gate G159-N11; manager: data_steward) ─────────────────────────────────────
+//
+// OWNER (addendum 2026-12-09 §2C): "explicit many-to-many agent territory (tenant, office, team?, agent user id, ZIP/approved
+// geography, eligibility, start/end, capacity, priority, fallback) … routing: tenant → office/location + contract/source →
+// explicit assignment → territory + capacity → deterministic arbiter → accountable manager, with reason, receipt, escalation.
+// ZIP is a territory aid, never a proxy for a protected trait."
+//
+// THE ORPHAN THIS BUILDS THE READER FOR (CLAUDE.md §1, rule 2). Settings → Territories (app/actions/settings/territories.ts)
+// writes AGENT-grain claims to subscriber_service_areas (agent_user_id set — the many-to-many: an agent holds many ZIPs, a ZIP
+// many agents; unique per tenant × agent × ZIP, m462) and NOTHING routed on them: the platform rotation reads only the
+// brokerage grain (feedsPlatformRotation) and the geo_based method reads farm_territories. An agent may file an agent-grain
+// claim on their own, so a claim routes NOTHING until a brokerage admin approves it and sets its terms — the claim row is the
+// GEOGRAPHY, the terms are the POLICY: brokerage_settings.settings.territory_routing, a registered, VERSIONED tenant policy key
+// (lib/kernel/tenant-policy.ts), keyed by the claim's id. No column, no migration, no second territory table.
+//
+// THE DECIDER is pure and reads ids, dates and counts only — no name, contact detail, language, photo or any trait of the lead
+// or the agent reaches it, so the same ZIP and the same terms always give the same agent, whoever the lead is. The ZIP picks a
+// claim; nothing else about the lead is consulted. When it cannot pick it FALLS THROUGH (to the assignment rules, then the
+// default method, then the accountable person) and says why — it never guesses:
+//   no usable ZIP · no claim on the ZIP · no claim approved · no approved claim in its dates · the claimant (and the fallback)
+//   outside the claim's office · two approved claims of equal priority naming different agents (an OVERLAP: an admin decides
+//   which comes first — the router never picks between them) · nobody available (inactive, outside the routing pool, or at the
+//   claim's lead limit, with no available fallback).
+
+/** The registered tenant policy key (lib/kernel/tenant-policy.ts TENANT_POLICY_SETTINGS_KEYS). */
+export const TERRITORY_ROUTING_POLICY_KEY = "territory_routing"
+
+/** The lead lifecycle states that count against a territory's lead limit: work the agent holds and has not yet turned into a
+ *  representation (scripts/check-vocabularies.ts leads.lifecycle_state). */
+export const TERRITORY_OPEN_LEAD_STATES = ["assigned", "appointment"] as const
+
+/** One approved claim's terms. Dates are inclusive YYYY-MM-DD; priority 1 is tried first. */
+export interface TerritoryRoutingTerms {
+  /** The admin's approval: false (or no terms at all) routes nothing. */
+  eligible: boolean
+  /** locations.id the claim serves; the claimant (and the fallback) must work out of it. null: a tenant with no offices. */
+  officeId: string | null
+  startsOn: string | null
+  endsOn: string | null
+  /** The most open leads the claimant may hold before this claim stops taking new ones (null: no limit). */
+  leadCapacity: number | null
+  priority: number
+  /** users.id of the agent who takes the ZIP when the claimant cannot. */
+  fallbackAgentUserId: string | null
+}
+
+const T_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+function isCalendarDay(s: unknown): s is string {
+  return typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`))
+    && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s
+}
+
+/** PURE — one claim's terms, validated. Refuses (never repairs): half-read terms must not route a lead. */
+export function parseTerritoryRoutingTerms(raw: unknown): { ok: true; terms: TerritoryRoutingTerms } | { ok: false; error: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, error: "The routing terms are not filled in." }
+  const r = raw as Record<string, unknown>
+  if (typeof r.eligible !== "boolean") return { ok: false, error: "Say whether this territory receives leads." }
+  const officeId = typeof r.officeId === "string" && r.officeId.trim() ? r.officeId.trim() : null
+  if (officeId && !T_UUID.test(officeId)) return { ok: false, error: "Choose one of your offices." }
+  const startsOn = r.startsOn === null || r.startsOn === undefined || r.startsOn === "" ? null : r.startsOn
+  const endsOn = r.endsOn === null || r.endsOn === undefined || r.endsOn === "" ? null : r.endsOn
+  if (startsOn !== null && !isCalendarDay(startsOn)) return { ok: false, error: "The start date must be a real date." }
+  if (endsOn !== null && !isCalendarDay(endsOn)) return { ok: false, error: "The end date must be a real date." }
+  if (startsOn && endsOn && (startsOn as string) > (endsOn as string)) return { ok: false, error: "The territory ends before it starts." }
+  const cap = r.leadCapacity === null || r.leadCapacity === undefined || r.leadCapacity === "" ? null : Number(r.leadCapacity)
+  if (cap !== null && (!Number.isInteger(cap) || cap < 1 || cap > 10000)) return { ok: false, error: "The lead limit must be a whole number from 1 to 10,000, or blank for no limit." }
+  const priority = r.priority === null || r.priority === undefined || r.priority === "" ? 1 : Number(r.priority)
+  if (!Number.isInteger(priority) || priority < 1 || priority > 100) return { ok: false, error: "The priority must be a whole number from 1 (first) to 100." }
+  const fb = typeof r.fallbackAgentUserId === "string" && r.fallbackAgentUserId.trim() ? r.fallbackAgentUserId.trim() : null
+  if (fb && !T_UUID.test(fb)) return { ok: false, error: "The fallback agent is not one of your agents." }
+  return { ok: true, terms: { eligible: r.eligible, officeId, startsOn: startsOn as string | null, endsOn: endsOn as string | null, leadCapacity: cap, priority, fallbackAgentUserId: fb } }
+}
+
+/** PURE — the stored policy: `{ claims: { [subscriber_service_areas.id]: terms } }`. Terms that do not parse route nothing. */
+export function parseTerritoryRoutingPolicy(raw: unknown): { claims: Record<string, TerritoryRoutingTerms>; invalid: string[] } {
+  const claims: Record<string, TerritoryRoutingTerms> = {}
+  const invalid: string[] = []
+  const src = raw && typeof raw === "object" ? (raw as Record<string, unknown>).claims : null
+  if (src && typeof src === "object" && !Array.isArray(src)) {
+    for (const [claimId, value] of Object.entries(src as Record<string, unknown>)) {
+      const p = T_UUID.test(claimId) ? parseTerritoryRoutingTerms(value) : null
+      if (p?.ok) claims[claimId] = p.terms
+      else invalid.push(claimId)
+    }
+  }
+  return { claims, invalid }
+}
+
+/** A person as the decider sees them: ids and counts only. */
+export interface TerritoryPersonFacts {
+  /** agents.id (null: no agents row — cannot take a lead). */
+  agentId: string | null
+  active: boolean
+  /** The office they work out of (lib/kernel/resolve-user-office.ts pickUserOffice). */
+  officeId: string | null
+  /** Inside the routing pool (a team-tier tenant: on the team's board; otherwise any active agent of the tenant). */
+  inPool: boolean
+  /** Open leads they hold (TERRITORY_OPEN_LEAD_STATES); null = not read, which fails a limit CLOSED. */
+  openLeads: number | null
+}
+export interface TerritoryClaimFacts {
+  claimId: string
+  /** null: nobody approved this claim for routing. */
+  terms: TerritoryRoutingTerms | null
+  claimant: TerritoryPersonFacts
+  fallback: TerritoryPersonFacts | null
+}
+export type TerritoryFallThrough = "no_zip" | "no_territory" | "not_approved" | "out_of_dates" | "wrong_office" | "overlap" | "nobody_available"
+export type TerritoryDecision =
+  | { kind: "assign"; agentId: string; via: "claimant" | "fallback"; claimId: string; priority: number; reason: string }
+  | { kind: "fall_through"; why: TerritoryFallThrough; reason: string }
+
+/** PURE — the five-digit ZIP of a ZIP or ZIP+4, else null. */
+export function territoryZip(zip: string | null | undefined): string | null {
+  const m = String(zip ?? "").trim().match(/^(\d{5})(?:-\d{4})?$/)
+  return m ? m[1] : null
+}
+
+type PersonVerdict = "ok" | "no_agent" | "inactive" | "wrong_office" | "outside_pool" | "at_limit"
+function personVerdict(p: TerritoryPersonFacts | null, terms: TerritoryRoutingTerms): PersonVerdict {
+  if (!p || !p.agentId) return "no_agent"
+  if (!p.active) return "inactive"
+  if (terms.officeId !== null && p.officeId !== terms.officeId) return "wrong_office"
+  if (!p.inPool) return "outside_pool"
+  if (terms.leadCapacity !== null && (p.openLeads === null || p.openLeads >= terms.leadCapacity)) return "at_limit"
+  return "ok"
+}
+const PERSON_WORDS: Record<Exclude<PersonVerdict, "ok">, string> = {
+  no_agent: "has no active agent seat",
+  inactive: "is inactive",
+  wrong_office: "works out of a different office than the territory serves",
+  outside_pool: "is outside the routing pool",
+  at_limit: "is at the territory's lead limit",
+}
+
+/**
+ * PURE — which agent a ZIP's approved territory sends a lead to, on `onDate` (YYYY-MM-DD). Deterministic: claims are ordered by
+ * priority then claim id; equal-priority claims naming different agents are an overlap and fall through, never a pick.
+ */
+export function decideTerritoryAssignment(input: { zip: string | null | undefined; onDate: string; claims: TerritoryClaimFacts[] }): TerritoryDecision {
+  const zip = territoryZip(input.zip)
+  const fall = (why: TerritoryFallThrough, reason: string): TerritoryDecision => ({ kind: "fall_through", why, reason: `territory: ${reason}` })
+  if (!zip) return fall("no_zip", "the lead has no five-digit ZIP, so no territory applies")
+  if (input.claims.length === 0) return fall("no_territory", `no agent's territory covers ZIP ${zip}`)
+  const approved = input.claims.filter((c) => c.terms?.eligible === true)
+  if (approved.length === 0) return fall("not_approved", `ZIP ${zip} is claimed, but no claim on it is approved to receive leads`)
+  const inDates = approved.filter((c) => (!c.terms!.startsOn || c.terms!.startsOn <= input.onDate) && (!c.terms!.endsOn || input.onDate <= c.terms!.endsOn))
+  if (inDates.length === 0) return fall("out_of_dates", `ZIP ${zip}'s approved territory is not in effect on ${input.onDate}`)
+
+  const ordered = [...inDates].sort((a, b) => a.terms!.priority - b.terms!.priority || a.claimId.localeCompare(b.claimId))
+  const routable: Array<{ claim: TerritoryClaimFacts; agentId: string; via: "claimant" | "fallback"; note: string }> = []
+  const misses: string[] = []
+  let wrongOfficeOnly = true
+  for (const c of ordered) {
+    const terms = c.terms!
+    const own = personVerdict(c.claimant, terms)
+    if (own === "ok") { routable.push({ claim: c, agentId: c.claimant.agentId!, via: "claimant", note: "" }); continue }
+    const fb = c.fallback ? personVerdict(c.fallback, terms) : null
+    if (fb === "ok") { routable.push({ claim: c, agentId: c.fallback!.agentId!, via: "fallback", note: `the territory's agent ${PERSON_WORDS[own]}` }); continue }
+    if (own !== "wrong_office" || (fb !== null && fb !== "wrong_office")) wrongOfficeOnly = false
+    misses.push(`the priority ${terms.priority} territory's agent ${PERSON_WORDS[own]}${fb ? ` and its fallback agent ${PERSON_WORDS[fb as Exclude<PersonVerdict, "ok">]}` : " and it names no fallback agent"}`)
+  }
+  if (routable.length === 0) {
+    return fall(wrongOfficeOnly ? "wrong_office" : "nobody_available", `ZIP ${zip}: ${misses.join("; ")}`)
+  }
+  const top = routable[0].claim.terms!.priority
+  const tied = routable.filter((r) => r.claim.terms!.priority === top)
+  if (new Set(tied.map((r) => r.agentId)).size > 1) {
+    return fall("overlap", `ZIP ${zip} has ${tied.length} approved territories at priority ${top} naming different agents — an admin must set which comes first, so none was picked`)
+  }
+  const win = tied[0]
+  const reason = win.via === "claimant"
+    ? `territory: ZIP ${zip} is in this agent's approved territory (priority ${top})`
+    : `territory: ZIP ${zip} — ${win.note}, so the territory's fallback agent takes it (priority ${top})`
+  return { kind: "assign", agentId: win.agentId, via: win.via, claimId: win.claim.claimId, priority: top, reason }
+}

@@ -143,69 +143,50 @@ export async function getBrokerageDashboard(_brokerageId?: string) {
  * return value, which is only safe because failure arrives as an exception;
  * scripts/discarded-outcome-guard.ts:194 asserts exactly that. Every new failure
  * path below therefore throws too.
+ *
+ * WAVE 159 round Y (lane Y5, G159-N12) — THE SEAT GATE AND ONE WRITER. This export
+ * ran requireCaller() and nothing else: any seat of the tenant — a coordinator
+ * included — could hand any deal to any coordinator, so one coordinator could take
+ * another's unassigned deal by naming themselves. Now the SESSION seat must be an
+ * assigner (lib/transactions/tc-pool.ts authorizeTcAssigner: the tenant admin
+ * roster AND a writable tenant / office / team scope) whose scope holds the deal's
+ * agent (dealInAssignerReach). The writes moved — TOMBSTONE: the coordinator check,
+ * the coordinator_id update, the demotion and the junction upsert that lived here
+ * are lib/transactions/tc-pool.ts writeCoordinatorAssignment, the ONE writer the
+ * Settings → Team → TC action calls too. They ran on the session client, where
+ * public.transactions has no admin UPDATE policy (LR18), so an admin's update
+ * matched zero rows uncounted; the writer runs on the service client after this
+ * gate and counts every row. `reason` is the person's override note, recorded on
+ * the receipt ("no reason given" when blank).
  */
 export async function assignTransactionCoordinator(data: {
   transactionId: string
   coordinatorId: string
+  reason?: string | null
 }) {
   const auth = await requireCaller()
   if (!auth.ok) throw new Error(auth.error)
-  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-  return await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "transaction.coordinator.assign", actor: { type: "user", userId: auth.userId }, subject: { type: "transaction", id: data.transactionId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { coordinator_id: data.coordinatorId } }, async () => {
-
-  const supabase = await createClient()
-
-  // The coordinator must be one of OURS. Without this a caller could hand any
-  // transaction to a coordinator id belonging to another brokerage.
-  const { data: coordinator, error: coordError } = await supabase
-    .from("transaction_coordinators")
-    .select("id, brokerage_id")
-    .eq("id", data.coordinatorId)
-    .eq("brokerage_id", auth.brokerageId)
-    .maybeSingle()
-  if (coordError) throw coordError
-  if (!coordinator) throw new Error("Coordinator not found in your brokerage")
-
-  // Update transaction with coordinator
-  const { error: txnError } = await supabase
+  const svc = createServiceClient()
+  const { authorizeTcAssigner, dealInAssignerReach, writeCoordinatorAssignment, overrideReason } = await import("@/lib/transactions/tc-pool")
+  const assigner = await authorizeTcAssigner(svc, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType })
+  if (!assigner.ok) throw new Error(assigner.error)
+  const { data: deal, error: dealError } = await svc
     .from("transactions")
-    .update({ coordinator_id: data.coordinatorId })
+    .select("id, agent_id, buyer_agent_id, seller_agent_id")
     .eq("id", data.transactionId)
     .eq("brokerage_id", auth.brokerageId)
-
-  if (txnError) throw txnError
-
-  // Demote any other coordinator on this deal — one primary, many possible helpers.
-  const { error: demoteError } = await supabase
-    .from("transaction_assignments")
-    .update({ is_primary: false })
-    .eq("transaction_id", data.transactionId)
-    .eq("brokerage_id", auth.brokerageId)
-    .neq("coordinator_id", data.coordinatorId)
-  if (demoteError) throw demoteError
-
-  // THE ROW THE COORDINATOR DASHBOARD READS.
-  const { error: junctionError } = await supabase
-    .from("transaction_assignments")
-    .upsert(
-      {
-        transaction_id: data.transactionId,
-        coordinator_id: data.coordinatorId,
-        brokerage_id: auth.brokerageId,
-        assigned_by: auth.userId, // users-class: transaction_assignments.assigned_by is a users id
-        is_primary: true,
-      },
-      { onConflict: "transaction_id,coordinator_id" }
-    )
-  if (junctionError) throw junctionError
-
-  // active_transactions_count does not exist on transaction_coordinators.
-  // max_active_deals is the cap — no counter column to update.
-
-  revalidatePath("/dashboard/transactions")
-  revalidatePath("/dashboard/coordinator")
-  revalidatePath("/dashboard/settings/team/tc")
-  return { success: true }
+    .maybeSingle()
+  if (dealError) throw dealError
+  if (!deal || !(await dealInAssignerReach(assigner.scope, deal))) throw new Error("That deal is not one you assign coordinators for")
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  return await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "transaction.coordinator.assign", actor: { type: "user", userId: auth.userId }, subject: { type: "transaction", id: data.transactionId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { coordinator_id: data.coordinatorId, override_reason: overrideReason(data.reason) } }, async () => {
+    const written = await writeCoordinatorAssignment(svc, { brokerageId: auth.brokerageId, transactionId: data.transactionId, coordinatorId: data.coordinatorId, assignedByUserId: auth.userId, enforceCapacity: true })
+    const txnError = written.ok ? null : new Error(written.error)
+    if (txnError) throw txnError
+    revalidatePath("/dashboard/transactions")
+    revalidatePath("/dashboard/coordinator")
+    revalidatePath("/dashboard/settings/team/tc")
+    return { success: true }
   })
 }
 

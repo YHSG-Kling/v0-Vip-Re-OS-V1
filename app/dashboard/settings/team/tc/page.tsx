@@ -60,6 +60,12 @@ export default async function TCSettingsPage() {
     .select("id, transaction_id, coordinator_id, is_primary, assigned_at")
     .eq("brokerage_id", userData.brokerage_id)
 
+  // COORDINATOR POOLS (wave 159 round Y, lane Y5, G159-N12). Who may set a pool, and over which offices and agents, is the ONE
+  // assignment seat gate (lib/transactions/tc-pool.ts authorizeTcAssigner → resolveAgentWorkListScope) — the same gate the save
+  // door runs, so the editor offers exactly what the door accepts. A seat it refuses (the compliance officer's read-only scope)
+  // sees the pools and cannot change them. Gate passed above; the scope read runs on the service client, tenant-pinned.
+  const pools = await readPoolSettings(ctx.userId, ctx.brokerageId, ctx.userType ?? null)
+
   return (
     <TCSettingsClient
       coordinators={coordinators || []}
@@ -67,6 +73,39 @@ export default async function TCSettingsPage() {
       transactions={transactions || []}
       assignments={assignments || []}
       brokerageId={userData.brokerage_id}
+      pools={pools}
     />
   )
+}
+
+async function readPoolSettings(userId: string, brokerageId: string, userType: string | null) {
+  const tc = await import("@/lib/transactions/tc-pool")
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const methods = tc.TC_POOL_METHODS.map((value) => ({ value, label: tc.TC_POOL_METHOD_LABELS[value] }))
+  const sides = tc.TC_DEAL_TYPES.map((value) => ({ value, label: tc.TC_DEAL_TYPE_LABELS[value] }))
+  const empty = { canEdit: false, note: "", tenantScope: tc.TC_POOL_TENANT_SCOPE, scopes: [] as Array<{ value: string; label: string }>, agents: [] as Array<{ id: string; name: string; officeId: string | null }>, methods, sides, current: {} as Record<string, import("@/lib/transactions/tc-pool").TcPool>, invalid: [] as Array<{ scope: string; error: string }> }
+  const policy = await tc.readTcPoolPolicy(svc, brokerageId)
+  if (!policy.ok) return { ...empty, note: policy.error }
+  const assigner = await tc.authorizeTcAssigner(svc, { userId, brokerageId, userType })
+  if (!assigner.ok) return { ...empty, current: policy.policy.pools, invalid: policy.invalid, note: assigner.error }
+  const s = assigner.scope
+  const scopes = [
+    ...(s.kind === "tenant" ? [{ value: tc.TC_POOL_TENANT_SCOPE, label: "Whole brokerage (every office without its own pool)" }] : []),
+    ...s.locationIds.map((id) => ({ value: id, label: s.officeNames[id] ?? "Unnamed office" })),
+  ]
+  const agentRows = s.agentIds.length
+    ? await svc.from("agents").select("id, user_id").eq("brokerage_id", brokerageId).in("id", s.agentIds)
+    : { data: [], error: null }
+  if (agentRows.error) return { ...empty, current: policy.policy.pools, invalid: policy.invalid, note: `Your agents could not be read: ${agentRows.error.message}` }
+  const userIds = ((agentRows.data ?? []) as Array<{ user_id: string | null }>).map((a) => a.user_id).filter((u): u is string => !!u)
+  const people = userIds.length
+    ? await svc.from("users").select("id, first_name, last_name").eq("brokerage_id", brokerageId).in("id", userIds)
+    : { data: [], error: null }
+  if (people.error) return { ...empty, current: policy.policy.pools, invalid: policy.invalid, note: `Your agents could not be read: ${people.error.message}` }
+  const nameOf = new Map(((people.data ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null }>).map((u) => [u.id, `${u.first_name ?? ""} ${u.last_name ?? ""}`.trim()]))
+  const agents = ((agentRows.data ?? []) as Array<{ id: string; user_id: string | null }>)
+    .map((a) => ({ id: a.id, name: (a.user_id && nameOf.get(a.user_id)) || "Unnamed agent", officeId: s.agentOffice[a.id] ?? null }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+  return { ...empty, canEdit: true, scopes, agents, current: policy.policy.pools, invalid: policy.invalid }
 }
