@@ -15,6 +15,7 @@ import { revalidatePath } from "next/cache"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
+import { regulatedReasons, reviewRefusal } from "@/lib/knowledge/article-publication"
 import { resolveAgentWorkListScope, agentWorkInListScope, type AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
 
 // WAVE 159 (lane 159A4, reach audit — 4 rows; Q33 "training configuration tenant-level for the authorized admin, team-specific
@@ -183,7 +184,7 @@ export async function approveLearningModuleAction(
   const svc = createServiceClient()
   const { data: m } = await svc
     .from("learning_modules")
-    .select("brokerage_id, status, required, quiz_questions, team_id")
+    .select("brokerage_id, status, required, quiz_questions, team_id, authored_by, title, summary, body")
     .eq("id", moduleId)
     .maybeSingle()
   if (!m) return { ok: false, error: "Module not found" }
@@ -195,6 +196,13 @@ export async function approveLearningModuleAction(
   }
   if (m.status !== "pending_review") {
     return { ok: false, error: `Cannot approve from status '${m.status}'` }
+  }
+  // WAVE 159 (Y4, addendum §2E): regulated text (fair housing, commission, disclosures, rates, legal/tax) is decided by a
+  // tenant-wide reviewer who is NOT its author — a team lead alone cannot clear it, and nobody approves their own.
+  {
+    const x = m as { authored_by?: string | null; title?: string | null; summary?: string | null; body?: string | null }
+    const refusal = reviewRefusal({ regulated: regulatedReasons(`${x.title ?? ""}\n${x.summary ?? ""}\n${x.body ?? ""}`).length > 0, authoredBy: x.authored_by ?? null }, auth)
+    if (refusal) return { ok: false, error: refusal }
   }
   // WAVE 155 (155C — owner R1): the second publish door applies the same rule as publishLearningModuleAction — a required
   // quiz with no valid question is never published, because it could never be completed.

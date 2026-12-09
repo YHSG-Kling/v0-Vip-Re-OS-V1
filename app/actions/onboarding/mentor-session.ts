@@ -324,3 +324,48 @@ export async function getMentorLift(): Promise<{ ok: true; lift: MentorLift } | 
     lift: computeMentorLift(newer.filter((a) => mentored.has(a.id)).map(toStat), newer.filter((a) => !mentored.has(a.id)).map(toStat)),
   }
 }
+
+// ─── Coaching moments (wave 159, round Y, lane Y4 — addendum §2B, gate G159-N10) ─────────────────────────────────────────
+//
+// The doors behind the Coaching page's "moments" card and the mentor's side of it. Tenant and person come from the SESSION
+// (requireCaller), never from the request; the rules live in lib/kernel/agent-coaching.ts. Nothing here awards points or a
+// badge: a display is not a completion.
+
+/** The agent's own response to a coaching moment: viewed, accepted (enrols them and asks their mentor for a check-in) or ignored. */
+export async function respondToCoachingMomentAction(
+  momentId: string,
+  event: "viewed" | "accepted" | "ignored",
+): Promise<{ ok: true; state: string; enrolled: boolean; mentorAsked: boolean } | { ok: false; error: string }> {
+  const caller = await requireCaller()
+  if (!caller.ok) return { ok: false, error: caller.error }
+  if (event !== "viewed" && event !== "accepted" && event !== "ignored") return { ok: false, error: "Choose view, accept or not now." }
+  const { recordMomentFeedback } = await import("@/lib/kernel/agent-coaching")
+  const r = await recordMomentFeedback(createServiceClient(), { brokerageId: caller.brokerageId, userId: caller.userId, momentId, event })
+  if (!r.ok) return { ok: false, error: r.error }
+  return { ok: true, state: r.plan.state, enrolled: !!r.plan.course?.enrolled, mentorAsked: event === "accepted" && !!r.plan.mentor }
+}
+
+/** The AGENT shares ONE of their own clients with their assigned mentor for a limited time. The contact gate runs first. */
+export async function shareClientWithMentorAction(
+  momentId: string,
+  contactId: string,
+): Promise<{ ok: true; expiresAt: string } | { ok: false; error: string }> {
+  const caller = await requireCaller()
+  if (!caller.ok) return { ok: false, error: caller.error }
+  const { assertCanActOnContact } = await import("@/lib/auth/contact-access")
+  const gate = await assertCanActOnContact(contactId, { intent: "read" })
+  if (!gate.ok) return { ok: false, error: gate.error }
+  const { grantMentorClientContext } = await import("@/lib/kernel/agent-coaching")
+  return grantMentorClientContext(createServiceClient(), { brokerageId: caller.brokerageId, userId: caller.userId, momentId, contactId })
+}
+
+/** The MENTOR reads the redacted card of a client the agent shared. No grant, no card. */
+export async function readSharedClientCardAction(
+  momentId: string,
+  contactId: string,
+): Promise<{ ok: true; card: { firstName: string | null; stage: string | null } } | { ok: false; error: string }> {
+  const caller = await requireCaller()
+  if (!caller.ok) return { ok: false, error: caller.error }
+  const { readMentorClientContext } = await import("@/lib/kernel/agent-coaching")
+  return readMentorClientContext(createServiceClient(), { brokerageId: caller.brokerageId, mentorUserId: caller.userId, momentId, contactId })
+}

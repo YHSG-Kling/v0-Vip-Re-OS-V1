@@ -1,7 +1,7 @@
 "use client"
 
 import { bestEffort } from "@/lib/db/best-effort"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
@@ -34,6 +34,8 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 import { generateWeeklyCoachingReport } from "@/app/actions/coaching"
+import { respondToCoachingMomentAction } from "@/app/actions/onboarding/mentor-session"
+import type { MomentPlan as MomentCard } from "@/lib/kernel/agent-coaching"
 import { createClient } from "@/lib/supabase/client"
 import { aiCoachGoalProgress } from "@/app/actions/ai-agent-goals"
 import { getAgentCoachingInsights } from "@/app/actions/ai-predictions"
@@ -120,6 +122,8 @@ interface CoachingDashboardClientProps {
   interventions: Intervention[]
   suggestions: Suggestion[]
   callCoachingTips: CallCoachingTip[]
+  /** Teachable moments for this agent (wave 159 Y4) — the plan shape lib/kernel/agent-coaching.ts returns. */
+  moments: MomentCard[]
 }
 
 // Score dial SVG component
@@ -340,8 +344,24 @@ export function CoachingDashboardClient({
   interventions,
   suggestions,
   callCoachingTips,
+  moments,
 }: CoachingDashboardClientProps) {
   const router = useRouter()
+  const [localMoments, setLocalMoments] = useState<MomentCard[]>(moments)
+  const [momentBusy, setMomentBusy] = useState<string | null>(null)
+  // A moment on screen is VIEWED (first link of the feedback loop). Viewing is recorded, never rewarded.
+  useEffect(() => {
+    for (const m of moments) if (m.state === "shown") void respondToCoachingMomentAction(m.momentId, "viewed")
+  }, [moments])
+  async function respondToMoment(id: string, event: "accepted" | "ignored") {
+    setMomentBusy(id)
+    try {
+      const r = await respondToCoachingMomentAction(id, event)
+      if (!r.ok) { toast.error(r.error); return }
+      setLocalMoments((cur) => cur.map((m) => (m.momentId === id ? { ...m, state: r.state as MomentCard["state"], course: m.course ? { ...m.course, enrolled: r.enrolled || m.course.enrolled } : null } : m)))
+      toast.success(event === "accepted" ? "Added to your plan." : "Set aside.")
+    } finally { setMomentBusy(null) }
+  }
   const [isGenerating, setIsGenerating] = useState(false)
   const [localInterventions, setLocalInterventions] = useState(interventions)
   const [localSuggestions, setLocalSuggestions] = useState(suggestions)
@@ -475,6 +495,40 @@ export function CoachingDashboardClient({
           handoffs and per-call coaching insights render on /dashboard/voice/isa; call
           performance renders on /dashboard/voice-intelligence. Deleted rather than left
           blank — see the report; do not re-add without a loader. */}
+
+      {/* WAVE 159 (Y4, addendum §2B): the teachable moments the OS saw for YOU — why the help fits, your next step, your
+          assigned mentor, the Academy course + quiz and a proven template. Accepting enrols you and asks your mentor for a
+          check-in (no client details travel with it); showing a moment earns nothing — only a passed quiz completes. */}
+      {localMoments.length > 0 && (
+        <Card className="mb-6">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2"><Trophy className="h-5 w-5 text-amber-600" />Coaching for you right now</CardTitle>
+            <CardDescription>Spotted from your own recent work. Your choice — nothing is assigned until you accept.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {localMoments.map((m) => (
+              <div key={m.momentId} className="rounded-lg border p-4 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-medium">{m.label}</p>
+                  <Badge variant="outline">{m.state === "completed" ? "Completed" : m.state === "accepted" ? "Accepted" : m.state === "ignored" ? "Set aside" : "New"}</Badge>
+                </div>
+                <ul className="list-disc pl-5 text-sm text-muted-foreground">{m.why.map((w) => <li key={w}>{w}</li>)}</ul>
+                <p className="text-sm"><span className="font-medium">Next step:</span> {m.nextAction}</p>
+                {m.course && <p className="text-sm"><Link className="underline" href={m.course.link}>{m.course.title}</Link> — {m.course.completion}{m.course.enrolled ? " You are enrolled." : ""}</p>}
+                {m.mentor && <p className="text-sm">Your mentor: <Link className="underline" href={m.mentor.link}>{m.mentor.name}</Link></p>}
+                {m.template && <p className="text-sm">Proven template: {m.template.name} (rated {m.template.rating.toFixed(1)}, used {m.template.uses} times)</p>}
+                {m.courseDraftId && <p className="text-xs text-muted-foreground">This keeps coming up on your team, so an outline for a course has been drafted for your reviewers.</p>}
+                {(m.state === "shown" || m.state === "viewed") && (
+                  <div className="flex gap-2 pt-1">
+                    <Button size="sm" disabled={momentBusy === m.momentId} onClick={() => respondToMoment(m.momentId, "accepted")}>Accept{m.course ? " and enrol" : ""}</Button>
+                    <Button size="sm" variant="outline" disabled={momentBusy === m.momentId} onClick={() => respondToMoment(m.momentId, "ignored")}>Not now</Button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-4">
         {/* LEFT — Weekly Report Card (1/4 width) */}

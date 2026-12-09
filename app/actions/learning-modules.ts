@@ -41,6 +41,8 @@ import { resolveAgentIdInBrokerage } from "@/lib/kernel/agent-identity"
 import { pickLearningModulesForActor, type LearningActorKind, type LearningModulePick } from "@/lib/learning-router/composer"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 import { resolveAgentWorkListScope, agentWorkInListScope, type AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
+import { regulatedReasons, reviewRefusal, scanForCrossTenantShare, teamChannelRefusal } from "@/lib/knowledge/article-publication"
 
 // WAVE 159 (lane 159A4, reach audit — 5 rows; Q33 "training configuration tenant-level for the authorized admin, team-specific
 // where delegated"): the roster gate is a list of user types, not a reach. A team lead created a module with team_id = another
@@ -205,6 +207,14 @@ export async function updateLearningModuleAction(
     const after = { ...before, team_id: patch?.teamId !== undefined ? patch.teamId ?? null : before.team_id, status: patch?.status ?? before.status }
     if (!moduleStateInReach(mr.reach, before)) return { ok: false, error: before.team_id ? "This module belongs to a team outside your oversight" : "Only the tenant owner can change a brokerage-wide module" }
     if (!moduleStateInReach(mr.reach, after)) return { ok: false, error: after.team_id ? "That team is outside your oversight" : "Only the tenant owner can publish a brokerage-wide module" }
+    // WAVE 159 (Y4, addendum §2E): regulated text is never published by its own author, and a team lead alone never decides it.
+    if (patch?.status === "published") {
+      const { data: txt, error: txtErr } = await svc.from("learning_modules").select("title, summary, body").eq("id", id).eq("brokerage_id", auth.brokerageId).maybeSingle()
+      if (txtErr) return { ok: false, error: "The module could not be read — nothing was changed" }
+      const t = txt as { title?: string | null; summary?: string | null; body?: string | null } | null
+      const refusal = reviewRefusal({ regulated: regulatedReasons(`${patch.title ?? t?.title ?? ""}\n${patch.summary ?? t?.summary ?? ""}\n${patch.body ?? t?.body ?? ""}`).length > 0, authoredBy: before.authored_by }, auth)
+      if (refusal) return { ok: false, error: refusal }
+    }
   }
 
   // WAVE 155 (155R17): the receipt — requireAdmin's SESSION user and tenant.
@@ -248,6 +258,151 @@ export async function updateLearningModuleAction(
   return "ok" in r ? r : { ok: false, error: r.error ?? "Not run" }
 }
 
+// ─── Agent / team knowledge articles (wave 159, round Y, lane Y4 — addendum §2E) ───────────────────────────────────────
+//
+// An entitled staff seat drafts an article, edits its OWN draft, and submits it; the existing approval door decides it and the
+// existing publisher fans it out (Academy · portal lesson · knowledge_articles for the chat FAQ). The rules every door shares
+// live in lib/knowledge/article-publication.ts. Tenant AND team come from the SESSION (resolveUserTeam), never from the body:
+// an author's draft is their team's lesson, and only the owning broker widens it (updateLearningModuleAction teamId: null).
+type KnowledgeAuthor = { ok: true; userId: string; brokerageId: string; agentId: string | null; teamId: string | null } | { ok: false; error: string }
+async function knowledgeAuthor(): Promise<KnowledgeAuthor> {
+  const ctx = await getStaffAgentContext()
+  if (!ctx.isAuthenticated || !ctx.userId || !ctx.brokerageId) return { ok: false, error: "Sign in with a brokerage staff account to write an article." }
+  const { resolveUserTeam } = await import("@/lib/kernel/resolve-user-team")
+  const team = await resolveUserTeam(createServiceClient() as never, ctx.userId, ctx.agentId)
+  return { ok: true, userId: ctx.userId, brokerageId: ctx.brokerageId, agentId: ctx.agentId ?? null, teamId: team.teamId ?? null }
+}
+const KNOWLEDGE_EDITABLE = new Set(["draft", "rejected"])
+
+export async function createKnowledgeDraftAction(
+  input: { title: string; summary?: string | null; body: string },
+): Promise<{ ok: true; id: string; teamScoped: boolean } | { ok: false; error: string }> {
+  const who = await knowledgeAuthor()
+  if (!who.ok) return who
+  const title = String(input?.title ?? "").trim()
+  const body = String(input?.body ?? "").trim()
+  if (title.length < 4) return { ok: false, error: "Give the article a title of at least four characters." }
+  if (body.length < 40) return { ok: false, error: "Write at least a short paragraph before saving a draft." }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const r = await ledgerSessionAction({ brokerageId: who.brokerageId, action: "knowledge.article.draft", actor: { type: "user", userId: who.userId }, subject: { type: "learning_module" }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async (): Promise<{ ok: true; id: string; teamScoped: boolean } | { ok: false; error: string }> => {
+    const { data, error } = await createServiceClient().from("learning_modules").insert({
+      brokerage_id: who.brokerageId, team_id: who.teamId, authored_by: who.userId,
+      title, summary: input.summary ? String(input.summary).trim() : null, body,
+      audience_roles: ["agent"], status: "draft", is_ai_generated: false, required: false,
+    }).select("id").single()
+    if (error || !data) return { ok: false, error: error?.message ?? "The draft was not saved" }
+    return { ok: true, id: data.id as string, teamScoped: !!who.teamId }
+  })
+  return "ok" in r ? r : { ok: false, error: r.error ?? "Not run" }
+}
+
+export async function updateOwnKnowledgeDraftAction(
+  id: string,
+  patch: { title?: string; summary?: string | null; body?: string },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const who = await knowledgeAuthor()
+  if (!who.ok) return who
+  const svc = createServiceClient()
+  const { data: cur, error: curErr } = await svc.from("learning_modules").select("status, authored_by").eq("id", id).eq("brokerage_id", who.brokerageId).maybeSingle()
+  if (curErr) return { ok: false, error: "The article could not be read — nothing was changed" }
+  if (!cur) return { ok: false, error: "Article not found" }
+  const c = cur as { status: string | null; authored_by: string | null }
+  if (c.authored_by !== who.userId) return { ok: false, error: "Only the author edits a draft. A reviewer changes it by sending it back with a reason." }
+  if (!KNOWLEDGE_EDITABLE.has(String(c.status))) return { ok: false, error: "This article is with a reviewer or already published, so it can't be edited here." }
+  const update: Record<string, unknown> = { updated_at: new Date().toISOString() }
+  if (patch?.title !== undefined) update.title = String(patch.title).trim()
+  if (patch?.summary !== undefined) update.summary = patch.summary
+  if (patch?.body !== undefined) update.body = String(patch.body).trim()
+  const { data: changed, error } = await svc.from("learning_modules").update(update).eq("id", id).eq("brokerage_id", who.brokerageId).eq("authored_by", who.userId).select("id")
+  if (error) return { ok: false, error: error.message }
+  if (!changed || changed.length === 0) return { ok: false, error: "Article not found" }
+  return { ok: true }
+}
+
+export async function submitKnowledgeForReviewAction(
+  id: string,
+): Promise<{ ok: true; regulated: boolean; reasons: string[]; reviewer: string } | { ok: false; error: string }> {
+  const who = await knowledgeAuthor()
+  if (!who.ok) return who
+  const svc = createServiceClient()
+  const { data: cur, error: curErr } = await svc.from("learning_modules").select("status, authored_by, team_id, title, summary, body").eq("id", id).eq("brokerage_id", who.brokerageId).maybeSingle()
+  if (curErr) return { ok: false, error: "The article could not be read — nothing was submitted" }
+  if (!cur) return { ok: false, error: "Article not found" }
+  const c = cur as { status: string | null; authored_by: string | null; team_id: string | null; title: string | null; summary: string | null; body: string | null }
+  if (c.authored_by !== who.userId) return { ok: false, error: "Only the author submits a draft for review." }
+  if (!KNOWLEDGE_EDITABLE.has(String(c.status))) return { ok: false, error: "This article is already with a reviewer or published." }
+  if (!c.body || c.body.trim().length < 40) return { ok: false, error: "Write the article before submitting it." }
+  const reasons = regulatedReasons(`${c.title ?? ""}\n${c.summary ?? ""}\n${c.body}`)
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const r = await ledgerSessionAction({ brokerageId: who.brokerageId, action: "knowledge.article.submit", actor: { type: "user", userId: who.userId }, subject: { type: "learning_module", id }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { regulated: reasons.length > 0, reasons } }, async (): Promise<{ ok: true; regulated: boolean; reasons: string[]; reviewer: string } | { ok: false; error: string }> => {
+    const { data: changed, error } = await svc.from("learning_modules")
+      .update({ status: "pending_review", updated_at: new Date().toISOString() })
+      .eq("id", id).eq("brokerage_id", who.brokerageId).eq("authored_by", who.userId).in("status", ["draft", "rejected"]).select("id")
+    if (error) return { ok: false, error: error.message }
+    if (!changed || changed.length === 0) return { ok: false, error: "The article was not submitted — it changed while you were sending it." }
+    return { ok: true, regulated: reasons.length > 0, reasons, reviewer: reasons.length > 0 ? "a broker, administrator or compliance officer" : c.team_id ? "your team lead or a broker" : "a broker or administrator" }
+  })
+  return "ok" in r ? r : { ok: false, error: r.error ?? "Not run" }
+}
+
+/**
+ * CROSS-TENANT SHARING — opt-in, published, sanitized. A tenant-wide seat that may write chooses to put a PUBLISHED, team-less
+ * lesson into the shared library (template_marketplace, visibility 'global': the one cross-brokerage store the Academy already
+ * has). A text carrying a private customer detail, a confidential price, a commission figure or a copyright notice is refused
+ * whole; regulated text needs a reviewer other than its author on record. Nothing is shared by default.
+ */
+export async function shareKnowledgeAcrossTenantsAction(
+  moduleId: string,
+): Promise<{ ok: true; templateId: string } | { ok: false; error: string; blocked?: string[] }> {
+  const auth = await requireAdmin()
+  if (!auth.ok) return auth
+  const svc = createServiceClient()
+  const { data: mod, error: modErr } = await svc.from("learning_modules").select("id, status, team_id, authored_by, approved_by, title, summary, body").eq("id", moduleId).eq("brokerage_id", auth.brokerageId).maybeSingle()
+  if (modErr) return { ok: false, error: "The article could not be read — nothing was shared" }
+  if (!mod) return { ok: false, error: "Article not found" }
+  const m = mod as { status: string | null; team_id: string | null; authored_by: string | null; approved_by: string | null; title: string | null; summary: string | null; body: string | null }
+  const mr = await moduleReach(svc, auth)
+  if (!mr.ok) return mr
+  if (mr.reach.scope.kind !== "tenant" || !mr.reach.scope.canWrite) return { ok: false, error: "Only a tenant-wide seat can share an article outside the brokerage." }
+  if (m.status !== "published") return { ok: false, error: "Only a published, reviewed article can be shared." }
+  if (m.team_id) return { ok: false, error: "This article belongs to a team. Clear the team first (publish it brokerage-wide) before sharing it outside." }
+  const text = `${m.title ?? ""}\n${m.summary ?? ""}\n${m.body ?? ""}`
+  if (regulatedReasons(text).length > 0 && (!m.approved_by || m.approved_by === m.authored_by)) {
+    return { ok: false, error: "This article touches regulated ground and has no independent reviewer on record, so it can't be shared outside the brokerage." }
+  }
+  const scan = scanForCrossTenantShare(text)
+  if (!scan.ok) return { ok: false, error: `Not shared: the text contains ${scan.blocked.join(", ")}. Remove it and try again — nothing was sent outside the brokerage.`, blocked: scan.blocked }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const r = await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "knowledge.article.share_cross_tenant", actor: { type: "user", userId: auth.userId }, subject: { type: "learning_module", id: moduleId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async (): Promise<{ ok: true; templateId: string } | { ok: false; error: string }> => {
+    const { data: existing, error: exErr } = await svc.from("template_marketplace").select("id").eq("brokerage_id", auth.brokerageId).eq("template_type", "knowledge_article").eq("metadata->>source_module_id", moduleId).maybeSingle()
+    if (exErr) return { ok: false, error: "The shared library could not be read — nothing was shared." }
+    const row = { template_name: m.title, template_body: m.body, template_type: "knowledge_article", brokerage_id: auth.brokerageId, author_user_id: m.authored_by ?? auth.userId, visibility: "global", metadata: { source_module_id: moduleId, opted_in_by: auth.userId, opted_in_at: new Date().toISOString(), sanitized: true } }
+    if (existing) {
+      const { data: upd, error } = await svc.from("template_marketplace").update(row).eq("id", (existing as { id: string }).id).eq("brokerage_id", auth.brokerageId).select("id")
+      if (error || !upd || upd.length === 0) return { ok: false, error: error?.message ?? "The shared copy was not updated" }
+      return { ok: true, templateId: (existing as { id: string }).id }
+    }
+    const { data, error } = await svc.from("template_marketplace").insert(row).select("id").single()
+    if (error || !data) return { ok: false, error: error?.message ?? "The article was not shared" }
+    return { ok: true, templateId: data.id as string }
+  })
+  return "ok" in r ? r : { ok: false, error: r.error ?? "Not run" }
+}
+
+/** Opt back out: the shared copy stops being visible outside the brokerage (history kept). */
+export async function withdrawKnowledgeShareAction(moduleId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const auth = await requireAdmin()
+  if (!auth.ok) return auth
+  const svc = createServiceClient()
+  const mr = await moduleReach(svc, auth)
+  if (!mr.ok) return mr
+  if (mr.reach.scope.kind !== "tenant" || !mr.reach.scope.canWrite) return { ok: false, error: "Only a tenant-wide seat can withdraw a shared article." }
+  const { data, error } = await svc.from("template_marketplace").update({ visibility: "private" }).eq("brokerage_id", auth.brokerageId).eq("template_type", "knowledge_article").eq("metadata->>source_module_id", moduleId).select("id")
+  if (error) return { ok: false, error: error.message }
+  if (!data || data.length === 0) return { ok: false, error: "That article was not shared." }
+  return { ok: true }
+}
+
 // ─── Publish (multi-channel fan-out) ────────────────────────────────────────
 export interface PublishResult {
   ok:      true
@@ -277,6 +432,15 @@ export async function publishLearningModuleAction(
     if (!moduleStateInReach(mr.reach, { team_id: (mod as { team_id?: string | null }).team_id ?? null, status: "published", authored_by: (mod as { authored_by?: string | null }).authored_by ?? null })) {
       return { ok: false, error: (mod as { team_id?: string | null }).team_id ? "This module belongs to a team outside your oversight" : "Only the tenant owner can publish a brokerage-wide module" }
     }
+  }
+  // WAVE 159 (Y4, addendum §2E): a TEAM's lesson never reaches the whole brokerage through the article/blog channel (the
+  // knowledge_articles table has no team column), and regulated text is never published by its own author.
+  {
+    const teamRefusal = teamChannelRefusal({ teamId: (mod as { team_id?: string | null }).team_id }, channels)
+    if (teamRefusal) return { ok: false, error: teamRefusal }
+    const m = mod as { title?: string | null; summary?: string | null; body?: string | null; authored_by?: string | null }
+    const refusal = reviewRefusal({ regulated: regulatedReasons(`${m.title ?? ""}\n${m.summary ?? ""}\n${m.body ?? ""}`).length > 0, authoredBy: m.authored_by ?? null }, auth)
+    if (refusal) return { ok: false, error: refusal }
   }
   // WAVE 155 (155C — owner R1): a course whose quiz is required but has no valid question can never be completed (never an
   // automatic pass), so it is not published — the author is told why, in the same words the learner would see.

@@ -155,12 +155,23 @@ export async function getMarketplaceTemplates(filters?: {
     if (!user) return []
     query = query.eq("author_user_id", user.id)
   } else {
-    query = query.in("visibility", ["global", "brokerage_only"])
+    // WAVE 159 (Y4 follow-up): the tenant comes from the SESSION, and the filter says it — a global template, or a
+    // brokerage_only template whose own brokerage_id is THIS tenant's. It no longer rests on RLS alone. No resolvable tenant =
+    // global templates only (fail closed: another tenant's brokerage_only rows are never the fallback).
+    const { brokerageId } = await getAgentContext()
+    // (visibility in {global, brokerage_only}) AND (global OR the template's own tenant is this one) = every global template
+    // plus this tenant's brokerage_only ones, and nothing of another tenant's.
+    query = brokerageId
+      ? query.in("visibility", ["global", "brokerage_only"]).or(`visibility.eq.global,brokerage_id.eq.${brokerageId}`)
+      : query.eq("visibility", "global")
   }
 
   // NOTE: live template_marketplace has no `tags` column — tag filtering is a no-op.
   if (filters?.searchQuery) {
-    query = query.or(`template_name.ilike.%${filters.searchQuery}%,template_body.ilike.%${filters.searchQuery}%`)
+    // The text is data, not filter syntax: PostgREST reads , ( ) " \ : * % and _ inside .or(...), so a comma or a bracket in a
+    // search would rewrite the filter. Keep letters, digits and plain punctuation only.
+    const term = String(filters.searchQuery).replace(/[^\p{L}\p{N} '.\-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 80)
+    if (term) query = query.or(`template_name.ilike.%${term}%,template_body.ilike.%${term}%`)
   }
   if (filters?.sortBy === "popular")        query = query.order("usage_count", { ascending: false })
   else if (filters?.sortBy === "top_rated") query = query.order("rating", { ascending: false })
@@ -179,7 +190,7 @@ export async function cloneTemplate(templateId: string) {
 
   const { data: template, error: fetchError } = await supabase
     .from("template_marketplace")
-    .select("id, name:template_name, template_type, metadata, usage_count")
+    .select("id, name:template_name, template_type, metadata, usage_count, visibility, brokerage_id, author_user_id")
     .eq("id", templateId)
     .single()
   if (fetchError || !template) return { error: "Template not found" }
@@ -201,6 +212,13 @@ export async function cloneTemplate(templateId: string) {
   // Refuse rather than fall back to NULL. Writing the row untenanted would hand the
   // clone to the whole platform, which is worse than not cloning it.
   if (!brokerageId) return { error: "Your account is not attached to a brokerage" }
+  // WAVE 159 (Y4 follow-up): a template the caller may not see is "not found" — global, their own tenant's brokerage_only, or
+  // their own. Another tenant's brokerage_only template is not cloned by guessing its id.
+  {
+    const t = template as unknown as { visibility: string | null; brokerage_id: string | null; author_user_id: string | null }
+    const visible = t.visibility === "global" || (t.visibility === "brokerage_only" && t.brokerage_id === brokerageId) || t.author_user_id === userId
+    if (!visible) return { error: "Template not found" }
+  }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); const act = async () => {
 
   // plan_tasks (live, merged playbook table): task_description is NOT NULL; playbook
