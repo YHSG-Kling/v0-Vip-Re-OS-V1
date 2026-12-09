@@ -221,6 +221,7 @@ const hasId: Has = (guard, idText) => {
 const guardKnown = (key: string): boolean => key === SELF_KEY || (SCRIPTS[key] !== undefined && CHAIN.has(key))
 
 /** Every defect of one row, given how to look an id up. Used for the real rows AND for the planted positive control. */
+const CERTIFICATION_ROWS = ["G159-R1", "G159-N30"]
 function rowProblems(r: MAPNS.Row, has: Has, known: (k: string) => boolean): string[] {
   const out: string[] = []
   const w = r.word
@@ -240,7 +241,9 @@ function rowProblems(r: MAPNS.Row, has: Has, known: (k: string) => boolean): str
   if ((w === "NOT RUN" || w === "NOT PROVEN") && !r.blocked && !r.note) out.push(`${w} without the exact reason`)
   if ((w === "FAIL" || w === "PARTIAL") && !r.note) out.push(`${w} without a note saying why`)
   if (proof && r.ev.length === 0 && w !== "OWNER-HELD" && w !== "FAIL") out.push("a proof word with no evidence")
-  if (w === "PENDING" && r.id !== "G159-R1") out.push("only G159-R1 may read PENDING")
+  // The exact-commit certification is the only row that waits on a run nobody has made yet: G159-R1, and its round-Y child
+  // G159-N30 (the same chain, build, CI and review on the same commit). Any other row says what is true now.
+  if (w === "PENDING" && !CERTIFICATION_ROWS.includes(r.id)) out.push("only the exact-commit certification rows (G159-R1, G159-N30) may read PENDING")
   return out
 }
 
@@ -312,7 +315,7 @@ function renderDoc(): string {
   L.push("- **PASS—RENDERED** — a file was produced and decoded. **PASS—LIVE READ** — a timestamped read-only catalog read; it proves no write and no journey.")
   L.push("- **OWNER-HELD** — built and tested; a named owner action is outstanding and the blocked behaviour is safe. **PARTIAL / NOT RUN / NOT PROVEN** — not complete. **FAIL** — a red guard or an OPEN P0/P1 finding.", "")
   L.push("## Totals", "")
-  L.push(`Rows: ${all.length} = ${MAPNS.ORIGINAL.length} original cases + ${MAPNS.CANARIES.length} owner canaries + ${MAPNS.GATES.length} gates + ${MAPNS.RELEASE.length} release states.`, "")
+  L.push(`Rows: ${all.length} = ${MAPNS.ORIGINAL.length} original cases + ${MAPNS.CANARIES.length} owner canaries + ${MAPNS.GATES.length} gates + ${MAPNS.RELEASE.length} release states + ${MAPNS.ROUND_Y_GATES.length} round-Y child gates (addendum 2026-12-09 §6).`, "")
   L.push("| Evidence word | Rows |", "|---|---|")
   for (const w of WORDS) L.push(`| ${w} | ${byWord.get(w)} |`)
   L.push("", "| Proof kind (a row counts once under each kind it names) | Rows |", "|---|---|")
@@ -322,7 +325,8 @@ function renderDoc(): string {
   L.push("", "## Run record", "")
   for (const s of MAPNS.RUN_RECORD) L.push(`- ${s}`)
   L.push("", "## Gates and release states", "")
-  for (const r of [...MAPNS.GATES, ...MAPNS.RELEASE]) {
+  for (const r of [...MAPNS.GATES, ...MAPNS.RELEASE, ...MAPNS.ROUND_Y_GATES]) {
+    if (r === MAPNS.ROUND_Y_GATES[0]) L.push("## Round Y — the 30 child gates (addendum 2026-12-09 §6; additive, nothing above is replaced)", "")
     L.push(`### ${r.id} — ${r.word}`, "")
     L.push(`- **Pass condition (short):** ${r.req}.`)
     L.push(`- **Lane:** ${r.lane}.`)
@@ -385,6 +389,9 @@ async function main() {
     const planted: MAPNS.Row = { id: "W159-99", group: "W159", lane: "X", req: "planted", ev: [{ guard: "test:wave159-a0", pos: ["NO SUCH ASSERTION ID XYZZY"], neg: ["CANARY 1 DENIED"] }], kind: ["driven-door"], word: "PASS—CODE" }
     const p = rowProblems(planted, hasId, guardKnown)
     check("POSITIVE CONTROL — a planted row naming a missing assertion id is caught", p.some((x) => /XYZZY/.test(x)), p)
+    const pendingGate: MAPNS.Row = { ...planted, id: "G159-N27", ev: [], kind: [], word: "PENDING", note: "planted" }
+    check("POSITIVE CONTROL — a PENDING word on a row that is not an exact-commit certification (G159-N27) is caught; G159-N30 is not",
+      rowProblems(pendingGate, hasId, guardKnown).some((x) => /may read PENDING/.test(x)) && !rowProblems({ ...pendingGate, id: "G159-N30" }, hasId, guardKnown).some((x) => /may read PENDING/.test(x)))
     const noNeg: MAPNS.Row = { ...planted, ev: [{ guard: "test:wave159-a0", pos: ["CANARY 1 DENIED"], neg: [] }] }
     check("POSITIVE CONTROL — a row that claims a proof and names no NEGATIVE is caught", rowProblems(noNeg, hasId, guardKnown).some((x) => /NEGATIVE/.test(x)))
     const held: MAPNS.Row = { ...planted, ev: [], word: "OWNER-HELD" }
@@ -415,6 +422,8 @@ async function main() {
     check(`the ${want.original} original cases are W159-01..${String(want.original).padStart(2, "0")}, none missing, none extra`, missing(o, seq("W159-", want.original, 2, 1)).length === 0 && extra(o, seq("W159-", want.original, 2, 1)).length === 0, { missing: missing(o, seq("W159-", want.original, 2, 1)), extra: extra(o, seq("W159-", want.original, 2, 1)) })
     check(`the ${want.canaries} owner canaries are OC-C01..C${want.canaries}, none missing, none extra`, missing(c, seq("OC-C", want.canaries, 2, 1)).length === 0 && extra(c, seq("OC-C", want.canaries, 2, 1)).length === 0, { missing: missing(c, seq("OC-C", want.canaries, 2, 1)), extra: extra(c, seq("OC-C", want.canaries, 2, 1)) })
     check(`the ${want.gates} gates are G159-00..${String(want.gates - 1).padStart(2, "0")}, none missing, none extra`, missing(g, seq("G159-", want.gates, 2, 0)).length === 0 && extra(g, seq("G159-", want.gates, 2, 0)).length === 0, { missing: missing(g, seq("G159-", want.gates, 2, 0)), extra: extra(g, seq("G159-", want.gates, 2, 0)) })
+    const ny = idsOf(MAPNS.ROUND_Y_GATES), wantY = MAPNS.FROZEN.roundY
+    check(`the ${wantY} round-Y child gates are G159-N01..N${wantY}, none missing, none extra (addendum 2026-12-09 §6)`, missing(ny, seq("G159-N", wantY, 2, 1)).length === 0 && extra(ny, seq("G159-N", wantY, 2, 1)).length === 0, { missing: missing(ny, seq("G159-N", wantY, 2, 1)), extra: extra(ny, seq("G159-N", wantY, 2, 1)) })
     check(`the ${want.release} release states are G159-R1..R${want.release}`, missing(rel, seq("G159-R", want.release, 1, 1)).length === 0 && extra(rel, seq("G159-R", want.release, 1, 1)).length === 0, rel)
     if (d.ranges) check("the map's ranges are the ranges MASTER.md PART I writes (the decomposition is mine; the ranges are the owner's)", JSON.stringify(d.ranges) === JSON.stringify(MAPNS.ORIGINAL_RANGES), { source: d.ranges, map: MAPNS.ORIGINAL_RANGES })
     else check("the map's ranges sum to the frozen original count", MAPNS.ORIGINAL_RANGES.reduce((s, [a, b]) => s + (b - a + 1), 0) === MAPNS.FROZEN.original)
@@ -597,7 +606,7 @@ async function main() {
     const onDisk = existsSync(path) ? readFileSync(path, "utf8") : ""
     check("the ledger file on disk is exactly the rendering of the map (write it with --write-doc)", onDisk === rendered, onDisk === "" ? "file missing" : `first difference near char ${[...rendered].findIndex((ch, i) => ch !== onDisk[i])}`)
     check("POSITIVE CONTROL — a one-character change to the rendering is seen as drift", rendered + "x" !== rendered)
-    check("the ledger has one section per gate and release state", [...MAPNS.GATES, ...MAPNS.RELEASE].every((r) => rendered.includes(`### ${r.id} — ${r.word}`)))
+    check("the ledger has one section per gate, release state and round-Y child gate", [...MAPNS.GATES, ...MAPNS.RELEASE, ...MAPNS.ROUND_Y_GATES].every((r) => rendered.includes(`### ${r.id} — ${r.word}`)))
     check("the ledger keeps R1 as PENDING for the integrator", /### G159-R1 — PENDING[\s\S]*PENDING — integrator fills after the chain and CI/.test(rendered))
     const words = new Map<string, number>(); for (const r of all) words.set(r.word, (words.get(r.word) ?? 0) + 1)
     console.log(`\n  TOTALS by evidence word: ${[...words].map(([w, n]) => `${w} ${n}`).join(" · ")}`)

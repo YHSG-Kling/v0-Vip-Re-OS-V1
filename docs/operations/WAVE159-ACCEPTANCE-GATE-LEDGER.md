@@ -12,28 +12,28 @@ Lane 159N. One section per gate G159-00..22 and G159-R1..R5, then the 75 origina
 
 ## Totals
 
-Rows: 163 = 75 original cases + 60 owner canaries + 23 gates + 5 release states.
+Rows: 193 = 75 original cases + 60 owner canaries + 23 gates + 5 release states + 30 round-Y child gates (addendum 2026-12-09 §6).
 
 | Evidence word | Rows |
 |---|---|
-| PASS—CODE | 116 |
+| PASS—CODE | 132 |
 | PASS—RENDERED | 0 |
 | PASS—LIVE READ | 0 |
-| PARTIAL | 14 |
-| OWNER-HELD | 21 |
-| NOT RUN | 3 |
+| PARTIAL | 15 |
+| OWNER-HELD | 31 |
+| NOT RUN | 4 |
 | NOT PROVEN | 2 |
-| FAIL | 6 |
-| PENDING | 1 |
+| FAIL | 7 |
+| PENDING | 2 |
 
 | Proof kind (a row counts once under each kind it names) | Rows |
 |---|---|
-| driven-door | 134 |
-| rendered | 13 |
+| driven-door | 160 |
+| rendered | 16 |
 | live-read | 1 |
 | source-scan | 10 |
-| simulated-provider | 39 |
-| (none — no proof claimed) | 5 |
+| simulated-provider | 52 |
+| (none — no proof claimed) | 8 |
 
 ## Blind spots (published beside the numbers)
 
@@ -317,6 +317,269 @@ Rows: 163 = 75 original cases + 60 owner canaries + 23 gates + 5 release states.
 - **Note:** NOT AUTHORIZED. The other four gates are not met.
 - **OWNER-HELD — exact owner action:** Explicit owner go-live authorisation after R1-R4 are MET.
 - **Safe blocked behaviour meanwhile:** Nothing is merged to main, no subscription is exposed and no platform marketing launches.
+
+## Round Y — the 30 child gates (addendum 2026-12-09 §6; additive, nothing above is replaced)
+
+### G159-N01 — PASS—CODE
+
+- **Pass condition (short):** Seller box and its QR-linked digital twin work for one seller; a buyer appointment never queues a box.
+- **Lane:** Y1A.
+- **Named evidence:** `test:wave159-y1a` POS `N01 POSITIVE (red at base) — the leave-behind booklet's code is a TRACKED code of this tenant` · NEG `N01 NEGATIVE (red at base) — a buyer consultation booking (event kind)`<br>`test:wave159-y2` POS `N01 POSITIVE — every printed piece's QR DECODES, from the PDF's own vector modules` · NEG `N01 NEGATIVE — a printed piece with NO code is refused, never printed bare`, `N01 NEGATIVE — a buyer consultation gets NO seller box`
+- **Exercised:** driven-door, rendered, simulated-provider. Providers are SIMULATED and counted; no paid call and no outbound message.
+- **Note:** Y1A drives the real door over the in-memory database with a counted print provider; Y2 decodes the QR from every rendered piece (lane report says PASS: RENDERED on simulated data). Word kept at PASS—CODE, the weaker of the two. A real print provider is not contracted (production stays dormant).
+
+### G159-N02 — PASS—CODE
+
+- **Pass condition (short):** Full seller deck, CMA/market explanation and booklet render with no seller answers.
+- **Lane:** Y1A.
+- **Named evidence:** `test:wave159-y1a` POS `N02 POSITIVE (red at base) — with NO seller answers the kit still prints the deck in BOTH copies` · NEG `N02 NEGATIVE (red at base) — the thin booklet is NOT shortened`
+- **Exercised:** driven-door.
+- **Note:** Chapters with no facts are marked discussion items; the missing facts go to the agent prep task. Nothing is filled in to make up for an empty questionnaire.
+
+### G159-N03 — PASS—CODE
+
+- **Pass condition (short):** A late seller answer makes a new cited deck version and updates only the unreleased clips.
+- **Lane:** Y1A.
+- **Named evidence:** `test:wave159-y1a` POS `N03 POSITIVE (red at base) — approved by a person, the accessor returns the seller copy` · NEG `N03 NEGATIVE (red at base) — the old approval does NOT cover the new version`<br>`test:wave159-y1b` POS `N03 POSITIVE — the new version (4) makes clips ONLY for chapters still to be sent` · NEG `N03 NEGATIVE (a regression guard — also green at base, which already kept sent rows) — a re-plan`
+- **Exercised:** driven-door, simulated-provider. Providers are SIMULATED and counted; no paid call and no outbound message.
+- **Note:** Deck-version half is Y1A (unsupported claims are never printed and are recorded as refused); clip half is Y1B. The delivered-clip negatives are regression guards that are also green at base.
+
+### G159-N04 — PASS—CODE
+
+- **Pass condition (short):** The full approved deck exists before narrated chapters; every chapter carries the deck's version and hash.
+- **Lane:** Y1B.
+- **Named evidence:** `test:wave159-y1b` POS `N04 POSITIVE — every chapter is derived from the approved deck and carries its version, its hash and its idempotency key` · NEG `N04 NEGATIVE (red at base) — no presentation named means no approved deck: held`, `N04 NEGATIVE — another tenant's session cannot make chapters from this deck`
+- **Exercised:** driven-door, simulated-provider. Providers are SIMULATED and counted; no paid call and no outbound message.
+- **Note:** Video generation before approval or without a full deck is held with no row and no model call. The chapter generator is simulated; no paid render was made.
+
+### G159-N05 — PASS—CODE
+
+- **Pass condition (short):** Appointment 7+ days out: one playable clip about every other day, before the meeting, with true receipts.
+- **Lane:** Y1B.
+- **Named evidence:** `test:wave159-y1b` POS `N05 POSITIVE — a ten-day booking gets chapters on ALTERNATE appointment-local days`, `N05 POSITIVE — a clip whose file IS playable rides as a LINK` · NEG `N05 NEGATIVE (red at base) — every chapter due at the same moment`, `N05 NEGATIVE (red at base) — a chapter due in the seller's night is held`, `N05 NEGATIVE (red at base) — a clip whose file cannot be played is NOT linked`
+- **Exercised:** driven-door, simulated-provider. Providers are SIMULATED and counted; no paid call and no outbound message.
+- **Note:** All-due-at-once sends ONE message that day; a re-tick sends nothing; a night-due chapter waits for the window; an unplayable file is never linked or claimed. Delivery and playback probes are simulated.
+
+### G159-N06 — PASS—CODE
+
+- **Pass condition (short):** Appointment under 7 days: complete deck kept, fewer longer clips, on-demand full player, no invented days.
+- **Lane:** Y1B.
+- **Named evidence:** `test:wave159-y1b` POS `N06 POSITIVE — a three-day booking is 'condensed'`, `N06 POSITIVE — the short runway's clips are LONGER`, `N06 POSITIVE — a compressed message carries the on-demand link` · NEG `N06 NEGATIVE (red at base) — never a day invented`, `N06 NEGATIVE — the planned rows drop nothing`
+- **Exercised:** driven-door, simulated-provider. Providers are SIMULATED and counted; no paid call and no outbound message.
+- **Note:** Passed-appointment and un-acknowledged short-notice negatives are regression guards that also hold at base (158E acknowledgement rule).
+
+### G159-N07 — PASS—CODE
+
+- **Pass condition (short):** Net sheet dollars appear only in the agent meeting copy; the seller copy, bytes and narration carry none.
+- **Lane:** Y1A.
+- **Named evidence:** `test:wave159-y1a` POS `N07 POSITIVE [control] — the figure finder sees what it must` · NEG `N07 NEGATIVE (red at base) — the SELLER copy exists and NONE of the 9 private figures is in its raw PDF bytes`
+- **Exercised:** driven-door, rendered.
+- **Note:** Searches the seller PDF's raw bytes (inflated streams included), its extracted text and the chapter narration for nine private figures, with a finder control and a one-estimate-engine census. Blind spot: clip audio and subtitles, box inserts and QR-served files are not separately byte-searched by this check.
+
+### G159-N08 — PASS—CODE
+
+- **Pass condition (short):** A closing with a reconciled commission records payable states and receipts.
+- **Lane:** Y3.
+- **Named evidence:** `test:wave159-y3` POS `N08 POSITIVE the engine priced D_OK`, `N08 POSITIVE ONE reconciliation receipt on the action ledger` · NEG `N08 NEGATIVE NO FABRICATED AMOUNT: no payable, no waterfall line`, `N08 NEGATIVE a DURABLE exception: ONE raise on the action ledger`, `N08 NEGATIVE PAYOUT FROZEN: markCommissionPaid`
+- **Exercised:** driven-door.
+- **Note:** Missing or zero unexplained commission raises one durable exception with a task, alerts and a payout freeze; no amount is invented. Evidence is simulated (in-memory database).
+
+### G159-N09 — PASS—CODE
+
+- **Pass condition (short):** An authorized zero-fee exception closes only with signed evidence and a finance-admin attestation.
+- **Lane:** Y3.
+- **Named evidence:** `test:wave159-y3` POS `N09 POSITIVE the finance admin who is NOT on the deal attests against the signed waiver on the deal` · NEG `N09 NEGATIVE the deal's own AGENT cannot approve its zero commission`, `N09 NEGATIVE SELF-APPROVAL: a broker (finance seat) who is the AGENT on the deal cannot attest`
+- **Exercised:** driven-door.
+- **Note:** A refused attempt still leaves a session receipt; the compliance officer reviews but cannot approve.
+
+### G159-N10 — PASS—CODE
+
+- **Pass condition (short):** A coaching moment links an authorized mentor, an Academy course with a quiz and a proven template.
+- **Lane:** Y4.
+- **Named evidence:** `test:wave159-y4` POS `N10 POSITIVE it names an authorized mentor`, `N10 POSITIVE it names the Academy course THIS agent may take`, `N10 POSITIVE it names the PROVEN template` · NEG `N10 NEGATIVE the assigned mentor, with NO grant, is refused the client`, `N10 NEGATIVE accepting awards NOTHING`, `N10 NEGATIVE a score with no completion record is NOT completed`
+- **Exercised:** driven-door.
+- **Note:** No SQL packet. A mentor reads a redacted card only under a time-boxed, per-contact grant; no award is written without a verified, graded completion.
+
+### G159-N11 — PASS—CODE
+
+- **Pass condition (short):** Sally May covers 32583 and 32570, Betty White covers 32571, in one tenant and the correct office.
+- **Lane:** Y5.
+- **Named evidence:** `test:wave159-y5` POS `N11 POSITIVE — a ZIP+4 (32583-1204) is read as 32583 → Sally May`, `N11 POSITIVE — the contact path agrees: 32571 → Betty White` · NEG `N11 NEGATIVE — wrong ZIP (32584, beside Sally's approved 32583)`, `N11 NEGATIVE — an equal-priority overlap`, `N11 NEGATIVE — an ended territory (ended 2000-12-31) routes nothing`
+- **Exercised:** driven-door.
+- **Note:** Wrong ZIP, wrong office, overlap, reassignment, an ended or inactive claim and a refused read all fall to the documented fallback or hold the lead for a person. Simulated tenant.
+
+### G159-N12 — OWNER-HELD
+
+- **Pass condition (short):** Jake Kennedy and Gerald Key each manage their admin-defined half of one office's deals.
+- **Lane:** Y5.
+- **Named evidence:** `test:wave159-y5` POS `N12 POSITIVE — agent two's waiting deal (D2) goes to Jake Kennedy`, `N12 POSITIVE — Jake on leave 2026-12-01..31` · NEG `N12 NEGATIVE — Jake cannot take Gerald's waiting deal D4 at the deal page door`, `N12 NEGATIVE — Jake at his deal limit and no fallback: D2 is HELD`, `N12 NEGATIVE (owner-held) — m1398 exists, is headed NOT APPLIED`
+- **Exercised:** driven-door.
+- **Note:** Lane report words N12 PARTIAL: the code half is PASS—CODE, the database half is OWNER-HELD. Shown as OWNER-HELD because the database half is a staged, unapplied packet.
+- **OWNER-HELD — exact owner action:** Owner applies m1398 (a coordinator reads only the deals assigned to it) and m1399 (the roster and assignments are written by admins), then m1415 (a reassigned coordinator's assignment is ended, not deleted).
+- **Safe blocked behaviour meanwhile:** The app-side deal gate already confines a coordinator to assigned deals (proved here); the direct database read stays open until m1398 is applied.
+
+### G159-N13 — OWNER-HELD
+
+- **Pass condition (short):** An authorized Compliance Officer corrects a permitted deal while active, closing or closed.
+- **Lane:** Y6.
+- **Named evidence:** `test:wave159-y6` POS `N13 POSITIVE — the officer granted office 1 works the office-1 deal on the desk`, `N13 POSITIVE (RED AT BASE) — the officer granted office 1 corrects the same CLOSED deal after it` · NEG `N13 NEGATIVE (RED AT BASE) — the same officer is refused the office-2 deal`, `N13 NEGATIVE (RED AT BASE) — the deal's own agent cannot delete the SIGNED purchase contract`, `N13 NEGATIVE — a party act (sign, amend an executed contract`
+- **Exercised:** driven-door.
+- **Note:** Lane report: MET IN CODE, database half owner-held. The officer is outside the broker signature and the finance tier (approval and payout separation kept).
+- **OWNER-HELD — exact owner action:** Owner applies m1400 (a compliance correction is appended in jurisdiction and never rewrites a signed original); OI-Q-1 (the CDA override) stays with the owner.
+- **Safe blocked behaviour meanwhile:** The code doors refuse a cross-office edit and a post-close overwrite; the database does not yet refuse a direct write.
+
+### G159-N14 — PASS—CODE
+
+- **Pass condition (short):** An agent or team drafts a knowledge article; authorized reviewers publish; the Academy receives it.
+- **Lane:** Y4.
+- **Named evidence:** `test:wave159-y4` POS `N14 POSITIVE the author's team lead approves an ordinary team lesson`, `N14 POSITIVE a learner on the SAME team is offered it through the Academy composer` · NEG `N14 NEGATIVE an agent of ANOTHER tenant is not offered it`, `N14 NEGATIVE the team lead cannot approve regulated text (red at base`, `N14 NEGATIVE opt-in: with nothing chosen, nothing is in the shared library`
+- **Exercised:** driven-door.
+- **Note:** Regulated text is flagged and needs a non-author broker, administrator or compliance reviewer; a team lesson never becomes a tenant-wide article by approval alone. Three negatives are red at base because the leak is live there. No SQL packet.
+
+### G159-N15 — OWNER-HELD
+
+- **Pass condition (short):** Licensed stock voice works in chat, widget and live for an eligible tenant, with no cloning.
+- **Lane:** Y8.
+- **Named evidence:** `test:wave159-y8` POS `WIDGET · a stock voice + a public presenter on a named website`, `CHAT · the same stock voice in the app's chat` · NEG `NEG · another agent speaking in the clone → voice_not_yours`, `AFTER · render → neutral, labelled, 0 clone syntheses`, `NEG · a stock voice does not let the AGENT'S OWN FACE onto a website`
+- **Exercised:** driven-door, simulated-provider. Providers are SIMULATED and counted; no paid call and no outbound message.
+- **Note:** Lane report: PASS—CODE with the packets not applied. Both providers are counted stubs; no live provider call was made.
+- **OWNER-HELD — exact owner action:** Owner applies m1406 then m1407 (the twin-grant columns, then the append-only history); counsel approves the grant wording; the provider-side voice and face deletion step is performed; the pre-ledger consent switch is decided.
+- **Safe blocked behaviour meanwhile:** Until m1406 and m1407 are applied the grant reader fails closed: a clone or face is not used and the neutral stock voice answers, labelled.
+
+### G159-N16 — OWNER-HELD
+
+- **Pass condition (short):** A verified external site embeds the text and voice widget on scoped credentials; the platform hosts no domain.
+- **Lane:** Y7A.
+- **Named evidence:** `test:wave159-y7a` POS `N16 POSITIVE an agent's embed on a website the tenant PROVED (DNS TXT) and GRANTED to that agent`, `N16 POSITIVE a team's embed runs live where the website is granted to that team` · NEG `N16 NEGATIVE a POST with NO Origin header`, `N16 NEGATIVE an UNVERIFIED website on the allowlist gets no live session`, `N16 NEGATIVE a STALE grant (expired) does not run`, `N16 NEGATIVE a PUBLIC embed session whose capture linked a real client`
+- **Exercised:** driven-door, simulated-provider. Providers are SIMULATED and counted; no paid call and no outbound message.
+- **Note:** Simulated DNS, carrier and D-ID stubs; no live database, DNS query or provider call.
+- **OWNER-HELD — exact owner action:** Owner applies m1402 (a website runs the live agent only after its owner proves it; one session per credential), which closes the credential replay race in the database.
+- **Safe blocked behaviour meanwhile:** The code refuses every listed case before any paid call; the single-use replay race closes only with the m1402 index.
+
+### G159-N17 — OWNER-HELD
+
+- **Pass condition (short):** DNS TXT claim, exact FQDN and authorized SSO login work for the tenant's domain and an approved subdomain.
+- **Lane:** Y7B.
+- **Named evidence:** `test:wave159-y7b` POS `N17 POSITIVE the published record proves the domain`, `N17 POSITIVE the approved subdomain signs in` · NEG `N17 NEGATIVE a sibling subdomain nobody approved is not offered at login`, `N17 NEGATIVE an assertion whose issuer is not the pinned IdP entity is refused`, `N17 NEGATIVE an EXPIRED challenge is refused`, `N17 NEGATIVE one tenant per identity domain`
+- **Exercised:** driven-door, simulated-provider. Providers are SIMULATED and counted; no paid call and no outbound message.
+- **Note:** Lane report: PASS—CODE (SIMULATED); it goes live only after m1404 and a real DNS check.
+- **OWNER-HELD — exact owner action:** Owner applies m1404 (an SSO domain routes logins only once its tenant proves it by DNS); real DNS must then be reached for a live proof.
+- **Safe blocked behaviour meanwhile:** Until m1404 is applied the proof columns are absent and configure refuses in plain words; no SSO is offered for an unproven domain.
+
+### G159-N18 — OWNER-HELD
+
+- **Pass condition (short):** Immutable terms v1 and v2 carry distinct SHA-256 hashes; both receipts are retained and read correctly.
+- **Lane:** Y9.
+- **Named evidence:** `test:wave159-y9` POS `N18-P3 the person's own click appends the v2 receipt`, `N18-P6 the person's own log reads BOTH receipts correctly` · NEG `N18-N1 NEGATIVE (red at base) a text edited while reusing its published version label`, `N18-N4 NEGATIVE (red at base) repeating the acceptance from another address and browser never rewrites`
+- **Exercised:** driven-door.
+- **Note:** Lane report: PASS—CODE (OWNER-HELD: m1408). Every legal word is COUNSEL REVIEW REQUIRED.
+- **OWNER-HELD — exact owner action:** Owner applies m1408 (legal acceptance receipts are append-only).
+- **Safe blocked behaviour meanwhile:** The code appends every acceptance as its own row and refuses a reused label; until m1408 the database does not refuse a direct UPDATE or DELETE of a receipt.
+
+### G159-N19 — OWNER-HELD
+
+- **Pass condition (short):** Legacy embed and SSO rows are inventoried, disabled, and reactivated only after new verification.
+- **Lane:** Y7A.
+- **Named evidence:** `test:wave159-y7a` POS `N19 POSITIVE the legacy inventory lists every website typed into an embed`, `N19 POSITIVE the same legacy website, after a NEW proof (DNS record) by a named person` · NEG `N19 NEGATIVE a LEGACY website typed into an embed before proof existed gets no live session`, `N19 NEGATIVE a DEMO workspace never runs the live voice`, `N19 NEGATIVE a COPIED hostname`<br>`test:wave159-y7b` POS `N17 POSITIVE the published record proves the domain` · NEG `N19 NEGATIVE (pre-packet) configure refuses with the plain sentence and saves nothing`
+- **Exercised:** driven-door, simulated-provider. Providers are SIMULATED and counted; no paid call and no outbound message.
+- **Note:** Embed half is Y7A, SSO half is Y7B. The SSO reactivation positive is the N17 proof that re-verifies a domain.
+- **OWNER-HELD — exact owner action:** Owner runs m1402 (writes the embed inventory and quarantine lines; tell the tenants it lists to verify their websites) and m1405 (quarantines every legacy SSO connection and ends the sessions those rows already issued).
+- **Safe blocked behaviour meanwhile:** In code a legacy website gets text chat only and a legacy SSO connection is refused at the callback; the database rows are quarantined only when m1402 and m1405 run.
+
+### G159-N20 — PASS—CODE
+
+- **Pass condition (short):** Reddit stays in the topic architecture; authorized, licensed use has provenance; no agreement means no calls.
+- **Lane:** Y10.
+- **Named evidence:** `test:wave159-y10` POS `G159-N20 POSITIVE CONTROL · with the platform agreement the same door reaches the post search`, `G159-N20 POSITIVE · with the co-signed agreement the topic door reads the covered community exactly ONCE` · NEG `G159-N20 NEGATIVE · NO platform Reddit agreement → the Reddit topic cron makes ZERO automated requests`, `G159-N20 NEGATIVE · a subreddit moderator's written permission ALONE`
+- **Exercised:** driven-door, simulated-provider. Providers are SIMULATED and counted; no paid call and no outbound message.
+- **Note:** No SQL packet. Reddit traffic is counted and simulated. Owner-held and outside this row: recording Reddit's actual commercial data agreement (licensing owner) with its Compliance co-sign.
+
+### G159-N21 — PASS—CODE
+
+- **Pass condition (short):** A legacy ZIP CTV ad forks into a corrected, newly approved city or region version, then broadcasts.
+- **Lane:** Y10.
+- **Named evidence:** `test:wave159-y10` POS `G159-N21 POSITIVE (1/3) · FORK: a NEW draft carries the region and cities, no ZIP`, `G159-N21 POSITIVE (3/3) · BROADCAST: re-approved at its new revision` · NEG `G159-N21 NEGATIVE · the original LEGACY ZIP draft refuses at dispatch`, `G159-N21 NEGATIVE · NO INHERITED APPROVAL`, `G159-N21 NEGATIVE · NO STALE APPROVAL`
+- **Exercised:** driven-door, simulated-provider. Providers are SIMULATED and counted; no paid call and no outbound message.
+- **Note:** No SQL packet. The provider is simulated. Owner-held and outside this row: a real provider broadcast and ad spend.
+
+### G159-N22 — PASS—CODE
+
+- **Pass condition (short):** A scheduled campaign under a valid standing approval sends only eligible artifact, recipient, channel, budget.
+- **Lane:** Y10.
+- **Named evidence:** `test:wave159-y10` POS `G159-N22 POSITIVE · UNDER A VALID STANDING POLICY the scheduled send delivers ONLY the eligible artifact`, `G159-N22 POSITIVE · a person's approval of THIS revision` · NEG `G159-N22 NEGATIVE · NO RECORDED PERMISSION: the cron cannot masquerade as the approver`, `G159-N22 NEGATIVE · outside the class nothing goes`
+- **Exercised:** driven-door, simulated-provider. Providers are SIMULATED and counted; no paid call and no outbound message.
+- **Note:** No SQL packet. The sender is simulated and counted. Owner-held and outside this row: a brokerage approver signing a real standing policy, and a real send.
+
+### G159-N23 — PASS—CODE
+
+- **Pass condition (short):** Two distinct unchecked options record the correct tenant business, text versions and opt-outs.
+- **Lane:** Y9.
+- **Named evidence:** `test:wave159-y9` POS `N23-P1 the door accepts the request and records separate rows`, `N23-P6 the one consent reader allows a marketing text and an AI-voice marketing call on THIS record` · NEG `N23-N2 NEGATIVE a phone number with no box ticked records no marketing permission`, `N23-N5 NEGATIVE the platform form's choices are never a tenant's consent`
+- **Exercised:** driven-door.
+- **Note:** Box A is a service record; Box B is marketing calls and texts; marketing email is a third, separate preference. A STOP withdraws. Demo data and a phone entry alone authorize nothing. Every consent word is COUNSEL REVIEW REQUIRED.
+
+### G159-N24 — PARTIAL
+
+- **Pass condition (short):** Consent screen is responsive and readable, correctly branded, with legal links; bubble cannot cover consent.
+- **Lane:** Y9.
+- **Named evidence:** `test:wave159-y9` POS `N24-S7 POSITIVE CONTROL the sender check would fail on a render whose box named the other business` · NEG `N24-S9 the boxes never cite the vacated FCC one-to-one rule as operative`
+- **Exercised:** rendered.
+- **Note:** Registered chain cites only the server render (markup, labels, one sender, legal links, unchecked boxes). The layout, contrast, target-size and chat-bubble-over-Box-B proof is scripts/wave159-y9-render.ts (Chromium at 1440, 768 and 375 px; lane run 182 passed, 0 failed), which is not a chain step and has no package key here, so it is not cited. Lane report words N24 PASS—RENDERED (component render, not the live app).
+
+### G159-N25 — OWNER-HELD
+
+- **Pass condition (short):** Platform staff reach seller-decision work only through an authorized, audited, tenant-scoped act-as path.
+- **Lane:** Y6.
+- **Named evidence:** `test:wave159-y6` POS `N25 POSITIVE (RED AT BASE) — with ANOTHER staff member's approval the session writes`, `N25 POSITIVE — another support staff member approves` · NEG `N25 NEGATIVE — a bare platform role with NO support session`, `N25 NEGATIVE (RED AT BASE: a support session wrote as the seat)`, `N25 NEGATIVE — the staff member ON the session cannot approve it`
+- **Exercised:** driven-door.
+- **Note:** Lane report: MET IN CODE, database half owner-held.
+- **OWNER-HELD — exact owner action:** Owner applies m1401 (a platform write to a tenant's seller decisions needs an independently approved grant; grant rows are append-only history; no self-approval in the database).
+- **Safe blocked behaviour meanwhile:** The code doors refuse a bare platform role, a self-approved or read-only session and a lapsed break-glass; the database does not yet refuse a direct browser write.
+
+### G159-N26 — OWNER-HELD
+
+- **Pass condition (short):** Agent and team domain and number grants need verified ownership and entitlement; no domain hosting.
+- **Lane:** Y7A.
+- **Named evidence:** `test:wave159-y7a` POS `N26 POSITIVE a number in the tenant's OWN carrier account is registered to a team`, `N26 POSITIVE a tenant admin grants its proved website to a team with named uses` · NEG `N26 NEGATIVE (cross-tenant number hijack) another tenant's number`, `N26 NEGATIVE (stale porting) a 'ported' number that never landed`, `N26 NEGATIVE a REVOKED grant blocks the agent's live voice at once`, `N26 NEGATIVE (spoofed DNS) a record placed on the parent name`
+- **Exercised:** driven-door, simulated-provider. Providers are SIMULATED and counted; no paid call and no outbound message.
+- **Note:** Carrier and DNS are simulated.
+- **OWNER-HELD — exact owner action:** Owner applies m1403 (one active row per phone number; a team line names its team and an agent line names its agent) and m1402 (the proof needs a person, evidence and a lapse date).
+- **Safe blocked behaviour meanwhile:** The code refuses each listed case; the one-active-row-per-number rule is enforced in the database only once m1403 is applied.
+
+### G159-N27 — FAIL
+
+- **Pass condition (short):** Full provenance, trigger, writer, receipt, reader, retry and owner for all new capabilities.
+- **Lane:** Y11.
+- **Named evidence:** —
+- **Exercised:** nothing — no proof is claimed.
+- **Note:** test:os-coverage-ledger is RED on the integrated round-Y tree (66f2342bd, 2026-12-09: 3,170 rows, 65 missing against 59 before round Y; 170 passed, 3 failed — round-Y rows with UNFROZEN gaps, and the two rendered coverage docs drifted). Lane Y11 is closing them in code; the integrator rewrites this row from test:wave159-y11 after it merges.
+
+### G159-N28 — OWNER-HELD
+
+- **Pass condition (short):** Privileged live before/after probes with two tenants prove the owner-applied packets work.
+- **Lane:** Y12.
+- **Named evidence:** `test:wave159-y12` POS `F5 POSITIVE — every gating row PASS with all five classes and a N28=PASS verdict row` · NEG `F7 NEGATIVE — a verdict row forged to N28=PASS over a BLOCKED row`, `F9 NEGATIVE — an output with no storage rows`, `F10 NEGATIVE — an INCONCLUSIVE row`
+- **Exercised:** driven-door.
+- **Note:** Pure SQL builder and verdict judge only (guard 66/0); no live read. The probe rolls back everything it does.
+- **OWNER-HELD — exact owner action:** Owner runs the N28 probe from docs/operations/WAVE159-OWNER-ACTION-SHEET.md (section 'N28 — two-tenant live probe'): save the BEFORE run with two seeded demo tenants (seat_a and seat_b), apply the staged packets in the sheet's Step 6 order with m1414 (anonymous and signed-in seats can no longer truncate) run last after the BEFORE reads are saved, run the AFTER probe, then run the judge on the AFTER output; only N28=PASS (exit 0) clears the gate.
+- **Safe blocked behaviour meanwhile:** Nobody has run the probe: no packet is proven live. Cross-tenant access, anonymous TRUNCATE, broad storage and office breaches remain hard release blocks (a missing class or an INCONCLUSIVE row reads BLOCKED).
+
+### G159-N29 — NOT RUN
+
+- **Pass condition (short):** Full real preview: seller, short-notice, buyer, multi-agent, compliance, knowledge, widget, campaign.
+- **Lane:** N.
+- **Named evidence:** —
+- **Exercised:** nothing — no proof is claimed.
+- **Note:** NOT AUTHORIZED. No preview was authorised or run; no isolated component render or simulated provider receipt is presented as live customer proof.
+- **OWNER-HELD — exact owner action:** Owner authorises an isolated, exact-commit preview and a safe end-to-end run covering: a seller with no questionnaire; a short-notice seller; a buyer; multi-agent and multi-TC offices; a compliance post-close correction; a knowledge-article author; an external widget on a verified site; and a campaign under standing approval.
+
+### G159-N30 — PENDING
+
+- **Pass condition (short):** Final exact-commit guard chain, build, CI, adversarial review and five separate release states.
+- **Lane:** N.
+- **Named evidence:** —
+- **Exercised:** nothing — no proof is claimed.
+- **Note:** PENDING — the integrator fills this after the exact-commit chain, build, CI and review.
 
 ## Open and owner-held findings of the independent review
 
