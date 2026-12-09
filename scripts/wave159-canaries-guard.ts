@@ -425,7 +425,7 @@ async function main() {
   // the packet index is the DIRECTORY (never this lane's list)
   {
     const dir = join(ROOT, "supabase/migrations")
-    const onDisk = existsSync(dir) ? readdirSync(dir).map((f) => /^m(13\d\d)-/.exec(f)?.[1]).filter((x): x is string => !!x && Number(x) >= 1347).map((x) => "m" + x).sort() : []
+    const onDisk = existsSync(dir) ? readdirSync(dir).map((f) => /^m(\d{4,})-/.exec(f)?.[1]).filter((x): x is string => !!x && Number(x) >= 1347).map((x) => "m" + x).sort() : []
     const named = [...MAPNS.PACKET_NUMBERS].sort()
     check("the packet index in the map is the migrations directory (every staged m1347+ file is listed, none invented)", JSON.stringify(onDisk) === JSON.stringify(named), { onlyOnDisk: onDisk.filter((x) => !named.includes(x)), onlyInMap: named.filter((x) => !onDisk.includes(x)) })
     const packetDoc = existsSync(join(ROOT, "docs/operations/WAVE159-OWNER-SQL-PACKETS.md")) ? readFileSync(join(ROOT, "docs/operations/WAVE159-OWNER-SQL-PACKETS.md"), "utf8") : ""
@@ -434,6 +434,10 @@ async function main() {
     const named2 = all.flatMap((r) => [...(r.ownerAction ?? "").matchAll(/\bm(1\d{3})\b/g)].map((m) => "m" + m[1]))
     const stray = [...new Set(named2)].filter((x) => !named.includes(x) && Number(x.slice(1)) >= 1347)
     check("an OWNER-HELD row names only packets that exist", stray.length === 0, stray)
+    // RULE, not a waypoint: the directory read took /^m(13\d\d)-/ until 2026-12-09 and so never saw a packet numbered m1400 or
+    // later (round Y's m1400 … m1415 were invisible to it while the check read green).
+    check("POSITIVE CONTROL — the packet finder sees a packet numbered past m1399 and ignores a non-migration file",
+      ["m1415-x.sql", "m1347-y.sql", "notes.md"].map((f) => /^m(\d{4,})-/.exec(f)?.[1]).filter((x): x is string => !!x && Number(x) >= 1347).join() === "1415,1347")
   }
 
   // a requirement whose guard ran RED is FAIL (log mode)
