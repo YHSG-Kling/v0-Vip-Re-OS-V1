@@ -159,18 +159,28 @@ export async function createIsaPhoneNumber(params: {
 
   const supabase = createServiceClient()
 
+  // Wave 159 round Y review (A1): THE TARGET IS WHAT THE LINE WILL BE WRITTEN AS, never what the caller also sent. The scope
+  // check below used to read params.teamId / params.agentUserId whatever scopeType said, while the insert writes them only for
+  // their own scope — so a team lead sending scopeType "brokerage" with their own teamId passed the check as a team line and
+  // was written as a brokerage-wide line. Both are now derived from scopeType ONCE, and a scope without its owner is refused.
+  const teamId = params.scopeType === "team" ? params.teamId?.trim() || null : null
+  const agentUserId = params.scopeType === "agent" ? params.agentUserId?.trim() || null : null
+  if (params.scopeType === "team" && !teamId) return { success: false, error: "Choose the team this line belongs to — nothing was registered." }
+  if (params.scopeType === "agent" && !agentUserId) return { success: false, error: "Choose the agent this line belongs to — nothing was registered." }
+  if (params.scopeType !== "team" && params.scopeType !== "agent" && params.scopeType !== "brokerage") return { success: false, error: "Unknown line scope — nothing was registered." }
+
   // If team/agent scope, verify those belong to caller's brokerage (errors read: a refused read is not "not yours")
-  if (params.teamId) {
+  if (teamId) {
     const { data: team, error: teamErr } = await supabase
-      .from("teams").select("brokerage_id").eq("id", params.teamId).maybeSingle()
+      .from("teams").select("brokerage_id").eq("id", teamId).maybeSingle()
     if (teamErr) return { success: false, error: "The team could not be read, so the number was not registered." }
     if (!team || team.brokerage_id !== auth.brokerageId) {
       return { success: false, error: "Forbidden: team not in your brokerage" }
     }
   }
-  if (params.agentUserId) {
+  if (agentUserId) {
     const { data: agentUser, error: agentErr } = await supabase
-      .from("users").select("brokerage_id").eq("id", params.agentUserId).maybeSingle()
+      .from("users").select("brokerage_id").eq("id", agentUserId).maybeSingle()
     if (agentErr) return { success: false, error: "The agent could not be read, so the number was not registered." }
     if (!agentUser || agentUser.brokerage_id !== auth.brokerageId) {
       return { success: false, error: "Forbidden: agent not in your brokerage" }
@@ -182,7 +192,7 @@ export async function createIsaPhoneNumber(params: {
     const sc = await phoneNumberScope(supabase, auth)
     if (!sc.ok) return { success: false, error: sc.error }
     if (!sc.scope.canWrite) return { success: false, error: "Your oversight of this workspace's phone lines is read-only." }
-    const target = { brokerage_id: auth.brokerageId, team_id: params.teamId ?? null, agent_user_id: params.agentUserId ?? null }
+    const target = { brokerage_id: auth.brokerageId, team_id: teamId, agent_user_id: agentUserId }
     if (!numberInScope(sc.scope, target)) {
       return { success: false, error: "You can register lines only for the teams, offices and agents you oversee — a brokerage-wide line needs a tenant-wide admin." }
     }
@@ -226,14 +236,14 @@ export async function createIsaPhoneNumber(params: {
   // SID must match it), the webhook binding, the event line and the carrier registration kickoff. A port that has not landed
   // in the account is refused the same way. The admin's scope (brokerage / team / agent) and department ride through.
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-  return ledgerSessionAction({ brokerageId: auth.brokerageId, action: "voice.phone_number.register", actor: { type: "user", userId: auth.userId }, subject: { type: "tenant_phone_number" }, riskClass: "COMMUNICATION", reasonCode: "HUMAN_REQUESTED", detail: { scope_type: params.scopeType, team_id: params.teamId ?? null, agent_user_id: params.agentUserId ?? null, number_last4: digitsOf(params.phoneNumber).slice(-4), number_source: params.numberSource, sid_present: !!sid, control_proof: "carrier_account" } }, async () => {
+  return ledgerSessionAction({ brokerageId: auth.brokerageId, action: "voice.phone_number.register", actor: { type: "user", userId: auth.userId }, subject: { type: "tenant_phone_number" }, riskClass: "COMMUNICATION", reasonCode: "HUMAN_REQUESTED", detail: { scope_type: params.scopeType, team_id: teamId, agent_user_id: agentUserId, number_last4: digitsOf(params.phoneNumber).slice(-4), number_source: params.numberSource, sid_present: !!sid, control_proof: "carrier_account" } }, async () => {
   const { attachOwnedNumber } = await import("@/lib/voice/number-provisioning")
   const attached = await attachOwnedNumber(supabase, {
     brokerageId: auth.brokerageId,
     phoneNumber: String(params.phoneNumber ?? ""),
     scopeType: params.scopeType,
-    agentUserId: params.scopeType === "agent" ? params.agentUserId ?? null : null,
-    teamId: params.scopeType === "team" ? params.teamId ?? null : null,
+    agentUserId,
+    teamId,
     department: params.department ?? null,
     retireAgentCurrent: false,
     claimedSid: sid,

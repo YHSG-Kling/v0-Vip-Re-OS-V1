@@ -71,8 +71,8 @@ const OVERRIDE: Record<string, string> = {
   "lib/kernel/action-ledger.ts": "export async function withActionLedger(_c, run){ return run() }; export async function ledgerSessionAction(_c, run){ return run() }",
   "lib/kernel/write-sentinel.ts": "export async function sentinelWrite(_s, q){ return await q }",
   "lib/kernel/immediate-operations.ts": "export async function reportOperationOutcome(){ return { ok: true } }",
-  "lib/auth/agent-work-oversight.ts": `export async function resolveAgentWorkListScope(_s, c){ return { ok: true, scope: { kind: 'tenant', canWrite: c.userType !== 'compliance_officer', brokerageId: c.brokerageId } } }
-    export function agentWorkInListScope(scope, row){ return scope.kind === 'tenant' && (!row.brokerageId || row.brokerageId === scope.brokerageId) }`,
+  "lib/auth/agent-work-oversight.ts": `export async function resolveAgentWorkListScope(_s, c){ if (${S}.scope) return { ok: true, scope: ${S}.scope }; return { ok: true, scope: { kind: 'tenant', canWrite: c.userType !== 'compliance_officer', brokerageId: c.brokerageId } } }
+    export function agentWorkInListScope(scope, row){ if (scope.kind === 'team') return row.brokerageId === scope.brokerageId && !!row.teamId && scope.teamIds.includes(row.teamId); return scope.kind === 'tenant' && (!row.brokerageId || row.brokerageId === scope.brokerageId) }`,
   "lib/voice/twilio-tenancy.ts": `export async function resolveTenantTwilioCreds(_s, b){ return ${S}.creds[b] ?? null }; export async function ensureTenantSubaccount(){ return null }`,
   "lib/providers/twilio/client.ts": `export async function findIncomingPhoneNumber(creds, e164){ ${S}.carrier++; const acct = ${S}.accounts[creds?.account] ?? {}; return { ok: true, data: acct[e164] ? { sid: acct[e164] } : null } }`,
   "lib/voice/inbound-number-binding.ts": `export async function bindNumberToTwilioLane(){ ${S}.bind++; return { ok: true } }`,
@@ -450,7 +450,31 @@ async function main() {
     const active = await quiet(() => isa.createIsaPhoneNumber({ scopeType: "brokerage", phoneNumber: "(512) 555-0101", numberSource: "byoc_twilio" }))
     check("N26 NEGATIVE (supplementary, refused at base too) a number active in another workspace is refused (one active row per number)",
       active?.success === false && (m.tables.tenant_phone_numbers ?? []).length === 1, { active })
-    G.__Y7A.user = null
+    // Wave 159 round Y review (A1): the scope check judges the line AS IT WILL BE WRITTEN. A team-reach seat (the scope a team
+    // lead resolves to) sending scopeType "brokerage" plus its own teamId used to pass the check as a team line and be written
+    // as a brokerage-wide line (team_id null).
+    m = phones(); G.__Y7A.scope = { kind: "team", canWrite: true, brokerageId: T1, teamIds: [TEAM] }
+    const escalate = await quiet(() => isa.createIsaPhoneNumber({ scopeType: "brokerage", teamId: TEAM, phoneNumber: "(512) 555-0101", numberSource: "byoc_twilio" }))
+    check("N26/A1 NEGATIVE (scope escalation) a team-reach seat asking for a BROKERAGE line while also naming its own team is refused — nothing written tenant-wide",
+      escalate?.success === false && (m.tables.tenant_phone_numbers ?? []).length === 0, { escalate, rows: m.tables.tenant_phone_numbers })
+    m = phones(); G.__Y7A.scope = { kind: "team", canWrite: true, brokerageId: T1, teamIds: [TEAM] }
+    const teamOk = await quiet(() => isa.createIsaPhoneNumber({ scopeType: "team", teamId: TEAM, phoneNumber: "(512) 555-0101", numberSource: "byoc_twilio" }))
+    const teamRow = (m.tables.tenant_phone_numbers ?? [])[0]
+    check("N26/A1 POSITIVE the same team-reach seat registers a line for ITS team, written as a team line",
+      teamOk?.success === true && teamRow?.team_id === TEAM && teamRow?.scope_type === "team", { teamOk, teamRow })
+    m = phones(); G.__Y7A.scope = null
+    const noTeam = await quiet(() => isa.createIsaPhoneNumber({ scopeType: "team", phoneNumber: "(512) 555-0101", numberSource: "byoc_twilio" }))
+    check("N26/A1 NEGATIVE a team line with no team named is refused (no scope without its owner)", noTeam?.success === false && (m.tables.tenant_phone_numbers ?? []).length === 0, { noTeam })
+    // Wave 159 round Y review (A2): ownership is proved only in the tenant's OWN account. The master fallback finds every number
+    // the platform holds, so a lookup there proves nothing about this tenant.
+    m = phones(); G.__Y7A.creds = { [T1]: { account: "acct-a", tier: "master" } }
+    const viaMaster = await quiet(() => isa.createIsaPhoneNumber({ scopeType: "brokerage", phoneNumber: "(512) 555-0101", numberSource: "byoc_twilio" }))
+    check("N26/A2 NEGATIVE a number found only through the PLATFORM master account is refused — never looked up there, nothing registered",
+      viaMaster?.success === false && G.__Y7A.carrier === 0 && (m.tables.tenant_phone_numbers ?? []).length === 0, { viaMaster, carrier: G.__Y7A.carrier })
+    m = phones(); G.__Y7A.creds = { [T1]: { account: "acct-a", tier: "subaccount" } }
+    const viaSub = await quiet(() => isa.createIsaPhoneNumber({ scopeType: "brokerage", phoneNumber: "(512) 555-0101", numberSource: "byoc_twilio" }))
+    check("N26/A2 POSITIVE the same number in the tenant's own SUBACCOUNT is registered", viaSub?.success === true && (m.tables.tenant_phone_numbers ?? []).length === 1 && G.__Y7A.carrier === 1, { viaSub })
+    G.__Y7A.user = null; G.__Y7A.scope = null
   } else check("[load] createIsaPhoneNumber", false)
 
   if (typeof acts.grantEmbedDomainAction === "function" && POST) {
