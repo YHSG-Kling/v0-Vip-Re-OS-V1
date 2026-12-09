@@ -236,7 +236,9 @@ async function main() {
         // wave 159 (159E1, owner ruling — addendum §J): from c15:2026-12-07 the service line is a plain NOTICE (no box for
         // being contacted about the request) beside the separate, unchecked, optional channel boxes — the rule is "the one
         // component renders its service line AND its own checkboxes", whichever version is current.
-        || (/data-consent-service-notice="c15:/.test(html) && /id="qr-consent-[a-z_]+"[^>]*type="checkbox"|type="checkbox"[^>]*id="qr-consent-[a-z_]+"/.test(html))))) && /Get in Touch/.test(html))
+        // wave 159 (lane Y9, c15:2026-12-09): the optional boxes are Box A / Box B / marketing email, whose ids carry hyphens
+        // (qr-consent-box-a, qr-consent-box-b, qr-consent-marketing-email) — the id character class admits "-".
+        || (/data-consent-service-notice="c15:/.test(html) && /id="qr-consent-[a-z_-]+"[^>]*type="checkbox"|type="checkbox"[^>]*id="qr-consent-[a-z_-]+"/.test(html))))) && /Get in Touch/.test(html))
     // wave 158 (lane 158K): the 44 px minimum is now the design token `min-h-touch` (--spacing-touch: var(--touch-target) = 44px,
     // app/globals.css — its value is measured by scripts/wave158-k-guard.ts §D); a hard-coded [44px] is the defect that guard refuses.
     check("every input is 16 px (text-base — no iOS focus zoom) with a 44 px minimum height (min-h-touch); the submit is ≥ 44 px",

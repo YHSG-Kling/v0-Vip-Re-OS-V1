@@ -526,7 +526,8 @@ async function main() {
     if (typeof statuses.publiclyVisibleListingStatuses === "function") lm.tables.listings[0].status = statuses.publiclyVisibleListingStatuses()[0] ?? "active"
     const ll = await tryLoad("app/actions/listing-landing.ts")
     const rcc = await tryLoad("lib/kernel/compliance/require-contact-consent.ts")
-    const sub = (sms: boolean) => cc.consentSubmissionFor({ serviceDelivery: true, marketing: { email: false, sms, voice: false, direct_mail: false } }, { door: "listing_inquiry", brandName: BRAND })
+    // wave 159 (lane Y9, c15:2026-12-09): the text box ticked IS Box B — texts and calls together (a half box grants neither), read off the wording.
+    const sub = (sms: boolean) => cc.consentSubmissionFor({ serviceDelivery: true, marketing: { email: false, sms, voice: sms && cc.consentComponentWording({ door: "listing_inquiry", brandName: BRAND }).boxA !== null, direct_mail: false } }, { door: "listing_inquiry", brandName: BRAND })
     const svcOnly = await drive(() => ll.submitListingInquiry({ listingId: LA, name: "Pat Buyer", email: "pat.svc@example.test", phone: PHONE, message: "Still available?", consent: sub(false) }))
     const withSms = await drive(() => ll.submitListingInquiry({ listingId: LA, name: "Sam Seller", email: "sam.sms@example.test", phone: "+13055550199", message: "Still available?", consent: sub(true) }))
     const pat = (lm.tables.contacts ?? []).find((x) => x.email === "pat.svc@example.test")

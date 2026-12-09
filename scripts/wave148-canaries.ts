@@ -209,7 +209,10 @@ group("148B", "one consent component, suppression sync, one intake door", [
     run: async () => {
       const C = await import("../lib/kernel/compliance/consent-component")
       const w = C.consentComponentWording({ door: "lead_magnet", brandName: "  Elm   Realty " })
-      const ticked = C.consentSubmissionFor({ serviceDelivery: true, marketing: { email: false, sms: true, voice: false, direct_mail: true } }, { door: "lead_magnet", brandName: "Elm Realty" })
+      // Wave 159 (lane Y9, c15:2026-12-09): Box B is ONE box for marketing texts AND calls, so the ticked marketing box is both phone
+      // channels together (a half box grants neither — asserted below as its own negative). Derived from the wording, not pinned.
+      const box = C.consentComponentWording({ door: "lead_magnet", brandName: "Elm Realty" }).boxA !== null
+      const ticked = C.consentSubmissionFor({ serviceDelivery: true, marketing: { email: false, sms: true, voice: box, direct_mail: true } }, { door: "lead_magnet", brandName: "Elm Realty" })
       const g = C.consentGrantsFor(ticked, w, { email: true, phone: true })
       const given = g.filter((x) => x.given).map((x) => `${x.family}:${x.slot}`).sort()
       const empty = C.consentSubmissionFor(C.EMPTY_CONSENT_VALUE, { door: "lead_magnet", brandName: "Elm Realty" })
@@ -225,9 +228,11 @@ group("148B", "one consent component, suppression sync, one intake door", [
       const noPhone = C.consentGrantsFor(ticked, w, { email: true, phone: false })
       return {
         positive: w.brandName === "Elm Realty" && w.version === C.CONSENT_COMPONENT_VERSION
-          && JSON.stringify(given) === JSON.stringify(["email:service_delivery", "phone:marketing_sms", "phone:service_delivery"])
+          && JSON.stringify(given) === JSON.stringify(box ? ["email:service_delivery", "phone:marketing_sms", "phone:marketing_voice", "phone:service_delivery"] : ["email:service_delivery", "phone:marketing_sms", "phone:service_delivery"])
           && ticked.marketing.direct_mail === false, // direct mail was not OFFERED (default email/sms/voice) — a box not offered cannot be ticked
-        negative: none.every((x) => x.given === false) && !noPhone.some((x) => x.family === "phone"),
+        negative: none.every((x) => x.given === false) && !noPhone.some((x) => x.family === "phone")
+          // half a Box B (texts without calls) grants neither phone marketing row
+          && (!box || !C.consentGrantsFor(C.consentSubmissionFor({ serviceDelivery: true, marketing: { email: false, sms: true, voice: false, direct_mail: false } }, { door: "lead_magnet", brandName: "Elm Realty" }), w, { email: true, phone: true }).some((x) => x.given && (x.slot === "marketing_sms" || x.slot === "marketing_voice"))),
         detail: JSON.stringify({ given, offered: ticked.offered }),
       }
     },

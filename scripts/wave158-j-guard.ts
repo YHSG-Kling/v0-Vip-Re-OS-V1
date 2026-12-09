@@ -58,7 +58,7 @@ const iso = (offsetDays: number) => new Date(NOW + offsetDays * DAY).toISOString
 
 const id = () => randomUUID()
 const B1 = id(), B2 = id()
-const C1 = id(), C2 = id(), C3 = id(), C4 = id(), CX = id()
+const C1 = id(), C2 = id(), C3 = id(), C4 = id(), C5 = id(), CX = id()
 const BRAND = "Harbor Realty"
 const PHONE = "+13055550123"
 
@@ -118,7 +118,7 @@ function contact(cid: string, brokerageId: string, extra: Row = {}): Row {
 function seed(): MemClient {
   return memSupabase({
     brokerages: [{ id: B1, name: BRAND }, { id: B2, name: "Other Realty" }],
-    contacts: [contact(C1, B1), contact(C2, B1), contact(C3, B1, { opt_out_channels: ["all"] }), contact(C4, B1), contact(CX, B2)],
+    contacts: [contact(C1, B1), contact(C2, B1), contact(C3, B1, { opt_out_channels: ["all"] }), contact(C4, B1), contact(C5, B1), contact(CX, B2)],
     contact_consent_events: [],
     privacy_acceptances: [],
     outbound_message_compliance_log: [],
@@ -216,7 +216,9 @@ async function main() {
   for (const [i, door] of doors.entries()) {
     const cid = [C1, C2, C4][i]
     const wording = cc.consentComponentWording({ door, brandName: BRAND })
-    const sub = cc.consentSubmissionFor({ serviceDelivery: true, marketing: { email: true, sms: true, voice: door !== "home_value", direct_mail: false } }, { door, brandName: BRAND })
+    // wave 159 (lane Y9, c15:2026-12-09): Box B is ONE box — texts and calls tick together, so a ticked phone box is never texts-only.
+    // Whether that structure applies is read off the wording (boxA), not pinned to a version string.
+    const sub = cc.consentSubmissionFor({ serviceDelivery: true, marketing: { email: true, sms: true, voice: door !== "home_value" || wording.boxA !== null, direct_mail: false } }, { door, brandName: BRAND })
     const grants = cc.consentGrantsFor(sub, wording, { email: true, phone: true })
     for (const g of grants.filter((x: any) => x.given)) {
       await quiet(() => rcc.persistContactConsent({ brokerageId: B1, contactId: cid, consentText: g.text, consentSource: door, consented: true, channel: g.family, stampPartyColumns: false, client: mem,
@@ -324,8 +326,22 @@ async function main() {
   const dispatch = code("lib/providers/dispatch.ts")
   check("T44 POSITIVE the campaign-email door asks the decision before it sends", /readPromotionalContactDecision\([^)]*channel:\s*["']email["']/s.test(dispatch) && /consent_purpose_gate/.test(dispatch))
   // AI voice: C4 consented to sms marketing + service (no voice marketing box) → governing voice row is the service box, which names no artificial voice
-  const aiNo = await drive(() => gate.enforceTCPACompliance({ channel: "call", phone: PHONE, contactId: C4, brokerageId: B1, artificialVoice: true }))
-  const humanCall = await drive(() => gate.enforceTCPACompliance({ channel: "call", phone: PHONE, contactId: C4, brokerageId: B1 }))
+  // wave 159 (lane Y9, c15:2026-12-09): Box B is ONE box for marketing texts AND calls and it NAMES the AI-generated voice, so a person
+  // who ticked it (C4 above) HAS consented to one — correctly. The "voice consent that does not name an artificial voice" person under
+  // the two-box structure is one who ticked Box A only (a service record, which never covers an artificial voice), so C5 is that person.
+  const twoBoxVoice = cc.consentComponentWording({ door: "qr_landing", brandName: BRAND }).boxA !== null
+  let voiceContact = C4
+  if (twoBoxVoice) {
+    voiceContact = C5
+    const wA = cc.consentComponentWording({ door: "qr_landing", brandName: BRAND })
+    const subA = cc.consentSubmissionFor({ ...cc.EMPTY_CONSENT_VALUE, serviceUpdates: true }, { door: "qr_landing", brandName: BRAND })
+    for (const g of cc.consentGrantsFor(subA, wA, { email: true, phone: true }).filter((x: any) => x.given)) {
+      await quiet(() => rcc.persistContactConsent({ brokerageId: B1, contactId: C5, consentText: g.text, consentSource: "qr_landing", consented: true, channel: g.family, stampPartyColumns: false, client: mem,
+        scope: { textVersion: g.textVersion, purposes: g.purposes, channels: g.channels, idempotencyKey: `c5:${g.family}:${g.slot}` } }))
+    }
+  }
+  const aiNo = await drive(() => gate.enforceTCPACompliance({ channel: "call", phone: PHONE, contactId: voiceContact, brokerageId: B1, artificialVoice: true }))
+  const humanCall = await drive(() => gate.enforceTCPACompliance({ channel: "call", phone: PHONE, contactId: voiceContact, brokerageId: B1 }))
   check("T44 NEGATIVE an AI / cloned-voice call is refused when the person's voice consent does not name an artificial voice", (aiNo.r as any)?.allowed === false && (aiNo.r as any)?.blockReason === "no_consent", aiNo)
   check("T44 POSITIVE CONTROL the same person may be called by a person (the refusal is about the artificial voice, not the call)", notConsentBlocked(humanCall.r), humanCall)
   check("T44 POSITIVE the AI outbound call stack declares its calls artificial-voice at the gate", /artificialVoice:\s*true/.test(code("lib/voice/outbound-call-gates.ts")))

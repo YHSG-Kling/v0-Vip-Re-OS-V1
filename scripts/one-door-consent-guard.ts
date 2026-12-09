@@ -350,7 +350,10 @@ async function sectionD() {
 
   // ── C8 + C15 on the injected client ──
   const csvc = seed(); G.__148B.svc = csvc
-  const sub = C.consentSubmissionFor({ serviceDelivery: true, marketing: { email: true, sms: true, voice: false, direct_mail: false } }, { door: "qr_landing", brandName: "Alpha Realty" })
+  // wave 159 (lane Y9, c15:2026-12-09): Box B is ONE box for marketing texts AND calls, so a ticked phone box is both channels
+  // (a half box grants neither — asserted elsewhere in this guard). Whether the two-box structure applies is DERIVED from the wording.
+  const twoBox = C.consentComponentWording({ door: "qr_landing", brandName: "Alpha Realty" }).boxA !== null
+  const sub = C.consentSubmissionFor({ serviceDelivery: true, marketing: { email: true, sms: true, voice: twoBox, direct_mail: false } }, { door: "qr_landing", brandName: "Alpha Realty" })
   const g = cap.consentGrantsFromComponent(sub, { door: "qr_landing", brandName: "Alpha Realty", provided: { email: true, phone: true } })
   const params = {
     brokerageId: A, ownerAgentId: AGENT_A, creatorUserId: "u-a1", source: "qr_scan", first_name: "Pat", last_name: "Lee", email: "pat@example.test", phone: "+15125550142",
@@ -362,8 +365,8 @@ async function sectionD() {
   // Wave 159 (159E1, G159-14): the phone service record covers what the service line names — texts and calls under the
   // c15:2026-11-01 box, a call back only under the c15:2026-12-07 notice (a phone number is never permission to text). Derived.
   const svcPhone = C.consentComponentWording({ door: "qr_landing", brandName: "Alpha Realty" }).serviceIsNotice ? "voice" : "sms+voice"
-  check("one consent row PER TICKED BOX (service email + service phone + marketing email + marketing sms), none for the unticked voice box",
-    c1.ok && ev.length === 4 && JSON.stringify(types) === JSON.stringify(["email:email:marketing", "email:email:service_delivery", `tcpa:${svcPhone}:service_delivery`, "tcpa:sms:marketing_sms"].sort()), JSON.stringify({ ok: c1.ok, r: c1.reason, types }))
+  check("one consent row PER TICKED BOX (service email + service phone + marketing email + marketing sms; under c15:2026-12-09 Box B also writes its voice row), none for an unticked box",
+    c1.ok && ev.length === (twoBox ? 5 : 4) && JSON.stringify(types) === JSON.stringify(["email:email:marketing", "email:email:service_delivery", `tcpa:${svcPhone}:service_delivery`, "tcpa:sms:marketing_sms", ...(twoBox ? ["tcpa:voice:marketing_voice"] : [])].sort()), JSON.stringify({ ok: c1.ok, r: c1.reason, types }))
   check("each row stores the server-rendered words, the C15 version, the creator, and the marketing purposes only on marketing boxes",
     ev.every((e) => String(e.consent_text).includes("Alpha Realty") && String(e.consent_text_version).startsWith("c15:") && e.evidence?.creator_user_id === "u-a1")
     && ev.filter((e) => e.evidence?.consent_box === "service_delivery").every((e) => !(e.purposes ?? []).includes("market_updates"))
