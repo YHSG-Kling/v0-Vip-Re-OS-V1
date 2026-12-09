@@ -227,7 +227,7 @@ function GrantsBlock({ domain, panel, canManage, pending, onChange, startTransit
             <li key={g.id} className="flex flex-wrap items-center gap-2 text-xs">
               <span className="font-medium">{g.granteeName}</span>
               <span className="text-muted-foreground">{g.granteeKind === "team" ? "Team" : "Agent"} · {g.scopeLabels.join(", ")} · until {formatDate(g.expiresAt)}</span>
-              {canManage && <Button size="sm" variant="ghost" className="h-6 px-2" onClick={() => revoke(g.id)} disabled={pending}>Withdraw</Button>}
+              {canManage && <Button size="sm" variant="ghost" className="h-9 px-3" onClick={() => revoke(g.id)} disabled={pending}>Withdraw</Button>}
             </li>
           ))}
         </ul>

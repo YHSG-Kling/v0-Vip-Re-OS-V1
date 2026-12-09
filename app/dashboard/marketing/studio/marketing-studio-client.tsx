@@ -5145,7 +5145,7 @@ function StandingAutomationPanel({ segments }: { segments: Array<{ segmentId: st
               <span className="text-muted-foreground">up to {p.maxRecipients} recipients · {p.effectiveFrom.slice(0, 10)} to {p.expiresAt.slice(0, 10)} · {p.templateIds.length} template(s)</span>
               <span className="rounded bg-muted px-1.5 py-0.5">{p.revokedAt ? "revoked" : "active"}</span>
               {!p.revokedAt ? (
-                <Button size="sm" variant="outline" className="h-7" disabled={pending || revokeWhy.trim().length < 4} title="Write the reason below first" onClick={() => revoke(p.id)}>Revoke</Button>
+                <Button size="sm" variant="outline" className="h-9" disabled={pending || revokeWhy.trim().length < 4} title="Write the reason below first" onClick={() => revoke(p.id)}>Revoke</Button>
               ) : null}
             </li>
           ))}

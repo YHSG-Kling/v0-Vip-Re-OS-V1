@@ -1629,14 +1629,17 @@ function testBatchDataTypes() {
 // zero records, never a global sweep.
 function testWave65Lanes() {
   console.log("\n[Wave 65 · Reddit relocation lane]")
-  const relocPost = normalizeRedditRelocationPost(
-    { id: "r1", title: "Moving to Austin next month, need advice", author: "reloc_jane", url: "https://reddit.com/r/moving/r1" },
-    { city: "Austin", state: "TX" },
-  )
+  const relocInput = { id: "r1", title: "Moving to Austin next month, need advice", author: "reloc_jane", url: "https://reddit.com/r/moving/r1" }
+  const relocPost = normalizeRedditRelocationPost(relocInput, { city: "Austin", state: "TX" })
   check("reddit_relocation → source tagged", relocPost.source === "reddit_relocation")
   check("reddit_relocation → buyer intent (relocation is inbound-buyer)", relocPost.intentType === "buyer")
   check("reddit_relocation → intent signals include relocating", relocPost.intentSignals.includes("relocating"))
-  check("reddit_relocation → identity anchored on username", relocPost.username === "reloc_jane")
+  // Wave 159 round Y (DG-06, lane Y10): a Reddit handle never resolves to a person — the record keeps no username and its raw
+  // payload no author. This check pinned the retired Wave 65 behaviour (identity anchored on the username); it now asserts the
+  // rule, with the input's handle as the positive control (the fixture DID carry one, so its absence is the normalizer's doing).
+  check("reddit_relocation → NO handle kept (DG-06): no username, no author in the raw payload, though the post carried one",
+    (relocPost as { username?: unknown }).username === undefined && !JSON.stringify(relocPost.rawPayload ?? {}).includes("reloc_jane")
+      && relocInput.author === "reloc_jane" && JSON.stringify(relocInput).includes("reloc_jane"))
   check("reddit_relocation semantics registered + distinct from reddit_intent", getSourceSemantics("reddit_relocation").motivationType === "relocation_buyer")
   check("reddit_relocation is its OWN vendor-routed source (not folded into reddit_intent)", resolveSourceKey("reddit_relocation") === "reddit_relocation" && resolveSourceKey("reddit_relocation") !== resolveSourceKey("reddit"))
 
