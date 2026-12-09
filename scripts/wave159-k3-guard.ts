@@ -303,7 +303,9 @@ async function main() {
       renderRow(R4, B1, "succeeded", "seller2"),
       renderRow(R5, B1, "succeeded", "gone"),
     ],
-    calendar_events: [{ id: E1, brokerage_id: B1, status: "confirmed" }],
+    // WAVE 159 (Y1A, G159-N01): a box ships only for a SELLER listing appointment on file (box-kit-order boxKitSubjectOf) — the
+    // booking the seven pieces belong to is a listing appointment, so the fixture says so.
+    calendar_events: [{ id: E1, brokerage_id: B1, status: "confirmed", event_type: "listing_appointment" }],
     contacts: [
       { id: C1, brokerage_id: B1, email: "seller.one@example.test", contact_type: "seller", contact_persona: "divorce", deleted_at: null },
       { id: C2, brokerage_id: B1, email: "seller.two@example.test", contact_type: "seller", contact_persona: null, deleted_at: null },

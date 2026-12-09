@@ -805,6 +805,26 @@ function toldUsSlide(f: MeetingKitFacts, brand: ClientPdfBrand): DeckSlide {
   const c = kitContext(f, brand)
   return { layout: "content", title: "What you told us", bullets: whatYouToldUsLines(c.facts, c.agent, c.appt).map((l) => l.text) }
 }
+/** WAVE 159 (Y1A): the booklet's marked discussion item — what an empty chapter says instead of being dropped. */
+export const KIT_DISCUSSION_MARK = "To discuss at our meeting:"
+const KIT_DISCUSSION_ITEM: Record<string, string> = {
+  "Your home's story": "the updates you have made and when. Nothing is printed here until you tell us or a record shows it.",
+  "Your prep plan, from your answers": "what to repair, stage or leave before photos — recommended from what you tell us.",
+  "Your market in numbers": "recent sales near you and how quickly homes are selling. No verified market report is on file yet, so none is printed.",
+  "How buyers will find your home": "where your home will be shown and marketed, from the channels this office actually runs.",
+}
+/**
+ * WAVE 159 (Y1A, owner §1C): "Your home's story" in the DECK — every update with WHO said it and WHEN (homeStoryLines), so a late
+ * seller answer is a new, cited deck version. Only a seller answer or a record reaches it; a claim with neither is never printed.
+ */
+function homeStorySlide(f: MeetingKitFacts, brand: ClientPdfBrand): DeckSlide {
+  const lines = homeStoryLines(kitContext(f, brand).facts).map((l) => l.text)
+  return { layout: "content", title: "Your home's story", bullets: lines.length ? lines : [`${KIT_DISCUSSION_MARK} the updates you have made and when. Nothing is printed here until you tell us or a record shows it.`] }
+}
+/** The update facts on file (a seller answer or a record) — what a deck's stored description may claim about the home. */
+function supportedHomeClaims(f: MeetingKitFacts, brand: ClientPdfBrand): string[] {
+  return kitContext(f, brand).facts.filter((x) => x.id.startsWith("upgrade:") && x.id !== "upgrade:none").map((x) => x.value)
+}
 const UPGRADE_LIKE = /condition|upgrade|renovat|remodel|kitchen|bath(room)? update|finish|quality/i
 /**
  * WAVE 158 (158H-3, owner: "licence is license"): US spelling in what the kit PRINTS from a stored narrative ("a range centred near
@@ -1135,11 +1155,15 @@ export function bookletInput(f: MeetingKitFacts, brand: ClientPdfBrand, src: Sel
   const verdict = evaluatePersonalisation(all, c.facts, { priorDigests: opts.priorDigests })
   const keep = new Set(verdict.kept)
   const evidence = verdict.met ? [] : kitEvidenceRequests(f, c.facts)
+  // WAVE 159 (Y1A, owner addendum 2026-12-09 §1C — "intake is a bonus"): NOTHING WAITS ON ANSWERS AND NOTHING IS SHORTENED. Every
+  // chapter prints; a chapter with no fact on file says what will be covered and is MARKED as a discussion item (never filler, never
+  // an invented fact). It was: an empty chapter was dropped and a "Still to come — this booklet is shorter than it will be" page
+  // was added, so a seller who had not answered got a thinner booklet. The ask still goes to the agent as a non-blocking prep task
+  // (syncEvidenceTask, the existing task writer).
   const chapters: BookArtifactInput["chapters"] = sections
-    .map((x) => ({ heading: x.heading, body: x.lines.filter((l) => keep.has(l)).map((l) => l.text).join("\n\n") }))
-    .filter((x) => x.body.trim())
+    .map((x) => ({ heading: x.heading, body: x.lines.filter((l) => keep.has(l)).map((l) => l.text).join("\n\n") || `${KIT_DISCUSSION_MARK} ${KIT_DISCUSSION_ITEM[x.heading] ?? "what this part of the plan covers for your home."}` }))
   if (chapters.length && opts.photos?.length) chapters[0] = { ...chapters[0], images: opts.photos }
-  if (!verdict.met) chapters.push({ heading: "Still to come", body: `This booklet is shorter than it will be: ${agent} is still waiting for ${joinAnd(evidence.length ? evidence : verdict.missing)}. Nothing has been filled in to make up for it.` })
+  if (!verdict.met) chapters.push({ heading: "Questions for our meeting", body: `${KIT_DISCUSSION_MARK} ${joinAnd(evidence.length ? evidence : verdict.missing)}. ${agent} will go through these with you; nothing has been filled in to make up for them.` })
   let pricing = false
   if (opts.includeApprovedPricing) {
     if (!opts.approvedDeck) return { ok: false, reason: "The pricing pages can be included only from an APPROVED presentation — approve the presentation first, or print the booklet without them." }
@@ -1432,10 +1456,19 @@ export async function assembleMeetingKit(input: AssembleInput, deps: MeetingKitD
       const ctxDeck = kitContext(f, brand)
       const domFact = factById(ctxDeck.facts, "cma:dom")
       const domDays = domFact ? Number.parseInt(domFact.value, 10) : NaN
-      const r = await produceListingPresentationDeck({ brokerageId: input.brokerageId, presentationId: presId, actorUserId: input.actorUserId, actorUserType: input.actorUserType, pageSize: "slide_16x9", asManager: manager, channels: f.channels,
-        kit: { afterCover: [toldUsSlide(f, brand)], recordedDaysOnMarket: Number.isFinite(domDays) ? { days: domDays, source: domFact!.sourceLabel } : null },
-        comps: closed.map((c) => ({ address: c.address, soldDate: shortDateLabel(c.saleDate) ?? c.saleDate!, soldPrice: c.salePrice!, beds: c.beds, baths: c.baths, sqft: c.sqft, source: providerName(c.source) })) },
+      // WAVE 159 (Y1A, owner §1B/§1C/§1E): the FULL deck — "Your home's story" (every update cited: who said it, when) beside "What
+      // you told us", the price-free local market, and the stored description's claims screened against the update facts on file.
+      const deckCall = { brokerageId: input.brokerageId, presentationId: presId, actorUserId: input.actorUserId, actorUserType: input.actorUserType, pageSize: "slide_16x9" as const, asManager: manager, channels: f.channels,
+        kit: { afterCover: [toldUsSlide(f, brand), homeStorySlide(f, brand)], recordedDaysOnMarket: Number.isFinite(domDays) ? { days: domDays, source: domFact!.sourceLabel } : null, localMarket: sellerSafeMarketFacts(f.cma.comps, f.cma.report).lines, supportedClaims: supportedHomeClaims(f, brand) },
+        comps: closed.map((c) => ({ address: c.address, soldDate: shortDateLabel(c.saleDate) ?? c.saleDate!, soldPrice: c.salePrice!, beds: c.beds, baths: c.baths, sqft: c.sqft, source: providerName(c.source) })) }
+      const r = await produceListingPresentationDeck(deckCall,
         { client: svc, now: deps.now, authorize, brandResolver: async () => brand, font, host: deps.host, render: async (i, o) => { const x = await renderPresentationPdf(i, o); renders.set("presentation_deck", x); return x } })
+      // THE SELLER COPY (owner §1E): the same full deck on its own version line, with no seller figure — what a QR page, clip, email
+      // chapter or the box narrates from (getApprovedDeck). It is approved separately, by a person, through the same approval door.
+      if (r.ok) {
+        const s = await produceListingPresentationDeck({ ...deckCall, audience: "seller_distribution" }, { client: svc, now: deps.now, authorize, brandResolver: async () => brand, font, host: deps.host })
+        if (!s.ok) (r.omitted ??= []).push(`the seller copy of the deck was not produced: ${s.error}`)
+      }
       outcomes.push(r.ok ? { piece: "presentation_deck", ok: true, state: r.state, documentId: r.documentId, reused: r.reused, reason: null, missing: r.omitted ?? [], printReady: r.record.print_ready, pageCount: r.record.page_count } : { piece: "presentation_deck", ok: false, state: /no stored slide deck/i.test(r.error) ? "missing" : r.state, documentId: null, reused: false, reason: r.error, missing: [], printReady: null, pageCount: null })
     }
     if (wanted.has("cma_report")) await produceDoc("cma_report", cmaReportInput(f, brand), deck)
@@ -1447,10 +1480,16 @@ export async function assembleMeetingKit(input: AssembleInput, deps: MeetingKitD
       let qr: { scanUrl: string; caption: string } | null = null
       let qrRec: ArtifactRecord["qr"] = null
       const qrNote: string[] = []
-      if (f.channels.publicSlug) {
+      // WAVE 159 (Y1A, owner addendum 2026-12-09 §1A): the printed seller piece's tracked QR (the ONE minter, resolveArtifactQrSlot via
+      // defaultQr) points to the SAME access-controlled digital pre-listing plan every box piece points to (presell-policy
+      // sellerDigitalPacketUrl — the one address). It pointed to the agent's public page. Opening the plan is not identity and not
+      // consent: an anonymous scan sees the price-free plan (decideSellerPlanPricing).
+      {
         const origin = (deps.origin ?? process.env.NEXT_PUBLIC_APP_URL ?? "").replace(/\/+$/, "")
-        const q = origin ? await (deps.qrResolver ?? defaultQr)(svc, { brokerageId: input.brokerageId, presentationId: presId, destinationUrl: `${origin}/p/${f.channels.publicSlug}`, creatorUserId: f.principalUserId, contactId: f.presentation.contact_id ?? null }) : { ok: false as const, reason: "no site origin is configured" }
-        if (q.ok) { qr = { scanUrl: q.scanUrl, caption: `Scan to open ${brand.agentName ?? "your agent"}'s page — this code is registered to your meeting${f.appointment.at ? ` on ${dateLabel(f.appointment.at, f.appointment.zone)}` : ""}.` }; qrRec = { qr_code_id: q.qrCodeId, slug: q.slug, scan_url: q.scanUrl, target_url: q.targetUrl } }
+        const { sellerDigitalPacketUrl } = await import("@/lib/listing-presentation/presell-policy")
+        const packet = sellerDigitalPacketUrl(origin, presId)
+        const q = packet ? await (deps.qrResolver ?? defaultQr)(svc, { brokerageId: input.brokerageId, presentationId: presId, destinationUrl: packet, creatorUserId: f.principalUserId, contactId: f.presentation.contact_id ?? null }) : { ok: false as const, reason: "no site origin is configured" }
+        if (q.ok) { qr = { scanUrl: q.scanUrl, caption: `Scan to open your home's plan online — this code is registered to your meeting${f.appointment.at ? ` on ${dateLabel(f.appointment.at, f.appointment.zone)}` : ""}.` }; qrRec = { qr_code_id: q.qrCodeId, slug: q.slug, scan_url: q.scanUrl, target_url: q.targetUrl } }
         else qrNote.push(`QR not printed: ${q.reason}`)
       }
       const approvedDeck = await (async () => {

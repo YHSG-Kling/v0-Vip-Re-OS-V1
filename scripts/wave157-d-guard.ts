@@ -513,7 +513,9 @@ async function sectionB() {
   if (!bytes || !rec) return
   const pages = await pageTexts(bytes)
   const sizes = await pageSizes(bytes)
-  const titles = ["Pricing Your Home", "Estimated Value Range", "Net to You at 3 Price Points", "Marketing Plan", "Required Forms", "Timeline", "Your agent", "Disclosures"]
+  // WAVE 159 (Y1A, owner addendum 2026-12-09 §1B — the FULL deck): every stored slide still prints, in order; the chapters the stored
+  // deck lacks (the local market, comparable sales) are added in their place as MARKED discussion items, never invented.
+  const titles = ["Pricing Your Home", "Estimated Value Range", "Your local market", "Comparable sales", "Net to You at 3 Price Points", "Marketing Plan", "Required Forms", "Timeline", "Your agent", "Disclosures"]
   const isDeck = (pg: string[], sz: Array<{ w: number; h: number }>, want: string[]) => sz.length >= want.length && sz.every((s) => s.w > s.h) && want.every((t, i) => (pg[i] ?? "").split("\n")[0].includes(t.slice(0, 20)))
   check(`SLIDES · ${sizes.length} landscape 16:9 pages, one per stored slide in order (the two stored title slides are ONE cover), then the agent and disclosures slides; the record's page count matches`, isDeck(pages, sizes, titles) && sizes.every((s) => s.w === 960 && s.h === 540) && rec.page_count === sizes.length && rec.toc.length === titles.length, { first: pages.map((p) => p.split("\n")[0]), sizes: sizes[0] })
   const cp = await load("lib/documents/client-pdf.ts")
@@ -526,7 +528,7 @@ async function sectionB() {
   check(`TRUE NUMBERS · the exact CMA range and all 12 net-sheet figures print, and EVERY dollar figure in the PDF (${printed.length}) is one of the record's`, [...allowed].every((f) => all.includes(f)) && printed.every((f) => allowed.has(f)), { missing: [...allowed].filter((f) => !all.includes(f)), extra: printed.filter((f) => !allowed.has(f)) })
   check("EXACT KNOWN DATES + AUDIENCE + SPEAKER · 'Prepared November 12, 2026' (the row's built_at) on every slide, the appointment date and 'Prepared for Jane Seller' on the cover, the agent's name/licence/phone on the contact slide",
     pages.every((p) => p.includes("Prepared November 12, 2026")) && pages[0].includes("Appointment November 14, 2026") && pages[0].includes("Prepared for Jane Seller") && /Dana Reyes[\s\S]*License #SL0012345 \(FL\)[\s\S]*555-0100/.test(pages[titles.indexOf("Your agent")]), pages[0])
-  check("CHARTS · the value-range slide draws its range chart labels (low / Target mid / high) and the net-sheet slide its proceeds bars, from the same figures", /Target \$432,500/.test(pages[1]) && pages[2].includes("Estimated net proceeds by scenario"))
+  check("CHARTS · the value-range slide draws its range chart labels (low / Target mid / high) and the net-sheet slide its proceeds bars, from the same figures", /Target \$432,500/.test(pages[1]) && (pages[titles.indexOf("Net to You at 3 Price Points")] ?? "").includes("Estimated net proceeds by scenario"))
   check("UNLICENSED PHOTO · the stored Street View cover is NOT printed (no image in the file) and its omission is recorded in the artifact's rights", rec.rights.refused.some((r: string) => /cover photo/.test(r)) && !/\/Subtype\s*\/Image/.test(Buffer.from(bytes).toString("latin1")), rec.rights)
   const fonts = await fontEmbedding(bytes)
   check("FONTS · every font in the deck is embedded", fonts.fonts > 0 && fonts.embedded === fonts.fonts, fonts)
