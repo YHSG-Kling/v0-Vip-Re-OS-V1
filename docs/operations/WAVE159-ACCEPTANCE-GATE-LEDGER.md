@@ -19,21 +19,21 @@ Rows: 193 = 75 original cases + 60 owner canaries + 23 gates + 5 release states 
 | PASS—CODE | 132 |
 | PASS—RENDERED | 0 |
 | PASS—LIVE READ | 0 |
-| PARTIAL | 15 |
-| OWNER-HELD | 31 |
+| PARTIAL | 16 |
+| OWNER-HELD | 32 |
 | NOT RUN | 4 |
 | NOT PROVEN | 2 |
-| FAIL | 7 |
+| FAIL | 5 |
 | PENDING | 2 |
 
 | Proof kind (a row counts once under each kind it names) | Rows |
 |---|---|
-| driven-door | 160 |
+| driven-door | 161 |
 | rendered | 16 |
 | live-read | 1 |
 | source-scan | 10 |
 | simulated-provider | 52 |
-| (none — no proof claimed) | 8 |
+| (none — no proof claimed) | 7 |
 
 ## Blind spots (published beside the numbers)
 
@@ -251,7 +251,7 @@ Rows: 193 = 75 original cases + 60 owner canaries + 23 gates + 5 release states 
 - **Lane:** J.
 - **Named evidence:** `test:wave159-j` POS `NC5 · two workers place the SAME outbound call at once` · NEG `NC3 · role revocation of the APPROVER`<br>`test:os-coverage-ledger` POS `G14 LIVE (the rows that showed them)` · NEG `G14 K LIVE NEGATIVE`<br>`test:manager-ownership-matrix` POS `ADVERSE · replay: the reconciled letter is never processed again` · NEG `ADVERSE · model bypass: a FIRST call carrying the model's own`
 - **Exercised:** driven-door, simulated-provider. Providers are SIMULATED and counted; no paid call and no outbound message.
-- **Note:** All three guards are GREEN on the integrated tree (2026-12-08): test:os-coverage-ledger 173/0 with the rendered docs/architecture/OS-ARBITRATION-COVERAGE.md and os-arbitration-gap-groups.json regenerated and equal to the code, no registered executable path with an UNFROZEN gap (112 gapped rows, 59 frozen); test:manager-ownership-matrix 123/0, both ADVERSE checks (a model-supplied confirm:true on a FIRST call changes nothing; another session cannot release this session's hold) passing. PARTIAL, not PASS: the ledger's own count is 3,137 rows, 3,015 working, 59 MISSING (each frozen and named in the rendered ledger, none unfrozen) and 63 OWNER-HELD, so OS-wide autonomy coverage is not complete.
+- **Note:** All three guards are GREEN on the merged round-Y tree (2026-12-09): test:os-coverage-ledger 183/0 with docs/architecture/OS-ARBITRATION-COVERAGE.md and os-arbitration-gap-groups.json regenerated and equal to the code, no registered executable path with an UNFROZEN gap; test:manager-ownership-matrix 123/0, both ADVERSE checks passing; test:wave159-y11 24/0 (observation-only failures must be attended; recovery bound only to a VERIFIED cron_manager survivor). PARTIAL, not PASS: 3,170 rows, 3,049 working, 59 MISSING (each frozen and named, none unfrozen), 62 OWNER-HELD, and 203 autonomous rows with no retry path (OI-Y11-2), so OS-wide autonomy coverage is not complete.
 
 ### G159-21 — PASS—CODE
 
@@ -546,13 +546,15 @@ Rows: 193 = 75 original cases + 60 owner canaries + 23 gates + 5 release states 
 - **OWNER-HELD — exact owner action:** Owner applies m1403 (one active row per phone number; a team line names its team and an agent line names its agent) and m1402 (the proof needs a person, evidence and a lapse date).
 - **Safe blocked behaviour meanwhile:** The code refuses each listed case; the one-active-row-per-number rule is enforced in the database only once m1403 is applied.
 
-### G159-N27 — FAIL
+### G159-N27 — OWNER-HELD
 
 - **Pass condition (short):** Full provenance, trigger, writer, receipt, reader, retry and owner for all new capabilities.
 - **Lane:** Y11.
-- **Named evidence:** —
-- **Exercised:** nothing — no proof is claimed.
-- **Note:** test:os-coverage-ledger is RED on the integrated round-Y tree (66f2342bd, 2026-12-09: 3,170 rows, 65 missing against 59 before round Y; 170 passed, 3 failed — round-Y rows with UNFROZEN gaps, and the two rendered coverage docs drifted). Lane Y11 is closing them in code; the integrator rewrites this row from test:wave159-y11 after it merges.
+- **Named evidence:** `test:wave159-y11` POS `POSITIVE: a fully wired fixture capability is working, every link named`, `POSITIVE CONTROL: the same function that also notifies a brokerage admin IS attended` · NEG `NEGATIVE: an UNASSIGNED workflow is detected and not counted working`, `NEGATIVE: a DEAD-END follow-up is detected and not counted working`<br>`test:os-coverage-ledger` POS `H2 POSITIVE: classify` · NEG `H1 NEGATIVE CONTROL`
+- **Exercised:** driven-door.
+- **Note:** test:wave159-y11 24/0 on the merged tree and red at the pre-Y11 base (WAVE159_Y11_FAIL); test:os-coverage-ledger 183/0 (from 170/3): 3,170 rows, 3,049 working, 0 partial, 59 missing (every one frozen and named, none added), 62 owner-held. Disclosed narrowing: a DECISION event (rejected, cancelled, gated, dropped) is a fact, not an obligation.
+- **OWNER-HELD — exact owner action:** Owner decides OI-Y11-1 (which registered key owns the platform's data licensing — platform_sentinel or data_steward; the Reddit agreement's doors are the one round-Y row whose owner column waits) and OI-Y11-2 (build a cron_manager replay for kernel-event fan-out failures, or accept log-only for the 203 rows with no retry path).
+- **Safe blocked behaviour meanwhile:** Every round-Y gap the ledger found is closed in code (the ten round-Y rows; three failure events now notify brokerage admins). What waits is the owner column of one staff door and a platform-wide retry path for kernel-event fan-out failures — both published in the ledger, neither hidden.
 
 ### G159-N28 — OWNER-HELD
 
@@ -786,4 +788,4 @@ Authority: the `Code waiting on this packet:` tables of `docs/operations/WAVE159
 | OC-C57 | An anonymous QR visitor remains anonymous | E1 | PASS—CODE | driven-door | `test:wave159-e1` POS `T47 POSITIVE CONTROL` · NEG `T47 NEGATIVE` |  |
 | OC-C58 | The authorized owner has tenant-wide Command Center oversight; an office broker is restricted | A0 | PASS—CODE | driven-door | `test:wave159-a0` POS `CANARY 58 POSITIVE` · NEG `CANARY 58 DENIED` |  |
 | OC-C59 | The AI ISA switch OFF really stops new ISA outbound | A4 | PASS—CODE | driven-door | `test:wave159-a0b` POS `A0B-26a POS (canary 19)` · NEG `A0B-26c NEG (canary 19)`<br>`test:wave159-a4` POS `AI-1 POSITIVE` · NEG `setting TEAM 2's assistant is refused` |  |
-| OC-C60 | Every completed action has an owner, an arbiter, a sink, a readback, a retry and an audit row | J | FAIL | driven-door, simulated-provider | `test:wave159-j` POS `C60 · the guard produced completed actions to judge` · NEG `C60 POSITIVE CONTROL`<br>`test:os-coverage-ledger` POS `G14 LIVE (the rows that showed them)` · NEG `G14 K LIVE NEGATIVE` | test:os-coverage-ledger is RED on this tree (171 passed, 2 failed): the rendered docs/architecture/OS-ARBITRATION-COVERAGE.md and os-arbitration-gap-groups.json no longer match the code. A red guard is FAIL, not PARTIAL. |
+| OC-C60 | Every completed action has an owner, an arbiter, a sink, a readback, a retry and an audit row | J | PARTIAL | driven-door, simulated-provider | `test:wave159-j` POS `C60 · the guard produced completed actions to judge` · NEG `C60 POSITIVE CONTROL`<br>`test:os-coverage-ledger` POS `G14 LIVE (the rows that showed them)` · NEG `G14 K LIVE NEGATIVE` | Both guards are GREEN on the merged round-Y tree (2026-12-09): test:os-coverage-ledger 183/0 with the rendered coverage docs equal to the code. PARTIAL, not PASS: of 3,170 rows, 3,049 are working, 59 are MISSING (each frozen and named in docs/architecture/OS-ARBITRATION-COVERAGE.md, none unfrozen) and 62 are OWNER-HELD; and 203 autonomous rows (198 kernel-event fan-outs, 3 orchestrator events, 2 webhooks) have no retry path (owner item OI-Y11-2). |

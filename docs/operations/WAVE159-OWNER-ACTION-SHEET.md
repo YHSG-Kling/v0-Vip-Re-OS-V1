@@ -645,11 +645,11 @@ decision or action; the step says how, with its read-back. Engineering rows (EN-
 | 4 | OI-06 |
 | 5 | OI-09 |
 | 6 — packets, one status line each | OI-SEC-1, OI-SEC-2, OI-SEC-3, OI-SEC-4, OI-SEC-5, OI-SEC-6, OI-SEC-7, OI-SEC-8, OI-SEC-9, OI-SEC-10, OI-SEC-11, OI-SEC-12, OI-SEC-13, OI-SEC-14, OI-SEC-16, OI-SEC-17, OI-SEC-19, OI-SEC-20, OI-SEC-22, OI-SEC-25; OI-04, OI-05, OI-23, OI-24, OI-25, OI-26; OI-A0-2, OI-A1-1, OI-D-2, OI-K2-1, OI-S-1, OI-V-1; OI-L-1 (m1353 waits on counsel) |
-| 7 — hardening with no packet yet | OI-07, OI-08, OI-SEC-15, OI-SEC-18, OI-SEC-21, OI-SEC-23, OI-SEC-24, OI-A2-4, OI-F6-1, OI-Y12-1 |
+| 7 — hardening with no packet yet | OI-07, OI-08, OI-SEC-15, OI-SEC-18, OI-SEC-21, OI-SEC-23, OI-SEC-24, OI-A2-4, OI-F6-1, OI-Y12-1, OI-Y11-2 |
 | 8 | OI-13, OI-29 |
 | 9 — counsel | OI-19, OI-28, OI-30, OI-L-2, OI-E1-2, OI-X3-2 |
 | 10 — providers, contracts, caps | OI-11, OI-18, OI-20, OI-D-1, OI-F3-1, OI-F4-1, OI-F5-1, OI-T-1, OI-X3-1, OI-N-1 |
-| 11 — decisions the code holds today | OI-12, OI-14, OI-15, OI-16, OI-17, OI-21, OI-22, OI-A0-1, OI-A1-2, OI-A2-1, OI-A2-3, OI-A3-1, OI-A3-2, OI-B-1, OI-C-1, OI-E1-1, OI-E1-3, OI-F1-1, OI-F1-2, OI-F2-1, OI-F2-2, OI-F2-3, OI-F3-2, OI-F4-2, OI-F4-3, OI-F5-2, OI-F5-4, OI-G-1, OI-I-1, OI-I-3, OI-K3-1, OI-R3-1, OI-Q-1, OI-Q-2, OI-Q-3, OI-Q-4, OI-VOICE-1, OI-X2-3, OI-X2-4, OI-Y3-1, OI-Y3-2, OI-Y4-1, OI-Y5-1, OI-Y7-1, OI-Y8-1 |
+| 11 — decisions the code holds today | OI-12, OI-14, OI-15, OI-16, OI-17, OI-21, OI-22, OI-A0-1, OI-A1-2, OI-A2-1, OI-A2-3, OI-A3-1, OI-A3-2, OI-B-1, OI-C-1, OI-E1-1, OI-E1-3, OI-F1-1, OI-F1-2, OI-F2-1, OI-F2-2, OI-F2-3, OI-F3-2, OI-F4-2, OI-F4-3, OI-F5-2, OI-F5-4, OI-G-1, OI-I-1, OI-I-3, OI-K3-1, OI-R3-1, OI-Q-1, OI-Q-2, OI-Q-3, OI-Q-4, OI-VOICE-1, OI-X2-3, OI-X2-4, OI-Y3-1, OI-Y3-2, OI-Y4-1, OI-Y5-1, OI-Y7-1, OI-Y8-1, OI-Y11-1 |
 | 12 — environment, sender, build, render | OI-31, OI-A2-5, OI-E2-1, OI-I-2, OI-Y7-2 |
 | 13 | OI-32 |
 | 14 | OI-10, OI-27, OI-33 |
