@@ -1043,7 +1043,7 @@ const REFUSED = "Single sign-on could not admit this sign-in. Use password or ma
  *   · the proof is fresh — older than SSO_PROOF_RECHECK_MS it is re-checked against DNS right here through `resolver`
  *     (the callback passes productionSsoDnsResolver); a definite failure lapses it, detaches the provider and refuses.
  */
-export async function admitSsoSession(svc: any, user: any, resolver: SsoDnsResolver, nowMs: number): Promise<SsoAdmission> {
+export async function admitSsoSession(svc: any, user: any, resolver: SsoDnsResolver | null, nowMs: number): Promise<SsoAdmission> {
   const identity = ssoIdentityOf(user)
   if (!identity) return { sso: false }
   const refuse = (reason: string): SsoAdmission => ({ sso: true, admitted: false, reason, sentence: REFUSED })
@@ -1064,9 +1064,11 @@ export async function admitSsoSession(svc: any, user: any, resolver: SsoDnsResol
   const audience = samlEntityId()
   if (!audience || pin.sp_entity_id !== audience) return refuse("audience_mismatch")
 
-  // Freshness: re-check a proof older than the re-check window, here, before admitting.
+  // Freshness: re-check a proof older than the re-check window, here, before admitting. A caller with no resolver (the request
+  // gate in proxy.ts, wave 159 round Y review A3 — it never asks DNS) skips the re-check and judges the stored proof as it stands:
+  // provenSsoDomains below still refuses a proof that is not verified or has lapsed.
   const lastGood = ms(proof.primary?.last_verified_at)
-  if (!Number.isFinite(lastGood) || nowMs - lastGood > SSO_PROOF_RECHECK_MS) {
+  if (resolver && (!Number.isFinite(lastGood) || nowMs - lastGood > SSO_PROOF_RECHECK_MS)) {
     const check = await runSsoDomainCheck(proof, resolver, nowMs)
     if (check.outcome !== "cooldown") {
       const lapsed = check.proof.primary?.status !== "verified"
