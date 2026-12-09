@@ -208,6 +208,12 @@ async function main() {
     const noGrant = await fix(seatOf.officerNoGrant, DA2, { client_name: "Blake Buyer" }, C)
     check("N13 NEGATIVE — the same officer on the office-2 deal, and an officer with no recorded grant: refused in plain English, the deal UNCHANGED",
       far?.success === false && ENGLISH(far.error) && noGrant?.success === false && JSON.stringify(dealOf(w, DA2)) === before2, { far, noGrant })
+    // OC-4: a REFUSED compliance correction still leaves its audit row (settled failed, never executed) — the desk lets an officer
+    // refused only for being outside the grant through to the ONE compliance write, which records the refusal.
+    const refusedRows = ledgerRows(w, "compliance.deal.correct").filter((r) => r.status !== "executed")
+    check("N13 NEGATIVE — each of those two refusals leaves ONE audit row (compliance.deal.correct, settled failed, the refusal code kept); positive control: the earlier save is the only executed row",
+      refusedRows.length === 2 && refusedRows.every((r) => r.status === "failed" && JSON.stringify(r).includes("outside_scope"))
+        && ledgerRows(w, "compliance.deal.correct").filter((r) => r.status === "executed").length === 1, refusedRows)
     const w2 = world()
     const fix2 = (s: Seat, did: string, u: Record<string, unknown>, c?: Record<string, unknown>) => signedIn(w2, s, () => call(upd, did, u, c))
     const before1 = JSON.stringify(dealOf(w2, DA1))

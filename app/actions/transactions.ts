@@ -223,13 +223,21 @@ export async function updateTransaction(
   const svc = createServiceClient()
   if (toCanonicalRole(String(wc.userType ?? "")) === "compliance_officer") {
     const brokerageId = wc.brokerageId
+    // The deal desk FIRST, with the write seam's seat (lib/transactions/role-guard.ts requireDealDesk — the ONE "who may work this
+    // deal" decision; the officer is admitted only on a deal inside their CURRENT compliance grant, via compliance_review). Gate,
+    // then the service client. As in the stage machine's override (app/actions/transaction-stage-machine.ts): an officer refused
+    // ONLY for being outside that grant goes on to withComplianceWrite below, which asks the same placement, refuses it as
+    // outside_scope and leaves the audit row a refused compliance correction must leave (OC-4). Every other refusal stops here.
+    const { requireDealDesk } = await import("@/lib/transactions/role-guard")
+    const desk = await requireDealDesk(transactionId, { userId: wc.userId, userType: wc.userType, brokerageId, agentId: wc.agentId })
+    if (!desk.ok && desk.code !== "outside_office") return { success: false, error: desk.error }
     const { data: row, error: rowErr } = await readDealRecord(svc, brokerageId, transactionId)
     if (rowErr) return { success: false, error: "This deal could not be read right now — nothing was changed. Try again in a moment." }
     const before = row ? pickDealDetails(row, fields) : null
     const postClose = row ? isDealAfterClose(row) : false
     const stamped = new Date().toISOString()
     const { withComplianceWrite } = await import("@/lib/auth/agent-work-oversight")
-    const fixed = await withComplianceWrite<Record<string, unknown> | null>(svc as never, { userId: wc.userId, brokerageId, userType: wc.userType }, {
+    const fixed = await withComplianceWrite<DealCorrectionResult>(svc as never, { userId: wc.userId, brokerageId, userType: wc.userType }, {
       act: "correct_deal_record", target: { kind: "deal", transactionId }, record: { table: "transactions", id: transactionId },
       expectedVersion: correction?.expectedVersion, currentVersion: (row?.updated_at as string | null | undefined) ?? null, reason: reason || null, fields,
       detail: { before, after, post_close: postClose, ...(wc.impersonatorUserId ? { impersonated_by: wc.impersonatorUserId } : {}) },
@@ -286,6 +294,9 @@ const DEAL_DETAIL_FIELDS: ReadonlySet<string> = new Set(["property_address", "pr
 
 // ── WAVE 159 ROUND Y (lane Y6, G159-N13) — the correction path's private helpers (not exported: never endpoints) ──────────────────
 type DealRecord = { id: string; status: string | null; stage: string | null; updated_at: string | null } & Record<string, unknown>
+/** The corrected row the compliance door hands back. A named alias, not an inline `Record<…> | null`, so the action-evidence census
+ *  (scripts/action-evidence-census.ts libCalls: one level of type argument) sees the write as inside withComplianceWrite's callback. */
+type DealCorrectionResult = Record<string, unknown> | null
 const DEAL_RECORD_COLUMNS = "id, status, stage, updated_at, property_address, property_city, property_state, property_zip, client_name"
 async function readDealRecord(svc: any, brokerageId: string, transactionId: string): Promise<{ data: DealRecord | null; error: { message?: string } | null }> {
   const { data, error } = await svc.from("transactions").select(DEAL_RECORD_COLUMNS).eq("id", transactionId).eq("brokerage_id", brokerageId).maybeSingle()
