@@ -659,7 +659,8 @@ export async function logCMAQuality(input: {
   oldest_comparable_months: number
   max_radius_miles: number
   quality_score: number
-  approved_by_role: string
+  // Wave 159 round Y review (C5): approved_by_role is SUBTRACTED, not accepted — it is stamped from the session's seat below
+  // (as authority_role is on logSellerDecisionTransition), so a caller cannot claim a role that did not approve.
   metadata?: Record<string, any>
 }) {
   try {
@@ -674,7 +675,7 @@ export async function logCMAQuality(input: {
 
     const plan = await decisionWritePlan(auth.caller, may.grant, input.listing_id, { activity_type: "seller.cma.quality_verified", summary: { comparable_count: input.comparable_count, quality_score: input.quality_score } })
     if (!plan.ok) return { success: false, error: plan.error }
-    const wrote = await withReceipt({ brokerageId: auth.caller.brokerageId, userId: plan.actorUserId, action: "seller.cma_quality.log", subject: { type: "listing", id: input.listing_id }, riskClass: "LOW_RISK_WRITE", detail: plan.detail({ comparable_count: input.comparable_count, quality_score: input.quality_score }) }, () => logCMAQualityVerified({ ...input, metadata: withActedAs(input.metadata, plan.actedAs) }, plan.client), (error) => ({ ok: false as const, error }))
+    const wrote = await withReceipt({ brokerageId: auth.caller.brokerageId, userId: plan.actorUserId, action: "seller.cma_quality.log", subject: { type: "listing", id: input.listing_id }, riskClass: "LOW_RISK_WRITE", detail: plan.detail({ comparable_count: input.comparable_count, quality_score: input.quality_score }) }, () => logCMAQualityVerified({ ...input, approved_by_role: auth.caller.userType, metadata: withActedAs(input.metadata, plan.actedAs) }, plan.client), (error) => ({ ok: false as const, error }))
     if (!wrote.ok) return { success: false, error: wrote.error }
 
     const warning = await toldAudience(auth.caller, may.grant, input.listing_id, "The listing's market analysis quality was recorded")

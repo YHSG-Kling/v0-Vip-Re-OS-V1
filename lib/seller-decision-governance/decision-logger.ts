@@ -138,12 +138,14 @@ export async function logDecisionTransition(event: DecisionTransitionEvent, clie
   return insertListingActivities(supabase, event.listing_id, [{
     activity_type: "seller.decision.transition",
     metadata: {
+      // Wave 159 round Y review (C5): caller metadata goes FIRST — the judged fields below are written after it, so a caller
+      // cannot override what the action layer judged (to_state, override_flag, authority_role, approved_by_role ...).
+      ...event.metadata,
       from_state: event.from_state,
       to_state: event.to_state,
       authority_role: event.authority_role,
       override_flag: event.override_flag || false,
       override_reason: event.override_reason,
-      ...event.metadata,
     },
   }])
 }
@@ -163,12 +165,14 @@ export async function logCMAQualityVerified(event: CMAQualityEvent, client?: unk
   return insertListingActivities(supabase, event.listing_id, [{
     activity_type: "seller.cma.quality_verified",
     metadata: {
+      // Wave 159 round Y review (C5): caller metadata goes FIRST — the judged fields below are written after it, so a caller
+      // cannot override what the action layer judged (to_state, override_flag, authority_role, approved_by_role ...).
+      ...event.metadata,
       comparable_count: event.comparable_count,
       oldest_comparable_months: event.oldest_comparable_months,
       max_radius_miles: event.max_radius_miles,
       quality_score: event.quality_score,
       approved_by_role: event.approved_by_role,
-      ...event.metadata,
     },
   }])
 }
@@ -195,9 +199,11 @@ export async function logNetSheetEvent(event: NetSheetEvent, client?: unknown): 
   return insertListingActivities(supabase, event.listing_id, [{
     activity_type: eventTypeMap[event.event_type],
     metadata: {
+      // Wave 159 round Y review (C5): caller metadata goes FIRST — the judged fields below are written after it, so a caller
+      // cannot override what the action layer judged (to_state, override_flag, authority_role, approved_by_role ...).
+      ...event.metadata,
       days_remaining: event.days_remaining,
       validity_days: event.validity_days,
-      ...event.metadata,
     },
   }])
 }
@@ -242,10 +248,12 @@ export async function logDecisionReversal(event: DecisionReversalEvent, client?:
   return insertListingActivities(supabase, event.listing_id, [{
     activity_type: "seller.decision.reversed",
     metadata: {
+      // Wave 159 round Y review (C5): caller metadata goes FIRST — the judged fields below are written after it, so a caller
+      // cannot override what the action layer judged (to_state, override_flag, authority_role, approved_by_role ...).
+      ...event.metadata,
       from_state: event.from_state,
       reversal_reason: event.reversal_reason,
       authority_role: event.authority_role,
-      ...event.metadata,
     },
   }])
 }

@@ -540,6 +540,17 @@ function deckNarrationBySectionKey(deck: ApprovedDeck, keys: readonly string[]):
   return Object.fromEntries(keys.map((k) => [k, (by[k] ?? []).map((sec) => `${sec.title}. ${sec.narrationSource}`).join("\n\n")]))
 }
 
+/**
+ * PURE. Wave 159 round Y review (C2): the idempotency key of one chapter clip. It names the PRESENTATION (two sellers with no
+ * appointment, the same deck version and the same chapter index used to share one key, so seller B was e-mailed seller A's
+ * avatar clip) and a stable hash of the drip sections the chapter covers (a re-plan that regroups the chapters used to reuse a
+ * stale clip). A clip is never reused across presentations.
+ */
+export function chapterClipKey(a: { presentationId: string; appointmentId: string | null; deckVersion: string; index: number; of: number; covers: readonly string[] }): string {
+  const coversHash = createHash("sha256").update([...a.covers].sort().join("|")).digest("hex").slice(0, 12)
+  return `${a.presentationId}:${a.appointmentId ?? "no-appointment"}:${a.deckVersion}:${a.index}/${a.of}:${coversHash}`
+}
+
 /** One chapter clip of a plan, derived from the approved deck (deckChaptersForPlan). */
 export interface DeckChapter {
   index: number; of: number; title: string; leadKey: string; covers: string[]; deckSectionKeys: string[]
@@ -560,6 +571,7 @@ function deckChaptersForPlan(
   keys: readonly string[],
   appointmentId: string | null,
   titleOf: (key: string) => string | null = () => null,
+  presentationId: string = "",
 ): DeckChapter[] {
   const by = deckSectionsByDripKey(deck, keys)
   return chapters.map((c) => {
@@ -571,7 +583,7 @@ function deckChaptersForPlan(
       title: redactPriceAmounts(titleOf(c.leadKey) ?? `Chapter ${c.index} of ${c.of}`),
       narrationSource, words, slides: parts.length, estimatedSeconds: chapterDurationSeconds(words, parts.length),
       deckVersion: deck.version, deckSha256: deck.sha256, at: c.at ?? null,
-      idempotencyKey: `${appointmentId ?? "no-appointment"}:${deck.version}:${c.index}/${c.of}`,
+      idempotencyKey: chapterClipKey({ presentationId, appointmentId, deckVersion: deck.version, index: c.index, of: c.of, covers: c.covers }),
     }
   })
 }
@@ -617,12 +629,12 @@ export async function planApprovedDeckChapters(
   if (planHasChapters && fromPlan.size === 0) return { ok: true, deck: deckRead.deck, appointmentId: p.appointment_id ?? null, source: "materialized_plan", chapters: [] }
   if (fromPlan.size) {
     const slots = [...fromPlan.values()].sort((a, b) => a.index - b.index)
-    return { ok: true, deck: deckRead.deck, appointmentId: p.appointment_id ?? null, source: "materialized_plan", chapters: deckChaptersForPlan(deckRead.deck, slots, keys, p.appointment_id ?? null, rowTitle) }
+    return { ok: true, deck: deckRead.deck, appointmentId: p.appointment_id ?? null, source: "materialized_plan", chapters: deckChaptersForPlan(deckRead.deck, slots, keys, p.appointment_id ?? null, rowTitle, input.presentationId) }
   }
   const calendar = await readChapterCalendarInputs(supabase as ReturnType<typeof createServiceClient>, { brokerageId: input.brokerageId, contactId: p.contact_id ?? null, appointmentId: p.appointment_id ?? null })
   const runway = describeSectionRunway({ appointmentAt: p.appointment_at, now: input.now ?? new Date(), sections: keys.map((k) => SECTION_SEQUENCE.find((x) => x.key === k) ?? { key: k, title: rowTitle(k) ?? k, body: {} }), timeZone: calendar.zone, sendWindow: calendar.window, sectionWords: deckWordsBySectionKey(deckRead.deck, keys) })
   const slots = runway.chapters ?? (runway.mode === "appointment_passed" ? [] : keys.map((k, i) => ({ index: i + 1, of: keys.length, covers: [k], leadKey: k, at: null })))
-  return { ok: true, deck: deckRead.deck, appointmentId: p.appointment_id ?? null, source: "calendar", chapters: deckChaptersForPlan(deckRead.deck, slots, keys, p.appointment_id ?? null, rowTitle) }
+  return { ok: true, deck: deckRead.deck, appointmentId: p.appointment_id ?? null, source: "calendar", chapters: deckChaptersForPlan(deckRead.deck, slots, keys, p.appointment_id ?? null, rowTitle, input.presentationId) }
 }
 
 /** The plan-state a section row carries on body.plan: "scheduled" | "not_in_runway" | "withdrawn_cancelled" | HELD_NEEDS_SELLER_FACTS
@@ -1805,6 +1817,29 @@ export async function attachChapterReelsToSections(
   return { ok: true, attached, newSections, unattached }
 }
 
+/**
+ * PURE. Wave 159 round Y review (C2): does the clip a section is linked to belong to THIS presentation and tell exactly the
+ * sections THIS chapter covers? `meta` is the clip's video_metadata. A clip carrying a deck stamp (made by the approved-deck
+ * generator) must name its presentation and its covers — absent either, it is refused (fail closed); a clip made before chapters
+ * existed (no deck stamp) is judged only on what it does record. Returns the reason it must not ride, or null.
+ * @proofSeam scripts/wave159-yrc-guard.ts calls clipRefusalReason directly; production caller in this file: deliverDueSections.
+ */
+export function clipRefusalReason(meta: Record<string, unknown> | null | undefined, presentationId: string, planCovers: readonly string[] | null, deckStamped: boolean): string | null {
+  const recordedPresentation = typeof meta?.presentation_id === "string" ? meta.presentation_id : null
+  if (recordedPresentation ? recordedPresentation !== presentationId : deckStamped) {
+    return recordedPresentation ? "the clip was recorded for another presentation" : "the clip does not name the presentation it was recorded for"
+  }
+  if (planCovers) {
+    const pc = meta?.plan_covers
+    if (Array.isArray(pc)) {
+      const a = pc.map(String).sort().join("|")
+      const b = [...planCovers].sort().join("|")
+      if (a !== b) return "the clip was recorded for different sections than this chapter covers"
+    } else if (deckStamped) return "the clip does not record which sections it covers"
+  }
+  return null
+}
+
 /** Read the chapter-reel link off a section body, tolerating a malformed jsonb. */
 function readChapterVideoLink(body: unknown): ChapterVideoLink | null {
   if (!body || typeof body !== "object") return null
@@ -2386,7 +2421,22 @@ export async function deliverDueSections(
       // approved deck. A newer version awaiting a person, a refused read, or a different approved version → the chapter HOLDS
       // (unclaimed, counted) until the new version's clip is linked — never sent with the old clip.
       const clipLink = reel.state === "ready" && reel.source === "ai_video_project" ? readChapterVideoLink(s.body) : null
-      if (clipLink?.deck_version) {
+      // Wave 159 round Y review (C2): the linked clip must be THIS presentation's and must tell exactly the sections this chapter
+      // covers (video_metadata.presentation_id / plan_covers). A clip that does not match never rides — the touch goes as text,
+      // said on the receipt; a refused read of the clip's row refuses it too (fail closed).
+      if (clipLink) {
+        const { data: clipRow, error: clipErr } = await supabase.from("ai_video_projects").select("id, video_metadata").eq("id", clipLink.ai_video_project_id).eq("brokerage_id", s.brokerage_id).maybeSingle()
+        const chapterNow = readChapterPlan(s.body as Record<string, unknown> | null)
+        const why = clipErr ? `the clip could not be read (${clipErr.message})`
+          : !clipRow ? "the clip is not in this workspace"
+          : clipRefusalReason((clipRow as { video_metadata?: Record<string, unknown> | null }).video_metadata ?? null, s.presentation_id, chapterNow ? chapterNow.covers : null, Boolean(clipLink.deck_version))
+        if (why) {
+          console.warn(`[section-drip] section ${s.id} — its linked clip does not ride: ${why}`)
+          reel = { state: "none", reason: `the linked clip was refused (${why})` }
+          video = { decision: { ...chosen.decision, action: "send_alternate", alternate: "text_only", artifactState: "failed", holdUntil: null, reason: `the linked clip was refused (${why}) — it was not sent` }, source: null }
+        }
+      }
+      if (clipLink?.deck_version && reel.state === "ready") {
         if (!deckByPresentation.has(s.presentation_id)) deckByPresentation.set(s.presentation_id, await readApprovedDeck(supabase, s.presentation_id, s.brokerage_id))
         const d = deckByPresentation.get(s.presentation_id)!
         if (!d.ok || d.deck.version !== clipLink.deck_version || (clipLink.deck_sha256 && d.deck.sha256 !== clipLink.deck_sha256)) {
@@ -2455,17 +2505,31 @@ export async function deliverDueSections(
       }
     }
 
-    if (!wantsEmail) continue
+    // Wave 159 round Y review (C7): the sections this chapter CARRIES land with their lead chapter whatever the channel. This
+    // used to be `if (!wantsEmail) continue` BEFORE the carried-section handling, so on a portal-only plan the carried sections
+    // stayed 'pending' forever. A portal-only chapter has no message to wait for: its card landing IS the delivery.
+    const chapterPlan = readChapterPlan(s.body)
+    if (!wantsEmail) {
+      const portalCarried = await readCarriedSections(supabase, s, chapterPlan)
+      if (portalCarried.length) {
+        if (portalLanded) {
+          for (const m of portalCarried) {
+            const { data: up, error: mErr } = await supabase.from("presentation_sections")
+              .update({ status: "delivered", delivered_at: now.toISOString(), body: { ...(m.body ?? {}), portal_delivery: { attempted_at: now.toISOString(), ok: true, carried_in: s.section_key, chapter_index: chapterPlan?.index ?? null } } })
+              .eq("id", m.id).eq("status", "pending").select("id")
+            if (mErr || !Array.isArray(up) || up.length !== 1) console.error(`[section-drip] section ${m.id} rode chapter ${chapterPlan?.index} on the portal but its receipt did not land (${mErr?.message ?? "matched no row"})`)
+          }
+        } else {
+          result.chaptersFailed = (result.chaptersFailed ?? 0) + 1
+          await carryForwardFailedChapter(supabase, s, portalCarried, ctx0, now)
+        }
+      }
+      continue
+    }
 
     // ── EMAIL ───────────────────────────────────────────────────────────────
     // WAVE 159 (Y1B): the sections this chapter CARRIES (planned inside it, still waiting) — read fresh, this presentation only.
-    const chapterPlan = readChapterPlan(s.body)
-    let carried: CarriedSection[] = []
-    if (chapterPlan && chapterPlan.covers.length > 1) {
-      const { data: mem, error: memErr } = await supabase.from("presentation_sections").select("id, section_key, section_order, title, body, status, delivered_at").eq("presentation_id", s.presentation_id).in("section_key", chapterPlan.covers.filter((k) => k !== s.section_key)).eq("status", "pending")
-      if (memErr) console.error(`[section-drip] the sections chapter ${chapterPlan.index} carries could not be read (${memErr.message}) — it goes with its own part only, and the rest stay owed`)
-      carried = ((mem ?? []) as CarriedSection[]).filter((m) => sectionPlanState(m.body) === CARRIED_IN_CHAPTER && !sectionWasSent(m)).sort((a, b) => a.section_order - b.section_order)
-    }
+    const carried: CarriedSection[] = await readCarriedSections(supabase, s, chapterPlan)
     let outcome: SectionEmailOutcome
     if (!s.contact_id) {
       outcome = { ok: false, error: "section has no contact_id — nobody to email" }
@@ -2616,6 +2680,15 @@ function nextSendDayIfAlreadySent(now: Date, lastIso: string | null, zone: strin
   const next = new Date(Date.UTC(a.y, a.m - 1, a.d + 1))
   const at = zonedInstant(next.getUTCFullYear(), next.getUTCMonth() + 1, next.getUTCDate(), win.startHour, 0, z)
   return Number.isFinite(at) ? new Date(at).toISOString() : null
+}
+
+/** The sections a chapter CARRIES (planned inside it, still waiting), read fresh for this presentation only; a refused read is said
+ *  and returns none (they stay owed). Shared by the e-mail path and the portal-only path (Wave 159 round Y review, C7). */
+async function readCarriedSections(supabase: ReturnType<typeof createServiceClient>, s: DueSectionRow, chapterPlan: ChapterPlanNote | null): Promise<CarriedSection[]> {
+  if (!chapterPlan || chapterPlan.covers.length <= 1) return []
+  const { data: mem, error: memErr } = await supabase.from("presentation_sections").select("id, section_key, section_order, title, body, status, delivered_at").eq("presentation_id", s.presentation_id).eq("brokerage_id", s.brokerage_id).in("section_key", chapterPlan.covers.filter((k) => k !== s.section_key)).eq("status", "pending")
+  if (memErr) console.error(`[section-drip] the sections chapter ${chapterPlan.index} carries could not be read (${memErr.message}) — it goes with its own part only, and the rest stay owed`)
+  return ((mem ?? []) as CarriedSection[]).filter((m) => sectionPlanState(m.body) === CARRIED_IN_CHAPTER && !sectionWasSent(m)).sort((a, b) => a.section_order - b.section_order)
 }
 
 /**

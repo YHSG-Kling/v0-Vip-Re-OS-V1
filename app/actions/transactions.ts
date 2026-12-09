@@ -277,7 +277,16 @@ export async function updateTransaction(
       const { data: moved, error: moveErr } = await wc.db.from("transactions").update({ ...after, updated_at: stamped })
         .eq("id", transactionId).eq("brokerage_id", gate.brokerageId).eq("updated_at", expected).select("id, updated_at")
       if (moveErr) return { success: false, error: "The correction could not be saved right now — nothing was changed. Try again in a moment." }
-      if ((moved ?? []).length !== 1) return { success: false, error: "The deal changed since you opened it — reload it and make the change again. Nothing was changed." }
+      if ((moved ?? []).length !== 1) {
+        // Wave 159 round Y review (C11): zero rows is NOT always a concurrent change. On the caller's own client a seat with no
+        // UPDATE policy on this deal matches nothing too — and used to be told "the deal changed since you opened it". Re-read
+        // the version on the service client (tenant-pinned): still the version the caller opened → the write was REFUSED, not
+        // raced; a different version (or a deal now gone) → a real concurrent change. Permissions are not widened.
+        const reread = await readDealRecord(svc, gate.brokerageId, transactionId)
+        if (reread.error) return { success: false, error: "The correction was not saved, and the deal could not be re-read to say why — nothing was changed. Reload it and try again." }
+        if (reread.data && String(reread.data.updated_at ?? "") === expected) return { success: false, error: "The correction was not saved — your seat is not permitted to change this closed deal's record, so the write was refused. Nothing was changed; ask a brokerage admin or compliance officer to make the correction." }
+        return { success: false, error: "The deal changed since you opened it — reload it and make the change again. Nothing was changed." }
+      }
       const history = await appendDealCorrection(svc, gate.brokerageId, transactionId, { by: wc.actorUserId, seat: String(gate.userType ?? ""), reason, before, after, postClose: true, impersonatedBy: wc.impersonatorUserId, basis: null })
       revalidatePath("/dashboard/transactions")
       revalidatePath(`/dashboard/transactions/${transactionId}`)

@@ -325,8 +325,10 @@ async function main() {
 
   // ═══ C · failure and no-seat behavior ══════════════════════════════════════════════════════════════════════════════
   section("C · a failed write settles failed; no session → refused, nothing written, nothing recorded")
+  // Wave 159 round Y review (C3): updateTransactionCoordinator now tests the seat's REACH (the same list-scope primitive as assign), which reads
+  // the seat's own users row and the office roster, so the fixture seeds them (a one-office tenant: tenant-wide scope). The assertions are unchanged.
   {
-    const mem = memSupabase({ transaction_coordinators: [], agent_action_ledger: [] }, { uuidIds: true, refuse: { transaction_coordinators: "new row violates row-level security policy" } })
+    const mem = memSupabase({ users: [{ id: U1, brokerage_id: B1, user_type: "broker", location_id: null, team_id: null }], agents: [], teams: [], locations: [], transaction_coordinators: [], agent_action_ledger: [] }, { uuidIds: true, refuse: { transaction_coordinators: "new row violates row-level security policy" } })
     G.__R9.mem = mem; G.__R9.seat = true
     const mod = await import(pathToFileURL(join(ROOT, "app/dashboard/settings/team/tc/tc-actions.ts")).href)
     const r = await mod.updateTransactionCoordinator(ID(1), { displayName: "TC", maxActiveDeals: 4, isActive: true })
@@ -347,7 +349,7 @@ async function main() {
   }
   {
     // the ledger table refusing a recording-only claim must not take the action down (no key → unledgered → runs).
-    const mem = memSupabase({ transaction_coordinators: [{ id: ID(1), brokerage_id: B1 }] }, { uuidIds: true, missingTables: ["agent_action_ledger"] })
+    const mem = memSupabase({ users: [{ id: U1, brokerage_id: B1, user_type: "broker", location_id: null, team_id: null }], agents: [], teams: [], locations: [], transaction_coordinators: [{ id: ID(1), brokerage_id: B1 }] }, { uuidIds: true, missingTables: ["agent_action_ledger"] })
     G.__R9.mem = mem; G.__R9.seat = true
     const mod = await import(pathToFileURL(join(ROOT, "app/dashboard/settings/team/tc/tc-actions.ts")).href)
     const r = await mod.updateTransactionCoordinator(ID(1), { displayName: "TC3", maxActiveDeals: 4, isActive: true })

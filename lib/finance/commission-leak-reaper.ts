@@ -35,6 +35,7 @@ import { createHash } from "node:crypto"
 import { createServiceClient } from "@/lib/supabase/service"
 import {
   classifyCommissionLeak,
+  CLOSED_STATUSES,
   COMMISSION_EXCEPTION_LABEL,
   COMMISSION_EXCEPTION_RESOLUTION_DAYS,
   judgeClosedDealCommission,
@@ -50,6 +51,9 @@ export interface CommissionLeakReapResult {
   /** Deals the reconciler recorded as reconciled / attested on this run, and exceptions it resolved. */
   reconciled?: number
   resolved?: number
+  /** Wave 159 round Y review (C10): true when the page cap was reached with more closed deals left in the lookback — the rest are
+   *  picked up by the next run only if this run's pages did not already cover them; said, never silent. */
+  truncated?: boolean
 }
 
 // The exception's ledger vocabulary (domain.entity.action — lib/kernel/action-ledger.ts ACTION_NAME_PATTERN).
@@ -406,7 +410,11 @@ export async function reconcileClosedDealCommission(svc: Svc, input: ReconcileCl
   // The DEADLINE belongs to the exception, not to a task: set once when it is raised and carried by every re-opened task, so an
   // exception someone keeps closing without resolving still reaches its deadline and escalates.
   const sameOpen = !!history.openRaise && history.openRaise.signature === verdict.signature
-  const deadline = sameOpen && history.openRaise!.deadline ? history.openRaise!.deadline : ymd(new Date(now.getTime() + COMMISSION_EXCEPTION_RESOLUTION_DAYS * DAY_MS))
+  // Wave 159 round Y review (C10): the deadline anchors on the FIRST detection of the open exception, not on the latest
+  // signature. A signature that flaps (a finding comes and goes) raises a new record each time; each used to take a fresh
+  // deadline, so an exception that was never resolved never became overdue and never escalated. The open exception's deadline
+  // is inherited by its successors until it is RESOLVED (resolve clears openRaise — the next exception starts a new clock).
+  const deadline = history.openRaise?.deadline ? history.openRaise.deadline : ymd(new Date(now.getTime() + COMMISSION_EXCEPTION_RESOLUTION_DAYS * DAY_MS))
   const sentences = verdict.findings.map((x) => x.sentence)
   const frozenWords = verdict.freeze ? " Every payout on this deal is frozen until finance resolves it." : ""
   const recipients = await exceptionRecipients(svc, input.brokerageId, deal)
@@ -614,7 +622,7 @@ export async function attestZeroFeeClose(svc: Svc, input: AttestZeroFeeInput): P
 export async function reapCommissionLeaks(
   brokerageId: string,
   client?: Svc,
-  opts?: { now?: Date; limit?: number },
+  opts?: { now?: Date; limit?: number; maxPages?: number },
 ): Promise<CommissionLeakReapResult> {
   const svc = client ?? createServiceClient()
   const now = opts?.now ?? new Date()
@@ -622,23 +630,34 @@ export async function reapCommissionLeaks(
 
   // Recently-closed deals (within a reasonable lookback so we don't rescan ancient history every run).
   const lookbackIso = new Date(now.getTime() - 120 * DAY_MS).toISOString()
-  const { data: rows, error } = await svc
-    .from("transactions")
-    .select("id, status, close_date")
-    .eq("brokerage_id", brokerageId)
-    .eq("status", "closed")
-    .not("close_date", "is", null)
-    .gte("close_date", lookbackIso)
-    .limit(opts?.limit ?? 200)
-  if (error) { console.error(`[commission-leak-reaper] closed deals unreadable for ${brokerageId}: ${error.message}`); return result }
+  // Wave 159 round Y review (C10): the read used to be status='closed' only (a funded or stage-CLOSED deal was never re-evaluated),
+  // unordered, with one page of 200 (every deal past the first 200 was never reached). Now: the closed-equivalent vocabulary the
+  // judge itself uses (CLOSED_STATUSES — closed / funded — plus stage CLOSED), a deterministic order (newest close first, id as
+  // the tie-break) and PAGES of `limit` up to `maxPages` (default 10); a run that hits the cap says `truncated`.
+  const pageSize = Math.max(1, opts?.limit ?? 200)
+  const maxPages = Math.max(1, opts?.maxPages ?? 10)
+  const found = new Map<string, { id: string; status: string | null; close_date: string | null }>()
+  for (const leg of ["status", "stage"] as const) {
+    for (let page = 0; ; page++) {
+      if (page >= maxPages) { result.truncated = true; break }
+      const base = svc.from("transactions").select("id, status, stage, close_date").eq("brokerage_id", brokerageId).not("close_date", "is", null).gte("close_date", lookbackIso)
+      const { data: rows, error } = await (leg === "status" ? base.in("status", [...CLOSED_STATUSES]) : base.eq("stage", "CLOSED"))
+        .order("close_date", { ascending: false }).order("id", { ascending: true }).range(page * pageSize, page * pageSize + pageSize - 1)
+      if (error) { console.error(`[commission-leak-reaper] closed deals unreadable for ${brokerageId}: ${error.message}`); return result }
+      const got = (rows ?? []) as Array<{ id: string; status: string | null; close_date: string | null }>
+      for (const r of got) if (!found.has(r.id)) found.set(r.id, r)
+      if (got.length < pageSize) break
+    }
+  }
+  const rows = [...found.values()].sort((a, b) => String(b.close_date ?? "").localeCompare(String(a.close_date ?? "")) || a.id.localeCompare(b.id))
 
-  for (const row of (rows ?? []) as Array<{ id: string; status: string | null; close_date: string | null }>) {
+  for (const row of rows) {
     result.scanned++
     // A deal closed by a path that bypasses the close hook (a provider sync) may still be mid-calculation: a commission-LESS deal
     // inside the grace window waits for the next run (classifyCommissionLeak — the reaper's original rule, unchanged).
     const { data: comm, error: commErr } = await svc.from("agent_commissions").select("id").eq("brokerage_id", brokerageId).eq("transaction_id", row.id).limit(1)
     const hasCommissionRow = !commErr && !!comm && comm.length > 0
-    if (!commErr && !hasCommissionRow && classifyCommissionLeak({ status: row.status, closeDate: row.close_date, hasCommissionRow, now }) !== "escalate") continue
+    if (!commErr && !hasCommissionRow && classifyCommissionLeak({ status: "closed", closeDate: row.close_date, hasCommissionRow, now }) !== "escalate") continue
 
     const r = await reconcileClosedDealCommission(svc, { brokerageId, transactionId: row.id, trigger: "reaper", now })
     if (r.verdict.verdict === "exception" && (r.notified > 0 || r.escalated)) result.escalated++

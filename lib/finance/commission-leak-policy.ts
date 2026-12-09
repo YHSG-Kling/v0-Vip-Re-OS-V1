@@ -338,7 +338,8 @@ export interface ClosedDealCommissionVerdict {
   receipts: { payables: number; depositReceived: number; paymentRecorded: number; paymentReceived: number; reconciled: number }
 }
 
-const CLOSED_STATUSES = new Set(["closed", "funded"])
+/** The closed-equivalent deal statuses (a deal is also closed when its stage is CLOSED) — one vocabulary, read by the reaper too. */
+export const CLOSED_STATUSES = new Set(["closed", "funded"])
 const isoMs = (v: string | null | undefined): number | null => {
   if (!v) return null
   const t = Date.parse(v)
@@ -394,7 +395,14 @@ export function judgeClosedDealCommission(f: ClosedDealCommissionFacts): ClosedD
     if (blank.length > 0 && !zeroFeeOk) findings.push(find("commission_zero_unexplained", zeroFeeNote))
 
     const bySeat = new Map<string, number>()
-    for (const p of f.payables) { const k = `${p.agentId ?? "none"}|${(p.side ?? "unspecified").toLowerCase()}`; bySeat.set(k, (bySeat.get(k) ?? 0) + 1) }
+    // Wave 159 round Y review (C9): an agent's seat is (agent, side). A payable with NO agent (a referral, a transaction fee)
+    // has no seat to collide on — agent_commissions records no payee type — so it is keyed by its RECORDED figures: two
+    // non-agent payables on one side are duplicates only when they record the same amounts, never merely because both lack an agent.
+    for (const p of f.payables) {
+      const side = (p.side ?? "unspecified").toLowerCase()
+      const k = p.agentId ? `${p.agentId}|${side}` : `none|${side}|${recordedCommission(p.gross) ?? "blank"}|${(p.payeeAmounts ?? []).map((a) => recordedCommission(a) ?? "blank").join(",")}`
+      bySeat.set(k, (bySeat.get(k) ?? 0) + 1)
+    }
     if ([...bySeat.values()].some((n) => n > 1)) findings.push(find("duplicate_payable"))
 
     const cdaApproved = !!f.cda && (f.cda.status ?? "") === "approved" && !!f.cda.brokerApprovedAt
