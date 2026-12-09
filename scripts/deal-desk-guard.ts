@@ -1262,6 +1262,9 @@ const H_DOORS: Record<string, { file: string; call: (m: any) => Promise<any>; re
   generateListingVideo: { file: LV, call: (m) => m.generateListingVideo({ transactionId: TX1, agentId: AG_A }), pos: false },
   // Keyed on a deal DOCUMENT: its first read finds the document (and so the deal); the desk is asked for that deal before the model.
   analyzeDocument: { file: "app/actions/documents.ts", call: (m) => m.analyzeDocument(DOC1), reach: true, resolvesDeal: true },
+  // WAVE 159 ROUND Y (lane Y6, G159-N13): the deal document DELETE — keyed on the document (its first read finds the deal); it
+  // asked only the tenant, so another office's agent or broker removed a deal's file. The desk now decides before the delete.
+  deleteDocument: { file: "app/actions/documents.ts", call: (m) => m.deleteDocument(DOC1), resolvesDeal: true, landed: (m) => !T(m, "transaction_documents").some((r) => r.id === DOC1) },
   enhancedGenerateListingDescription: { file: "app/actions/ai-content-generation.tsx", call: (m) => m.enhancedGenerateListingDescription({ transactionId: TX1 }) },
   // Round 2: the three tenant-only marketing doors on the deal's listing (activation, vendor booking, syndication).
   activateMarketingPackage: { file: MP, call: (m) => m.activateMarketingPackage({ transactionId: TX1, packageType: "basic" }) },

@@ -1718,6 +1718,9 @@ export function TransactionDetailClient({
               <DealDetailsEditor
                 transactionId={transaction.id}
                 details={{ property_address: transaction.property_address, property_city: transaction.property_city, property_state: transaction.property_state, property_zip: transaction.property_zip, client_name: transaction.client_name }}
+                version={transaction.updated_at ?? null}
+                closed={["closed", "funded", "lost", "archived"].includes(String(transaction.status ?? "").toLowerCase()) || ["CLOSED", "LOST"].includes(String(transaction.stage ?? "").toUpperCase())}
+                correction={String(userType ?? "").toLowerCase() === "compliance_officer"}
               />
             </div>
             {/* ── ORPHAN-ROUTE SWEEP (lane G) — THE LINK THIS HEADER OWED. ─────
@@ -6175,16 +6178,22 @@ const FIELDS: Array<[keyof Details, string]> = [
   ["client_name", "Client name"],
 ]
 
-function DealDetailsEditor({ transactionId, details }: { transactionId: string; details: Details }) {
+// WAVE 159 ROUND Y (lane Y6, G159-N13): a CLOSED or ended deal's record changes only as a correction entry, and a compliance
+// officer's change is always a compliance correction — both send the reason and the version this page opened (updated_at). The
+// server decides; these props only say when the reason box is required, so the person is asked for it before the save, not after.
+function DealDetailsEditor({ transactionId, details, version, closed, correction }: { transactionId: string; details: Details; version: string | null; closed: boolean; correction: boolean }) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState<Record<string, string>>({})
+  const [reason, setReason] = useState("")
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState<string | null>(null)
+  const needsReason = closed || correction
 
   const start = () => {
     setDraft(Object.fromEntries(FIELDS.map(([k]) => [k, (details[k] ?? "") as string])))
+    setReason("")
     setError(null)
     setSaved(null)
     setOpen(true)
@@ -6198,14 +6207,15 @@ function DealDetailsEditor({ transactionId, details }: { transactionId: string; 
     }
     if (Object.keys(changes).length === 0) { setOpen(false); return }
     if (changes.property_address === "") { setError("The property address cannot be empty."); return }
+    if (needsReason && !reason.trim()) { setError(closed ? "This deal is closed — say why the record is being corrected. It is kept on the deal's history." : "A compliance correction needs a written reason — it is kept with the change."); return }
     setError(null)
     startTransition(async () => {
-      const result = await updateTransaction(transactionId, changes as Parameters<typeof updateTransaction>[1])
+      const result = await updateTransaction(transactionId, changes as Parameters<typeof updateTransaction>[1], needsReason ? { reason: reason.trim(), expectedVersion: version } : undefined)
       if (!result?.success) {
         setError(result?.error ?? "The deal details were not saved.")
         return
       }
-      setSaved(`Saved: ${Object.keys(changes).map((k) => FIELDS.find(([f]) => f === k)?.[1] ?? k).join(", ")}.`)
+      setSaved(`${needsReason ? "Corrected" : "Saved"}: ${Object.keys(changes).map((k) => FIELDS.find(([f]) => f === k)?.[1] ?? k).join(", ")}.${needsReason ? " The change and its reason are on the deal's history." : ""}`)
       setOpen(false)
       router.refresh()
     })
@@ -6230,10 +6240,16 @@ function DealDetailsEditor({ transactionId, details }: { transactionId: string; 
           </label>
         ))}
       </div>
-      <p className="text-muted-foreground">Status, closing date, commission and the agent change through their own controls on this page.</p>
+      {needsReason ? (
+        <label className="flex flex-col gap-0.5">
+          <span className="text-muted-foreground">{closed ? "This deal is closed: the change is added to its history as a correction. Why is it being corrected?" : "Reason for this compliance correction"}</span>
+          <input value={reason} onChange={(e) => setReason(e.target.value)} className="rounded border px-1.5 py-0.5" />
+        </label>
+      ) : null}
+      <p className="text-muted-foreground">Status, closing date, commission and the agent change through their own controls on this page. A signed contract or a signed original is never changed here.</p>
       <div className="flex items-center gap-2">
         <button type="button" disabled={pending} onClick={save} className="rounded bg-primary px-2 py-1 text-primary-foreground disabled:opacity-50">
-          {pending ? "Saving…" : "Save details"}
+          {pending ? "Saving…" : needsReason ? "Save correction" : "Save details"}
         </button>
         <button type="button" disabled={pending} onClick={() => setOpen(false)} className="underline text-muted-foreground">Cancel</button>
       </div>

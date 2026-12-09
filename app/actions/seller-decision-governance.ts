@@ -57,7 +57,16 @@ import {
 // read — the same two halves public.is_brokerage_finance_admin() reads, which is
 // why the grant is PINNED to the caller's own brokerage exactly as the SQL pins
 // it. A grant administering a different brokerage authorises nothing.
-type Caller = { userId: string; brokerageId: string | null; userType: UserRole }
+/**
+ * WAVE 159 ROUND Y (lane Y6, G159-N25 — addendum DG-09, Dec 9 precedence: "platform READ stays; platform WRITE to tenant seller
+ * decisions needs the grant"). A platform staff member inside an ACTIVE support session (lib/platform/impersonation.ts
+ * resolveActiveImpersonation — the ONE act-as resolver getAgentContext also uses; no second one) is the session's seat in the
+ * session's tenant: the named user's (a grant walks that account and never exceeds it), or, for a tenant-level session, the
+ * tenant view (`tenantLevel`). `actAs` says so; every decision-log WRITE below then also needs the support grant
+ * (requireLogWriter). A platform role with NO session stays its own home seat, exactly as before — there is no blanket write.
+ */
+type ActAs = { sessionId: string; impersonatorUserId: string; mode: string; tenantLevel: boolean }
+type Caller = { userId: string; brokerageId: string | null; userType: UserRole; actAs?: ActAs | null; platformStaff?: boolean }
 
 async function requireCaller(): Promise<{ ok: true; caller: Caller } | { ok: false; error: string }> {
   const supabase = await createClient()
@@ -67,17 +76,132 @@ async function requireCaller(): Promise<{ ok: true; caller: Caller } | { ok: fal
   // reports "RLS denied this read" as "this user has no row" — which would then
   // be stamped into the audit trail as user_type 'agent'.
   const { data: u, error } = await supabase
-    .from("users").select("user_type, brokerage_id").eq("id", user.id).maybeSingle()
+    .from("users").select("user_type, brokerage_id, platform_role").eq("id", user.id).maybeSingle()
   if (error) return { ok: false, error: `Could not read the caller's profile: ${error.message}` }
   if (!u) return { ok: false, error: "Unauthorized" }
+  // Platform staff are named by users.platform_role alone (CLAUDE.md §4) — a row without one is never asked about a session.
+  const platformRole = (u as { platform_role?: string | null }).platform_role ?? null
+  const { resolvePlatformRoleIdentity } = await import("@/lib/platform/platform-staff-roster")
+  const resolvedRole: unknown = platformRole ? resolvePlatformRoleIdentity(u.user_type ?? null, platformRole) : null
+  const staffRole = typeof resolvedRole === "string" && resolvedRole ? resolvedRole : null
+  if (staffRole) {
+    const { resolveActiveImpersonation } = await import("@/lib/platform/impersonation")
+    const imp = await resolveActiveImpersonation(user.id, staffRole)
+    if (imp && typeof imp.sessionId === "string" && typeof imp.brokerageId === "string" && imp.brokerageId) {
+      return {
+        ok: true,
+        caller: {
+          userId: imp.userId, brokerageId: imp.brokerageId, userType: (imp.userType || "admin") as UserRole, platformStaff: true,
+          actAs: { sessionId: imp.sessionId, impersonatorUserId: imp.impersonatorUserId, mode: imp.mode, tenantLevel: imp.userId === user.id },
+        },
+      }
+    }
+  }
   return {
     ok: true,
     caller: {
       userId: user.id,
       brokerageId: u.brokerage_id ?? null,
       userType: (u.user_type || "agent") as UserRole,
+      actAs: null,
+      platformStaff: !!staffRole,
     },
   }
+}
+
+type GrantOk = Extract<import("@/lib/platform/impersonation").SupportGrantDecision, { ok: true }>
+/** The seller's OWN answers — recorded by the listing's agent, who heard them; never from a support session (Y6, N25). */
+const SELLER_OWN_OUTCOMES: ReadonlySet<string> = new Set(["SELLER_DECISION_DECLINED", "SELLER_DECISION_DEFERRED"])
+
+/**
+ * THE WRITE HALF (wave 159 round Y, lane Y6, G159-N25). A caller NOT in a support session passes (their seat's reach was asked by
+ * requireListingCaller). A caller IN one also needs: a FULL session; a write that is not the seller's own answer, a reversal of
+ * one, or an override of a check (a support session never approves for the brokerage or speaks for the seller); and the SUPPORT
+ * GRANT for this session, tenant and purpose (decideSupportGrant — another staff member's approval, or a bounded break-glass;
+ * never self-approval). Every refusal of a support-session write leaves one row on the platform audit log. Fail closed.
+ */
+async function requireLogWriter(
+  caller: Caller,
+  listingId: string,
+  door: string,
+  what: { override?: boolean; outcome?: string | null; reversal?: boolean } = {},
+): Promise<{ ok: true; grant: GrantOk | null } | { ok: false; error: string }> {
+  const act = caller.actAs
+  if (!act) return { ok: true, grant: null }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const impersonation = await import("@/lib/platform/impersonation")
+  const refuse = async (code: string, error: string): Promise<{ ok: false; error: string }> => {
+    const logged = await impersonation.recordSupportGrantEntry(svc, {
+      action: impersonation.SUPPORT_GRANT_ACTIONS.refused, actorUserId: act.impersonatorUserId, actorEmail: null, sessionId: act.sessionId,
+      details: { purpose: "seller_decision_log", brokerage_id: caller.brokerageId, listing_id: listingId, door, refused: code, acting_for_user_id: act.tenantLevel ? null : caller.userId },
+    })
+    if (!logged.ok) console.error(`[seller-decision] a REFUSED support-session write (${door}, ${code}) on listing ${listingId} left no audit row: ${logged.error}`)
+    return { ok: false, error }
+  }
+  if (act.mode !== "full") return refuse("read_only", "This support session is read-only — it reads the tenant's seller decisions but never changes them.")
+  if (what.override || what.reversal || (what.outcome && SELLER_OWN_OUTCOMES.has(what.outcome))) {
+    return refuse("seller_or_brokerage_act", "Declining, deferring or reversing a seller's decision, or overriding one of its checks, is the seller's answer or the brokerage's authority — the listing's agent or the brokerage records it, never a support session.")
+  }
+  if (!caller.brokerageId) return refuse("no_tenant", "Choose the tenant to act in first — a support session names one.")
+  const grant = await impersonation.resolveSupportGrant(svc, { actorUserId: act.impersonatorUserId, tenantId: caller.brokerageId, purpose: "seller_decision_log" })
+  if (!grant.ok) return refuse(grant.code, grant.error)
+  if (grant.sessionId !== act.sessionId) return refuse("session_changed", "Your support session changed while this was being saved — nothing was changed. Try again.")
+  return { ok: true, grant }
+}
+
+/**
+ * A support-session write's evidence: what the listing's decision log said BEFORE (its latest seller entry), and the grant that
+ * permitted it — carried on the new entry (`acted_as`) and on the receipt. Not exported (a "use server" export is an endpoint).
+ */
+async function supportWriteEvidence(caller: Caller, grant: GrantOk, listingId: string, after: { activity_type: string; summary: Record<string, unknown> }): Promise<{ ok: true; actedAs: Record<string, unknown>; before: Record<string, unknown> | null } | { ok: false; error: string }> {
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { data: prior, error } = await createServiceClient().from("activities").select("activity_type, metadata, created_at")
+    .eq("listing_id", listingId).eq("brokerage_id", String(caller.brokerageId)).ilike("activity_type", "seller.%")
+    .order("created_at", { ascending: false }).limit(1)
+  if (error) return { ok: false, error: "The listing's decision log could not be read, so nothing was changed. Try again in a moment." }
+  const last = ((prior ?? []) as Array<{ activity_type: string; metadata: Record<string, unknown> | null; created_at: string }>)[0] ?? null
+  const before = last ? { activity_type: last.activity_type, to_state: (last.metadata ?? {}).to_state ?? null, created_at: last.created_at } : null
+  return {
+    ok: true,
+    before,
+    actedAs: {
+      support_session_id: grant.sessionId, impersonator_user_id: grant.impersonatorUserId, acting_for_user_id: caller.actAs?.tenantLevel ? null : caller.userId,
+      grant_basis: grant.basis, approver_user_id: grant.approverUserId, grant_reason: grant.reason, audience: grant.audience, grant_valid_until: grant.validUntil,
+      review_pending: grant.reviewPending, before, after,
+    },
+  }
+}
+
+/** Tell the grant's AUDIENCE of a support-session write (in-app). Its loss is reported to the caller, never swallowed. */
+async function tellAudience(caller: Caller, grant: GrantOk, listingId: string, what: string): Promise<string | null> {
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const tenant = String(caller.brokerageId)
+  let recipients: string[] = []
+  if (grant.audience === "listing_agent") {
+    const { data: l, error: lErr } = await svc.from("listings").select("agent_id").eq("id", listingId).eq("brokerage_id", tenant).maybeSingle()
+    const agentId = (l as { agent_id?: string | null } | null)?.agent_id ?? null
+    if (lErr) return "The change was made, but the listing's agent could not be told right now."
+    if (agentId) {
+      const { data: a, error: aErr } = await svc.from("agents").select("user_id").eq("id", agentId).eq("brokerage_id", tenant).maybeSingle()
+      if (aErr) return "The change was made, but the listing's agent could not be told right now."
+      const uid = (a as { user_id?: string | null } | null)?.user_id
+      if (uid) recipients = [uid]
+    }
+  } else {
+    const seats = grant.audience === "compliance_officer" ? ["compliance_officer"] : ["broker_owner", "broker", "broker_admin", "admin"]
+    const { data: us, error: uErr } = await svc.from("users").select("id").eq("brokerage_id", tenant).in("user_type", seats)
+    if (uErr) return "The change was made, but the people to tell could not be read right now."
+    recipients = ((us ?? []) as Array<{ id: string }>).map((x) => x.id)
+  }
+  if (recipients.length === 0) return "The change was made, but nobody in the chosen audience could be found to tell."
+  const { error } = await svc.from("notifications").insert(recipients.map((user_id) => ({
+    user_id, brokerage_id: tenant, type: "support_session_change", channel: "in_app", priority: "high", entity_type: "listing", entity_id: listingId,
+    title: "Platform support changed a seller-decision record",
+    body: `${what} — recorded by platform support under ${grant.basis === "approved" ? "an approved support session" : "a break-glass that is being reviewed"}. Reason: ${grant.reason}`,
+  })))
+  return error ? "The change was made, but the people to tell could not be notified right now." : null
 }
 
 /**
@@ -89,12 +213,18 @@ async function requireCaller(): Promise<{ ok: true; caller: Caller } | { ok: fal
  * oversight rule over the listing's agent (assertOverseesAgentWork). Asked BEFORE the receipt, the read or the write. Fail closed.
  */
 async function requireListingInReach(caller: Caller, listingId: string): Promise<{ ok: true } | { ok: false; error: string }> {
-  if (!caller.brokerageId) return { ok: false, error: "Your account is not linked to a brokerage yet." }
+  if (!caller.brokerageId) {
+    // Y6 (N25): platform staff reach a tenant's listings only by entering that tenant (a support session) — said in plain words.
+    return { ok: false, error: caller.platformStaff ? "Choose the tenant to act in first — platform staff open a tenant's listings from a support session." : "Your account is not linked to a brokerage yet." }
+  }
   const { createServiceClient } = await import("@/lib/supabase/service")
   const svc = createServiceClient()
   const { data: row, error } = await svc.from("listings").select("id, agent_id").eq("id", listingId).eq("brokerage_id", caller.brokerageId).maybeSingle()
   if (error) return { ok: false, error: "Could not verify this listing. Nothing was read or changed." }
   if (!row) return { ok: false, error: "Listing not found" }
+  // Y6 (N25): a TENANT-LEVEL support session is the tenant view — the session's tenant pinned above is its whole reach (platform
+  // READ stays). A session naming a user falls through to THAT user's own reach below. A write also needs the grant (requireLogWriter).
+  if (caller.actAs?.tenantLevel) return { ok: true }
   const viewer = { userId: caller.userId, brokerageId: caller.brokerageId, userType: String(caller.userType ?? "") }
   const { toCanonicalRole } = await import("@/lib/security/types")
   const { assertAssignedWork, assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
@@ -115,6 +245,31 @@ async function requireListingCaller(listingId: string): Promise<{ ok: true; call
 }
 
 /**
+ * THE PLAN of one decision-log write (wave 159 round Y, lane Y6). Each door then writes its OWN receipt (withReceipt, its own
+ * action — test:ledger-receipts-customer1 reads it at the door) with what this returns. Outside a support session: exactly as
+ * before — the receipt in the seat's name, the logger on the caller's own client, no extra detail. Inside one (a grant in hand
+ * from requireLogWriter): the BEFORE read, the receipt in the accountable human's name (the staff member) carrying before → after
+ * and the grant, the logger on the service client (the grant was just decided; the entry carries `acted_as`); the door then tells
+ * the grant's audience (tellAudience). Not exported (never an endpoint).
+ */
+type DecisionWritePlan = { ok: true; client: unknown; actedAs: Record<string, unknown> | null; actorUserId: string; detail: (d?: Record<string, unknown>) => Record<string, unknown> | undefined }
+async function decisionWritePlan(caller: Caller, grant: GrantOk | null, listingId: string, after: { activity_type: string; summary: Record<string, unknown> }): Promise<DecisionWritePlan | { ok: false; error: string }> {
+  if (!grant) return { ok: true, client: undefined, actedAs: null, actorUserId: caller.userId, detail: (d) => d }
+  const ev = await supportWriteEvidence(caller, grant, listingId, after)
+  if (!ev.ok) return ev
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  return {
+    ok: true, client: createServiceClient(), actedAs: ev.actedAs, actorUserId: grant.impersonatorUserId,
+    detail: (d) => ({ ...(d ?? {}), support_session: ev.actedAs, before: ev.before, after: { activity_type: after.activity_type, ...after.summary } }),
+  }
+}
+/** After a support-session write: tell the grant's audience; a loss is a warning to the caller, never swallowed. */
+const toldAudience = async (caller: Caller, grant: GrantOk | null, listingId: string, words: string): Promise<string | null> => (grant ? tellAudience(caller, grant, listingId, words) : null)
+
+const withActedAs = (metadata: Record<string, any> | undefined, actedAs: Record<string, unknown> | null): Record<string, any> | undefined =>
+  actedAs ? { ...(metadata ?? {}), acted_as: actedAs } : metadata
+
+/**
  * The role this caller may override a seller-decision gate WITH, or null.
  *
  * A governance override here suppresses a failing check on the CMA and the net
@@ -130,6 +285,8 @@ async function requireListingCaller(listingId: string): Promise<{ ok: true; call
 async function resolveOverrideRole(
   caller: Caller,
 ): Promise<{ ok: true; role: UserRole | null } | { ok: false; error: string }> {
+  // Y6 (N25): an override is the BROKERAGE's own authority — a support session never exercises it, whatever seat it acts in.
+  if (caller.actAs) return { ok: false, error: "Overriding a seller-decision check is the brokerage's own authority — a support session never makes one." }
   // The pure half first — no I/O for the callers this already answers.
   if (isBrokerageFinanceAdmin({ user_type: caller.userType })) {
     return { ok: true, role: caller.userType }
@@ -346,8 +503,9 @@ export async function validateListingNetSheetValidity(input: Omit<NetSheetValidi
     
     const result = validateNetSheetValidity(netSheetInput)
     
-    // Emit expiration warning if needed
-    if (result.isValid && result.daysRemaining <= 7) {
+    // Emit expiration warning if needed. Y6 (N25): a support session READS this (platform read stays) but its automatic warning is
+    // a write to the tenant's decision log — left for the tenant's own people to raise, never emitted from a support session.
+    if (result.isValid && result.daysRemaining <= 7 && !auth.caller.actAs) {
       await withReceipt({ brokerageId: auth.caller.brokerageId, userId: auth.caller.userId, action: "seller.net_sheet.warn_expiring", subject: { type: "listing", id: input.listingId }, riskClass: "LOW_RISK_WRITE", detail: { days_remaining: result.daysRemaining } }, () => emitNetSheetExpirationWarning(input.listingId, result.daysRemaining), () => undefined)
     }
     
@@ -469,14 +627,20 @@ export async function logSellerDecisionTransition(input: Omit<DecisionTransition
 
     const auth = await requireListingCaller(input.listing_id)
     if (!auth.ok) return { success: false, error: auth.error }
+    // Y6 (N25): a support session also needs the grant, and never records the seller's own answer or an override.
+    const may = await requireLogWriter(auth.caller, input.listing_id, "logSellerDecisionTransition", { override: !!input.override_flag, outcome: input.to_state })
+    if (!may.ok) return { success: false, error: may.error }
 
     // RELAY THE REAL ANSWER. This used to `await` a void and then assert
     // { success: true } — the loggers swallowed both the listing read and the
     // insert, so the action reported a written audit row over an RLS refusal.
-    const wrote = await withReceipt({ brokerageId: auth.caller.brokerageId, userId: auth.caller.userId, action: "seller.decision.log_transition", subject: { type: "listing", id: input.listing_id }, riskClass: "LOW_RISK_WRITE" }, () => logDecisionTransition({ ...input, authority_role: auth.caller.userType }), (error) => ({ ok: false as const, error }))
+    const plan = await decisionWritePlan(auth.caller, may.grant, input.listing_id, { activity_type: "seller.decision.transition", summary: { from_state: input.from_state ?? null, to_state: input.to_state } })
+    if (!plan.ok) return { success: false, error: plan.error }
+    const wrote = await withReceipt({ brokerageId: auth.caller.brokerageId, userId: plan.actorUserId, action: "seller.decision.log_transition", subject: { type: "listing", id: input.listing_id }, riskClass: "LOW_RISK_WRITE", detail: plan.detail() }, () => logDecisionTransition({ ...input, authority_role: auth.caller.userType, metadata: withActedAs(input.metadata, plan.actedAs) }, plan.client), (error) => ({ ok: false as const, error }))
     if (!wrote.ok) return { success: false, error: wrote.error }
 
-    return { success: true }
+    const warning = await toldAudience(auth.caller, may.grant, input.listing_id, `The listing's seller-decision step was recorded as ${String(input.to_state).replace(/^SELLER_/, "").replace(/_/g, " ").toLowerCase()}`)
+    return warning ? { success: true, warning } : { success: true }
   } catch (error) {
     console.error("[v0] Error logging decision transition:", error)
     return {
@@ -505,11 +669,16 @@ export async function logCMAQuality(input: {
     // WAVE 155 (lane 155R12): no session gate stood here (a public endpoint writing an audit row); the siblings' exact gate.
     const auth = await requireListingCaller(input.listing_id)
     if (!auth.ok) return { success: false, error: auth.error }
-    
-    const wrote = await withReceipt({ brokerageId: auth.caller.brokerageId, userId: auth.caller.userId, action: "seller.cma_quality.log", subject: { type: "listing", id: input.listing_id }, riskClass: "LOW_RISK_WRITE", detail: { comparable_count: input.comparable_count, quality_score: input.quality_score } }, () => logCMAQualityVerified(input), (error) => ({ ok: false as const, error }))
+    const may = await requireLogWriter(auth.caller, input.listing_id, "logCMAQuality")
+    if (!may.ok) return { success: false, error: may.error }
+
+    const plan = await decisionWritePlan(auth.caller, may.grant, input.listing_id, { activity_type: "seller.cma.quality_verified", summary: { comparable_count: input.comparable_count, quality_score: input.quality_score } })
+    if (!plan.ok) return { success: false, error: plan.error }
+    const wrote = await withReceipt({ brokerageId: auth.caller.brokerageId, userId: plan.actorUserId, action: "seller.cma_quality.log", subject: { type: "listing", id: input.listing_id }, riskClass: "LOW_RISK_WRITE", detail: plan.detail({ comparable_count: input.comparable_count, quality_score: input.quality_score }) }, () => logCMAQualityVerified({ ...input, metadata: withActedAs(input.metadata, plan.actedAs) }, plan.client), (error) => ({ ok: false as const, error }))
     if (!wrote.ok) return { success: false, error: wrote.error }
 
-    return { success: true }
+    const warning = await toldAudience(auth.caller, may.grant, input.listing_id, "The listing's market analysis quality was recorded")
+    return warning ? { success: true, warning } : { success: true }
   } catch (error) {
     console.error("[v0] Error logging CMA quality:", error)
     return {
@@ -536,11 +705,16 @@ export async function logNetSheetActivity(input: {
     // WAVE 155 (lane 155R12): no session gate stood here (a public endpoint writing an audit row); the siblings' exact gate.
     const auth = await requireListingCaller(input.listing_id)
     if (!auth.ok) return { success: false, error: auth.error }
-    
-    const wrote = await withReceipt({ brokerageId: auth.caller.brokerageId, userId: auth.caller.userId, action: "seller.net_sheet.log_event", subject: { type: "listing", id: input.listing_id }, riskClass: "LOW_RISK_WRITE", detail: { event_type: input.event_type } }, () => logNetSheetEvent(input), (error) => ({ ok: false as const, error }))
+    const may = await requireLogWriter(auth.caller, input.listing_id, "logNetSheetActivity")
+    if (!may.ok) return { success: false, error: may.error }
+
+    const plan = await decisionWritePlan(auth.caller, may.grant, input.listing_id, { activity_type: `seller.net_sheet.${input.event_type}`, summary: { event_type: input.event_type } })
+    if (!plan.ok) return { success: false, error: plan.error }
+    const wrote = await withReceipt({ brokerageId: auth.caller.brokerageId, userId: plan.actorUserId, action: "seller.net_sheet.log_event", subject: { type: "listing", id: input.listing_id }, riskClass: "LOW_RISK_WRITE", detail: plan.detail({ event_type: input.event_type }) }, () => logNetSheetEvent({ ...input, metadata: withActedAs(input.metadata, plan.actedAs) }, plan.client), (error) => ({ ok: false as const, error }))
     if (!wrote.ok) return { success: false, error: wrote.error }
 
-    return { success: true }
+    const warning = await toldAudience(auth.caller, may.grant, input.listing_id, "A net sheet event was recorded on the listing")
+    return warning ? { success: true, warning } : { success: true }
   } catch (error) {
     console.error("[v0] Error logging net sheet event:", error)
     return {
@@ -565,11 +739,16 @@ export async function logPresentationActivity(input: {
     // WAVE 155 (lane 155R12): no session gate stood here (a public endpoint writing an audit row); the siblings' exact gate.
     const auth = await requireListingCaller(input.listing_id)
     if (!auth.ok) return { success: false, error: auth.error }
-    
-    const wrote = await withReceipt({ brokerageId: auth.caller.brokerageId, userId: auth.caller.userId, action: "seller.presentation.log_event", subject: { type: "listing", id: input.listing_id }, riskClass: "LOW_RISK_WRITE", detail: { event_type: input.event_type } }, () => logPresentationEvent(input), (error) => ({ ok: false as const, error }))
+    const may = await requireLogWriter(auth.caller, input.listing_id, "logPresentationActivity")
+    if (!may.ok) return { success: false, error: may.error }
+
+    const plan = await decisionWritePlan(auth.caller, may.grant, input.listing_id, { activity_type: "seller.presentation", summary: { event_type: input.event_type } })
+    if (!plan.ok) return { success: false, error: plan.error }
+    const wrote = await withReceipt({ brokerageId: auth.caller.brokerageId, userId: plan.actorUserId, action: "seller.presentation.log_event", subject: { type: "listing", id: input.listing_id }, riskClass: "LOW_RISK_WRITE", detail: plan.detail({ event_type: input.event_type }) }, () => logPresentationEvent({ ...input, metadata: withActedAs(input.metadata, plan.actedAs) }, plan.client), (error) => ({ ok: false as const, error }))
     if (!wrote.ok) return { success: false, error: wrote.error }
 
-    return { success: true }
+    const warning = await toldAudience(auth.caller, may.grant, input.listing_id, "A listing presentation event was recorded")
+    return warning ? { success: true, warning } : { success: true }
   } catch (error) {
     console.error("[v0] Error logging presentation event:", error)
     return {
@@ -592,6 +771,9 @@ export async function logSellerDecisionReversal(input: Omit<DecisionReversalEven
 
     const auth = await requireListingCaller(input.listing_id)
     if (!auth.ok) return { success: false, error: auth.error }
+    // Y6 (N25): reversing a seller's decision is never a support session's act — refused (and recorded) even with a grant.
+    const may = await requireLogWriter(auth.caller, input.listing_id, "logSellerDecisionReversal", { reversal: true })
+    if (!may.ok) return { success: false, error: may.error }
 
     const wrote = await withReceipt({ brokerageId: auth.caller.brokerageId, userId: auth.caller.userId, action: "seller.decision.log_reversal", subject: { type: "listing", id: input.listing_id }, riskClass: "LOW_RISK_WRITE" }, () => logDecisionReversal({ ...input, authority_role: auth.caller.userType }), (error) => ({ ok: false as const, error }))
     if (!wrote.ok) return { success: false, error: wrote.error }
@@ -618,7 +800,14 @@ export async function getSellerDecisionHistory(listingId: string, limit = 50) {
     // Lane 159F1 (R2A-12): the listing's reach first — the history is the seller's decision trail, not a public read.
     const auth = await requireListingCaller(listingId)
     if (!auth.ok) return { success: false, error: auth.error }
-    const history = await queryDecisionHistory(listingId, Math.max(1, Math.min(100, Math.floor(Number(limit) || 50))))
+    // Y6 (N25): platform READ stays — a support session of either mode reads the trail of a listing its tenant holds (pinned
+    // above) on the service client; everyone else reads on their own client exactly as before.
+    let readClient: unknown = undefined
+    if (auth.caller.actAs) {
+      const { createServiceClient } = await import("@/lib/supabase/service")
+      readClient = createServiceClient()
+    }
+    const history = await queryDecisionHistory(listingId, Math.max(1, Math.min(100, Math.floor(Number(limit) || 50))), readClient)
     
     return {
       success: true,

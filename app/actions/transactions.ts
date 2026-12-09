@@ -155,6 +155,9 @@ export async function updateTransaction(
     notes: string
     commissionPercentage: number
   }>,
+  /** WAVE 159 ROUND Y (lane Y6, G159-N13): a CORRECTION — the deal's updated_at the editor opened (the version) and why. Required
+   *  of a compliance officer on any deal, and of every seat once the deal is closed or ended; an open deal's ordinary edit sends none. */
+  correction?: { reason?: string | null; expectedVersion?: string | null },
 ) {
   if (!isValidUUID(transactionId)) return { success: false, error: "Invalid transaction ID" }
   // C23 + the closing-date model (wave 148, lane 148I — owner rulings 13 + 21). This public endpoint wrote `status` and
@@ -199,9 +202,88 @@ export async function updateTransaction(
     }
     if ("property_zip" in u && !/^\d{5}(-\d{4})?$/.test((u.property_zip as string).trim())) return { success: false, error: "The ZIP code must be five digits (or ZIP+4)." }
   }
+  // WAVE 159 ROUND Y (lane Y6, G159-N13 — addendum §2D: the compliance officer "reads, creates permitted corrective data, edits, saves
+  // … from intake through post-closing … under the correct tenant and brokerage jurisdiction"; "post-closing changes … append-only
+  // correction/addendum records with actor stamps"). Two gaps at 697aa7fc: (1) the officer was admitted by the desk but their save
+  // wrote on the caller's RLS client, whose UPDATE policy admits no compliance seat — the save matched no row and failed; (2) a CLOSED
+  // deal's record was overwritten like an open one: no reason, no version, no before/after kept. Now: the act-as write seam first
+  // (a read-only support session never writes); the compliance seat through the ONE compliance write (withComplianceWrite, act
+  // correct_deal_record — their CURRENT grant against the deal's office, a written reason, the version compared-and-set, only these
+  // five fields, one audit row, a refusal's included); every seat, on a closed or ended deal, a CORRECTION ENTRY (reason, version,
+  // before → after on the receipt and on the deal's history, which is appended to, never rewritten). Status, the closing date, the
+  // commission, the contract and the signed originals keep their own doors above and are refused here as before.
+  const { resolveWriteContext } = await import("@/lib/platform/acting-context")
+  const wc = await resolveWriteContext()
+  if (!wc.ok) return { success: false, error: wc.error }
+  if (!wc.brokerageId) return { success: false, error: "Your account is not linked to a brokerage yet." }
+  const fields = Object.keys(updates ?? {})
+  const after = dealDetailValues(updates as Record<string, unknown>)
+  const reason = String(correction?.reason ?? "").trim()
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  if (toCanonicalRole(String(wc.userType ?? "")) === "compliance_officer") {
+    const brokerageId = wc.brokerageId
+    // The deal desk FIRST, with the write seam's seat (lib/transactions/role-guard.ts requireDealDesk — the ONE "who may work this
+    // deal" decision; the officer is admitted only on a deal inside their CURRENT compliance grant, via compliance_review). Gate,
+    // then the service client. As in the stage machine's override (app/actions/transaction-stage-machine.ts): an officer refused
+    // ONLY for being outside that grant goes on to withComplianceWrite below, which asks the same placement, refuses it as
+    // outside_scope and leaves the audit row a refused compliance correction must leave (OC-4). Every other refusal stops here.
+    const { requireDealDesk } = await import("@/lib/transactions/role-guard")
+    const desk = await requireDealDesk(transactionId, { userId: wc.userId, userType: wc.userType, brokerageId, agentId: wc.agentId })
+    if (!desk.ok && desk.code !== "outside_office") return { success: false, error: desk.error }
+    const { data: row, error: rowErr } = await readDealRecord(svc, brokerageId, transactionId)
+    if (rowErr) return { success: false, error: "This deal could not be read right now — nothing was changed. Try again in a moment." }
+    const before = row ? pickDealDetails(row, fields) : null
+    const postClose = row ? isDealAfterClose(row) : false
+    const stamped = new Date().toISOString()
+    const { withComplianceWrite } = await import("@/lib/auth/agent-work-oversight")
+    const fixed = await withComplianceWrite<DealCorrectionResult>(svc as never, { userId: wc.userId, brokerageId, userType: wc.userType }, {
+      act: "correct_deal_record", target: { kind: "deal", transactionId }, record: { table: "transactions", id: transactionId },
+      expectedVersion: correction?.expectedVersion, currentVersion: (row?.updated_at as string | null | undefined) ?? null, reason: reason || null, fields,
+      detail: { before, after, post_close: postClose, ...(wc.impersonatorUserId ? { impersonated_by: wc.impersonatorUserId } : {}) },
+    }, async ({ expectedVersion }) => {
+      const { data: moved, error: moveErr } = await svc.from("transactions").update({ ...after, updated_at: stamped })
+        .eq("id", transactionId).eq("brokerage_id", brokerageId).eq("updated_at", expectedVersion).select("id, updated_at")
+      if (moveErr) return { error: "The correction could not be saved right now — nothing was changed. Try again in a moment." }
+      return { rows: (moved ?? []).length, result: ((moved ?? [])[0] as Record<string, unknown> | undefined) ?? null }
+    })
+    if (!fixed.ok) return { success: false, error: fixed.error }
+    const history = await appendDealCorrection(svc, brokerageId, transactionId, { by: wc.actorUserId, seat: "compliance_officer", reason, before, after, postClose, impersonatedBy: wc.impersonatorUserId, basis: fixed.basis })
+    revalidatePath("/dashboard/transactions")
+    revalidatePath(`/dashboard/transactions/${transactionId}`)
+    return { success: true, data: fixed.result, receipt: { policy: "Compliance correction of a deal's record", grant: fixed.basis, reason, fields, postClose }, ...(history.ok ? {} : { warning: history.warning }) }
+  }
   const gate = await requireTransactionActor(transactionId)
   if (!gate.ok) return { success: false, error: gate.error }
   const { ledgerSessionAction, resultFamily } = await import("@/lib/kernel/action-ledger")
+  // A CLOSED or ENDED deal (closed, funded, lost, archived — lib/enrichment/deal-vocabulary.ts TXN_STATUSES_AFTER / TXN_STAGES_AFTER):
+  // its record changes only as a correction entry. Read after the desk admitted the caller, pinned to the session tenant.
+  const { data: current, error: currentErr } = await readDealRecord(svc, gate.brokerageId, transactionId)
+  if (currentErr) return { success: false, error: "This deal could not be read right now — nothing was changed. Try again in a moment." }
+  if (!current) return { success: false, error: "Transaction not found in your brokerage" }
+  if (isDealAfterClose(current)) {
+    if (!reason) return { success: false, error: "This deal is closed, so its record changes only as a correction — say why in the reason box; it is kept on the deal's history. Nothing was changed." }
+    const expected = String(correction?.expectedVersion ?? "")
+    if (!expected) return { success: false, error: "The version you edited was not sent — reload the deal and make the change again. Nothing was changed." }
+    if (expected !== String(current.updated_at ?? "")) return { success: false, error: "The deal changed since you opened it — reload it and make the change again. Nothing was changed." }
+    const before = pickDealDetails(current, fields)
+    const stamped = new Date().toISOString()
+    return resultFamily(await ledgerSessionAction({
+      brokerageId: gate.brokerageId, action: "transaction.details.correct", actor: { type: "user", userId: gate.userId }, subject: { type: "transaction", id: transactionId },
+      riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", reasonDetail: reason.slice(0, 500), dependencies: [{ type: "transactions", id: transactionId, version: expected }],
+      detail: { fields, before, after, post_close: true, ...(wc.impersonatorUserId ? { impersonated_by: wc.impersonatorUserId } : {}) },
+    }, async () => {
+      // The act-as write seam's client (the caller's RLS client; the service client only under an active FULL support session).
+      const { data: moved, error: moveErr } = await wc.db.from("transactions").update({ ...after, updated_at: stamped })
+        .eq("id", transactionId).eq("brokerage_id", gate.brokerageId).eq("updated_at", expected).select("id, updated_at")
+      if (moveErr) return { success: false, error: "The correction could not be saved right now — nothing was changed. Try again in a moment." }
+      if ((moved ?? []).length !== 1) return { success: false, error: "The deal changed since you opened it — reload it and make the change again. Nothing was changed." }
+      const history = await appendDealCorrection(svc, gate.brokerageId, transactionId, { by: wc.actorUserId, seat: String(gate.userType ?? ""), reason, before, after, postClose: true, impersonatedBy: wc.impersonatorUserId, basis: null })
+      revalidatePath("/dashboard/transactions")
+      revalidatePath(`/dashboard/transactions/${transactionId}`)
+      return { success: true, data: (moved ?? [])[0] ?? null, ...(history.ok ? {} : { warning: history.warning }) }
+    }))
+  }
   return resultFamily(await ledgerSessionAction({ brokerageId: gate.brokerageId, action: "transaction.details.update", actor: { type: "user", userId: gate.userId }, subject: { type: "transaction", id: transactionId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { fields: Object.keys(updates ?? {}) } }, async () => {
   return TransactionService.updateTransaction(transactionId, updates)
   }))
@@ -209,6 +291,50 @@ export async function updateTransaction(
 
 /** The deal's own descriptive fields — the only ones updateTransaction may correct (live columns, scripts/schema-snapshot.ts). */
 const DEAL_DETAIL_FIELDS: ReadonlySet<string> = new Set(["property_address", "property_city", "property_state", "property_zip", "client_name"])
+
+// ── WAVE 159 ROUND Y (lane Y6, G159-N13) — the correction path's private helpers (not exported: never endpoints) ──────────────────
+type DealRecord = { id: string; status: string | null; stage: string | null; updated_at: string | null } & Record<string, unknown>
+/** The corrected row the compliance door hands back. A named alias, not an inline `Record<…> | null`, so the action-evidence census
+ *  (scripts/action-evidence-census.ts libCalls: one level of type argument) sees the write as inside withComplianceWrite's callback. */
+type DealCorrectionResult = Record<string, unknown> | null
+const DEAL_RECORD_COLUMNS = "id, status, stage, updated_at, property_address, property_city, property_state, property_zip, client_name"
+async function readDealRecord(svc: any, brokerageId: string, transactionId: string): Promise<{ data: DealRecord | null; error: { message?: string } | null }> {
+  const { data, error } = await svc.from("transactions").select(DEAL_RECORD_COLUMNS).eq("id", transactionId).eq("brokerage_id", brokerageId).maybeSingle()
+  return { data: (data as DealRecord | null) ?? null, error: error ?? null }
+}
+/** Closed or ended — the one AFTER vocabulary (lib/enrichment/deal-vocabulary.ts: a terminal status is decisive, or a terminal stage). */
+function isDealAfterClose(row: { status?: string | null; stage?: string | null }): boolean {
+  const status = String(row.status ?? "").trim().toLowerCase()
+  const stage = String(row.stage ?? "").trim().toUpperCase()
+  return ["closed", "funded", "lost", "archived"].includes(status) || ["CLOSED", "LOST"].includes(stage)
+}
+function pickDealDetails(row: Record<string, unknown>, fields: readonly string[]): Record<string, unknown> {
+  return Object.fromEntries(fields.filter((f) => DEAL_DETAIL_FIELDS.has(f)).map((f) => [f, row[f] ?? null]))
+}
+/** The values written — trimmed (the ZIP was proved five digits or ZIP+4 above; the state is already its two-letter code). */
+function dealDetailValues(updates: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(updates ?? {}).filter(([k]) => DEAL_DETAIL_FIELDS.has(k)).map(([k, v]) => [k, typeof v === "string" ? v.trim() : v]))
+}
+/**
+ * APPEND the correction to the deal's history (transaction_timeline — inserted, never updated; OWNER SQL m1400 makes a correction
+ * line refuse an UPDATE, and a DELETE while its deal exists). Who (the accountable human — the staff member under a support session, and the seat they acted in), why, before → after,
+ * whether the deal was closed, and the grant that placed a compliance officer. The receipt on the action ledger carries the same
+ * before → after, so a lost history line never loses the evidence; it is reported to the caller, never swallowed.
+ */
+async function appendDealCorrection(svc: any, brokerageId: string, transactionId: string, c: {
+  by: string; seat: string; reason: string; before: Record<string, unknown> | null; after: Record<string, unknown>; postClose: boolean; impersonatedBy: string | null; basis: string | null
+}): Promise<{ ok: true } | { ok: false; warning: string }> {
+  const { error } = await svc.from("transaction_timeline").insert({
+    transaction_id: transactionId, brokerage_id: brokerageId, activity_type: "transaction_corrected", performed_by: c.by,
+    description: c.postClose ? "Closed deal record corrected (correction entry)" : "Deal record corrected",
+    metadata: { correction: true, reason: c.reason, before: c.before, after: c.after, post_close: c.postClose, seat: c.seat, ...(c.impersonatedBy ? { impersonated_by: c.impersonatedBy } : {}), ...(c.basis ? { grant_basis: c.basis } : {}) },
+  })
+  if (error) {
+    console.error(`[updateTransaction] the correction of deal ${transactionId} was saved and receipted, but its history line was not added: ${String(error.message ?? error)}`)
+    return { ok: false, warning: "The correction was saved and kept on the deal's audit trail, but its line on the deal's history could not be added right now." }
+  }
+  return { ok: true }
+}
 
 // ============================================
 // MILESTONES

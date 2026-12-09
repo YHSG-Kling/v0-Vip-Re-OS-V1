@@ -75,8 +75,14 @@ export type DealDeskDecision =
  * first side — the agent loadDealWorkAccess places the deal by): a tenant leadership grant (the tenant owner) or a tenant with
  * fewer than two active offices stays tenant-wide; otherwise the deal must sit in an office / team their recorded grant names.
  * Outside it, they may still work it as its agent or as its agent's team lead (the deal tier below); a scope that cannot be
- * read REFUSES. Kept tenant-wide, as loadDealWorkAccess keeps it: the compliance officer (the reviewer of the whole tenant).
- * The signature is unchanged — no caller is edited.
+ * read REFUSES. The signature is unchanged — no caller is edited.
+ *
+ * WAVE 159 ROUND Y (lane Y6, G159-N13 — addendum §2D). The compliance officer was kept TENANT-WIDE here ("the reviewer of the
+ * whole tenant"), so in a multi-office tenant an office-1 officer edited, completed and moved office 2's deals through every door
+ * that asks this desk, while the officer's own write rail (withComplianceWrite) already placed each record in their grant. The
+ * officer is now admitted (via "compliance_review") only on a deal inside their CURRENT compliance grant — the same placement
+ * rule, complianceGrantReach — and is refused `outside_office` otherwise (unless the deal is their own or their led team's).
+ * A tenant with fewer than two active offices, or an officer with a tenant-wide grant, is unchanged.
  *
  * WAVE 159 RESUME (lane 159A0 — owner ruling OC-5, ADDENDUM §E: "A named transaction coordinator … may read/work the Contacts,
  * Listings and Deals explicitly assigned to them, no adjacent team/office"; GATES G159-02 negative control "TC off deal").
@@ -133,10 +139,28 @@ export async function decideDealDesk(context: RoleContext): Promise<DealDeskDeci
     // The deal itself is pinned to the session tenant above; an agent row outside it places the deal in NO office (as
     // loadDealWorkAccess's resolveRecordOffice does) — judged as a deal with no agent, never as another tenant's agent.
     if (!reach.ok && reach.ownerOutsideTenant) reach = await assertOverseesAgentWork(supabase, viewer, { agentId: null }, "deal", { act: deskAct })
-    if (reach.ok) return { allowed: true, tier, via: reach.complianceReview ? "compliance_review" : "seat" }
-    if (reach.complianceReview) return no("compliance_review", reach.error)
-    if (reach.unreadable) return no("office_unreadable", reach.error)
-    outsideOffice = reach.error
+    if (reach.ok && reach.complianceReview) {
+      // WAVE 159 round Y (lane Y6, G159-N13 — addendum §2D: the compliance officer works deals "under the correct tenant and
+      // brokerage jurisdiction … refuse cross-tenant/cross-location access"). The reviewer reach above is tenant-wide by seat;
+      // WORKING a deal (this desk) is judged by the officer's CURRENT compliance grant, through the ONE placement rule of a
+      // compliance write (lib/auth/agent-work-oversight.ts complianceGrantReach → placeInGrant: the deal placed by its primary
+      // agent's office, a tenant with fewer than two active offices or a tenant-wide grant = the whole tenant). Outside it the
+      // officer may still work the deal as its agent or its agent's team lead (the deal tier below); a grant or an office that
+      // cannot be read REFUSES. Single-office tenants are unchanged.
+      const { complianceGrantReach } = await import("@/lib/auth/agent-work-oversight")
+      const placed = await complianceGrantReach(supabase, viewer, { kind: "deal", transactionId: context.transactionId })
+      if (placed.ok) return { allowed: true, tier, via: "compliance_review" }
+      if (placed.code === "unreadable") return no("office_unreadable", placed.error)
+      outsideOffice = placed.error
+    } else if (reach.ok) {
+      return { allowed: true, tier, via: "seat" }
+    } else if (reach.complianceReview) {
+      return no("compliance_review", reach.error)
+    } else if (reach.unreadable) {
+      return no("office_unreadable", reach.error)
+    } else {
+      outsideOffice = reach.error
+    }
   }
 
   // "deal" tier — own deal first (agents.id via agents.user_id, never users.id).

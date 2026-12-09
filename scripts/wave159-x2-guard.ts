@@ -186,6 +186,10 @@ function seed(): Record<string, Row[]> {
     organization_members: [
       { id: id("9", 81), brokerage_id: BA, user_id: U_OWNA, scope_kind: "tenant", location_id: null, team_id: null, access_level: "leadership", revoked_at: null },
       { id: id("9", 82), brokerage_id: BB, user_id: U_OWNB, scope_kind: "tenant", location_id: null, team_id: null, access_level: "leadership", revoked_at: null },
+      // Owner ruling 2026-12-09 (addendum §2D, gate G159-N13 — wave 159 round Y, lane Y6): in a two-office tenant the compliance
+      // officer works deals inside a RECORDED jurisdiction, so the officer is granted office 1 (Harbor), where DL_A1 sits. X2-05d
+      // proves the same officer is refused office 2's deal.
+      { id: id("9", 83), brokerage_id: BA, user_id: U_COA, scope_kind: "location", location_id: LA1, team_id: null, access_level: "leadership", revoked_at: null },
     ],
     agents: [ag(AGA_L1, U_LEADA1, BA, TA1, LA1), ag(AGA_L2, U_LEADA2, BA, TA2, LA2), ag(AGA1, U_AGA1, BA, TA1, LA1), ag(AGA2, U_AGA2, BA, TA2, LA2), ag(AGA3, U_AGA3, BA, null, LA1), ag(AGA_BRK1, U_BRKA1, BA, null, LA1), ag(AGB1, U_AGB1, BB, TB1, LB1)],
     team_members: [], user_role_assignments: [], transaction_coordinators: [], transaction_assignments: [], portal_contact_invites: [],
@@ -403,6 +407,9 @@ async function main(): Promise<void> {
     const coReview = await d(CO, DL_A1), ownDeal = await d(OWN, DL_A1, "deal"), agDeal = await d(AG1, DL_A1, "deal"), ag2Deal = await d(AG2, DL_A1, "deal")
     check("X2-05c POSITIVE (red at base: via was \"seat\") — a review act still admits the compliance officer, now marked via compliance_review; the owner and the deal's agent pass act \"deal\"; agent 2 is still not on the deal",
       coReview.r?.allowed === true && coReview.r.via === "compliance_review" && ownDeal.r?.allowed === true && agDeal.r?.allowed === true && ag2Deal.r?.allowed === false, { coReview: coReview.r, ownDeal: ownDeal.r, agDeal: agDeal.r, ag2Deal: ag2Deal.r })
+    const coFar = await d(CO, DL_A2)
+    check("X2-05d NEGATIVE (Dec 9 §2D, G159-N13 — red at base: admitted tenant-wide) — the same officer, granted office 1, is refused office 2's deal on a review act (outside_office), the office-1 deal admitted above (positive control)",
+      coFar.r?.allowed === false && coFar.r.code === "outside_office" && coReview.r?.allowed === true, { coFar: coFar.r })
     // The converted callers (each a party or money act) ask act "deal" — held in comment-stripped source, one rule per file.
     const callers: Array<[string, RegExp]> = [
       ["lib/esign/addendum-signature-request.ts", /decideDealDesk\(\{[^}]*act:\s*"deal"/],
