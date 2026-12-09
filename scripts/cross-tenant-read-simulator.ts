@@ -72,8 +72,8 @@
  */
 import { readFileSync, existsSync } from "node:fs"
 import { walkTs } from "./runtime-roots"
-import { join, relative } from "node:path"
-import { fileURLToPath } from "node:url"
+import { join, relative, resolve } from "node:path"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import { createClient } from "@supabase/supabase-js"
 import { isPlatformStaffIdentity, TENANT_ADMIN_USER_TYPES } from "../lib/auth/resolve-user-role"
 import { blankComments } from "./strip-comments"
@@ -469,7 +469,7 @@ function sourceLayer() {
  *  A span may not cross into a platform_role arm, which legitimately lists 'superadmin'. */
 const LEGACY_TYPE_ARM = /\b(?:user_type|current_user_type\(\))(?:(?!platform_role)[\s\S]){0,160}?=\s*(?:'super_?admin'|ANY\s*\(\s*ARRAY\s*\[[^\]]*'super_?admin'[^\]]*\])/
 
-interface AlterPolicy { table: string; policy: string; expressions: Array<{ kind: "USING" | "WITH CHECK"; text: string }> }
+export interface AlterPolicy { table: string; policy: string; expressions: Array<{ kind: "USING" | "WITH CHECK"; text: string }>; command?: string }
 
 /** The text inside the parenthesis that opens at `openIdx`, balanced. */
 function balancedParen(src: string, openIdx: number): string {
@@ -495,6 +495,27 @@ export function parseAlterPolicies(sql: string): AlterPolicy[] {
       if (at >= 0) expressions.push({ kind, text: balancedParen(stmt, stmt.indexOf("(", at)) })
     }
     out.push({ policy: m[1], table: m[2], expressions })
+  }
+  return out
+}
+
+/** PURE — every `CREATE POLICY <name> ON public.<table> [AS …] [FOR <cmd>] [TO …] [USING (…)] [WITH CHECK (…)]`, read the way
+ *  parseAlterPolicies reads an ALTER (wave 159, round Y, lane Y12: the N28 probe generator classifies a packet's NEW policies with
+ *  classifyPolicyExpression too, so a packet that drops and re-creates a policy is not a blind spot). */
+export function parseCreatePolicies(sql: string): AlterPolicy[] {
+  const out: AlterPolicy[] = []
+  const re = /CREATE POLICY\s+("[^"]+"|\w+)\s+ON\s+public\.(\w+)/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(sql))) {
+    const end = sql.indexOf(";", m.index)
+    const stmt = sql.slice(m.index, end < 0 ? sql.length : end)
+    const expressions: AlterPolicy["expressions"] = []
+    for (const kind of ["USING", "WITH CHECK"] as const) {
+      const at = stmt.search(new RegExp(`\\b${kind}\\s*\\(`))
+      if (at >= 0) expressions.push({ kind, text: balancedParen(stmt, stmt.indexOf("(", at)) })
+    }
+    const command = /\bFOR\s+(SELECT|INSERT|UPDATE|DELETE|ALL)\b/i.exec(stmt)?.[1]?.toUpperCase() ?? "ALL"
+    out.push({ policy: m[1].replace(/^"|"$/g, ""), table: m[2], expressions, command })
   }
   return out
 }
@@ -684,4 +705,8 @@ async function main() {
   if (fail > 0) { console.log(" ❌ CROSS_TENANT_READ_FAIL"); process.exit(1) }
   console.log(" ✅ CROSS_TENANT_READ_PASS — a role name is not a tenant boundary: every read-capable policy on a tenant table either confines the row to the caller's brokerage or is gated on a platform identity read from BOTH columns, and a real tenant broker sees zero rows of any brokerage but their own")
 }
-main()
+// Run only as `npm run test:cross-tenant-read` (tsx scripts/cross-tenant-read-simulator.ts). scripts/n28-live-probe.ts (wave 159,
+// lane Y12) imports classifyPolicyExpression / parseAlterPolicies / parseCreatePolicies from here; an import must not run this
+// whole simulator (and its live layer) as a side effect — the trap scripts/strip-sql-comments.ts records.
+const isEntry = (() => { try { return pathToFileURL(resolve(process.argv[1] ?? "")).href === import.meta.url } catch { return false } })()
+if (isEntry) main()
