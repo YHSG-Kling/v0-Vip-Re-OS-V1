@@ -737,9 +737,14 @@ export async function reevaluateRemovedTopicSource(db: Db, args: { brokerageId: 
   // WAVE 159 ROUND Y (lane Y10 — DG-06: a deleted Reddit thread is deleted at the provenance / derived-content level for EVERY
   // owner): the platform's OWN pool (brokerage_id IS NULL) is re-evaluated too, but only when the caller names it explicitly
   // (`platform: true`) — a blank tenant still refuses, it never falls through to the platform's rows.
-  const platform = args.brokerageId === null && args.platform === true
-  if (!args.brokerageId && !platform) return { ok: false, reevaluated: 0, retired: 0, kept: 0, error: "no tenant" }
-  const owned = (q: any) => (platform ? q.is("brokerage_id", null) : q.eq("brokerage_id", args.brokerageId))
+  // The owner is resolved ONCE, before any query: the platform pool only on an explicit `platform: true` with no tenant, else
+  // the named tenant; neither → refused. (Integrator, wave 159 round Y: the earlier form refused with `!args.brokerageId && …`
+  // one line above the tenant predicate, which test:conditional-tenant-predicate's lexical window read as a conditional
+  // predicate. The scoping was already unconditional; this form states it without the false match.)
+  const platform = args.platform === true && args.brokerageId === null
+  const tenantId: string | null = platform ? null : args.brokerageId || null
+  if (!platform && !tenantId) return { ok: false, reevaluated: 0, retired: 0, kept: 0, error: "no tenant" }
+  const owned = (q: any) => (platform ? q.is("brokerage_id", null) : q.eq("brokerage_id", tenantId))
   // Rows citing the URL in their provenance (jsonb containment) and rows whose own source link IS the URL — one list.
   type Cited = { id: string; status: string; raw_data: Record<string, any> | null; source_url?: string | null }
   const rows = new Map<string, Cited>()

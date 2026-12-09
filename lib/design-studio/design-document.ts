@@ -837,9 +837,9 @@ const pImprint = (type: DesignArtifactType, sz: DesignSize, fs = 6.5, color: Des
 // ── Round Y (lane Y2) helpers. Every explanatory word below comes from lib/design-studio/template-copy.ts — the same words the
 //    printed seller box reads — so the gallery and the box never say the same thing two ways. ────────────────────────────────
 const copyOf = (k: string, from: readonly TemplateSection[] = SELLER_SECTIONS): TemplateSection => {
-  const s = from.find((x) => x.key === k)
-  if (!s) throw new Error(`template-copy has no section "${k}"`)
-  return s
+  const section = from.find((x) => x.key === k)
+  if (!section) throw new Error(`template-copy has no section "${k}"`)
+  return section
 }
 /** A letter teaching page from one shared section: top bar, section label, heading, one line, three cards (and a chapter number). */
 function teachPage(t: DesignTemplate, z: DesignSize, s: TemplateSection, n: number | null = null): DesignPage {
