@@ -375,7 +375,7 @@ export async function resolveUserIdsForCoordinatorRecords(
 // the previous coordinator's transaction_assignments row is ENDED (ended_at / ended_by — never deleted, so the history stays) and
 // admits nobody, unless the admin kept them as a NAMED HELPER (is_primary=false, ended_at null — recorded on the same receipt,
 // lib/transactions/tc-pool.ts writeCoordinatorAssignment). THE ONE READ every access reader uses, so "ended" has one spelling.
-// Before m1404 (owner-held) the ended_at column does not exist: there a helper concept cannot exist either, so a row that is not
+// Before m1415 (owner-held) the ended_at column does not exist: there a helper concept cannot exist either, so a row that is not
 // the primary admits nobody — fail CLOSED, never "the previous coordinator keeps seeing the deal".
 export interface LiveAssignmentRow { transaction_id: string | null; coordinator_id: string | null; is_primary: boolean | null; assigned_at: string | null }
 

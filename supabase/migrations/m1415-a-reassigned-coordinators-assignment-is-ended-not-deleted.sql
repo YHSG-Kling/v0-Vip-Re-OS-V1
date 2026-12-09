@@ -1,7 +1,7 @@
 -- OWNER SQL PACKET — NOT APPLIED — Wave 159
 -- Round Y follow-up, lane Y5 (gate G159-N12 — owner ruling §2C: an assigned TC sees only the deals actually assigned to them).
 --
--- m1404 — A REASSIGNED COORDINATOR'S ASSIGNMENT IS ENDED, NOT DELETED.
+-- m1415 — A REASSIGNED COORDINATOR'S ASSIGNMENT IS ENDED, NOT DELETED.
 --
 -- WHO RUNS IT: the OWNER, in the Supabase SQL editor of project hrvaqgvukzxfskkcrwbt, as postgres. No lane and no integrator
 -- applies it. One transaction. Independent of m1398 / m1399.

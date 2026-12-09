@@ -329,7 +329,7 @@ export type CoordinatorWrite =
  * the previous primary coordinator's transaction_assignments row is ENDED (ended_at / ended_by, never deleted) and
  * lib/auth/deal-work-ownership.ts no longer admits them — unless the admin names them a helper (`keepPreviousAsHelper`, recorded
  * by the caller on the same receipt), in which case the row stays live as a non-primary helper. Helpers already on the deal are
- * untouched. A helper needs the ended_at column (m1404, owner-held): without it the request is REFUSED, never quietly ended.
+ * untouched. A helper needs the ended_at column (m1415, owner-held): without it the request is REFUSED, never quietly ended.
  */
 export async function writeCoordinatorAssignment(
   svc: Svc,
@@ -346,7 +346,7 @@ export async function writeCoordinatorAssignment(
   if (!coordinator) return { ok: false, code: "coordinator_not_found", error: "Coordinator not found in your brokerage" }
   const c = coordinator as { id: string; is_active: boolean | null; max_active_deals: number | null }
   if (c.is_active === false) return { ok: false, code: "coordinator_inactive", error: "Coordinator is inactive" }
-  const { readLiveAssignmentRows, isEndedAtColumnAbsent } = await import("@/lib/auth/agent-work-oversight")
+  const { readLiveAssignmentRows } = await import("@/lib/auth/agent-work-oversight")
   const live = await readLiveAssignmentRows(svc, brokerageId, { transactionIds: [transactionId] })
   if (!live.ok) return { ok: false, code: "read_refused", error: `The deal's assignments could not be read: ${live.error}` }
   const previous = (deal as { coordinator_id: string | null }).coordinator_id ?? null
@@ -355,13 +355,9 @@ export async function writeCoordinatorAssignment(
     return { ok: true, alreadyPrimary: true, previousCoordinatorId: previous, endedCoordinatorIds: [], keptHelperIds: [] }
   }
   const keep = input.keepPreviousAsHelper === true
-  if (keep) {
-    const probe = await svc.from("transaction_assignments").select("ended_at").limit(1)
-    if (probe.error) {
-      return isEndedAtColumnAbsent(probe.error)
-        ? { ok: false, code: "helper_needs_migration", error: "Keeping the previous coordinator as a helper needs the owner's m1404 (the assignment's ended_at column); until it is applied, reassigning ends their access." }
-        : { ok: false, code: "read_refused", error: `The assignment history could not be read: ${probe.error.message}` }
-    }
+  // The live read above already learned whether ended_at exists (tenant-pinned); no second, untenanted probe.
+  if (keep && !live.endedAtColumn) {
+    return { ok: false, code: "helper_needs_migration", error: "Keeping the previous coordinator as a helper needs the owner's m1415 (the assignment's ended_at column); until it is applied, reassigning ends their access." }
   }
   if (input.enforceCapacity && typeof c.max_active_deals === "number") {
     const load = await liveDealIdsOf(svc, brokerageId, [coordinatorId])
@@ -391,7 +387,7 @@ export async function writeCoordinatorAssignment(
       keptHelperIds.push(...outgoing)
     } else {
       const stamp = { is_primary: false, ended_at: new Date().toISOString(), ended_by: input.assignedByUserId }
-      // Before m1404 there is no ended_at: demote alone — the live read treats a non-primary row as ended there (fail closed).
+      // Before m1415 there is no ended_at: demote alone — the live read treats a non-primary row as ended there (fail closed).
       const ended = await svc.from("transaction_assignments").update(live.endedAtColumn ? stamp : { is_primary: false }).eq("transaction_id", transactionId).eq("brokerage_id", brokerageId).in("coordinator_id", outgoing).select("id")
       if (ended.error) return { ok: false, code: "write_refused", error: `The previous coordinator's assignment could not be ended: ${ended.error.message}` }
       endedCoordinatorIds.push(...outgoing)
@@ -400,7 +396,7 @@ export async function writeCoordinatorAssignment(
 
   // THE ROW THE COORDINATOR DASHBOARD READS (and resolveAssignedWork, beside the column).
   const row = { transaction_id: transactionId, coordinator_id: coordinatorId, brokerage_id: brokerageId, assigned_by: input.assignedByUserId, is_primary: true }
-  // A coordinator who was ended on this deal and is assigned again is live again (ended_at cleared); before m1404 there is none.
+  // A coordinator who was ended on this deal and is assigned again is live again (ended_at cleared); before m1415 there is none.
   const { data: junction, error: junctionError } = await svc
     .from("transaction_assignments")
     .upsert(live.endedAtColumn ? { ...row, ended_at: null, ended_by: null } : row, { onConflict: "transaction_id,coordinator_id" })

@@ -581,18 +581,18 @@ section("N12 FOLLOW-UP — REASSIGNMENT ENDS ACCESS (§2C): the previous coordin
   const jakeSettingsAccess = await access(U_JAKE, "tc", D3)
   check("N12 FOLLOW-UP POSITIVE — the Settings door ends access the same way (Jake ended on D3, not admitted)", ok(viaSettings) && !!jakeSettingsRow?.ended_at && jakeSettingsAccess.role === "none", { viaSettings, jakeSettingsRow, jakeSettingsAccess })
   check("N12 FOLLOW-UP POSITIVE — nothing was deleted: every coordinator who ever held D3 is still on file", [TC_JAKE, TC_GERALD].every((c) => junction(D3).some((a) => a.coordinator_id === c)), junction(D3))
-  // Fail closed before m1404 (no ended_at column): a non-primary row admits nobody, and a helper request is refused, never quietly ended.
+  // Fail closed before m1415 (no ended_at column): a non-primary row admits nobody, and a helper request is refused, never quietly ended.
   const noCol = { message: "column transaction_assignments.ended_at does not exist", code: "42703" }
   const fake = (rowsOut: Row[]) => ({ from: () => { const q: any = { select: (cols: string) => { q.cols = cols; return q }, eq: () => q, in: () => q, then: (res: (v: unknown) => unknown) => res(String(q.cols).includes("ended_at") ? { data: null, error: noCol } : { data: rowsOut, error: null }) }; return q } })
   const pre = await quiet(() => oversight.readLiveAssignmentRows(fake([{ transaction_id: D1, coordinator_id: TC_JAKE, is_primary: true }, { transaction_id: D1, coordinator_id: TC_GERALD, is_primary: false }]), BA, { transactionIds: [D1] })) as Row
-  check("N12 FOLLOW-UP NEGATIVE — before m1404 (ended_at absent) the live read keeps only primary rows: a demoted coordinator is never silently kept (fail closed)", pre?.ok === true && pre.rows.length === 1 && pre.rows[0].coordinator_id === TC_JAKE, pre)
+  check("N12 FOLLOW-UP NEGATIVE — before m1415 (ended_at absent) the live read keeps only primary rows: a demoted coordinator is never silently kept (fail closed)", pre?.ok === true && pre.rows.length === 1 && pre.rows[0].coordinator_id === TC_JAKE, pre)
   const other = await quiet(() => oversight.readLiveAssignmentRows({ from: () => { const q: any = { select: () => q, eq: () => q, in: () => q, then: (res: (v: unknown) => unknown) => res({ data: null, error: { message: "permission denied", code: "42501" } }) }; return q } }, BA, { transactionIds: [D1] })) as Row
   check("N12 FOLLOW-UP NEGATIVE — any other refused read is a refusal (ok:false), never an empty list", other?.ok === false, other)
   const writerSrc = stripComments(raw("lib/transactions/tc-pool.ts"))
   check("N12 FOLLOW-UP NEGATIVE — the coordinator writer never deletes an assignment row (ending is an update)", /export async function writeCoordinatorAssignment/.test(writerSrc) && !/transaction_assignments"\)\s*\.delete\(/.test(writerSrc.slice(writerSrc.indexOf("export async function writeCoordinatorAssignment"), writerSrc.indexOf("async function liveDealIdsOf"))))
   check("N12 FOLLOW-UP NEGATIVE — control: that finder recognises a delete when one is written", /transaction_assignments"\)\s*\.delete\(/.test(`svc.from("transaction_assignments").delete().eq("id", x)`))
-  const m1404 = raw("supabase/migrations/m1404-a-reassigned-coordinators-assignment-is-ended-not-deleted.sql")
-  check("N12 FOLLOW-UP (owner-held) — m1404 exists, is headed NOT APPLIED, adds ended_at / ended_by and backfills the demoted rows as ended", m1404.split("\n")[0] === "-- OWNER SQL PACKET — NOT APPLIED — Wave 159" && /ADD COLUMN IF NOT EXISTS ended_at/.test(stripComments(m1404)) && /ended_by/.test(stripComments(m1404)) && /is_primary = false/.test(stripComments(m1404)), m1404.split("\n")[0] || "absent")
+  const m1415 = raw("supabase/migrations/m1415-a-reassigned-coordinators-assignment-is-ended-not-deleted.sql")
+  check("N12 FOLLOW-UP (owner-held) — m1415 exists, is headed NOT APPLIED, adds ended_at / ended_by and backfills the demoted rows as ended", m1415.split("\n")[0] === "-- OWNER SQL PACKET — NOT APPLIED — Wave 159" && /ADD COLUMN IF NOT EXISTS ended_at/.test(stripComments(m1415)) && /ended_by/.test(stripComments(m1415)) && /is_primary = false/.test(stripComments(m1415)), m1415.split("\n")[0] || "absent")
 }
 
 section("N12 FOLLOW-UP — THE POOL SWEEP IS SCHEDULED: the dispatcher reaches closing-watchtower, which runs applyTcAssignmentPools as the cron actor")
@@ -649,7 +649,7 @@ console.log([
   "Leads carry no office column: a territory's office is judged by its agent's (and fallback's) office against the terms' office, not the lead's.",
   "A refused open-lead count is treated as at the limit (fail closed) — not exercised separately.",
   "The pool sweep now runs hourly inside the existing closing-watchtower cron (dispatch proven with an injected fetcher; the route itself is source-scanned, not executed — it needs the cron kernel and every watchtower dependency).",
-  "A reassigned coordinator's row is ENDED (ended_at / ended_by) unless the admin keeps them as a named helper. The ended_at column is m1404, OWNER-HELD: until applied, a non-primary row admits nobody (fail closed) and a named-helper request is refused (helper_needs_migration). The in-memory database has no schema, so the 'column absent' path is proved with a stub client, not a live refusal.",
+  "A reassigned coordinator's row is ENDED (ended_at / ended_by) unless the admin keeps them as a named helper. The ended_at column is m1415, OWNER-HELD: until applied, a non-primary row admits nobody (fail closed) and a named-helper request is refused (helper_needs_migration). The in-memory database has no schema, so the 'column absent' path is proved with a stub client, not a live refusal.",
   "SOLO SEAT BAND NOT CHANGED: TIER_SEAT_BANDS.solo_agent stays 2 (owner wave 79A, test:seat-bands, live max_agents m655). Reading §2C as one producer seat would move tierForSeatCount and therefore what a 2-agent prospect pays — a pricing decision, flagged for the owner.",
   "The territories and TC settings pages themselves are not rendered here (no RENDERED evidence).",
 ].join("\n  "))
