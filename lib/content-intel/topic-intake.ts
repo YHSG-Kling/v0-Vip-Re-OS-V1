@@ -732,15 +732,28 @@ export async function intakeTopicIdeas(db: Db, args: { brokerageId: string | nul
  * (deleted) or 'stale' (superseded) — except a 'used' topic, whose status stays (it already shipped) and is flagged.
  * Counted (`.select("id")`), tenant-pinned, idempotent (a second call finds nothing left to remove).
  */
-export async function reevaluateRemovedTopicSource(db: Db, args: { brokerageId: string; sourceUrl: string; disposition: "deleted" | "superseded"; now?: Date }): Promise<{ ok: boolean; reevaluated: number; retired: number; kept: number; error: string | null }> {
+export async function reevaluateRemovedTopicSource(db: Db, args: { brokerageId: string | null; platform?: boolean; sourceUrl: string; disposition: "deleted" | "superseded"; now?: Date }): Promise<{ ok: boolean; reevaluated: number; retired: number; kept: number; error: string | null }> {
   const now = args.now ?? new Date()
-  if (!args.brokerageId) return { ok: false, reevaluated: 0, retired: 0, kept: 0, error: "no tenant" }
-  const { data, error } = await db.from("content_topic_bank").select("id, status, raw_data")
-    .eq("brokerage_id", args.brokerageId).contains("raw_data", { provenance: [{ urls: [args.sourceUrl] }] })
-  if (error) return { ok: false, reevaluated: 0, retired: 0, kept: 0, error: `read refused: ${error.message ?? "unknown"}` }
+  // WAVE 159 ROUND Y (lane Y10 — DG-06: a deleted Reddit thread is deleted at the provenance / derived-content level for EVERY
+  // owner): the platform's OWN pool (brokerage_id IS NULL) is re-evaluated too, but only when the caller names it explicitly
+  // (`platform: true`) — a blank tenant still refuses, it never falls through to the platform's rows.
+  const platform = args.brokerageId === null && args.platform === true
+  if (!args.brokerageId && !platform) return { ok: false, reevaluated: 0, retired: 0, kept: 0, error: "no tenant" }
+  const owned = (q: any) => (platform ? q.is("brokerage_id", null) : q.eq("brokerage_id", args.brokerageId))
+  // Rows citing the URL in their provenance (jsonb containment) and rows whose own source link IS the URL — one list.
+  type Cited = { id: string; status: string; raw_data: Record<string, any> | null; source_url?: string | null }
+  const rows = new Map<string, Cited>()
+  for (const q of [
+    owned(db.from("content_topic_bank").select("id, status, raw_data, source_url")).contains("raw_data", { provenance: [{ urls: [args.sourceUrl] }] }),
+    owned(db.from("content_topic_bank").select("id, status, raw_data, source_url")).eq("source_url", args.sourceUrl),
+  ]) {
+    const { data, error } = await q
+    if (error) return { ok: false, reevaluated: 0, retired: 0, kept: 0, error: `read refused: ${error.message ?? "unknown"}` }
+    for (const r of (data ?? []) as Cited[]) rows.set(String(r.id), r)
+  }
   let reevaluated = 0, retired = 0, kept = 0
   const errs: string[] = []
-  for (const r of (data ?? []) as Array<{ id: string; status: string; raw_data: Record<string, any> | null }>) {
+  for (const r of rows.values()) {
     const prov: ProvenanceEntry[] = Array.isArray(r.raw_data?.provenance) ? r.raw_data!.provenance : []
     // The removed URL leaves each observation; an observation with no URL left (it was seen only there) leaves the topic.
     let touched = false
@@ -756,10 +769,12 @@ export async function reevaluateRemovedTopicSource(db: Db, args: { brokerageId: 
     const best = strongest(left)
     const patch = {
       status,
+      // The row's own source link leaves with the observation (Y10, DG-06 — the provenance is deleted, not only retired).
+      ...(r.source_url === args.sourceUrl ? { source_url: left[0]?.urls?.[0] ?? null } : {}),
       raw_data: { ...(r.raw_data ?? {}), provenance: left, independent_observations: left.length, evidence: best, popularity_evidence_type: best.kind,
         source_removals: [...(Array.isArray(r.raw_data?.source_removals) ? r.raw_data!.source_removals : []), { source_url: args.sourceUrl, disposition: args.disposition, at: now.toISOString() }] },
     }
-    const { data: upd, error: updErr } = await db.from("content_topic_bank").update(patch).eq("id", r.id).eq("brokerage_id", args.brokerageId).select("id")
+    const { data: upd, error: updErr } = await owned(db.from("content_topic_bank").update(patch).eq("id", r.id)).select("id")
     if (updErr || (upd ?? []).length !== 1) { errs.push(`${r.id}: ${updErr?.message ?? "matched no row"}`); continue }
     reevaluated++
     if (left.length === 0 && r.status !== "used") retired++

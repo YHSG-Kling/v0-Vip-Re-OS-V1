@@ -30,7 +30,9 @@ export async function ensureNationalMarketPulse(client?: Svc, opts?: { now?: Dat
     const titles: string[] = []
     for (const sub of BUYER_SUBREDDITS) {
       try {
-        const threads = await fetchTopThreads({ subreddit: sub, window: "week" })
+        // Wave 159 round Y (Y10, DG-06): through the platform's Reddit authorization — none recorded = no request, an empty list,
+        // and the evergreen floor below.
+        const threads = await fetchTopThreads({ subreddit: sub, window: "week", purpose: "market_pulse" })
         for (const t of threads) if (t.title) titles.push(t.title)
       } catch { /* one subreddit failing never blocks the pulse */ }
     }

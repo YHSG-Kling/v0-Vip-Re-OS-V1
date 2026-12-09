@@ -25,9 +25,16 @@
  *  BatchData quicklists, first-party site/email signals, …) has no handle
  *  concept at all — `deriveSocialProfileUrl` returns null for those rather
  *  than guessing a URL shape PDL was never going to match. */
+// TOMBSTONE (wave 159 round Y, lane Y10 — owner ruling DG-06; the integrator: "ZERO automated Reddit calls and no handle→person
+// resolution. … This SUPERSEDES the earlier 'keep Reddit for scraping content and users' ruling (Dec 9 precedence)"): the
+// `reddit_intent` / `reddit_relocation` builders (handle → https://www.reddit.com/user/<handle>, the PDL `profile` a Reddit handle
+// was looked up by) are DELETED, and every Reddit source key is refused BEFORE the full-URL pass-through below
+// (NO_HANDLE_IDENTITY_SOURCES), so neither a handle nor a pasted profile link can start a lookup. There is no survivor for the
+// lookup — the capability is withdrawn; the Reddit normalizers (lib/lead-pipeline/social-sourcer.ts withoutRedditAuthor) no longer
+// keep a handle at all.
+/** Sources whose author may NEVER be resolved to a person, whatever the record carries (DG-06). */
+export const NO_HANDLE_IDENTITY_SOURCES: ReadonlySet<string> = new Set(["reddit_intent", "reddit_relocation", "reddit_agent_switch", "reddit_os_intent"])
 const PROFILE_URL_BUILDERS: Record<string, (handle: string) => string> = {
-  reddit_intent: (h) => `https://www.reddit.com/user/${h}`,
-  reddit_relocation: (h) => `https://www.reddit.com/user/${h}`,
   instagram_intent: (h) => `https://www.instagram.com/${h}`,
   facebook_group: (h) => `https://www.facebook.com/${h}`,
   facebook_marketplace: (h) => `https://www.facebook.com/${h}`,
@@ -45,6 +52,9 @@ const PROFILE_URL_BUILDERS: Record<string, (handle: string) => string> = {
 export function deriveSocialProfileUrl(source: string | null | undefined, username: string | null | undefined): string | null {
   const handle = (username ?? '').trim()
   if (!handle) return null
+  // DG-06 (Y10): a Reddit author is never resolved — not from a handle, not from a pasted profile link.
+  if (NO_HANDLE_IDENTITY_SOURCES.has((source ?? '').trim().toLowerCase())) return null
+  if (/reddit\.com\/(?:u|user)\//i.test(handle)) return null
   if (/^https?:\/\//i.test(handle)) return handle
   // Strip a leading '@' — every platform's own share links omit it, and PDL's
   // profile matcher is asked for a URL, not a handle string.

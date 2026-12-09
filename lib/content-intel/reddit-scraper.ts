@@ -1,16 +1,48 @@
 /**
  * lib/content-intel/reddit-scraper.ts
  *
- * Reddit JSON API scraper — public, unauthenticated, free. Returns the top
- * threads in a subreddit over a time window. We score each thread for
- * audience-value signal (upvote count + comment count + freshness) and
- * normalize to the 0-100 engagement score the topic_bank uses.
+ * Reddit JSON API reader. Returns the top threads in a subreddit over a time window. We score each thread for
+ * audience-value signal (upvote count + comment count + freshness) and normalize to the 0-100 engagement score the
+ * topic_bank uses.
  *
  * Endpoint shape:
  *   GET https://www.reddit.com/r/<subreddit>/top.json?t=<window>&limit=25
  *
- * Routes through callConnector (single egress) so the egress audit log
- * captures every external request, same as every other connector.
+ * Routes through callConnector (single egress) so the egress audit log captures every external request, same as every
+ * other connector.
+ *
+ * ═══ WAVE 159 ROUND Y (lane Y10 — owner ruling DG-06, gate G159-N20, 2026-12-09) ═══════════════════════════════════════════
+ * "Reddit authorization is platform-level. … The platform data/licensing owner and Compliance Officer must record an actual
+ * commercial-use contract or explicit Reddit authorization identifying permitted endpoints, purposes, rate limits, retention,
+ * deletion and AI usage. Tenant admins may select relevant subreddits or topics, and subreddit-moderator rules are respected,
+ * but moderator permission is supplementary, not a substitute for Reddit's commercial API agreement. Until rights are
+ * documented, no automated Reddit API calls/scraping." The integrator's binding ruling: "ZERO automated Reddit calls and no
+ * handle→person resolution. Keep the adapter dormant-ready and the compliant alternate topic pipeline live. This SUPERSEDES the
+ * earlier 'keep Reddit for scraping content and users' ruling (Dec 9 precedence)."
+ *
+ * So this module is the ONE platform gate for every automated Reddit read (this file's listing call AND the Apify post search
+ * that the lead, recruiting and platform-prospect sourcers use):
+ *   · THE RECORD — a platform data license, written as superadmin_audit_log rows through THE platform evidence door
+ *     (lib/platform/platform-evidence.ts recordPlatformEvidence; a platform act belongs to no tenant): RECORDED by a platform
+ *     staff member holding the `providers` capability (the data/licensing owner), CO-SIGNED by a DIFFERENT staff member holding
+ *     the `sentinel` capability (the platform's oversight seat — the compliance co-sign), revocable. It names the agreement
+ *     (kind + reference + counterparty + signed date), the endpoints, the purposes, the rate limit, the retention, the deletion
+ *     window, the AI use, the subreddits it covers, and its effective and expiry dates.
+ *   · THE DECISION — decideRedditAccess (PURE): no recorded license, no co-sign, a co-sign by the recorder, a revoked / expired /
+ *     not-yet-effective license, an endpoint, purpose, AI use or subreddit outside it, or a record that could not be READ is a
+ *     typed refusal that names the source that runs instead (lib/content-intel/topic-themes.ts nextLegalTopicSource). A tenant's
+ *     moderator permission never opens it: it is supplementary to the license, never a substitute.
+ *   · THE SEAM — every automated Reddit request goes through redditListingCall (this file) or the Apify post search
+ *     (lib/external/apify-client.ts scrapeRedditPosts), and each caller asks decideRedditAccess FIRST. Refused = zero calls.
+ *   · NO HANDLE → PERSON — nothing built from a Reddit read keeps an author handle (the listing reader never reads `author`; the
+ *     lead/recruit/prospect normalizers drop it; lib/lead-pipeline/social-identity-resolve.ts builds no Reddit profile URL).
+ *   · DELETION — a thread Reddit reports deleted or removed is never stored, and propagateRedditDeletion retires every topic that
+ *     cites it (provenance) and the reworded topic derived from it, through THE survivor lib/content-intel/topic-intake.ts
+ *     reevaluateRemovedTopicSource; retention past the license's window retires the same way.
+ * Standards applied: ai-compliance-officer:eval-autonomous-agent (scope creep is zero-tolerance: an automated call without a
+ * recorded authority is a release blocker — so the counted seam must read 0 without one, with a control that it counts);
+ * community-manager:analyze-sentiment (themes only, never a username or identifying detail); plugins/ecc/skills/data-scraper-agent
+ * (one adapter per source, a rate limit per source).
  */
 import "server-only"
 import { callConnector } from "@/lib/agentic-os/connector-gateway"
@@ -46,6 +78,8 @@ interface RedditListingItem {
     subreddit:    string
     over_18?:     boolean
     stickied?:    boolean
+    removed_by_category?: string | null
+    author?:      string | null
   }
 }
 
@@ -55,64 +89,377 @@ interface RedditListing {
   }
 }
 
-export async function fetchTopThreads(args: {
-  subreddit: string
-  window:    RedditWindow
-  limit?:    number
-}): Promise<RedditTopThread[]> {
-  const limit = Math.min(args.limit ?? 25, 100)
-  const res = await callConnector<RedditListing>({
+// ═══ THE PLATFORM LICENSE (DG-06) ═══════════════════════════════════════════════════════════════════════════════════════
+
+/** The superadmin_audit_log actions of the license's life. */
+export const REDDIT_LICENSE_ACTIONS = Object.freeze({
+  record: "platform.data_license.reddit.recorded",
+  cosign: "platform.data_license.reddit.cosigned",
+  revoke: "platform.data_license.reddit.revoked",
+  deletion: "platform.data_license.reddit.content_deleted",
+} as const)
+export const REDDIT_LICENSE_TARGET_TYPE = "platform_data_license"
+
+/** The automated Reddit endpoints this repository can reach. */
+export const REDDIT_ENDPOINTS = ["subreddit_top_listing", "subreddit_post_search"] as const
+export type RedditEndpoint = (typeof REDDIT_ENDPOINTS)[number]
+/** Why a Reddit read is made. */
+export const REDDIT_PURPOSES = ["topic_research", "market_pulse", "lead_signal", "recruit_signal", "prospect_signal"] as const
+export type RedditPurpose = (typeof REDDIT_PURPOSES)[number]
+/** What a model may do with Reddit data, least to most. */
+export const REDDIT_AI_USES = ["none", "derived_topics_only", "model_input"] as const
+export type RedditAiUse = (typeof REDDIT_AI_USES)[number]
+/** The AI use each purpose needs (topic research feeds reworded topics to the writers; the pulse and the lead read hand the
+ *  post's words to a model; recruiting and prospecting match keywords only). */
+const PURPOSE_AI_NEED: Readonly<Record<RedditPurpose, RedditAiUse>> = Object.freeze({
+  topic_research: "derived_topics_only", market_pulse: "model_input", lead_signal: "model_input", recruit_signal: "none", prospect_signal: "none",
+})
+
+/** Plain-English names (a person never reads a key). */
+export const REDDIT_ENDPOINT_LABELS: Readonly<Record<RedditEndpoint, string>> = Object.freeze({
+  subreddit_top_listing: "A community's top threads", subreddit_post_search: "Searching a community's posts",
+})
+export const REDDIT_PURPOSE_LABELS: Readonly<Record<RedditPurpose, string>> = Object.freeze({
+  topic_research: "Content topic research", market_pulse: "The weekly market pulse", lead_signal: "Housing-need signals",
+  recruit_signal: "Agent recruiting signals", prospect_signal: "Platform prospect signals",
+})
+export const REDDIT_AI_USE_LABELS: Readonly<Record<RedditAiUse, string>> = Object.freeze({
+  none: "No AI use", derived_topics_only: "AI may use reworded topics only", model_input: "AI may read the post text",
+})
+
+export interface RedditLicenseInput {
+  agreementKind: "commercial_data_agreement" | "explicit_reddit_authorization"
+  /** The contract number / authorization reference — what counsel finds the paper by. */
+  agreementReference: string
+  counterparty: string
+  signedOn: string
+  endpoints: string[]
+  purposes: string[]
+  /** Lower-case subreddit names, or ["*"] when the agreement covers every public community. */
+  subreddits: string[]
+  rateLimitPerMinute: number
+  retentionDays: number
+  deletionPropagationHours: number
+  aiUse: string
+  effectiveAt: string
+  expiresAt: string | null
+}
+
+export interface RedditPlatformLicense {
+  licenseId: string
+  agreement: { kind: RedditLicenseInput["agreementKind"]; reference: string; counterparty: string; signedOn: string }
+  endpoints: RedditEndpoint[]
+  purposes: RedditPurpose[]
+  subreddits: string[]
+  rateLimitPerMinute: number
+  retentionDays: number
+  deletionPropagationHours: number
+  aiUse: RedditAiUse
+  effectiveAt: string
+  expiresAt: string | null
+  recordedBy: { userId: string; email: string | null; role: string | null }
+  recordedAt: string
+  cosignedBy: { userId: string; email: string | null; role: string | null } | null
+  cosignedAt: string | null
+  revokedAt: string | null
+  revokedBy: string | null
+  revokeReason: string | null
+}
+
+export interface RedditLicenseState { licenses: RedditPlatformLicense[]; readError: string | null }
+
+const SUBREDDIT_RE = /^[a-z0-9_]{2,40}$/
+
+/** PURE. A subreddit name as the license and the gate compare it ("r/Pensacola" → "pensacola"); null when unusable. */
+export function normalizeSubreddit(s: string | null | undefined): string | null {
+  const n = String(s ?? "").trim().replace(/^\/?r\//i, "").replace(/\/+$/, "").toLowerCase()
+  return SUBREDDIT_RE.test(n) ? n : null
+}
+
+/** PURE. Validate what the licensing owner records. Every field the ruling names is required. */
+export function validateRedditLicenseInput(input: Partial<RedditLicenseInput> | null | undefined): { ok: true; value: Omit<RedditPlatformLicense, "licenseId" | "recordedBy" | "recordedAt" | "cosignedBy" | "cosignedAt" | "revokedAt" | "revokedBy" | "revokeReason"> } | { ok: false; errors: string[] } {
+  const i = (input ?? {}) as Partial<RedditLicenseInput>
+  const errors: string[] = []
+  const kind = i.agreementKind
+  if (kind !== "commercial_data_agreement" && kind !== "explicit_reddit_authorization") errors.push("Name the agreement: a commercial data agreement or an explicit authorization from Reddit.")
+  const reference = String(i.agreementReference ?? "").trim()
+  if (reference.length < 4) errors.push("Give the agreement's reference (its contract or authorization number).")
+  const counterparty = String(i.counterparty ?? "").trim()
+  if (counterparty.length < 2) errors.push("Name who granted it.")
+  const signedOn = String(i.signedOn ?? "").trim()
+  if (!Number.isFinite(Date.parse(signedOn))) errors.push("Give the date the agreement was signed.")
+  const endpoints = [...new Set((i.endpoints ?? []).map(String))]
+  if (endpoints.length === 0 || endpoints.some((e) => !(REDDIT_ENDPOINTS as readonly string[]).includes(e))) errors.push("List the permitted endpoints (only the ones this product can call).")
+  const purposes = [...new Set((i.purposes ?? []).map(String))]
+  if (purposes.length === 0 || purposes.some((p) => !(REDDIT_PURPOSES as readonly string[]).includes(p))) errors.push("List the permitted purposes.")
+  const rawSubs = (i.subreddits ?? []).map(String)
+  const subreddits = rawSubs.length === 1 && rawSubs[0] === "*" ? ["*"] : [...new Set(rawSubs.map(normalizeSubreddit))]
+  if (subreddits.length === 0 || subreddits.some((s) => s === null)) errors.push("List the communities the agreement covers (or every public community).")
+  const rate = Number(i.rateLimitPerMinute)
+  if (!Number.isInteger(rate) || rate < 1 || rate > 600) errors.push("Give the rate limit: whole requests per minute, 1 to 600.")
+  const retention = Number(i.retentionDays)
+  if (!Number.isInteger(retention) || retention < 1 || retention > 365) errors.push("Give the retention: whole days, 1 to 365.")
+  const deletion = Number(i.deletionPropagationHours)
+  if (!Number.isInteger(deletion) || deletion < 1 || deletion > 720) errors.push("Give the deletion window: whole hours, 1 to 720.")
+  const aiUse = String(i.aiUse ?? "")
+  if (!(REDDIT_AI_USES as readonly string[]).includes(aiUse)) errors.push("Say what AI use the agreement permits.")
+  const effectiveAt = String(i.effectiveAt ?? "")
+  if (!Number.isFinite(Date.parse(effectiveAt))) errors.push("Give the date the agreement takes effect.")
+  const expiresAt = i.expiresAt == null || i.expiresAt === "" ? null : String(i.expiresAt)
+  if (expiresAt !== null && !(Date.parse(expiresAt) > Date.parse(effectiveAt))) errors.push("The expiry date must come after the effective date.")
+  if (errors.length) return { ok: false, errors }
+  return {
+    ok: true,
+    value: {
+      agreement: { kind: kind as RedditLicenseInput["agreementKind"], reference, counterparty, signedOn: new Date(signedOn).toISOString() },
+      endpoints: endpoints as RedditEndpoint[], purposes: purposes as RedditPurpose[], subreddits: subreddits as string[],
+      rateLimitPerMinute: rate, retentionDays: retention, deletionPropagationHours: deletion, aiUse: aiUse as RedditAiUse,
+      effectiveAt: new Date(effectiveAt).toISOString(), expiresAt: expiresAt ? new Date(expiresAt).toISOString() : null,
+    },
+  }
+}
+
+type AuditRow = { action?: string | null; actor_user_id?: string | null; actor_email?: string | null; target_id?: string | null; created_at?: string | null; details?: Record<string, any> | null }
+
+/** PURE. Fold the license's audit rows (oldest first) into its current state. A co-sign or a revoke for an unknown license is
+ *  ignored; a co-sign by the recorder is never counted (separation of duties is also refused at the door). */
+export function foldRedditLicenseEvents(rows: readonly AuditRow[]): RedditPlatformLicense[] {
+  const byId = new Map<string, RedditPlatformLicense>()
+  const sorted = [...rows].sort((a, b) => String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")))
+  for (const r of sorted) {
+    const id = String(r.target_id ?? r.details?.license_id ?? "")
+    if (!id) continue
+    if (r.action === REDDIT_LICENSE_ACTIONS.record) {
+      const v = validateRedditLicenseInput(r.details?.license as Partial<RedditLicenseInput>)
+      if (!v.ok || !r.actor_user_id) continue
+      byId.set(id, { ...v.value, licenseId: id, recordedBy: { userId: r.actor_user_id, email: r.actor_email ?? null, role: (r.details?.staff_role as string) ?? null }, recordedAt: String(r.created_at ?? ""), cosignedBy: null, cosignedAt: null, revokedAt: null, revokedBy: null, revokeReason: null })
+      continue
+    }
+    const lic = byId.get(id)
+    if (!lic) continue
+    if (r.action === REDDIT_LICENSE_ACTIONS.cosign && !lic.cosignedBy && !lic.revokedAt && r.actor_user_id && r.actor_user_id !== lic.recordedBy.userId) {
+      lic.cosignedBy = { userId: r.actor_user_id, email: r.actor_email ?? null, role: (r.details?.staff_role as string) ?? null }
+      lic.cosignedAt = String(r.created_at ?? "")
+    } else if (r.action === REDDIT_LICENSE_ACTIONS.revoke && !lic.revokedAt) {
+      lic.revokedAt = String(r.created_at ?? "")
+      lic.revokedBy = r.actor_user_id ?? null
+      lic.revokeReason = (r.details?.reason as string) ?? null
+    }
+  }
+  return [...byId.values()]
+}
+
+/** Read the platform's Reddit license record. A refused read is NOT "no license on record, carry on" — it is `readError`, and
+ *  the gate refuses on it (fail closed). */
+export async function loadRedditLicenseState(client?: { from: (t: string) => any }): Promise<RedditLicenseState> {
+  try {
+    const db = client ?? (await import("@/lib/supabase/service")).createServiceClient()
+    const { data, error } = await db.from("superadmin_audit_log")
+      .select("action, actor_user_id, actor_email, target_id, created_at, details")
+      .in("action", [REDDIT_LICENSE_ACTIONS.record, REDDIT_LICENSE_ACTIONS.cosign, REDDIT_LICENSE_ACTIONS.revoke])
+      .order("created_at", { ascending: true })
+      .limit(500)
+    if (error) return { licenses: [], readError: error.message ?? "the license record could not be read" }
+    return { licenses: foldRedditLicenseEvents((data ?? []) as AuditRow[]), readError: null }
+  } catch (e) {
+    return { licenses: [], readError: (e as Error)?.message ?? String(e) }
+  }
+}
+
+export type RedditAccessRefusalCode =
+  | "unreadable" | "no_platform_license" | "not_cosigned" | "revoked" | "not_yet_effective" | "expired"
+  | "endpoint_not_permitted" | "purpose_not_permitted" | "ai_use_not_permitted" | "subreddit_not_covered" | "rate_limited"
+
+export type RedditAccessDecision =
+  | { allowed: true; licenseId: string; agreementReference: string; rateLimitPerMinute: number; retentionDays: number; deletionPropagationHours: number; aiUse: RedditAiUse }
+  | { allowed: false; code: RedditAccessRefusalCode; reason: string; alternate: string }
+
+/** The compliant alternate the gate names (the ladder's next RUNNING source for the Reddit row; kept literal here so the gate
+ *  never needs the ladder module — scripts/wave159-y10-guard.ts holds the two in agreement). */
+export const REDDIT_ALTERNATE_SOURCE = "Questions your own visitors and clients ask, local news and community calendars, and the other running sources on the content intelligence page"
+
+const AI_RANK: Readonly<Record<RedditAiUse, number>> = Object.freeze({ none: 0, derived_topics_only: 1, model_input: 2 })
+
+/**
+ * PURE — THE ONE PLATFORM GATE for an automated Reddit read. `moderatorPermission` is what a tenant recorded (a subreddit
+ * moderator's written permission): it is reported in the refusal and NEVER opens the gate — the ruling's "supplementary, not a
+ * substitute". `subreddit` null asks "is any read at all permitted?" (a run that would read nothing never starts).
+ */
+export function decideRedditAccess(state: RedditLicenseState, q: { now: Date; endpoint: RedditEndpoint; purpose: RedditPurpose; subreddit: string | null; moderatorPermission?: boolean }): RedditAccessDecision {
+  const refuse = (code: RedditAccessRefusalCode, reason: string): RedditAccessDecision => ({ allowed: false, code, reason, alternate: REDDIT_ALTERNATE_SOURCE })
+  if (state.readError) return refuse("unreadable", `The platform's Reddit authorization could not be read (${state.readError}), so nothing is collected from Reddit.`)
+  const nowMs = q.now.getTime()
+  const live = state.licenses.filter((l) => !l.revokedAt)
+  const supplementary = q.moderatorPermission ? " A community moderator's permission is on record, but it is supplementary — it never replaces Reddit's own agreement." : ""
+  if (state.licenses.length === 0) return refuse("no_platform_license", `No Reddit data agreement is recorded for the platform, so nothing is collected from Reddit automatically.${supplementary}`)
+  if (live.length === 0) return refuse("revoked", `The platform's Reddit authorization was revoked, so nothing is collected from Reddit.${supplementary}`)
+  const cosigned = live.filter((l) => l.cosignedBy && l.cosignedBy.userId !== l.recordedBy.userId)
+  if (cosigned.length === 0) return refuse("not_cosigned", `The platform's Reddit authorization is recorded but not yet co-signed by a second, oversight staff member, so nothing is collected.${supplementary}`)
+  const inForce = cosigned.filter((l) => Date.parse(l.effectiveAt) <= nowMs && (l.expiresAt === null || Date.parse(l.expiresAt) > nowMs))
+  if (inForce.length === 0) {
+    const future = cosigned.some((l) => Date.parse(l.effectiveAt) > nowMs)
+    return future
+      ? refuse("not_yet_effective", "The platform's Reddit authorization has not taken effect yet, so nothing is collected.")
+      : refuse("expired", "The platform's Reddit authorization has expired, so nothing is collected.")
+  }
+  const byEndpoint = inForce.filter((l) => l.endpoints.includes(q.endpoint))
+  if (byEndpoint.length === 0) return refuse("endpoint_not_permitted", `The Reddit agreement does not cover "${REDDIT_ENDPOINT_LABELS[q.endpoint]}".`)
+  const byPurpose = byEndpoint.filter((l) => l.purposes.includes(q.purpose))
+  if (byPurpose.length === 0) return refuse("purpose_not_permitted", `The Reddit agreement does not cover "${REDDIT_PURPOSE_LABELS[q.purpose]}".`)
+  const byAi = byPurpose.filter((l) => AI_RANK[l.aiUse] >= AI_RANK[PURPOSE_AI_NEED[q.purpose]])
+  if (byAi.length === 0) return refuse("ai_use_not_permitted", `"${REDDIT_PURPOSE_LABELS[q.purpose]}" needs "${REDDIT_AI_USE_LABELS[PURPOSE_AI_NEED[q.purpose]]}", which the Reddit agreement does not permit.`)
+  const sub = q.subreddit === null ? null : normalizeSubreddit(q.subreddit)
+  if (q.subreddit !== null && sub === null) return refuse("subreddit_not_covered", "That community name is not a usable Reddit community name.")
+  const covering = sub === null ? byAi : byAi.filter((l) => l.subreddits.includes("*") || l.subreddits.includes(sub))
+  if (covering.length === 0) return refuse("subreddit_not_covered", `The Reddit agreement does not cover r/${sub}. A workspace may choose communities only inside the platform's agreement.${supplementary}`)
+  // The most recently recorded covering license governs (its limits are the ones applied).
+  const lic = [...covering].sort((a, b) => b.recordedAt.localeCompare(a.recordedAt))[0]
+  return { allowed: true, licenseId: lic.licenseId, agreementReference: lic.agreement.reference, rateLimitPerMinute: lic.rateLimitPerMinute, retentionDays: lic.retentionDays, deletionPropagationHours: lic.deletionPropagationHours, aiUse: lic.aiUse }
+}
+
+/** Per-license request times in this process (the license's rate limit, enforced before each call). BLIND SPOT: per instance —
+ *  two concurrent serverless instances each hold their own window. */
+const REQUEST_TIMES = new Map<string, number[]>()
+/** Take one request slot under the license's per-minute limit; false = the limit is reached (the call is not made). */
+export function takeRedditRateSlot(licenseId: string, perMinute: number, nowMs: number): boolean {
+  const times = (REQUEST_TIMES.get(licenseId) ?? []).filter((t) => nowMs - t < 60_000)
+  if (times.length >= perMinute) { REQUEST_TIMES.set(licenseId, times); return false }
+  times.push(nowMs)
+  REQUEST_TIMES.set(licenseId, times)
+  return true
+}
+
+/**
+ * Decide AND take a rate slot — what every automated Reddit caller asks before its one request (the Apify post search in the
+ * lead, recruiting and prospect sourcers included). Loads the record when `state` is not given. Refused = the caller makes ZERO
+ * calls.
+ */
+export async function authorizeRedditCall(q: { endpoint: RedditEndpoint; purpose: RedditPurpose; subreddit: string | null; moderatorPermission?: boolean; state?: RedditLicenseState; client?: { from: (t: string) => any }; now?: Date }): Promise<RedditAccessDecision> {
+  const now = q.now ?? new Date()
+  const state = q.state ?? await loadRedditLicenseState(q.client)
+  const d = decideRedditAccess(state, { now, endpoint: q.endpoint, purpose: q.purpose, subreddit: q.subreddit, moderatorPermission: q.moderatorPermission })
+  if (!d.allowed) return d
+  if (!takeRedditRateSlot(d.licenseId, d.rateLimitPerMinute, now.getTime())) {
+    return { allowed: false, code: "rate_limited", reason: `The Reddit agreement allows ${d.rateLimitPerMinute} requests a minute; that limit is reached, so this request waits for the next run.`, alternate: REDDIT_ALTERNATE_SOURCE }
+  }
+  return d
+}
+
+/** THE counted seam — the one listing request. Reached ONLY from readRedditTopThreads, after an allowed decision. */
+async function redditListingCall(subreddit: string, window: RedditWindow, limit: number) {
+  return callConnector<RedditListing>({
     connector: "reddit",
     baseUrl:   "https://www.reddit.com",
-    path:      `r/${encodeURIComponent(args.subreddit)}/top.json`,
+    path:      `r/${encodeURIComponent(subreddit)}/top.json`,
     method:    "GET",
     auth:      { style: "none" },
-    query:     { t: args.window, limit: String(limit) },
+    query:     { t: window, limit: String(limit) },
     headers:   { "User-Agent": "VipReOS-ContentIntel/1.0 (real-estate topic intelligence)" },
     responseType: "json",
     timeoutMs:    20_000,
   })
-  if (!res.ok || !res.data) return []
+}
+
+export type RedditThreadsResult =
+  | { ok: true; threads: RedditTopThread[]; removedPermalinks: string[]; licenseId: string; agreementReference: string; retentionDays: number; aiUse: RedditAiUse }
+  | { ok: false; code: RedditAccessRefusalCode | "fetch_failed"; reason: string; alternate: string }
+
+/**
+ * The top threads of ONE community, through the platform gate. A thread Reddit reports deleted or removed is never returned —
+ * its permalink comes back in `removedPermalinks` so the caller propagates the deletion. No author is read.
+ */
+export async function readRedditTopThreads(args: { subreddit: string; window: RedditWindow; limit?: number; purpose: RedditPurpose; state?: RedditLicenseState; client?: { from: (t: string) => any }; now?: Date }): Promise<RedditThreadsResult> {
+  const d = await authorizeRedditCall({ endpoint: "subreddit_top_listing", purpose: args.purpose, subreddit: args.subreddit, state: args.state, client: args.client, now: args.now })
+  if (!d.allowed) return { ok: false, code: d.code, reason: d.reason, alternate: d.alternate }
+  const limit = Math.min(args.limit ?? 25, 100)
+  const res = await redditListingCall(normalizeSubreddit(args.subreddit) ?? args.subreddit, args.window, limit)
+  if (!res.ok || !res.data) return { ok: false, code: "fetch_failed", reason: `Reddit did not answer (${res.error ?? res.status ?? "no response"}).`, alternate: REDDIT_ALTERNATE_SOURCE }
 
   const items = res.data.data?.children ?? []
-  const now = Date.now() / 1000
+  const now = (args.now ?? new Date()).getTime() / 1000
   const out: RedditTopThread[] = []
+  const removedPermalinks: string[] = []
   for (const it of items) {
-    const d = it.data
-    if (!d?.id || !d.title) continue
-    if (d.over_18) continue  // skip NSFW
-    if (d.stickied) continue // skip sticky/mod posts
-    const ageHours = Math.max(1, (now - d.created_utc) / 3600)
+    const d2 = it.data
+    if (!d2?.id || !d2.title) continue
+    // DELETED / REMOVED at the source: never stored; reported so every topic citing it is retired (DG-06 deletion).
+    const self = String(d2.selftext ?? "").trim()
+    if (d2.removed_by_category || self === "[deleted]" || self === "[removed]" || d2.author === "[deleted]") {
+      if (d2.permalink) removedPermalinks.push(`https://www.reddit.com${d2.permalink}`)
+      continue
+    }
+    if (d2.over_18) continue  // skip NSFW
+    if (d2.stickied) continue // skip sticky/mod posts
+    const ageHours = Math.max(1, (now - d2.created_utc) / 3600)
 
-    // Score: a logarithmic mix of upvotes + comments weighted higher when
-    // recent. Normalized to 0-100. The constants are tuned for real-estate
-    // subreddits where top threads typically land 200-3000 upvotes / week.
-    const upScore   = Math.min(60, 12 * Math.log10(d.ups + 1))
-    const cmtScore  = Math.min(30, 9  * Math.log10(d.num_comments + 1))
+    // Score: a logarithmic mix of upvotes + comments weighted higher when recent. Normalized to 0-100. The constants are
+    // tuned for real-estate subreddits where top threads typically land 200-3000 upvotes / week.
+    const upScore   = Math.min(60, 12 * Math.log10(d2.ups + 1))
+    const cmtScore  = Math.min(30, 9  * Math.log10(d2.num_comments + 1))
     const freshness = Math.max(0, 10 - Math.log2(ageHours))
     const score     = Math.max(0, Math.min(100, Math.round(upScore + cmtScore + freshness)))
 
     out.push({
-      thread_id:        d.id,
-      title:            d.title,
-      permalink:        `https://www.reddit.com${d.permalink}`,
-      url:              d.url,
-      selftext:         (d.selftext ?? "").slice(0, 4000),
-      upvotes:          d.ups,
-      comments:         d.num_comments,
-      created_utc:      d.created_utc,
-      subreddit:        d.subreddit,
+      thread_id:        d2.id,
+      title:            d2.title,
+      permalink:        `https://www.reddit.com${d2.permalink}`,
+      url:              d2.url,
+      selftext:         (d2.selftext ?? "").slice(0, 4000),
+      upvotes:          d2.ups,
+      comments:         d2.num_comments,
+      created_utc:      d2.created_utc,
+      subreddit:        d2.subreddit,
       engagement_score: score,
-      categories:       inferCategories(d.title, d.selftext ?? ""),
+      categories:       inferCategories(d2.title, d2.selftext ?? ""),
     })
   }
+  return { ok: true, threads: out, removedPermalinks, licenseId: d.licenseId, agreementReference: d.agreementReference, retentionDays: d.retentionDays, aiUse: d.aiUse }
+}
+
+/** The top threads as a plain list (the market pulse's best-effort read). A refusal is an EMPTY list and a logged line — never a
+ *  call. The topic cron uses readRedditTopThreads, which carries the refusal. */
+export async function fetchTopThreads(args: { subreddit: string; window: RedditWindow; limit?: number; purpose: RedditPurpose; now?: Date }): Promise<RedditTopThread[]> {
+  const r = await readRedditTopThreads(args)
+  if (!r.ok) { console.warn(`[reddit] r/${args.subreddit} not read: ${r.reason}`); return [] }
+  return r.threads
+}
+
+/**
+ * DELETION PROPAGATION (DG-06: "If content is deleted, execute required deletion at the source-provenance/derived-content
+ * level"). Every topic of EVERY owner (each tenant, and the platform's own pool) that cites the permalink is re-evaluated
+ * through THE survivor (topic-intake.ts reevaluateRemovedTopicSource): the citing observation leaves the provenance, and a
+ * topic left with no other source is retired ('rejected') — its derived (reworded) content stops feeding anything. Counted.
+ */
+export async function propagateRedditDeletion(db: { from: (t: string) => any }, args: { permalink: string; now?: Date }): Promise<{ ok: boolean; owners: number; reevaluated: number; retired: number; kept: number; errors: string[] }> {
+  const out = { ok: false, owners: 0, reevaluated: 0, retired: 0, kept: 0, errors: [] as string[] }
+  const permalink = String(args.permalink ?? "").trim()
+  if (!/^https:\/\/www\.reddit\.com\/r\//.test(permalink)) { out.errors.push("not a Reddit thread link"); return out }
+  // Every owner whose pool cites it — by the provenance (jsonb containment) AND by the row's own source link.
+  const owners = new Set<string | null>()
+  for (const q of [
+    db.from("content_topic_bank").select("id, brokerage_id").contains("raw_data", { provenance: [{ urls: [permalink] }] }),
+    db.from("content_topic_bank").select("id, brokerage_id").eq("source_url", permalink),
+  ]) {
+    const { data, error } = await q
+    if (error) { out.errors.push(`read refused: ${error.message ?? "unknown"}`); return out }
+    for (const r of (data ?? []) as Array<{ brokerage_id: string | null }>) owners.add(r.brokerage_id ?? null)
+  }
+  const { reevaluateRemovedTopicSource } = await import("@/lib/content-intel/topic-intake")
+  for (const owner of owners) {
+    const r = await reevaluateRemovedTopicSource(db as never, owner === null
+      ? { brokerageId: null, platform: true, sourceUrl: permalink, disposition: "deleted", now: args.now }
+      : { brokerageId: owner, sourceUrl: permalink, disposition: "deleted", now: args.now })
+    out.owners++
+    out.reevaluated += r.reevaluated; out.retired += r.retired; out.kept += r.kept
+    if (!r.ok) out.errors.push(`${owner ?? "platform"}: ${r.error ?? "refused"}`)
+  }
+  out.ok = out.errors.length === 0
   return out
 }
 
 /**
- * Derive category tags from the title+body. Used by the topic-bank picker
- * so the podcast/newsletter can pull "buyer_advice" + "finance" themed
- * content without re-running an LLM call per topic.
+ * Derive category tags from the title+body. Used by the topic-bank picker so the podcast/newsletter can pull "buyer_advice" +
+ * "finance" themed content without re-running an LLM call per topic.
  */
 function inferCategories(title: string, body: string): string[] {
   const text = `${title} ${body}`.toLowerCase()
