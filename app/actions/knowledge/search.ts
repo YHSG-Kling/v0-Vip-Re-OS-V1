@@ -317,9 +317,17 @@ export async function createKnowledgeArticle(input: {
   status?: 'draft' | 'published'
 }) {
   const supabase = await createClient()
-  const { brokerageId, userId } = await getStaffAgentContext()
+  const { brokerageId, userId, userType } = await getStaffAgentContext()
   // wave 159 (159F6): brokerage staff only — this export's refusal idiom is a throw
   if (!brokerageId || !userId) throw new Error("Only brokerage staff can create a knowledge article. Sign in with a staff account.")
+  // wave 159 (Y4, addendum §2E): straight into the public knowledge base is a reviewer's act. An agent or team lead saves a
+  // DRAFT and submits it (app/actions/learning-modules.ts submitKnowledgeForReviewAction); regulated text is never published
+  // by its own author.
+  if (input.status === 'published') {
+    const { directPublishRefusal, regulatedReasons } = await import('@/lib/knowledge/article-publication')
+    const refusal = directPublishRefusal({ regulated: regulatedReasons(`${input.title}\n${input.excerpt ?? ''}\n${input.content}`).length > 0, authoredBy: userId }, { userId, userType: userType ?? '' })
+    if (refusal) throw new Error(refusal)
+  }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const ledgered = async () => {
 
@@ -375,7 +383,7 @@ export async function updateKnowledgeArticle(
   }
 ) {
   const supabase = await createClient()
-  const { brokerageId, userId } = await getAgentContext()
+  const { brokerageId, userId, userType } = await getAgentContext()
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const ledgered = async () => {
 
@@ -386,7 +394,7 @@ export async function updateKnowledgeArticle(
   // Same defect deleteHelpTopic already documents, one table over.
   const { data: article, error: readError } = await supabase
     .from('knowledge_articles')
-    .select('id, brokerage_id')
+    .select('id, brokerage_id, author_id, title, excerpt, content')
     .eq('id', id)
     .maybeSingle()
   if (readError) throw new Error(readError.message)
@@ -397,6 +405,14 @@ export async function updateKnowledgeArticle(
     }
   } else if (article.brokerage_id !== brokerageId) {
     throw new Error('That article belongs to another brokerage')
+  } else if (input.status === 'published') {
+    // wave 159 (Y4, addendum §2E): publishing a brokerage article is a reviewer's act, and regulated text is never published
+    // by its own author (the same rule the Academy approval door applies — lib/knowledge/article-publication.ts).
+    const { directPublishRefusal, regulatedReasons } = await import('@/lib/knowledge/article-publication')
+    const a = article as { author_id: string | null; title: string | null; excerpt: string | null; content: string | null }
+    const text = `${input.title ?? a.title ?? ''}\n${input.excerpt ?? a.excerpt ?? ''}\n${input.content ?? a.content ?? ''}`
+    const refusal = directPublishRefusal({ regulated: regulatedReasons(text).length > 0, authoredBy: a.author_id ?? null }, { userId: userId ?? '', userType: userType ?? '' })
+    if (refusal) throw new Error(refusal)
   }
 
   const updateData: Record<string, unknown> = {

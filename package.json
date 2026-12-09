@@ -1302,6 +1302,7 @@
     "test:wave159-f3": "tsx scripts/wave159-f3-guard.ts",
     "test:wave159-f5": "tsx scripts/wave159-f5-guard.ts",
     "test:wave159-f6": "tsx scripts/wave159-f6-guard.ts",
+    "test:wave159-y4": "tsx scripts/wave159-y4-guard.ts",
     "test:wave159-x3": "tsx scripts/wave159-x3-guard.ts",
     "test:wave159-x2": "tsx scripts/wave159-x2-guard.ts",
     "test:wave159-canaries": "tsx scripts/wave159-canaries-guard.ts",

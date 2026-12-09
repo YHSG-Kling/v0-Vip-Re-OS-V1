@@ -12,6 +12,8 @@ import {
   createLearningModuleAction,
   publishLearningModuleAction,
   updateLearningModuleAction,
+  shareKnowledgeAcrossTenantsAction,
+  withdrawKnowledgeShareAction,
   getModulePublicationsAction,
   type ModulePublicationRow,
 } from "@/app/actions/learning-modules"
@@ -260,6 +262,23 @@ export function LearningModulesClient({
       reset()
       setShowForm(false)
       setFeedback("Module created as draft.")
+    })
+  }
+
+  // WAVE 159 (Y4, addendum §2E): sharing a published lesson outside the brokerage is the owner's opt-in, one lesson at a time.
+  // The action refuses a team's lesson, regulated text without an independent reviewer, and any text carrying a client detail.
+  function handleShareOutside(moduleId: string): void {
+    startTransition(async () => {
+      setFeedback(null)
+      const r = await shareKnowledgeAcrossTenantsAction(moduleId)
+      setFeedback(r.ok ? "Shared with other brokerages. You can withdraw it at any time." : r.error)
+    })
+  }
+  function handleWithdrawShare(moduleId: string): void {
+    startTransition(async () => {
+      setFeedback(null)
+      const r = await withdrawKnowledgeShareAction(moduleId)
+      setFeedback(r.ok ? "No longer shared outside the brokerage." : r.error)
     })
   }
 
@@ -594,6 +613,16 @@ export function LearningModulesClient({
                     >
                       Publish to {m.channels.length} channel{m.channels.length === 1 ? "" : "s"}
                     </Button>
+                    {m.status === "published" && (
+                      <>
+                        <Button size="sm" variant="outline" onClick={() => handleShareOutside(m.id)} disabled={isPending}>
+                          Share outside brokerage
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => handleWithdrawShare(m.id)} disabled={isPending}>
+                          Withdraw share
+                        </Button>
+                      </>
+                    )}
                   </>
                 )}
               </div>
