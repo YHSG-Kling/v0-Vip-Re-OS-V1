@@ -2,7 +2,7 @@
 
 import { createClient } from '@/lib/supabase/server'
 import { fenceUntrustedSource } from '@/lib/repurpose/refurbish-idea'
-import { sourceFacebook, sourceReddit, gateSubreddits, redditPostText, REDDIT_RUN_ESTIMATE_USD } from '@/lib/lead-pipeline/social-sourcer'
+import { sourceFacebook, sourceReddit, gateSubreddits, redditPlatformGate, redditPostText, REDDIT_RUN_ESTIMATE_USD } from '@/lib/lead-pipeline/social-sourcer'
 import { meterVendorSpend } from '@/lib/vendor-governance/meter-vendor'
 import { analyzeLead } from '@/lib/ai'
 import { processRawRecord } from '@/lib/lead-pipeline/pipeline-processor'
@@ -172,7 +172,13 @@ export async function scrapeSocialMedia(params: {
   // prompt only FENCED as untrusted data (lib/repurpose/refurbish-idea.ts fenceUntrustedSource — the prompt fence), and only
   // after the sourcer's first-person / minor read kept it. Before this the door called the scraper straight through.
   try {
-    const redditGate = gateSubreddits('reddit_intent', redditSubreddits, { authorizations: rights.authorizations })
+    // WAVE 159 ROUND Y (lane Y10 — DG-06): THE PLATFORM'S REDDIT AUTHORIZATION first. With no recorded, co-signed agreement
+    // covering the post search for housing-need signals, every subreddit is refused here and NOTHING is called — whatever this
+    // workspace recorded (a moderator's permission is supplementary, never a substitute).
+    const platformGate = await redditPlatformGate(redditSubreddits, { authorizations: rights.authorizations })
+    for (const r of platformGate.refused) results.refusedSources.push(`reddit r/${r.subreddit}: ${r.reason}`)
+    if (platformGate.covered.size === 0) throw new RefusedRun("the platform has no Reddit data agreement on record covering this search — nothing was scraped")
+    const redditGate = gateSubreddits('reddit_intent', redditSubreddits.filter((x) => platformGate.covered.has(x.trim().replace(/^\/?r\//i, '').toLowerCase())), { authorizations: rights.authorizations })
     for (const r of redditGate.refused) results.refusedSources.push(`reddit r/${r.subreddit}: ${r.code} — ${r.reason}`)
     if (redditGate.allowed.length === 0) throw new RefusedRun('no subreddit is authorized — nothing was scraped')
     const { checkVendorBudget } = await import('@/lib/vendor-governance/budget-gate')
@@ -191,9 +197,9 @@ export async function scrapeSocialMedia(params: {
     for (const rec of redditResult.records) {
       const post = (rec.rawPayload ?? {}) as Record<string, any>
       const fenced = fenceUntrustedSource(redditPostText(post), 4000)
+      // Y10 (DG-06): no author reaches the model or the bank — the normalizer dropped every author field.
       const analysis = await analyzeLead({
         content: fenced.fenced,
-        authorName: post.author
       })
 
       if (analysis.confidence < 0.70) continue
@@ -207,7 +213,7 @@ export async function scrapeSocialMedia(params: {
         sourceRecordId: rec.sourceRecordId,
         post,
         text: redditPostText(post),
-        username: post.author ?? null,
+        username: null,
         city: post.subreddit === targetCity || post.subreddit === targetState ? targetCity : null,
         state: targetState,
         intent: analysis.intent,
@@ -367,3 +373,88 @@ async function bankSocialPost(
 
 /** 159F5 (R2D-03): a run the gate or the spend ceiling refused BEFORE the paid call — reported as a refused source, never an error. */
 class RefusedRun extends Error {}
+
+// ═══ WAVE 159 ROUND Y (lane Y10 — owner ruling DG-06, gate G159-N20): THE PLATFORM'S REDDIT DATA AGREEMENT — the doors ═══════════
+// "The platform data/licensing owner and Compliance Officer must record an actual commercial-use contract or explicit Reddit
+// authorization identifying permitted endpoints, purposes, rate limits, retention, deletion and AI usage." A platform act (no
+// tenant): each door is gated by THE staff gate (lib/platform/staff-action-gate.ts gateStaffAction — users.platform_role only) and
+// recorded by THE platform evidence door (lib/platform/platform-evidence.ts recordPlatformEvidence, superadmin_audit_log). The
+// RECORDER holds `providers` (the platform's licensing owner); the CO-SIGNER holds `sentinel` (the platform's oversight seat) and
+// must be a DIFFERENT person — the same person can never both record and co-sign. A refused evidence write is a refused act (fail
+// closed: the gate reads the audit rows, so an unwritten row is an unrecorded agreement). Every export here is async (public).
+
+type LicenseDoorResult = { success: true; licenseId: string } | { success: false; error: string }
+
+/** The platform's licensing owner records Reddit's agreement. Nothing is collected until a second staff member co-signs it. */
+export async function recordRedditPlatformLicense(input: Record<string, unknown>): Promise<LicenseDoorResult> {
+  const { gateStaffAction } = await import('@/lib/platform/staff-action-gate')
+  const gate = await gateStaffAction('providers')
+  if (!gate.ok) return { success: false, error: gate.error }
+  const { validateRedditLicenseInput, REDDIT_LICENSE_ACTIONS, REDDIT_LICENSE_TARGET_TYPE } = await import('@/lib/content-intel/reddit-scraper')
+  const v = validateRedditLicenseInput(input as never)
+  if (!v.ok) return { success: false, error: v.errors.join(' ') }
+  const licenseId = globalThis.crypto.randomUUID()
+  const a = v.value
+  const { recordPlatformEvidence } = await import('@/lib/platform/platform-evidence')
+  const w = await recordPlatformEvidence({ actorUserId: gate.userId, actorEmail: gate.email, action: REDDIT_LICENSE_ACTIONS.record, targetType: REDDIT_LICENSE_TARGET_TYPE, targetId: licenseId,
+    details: {
+      license: { agreementKind: a.agreement.kind, agreementReference: a.agreement.reference, counterparty: a.agreement.counterparty, signedOn: a.agreement.signedOn, endpoints: a.endpoints, purposes: a.purposes, subreddits: a.subreddits,
+        rateLimitPerMinute: a.rateLimitPerMinute, retentionDays: a.retentionDays, deletionPropagationHours: a.deletionPropagationHours, aiUse: a.aiUse, effectiveAt: a.effectiveAt, expiresAt: a.expiresAt },
+      staff_role: gate.role, capability: 'providers',
+    } })
+  if (!w.ok) return { success: false, error: `The agreement was not recorded: ${w.error}` }
+  return { success: true, licenseId }
+}
+
+/** A second staff member co-signs (the compliance co-sign). Never the recorder; never a revoked or already co-signed agreement. */
+export async function cosignRedditPlatformLicense(licenseId: string): Promise<LicenseDoorResult> {
+  const { gateStaffAction } = await import('@/lib/platform/staff-action-gate')
+  const gate = await gateStaffAction('sentinel')
+  if (!gate.ok) return { success: false, error: gate.error }
+  const { loadRedditLicenseState, REDDIT_LICENSE_ACTIONS, REDDIT_LICENSE_TARGET_TYPE } = await import('@/lib/content-intel/reddit-scraper')
+  const state = await loadRedditLicenseState()
+  if (state.readError) return { success: false, error: `The agreement could not be read, so it was not co-signed (${state.readError}).` }
+  const lic = state.licenses.find((l) => l.licenseId === licenseId)
+  if (!lic) return { success: false, error: 'No such Reddit agreement is on record.' }
+  if (lic.revokedAt) return { success: false, error: 'That agreement was revoked; record a new one.' }
+  if (lic.cosignedBy) return { success: false, error: 'That agreement is already co-signed.' }
+  if (lic.recordedBy.userId === gate.userId) return { success: false, error: 'The person who recorded the agreement cannot also co-sign it — a second staff member must.' }
+  const { recordPlatformEvidence } = await import('@/lib/platform/platform-evidence')
+  const w = await recordPlatformEvidence({ actorUserId: gate.userId, actorEmail: gate.email, action: REDDIT_LICENSE_ACTIONS.cosign, targetType: REDDIT_LICENSE_TARGET_TYPE, targetId: licenseId,
+    details: { license_id: licenseId, agreement_reference: lic.agreement.reference, staff_role: gate.role, capability: 'sentinel' } })
+  if (!w.ok) return { success: false, error: `The co-sign was not recorded: ${w.error}` }
+  return { success: true, licenseId }
+}
+
+/** Revoke the agreement (either seat). From the next request on, nothing is collected. */
+export async function revokeRedditPlatformLicense(licenseId: string, reason: string): Promise<LicenseDoorResult> {
+  const { gateStaffAction } = await import('@/lib/platform/staff-action-gate')
+  let gate = await gateStaffAction('providers')
+  if (!gate.ok) gate = await gateStaffAction('sentinel')
+  if (!gate.ok) return { success: false, error: gate.error }
+  const why = String(reason ?? '').trim()
+  if (why.length < 10) return { success: false, error: 'Say why the agreement is revoked (at least 10 characters).' }
+  const { loadRedditLicenseState, REDDIT_LICENSE_ACTIONS, REDDIT_LICENSE_TARGET_TYPE } = await import('@/lib/content-intel/reddit-scraper')
+  const state = await loadRedditLicenseState()
+  if (state.readError) return { success: false, error: `The agreement could not be read (${state.readError}).` }
+  if (!state.licenses.some((l) => l.licenseId === licenseId && !l.revokedAt)) return { success: false, error: 'No such active Reddit agreement is on record.' }
+  const { recordPlatformEvidence } = await import('@/lib/platform/platform-evidence')
+  const w = await recordPlatformEvidence({ actorUserId: gate.userId, actorEmail: gate.email, action: REDDIT_LICENSE_ACTIONS.revoke, targetType: REDDIT_LICENSE_TARGET_TYPE, targetId: licenseId, details: { license_id: licenseId, reason: why, staff_role: gate.role } })
+  if (!w.ok) return { success: false, error: `The revocation was not recorded: ${w.error}` }
+  return { success: true, licenseId }
+}
+
+/** Reddit (or a person) reports a thread deleted: it is retired wherever a topic cites it, and the act is recorded. */
+export async function reportRedditContentDeletion(permalink: string): Promise<{ success: boolean; retired?: number; error?: string }> {
+  const { gateStaffAction } = await import('@/lib/platform/staff-action-gate')
+  const gate = await gateStaffAction('sentinel')
+  if (!gate.ok) return { success: false, error: gate.error }
+  const { propagateRedditDeletion, REDDIT_LICENSE_ACTIONS, REDDIT_LICENSE_TARGET_TYPE } = await import('@/lib/content-intel/reddit-scraper')
+  const { createServiceClient } = await import('@/lib/supabase/service')
+  const r = await propagateRedditDeletion(createServiceClient() as never, { permalink })
+  const { recordPlatformEvidence } = await import('@/lib/platform/platform-evidence')
+  const w = await recordPlatformEvidence({ actorUserId: gate.userId, actorEmail: gate.email, action: REDDIT_LICENSE_ACTIONS.deletion, targetType: REDDIT_LICENSE_TARGET_TYPE, targetId: null, details: { permalink, owners: r.owners, retired: r.retired, kept: r.kept, errors: r.errors } })
+  if (!r.ok) return { success: false, retired: r.retired, error: `The deletion was not fully propagated: ${r.errors.join('; ')}` }
+  if (!w.ok) return { success: false, retired: r.retired, error: `The topics were retired, but the record of it was not written: ${w.error}` }
+  return { success: true, retired: r.retired }
+}

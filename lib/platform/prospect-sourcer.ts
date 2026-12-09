@@ -86,7 +86,7 @@ import { isoWeekOf } from "@/lib/format/dates"
  */
 export async function sourcePlatformProspects(
   svc: Svc,
-  opts: { now?: Date } = {},
+  opts: { now?: Date; redditPlatform?: { licenses: any[]; readError: string | null } } = {},
 ): Promise<ProspectSourceResult> {
   const out: ProspectSourceResult = { scanned: 0, captured: 0, digestSent: false, errors: [] }
   const now = opts.now ?? new Date()
@@ -104,9 +104,21 @@ export async function sourcePlatformProspects(
   const captured: Array<{ name: string; role: ProspectRole; note: string; sourceUrl: string | null }> = []
 
   try {
+    // WAVE 159 ROUND Y (lane Y10 — owner ruling DG-06; the integrator: "ZERO automated Reddit calls and no handle→person
+    // resolution"): THE PLATFORM'S REDDIT AUTHORIZATION first (lib/content-intel/reddit-scraper.ts decideRedditAccess — purpose
+    // "Platform prospect signals", the post-search endpoint). None covering = ZERO calls and the refusal is named. And a prospect
+    // is never NAMED by a Reddit handle: the row this used to write ("u/<handle>", engage in-thread) was an identifiable outbound
+    // lead built from a handle — the thread is now recorded as an anonymous interest signal, keyed by the post, never the poster.
+    const REDDIT_PROSPECT_SUBS = ["realtors", "RealEstate", "realestateinvesting"]
+    const { loadRedditLicenseState, decideRedditAccess } = await import("@/lib/content-intel/reddit-scraper")
+    const platformState = opts.redditPlatform ?? await loadRedditLicenseState(svc as never)
+    const decisions = REDDIT_PROSPECT_SUBS.map((s) => ({ s, d: decideRedditAccess(platformState as never, { now, endpoint: "subreddit_post_search", purpose: "prospect_signal", subreddit: s }) }))
+    const covered = decisions.filter((x) => x.d.allowed).map((x) => x.s)
+    const firstRefusal = decisions.find((x) => !x.d.allowed)?.d
+    if (covered.length === 0) throw new Error(`held: ${firstRefusal && !firstRefusal.allowed ? firstRefusal.reason : "no community to search"}`)
     const { scrapeRedditPosts } = await import("@/lib/external/apify-client")
     const reddit = await scrapeRedditPosts({
-      subreddits: ["realtors", "RealEstate", "realestateinvesting"],
+      subreddits: covered,
       keywords: OS_INTENT_TERMS,
       limit: 60,
     }).catch(() => ({ posts: [] as Array<Record<string, any>> }))
@@ -116,9 +128,9 @@ export async function sourcePlatformProspects(
       const text = `${post.title ?? ""} ${post.body ?? ""}`
       const matched = OS_INTENT_TERMS.find((t) => text.toLowerCase().includes(t))
       if (!matched) continue
-      const handle = (post.author ?? post.username ?? "").toString().trim()
-      if (!handle) continue
-      const recordId = String(post.post_id ?? post.id ?? post.url ?? handle)
+      // Y10: keyed by the POST — never the poster (no handle is read).
+      const recordId = String(post.post_id ?? post.id ?? post.url ?? "")
+      if (!recordId) continue
       const dedupe = prospectDedupeKey("reddit_os_intent", recordId)
 
       // Idempotent by dedupe key (pseudonymous — no email to conflict on).
@@ -127,9 +139,10 @@ export async function sourcePlatformProspects(
       if (dup) continue
 
       const role = inferProspectRole(text)
-      const note = `OS-buying intent ("${matched}") on r/${post.subreddit ?? "realtors"}. Engage in-thread: ${post.url ?? "(no url)"} [${dedupe}]`
+      const note = `OS-buying interest ("${matched}") in a public r/${post.subreddit ?? "realtors"} discussion: ${post.url ?? "(no url)"} [${dedupe}]`
+      const label = `Anonymous r/${post.subreddit ?? "realtors"} discussion`
       const { error } = await svc.from("platform_prospects").insert({
-        name: `u/${handle}`,
+        name: label,
         email: null,
         company: null,
         role_interest: role,
@@ -139,7 +152,7 @@ export async function sourcePlatformProspects(
       })
       if (!error) {
         out.captured++
-        captured.push({ name: `u/${handle}`, role, note: `"${matched}"`, sourceUrl: post.url ?? null })
+        captured.push({ name: label, role, note: `"${matched}"`, sourceUrl: post.url ?? null })
       }
     }
   } catch (e: any) {

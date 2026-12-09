@@ -84,11 +84,28 @@ function nameFromHandle(handle: unknown): { firstName: string | null; lastName: 
 
 // ─── Pure normalizers (testable) ──────────────────────────────────────────────
 
+/**
+ * WAVE 159 ROUND Y (lane Y10 — owner ruling DG-06; the integrator: "ZERO automated Reddit calls and no handle→person
+ * resolution", superseding the 2026-12-07 "keep Reddit for … users" ruling): a Reddit post's AUTHOR is never kept. Every author
+ * field the actor returns is dropped before the record exists, so no handle reaches raw_scraped_leads, an identity lookup
+ * (lib/lead-pipeline/social-identity-resolve.ts builds no Reddit profile URL) or a person. What a kept post IS: an ANONYMOUS
+ * housing-need observation (subject kind anonymous_question, its thread link as proof) — viable as evidence, never Lead-capable
+ * (raw-record-types.ts LEAD_CAPABLE_SUBJECT_KINDS), so it can never become an identifiable outbound lead.
+ */
+export function withoutRedditAuthor(post: Record<string, any> | null | undefined): Record<string, any> {
+  const out: Record<string, any> = {}
+  for (const [k, v] of Object.entries(post ?? {})) if (!/^(?:author\w*|username|user|user_?name|profile\w*|avatar\w*)$/i.test(k)) out[k] = v
+  return out
+}
+/** The anonymous-evidence envelope every Reddit record carries (see above). */
+const redditEvidenceEnvelope = (url: string | null): NonNullable<NormalizedScrapedRecord["envelope"]> => ({ subjectKind: "anonymous_question", proofUrls: url ? [url] : [] })
+
 export function normalizeRedditPost(post: Record<string, any>, market: SocialMarket): NormalizedScrapedRecord {
   // 159F5: the Apify Reddit actor names the post body `selftext` (the manual door and the content cron both read it) — it was
   // missing here, so a post's own words never reached the intent read or the first-person check below.
   const text = `${post.title ?? ""} ${post.body ?? post.text ?? post.selftext ?? ""}`
   const intent = detectIntent(text)
+  const url = post.url ?? post.permalink ?? null
   return {
     sourceRecordId: `reddit-${post.id ?? post.post_id ?? post.url ?? `dig-${stableContentDigest(post)}`}`,
     source: "reddit_intent",
@@ -97,10 +114,11 @@ export function normalizeRedditPost(post: Record<string, any>, market: SocialMar
     intentSignals: withTextSignals(intent === "seller" ? ["selling"] : intent === "buyer" ? ["looking_to_buy"] : [], text),
     city: market.city,
     state: market.state,
-    username: (post.author ?? post.username) ?? undefined,
-    sourceUrl: post.url ?? null,
+    // Y10: no `username` — a handle is never kept (see withoutRedditAuthor).
+    sourceUrl: url,
     motivationScore: 40,
-    rawPayload: post,
+    rawPayload: withoutRedditAuthor(post),
+    envelope: redditEvidenceEnvelope(url),
   }
 }
 
@@ -213,7 +231,8 @@ export function redditTarget(subreddit: string): string | null {
   return /^[A-Za-z0-9_]{2,40}$/.test(name) ? `https://www.reddit.com/r/${name.toLowerCase()}` : null
 }
 
-export interface RedditRefusal { subreddit: string; code: SourceRightsRefusalCode; reason: string; ownerMustRecord: string | null }
+/** `platform_unauthorized` — refused by the PLATFORM's Reddit authorization (Y10, DG-06), before the workspace's own gate. */
+export interface RedditRefusal { subreddit: string; code: SourceRightsRefusalCode | "platform_unauthorized"; reason: string; ownerMustRecord: string | null }
 export interface RedditSourceResult { records: NormalizedScrapedRecord[]; cost: number; refused: RedditRefusal[]; topicSignals: number; minorsDropped: number; called: boolean }
 
 /** PURE. Which subreddits the gate allows (with the authorization each rides on), and each refusal in words. */
@@ -227,6 +246,29 @@ export function gateSubreddits(sourceKey: "reddit_intent" | "reddit_relocation",
     else if (!d.allowed) refused.push({ subreddit: sub, code: d.code, reason: d.reason, ownerMustRecord: d.ownerMustRecord })
   }
   return { allowed, refused }
+}
+
+/**
+ * Y10 (DG-06) — THE PLATFORM'S REDDIT AUTHORIZATION, asked BEFORE the workspace's own gate (lib/content-intel/reddit-scraper.ts
+ * decideRedditAccess — the one platform gate). A workspace's recorded moderator permission (basis group_admin_written_permission)
+ * never opens it: it is named in the refusal as supplementary. No platform agreement covering the post search for housing-need
+ * signals = every subreddit refused = ZERO calls. A record that cannot be read refuses (fail closed).
+ */
+export async function redditPlatformGate(subreddits: readonly string[], rights?: SourceRightsInput): Promise<{ covered: Set<string>; refused: RedditRefusal[] }> {
+  const covered = new Set<string>()
+  const refused: RedditRefusal[] = []
+  const names = Array.from(new Set(subreddits.map((x) => String(x ?? "").trim()).filter(Boolean)))
+  let mod: typeof import("@/lib/content-intel/reddit-scraper") | null = null
+  try { mod = await import("@/lib/content-intel/reddit-scraper") } catch { mod = null }
+  const state = mod ? (rights?.redditPlatform ?? await mod.loadRedditLicenseState()) : null
+  const now = rights?.now ?? new Date()
+  for (const sub of names) {
+    const moderatorPermission = (rights?.authorizations ?? []).some((a) => a.basis === "group_admin_written_permission" && !a.revokedAt && String(a.scope ?? "").toLowerCase() === (redditTarget(sub) ?? ""))
+    const d = mod && state ? mod.decideRedditAccess(state, { now, endpoint: "subreddit_post_search", purpose: "lead_signal", subreddit: sub, moderatorPermission }) : null
+    if (d?.allowed) { const t = redditTarget(sub); if (t) covered.add(t.split("/r/")[1]); continue }
+    refused.push({ subreddit: sub, code: "platform_unauthorized", reason: d && !d.allowed ? d.reason : "The platform's Reddit authorization could not be checked, so nothing is collected from Reddit.", ownerMustRecord: "PENDING PLATFORM — the platform's data/licensing owner records Reddit's commercial data agreement (endpoints, purposes, rate limit, retention, deletion, AI use) and a second staff member co-signs it." })
+  }
+  return { covered, refused }
 }
 
 /** The post's own words as the Reddit actor returns them (title + selftext / body). */
@@ -253,7 +295,11 @@ async function keepFirstPersonNeeds(records: NormalizedScrapedRecord[], authBySu
 }
 
 export async function sourceReddit(subreddits: string[], keywords: string[], market: SocialMarket, rights?: SourceRightsInput): Promise<RedditSourceResult> {
-  const gate = gateSubreddits("reddit_intent", subreddits, rights)
+  // Y10 (DG-06): the platform's agreement first — a subreddit it does not cover never reaches the workspace's gate or the scraper.
+  const platform = await redditPlatformGate(subreddits, rights)
+  if (platform.covered.size === 0) return { records: [], cost: 0, refused: platform.refused, topicSignals: 0, minorsDropped: 0, called: false }
+  const tenant = gateSubreddits("reddit_intent", subreddits.filter((x) => platform.covered.has((redditTarget(x) ?? "").split("/r/")[1] ?? "")), rights)
+  const gate = { allowed: tenant.allowed, refused: [...platform.refused, ...tenant.refused] }
   if (gate.allowed.length === 0) return { records: [], cost: 0, refused: gate.refused, topicSignals: 0, minorsDropped: 0, called: false }
   const r = await scrapeRedditPosts({ subreddits: gate.allowed.map((a) => a.subreddit), keywords, limit: 50 }).catch(() => ({ posts: [], cost: 0 }))
   const normalized = (r.posts ?? []).map((p) => normalizeRedditPost(p, market)).filter(isViableRecord)
@@ -271,7 +317,12 @@ export async function sourceReddit(subreddits: string[], keywords: string[], mar
 
 /** What the caller hands a gated sourcer: the tenant's recorded authorizations (lib/intent/movement-signals.ts
  *  loadSourceAuthorizations) and, when the capture itself proved it (a sign-in wall seen), the visibility. Absent → refused. */
-export interface SourceRightsInput { authorizations: readonly SourceAuthorization[]; now?: Date; visibility?: SourceVisibility | null }
+export interface SourceRightsInput {
+  authorizations: readonly SourceAuthorization[]; now?: Date; visibility?: SourceVisibility | null
+  /** Y10 (DG-06): the platform's Reddit authorization record, pre-read (lib/content-intel/reddit-scraper.ts loadRedditLicenseState);
+   *  read on demand when absent. Structural here — that module is server-only and this one is not. */
+  redditPlatform?: { licenses: any[]; readError: string | null }
+}
 
 /** A gated sourcer's refusal (records empty, cost zero — nothing was called), naming the condition and what the owner must record. */
 export interface SourceRefused { records: NormalizedScrapedRecord[]; cost: number; refused: SourceRightsRefusalCode; reason: string; ownerMustRecord: string | null }
@@ -609,6 +660,7 @@ export async function sourceLinkedInRelocation(market: SocialMarket): Promise<{ 
 
 export function normalizeRedditRelocationPost(post: Record<string, any>, market: SocialMarket): NormalizedScrapedRecord {
   const text = `${post.title ?? ""} ${post.body ?? post.text ?? post.selftext ?? ""}`
+  const url = post.url ?? post.permalink ?? null
   return {
     sourceRecordId: `reddit-reloc-${post.id ?? post.post_id ?? post.url ?? `dig-${stableContentDigest(post)}`}`,
     source: "reddit_relocation",
@@ -617,10 +669,11 @@ export function normalizeRedditRelocationPost(post: Record<string, any>, market:
     intentSignals: ["relocating", "looking_for_realtor"],
     city: market.city,
     state: market.state,
-    username: (post.author ?? post.username) ?? undefined,
-    sourceUrl: post.url ?? post.permalink ?? null,
+    // Y10: no `username` — a handle is never kept (see withoutRedditAuthor).
+    sourceUrl: url,
     motivationScore: 54,
-    rawPayload: post,
+    rawPayload: withoutRedditAuthor(post),
+    envelope: redditEvidenceEnvelope(url),
   }
 }
 
@@ -637,7 +690,11 @@ export async function sourceRedditRelocation(market: SocialMarket, rights?: Sour
   // General relocation subreddits + a city-named community when one plausibly exists.
   const subreddits = ["moving", "relocating", "IWantOut", market.city ? `${market.city.toLowerCase().replace(/\s+/g, "")}` : undefined].filter(Boolean) as string[]
   // 159F5 (R2D-03): the same gate and the same first-person / minor read as sourceReddit (see above).
-  const gate = gateSubreddits("reddit_relocation", subreddits, rights)
+  // Y10 (DG-06): the platform's agreement first, exactly as sourceReddit.
+  const platform = await redditPlatformGate(subreddits, rights)
+  if (platform.covered.size === 0) return { records: [], cost: 0, refused: platform.refused, topicSignals: 0, minorsDropped: 0, called: false }
+  const tenant = gateSubreddits("reddit_relocation", subreddits.filter((x) => platform.covered.has((redditTarget(x) ?? "").split("/r/")[1] ?? "")), rights)
+  const gate = { allowed: tenant.allowed, refused: [...platform.refused, ...tenant.refused] }
   if (gate.allowed.length === 0) return { records: [], cost: 0, refused: gate.refused, topicSignals: 0, minorsDropped: 0, called: false }
   const r = await scrapeRedditPosts({ subreddits: gate.allowed.map((a) => a.subreddit), keywords, limit: 50 }).catch(() => ({ posts: [], cost: 0 }))
   const normalized = (r.posts ?? []).map((p) => normalizeRedditRelocationPost(p, market)).filter(isViableRecord)

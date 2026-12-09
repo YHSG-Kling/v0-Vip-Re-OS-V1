@@ -123,11 +123,15 @@ export const TOPIC_DISCOVERY_LADDER: ReadonlyArray<DiscoverySourceRow> = Object.
     robots: "not applicable — own records", usage: "distinct scanners and click rates per topic — never who scanned or clicked", latency: "daily",
     producer: "lib/content-intel/performance-aggregator.ts aggregatePerformance; lib/repurpose/refurbish-run.ts produceOwnContentWinnerTopics", cron: "/api/cron/content-performance-aggregator", topicKinds: ["own_content_winner", "own_content_outcome"],
     status: "live", statusReason: "runs daily for every topic that seeded a piece", next: null },
-  { key: "reddit_public", label: "Public Reddit discussions", directiveRung: "permitted public Reddit discussions/FAQs", access: "Reddit's public listing JSON (no API agreement on record)",
-    rights: "public_read_reworded", terms: { url: "https://redditinc.com/policies/data-api-terms", read: `NOT REACHED ${READ_0412}`, summary: "could not be read from this environment (redditinc.com and reddit.com/robots.txt unreachable) — not guessed" },
-    robots: `NOT REACHED ${READ_0412}`, usage: "topics reworded, never copied; no author kept. A person's own first-person housing statement is a separate, lead-desk signal (never a topic author): exact quote, source and time, never a guessed identity, and outreach only through consent and suppression", latency: "daily",
-    producer: "lib/content-intel/reddit-scraper.ts fetchTopThreads", cron: "/api/cron/content-intel-reddit", topicKinds: ["reddit_thread"],
-    status: "terms_unverified", statusReason: "owner ruling 2026-12-07: Reddit stays, for topics and for people's own first-person statements, through public pages read without a login, a password or any bypass. No Reddit API agreement is on record, so its terms stay listed for counsel", next: "first_party_questions" },
+  // WAVE 159 ROUND Y (lane Y10 — owner ruling DG-06, 2026-12-09, superseding the 2026-12-07 "Reddit stays" row): HELD for the whole
+  // platform until the platform's data/licensing owner records Reddit's commercial data agreement and a second staff member
+  // co-signs it (lib/content-intel/reddit-scraper.ts decideRedditAccess — the one platform gate). The adapter stays dormant-ready;
+  // the next legal source below runs instead (the alternate pipeline already wired in /api/cron/local-intel).
+  { key: "reddit_public", label: "Public Reddit discussions", directiveRung: "permitted public Reddit discussions/FAQs", access: "Reddit's data API, only under a recorded platform agreement (none on record)",
+    rights: "public_read_reworded", terms: { url: "https://redditinc.com/policies/data-api-terms", read: `NOT REACHED ${READ_0412}`, summary: "could not be read from this environment (redditinc.com and reddit.com/robots.txt unreachable) — not guessed; the owner's ruling requires Reddit's own commercial agreement before any automated read" },
+    robots: `NOT REACHED ${READ_0412}`, usage: "once an agreement is recorded: topics reworded, never copied; no author kept and no poster identified; a thread deleted at Reddit is retired here; nothing kept past the agreement's retention", latency: "daily once authorized",
+    producer: "lib/content-intel/reddit-scraper.ts readRedditTopThreads", cron: "/api/cron/content-intel-reddit", topicKinds: ["reddit_thread"],
+    status: "held_unauthorized", statusReason: "held for the whole platform until Reddit's commercial data agreement is recorded by the platform's licensing owner and co-signed by a second staff member; a community moderator's permission alone never opens it", next: "first_party_questions" },
   { key: "permit_dashboards", label: "Public permit counts", directiveRung: "public city permitting dashboards", access: "public permit data through the evidence path (counts, never an address or owner)",
     rights: "public_citation", terms: { url: null, read: READ_0412, summary: "official public records, counted in two equal windows" },
     robots: "per dashboard — the evidence path's own checks", usage: "a trend of counts; never an outreach list", latency: "as the dashboard publishes",
