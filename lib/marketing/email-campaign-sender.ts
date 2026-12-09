@@ -61,12 +61,35 @@ const CAMPAIGN_COLUMNS = "id, brokerage_id, agent_id, subject_line, content, tem
  * and kind. An approval records the revision it approved (app/actions/email-campaigns.ts updateEmailCampaign); a scheduled send
  * goes out only when the revision now is the one approved, and every scheduled send cites the revision it sent.
  */
-export function emailCampaignRevision(row: Partial<Pick<CampaignRow, "subject_line" | "preview_text" | "content" | "template_id" | "audience_segment_id" | "audience_filter" | "agent_id" | "campaign_format">>): string {
+export function emailCampaignRevision(row: Partial<Pick<CampaignRow, "subject_line" | "preview_text" | "content" | "template_id" | "audience_segment_id" | "audience_filter" | "agent_id" | "campaign_format">> & {
+  /** Wave 159 round Y review (B2): the template's BODY as it reads now — what a campaign with no copy of its own actually sends.
+   *  Load it with emailCampaignRevisionOf (never typed by hand); only counted while the campaign sends the template's words. */
+  template_body?: string | null
+}): string {
   return approvalFingerprint({
     subject_line: row.subject_line ?? null, preview_text: row.preview_text ?? null, content: row.content ?? null,
     template_id: row.template_id ?? null, audience_segment_id: row.audience_segment_id ?? null,
     audience_filter: row.audience_filter == null ? null : stableJson(row.audience_filter), agent_id: row.agent_id ?? null, campaign_format: row.campaign_format ?? null,
+    // Wave 159 round Y review (B2): the revision hashed template_id but not the template's BODY, so editing the template after
+    // approval sent the new words under the old approval. The body is part of the revision exactly when the campaign sends it
+    // (resolveCampaignHtml: the campaign's own content wins; otherwise the template's body is the email).
+    template_body: !row.content && row.template_id ? (row.template_body ?? null) : null,
   })
+}
+
+/** Never equals a real template body — a template that could not be read makes the revision differ from every approved one. */
+const TEMPLATE_UNREADABLE = "\u0000template-unreadable"
+
+/**
+ * The campaign's revision WITH the template's current body read in (B2). The ONE way both sides compute it: the approval records
+ * it (app/actions/email-campaigns.ts campaignRevisionAfter) and the scheduled send compares it (scheduledSendFacts). A refused
+ * template read returns `ok: false` — the approval is not recorded, and the send's revision is the unreadable marker (held).
+ */
+export async function emailCampaignRevisionOf(svc: Svc, row: Parameters<typeof emailCampaignRevision>[0]): Promise<{ ok: true; revision: string } | { ok: false; error: string; revision: string }> {
+  if (row.content || !row.template_id) return { ok: true, revision: emailCampaignRevision(row) }
+  const { data, error } = await svc.from("email_templates").select("body").eq("id", row.template_id).maybeSingle()
+  if (error) return { ok: false, error: error.message, revision: emailCampaignRevision({ ...row, template_body: TEMPLATE_UNREADABLE }) }
+  return { ok: true, revision: emailCampaignRevision({ ...row, template_body: (data as { body: string | null } | null)?.body ?? null }) }
 }
 /** Key-sorted JSON at every depth — a jsonb audience filter reads the same however its keys were ordered. */
 function stableJson(v: unknown): string {
@@ -516,7 +539,10 @@ async function approverStillPermitted(svc: Svc, campaign: CampaignRow, userId: s
 /** The facts decideScheduledSendAuthority judges — each READ here, fail closed (a refused read authorizes nothing). */
 async function scheduledSendFacts(svc: Svc, campaign: CampaignRow, now: Date): Promise<ScheduledSendFacts & { readProblems: string[] }> {
   const readProblems: string[] = []
-  const revision = emailCampaignRevision(campaign)
+  // B2: the revision includes the template's body, so a template edited after approval is a different revision (held).
+  const rev = await emailCampaignRevisionOf(svc, campaign)
+  if (!rev.ok) readProblems.push(`its template could not be read (${rev.error})`)
+  const revision = rev.revision
 
   // ── a person's approval (the latest decision on the ledger, with the revision it approved) ──
   let humanApproval: ScheduledSendFacts["humanApproval"] = null

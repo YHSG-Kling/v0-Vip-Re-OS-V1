@@ -104,9 +104,11 @@ export async function sourceRecruitProspects(params: RecruitSourceParams): Promi
     // resolution"): THE PLATFORM'S REDDIT AUTHORIZATION first (lib/content-intel/reddit-scraper.ts decideRedditAccess — purpose
     // "Agent recruiting signals", the post-search endpoint). A community the recorded, co-signed agreement does not cover is never
     // searched; none covered = ZERO calls and the refusal is named. The author handle is never kept (below).
-    const { loadRedditLicenseState, decideRedditAccess } = await import("@/lib/content-intel/reddit-scraper")
+    // Wave 159 round Y review (B3): authorizeRedditCall (license + rate slot), never the pure decideRedditAccess alone.
+    const { loadRedditLicenseState, authorizeRedditCall } = await import("@/lib/content-intel/reddit-scraper")
     const platformState = params.redditPlatform ?? await loadRedditLicenseState()
-    const decisions = subreddits.map((s) => ({ s, d: decideRedditAccess(platformState as never, { now: new Date(), endpoint: "subreddit_post_search", purpose: "recruit_signal", subreddit: s }) }))
+    const decisions: Array<{ s: string; d: Awaited<ReturnType<typeof authorizeRedditCall>> }> = []
+    for (const s of subreddits) decisions.push({ s, d: await authorizeRedditCall({ state: platformState as never, now: new Date(), endpoint: "subreddit_post_search", purpose: "recruit_signal", subreddit: s }) })
     const covered = decisions.filter((x) => x.d.allowed).map((x) => x.s)
     const firstRefusal = decisions.find((x) => !x.d.allowed)?.d
     if (covered.length === 0) {

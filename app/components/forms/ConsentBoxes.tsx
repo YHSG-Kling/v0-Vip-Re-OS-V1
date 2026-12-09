@@ -113,7 +113,10 @@ export function ConsentBoxes({ door, brandName, value, onChange, offered = DEFAU
     // unchecked and optional, then the separate marketing-email choice; one named sender; the legal links beside them; the
     // product-draft words labelled COUNSEL REVIEW REQUIRED. Box B is ONE box: its text and call rows tick together.
     const phoneBox = offered.includes("sms") || offered.includes("voice")
-    const boxB = value.marketing.sms === true && value.marketing.voice === true
+    // Wave 159 round Y review: Box B is ticked when every OFFERED phone channel is ticked. It required BOTH sms and voice, but
+    // onToggle writes false for a channel that is not offered, so a form offering only texts (or only calls) could never show
+    // the box as checked.
+    const boxB = phoneBox && (!offered.includes("sms") || value.marketing.sms === true) && (!offered.includes("voice") || value.marketing.voice === true)
     return (
       <div className={`space-y-2 ${text} text-muted-foreground ${className ?? ""}`} data-consent-component={wording.version} data-consent-sender={wording.brandName}>
         <p className="text-foreground" data-consent-service-notice={wording.version}>{wording.serviceDelivery}</p>

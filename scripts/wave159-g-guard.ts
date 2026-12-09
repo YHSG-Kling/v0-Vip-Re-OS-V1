@@ -810,7 +810,10 @@ async function main() {
     const stored = JSON.stringify(w.tables.content_topic_bank)
     check("G159-17 NEGATIVE · hiring posts and new-agent announcements are excluded from viral-idea promotion (nothing stored from them)", (rres?.excluded ?? 0) >= 2 && !/hiring|newest agent|join our/i.test(stored), { excluded: rres?.excluded })
     check("G159-17 · ideas, never copy: the thread's own words are not stored, and the stored title passes the product's near-copy rule", !!redditTopics[0] && !stored.includes(SELF) && fn(intake, "rewordedNearCopyProblem")?.(redditTopics[0].topic_title, `First-time buyers: what should we ask about flood insurance before making an offer in Pace? ${SELF}`) === null, redditTopics[0]?.topic_title)
-    check("OC-25 · the topic path is never a person: ZERO Raw Lead / Lead / Contact writes, no author handle kept", !w.writes.some((x: Row) => ["raw_scraped_leads", "leads"].includes(String(x.table))) && !/"author|"username|u\//.test(stored))
+    check("OC-25 · the topic path is never a person: ZERO Raw Lead / Lead / Contact writes, no author handle kept", !w.writes.some((x: Row) => ["raw_scraped_leads", "leads"].includes(String(x.table)) && x.op !== "delete") && !/"author|"username|u\//.test(stored))
+    // Wave 159 round Y review (B3/B5): the rule is that the topic path CREATES no person. The Reddit cron now also runs the retention
+    // sweep, whose only write to raw_scraped_leads is a DELETE of an aged Reddit-sourced row (it removes a person, never makes one),
+    // so a delete is not a "write" for this rule; any insert/upsert/update still fails it.
     const srcRow = (w.tables.content_topic_sources as Row[]).find((s) => s.id === RS)
     check("G159-17 · the door's last-run stamp is pinned to the source's own tenant and counted (recorded once, no error)", !!srcRow?.last_run_at && !rres?.error, { last_run_at: srcRow?.last_run_at, error: rres?.error })
 

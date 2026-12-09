@@ -621,7 +621,9 @@ async function n22() {
       !r.threw && sentTo().sort().join() === [mail(C[0]), mail(C[1])].sort().join() && camp(mem, P.id)?.status === "sent"
         && !!send && send.actor_type === "system" && !send.actor_user_id && send.system_source === EXECUTOR && send.detail?.executor_role === "executor_only"
         && send.detail?.authorized_by?.basis === "standing_policy" && send.detail?.authorized_by?.policy_id === policyId && send.detail?.authorized_by?.policy_digest === digest
-        && send.detail?.authorized_by?.signed_by === U_BROKER && !!revisionOf && send.detail?.revision === revisionOf(P),
+        && send.detail?.authorized_by?.signed_by === U_BROKER && !!revisionOf && send.detail?.revision === revisionOf({ ...P, template_body: TEMPLATE_BODY }),
+      // Wave 159 round Y review (B2): a template campaign's revision now includes the template BODY, so the expected value is
+      // computed with the body the sender reads from email_templates (it was revisionOf(P), which had no body to count).
       { threw: r.threw, summary: r.r, sent: sentTo(), send: send && send.detail })
     check("G159-N22 NEGATIVE · outside the class nothing goes: free-written copy, an audience above the ceiling and an uncovered sender are each HELD with the reason, and none of their recipients is mailed",
       [FREE, BIG, AGENT].every((c) => camp(mem, c.id)?.status === "paused" && camp(mem, c.id)?.approval_status === "pending")

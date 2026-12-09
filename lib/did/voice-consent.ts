@@ -96,6 +96,15 @@ export function grantRowIsLive(r: Pick<TwinGrantLedgerRow, "revokedAt" | "consen
   return !r.revokedAt && !!r.consentedByUserId && !(r.expiresAt && Date.parse(r.expiresAt) <= now.getTime())
 }
 
+/** Wave 159 round Y review: a row whose twin_grant is PRESENT but cannot be read (corrupt, or a shape this code does not know)
+ *  is NOT a pre-ledger consent - twinGrantTermsOf's null used to make it one, and a pre-ledger consent is honoured everywhere
+ *  but a named website, so a grant that was meant to narrow widened. These terms name nothing: every channel is a gap. */
+const UNREADABLE_GRANT_TERMS: TwinGrantTerms = {
+  grantVersion: "unreadable", channels: [], domains: [], recipientClasses: [], scriptClasses: [],
+  identity: { method: "authenticated_session", userId: "" }, recordingMethod: "staff_recorded_evidence", recordedByUserId: "",
+  device: { ip: null, userAgent: null, noticeVersion: "" }, evidenceNote: null,
+}
+
 /**
  * THE ONE READ of the grant ledger's DG-02 columns (m1406 — an owner packet, NOT APPLIED). Postgres' "undefined column"
  * refusal (42703) is the packet not applied yet and is RELAYED as `ledger: "not_applied"` — every caller says so in words; any
@@ -132,7 +141,7 @@ export async function readTwinGrantTerms(
       id: String(r.id), brokerageId: r.brokerage_id ?? null, agentId: r.agent_id ?? null, voiceId: r.elevenlabs_voice_id ?? null,
       consentedByUserId: r.consented_by_user_id ?? null, voiceOwnerUserId: r.voice_owner_user_id ?? null,
       consentedAt: r.consented_at ?? null, revokedAt: r.revoked_at ?? null, allowedUses: grantedVoiceUses(r.allowed_uses),
-      expiresAt: r.expires_at ?? null, terms: twinGrantTermsOf(r.twin_grant), evidenceSha256: typeof r.evidence_sha256 === "string" ? r.evidence_sha256 : null,
+      expiresAt: r.expires_at ?? null, terms: r.twin_grant == null ? null : (twinGrantTermsOf(r.twin_grant) ?? UNREADABLE_GRANT_TERMS), evidenceSha256: typeof r.evidence_sha256 === "string" ? r.evidence_sha256 : null,
       likenessIds: Array.isArray(r.likeness_ids) ? r.likeness_ids.filter((x: unknown): x is string => typeof x === "string") : [],
     })),
   }
@@ -693,16 +702,66 @@ async function recordTwinGrant(svc: Svc, a: {
   const probe = await readTwinGrantTerms(svc, { ids: [...supersede] })
   if (probe.ledger === "unreadable") return { ok: false, error: "Your twin grant can't be recorded right now — please try again shortly." }
   if (probe.ledger === "not_applied") return { ok: false, code: "twin_grant_not_switched_on", error: "The twin grant record (which channels, websites, audiences and kinds of script your twin may use) isn't switched on yet — a platform update is pending. Nothing was recorded, and your existing consent is unchanged." }
-  const w = await withdrawRowsById(svc, { brokerageId: a.brokerageId, ids: [...supersede], revokedByUserId: a.consentedByUserId })
-  if (!w.ok) return { ok: false, error: w.error }
-  const written = await writeTwinGrantRow(svc, {
-    kind: "grant", brokerageId: a.brokerageId, agentId: a.agentId, voiceId: a.voiceId, grantorUserId: a.owner, recordedByUserId: a.consentedByUserId,
+  // Wave 159 round Y review (B8): the grant used to be written AFTER every standing row was withdrawn, so a refused insert left
+  // the person with NO grant (their earlier consent gone, the new one never written). The one-live index
+  // (agent_voice_consents_one_live, one live row per VOICE) forbids writing a second live row for the same voice first, and a
+  // withdrawal is final (m1407 — revoked_at never returns to NULL). So:
+  //   · a FACE-ONLY grant (no voice, nothing in the index) is written FIRST, and only then are the earlier rows retired;
+  //   · a grant that names a voice withdraws first (the index leaves no other order), but every row it is about to withdraw is
+  //     READ first, and when the new row is refused those rows are WRITTEN BACK as new rows (the person's earlier consent,
+  //     unchanged) — never left with nothing. A put-back that is refused is said in words, never as success.
+  const standingIds = [...supersede]
+  const grantRow = {
+    kind: "grant" as const, brokerageId: a.brokerageId, agentId: a.agentId, voiceId: a.voiceId, grantorUserId: a.owner, recordedByUserId: a.consentedByUserId,
     source: a.source, allowedUses: uses, expiresAt: a.expiresAt ?? null,
     terms: { channels: v.channels, domains: v.domains, recipientClasses: v.recipientClasses, scriptClasses: v.scriptClasses, device: a.twinGrant.device },
-    recordingMethod: a.twinGrant.recordingMethod ?? "grantor_in_app_click", likenessIds: v.likenessIds, providerCols,
-  })
-  if (!written.ok) return written
+    recordingMethod: a.twinGrant.recordingMethod ?? ("grantor_in_app_click" as const), likenessIds: v.likenessIds, providerCols,
+  }
+  if (!a.voiceId) {
+    const written = await writeTwinGrantRow(svc, grantRow)
+    if (!written.ok) return written
+    const retired = await withdrawRowsById(svc, { brokerageId: a.brokerageId, ids: standingIds.filter((id) => id !== written.rowId), revokedByUserId: a.consentedByUserId })
+    if (!retired.ok) return { ok: false, error: "Your new twin grant was recorded, but the earlier grant could not be retired right now, so both still stand. Confirm again to retire the earlier one." }
+    return { ok: true, alreadyLive: false, evidenceSha256: written.evidenceSha256 }
+  }
+  const snapshot = await snapshotRowsById(svc, { brokerageId: a.brokerageId, ids: standingIds })
+  if (!snapshot.ok) return { ok: false, error: "Your twin grant can't be recorded right now — please try again shortly. Nothing was changed." }
+  const w = await withdrawRowsById(svc, { brokerageId: a.brokerageId, ids: standingIds, revokedByUserId: a.consentedByUserId })
+  if (!w.ok) return { ok: false, error: w.error }
+  const written = await writeTwinGrantRow(svc, grantRow)
+  if (!written.ok) {
+    const back = await restoreWithdrawnRows(svc, snapshot.rows.filter((r) => w.ids.includes(String(r.id))))
+    return { ...written, error: back.ok
+      ? `${written.error} Your previous consent was kept as it was.`
+      : `${written.error} Your previous consent was withdrawn to make room and could not be put back (${back.error}) — confirm your twin's grant again in Twin Studio.` }
+  }
   return { ok: true, alreadyLive: false, evidenceSha256: written.evidenceSha256 }
+}
+
+/** Every column of a ledger row a put-back must carry (m1125 + m1261 + m1406) — named, never `*`. */
+const LEDGER_ROW_COLUMNS = [
+  "id", "brokerage_id", "agent_id", "elevenlabs_voice_id", "consent_version", "wording_status", "consented_by_user_id", "consented_at", "source",
+  "voice_owner_user_id", "allowed_uses", "expires_at", "provider", "provider_product", "challenge_kind", "challenge_version", "challenge_language",
+  "challenge_text_shown", "capture_method", "clone_account", "provider_verification_status", "provider_verification_id", "provider_verified_voice_id",
+  "provider_response", "provider_verified_at", "twin_grant", "evidence_sha256", "likeness_ids",
+].join(", ")
+
+/** Read these rows (in this tenant) in full BEFORE they are withdrawn, so a refused replacement can put them back. */
+async function snapshotRowsById(svc: Svc, a: { brokerageId: string; ids: string[] }): Promise<{ ok: true; rows: Array<Record<string, any>> } | { ok: false; error: string }> {
+  if (!a.ids.length) return { ok: true, rows: [] }
+  const { data, error } = await svc.from("agent_voice_consents").select(LEDGER_ROW_COLUMNS).in("id", a.ids).eq("brokerage_id", a.brokerageId)
+  if (error) return { ok: false, error: error.message }
+  return { ok: true, rows: (data ?? []) as unknown as Array<Record<string, any>> }
+}
+
+/** Write the earlier rows back as NEW rows (a withdrawal is final — m1407 — so the old row stays as history). Counted. */
+async function restoreWithdrawnRows(svc: Svc, rows: Array<Record<string, any>>): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!rows.length) return { ok: true }
+  const copies = rows.map(({ id: _id, ...rest }) => ({ ...rest }))
+  const { data, error } = await svc.from("agent_voice_consents").insert(copies).select("id")
+  if (error) return { ok: false, error: error.message }
+  if ((data ?? []).length !== copies.length) return { ok: false, error: `${(data ?? []).length} of ${copies.length} rows written` }
+  return { ok: true }
 }
 
 /**
