@@ -51,11 +51,11 @@
  *                          "Contacts, lenders and vendors see no financials" and
  *                          "Commission is off agent-facing display" — a fortiori
  *                          off a seller prospect's display.
- *                          WAVE 159 (159K3): still never selected here. The seller's OWN estimate (§5: "only their own") is
- *                          the APPROVED seller_net_sheet ARTIFACT the agent shared for the current kit version — a file the
- *                          person approved, opened through the one document door — linked only after decideSellerPlanPricing
- *                          admitted THIS viewer as the seller (their session or the agent's private share link). A printed
- *                          code, a forwarded e-mail or another tenant's token never reaches that read.
+ *                          WAVE 159 (round Y, Y1A — owner addendum §1E): never selected for a seller-side viewer. The 159K3
+ *                          link to the seller's approved seller_net_sheet file is GONE from this page (the QR-accessible
+ *                          digital kit carries no seller figure — the seller's own session included). This route still never
+ *                          selects it: lib/documents/presentation-deck.ts readStaffMeetingAppendix gates (the artifact door's
+ *                          approval gate) AND reads it for staff of the listing only, rendered as the staff appendix.
  *   · cma_low_value / cma_mid_value / cma_high_value / cma_confidence — the
  *     VALUATION OF THE SELLER'S OWN HOME. lib/cma/customer-facing-guard.ts is
  *     already the standing law here ("a SUGGESTED LIST PRICE ... is NEVER shown
@@ -116,7 +116,18 @@ import { verifySellerPlanShare, decideSellerPlanPricing } from "@/lib/listing-pr
 import { createClient } from "@/lib/supabase/server"
 import { resolvePortalExperience } from "@/lib/portal/persona-config"
 import { PortalPersonaGuide } from "@/app/components/portal/milestone-education-panel"
-import { documentOpenHref } from "@/lib/storage/signed-doc-url"
+// WAVE 159 (round Y, lane Y1A — owner addendum 2026-12-09 §1E): THIS PAGE IS THE QR-ACCESSIBLE DIGITAL KIT. "The seller net sheet
+// with specific projected dollar proceeds belongs only in the agent's private, actual meeting presentation, on access-controlled
+// agent/broker/compliance surfaces. It is NOT placed in the … QR-accessible digital kit." So EVERY viewer who is not staff of this
+// listing — an anonymous scan, a share link, and the seller's own signed-in session (with or without an approved private share) —
+// gets the seller-safe CONCEPT (the one deck's SELLER_CMA_EXPLANATION / sellerNetSheetConcept / the one engine's cost categories)
+// and no seller figure, decided HERE on the server. Staff of the listing (the gate the artifact door already uses for approval,
+// authorizeArtifactActor) see the private appendix — gated AND read by readStaffMeetingAppendix in the deck module, so this route
+// itself still names no financial column.
+// TOMBSTONE (CLAUDE.md §1 case 3): the 159K3 "Your private estimate" link to the approved seller_net_sheet file was removed from
+// this page. The seller's figures now live in the agent's meeting copy of the deck (lib/documents/presentation-deck.ts
+// deckForAudience, audience agent_meeting) and in the staff-only appendix (readStaffMeetingAppendix → StaffAppendix below).
+import { SELLER_CMA_EXPLANATION, sellerNetSheetConcept, sellerCostCategoriesFor, readStaffMeetingAppendix, type StaffMeetingAppendix } from "@/lib/documents/presentation-deck"
 
 export const dynamic = "force-dynamic"
 
@@ -139,27 +150,37 @@ interface PageProps {
   searchParams?: Promise<{ v?: string | string[]; s?: string | string[] }>
 }
 
-type SharedEstimate = { href: string; version: number | null; approvedAt: string | null }
-
-/** The seller's OWN estimate — the approved file the agent shared, linked only after decideSellerPlanPricing said yes for THIS viewer. */
-function PrivateEstimate({ estimate }: { estimate: SharedEstimate }) {
+/** The seller-safe chapters: how the price is worked out and how a net sheet works — the concept, never a figure. */
+function SellerSafeNumbers({ paragraphs, categories }: { paragraphs: string[]; categories: string[] }) {
   return (
-    <section aria-labelledby="private-estimate" className="mt-8 rounded-xl border border-emerald-200 bg-white p-5 shadow-sm dark:border-emerald-900 dark:bg-slate-900">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 id="private-estimate" className="text-lg font-semibold text-slate-900 dark:text-slate-100">Your private estimate</h2>
-        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900 dark:bg-amber-900/40 dark:text-amber-200">Estimate</span>
-      </div>
-      <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-        Your agent prepared and approved this estimate of what you could keep at a few prices, and shared it with you. It is an
-        estimate, not final numbers — your closing statement is the final word.
-      </p>
-      <a href={estimate.href} className="mt-4 inline-flex min-h-11 items-center rounded-lg bg-emerald-700 px-4 text-sm font-medium text-white hover:bg-emerald-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2">
-        Open your estimate (PDF)
-      </a>
-      <p className="mt-2 text-sm text-slate-700 dark:text-slate-300">
-        You will be asked to sign in to open it: it is your own financial document, so a forwarded link does not open it for anyone else.
-      </p>
-      {estimate.version != null && <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">Version {estimate.version}{estimate.approvedAt ? ` · approved ${estimate.approvedAt.slice(0, 10)}` : ""}</p>}
+    <section aria-labelledby="how-numbers-work" className="mt-8 rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+      <h2 id="how-numbers-work" className="text-lg font-semibold text-slate-900 dark:text-slate-100">How your numbers are worked out</h2>
+      {SELLER_CMA_EXPLANATION.map((p) => <p key={p} className="mt-2 text-sm text-slate-700 dark:text-slate-300">{p}</p>)}
+      <h3 className="mt-4 text-base font-semibold text-slate-900 dark:text-slate-100">Your net sheet — how it works</h3>
+      {paragraphs.map((p) => <p key={p} className="mt-2 text-sm text-slate-700 dark:text-slate-300">{p}</p>)}
+      {categories.length > 0 && (
+        <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-slate-700 dark:text-slate-300">
+          {categories.map((c) => <li key={c}>{c}</li>)}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+const money = (n: number | null) => (n == null ? "not provided" : `$${Math.round(n).toLocaleString("en-US")}`)
+
+/** STAFF ONLY (the listing's agent, or a seat the artifact door's approval rule admits): the private meeting appendix. */
+function StaffAppendix({ appendix }: { appendix: StaffMeetingAppendix }) {
+  return (
+    <section aria-labelledby="staff-appendix" className="mt-8 rounded-xl border border-amber-300 bg-white p-5 shadow-sm dark:border-amber-800 dark:bg-slate-900">
+      <h2 id="staff-appendix" className="text-lg font-semibold text-slate-900 dark:text-slate-100">Private meeting appendix — staff of this listing only</h2>
+      <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Never shown to the seller&apos;s plan, a scanned code or a share link. Estimates, not a closing statement; the payoff needs the lender&apos;s written statement.</p>
+      <p className="mt-3 text-sm text-slate-800 dark:text-slate-200">Value range: {money(appendix.low)} – {money(appendix.mid)} – {money(appendix.high)}</p>
+      <ul className="mt-2 space-y-1 text-sm text-slate-800 dark:text-slate-200">
+        {appendix.rows.map((r) => (
+          <li key={r.label}>{r.label}: list {money(r.listPrice)} · closing costs {money(r.closingCosts)} · commission {r.commission == null ? r.commissionBasis ?? "not on file" : money(r.commission)} · estimated proceeds {money(r.proceeds)}</li>
+        ))}
+      </ul>
     </section>
   )
 }
@@ -227,13 +248,16 @@ export default async function ListingPlanPage({ params, searchParams }: PageProp
     seller = ctErr ? null : ((ct as SellerRow | null) ?? null)
   }
   let sessionIsSeller = false
+  let sessionUserId: string | null = null
   try {
     const session = await createClient()
     const { data: auth } = await session.auth.getUser()
     const email = auth?.user?.email?.trim().toLowerCase() ?? ""
+    sessionUserId = typeof auth?.user?.id === "string" ? auth.user.id : null
     sessionIsSeller = !!email && !!seller?.email && seller.email.trim().toLowerCase() === email
   } catch {
     sessionIsSeller = false
+    sessionUserId = null
   }
   const viewing = decideSellerPlanPricing({
     access,
@@ -244,21 +268,18 @@ export default async function ListingPlanPage({ params, searchParams }: PageProp
   })
   const isSeller = viewing.viewer === "seller_session" || viewing.viewer === "seller_share_link"
 
-  // The approved estimate the agent SHARED for this version — the same record readSellerPacketAccess counted (159D), re-read here only
-  // for the seller: approved on its current bytes, not superseded, delivered to this seller's portal for the current kit version.
-  let estimate: SharedEstimate | null = null
-  if (viewing.showPricing && pres.contact_id && access.currentVersion) {
-    const { data: docs, error: dErr } = await supabase.from("generated_documents").select("id, blob_url, metadata").eq("brokerage_id", pres.brokerage_id).eq("document_type", "seller_net_sheet").limit(50)
-    if (dErr) console.error("[listing-plan] estimate read refused", dErr.message)
-    for (const d of (dErr ? [] : (docs ?? [])) as Array<{ id: string; blob_url?: string | null; metadata?: Record<string, any> | null }>) {
-      const rec = d.metadata?.artifact
-      if (!rec || String(rec.detail?.presentation_id ?? "") !== id || rec.superseded_by) continue
-      if (!rec.approval || rec.approval.sha256 !== rec.sha256 || rec.approval.version !== rec.version) continue
-      const shared = (rec.deliveries ?? []).some((x: Record<string, any>) => x.channel === "portal" && x.recipient === `contact:${pres.contact_id}` && x.receipt === access.currentVersion && x.sha256 === rec.sha256)
-      const href = shared ? documentOpenHref(rec.storage?.ref ?? d.blob_url ?? null) : null
-      if (href) { estimate = { href, version: typeof rec.version === "number" ? rec.version : null, approvedAt: typeof rec.approval.at === "string" ? rec.approval.at : null }; break }
-    }
-  }
+  // §1E: no seller figure for anyone but STAFF OF THIS LISTING — the seller's session and an approved private share included
+  // (decideSellerPlanPricing still says WHO is looking: the seller sees their appointment and their guide, never a figure). Staff =
+  // a user of THIS tenant whom the artifact door's approval gate admits over the listing's agent (the agent, or a broker / admin /
+  // compliance seat the marketing approval rule admits). The gate and the read are one function: for anyone else it answers null and
+  // nothing is selected, so a column never fetched cannot leak through a stray render. A refused read answers null too.
+  const appendix = await readStaffMeetingAppendix(supabase as never, {
+    brokerageId: String(pres.brokerage_id), presentationId: id, principalUserId: (pres.agent_user_id as string | null) ?? null,
+    contactId: (pres.contact_id as string | null) ?? null, viewerUserId: sessionUserId,
+  })
+  const costs = await sellerCostCategoriesFor(pres.state as string | null, pres.delivery_approved_at as string | null)
+  const conceptSlide = sellerNetSheetConcept(costs.stateName, costs.labels)
+  const concept = conceptSlide.layout === "content" ? { paragraphs: conceptSlide.paragraphs ?? [], categories: conceptSlide.bullets ?? [] } : { paragraphs: [], categories: [] }
   const guide = resolvePortalExperience({ contactType: seller?.contact_type ?? "seller", persona: isSeller ? seller?.contact_persona ?? null : null, view: "seller" })
 
   const { data: sectionRows, error: sectionsError } = await supabase
@@ -429,14 +450,16 @@ export default async function ListingPlanPage({ params, searchParams }: PageProp
 
         <ListingPlanSegments segments={segments} />
 
-        {estimate && <PrivateEstimate estimate={estimate} />}
+        <SellerSafeNumbers paragraphs={concept.paragraphs} categories={concept.categories} />
+
+        {appendix && <StaffAppendix appendix={appendix} />}
 
         <div className="mt-8">
           <PortalPersonaGuide experience={guide} idSuffix="plan" />
         </div>
 
         <footer className="mt-10 text-center text-xs text-slate-500 dark:text-slate-500">
-          {!estimate && (
+          {!appendix && (
             <p>
               Your home&apos;s specific numbers are walked through in person at our meeting.
             </p>

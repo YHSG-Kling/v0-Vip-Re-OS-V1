@@ -279,7 +279,9 @@ async function sectionKit() {
   check("THIN · the booklet's record carries the verdict: threshold NOT met, with what is missing in plain words, decided by listing_concierge", !!pz && pz.met === false && pz.missing.length > 0 && pz.arbiter === "listing_concierge", pz)
   const tp = await piecePages(m, "leave_behind_booklet")
   const tt = flat(tp.join("\n"))
-  check("THIN · the booklet says honestly what is still to come — and prints NONE of the W157 generic chapters", /Still to come/.test(tt) && /Nothing has been filled in to make up for it/.test(tt) && W157_BOOKLET.every((s) => !tt.includes(s.slice(0, 40))), tt.slice(0, 600))
+  // WAVE 159 (Y1A, owner addendum 2026-12-09 §1C "intake is a bonus"): the thin booklet is no longer SHORTENED ("Still to come — this
+  // booklet is shorter than it will be"); what is missing is a MARKED discussion item and nothing is filled in to make up for it.
+  check("THIN · the booklet says honestly what is still to discuss (marked, nothing filled in) — and prints NONE of the W157 generic chapters", /Questions for our meeting/.test(tt) && /To discuss at our meeting:/.test(tt) && /nothing has been filled in to make up for them/.test(tt) && !/shorter than it will be/.test(tt) && W157_BOOKLET.every((s) => !tt.includes(s.slice(0, 40))), tt.slice(0, 600))
   const tasks = (m.tables.tasks ?? []).filter((t) => t.source === KIT_TASK_SOURCE)
   check("THIN · ONE evidence-request task for the agent names the missing inputs (the seller's goal, timing, updates)", tasks.length === 1 && tasks[0].assigned_to_agent_id === AG_A1 && tasks[0].brokerage_id === B1 && /goal or biggest worry/.test(tasks[0].description) && /updates the seller has made/.test(tasks[0].description) && tasks[0].status === "pending", tasks)
   check("THIN · the record names the task it opened", pz?.evidence_task?.action === "created" && pz.evidence_task.taskId === tasks[0]?.id, pz?.evidence_task)
@@ -389,7 +391,8 @@ async function sectionPrint() {
   const internal = ["(cached)", "as recorded", "needs_agent_input", "needs agent input", "Closed comparables printed", "adds no figure", "Model confidence", "lib/"].filter((w) => all.includes(w))
   check("WORDS · none of '(cached)', 'as recorded', 'needs agent input', 'Closed comparables printed', 'adds no figure', 'Model confidence' or a code path is printed", internal.length === 0, internal)
   check("WORDS control · the same finder sees '(cached)' in the stored source note it was given, and the scan holds all five documents (deck, CMA, net sheet, booklet, intake)", "County public record (cached)".includes("(cached)") && ["presentation_deck", "cma_report", "net_sheet", "leave_behind_booklet", "listing_intake"].every((p) => !!docOf(m, p)) && /Seller questionnaire/.test(all) && /County public record/.test(all))
-  check("QR · the booklet's code caption says what happens on scan and which meeting it is registered to", /Scan to open Dana Reyes's page — this code is registered to your meeting on March 15, 2027/.test(all))
+  // WAVE 159 (Y1A, owner §1A): the booklet's code opens the seller's access-controlled digital plan (the box pieces' one address).
+  check("QR · the booklet's code caption says what happens on scan and which meeting it is registered to", /Scan to open your home's plan online — this code is registered to your meeting on March 15, 2027/.test(all))
 }
 
 // ═══ fair-housing negative ═════════════════════════════════════════════════════════════════════════════════════════════
@@ -478,6 +481,9 @@ function shipWorld(): MemClient {
     brokerages: [{ id: B1, name: "Harbor Realty" }, { id: B2, name: "Other Realty" }],
     users: [{ id: U_A1, brokerage_id: B1, user_type: "agent" }, { id: U_B2, brokerage_id: B2, user_type: "agent" }],
     agent_action_ledger: [], business_expenses: [], notifications: [], tenant_policy_versions: [],
+    // WAVE 159 (Y1A, G159-N01): the box ships only for a SELLER listing appointment on file (box-kit-order boxKitSubjectOf) — the
+    // world now holds the appointment the box is for, in each tenant.
+    calendar_events: [{ id: EV1, brokerage_id: B1, event_type: "listing_appointment" }, { id: EV1, brokerage_id: B2, event_type: "listing_appointment" }],
   }, { uuidIds: true, unique: { agent_action_ledger: [["idempotency_key"]] } })
   G.__H.mem = m
   return m

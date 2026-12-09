@@ -30,6 +30,7 @@
 import {
   boxKitDeliveryClaim,
   decideBoxKit,
+  isBuyerConsultationType,
   planPrelistingBoxKit,
   DORMANT_BOX_KIT_PROVIDER,
   type BoxKitPlan,
@@ -76,6 +77,28 @@ const toNum = (v: unknown): number | null => (typeof v === "number" && Number.is
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v : null)
 
 /**
+ * PURE-READ (tenant-pinned): is this box kit's appointment a SELLER listing appointment? Refused — with a plain reason — when the
+ * calendar booking is any other kind (a buyer consultation above all), when the presentation booked for it is a buyer consultation
+ * (presell-policy isBuyerConsultationType, the one buyer test), or when either read fails. @proofSeam
+ */
+export async function boxKitSubjectOf(svc: Svc, a: { brokerageId: string; appointmentId: string | null; appointmentType?: string | null }): Promise<{ seller: true } | { seller: false; code: string; reason: string }> {
+  const buyer = { seller: false as const, code: "buyer_consultation_no_box_kit", reason: "No box kit for a buyer consultation — the buyer keeps the consultation presentation and its digital materials; nothing was ordered." }
+  if (isBuyerConsultationType(a.appointmentType)) return buyer
+  if (!a.appointmentId) return { seller: false, code: "box_kit_appointment_unknown", reason: "The box kit names no appointment, so it cannot be confirmed as a seller's listing appointment; nothing was ordered." }
+  const db = svc as unknown as { from: (t: string) => any }
+  const ev = await db.from("calendar_events").select("id, event_type").eq("id", a.appointmentId).eq("brokerage_id", a.brokerageId).maybeSingle()
+  if (ev.error) return { seller: false, code: "box_kit_appointment_unreadable", reason: `The appointment could not be read (${ev.error.message}); nothing was ordered.` }
+  const et = String((ev.data as { event_type?: unknown } | null)?.event_type ?? "").trim().toLowerCase()
+  if (isBuyerConsultationType(et)) return buyer
+  if (ev.data && et !== "listing_appointment") return { seller: false, code: "box_kit_not_listing_appointment", reason: "This appointment is not a listing appointment, so no seller box kit is sent; nothing was ordered." }
+  const pr = await db.from("listing_presentations").select("id, presentation_type").eq("appointment_id", a.appointmentId).eq("brokerage_id", a.brokerageId).limit(5)
+  if (pr.error) return { seller: false, code: "box_kit_appointment_unreadable", reason: `The presentation for this appointment could not be read (${pr.error.message}); nothing was ordered.` }
+  if (((pr.data ?? []) as Array<{ presentation_type?: unknown }>).some((r) => isBuyerConsultationType(r.presentation_type))) return buyer
+  if (!ev.data && !(pr.data ?? []).length) return { seller: false, code: "box_kit_appointment_unknown", reason: "No listing appointment or listing presentation is on file for this box kit, so nothing was ordered." }
+  return { seller: true }
+}
+
+/**
  * Decide, order at most once, store what the provider returned, derive the claim from the stored row, and book one expense
  * line. When the decision is "digital", or no provider can ship, this is exactly planPrelistingBoxKit: nothing is recorded and
  * no provider is called.
@@ -83,6 +106,8 @@ const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? 
 export async function shipPrelistingBoxKit(svc: Svc, a: {
   brokerageId: string; contactId: string; appointmentId: string | null; policy: PresellPolicy; verifiedAddress: boolean
   appointmentAt: string; now: Date; costUsd?: number | null; provider?: BoxKitProvider
+  /** WAVE 159 (Y1A): the appointment's kind as the caller read it (a presentation_type / event_type); a buyer kind is refused. */
+  appointmentType?: string | null
   /** WAVE 159 (159D, acceptance 42): the printed QR's destination — the seller's digital packet (presell-policy sellerDigitalPacketUrl).
    *  Named with null = the packet page is not known, so no box is ordered (a QR that points nowhere is not printed). */
   qrDestination?: string | null
@@ -98,6 +123,14 @@ export async function shipPrelistingBoxKit(svc: Svc, a: {
   if (d.mode !== "ship" || !provider.ship) {
     const p = await planPrelistingBoxKit(a) // pure on this branch: no provider.ship is reached
     return { ...p, record: null, sellerClaim: null }
+  }
+  // WAVE 159 (Y1A, owner addendum 2026-12-09 §1A — G159-N01): a box kit is a SELLER pre-listing piece. A buyer appointment never
+  // reaches the provider: no order, no charge, no expense line. The buyer keeps the consultation presentation and its digital
+  // materials (lib/buyer-consultation). A read that fails refuses too — "nobody checked" never ships a box.
+  const subject = await boxKitSubjectOf(svc, a)
+  if (!subject.seller) {
+    const p = await planPrelistingBoxKit({ ...a, policy: { ...a.policy, boxKit: { ...(a.policy.boxKit ?? {}), enabled: false } } as PresellPolicy })
+    return { ...p, mode: "digital", reasons: [subject.code], agentNotice: subject.reason, record: null, sellerClaim: null }
   }
 
   const key = BOX_KIT_IDEMPOTENCY_KEY(a.brokerageId, a.appointmentId, a.contactId)

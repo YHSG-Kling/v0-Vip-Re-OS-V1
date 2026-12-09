@@ -292,6 +292,165 @@ export function presentationFromListingPresentation(
   }
 }
 
+// ─── The full deck, per audience (wave 159, lane Y1A — owner addendum 2026-12-09 §1B, §1E) ─────────────────────────────────────
+
+const SECTION_OF_LAYOUT: Partial<Record<DeckSlide["layout"], DeckSectionKey>> = {
+  title: "property_story", "value-range": "cma_explanation", comps: "comparable_sales", marketing: "marketing_plan", timeline: "selling_process", "net-sheet": "net_sheet", "next-steps": "next_steps", agent: "agent_team",
+}
+// Read at call time (FULL_DECK_SECTIONS is declared with the accessor further down this module).
+const SECTION_RANK = { get: (k: DeckSectionKey): number => FULL_DECK_SECTIONS.findIndex((s) => s.key === k) }
+const DISCUSS = "To discuss at our meeting:"
+/** The CMA chapter as the seller copy says it — the method, never the figures (they are walked through in person). */
+export const SELLER_CMA_EXPLANATION = [
+  "A comparative market analysis prices a home from the homes like it that have actually sold nearby, not from an asking price or an online estimate.",
+  "Each sale is adjusted for the ways it differs from your home — size, age, condition, updates and lot — and read against how quickly homes are selling around you now.",
+  "Your agent walks you through the recommended range and every sale behind it in person. This copy carries no price figures.",
+]
+/** What every selling process passes through — printed only when the stored deck carries no timeline of its own. */
+const DEFAULT_SELLING_PROCESS = [
+  "Agree on a price strategy and sign the listing agreement.", "Prepare the home: repairs, staging and professional photography.", "Launch: the listing enters the MLS and the marketing plan goes live.",
+  "Showings and feedback, reviewed with you each week.", "Offers: compare terms with your agent, negotiate and accept.", "Under contract: inspection, appraisal and the buyer's financing.", "Closing: final walkthrough, signing and handing over the keys.",
+]
+/** PURE: the seller copy's net-sheet chapter — the concept, the common cost categories, and why the real figures wait. @proofSeam */
+export function sellerNetSheetConcept(stateName: string | null, categories: string[]): DeckSlide {
+  return {
+    layout: "content", title: "Your net sheet — how it works",
+    paragraphs: [
+      "A net sheet estimates what you keep from the sale: the sale price, less the costs of selling and whatever is still owed on the home.",
+      "Real figures need two documents: a signed purchase contract (the price, the dates and any credits) and your lender's written payoff statement. The balance on a recorded mortgage is not the payoff — interest, fees and dates change it.",
+      "Your agent prepares your own net sheet with you, privately. No seller figure is printed in this copy.",
+    ],
+    bullets: categories.length ? categories.map((c) => `${c}${stateName ? ` — common in ${stateName}` : ""}`) : ["Closing-cost categories depend on your state and county; your agent lists them with you."],
+  }
+}
+
+function slideNarration(s: DeckSlide, audience: DeckAudience, brand: ClientPdfBrand): string {
+  switch (s.layout) {
+    case "title": return [s.title, s.subtitle, s.address, s.description].filter(Boolean).join(". ")
+    case "content": return [s.title, ...(s.paragraphs ?? []), ...(s.bullets ?? [])].filter(Boolean).join(" ")
+    case "marketing": return [s.title, ...s.groups.flatMap((g) => [`${g.heading}:`, ...g.items])].join(" ")
+    case "timeline": return [s.title, ...s.steps.map((p) => [p.when, p.label].filter(Boolean).join(" — "))].join(" ")
+    case "comps": return `${s.title}: ${s.comps.length} recorded sale${s.comps.length === 1 ? "" : "s"} near you — ${s.comps.map((c) => c.address).join("; ")}. Each carries its source.`
+    case "next-steps": return [s.title, ...s.items, s.note].filter(Boolean).join(" ")
+    case "agent": return [`${brand.agentName ?? "Your agent"}${brand.brokerageName ? ` with ${brand.brokerageName}` : ""}.`, brand.licenseLine, brand.agentPhone, brand.agentEmail].filter(Boolean).join(" ")
+    // Figures are never narrated, in either copy (the seller copy carries none; the agent copy's are for the meeting only).
+    case "value-range": case "net-sheet": return audience === "agent_meeting" ? `${s.title}: private to the meeting — reviewed in person, not narrated.` : ""
+  }
+}
+
+/**
+ * PURE: the stored deck's slides → the FULL deck for one audience, and its sections. Every FULL_DECK_SECTIONS chapter is present:
+ * a chapter the stored deck lacks is added (with its facts if handed in, else marked as a discussion item — never invented).
+ * `seller_distribution` replaces the value-range and net-sheet slides with their price-free explanations and prints no subject
+ * value beside the comparable sales. @proofSeam
+ */
+export function deckForAudience(
+  input: DeckSlide[], audience: DeckAudience,
+  ctx: { brand: ClientPdfBrand; localMarket?: string[] | null; closingCostCategories?: string[] | null; stateName?: string | null },
+): { slides: DeckSlide[]; sections: DeckSection[] } {
+  const keyed: Array<{ key: DeckSectionKey; slide: DeckSlide }> = []
+  for (const s of input) {
+    const key = SECTION_OF_LAYOUT[s.layout] ?? keyed[keyed.length - 1]?.key ?? "property_story"
+    let slide: DeckSlide = s
+    if (audience === "seller_distribution") {
+      if (s.layout === "value-range") slide = { layout: "content", title: s.title || "How the price is worked out", paragraphs: SELLER_CMA_EXPLANATION }
+      else if (s.layout === "net-sheet") slide = sellerNetSheetConcept(ctx.stateName ?? null, ctx.closingCostCategories ?? [])
+      else if (s.layout === "comps") slide = { ...s, subjectValue: null }
+    }
+    keyed.push({ key, slide })
+  }
+  const market = (ctx.localMarket ?? []).map((l) => l.trim()).filter(Boolean)
+  const filler: Record<DeckSectionKey, () => DeckSlide> = {
+    property_story: () => ({ layout: "content", title: "Your home's story", bullets: [DISCUSS, "What you love about the home, what you have improved and when, and what a buyer should know."] }),
+    cma_explanation: () => (audience === "seller_distribution" ? { layout: "content", title: "How the price is worked out", paragraphs: SELLER_CMA_EXPLANATION } : { layout: "content", title: "How the price is worked out", bullets: [DISCUSS, "No value range is recorded for this presentation yet — the CMA is completed before it is priced."] }),
+    local_market: () => (market.length ? { layout: "content", title: "Your local market", bullets: market } : { layout: "content", title: "Your local market", bullets: [DISCUSS, "Recent sales near you and how quickly homes are selling — no verified market report is on file yet, so none is printed."] }),
+    comparable_sales: () => ({ layout: "content", title: "Comparable sales", bullets: [DISCUSS, "The recent sales your price is built from. None with a recorded source is on file yet, so none is printed rather than invented."] }),
+    marketing_plan: () => ({ layout: "content", title: "The marketing plan", bullets: [DISCUSS, "How your home is launched and shown. No marketing plan is recorded for this presentation yet."] }),
+    selling_process: () => ({ layout: "content", title: "How the sale works", bullets: DEFAULT_SELLING_PROCESS }),
+    net_sheet: () => (audience === "seller_distribution" ? sellerNetSheetConcept(ctx.stateName ?? null, ctx.closingCostCategories ?? []) : { layout: "content", title: "Your net sheet", bullets: [DISCUSS, "No net sheet is recorded for this presentation yet; it is prepared with the seller from a contract price and the lender's written payoff."] }),
+    agent_team: () => ({ layout: "agent", title: "Your agent" }),
+    next_steps: () => ({ layout: "next-steps", title: "Next steps", items: ["Review this plan together at the listing appointment.", "Ask any question before anything is signed."], note: null }),
+  }
+  for (const f of FULL_DECK_SECTIONS) {
+    if (keyed.some((k) => k.key === f.key)) continue
+    const rank = SECTION_RANK.get(f.key)!
+    let at = keyed.length
+    // after the last slide of an EARLIER chapter (so the chapters keep their order); before the closing agent page
+    const lastEarlier = keyed.map((k, i) => ({ r: SECTION_RANK.get(k.key)!, i })).filter((x) => x.r < rank).pop()
+    if (lastEarlier) at = lastEarlier.i + 1
+    else at = keyed.findIndex((k) => SECTION_RANK.get(k.key)! > rank)
+    if (at < 0) at = keyed.length
+    if (f.key !== "agent_team" && at === keyed.length && keyed[keyed.length - 1]?.slide.layout === "agent") at = keyed.length - 1
+    keyed.splice(at, 0, { key: f.key, slide: filler[f.key]() })
+  }
+  if (audience === "seller_distribution" && keyed.some((k) => k.slide.layout === "value-range" || k.slide.layout === "net-sheet")) throw new ArtifactRenderRefused("The seller copy still carried a figure slide — nothing was printed.")
+  const sections: DeckSection[] = []
+  for (const f of FULL_DECK_SECTIONS) {
+    const mine = keyed.filter((k) => k.key === f.key)
+    const first = keyed.findIndex((k) => k.key === f.key)
+    sections.push({ key: f.key, title: mine.find((m) => m.slide.layout !== "title")?.slide.title ?? f.title, order: first + 1, narrationSource: mine.map((m) => slideNarration(m.slide, audience, ctx.brand)).filter(Boolean).join(" ") || f.title })
+  }
+  return { slides: keyed.map((k) => k.slide), sections: sections.sort((a, b) => a.order - b.order) }
+}
+
+const CLAIM_VERB = /\b(new|newer|newly|updated|renovated|remodel(?:ed|led)?|replaced|upgraded|brand[- ]new|redone|refinished)\b/i
+const CLAIM_OBJECT = /\b(roof|kitchen|bath(?:room)?s?|hvac|furnace|air condition\w*|windows?|floor(?:s|ing)?|water heater|deck|patio|siding|plumbing|electrical|appliances?|cabinets?|counter(?:s|tops?)?|paint|pool|garage|fence|driveway)\b/gi
+/**
+ * PURE (owner §1C: "upgrade/feature claims need a seller answer or a record; unsupported ones are rejected"): a stored description's
+ * sentences that claim work on the home are kept only when every thing they claim appears in an update fact on file (a seller answer
+ * or a record). The rest are returned as rejected — never printed. @proofSeam
+ */
+export function screenHomeClaims(text: string | null | undefined, supported: string[]): { text: string | null; rejected: string[] } {
+  if (!text || !text.trim()) return { text: text ?? null, rejected: [] }
+  const on = supported.join(" ").toLowerCase()
+  const kept: string[] = [], rejected: string[] = []
+  for (const sentence of text.split(/(?<=[.!?])\s+/)) {
+    const objects = CLAIM_VERB.test(sentence) ? [...sentence.matchAll(CLAIM_OBJECT)].map((m) => m[1].toLowerCase().replace(/s$/, "")) : []
+    if (objects.length && !objects.every((o) => on.includes(o.replace(/(room|ing|tops?)$/, "")))) rejected.push(sentence.trim())
+    else kept.push(sentence)
+  }
+  return { text: kept.join(" ").trim() || null, rejected }
+}
+
+/** The ONE estimate engine's seller-side cost CATEGORIES for the presentation's state — labels only, never an amount. */
+async function sellerCostCategories(row: ListingPresentationRow): Promise<{ stateName: string | null; labels: string[] }> {
+  return sellerCostCategoriesFor(row.state, String(row.built_at ?? row.created_at ?? ""))
+}
+/** The same categories for any seller-facing surface (the digital plan page renders them — owner §1E): state + a dated instant. */
+export async function sellerCostCategoriesFor(state: string | null | undefined, asOfInstant: string | null | undefined): Promise<{ stateName: string | null; labels: string[] }> {
+  const asOf = String(asOfInstant ?? "").slice(0, 10)
+  if (!state || !/^\d{4}-\d{2}-\d{2}$/.test(asOf)) return { stateName: null, labels: [] }
+  const { estimateClosingCosts } = await import("@/lib/offers/net-sheet-calc")
+  const est = estimateClosingCosts({ price: 100_000, state, asOf })
+  const labels = [...new Set(est.lines.filter((l) => l.sides.includes("seller")).map((l) => l.label.replace(/\s*\([^)]*\d[^)]*\)/g, "").trim()).filter((l) => l && !/\$|\d{3}/.test(l)))]
+  return { stateName: est.jurisdiction.stateName ?? null, labels }
+}
+
+export type StaffMeetingAppendixRow = { label: string; listPrice: number | null; closingCosts: number | null; commission: number | null; commissionBasis: string | null; proceeds: number | null }
+export type StaffMeetingAppendix = { low: number | null; mid: number | null; high: number | null; rows: StaffMeetingAppendixRow[] }
+/**
+ * STAFF ONLY (owner addendum §1E: the seller's figures belong "only in the agent's private, actual meeting presentation, on
+ * access-controlled agent/broker/compliance surfaces"). The listing's value range and net-sheet rows — the agent_meeting copy's
+ * figures — returned ONLY when the signed-in person is STAFF OF THIS LISTING: a user of the listing's tenant whom the artifact
+ * door's approval gate (authorizeArtifactActor, purpose "approve") admits over the listing's agent. The gate and the read are one
+ * function, so no caller can select the figures without passing it. Tenant-pinned. Every refused read and every refusal answers
+ * null — fewer things shown, never more. A seller-facing surface (the plan page) calls this and renders nothing when it is null.
+ */
+export async function readStaffMeetingAppendix(svc: Db, a: { brokerageId: string; presentationId: string; principalUserId: string | null; contactId: string | null; viewerUserId: string | null }): Promise<StaffMeetingAppendix | null> {
+  if (!a.viewerUserId || !a.principalUserId || !a.brokerageId || !a.presentationId) return null
+  const { data: me, error: meErr } = await svc.from("users").select("id, user_type").eq("id", a.viewerUserId).eq("brokerage_id", a.brokerageId).maybeSingle()
+  if (meErr || !me) return null
+  const who = await authorizeArtifactActor(svc as never, { brokerageId: a.brokerageId, actorUserId: a.viewerUserId, actorUserType: (me as { user_type?: string | null }).user_type ?? null, principalUserId: a.principalUserId, contactId: a.contactId, purpose: "approve", kind: "presentation" })
+  if (!who.ok) return null
+  const { data: f, error } = await svc.from("listing_presentations").select("cma_low_value, cma_mid_value, cma_high_value, net_sheet").eq("id", a.presentationId).eq("brokerage_id", a.brokerageId).maybeSingle()
+  if (error || !f) return null
+  const rows = Array.isArray(f.net_sheet) ? (f.net_sheet as Array<Record<string, unknown>>) : []
+  return {
+    low: num(f.cma_low_value), mid: num(f.cma_mid_value), high: num(f.cma_high_value),
+    rows: rows.map((r) => ({ label: LABEL[String(r.pricePoint)] ?? String(r.pricePoint ?? "Scenario"), listPrice: num(r.listPrice), closingCosts: num(r.estimatedClosingCosts), commission: commissionOf(r), commissionBasis: commissionBasisOf(r), proceeds: num(r.estimatedSellerProceeds) })),
+  }
+}
+
 export interface DeckDeps {
   client?: Db
   now?: Date
@@ -335,7 +494,15 @@ export async function produceListingPresentationDeck(
     asManager?: "listing_concierge" | null
     /** WAVE 158 (158H-3): what the meeting kit adds from its ONE fact snapshot — "What you told us" printed right after the cover
      *  (the kit's toldUsSlide, the seller's own words, attributed, screened words withheld) and the recorded days on market. */
-    kit?: { afterCover?: DeckSlide[] | null; recordedDaysOnMarket?: { days: number; source: string } | null } | null },
+    kit?: { afterCover?: DeckSlide[] | null; recordedDaysOnMarket?: { days: number; source: string } | null
+      /** WAVE 159 (Y1A): the kit's price-free local-market lines (sellerSafeMarketFacts) — the "Your local market" chapter. */
+      localMarket?: string[] | null
+      /** WAVE 159 (Y1A): the update facts on file (seller answers and records). Handed in = the stored description's claims are
+       *  screened against them (screenHomeClaims); an unsupported claim is left out and recorded as refused. */
+      supportedClaims?: string[] | null } | null
+    /** WAVE 159 (Y1A, owner §1E): which copy — the agent's meeting copy (default; the presentation's own version line) or the
+     *  seller copy (its own line, no seller figure). Both are the FULL deck (FULL_DECK_SECTIONS). */
+    audience?: DeckAudience | null },
   deps: DeckDeps = {},
 ): Promise<ProduceArtifactResult & { omitted?: string[] }> {
   try {
@@ -357,23 +524,179 @@ export async function produceListingPresentationDeck(
     const brand = await (deps.brandResolver ?? defaultBrand)(svc, input.brokerageId, principalUserId)
     const mapped = presentationFromListingPresentation(row, brand, { pageSize: input.pageSize, preparedFor, comps: input.comps ?? null, slideOrder: input.slideOrder ?? null, channels: input.channels ?? null, recordedDaysOnMarket: input.kit?.recordedDaysOnMarket ?? null })
     if (!mapped.ok) return { ok: false, state: "refused", error: mapped.error }
+    if (Array.isArray(input.kit?.supportedClaims)) {
+      const cover = mapped.input.slides[0]
+      if (cover?.layout === "title") {
+        const sc = screenHomeClaims(cover.description, input.kit!.supportedClaims!)
+        mapped.input.slides[0] = { ...cover, description: sc.text }
+        for (const r of sc.rejected) mapped.omitted.push(`the stored description claimed "${r}" — no seller answer or record supports it, so it is left out`)
+      }
+    }
     if (input.kit?.afterCover?.length) mapped.input.slides.splice(1, 0, ...input.kit.afterCover)
+    const audience: DeckAudience = input.audience === "seller_distribution" ? "seller_distribution" : "agent_meeting"
+    const costs = audience === "seller_distribution" ? await sellerCostCategories(row) : { stateName: null, labels: [] }
+    const full = deckForAudience(mapped.input.slides, audience, { brand, localMarket: input.kit?.localMarket ?? null, closingCostCategories: costs.labels, stateName: costs.stateName })
+    const deckInput: PresentationArtifactInput = { ...mapped.input, slides: full.slides }
     const font = deps.font !== undefined ? deps.font : await loadPrintFont()
     const r = await produceArtifact({
-      brokerageId: input.brokerageId, kind: "presentation_deck", title: mapped.input.title, source: { table: "listing_presentations", id: row.id },
+      brokerageId: input.brokerageId, kind: "presentation_deck", title: mapped.input.title, source: { table: "listing_presentations", id: deckSourceIdOf(row.id, audience) },
       privacyClass: "private_client", delegation: who.grant, principalUserId, principalAgentId: await agentIdOf(svc, input.brokerageId, principalUserId), preparedBy: input.actorUserId, preparedByManager: input.asManager ?? null,
-      contactId: row.contact_id, purpose: "listing_presentation", audience: "seller",
+      contactId: row.contact_id, purpose: "listing_presentation", audience: audience === "seller_distribution" ? "seller_distribution" : "seller",
       rights: { sources: ["The presentation's own recorded CMA, net sheet and marketing plan (listing_presentations)", ...(input.comps ?? []).map((c) => `Comparable: ${c.address} — ${c.source}`)], refused: mapped.omitted },
       detail: {
-        slides: mapped.input.slides.length, cma: { low: num(row.cma_low_value), mid: num(row.cma_mid_value), high: num(row.cma_high_value) }, prepared: mapped.input.preparedDateLabel, page_size: input.pageSize,
+        slides: deckInput.slides.length, cma: audience === "seller_distribution" ? null : { low: num(row.cma_low_value), mid: num(row.cma_mid_value), high: num(row.cma_high_value) }, prepared: mapped.input.preparedDateLabel, page_size: input.pageSize,
+        // WAVE 159 (Y1A): which copy, which presentation, and the FULL deck's chapters (getApprovedDeck reads them; the seller
+        // copy's narrationSource is its price-free text — the only words a narrator may speak).
+        deck_audience: audience, presentation_id: row.id, sections: full.sections,
         // THE STRUCTURE THIS VERSION PRINTS (reorder / remove makes a new version): indices into the stored deck + their titles.
         slide_order: mapped.order, items: (row.slide_deck as Array<{ title?: unknown }>).map((s, i) => ({ key: i, label: String(s?.title ?? `Slide ${i + 1}`) })),
       },
-      render: () => (deps.render ?? renderPresentationPdf)(mapped.input, { font }),
+      render: () => (deps.render ?? renderPresentationPdf)(deckInput, { font }),
     }, { client: svc, now: deps.now, host: deps.host })
     return { ...r, omitted: mapped.omitted }
   } catch (e) {
     return { ok: false, state: e instanceof ArtifactRenderRefused ? "refused" : "render_failed", error: (e as Error)?.message ?? String(e) }
+  }
+}
+
+// ─── THE APPROVED DECK — the interface lane Y1B narrates from (wave 159, round Y, lane Y1A; owner addendum 2026-12-09 §1B/§1E) ─────
+//
+// WHAT WAS WRONG: the deck was one file for every reader — the agent's meeting copy (value range, net-sheet figures, commission)
+// was the same bytes a seller-facing clip, QR page or email chapter would have narrated from, and nothing told a downstream reader
+// WHICH version a person had approved, or whether the deck still had every chapter of a full listing presentation.
+//
+// NOW: a deck is produced per AUDIENCE. `agent_meeting` is the presentation's own version line (source id = the presentation id —
+// every existing reader of that line is unchanged) and may carry the private net-sheet appendix. `seller_distribution` is its own
+// version line (source id = `<presentation id>--seller_distribution`) and carries NO seller figure: no value range, no net proceeds,
+// no closing-cost dollars, no commission, no payoff. Every version records its sections ({ key, title, order, narrationSource }) on
+// `detail.sections`; the seller variant's narrationSource is the seller-safe text of that chapter and nothing else.
+//
+// getApprovedDeck is the ONE accessor a narrator / clip / chapter reader calls. It answers only with a seller_distribution version
+// a PERSON approved (approval bound to that version's sha256 — artifactStateOf), whose sections are the FULL deck; anything else is
+// a refusal with a code and a plain-English reason. It never answers with the agent_meeting bytes.
+
+/** The two audiences a listing deck is produced for. */
+export const DECK_AUDIENCES = ["agent_meeting", "seller_distribution"] as const
+export type DeckAudience = (typeof DECK_AUDIENCES)[number]
+const SELLER_DECK_SOURCE_SUFFIX = "--seller_distribution"
+/** PURE: the version line a deck audience lives on (kind presentation_deck, metadata.source_id). @proofSeam */
+export function deckSourceIdOf(presentationId: string, audience: DeckAudience): string {
+  return audience === "seller_distribution" ? `${presentationId}${SELLER_DECK_SOURCE_SUFFIX}` : presentationId
+}
+
+/**
+ * THE FULL DECK — every chapter a listing presentation carries, in order, whatever the appointment's distance (owner §1B: "never
+ * shortened because the appointment is near"). A chapter whose facts are not on file is still present: it says what will be
+ * covered in the meeting and is marked as a discussion item — nothing is invented to fill it.
+ */
+export const FULL_DECK_SECTIONS = [
+  { key: "property_story", title: "Your home's story" },
+  { key: "cma_explanation", title: "How the price is worked out" },
+  { key: "local_market", title: "Your local market" },
+  { key: "comparable_sales", title: "Comparable sales" },
+  { key: "marketing_plan", title: "The marketing plan" },
+  { key: "selling_process", title: "How the sale works" },
+  { key: "net_sheet", title: "Your net sheet" },
+  { key: "agent_team", title: "Your agent and team" },
+  { key: "next_steps", title: "Next steps" },
+] as const
+export type DeckSectionKey = (typeof FULL_DECK_SECTIONS)[number]["key"]
+/** One chapter of a produced deck: its key, printed title, 1-based order, and the text a narrator may speak for it. */
+export interface DeckSection { key: DeckSectionKey; title: string; order: number; narrationSource: string }
+
+export type ApprovedDeckRefusalCode =
+  | "bad_input" | "not_found" | "ambiguous" | "buyer_consultation" | "unreadable" | "not_produced" | "not_approved" | "awaiting_approval" | "incomplete"
+export type ApprovedDeck = {
+  ok: true
+  presentationId: string
+  appointmentId: string | null
+  audience: "seller_distribution"
+  documentId: string
+  version: number
+  sha256: string
+  approvedAt: string
+  /** users.id of the person who approved these exact bytes (never a manager, scheduler or model — those are refused). */
+  approvedBy: string
+  approvalBasis: string
+  sections: DeckSection[]
+  /** The agent's private meeting copy of the same presentation, for reference only — never narrated. */
+  agentMeeting: { documentId: string; version: number; sha256: string; state: string } | null
+}
+export type ApprovedDeckRefusal = { ok: false; code: ApprovedDeckRefusalCode; reason: string; awaitingVersion?: number | null; approvedVersion?: number | null }
+
+const PERSON_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** PURE: the stored sections of a version, checked against the full deck — null when a chapter is missing or empty. @proofSeam */
+export function fullDeckSectionsOf(detail: Record<string, unknown> | null | undefined): DeckSection[] | null {
+  const raw = Array.isArray(detail?.sections) ? (detail!.sections as Array<Record<string, unknown>>) : null
+  if (!raw) return null
+  const sections = raw
+    .map((s) => ({ key: String(s?.key ?? "") as DeckSectionKey, title: String(s?.title ?? "").trim(), order: Number(s?.order), narrationSource: String(s?.narrationSource ?? "").trim() }))
+    .filter((s) => s.title && s.narrationSource && Number.isInteger(s.order))
+    .sort((a, b) => a.order - b.order)
+  return FULL_DECK_SECTIONS.every((f) => sections.some((s) => s.key === f.key)) ? sections : null
+}
+
+/**
+ * The approved, seller-safe deck for a presentation — by `presentationId`, by `appointmentId` (listing_presentations.appointment_id)
+ * or by `listingId` (listings.appointment_event_id → the presentation booked for it). `brokerageId` is the caller's SESSION tenant;
+ * every read is pinned to it and a read that fails refuses (fail closed). Exactly one key.
+ */
+export async function getApprovedDeck(
+  input: { brokerageId: string; presentationId?: string | null; appointmentId?: string | null; listingId?: string | null },
+  deps: { client?: Db } = {},
+): Promise<ApprovedDeck | ApprovedDeckRefusal> {
+  const keys = [input.presentationId, input.appointmentId, input.listingId].filter((k) => typeof k === "string" && k.trim())
+  if (!input.brokerageId || keys.length !== 1) return { ok: false, code: "bad_input", reason: "Name the workspace and exactly one of the presentation, the appointment or the listing." }
+  try {
+    const svc = await db(deps.client)
+    let appointmentId = input.appointmentId ?? null
+    if (input.listingId) {
+      const l = await svc.from("listings").select("id, appointment_event_id").eq("id", input.listingId).eq("brokerage_id", input.brokerageId).maybeSingle()
+      if (l.error) return { ok: false, code: "unreadable", reason: `The listing could not be read (${l.error.message}).` }
+      if (!l.data) return { ok: false, code: "not_found", reason: "That listing is not in your workspace." }
+      appointmentId = (l.data as { appointment_event_id?: string | null }).appointment_event_id ?? null
+      if (!appointmentId) return { ok: false, code: "not_found", reason: "That listing has no listing appointment on file, so no presentation deck is tied to it." }
+    }
+    let q = svc.from("listing_presentations").select("id, appointment_id, presentation_type").eq("brokerage_id", input.brokerageId)
+    q = input.presentationId ? q.eq("id", input.presentationId) : q.eq("appointment_id", appointmentId)
+    const p = await q.limit(2)
+    if (p.error) return { ok: false, code: "unreadable", reason: `The presentation could not be read (${p.error.message}).` }
+    const rows = (p.data ?? []) as Array<{ id: string; appointment_id: string | null; presentation_type: string | null }>
+    if (rows.length === 0) return { ok: false, code: "not_found", reason: "No listing presentation is on file for that in your workspace." }
+    if (rows.length > 1) return { ok: false, code: "ambiguous", reason: "More than one listing presentation is on file for that appointment — name the presentation." }
+    const pres = rows[0]
+    const { isBuyerConsultationType } = await import("@/lib/listing-presentation/presell-policy")
+    if (isBuyerConsultationType(pres.presentation_type)) return { ok: false, code: "buyer_consultation", reason: "This is a buyer consultation — it has its own consultation deck and no seller listing deck." }
+
+    const { readArtifactVersions, artifactStateOf } = await import("./artifact-producer")
+    const seller = await readArtifactVersions(svc, input.brokerageId, "presentation_deck", deckSourceIdOf(pres.id, "seller_distribution"))
+    if (!seller.ok) return { ok: false, code: "unreadable", reason: `The deck's versions could not be read (${seller.error}).` }
+    if (!seller.rows.length) return { ok: false, code: "not_produced", reason: "No seller copy of this presentation's deck has been produced yet." }
+    const byVersion = [...seller.rows].sort((a, b) => b.record.version - a.record.version)
+    const latest = byVersion[0]
+    const st = artifactStateOf(latest.record)
+    const approvedOlder = byVersion.find((r) => ["approved", "delivered"].includes(artifactStateOf(r.record).state))
+    if (st.state !== "approved" && st.state !== "delivered") {
+      // A NEWER version (a late seller answer, a corrected fact) is never covered by the approval of an older one — fail closed.
+      if (approvedOlder) return { ok: false, code: "awaiting_approval", reason: `Version ${latest.record.version} of the deck is waiting for approval; version ${approvedOlder.record.version} was approved but is no longer the current deck.`, awaitingVersion: latest.record.version, approvedVersion: approvedOlder.record.version }
+      return { ok: false, code: "not_approved", reason: `The deck (version ${latest.record.version}) has not been approved: ${st.reason}.`, awaitingVersion: latest.record.version, approvedVersion: null }
+    }
+    const appr = latest.record.approval!
+    if (!PERSON_ID.test(String(appr.by ?? ""))) return { ok: false, code: "not_approved", reason: "The approval on file does not name a person, so it does not count as an approval." }
+    const sections = fullDeckSectionsOf(latest.record.detail)
+    if (!sections) return { ok: false, code: "incomplete", reason: `Version ${latest.record.version} of the deck does not carry every chapter of a full listing presentation — rebuild it.` }
+
+    const agent = await readArtifactVersions(svc, input.brokerageId, "presentation_deck", deckSourceIdOf(pres.id, "agent_meeting"))
+    const agentLatest = agent.ok ? [...agent.rows].sort((a, b) => b.record.version - a.record.version)[0] ?? null : null
+    return {
+      ok: true, presentationId: pres.id, appointmentId: pres.appointment_id ?? appointmentId ?? null, audience: "seller_distribution",
+      documentId: latest.id, version: latest.record.version, sha256: latest.record.sha256, approvedAt: appr.at, approvedBy: appr.by, approvalBasis: appr.basis,
+      sections,
+      agentMeeting: agentLatest ? { documentId: agentLatest.id, version: agentLatest.record.version, sha256: agentLatest.record.sha256, state: artifactStateOf(agentLatest.record).state } : null,
+    }
+  } catch (e) {
+    return { ok: false, code: "unreadable", reason: `The deck could not be read (${(e as Error)?.message ?? String(e)}).` }
   }
 }
 

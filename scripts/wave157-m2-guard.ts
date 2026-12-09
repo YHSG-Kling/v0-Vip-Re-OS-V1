@@ -435,7 +435,9 @@ async function sectionA() {
   const qrPage = bpages.findIndex((p) => /Scan to open/.test(p.text))
   const drawn = qrPage >= 0 ? await qrMatrixOnPage(bbytes, qrPage) : null
   const scanUrl = `${ORIGIN}/api/qr/scan?slug=${qrRow?.slug}`
-  check("W157-48 · the booklet's QR is a TRACKED code of this tenant whose target is the agent's verified public page /p/dana-reyes", !!qrRow && qrRow.brokerage_id === B1 && qrRow.target_url === `${ORIGIN}/p/dana-reyes`, qrRow)
+  // WAVE 159 (Y1A, owner addendum 2026-12-09 §1A): every printed seller piece's code opens the SAME access-controlled digital plan
+  // the box pieces point to (presell-policy sellerDigitalPacketUrl) — it was the agent's public page /p/dana-reyes.
+  check("W157-48 · the booklet's QR is a TRACKED code of this tenant whose target is the seller's digital plan for this presentation", !!qrRow && qrRow.brokerage_id === B1 && qrRow.target_url === `${ORIGIN}/portal/listing-plan/${PRES1}`, qrRow)
   check("W157-48 · the QR drawn in the booklet IS the scan URL of that row (module-for-module), and the printed link annotation is the same URL — control: another URL's matrix differs",
     !!drawn && JSON.stringify(drawn) === JSON.stringify(qrExpected(scanUrl)) && JSON.stringify(drawn) !== JSON.stringify(qrExpected(`${ORIGIN}/api/qr/scan?slug=zzzzzzzzzzzzzzzzzzzzzz`)) && (await linkUris(bbytes, qrPage)).includes(scanUrl))
   // WAVE 158 (158H): the booklet's FIXED chapters (value proposition, six generic tips, relative-week timeline) were the
@@ -453,7 +455,8 @@ async function sectionA() {
   const view = await as(U_A1, () => actions.getMeetingKitAction(RUN1))
   const deckView = view.pieces?.find((p: any) => p.piece === "presentation_deck")
   check("W157-48 NEG · ONLY AN OUTLINE / SLIDE JSON: with no stored slides the deck piece is refused ('no stored slide deck'), no new deck version is stored, and the desk reads the old file as out of date — never ready",
-    !!deckOut && !deckOut.ok && /no stored slide deck/i.test(deckOut.reason ?? "") && docs(m, "presentation_deck").length === 1 && deckView?.status === "stale", { deckOut, deckView })
+    // WAVE 159 (Y1A): the kit also stores the deck's SELLER copy on its own version line — the count is of the agent's line.
+    !!deckOut && !deckOut.ok && /no stored slide deck/i.test(deckOut.reason ?? "") && docs(m, "presentation_deck").filter((d: any) => d.metadata?.source_id === PRES1).length === 1 && deckView?.status === "stale", { deckOut, deckView })
   m.tables.listing_presentations.find((p) => p.id === PRES1)!.slide_deck = deck(410000, 432500, 455000)
   // NEG — an unlicensed photo.
   const kit = await load("lib/listing-presentation/meeting-kit.ts")

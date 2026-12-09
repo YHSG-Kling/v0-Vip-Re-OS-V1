@@ -13,8 +13,10 @@
  *       the REAL PortalPersonaGuide / MilestoneEducationPanel rendered to markup.
  *   §B  the 159D handoff (1) — the REAL page app/portal/listing-plan/[id]/page.tsx rendered over an in-memory tenant: an anonymous
  *       scan sees no pricing, no appointment time, no persona; another tenant's / another plan's / an expired / a forged share token
- *       is refused; the seller's own share link and the seller's own signed-in session see the private estimate; a version never
- *       printed opens nothing; a chapter whose clip is not verified playable reads "being prepared".
+ *       is refused; the seller's own share link and the seller's own signed-in session are recognised as the seller (appointment,
+ *       persona) and — WAVE 159 round Y (Y1A, owner addendum §1E: the plan page IS the QR-accessible digital kit) — see NO estimate
+ *       link and no figure, even with the approved estimate shared (the figures are staff-only: scripts/wave159-y1a-guard.ts §1E); a
+ *       version never printed opens nothing; a chapter whose clip is not verified playable reads "being prepared".
  *   §C  the 159D handoff (2) — once the home is public, the Just Listed postcard / sign code opens the PUBLIC listing (the same code
  *       row, re-routed by the scan door); before that, or for any other piece, or another tenant's listing, it does not.
  *   §D  the 159D handoff (3) — approving the seventh box-kit piece through the ONE approval door (approveArtifact) re-enters the
@@ -37,7 +39,8 @@
  *       be read", tenant-pinned — and the card rendered.
  *   §T  G159-18 topic pool: the REAL considerCustomerQuestion with the REAL intake — three contacts of one tenant → one topic
  *       (a replay merges), one contact repeating → below the floor, another tenant never counts, the topic is `fresh` (unpublished).
- *   §L  COPY-AUDIT rows in these files print plain words (plainLabel), and the estimate link says sign-in is required.
+ *   §L  COPY-AUDIT rows in these files print plain words (plainLabel); the plan page carries no estimate link (§1E), so no sign-in
+ *       sentence for one.
  *
  * SIMULATED: the database is scripts/in-memory-supabase.ts; the session is a stub; the box-kit provider is a counted fixture; the
  * knowledge base and the model draft are fixtures. No send, no provider, no charge, no network.
@@ -303,7 +306,9 @@ async function main() {
       renderRow(R4, B1, "succeeded", "seller2"),
       renderRow(R5, B1, "succeeded", "gone"),
     ],
-    calendar_events: [{ id: E1, brokerage_id: B1, status: "confirmed" }],
+    // WAVE 159 (Y1A, G159-N01): a box ships only for a SELLER listing appointment on file (box-kit-order boxKitSubjectOf) — the
+    // booking the seven pieces belong to is a listing appointment, so the fixture says so.
+    calendar_events: [{ id: E1, brokerage_id: B1, status: "confirmed", event_type: "listing_appointment" }],
     contacts: [
       { id: C1, brokerage_id: B1, email: "seller.one@example.test", contact_type: "seller", contact_persona: "divorce", deleted_at: null },
       { id: C2, brokerage_id: B1, email: "seller.two@example.test", contact_type: "seller", contact_persona: null, deleted_at: null },
@@ -339,14 +344,17 @@ async function main() {
     check("HANDOFF 1 NEGATIVE (red at base) — the anonymous scan sees no appointment time and no private situation (the persona label of a seller during a separation)",
       anon.html.length > 500 && !/We meet/.test(anon.text) && !/Selling during a separation/.test(anon.text) && !/Both signatures/.test(anon.text), anon.text.slice(0, 400))
     const own = await render({ v, s: tok({}) ?? "" })
-    check("HANDOFF 1 POSITIVE (red at base) — the seller's own share link (issued by the agent for THIS plan, seller and version) links the APPROVED estimate file the agent shared, through the one document door, labelled an estimate",
-      /Your private estimate/.test(own.text) && /href="\/api\/documents\/open\?ref=docref%3A%2F%2Fdocuments%2Fest%2Fp1\.pdf"/.test(own.html) && /Estimate/.test(own.text) && /We meet/.test(own.text), own.threw ?? own.text.slice(0, 400))
-    check("HANDOFF 1 NEGATIVE — the plan's raw net_sheet column (seeded with figures) reaches NO viewer, the seller included: pricing is only the approved file", !/187,654|204,321|171,234/.test(own.text + anon.text))
+    // WAVE 159 round Y (Y1A, owner addendum §1E): this page IS the QR-accessible digital kit — the seller's own link is RECOGNISED
+    // (appointment, persona) and still gets no estimate link and no figure, although the agent approved and shared one for this
+    // version (the fixture above). These checks pinned the 159K3 behaviour (the link was shown); they now pin the owner's rule.
+    check("HANDOFF 1 POSITIVE (red at base) — the seller's own share link (issued by the agent for THIS plan, seller and version) is recognised as the seller (their appointment shows) and — §1E — links NO estimate file, even with the approved estimate shared for this version",
+      /We meet/.test(own.text) && /Welcome to your plan/.test(own.text) && !PRICE.test(own.text) && !PRICE.test(own.html), own.threw ?? own.text.slice(0, 400))
+    check("HANDOFF 1 NEGATIVE — the plan's raw net_sheet column (seeded with figures) reaches NO seller-side viewer, the seller included", !/187,654|204,321|171,234/.test(own.html + anon.html))
     const doc = mem.tables.generated_documents.find((d) => d.document_type === "seller_net_sheet")!
     doc.metadata.artifact.sha256 = "cd".repeat(32)
     const stale = await render({ v, s: tok({}) ?? "" })
     doc.metadata.artifact.sha256 = "ab".repeat(32)
-    check("HANDOFF 1 NEGATIVE — an estimate whose bytes changed after approval (approval no longer covers them) is not linked, even to the seller", PRICE.test(own.text) && !PRICE.test(stale.text))
+    check("HANDOFF 1 NEGATIVE — whether or not the approval covers the estimate's bytes, the seller's link carries no estimate (§1E: the page links none) and is still recognised as the seller", /We meet/.test(stale.text) && !PRICE.test(stale.html) && !PRICE.test(own.html))
     check("OC-19 POSITIVE (red at base) — the seller's plan teaches by THEIR persona once it is the seller looking (separation: both signatures, court order)",
       /Selling during a separation/.test(own.text) && /Both signatures/.test(own.text) && /Your home sale/.test(own.text))
     const other = await render({ v, s: tok({ brokerageId: B2 }) ?? "" })
@@ -354,18 +362,20 @@ async function main() {
     const otherSeller = await render({ v, s: tok({ contactId: C2 }) ?? "" })
     const expired = await render({ v, s: tok({ now: new Date(NOW.getTime() - 40 * 86_400_000) }) ?? "" })
     const forged = await render({ v, s: String(tok({}) ?? "x.y").replace(/.$/, (c: string) => (c === "A" ? "B" : "A")) })
-    check("HANDOFF 1 NEGATIVE — another TENANT's share token is refused: no pricing, no persona (paired with the positive above, red at base through it)",
-      !!own.text && PRICE.test(own.text) && !PRICE.test(other.text) && !/Selling during a separation/.test(other.text) && /Welcome to your plan/.test(other.text), other.text.slice(0, 200))
-    check("HANDOFF 1 NEGATIVE — another plan's token, another seller's token, an expired token and a forged token are each refused (no pricing)",
-      PRICE.test(own.text) && [otherPlan, otherSeller, expired, forged].every((x) => !PRICE.test(x.text) && x.html.length > 500), [otherPlan, otherSeller, expired, forged].map((x) => PRICE.test(x.text)))
+    // Re-anchored on WHO is recognised (the persona / the appointment) — the estimate link they were anchored on is gone (§1E).
+    check("HANDOFF 1 NEGATIVE — another TENANT's share token is refused: not recognised (no persona), no pricing (paired with the seller's own link, which IS recognised)",
+      /Selling during a separation/.test(own.text) && !/Selling during a separation/.test(other.text) && !/We meet/.test(other.text) && !PRICE.test(other.html) && /Welcome to your plan/.test(other.text), other.text.slice(0, 200))
+    check("HANDOFF 1 NEGATIVE — another plan's token, another seller's token, an expired token and a forged token are each refused (not recognised as the seller, no pricing)",
+      /We meet/.test(own.text) && [otherPlan, otherSeller, expired, forged].every((x) => !/We meet/.test(x.text) && !PRICE.test(x.html) && x.html.length > 500), [otherPlan, otherSeller, expired, forged].map((x) => [/We meet/.test(x.text), PRICE.test(x.html)]))
     const session = await render({ v }, { id: u("a", 9), email: "Seller.One@example.test" })
     const wrongSession = await render({ v }, { id: U_AGENT2, email: "someone.else@example.test" })
-    check("HANDOFF 1 POSITIVE (red at base) — the seller's own signed-in session (e-mail match, same tenant) sees the private estimate", PRICE.test(session.text), session.threw ?? session.text.slice(0, 300))
-    check("HANDOFF 1 NEGATIVE — another signed-in person (not the seller) sees no pricing", PRICE.test(session.text) && !PRICE.test(wrongSession.text))
+    check("HANDOFF 1 POSITIVE (red at base) — the seller's own signed-in session (e-mail match, same tenant) is recognised as the seller (appointment, persona) and — §1E — sees no estimate link and no figure",
+      /We meet/.test(session.text) && /Selling during a separation/.test(session.text) && !PRICE.test(session.html) && !/187,654|204,321|171,234/.test(session.html), session.threw ?? session.text.slice(0, 300))
+    check("HANDOFF 1 NEGATIVE — another signed-in person (not the seller) is not recognised as the seller and sees no pricing", /We meet/.test(session.text) && !/We meet/.test(wrongSession.text) && !PRICE.test(wrongSession.html))
     const share = mem.tables.generated_documents.pop()
     const unshared = await render({ v, s: tok({}) ?? "" })
     mem.tables.generated_documents.push(share!)
-    check("HANDOFF 1 NEGATIVE — the seller's valid link before the agent shared the approved estimate for this version: the plan, no pricing", /Welcome to your plan/.test(unshared.text) && !PRICE.test(unshared.text) && PRICE.test(own.text))
+    check("HANDOFF 1 NEGATIVE — the seller's valid link before the agent shared the approved estimate for this version: the plan, recognised, no pricing — the same as after the share (§1E)", /Welcome to your plan/.test(unshared.text) && /We meet/.test(unshared.text) && !PRICE.test(unshared.html) && !PRICE.test(own.html))
     const never = await render({ v: "0123456789abcdef", s: tok({}) ?? "" })
     check("HANDOFF 1 NEGATIVE (red at base) — a version never printed for this plan opens NOTHING (159D's packet decision at the door), even with a valid share token",
       /isn.t available|isn&#x27;t available/.test(never.html) && !/Welcome to your plan/.test(never.text), never.text.slice(0, 200))
@@ -394,9 +404,10 @@ async function main() {
       /videoForChannels\(\s*\{\s*renderId\s*\}\s*,\s*\[\s*\{\s*channel:/.test(planCode) && !/evaluateRenderReadiness/.test(planCode) && /evaluateRenderReadiness\(rows\)/.test(code("lib/listing-presentation/prelisting-delivery.ts")))
     check("§V TOMBSTONE — the page names the survivor at file:line (lib/video/playable-video.ts:<n> videoForChannels) and that line declares it",
       (() => { const m = /lib\/video\/playable-video\.ts:(\d+) videoForChannels/.exec(readFileSync(join(ROOT, "app/portal/listing-plan/[id]/page.tsx"), "utf8")); const lines = readFileSync(join(ROOT, "lib/video/playable-video.ts"), "utf8").split("\n"); return !!m && /export async function videoForChannels\(/.test(lines[Number(m[1]) - 1] ?? "") })())
-    // §L — the sign-in sentence where the estimate link is shown (the document door stays as it is: no seller_net_sheet share purpose)
-    check("§L (red at base) — where the estimate link is shown the page says, in one plain sentence, that the seller signs in to open it",
-      /You will be asked to sign in to open it/.test(own.text) && !/You will be asked to sign in/.test(anon.text))
+    // §L — the 159K3 estimate link and its sign-in sentence are gone (§1E); the seller is told the numbers are walked through in person.
+    // (The document door stays as it is: no seller_net_sheet share purpose.)
+    check("§L — no estimate link, so no sign-in sentence for one, for any seller-side viewer; the seller is told in plain words that their home's specific numbers are walked through in person",
+      ![own, session, anon].some((x) => /You will be asked to sign in/.test(x.text)) && /specific numbers are walked through in person/.test(own.text) && /specific numbers are walked through in person/.test(session.text))
     check("§L — the document door is unchanged: seller_net_sheet is NOT a share-grant purpose (the sign-in door stays the only way in)",
       !/seller_net_sheet\s*:\s*\{\s*ttlSeconds/.test(code("lib/storage/signed-doc-url.ts")) && /personal_video\s*:\s*\{\s*ttlSeconds/.test(code("lib/storage/signed-doc-url.ts")))
     const decide = fn(pp, "decideSellerPlanPricing")
