@@ -444,6 +444,33 @@ async function main() {
         tasks.some((t) => /voice clone-ada/.test(t)) && tasks.some((t) => /face avt-ada/.test(t)) && row?.revocation_reach?.providerVoice?.attempted === false, { tasks, reach: row?.revocation_reach })
     }
     {
+      // A FACE WHOSE GRANT CANNOT BE WITHDRAWN (integrator, 2026-12-09): the voice withdraws, the face's ledger read is refused.
+      // "Revoke disables all paths at once" — the answer must be a REFUSAL that says what was withdrawn, never ok while the face's
+      // grant still stands (the first version returned ok: true here).
+      const db = reset()
+      const refuseWhenArg = (client: MemClient, table: string, needle: string): MemClient => new Proxy(client, { get(t, k) {
+        if (k !== "from") return Reflect.get(t, k)
+        return (name: string) => {
+          const b = (t as any).from(name)
+          if (name !== table) return b
+          let hit = false
+          const wrap = (obj: any): any => new Proxy(obj, { get(o, m) {
+            const v = Reflect.get(o, m)
+            if (m === "then") return hit ? (res: any, rej: any) => Promise.resolve({ data: null, error: { message: "permission denied (planted)", code: "42501" } }).then(res, rej) : (typeof v === "function" ? v.bind(o) : v)
+            if (typeof v !== "function") return v
+            return (...args: unknown[]) => { if (JSON.stringify(args).includes(needle)) hit = true; const r = v.apply(o, args); return r && typeof r === "object" ? wrap(r) : r }
+          } })
+          return wrap(b)
+        }
+      } }) as MemClient
+      G.__G.mem = refuseWhenArg(db, "agent_voice_consents", "avt-ada")
+      asSession({ userId: "u-ada", agentId: "a-ada", brokerageId: T1, userType: "agent" })
+      const w = await drive(() => studio.withdrawMyTwinGrant({ twinId: "twin-ada" }))
+      const row = db.tables.agent_voice_consents.find((x) => x.id === "vc-ada")
+      check("WITHDRAW · PARTIAL — the voice withdraws but the face's grant cannot be read: the answer is a refusal that says what was withdrawn and that the face's grant still stands (never ok)",
+        w.r?.ok === false && (w.r?.withdrawn ?? 0) >= 1 && /could not be withdrawn/.test(String(w.r?.error ?? "")) && !!row?.revoked_at, { w: w.r, threw: w.threw, row })
+    }
+    {
       // AN AGENT LEAVES (159M's door, extended to face-only grants).
       const db = reset()
       const b1 = await check2(db, { voiceId: "clone-cal", speakerUserId: "u-cal", use: "presentation_clips", channel: "in_app", phase: "render" })

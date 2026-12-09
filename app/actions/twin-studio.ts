@@ -835,10 +835,17 @@ export async function withdrawMyTwinGrant(params: { twinId: string }): Promise<{
       if (!r.ok) return { ok: false, error: r.error }
       withdrawn += r.reach.consentRowsWithdrawn
     }
+    // "Revoke disables all paths at once" (DG-02): every face is tried, and ONE face whose grant could not be withdrawn makes the
+    // whole answer a refusal that says what WAS withdrawn — never "withdrawn" while a face still holds a live grant.
+    const faceFailures: string[] = []
     for (const likenessId of likenessIds) {
       const r = await revokeTwinLikenessEverywhere(svc, { brokerageId: ctx.brokerageId, likenessId, revokedByUserId: ctx.userId, deleteProviderVoice: elevenLabsVoiceDeleter() })
-      if (!r.ok && withdrawn === 0) return { ok: false, error: r.error }
       if (r.ok) withdrawn += r.withdrawn
+      else faceFailures.push(r.error)
+    }
+    if (faceFailures.length > 0) {
+      revalidatePath("/dashboard/settings/twin-studio")
+      return { ok: false, withdrawn, error: `${withdrawn > 0 ? `${withdrawn} grant(s) were withdrawn, but ` : ""}the grant for ${faceFailures.length === 1 ? "this twin's face" : `${faceFailures.length} of this twin's faces`} could not be withdrawn right now (${faceFailures[0]}). Try again — until it succeeds that face's grant still stands.` }
     }
     if (withdrawn === 0) return { ok: false, error: "There was no active grant to withdraw." }
     revalidatePath("/dashboard/settings/twin-studio")
