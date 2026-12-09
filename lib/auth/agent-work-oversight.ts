@@ -370,6 +370,41 @@ export async function resolveUserIdsForCoordinatorRecords(
   return { ok: true, userIdByCoordinatorId }
 }
 
+// ─── ASSIGNMENT ROWS THAT ARE STILL LIVE (wave 159 round Y follow-up, lane Y5, owner ruling §2C) ─────────────────────────────────
+// "Assigned human ISA and TC see only records/deals/listings actually assigned": when a deal's primary coordinator is REASSIGNED
+// the previous coordinator's transaction_assignments row is ENDED (ended_at / ended_by — never deleted, so the history stays) and
+// admits nobody, unless the admin kept them as a NAMED HELPER (is_primary=false, ended_at null — recorded on the same receipt,
+// lib/transactions/tc-pool.ts writeCoordinatorAssignment). THE ONE READ every access reader uses, so "ended" has one spelling.
+// Before m1404 (owner-held) the ended_at column does not exist: there a helper concept cannot exist either, so a row that is not
+// the primary admits nobody — fail CLOSED, never "the previous coordinator keeps seeing the deal".
+export interface LiveAssignmentRow { transaction_id: string | null; coordinator_id: string | null; is_primary: boolean | null; assigned_at: string | null }
+
+/** A refused select that names the absent ended_at column (PostgREST 42703 / PGRST204), as against any other refusal. */
+export function isEndedAtColumnAbsent(error: { code?: string | null; message?: string | null } | null | undefined): boolean {
+  if (!error) return false
+  return /ended_at/i.test(String(error.message ?? "")) && (error.code === "42703" || error.code === "PGRST204" || /does not exist|could not find/i.test(String(error.message ?? "")))
+}
+
+export async function readLiveAssignmentRows(
+  svc: TableReader,
+  brokerageId: string,
+  by: { transactionIds: string[] } | { coordinatorIds: string[] },
+): Promise<{ ok: true; rows: LiveAssignmentRow[]; endedAtColumn: boolean } | { ok: false; error: string }> {
+  const run = (columns: string) => {
+    let q = svc.from("transaction_assignments").select(columns).eq("brokerage_id", brokerageId)
+    q = "transactionIds" in by ? q.in("transaction_id", by.transactionIds) : q.in("coordinator_id", by.coordinatorIds)
+    return q
+  }
+  const first = await run("transaction_id, coordinator_id, is_primary, assigned_at, ended_at")
+  if (!first.error) {
+    return { ok: true, rows: ((first.data ?? []) as Array<LiveAssignmentRow & { ended_at?: string | null }>).filter((r) => !r.ended_at), endedAtColumn: true }
+  }
+  if (!isEndedAtColumnAbsent(first.error)) return { ok: false, error: `transaction_assignments read refused: ${first.error.message ?? "unknown error"}` }
+  const bare = await run("transaction_id, coordinator_id, is_primary, assigned_at")
+  if (bare.error) return { ok: false, error: `transaction_assignments read refused: ${bare.error.message ?? "unknown error"}` }
+  return { ok: true, rows: ((bare.data ?? []) as LiveAssignmentRow[]).filter((r) => r.is_primary === true), endedAtColumn: false }
+}
+
 /**
  * WHO COORDINATES THESE DEALS — each deal's ACTIVE assigned coordinators as users.id, the deal's own coordinator_id first, then
  * its transaction_assignments rows (primary first, then oldest). A deal that is not this tenant's has no entry; a deal with no
@@ -388,12 +423,12 @@ export async function resolveDealCoordinatorUserIds(
     const chunk = dealIds.slice(i, i + COORDINATOR_ID_CHUNK)
     const [named, asg] = await Promise.all([
       svc.from("transactions").select("id, coordinator_id").eq("brokerage_id", brokerageId).in("id", chunk),
-      svc.from("transaction_assignments").select("transaction_id, coordinator_id, is_primary, assigned_at").eq("brokerage_id", brokerageId).in("transaction_id", chunk),
+      readLiveAssignmentRows(svc, brokerageId, { transactionIds: chunk }),
     ])
     if (named.error) return { ok: false, error: `transactions (the deal's coordinator) read refused: ${named.error.message}` }
-    if (asg.error) return { ok: false, error: `transaction_assignments read refused: ${asg.error.message}` }
+    if (!asg.ok) return { ok: false, error: asg.error }
     for (const t of (named.data ?? []) as Array<{ id: string; coordinator_id: string | null }>) coordinatorIdsByDeal.set(t.id, t.coordinator_id ? [t.coordinator_id] : [])
-    const assignments = ((asg.data ?? []) as Array<{ transaction_id: string | null; coordinator_id: string | null; is_primary?: boolean | null; assigned_at?: string | null }>)
+    const assignments = asg.rows
       .slice().sort((a, b) => Number(b.is_primary === true) - Number(a.is_primary === true) || String(a.assigned_at ?? "").localeCompare(String(b.assigned_at ?? "")))
     for (const a of assignments) {
       const onDeal = a.transaction_id ? coordinatorIdsByDeal.get(a.transaction_id) : undefined
@@ -441,11 +476,11 @@ export async function resolveAssignedWork(
   if (coordIds.length) {
     const [named, asg] = await Promise.all([
       svc.from("transactions").select("id, listing_id").eq("brokerage_id", brokerageId).in("coordinator_id", coordIds),
-      svc.from("transaction_assignments").select("transaction_id").eq("brokerage_id", brokerageId).in("coordinator_id", coordIds),
+      readLiveAssignmentRows(svc, brokerageId, { coordinatorIds: coordIds }),
     ])
-    if (named.error || asg.error) return blind("deals")
+    if (named.error || !asg.ok) return blind("deals")
     for (const t of (named.data ?? []) as Array<{ id: string; listing_id: string | null }>) deals.set(t.id, t.listing_id ?? null)
-    const extra = [...new Set(((asg.data ?? []) as Array<{ transaction_id: string | null }>).map((r) => r.transaction_id).filter((x): x is string => !!x && !deals.has(x)))]
+    const extra = [...new Set(asg.rows.map((r) => r.transaction_id).filter((x): x is string => !!x && !deals.has(x)))]
     if (extra.length) {
       // The assignment row is tenant-pinned; the deal it names must be THIS tenant's too.
       const more = await svc.from("transactions").select("id, listing_id").eq("brokerage_id", brokerageId).in("id", extra)

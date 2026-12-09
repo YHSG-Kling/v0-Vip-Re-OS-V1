@@ -163,6 +163,8 @@ export async function assignTransactionCoordinator(data: {
   transactionId: string
   coordinatorId: string
   reason?: string | null
+  /** The admin keeps the previous primary coordinator on the deal as a NAMED helper; otherwise their access ENDS (recorded on the receipt). */
+  keepPreviousAsHelper?: boolean
 }) {
   const auth = await requireCaller()
   if (!auth.ok) throw new Error(auth.error)
@@ -179,8 +181,8 @@ export async function assignTransactionCoordinator(data: {
   if (dealError) throw dealError
   if (!deal || !(await dealInAssignerReach(assigner.scope, deal))) throw new Error("That deal is not one you assign coordinators for")
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-  return await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "transaction.coordinator.assign", actor: { type: "user", userId: auth.userId }, subject: { type: "transaction", id: data.transactionId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { coordinator_id: data.coordinatorId, override_reason: overrideReason(data.reason) } }, async () => {
-    const written = await writeCoordinatorAssignment(svc, { brokerageId: auth.brokerageId, transactionId: data.transactionId, coordinatorId: data.coordinatorId, assignedByUserId: auth.userId, enforceCapacity: true })
+  return await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "transaction.coordinator.assign", actor: { type: "user", userId: auth.userId }, subject: { type: "transaction", id: data.transactionId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { coordinator_id: data.coordinatorId, override_reason: overrideReason(data.reason), previous_coordinator: data.keepPreviousAsHelper === true ? "kept_as_named_helper" : "access_ended" } }, async () => {
+    const written = await writeCoordinatorAssignment(svc, { brokerageId: auth.brokerageId, transactionId: data.transactionId, coordinatorId: data.coordinatorId, assignedByUserId: auth.userId, enforceCapacity: true, keepPreviousAsHelper: data.keepPreviousAsHelper === true })
     const txnError = written.ok ? null : new Error(written.error)
     if (txnError) throw txnError
     revalidatePath("/dashboard/transactions")

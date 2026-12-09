@@ -202,6 +202,8 @@ const mp = await load("app/actions/multi-persona.ts")
 const tca = await load("app/dashboard/settings/team/tc/tc-actions.ts")
 const dwo = await load("lib/auth/deal-work-ownership.ts")
 const pool = await load("lib/transactions/tc-pool.ts")
+const oversight = await load("lib/auth/agent-work-oversight.ts")
+const cronDispatch = await load("lib/kernel/cron-dispatch.ts")
 
 section("HARNESS — positive controls")
 {
@@ -532,6 +534,100 @@ section("N12 NEGATIVE — same office and same seat give a coordinator NOTHING o
   check("N12 NEGATIVE — control: office one's broker assigning D4 to Gerald lands, and the same finders see the row", ok(adm) && deal(D4).coordinator_id === TC_GERALD && junction(D4).length === 1, { adm, D4: junction(D4) })
 }
 
+section("N12 FOLLOW-UP — REASSIGNMENT ENDS ACCESS (§2C): the previous coordinator's row is ENDED, not deleted, and the deal gate stops admitting them")
+{
+  G.__Y5.mem = n12World()
+  seat(U_ADM, BA, "broker")
+  const before = await access(U_JAKE, "tc", D1)
+  check("N12 FOLLOW-UP POSITIVE (control) — before the reassignment Jake Kennedy is the assisting coordinator on D1 (the finder sees the access it will later find gone)", before.role === "assisting_tc" && before.read && before.assist, before)
+  const moved = await mpAssign(D1, TC_GERALD, "Jake moves to listings")
+  check("N12 FOLLOW-UP POSITIVE — the admin reassigns D1 (Jake → Gerald) at the deal page door", ok(moved) && deal(D1).coordinator_id === TC_GERALD, moved)
+  const jakeRow = junction(D1).find((a) => a.coordinator_id === TC_JAKE)
+  check("N12 FOLLOW-UP POSITIVE — Jake's assignment row is ENDED, not deleted: still on file, not primary, ended_at set, ended_by the admin", !!jakeRow && jakeRow.is_primary === false && !!jakeRow.ended_at && jakeRow.ended_by === U_ADM, jakeRow ?? "row deleted")
+  const jakeAfter = await access(U_JAKE, "tc", D1)
+  check("N12 FOLLOW-UP NEGATIVE — deal-work-ownership no longer admits Jake on D1 (role none, no read, no assist)", jakeAfter.role === "none" && !jakeAfter.read && !jakeAfter.assist, jakeAfter)
+  const geraldAfter = await access(U_GERALD, "tc", D1)
+  check("N12 FOLLOW-UP POSITIVE — Gerald Key, the new primary, is admitted on D1 (assisting_tc)", geraldAfter.role === "assisting_tc" && geraldAfter.read && geraldAfter.assist, geraldAfter)
+  const rec = rows("agent_action_ledger").filter((l) => l.action === "transaction.coordinator.assign" && l.subject_id === D1)
+  check("N12 FOLLOW-UP POSITIVE — the same receipt records that the previous coordinator's access ended", rec.length === 1 && rec[0].detail?.previous_coordinator === "access_ended", rec.map((l) => l.detail))
+  const who = await quiet(() => oversight.resolveDealCoordinatorUserIds(db(), BA, [D1])) as Row
+  const onD1 = who?.userIdsByDeal?.get?.(D1) ?? []
+  check("N12 FOLLOW-UP NEGATIVE — every other reader of 'who coordinates this deal' (resolveDealCoordinatorUserIds) names Gerald and no longer Jake", onD1.includes(U_GERALD) && !onD1.includes(U_JAKE), who)
+  const jakeWork = await quiet(() => oversight.resolveAssignedWork(db(), { userId: U_JAKE, brokerageId: BA, userType: "tc" })) as Row
+  const jakeDeals = jakeWork?.scope?.dealIds ?? jakeWork?.scope?.transactionIds
+  check("N12 FOLLOW-UP NEGATIVE — Jake's assigned-work scope (resolveAssignedWork) no longer holds D1", jakeWork?.ok === true && Array.isArray([...(jakeDeals ?? [])]) && ![...(jakeDeals ?? [])].includes(D1), jakeWork)
+  // Assigned again → live again (ended_at cleared).
+  const back = await mpAssign(D1, TC_JAKE, "Jake is back")
+  const revived = junction(D1).find((a) => a.coordinator_id === TC_JAKE)
+  const jakeBack = await access(U_JAKE, "tc", D1)
+  check("N12 FOLLOW-UP POSITIVE — assigned again, Jake is live again (ended_at cleared) and admitted", ok(back) && !!revived && !revived.ended_at && jakeBack.role === "assisting_tc", { revived, jakeBack })
+  const geraldEnded = await access(U_GERALD, "tc", D1)
+  check("N12 FOLLOW-UP NEGATIVE — and Gerald, now the previous coordinator, is ended in his turn", geraldEnded.role === "none" && !!junction(D1).find((a) => a.coordinator_id === TC_GERALD)?.ended_at, { geraldEnded, row: junction(D1).find((a) => a.coordinator_id === TC_GERALD) })
+
+  // The admin KEEPS the previous coordinator as a named helper — recorded on the same receipt; only the admin's own door takes the flag.
+  const kept = await quiet(() => mp.assignTransactionCoordinator({ transactionId: D3, coordinatorId: TC_JAKE, reason: "Gerald hands over, stays to help", keepPreviousAsHelper: true }))
+  const geraldHelper = junction(D3).find((a) => a.coordinator_id === TC_GERALD)
+  const geraldKept = await access(U_GERALD, "tc", D3)
+  check("N12 FOLLOW-UP POSITIVE — named helper: Gerald, kept on D3 by the admin, stays on file live (not primary, not ended) and is still admitted", ok(kept) && deal(D3).coordinator_id === TC_JAKE && geraldHelper?.is_primary === false && !geraldHelper?.ended_at && geraldKept.role === "assisting_tc", { kept, geraldHelper, geraldKept })
+  const keptReceipt = rows("agent_action_ledger").filter((l) => l.action === "transaction.coordinator.assign" && l.subject_id === D3)
+  check("N12 FOLLOW-UP POSITIVE — the keep is recorded on the same receipt (previous_coordinator kept_as_named_helper)", keptReceipt.length === 1 && keptReceipt[0].detail?.previous_coordinator === "kept_as_named_helper", keptReceipt.map((l) => l.detail))
+  seat(U_JAKE, BA, "tc")
+  const selfKeep = await mpAssign(D3, TC_JAKE)
+  const asSettings = await quiet(() => tca.assignTransactionToCoordinator({ transactionId: D3, coordinatorId: TC_GERALD, brokerageId: BA, keepPreviousAsHelper: true }))
+  check("N12 FOLLOW-UP NEGATIVE — a coordinator cannot keep anyone as a helper: the Settings door refuses a tc seat and D3 is unchanged", !ok(asSettings) && deal(D3).coordinator_id === TC_JAKE && !!selfKeep, errOf(asSettings))
+  seat(U_ADM, BA, "broker")
+  const viaSettings = await quiet(() => tca.assignTransactionToCoordinator({ transactionId: D3, coordinatorId: TC_GERALD, brokerageId: BA }))
+  const jakeSettingsRow = junction(D3).find((a) => a.coordinator_id === TC_JAKE)
+  const jakeSettingsAccess = await access(U_JAKE, "tc", D3)
+  check("N12 FOLLOW-UP POSITIVE — the Settings door ends access the same way (Jake ended on D3, not admitted)", ok(viaSettings) && !!jakeSettingsRow?.ended_at && jakeSettingsAccess.role === "none", { viaSettings, jakeSettingsRow, jakeSettingsAccess })
+  check("N12 FOLLOW-UP POSITIVE — nothing was deleted: every coordinator who ever held D3 is still on file", [TC_JAKE, TC_GERALD].every((c) => junction(D3).some((a) => a.coordinator_id === c)), junction(D3))
+  // Fail closed before m1404 (no ended_at column): a non-primary row admits nobody, and a helper request is refused, never quietly ended.
+  const noCol = { message: "column transaction_assignments.ended_at does not exist", code: "42703" }
+  const fake = (rowsOut: Row[]) => ({ from: () => { const q: any = { select: (cols: string) => { q.cols = cols; return q }, eq: () => q, in: () => q, then: (res: (v: unknown) => unknown) => res(String(q.cols).includes("ended_at") ? { data: null, error: noCol } : { data: rowsOut, error: null }) }; return q } })
+  const pre = await quiet(() => oversight.readLiveAssignmentRows(fake([{ transaction_id: D1, coordinator_id: TC_JAKE, is_primary: true }, { transaction_id: D1, coordinator_id: TC_GERALD, is_primary: false }]), BA, { transactionIds: [D1] })) as Row
+  check("N12 FOLLOW-UP NEGATIVE — before m1404 (ended_at absent) the live read keeps only primary rows: a demoted coordinator is never silently kept (fail closed)", pre?.ok === true && pre.rows.length === 1 && pre.rows[0].coordinator_id === TC_JAKE, pre)
+  const other = await quiet(() => oversight.readLiveAssignmentRows({ from: () => { const q: any = { select: () => q, eq: () => q, in: () => q, then: (res: (v: unknown) => unknown) => res({ data: null, error: { message: "permission denied", code: "42501" } }) }; return q } }, BA, { transactionIds: [D1] })) as Row
+  check("N12 FOLLOW-UP NEGATIVE — any other refused read is a refusal (ok:false), never an empty list", other?.ok === false, other)
+  const writerSrc = stripComments(raw("lib/transactions/tc-pool.ts"))
+  check("N12 FOLLOW-UP NEGATIVE — the coordinator writer never deletes an assignment row (ending is an update)", /export async function writeCoordinatorAssignment/.test(writerSrc) && !/transaction_assignments"\)\s*\.delete\(/.test(writerSrc.slice(writerSrc.indexOf("export async function writeCoordinatorAssignment"), writerSrc.indexOf("async function liveDealIdsOf"))))
+  check("N12 FOLLOW-UP NEGATIVE — control: that finder recognises a delete when one is written", /transaction_assignments"\)\s*\.delete\(/.test(`svc.from("transaction_assignments").delete().eq("id", x)`))
+  const m1404 = raw("supabase/migrations/m1404-a-reassigned-coordinators-assignment-is-ended-not-deleted.sql")
+  check("N12 FOLLOW-UP (owner-held) — m1404 exists, is headed NOT APPLIED, adds ended_at / ended_by and backfills the demoted rows as ended", m1404.split("\n")[0] === "-- OWNER SQL PACKET — NOT APPLIED — Wave 159" && /ADD COLUMN IF NOT EXISTS ended_at/.test(stripComments(m1404)) && /ended_by/.test(stripComments(m1404)) && /is_primary = false/.test(stripComments(m1404)), m1404.split("\n")[0] || "absent")
+}
+
+section("N12 FOLLOW-UP — THE POOL SWEEP IS SCHEDULED: the dispatcher reaches closing-watchtower, which runs applyTcAssignmentPools as the cron actor")
+{
+  const hits: string[] = []
+  process.env.CRON_SECRET = process.env.CRON_SECRET || "fixture-secret"
+  const at = new Date("2026-12-09T10:17:00.000Z")
+  const dispatched = await quiet(() => cronDispatch.dispatchDueCrons({ now: at, baseUrl: "https://fixture.test", fetcher: async (url: string) => { hits.push(new URL(url).pathname); return { ok: true, status: 200 } } })) as Row
+  check("N12 FOLLOW-UP POSITIVE — at 10:17 UTC the existing dispatcher fires /api/cron/closing-watchtower (the hourly route; no new schedule)", dispatched?.failures?.length === 0 && hits.includes("/api/cron/closing-watchtower"), { hits: hits.slice(0, 5), dispatched })
+  const offMinute = new Date("2026-12-09T10:18:00.000Z")
+  const missed: string[] = []
+  await quiet(() => cronDispatch.dispatchDueCrons({ now: offMinute, baseUrl: "https://fixture.test", fetcher: async (url: string) => { missed.push(new URL(url).pathname); return { ok: true, status: 200 } } }))
+  check("N12 FOLLOW-UP NEGATIVE — at 10:18 UTC it does not (the finder is not trivially true)", !missed.includes("/api/cron/closing-watchtower"), missed)
+  const route = blankStrings(stripComments(raw("app/api/cron/closing-watchtower/route.ts")))
+  const call = raw("app/api/cron/closing-watchtower/route.ts")
+  check("N12 FOLLOW-UP POSITIVE — the route imports the sweep and calls it per brokerage as the schedule actor, behind verifyCronAuth", /import\s*\{\s*applyTcAssignmentPools\s*\}\s*from/.test(stripComments(call)) && /applyTcAssignmentPools\(\s*supabase\s*,\s*b\.id\s*,\s*\{[^}]*kind:\s*"schedule"/.test(stripComments(call)) && /verifyCronAuth\(req\)/.test(route), route.length ? "route present" : "route absent")
+  check("N12 FOLLOW-UP NEGATIVE — control: the call finder does not match a route that never calls the sweep", !/applyTcAssignmentPools\(/.test(stripComments(`import { runClosingWatchtower } from "x"\nawait runClosingWatchtower(b.id)`)))
+  // Executing it, cron_manager runs and deal_coordinator stays accountable: the ledger carries both, and never a person.
+  G.__Y5.mem = n12World()
+  rows("brokerage_settings").push({ id: id("9", 1), brokerage_id: BA, updated_at: null, settings: { tc_assignment_pools: { pools: { [L1]: HALVES } } } })
+  await quiet(() => pool.applyTcAssignmentPools(db(), BA, { onDate: "2026-12-09", actor: { kind: "schedule" } }))
+  const led = rows("agent_action_ledger").filter((l) => l.action === "transaction.coordinator.pool_assign")
+  check("N12 FOLLOW-UP POSITIVE — the scheduled sweep's receipts name deal_coordinator as the accountable manager and cron_manager as the executor, never a person", led.length === 2 && led.every((l) => l.actor_type === "manager" && l.actor_manager_key === "deal_coordinator" && !l.actor_user_id && l.detail?.executed_by === "cron_manager" && l.detail?.accountable_manager === "deal_coordinator"), led.map((l) => ({ t: l.actor_type, k: l.actor_manager_key, d: l.detail })))
+}
+
+section("N12 FOLLOW-UP — SOLO SEAT BAND (§2C 'sole agent gets one active agent seat along with optional office staff'): staff are free; the band is NOT changed here")
+{
+  const tr = await load("lib/kernel/tier-role-matrix.ts")
+  const pc = await load("lib/billing/plan-catalog.ts")
+  const staff = ["tc", "isa", "assistant", "office_manager"].filter((r) => (tr.FREE_STAFF_ROLES as Set<string> | string[] | undefined) && (tr.FREE_STAFF_ROLES instanceof Set ? tr.FREE_STAFF_ROLES.has(r) : (tr.FREE_STAFF_ROLES as string[]).includes(r)))
+  check("N12 FOLLOW-UP POSITIVE — office staff never consume a seat: every free-staff role is refused a seat by roleConsumesSeat", !tr.__err && typeof tr.roleConsumesSeat === "function" && staff.length > 0 && staff.every((r) => tr.roleConsumesSeat(r) === false), { staff })
+  check("N12 FOLLOW-UP NEGATIVE — control: a producing agent does consume a seat", !tr.__err && tr.roleConsumesSeat("agent") === true)
+  check("N12 FOLLOW-UP — OWNER DECISION (not changed): TIER_SEAT_BANDS.solo_agent is the one band definition, still pinned at the owner's wave-79A value; the one-seat reading of §2C would change tierForSeatCount's price tier for 2-agent prospects and the live max_agents column (m655), so it is the owner's / finance_manager's call", !pc.__err && typeof pc.TIER_SEAT_BANDS?.solo_agent === "number" && Object.isFrozen(pc.TIER_SEAT_BANDS), pc.TIER_SEAT_BANDS)
+}
+
 section("N12 NEGATIVE — OWNER-HELD: the database half (row security), written as packets, not applied")
 {
   const m98 = raw("supabase/migrations/m1398-a-coordinator-reads-only-the-deals-assigned-to-it.sql")
@@ -552,8 +648,9 @@ console.log([
   "Contact capture on an agent's SESSION client cannot read brokerage_settings under row security, so there an approved territory reads as unapproved (falls through to the rules) — proven only on the service client here.",
   "Leads carry no office column: a territory's office is judged by its agent's (and fallback's) office against the terms' office, not the lead's.",
   "A refused open-lead count is treated as at the limit (fail closed) — not exercised separately.",
-  "The pool sweep is run by an admin's button or a lib call; no cron runs it yet (CROSS-LANE).",
-  "A manually reassigned coordinator keeps a non-primary helper row on the deal (one primary, many helpers — unchanged), so the deal gate still admits them as assisting.",
+  "The pool sweep now runs hourly inside the existing closing-watchtower cron (dispatch proven with an injected fetcher; the route itself is source-scanned, not executed — it needs the cron kernel and every watchtower dependency).",
+  "A reassigned coordinator's row is ENDED (ended_at / ended_by) unless the admin keeps them as a named helper. The ended_at column is m1404, OWNER-HELD: until applied, a non-primary row admits nobody (fail closed) and a named-helper request is refused (helper_needs_migration). The in-memory database has no schema, so the 'column absent' path is proved with a stub client, not a live refusal.",
+  "SOLO SEAT BAND NOT CHANGED: TIER_SEAT_BANDS.solo_agent stays 2 (owner wave 79A, test:seat-bands, live max_agents m655). Reading §2C as one producer seat would move tierForSeatCount and therefore what a 2-agent prospect pays — a pricing decision, flagged for the owner.",
   "The territories and TC settings pages themselves are not rendered here (no RENDERED evidence).",
 ].join("\n  "))
 process.exit(failed === 0 ? 0 : 1)
