@@ -100,6 +100,9 @@ export interface PlanInput {
   sendWindow?: { startHour: number; endHour: number } | null
   /** WAVE 159 (Y1B): narration words per section key (from the approved deck) — chapters are balanced and timed by them. */
   sectionWords?: Record<string, number> | null
+  /** WAVE 159 (Y1B): chapters already delivered to the seller — a re-plan numbers its chapters after them ("Chapter 3 of 4",
+   *  never a second "Chapter 1"). 0 / absent for a fresh plan. */
+  chapterIndexOffset?: number
 }
 
 /** WAVE 158 (158E, T11): the plan state a touch waits in until the agent acknowledges a short-notice booking (§6: one spelling). */
@@ -343,7 +346,7 @@ function planChapterCalendar(input: {
  *   · shorter                        → 'condensed': the days that remain, fewer and LONGER chapters, the whole deck
  *                                      covered (at least ONE chapter while the meeting is still ahead).
  */
-export function describeSectionRunway(input: Pick<PlanInput, "appointmentAt" | "now" | "sections" | "bufferHoursBeforeAppt" | "minSpacingHours" | "timeZone" | "sendWindow" | "sectionWords">): SectionRunway {
+export function describeSectionRunway(input: Pick<PlanInput, "appointmentAt" | "now" | "sections" | "bufferHoursBeforeAppt" | "minSpacingHours" | "timeZone" | "sendWindow" | "sectionWords" | "chapterIndexOffset">): SectionRunway {
   const sections = input.sections ?? SECTION_SEQUENCE
   const keys = sections.map((s) => s.key)
   const N = sections.length
@@ -374,12 +377,14 @@ export function describeSectionRunway(input: Pick<PlanInput, "appointmentAt" | "
   })
   const normal = apptMs - now.getTime() >= NORMAL_RUNWAY_DAYS * 24 * 3_600_000
   const covered = cal.chapters.flatMap((c) => c.covers)
+  // A re-plan continues the seller's numbering after the chapters they already received.
+  const off = Math.max(0, Math.floor(Number(input.chapterIndexOffset) || 0))
   return {
     mode: normal ? "full" : "condensed", runwayHours, capacity: cal.chapters.length,
     scheduledKeys: keys.filter((k) => covered.includes(k)),
     withheldKeys: keys.filter((k) => !covered.includes(k)),
     fullProgramme: normal && covered.length === N,
-    chapters: cal.chapters,
+    chapters: off ? cal.chapters.map((c) => ({ ...c, index: c.index + off, of: c.of + off })) : cal.chapters,
     timeZone: cal.timeZone,
   }
 }
@@ -644,6 +649,8 @@ export interface ReplanResult {
   /** WAVE 159 (159D, owner canary 45): chapter clips whose recorded words name the EARLIER appointment day, unlinked (kept on the
    *  row as chapter_video_superseded, the agent told) so they never ride after the move. */
   staleClips?: number
+  /** WAVE 159 (Y1B): chapter clips set aside because the re-plan regrouped the chapter they were recorded for. */
+  regroupedClips?: number
 }
 
 /**
@@ -826,11 +833,11 @@ export async function replanOutstandingSections(
 
   const { data: rows, error: rowErr } = await supabase
     .from("presentation_sections")
-    .select("id, section_key, section_order, title, body, status, channel, delivered_at")
+    .select("id, section_key, section_order, title, body, status, channel, delivered_at, scheduled_for")
     .eq("presentation_id", presentationId)
     .order("section_order")
   if (rowErr) return { ok: false, replanned: 0, preserved: 0, withheld: 0, runway: null, error: rowErr.message }
-  type Row = { id: string; section_key: string; section_order: number; title: string | null; body: Record<string, unknown> | null; status: string; channel: string | null; delivered_at?: string | null }
+  type Row = { id: string; section_key: string; section_order: number; title: string | null; body: Record<string, unknown> | null; status: string; channel: string | null; delivered_at?: string | null; scheduled_for?: string | null }
   const all = (rows ?? []) as Row[]
   // WAVE 157 (157M.3): a touch HELD FOR THE AGENT (the seller replied, or the agent took over) is the agent's to resume — not re-planned here.
   // WAVE 158 (158E second follow-up, T10): a touch with ANY trace of a send is never re-planned, whatever its status reads.
@@ -885,6 +892,20 @@ export async function replanOutstandingSections(
     }
   }
 
+  // WAVE 159 (round Y, Y1B — G159-N03/N05): A CLIP RIDES ONLY THE CHAPTER IT WAS RECORDED FOR. A re-plan can regroup the parts
+  // still owed, so what each linked clip was recorded to tell (video_metadata.plan_covers) is read now — before anything moves;
+  // a refused read re-plans nothing (fail closed) — and compared with its row's NEW chapter below.
+  const recordedCovers = new Map<string, string[] | null>()
+  const stillLinked = outstanding.filter((r) => readChapterVideoLink(r.body))
+  if (stillLinked.length) {
+    const { data: meta, error: mErr } = await supabase.from("ai_video_projects").select("id, video_metadata").in("id", stillLinked.map((r) => readChapterVideoLink(r.body)!.ai_video_project_id)).eq("brokerage_id", p0.brokerage_id)
+    if (mErr) return { ok: false, replanned: 0, preserved, withheld: 0, runway: null, error: `not re-planned: the chapter clips could not be read (${mErr.message})` }
+    for (const v of (meta ?? []) as Array<{ id: string; video_metadata?: Record<string, unknown> | null }>) {
+      const pc = v.video_metadata?.plan_covers
+      recordedCovers.set(v.id, Array.isArray(pc) ? pc.map(String) : null)
+    }
+  }
+
   const { error: apptErr } = await supabase.from("listing_presentations").update({ appointment_at: new Date(appointmentAt).toISOString() }).eq("id", presentationId)
   if (apptErr) return { ok: false, replanned: 0, preserved, withheld: 0, runway: null, error: `appointment date not moved: ${apptErr.message}` }
   if (outstanding.length === 0) return { ok: true, replanned: 0, preserved, withheld: 0, runway: null }
@@ -898,16 +919,42 @@ export async function replanOutstandingSections(
   const calendar = await readChapterCalendarInputs(supabase, { brokerageId: pres.brokerage_id, contactId: pres.contact_id ?? null, appointmentId: (pres as { appointment_id?: string | null }).appointment_id ?? null })
   const deckRead = await readApprovedDeck(supabase, presentationId, pres.brokerage_id)
   const sectionWords = deckRead.ok ? deckWordsBySectionKey(deckRead.deck, all.map((r) => r.section_key)) : null
-  const runway = describeSectionRunway({ appointmentAt, now, sections: specs, timeZone: calendar.zone, sendWindow: calendar.window, sectionWords })
+  // The seller's numbering continues after the last chapter that reached them — a re-plan never sends a second "Chapter 1".
+  const chapterIndexOffset = all.reduce((m, r) => {
+    const c = readChapterPlan(r.body)
+    return c && c.leadKey === r.section_key && (r.status === "delivered" || r.status === "viewed") ? Math.max(m, c.index) : m
+  }, 0)
+  const runway = describeSectionRunway({ appointmentAt, now, sections: specs, timeZone: calendar.zone, sendWindow: calendar.window, sectionWords, chapterIndexOffset })
   // WAVE 158 (158E, T11): a reschedule onto a short runway is compressed only under the agent's recorded acknowledgement.
   const shortNoticeAcknowledged = await readShortNoticeAcknowledged(supabase, pres.brokerage_id, (pres as { appointment_id?: string | null }).appointment_id ?? null)
-  const planned = planPresentationSections({ presentationId, brokerageId: pres.brokerage_id, contactId: pres.contact_id ?? null, appointmentAt, now, sections: specs, shortNoticeAcknowledged, timeZone: calendar.zone, sendWindow: calendar.window, sectionWords })
+  const planned = planPresentationSections({ presentationId, brokerageId: pres.brokerage_id, contactId: pres.contact_id ?? null, appointmentAt, now, sections: specs, shortNoticeAcknowledged, timeZone: calendar.zone, sendWindow: calendar.window, sectionWords, chapterIndexOffset })
+  // A linked clip whose recorded parts are no longer EXACTLY the chapter its row now leads (or whose row now rides inside another
+  // chapter) is set aside with the reason — the seller never hears a part twice, or a chapter that is not this one. A clip recorded
+  // before chapters existed (no plan_covers) is judged as it always was.
+  let regroupedClips = 0
+  for (let i = 0; i < outstanding.length; i++) {
+    const link = readChapterVideoLink(planned[i].body)
+    const recorded = link ? recordedCovers.get(link.ai_video_project_id) ?? null : null
+    if (!link || !recorded) continue
+    const note = readChapterPlan(planned[i].body)
+    if (note && note.leadKey === outstanding[i].section_key && note.covers.length === recorded.length && note.covers.every((k, j) => k === recorded[j])) continue
+    const { chapter_video: cv, ...rest } = planned[i].body as Record<string, unknown>
+    planned[i] = { ...planned[i], body: { ...rest, chapter_video_superseded: { ...(cv as Record<string, unknown>), superseded_at: now.toISOString(), reason: "the chapter it was recorded for changed on the new plan" } } }
+    regroupedClips++
+  }
 
+  // What a person would call "the plan" for a row — compared by meaning (instants as instants; jsonb key order ignored).
+  const planOf = (status: string, at: string | null | undefined, body: Record<string, unknown> | null | undefined) => {
+    const c = readChapterPlan(body)
+    return JSON.stringify([status, at ? Date.parse(at) : null, sectionPlanState(body), c ? [c.index, c.of, c.covers, c.at ? Date.parse(c.at) : null] : null, readChapterVideoLink(body)?.ai_video_project_id ?? null])
+  }
   let replanned = 0
   let withheld = 0
+  let changed = 0
   for (let i = 0; i < outstanding.length; i++) {
     const r = outstanding[i]
     const p = planned[i]
+    if (planOf(r.status, r.scheduled_for, r.body) !== planOf(p.status, p.scheduled_for, p.body)) changed++
     const { data: upd, error: updErr } = await supabase
       .from("presentation_sections")
       .update({ status: p.status, scheduled_for: p.scheduled_for, body: p.body })
@@ -920,10 +967,14 @@ export async function replanOutstandingSections(
   }
   // THE CHANGED PLAN IS RECORDED AND THE AGENT IS TOLD (wave 159, Y1B — addendum §1D "record and notify the agent of the
   // changed plan"): how many chapter messages remain, on which days, and that every remaining section is still covered.
-  if (replanned > 0 && p0.agent_user_id && runway.chapters?.length) {
-    await notifyAgentOfChapterPlan(supabase, { brokerageId: p0.brokerage_id, agentUserId: p0.agent_user_id, contactId: p0.contact_id ?? null, presentationId, runway, why: "the appointment moved" })
+  // Told only when something CHANGED — the same re-plan asked twice (an idempotent retry) writes the same rows and no second notice.
+  if (replanned > 0 && changed > 0 && p0.agent_user_id && runway.chapters?.length) {
+    const why = regroupedClips
+      ? `the appointment moved, and ${regroupedClips === 1 ? "one recorded chapter clip no longer matches its chapter" : `${regroupedClips} recorded chapter clips no longer match their chapters`}, so ${regroupedClips === 1 ? "that chapter goes" : "those chapters go"} without a clip until recorded again`
+      : "the appointment moved"
+    await notifyAgentOfChapterPlan(supabase, { brokerageId: p0.brokerage_id, agentUserId: p0.agent_user_id, contactId: p0.contact_id ?? null, presentationId, runway, why })
   }
-  return { ok: true, replanned, preserved, withheld, runway, ...(staleClips ? { staleClips } : {}) }
+  return { ok: true, replanned, preserved, withheld, runway, ...(staleClips ? { staleClips } : {}), ...(regroupedClips ? { regroupedClips } : {}) }
 }
 
 /** WAVE 158 (158E, T11): read the booking's recorded short-notice acknowledgement (calendar_events.metadata.lead_time_policy).
