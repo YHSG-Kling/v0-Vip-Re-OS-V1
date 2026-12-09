@@ -11,6 +11,7 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { adaptResponse, type ConnectorShapeSpec, type ShapeDrift } from "./connector-shape"
 import { retryAsync } from "@/lib/errors"
 import { declaredConnectorAlternate, getConnectorSpec, type ConnectorAlternate } from "./connector-registry"
+import { isIpv4MappedIpv6, isPublicHostName } from "@/lib/net/public-address"
 
 export type GatewayAuth =
   | { style: "bearer"; token: string }                       // Authorization: Bearer <token>
@@ -92,20 +93,16 @@ export function publicFetchUrlRefusal(raw: string): string | null {
   return privateHostRefusal(host) ? refusal : null
 }
 
-/** PURE — true when a host name or address literal is not a public internet host (the rule publicFetchUrlRefusal applies). */
+/** PURE — true when a host name or address literal is not a public internet host (the rule publicFetchUrlRefusal applies).
+ *  Wave 159 round Y (integrator): the address and name tests that lived here were a second, weaker copy of THE one public-address
+ *  rule — they read IPv4-compatible / NAT64 / Teredo IPv6, documentation and benchmark ranges, and every non-`::`-prefixed
+ *  spelling of a mapped loopback as public. Survivor: lib/net/public-address.ts isPublicHostName (:99) → isPublicIpAddress (:50).
+ *  Kept here, on top of it: an IPv4-mapped IPv6 literal is refused outright (as before), and a numeric or hex spelling that is
+ *  not a canonical IP literal is refused (fail closed). */
 function privateHostRefusal(hostIn: string): boolean {
-  const host = hostIn.toLowerCase().replace(/^\[|\]$/g, "")
-  if (!host.includes(".") && !host.includes(":")) return true
-  if (host === "localhost" || /\.(localhost|local|internal|lan|home|corp|intranet)$/.test(host)) return true
-  if (host.includes(":")) {
-    return host === "::" || host === "::1" || /^f[cd]/.test(host) || /^fe[89ab]/.test(host) || host.startsWith("::ffff:")
-  }
-  const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
-  if (m) {
-    const a: number = Number(m[1]), b: number = Number(m[2])
-    return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224
-  }
-  return /^[\d.]+$/.test(host) || /^0x/i.test(host)
+  const host = hostIn.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "")
+  if (!isPublicHostName(host) || isIpv4MappedIpv6(host)) return true
+  return !/^\d{1,3}(\.\d{1,3}){3}$/.test(host) && !host.includes(":") && (/^[\d.]+$/.test(host) || /^0x/i.test(host))
 }
 
 /** The FETCH-time check: the host rule on the URL, then on every address its name resolves to (a public name that resolves to a
