@@ -363,7 +363,9 @@ check("NEGATIVE CONTROL …and does NOT fire on a migration merely being mention
 // embed credential, the legacy embed inventory) and m1403-one-active-row-per-phone-number.sql. Lane Y7B (owner ruling Q3/Q5,
 // addendum DG-03/DG-05): m1404-an-sso-domain-routes-logins-only-once-its-tenant-proves-it-by-dns.sql and
 // m1405-a-legacy-sso-connection-is-quarantined-until-its-domain-is-proven.sql. 36 + 8 = 44, the exact count, every file named.
-const NOT_APPLIED_BASELINE = 44 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
+// 44 → 45 (round Y follow-up, lane Y5, owner ruling §2C): m1415-a-reassigned-coordinators-assignment-is-ended-not-deleted.sql
+// (ended_at / ended_by on transaction_assignments; the code fails closed without it). 44 + 1 = 45, every file named.
+const NOT_APPLIED_BASELINE = 45 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
 // 1 → 2 (wave 141, lane 141B — immediate operations): m779-user-invitations-failed-dispatch-status.sql,
 // WRITTEN NOT APPLIED — user_invitations.status admits 'failed' (an invite whose email could not be dispatched
 // in the creating request is shown to the admin as FAILED with a Resend, owner ruling 2026-10-14). Deliberate

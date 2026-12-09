@@ -2371,3 +2371,29 @@ File: `supabase/migrations/m1405-a-legacy-sso-connection-is-quarantined-until-it
 **Code waiting on this packet:** none (it adds no schema; the code already treats every unproven row as quarantined).
 
 **Owner one-liner.** Every SSO connection set up before today stops signing people in until its workspace proves it owns the domain; nothing is deleted, and the broker turns it back on from the same settings card.
+
+## Packet — m1415: a reassigned coordinator's assignment is ended, not deleted (lane Y5 follow-up)
+
+File: `supabase/migrations/m1415-a-reassigned-coordinators-assignment-is-ended-not-deleted.sql` (round Y follow-up, lane Y5; gate G159-N12, owner ruling §2C: an assigned TC sees only the deals actually assigned to them). Independent of m1398 / m1399. It was written as m1404 and renumbered by the integrator: m1404 is the SSO packet above.
+
+**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor. One transaction. No lane and no integrator applies it.
+
+**Why.** When a deal's primary coordinator is reassigned, `lib/transactions/tc-pool.ts` `writeCoordinatorAssignment` ends the previous coordinator's `transaction_assignments` row (`ended_at` / `ended_by`, never deleted). Every access reader goes through the one read `lib/auth/agent-work-oversight.ts` `readLiveAssignmentRows`, which ignores an ended row. The admin may instead keep them as a named helper (`is_primary = false`, `ended_at` NULL), and the choice is recorded on the same receipt (`previous_coordinator: access_ended | kept_as_named_helper`).
+
+**The change.** It adds `ended_at timestamptz` and `ended_by uuid` (FK to `users.id`, on delete set null). The backfill marks every existing `is_primary = false` row as ended, because before this column the single writer only ever demoted a primary and never added helpers. LR52 counted 0 assignment rows live.
+
+**BEFORE readback** (file lines 21–24): the two columns are absent (0 rows), and `is_primary = false` rows number 0.
+
+**AFTER readback** (file lines 26–28):
+- **Positive:** the column query returns 2 rows.
+- **Negative:** no `is_primary = false` row has `ended_at` NULL.
+- Then regenerate the schema caches so `transaction_assignments` lists `ended_at` and `ended_by`.
+
+**Rollback** (file lines 30–34, exact): drop both columns. The code keeps working because it fails closed without them.
+
+**Code waiting on this packet:**
+- Until the packet is applied, a non-primary row admits nobody (fail closed).
+- Until then, a named-helper request is refused with `helper_needs_migration`.
+- Ending a previous primary works either way: it is demoted, and the live read keeps primaries only.
+
+**Owner one-liner.** When you hand a deal to a different coordinator, the old one stops seeing it, unless you choose to keep them on as a named helper. Nothing is deleted, and the history stays.
