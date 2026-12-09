@@ -160,7 +160,7 @@ function n11World(): MemClient {
 }
 
 /** The N12 world: one office (office one) with Jake Kennedy and Gerald Key and four agents; deals D1/D3 assigned, D2/D4 waiting. */
-function n12World(names: { jake: [string, string, string]; gerald: [string, string, string] } = { jake: ["Jake", "Kennedy", "Jake Kennedy"], gerald: ["Gerald", "Key", "Gerald Key"] }): MemClient {
+function n12World(names: { jake: [string, string, string]; gerald: [string, string, string] } = { jake: ["Jake", "Kennedy", "Jake Kennedy"], gerald: ["Gerald", "Key", "Gerald Key"] }, memOpts: Parameters<typeof memSupabase>[1] = {}): MemClient {
   const deal = (did: string, b: string, agentId: string, coordinatorId: string | null): Row =>
     ({ id: did, brokerage_id: b, agent_id: agentId, buyer_agent_id: null, seller_agent_id: null, coordinator_id: coordinatorId, deal_type: "buyer", status: "active", stage: "UNDER_CONTRACT", deleted_at: null, property_address: `${did.slice(-1)} Fixture Way` })
   return memSupabase({
@@ -184,7 +184,7 @@ function n12World(names: { jake: [string, string, string]; gerald: [string, stri
       { id: id("8", 3), brokerage_id: BA, transaction_id: D3, coordinator_id: TC_GERALD, is_primary: true, assigned_by: U_ADM },
     ],
     brokerage_settings: [], notifications: [], user_role_assignments: [], organization_members: [], teams: [], agent_action_ledger: [], tenant_policy_versions: [],
-  })
+  }, memOpts)
 }
 
 function seat(userId: string, brokerageId: string, userType: string, agentId: string | null = null) {
@@ -588,6 +588,25 @@ section("N12 FOLLOW-UP — REASSIGNMENT ENDS ACCESS (§2C): the previous coordin
   check("N12 FOLLOW-UP NEGATIVE — before m1415 (ended_at absent) the live read keeps only primary rows: a demoted coordinator is never silently kept (fail closed)", pre?.ok === true && pre.rows.length === 1 && pre.rows[0].coordinator_id === TC_JAKE, pre)
   const other = await quiet(() => oversight.readLiveAssignmentRows({ from: () => { const q: any = { select: () => q, eq: () => q, in: () => q, then: (res: (v: unknown) => unknown) => res({ data: null, error: { message: "permission denied", code: "42501" } }) }; return q } }, BA, { transactionIds: [D1] })) as Row
   check("N12 FOLLOW-UP NEGATIVE — any other refused read is a refusal (ok:false), never an empty list", other?.ok === false, other)
+  // THE WRITER ON TODAY'S LIVE SCHEMA (m1415 NOT applied — wave159-b register rows for transaction_assignments.ended_at / ended_by):
+  // the in-memory database refuses any statement naming either column with 42703, exactly as PostgREST does. The writer must still
+  // reassign — demoting the previous primary WITHOUT naming the column (the live read keeps primaries only there, so access ends) —
+  // and a named-helper request must be REFUSED (helper_needs_migration), with nothing written.
+  {
+    const preDb = n12World(undefined, { missingColumns: { transaction_assignments: ["ended_at", "ended_by"] } })
+    const preMove = await quiet(() => pool.writeCoordinatorAssignment(preDb, { brokerageId: BA, transactionId: D1, coordinatorId: TC_GERALD, assignedByUserId: U_ADM, enforceCapacity: true })) as Row
+    const preJake = preDb.tables.transaction_assignments.find((a) => a.transaction_id === D1 && a.coordinator_id === TC_JAKE)
+    const preGerald = preDb.tables.transaction_assignments.find((a) => a.transaction_id === D1 && a.coordinator_id === TC_GERALD)
+    const preLive = await quiet(() => oversight.readLiveAssignmentRows(preDb, BA, { transactionIds: [D1] })) as Row
+    check("N12 PACKET-ONLY WRITE (m1415 NOT applied) — reassigning on today's schema succeeds without naming ended_at / ended_by: Jake demoted (kept on file), Gerald primary, and the live read admits only Gerald",
+      preMove?.ok === true && (preMove.endedCoordinatorIds ?? []).includes(TC_JAKE) && preJake?.is_primary === false && !("ended_at" in (preJake ?? {})) && preGerald?.is_primary === true && !("ended_at" in (preGerald ?? {})) &&
+      preLive?.ok === true && preLive.endedAtColumn === false && preLive.rows.length === 1 && preLive.rows[0].coordinator_id === TC_GERALD, { preMove, preJake, preGerald, preLive })
+    const keepDb = n12World(undefined, { missingColumns: { transaction_assignments: ["ended_at", "ended_by"] } })
+    const keepPre = await quiet(() => pool.writeCoordinatorAssignment(keepDb, { brokerageId: BA, transactionId: D1, coordinatorId: TC_GERALD, assignedByUserId: U_ADM, enforceCapacity: true, keepPreviousAsHelper: true })) as Row
+    const keepDeal = keepDb.tables.transactions.find((t) => t.id === D1)
+    check("N12 PACKET-ONLY WRITE (m1415 NOT applied) — a named-helper request on today's schema is REFUSED (helper_needs_migration) and nothing is written: D1 still Jake's, no Gerald row",
+      keepPre?.ok === false && keepPre.code === "helper_needs_migration" && keepDeal?.coordinator_id === TC_JAKE && !keepDb.tables.transaction_assignments.some((a) => a.transaction_id === D1 && a.coordinator_id === TC_GERALD), { keepPre, keepDeal })
+  }
   const writerSrc = stripComments(raw("lib/transactions/tc-pool.ts"))
   check("N12 FOLLOW-UP NEGATIVE — the coordinator writer never deletes an assignment row (ending is an update)", /export async function writeCoordinatorAssignment/.test(writerSrc) && !/transaction_assignments"\)\s*\.delete\(/.test(writerSrc.slice(writerSrc.indexOf("export async function writeCoordinatorAssignment"), writerSrc.indexOf("async function liveDealIdsOf"))))
   check("N12 FOLLOW-UP NEGATIVE — control: that finder recognises a delete when one is written", /transaction_assignments"\)\s*\.delete\(/.test(`svc.from("transaction_assignments").delete().eq("id", x)`))

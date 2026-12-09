@@ -2426,8 +2426,12 @@ File: `supabase/migrations/m1415-a-reassigned-coordinators-assignment-is-ended-n
 **Rollback** (file lines 30–34, exact): drop both columns. The code keeps working because it fails closed without them.
 
 **Code waiting on this packet:**
-- Until the packet is applied, a non-primary row admits nobody (fail closed).
-- Until then, a named-helper request is refused with `helper_needs_migration`.
-- Ending a previous primary works either way: it is demoted, and the live read keeps primaries only.
+
+| File | Exported function | Read or write | Packet-only schema | Guard key | Assertion id | What the assertion drives |
+|---|---|---|---|---|---|---|
+| `lib/transactions/tc-pool.ts` | `writeCoordinatorAssignment` | write | `transaction_assignments.ended_at` | `test:wave159-y5` | `N12 PACKET-ONLY WRITE (m1415 NOT applied)` | It drives the writer on today's live schema, built with `missingColumns: { transaction_assignments: ["ended_at", "ended_by"] }`, so any statement naming either column is refused 42703. Reassigning D1 succeeds without naming the column: Jake is demoted and kept on file, Gerald is primary, and the live read (`endedAtColumn: false`) admits only Gerald. A named-helper request on the same schema is refused with `helper_needs_migration`, and nothing is written. Verified 2026-12-09 by the integrator: the guard ran 123 passed, 0 failed. |
+| `lib/transactions/tc-pool.ts` | `writeCoordinatorAssignment` | write | `transaction_assignments.ended_by` | `test:wave159-y5` | `N12 PACKET-ONLY WRITE (m1415 NOT applied)` | The same writer and the same assertions. `ended_by` is written only beside `ended_at`, in the same statement. |
+
+Until the packet is applied, a non-primary row admits nobody (fail closed), and a named-helper request is refused. Ending a previous primary works either way: it is demoted, and the live read keeps primaries only.
 
 **Owner one-liner.** When you hand a deal to a different coordinator, the old one stops seeing it, unless you choose to keep them on as a named helper. Nothing is deleted, and the history stays.
