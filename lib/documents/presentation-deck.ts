@@ -414,12 +414,41 @@ export function screenHomeClaims(text: string | null | undefined, supported: str
 
 /** The ONE estimate engine's seller-side cost CATEGORIES for the presentation's state — labels only, never an amount. */
 async function sellerCostCategories(row: ListingPresentationRow): Promise<{ stateName: string | null; labels: string[] }> {
-  const asOf = String(row.built_at ?? row.created_at ?? "").slice(0, 10)
-  if (!row.state || !/^\d{4}-\d{2}-\d{2}$/.test(asOf)) return { stateName: null, labels: [] }
+  return sellerCostCategoriesFor(row.state, String(row.built_at ?? row.created_at ?? ""))
+}
+/** The same categories for any seller-facing surface (the digital plan page renders them — owner §1E): state + a dated instant. */
+export async function sellerCostCategoriesFor(state: string | null | undefined, asOfInstant: string | null | undefined): Promise<{ stateName: string | null; labels: string[] }> {
+  const asOf = String(asOfInstant ?? "").slice(0, 10)
+  if (!state || !/^\d{4}-\d{2}-\d{2}$/.test(asOf)) return { stateName: null, labels: [] }
   const { estimateClosingCosts } = await import("@/lib/offers/net-sheet-calc")
-  const est = estimateClosingCosts({ price: 100_000, state: row.state, asOf })
+  const est = estimateClosingCosts({ price: 100_000, state, asOf })
   const labels = [...new Set(est.lines.filter((l) => l.sides.includes("seller")).map((l) => l.label.replace(/\s*\([^)]*\d[^)]*\)/g, "").trim()).filter((l) => l && !/\$|\d{3}/.test(l)))]
   return { stateName: est.jurisdiction.stateName ?? null, labels }
+}
+
+export type StaffMeetingAppendixRow = { label: string; listPrice: number | null; closingCosts: number | null; commission: number | null; commissionBasis: string | null; proceeds: number | null }
+export type StaffMeetingAppendix = { low: number | null; mid: number | null; high: number | null; rows: StaffMeetingAppendixRow[] }
+/**
+ * STAFF ONLY (owner addendum §1E: the seller's figures belong "only in the agent's private, actual meeting presentation, on
+ * access-controlled agent/broker/compliance surfaces"). The listing's value range and net-sheet rows — the agent_meeting copy's
+ * figures — returned ONLY when the signed-in person is STAFF OF THIS LISTING: a user of the listing's tenant whom the artifact
+ * door's approval gate (authorizeArtifactActor, purpose "approve") admits over the listing's agent. The gate and the read are one
+ * function, so no caller can select the figures without passing it. Tenant-pinned. Every refused read and every refusal answers
+ * null — fewer things shown, never more. A seller-facing surface (the plan page) calls this and renders nothing when it is null.
+ */
+export async function readStaffMeetingAppendix(svc: Db, a: { brokerageId: string; presentationId: string; principalUserId: string | null; contactId: string | null; viewerUserId: string | null }): Promise<StaffMeetingAppendix | null> {
+  if (!a.viewerUserId || !a.principalUserId || !a.brokerageId || !a.presentationId) return null
+  const { data: me, error: meErr } = await svc.from("users").select("id, user_type").eq("id", a.viewerUserId).eq("brokerage_id", a.brokerageId).maybeSingle()
+  if (meErr || !me) return null
+  const who = await authorizeArtifactActor(svc as never, { brokerageId: a.brokerageId, actorUserId: a.viewerUserId, actorUserType: (me as { user_type?: string | null }).user_type ?? null, principalUserId: a.principalUserId, contactId: a.contactId, purpose: "approve", kind: "presentation" })
+  if (!who.ok) return null
+  const { data: f, error } = await svc.from("listing_presentations").select("cma_low_value, cma_mid_value, cma_high_value, net_sheet").eq("id", a.presentationId).eq("brokerage_id", a.brokerageId).maybeSingle()
+  if (error || !f) return null
+  const rows = Array.isArray(f.net_sheet) ? (f.net_sheet as Array<Record<string, unknown>>) : []
+  return {
+    low: num(f.cma_low_value), mid: num(f.cma_mid_value), high: num(f.cma_high_value),
+    rows: rows.map((r) => ({ label: LABEL[String(r.pricePoint)] ?? String(r.pricePoint ?? "Scenario"), listPrice: num(r.listPrice), closingCosts: num(r.estimatedClosingCosts), commission: commissionOf(r), commissionBasis: commissionBasisOf(r), proceeds: num(r.estimatedSellerProceeds) })),
+  }
 }
 
 export interface DeckDeps {

@@ -13,9 +13,16 @@
  *   N07 — the seller copy (seller_distribution) carries no seller figure: raw PDF bytes, the extracted text and every section's
  *         narration text are searched for each private figure (scripts/figure-absence.ts mentionsFigure) → zero; the agent's
  *         meeting copy carries them (control). ONE closing-cost engine (a source census, with its finder control).
+ *   §1E — THE PLAN PAGE IS THE QR-ACCESSIBLE DIGITAL KIT (coordinator follow-up): the REAL app/portal/listing-plan/[id]/page.tsx is
+ *         rendered on the server for the seller's own signed-in session HOLDING an approved, shared seller_net_sheet (the 159K3
+ *         private share), the seller's share link, an anonymous scan and a signed-in user of the tenant who is not staff of the
+ *         listing → zero private figures in the markup, its visible text and every file it links (positive control: the finder
+ *         sees a planted figure and follows a planted link); the listing's own agent (staff) → the private appendix with figures.
  *
  * TIME: every date derives from the run (an hour-floored now). RED AT BASE: W159Y1A_ROOT=<pre-round tree>.
  * Writes nothing inside the repository.
+ * Run: NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-y1a-guard.ts — WITHOUT --conditions=react-server (§1E renders the
+ * page with react-dom/server, which that condition refuses; a run under it fails the §1E harness check by name).
  */
 import { existsSync, readFileSync, statSync, readdirSync } from "node:fs"
 import { join } from "node:path"
@@ -44,14 +51,21 @@ const EV_BUY = u("2", 2), EV_BUYP = u("2", 3), PRES_BUYP = u("d", 2), C_BUY = u(
 
 // ── seams (installed BEFORE any app module loads) ─────────────────────────────────────────────────────────────────────────
 const G = globalThis as any
-G.__Y = { mem: null as MemClient | null, net: [] as string[] }
+G.__Y = { mem: null as MemClient | null, net: [] as string[], authUser: null as null | { id: string; email: string } }
+const REACT_URL = JSON.stringify(pathToFileURL(createRequire(join(ROOT, "package.json")).resolve("react")).href)
+// The session client is the in-memory database plus a stub session (§1E: WHO is signed in — `authUser`, null = anonymous).
+const SESSION_CLIENT = "const withSession = () => { const Y = globalThis.__Y; return new Proxy(Y.mem, { get(t, k) { if (k === 'auth') return { getUser: async () => ({ data: { user: Y.authUser ?? null }, error: null }) }; const v = t[k]; return typeof v === 'function' ? v.bind(t) : v } }) };"
 const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
   "next/headers": "export async function headers(){ return new Map() }; export async function cookies(){ return { get(){}, getAll(){ return [] }, set(){}, delete(){} } }",
-  "@/lib/supabase/server": "export async function createClient(){ return globalThis.__Y.mem }; export async function createServerClient(){ return globalThis.__Y.mem }",
+  "@/lib/supabase/server": `${SESSION_CLIENT} export async function createClient(){ return withSession() }; export async function createServerClient(){ return withSession() }`,
   "@/lib/supabase/service": "export function createServiceClient(){ return globalThis.__Y.mem }",
   "@/lib/ai/models": "export const generateTextRouted = async () => { globalThis.__Y.net.push('ai'); return { text: '' } }; export const generateText = async () => { globalThis.__Y.net.push('ai'); return { text: '' } }",
+  // §1E — what the plan page's UI imports and a server render cannot reach (the same seams as scripts/wave159-k3-guard.ts).
+  "next/link": `import * as R from ${REACT_URL}; export default function Link(p){ const { href, children, prefetch, ...rest } = p; return R.createElement('a', { ...rest, href: typeof href === 'string' ? href : String(href?.pathname ?? '') }, children) }`,
+  "next/navigation": "export function notFound(){ throw new Error('NOT_FOUND') }; export function redirect(u){ throw new Error('REDIRECT ' + u) }; export const usePathname = () => '/'; export const useRouter = () => ({ push(){}, refresh(){} }); export const useSearchParams = () => new URLSearchParams()",
+  "@/lib/learning-router/milestone-gated-modules": "export async function resolveMilestoneGatedFeed(){ return { unlocked: [], upcoming: [], currentMilestone: null } }",
 }
 for (const k of Object.keys(process.env)) if (/RENTCAST|BATCHDATA|PERPLEXITY|IDX_?BROKER|DATAFINITI|ATTOM|OPENAI|ANTHROPIC|AI_GATEWAY|GOOGLE_MAPS|MAPBOX|XARA|LOB_/i.test(k)) delete process.env[k]
 globalThis.fetch = (async (url: unknown) => { G.__Y.net.push(`fetch:${String(url).slice(0, 60)}`); throw new Error("network refused by the proof") }) as typeof fetch
@@ -63,8 +77,9 @@ function aliasPath(rel: string): string | null {
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
     if (BY_SPEC[spec] !== undefined) return { url: dataUrl(BY_SPEC[spec]), shortCircuit: true }
-    const aliased = spec.startsWith("@/") ? aliasPath(spec.slice(2)) : null
-    return aliased ? { url: pathToFileURL(aliased).href, shortCircuit: true } : next(spec, ctx)
+    const aliased = spec.startsWith("@/components/") ? (aliasPath(`app/components/${spec.slice(13)}`) ?? aliasPath(spec.slice(2))) : spec.startsWith("@/") ? aliasPath(spec.slice(2)) : null
+    // A .tsx file goes through the loader's own resolve (it marks the format a .tsx needs); everything else short-circuits as before.
+    return aliased ? (aliased.endsWith(".tsx") ? next(pathToFileURL(aliased).href, ctx) : { url: pathToFileURL(aliased).href, shortCircuit: true }) : next(spec, ctx)
   },
 })
 const load = async (p: string): Promise<any> => { if (!existsSync(join(ROOT, p))) throw new Error(`${p} does not exist in ${ROOT}`); return import(pathToFileURL(join(ROOT, p)).href) }
@@ -304,14 +319,96 @@ async function main() {
     check("N03 [fail closed] — the accessor answers a buyer consultation with a refusal (no seller deck), and a request naming two keys is refused", buyer?.ok === false && buyer?.code === "buyer_consultation" && (await get({ presentationId: PRES1, appointmentId: EV1 }))?.code === "bad_input", buyer)
   }
 
+  // ═══ §1E — THE PLAN PAGE IS THE QR-ACCESSIBLE DIGITAL KIT ═════════════════════════════════════════════════════════════════
+  section("§1E · the plan page (the QR-accessible digital kit): no seller figure for anyone but staff of the listing — decided on the server")
+  {
+    process.env.SECRETS_ENCRYPTION_KEY = "y1a-guard-test-key-not-a-secret-0123456789"
+    let page: any = null, bkp: any = null
+    try { bkp = await load("lib/listing-presentation/box-kit-pieces.ts"); page = await quiet(() => load("app/portal/listing-plan/[id]/page.tsx")) }
+    catch (e) { console.log(`  · the plan page did not load: ${(e as Error).message.slice(0, 300)}`) }
+    const React = await import("react")
+    G.React = (React as any).default ?? React // a tree compiled with the classic JSX runtime gets the one React
+    let renderToStaticMarkup: ((el: any) => string) | null = null
+    try { renderToStaticMarkup = (await import("react-dom/server")).renderToStaticMarkup }
+    catch (e) { check("§1E HARNESS — react-dom/server loads (run this guard WITHOUT --conditions=react-server: `tsx scripts/wave159-y1a-guard.ts`)", false, (e as Error)?.message?.slice(0, 200)) }
+    const textOf = (h: string) => h.replace(/<script[\s\S]*?<\/script>/g, " ").replace(/<[^>]+>/g, " ").replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, "\"").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s+/g, " ").trim()
+    const U_A2 = u("a", 2), SELLER_USER = u("a", 9), SELLER_EMAIL = "jane.seller@example.test"
+    const pw = world({ answers: null })
+    Object.assign(pw.tables.listing_presentations.find((r) => r.id === PRES1)!, { delivery_approved_at: at(-1) })
+    Object.assign(pw.tables.contacts.find((r) => r.id === C1)!, { email: SELLER_EMAIL, contact_type: "seller", contact_persona: null, deleted_at: null })
+    pw.tables.users.push({ id: U_A2, brokerage_id: B1, user_type: "agent", status: "active", first_name: "Other", last_name: "Agent", email: "other@harbor.test", location_id: null, deleted_at: null, team_id: null })
+    pw.tables.presentation_sections = [
+      { id: u("9", 1), brokerage_id: B1, presentation_id: PRES1, section_key: "welcome", section_order: 1, title: "Welcome to your plan", body: { note: "We start with you." }, status: "delivered", channel: "portal", render_id: null },
+      { id: u("9", 2), brokerage_id: B1, presentation_id: PRES1, section_key: "marketing", section_order: 2, title: "How we will market your home", body: {}, status: "delivered", channel: "both", render_id: null },
+    ]
+    pw.tables.remotion_composition_renders = []
+    const v: string | null = bkp ? (await quiet(() => bkp.readSellerPacketAccess(pw, { presentationId: PRES1, linkVersion: null })))?.currentVersion ?? null : null
+    // The printed code for this version (as the one minter records it) and the agent's APPROVED estimate, SHARED with this seller
+    // for this version (the 159K3 private share) — its stored bytes carry every private figure.
+    const EST_PATH = "est/y1a-estimate.pdf", EST_REF = `docref://documents/${EST_PATH}`, SHA = "ab".repeat(32)
+    const estimateText = NET.map((r) => `${r.pricePoint}: list $${r.listPrice.toLocaleString("en-US")} · closing costs $${r.estimatedClosingCosts.toLocaleString("en-US")} · estimated proceeds $${r.estimatedSellerProceeds.toLocaleString("en-US")}`).join("\n")
+    ;((pw as any).__uploads as Array<{ bucket: string; path: string; bytes: Uint8Array }>).push({ bucket: "documents", path: EST_PATH, bytes: Buffer.from(estimateText) })
+    if (v) {
+      pw.tables.qr_codes.push({ id: u("8", 9), brokerage_id: B1, slug: "y1a-plan", label: `artifact:listing_presentations:${PRES1}:mail_panel:tenant:box_kit:welcome_letter:x`, target_url: `${ORIGIN}/portal/listing-plan/${PRES1}?v=${v}`, mint_context: { variant: `box_kit:welcome_letter:${EV1}`, contact_id: C1, source_table: "listing_presentations", asset_id: PRES1 } })
+      pw.tables.generated_documents.push({ id: u("3", 90), brokerage_id: B1, document_type: "seller_net_sheet", blob_url: EST_REF, metadata: { artifact: { kind: "seller_net_sheet", sha256: SHA, version: 1, approval: { sha256: SHA, version: 1, at: at(0, -2), by: U_A1 }, superseded_by: null, storage: { bucket: "documents", path: EST_PATH, ref: EST_REF }, detail: { presentation_id: PRES1 }, deliveries: [{ channel: "portal", recipient: `contact:${C1}`, receipt: v, sha256: SHA }] } } })
+    }
+    const acc = v && bkp ? await quiet(() => bkp.readSellerPacketAccess(pw, { presentationId: PRES1, linkVersion: v })) : null
+    const render = async (q: Record<string, string>, user: null | { id: string; email: string }) => {
+      G.__Y.authUser = user
+      try { return { html: await quiet(async () => renderToStaticMarkup!(await page.default({ params: Promise.resolve({ id: PRES1 }), searchParams: Promise.resolve(q) }))) as string, threw: null as string | null } }
+      catch (e) { return { html: "", threw: (e as Error)?.message ?? String(e) } }
+      finally { G.__Y.authUser = null }
+    }
+    // EVERYTHING a viewer receives: the markup (so CSS-hidden text counts), its visible text, and every stored file it links.
+    const reach = (h: string) => {
+      const files = [...h.matchAll(/href="([^"]+)"/g)].map((x) => x[1].replace(/&amp;/g, "&")).flatMap((href) => {
+        const ref = /[?&]ref=([^&]+)/.exec(href)?.[1]
+        const mm = /^docref:\/\/([^/]+)\/(.+)$/.exec(ref ? decodeURIComponent(ref) : href)
+        const f = mm ? ((pw as any).__uploads as Array<{ bucket: string; path: string; bytes: Uint8Array }>).find((x) => x.bucket === mm[1] && x.path === mm[2]) : null
+        return f ? [Buffer.from(f.bytes).toString("latin1")] : []
+      })
+      return [h, textOf(h), ...files].join("\n")
+    }
+    const seen = (h: string) => PRIVATE.filter((n) => mentionsFigure(reach(h), figureRe(n)))
+    const linksEstimate = (h: string) => h.includes(encodeURIComponent(EST_REF)) || h.includes(EST_PATH)
+    const tok = v && pp?.signSellerPlanShare ? pp.signSellerPlanShare({ brokerageId: B1, presentationId: PRES1, contactId: C1, kitVersion: v, now: new Date() }) : null
+    const ready = !!page?.default && !!v && !!renderToStaticMarkup
+    const absent = { html: "", threw: "the page or the kit version is absent" as string | null }
+    const sellerSession = ready ? await render({ v: v! }, { id: SELLER_USER, email: "Jane.Seller@Example.test" }) : absent
+    const shareLink = ready && tok ? await render({ v: v!, s: tok }, null) : { html: "", threw: "no share token" }
+    const anonymous = ready ? await render({ v: v! }, null) : absent
+    const otherUser = ready ? await render({ v: v! }, { id: U_A2, email: "other@harbor.test" }) : absent
+    const staff = ready ? await render({ v: v! }, { id: U_A1, email: "dana@harbor.test" }) : absent
+    const sellerText = textOf(sellerSession.html)
+    check("§1E FIXTURE — 159D's own reader opens this version and says private pricing WOULD open (the approved estimate is recorded as shared with this seller for it), so only the page's own rule can hold the figures back",
+      !!v && acc?.open === true && acc?.pricing === true, { v, acc })
+    const planted = sellerSession.html.replace("</footer>", `<p class="hidden">Estimated proceeds $${(MID - 5828).toLocaleString("en-US")}</p></footer>`)
+    check("§1E POSITIVE CONTROL — the finder sees a figure planted in the seller's rendered markup (CSS-hidden), and it follows a planted link to the approved estimate file and sees all nine figures in it",
+      figureFinderControl() && planted !== sellerSession.html && seen(planted).includes(MID - 5828) && seen(`<a href="/api/documents/open?ref=${encodeURIComponent(EST_REF)}">x</a>`).length === PRIVATE.length,
+      { planted: seen(planted), linked: seen(`<a href="/api/documents/open?ref=${encodeURIComponent(EST_REF)}">x</a>`).length })
+    check("§1E NEGATIVE (red at base) — the seller's OWN signed-in session, holding the approved private share: recognised as the seller (their appointment shows), given the seller-safe concept (how a CMA prices a home; a net sheet needs a signed purchase contract and the lender's written payoff statement), and ZERO of the 9 private figures in the server-rendered markup, its text or any file it links — no link to the estimate, no staff appendix",
+      !!sellerSession.html && /We meet/.test(sellerText) && /How your numbers are worked out/.test(sellerText) && /signed purchase contract/.test(sellerText) && /written payoff statement/.test(sellerText)
+        && seen(sellerSession.html).length === 0 && !linksEstimate(sellerSession.html) && !/Private meeting appendix/.test(sellerText),
+      { threw: sellerSession.threw, weMeet: /We meet/.test(sellerText), concept: /signed purchase contract/.test(sellerText), hits: seen(sellerSession.html), linksEstimate: linksEstimate(sellerSession.html) })
+    check("§1E NEGATIVE (red at base) — the seller's private share link (`&s=`, valid for this plan, seller and version), an anonymous scan of the printed code, and a signed-in agent of the same tenant who is not staff of this listing each get the concept and ZERO private figures, no estimate link, no appendix",
+      [shareLink, anonymous, otherUser].every((x) => !!x.html && /signed purchase contract/.test(textOf(x.html)) && seen(x.html).length === 0 && !linksEstimate(x.html) && !/Private meeting appendix/.test(textOf(x.html))) && /We meet/.test(textOf(shareLink.html)),
+      [shareLink, anonymous, otherUser].map((x) => ({ threw: x.threw, hits: seen(x.html), link: linksEstimate(x.html) })))
+    const staffText = textOf(staff.html)
+    check("§1E POSITIVE (red at base) — STAFF of the listing (its own agent, signed in; the artifact door's approval gate) sees the private meeting appendix with the figures (value range, closing costs, estimated proceeds)",
+      /Private meeting appendix/.test(staffText) && [LOW, MID, HIGH, 5828, MID - 5828].every((n) => mentionsFigure(staffText, figureRe(n))),
+      { threw: staff.threw, appendix: /Private meeting appendix/.test(staffText), hits: PRIVATE.filter((n) => mentionsFigure(staffText, figureRe(n))) })
+  }
+
   check("NO NETWORK — no fetch and no model call was attempted", G.__Y.net.length === 0, G.__Y.net)
   const ok = failed === 0
   console.log(`\n${ok ? "WAVE159_Y1A_PASS" : "WAVE159_Y1A_FAIL"}`)
   if (fails.length) for (const f of fails) console.log(`  - ${f}`)
   console.log(`${passed} passed, ${failed} failed`)
   console.log(`BLIND SPOTS: the raw-byte search reads the file and every inflated stream as latin1 — the deck embeds a subset font, so glyph-coded text is
-  searched through the extracted text (pdf-parse) instead; the anonymous-scan pricing rule of the plan page is 159K3's (wave159-k3 holds it), not re-driven
-  here; the chain's own re-entry door (listing-appt-prep reenterBoxKitAfterApproval, lane Y1B) reaches this door's buyer refusal but is not driven here;
+  searched through the extracted text (pdf-parse) instead; §1E drives the plan page for the seller's session, the share link, an anonymous scan, a non-staff
+  agent and the listing's own agent — a broker / compliance seat is admitted to the appendix by the artifact door's approval rule (authorizeArtifactActor),
+  which is not re-driven for those seats here, and the page's chapter videos (159V) are wave159-k3's, not driven here (the §1E chapters carry no render);
+  a stored file is followed only when the page links it through the document door (?ref=docref://…); the chain's own re-entry door (listing-appt-prep reenterBoxKitAfterApproval, lane Y1B) reaches this door's buyer refusal but is not driven here;
   the ONE-engine census is a source scan of lib/ and app/ (comments and strings stripped) beside the driven seller copy.`)
   process.exit(ok ? 0 : 1)
 }
