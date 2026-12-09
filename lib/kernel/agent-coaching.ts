@@ -43,6 +43,8 @@ import { generateAgentScorecards, type AgentScorecard } from "@/lib/intelligence
 import { isoWeekTag } from "@/lib/kernel/commission-forecaster"
 import { DEFAULT_STALE_DAYS } from "@/lib/ai-isa/stale-contact-detector"
 import { usd } from "@/lib/format/money"
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto"
+import { derivedSigningKeys } from "@/lib/security/secret-crypto"
 
 type Svc = ReturnType<typeof createServiceClient>
 
@@ -810,12 +812,39 @@ export interface MomentState {
   grants: Array<{ contactId: string; mentorUserId: string; grantedAt: string; expiresAt: string; revokedAt: string | null }>
 }
 
-const encodeMoment = (s: MomentState) => `${MOMENT_MARK}${JSON.stringify(s)}`
-function decodeMoment(description: unknown): MomentState | null {
+// Wave 159 round Y review (C1): the moment's state lives in tasks.description, a column the generic task editor and any direct
+// write can reach, and it decides who may read a client (grants), what counts as "Completed" and which course an accept
+// enrols. So the state is SEALED: an HMAC under a purpose-bound subkey of the platform key (lib/security/secret-crypto.ts
+// derivedSigningKeys), over the task row's id plus the JSON, written only here. decodeMoment returns null for a description
+// that is unsealed, sealed for another row, or edited since — the moment then does not exist for any reader (fail closed).
+// No key configured → nothing can be sealed (sealMoment returns null, the write refuses) and nothing verifies.
+const MOMENT_SEAL_LABEL = "coaching-moment-state:v1"
+const MOMENT_SEAL_MARK = "[SEAL]"
+function momentSignature(key: Buffer, rowId: string, json: string): string {
+  return createHmac("sha256", key).update(`${rowId}\n${json}`).digest("base64url")
+}
+/** The sealed description for this row's state, or null when no signing key is configured (the caller refuses the write). */
+function sealMoment(rowId: string, s: MomentState): string | null {
+  const [key] = derivedSigningKeys(MOMENT_SEAL_LABEL)
+  if (!key || !rowId) return null
+  const json = JSON.stringify(s)
+  return `${MOMENT_MARK}${json}\n${MOMENT_SEAL_MARK}${momentSignature(key, rowId, json)}`
+}
+function decodeMoment(description: unknown, rowId: string): MomentState | null {
   const t = typeof description === "string" ? description : ""
   const i = t.indexOf(MOMENT_MARK)
-  if (i < 0) return null
-  try { const j = JSON.parse(t.slice(i + MOMENT_MARK.length)); return j && j.v === 1 && typeof j.kind === "string" ? (j as MomentState) : null } catch { return null }
+  if (i < 0 || !rowId) return null
+  const rest = t.slice(i + MOMENT_MARK.length)
+  const cut = rest.lastIndexOf(`\n${MOMENT_SEAL_MARK}`)
+  if (cut < 0) return null
+  const json = rest.slice(0, cut)
+  const given = Buffer.from(rest.slice(cut + 1 + MOMENT_SEAL_MARK.length).trim(), "base64url")
+  const sealed = derivedSigningKeys(MOMENT_SEAL_LABEL).some((key) => {
+    const want = Buffer.from(momentSignature(key, rowId, json), "base64url")
+    return want.length === given.length && timingSafeEqual(want, given)
+  })
+  if (!sealed) return null
+  try { const j = JSON.parse(json); return j && j.v === 1 && typeof j.kind === "string" && Array.isArray(j.grants) ? (j as MomentState) : null } catch { return null }
 }
 
 export interface MomentPlan {
@@ -881,8 +910,22 @@ async function matchCourse(svc: Svc, brokerageId: string, userId: string, agentI
 /** A PROVEN, reusable template the agent may see: rated, used, not withdrawn, and in a visibility the agent is entitled to. */
 async function matchTemplate(svc: Svc, brokerageId: string, userId: string, kind: TeachableMomentKind): Promise<{ id: string; name: string; rating: number; uses: number } | null> {
   const spec = MOMENT_SPECS[kind]
-  const { data, error } = await svc.from("template_marketplace").select("id, template_name, template_type, rating, usage_count, visibility, brokerage_id, author_user_id, metadata").limit(300)
-  if (error) { console.error(`[agent-coaching] template library read refused — no template offered: ${error.message}`); return null }
+  // Wave 159 round Y review (C12): this read had no tenant filter and no order, took 300 rows of the WHOLE library and filtered by
+  // entitlement in memory, so on a library of more than 300 templates the agent's own entitled ones could fall outside the 300
+  // and "no template" was reported. Entitlement is now the query: one flat, deterministic read per visibility class (global;
+  // this brokerage's brokerage_only; this agent's own private), each already limited to the PROVEN bar (rating >= 4, used >= 3)
+  // and ordered best-first, so the 300 cap only ever trims the weakest proven rows. The in-memory entitlement check below stays as
+  // the second line. ANY refused read refuses the whole match — "could not read" is never "no template".
+  const cols = "id, template_name, template_type, rating, usage_count, visibility, brokerage_id, author_user_id, metadata"
+  const proven = (q: any) => q.gte("rating", 4).gte("usage_count", 3).order("rating", { ascending: false }).order("usage_count", { ascending: false }).order("id", { ascending: true }).limit(300)
+  const [globalRead, tenantRead, ownRead] = await Promise.all([
+    proven(svc.from("template_marketplace").select(cols).eq("visibility", "global")),
+    proven(svc.from("template_marketplace").select(cols).eq("visibility", "brokerage_only").eq("brokerage_id", brokerageId)),
+    proven(svc.from("template_marketplace").select(cols).eq("visibility", "private").eq("brokerage_id", brokerageId).eq("author_user_id", userId)),
+  ])
+  const refused = [globalRead, tenantRead, ownRead].find((r) => r.error)
+  if (refused?.error) { console.error(`[agent-coaching] template library read refused — no template offered: ${refused.error.message}`); return null }
+  const data = [...(globalRead.data ?? []), ...(tenantRead.data ?? []), ...(ownRead.data ?? [])]
   let best: { id: string; name: string; rating: number; uses: number } | null = null
   for (const t of (data ?? []) as Array<{ id: string; template_name: string | null; template_type: string | null; rating: number | null; usage_count: number | null; visibility: string | null; brokerage_id: string | null; author_user_id: string | null; metadata: Record<string, unknown> | null }>) {
     const entitled = t.visibility === "global" || (t.visibility === "brokerage_only" && t.brokerage_id === brokerageId) || (t.visibility === "private" && t.author_user_id === userId && t.brokerage_id === brokerageId)
@@ -925,14 +968,23 @@ function planFromState(row: MomentRow, s: MomentState, extra: { mentorName: stri
 async function loadMoment(svc: Svc, brokerageId: string, momentId: string): Promise<{ row: MomentRow; s: MomentState } | null> {
   const { data, error } = await svc.from("tasks").select("id, description, status, created_at").eq("id", momentId).eq("brokerage_id", brokerageId).eq("source", MOMENT_SOURCE).maybeSingle()
   if (error || !data) return null
-  const s = decodeMoment((data as MomentRow).description)
+  const s = decodeMoment((data as MomentRow).description, momentId)
   return s ? { row: data as MomentRow, s } : null
 }
 
-async function saveMoment(svc: Svc, brokerageId: string, momentId: string, s: MomentState, status?: string): Promise<boolean> {
-  const patch: Record<string, unknown> = { description: encodeMoment(s), updated_at: new Date().toISOString() }
+/**
+ * Persist the moment's state, sealed for this row. `expectedDescription` is a compare-and-set (wave 159 round Y review, C13): the
+ * write lands only while the stored description is still exactly what the caller read, so two concurrent writers cannot both win.
+ * False = not saved (a refusal, no sealing key, or the row changed under the caller); the caller decides what that means.
+ */
+async function saveMoment(svc: Svc, brokerageId: string, momentId: string, s: MomentState, status?: string, expectedDescription?: string): Promise<boolean> {
+  const sealed = sealMoment(momentId, s)
+  if (!sealed) { console.error(`[agent-coaching] moment ${momentId} NOT saved: no signing key is configured to seal it`); return false }
+  const patch: Record<string, unknown> = { description: sealed, updated_at: new Date().toISOString() }
   if (status) patch.status = status
-  const { data, error } = await svc.from("tasks").update(patch).eq("id", momentId).eq("brokerage_id", brokerageId).eq("source", MOMENT_SOURCE).select("id")
+  let q = svc.from("tasks").update(patch).eq("id", momentId).eq("brokerage_id", brokerageId).eq("source", MOMENT_SOURCE)
+  if (expectedDescription !== undefined) q = q.eq("description", expectedDescription)
+  const { data, error } = await q.select("id")
   if (error) { console.error(`[agent-coaching] moment ${momentId} NOT saved: ${error.message}`); return false }
   return !!data && data.length > 0
 }
@@ -1007,7 +1059,7 @@ export async function routeTeachableMoment(svc: Svc, input: RouteMomentInput): P
   // "Could not check" is never "none yet": a second nudge in a week is the harm, so an unreadable check routes nothing.
   if (recentErr) return { ok: false, error: "Recent coaching could not be checked, so nothing new was created." }
   const prior = ((recent ?? []) as MomentRow[])[0]
-  if (prior) { const ps = decodeMoment(prior.description); if (ps) return { ok: true, plan: await planOf(svc, prior, ps), deduped: true } }
+  if (prior) { const ps = decodeMoment(prior.description, prior.id); if (ps) return { ok: true, plan: await planOf(svc, prior, ps), deduped: true } }
 
   const [mentor, course, template] = await Promise.all([
     assignedMentor(svc, input.brokerageId, agent.id, now),
@@ -1028,6 +1080,10 @@ export async function routeTeachableMoment(svc: Svc, input: RouteMomentInput): P
     courseId: course?.id ?? null, templateId: template?.id ?? null, mentorUserId: mentor?.userId ?? null, mentorAgentId: mentor?.agentId ?? null, mentorTaskId: null,
     courseDraftId, sourceRef: input.sourceRef ?? null, completedAt: null, baseline: input.baseline ?? null, outcome: null, grants: [],
   }
+  // The row id is chosen here so the state can be sealed FOR this row before it is inserted (see sealMoment).
+  const momentRowId = randomUUID()
+  const sealedState = sealMoment(momentRowId, state)
+  if (!sealedState) return { ok: false, error: "The coaching moment could not be saved (no signing key is configured), so nothing was created." }
   const { withActionLedger } = await import("@/lib/kernel/action-ledger")
   const key = `coaching-moment:${input.agentUserId}:${input.kind}:${isoWeekTag(now)}`
   const written = await withActionLedger<{ ok: boolean; id?: string; error?: string }>(
@@ -1038,8 +1094,8 @@ export async function routeTeachableMoment(svc: Svc, input: RouteMomentInput): P
     },
     async () => {
       const { data, error } = await svc.from("tasks").insert({
-        brokerage_id: input.brokerageId, assigned_to_agent_id: agent.id, assignee_type: "agent", auto_generated: true, source: MOMENT_SOURCE,
-        title: `Coaching: ${MOMENT_SPECS[input.kind].label}`, tags: [MOMENT_TAG, input.kind], status: "pending", description: encodeMoment(state),
+        id: momentRowId, brokerage_id: input.brokerageId, assigned_to_agent_id: agent.id, assignee_type: "agent", auto_generated: true, source: MOMENT_SOURCE,
+        title: `Coaching: ${MOMENT_SPECS[input.kind].label}`, tags: [MOMENT_TAG, input.kind], status: "pending", description: sealedState,
       }).select("id").single()
       return error || !data ? { ok: false, error: error?.message ?? "not saved" } : { ok: true, id: (data as { id: string }).id }
     },
@@ -1050,7 +1106,7 @@ export async function routeTeachableMoment(svc: Svc, input: RouteMomentInput): P
     { client: svc as never },
   )
   if (!written.ok || !written.id) return { ok: false, error: written.error ?? "The coaching moment was not saved." }
-  return { ok: true, plan: await planOf(svc, { id: written.id, description: encodeMoment(state), status: "pending" }, state), deduped: false }
+  return { ok: true, plan: await planOf(svc, { id: written.id, description: sealedState, status: "pending" }, state), deduped: false }
 }
 
 export type MomentFeedbackEvent = "viewed" | "accepted" | "ignored"
@@ -1071,36 +1127,68 @@ export async function recordMomentFeedback(svc: Svc, input: { brokerageId: strin
     if (!s.viewedAt) { s.viewedAt = iso; if (!(await saveMoment(svc, input.brokerageId, row.id, s))) return { ok: false, error: "Your view was not saved." } }
     return { ok: true, plan: await planOf(svc, row, s) }
   }
-  if (s.decision) return { ok: true, plan: await planOf(svc, row, s) } // a decision is once-only
+  // Wave 159 round Y review (C13): accepting used to insert the mentor check-in task BEFORE the moment recorded mentorTaskId, with no
+  // compare-and-set, so a retry or two concurrent accepts each created a task. The decision is now CLAIMED first with a
+  // compare-and-set on the stored description (only one accept wins; the loser returns the winner's plan and does nothing), and the
+  // check-in task is looked up by its moment tag before one is created. A claim whose enrolment then fails is put back so the
+  // agent can retry; a claimed accept whose check-in task was not saved is resumed by the next accept (idempotent).
+  const resume = s.decision === "accepted" && input.event === "accepted" && !!s.mentorAgentId && !s.mentorTaskId
+  if (s.decision && !resume) return { ok: true, plan: await planOf(svc, row, s) } // a decision is once-only
   if (input.event === "ignored") {
     s.decision = "ignored"; s.decidedAt = iso; if (!s.viewedAt) s.viewedAt = iso
-    if (!(await saveMoment(svc, input.brokerageId, row.id, s, "cancelled"))) return { ok: false, error: "Your choice was not saved." }
+    if (!(await saveMoment(svc, input.brokerageId, row.id, s, "cancelled", row.description ?? undefined))) return { ok: false, error: "Your choice was not saved." }
     return { ok: true, plan: await planOf(svc, row, s) }
   }
-  // accepted — enrol (once), then ask the assigned mentor (once)
-  if (s.courseId) {
-    const c = await moduleCompletion(svc, s.agentUserId, s.courseId)
-    if (!c.enrolled && !c.completed) {
-      const { data: had } = await svc.from("learning_assignments").select("id").eq("module_id", s.courseId).eq("agent_user_id", s.agentUserId).maybeSingle()
-      const res = had
-        ? await svc.from("learning_assignments").update({ status: "open", dismissed_at: null }).eq("id", (had as { id: string }).id).eq("brokerage_id", input.brokerageId).select("id")
-        : await svc.from("learning_assignments").insert({ brokerage_id: input.brokerageId, module_id: s.courseId, agent_user_id: s.agentUserId, signal_source: MOMENT_SOURCE, status: "open", signal_metadata: { coaching_moment_id: row.id, kind: s.kind } }).select("id")
-      if (res.error) return { ok: false, error: `You could not be enrolled: ${res.error.message}` }
+  // accepted — claim, enrol (once), then ask the assigned mentor (once)
+  let current = row.description ?? ""
+  if (!resume) {
+    const before: MomentState = { ...s, grants: [...s.grants] }
+    s.decision = "accepted"; s.decidedAt = iso; if (!s.viewedAt) s.viewedAt = iso
+    if (!(await saveMoment(svc, input.brokerageId, row.id, s, undefined, current))) {
+      const again = await loadMoment(svc, input.brokerageId, row.id)
+      if (again?.s.decision) return { ok: true, plan: await planOf(svc, again.row, again.s) } // another accept won the claim
+      return { ok: false, error: "Your choice was not saved." }
+    }
+    current = sealMoment(row.id, s) ?? ""
+    if (s.courseId) {
+      const c = await moduleCompletion(svc, s.agentUserId, s.courseId)
+      if (!c.enrolled && !c.completed) {
+        const { data: had } = await svc.from("learning_assignments").select("id").eq("module_id", s.courseId).eq("agent_user_id", s.agentUserId).maybeSingle()
+        const res = had
+          ? await svc.from("learning_assignments").update({ status: "open", dismissed_at: null }).eq("id", (had as { id: string }).id).eq("brokerage_id", input.brokerageId).select("id")
+          : await svc.from("learning_assignments").insert({ brokerage_id: input.brokerageId, module_id: s.courseId, agent_user_id: s.agentUserId, signal_source: MOMENT_SOURCE, status: "open", signal_metadata: { coaching_moment_id: row.id, kind: s.kind } }).select("id")
+        if (res.error) {
+          await saveMoment(svc, input.brokerageId, row.id, before, undefined, current) // put the claim back: the agent may retry
+          return { ok: false, error: `You could not be enrolled: ${res.error.message}` }
+        }
+      }
     }
   }
   if (s.mentorAgentId && !s.mentorTaskId) {
-    const me = await userName(svc, s.agentUserId)
-    const { data: t, error: tErr } = await svc.from("tasks").insert({
-      brokerage_id: input.brokerageId, assigned_to_agent_id: s.mentorAgentId, created_by_agent_id: s.agentId, assignee_type: "agent", auto_generated: true, source: "coaching_mentor_checkin",
-      title: `Check in with ${me} about ${MOMENT_SPECS[s.kind].mentorAsk}`, tags: ["coaching_mentor_checkin", s.kind], status: "pending",
-      description: `${me} accepted a coaching suggestion on ${MOMENT_SPECS[s.kind].mentorAsk}. No client information is attached. Book time from ${MENTORSHIP_LINK}; ${me} can share a specific client record with you if it helps.`,
-    }).select("id").single()
-    if (tErr || !t) console.error(`[agent-coaching] mentor check-in task NOT created: ${tErr?.message ?? "no row"}`)
-    else s.mentorTaskId = (t as { id: string }).id
+    const tag = `moment:${row.id}`
+    const { data: existing, error: exErr } = await svc.from("tasks").select("id").eq("brokerage_id", input.brokerageId).eq("source", "coaching_mentor_checkin").contains("tags", [tag]).limit(1)
+    if (exErr) console.error(`[agent-coaching] mentor check-in lookup refused — no second task created: ${exErr.message}`)
+    else if ((existing ?? []).length > 0) s.mentorTaskId = String((existing as Array<{ id: string }>)[0].id)
+    else {
+      const me = await userName(svc, s.agentUserId)
+      const { data: t, error: tErr } = await svc.from("tasks").insert({
+        brokerage_id: input.brokerageId, assigned_to_agent_id: s.mentorAgentId, created_by_agent_id: s.agentId, assignee_type: "agent", auto_generated: true, source: "coaching_mentor_checkin",
+        title: `Check in with ${me} about ${MOMENT_SPECS[s.kind].mentorAsk}`, tags: ["coaching_mentor_checkin", s.kind, tag], status: "pending",
+        description: `${me} accepted a coaching suggestion on ${MOMENT_SPECS[s.kind].mentorAsk}. No client information is attached. Book time from ${MENTORSHIP_LINK}; ${me} can share a specific client record with you if it helps.`,
+      }).select("id").single()
+      if (tErr || !t) console.error(`[agent-coaching] mentor check-in task NOT created: ${tErr?.message ?? "no row"}`)
+      else s.mentorTaskId = (t as { id: string }).id
+    }
+    if (s.mentorTaskId) {
+      if (!(await saveMoment(svc, input.brokerageId, row.id, s, undefined, current))) {
+        // The row moved under us (a grant was saved meanwhile): merge the task id onto the fresh state, never over it.
+        const fresh = await loadMoment(svc, input.brokerageId, row.id)
+        if (fresh && !fresh.s.mentorTaskId) { fresh.s.mentorTaskId = s.mentorTaskId; await saveMoment(svc, input.brokerageId, row.id, fresh.s, undefined, fresh.row.description ?? undefined) }
+      }
+    }
   }
-  s.decision = "accepted"; s.decidedAt = iso; if (!s.viewedAt) s.viewedAt = iso
-  if (!(await saveMoment(svc, input.brokerageId, row.id, s))) return { ok: false, error: "Your choice was not saved." }
-  return { ok: true, plan: await planOf(svc, row, s) }
+  const final = await loadMoment(svc, input.brokerageId, row.id)
+  return { ok: true, plan: await planOf(svc, row, final?.s ?? s) }
 }
 
 /**
@@ -1157,7 +1245,7 @@ export async function listMyCoachingMoments(svc: Svc, input: { brokerageId: stri
   if (error) { console.error(`[agent-coaching] moments read refused: ${error.message}`); return [] }
   const out: MomentPlan[] = []
   for (const r of (data ?? []) as MomentRow[]) {
-    const s = decodeMoment(r.description)
+    const s = decodeMoment(r.description, r.id)
     if (!s || s.agentUserId !== input.userId) continue
     if (!s.completedAt && s.courseId) await settleMomentProgress(svc, { brokerageId: input.brokerageId, momentId: r.id })
     const fresh = await loadMoment(svc, input.brokerageId, r.id)
@@ -1198,11 +1286,16 @@ export async function readMentorClientContext(svc: Svc, input: { brokerageId: st
   if (!m) return { ok: false, error: "Coaching moment not found." }
   const mentor = await assignedMentor(svc, input.brokerageId, m.s.agentId, now)
   if (!mentor || mentor.userId !== input.mentorUserId) return { ok: false, error: "You are not this agent's assigned mentor." }
-  const grant = m.s.grants.find((g) => g.contactId === input.contactId && g.mentorUserId === input.mentorUserId && !g.revokedAt && Date.parse(g.expiresAt) > now.getTime())
+  // Wave 159 round Y review (C1): the state is sealed (decodeMoment), and the grant must also name the mentor the moment recorded —
+  // a grant naming anyone else is not a grant the agent could have given through grantMentorClientContext.
+  const grant = m.s.grants.find((g) => g.contactId === input.contactId && g.mentorUserId === input.mentorUserId && g.mentorUserId === m.s.mentorUserId && !g.revokedAt && Date.parse(g.expiresAt) > now.getTime())
   if (!grant) return { ok: false, error: "The agent has not shared this client with you. Ask them to share it from their coaching moment." }
-  const { data: c, error } = await svc.from("contacts").select("first_name, buyer_stage, brokerage_id").eq("id", input.contactId).eq("brokerage_id", input.brokerageId).maybeSingle()
-  const row = c as { first_name?: string | null; buyer_stage?: string | null } | null
+  // Wave 159 round Y review (C6): the grant outlived a reassignment — the contact must STILL be the granting agent's (contacts.id is
+  // the key the grant carries; contacts.agent_id is agents.id, the same id as the moment's agentId).
+  const { data: c, error } = await svc.from("contacts").select("first_name, buyer_stage, brokerage_id, agent_id").eq("id", input.contactId).eq("brokerage_id", input.brokerageId).maybeSingle()
+  const row = c as { first_name?: string | null; buyer_stage?: string | null; agent_id?: string | null } | null
   if (error || !row) return { ok: false, error: "That client record could not be read." }
+  if (!row.agent_id || row.agent_id !== m.s.agentId) return { ok: false, error: "This client is no longer the sharing agent's, so the share has ended." }
   return { ok: true, card: { firstName: row.first_name ?? null, stage: row.buyer_stage ?? null } }
 }
 
@@ -1217,7 +1310,7 @@ export async function listClientsSharedWithMe(svc: Svc, input: { brokerageId: st
   if (error) { console.error(`[agent-coaching] shared-with-me read refused: ${error.message}`); return [] }
   const out: Array<{ momentId: string; contactId: string; agentName: string; topic: string; expiresAt: string }> = []
   for (const r of (data ?? []) as Array<{ id: string; description: string | null }>) {
-    const s = decodeMoment(r.description)
+    const s = decodeMoment(r.description, r.id)
     const live = s?.grants.filter((g) => g.mentorUserId === input.mentorUserId && !g.revokedAt && Date.parse(g.expiresAt) > now.getTime()) ?? []
     if (!s || live.length === 0) continue
     const mentor = await assignedMentor(svc, input.brokerageId, s.agentId, now)
@@ -1251,7 +1344,7 @@ async function runMomentSweep(svc: Svc, brokerageId: string, statsList: AgentCoa
   const { data: open } = await svc.from("tasks").select("id, description, assigned_to_agent_id").eq("brokerage_id", brokerageId).eq("source", MOMENT_SOURCE).in("status", ["pending", "completed"]).limit(500)
   for (const r of (open ?? []) as Array<{ id: string; description: string | null; assigned_to_agent_id: string | null }>) {
     try {
-      const s = decodeMoment(r.description)
+      const s = decodeMoment(r.description, r.id)
       if (!s) continue
       if (!s.completedAt) { const x = await settleMomentProgress(svc, { brokerageId, momentId: r.id, now }); if (x.completed) out.settled++ }
       const mm = await measureMomentOutcome(svc, { brokerageId, momentId: r.id, stats: byAgent.get(s.agentId) ?? null, now })

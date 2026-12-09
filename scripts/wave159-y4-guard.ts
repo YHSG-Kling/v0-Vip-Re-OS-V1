@@ -146,6 +146,8 @@ registerHooks({
   },
 })
 for (const k of Object.keys(process.env)) if (/API_KEY|_TOKEN|_SECRET|SUPABASE/.test(k)) delete process.env[k]
+// Wave 159 round Y review (C1): a coaching moment's state is sealed under a subkey of this key (lib/kernel/agent-coaching.ts sealMoment); with none configured no moment can be written or read.
+process.env.SECRETS_ENCRYPTION_KEY = "y4-guard-test-key-not-a-secret-0123456789abcdef"
 ;(globalThis as any).fetch = async () => { G.__Y4.net++; throw new Error("network disabled in the 159Y4 proof") }
 
 const load = async (p: string): Promise<any> => { try { return await import(pathToFileURL(join(ROOT, p)).href) } catch (e) { console.log(`    (could not load ${p}: ${(e as Error).message.slice(0, 160)})`); return {} } }

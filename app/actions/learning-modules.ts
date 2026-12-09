@@ -208,7 +208,12 @@ export async function updateLearningModuleAction(
     if (!moduleStateInReach(mr.reach, before)) return { ok: false, error: before.team_id ? "This module belongs to a team outside your oversight" : "Only the tenant owner can change a brokerage-wide module" }
     if (!moduleStateInReach(mr.reach, after)) return { ok: false, error: after.team_id ? "That team is outside your oversight" : "Only the tenant owner can publish a brokerage-wide module" }
     // WAVE 159 (Y4, addendum §2E): regulated text is never published by its own author, and a team lead alone never decides it.
-    if (patch?.status === "published") {
+    // Wave 159 round Y review (C8): the gate ran only when this patch SET status to published, so a text edit to a module that was
+    // already published skipped it (a team lead or the author could rewrite a live lesson into regulated text). It now runs
+    // whenever the module will be published after this patch and the patch publishes it or touches title / summary / body.
+    const willBePublished = (patch?.status ?? before.status) === "published"
+    const touchesText = patch?.title !== undefined || patch?.summary !== undefined || patch?.body !== undefined
+    if (willBePublished && (patch?.status === "published" || touchesText)) {
       const { data: txt, error: txtErr } = await svc.from("learning_modules").select("title, summary, body").eq("id", id).eq("brokerage_id", auth.brokerageId).maybeSingle()
       if (txtErr) return { ok: false, error: "The module could not be read — nothing was changed" }
       const t = txt as { title?: string | null; summary?: string | null; body?: string | null } | null
