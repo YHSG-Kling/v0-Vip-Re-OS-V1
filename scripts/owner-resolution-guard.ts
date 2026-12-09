@@ -118,8 +118,15 @@ async function main(): Promise<void> {
   const logOnly = byId.get(`server_action:${FX}#plantedLogOnly`), token = byId.get(`server_action:${FX}#plantedResolverToken`)
   check("POSITIVE CONTROL: a planted log-only write (self_heal_events + notifications) stays unowned", !!logOnly && logOnly.missing.includes("owner"), logOnly?.registered_manager)
   check("POSITIVE CONTROL: a planted resolver TOKEN in a server action is not a resolution — it stays unowned", !!token && token.missing.includes("owner"), token?.registered_manager)
-  const fakeOwner = c.rows.filter((r) => { const m = r.registered_manager; return !(m.startsWith("unresolved") || m.startsWith("feed") || m.startsWith("per-call") || MANAGER_KEYS.has(m)) })
-  check("no row names a manager outside MANAGERS", fakeOwner.length === 0, fakeOwner.slice(0, 5).map((r) => r.id).join(", "))
+  // Wave 159 round Y (lane Y11 — addendum §5): a PLATFORM-staff door is owned by a platform manager. Those are registered in the
+  // same registry (lib/kernel/manager-registry.ts PLATFORM_MANAGERS — platform_sentinel), and scripts/os-coverage-ledger.ts
+  // already counts both lists as registered owners. A row's owner must be a REGISTERED manager — tenant or platform — never an
+  // invented name. (The per-call reactor check above stays tenant-only: a tenant reactor is never owned by a platform manager.)
+  const REGISTERED_OWNER_KEYS = new Set([...MANAGER_KEYS, ...Object.keys((reg as { PLATFORM_MANAGERS?: object }).PLATFORM_MANAGERS ?? {})])
+  const isFakeOwner = (m: string) => !(m.startsWith("unresolved") || m.startsWith("feed") || m.startsWith("per-call") || REGISTERED_OWNER_KEYS.has(m))
+  const fakeOwner = c.rows.filter((r) => isFakeOwner(r.registered_manager))
+  check("POSITIVE CONTROL: an invented manager name is still caught, and a registered platform manager is not", isFakeOwner("invented_manager") && !isFakeOwner("platform_sentinel") && REGISTERED_OWNER_KEYS.size > MANAGER_KEYS.size)
+  check("no row names a manager outside the registry (MANAGERS + PLATFORM_MANAGERS)", fakeOwner.length === 0, fakeOwner.slice(0, 5).map((r) => r.id).join(", "))
 
   section("D — G09 (lane 155R18): every log-only path has a NAMED owner, and the audited-read rule is the registry's, never a guess")
   // REFERENCE RULE (lane 155R18 → 155R16, the way scripts/event-claims-guard.ts classify() was for 155R6): a path whose only
