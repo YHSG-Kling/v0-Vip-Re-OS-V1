@@ -46,7 +46,6 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { revalidatePath } from "next/cache"
 import { checkPublicRateLimit } from "@/lib/security/public-rate-limit"
-import { isEmbedDomainClaimHandle, mintEmbedDomainClaim, readEmbedDomainClaim } from "@/lib/platform/embed-domain-claim"
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveActingContext, resolveWriteContextForTenant } from "@/lib/platform/acting-context"
 import { isCanonicalTier, TIER_LABELS } from "@/lib/kernel/tier-role-matrix"
@@ -95,6 +94,7 @@ import {
   type DnsProbe,
   type CustomDomainStatus,
   type CustomDomainSignal,
+  isEmbedDomainClaimHandle, mintEmbedDomainClaim, readEmbedDomainClaim,
 } from "@/lib/platform/custom-domains"
 
 // TENANT ADMIN GATE — DERIVED from the roster by named subtraction (CLAUDE.md §4:

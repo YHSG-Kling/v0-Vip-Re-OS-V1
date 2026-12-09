@@ -227,7 +227,7 @@ async function main() {
   const tosActs = await load("app/actions/public/tos-acceptance.ts")
   const ssoActs = await load("app/actions/tenant-sso.ts")
   const ssoLib = await load("lib/platform/tenant-sso.ts")
-  const claimLib = await load("lib/platform/embed-domain-claim.ts")
+  const claimLib = await load("lib/platform/custom-domains.ts") // the claim helpers live in the one domain registry (merged from embed-domain-claim.ts)
   const POST = route.POST as ((r: any) => Promise<Response>) | undefined
   const hdr = (h: Record<string, string>) => ({ get: (n: string) => h[n.toLowerCase()] ?? null })
   const ticket = (publicId: string, brokerageId: string, referer: string): string | null => {
