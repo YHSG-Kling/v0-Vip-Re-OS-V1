@@ -507,6 +507,10 @@
    "rank": "c",
    "lane": "next wave (suggested) - seat triage"
   },
+  "app/actions/onboarding/mentor-session.ts::respondToCoachingMomentAction": {
+   "status": "ADJUDICATED",
+   "evidence": "own-row: recordMomentFeedback refuses unless the moment belongs to the SESSION user (m.s.agentUserId !== input.userId) - lib/kernel/agent-coaching.ts:1067; tenant and user from requireCaller - app/actions/onboarding/mentor-session.ts:339; the learning_assignments write is the agent own enrolment"
+  },
   "app/actions/onboarding/progress.ts::claimCertification": {
    "status": "OPEN",
    "rank": "c",
@@ -810,13 +814,13 @@
    "rank": "c",
    "lane": "next wave (suggested) - deal desk: requireDealDesk"
   },
-  "app/actions/twin-studio.ts::confirmMyVoiceConsent": {
+  "app/actions/twin-studio.ts::withdrawMyTwinGrant": {
    "status": "ADJUDICATED",
-   "evidence": "own-row: ownVoiceForConsent proves the voice is the session user's before the consent row - app/actions/twin-studio.ts:641, called :661"
+   "evidence": "own-row: ownTwinForGrant - app/actions/twin-studio.ts:759 pins the twin to the SESSION agent and brokerage (.eq agent_id/brokerage_id :767), refuses a stand-in (actorUserId !== userId :764) and proves the voice is the session user own through ownVoiceForConsent :774; called :824 - a person withdrawing their own twin grant"
   },
   "app/actions/twin-studio.ts::withdrawMyVoiceConsent": {
    "status": "ADJUDICATED",
-   "evidence": "own-row: ownVoiceForConsent - app/actions/twin-studio.ts:641, called :687; a person withdrawing their own voice consent"
+   "evidence": "own-row: ownVoiceForConsent - app/actions/twin-studio.ts:667, called :713; a person withdrawing their own voice consent"
   },
   "app/actions/vendor-billing.ts::createVendorSubscriptionCheckout": {
    "status": "OPEN",
