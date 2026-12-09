@@ -508,6 +508,22 @@ function sectionJ() {
   const post = /DO\s+\$m1414_3\$[\s\S]*?\$m1414_3\$/i.exec(code)?.[0] ?? ""
   check("J7 a post-check inside the transaction raises unless anon and authenticated hold TRUNCATE on 0 tables, no default grants it, and service_role's count is unchanged, and it runs after the REVOKE",
     /anon_n <> 0 OR auth_n <> 0 OR defaults_n <> 0/.test(post) && /svc_n <> current_setting\('m1414\.service_role_truncate_before'\)/.test(post) && revoke !== null && code.indexOf(post) > revoke.index)
+  // J22 (integrator, 2026-12-09, from a read-only live read): live, TRUNCATE is also handed out by default in storage, graphql,
+  // graphql_public and supabase_functions, and by supabase_admin, which postgres may NOT act as. A post-check that counts every
+  // schema and every grantor can only ever roll the packet back, and a step 0 that refuses on supabase_admin never lets it start.
+  // The rule: what the packet checks is exactly what it can change — schema public (or global), grantors the runner may act as —
+  // and the platform role's default is NAMED (RAISE NOTICE), never refused on and never passed in silence.
+  const step2 = /DO\s+\$m1414_2\$[\s\S]*?\$m1414_2\$/i.exec(code)?.[0] ?? ""
+  const scopedToChangeable = (s0: string, s2: string, p: string) =>
+    [s0, s2, p].every((b) => /d\.defaclnamespace = 0 OR d\.defaclnamespace = 'public'::regnamespace/.test(b)) &&
+    /d\.defaclrole::regrole::text <> 'supabase_admin'\s+AND NOT pg_has_role\(current_user, d\.defaclrole/.test(s0) &&
+    /AND pg_has_role\(current_user, d\.defaclrole, 'USAGE'\)/.test(s2) &&
+    /FILTER \(WHERE pg_has_role\(current_user, d\.defaclrole, 'USAGE'\)\)[\s\S]*INTO defaults_n, platform_n/.test(p) && /RAISE NOTICE 'm1414 residual/.test(p)
+  check("J22 the packet checks exactly what it can change: default privileges in schema public (or global) of grantors the runner may act as; the platform role's default is named as a residual (NOTICE), not refused on (step 0) and not counted against the post-check",
+    scopedToChangeable(step0, step2, post))
+  const firstVersionPost = "DO $m1414_3$ DECLARE defaults_n int; BEGIN SELECT count(*) INTO defaults_n FROM pg_default_acl d CROSS JOIN LATERAL aclexplode(d.defaclacl) a WHERE d.defaclobjtype = 'r' AND a.privilege_type = 'TRUNCATE'; END $m1414_3$"
+  check("J23 POSITIVE CONTROL — J22's rule rejects the first version's post-check (every schema, every grantor), which on the live catalog of 2026-12-09 could only roll back",
+    !scopedToChangeable(step0, step2, firstVersionPost) && !scopedToChangeable(step0.replace(" <> 'supabase_admin'", ""), step2, post))
   const named = [...code.matchAll(/\b(?:REVOKE|GRANT)\b[^;]*?\b(?:FROM|TO)\b[^;]*;|ALTER\s+DEFAULT\s+PRIVILEGES[^;]*;/gi)].map((m) => m[0]).filter((x) => /\b(?:service_role|postgres|supabase_admin)\b/i.test(x))
   const otherRevokes = (list: string[]) => list.filter((x) => /^REVOKE\b/i.test(x.trim()) && !/^REVOKE\s+TRUNCATE\b/i.test(x.trim()))
   check("J8 service_role, postgres and supabase_admin are never named in a REVOKE, GRANT or ALTER DEFAULT PRIVILEGES statement, and no privilege but TRUNCATE is revoked", named.length === 0 && otherRevokes(stmts).length === 0, { named, otherRevokes: otherRevokes(stmts) })

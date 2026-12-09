@@ -1810,6 +1810,12 @@ File: `supabase/migrations/m1414-signed-in-and-anonymous-seats-can-no-longer-tru
 **The change** (file lines 65–155), one transaction.
 - **Step 0** refuses, changing nothing, when a role other than `postgres` or `supabase_admin` hands TRUNCATE to `anon`, `authenticated` or PUBLIC by default (it names each such role and never guesses), when the person running the file may not act as a role whose default must change, or when a table that exposes TRUNCATE belongs to a role the person may not revoke for (a silent no-op otherwise). It records how many tables `service_role` holds TRUNCATE on.
 - **Step 1** `REVOKE TRUNCATE ON ALL TABLES IN SCHEMA public FROM anon, authenticated, PUBLIC`.
+- **Scope correction (integrator, 2026-12-09, read-only live read).**
+  - **What the live database showed.** TRUNCATE is handed out by default in five schemas, not one: postgres's defaults in `public` and `storage`, and `supabase_admin`'s in `public`, `graphql`, `graphql_public` and `supabase_functions`. `postgres` may not act as `supabase_admin` (`pg_has_role` false). All 813 public tables are owned by `postgres`.
+  - **Why the first version could not run.** Its Step 0 refused on `supabase_admin`, and its post-check counted every schema and every grantor, so it could only roll itself back.
+  - **What the packet does now.** It checks and changes exactly what the runner can change: schema `public` (or global defaults), for grantors it may act as, which live means `postgres`.
+  - **The named residual.** `supabase_admin`'s default is reported with `RAISE NOTICE` and is neither refused on nor passed silently. A table the platform role later creates in `public` would still hand TRUNCATE to `anon` and `authenticated`. None of the 813 is its today, and the N28 probe counts every public table live.
+  - **Guard.** `test:wave159-y12` J22, with positive control J23, holds this rule.
 - **Step 2** for each role step 0 found handing it out, `ALTER DEFAULT PRIVILEGES … IN SCHEMA public` (and global where the default is global) `REVOKE TRUNCATE ON TABLES FROM anon, authenticated, PUBLIC`, so a table created later does not re-acquire it.
 - **Step 3** a post-check raises, and so undoes everything, unless `anon` and `authenticated` hold it on 0 tables, no default grants it, and `service_role` holds it on as many tables as before. `service_role` and `postgres` are never named. Every other privilege is untouched.
 
