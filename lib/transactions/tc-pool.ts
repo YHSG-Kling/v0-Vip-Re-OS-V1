@@ -50,6 +50,13 @@ import { isTransactionLive } from "@/lib/enrichment/deal-vocabulary"
 
 type Svc = SupabaseClient<any, any, any>
 
+/** The LIVE transaction_assignments rows (ended ones dropped) — lib/auth/agent-work-oversight.ts readLiveAssignmentRows, imported
+ *  lazily like this module's other kernel seams so the pure pool logic stays loadable on its own. */
+async function liveAssignmentRows(svc: Svc, brokerageId: string, by: { transactionIds: string[] } | { coordinatorIds: string[] }) {
+  const { readLiveAssignmentRows } = await import("@/lib/auth/agent-work-oversight")
+  return readLiveAssignmentRows(svc as never, brokerageId, by)
+}
+
 /** The registered tenant policy key (lib/kernel/tenant-policy.ts TENANT_POLICY_SETTINGS_KEYS). */
 export const TC_POOL_POLICY_KEY = "tc_assignment_pools"
 /** The pool every office without its own pool uses. Any other key is an office (locations.id). */
@@ -346,12 +353,15 @@ export async function writeCoordinatorAssignment(
   if (!coordinator) return { ok: false, code: "coordinator_not_found", error: "Coordinator not found in your brokerage" }
   const c = coordinator as { id: string; is_active: boolean | null; max_active_deals: number | null }
   if (c.is_active === false) return { ok: false, code: "coordinator_inactive", error: "Coordinator is inactive" }
-  const { readLiveAssignmentRows } = await import("@/lib/auth/agent-work-oversight")
-  const live = await readLiveAssignmentRows(svc, brokerageId, { transactionIds: [transactionId] })
+  const live = await liveAssignmentRows(svc, brokerageId, { transactionIds: [transactionId] })
   if (!live.ok) return { ok: false, code: "read_refused", error: `The deal's assignments could not be read: ${live.error}` }
   const previous = (deal as { coordinator_id: string | null }).coordinator_id ?? null
   const onDeal = live.rows
-  if (previous === coordinatorId && onDeal.some((r) => r.coordinator_id === coordinatorId && r.is_primary === true)) {
+  // The coordinators who are PRIMARY on the deal and are not the one being assigned lose it (ended, or kept as a named helper).
+  const outgoing = [...new Set(onDeal.filter((r) => r.is_primary === true && r.coordinator_id && r.coordinator_id !== coordinatorId).map((r) => r.coordinator_id as string))]
+  // Wave 159 round Y review (C4): "already primary" is true only when no OTHER live primary remains. A retry after a refused
+  // end-of-previous step used to return here and leave the previous coordinator's row live for good.
+  if (previous === coordinatorId && outgoing.length === 0 && onDeal.some((r) => r.coordinator_id === coordinatorId && r.is_primary === true)) {
     return { ok: true, alreadyPrimary: true, previousCoordinatorId: previous, endedCoordinatorIds: [], keptHelperIds: [] }
   }
   const keep = input.keepPreviousAsHelper === true
@@ -366,6 +376,21 @@ export async function writeCoordinatorAssignment(
     if (others.length >= c.max_active_deals) return { ok: false, code: "at_capacity", error: `Coordinator has reached maximum capacity of ${c.max_active_deals} deals` }
   }
 
+  // Wave 159 round Y review (C4): THE ORDER OF THE THREE WRITES. It used to move transactions.coordinator_id first, then end the
+  // old rows, then upsert the new row — a refusal in the middle left the column on the new coordinator with no live row for them
+  // (or the old coordinator still live). Now the ADDITIVE steps go first and access is only taken away last: (1) the new
+  // coordinator's live primary row, (2) the deal's coordinator_id, (3) the previous primaries ended. A refusal at (1) or (2)
+  // changes nothing the old coordinator relied on; a refusal at (3) leaves the old row live but is REPORTED, and the retry is
+  // not "already primary" (outgoing is non-empty) so it finishes the end.
+  const row = { transaction_id: transactionId, coordinator_id: coordinatorId, brokerage_id: brokerageId, assigned_by: input.assignedByUserId, is_primary: true }
+  // A coordinator who was ended on this deal and is assigned again is live again (ended_at cleared); before m1415 there is none.
+  const { data: junction, error: junctionError } = await svc
+    .from("transaction_assignments")
+    .upsert(live.endedAtColumn ? { ...row, ended_at: null, ended_by: null } : row, { onConflict: "transaction_id,coordinator_id" })
+    .select("id")
+  if (junctionError) return { ok: false, code: "write_refused", error: `The assignment was not recorded: ${junctionError.message}` }
+  if (!Array.isArray(junction) || junction.length === 0) return { ok: false, code: "zero_rows", error: "The assignment wrote no row." }
+
   const { data: moved, error: txnError } = await svc
     .from("transactions")
     .update({ coordinator_id: coordinatorId })
@@ -377,7 +402,6 @@ export async function writeCoordinatorAssignment(
 
   // One primary, many possible helpers. The coordinators who were PRIMARY on the deal lose it: ENDED (never deleted), or kept as a
   // named helper when the admin said so. Helpers already on the deal are untouched. Zero rows is the usual answer.
-  const outgoing = [...new Set(onDeal.filter((r) => r.is_primary === true && r.coordinator_id && r.coordinator_id !== coordinatorId).map((r) => r.coordinator_id as string))]
   const keptHelperIds: string[] = [], endedCoordinatorIds: string[] = []
   if (outgoing.length > 0) {
     const base = svc.from("transaction_assignments")
@@ -393,34 +417,27 @@ export async function writeCoordinatorAssignment(
       endedCoordinatorIds.push(...outgoing)
     }
   }
-
-  // THE ROW THE COORDINATOR DASHBOARD READS (and resolveAssignedWork, beside the column).
-  const row = { transaction_id: transactionId, coordinator_id: coordinatorId, brokerage_id: brokerageId, assigned_by: input.assignedByUserId, is_primary: true }
-  // A coordinator who was ended on this deal and is assigned again is live again (ended_at cleared); before m1415 there is none.
-  const { data: junction, error: junctionError } = await svc
-    .from("transaction_assignments")
-    .upsert(live.endedAtColumn ? { ...row, ended_at: null, ended_by: null } : row, { onConflict: "transaction_id,coordinator_id" })
-    .select("id")
-  if (junctionError) return { ok: false, code: "write_refused", error: `The assignment was not recorded: ${junctionError.message}` }
-  if (!Array.isArray(junction) || junction.length === 0) return { ok: false, code: "zero_rows", error: "The assignment wrote no row." }
   return { ok: true, alreadyPrimary: false, previousCoordinatorId: previous, endedCoordinatorIds, keptHelperIds }
 }
 
 /** Each coordinator's LIVE deals (the deal's coordinator_id or a junction row), tenant-pinned. */
-async function liveDealIdsOf(svc: Svc, brokerageId: string, coordinatorIds: string[]): Promise<{ ok: true; live: Map<string, string[]>; total: Map<string, number> } | { ok: false; error: string }> {
-  const live = new Map<string, string[]>(), total = new Map<string, number>()
-  if (coordinatorIds.length === 0) return { ok: true, live, total }
+async function liveDealIdsOf(svc: Svc, brokerageId: string, coordinatorIds: string[]): Promise<{ ok: true; live: Map<string, string[]>; total: Map<string, number>; all: Map<string, string[]> } | { ok: false; error: string }> {
+  const live = new Map<string, string[]>(), total = new Map<string, number>(), all = new Map<string, string[]>()
+  if (coordinatorIds.length === 0) return { ok: true, live, total, all }
   const [named, junction] = await Promise.all([
     svc.from("transactions").select("id, coordinator_id, status, stage").eq("brokerage_id", brokerageId).in("coordinator_id", coordinatorIds),
-    svc.from("transaction_assignments").select("transaction_id, coordinator_id").eq("brokerage_id", brokerageId).in("coordinator_id", coordinatorIds),
+    // Wave 159 round Y review (C4): LIVE rows only — an ENDED assignment (ended_at set, or a demoted row before m1415) is not a deal
+    // the coordinator holds, so it must not count against max_active_deals. readLiveAssignmentRows is the ONE read the access
+    // readers use (lib/auth/agent-work-oversight.ts), so "live" has one spelling here too.
+    liveAssignmentRows(svc, brokerageId, { coordinatorIds }),
   ])
   if (named.error) return { ok: false, error: `The coordinators' deals could not be read: ${named.error.message}` }
-  if (junction.error) return { ok: false, error: `The coordinators' assignments could not be read: ${junction.error.message}` }
+  if (!junction.ok) return { ok: false, error: `The coordinators' assignments could not be read: ${junction.error}` }
   const dealsOf = new Map<string, Set<string>>()
   const add = (c: string | null, d: string | null) => { if (!c || !d) return; const s = dealsOf.get(c) ?? new Set<string>(); s.add(d); dealsOf.set(c, s) }
   const stateOf = new Map<string, { status: string | null; stage: string | null }>()
   for (const t of (named.data ?? []) as Array<{ id: string; coordinator_id: string | null; status: string | null; stage: string | null }>) { add(t.coordinator_id, t.id); stateOf.set(t.id, t) }
-  for (const a of (junction.data ?? []) as Array<{ transaction_id: string | null; coordinator_id: string | null }>) add(a.coordinator_id, a.transaction_id)
+  for (const a of junction.rows) add(a.coordinator_id, a.transaction_id)
   const unknown = [...new Set([...dealsOf.values()].flatMap((s) => [...s]))].filter((d) => !stateOf.has(d))
   for (let i = 0; i < unknown.length; i += 200) {
     const { data, error } = await svc.from("transactions").select("id, status, stage").eq("brokerage_id", brokerageId).in("id", unknown.slice(i, i + 200))
@@ -429,9 +446,94 @@ async function liveDealIdsOf(svc: Svc, brokerageId: string, coordinatorIds: stri
   }
   for (const [c, deals] of dealsOf) {
     total.set(c, deals.size)
+    all.set(c, [...deals])
     live.set(c, [...deals].filter((d) => { const s = stateOf.get(d); return !!s && isTransactionLive(s) }))
   }
-  return { ok: true, live, total }
+  return { ok: true, live, total, all }
+}
+
+// ─── WAVE 159 ROUND Y REVIEW (C3): CHANGING OR REMOVING A COORDINATOR / AN ASSIGNMENT, WITHIN THE ACTOR'S REACH ───────────────
+// tc-actions update / delete / unassign used to gate on the admin roster alone, so a team lead or an office broker could change
+// any coordinator or end any deal's assignment tenant-wide; unassign hard-DELETED the junction row and left
+// transactions.coordinator_id set (the coordinator kept access through the column); delete left coordinator_id dangling.
+
+export type CoordinatorChange = { ok: true } | { ok: false; code: "read_refused" | "not_found" | "out_of_reach" | "holds_live_deals" | "write_refused" | "zero_rows"; error: string }
+
+/**
+ * May this scope change the coordinator row itself (name, limit, active flag, removal)? A coordinator is a tenant-level roster
+ * row: a tenant-wide scope may; an office/team scope only when the coordinator holds at least one deal and EVERY deal it holds is
+ * inside that scope (a coordinator holding nothing, or deals outside the scope, is not theirs to change).
+ */
+export async function coordinatorInReach(svc: Svc, brokerageId: string, scope: TcAssignerScope, coordinatorId: string): Promise<CoordinatorChange> {
+  if (scope.kind === "tenant") return { ok: true }
+  const held = await liveDealIdsOf(svc, brokerageId, [coordinatorId])
+  if (!held.ok) return { ok: false, code: "read_refused", error: held.error }
+  const ids = held.all.get(coordinatorId) ?? []
+  if (ids.length === 0) return { ok: false, code: "out_of_reach", error: "That coordinator holds no deal in your offices, so changing them is not yours to do." }
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await svc.from("transactions").select("id, agent_id, buyer_agent_id, seller_agent_id").eq("brokerage_id", brokerageId).in("id", ids.slice(i, i + 200))
+    if (error) return { ok: false, code: "read_refused", error: `The coordinator's deals could not be read: ${error.message}` }
+    const rows = (data ?? []) as Array<{ id: string; agent_id: string | null; buyer_agent_id: string | null; seller_agent_id: string | null }>
+    if (rows.length !== ids.slice(i, i + 200).length) return { ok: false, code: "read_refused", error: "Some of the coordinator's deals could not be read." }
+    for (const d of rows) if (!(await dealInAssignerReach(scope, d))) return { ok: false, code: "out_of_reach", error: "That coordinator also holds deals outside your offices, so changing them is not yours to do." }
+  }
+  return { ok: true }
+}
+
+/**
+ * END one assignment (never delete it) and release the deal's column when it names that coordinator. The caller's scope must
+ * hold the DEAL (dealInAssignerReach — the test the pool and the assign action use). Order: the column first (counted,
+ * tenant-pinned, only where it still names this coordinator), then the row — a refusal in between leaves the row live and said,
+ * so a retry finishes it; the coordinator never keeps access through a column the row no longer backs.
+ */
+export async function endCoordinatorAssignment(svc: Svc, input: { brokerageId: string; assignmentId: string; endedByUserId: string | null; scope: TcAssignerScope }): Promise<CoordinatorChange> {
+  const { brokerageId, assignmentId } = input
+  const { data: a, error: aErr } = await svc.from("transaction_assignments").select("id, transaction_id, coordinator_id").eq("id", assignmentId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (aErr) return { ok: false, code: "read_refused", error: `The assignment could not be read: ${aErr.message}` }
+  if (!a) return { ok: false, code: "not_found", error: "Assignment not found" }
+  const row = a as { id: string; transaction_id: string | null; coordinator_id: string | null }
+  if (!row.transaction_id || !row.coordinator_id) return { ok: false, code: "not_found", error: "Assignment not found" }
+  const { data: deal, error: dErr } = await svc.from("transactions").select("id, agent_id, buyer_agent_id, seller_agent_id, coordinator_id").eq("id", row.transaction_id).eq("brokerage_id", brokerageId).maybeSingle()
+  if (dErr) return { ok: false, code: "read_refused", error: `The transaction could not be read: ${dErr.message}` }
+  if (!deal) return { ok: false, code: "not_found", error: "Assignment not found" }
+  if (!(await dealInAssignerReach(input.scope, deal as { agent_id: string | null; buyer_agent_id: string | null; seller_agent_id: string | null }))) return { ok: false, code: "out_of_reach", error: "That deal is not one you assign coordinators for" }
+  const live = await liveAssignmentRows(svc, brokerageId, { transactionIds: [row.transaction_id] })
+  if (!live.ok) return { ok: false, code: "read_refused", error: `The deal's assignments could not be read: ${live.error}` }
+  if (!live.rows.some((r) => r.coordinator_id === row.coordinator_id)) return { ok: false, code: "not_found", error: "That assignment has already ended" }
+  if ((deal as { coordinator_id: string | null }).coordinator_id === row.coordinator_id) {
+    const { error: cErr } = await svc.from("transactions").update({ coordinator_id: null }).eq("id", row.transaction_id).eq("brokerage_id", brokerageId).eq("coordinator_id", row.coordinator_id).select("id")
+    if (cErr) return { ok: false, code: "write_refused", error: `The deal's coordinator was not cleared: ${cErr.message}` }
+  }
+  const stamp = live.endedAtColumn ? { is_primary: false, ended_at: new Date().toISOString(), ended_by: input.endedByUserId } : { is_primary: false }
+  const { data: ended, error: eErr } = await svc.from("transaction_assignments").update(stamp).eq("id", assignmentId).eq("brokerage_id", brokerageId).select("id")
+  if (eErr) return { ok: false, code: "write_refused", error: `The assignment could not be ended: ${eErr.message}` }
+  if (!Array.isArray(ended) || ended.length === 0) return { ok: false, code: "zero_rows", error: "Assignment not found" }
+  return { ok: true }
+}
+
+/**
+ * REMOVE a coordinator. SAFER CHOICE: it REFUSES while the coordinator holds any LIVE deal — deleting would orphan work in
+ * flight, and ending those deals' access silently is the admin's decision (reassign first). With none live, the column is
+ * cleared on every deal that names them (counted, tenant-pinned), their assignment rows go (history of deals that are over), and
+ * only then the coordinator row. A refusal at any step leaves the coordinator in place.
+ */
+export async function removeCoordinator(svc: Svc, input: { brokerageId: string; coordinatorId: string }): Promise<CoordinatorChange> {
+  const { brokerageId, coordinatorId } = input
+  const { data: owned, error: oErr } = await svc.from("transaction_coordinators").select("id").eq("id", coordinatorId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (oErr) return { ok: false, code: "read_refused", error: oErr.message }
+  if (!owned) return { ok: false, code: "not_found", error: "Coordinator not found" }
+  const held = await liveDealIdsOf(svc, brokerageId, [coordinatorId])
+  if (!held.ok) return { ok: false, code: "read_refused", error: held.error }
+  const liveIds = held.live.get(coordinatorId) ?? []
+  if (liveIds.length > 0) return { ok: false, code: "holds_live_deals", error: `This coordinator still holds ${liveIds.length} live deal${liveIds.length === 1 ? "" : "s"}. Reassign them first, then remove the coordinator.` }
+  const { error: cErr } = await svc.from("transactions").update({ coordinator_id: null }).eq("brokerage_id", brokerageId).eq("coordinator_id", coordinatorId).select("id")
+  if (cErr) return { ok: false, code: "write_refused", error: `The coordinator's finished deals could not be released: ${cErr.message}` }
+  const { error: aErr } = await svc.from("transaction_assignments").delete().eq("coordinator_id", coordinatorId).eq("brokerage_id", brokerageId).select("id")
+  if (aErr) return { ok: false, code: "write_refused", error: aErr.message }
+  const { data: removed, error: rErr } = await svc.from("transaction_coordinators").delete().eq("id", coordinatorId).eq("brokerage_id", brokerageId).select("id")
+  if (rErr) return { ok: false, code: "write_refused", error: rErr.message }
+  if (!Array.isArray(removed) || removed.length === 0) return { ok: false, code: "not_found", error: "Coordinator not found" }
+  return { ok: true }
 }
 
 // ─── THE POLICY, READ ─────────────────────────────────────────────────────────
@@ -471,16 +573,19 @@ export async function applyTcAssignmentPools(
   if (!read.ok) return { ...out, ok: false, error: read.error }
   if (Object.keys(read.policy.pools).length === 0 && read.invalid.length === 0) return out
 
-  const [roster, deals, junction] = await Promise.all([
+  const [roster, deals] = await Promise.all([
     svc.from("transaction_coordinators").select("id, display_name, is_active, max_active_deals").eq("brokerage_id", brokerageId),
     svc.from("transactions").select("id, agent_id, buyer_agent_id, seller_agent_id, coordinator_id, deal_type, status, stage, property_address").eq("brokerage_id", brokerageId).is("deleted_at", null),
-    svc.from("transaction_assignments").select("transaction_id, coordinator_id").eq("brokerage_id", brokerageId),
   ])
-  if (roster.error || deals.error || junction.error) return { ...out, ok: false, error: `The deals and coordinators could not be read: ${(roster.error ?? deals.error ?? junction.error)!.message}` }
+  if (roster.error || deals.error) return { ...out, ok: false, error: `The deals and coordinators could not be read: ${(roster.error ?? deals.error)!.message}` }
   const coordinators = (roster.data ?? []) as Array<{ id: string; display_name: string | null; is_active: boolean | null; max_active_deals: number | null }>
+  // Wave 159 round Y review (C4): LIVE assignment rows only (see liveDealIdsOf) — an ended row neither counts toward a
+  // coordinator's load nor makes a deal look already covered.
+  const liveRows = await liveAssignmentRows(svc, brokerageId, { coordinatorIds: coordinators.map((c) => c.id) })
+  if (!liveRows.ok) return { ...out, ok: false, error: `The deals and coordinators could not be read: ${liveRows.error}` }
   const nameOf = (id: string) => coordinators.find((c) => c.id === id)?.display_name?.trim() || "A coordinator"
   const allDeals = (deals.data ?? []) as Array<{ id: string; agent_id: string | null; buyer_agent_id: string | null; seller_agent_id: string | null; coordinator_id: string | null; deal_type: string | null; status: string | null; stage: string | null; property_address: string | null }>
-  const rows = (junction.data ?? []) as Array<{ transaction_id: string | null; coordinator_id: string | null }>
+  const rows = liveRows.rows
   const live = new Map(allDeals.map((d) => [d.id, isTransactionLive(d)]))
   const facts: Record<string, TcCoordinatorFacts> = {}
   for (const c of coordinators) facts[c.id] = { active: c.is_active !== false, maxActiveDeals: typeof c.max_active_deals === "number" ? c.max_active_deals : null, activeLoad: 0, assignedTotal: 0 }

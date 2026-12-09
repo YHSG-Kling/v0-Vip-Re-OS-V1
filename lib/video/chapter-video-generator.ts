@@ -240,10 +240,12 @@ export async function generatePropertyChapterVideos(
     // abandoning it at 'queued'.
     let projectId: string | null = null
 
-    // IDEMPOTENT ON (appointment, deck version, chapter) — WAVE 159 (Y1B). A chapter clip already made (or in flight) for this
-    // exact key is reused, never paid for twice; a FAILED one may be made again. A refused read makes nothing (fail closed).
+    // IDEMPOTENT ON (presentation, appointment, deck version, chapter, covered sections) — WAVE 159 (Y1B). A chapter clip already
+    // made (or in flight) for this exact key is reused, never paid for twice; a FAILED one may be made again. A refused read makes
+    // nothing (fail closed). Wave 159 round Y review (C2): the lookup is ALSO pinned to THIS presentation — a clip is never reused
+    // across presentations (the key used to omit the presentation, so one seller could be handed another seller's clip).
     const { data: prior, error: priorErr } = await svc
-      .from("ai_video_projects").select("id, status").eq("brokerage_id", input.brokerageId).eq("video_metadata->>idempotency_key", dc.idempotencyKey).limit(5)
+      .from("ai_video_projects").select("id, status").eq("brokerage_id", input.brokerageId).eq("video_metadata->>presentation_id", input.presentationId).eq("video_metadata->>idempotency_key", dc.idempotencyKey).limit(5)
     if (priorErr) { failures.push(`${chapter.title} (its earlier clip could not be checked: ${priorErr.message})`); continue }
     const reusable = ((prior ?? []) as Array<{ id: string; status: string | null }>).find((p) => p.status !== "failed")
     if (reusable) {

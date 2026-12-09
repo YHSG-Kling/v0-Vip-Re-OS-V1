@@ -217,8 +217,9 @@ async function main() {
   const plan = fn(drip, "planApprovedDeckChapters") ? await drive(() => drip.planApprovedDeckChapters(svc(), { presentationId: P_LONG, brokerageId: B1, now: NOW })) : { r: undefined, threw: "planApprovedDeckChapters does not exist" }
   const ch: Row[] = plan.r?.ok ? plan.r.chapters : []
   const covered = ch.flatMap((c) => c.deckSectionKeys as string[])
-  check("N04 POSITIVE — every chapter is derived from the approved deck and carries its version, its hash and its idempotency key (appointment, version, chapter)",
-    plan.r?.ok === true && ch.length >= 4 && ch.every((c) => c.deckVersion === "3" && /^sha3/.test(c.deckSha256) && c.idempotencyKey === `${E_LONG}:3:${c.index}/${c.of}`), plan.r ?? plan.threw)
+  check("N04 POSITIVE — every chapter is derived from the approved deck and carries its version, its hash and its idempotency key (presentation, appointment, version, chapter, covered sections)",
+    plan.r?.ok === true && ch.length >= 4 && ch.every((c) => c.deckVersion === "3" && /^sha3/.test(c.deckSha256) && c.idempotencyKey.startsWith(`${P_LONG}:${E_LONG}:3:${c.index}/${c.of}:`) && /:[0-9a-f]{12}$/.test(c.idempotencyKey)) && new Set(ch.map((c) => c.idempotencyKey)).size === ch.length, plan.r ?? plan.threw)
+  // Wave 159 round Y review (C2): the key's RULE is presentation : appointment : deck version : index/of : hash of the covered sections (it was appointment:version:index/of, which two sellers with no appointment shared); scripts/wave159-yrc-guard.ts proves the cross-seller property.
   const alienWords = ch.flatMap((c) => (c.narrationSource as string).split(/\s+/).filter((w) => /[a-z]/i.test(w) && !/^(chapter|\d+|property|story|cma|explanation|local|market|comparable|sales|marketing|plan|selling|process|net|sheet|agent|team|next|steps)\.?$/i.test(w) && !/^alpha[a-z]{2}\d+$/.test(w)))
   check("N04 POSITIVE — the chapters cover the nine deck chapters exactly once (each chapter's own parts in deck order) and speak ONLY the deck's own words, for minutes not seconds",
     covered.length === DECK_KEYS.length && new Set(covered).size === DECK_KEYS.length && DECK_KEYS.every((k) => covered.includes(k)) && alienWords.length === 0 && ch.every((c) => c.words >= 100 && c.estimatedSeconds >= 60), { alien: alienWords.slice(0, 8), covered, ch: ch.map((c) => [c.index, c.words, c.estimatedSeconds]) })

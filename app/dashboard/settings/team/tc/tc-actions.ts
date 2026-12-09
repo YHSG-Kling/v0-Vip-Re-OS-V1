@@ -56,6 +56,11 @@ export async function createTransactionCoordinator(data: CreateCoordinatorData) 
 export async function updateTransactionCoordinator(coordinatorId: string, data: UpdateCoordinatorData) {
   const gate = await requireTcAdmin()
   if (!gate.ok) return { success: false, error: gate.error }
+  // Wave 159 round Y review (C3): the admin roster alone admitted a team lead / office broker to change ANY coordinator. The
+  // coordinator must be inside the actor's reach (lib/transactions/tc-pool.ts coordinatorInReach — the same scope the pool and
+  // the assign action judge deals by) before anything is written.
+  const reach = await requireCoordinatorReach(gate, coordinatorId)
+  if (!reach.ok) return { success: false, error: reach.error }
   return ledgered("session", { action: "transaction.coordinator.update", subject: { type: "transaction_coordinator", id: coordinatorId }, riskClass: "LOW_RISK_WRITE", detail: { max_active_deals: data.maxActiveDeals, is_active: data.isActive } }, async () => {
   const supabase = gate.supabase
 
@@ -86,30 +91,18 @@ export async function updateTransactionCoordinator(coordinatorId: string, data: 
 export async function deleteTransactionCoordinator(coordinatorId: string) {
   const gate = await requireTcAdmin()
   if (!gate.ok) return { success: false, error: gate.error }
+  // Wave 159 round Y review (C3): reach first (as update), then tc-pool removeCoordinator — it REFUSES while the coordinator holds
+  // a live deal (deleting would orphan work in flight; reassign first), clears transactions.coordinator_id on the finished deals
+  // that still name them, then removes their assignment rows and the coordinator, every step counted and tenant-pinned.
+  // TOMBSTONE: the inline body (assignment rows deleted, coordinator_id left dangling on the deals) is removeCoordinator.
+  const reach = await requireCoordinatorReach(gate, coordinatorId)
+  if (!reach.ok) return { success: false, error: reach.error }
   return ledgered("session", { action: "transaction.coordinator.delete", subject: { type: "transaction_coordinator", id: coordinatorId }, riskClass: "IRREVERSIBLE" }, async () => {
-  const supabase = gate.supabase
-
-  // The coordinator must be the SESSION tenant's before anything is removed (§4) — another tenant's id finds nothing.
-  const { data: owned, error: ownedError } = await supabase
-    .from("transaction_coordinators").select("id").eq("id", coordinatorId).eq("brokerage_id", gate.brokerageId).maybeSingle()
-  if (ownedError) return { success: false, error: ownedError.message }
-  if (!owned) return { success: false, error: "Coordinator not found" }
-
-  // First delete all assignments
-  const { error: assignmentsError } = await supabase.from("transaction_assignments").delete().eq("coordinator_id", coordinatorId).eq("brokerage_id", gate.brokerageId)
-  if (assignmentsError) return { success: false, error: assignmentsError.message }
-
-  // Then delete the coordinator
-  const { data: removed, error } = await supabase.from("transaction_coordinators").delete().eq("id", coordinatorId).eq("brokerage_id", gate.brokerageId).select("id")
-
-  if (error) {
-    console.error("Error deleting coordinator:", error)
-    return { success: false, error: error.message }
-  }
-  if (!removed?.length) return { success: false, error: "Coordinator not found" }
-
+  const removed = await reach.tc.removeCoordinator(reach.svc, { brokerageId: gate.brokerageId, coordinatorId })
+  if (!removed.ok) return { success: false, error: removed.error }
   revalidatePath("/dashboard/settings/team/tc")
   revalidatePath("/dashboard/coordinator")
+  revalidatePath("/dashboard/transactions")
   return { success: true }
   })
 }
@@ -146,19 +139,17 @@ export async function assignTransactionToCoordinator(data: AssignTransactionData
 export async function unassignTransactionFromCoordinator(assignmentId: string) {
   const gate = await requireTcAdmin()
   if (!gate.ok) return { success: false, error: gate.error }
+  // Wave 159 round Y review (C3): the deal must be inside the actor's reach, and the assignment is ENDED (ended_at / ended_by —
+  // history kept), never hard-deleted; transactions.coordinator_id is cleared when it names that coordinator (counted,
+  // tenant-pinned), so the coordinator does not keep access through the column. The writer is tc-pool endCoordinatorAssignment.
+  const reach = await requireCoordinatorReach(gate, null)
+  if (!reach.ok) return { success: false, error: reach.error }
   return ledgered("session", { action: "transaction.coordinator.unassign", subject: { type: "transaction_assignment", id: assignmentId }, riskClass: "LOW_RISK_WRITE" }, async () => {
-  const supabase = gate.supabase
-
-  const { data: removed, error } = await supabase.from("transaction_assignments").delete().eq("id", assignmentId).eq("brokerage_id", gate.brokerageId).select("id")
-
-  if (error) {
-    console.error("Error removing assignment:", error)
-    return { success: false, error: error.message }
-  }
-  if (!removed?.length) return { success: false, error: "Assignment not found" }
-
+  const ended = await reach.tc.endCoordinatorAssignment(reach.svc, { brokerageId: gate.brokerageId, assignmentId, endedByUserId: gate.userId, scope: reach.scope })
+  if (!ended.ok) return { success: false, error: ended.error }
   revalidatePath("/dashboard/settings/team/tc")
   revalidatePath("/dashboard/coordinator")
+  revalidatePath("/dashboard/transactions")
   return { success: true }
   })
 }
@@ -233,6 +224,20 @@ export async function applyTcAssignmentPool(): Promise<{ success: boolean; error
     revalidatePath("/dashboard/coordinator")
     return { success: true, assigned: r.assigned.map((a) => a.words), held: r.held.map((h) => h.words), failed: r.failed.map((f) => f.words) }
   })
+}
+
+/** The actor's assigner scope (gate first); when a coordinator id is named, that coordinator must be inside it. Not exported. */
+async function requireCoordinatorReach(gate: { brokerageId: string; userId: string; userType: string | null }, coordinatorId: string | null) {
+  const tc = await import("@/lib/transactions/tc-pool")
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const assigner = await tc.authorizeTcAssigner(svc, { userId: gate.userId, brokerageId: gate.brokerageId, userType: gate.userType })
+  if (!assigner.ok) return { ok: false as const, error: assigner.error }
+  if (coordinatorId) {
+    const inReach = await tc.coordinatorInReach(svc, gate.brokerageId, assigner.scope, coordinatorId)
+    if (!inReach.ok) return { ok: false as const, error: inReach.error }
+  }
+  return { ok: true as const, svc, tc, scope: assigner.scope }
 }
 
 /** The assigner's scope must hold the deal (gate first), then the one writer on the service client. Not exported. */
