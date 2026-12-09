@@ -11,7 +11,8 @@
  * recording). It is evidence, never consent — nothing it records lets the twin be used until the agent confirms
  * (recordTwinGrantEvidenceForAgent writes a row with no consenter).
  *
- * The vocabulary arrives as a PROP from the server page (lib/did/contract.ts is never imported into a browser bundle).
+ * The vocabulary arrives as a PROP from the server page (lib/did/contract.ts is never imported into a browser bundle; only its
+ * wording TYPE is named here, a type-only import that is erased at build).
  */
 
 import { useMemo, useState, useTransition } from "react"
@@ -23,10 +24,11 @@ import { Label } from "@/app/components/ui/label"
 import { Textarea } from "@/app/components/ui/textarea"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/app/components/ui/dialog"
 import { toast } from "sonner"
+import type { TwinGrantWording } from "@/lib/did/contract"
 import { confirmMyTwinGrant, withdrawMyTwinGrant, recordTwinGrantEvidenceForAgent, type Twin } from "@/app/actions/twin-studio"
 
 export interface TwinGrantVocabulary {
-  wording: { version: string; approval: string; attestation: string; deviceNotice: string }
+  wording: TwinGrantWording
   consentVersion: string
   channels: Array<{ value: string; label: string }>
   recipients: Array<{ value: string; label: string }>
