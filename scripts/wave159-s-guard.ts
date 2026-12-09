@@ -82,7 +82,7 @@ const BA = id("a", 1), BB = id("b", 1), BC = id("c", 1)
 const UA = id("1", 1), UA2 = id("1", 2), UADMIN = id("1", 3), UB = id("2", 1), UC = id("3", 1)
 const LA = id("4", 1), LB = id("4", 2), LC = id("4", 3)
 const PHOTO1 = id("5", 1), PHOTO2 = id("5", 2), NORIGHTS = id("5", 3), OTHERTENANT = id("5", 4), LOWRES = id("5", 5), PHOTOB = id("5", 6), PHOTOC = id("5", 7), PHOTOA_PDF = id("5", 8)
-const QRA = id("6", 1), QRB = id("6", 2)
+const QRA = id("6", 1), QRB = id("6", 2), QRC = id("6", 3)
 const STORE = "https://store.fixture.test"
 const BRANDS: Record<string, any> = {
   [BA]: { brokerageName: "Harborline Realty Partners LLC", displayName: "Harborline Home Group", agentName: "Morgan Avery", phone: "(555) 010-2244", website: "harborline.example", tagline: "Coastal homes, plainly told", licenseLine: "License # SA-0099887 (FL)", brokerageLicenseLine: "Brokerage License # BK-1122334 (FL)", primary: "#0b3d5c", secondary: "#c2a060", accent: "#2f8f83", logoUrl: `${STORE}/a/logo.png`, fairHousing: "Equal Housing Opportunity.", fontFamily: null },
@@ -119,7 +119,7 @@ async function world() {
       { id: LC, brokerage_id: BC, address: "7 Lantern Court", city: "Bayside", state: "CA", list_price: 1185000, bedrooms: 3, bathrooms: 2.5, sqft: 1960, deleted_at: null },
     ],
     listing_media: [], qr_codes: [
-      { id: QRA, slug: "hbr-flyer", brokerage_id: BA, is_active: true }, { id: QRB, slug: "cds-flyer", brokerage_id: BB, is_active: true },
+      { id: QRA, slug: "hbr-flyer", brokerage_id: BA, is_active: true }, { id: QRB, slug: "cds-flyer", brokerage_id: BB, is_active: true }, { id: QRC, slug: "lbp-box", brokerage_id: BC, is_active: true },
     ],
   }, { uuidIds: true })
   const stored: Array<{ path: string; bytes: Uint8Array; contentType: string }> = []
@@ -130,7 +130,7 @@ async function world() {
     brand: async (actor: any, owner: string) => ({ ...BRANDS[BRAND_OF_USER[owner] ?? actor.brokerageId], ...(brandOverride[owner] ?? {}) }),
     fetchImage: async (u: string) => files[u] ?? null,
     host: async (_s: unknown, path: string, bytes: Uint8Array, contentType: string) => { stored.push({ path, bytes, contentType }); return `docref://documents/${path}` },
-    mintQr: async (args: any) => (args.brokerageId === BA ? { status: "placed", qrCodeId: QRA, slug: "hbr-flyer", scanUrl: "https://app.example.test/qr/hbr-flyer" } : { status: "placed", qrCodeId: QRB, slug: "cds-flyer", scanUrl: "https://app.example.test/qr/cds-flyer" }),
+    mintQr: async (args: any) => (args.brokerageId === BA ? { status: "placed", qrCodeId: QRA, slug: "hbr-flyer", scanUrl: "https://app.example.test/qr/hbr-flyer" } : args.brokerageId === BC ? { status: "placed", qrCodeId: QRC, slug: "lbp-box", scanUrl: "https://app.example.test/qr/lbp-box" } : { status: "placed", qrCodeId: QRB, slug: "cds-flyer", scanUrl: "https://app.example.test/qr/cds-flyer" }),
     listingScope: async (_svc: unknown, actor: any) => ({ ok: true, apply: (q: any) => q.eq("brokerage_id", actor.brokerageId) }),
     oversees: async (_svc: unknown, actor: any) => (actor.userType === "broker" || actor.userType === "broker_admin" ? { ok: true } : { ok: false, error: "You can't edit another agent's design." }),
     ...over,
@@ -437,9 +437,17 @@ async function sectionBrands() {
     const c = await S.createDesign(A, { templateId: tpl }, w.deps())
     const r = c.ok ? await S.readDesign(A, c.id, w.deps()) : c
     if (!r.ok) { check(`${BRANDS[b].displayName}: the design opens`, false, r); continue }
+    const sellerPiece = tpl === "fp-box-lid"
     const d = JSON.parse(JSON.stringify(r.doc)); d.bindings.listingId = li
-    for (const p of d.pages) for (const l of p.layers) { if (l.kind === "image" && l.role === "photo") l.assetRef = { table: "marketing_assets", id: ph }; if (l.kind === "image" && l.role === "logo" && !BRANDS[b].logoUrl) l.hidden = true; if (l.kind === "qr") l.hidden = true }
-    const s = await S.saveDesign(A, { id: c.id, doc: d, baseRevision: r.revision }, w.deps())
+    for (const p of d.pages) for (const l of p.layers) { if (l.kind === "image" && l.role === "photo") l.assetRef = { table: "marketing_assets", id: ph }; if (l.kind === "image" && l.role === "logo" && !BRANDS[b].logoUrl) l.hidden = true; if (l.kind === "qr" && !sellerPiece) l.hidden = true }
+    let s = await S.saveDesign(A, { id: c.id, doc: d, baseRevision: r.revision }, w.deps())
+    // Round Y (G159-N01): a SELLER piece may not leave the studio without its code (the export door refuses a hidden or unplaced one),
+    // so the box lid has its code PLACED through the studio's one minter door instead of hidden; every other template hides it.
+    if (s.ok && sellerPiece) {
+      const ql = d.pages.flatMap((p: any) => p.layers).find((l: any) => l.kind === "qr")
+      const q = ql ? await S.placeDesignQr(A, { id: c.id, pageIndex: 0, layerId: ql.id, destinationUrl: "https://lumenbay.example/seller-plan" }, w.deps()) : { ok: false, error: "no QR layer" }
+      s = q.ok ? { ...s, revision: q.revision } : q
+    }
     const pdf = s.ok ? await S.exportDesign(A, { id: c.id, format: "pdf", expectRevision: s.revision }, w.deps()) : s
     const png = s.ok ? await S.exportDesign(A, { id: c.id, format: "png", expectRevision: s.revision }, w.deps()) : s
     const text = pdf.ok ? (await pdfPages(pdf.bytes)).join(" ") : ""
