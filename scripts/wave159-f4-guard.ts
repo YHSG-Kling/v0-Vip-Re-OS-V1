@@ -60,6 +60,8 @@ G.__F4 = {
   did: 0, simli: 0, cap: 0, media: 0, tts: [] as Array<Record<string, unknown>>, relay: [] as Array<Record<string, unknown>>, model: 0, mail: 0,
   auth: null as Row | null, provider: 0, training: 0, consents: [] as Array<Record<string, unknown>>, sampleFetches: [] as string[],
   prompts: [] as string[], ssoRegister: [] as Array<Record<string, unknown>>,
+  // §R2C-07 after round Y (lane Y7B, owner ruling Q3): the SSO module's DNS is this in-memory world, never a real query.
+  dns: { zones: {} as Record<string, string[]>, hosts: {} as Record<string, string>, txt: {} as Record<string, string[]>, queries: 0 },
 }
 const S = "globalThis.__F4"
 const REPLACE: Record<string, string> = {
@@ -97,7 +99,7 @@ const OVERRIDE: Record<string, string> = {
   "lib/platform/acting-context.ts": `export async function resolveWriteContextForTenant(){ const w = ${S}.seat; return w ? { ok: true, impersonatorUserId: null, ...w } : { ok: false } }
     export async function resolveActingContext(){ const w = ${S}.seat; return w ? { ok: true, isImpersonating: false, impersonatorUserId: null, readOnly: false, ...w } : { ok: false } }`,
   // §R2C-07: the identity backend's admin API, COUNTED (a registration is what routes a domain's logins).
-  "lib/platform/tenant-sso.ts": `export async function registerSsoProvider(p){ ${S}.ssoRegister.push(p); return { configured: true, ok: true, providerId: 'sso-provider-SIMULATED' } }
+  "lib/platform/tenant-sso.ts": `export async function registerSsoProvider(p){ ${S}.ssoRegister.push(p); return { configured: true, ok: true, providerId: 'sso-provider-SIMULATED', idpEntityId: 'https://idp.example.test/entity' } }
     export async function removeSsoProvider(){ return { configured: true, ok: true } }
     export async function getProviderStatus(){ return { configured: true, ok: true } }`,
   "lib/auth/agent-work-oversight.ts": `export async function resolveAgentWorkListScope(_s, c){ return c.userType === 'broker_owner' ? { ok: true, scope: { kind: 'tenant', canWrite: true, brokerageId: c.brokerageId } } : { ok: true, scope: { kind: 'none', canWrite: false, brokerageId: c.brokerageId } } }`,
@@ -113,6 +115,24 @@ const BY_SPEC: Record<string, string> = {
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
   "next/headers": `export async function headers(){ return new Map(Object.entries(${S}.headers ?? {})) }; export async function cookies(){ return { get(){}, getAll(){ return [] }, set(){}, delete(){} } }`,
 }
+// §R2C-07 (round Y, lane Y7B): the DNS module that lib/platform/tenant-sso.ts imports — and ONLY that module's import — is this
+// counted fake. A TXT or CNAME answer comes back only when asked of a zone's authoritative address, as the production resolver does.
+const SSO_DNS_STUB = `
+  const D = () => ${S}.dns // read at call time: each scenario installs a fresh world
+  const err = (code) => Object.assign(new Error('SIMULATED dns ' + code), { code })
+  const zoneOf = (n) => { const l = n.split('.'); for (let i = 0; i < l.length - 1; i++) { const z = l.slice(i).join('.'); if (D().zones[z]) return z } return null }
+  export class Resolver {
+    constructor() { this.servers = null }
+    setServers(s) { this.servers = [...s] }
+    async resolveNs(n) { D().queries++; if (D().zones[n]) return [...D().zones[n]]; throw err(zoneOf(n) ? 'ENODATA' : 'ENOTFOUND') }
+    async resolve4(h) { D().queries++; if (D().hosts[h]) return [D().hosts[h]]; throw err('ENOTFOUND') }
+    async resolve6() { D().queries++; throw err('ENODATA') }
+    auth(n) { const z = zoneOf(n); return !!z && !!this.servers && this.servers.some((ip) => (D().zones[z] || []).some((h) => D().hosts[h] === ip)) }
+    async resolveTxt(n) { D().queries++; if (!this.auth(n)) throw err('EREFUSED'); if (D().txt[n]) return D().txt[n].map((v) => [v]); throw err('ENODATA') }
+    async resolveCname(n) { D().queries++; if (!this.auth(n)) throw err('EREFUSED'); throw err('ENODATA') }
+  }
+  export default { Resolver }
+`
 const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
 const realUrl = (p: string) => pathToFileURL(join(ROOT, p)).href
 function aliasPath(rel: string): string | null {
@@ -123,6 +143,7 @@ function aliasPath(rel: string): string | null {
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
     if (BY_SPEC[spec] !== undefined) return { url: dataUrl(BY_SPEC[spec]), shortCircuit: true }
+    if (/^(?:node:)?dns(?:\/promises)?$/.test(spec) && String(ctx?.parentURL ?? "").split("?")[0] === realUrl("lib/platform/tenant-sso.ts")) return { url: dataUrl(SSO_DNS_STUB), shortCircuit: true }
     const aliased = spec.startsWith("@/") ? aliasPath(spec.slice(2)) : null
     const r = aliased ? { url: pathToFileURL(aliased).href, shortCircuit: true } : next(spec, ctx)
     if (String(ctx?.parentURL ?? "").startsWith("data:")) return r
@@ -745,7 +766,10 @@ async function main() {
     brokerages: [{ id: T1, plan_tier: "brokerage" }, { id: T2, plan_tier: "brokerage" }],
     tenant_sso_connections: [], tenant_custom_domains: domains, audit_log: [],
   }, { uuidIds: true, stampCreatedAt: true })
-  const resetSso = (domains: Row[] = []) => { G.__F4.seat = seatOwner; G.__F4.ssoRegister = []; G.__F4.mem = ssoWorld(domains) }
+  const resetSso = (domains: Row[] = []) => {
+    G.__F4.seat = seatOwner; G.__F4.ssoRegister = []; G.__F4.mem = ssoWorld(domains)
+    G.__F4.dns = { zones: { "harbor.example": ["ns1.harbor-dns.example"] }, hosts: { "ns1.harbor-dns.example": "45.79.10.53" }, txt: {}, queries: 0 }
+  }
   const connOf = () => (G.__F4.mem.tables.tenant_sso_connections as Row[])[0]
   if (typeof sso.configureSsoAction === "function") {
     // S1 — THE EXPLOIT: a tenant claims a corporate domain it has never proven.
@@ -756,11 +780,24 @@ async function main() {
       { s1, registered: G.__F4.ssoRegister.length, row: connOf() })
     const login1 = await quiet(() => sso.checkSsoDomainAction("ceo@bigcorp.example"))
     check("S1 the login page offers no SSO for the unproven domain", login1?.ssoAvailable === false, login1)
-    // S2 positive control — the tenant's own verified, active custom domain is the proof.
+    // S2 positive control — the tenant's own proof registers once and goes active. Since round Y (owner ruling Q3, addendum DG-03;
+    // lane Y7B) the proof is a one-time TXT record the tenant publishes on its own domain, read from the domain's authoritative name
+    // servers (an in-memory DNS world here) — the platform hosts no tenant domain, so a custom domain pointed at us is no longer it.
+    resetSso()
+    const s2a = await quiet(() => sso.configureSsoAction("harbor.example", META))
+    const rec = s2a?.connection?.challenge
+    if (rec?.recordName && rec?.recordValue) G.__F4.dns.txt[rec.recordName] = [rec.recordValue]
+    const s2 = typeof sso.verifySsoDomainAction === "function" ? await quiet(() => sso.verifySsoDomainAction()) : null
+    check("S2 POSITIVE a domain the tenant proved by publishing its TXT record registers once and goes active",
+      s2?.ok === true && s2.connection?.status === "active" && s2.connection?.domainProven === true && G.__F4.ssoRegister.length === 1 && G.__F4.dns.queries > 0,
+      { s2: { ok: s2?.ok, error: s2?.error, message: s2?.message, phase: s2?.connection?.phase, lastCheck: s2?.connection?.lastCheck }, registered: G.__F4.ssoRegister.length, dnsQueries: G.__F4.dns.queries })
+    // S5 — ruling Q3: the tenant's verified custom domain, without the TXT record, is not proof.
     resetSso([{ id: "cd-1", brokerage_id: T1, domain: "harbor.example", status: "active", verified_at: "2026-11-01T00:00:00Z" }])
-    const s2 = await quiet(() => sso.configureSsoAction("harbor.example", META))
-    check("S2 POSITIVE a domain the tenant verified as its own custom domain registers once and goes active",
-      s2?.ok === true && s2.connection?.status === "active" && s2.connection?.domainProven === true && G.__F4.ssoRegister.length === 1, { s2, registered: G.__F4.ssoRegister.length })
+    const s5a = await quiet(() => sso.configureSsoAction("harbor.example", META))
+    const s5 = typeof sso.verifySsoDomainAction === "function" ? await quiet(() => sso.verifySsoDomainAction()) : null
+    check("S5 NEGATIVE (ruling Q3) a verified custom domain without the published TXT record is not proof (pending, nothing registered)",
+      s5a?.ok === true && s5?.ok === true && s5.connection?.status === "pending" && s5.connection?.domainProven === false && G.__F4.ssoRegister.length === 0,
+      { s5a: s5a?.connection?.status, s5: s5?.connection, registered: G.__F4.ssoRegister.length })
     // S3 — a custom domain still verifying is not proof.
     resetSso([{ id: "cd-2", brokerage_id: T1, domain: "harbor.example", status: "verifying", verified_at: null }])
     const s3 = await quiet(() => sso.configureSsoAction("harbor.example", META))
