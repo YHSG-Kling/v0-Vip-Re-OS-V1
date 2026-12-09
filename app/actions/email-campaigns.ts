@@ -358,10 +358,14 @@ export async function updateEmailCampaign(
     // person's approval only while the campaign is still that revision (lib/marketing/email-campaign-sender.ts
     // emailCampaignRevision); the revision rides the same receipt as the decision (detail.revision). Unreadable → not recorded.
     let approvedRevision: string | null = null
+    // Wave 159 round Y review (B6): the row version the revision was computed from — the non-compliance approve below is a
+    // compare-and-set on it, so an approval can only land on the content its revision describes.
+    let revisionReadVersion: string | null = null
     if (updates.approvalStatus === "approved") {
       const rv = await campaignRevisionAfter(campaignId, auth.brokerageId, updates)
       if (!rv.ok) return { success: false, error: rv.error }
       approvedRevision = rv.revision
+      revisionReadVersion = rv.version
     }
   const decisionDetail = updates.approvalStatus !== undefined ? { approval_decision: updates.approvalStatus, ...(approvedRevision ? { revision: approvedRevision } : {}) } : null
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
@@ -446,15 +450,30 @@ export async function updateEmailCampaign(
     const approvalReset = changesCopy && !decides && campaignRow.approval_status === "approved"
     if (approvalReset) payload.approval_status = "pending"
 
-    const { data, error } = await supabase
+    // Wave 159 round Y review (B6): an APPROVAL by a non-compliance approver is a compare-and-set. It lands only on the version
+    // the reviewer opened (expectedVersion, when they sent it) AND the version its recorded revision was computed from — the
+    // row count is the answer, so an approval can never attach to copy that changed after it was read. A miss refuses honestly.
+    const approving = updates.approvalStatus === "approved"
+    if (approving) {
+      const opened = updates.expectedVersion ?? null
+      if (opened !== null && (opened !== campaignRow.updated_at || opened !== revisionReadVersion)) {
+        return { success: false, error: "This campaign changed after you opened it. Reload it, review the new copy, and approve again. Nothing was approved." }
+      }
+      if (!revisionReadVersion) return { success: false, error: "The campaign's version could not be confirmed, so the approval was not recorded." }
+    }
+    let q = supabase
       .from("email_campaigns")
       .update(payload)
       .eq("id", campaignId)
       .eq("brokerage_id", auth.brokerageId)
+    if (approving) q = q.eq("updated_at", revisionReadVersion as string)
+    const { data, error } = await q
       .select()
       .maybeSingle()
 
     if (error) throw error
+    // Wave 159 round Y review (B6): an approval that lost the compare-and-set on updated_at says so (the row exists, it moved).
+    if (!data && approving) return { success: false, error: "This campaign changed while you were approving it, so the approval was not recorded. Reload it, review the new copy, and approve again." }
     if (!data) return { success: false, error: "Update was refused — campaign not found in your brokerage" }
 
     revalidatePath("/dashboard/marketing/studio")
@@ -474,22 +493,27 @@ export async function updateEmailCampaign(
  *  the session's client; a refused read refuses the approval (fail closed). A row that is absent or another tenant's yields NO
  *  revision — the door's own checks below refuse it in their own words (and a decision recorded without a revision never
  *  releases a scheduled send: the sender holds it). Not exported. */
-async function campaignRevisionAfter(campaignId: string, brokerageId: string, updates: UpdateEmailCampaignParams): Promise<{ ok: true; revision: string | null } | { ok: false; error: string }> {
+async function campaignRevisionAfter(campaignId: string, brokerageId: string, updates: UpdateEmailCampaignParams): Promise<{ ok: true; revision: string | null; version: string | null } | { ok: false; error: string }> {
   const supabase = await createClient()
   const { data, error } = await supabase.from("email_campaigns")
-    .select("brokerage_id, subject_line, preview_text, content, template_id, audience_segment_id, audience_filter, agent_id, campaign_format")
+    .select("brokerage_id, updated_at, subject_line, preview_text, content, template_id, audience_segment_id, audience_filter, agent_id, campaign_format")
     .eq("id", campaignId).maybeSingle()
   if (error) return { ok: false, error: `The approval was not recorded — the campaign could not be read (${error.message}).` }
-  if (!data || (data as { brokerage_id?: string | null }).brokerage_id !== brokerageId) return { ok: true, revision: null }
-  const { brokerage_id: _tenant, ...row } = data as Record<string, unknown>
+  if (!data || (data as { brokerage_id?: string | null }).brokerage_id !== brokerageId) return { ok: true, revision: null, version: null }
+  const { brokerage_id: _tenant, updated_at: readVersion, ...row } = data as Record<string, unknown>
   const after = {
     ...row,
     ...(updates.subjectLine !== undefined ? { subject_line: updates.subjectLine } : {}),
     ...(updates.content !== undefined ? { content: updates.content } : {}),
     ...(updates.previewText !== undefined ? { preview_text: updates.previewText } : {}),
   }
-  const { emailCampaignRevision } = await import("@/lib/marketing/email-campaign-sender")
-  return { ok: true, revision: emailCampaignRevision(after as Parameters<typeof emailCampaignRevision>[0]) }
+  // Wave 159 round Y review (B2): the revision includes the template's body (read with the service client — the SAME read the
+  // scheduled send makes, so the two sides cannot disagree on what the template says). A refused read refuses the approval.
+  const { emailCampaignRevisionOf } = await import("@/lib/marketing/email-campaign-sender")
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const rv = await emailCampaignRevisionOf(createServiceClient() as never, after as Parameters<typeof emailCampaignRevisionOf>[1])
+  if (!rv.ok) return { ok: false, error: `The approval was not recorded — the campaign's template could not be read (${rv.error}).` }
+  return { ok: true, revision: rv.revision, version: typeof readVersion === "string" ? readVersion : null }
 }
 
 // ─── STANDING AUTOMATION POLICY (wave 159, lane Y10 — DG-08, G159-N22) ──────────

@@ -264,7 +264,9 @@ export async function redditPlatformGate(subreddits: readonly string[], rights?:
   const now = rights?.now ?? new Date()
   for (const sub of names) {
     const moderatorPermission = (rights?.authorizations ?? []).some((a) => a.basis === "group_admin_written_permission" && !a.revokedAt && String(a.scope ?? "").toLowerCase() === (redditTarget(sub) ?? ""))
-    const d = mod && state ? mod.decideRedditAccess(state, { now, endpoint: "subreddit_post_search", purpose: "lead_signal", subreddit: sub, moderatorPermission }) : null
+    // Wave 159 round Y review (B3): through authorizeRedditCall - the one door - so the license AND the rate slot are both taken;
+    // the pure decideRedditAccess alone never counted a request against the agreement's per-minute limit.
+    const d = mod && state ? await mod.authorizeRedditCall({ state, now, endpoint: "subreddit_post_search", purpose: "lead_signal", subreddit: sub, moderatorPermission }) : null
     if (d?.allowed) { const t = redditTarget(sub); if (t) covered.add(t.split("/r/")[1]); continue }
     refused.push({ subreddit: sub, code: "platform_unauthorized", reason: d && !d.allowed ? d.reason : "The platform's Reddit authorization could not be checked, so nothing is collected from Reddit.", ownerMustRecord: "PENDING PLATFORM — the platform's data/licensing owner records Reddit's commercial data agreement (endpoints, purposes, rate limit, retention, deletion, AI use) and a second staff member co-signs it." })
   }

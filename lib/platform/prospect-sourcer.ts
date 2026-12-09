@@ -110,9 +110,11 @@ export async function sourcePlatformProspects(
     // is never NAMED by a Reddit handle: the row this used to write ("u/<handle>", engage in-thread) was an identifiable outbound
     // lead built from a handle — the thread is now recorded as an anonymous interest signal, keyed by the post, never the poster.
     const REDDIT_PROSPECT_SUBS = ["realtors", "RealEstate", "realestateinvesting"]
-    const { loadRedditLicenseState, decideRedditAccess } = await import("@/lib/content-intel/reddit-scraper")
+    // Wave 159 round Y review (B3): authorizeRedditCall (license + rate slot), never the pure decideRedditAccess alone.
+    const { loadRedditLicenseState, authorizeRedditCall } = await import("@/lib/content-intel/reddit-scraper")
     const platformState = opts.redditPlatform ?? await loadRedditLicenseState(svc as never)
-    const decisions = REDDIT_PROSPECT_SUBS.map((s) => ({ s, d: decideRedditAccess(platformState as never, { now, endpoint: "subreddit_post_search", purpose: "prospect_signal", subreddit: s }) }))
+    const decisions: Array<{ s: string; d: Awaited<ReturnType<typeof authorizeRedditCall>> }> = []
+    for (const s of REDDIT_PROSPECT_SUBS) decisions.push({ s, d: await authorizeRedditCall({ state: platformState as never, now, endpoint: "subreddit_post_search", purpose: "prospect_signal", subreddit: s }) })
     const covered = decisions.filter((x) => x.d.allowed).map((x) => x.s)
     const firstRefusal = decisions.find((x) => !x.d.allowed)?.d
     if (covered.length === 0) throw new Error(`held: ${firstRefusal && !firstRefusal.allowed ? firstRefusal.reason : "no community to search"}`)

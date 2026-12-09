@@ -847,6 +847,12 @@ export async function withdrawMyTwinGrant(params: { twinId: string }): Promise<{
       revalidatePath("/dashboard/settings/twin-studio")
       return { ok: false, withdrawn, error: `${withdrawn > 0 ? `${withdrawn} grant(s) were withdrawn, but ` : ""}the grant for ${faceFailures.length === 1 ? "this twin's face" : `${faceFailures.length} of this twin's faces`} could not be withdrawn right now (${faceFailures[0]}). Try again — until it succeeds that face's grant still stands.` }
     }
+    // Wave 159 round Y review (B1, owner item OI-Y8-1): a twin with a face but NO recorded voice consent and no grant row was
+    // set up before the ledger — there is nothing recorded for this door to withdraw, and saying "no active grant" would let
+    // the person believe the face is gone. Said as it is, pointing at the person who can remove it by hand.
+    if (withdrawn === 0 && !voiceId && likenessIds.length > 0) {
+      return { ok: false, error: "This twin's face was set up before grants were recorded, so there is no recorded grant here to withdraw and its face is not switched off by this button. Contact support to have the face removed." }
+    }
     if (withdrawn === 0) return { ok: false, error: "There was no active grant to withdraw." }
     revalidatePath("/dashboard/settings/twin-studio")
     return { ok: true, withdrawn }

@@ -27,7 +27,7 @@ import { NextResponse, type NextRequest } from "next/server"
 import { verifyCronAuth } from "@/lib/cron-auth"
 import { decideCronRun } from "@/lib/kernel/cron-logging"
 import { createServiceClient } from "@/lib/supabase/service"
-import { readRedditTopThreads, loadRedditLicenseState, decideRedditAccess, propagateRedditDeletion, type RedditWindow } from "@/lib/content-intel/reddit-scraper"
+import { readRedditTopThreads, loadRedditLicenseState, decideRedditAccess, propagateRedditDeletion, redditRetentionPolicy, sweepRedditSourcedRows, type RedditRetentionPolicy, type RedditWindow } from "@/lib/content-intel/reddit-scraper"
 import { rowOwnerScope, rowOwnerBrokerageId, applyRowOwnerScope, type RowOwnerScope } from "@/lib/kernel/tenant-scope"
 
 /** Why the platform owns a source row with no brokerage_id (lib/kernel/tenant-scope.ts rowOwnerScope's named branch). */
@@ -44,6 +44,33 @@ interface SourceRow {
   label:         string | null
 }
 
+/**
+ * Wave 159 round Y review (B3 / B5): THE RETENTION / DELETION SWEEP. Deletion is the fail-safe direction, so it does not wait for
+ * collection to be allowed: a revoked, expired or not-covering agreement stops COLLECTING and starts DELETING. Retires the
+ * Reddit-derived topics past the policy's cutoff (provenance and derived topic - propagateRedditDeletion) and deletes the
+ * Reddit-sourced raw lead / recruit / prospect rows past it (sweepRedditSourcedRows). `deletion_overdue` is the agreement's
+ * deletionPropagationHours read: the deadline has passed and the sweep left work (a refusal, or a full batch).
+ */
+async function runRetentionSweep(svc: ReturnType<typeof createServiceClient>, policy: RedditRetentionPolicy | null, now: Date) {
+  if (!policy) return { skipped: "the agreement record is missing or could not be read, so no retention window is known - nothing was deleted" as const }
+  let topicsRetired = 0
+  const errors: string[] = []
+  const BATCH = 200
+  const { data: aged, error: agedErr } = await svc.from("content_topic_bank").select("id, source_url")
+    .eq("raw_data->intake->>source_kind", "reddit_thread").lt("scraped_at", policy.cutoffIso).neq("status", "rejected").limit(BATCH)
+  if (agedErr) { console.error("[content-intel-reddit] retention read refused:", agedErr.message); errors.push(`topic retention read: ${agedErr.message}`) }
+  for (const url of new Set(((aged ?? []) as Array<{ source_url: string | null }>).map((r) => r.source_url).filter((u): u is string => !!u))) {
+    const del = await propagateRedditDeletion(svc, { permalink: url })
+    topicsRetired += del.retired
+    if (!del.ok) errors.push(`topic deletion ${url}: ${del.errors.join("; ")}`)
+  }
+  const rows = await sweepRedditSourcedRows(svc, { cutoffIso: policy.cutoffIso })
+  errors.push(...rows.errors)
+  const batchFull = ((aged ?? []) as unknown[]).length >= BATCH
+  const overdue = policy.deletionDueBy !== null && now.getTime() > Date.parse(policy.deletionDueBy) && (errors.length > 0 || batchFull)
+  return { basis: policy.basis, retention_days: policy.retentionDays, topics_retired: topicsRetired, rows_deleted: rows.deleted, deletion_due_by: policy.deletionDueBy, deletion_overdue: overdue, errors }
+}
+
 export async function GET(req: NextRequest) {
   const denied = verifyCronAuth(req)
   if (denied) return denied
@@ -58,8 +85,10 @@ export async function GET(req: NextRequest) {
   if (!platformGate.allowed) {
     const { nextLegalTopicSource } = await import("@/lib/content-intel/topic-themes")
     const next = nextLegalTopicSource("reddit_public")
+    // B5: collection is refused, DELETION is not - a revoked or expired agreement is when the sweep matters most.
+    const retention = await runRetentionSweep(svc, redditRetentionPolicy(license, runStartedAt), runStartedAt)
     return NextResponse.json({
-      success: true, held: true, requests: 0, sources_processed: 0,
+      success: true, held: true, requests: 0, sources_processed: 0, retention,
       authorization: { code: platformGate.code, reason: platformGate.reason },
       runs_instead: next ? { source: next.label, cron: next.cron } : { source: platformGate.alternate, cron: null },
     })
@@ -155,16 +184,9 @@ export async function GET(req: NextRequest) {
     results.push({ source_id: s.id, subreddit: sub, fetched, inserted, updated, excluded, held, deleted_at_source: deletedAtSource, ...(runError ? { error: runError } : {}) })
   }
 
-  // RETENTION (N20): a Reddit-derived topic older than the agreement's retention is retired the same way a deleted one is.
-  let retentionRetired = 0
-  const retentionCutoff = new Date(runStartedAt.getTime() - platformGate.retentionDays * 86_400_000).toISOString()
-  const { data: aged, error: agedErr } = await svc.from("content_topic_bank").select("id, source_url")
-    .eq("raw_data->intake->>source_kind", "reddit_thread").lt("scraped_at", retentionCutoff).neq("status", "rejected").limit(200)
-  if (agedErr) console.error("[content-intel-reddit] retention read refused:", agedErr.message)
-  for (const url of new Set(((aged ?? []) as Array<{ source_url: string | null }>).map((r) => r.source_url).filter((u): u is string => !!u))) {
-    const del = await propagateRedditDeletion(svc, { permalink: url })
-    retentionRetired += del.retired
-  }
+  // RETENTION (N20): a Reddit-derived topic older than the agreement's retention is retired the same way a deleted one is - and
+  // (B3) the Reddit-sourced raw lead / recruit / prospect rows with it. The same sweep runs when collection is refused (above).
+  const retention = await runRetentionSweep(svc, { basis: "retention_window", cutoffIso: new Date(runStartedAt.getTime() - platformGate.retentionDays * 86_400_000).toISOString(), retentionDays: platformGate.retentionDays, deletionDueBy: null }, runStartedAt)
 
   // Stale sweep — flip topics past expires_at to 'stale' so the picker stops returning them.
   await sentinelWrite(svc, svc.from("content_topic_bank")
@@ -177,8 +199,7 @@ export async function GET(req: NextRequest) {
     ran_at: new Date().toISOString(),
     authorization: { license_id: platformGate.licenseId, agreement_reference: platformGate.agreementReference },
     requests,
-    retention_retired: retentionRetired,
-    ...(agedErr ? { retention_error: agedErr.message } : {}),
+    retention,
     sources_processed: results.length,
     results,
   })

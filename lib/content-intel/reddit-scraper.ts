@@ -249,6 +249,9 @@ function foldRedditLicenseEvents(rows: readonly AuditRow[]): RedditPlatformLicen
   return [...byId.values()]
 }
 
+/** How many license events one read folds (newest first - see loadRedditLicenseState). */
+export const REDDIT_LICENSE_EVENT_LIMIT = 500
+
 /** Read the platform's Reddit license record. A refused read is NOT "no license on record, carry on" — it is `readError`, and
  *  the gate refuses on it (fail closed). */
 export async function loadRedditLicenseState(client?: { from: (t: string) => any }): Promise<RedditLicenseState> {
@@ -257,8 +260,12 @@ export async function loadRedditLicenseState(client?: { from: (t: string) => any
     const { data, error } = await db.from("superadmin_audit_log")
       .select("action, actor_user_id, actor_email, target_id, created_at, details")
       .in("action", [REDDIT_LICENSE_ACTIONS.record, REDDIT_LICENSE_ACTIONS.cosign, REDDIT_LICENSE_ACTIONS.revoke])
-      .order("created_at", { ascending: true })
-      .limit(500)
+      // Wave 159 round Y review (B4): NEWEST first. The old ascending read with limit 500 dropped the NEWEST events once the log
+      // passed 500 rows - a revocation is the newest event of its license, so it was the first thing cut (fail open). Newest-first
+      // keeps every revocation; what a cut drops is the OLDEST rows (a license's record / co-sign), which leaves that license
+      // unfolded (the gate refuses: no license) and can never leave one live. foldRedditLicenseEvents sorts ascending itself.
+      .order("created_at", { ascending: false })
+      .limit(REDDIT_LICENSE_EVENT_LIMIT)
     if (error) return { licenses: [], readError: error.message ?? "the license record could not be read" }
     return { licenses: foldRedditLicenseEvents((data ?? []) as AuditRow[]), readError: null }
   } catch (e) {
@@ -475,4 +482,62 @@ function inferCategories(title: string, body: string): string[] {
   if (/\b(tip|advice|how to|what to know|guide|q&a)\b/.test(text)) add("buyer_advice")
   if (cats.length === 0) add("market_education") // safest default for real-estate threads
   return cats
+}
+
+// ─── Wave 159 round Y review (B3 / B5): RETENTION AND DELETION DO NOT DEPEND ON COLLECTION BEING ALLOWED ─────────────────────
+
+/** PURE. What the platform's agreement obliges the platform to keep or delete NOW, derived from the record alone - NOT from an
+ *  allowed access decision (a revoked or expired agreement is exactly when deletion matters most). null = nothing can be said
+ *  (no record, or the record could not be read): the sweep is skipped and says so, never "nothing to delete". */
+export type RedditRetentionPolicy = {
+  basis: "retention_window" | "revoked" | "expired"
+  /** Reddit-derived rows older than this are deleted. */
+  cutoffIso: string
+  retentionDays: number
+  /** deletionPropagationHours: a revoked / expired agreement's deletion is due this long after it ended (null = still in force). */
+  deletionDueBy: string | null
+}
+export function redditRetentionPolicy(state: RedditLicenseState, now: Date): RedditRetentionPolicy | null {
+  if (state.readError || state.licenses.length === 0) return null
+  const latest = [...state.licenses].sort((a, b) => b.recordedAt.localeCompare(a.recordedAt))[0]
+  const endedPlus = (iso: string | null, hours: number) => (iso ? new Date(Date.parse(iso) + hours * 3_600_000).toISOString() : null)
+  if (state.licenses.every((l) => l.revokedAt)) {
+    const revokedAt = state.licenses.map((l) => l.revokedAt as string).sort().reverse()[0]
+    return { basis: "revoked", cutoffIso: now.toISOString(), retentionDays: 0, deletionDueBy: endedPlus(revokedAt, latest.deletionPropagationHours) }
+  }
+  const live = state.licenses.filter((l) => !l.revokedAt)
+  if (live.every((l) => l.expiresAt !== null && Date.parse(l.expiresAt) <= now.getTime())) {
+    const expiresAt = live.map((l) => l.expiresAt as string).sort().reverse()[0]
+    return { basis: "expired", cutoffIso: now.toISOString(), retentionDays: 0, deletionDueBy: endedPlus(expiresAt, latest.deletionPropagationHours) }
+  }
+  const days = Math.min(...live.map((l) => l.retentionDays))
+  return { basis: "retention_window", cutoffIso: new Date(now.getTime() - days * 86_400_000).toISOString(), retentionDays: days, deletionDueBy: null }
+}
+
+/** The tables the Apify Reddit sourcers write, and the `source` value each stamps (lib/lead-pipeline/social-sourcer.ts,
+ *  lib/recruit-pipeline/recruit-sourcer.ts, lib/platform/prospect-sourcer.ts). */
+export const REDDIT_SOURCED_ROW_SOURCES: ReadonlyArray<{ table: string; sources: readonly string[]; onlyUntouched?: boolean }> = Object.freeze([
+  { table: "raw_scraped_leads", sources: ["reddit_intent", "reddit_relocation"] },
+  { table: "raw_recruit_prospects", sources: ["reddit_agent_switch"] },
+  // A prospect someone has contacted or converted is a business record with its own history - not purged by a retention sweep.
+  { table: "platform_prospects", sources: ["reddit_os_intent"], onlyUntouched: true },
+])
+
+/**
+ * Delete the Reddit-sourced rows older than the cutoff from the raw lead, raw recruit and platform prospect tables (identified by
+ * their `source`). Every delete is `.select()`ed and COUNTED (CLAUDE.md section 3: a delete that matches nothing also resolves); a
+ * refusal is reported, never swallowed. BLIND SPOT: a lead / recruit / prospect already PROMOTED out of these rows keeps its own
+ * record (no handle is ever stored on it - withoutRedditAuthor); movement_signals derived from a raw lead cascade with it.
+ */
+export async function sweepRedditSourcedRows(db: { from: (t: string) => any }, args: { cutoffIso: string }): Promise<{ deleted: Record<string, number>; errors: string[] }> {
+  const deleted: Record<string, number> = {}
+  const errors: string[] = []
+  for (const t of REDDIT_SOURCED_ROW_SOURCES) {
+    let q = db.from(t.table).delete().in("source", [...t.sources]).lt("created_at", args.cutoffIso)
+    if (t.onlyUntouched) q = q.eq("status", "new").is("converted_brokerage_id", null)
+    const { data, error } = await q.select("id")
+    if (error) { errors.push(`${t.table}: ${error.message ?? "refused"}`); continue }
+    deleted[t.table] = ((data ?? []) as unknown[]).length
+  }
+  return { deleted, errors }
 }

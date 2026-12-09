@@ -435,7 +435,7 @@ export async function resolveLikenessOwnership(
   if (isPublicPresenter(actorId)) return { ok: true, evidence: "public D-ID presenter" }
   const unreadable: LikenessDecision = { ok: false, tenantMessage: "We couldn't confirm whose avatar that is, so nothing was rendered or charged. Please try again in a moment." }
   const reads = await Promise.all([
-    svc.from("agent_avatar_assets").select("agent_id, brokerage_id, status").eq("did_avatar_id", actorId),
+    svc.from("agent_avatar_assets").select("agent_id, brokerage_id, status, voice_id").eq("did_avatar_id", actorId),
     svc.from("agent_voice_profiles").select("agent_id, brokerage_id").eq("did_avatar_id", actorId),
     svc.from("ai_identity_profiles").select("brokerage_id").eq("did_expressive_avatar_id", actorId),
   ]) as Read[]
@@ -471,6 +471,23 @@ export async function resolveLikenessOwnership(
     }
   }
   if (ledger?.ok && ledger.granted) return { ok: true, evidence: ledger.evidence }
+  // Wave 159 round Y review (B1): a PRE-LEDGER twin face (no grant row names it) used to fall through to "the tenant's own
+  // ready avatar" even after its owner withdrew the twin — revokeTwinLikenessEverywhere finds no row to stamp for a face the
+  // ledger never recorded, so the face kept speaking once the voice was gone. The twin's face and voice are one twin (one
+  // agent_avatar_assets row names both), so a face whose twin's VOICE consent was withdrawn (or has ended) is refused, and a
+  // voice consent that cannot be read refuses too. A twin with no voice consent on record at all stays on the pre-ledger rule
+  // (owner item OI-Y8-1: there is nothing recorded to withdraw — see withdrawMyTwinGrant).
+  const twinVoices = [...new Set(assets.map((x) => (typeof x.voice_id === "string" ? x.voice_id.trim() : "")).filter((v) => v.length > 0 && liveAgentSpeaksThroughOurKey(v)))]
+  if (twinVoices.length > 0) {
+    const { readVoiceConsent } = await import("./voice-consent")
+    for (const voiceId of twinVoices) {
+      const c = await readVoiceConsent(svc, voiceId, { brokerageId: a.tenantId, now: a.now })
+      if (c.state === "unreadable") return unreadable
+      if (c.state === "revoked" || c.state === "expired") {
+        return { ok: false, tenantMessage: "The owner of that twin withdrew their consent (or it has ended), so its face can't be used. Nothing was rendered or charged." }
+      }
+    }
+  }
   // No grant row for this face. A named website needs one (DG-02); everywhere else the pre-ledger rule above stands.
   if (a.context?.channel === "website_embed" || (a.context?.domain ?? "").trim()) {
     return { ok: false, tenantMessage: ledger?.ok && ledger.ledger === "not_applied" ? LEDGER_OFF_SITE_REFUSAL : "This twin's face has no grant naming this website, so it can't appear here. Its owner names the website(s) in Settings → Twin Studio. Nothing was shown or charged." }

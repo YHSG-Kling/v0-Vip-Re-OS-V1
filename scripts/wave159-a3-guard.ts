@@ -275,6 +275,9 @@ const DEFAULT_RET: Record<string, unknown> = {
   "@/lib/kernel/improvement-proposals#proposeImprovement": async () => ({ ok: true, id: "proposal-fixture" }),
   "@/lib/kernel/improvement-proposals#decideProposal": async () => ({ ok: true }),
   "@/lib/marketing/email-campaign-sender#sendCampaignNow": async () => ({ ok: true, recipientCount: 2, sent: 2, failed: 0 }),
+  // Wave 159 round Y review (B2): the approval side now reads the revision through the async emailCampaignRevisionOf
+  // (it fetches the template body); the sender module is a seam here, so the seam answers with a fixed fingerprint.
+  "@/lib/marketing/email-campaign-sender#emailCampaignRevisionOf": async () => ({ ok: true, revision: "revision-fixture" }),
   "@/lib/ai-isa/voice-dial-batch#approveIsaDialBatch": async () => ({ ok: true, dialedCount: 3, droppedForConsent: 0 }),
   "@/lib/ai-isa/voice-dial-batch#proposeIsaDialBatch": async () => ({ ok: true, eligibleCount: 0 }),
   "@/lib/kernel/ai-sentinel#runSentinelOnInbound": async () => ({ tier: "legal" }),
