@@ -690,3 +690,56 @@ says so in its "Today" cell.
 - **Who:** the owner (decision), then SQL editor. **Live today:** not re-read since Wave 157 (needs a live read by the
   owner/integrator). The application gate (`lib/auth/contact-access.ts`) is narrower than the database policy.
   **Before / Do / After / Rollback:** OWNER-SQL §L4.
+
+## N28 — two-tenant live probe (owner-run)
+
+- **Gate:** G159-N28. Positive: privileged before/after probes with two tenants prove the owner-applied packets work.
+  Negative: authenticated cross-tenant access, anonymous TRUNCATE, overly broad storage and office breaches stay hard release
+  blocks. Lane Y12 built the probe generator `scripts/n28-live-probe.ts` and its pure guard (`test:wave159-y12`, which never
+  touches a database). Nobody has run the probe against the database; the gate stays OWNER-HELD until the owner runs it.
+- **Who:** the owner only, from the owner's own machine, as the `postgres` role of project `hrvaqgvukzxfskkcrwbt`. The run needs
+  a role that bypasses row-level security and may become `anon` and `authenticated`; the file checks both (row `RUNNER`) and
+  prints BLOCKED if either is missing. The connection string stays in the owner's environment variable `N28_DATABASE_URL`; it
+  is never written into a file, a sheet or a commit, and neither are the two seat ids.
+- **Before you run it:** choose two demo tenants, A and B, and in each a tenant staff seat (an agent or broker seat, not platform
+  staff). Seed through the product, never by SQL: a few demo rows in each tenant in the tables the packets govern (users, agents,
+  contacts, leads, listings, listing agreements, showings and open houses, vendors, campaigns, commission and fee rows), one
+  vendor seat and one contact seat, and in one tenant two active offices with an office-pinned broker seat that holds no tenant
+  leadership. A table with no demo row prints INCONCLUSIVE, which blocks. The probe writes no row of its own, never writes a
+  consent or permission row, and a demo row never stands in for anyone's consent.
+- **Do — three commands, run once BEFORE and once AFTER:**
+  1. Generate: `npx tsx scripts/n28-live-probe.ts --mode before --out <owner folder outside the repository>/n28-before.sql`
+  2. Run: `psql "$N28_DATABASE_URL" -X -v seat_a=<tenant A staff seat id> -v seat_b=<tenant B staff seat id> -f <owner folder>/n28-before.sql -o <owner folder>/n28-before.out`
+  3. Judge: `npx tsx scripts/n28-live-probe.ts --judge <owner folder>/n28-before.out`
+
+  Then run the packets of Step 6 in its apply order ("Apply order, safest first"), each with its own BEFORE and AFTER as Step 6
+  says, and repeat the three commands with `--mode after` (files `n28-after.sql` and `n28-after.out`). When only some packets
+  have run, name them: `--mode after --applied m1373,m1374` — the file header records which packets the run assumes. The flag
+  `--truncate-temp-copy` also empties a throwaway temporary copy of each governed table as `anon` and as `authenticated`; it
+  never touches a real table.
+- **Where the output goes:** the generated file and the psql output stay in the owner's folder outside the repository. The
+  generator refuses to write inside the repository, and the output is never committed.
+- **What the file does:** one transaction that begins at the top and is rolled back at the bottom, with no commit anywhere.
+  Every probe runs in its own rolled-back subtransaction as `anon` or as a signed-in seat, whose claims are built from the seat
+  id and the role only. Its helper functions and result table live in the session's temporary schema and vanish with the
+  rollback. Probe classes: cross-tenant, office, self-escalation, truncate, storage (the five release blocks), plus privilege,
+  presence and control rows.
+- **Reading the output:** one row per probe — id, class, packet, gate or info, expected, observed, verdict, detail — and a last
+  row `N28|verdict|<mode>|…`. REFUSED means the seat was turned away (42501, or zero rows while target rows exist); ALLOWED
+  means it got through; INCONCLUSIVE means the probe could not observe (no demo row, a seat missing, an unexpected error) and
+  counts as a failure.
+- **PASS and BLOCKED:** `N28=PASS` prints only when every gating row is PASS and each of the five release-blocking classes has a
+  gating refusal row; anything else prints `N28=BLOCKED` followed by the failing probe ids. The judge re-reads the output,
+  re-derives every verdict, refuses a PASS the rows do not support, and exits 0 only on PASS.
+- **Expected BEFORE:** `N28=BLOCKED`, listing the known holes; the last BEFORE row counts the holes seen per packet. This is the
+  positive control on the live database: a BEFORE run that shows no hole means the probe is blind, not that the database is
+  safe — STOP and report it.
+- **Expected AFTER:** `N28=PASS` only once every packet the file assumes has run and the TRUNCATE sweep has a packet and has run.
+  Rows `TR-anon` and `TR-authenticated` read the TRUNCATE privilege on every public table (LR51 on 2026-12-07: 809 and 810 of
+  813), and Step 7 has no packet yet, so AFTER stays BLOCKED on those two rows until one exists. The storage rows likewise wait
+  on Steps 1 and 2.
+- **Save:** both output files and both judge lines, in the owner folder; name where they are in the Step 6 status lines of the
+  packets the AFTER run covered, the way Step 6 records a packet's AFTER.
+- **Rollback:** none needed; the run leaves nothing behind. If psql stops on an error, the disconnect rolls the transaction back.
+- **Risk and cost:** no spend. Each probe's row locks are released when its subtransaction rolls back; the reads hold shared
+  locks until the end of the run, so run it in a quiet window.
