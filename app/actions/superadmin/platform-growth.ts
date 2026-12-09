@@ -67,8 +67,9 @@ export async function getPlatformMarketingConsent(): Promise<{ key: string; vers
 
 // WAVE 159 (lane 159E1) — owner: "phone should be collected on all forms." The platform's two public hand-raise forms ask for
 // an OPTIONAL phone number. It is validated here (the browser's check is a convenience, never the rule) and written to the
-// prospect row's own `phone` column so the follow-up can call back about THIS request. It is never a marketing consent: the
-// only marketing box on these forms is the email one above, and the platform has no marketing call or text that could read it.
+// prospect row's own `phone` column so the follow-up can call back about THIS request. It is never a marketing consent: only a
+// ticked Box B (platformCommunicationConsentPatch below, wave 159 round Y) records one, and the platform has no marketing call or
+// text that reads it.
 async function platformProspectPhone(raw: unknown): Promise<{ ok: true; phone: string | null } | { ok: false; error: string }> {
   const text = typeof raw === "string" ? raw.trim().slice(0, 40) : ""
   if (!text) return { ok: true, phone: null }
@@ -86,6 +87,38 @@ async function platformMarketingConsentPatch(input: { given?: boolean; version?:
   return { marketing_consent: { given: true, key: now.key, version: now.version, text: now.text, text_sha256: createHash("sha256").update(now.text).digest("hex"), activation_state: now.state, surface, shown_at: new Date().toISOString(), channels: ["email"] } }
 }
 
+/**
+ * WAVE 159 ROUND Y (lane Y9, addendum §4) — the platform form's Box A (service messages) and Box B (marketing calls and texts),
+ * each unchecked and optional, naming the platform company as the one sender. The words are RE-RENDERED here from the door and the
+ * version the page showed (lib/kernel/compliance/consent-component.ts platformCommunicationChoices) — the browser's text is never
+ * stored — and recorded on the prospect row (details.communication_consent): the sender, the exact text, its sha-256 and version,
+ * the unchecked → checked evidence, the recipient email / phone, the page, network address and browser, and the time. A
+ * submission made under another sender, or at another door, records the refusal and no permission. A phone number alone is never
+ * a permission (Box B needs its own tick). The platform sends no marketing call or text: nothing reads Box B to send.
+ */
+async function platformCommunicationConsentPatch(raw: unknown, provided: { email: string; phone: string | null }, surface: string): Promise<Record<string, unknown> | null> {
+  if (raw == null) return null
+  const [{ platformCommunicationChoices, CONSENT_COUNSEL_REVIEW_LABEL }, { createHash }, { headers }] = await Promise.all([
+    import("@/lib/kernel/compliance/consent-component"), import("node:crypto"), import("next/headers"),
+  ])
+  const at = new Date().toISOString()
+  const r = platformCommunicationChoices(raw, { email: !!provided.email, phone: provided.phone })
+  if (!r.ok) return { communication_consent: { recorded: false, reason: r.reason, surface, at } }
+  let request: { source_url: string | null; ip_address: string | null; user_agent: string | null } = { source_url: null, ip_address: null, user_agent: null }
+  try { const h = await headers(); request = { source_url: h.get("referer"), ip_address: h.get("x-forwarded-for") ?? h.get("x-real-ip"), user_agent: h.get("user-agent") } } catch { /* no request scope */ }
+  return {
+    communication_consent: {
+      recorded: true, surface, at, recipient_email: provided.email, recipient_phone: provided.phone, ...request,
+      choices: r.choices.map((c) => ({
+        box: c.box, given: c.given, sender: c.sender, purpose: c.purpose, channels: c.channels, text: c.text,
+        text_sha256: createHash("sha256").update(c.text, "utf8").digest("hex"), text_version: c.textVersion, ...c.evidence,
+      })),
+      how_to_withdraw: "reply STOP to any text, use the unsubscribe link in any email, or the privacy request page — withdrawing is as easy as giving",
+      wording_status: `${CONSENT_COUNSEL_REVIEW_LABEL} — draft wording; nothing sends on these choices`,
+    },
+  }
+}
+
 // ── PUBLIC: capture a prospect (no auth — a "get started / notify me" hand-raise) ──
 // TOMBSTONE (lane 76B): the inline `.upsert({...}, { onConflict: "email" })`
 // that stood here was one of THREE spellings of the platform_prospects writer
@@ -97,6 +130,8 @@ export async function capturePlatformProspectAction(input: {
   name?: string; email: string; company?: string; roleInterest?: string; source?: string; interestNote?: string
   phone?: string
   marketingConsent?: { given?: boolean; version?: string } | null
+  /** Wave 159 round Y (Y9): the two-box submission (useConsentBoxes), re-worded and recorded server-side. */
+  consent?: unknown
 }): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   const v = validateProspectInput(input)
   if (!v.ok) return { ok: false, error: v.error }
@@ -106,10 +141,12 @@ export async function capturePlatformProspectAction(input: {
   if (!door.ok) return door
   const svc = createServiceClient()
   const consentPatch = await platformMarketingConsentPatch(input.marketingConsent, "get_started").catch(() => null)
+  const communicationPatch = await platformCommunicationConsentPatch(input.consent, { email: v.value.email, phone: phone.phone }, "get_started")
+  const detailsPatch = consentPatch || communicationPatch ? { ...(consentPatch ?? {}), ...(communicationPatch ?? {}) } : null
   const saved = await upsertPlatformProspect(svc, {
     email: v.value.email, name: v.value.name, company: v.value.company, phone: phone.phone,
     roleInterest: v.value.roleInterest, source: v.value.source, note: v.value.interestNote,
-    ...(consentPatch ? { detailsPatch: consentPatch } : {}),
+    ...(detailsPatch ? { detailsPatch } : {}),
   })
   if (!saved) return { ok: false, error: "Could not save your details — please try again." }
   await funnelEvidence("platform-prospect-capture", saved.id, { source: v.value.source ?? null })
@@ -128,6 +165,8 @@ export async function requestPlatformDemoAction(input: {
   name?: string; email: string; company?: string; roleInterest?: string; preferredTimes?: string
   phone?: string
   marketingConsent?: { given?: boolean; version?: string } | null
+  /** Wave 159 round Y (Y9): the two-box submission (useConsentBoxes), re-worded and recorded server-side. */
+  consent?: unknown
 }): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   const phone = await platformProspectPhone(input.phone)
   if (!phone.ok) return phone
@@ -142,10 +181,11 @@ export async function requestPlatformDemoAction(input: {
   if (!door.ok) return door
   const svc = createServiceClient()
   const consentPatch = await platformMarketingConsentPatch(input.marketingConsent, "demo_request").catch(() => null)
+  const communicationPatch = await platformCommunicationConsentPatch(input.consent, { email: v.value.email, phone: phone.phone }, "demo_request")
   const saved = await upsertPlatformProspect(svc, {
     email: v.value.email, name: v.value.name, company: v.value.company, phone: phone.phone,
     roleInterest: v.value.roleInterest, source: v.value.source, note: v.value.interestNote,
-    detailsPatch: { demo_request: { preferred_times: preferredTimes, requested_at: new Date().toISOString() }, ...(consentPatch ?? {}) },
+    detailsPatch: { demo_request: { preferred_times: preferredTimes, requested_at: new Date().toISOString() }, ...(consentPatch ?? {}), ...(communicationPatch ?? {}) },
   })
   if (!saved) return { ok: false, error: "Could not save your request — please try again." }
   await funnelEvidence("platform-demo-request", saved.id, { source: "demo_request" })

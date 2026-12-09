@@ -295,8 +295,10 @@ async function main(): Promise<void> {
     // Wave 159 (159E1, owner ruling — addendum §J): from c15:2026-12-07 the service line is a NOTICE (sending the form IS the
     // request), so the component can no longer build "no service consent". The negative is the body that still can: a page on
     // c15:2026-11-01 whose required box was left unticked (or a hand-built body) — the door must refuse it either way.
+    // wave 159 (lane Y9, addendum §4 sender rule): the page renders the brand the SERVER reads for this event — its brokerage,
+    // "Harbor Realty" below — because a submission naming another sender records no permission (permissions_refused).
     const C15SUB = (service: boolean) => {
-      const sub = CC.consentSubmissionFor({ ...CC.EMPTY_CONSENT_VALUE, serviceDelivery: service, marketing: { ...CC.EMPTY_CONSENT_VALUE.marketing } }, { door: "event_registration", brandName: "our brokerage", offered: ["email", "sms"] })
+      const sub = CC.consentSubmissionFor({ ...CC.EMPTY_CONSENT_VALUE, serviceDelivery: service, marketing: { ...CC.EMPTY_CONSENT_VALUE.marketing } }, { door: "event_registration", brandName: "Harbor Realty", offered: ["email", "sms"] })
       return service ? sub : { ...sub, version: "c15:2026-11-01", service_delivery: false }
     }
     const base = { eventId: EV, firstName: "Ana", lastName: "Lopez", email: "ana@example.test", phone: "8135550148", situation: { intent: "buyer", timeline: "1-3_months", workingWithAgent: false, interests: ["budget_and_down_payment"], requests: ["one_on_one_consultation"] }, consent: C15SUB(true), evidence: { ip: "10.14.8.1", userAgent: "guard" } }

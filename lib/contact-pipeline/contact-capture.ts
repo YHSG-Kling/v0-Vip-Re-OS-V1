@@ -1052,6 +1052,12 @@ export interface ConsentGrantInput {
    * channels: the door names the channels those methods are. Otherwise omitted — the channels are what the wording names.
    */
   channels?: readonly ConsentChannel[]
+  /**
+   * WAVE 159 ROUND Y (Y9, addendum §4): what THIS box's row stores beside the door's evidence — which box, its unchecked → checked
+   * event, the business it names and the purpose (C15 consentGrantsFor). Merged into the consent row's evidence, never trusted
+   * over the server's own capture time or tenant.
+   */
+  evidence?: Readonly<Record<string, unknown>>
 }
 
 export interface ConsentedIntakeEvidence {
@@ -1165,6 +1171,24 @@ async function consentedRequestSentGpc(): Promise<boolean> {
   }
 }
 
+/** The network address (first x-forwarded-for hop, else x-real-ip) and browser of THIS request, filled into the intake evidence
+ *  only where the door recorded none. No request scope → the params unchanged. */
+async function withRequestClientEvidence(params: ConsentedIntakeParams): Promise<ConsentedIntakeParams> {
+  const ev = params.intake.evidence ?? {}
+  const needIp = typeof ev.ip !== 'string', needUa = typeof ev.user_agent !== 'string'
+  if (!needIp && !needUa) return params
+  try {
+    const { headers } = await import('next/headers')
+    const h = await headers()
+    const ip = (h.get('x-forwarded-for')?.split(',')[0] ?? h.get('x-real-ip') ?? '').trim().slice(0, 64) || null
+    const ua = (h.get('user-agent') ?? '').trim().slice(0, 500) || null
+    if (!(needIp && ip) && !(needUa && ua)) return params
+    return { ...params, intake: { ...params.intake, evidence: { ...ev, ...(needIp && ip ? { ip } : {}), ...(needUa && ua ? { user_agent: ua } : {}), client_evidence_from: 'this request' } } }
+  } catch {
+    return params
+  }
+}
+
 /**
  * THE C8 ENTRY. Every consented public door calls this (the door census is in the lane-147A notes). Never throws on a refusal —
  * it answers with `refused`; a capture failure (no eligible agent, a refused insert) is `capture_failed` with the reason.
@@ -1191,6 +1215,10 @@ export async function captureConsentedContact(
   }
 
   const capturedAt = params.intake.capturedAt ?? new Date().toISOString()
+  // WAVE 159 ROUND Y (lane Y9, addendum §4: each consent stores the network address and browser "where disclosed" — the website
+  // acknowledgment discloses both). A door that passed none of its own gets THIS request's (the browser that sent the form); a door
+  // that passed its own keeps them. Outside a request (a cron, a proof) there are none: null, never a guess.
+  params = await withRequestClientEvidence(params)
   const submissionRef = typeof params.intake.evidence?.submission_ref === 'string' ? (params.intake.evidence.submission_ref as string) : null
   const idempotencyKey = consentedIntakeIdempotencyKey({
     brokerageId: params.brokerageId, identityKey, source: String(params.source), consents: params.consents, submissionRef, capturedAt,
@@ -1367,16 +1395,31 @@ export async function resolveConsentBrand(svc: CaptureClient, owner: { agentId?:
  */
 export function consentGrantsFromComponent(
   raw: unknown,
-  ctx: { door: ConsentDoorKey; brandName: string | null | undefined; provided: { email: boolean; phone: boolean; address?: boolean } },
+  ctx: { door: ConsentDoorKey; brandName: string | null | undefined; provided: { email: boolean; phone: boolean; address?: boolean; emailAddress?: string | null } },
 ): { submission: ConsentComponentSubmission | null; grants: ConsentGrantInput[]; wordingHash: string | null; evidence: Record<string, unknown> } {
   const submission = parseConsentSubmission(raw)
   if (!submission) return { submission: null, grants: [], wordingHash: null, evidence: { consent_component: 'absent_or_malformed' } }
   // The door key is the SERVER's (the route knows which door it is); a submission naming another door is evidence only.
   // The words of the version the page RENDERED (the current one, or an earlier one from a page open across a C15 bump).
   const wording = consentComponentWording({ door: ctx.door, brandName: ctx.brandName, version: submission.version })
+  // WAVE 159 ROUND Y (Y9, addendum §4: "Never substitute one sender's permission for another's"). The page told the person ONE
+  // business would contact them; the server knows which business owns this form. When they differ (a page rendered for another
+  // brokerage, or the platform's name on a tenant's form, or a tenant's name on another tenant's), the person agreed to hear from
+  // someone else — so NO permission is recorded for this business: every box reads as not given, and the evidence says why. The
+  // request itself still reaches the business (the capture is not refused); only the permissions are.
+  const senderDiffers = submission.rendered_brand !== wording.brandName
+  // The platform's own door is never a tenant's (a platform_inquiry submission arriving at a tenant door is another sender too).
+  const platformOnTenant = submission.door === 'platform_inquiry' && ctx.door !== 'platform_inquiry'
+  const refused = senderDiffers || platformOnTenant
   const grants = consentGrantsFor(submission, wording, ctx.provided).map((g): ConsentGrantInput => ({
-    family: g.family, slot: g.slot, given: g.given, text: g.text, textVersion: g.textVersion,
+    family: g.family, slot: g.slot, given: refused ? false : g.given, text: g.text, textVersion: g.textVersion,
     purposes: canonicalConsentPurposes(g.purposes), channels: g.channels,
+    evidence: {
+      ...(g.evidence ?? {}),
+      business_identity: wording.brandName,
+      purpose: g.slot === 'service_delivery' || g.slot === 'service_updates' ? 'service' : 'marketing',
+      ...(g.family === 'email' && ctx.provided.emailAddress ? { recipient_email: ctx.provided.emailAddress.trim().toLowerCase() } : {}),
+    },
   }))
   const evidence: Record<string, unknown> = {
     consent_component: wording.version,
@@ -1384,10 +1427,13 @@ export function consentGrantsFromComponent(
     ...(wording.serviceIsNotice ? { service_line: 'notice' } : {}),
     consent_door: ctx.door,
     service_delivery: submission.service_delivery,
+    ...(wording.boxA !== null ? { box_a_service_updates: submission.service_updates === true } : {}),
     marketing: submission.marketing,
     offered: submission.offered,
+    business_identity: wording.brandName,
     ...(submission.door !== ctx.door ? { submitted_door_mismatch: submission.door } : {}),
-    ...(submission.rendered_brand !== wording.brandName ? { rendered_brand_mismatch: submission.rendered_brand } : {}),
+    ...(senderDiffers ? { rendered_brand_mismatch: submission.rendered_brand } : {}),
+    ...(refused ? { permissions_refused: 'the page named a different business than the one that owns this form — no permission is recorded for either' } : {}),
   }
   return { submission, grants, wordingHash: consentTextHash(consentWordingText(wording)), evidence }
 }
@@ -1449,7 +1495,9 @@ async function completeConsentedIntake(
         channels: g.channels ? [...g.channels] : g.family === 'email' ? ['email'] : g.family === 'mail' ? ['direct_mail'] : channelsNamedInConsentText(g.text),
         sourceUrl: input.intake.sourceUrl ?? null,
         // Wave 159 (159E1, OC-22): a phone grant records the number it covers — the TCPA gate matches a send against it.
-        evidence: { ...ev, intake_channel: input.intake.channel, form_owner: input.intake.formOwner ?? null, ...(g.slot ? { consent_box: g.slot } : {}), ...(input.creatorUserId ? { creator_user_id: input.creatorUserId } : {}), ...(g.family === 'phone' ? { [CONSENT_PHONE_COVERED_KEY]: consentPhoneDigits(input.phone) } : {}) },
+        // Wave 159 round Y (Y9): the box's own evidence (its unchecked → checked event, the business it names, the purpose) rides
+        // beside the door's; the door's tenant, IP / user agent and the server's capture time stay the authoritative fields.
+        evidence: { ...(g.evidence ?? {}), ...ev, intake_channel: input.intake.channel, form_owner: input.intake.formOwner ?? null, ...(g.slot ? { consent_box: g.slot } : {}), ...(input.creatorUserId ? { creator_user_id: input.creatorUserId } : {}), ...(g.family === 'phone' ? { [CONSENT_PHONE_COVERED_KEY]: consentPhoneDigits(input.phone) } : {}), ...(g.family === 'email' && input.email ? { recipient_email: input.email.trim().toLowerCase() } : {}) },
         idempotencyKey: input.idempotencyKey ? `${input.idempotencyKey}:${slotKey}` : null,
         personId: input.personId ?? null,
         capturedAt,

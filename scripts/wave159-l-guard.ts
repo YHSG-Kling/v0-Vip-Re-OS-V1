@@ -399,7 +399,8 @@ async function main() {
   check("G2 POSITIVE CONTROL a draft stating an older version is caught", statedVersions("- `x.ts::CONSENT_COMPONENT_VERSION` — `c15:2000-01-01`.").join() === "c15:2000-01-01")
   const wording = typeof consent.consentComponentWording === "function" ? consent.consentComponentWording({ door: "web_form", brandName: "Harbor Realty (fake)" }) : null
   const partB = (t: string) => { const b = t.split(/### Part B/)[1] ?? ""; return { notice: b.split("\n").filter((l) => /^>\s+\S/.test(l) && !/☐/.test(l)), boxes: b.split("\n").filter((l) => /^>\s*☐/.test(l)) } }
-  const followsComponent = (t: string) => {
+  // c15:2026-12-07 — separate optional text, call and email boxes, the call box naming the AI-generated voice.
+  const followsSeparateBoxes = (t: string) => {
     const { notice, boxes } = partB(t)
     const leads = boxes.map((l) => (/By (text message|phone call|email):/.exec(l) ?? [])[1]).filter(Boolean)
     const aiWords = /which can include an AI-generated voice/
@@ -408,11 +409,30 @@ async function main() {
       && aiWords.test(String(wording.marketing?.voice ?? "")) && boxes.some((l) => /By phone call:/.test(l) && aiWords.test(l))
       && boxes.filter((l) => /By (text message|phone call):/.test(l)).every((l) => /not a condition of any purchase or service/.test(l))
   }
+  // WAVE 159 ROUND Y (Y9) — c15:2026-12-09, the owner's pattern (ruling Q4, addendum §4): the notice, then Box A (the person's own
+  // request — never marketing), Box B (marketing calls AND texts in ONE box, naming the artificial / AI-generated voice exactly as
+  // the component does), and marketing email as its own choice naming the sender's postal address and the unsubscribe link. Which
+  // rule applies is DERIVED from the component (boxA present), so the rule follows the code, never a pinned version.
+  const aiPhrase = (s: string) => /artificial, prerecorded or AI-generated voices/.exec(s)?.[0] ?? null
+  const followsTwoBoxes = (t: string) => {
+    const { notice, boxes } = partB(t)
+    const a = boxes.filter((l) => /Box A\b/.test(l)), b = boxes.filter((l) => /Box B\b/.test(l)), mail = boxes.filter((l) => /Marketing email:/.test(l))
+    const componentAi = aiPhrase(String(wording?.marketing?.voice ?? ""))
+    return !!wording && notice.length > 0 && boxes.length === 3 && a.length === 1 && b.length === 1 && mail.length === 1 && boxes.every((l) => /\(Optional\)/.test(l))
+      && wording.marketing?.sms === wording.marketing?.voice && !!componentAi && aiPhrase(b[0]) === componentAi
+      && /calls and texts/.test(b[0]) && /STOP/.test(b[0]) && /not required/.test(b[0]) && !/marketing|promotional/i.test(a[0])
+      && /unsubscribe/.test(mail[0]) && /postal address/.test(mail[0])
+  }
+  const followsComponent = (t: string) => (wording?.boxA != null ? followsTwoBoxes(t) : followsSeparateBoxes(t))
   const sub09 = raw(files.find((f) => /v2026-12-07\/09-/.test(f)) ?? "")
-  check(`G3 the calling and texting terms' Part B follows the component (${liveC15}): a notice with no box for the request, then separate optional text, call and email boxes; the call box names the AI-generated voice as the component does`,
+  check(`G3 the calling and texting terms' Part B follows the component (${liveC15}): ${wording?.boxA != null ? "a notice with no box for the request, then Box A (the person's own request, never marketing), Box B (marketing calls and texts, naming the artificial or AI-generated voice as the component does) and a separate marketing-email choice" : "a notice with no box for the request, then separate optional text, call and email boxes; the call box names the AI-generated voice as the component does"}`,
     !!sub09 && followsComponent(sub09), partB(sub09))
-  check("G3 POSITIVE CONTROL the earlier one-box pattern (calls and texts together) is caught",
+  check("G3 POSITIVE CONTROL the earlier one-box pattern (calls and texts together, nothing else) is caught",
     !followsComponent("### Part B\n> ☐ (Optional) I agree that X may call and text me, using automated technology and artificial or AI-generated voices. Reply STOP.\n"))
+  check("G3 POSITIVE CONTROL a Part B still describing the other C15 structure is caught (the three separate boxes under the two-box component, or the reverse)",
+    wording?.boxA != null
+      ? !followsComponent("### Part B\n> Notice.\n>\n> ☐ (Optional) By text message: X may text me. Agreeing is not a condition of any purchase or service.\n>\n> ☐ (Optional) By phone call: X may call me, which can include an AI-generated voice. Agreeing is not a condition of any purchase or service.\n>\n> ☐ (Optional) By email: X may email me.\n")
+      : !followsComponent("### Part B\n> Notice.\n>\n> ☐ (Optional) Box A — my request: X may contact me.\n>\n> ☐ (Optional) Box B — marketing calls and texts: artificial, prerecorded or AI-generated voices. Not required. STOP.\n>\n> ☐ (Optional) Marketing email: postal address, unsubscribe.\n"))
 
   await subscriberLegalSet({ agreement, registry, files, contentHash, sha256, isDraftMarked, managerKeys })
 
@@ -545,24 +565,12 @@ async function whoMayList(tos: any, quietly: <X>(fn: () => Promise<X> | X) => Pr
 }
 
 // ═══ §H–§N THE SUBSCRIBER LEGAL DOCUMENT SET (lane 159L resumed) ══════════════════════════════════════════════════════════════
-/** PostgREST's insert-if-absent (`upsert(..., { ignoreDuplicates: true })` → ON CONFLICT DO NOTHING), which the in-memory client
- *  does not model (it overwrites): an existing row on the conflict columns is left exactly as it was. */
-function insertIfAbsent(mem: any): any {
-  return {
-    tables: mem.tables,
-    from(table: string) {
-      const b = mem.from(table)
-      const up = b.upsert
-      b.upsert = (rows: any, o?: { onConflict?: string; ignoreDuplicates?: boolean }) => {
-        if (!o?.ignoreDuplicates) return up(rows, o)
-        const cols = (o.onConflict ?? "id").split(",").map((s) => s.trim())
-        const have: any[] = mem.tables[table] ?? []
-        return up((Array.isArray(rows) ? rows : [rows]).filter((r: any) => !have.some((x) => cols.every((c) => x[c] === r[c]))), o)
-      }
-      return b
-    },
-  }
-}
+// TOMBSTONE (wave 159 round Y, lane Y9): the insertIfAbsent shim modelled `upsert(..., { ignoreDuplicates: true })`, the shape the
+// acceptance door used. DG-04 made the door INSERT every receipt (app/actions/public/tos-acceptance.ts appendReceipts), so the shim
+// no longer modelled the code. Its survivor is the in-memory client's own `unique` option (scripts/in-memory-supabase.ts), set below
+// to the live (email, tos_version) unique index the receipts still meet until owner packet m1408 is applied: a repeat INSERT is
+// refused 23505 exactly as the database refuses it.
+const LIVE_RECEIPT_UNIQUE = { platform_tos_acceptances: [["email", "tos_version"]] }
 // The subscriber brand that must never be a default — assembled from fragments, like the model names.
 const SUBSCRIBER_BRAND_RE = new RegExp(`\\b(${[["kl", "ing"], ["ax", "en"]].map((f) => f.join("")).join("|")})\\b`, "i")
 /** A checkbox that starts checked, in comment-stripped JSX. */
@@ -758,8 +766,8 @@ async function subscriberLegalSet(ctx: { agreement: any; registry: any; files: s
     // (app/get-started/trial-funnel-form.tsx), and an email that already has an account is now accepted only from that person's
     // session. The signer's account row is therefore created after the sign-up (below, before the banner checks), as the funnel does.
     users: [{ id: "00000000-0000-4000-8000-0000000000c1", email: "staff@example.test", user_type: "admin", platform_role: "superadmin", brokerage_id: null }],
-  }, { uuidIds: true })
-  G.__C.mem = insertIfAbsent(mem)
+  }, { uuidIds: true, unique: LIVE_RECEIPT_UNIQUE })
+  G.__C.mem = mem
   const T = (t: string): any[] => mem.tables[t] ?? []
   const savedEnv = { VERCEL_ENV: process.env.VERCEL_ENV, NODE_ENV: process.env.NODE_ENV }
   delete process.env.VERCEL_ENV
@@ -793,7 +801,7 @@ async function subscriberLegalSet(ctx: { agreement: any; registry: any; files: s
       !!ld && ld.documents?.length === offered.length && Object.values(ld.acknowledgments ?? {}).every((v) => v === true) && ld.offer?.renewal_terms === shown && ld.offer?.renewal_terms_sha256 === sha256(shown) && ld.all_binding === false && /never part of this acceptance/.test(ld.marketing ?? ""), ld)
     const snapshot = JSON.stringify(docRows)
     const again = await accept(legal())
-    check("L4 accepting again is insert-if-absent: no duplicate receipt and no receipt rewritten", again.ok && T("platform_tos_acceptances").filter((r) => String(r.tos_version).includes("@")).length === offered.length && JSON.stringify(T("platform_tos_acceptances").filter((r) => String(r.tos_version).includes("@"))) === snapshot)
+    check("L4 accepting again never rewrites a receipt (DG-04, append-only; while the live unique index holds, a repeat of the same version and text is kept as it was, not written twice)", again.ok &&T("platform_tos_acceptances").filter((r) => String(r.tos_version).includes("@")).length === offered.length && JSON.stringify(T("platform_tos_acceptances").filter((r) => String(r.tos_version).includes("@"))) === snapshot)
     process.env.VERCEL_ENV = "production"
     const before = T("platform_tos_acceptances").length
     const held = await accept(legal(), "other@example.test")
@@ -832,7 +840,7 @@ async function subscriberLegalSet(ctx: { agreement: any; registry: any; files: s
     check("L9 POSITIVE CONTROL a subscriber is refused the staff log", !denied.ok)
     G.__C.user = null
     await whoMayList(tos, quietly)
-    G.__C.mem = insertIfAbsent(mem)
+    G.__C.mem = mem
   } else check("L0 the acceptance actions load from ROOT", false)
   if (savedEnv.VERCEL_ENV !== undefined) process.env.VERCEL_ENV = savedEnv.VERCEL_ENV
   if (savedEnv.NODE_ENV !== undefined) (process.env as any).NODE_ENV = savedEnv.NODE_ENV

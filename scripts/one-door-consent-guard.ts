@@ -224,7 +224,8 @@ async function sectionC() {
   check("the current service line is a NOTICE, not a box: the reply about the request uses the details given, and a phone number signs nobody up for automated calls or texts",
     w.serviceIsNotice === true && /reply about your request using the email address or phone number you gave/.test(w.serviceDelivery) && /does not sign you up for automated or prerecorded calls or texts/.test(w.serviceDelivery))
   check("the SMS marketing box carries the carrier disclosure and STOP; the footer names the unsubscribe link and STOP; consent is not a condition",
-    /Reply STOP to opt out/.test(w.marketing.sms) && /Msg & data rates may apply/.test(w.marketing.sms) && /unsubscribe link/.test(w.footer) && /reply STOP/.test(w.footer) && /not a condition/.test(w.footer))
+    // Wave 159 round Y (Y9): c15:2026-12-09 spells the carrier disclosure in the owner's words ("message and data rates may apply").
+    /Reply STOP to opt out/.test(w.marketing.sms) && /(Msg & data|message and data) rates may apply/i.test(w.marketing.sms) && /unsubscribe link/.test(w.footer) && /reply STOP/.test(w.footer) && /not a condition/.test(w.footer))
   const good = C.consentSubmissionFor({ serviceDelivery: true, marketing: { email: true, sms: false, voice: true, direct_mail: true } }, { door: "home_value", brandName: "Alpha Realty" })
   check("a box the form did not OFFER cannot be ticked (direct_mail not offered → false)", good.marketing.direct_mail === false && good.marketing.voice === true)
   check("CONSENT NEVER FABRICATED: a malformed submission parses to NULL (string booleans, unknown door, old version, absent)",
@@ -235,8 +236,22 @@ async function sectionC() {
   check("no phone given → no phone grant at all (a phone consent with no number is a consent to nothing)", !grants.some((g) => g.family === "phone"))
   const both = C.consentGrantsFor(good, w, { email: true, phone: true })
   const slots = both.map((g) => `${g.family}:${g.slot}:${g.given ? 1 : 0}`).sort()
-  check("one grant per box: service (email + phone), marketing email ✓, marketing sms ✗ (unticked → given:false, writes nothing), marketing voice ✓",
-    JSON.stringify(slots) === JSON.stringify(["email:marketing:1", "email:service_delivery:1", "phone:marketing_sms:0", "phone:marketing_voice:1", "phone:service_delivery:1"]), slots.join(","))
+  // Wave 159 round Y (Y9): derived from the component. Before c15:2026-12-09 text and call were separate boxes, so a ticked call box
+  // alone granted calls. From c15:2026-12-09 Box B is ONE box for calls AND texts (owner ruling Q4): a body ticking calls without
+  // texts is a state no page produces, so it grants NEITHER; Box A (service_updates) is its own optional row, unticked here.
+  const twoBox = w.boxA != null
+  check(twoBox
+    ? "one grant per box: service (email + phone), marketing email ✓, Box A ✗ (unticked), Box B half-ticked (calls without texts — no page produces it) → neither marketing sms nor marketing voice"
+    : "one grant per box: service (email + phone), marketing email ✓, marketing sms ✗ (unticked → given:false, writes nothing), marketing voice ✓",
+    JSON.stringify(slots) === JSON.stringify(twoBox
+      ? ["email:marketing:1", "email:service_delivery:1", "email:service_updates:0", "phone:marketing_sms:0", "phone:marketing_voice:0", "phone:service_delivery:1", "phone:service_updates:0"]
+      : ["email:marketing:1", "email:service_delivery:1", "phone:marketing_sms:0", "phone:marketing_voice:1", "phone:service_delivery:1"]), slots.join(","))
+  if (twoBox) {
+    const whole = C.consentSubmissionFor({ serviceDelivery: true, serviceUpdates: true, marketing: { email: false, sms: true, voice: true, direct_mail: false } }, { door: "home_value", brandName: "Alpha Realty" })
+    const wholeSlots = C.consentGrantsFor(whole, w, { email: true, phone: true }).filter((g) => g.given).map((g) => `${g.family}:${g.slot}`).sort()
+    check("POSITIVE CONTROL: the whole Box B grants both marketing calls and texts, and a ticked Box A grants its service rows",
+      JSON.stringify(wholeSlots) === JSON.stringify(["email:service_delivery", "email:service_updates", "phone:marketing_sms", "phone:marketing_voice", "phone:service_delivery", "phone:service_updates"]), wholeSlots.join(","))
+  }
   const fromServer = cap.consentGrantsFromComponent({ ...good, rendered_brand: "Evil Corp" }, { door: "home_value", brandName: "Alpha Realty", provided: { email: true, phone: true } })
   check("a browser that rendered another brand is EVIDENCE only — the stored words use the server's brand",
     fromServer.evidence.rendered_brand_mismatch === "Evil Corp" && fromServer.grants.every((g) => !String(g.text).includes("Evil Corp")) && fromServer.grants.some((g) => String(g.text).includes("Alpha Realty")))
@@ -335,7 +350,10 @@ async function sectionD() {
 
   // ── C8 + C15 on the injected client ──
   const csvc = seed(); G.__148B.svc = csvc
-  const sub = C.consentSubmissionFor({ serviceDelivery: true, marketing: { email: true, sms: true, voice: false, direct_mail: false } }, { door: "qr_landing", brandName: "Alpha Realty" })
+  // wave 159 (lane Y9, c15:2026-12-09): Box B is ONE box for marketing texts AND calls, so a ticked phone box is both channels
+  // (a half box grants neither — asserted elsewhere in this guard). Whether the two-box structure applies is DERIVED from the wording.
+  const twoBox = C.consentComponentWording({ door: "qr_landing", brandName: "Alpha Realty" }).boxA !== null
+  const sub = C.consentSubmissionFor({ serviceDelivery: true, marketing: { email: true, sms: true, voice: twoBox, direct_mail: false } }, { door: "qr_landing", brandName: "Alpha Realty" })
   const g = cap.consentGrantsFromComponent(sub, { door: "qr_landing", brandName: "Alpha Realty", provided: { email: true, phone: true } })
   const params = {
     brokerageId: A, ownerAgentId: AGENT_A, creatorUserId: "u-a1", source: "qr_scan", first_name: "Pat", last_name: "Lee", email: "pat@example.test", phone: "+15125550142",
@@ -347,8 +365,8 @@ async function sectionD() {
   // Wave 159 (159E1, G159-14): the phone service record covers what the service line names — texts and calls under the
   // c15:2026-11-01 box, a call back only under the c15:2026-12-07 notice (a phone number is never permission to text). Derived.
   const svcPhone = C.consentComponentWording({ door: "qr_landing", brandName: "Alpha Realty" }).serviceIsNotice ? "voice" : "sms+voice"
-  check("one consent row PER TICKED BOX (service email + service phone + marketing email + marketing sms), none for the unticked voice box",
-    c1.ok && ev.length === 4 && JSON.stringify(types) === JSON.stringify(["email:email:marketing", "email:email:service_delivery", `tcpa:${svcPhone}:service_delivery`, "tcpa:sms:marketing_sms"].sort()), JSON.stringify({ ok: c1.ok, r: c1.reason, types }))
+  check("one consent row PER TICKED BOX (service email + service phone + marketing email + marketing sms; under c15:2026-12-09 Box B also writes its voice row), none for an unticked box",
+    c1.ok && ev.length === (twoBox ? 5 : 4) && JSON.stringify(types) === JSON.stringify(["email:email:marketing", "email:email:service_delivery", `tcpa:${svcPhone}:service_delivery`, "tcpa:sms:marketing_sms", ...(twoBox ? ["tcpa:voice:marketing_voice"] : [])].sort()), JSON.stringify({ ok: c1.ok, r: c1.reason, types }))
   check("each row stores the server-rendered words, the C15 version, the creator, and the marketing purposes only on marketing boxes",
     ev.every((e) => String(e.consent_text).includes("Alpha Realty") && String(e.consent_text_version).startsWith("c15:") && e.evidence?.creator_user_id === "u-a1")
     && ev.filter((e) => e.evidence?.consent_box === "service_delivery").every((e) => !(e.purposes ?? []).includes("market_updates"))

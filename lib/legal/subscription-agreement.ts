@@ -533,13 +533,21 @@ export interface PlatformLegalDocument extends PlatformLegalTextFacts, PlatformL
  *  match its own words (a hand-edited module): the page then shows nothing as a contract and sign-up refuses.
  *
  *  @proofSeam scripts/wave159-l-guard.ts drives the join on a tampered and a missing text (fails closed); the production caller is the document-state reader below in this file. */
-export function platformLegalDocuments(texts: readonly PlatformLegalTextFacts[]): { ok: true; documents: PlatformLegalDocument[] } | { ok: false; error: string } {
+export function platformLegalDocuments(texts: readonly PlatformLegalTextFacts[], published?: ReadonlyArray<{ key: string; versionLabel: string; sha256: string }>): { ok: true; documents: PlatformLegalDocument[] } | { ok: false; error: string } {
   const problems: string[] = []
   const documents: PlatformLegalDocument[] = []
   for (const role of PLATFORM_LEGAL_DOCUMENT_ROLES) {
     const t = texts.find((x) => x.key === role.key)
     if (!t) { problems.push(`${role.key}: no text`); continue }
     if (agreementContentHash(t.text) !== t.sha256) { problems.push(`${role.key}: the recorded fingerprint does not match the text`); continue }
+    // WAVE 159 ROUND Y (Y9, DG-04): a published version is immutable. The text served under a label must be the text PUBLISHED under
+    // it (the generator's append-only record); a different fingerprint under a published label is a DEPLOYMENT ERROR that blocks
+    // acceptance until a new version is published, and a label the record never saw is a hand-edited module.
+    if (published) {
+      const record = published.filter((p) => p.key === t.key && p.versionLabel === t.versionLabel)
+      if (!record.length) { problems.push(`${role.key}: version ${t.versionLabel} is not in the published record (the module was edited by hand)`); continue }
+      if (record.some((p) => p.sha256 !== t.sha256)) { problems.push(`${role.key}: deployment error — the text served as version ${t.versionLabel} is not the text published under that version; acceptance is blocked until a new version is published`); continue }
+    }
     documents.push({ ...t, ...role })
   }
   for (const t of texts) if (!PLATFORM_LEGAL_DOCUMENT_ROLES.some((r) => r.key === t.key)) problems.push(`${t.key}: not a known document`)
@@ -616,8 +624,10 @@ export function legalDocumentState(documents: readonly PlatformLegalDocument[], 
  *  leaves every document not binding — the safe direction — and says so, so the production gate refuses. */
 export async function loadLegalDocumentState(svc: Client, env: Record<string, string | undefined> = process.env): Promise<LegalDocumentState> {
   const bindingRequired = legalBindingRequired(env)
-  const { PLATFORM_LEGAL_TEXTS } = await import("@/lib/legal/platform-legal-texts.generated")
-  const docs = platformLegalDocuments(PLATFORM_LEGAL_TEXTS)
+  const generated = await import("@/lib/legal/platform-legal-texts.generated")
+  // DG-04: the run-time check against the published record. A module without the record (older than it) verifies nothing as
+  // published — every document is refused (fail closed), never waved through.
+  const docs = platformLegalDocuments(generated.PLATFORM_LEGAL_TEXTS, generated.PLATFORM_LEGAL_PUBLISHED_VERSIONS ?? [])
   if (!docs.ok) return { ok: false, bindingRequired, error: docs.error }
   let approvals: LegalApprovalRow[] = []
   let readable = true
@@ -774,6 +784,41 @@ export async function readLegalReceipts(svc: Client, email: string, documents: R
     }
   } catch { /* the empty map is the answer */ }
   return out
+}
+
+/**
+ * PURE — WAVE 159 ROUND Y (lane Y9, DG-04: "An observed hash mismatch on an existing version is a deployment error that blocks
+ * acceptance until a new version is published"). Given the receipts ALREADY ON RECORD for the documents about to be accepted (any
+ * person's — the acceptance door reads them, app/actions/public/tos-acceptance.ts observedLegalVersionConflict; this module keeps
+ * its one receipt reader, readLegalReceipts), a receipt of the same document and version label whose text fingerprint is not the
+ * one served now proves the text changed under a published version: the answer names that document and nothing may be written.
+ * A stored content_sha256 that is not a 64-hex fingerprint is not an observation (it proves nothing either way).
+ *
+ * NOT the older bare terms notice ("2026-07-01", servedTermsHash in the acceptance door): its text is rendered from the product
+ * brand and the CURRENT YEAR, so it is not an immutable published text — every earlier receipt would read as a "mismatch" each
+ * 1 January and on any brand change, and sign-up would stop. Its receipts are told apart by their fingerprint instead (a second
+ * text under the same version is a second receipt, keyed "<version>#<fingerprint prefix>"). The versioned Terms of Service is the
+ * generated platform_terms document, which this check covers.
+ */
+export function legalVersionConflictIn(
+  documents: ReadonlyArray<Pick<PlatformLegalDocument, "key" | "versionLabel" | "sha256" | "title">>,
+  receiptsOnRecord: ReadonlyArray<{ tos_version: string; content_sha256: string | null }>,
+): string | null {
+  const isFingerprint = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{64}$/.test(v)
+  for (const d of documents) {
+    const other = receiptsOnRecord.find((row) => {
+      const parsed = parseLegalReceiptVersionKey(row.tos_version)
+      if (!parsed || parsed.key !== d.key || parsed.versionLabel !== d.versionLabel) return false
+      return parsed.sha256Prefix !== d.sha256.slice(0, 12) || (isFingerprint(row.content_sha256) && row.content_sha256 !== d.sha256)
+    })
+    if (other) return `${d.title} (version ${d.versionLabel})`
+  }
+  return null
+}
+
+/** The plain-English refusal for an observed conflict (one sentence, the same everywhere). */
+export function legalVersionConflictMessage(what: string): string {
+  return `The text of ${what} no longer matches the text accepted under that same version, so acceptance is paused until a new version is published. Nothing was recorded.`
 }
 
 export type PrivacySite = { kind: "platform" } | { kind: "tenant"; brokerageName: string | null }

@@ -34,14 +34,29 @@ import type { ConsentKind } from '@/lib/did/contract'
  * boxes, and the text and call boxes now each name frequency, rates, how to stop and that agreeing is not a condition of any
  * purchase or service. The words are drafts pending counsel and show the held label; the STRUCTURE ships now (owner ruling).
  */
-export const CONSENT_COMPONENT_VERSION = 'c15:2026-12-07'
+/*
+ * WAVE 159 ROUND Y (lane Y9, addendum §4 and the owner consent pattern, 2026-12-09): c15:2026-12-09 is the TWO-BOX structure.
+ * Under the service NOTICE (unchanged) sit two separate, UNCHECKED, optional boxes and a separate marketing-email choice:
+ *   · BOX A — service and appointment messages about what the person asked for, by email, phone call or text (consentBoxA);
+ *   · BOX B — marketing and promotional calls and texts, including automated technology and artificial, prerecorded or
+ *     AI-generated voices, at the number the person entered, "not required to purchase a property or receive services";
+ *   · MARKETING EMAIL — its own choice, naming the sender, its postal address and the working unsubscribe.
+ * Each names ONE sender: the tenant's business on a tenant form, the platform company on the platform's own forms — never one
+ * sender's permission for another's (contact-capture.ts consentGrantsFromComponent refuses a page that rendered another sender).
+ * The words are PRODUCT DRAFTS — COUNSEL REVIEW REQUIRED — and render with that label. The vacated 2023 FCC one-to-one rule is
+ * not cited as operative: the boxes name the one sender because the owner's structure does, for proof and trust.
+ */
+export const CONSENT_COMPONENT_VERSION = 'c15:2026-12-09'
 
 /**
  * Earlier C15 versions. Never shown on a new form; still rendered (consentComponentWording with `version`) so a receipt stored
  * under one can be read back in the exact words the person saw, and accepted from a page that was open across the bump. Nothing
  * collected under them is asked again.
  */
-export const CONSENT_COMPONENT_PREVIOUS_VERSIONS = ['c15:2026-11-01'] as const
+export const CONSENT_COMPONENT_PREVIOUS_VERSIONS = ['c15:2026-12-07', 'c15:2026-11-01'] as const
+
+/** The label every C15 two-box form shows beside its words until licensed counsel approves this exact version (addendum §4). */
+export const CONSENT_COUNSEL_REVIEW_LABEL = 'COUNSEL REVIEW REQUIRED'
 export const CONSENT_COMPONENT_VERSIONS = [CONSENT_COMPONENT_VERSION, ...CONSENT_COMPONENT_PREVIOUS_VERSIONS] as const
 export type ConsentComponentVersion = (typeof CONSENT_COMPONENT_VERSIONS)[number]
 
@@ -69,6 +84,9 @@ export const CONSENT_DOOR_SERVICE = {
   agent_profile: 'my message',
   open_house_kiosk: 'this open house and the homes I asked about',
   event_registration: 'the event I registered for',
+  // WAVE 159 ROUND Y (Y9): the platform's own hand-raise forms (/get-started, /demo). The sender is the platform company — never a
+  // tenant — and the record lands on the platform prospect row, never on a tenant's contact.
+  platform_inquiry: 'my request about the software',
 } as const
 export type ConsentDoorKey = keyof typeof CONSENT_DOOR_SERVICE
 
@@ -85,6 +103,7 @@ export const CONSENT_DOOR_PURPOSES: Readonly<Record<ConsentDoorKey, readonly str
   agent_profile: ['requested_information'],
   open_house_kiosk: ['requested_information', 'event_followup'],
   event_registration: ['requested_information', 'event_followup'],
+  platform_inquiry: ['requested_information'],
 }
 
 /** What a MARKETING box covers — the broad real-estate grant plus the two named feeds. */
@@ -106,7 +125,25 @@ export interface ConsentComponentWording {
   marketing: Record<ConsentComponentChannel, string>
   /** The way out, shown under the boxes and appended to every marketing consent's stored text. */
   footer: string
+  /**
+   * c15:2026-12-09 (addendum §4): BOX A — the optional service / appointment messages box. Null in earlier versions. Box B is
+   * `marketing.sms` (= `marketing.voice`: one box covers marketing calls AND texts) and the marketing-email choice is
+   * `marketing.email`, so every stored row keeps its one channel.
+   */
+  boxA: string | null
+  /** True when the words carry CONSENT_COUNSEL_REVIEW_LABEL (c15:2026-12-09 onward). */
+  counselReview: boolean
 }
+
+/** The links every two-box form shows beside its boxes ("See the Privacy Notice and Terms"). */
+export const CONSENT_TERMS_HREF = '/legal'
+
+/**
+ * Box B names the number as "the phone number I entered on this form" — the SAME words on the page and on the server re-render
+ * (a number typed into the sentence would make the stored text depend on the browser). The number itself is stored on the
+ * consent row as the recipient (contact-capture.ts: CONSENT_PHONE_COVERED_KEY), which is what the send gate matches.
+ */
+const BOX_B_NUMBER = 'the phone number I entered on this form'
 
 /** Collapse whitespace and trim a display name; never empty (an empty brand would write "from  and its agents"). */
 function cleanBrand(brandName: string | null | undefined): string {
@@ -129,6 +166,10 @@ export function consentComponentWording(input: { door: ConsentDoorKey; brandName
   const marketingLead = `Optional — keep me in the loop. I agree that ${brand} and its agents may send me ${what}:`
   const email = `By email: ${brand} may send me ${what} by email.`
   const directMail = `By mail: ${brand} may send me ${what} by direct mail (postcards and mailers).`
+  const notice = CONSENT_WORDING_STORE.find((e) => e.key === C15_SERVICE_NOTICE_KEY)
+  const serviceNotice = notice?.template
+    ? notice.template.split('{brand}').join(brand)
+    : `When you send this form, ${brand} will reply about your request using the email address or phone number you gave. Giving a phone number does not sign you up for automated or prerecorded calls or texts, or for marketing; only the separate boxes below do that, and they are optional.`
   if (input.version === 'c15:2026-11-01') {
     // The words shown from wave 148 until the c15:2026-12-07 bump — kept byte for byte so a stored receipt reads back exactly.
     return {
@@ -141,28 +182,46 @@ export function consentComponentWording(input: { door: ConsentDoorKey; brandName
         voice: `By phone call: ${brand} may call me about ${what}, including calls using automated technology or a prerecorded voice.`,
         direct_mail: directMail,
       },
-      footer,
+      footer, boxA: null, counselReview: false,
     }
   }
-  // c15:2026-12-07 — the service line is the store's notice (one text: C15_SERVICE_NOTICE_KEY), and each automated-contact box
-  // names its own sender, purpose, frequency, rates, the way to stop, and that agreeing is not a condition of anything.
-  const notice = CONSENT_WORDING_STORE.find((e) => e.key === C15_SERVICE_NOTICE_KEY)
+  if (input.version === 'c15:2026-12-07') {
+    // c15:2026-12-07 — the service line is the store's notice (one text: C15_SERVICE_NOTICE_KEY), and each automated-contact box
+    // names its own sender, purpose, frequency, rates, the way to stop, and that agreeing is not a condition of anything. Kept byte
+    // for byte (wave 159 round Y) so a receipt stored under it reads back exactly.
+    return {
+      version: 'c15:2026-12-07', door: input.door, brandName: brand, serviceIsNotice: true,
+      serviceDelivery: serviceNotice,
+      marketingLead,
+      marketing: {
+        email,
+        sms: `By text message: ${brand} may send me ${what} by text message, including texts sent with automated technology. Message frequency varies. Msg & data rates may apply. Reply STOP to opt out, HELP for help. Agreeing is not a condition of any purchase or service.`,
+        voice: `By phone call: ${brand} may call me about ${what}, including calls made with automated technology or an artificial or prerecorded voice, which can include an AI-generated voice. Call frequency varies. My carrier's call, message and data rates may apply. To stop, say so on any call or reply STOP to any text; I can withdraw this consent at any time. Agreeing is not a condition of any purchase or service.`,
+        direct_mail: directMail,
+      },
+      footer, boxA: null, counselReview: false,
+    }
+  }
+  // c15:2026-12-09 — THE TWO BOXES (addendum §4), product-draft words, COUNSEL REVIEW REQUIRED. One sender, named in every box.
+  const platform = input.door === 'platform_inquiry'
+  const topic = platform ? `${brand} and its software for real estate businesses` : 'real estate services'
+  const boxB = `By checking this box, I expressly agree to receive marketing and promotional calls and texts about ${topic} from ${brand} at ${BOX_B_NUMBER}, including where permitted using automated technology and artificial, prerecorded or AI-generated voices. My consent is not required to ${platform ? 'buy anything or receive services' : 'purchase a property or receive services'}. Message frequency varies; message and data rates may apply. Reply STOP to opt out or HELP for assistance. See the Privacy Notice and Terms.`
   return {
     version: CONSENT_COMPONENT_VERSION,
     door: input.door,
     brandName: brand,
     serviceIsNotice: true,
-    serviceDelivery: notice?.template
-      ? notice.template.split('{brand}').join(brand)
-      : `When you send this form, ${brand} will reply about your request using the email address or phone number you gave. Giving a phone number does not sign you up for automated or prerecorded calls or texts, or for marketing; only the separate boxes below do that, and they are optional.`,
-    marketingLead,
+    serviceDelivery: serviceNotice,
+    marketingLead: `Your choices — each one is optional and separate, and none is needed to get ${service}:`,
     marketing: {
-      email,
-      sms: `By text message: ${brand} may send me ${what} by text message, including texts sent with automated technology. Message frequency varies. Msg & data rates may apply. Reply STOP to opt out, HELP for help. Agreeing is not a condition of any purchase or service.`,
-      voice: `By phone call: ${brand} may call me about ${what}, including calls made with automated technology or an artificial or prerecorded voice, which can include an AI-generated voice. Call frequency varies. My carrier's call, message and data rates may apply. To stop, say so on any call or reply STOP to any text; I can withdraw this consent at any time. Agreeing is not a condition of any purchase or service.`,
+      email: `Marketing email: I would like ${brand} to email me ${platform ? `product news, demos and offers about ${brand}` : what}. Every marketing email names ${brand} as the sender, carries ${brand}'s postal address and a working unsubscribe link, and I can unsubscribe at any time.`,
+      sms: boxB,
+      voice: boxB,
       direct_mail: directMail,
     },
     footer,
+    boxA: `I agree that ${brand} may contact me at the email address and phone number I provided about ${platform ? 'the demo, inquiry or services I requested' : 'the appointment, inquiry, property updates or services I requested'} (${service}), including by email, phone call or text message when permitted. Message frequency may vary. Message and data rates may apply. For texts, reply STOP to opt out or HELP for help. See the Privacy Notice and Terms.`,
+    counselReview: true,
   }
 }
 
@@ -171,12 +230,33 @@ export interface ConsentComponentValue {
   /** The c15:2026-11-01 service box. Since c15:2026-12-07 there is no such box; the notice is recorded on submit instead. */
   serviceDelivery: boolean
   marketing: Record<ConsentComponentChannel, boolean>
+  /** c15:2026-12-09 BOX A (service and appointment messages). Optional, unchecked by default. */
+  serviceUpdates?: boolean
 }
 
 export const EMPTY_CONSENT_VALUE: ConsentComponentValue = Object.freeze({
   serviceDelivery: false,
   marketing: Object.freeze({ email: false, sms: false, voice: false, direct_mail: false }),
+  serviceUpdates: false,
 }) as ConsentComponentValue
+
+/** The boxes of c15:2026-12-09, by the name the tick evidence uses. */
+export const CONSENT_TICK_BOXES = ['box_a', 'box_b', 'marketing_email', 'direct_mail'] as const
+export type ConsentTickBox = (typeof CONSENT_TICK_BOXES)[number]
+
+/**
+ * THE UNCHECKED → CHECKED EVENT (addendum §4: "checkbox unchecked->checked event"). The component starts every box unticked and
+ * reports each change the PERSON made — which box, from which state to which, when (the browser's clock, labelled as such; the
+ * server's own capture time is the authoritative timestamp) and how (a pointer click or a key press). It is EVIDENCE the browser
+ * reports, never proof on its own, and never fabricated: a box with no reported event is recorded as `not_reported`.
+ */
+export interface ConsentTickEvent {
+  box: ConsentTickBox
+  from: 'unchecked' | 'checked'
+  to: 'unchecked' | 'checked'
+  client_at_ms: number
+  via: 'pointer' | 'keyboard' | 'unknown'
+}
 
 /** What a form POSTS (JSON-safe). The server trusts the booleans and the door key — never a wording, a hash or a brand. */
 export interface ConsentComponentSubmission {
@@ -193,10 +273,14 @@ export interface ConsentComponentSubmission {
   marketing: Record<ConsentComponentChannel, boolean>
   /** The channels the form OFFERED as marketing boxes (a box not offered cannot be ticked). */
   offered: ConsentComponentChannel[]
+  /** c15:2026-12-09 BOX A. Absent on earlier versions (read as false). */
+  service_updates?: boolean
+  /** c15:2026-12-09: the person's own box changes, in order (ConsentTickEvent). Evidence only. */
+  ticks?: ConsentTickEvent[]
 }
 
-/** PURE — the submission a form sends for its current value. */
-export function consentSubmissionFor(value: ConsentComponentValue, input: { door: ConsentDoorKey; brandName: string; offered?: readonly ConsentComponentChannel[] }): ConsentComponentSubmission {
+/** PURE — the submission a form sends for its current value. Box B is ONE box: its text and call rows tick together. */
+export function consentSubmissionFor(value: ConsentComponentValue, input: { door: ConsentDoorKey; brandName: string; offered?: readonly ConsentComponentChannel[]; ticks?: readonly ConsentTickEvent[] }): ConsentComponentSubmission {
   const offered = [...(input.offered ?? DEFAULT_OFFERED_CHANNELS)]
   return {
     c15: true,
@@ -212,7 +296,31 @@ export function consentSubmissionFor(value: ConsentComponentValue, input: { door
       direct_mail: offered.includes('direct_mail') && value.marketing.direct_mail === true,
     },
     offered,
+    service_updates: value.serviceUpdates === true,
+    ticks: [...(input.ticks ?? [])].slice(-40),
   }
+}
+
+/** PURE — strict parse of the reported tick events (anything malformed is dropped, never repaired into a "yes"). */
+function parseTicks(raw: unknown): ConsentTickEvent[] {
+  if (!Array.isArray(raw)) return []
+  const out: ConsentTickEvent[] = []
+  for (const t of raw.slice(-40)) {
+    if (!t || typeof t !== 'object') continue
+    const r = t as Record<string, unknown>
+    if (!(CONSENT_TICK_BOXES as readonly unknown[]).includes(r.box)) continue
+    if ((r.from !== 'unchecked' && r.from !== 'checked') || (r.to !== 'unchecked' && r.to !== 'checked') || r.from === r.to) continue
+    if (typeof r.client_at_ms !== 'number' || !Number.isFinite(r.client_at_ms) || r.client_at_ms <= 0) continue
+    out.push({ box: r.box as ConsentTickBox, from: r.from, to: r.to, client_at_ms: Math.floor(r.client_at_ms), via: r.via === 'pointer' || r.via === 'keyboard' ? r.via : 'unknown' })
+  }
+  return out
+}
+
+/** PURE — the evidence of ONE box: its last reported change to `checked` (the unchecked → checked event), or `not_reported`. */
+export function consentTickEvidence(sub: ConsentComponentSubmission, box: ConsentTickBox): Record<string, unknown> {
+  const last = [...(sub.ticks ?? [])].reverse().find((t) => t.box === box)
+  if (!last) return { tick_event: 'not_reported', initial_state: 'unchecked' }
+  return { tick_event: { box, from: last.from, to: last.to, client_at_ms: last.client_at_ms, via: last.via, clock: 'browser (reported, not authoritative)' }, initial_state: 'unchecked' }
 }
 
 /** The marketing channels a form offers when it names none. Direct mail is offered where the form collects an address. */
@@ -238,18 +346,23 @@ export function parseConsentSubmission(raw: unknown): ConsentComponentSubmission
     if (v !== undefined && typeof v !== 'boolean') return null
     marketing[c] = v === true && offered.includes(c)
   }
-  return { c15: true, version: r.version, door: r.door as ConsentDoorKey, rendered_brand: cleanBrand(typeof r.rendered_brand === 'string' ? r.rendered_brand : ''), service_delivery: r.service_delivery, marketing, offered }
+  if (r.service_updates !== undefined && typeof r.service_updates !== 'boolean') return null
+  // Box A exists only from c15:2026-12-09 — an earlier version's page never showed it, so it cannot have been ticked there.
+  const serviceUpdates = r.version === CONSENT_COMPONENT_VERSION && r.service_updates === true
+  return { c15: true, version: r.version, door: r.door as ConsentDoorKey, rendered_brand: cleanBrand(typeof r.rendered_brand === 'string' ? r.rendered_brand : ''), service_delivery: r.service_delivery, marketing, offered, service_updates: serviceUpdates, ticks: parseTicks(r.ticks) }
 }
 
 /** One consent box → one C8 grant (the shape lib/contact-pipeline/contact-capture.ts ConsentGrantInput takes). */
 export interface ConsentComponentGrant {
   family: 'phone' | 'email' | 'mail'
-  slot: 'service_delivery' | 'marketing' | 'marketing_sms' | 'marketing_voice'
+  slot: 'service_delivery' | 'service_updates' | 'marketing' | 'marketing_sms' | 'marketing_voice'
   given: boolean
   text: string
   textVersion: string
   purposes: string[]
   channels: Array<'sms' | 'voice' | 'email' | 'direct_mail'>
+  /** c15:2026-12-09: the box this row came from and its unchecked → checked event (consentTickEvidence). */
+  evidence?: Record<string, unknown>
 }
 
 /**
@@ -268,18 +381,43 @@ export function consentGrantsFor(sub: ConsentComponentSubmission, wording: Conse
   // A phone number is never permission for automated texts or calls (owner ruling G159-14): those rest on the optional boxes alone,
   // and a service record never covers an artificial voice (require-contact-consent.ts decidePromotionalContact).
   const servicePhoneChannels: ConsentComponentGrant['channels'] = wording.serviceIsNotice ? ['voice'] : ['sms', 'voice']
+  // c15:2026-12-09 — Box B is ONE box for marketing calls AND texts: the page ticks every offered phone channel together. A
+  // submission ticking one offered phone channel without the other is a state that box cannot produce, so it grants NEITHER
+  // (consent is never inferred from a half-box; platformCommunicationChoices applies the same rule on the platform's forms).
+  const phoneOffered = sub.offered.filter((c) => c === 'sms' || c === 'voice')
+  const boxB = phoneOffered.length > 0 && phoneOffered.every((c) => sub.marketing[c] === true)
+  const smsGiven = wording.boxA !== null ? boxB && sub.marketing.sms : sub.marketing.sms
+  const voiceGiven = wording.boxA !== null ? boxB && sub.marketing.voice : sub.marketing.voice
+  // c15:2026-12-09 — BOX A: service and appointment messages about the request, by email / call / text. A SERVICE record: it never
+  // covers marketing or an artificial voice (require-contact-consent.ts decidePromotionalContact), and it is optional.
+  // It is written FIRST (wave 159, lane Y9, gate N23). The ledger's newest row naming a channel answers every question about that
+  // channel (answerConsentQuestion), and the grants persist in this order on strictly later stamps — so a Box A row written after
+  // Box B answered "may we text a marketing message?" with "not covered" for a person who had just ticked both boxes. Written
+  // first, Box B's rows are the newest; their purposes include the broad real_estate_services grant, which also covers the reply
+  // about the request, so a service question is still answered yes. With Box B unticked those rows write nothing and Box A decides.
+  if (wording.boxA !== null) {
+    const boxA = sub.service_updates === true
+    if (provided.email) out.push({ family: 'email', slot: 'service_updates', given: boxA, text: wording.boxA, textVersion: v, purposes: service, channels: ['email'] })
+    if (provided.phone) out.push({ family: 'phone', slot: 'service_updates', given: boxA, text: wording.boxA, textVersion: v, purposes: service, channels: ['sms', 'voice'] })
+  }
   if (provided.email) out.push({ family: 'email', slot: 'service_delivery', given: sub.service_delivery, text: wording.serviceDelivery, textVersion: v, purposes: service, channels: ['email'] })
   if (provided.phone) out.push({ family: 'phone', slot: 'service_delivery', given: sub.service_delivery, text: wording.serviceDelivery, textVersion: v, purposes: service, channels: servicePhoneChannels })
   if (provided.email) out.push({ family: 'email', slot: 'marketing', given: sub.marketing.email, text: `${wording.marketingLead} ${wording.marketing.email}${tail}`, textVersion: v, purposes: mk, channels: ['email'] })
-  if (provided.phone) out.push({ family: 'phone', slot: 'marketing_sms', given: sub.marketing.sms, text: `${wording.marketingLead} ${wording.marketing.sms}${tail}`, textVersion: v, purposes: mk, channels: ['sms'] })
-  if (provided.phone) out.push({ family: 'phone', slot: 'marketing_voice', given: sub.marketing.voice, text: `${wording.marketingLead} ${wording.marketing.voice}${tail}`, textVersion: v, purposes: mk, channels: ['voice'] })
+  if (provided.phone) out.push({ family: 'phone', slot: 'marketing_sms', given: smsGiven, text: `${wording.marketingLead} ${wording.marketing.sms}${tail}`, textVersion: v, purposes: mk, channels: ['sms'] })
+  if (provided.phone) out.push({ family: 'phone', slot: 'marketing_voice', given: voiceGiven, text: `${wording.marketingLead} ${wording.marketing.voice}${tail}`, textVersion: v, purposes: mk, channels: ['voice'] })
   if (provided.address) out.push({ family: 'mail', slot: 'marketing', given: sub.marketing.direct_mail, text: `${wording.marketingLead} ${wording.marketing.direct_mail}${tail}`, textVersion: v, purposes: mk, channels: ['direct_mail'] })
-  return out
+  if (wording.boxA === null) return out
+  const box =(g: ConsentComponentGrant): ConsentTickBox | null =>
+    g.slot === 'service_updates' ? 'box_a' : g.slot === 'marketing_sms' || g.slot === 'marketing_voice' ? 'box_b' : g.slot === 'marketing' ? (g.family === 'mail' ? 'direct_mail' : 'marketing_email') : null
+  return out.map((g) => {
+    const b = box(g)
+    return b ? { ...g, evidence: { consent_box_name: b, ...consentTickEvidence(sub, b) } } : g
+  })
 }
 
 /** PURE — the full wording as ONE string (what the server hashes for the submission-level wording_hash). */
 export function consentWordingText(w: ConsentComponentWording): string {
-  return [w.serviceDelivery, w.marketingLead, w.marketing.email, w.marketing.sms, w.marketing.voice, w.marketing.direct_mail, w.footer].join('\n')
+  return [w.serviceDelivery, ...(w.boxA ? [w.boxA] : []), w.marketingLead, w.marketing.email, w.marketing.sms, w.marketing.voice, w.marketing.direct_mail, w.footer].join('\n')
 }
 
 // ─── WAVE 158 (lane 158J) — THE ONE VERSIONED CONSENT-WORDING STORE ─────────────────────────────────────────────────────────
@@ -355,8 +493,8 @@ export const CONSENT_WORDING_STORE: readonly ConsentWordingEntry[] = [
     key: 'c15_form_consent', version: CONSENT_COMPONENT_VERSION, status: 'pointer_pending_approval', consentKind: 'contact_opt_in',
     purposes: ['requested_information', ...CONSENT_MARKETING_PURPOSES], channels: CONSENT_COMPONENT_CHANNELS, jurisdiction: 'US', locale: 'en-US',
     template: null, source: 'lib/kernel/compliance/consent-component.ts consentComponentWording',
-    evidence: ['wave 148 owner ruling (2026-11-01)', 'owner ruling G159-14 / addendum §J (2026-12-07): no single mandatory call, text and e-mail box'],
-    counselQuestions: ['Do the c15:2026-12-07 words meet the TCPA and CTIA elements for each box, and is the service notice enough for the reply about a request?', 'Consents collected under c15:2026-11-01 are not asked again — is that right?'],
+    evidence: ['wave 148 owner ruling (2026-11-01)', 'owner ruling G159-14 / addendum §J (2026-12-07): no single mandatory call, text and e-mail box', 'owner addendum 2026-12-09 §4: the two-box structure (Box A service messages, Box B marketing calls and texts), a separate marketing-email choice, one named sender — product draft, COUNSEL REVIEW REQUIRED'],
+    counselQuestions: ['Do the c15:2026-12-09 words of Box A and Box B meet the federal TCPA, Do Not Call, state-law and carrier (A2P / CTIA) elements for each box, across the states the tenants operate in?', 'Is the service notice enough for the reply about a request when Box A is left unticked?', 'Consents collected under c15:2026-11-01 and c15:2026-12-07 are not asked again — is that right?', 'The 2023 FCC one-to-one rule was vacated (11th Cir., Jan. 2025) and is not cited; is naming one sender per box still the right drafting for proof?'],
   },
   {
     // SHIPPED in c15:2026-12-07: the call box there carries this line's artificial / AI-voice words, plus frequency, rates, how to
@@ -493,6 +631,15 @@ export const CONSENT_WORDING_STORE: readonly ConsentWordingEntry[] = [
     template: 'Visit linking: {brand} recognizes you when you open a personal link or scan a QR code it sent you, and connects the pages you looked at to a form you fill in, so its follow-up fits. It never works out who you are from an IP address or a cookie alone, and it is never permission to call or text you.',
     evidence: ['docs/operations/WAVE157-VISITOR-IDENTITY-DECISION.md (first-party credentials only)', '11 CCR § 7025(c)(1) — PARTIAL (secondary publisher, retrieved 2026-12-04)', 'lane 159L draft 05 §3.1 and §3.4 (v2026-12-04-draft) — the category name; a cookie choice is not a calling or texting permission'],
     counselQuestions: ['Is recognizing a returning person from a link the business itself sent them "sharing" under any state act the owner\'s tenants operate in?'],
+  },
+  {
+    // WAVE 159 ROUND Y (Y9, addendum §4: "cookie scope across external embeds"): what a choice made on this site reaches. The banner
+    // shows it under the categories; siteAnalyticsMayLoad is the rule it describes (a framed widget counts only a choice made).
+    key: 'cookie_embed_scope', version: 'cookie-embed-scope-2026-12-09.draft', status: 'draft_requires_approval', consentKind: 'site_privacy',
+    purposes: ['notice'], channels: [], jurisdiction: 'US', locale: 'en-US',
+    template: 'Where it applies: these choices are kept in this browser for this website. A {brand} chat or form placed inside another business\'s website shows no banner of its own; there it counts visits only if you already made a choice here, and the other website\'s own cookies are governed by that website. A cookie, a QR scan or an anonymous visit never tells {brand} who you are.',
+    evidence: ['owner addendum 2026-12-09 §4 (cookie scope across external embeds; never equate a cookie, QR scan or anonymous visitor with identity)', 'lib/kernel/compliance/consent-component.ts siteAnalyticsMayLoad (the enforced rule)'],
+    counselQuestions: ['Must an embedded widget on a third-party site show its own notice or choices before it sets any first-party storage?'],
   },
   {
     key: 'tracking_retention_notice', version: 'tracking-retention-2026-12-04.draft', status: 'draft_requires_approval', consentKind: 'site_privacy',
@@ -649,6 +796,7 @@ export const CONSENT_DOOR_COLLECTS: Readonly<Record<ConsentDoorKey, readonly str
   agent_profile: ['name', 'email', 'phone', 'your message'],
   open_house_kiosk: ['name', 'email', 'phone', 'your answers at the open house'],
   event_registration: ['name', 'email', 'phone'],
+  platform_inquiry: ['name', 'work email', 'phone', 'company'],
 }
 
 /** The public page every consent component links to: the privacy notice (or its honest pending state) and the request form. */
@@ -863,4 +1011,48 @@ export function phoneFieldProblem(raw: string | null | undefined): string | null
   if (national.length !== 10) return 'That phone number looks incomplete — use 10 digits, for example 305 555 0123.'
   if (/^[01]/.test(national)) return 'That area code is not valid — check the first three digits.'
   return null
+}
+
+// ─── WAVE 159 ROUND Y (lane Y9) — THE PLATFORM'S OWN FORMS NAME THE PLATFORM, NEVER A TENANT ──────────────────────────────────
+// The platform's hand-raise forms (/get-started, /demo) render the same two boxes under the platform_inquiry door, naming the
+// platform company. What a person ticks there is the PLATFORM's permission, recorded on the platform prospect row — it never
+// becomes a tenant's consent, and a tenant form's consent never becomes the platform's (addendum §4: "Never substitute one
+// sender's permission for another's").
+
+export interface PlatformCommunicationChoice {
+  box: 'box_a' | 'box_b'
+  given: boolean
+  sender: string
+  text: string
+  textVersion: string
+  channels: Array<'email' | 'sms' | 'voice'>
+  purpose: 'service_updates' | 'platform_marketing_calls_texts'
+  evidence: Record<string, unknown>
+}
+
+/**
+ * PURE — the platform form's Box A / Box B as the server re-renders them (sender = PLATFORM_CONTROLLER_NAME, words from the door
+ * key and the version the page showed). A submission that is not the platform door, or that rendered another sender, records
+ * NOTHING and says why. A box with no method behind it (Box B with no phone) records nothing.
+ */
+export function platformCommunicationChoices(raw: unknown, provided: { email: boolean; phone: string | null }):
+  { ok: true; choices: PlatformCommunicationChoice[] } | { ok: false; reason: string } {
+  const sub = parseConsentSubmission(raw)
+  if (!sub) return { ok: false, reason: 'no consent choices were sent with this form' }
+  if (sub.door !== 'platform_inquiry') return { ok: false, reason: `these choices were made on another form (${sub.door}), not the platform's own` }
+  if (sub.rendered_brand !== cleanBrand(PLATFORM_CONTROLLER_NAME)) return { ok: false, reason: 'the page named another business as the sender — a permission given to one business is never recorded for another' }
+  const w = consentComponentWording({ door: 'platform_inquiry', brandName: PLATFORM_CONTROLLER_NAME, version: sub.version })
+  if (w.boxA === null) return { ok: false, reason: 'this version of the form had no communication boxes' }
+  const v = `${w.version}:${w.door}`
+  const hasPhone = !!String(provided.phone ?? '').replace(/\D/g, '')
+  const out: PlatformCommunicationChoice[] = []
+  if (provided.email || hasPhone) {
+    out.push({ box: 'box_a', given: sub.service_updates === true, sender: w.brandName, text: w.boxA, textVersion: v,
+      channels: [...(provided.email ? ['email' as const] : []), ...(hasPhone ? ['sms' as const, 'voice' as const] : [])], purpose: 'service_updates', evidence: consentTickEvidence(sub, 'box_a') })
+  }
+  if (hasPhone) {
+    out.push({ box: 'box_b', given: sub.marketing.sms === true && sub.marketing.voice === true, sender: w.brandName, text: `${w.marketingLead} ${w.marketing.sms} ${w.footer}`, textVersion: v,
+      channels: ['sms', 'voice'], purpose: 'platform_marketing_calls_texts', evidence: consentTickEvidence(sub, 'box_b') })
+  }
+  return { ok: true, choices: out }
 }

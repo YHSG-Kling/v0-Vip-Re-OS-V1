@@ -526,7 +526,8 @@ async function main() {
     if (typeof statuses.publiclyVisibleListingStatuses === "function") lm.tables.listings[0].status = statuses.publiclyVisibleListingStatuses()[0] ?? "active"
     const ll = await tryLoad("app/actions/listing-landing.ts")
     const rcc = await tryLoad("lib/kernel/compliance/require-contact-consent.ts")
-    const sub = (sms: boolean) => cc.consentSubmissionFor({ serviceDelivery: true, marketing: { email: false, sms, voice: false, direct_mail: false } }, { door: "listing_inquiry", brandName: BRAND })
+    // wave 159 (lane Y9, c15:2026-12-09): the text box ticked IS Box B — texts and calls together (a half box grants neither), read off the wording.
+    const sub = (sms: boolean) => cc.consentSubmissionFor({ serviceDelivery: true, marketing: { email: false, sms, voice: sms && cc.consentComponentWording({ door: "listing_inquiry", brandName: BRAND }).boxA !== null, direct_mail: false } }, { door: "listing_inquiry", brandName: BRAND })
     const svcOnly = await drive(() => ll.submitListingInquiry({ listingId: LA, name: "Pat Buyer", email: "pat.svc@example.test", phone: PHONE, message: "Still available?", consent: sub(false) }))
     const withSms = await drive(() => ll.submitListingInquiry({ listingId: LA, name: "Sam Seller", email: "sam.sms@example.test", phone: "+13055550199", message: "Still available?", consent: sub(true) }))
     const pat = (lm.tables.contacts ?? []).find((x) => x.email === "pat.svc@example.test")
@@ -744,19 +745,27 @@ async function main() {
   const contactBy = (mem: MemClient, who: string) => (mem.tables.contacts ?? []).find((x) => x.email === `${who.toLowerCase()}@example.test`)
   const consentRowsOf = (mem: MemClient, cid: string | undefined) => (mem.tables.contact_consent_events ?? []).filter((e) => !!cid && e.contact_id === cid)
   const campaignTextTo = (c: Row) => drive(() => g14Gate.enforceTCPACompliance({ channel: "sms", phone: c.phone, contactId: c.id, brokerageId: B1, channelPurpose: "campaign" }))
-  const MKT_IDS = ["consent-sms", "consent-voice", "consent-email"]
+  // WAVE 159 ROUND Y (Y9): which boxes the form renders is DERIVED from the component — c15:2026-12-09 (owner ruling Q4, addendum
+  // §4) renders Box A (service messages), Box B (marketing calls and texts, ONE box) and the marketing-email choice; earlier versions
+  // rendered separate text, call and email boxes. The rule (separate, unchecked, optional, labelled) is the same; the ids follow.
+  const TWO_BOX = typeof cc.consentComponentWording === "function" && cc.consentComponentWording({ door: "listing_inquiry", brandName: BRAND }).boxA != null
+  const MKT_IDS = TWO_BOX ? ["consent-box-a", "consent-box-b", "consent-marketing-email"] : ["consent-sms", "consent-voice", "consent-email"]
+  /** The person's tick of the TEXT permission: Box B (calls and texts together) under the two boxes; the text box before. */
+  const TEXT_TICK: Record<string, boolean> = TWO_BOX ? { sms: true, voice: true } : { sms: true }
   const inputTag = (h: string, cid: string) => h.match(new RegExp(`<input[^>]*\\bid="${cid}"[^>]*>`))?.[0] ?? ""
   const labelled = (h: string, cid: string) => new RegExp(`<label[^>]*\\bfor="${cid}"`).test(h)
 
   section("G159-14 / canary 55  a phone number never consents — text, call and e-mail marketing are SEPARATE, UNCHECKED, optional boxes, each stored with its wording version, time, source and the number it covers")
   {
     const r0 = await renderHtml(g14Cb, "ConsentBoxes", { door: "listing_inquiry", brandName: BRAND, value: cc.EMPTY_CONSENT_VALUE, onChange: () => {} })
-    check("C55 POSITIVE (rendered) text, call and e-mail marketing are three separate native checkboxes, each with its own label",
+    check(`C55 POSITIVE (rendered) ${TWO_BOX ? "Box A (service messages), Box B (marketing calls and texts) and marketing e-mail" : "text, call and e-mail marketing"} are three separate native checkboxes, each with its own label`,
       MKT_IDS.every((x) => /type="checkbox"/.test(inputTag(r0.html, x)) && labelled(r0.html, x)), r0.err ?? MKT_IDS.map((x) => inputTag(r0.html, x)))
     const forced = (h: string) => MKT_IDS.filter((x) => inputTag(h, x) === "" || /\schecked(=""|\s|\/|>)/.test(inputTag(h, x)) || /\srequired\b|aria-required/.test(inputTag(h, x)))
     check("C55 NEGATIVE (rendered) no marketing box is pre-checked or required — declining is the starting state", forced(r0.html).length === 0, forced(r0.html))
-    const planted = await renderHtml(g14Cb, "ConsentBoxes", { door: "listing_inquiry", brandName: BRAND, value: { serviceDelivery: false, marketing: { email: false, sms: false, voice: true, direct_mail: false } }, onChange: () => {} })
-    check("C55 NEGATIVE CONTROL (pre-checked telemarketing box) the same finder flags a call box rendered pre-checked", forced(planted.html).includes("consent-voice") && !forced(planted.html).includes("consent-sms"), forced(planted.html))
+    // Under the two boxes the telemarketing box is Box B (calls AND texts tick together); before, it was the call box alone.
+    const planted = await renderHtml(g14Cb, "ConsentBoxes", { door: "listing_inquiry", brandName: BRAND, value: { serviceDelivery: false, marketing: { email: false, sms: TWO_BOX, voice: true, direct_mail: false } }, onChange: () => {} })
+    const [callId, otherId] = TWO_BOX ? ["consent-box-b", "consent-box-a"] : ["consent-voice", "consent-sms"]
+    check("C55 NEGATIVE CONTROL (pre-checked telemarketing box) the same finder flags a call box rendered pre-checked", forced(planted.html).includes(callId) && !forced(planted.html).includes(otherId), forced(planted.html))
     const ev = cc.EMPTY_CONSENT_VALUE
     check("C55 POSITIVE every form's starting value is the ONE frozen all-false value, and the hook starts from it",
       !!ev && Object.isFrozen(ev) && Object.isFrozen(ev.marketing) && ev.serviceDelivery === false && Object.values(ev.marketing).every((v) => v === false) && /useState<ConsentComponentValue>\(EMPTY_CONSENT_VALUE\)/.test(code("app/components/forms/ConsentBoxes.tsx")))
@@ -776,7 +785,7 @@ async function main() {
     // DRIVEN through the real listing door: declining every marketing box still submits; a ticked text box is its own row
     const { mem, LA } = await listingDoor()
     const declined = await inquire(LA, "Dee", "+13055550123", {})
-    const ticked = await inquire(LA, "Tia", "(305) 555-0199", { sms: true })
+    const ticked = await inquire(LA, "Tia", "(305) 555-0199", TEXT_TICK)
     const dee = contactBy(mem, "Dee"), tia = contactBy(mem, "Tia")
     check("C55 POSITIVE (driven) the form goes through when the person declines every marketing box — the inquiry is captured and NO marketing consent is written",
       (declined.r as any)?.success === true && !!dee && consentRowsOf(mem, dee.id).length > 0 && !consentRowsOf(mem, dee.id).some(isMarketingRow), { r: declined.r, threw: declined.threw, rows: consentRowsOf(mem, dee?.id).map((e) => e.purposes) })
@@ -785,12 +794,22 @@ async function main() {
       (ticked.r as any)?.success === true && !!smsRow && String(smsRow.consent_text_version ?? "").startsWith(String(cc.CONSENT_COMPONENT_VERSION)) && !!(smsRow.captured_at ?? smsRow.created_at) && !!smsRow.consent_source
         && smsRow.evidence?.phone_covered === "3055550199" && JSON.stringify(smsRow.channels) === JSON.stringify(["sms"]) && /data rates/i.test(String(smsRow.consent_text)) && /STOP/.test(String(smsRow.consent_text)),
       { threw: ticked.threw, smsRow })
-    check("C55 NEGATIVE (driven) the call box left unticked wrote no call-marketing consent — one tick is one permission", !!tia && !consentRowsOf(mem, tia.id).some((e) => e.consented === true && e.evidence?.consent_box === "marketing_voice"))
+    if (!TWO_BOX) check("C55 NEGATIVE (driven) the call box left unticked wrote no call-marketing consent — one tick is one permission", !!tia && !consentRowsOf(mem, tia.id).some((e) => e.consented === true && e.evidence?.consent_box === "marketing_voice"))
+    else {
+      // Two boxes: Box B is ONE permission for calls AND texts. A submission ticking texts without calls is a state that box cannot
+      // produce (a forged body) — it writes NEITHER (consent is never inferred from half a box).
+      const half = await inquire(LA, "Hal", "+13055550188", { sms: true })
+      const hal = contactBy(mem, "Hal")
+      check("C55 NEGATIVE (driven) a half-ticked Box B (texts without calls — no page produces it) writes no call or text marketing consent; the inquiry itself still goes through",
+        (half.r as any)?.success === true && !!hal && !consentRowsOf(mem, hal.id).some((e) => e.consented === true && /^marketing_(sms|voice)$/.test(String(e.evidence?.consent_box))), consentRowsOf(mem, hal?.id).map((e) => [e.evidence?.consent_box, e.consented]))
+      check("C55 POSITIVE CONTROL (driven) the whole Box B writes the call row beside the text row — the finder above sees a call-marketing row when there is one",
+        !!tia && consentRowsOf(mem, tia.id).some((e) => e.consented === true && e.evidence?.consent_box === "marketing_voice"))
+    }
 
     // the wording: the text box carries every element the owner named; the call box's gap has its held replacement in the ONE store
     const w = cc.consentComponentWording({ door: "listing_inquiry", brandName: BRAND })
     check("C55 POSITIVE the text box names the sender, the purpose, automated technology, message and data rates, frequency and STOP",
-      w.marketing.sms.includes(BRAND) && /new listings/.test(w.marketing.sms) && /automated/.test(w.marketing.sms) && /data rates/.test(w.marketing.sms) && /frequency/.test(w.marketing.sms) && /STOP/.test(w.marketing.sms))
+      w.marketing.sms.includes(BRAND) && (TWO_BOX ? /real estate services/ : /new listings/).test(w.marketing.sms) && /automated/.test(w.marketing.sms) && /data rates/.test(w.marketing.sms) && /frequency/.test(w.marketing.sms) && /STOP/.test(w.marketing.sms))
     const callElements = (t: string) => /call/i.test(t) && /artificial or prerecorded voice/.test(t) && /frequency/i.test(t) && /rates/i.test(t) && /STOP/.test(t) && /withdraw/i.test(t)
     const pewc = store.find((e) => e.key === "tcpa_express_written_consent")
     check("C55 POSITIVE the call-marketing wording names automated or artificial voice, frequency, rates and STOP / withdrawal — in the live box or in the replacement the owner is asked to approve",
@@ -820,17 +839,22 @@ async function main() {
     const r = await renderHtml(g14Cb, "ConsentBoxes", { door: "listing_inquiry", brandName: BRAND, value: cc.EMPTY_CONSENT_VALUE, onChange: () => {} })
     const serviceBox = (h: string) => /<input[^>]*\bid="consent-service"/.test(h) || /aria-required="true"/.test(h)
     check("C15 POSITIVE (rendered) the service line is a NOTICE with no box: no required checkbox, the notice text shown with the held label",
-      !serviceBox(r.html) && /data-consent-service-notice="c15:2026-12-07"/.test(r.html) && r.html.includes(`${BRAND} will reply about your request`) && r.html.includes(String(cc.CONSENT_WORDING_HELD_LABEL)), r.err ?? r.html.slice(0, 600))
+      !serviceBox(r.html) && r.html.includes(`data-consent-service-notice="${cc.CONSENT_COMPONENT_VERSION}"`) && r.html.includes(`${BRAND} will reply about your request`) && r.html.includes(String(cc.CONSENT_WORDING_HELD_LABEL)), r.err ?? r.html.slice(0, 600))
     check("C15 POSITIVE CONTROL the same finder flags the c15:2026-11-01 required box", serviceBox(`<label for="consent-service"><input id="consent-service" type="checkbox" aria-required="true"/></label>`))
     const sub = cc.consentSubmissionFor(cc.EMPTY_CONSENT_VALUE, { door: "listing_inquiry", brandName: BRAND })
     check("C15 POSITIVE nothing ticked is a complete submission: the request is recorded, every marketing box is false",
       sub.version === cc.CONSENT_COMPONENT_VERSION && sub.service_delivery === true && Object.values(sub.marketing).every((v) => v === false))
 
-    const automated = (t: string) => ({ frequency: /frequency varies/i.test(t), rates: /data rates may apply/i.test(t), stop: /STOP/.test(t), notCondition: /not a condition of any purchase or service/i.test(t), sender: t.includes(BRAND) })
+    // "Not a condition": c15:2026-12-07 said "not a condition of any purchase or service"; the owner's c15:2026-12-09 Box B says
+    // "My consent is not required to purchase a property or receive services" (addendum §4) — the same rule in the owner's words.
+    const automated = (t: string) => ({ frequency: /frequency varies/i.test(t), rates: /data rates may apply/i.test(t), stop: /STOP/.test(t), notCondition: /not a condition of any purchase or service|consent is not required to (?:purchase|buy)/i.test(t), sender: t.includes(BRAND) })
     const allOf = (o: Record<string, boolean>) => Object.values(o).every(Boolean)
     check("C15 POSITIVE (rendered) the text box names the sender, frequency, message and data rates, STOP and 'not a condition'", allOf(automated(now.marketing.sms)) && r.html.includes(now.marketing.sms.replace(/&/g, "&amp;")), automated(now.marketing.sms))
+    // The artificial / AI voice: c15:2026-12-07 "an artificial or prerecorded voice, which can include an AI-generated voice" with a
+    // withdrawal sentence; c15:2026-12-09 Box B "artificial, prerecorded or AI-generated voices" with "Reply STOP to opt out".
+    const aiVoice = (t: string) => (/artificial or prerecorded voice/.test(t) && /AI-generated voice/.test(t) && /withdraw/.test(t)) || (/artificial, prerecorded or AI-generated voices/.test(t) && /STOP to opt out/.test(t))
     check("C15 POSITIVE (rendered) the call box names the sender, an artificial or AI voice, frequency, rates, how to stop and 'not a condition'",
-      allOf(automated(now.marketing.voice)) && /artificial or prerecorded voice/.test(now.marketing.voice) && /AI-generated voice/.test(now.marketing.voice) && /withdraw/.test(now.marketing.voice) && r.html.includes(now.marketing.voice.replace(/'/g, "&#x27;")), automated(now.marketing.voice))
+      allOf(automated(now.marketing.voice)) && aiVoice(now.marketing.voice) && r.html.includes(now.marketing.voice.replace(/'/g, "&#x27;")), automated(now.marketing.voice))
     check("C15 POSITIVE CONTROL the element finder flags the c15:2026-11-01 call box, which named no frequency and no way to stop", !allOf(automated(old.marketing.voice)), automated(old.marketing.voice))
 
     // DRIVEN through the listing door: the notice records the reply about the request — never automated texts or AI calls
@@ -981,9 +1005,9 @@ async function main() {
   section("FOLLOW-UP 3  four screens (disclosure ledger, dry-run cockpit, follow-up moments, listing lifecycle) — a text consent record shows text allowed, the flag alone shows not allowed, an unread record says \"consent not loaded\", another tenant's record is never read")
   {
     const { mem, LA } = await listingDoor()
-    await inquire(LA, "Tex", "+13055550211", { sms: true })
-    await inquire(LA, "Ola", "+13055550222", { sms: true })
-    await inquire(LA, "Ivy", "+13055550233", { sms: true })
+    await inquire(LA, "Tex", "+13055550211", TEXT_TICK)
+    await inquire(LA, "Ola", "+13055550222", TEXT_TICK)
+    await inquire(LA, "Ivy", "+13055550233", TEXT_TICK)
     const tex = contactBy(mem, "Tex"), ola = contactBy(mem, "Ola"), ivy = contactBy(mem, "Ivy")
     const fay = contactRow(id(), B1, { phone: "+13055550244", first_name: "Fay", state: "FL" })
     const stu = contactRow(id(), B1, { phone: "+13055550266", first_name: "Stu", state: "FL", sms_opt_out: true })
@@ -1247,7 +1271,7 @@ async function main() {
     const { mem, LA } = await listingDoor()
     G.__E1.cookie = choiceCookie(ackVersion, true, true, false)
     const accepted = await inquire(LA, "Cory", "+13055550133", {})
-    const acceptedTicked = await inquire(LA, "Tess", "+13055550144", { sms: true })
+    const acceptedTicked = await inquire(LA, "Tess", "+13055550144", TEXT_TICK)
     G.__E1.cookie = null
     const cory = contactBy(mem, "Cory"), tess = contactBy(mem, "Tess")
     freshen(cory); freshen(tess)
