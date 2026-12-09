@@ -378,8 +378,12 @@ export async function acceptCurrentTosAsCurrentUserAction(): Promise<{ ok: boole
   const sessionEmail = user.email.trim().toLowerCase()
   // The receipt names the tenant of the SESSION user; platform staff (no brokerage) have no valid ledger row — their acceptance
   // event is still written to the platform evidence row (below), with no tenant.
-  const { data: tosUser } = await supabase.from("users").select("brokerage_id").eq("id", user.id).maybeSingle()
-  const tenantId = typeof tosUser?.brokerage_id === "string" ? tosUser.brokerage_id : null
+  // Wave 159 round Y review (A8): this read used to drop `error`, so a refused seat read became "no tenant" and the acceptance ran
+  // without the tenant action ledger and wrote tenant_id null on legal evidence. A refused read, or no seat row at all, now refuses;
+  // a null tenant is recorded only when the read SUCCEEDED and the seat genuinely has no brokerage (platform staff).
+  const { data: tosUser, error: tosUserErr } = await supabase.from("users").select("brokerage_id").eq("id", user.id).maybeSingle()
+  if (tosUserErr || !tosUser) return { ok: false, error: "Your account could not be read just now — your acceptance was not recorded. Please try again." }
+  const tenantId = typeof tosUser.brokerage_id === "string" && tosUser.brokerage_id ? tosUser.brokerage_id : null
   const run = async (): Promise<{ ok: boolean; error?: string }> => {
     const svc = createServiceClient()
     // WAVE 156 (lane 156O): the current version and the sha256 of its served text, server-side; a refused settings read refuses.
@@ -423,7 +427,7 @@ export async function acceptCurrentTosAsCurrentUserAction(): Promise<{ ok: boole
   }
   if (!tenantId) return run()
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-  const lr = await ledgerSessionAction({ brokerageId: tosUser.brokerage_id as string, action: "platform.tos_acceptance.accept", actor: { type: "user", userId: user.id }, subject: { type: "user", id: user.id }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED" }, run)
+  const lr = await ledgerSessionAction({ brokerageId: tenantId, action: "platform.tos_acceptance.accept", actor: { type: "user", userId: user.id }, subject: { type: "user", id: user.id }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED" }, run)
   return "ok" in lr ? lr : { ok: false, error: lr.error ?? "This acceptance was not recorded — please try again" }
 }
 

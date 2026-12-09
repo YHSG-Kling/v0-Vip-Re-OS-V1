@@ -286,6 +286,74 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Twin avatar not ready", fallback }, { status: 409 })
   }
 
+  // ── CLAIM THE TICKET (wave 159 round Y review, A5) ──────────────────────────────────────────────────────────────────
+  // The single-use check at the top is only a READ: N parallel POSTs with one ticket all passed it and each minted a paid
+  // D-ID / Simli session, because the jti was spent only by the embed_sessions insert at the very end. The jti is now CLAIMED
+  // here, before ANY paid call, by inserting the session row that carries it (m1402's unique index on (embed_widget_id,
+  // metadata->>'ticket_jti') refuses the second insert with 23505 once applied). The index is a packet the owner applies; until
+  // then the claim is verified in code — after the insert the earliest row for this ticket must be ours, else ours is released
+  // and the request refuses. Every refusal here happens before a paid call. If the mint fails after the claim the row is closed
+  // and the ticket STAYS spent (the fail-safe direction: the visitor reloads the frame for a new ticket).
+  const jti = ticketEvidence.ticket_jti
+  if (!jti) {
+    return NextResponse.json({ error: "This chat could not confirm which website it is on. Reload the page and try again.", code: "no_ticket", fallback }, { status: 403 })
+  }
+  const ticketUsed = () => NextResponse.json(
+    { error: "This chat window has already started its live conversation. Reload the page to start a new one.", code: "ticket_used", fallback },
+    { status: 403 },
+  )
+  const claimMetadata = { page_url: body.pageUrl ?? null, ...ticketEvidence }
+  const { data: claimRow, error: claimErr } = await supabase
+    .from("embed_sessions")
+    .insert({
+      embed_widget_id: widget.id,
+      brokerage_id: widget.brokerage_id,
+      visitor_id: body.visitorId,
+      origin: judgedOrigin,
+      referrer: body.referrer ?? null,
+      metadata: { ...claimMetadata, mint: "claimed" },
+      user_agent: request.headers.get("user-agent") ?? null,
+    })
+    .select("id")
+    .single()
+  if (claimErr) {
+    if ((claimErr as { code?: string }).code === "23505") return ticketUsed()
+    console.error(`[embed-session] ticket claim refused: ${claimErr.message}`)
+    return unavailable()
+  }
+  const claimId: string | null = claimRow?.id ?? null
+  if (!claimId) return unavailable()
+  const releaseClaim = async () => {
+    const { error: relErr } = await supabase.from("embed_sessions").delete().eq("id", claimId).eq("brokerage_id", widget.brokerage_id).select("id")
+    if (relErr) console.error(`[embed-session] losing ticket claim ${claimId} was not released: ${relErr.message}`)
+  }
+  const { data: holders, error: holdersErr } = await supabase
+    .from("embed_sessions").select("id, started_at")
+    .eq("embed_widget_id", widget.id).eq("metadata->>ticket_jti", jti)
+  if (holdersErr) { await releaseClaim(); return unavailable() }
+  // The earliest claim wins; a tie on the clock goes to the smaller id, so every racer reading the same rows picks the same winner.
+  const winner = [...((holders ?? []) as Array<{ id: string; started_at?: string | null }>)]
+    .sort((x, y) => String(x.started_at ?? "").localeCompare(String(y.started_at ?? "")) || String(x.id).localeCompare(String(y.id)))[0]
+  if (winner?.id !== claimId) { await releaseClaim(); return ticketUsed() }
+  /** The mint did not complete: the row is closed and says so; the ticket stays spent. */
+  const failClaim = async (reason: string) => {
+    const { error: closeErr } = await supabase.from("embed_sessions")
+      .update({ ended_at: new Date().toISOString(), metadata: { ...claimMetadata, mint: "failed", mint_failure: reason.slice(0, 200) } })
+      .eq("id", claimId).eq("brokerage_id", widget.brokerage_id).select("id")
+    if (closeErr) console.error(`[embed-session] failed mint ${claimId} was not closed: ${closeErr.message}`)
+  }
+  /** The mint completed: the claimed row learns which provider session it is. A refused write is logged (the ticket is spent either way). */
+  const bindClaim = async (didSessionRef: string, extra: Record<string, unknown> = {}): Promise<boolean> => {
+    const { data: bound, error: bindErr } = await supabase.from("embed_sessions")
+      .update({ did_session_ref: didSessionRef, metadata: { ...claimMetadata, mint: "minted", ...extra } })
+      .eq("id", claimId).eq("brokerage_id", widget.brokerage_id).select("id")
+    if (bindErr || !Array.isArray(bound) || bound.length !== 1) {
+      console.error(`[embed-session] claimed session row ${claimId} was not bound to its provider session: ${bindErr?.message ?? "no row matched"}`)
+      return false
+    }
+    return true
+  }
+
   // ── Ensure D-ID Agent + issue client key ────────────────────────────────
   // WALL-CLOCK + OUTCOME (wave 60 §3.2) — same instrumentation as the portal
   // session route, so both live-agent doors feed the same measurement.
@@ -301,27 +369,12 @@ export async function POST(request: NextRequest) {
       if (simliResult.reason !== "not_in_provider_order") console.warn("[embed/session] Simli fail-over also refused:", simliResult.error)
       return null
     }
-    // SAME embed_sessions ROW the D-ID success path below creates — an anonymous visitor's `[[CTX:embedSessionId=...]]`
-    // context handle (app/api/live-agent/simli-turn reads it the same way custom-llm reads the D-ID widget's marker) and the
-    // lead-capture link target. REQUIRED on this leg (wave 159): with no contact yet, the turn relay has no other context
-    // handle, so a face handed out without this row could never answer — the session row is closed (0 seconds) and the
+    // SAME embed_sessions ROW the D-ID success path below binds — the one CLAIMED above (an anonymous visitor's
+    // `[[CTX:embedSessionId=...]]` context handle app/api/live-agent/simli-turn reads, and the lead-capture link target). REQUIRED
+    // on this leg (wave 159): a face handed out without a bound row could never answer — the row is closed (0 seconds) and the
     // visitor gets the text chat instead.
-    const { data: simliSessionRow, error: simliSessionErr } = await supabase
-      .from("embed_sessions")
-      .insert({
-        embed_widget_id: widget.id,
-        brokerage_id: widget.brokerage_id,
-        visitor_id: body.visitorId,
-        origin: judgedOrigin,
-        referrer: body.referrer ?? null,
-        metadata: { page_url: body.pageUrl ?? null, face_render_provider: "simli", ...ticketEvidence },
-        user_agent: request.headers.get("user-agent") ?? null,
-        did_session_ref: simliResult.faceId,
-      })
-      .select("id")
-      .single()
-    if (simliSessionErr || !simliSessionRow?.id) {
-      console.error(`[embed-session] live-agent session row NOT created: ${simliSessionErr?.message ?? "no row returned"} — Simli face withheld`)
+    if (!(await bindClaim(simliResult.faceId, { face_render_provider: "simli" }))) {
+      await failClaim("simli session row not bound")
       await endLiveAgentSession(simliResult.liveSessionId, 0, supabase).catch(() => null)
       return null
     }
@@ -329,7 +382,7 @@ export async function POST(request: NextRequest) {
       provider: "simli" as const,
       sessionToken: simliResult.sessionToken,
       faceId: simliResult.faceId,
-      sessionId: simliSessionRow.id,
+      sessionId: claimId,
       liveSessionId: simliResult.liveSessionId,
       fallback,
     })
@@ -360,6 +413,7 @@ export async function POST(request: NextRequest) {
     const providerOrder = await resolveFaceRenderProvider({ brokerageId: widget.brokerage_id })
     const simli = await trySimli(providerOrder, "agent")
     if (simli) return simli
+    await failClaim("agent init failed")
     return NextResponse.json({ error: ensured.error, fallback }, { status: 502 })
   }
   if (ensured.realismWarnings?.length) {
@@ -370,6 +424,7 @@ export async function POST(request: NextRequest) {
   // the visitor's site origin so the SDK can connect.
   const appUrl = process.env.NEXT_PUBLIC_APP_URL
   if (!appUrl) {
+    await failClaim("app url not configured")
     return NextResponse.json({ error: "App URL not configured", fallback }, { status: 503 })
   }
   // Allowed origins on the D-ID side: our app (where the iframe is hosted)
@@ -387,29 +442,14 @@ export async function POST(request: NextRequest) {
     })
     const simli = await trySimli(await resolveFaceRenderProvider({ brokerageId: widget.brokerage_id }), "client_key")
     if (simli) return simli
+    await failClaim("client key failed")
     return NextResponse.json({ error: keyResult.error, fallback }, { status: 502 })
   }
 
-  // ── Create / refresh the visitor session row ────────────────────────────
-  // Upsert by (embed_widget_id, visitor_id) — same visitor returning to the
-  // bubble shouldn't create a new session row each time.
-  const { data: session, error: sessionInsErr } = await supabase
-    .from("embed_sessions")
-    .insert({
-      embed_widget_id: widget.id,
-      brokerage_id: widget.brokerage_id,
-      visitor_id: body.visitorId,
-      origin: judgedOrigin,
-      referrer: body.referrer ?? null,
-      // embed_sessions has no page_url column — keep the full URL in metadata. The spent ticket id and the proof that
-      // admitted the parent ride beside it (Y7A: the replay check above reads ticket_jti).
-      metadata: { page_url: body.pageUrl ?? null, ...ticketEvidence },
-      user_agent: request.headers.get("user-agent") ?? null,
-      did_session_ref: ensured.didAgentId,
-    })
-    .select("id")
-    .single()
-  if (sessionInsErr) console.error(`[embed-session] widget session row NOT created: ${sessionInsErr.message}`)
+  // ── Bind the claimed session row to the minted provider session ─────────
+  // The row was inserted when the ticket was claimed above; there is no second insert (a second row carrying the jti would be
+  // refused by the unique index).
+  await bindClaim(ensured.didAgentId)
 
   // ── Log usage ───────────────────────────────────────────────────────────
   logMediaUsage({
@@ -417,7 +457,7 @@ export async function POST(request: NextRequest) {
     metric: "live_avatar_sessions",
     quantity: 1,
     agentId: twin.agent_id,
-    sessionRef: session?.id ?? ensured.didAgentId,
+    sessionRef: claimId,
     feature: "embed_widget",
     metadata: { public_id: body.publicId, visitor_id: body.visitorId, init_success: true, init_latency_ms: Date.now() - initStartedAt },
   }).catch(() => {})
@@ -442,7 +482,7 @@ export async function POST(request: NextRequest) {
     // only, and streamOptions are v2/v3 only — sending the client a capability
     // it cannot use is how a dead button gets shipped.
     presenterType: ensured.presenterType,
-    sessionId: session?.id ?? null,
+    sessionId: claimId,
     liveSessionId: liveSession.ok ? liveSession.id : null,
     // Text-failover handle — present on SUCCESS too, so a later mid-session
     // drop (onConnectionStateChange Fail/Closed, onError) can still fall back

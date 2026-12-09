@@ -704,8 +704,18 @@ export async function disableSsoAction(): Promise<ConnectionResult> {
  * EXACT domain (a sibling subdomain nobody approved is "no"; a demo workspace is "no"): no domain lists, no brokerage
  * identity, no status detail — nothing that enumerates tenants. It never asks DNS. Every failure path is a quiet `false`.
  */
-export async function checkSsoDomainAction(email: string): Promise<{ ssoAvailable: boolean }> {
+export async function checkSsoDomainAction(email: string): Promise<{ ssoAvailable: boolean; throttled?: boolean }> {
   try {
+    // Wave 159 round Y review (A9): unauthenticated and unthrottled, this answered "is this domain an SSO customer" to any
+    // caller, as fast as they could ask (a tenant-enumeration oracle). Now bounded per caller by the platform's one public-door
+    // limiter; a throttled or unlimitable caller gets the quiet "no" plus `throttled`, and the login page falls back to password.
+    try {
+      const { checkPublicRateLimit, publicCallerIp } = await import("@/lib/security/public-rate-limit")
+      const verdict = checkPublicRateLimit("sso-domain-check", await publicCallerIp(), { limit: 20, windowMs: 60_000 })
+      if (!verdict.allowed) return { ssoAvailable: false, throttled: true }
+    } catch {
+      return { ssoAvailable: false, throttled: true }
+    }
     if (!emailDomainOf(email)) return { ssoAvailable: false }
     const svc = createServiceClient()
     return { ssoAvailable: await ssoLoginAvailable(svc, email, Date.now()) }
