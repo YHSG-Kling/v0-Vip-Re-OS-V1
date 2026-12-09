@@ -571,6 +571,8 @@ and none of them is MET.
 - **Before:** `test:release-blockers` prints O3 and O4 RELEASE-BLOCKING, with their open parts named.
 - **Do:** WAVE156-OWNER-ACTION-SHEET step 8, unchanged; render hosting per `WAVE156-RENDER-AND-QUEUE.md`. Keep the preview behind
   Deployment Protection.
+  Also (OI-RA-1): in Supabase → Authentication, switch off every sign-in provider the product does not use (legacy SSO
+  included) and limit the redirect allow-list to `/auth/callback` on the production domain(s).
 - **After:** Positive: ledger rows M1 and M2 written OBSERVED with a date, and O3 / O4 print discharged. Negative: an
   unauthenticated request to the protected preview is refused, and tenant B's session sees none of tenant A's data on it.
 - **Rollback:** a preview is never public. Revert a setting in Vercel.
@@ -648,9 +650,9 @@ decision or action; the step says how, with its read-back. Engineering rows (EN-
 | 7 — hardening with no packet yet | OI-07, OI-08, OI-SEC-15, OI-SEC-18, OI-SEC-21, OI-SEC-23, OI-SEC-24, OI-A2-4, OI-F6-1, OI-Y12-1, OI-Y11-2 |
 | 8 | OI-13, OI-29 |
 | 9 — counsel | OI-19, OI-28, OI-30, OI-L-2, OI-E1-2, OI-X3-2 |
-| 10 — providers, contracts, caps | OI-11, OI-18, OI-20, OI-D-1, OI-F3-1, OI-F4-1, OI-F5-1, OI-T-1, OI-X3-1, OI-N-1 |
-| 11 — decisions the code holds today | OI-12, OI-14, OI-15, OI-16, OI-17, OI-21, OI-22, OI-A0-1, OI-A1-2, OI-A2-1, OI-A2-3, OI-A3-1, OI-A3-2, OI-B-1, OI-C-1, OI-E1-1, OI-E1-3, OI-F1-1, OI-F1-2, OI-F2-1, OI-F2-2, OI-F2-3, OI-F3-2, OI-F4-2, OI-F4-3, OI-F5-2, OI-F5-4, OI-G-1, OI-I-1, OI-I-3, OI-K3-1, OI-R3-1, OI-Q-1, OI-Q-2, OI-Q-3, OI-Q-4, OI-VOICE-1, OI-X2-3, OI-X2-4, OI-Y3-1, OI-Y3-2, OI-Y4-1, OI-Y5-1, OI-Y7-1, OI-Y8-1, OI-Y11-1 |
-| 12 — environment, sender, build, render | OI-31, OI-A2-5, OI-E2-1, OI-I-2, OI-Y7-2 |
+| 10 — providers, contracts, caps | OI-11, OI-18, OI-20, OI-D-1, OI-F3-1, OI-F4-1, OI-F5-1, OI-T-1, OI-X3-1, OI-N-1, OI-RB-1 |
+| 11 — decisions the code holds today | OI-12, OI-14, OI-15, OI-16, OI-17, OI-21, OI-22, OI-A0-1, OI-A1-2, OI-A2-1, OI-A2-3, OI-A3-1, OI-A3-2, OI-B-1, OI-C-1, OI-E1-1, OI-E1-3, OI-F1-1, OI-F1-2, OI-F2-1, OI-F2-2, OI-F2-3, OI-F3-2, OI-F4-2, OI-F4-3, OI-F5-2, OI-F5-4, OI-G-1, OI-I-1, OI-I-3, OI-K3-1, OI-R3-1, OI-Q-1, OI-Q-2, OI-Q-3, OI-Q-4, OI-VOICE-1, OI-X2-3, OI-X2-4, OI-Y3-1, OI-Y3-2, OI-Y4-1, OI-Y5-1, OI-Y7-1, OI-Y8-1, OI-Y11-1, OI-RC-1, OI-RD-1 |
+| 12 — environment, sender, build, render | OI-31, OI-A2-5, OI-E2-1, OI-I-2, OI-Y7-2, OI-RA-1 |
 | 13 | OI-32 |
 | 14 | OI-10, OI-27, OI-33 |
 | 15 | OI-34 |
