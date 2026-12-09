@@ -615,10 +615,24 @@ export async function attestZeroFeeCloseAction(input: { transactionId: string; e
  * REVIEW with every finding in plain English and each payable's state. Read-only (it records nothing). Reach: the deal's own
  * agent, or a seat whose books reach covers the deal's agent (the finance admin; the compliance officer reads). No amount is
  * returned — the agent sees their own figures on the earnings ledger, never here.
+ * With NO deal named it is the payout review QUEUE (the payouts page's panel): the tenant's open exceptions, each with its
+ * findings, deadline, task and — where the only problem is a zero commission — the deal's approved documents for the
+ * attestation form. The queue is brokerage-wide money, so it is the finance tier's alone (isBrokerageFinanceAdmin, from the
+ * session), checked before the service client is built.
  */
-export async function getCommissionExceptionAction(transactionId: string) {
+export async function getCommissionExceptionAction(transactionId?: string) {
   try {
     const ctx = await getFinancialActorContext()
+    if (transactionId === undefined || transactionId === null || transactionId === "") {
+      if (!isBrokerageFinanceAdmin({ user_type: ctx.userType, is_tenant_principal: ctx.isTenantPrincipal })) {
+        return { success: false as const, error: "Only the brokerage's finance admin sees the payout review queue." }
+      }
+      const { createServiceClient } = await import("@/lib/supabase/service")
+      const { listOpenCommissionExceptions } = await import("@/lib/finance/commission-leak-reaper")
+      const q = await listOpenCommissionExceptions(createServiceClient(), ctx.brokerageId)
+      if (!q.ok) return { success: false as const, error: q.error }
+      return { success: true as const, exceptions: q.exceptions }
+    }
     if (!UUID_SHAPE.test(String(transactionId ?? ""))) return { success: false as const, error: "Choose a deal." }
     const { createServiceClient } = await import("@/lib/supabase/service")
     const svc = createServiceClient()

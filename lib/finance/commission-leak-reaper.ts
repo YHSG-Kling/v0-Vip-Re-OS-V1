@@ -486,6 +486,56 @@ export async function commissionExceptionHold(svc: Svc, brokerageId: string, tra
   }
 }
 
+/** The findings a zero-commission attestation is OFFERED for: the deal's only problem is that its commission is zero or absent
+ *  (the overdue-receipt note follows from a zero and rides along). Anything else — a conflict, a duplicate, a changed obligation,
+ *  an unreadable record — is finance's to fix on the facts, not to attest away. */
+const ATTESTATION_OFFERED_FOR: ReadonlySet<string> = new Set(["commission_missing", "commission_zero_unexplained", "receipt_overdue"])
+
+interface OpenCommissionException {
+  transactionId: string
+  /** The deal's address, or "A closed deal" — never an id. */
+  where: string
+  label: string
+  findings: string[]
+  payoutsFrozen: boolean
+  /** The resolution task's due date (YYYY-MM-DD) and id — the person's work item. */
+  deadline: string | null
+  taskId: string
+  attestable: boolean
+  /** The deal's APPROVED documents — the only evidence the attestation form offers (empty unless attestable). */
+  documents: Array<{ id: string; label: string }>
+}
+
+/** READ-ONLY: the tenant's open CLOSED — PAYOUT REVIEW exceptions, from their open resolution tasks, each re-judged now (a task
+ *  whose deal no longer judges as an exception is left for the reaper to resolve and is not listed). Never an amount. */
+export async function listOpenCommissionExceptions(svc: Svc, brokerageId: string, now: Date = new Date()): Promise<{ ok: true; exceptions: OpenCommissionException[] } | { ok: false; error: string }> {
+  const { data: taskRows, error: taskErr } = await svc.from("transaction_tasks").select("id, transaction_id, due_date, created_at")
+    .eq("brokerage_id", brokerageId).eq("category", COMMISSION_EXCEPTION_TASK_CATEGORY).in("status", ["pending", "in_progress"])
+    .order("created_at", { ascending: true }).limit(100)
+  if (taskErr) return { ok: false, error: "The payout review queue could not be read." }
+  const byDeal = new Map<string, { id: string; due_date: string | null }>()
+  for (const t of (taskRows ?? []) as Array<{ id: string; transaction_id: string | null; due_date: string | null }>) {
+    if (t.transaction_id && !byDeal.has(t.transaction_id)) byDeal.set(t.transaction_id, { id: t.id, due_date: t.due_date })
+  }
+  const exceptions: OpenCommissionException[] = []
+  for (const [transactionId, task] of [...byDeal.entries()].slice(0, 50)) {
+    const { deal, verdict } = await readDealCommission(svc, brokerageId, transactionId, now)
+    if (verdict.verdict !== "exception") continue
+    const kinds = verdict.findings.map((x) => x.kind)
+    const attestable = kinds.some((k) => k === "commission_missing" || k === "commission_zero_unexplained") && kinds.every((k) => ATTESTATION_OFFERED_FOR.has(k))
+    let documents: Array<{ id: string; label: string }> = []
+    if (attestable) {
+      const { data: docs, error: docErr } = await svc.from("transaction_documents").select("id, doc_label, doc_type")
+        .eq("brokerage_id", brokerageId).eq("transaction_id", transactionId).eq("status", "approved").limit(25)
+      // A refused read offers NO evidence (the form then has nothing to submit) — never a guessed list.
+      if (!docErr) documents = ((docs ?? []) as Array<{ id: string; doc_label: string | null; doc_type: string | null }>).map((d) => ({ id: d.id, label: d.doc_label || (d.doc_type ? d.doc_type.replace(/_/g, " ") : "Approved document") }))
+    }
+    exceptions.push({ transactionId, where: deal?.property_address || "A closed deal", label: verdict.label, findings: verdict.findings.map((x) => x.sentence),
+      payoutsFrozen: verdict.freeze, deadline: task.due_date, taskId: task.id, attestable, documents })
+  }
+  return { ok: true, exceptions }
+}
+
 // ─── THE ZERO-COMMISSION ATTESTATION (N09) ─────────────────────────────────────────────────────────────────────────────────
 
 interface AttestZeroFeeInput {

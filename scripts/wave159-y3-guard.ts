@@ -104,7 +104,11 @@ registerHooks({
     if (spec === "./closing-compliance" && String(ctx?.parentURL ?? "").includes("stage-progression")) {
       return { url: dataUrl("export async function closingReviewGate(){ return { blockers: [] } }"), shortCircuit: true }
     }
-    const aliased = spec.startsWith("@/") ? aliasPath(spec.slice(2)) : null
+    // tsconfig paths: "@/components/*" → ./app/components/* (before the general "@/*" → ./*).
+    const aliased = spec.startsWith("@/components/") ? (aliasPath(`app/${spec.slice(2)}`) ?? aliasPath(spec.slice(2)))
+      : spec.startsWith("@/") ? aliasPath(spec.slice(2)) : null
+    // A .tsx target goes on through the chain so the TypeScript loader resolves (and later compiles) it.
+    if (aliased && aliased.endsWith(".tsx")) return next(pathToFileURL(aliased).href, ctx)
     return aliased ? { url: pathToFileURL(aliased).href, shortCircuit: true } : next(spec, ctx)
   },
 })
@@ -429,6 +433,47 @@ async function main() {
   }
   check("N09 SETUP D_ZERO (closed, no commission) and D_SELF (a broker's own deal, no commission) are exceptions (commission_missing)",
     ledger(RAISE, D_ZERO).length === 1 && ledger(RAISE, D_SELF).length === 1, { zero: ledger(RAISE, D_ZERO).length, self: ledger(RAISE, D_SELF).length })
+  // THE PERSON'S DOOR (integrator follow-up): the payouts page — the finance admins' survivor surface — carries ONE panel that lists
+  // the open exceptions through getCommissionExceptionAction and offers the attestation through attestZeroFeeCloseAction.
+  {
+    as(U_FIN)
+    const q = typeof actions.getCommissionExceptionAction === "function" ? await drive(() => actions.getCommissionExceptionAction()) : { r: undefined, threw: "ABSENT AT BASE" }
+    const items: any[] = Array.isArray(q.r?.exceptions) ? q.r.exceptions : []
+    const zero = items.find((x) => x.transactionId === D_ZERO), conf = items.find((x) => x.transactionId === D_CDA_CONF)
+    const zTask = tasks(D_ZERO).find((t) => t.status === "pending")
+    check("N09 POSITIVE the payout review QUEUE (getCommissionExceptionAction, no deal named) lists the finance admin's open exceptions in words: D_ZERO offers the attestation with ONLY the deal's approved document, its deadline and task; no amount anywhere",
+      q.r?.success === true && !!zero && zero.attestable === true && zero.documents.length === 1 && zero.documents[0].id === DOC_Z_OK && zero.label === LABEL
+        && zero.findings.length > 0 && !!zTask && zero.taskId === zTask.id && zero.deadline === zTask.due_date && !mentionsFigure(JSON.stringify(items), /\$\s?\d/),
+      q.r ?? q.threw)
+    check("N09 NEGATIVE a deal whose problem is NOT a zero (the CDA / ledger conflict) is listed but offers NO attestation and no documents — a conflict is fixed on the facts, not attested away",
+      !!conf && conf.attestable === false && conf.documents.length === 0 && conf.payoutsFrozen === true, conf ?? items.map((x) => x.where))
+    as(U_AG)
+    const qa = typeof actions.getCommissionExceptionAction === "function" ? await drive(() => actions.getCommissionExceptionAction()) : { r: undefined, threw: "ABSENT AT BASE" }
+    as(U_COMP)
+    const qc = typeof actions.getCommissionExceptionAction === "function" ? await drive(() => actions.getCommissionExceptionAction()) : { r: undefined, threw: "ABSENT AT BASE" }
+    check("N09 NEGATIVE the queue is the finance tier's alone: an agent seat and the compliance officer are refused by the server (no list returned)",
+      qa.r?.success === false && !("exceptions" in (qa.r ?? {})) && qc.r?.success === false && /finance admin/.test(String(qa.r?.error)), { agent: qa.r ?? qa.threw, compliance: qc.r ?? qc.threw })
+
+    const PANEL = "app/dashboard/financials/payouts/commission-exception-queue.tsx", PAGE = "app/dashboard/financials/payouts/page.tsx"
+    let asAgent: string | null = null, asFinance: string | null = null, renderErr: string | null = null
+    try {
+      const panel = await load(PANEL)
+      const { createElement } = await import("react")
+      const { renderToStaticMarkup } = await import("react-dom/server")
+      asAgent = renderToStaticMarkup(createElement(panel.CommissionExceptionQueue, { financeAdmin: false }))
+      asFinance = renderToStaticMarkup(createElement(panel.CommissionExceptionQueue, { financeAdmin: true }))
+    } catch (e) { renderErr = (e as Error)?.message ?? String(e) }
+    check("N09 NEGATIVE the panel RENDERS NOTHING for a seat outside the finance tier (an agent): empty markup", asAgent === "", renderErr ?? asAgent)
+    check("N09 POSITIVE CONTROL the same panel renders its card for the finance tier", typeof asFinance === "string" && /Closed deals in payout review/.test(asFinance), renderErr ?? asFinance)
+    const page = stripComments(raw(PAGE)), panelSrc = stripComments(raw(PANEL))
+    const mounted = /import \{ CommissionExceptionQueue \} from '\.\/commission-exception-queue'/.test(page) && /<CommissionExceptionQueue financeAdmin=\{isBrokerageFinanceAdmin\(/.test(page)
+    const gatedFirst = page.indexOf("redirect('/dashboard/financials/agent')") > -1 && page.indexOf("redirect('/dashboard/financials/agent')") < page.indexOf("<CommissionExceptionQueue")
+    const CALLS = /\bgetCommissionExceptionAction\(\)[\s\S]*\battestZeroFeeCloseAction\(\{/
+    check("N09 POSITIVE the payouts page mounts the panel with the SESSION's finance tier (after its finance-roster redirect), and the panel reaches BOTH actions in live code (stripped source)",
+      mounted && gatedFirst && CALLS.test(panelSrc), { mounted, gatedFirst, calls: CALLS.test(panelSrc) })
+    check("N09 POSITIVE CONTROL that scan does not see the two calls when they are named only in a comment",
+      !CALLS.test(stripComments("// getCommissionExceptionAction() then attestZeroFeeCloseAction({ … })\nexport const x = 1")))
+  }
   const okDoc = [{ kind: "transaction_document", id: DOC_Z_OK }]
   const byAgent = await attest(U_AG, D_ZERO, okDoc)
   check("N09 NEGATIVE the deal's own AGENT cannot approve its zero commission (refused: only the brokerage's finance admin)",
@@ -528,8 +573,9 @@ BLIND SPOTS
     exception until another finance seat exists (owner question, report §7).
   · rate_presumed freezes a deal priced on the brokerage default rate with no rate on the deal, no executed agreement and no
     signed CDA — whether that should freeze or only alert is an owner question (report §7).
-  · The two finance doors (attestZeroFeeCloseAction, getCommissionExceptionAction) are driven here as server functions; no page
-    calls them yet (CROSS-LANE, report §7) — nothing here renders them.`)
+  · The payouts page's panel is rendered server-side in its first state (react-dom/server: the card, or nothing outside the
+    finance tier); its list and its attestation are driven through the two actions, not by clicking in a browser. The page
+    itself is proven by stripped source (the mount, the session tier, the redirect before it), not rendered.`)
   if (failed > 0) process.exitCode = 1
 }
 
