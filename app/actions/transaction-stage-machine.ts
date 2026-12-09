@@ -108,7 +108,13 @@ export async function advanceTransactionStage(params: {
     {
       const { decideDealDesk } = await import("@/lib/transactions/role-guard")
       const desk = await decideDealDesk({ userId: overrideCtx.userId, role: overrideCtx.userType ?? "", brokerageId, transactionId: String(params.transactionId ?? "") })
-      if (!desk.allowed) return { success: false, error: desk.reason }
+      // WAVE 159 ROUND Y (lane Y6, G159-N13): the desk now places a compliance officer by their CURRENT compliance grant (office
+      // jurisdiction). A compliance seat refused ONLY for being outside that grant is not turned away here: the ONE compliance write
+      // below (withComplianceWrite, act move_controlled_stage) asks the same placement, refuses it as outside_scope, and leaves the
+      // audit row a refused compliance correction must leave (wave 159 resume OC-4). Every other refusal still stops here.
+      const { toCanonicalRole: canonical } = await import("@/lib/security/types")
+      const complianceOutOfGrant = !desk.allowed && desk.code === "outside_office" && canonical(String(overrideCtx.userType ?? "")) === "compliance_officer"
+      if (!desk.allowed && !complianceOutOfGrant) return { success: false, error: desk.reason }
     }
 
     const svc = createServiceClient()

@@ -72,6 +72,16 @@ async function entityAccess(svc: Svc, auth: { userId: string; brokerageId: strin
       const reach = await assertOverseesAgentWork(svc, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }, { agentId: l.agent_id ?? null }, "listing")
       if (!reach.ok && reach.unreadable) return { ok: false as const }
       inReach = reach.ok
+      // WAVE 159 ROUND Y (lane Y6, G159-N13 — addendum §2D "refuse cross-location access"): the compliance officer's reach above
+      // is the tenant-wide REVIEWER basis. Working a listing here is judged by their CURRENT compliance grant, through the ONE
+      // placement rule of a compliance write (complianceGrantReach — the listing placed by its agent's office; a listing with no
+      // agent is a tenant-level record). The transaction branch asks the same rule through loadDealWorkAccess. Fail closed.
+      if (reach.ok && reach.complianceReview) {
+        const { complianceGrantReach } = await import("@/lib/auth/agent-work-oversight")
+        const placed = await complianceGrantReach(svc, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }, l.agent_id ? { kind: "agent_work", owner: { agentId: l.agent_id } } : { kind: "tenant" })
+        if (!placed.ok && placed.code === "unreadable") return { ok: false as const }
+        inReach = placed.ok
+      }
     }
   }
   const access = resolveDealWork({

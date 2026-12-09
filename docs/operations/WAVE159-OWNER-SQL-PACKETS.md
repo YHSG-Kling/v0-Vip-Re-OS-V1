@@ -2125,3 +2125,54 @@ SELECT qual, with_check FROM pg_policies WHERE schemaname = 'public' AND tablena
 **Rollback** (file lines 88–93, exact inverse): restore the LR93 text of `user_invitations_tenant_write`.
 
 **Code waiting on this packet:** none (no schema added).
+
+## Packet — m1400: a compliance correction is appended in jurisdiction and never rewrites a signed original (lane Y6, gate G159-N13)
+
+File: `supabase/migrations/m1400-a-compliance-correction-is-appended-in-jurisdiction-and-never-rewrites-a-signed-original.sql` (wave 159 round Y, lane Y6; owner addendum 2026-12-09 §2D).
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it.
+
+**Apply order:** after m1349 and m1375. It creates no table and no column.
+
+**Why** (file lines 3–27). The code already holds the rule: the deal desk and the deal-work rule admit a compliance officer only on a deal inside the officer's current compliance grant; the deal record door saves the officer's change through the one compliance write (reason, version, audit row) and, once the deal is closed, appends a `transaction_corrected` line to the deal's history; the document door never deletes a signed original or a closed deal's document. A signed-in browser's client does not pass through those doors, so this packet is the database's half.
+
+**BEFORE readback** (file lines 29–37; STOP if a precondition in STEP 0, lines 39–54, refuses): the policies, row security and triggers of `transactions`, `transaction_timeline` and `transaction_documents`; the type of `transaction_documents.signature_status`; the count of `transaction_corrected` lines (0 before the code ships).
+
+**The change** (one transaction, file lines 56–191):
+1. `deal_correction_is_append_only` on `transaction_timeline`: a `transaction_corrected` line refuses UPDATE, and DELETE while its deal exists.
+2. `signed_original_is_kept` on `transaction_documents`: a signed original is never deleted and its file is never swapped; no document of a closed or ended deal is deleted (all while the deal exists — a deal's own purge still cascades).
+3. `compliance_officer_changes_deals_in_jurisdiction` — a RESTRICTIVE UPDATE policy on `transactions`: a `compliance_officer` seat changes a deal only inside its recorded jurisdiction (the `placeInGrant` rule: fewer than two active offices, a tenant grant, its own deal, an office or team its grant or its own office names). It narrows only that seat; it widens nothing.
+
+**AFTER readback** (file lines 193–204, each probe inside `BEGIN … ROLLBACK` on a test tenant):
+- **Positive:** an officer granted office A updates a deal of office A: 1 row. The tenant owner (leadership grant) updates a deal of office B: 1 row (unchanged). The service role deletes an unsigned draft of an open deal: 1 row.
+- **Negative:** the same officer updates a deal of office B: 0 rows. The service role changes a `transaction_corrected` line, deletes a signed document of a live deal, or swaps its `storage_url`: each an error naming the rule.
+
+**Rollback** (file lines 206–216, exact inverse — the packet only adds objects): drop the policy, the two triggers and their four functions.
+
+**Not changed here (owner decisions):** what a compliance officer READS (the reviewer's tenant-wide read, R2A-06 / OI-F2-3) and who approves or signs a CDA (OI-Q-1).
+
+**Code waiting on this packet:** none (no schema added; no code names an object this packet creates).
+
+## Packet — m1401: a platform write to a tenant's seller decisions needs an independently approved grant (lane Y6, gate G159-N25)
+
+File: `supabase/migrations/m1401-a-platform-write-to-a-tenants-seller-decisions-needs-an-independently-approved-grant.sql` (wave 159 round Y, lane Y6; owner addendum 2026-12-09 DG-09).
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it.
+
+**Apply order:** any time after m1400. It creates no table and no column.
+
+**Why** (file lines 3–27). The code already holds the rule: `decideSupportGrant` (`lib/platform/impersonation.ts`) decides the grant — an active full support session in this tenant with a reason and a bounded duration, and either another staff member's standing approval or a bounded break-glass no independent reviewer rejected; the grant doors refuse self-approval; the seller-decision doors write a platform staff member's entry only under that grant, carrying `acted_as` (before and after), tell the audience, and record every refused attempt. This packet is the database's half.
+
+**BEFORE readback** (file lines 29–37; STOP if a precondition in STEP 0, lines 39–51, refuses): the policies and row security of `activities` and `superadmin_audit_log`, the triggers on `superadmin_audit_log`, the count of `support_grant.%` rows (none before the code ships), and the count of seller-decision rows already written by a platform seat outside its own tenant.
+
+**The change** (one transaction, file lines 53–114):
+1. `support_grant_rows_are_honest_history` / `support_grant_rows_are_append_only` on `superadmin_audit_log`: a support-grant row is never changed or deleted; an approval or a review names an existing session and a named platform staff member who is NOT the session's actor; a break-glass is declared only by the session's actor.
+2. Three RESTRICTIVE policies on `activities` for `authenticated`: a `seller.%` row is inserted only into the writer's own tenant, and never updated or deleted. They narrow; they widen nothing.
+
+**AFTER readback** (file lines 116–130, each probe inside `BEGIN … ROLLBACK`):
+- **Positive:** another platform staff member's approval row for a test session: 1 row. The listing's own agent inserts a seller-decision row in their tenant: 1 row (unchanged).
+- **Negative:** the session's own actor approves it: error. An approval with no actor: error. An UPDATE of a support-grant row: error. A platform staff member's browser inserts a seller-decision row into a tenant that is not its own: refused by row security. The agent deletes a seller-decision row: 0 rows.
+
+**Rollback** (file lines 132–140, exact inverse — the packet only adds objects): drop the three policies, the two triggers and their function.
+
+**Code waiting on this packet:** none (no schema added; no code names an object this packet creates).

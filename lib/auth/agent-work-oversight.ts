@@ -896,7 +896,7 @@ export async function assertMoneyPolicyReach(
 
 export type ComplianceWriteAct =
   | "correct_document" | "amend_compliance_document" | "approve_campaign" | "send_campaign"
-  | "correct_contact_record" | "move_controlled_stage"
+  | "correct_contact_record" | "move_controlled_stage" | "correct_deal_record"
 const COMPLIANCE_WRITE_ACTIONS: Readonly<Record<ComplianceWriteAct, string>> = {
   correct_document: "compliance.document.correct",
   amend_compliance_document: "compliance.document.amend",
@@ -907,6 +907,11 @@ const COMPLIANCE_WRITE_ACTIONS: Readonly<Record<ComplianceWriteAct, string>> = {
   // (app/actions/transaction-stage-machine.ts advanceTransactionStage, the compliance seat's override branch).
   correct_contact_record: "compliance.contact.correct",
   move_controlled_stage: "compliance.stage.move",
+  // WAVE 159 round Y (lane Y6, G159-N13 — addendum §2D: "read, create permitted corrective data, edit, save … from intake through
+  // post-closing"): a deal's own descriptive record (its property address and client name) corrected by the officer through
+  // app/actions/transactions.ts updateTransaction — in active, closing and closed states; after closing it is an appended
+  // correction entry, never a silent overwrite. The contract, the signed originals, commission and money keep their own doors.
+  correct_deal_record: "compliance.deal.correct",
 }
 /**
  * THE CORRECTION ACTS — what each may change, and nothing else. A correction also needs a written reason, and its refusal is
@@ -920,6 +925,8 @@ const COMPLIANCE_CORRECTION_FIELDS: Readonly<Partial<Record<ComplianceWriteAct, 
     "email", "phone", "phone_secondary", "mailing_address", "mailing_city", "mailing_state", "mailing_zip", "preferred_language",
   ],
   move_controlled_stage: ["stage", "status"],
+  // The deal's descriptive fields only — app/actions/transactions.ts DEAL_DETAIL_FIELDS, the deal detail editor's own list.
+  correct_deal_record: ["property_address", "property_city", "property_state", "property_zip", "client_name"],
 }
 /** Never a compliance officer's act — each keeps the actual party's authority (owner ruling OC-4). */
 export const COMPLIANCE_RESERVED_ACTS: readonly string[] = ["signed_contract_change", "legal_representation", "regulated_waiver", "funds"]
@@ -1009,6 +1016,25 @@ export async function complianceCorrectionReach(
   if (!fields) return { ok: false, code: "unknown_act", error: "That is not a compliance correction." }
   const placed = await placeInGrant(svc, viewer, target)
   return placed.ok ? { ok: true, basis: placed.basis, fields } : placed
+}
+
+/**
+ * PROBE — no act, no write, no audit row (wave 159 round Y, lane Y6 — G159-N13, addendum §2D: "under the correct tenant and
+ * brokerage jurisdiction … refuse cross-tenant/cross-location access"). Is this record inside the SESSION compliance officer's
+ * CURRENT grant? The ONE placement-and-grant rule of a compliance write (placeInGrant), asked by the gates that ADMIT the officer
+ * to work a record before any write path is chosen: the deal desk (lib/transactions/role-guard.ts decideDealDesk) and the listing
+ * branch of app/actions/deal-review-notes.ts. A tenant with fewer than two active offices, or a tenant-wide compliance grant, is
+ * the whole tenant (today's behaviour); otherwise the record's office or team must be one the officer's grant names. Fail closed:
+ * a refused read refuses (`unreadable`).
+ */
+export async function complianceGrantReach(
+  svc: Svc,
+  viewer: { userId: string; brokerageId: string; userType: string | null | undefined },
+  target: ComplianceWriteTarget,
+): Promise<{ ok: true; basis: string } | ComplianceRefused> {
+  if (!viewer.userId || !viewer.brokerageId) return { ok: false, code: "not_compliance_seat", error: "Your seat could not be confirmed." }
+  if (toCanonicalRole(String(viewer.userType ?? "")) !== "compliance_officer") return { ok: false, code: "not_compliance_seat", error: "Only a compliance officer is placed by a compliance grant." }
+  return placeInGrant(svc, viewer, target)
 }
 
 /** THE ONE placement-and-grant rule of a compliance write: the record placed INSIDE the session tenant, judged against the
@@ -1104,6 +1130,7 @@ const COMPLIANCE_ACT_POLICY: Readonly<Record<ComplianceWriteAct, string>> = {
   send_campaign: "Compliance send of an approved campaign",
   correct_contact_record: "Compliance correction of a contact record",
   move_controlled_stage: "Compliance correction of a deal's stage",
+  correct_deal_record: "Compliance correction of a deal's record",
 }
 
 /**

@@ -391,9 +391,23 @@ async function main() {
     const red = await d(BRK1, DA2)
     check("P3 NEGATIVE (the finding; RED AT BASE) — the office-1 broker is REFUSED an office-2 deal (the deal's agent sits in office 2), in words that say why",
       red.allowed === false && red.code === "outside_office" && /office outside your assignment/.test(String(red.reason)), red)
-    const pos = { brk1_da1: await d(BRK1, DA1), brk2_da2: await d(BRK2, DA2), own_da1: await d(OWN, DA1), own_da2: await d(OWN, DA2), co_da2: await d(CO, DA2) }
-    check("P3 POSITIVE — the office-1 broker works an office-1 deal and the office-2 broker admin an office-2 deal; the owner (grant) works both; the compliance officer stays tenant-wide (as loadDealWorkAccess keeps it)",
+    const pos = { brk1_da1: await d(BRK1, DA1), brk2_da2: await d(BRK2, DA2), own_da1: await d(OWN, DA1), own_da2: await d(OWN, DA2) }
+    check("P3 POSITIVE — the office-1 broker works an office-1 deal and the office-2 broker admin an office-2 deal; the owner (grant) works both",
       Object.values(pos).every((x: any) => x.allowed === true && x.tier === "brokerage"), pos)
+    // OWNER RULING 2026-12-09 (ADDENDUM §2D, gate G159-N13 — wave 159 round Y, lane Y6) REPLACES "…the compliance officer stays
+    // tenant-wide": compliance works deals "under the correct tenant and brokerage jurisdiction … refuse cross-tenant/cross-location
+    // access". The officer is admitted (via compliance_review) on a deal inside their CURRENT compliance grant and refused
+    // (outside_office) outside it — the placement rule their own write rail already used; a single-office tenant is unchanged.
+    const COG = seat("compliance officer granted office 1", U_COA2, "compliance_officer")
+    const coDesk = { granted_da1: await d(COG, DA1), granted_da2: await d(COG, DA2), ungranted_da2: await d(CO, DA2), ungranted_da1: await d(CO, DA1) }
+    check("P3 POSITIVE (Dec 9 §2D, G159-N13 — replaces 'the compliance officer stays tenant-wide') — the officer granted office 1 works an office-1 deal (via compliance_review, tier brokerage)",
+      coDesk.granted_da1.allowed === true && coDesk.granted_da1.via === "compliance_review" && coDesk.granted_da1.tier === "brokerage", coDesk)
+    check("P3 DENIED (Dec 9 §2D, G159-N13, RED AT BASE) — the same officer is refused the office-2 deal, and an officer with NO recorded grant in this two-office tenant is refused both (outside_office, in words that point to Settings → Offices)",
+      coDesk.granted_da2.allowed === false && coDesk.granted_da2.code === "outside_office" && /outside the offices and teams your compliance grant covers/.test(String(coDesk.granted_da2.reason))
+        && coDesk.ungranted_da2.allowed === false && coDesk.ungranted_da2.code === "outside_office" && coDesk.ungranted_da1.allowed === false && /Settings → Offices/.test(String(coDesk.ungranted_da1.reason)), coDesk)
+    const coOne = await withOneOfficeA(async () => ({ ungranted_da2: await d(CO, DA2), granted_da2: await d(COG, DA2) }))
+    check("P3 CONTROL (Dec 9 §2D, single office) — with one active office every compliance officer works every deal again (via compliance_review): no single-office tenant is locked out",
+      coOne.ungranted_da2.allowed === true && coOne.ungranted_da2.via === "compliance_review" && coOne.granted_da2.allowed === true && coOne.granted_da2.via === "compliance_review", coOne)
     // OWNER RULING OC-5 (wave 159 resume, 2026-12-07) REPLACES "…and the coordinator stay tenant-wide": the coordinator works the
     // deals ASSIGNED to it on the desk (via "assigned"), and is refused an unassigned deal of the same tenant (RED AT BASE).
     const tcDesk = { da1: await d(TC, DA1), mix: await d(TC, DA_MIX), da2: await d(TC, DA2), none: await d(TC, DA_NONE), tc2_da2: await d(TC2_SEAT, DA2) }
@@ -416,9 +430,12 @@ async function main() {
     const one = await withOneOfficeA(async () => ({ brk1_da2: await d(BRK1, DA2), lead1_da2: await d(LEAD1, DA2) }))
     check("P3 CONTROL (single office) — with one active office the office-1 broker works the office-2 deal again (no single-office tenant is locked out); the other team's lead is still refused",
       one.brk1_da2.allowed === true && one.lead1_da2.allowed === false, one)
-    const foreign = { own: await d(OWN, DA_FOREIGN), co: await d(CO, DA_FOREIGN), brk1: await d(BRK1, DA_FOREIGN) }
-    check("P3 — a deal whose agent row is another tenant's (an anomaly) is judged as a deal with NO agent: the tenant-wide seats work it, the office broker does not (as loadDealWorkAccess places it)",
-      foreign.own.allowed === true && foreign.co.allowed === true && foreign.brk1.allowed === false, foreign)
+    const foreign = { own: await d(OWN, DA_FOREIGN), co: await d(CO, DA_FOREIGN), cog: await d(COG, DA_FOREIGN), brk1: await d(BRK1, DA_FOREIGN) }
+    const foreignOne = await withOneOfficeA(async () => ({ co: await d(CO, DA_FOREIGN) }))
+    // Dec 9 §2D (G159-N13) REPLACES "the compliance officer works it": a deal placed in NO office is reached only by a TENANT-WIDE
+    // grant — the owner (tenant grant) works it; an office-granted or ungranted officer does not; one office = the whole tenant.
+    check("P3 — a deal whose agent row is another tenant's (an anomaly) is judged as a deal with NO agent: the tenant-wide owner works it, the office broker and an office-scoped compliance officer do not (as loadDealWorkAccess places it); with one office the officer works it (control)",
+      foreign.own.allowed === true && foreign.brk1.allowed === false && foreign.co.allowed === false && foreign.cog.allowed === false && foreignOne.co.allowed === true, { ...foreign, foreignOne })
     // ONE RULE: the desk and loadDealWorkAccess, every seat × every deal, multi-office and single-office.
     const agree = async (): Promise<string[]> => {
       const out: string[] = []

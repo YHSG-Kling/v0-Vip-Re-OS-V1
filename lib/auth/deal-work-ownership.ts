@@ -22,7 +22,8 @@
 // WHAT EACH MAY DO (the rule — pure, so a panel, a door and a proof read the same answer):
 //   owning agent    representation, negotiation, client response, governing decisions (actAsAgent) on ITS active deal; assists, flags
 //   assisting TC    reads; on an ACTIVE deal assists (tasks, documents, follow-ups) and flags — NEVER acts as the agent or broker
-//   compliance      inspects and ANNOTATES throughout (closed deals too), flags, verifies lender evidence, controls closing approval
+//   compliance      inspects and ANNOTATES throughout (closed deals too), flags, verifies lender evidence, controls closing approval —
+//                   on the deals inside their compliance grant (wave 159 round Y, lane Y6: office-aware like the tenant admin)
 //   tenant admin    reads, assists, annotates, flags, verifies, closing approval — never acts AS the agent (impersonation is the
 //                   separate support seam, CLAUDE.md §5)
 //   team lead       reads, assists and flags on its own team's deals — no closing approval (a team board, not the brokerage's)
@@ -88,13 +89,18 @@ export function resolveDealWork(input: {
   /** wave 158 (lane 158A): the deal sits in an office outside this admin's recorded office scope (owner 2026-12-03, "brokers
    *  should be per location") — the tenant_admin role is then not held on it. Omitted = in scope (single-office tenants). */
   adminOutOfOfficeScope?: boolean
+  /** wave 159 round Y (lane Y6, G159-N13 — addendum §2D "under the correct tenant and brokerage jurisdiction … refuse
+   *  cross-location access"): the deal sits outside this compliance officer's recorded compliance grant (the same placement
+   *  lib/auth/agent-work-oversight.ts placeInGrant makes for a compliance write) — the compliance_reviewer role is then not held
+   *  on it, exactly as adminOutOfOfficeScope withholds tenant_admin. Omitted = in scope (single-office tenants, tenant grants). */
+  complianceOutOfOfficeScope?: boolean
 }): DealWorkAccess {
   const dealActive = isTransactionLive({ status: input.dealStatus, stage: input.dealStage })
   if (!input.sameTenant) return { role: "none", roles: [], capabilities: NONE, dealActive, summary: SUMMARY.none }
   const held = new Set([String(input.userType ?? "").toLowerCase(), ...input.grantedRoles.map((r) => String(r).toLowerCase())].filter(Boolean))
   const roles: DealWorkRole[] = []
   if (input.isOwningAgent) roles.push("owning_agent")
-  if (held.has("compliance_officer")) roles.push("compliance_reviewer")
+  if (held.has("compliance_officer") && !input.complianceOutOfOfficeScope) roles.push("compliance_reviewer")
   if ([...held].some((r) => DEAL_ADMIN_USER_TYPES.has(r)) && !input.adminOutOfOfficeScope) roles.push("tenant_admin")
   if (input.isTeamLeadOfDealAgent) roles.push("team_lead")
   if (input.isAssignedTc) roles.push("assisting_tc")
@@ -175,15 +181,24 @@ export async function loadDealWorkAccess(svc: Svc, input: { userId: string; brok
   // OFFICE SCOPE (wave 158, lane 158A): a tenant admin's oversight of THIS deal is judged by the one record-gate scope
   // (lib/kernel/resolve-user-office.ts resolveRecordGateScope) against the deal agent's office. Fewer than two offices, or a
   // tenant leadership grant = tenant-wide (today's behaviour). Any refused read fails closed.
+  // WAVE 159 ROUND Y (lane Y6, G159-N13): the compliance officer's reviewer role on THIS deal is judged by the SAME record-gate
+  // scope against the SAME placement (the deal's primary agent's office) — the rule lib/auth/agent-work-oversight.ts placeInGrant
+  // applies to the officer's writes and lib/transactions/role-guard.ts decideDealDesk to their work. It was tenant-wide.
   let adminOutOfOfficeScope = false
-  if ([String(input.userType ?? "").toLowerCase(), ...grantedRoles.map((r) => r.toLowerCase())].some((r) => DEAL_ADMIN_USER_TYPES.has(r))) {
+  let complianceOutOfOfficeScope = false
+  const heldSeats = [String(input.userType ?? "").toLowerCase(), ...grantedRoles.map((r) => r.toLowerCase())]
+  const asAdmin = heldSeats.some((r) => DEAL_ADMIN_USER_TYPES.has(r))
+  const asCompliance = heldSeats.includes("compliance_officer")
+  if (asAdmin || asCompliance) {
     const { resolveRecordGateScope, resolveRecordOffice, recordInScope } = await import("@/lib/kernel/resolve-user-office")
     const gate = await resolveRecordGateScope(svc, { userId, brokerageId })
     if (!gate.ok) return { ok: false, error: `your office assignment could not be read: ${gate.error}` }
     if (gate.scope.kind !== "tenant") {
       const office = await resolveRecordOffice(svc, brokerageId, { agentId: t.agent_id ?? sides[0] ?? null })
       if (!office.ok) return { ok: false, error: `the deal's office could not be read: ${office.error}` }
-      adminOutOfOfficeScope = !recordInScope(gate.scope, { locationId: office.locationId, teamId: office.teamId, ownWork: isOwningAgent })
+      const inScope = recordInScope(gate.scope, { locationId: office.locationId, teamId: office.teamId, ownWork: isOwningAgent })
+      adminOutOfOfficeScope = asAdmin && !inScope
+      complianceOutOfOfficeScope = asCompliance && !inScope
     }
   }
   const access = resolveDealWork({
@@ -192,6 +207,7 @@ export async function loadDealWorkAccess(svc: Svc, input: { userId: string; brok
     isAssignedTc: assignedTc,
     isTeamLeadOfDealAgent, dealStatus: t.status, dealStage: t.stage,
     adminOutOfOfficeScope,
+    complianceOutOfOfficeScope,
   })
   return { ok: true, access, deal: { id: t.id, agentId: t.agent_id, status: t.status, stage: t.stage }, assignedTc }
 }
