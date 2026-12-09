@@ -593,13 +593,23 @@ export async function planApprovedDeckChapters(
   if (!pres) return { ok: false, held: true, code: "not_found", reason: "that presentation is not in this workspace" }
   const p = pres as { contact_id: string | null; appointment_id: string | null; appointment_at: string | null }
   const titleOf = (k: string) => SECTION_SEQUENCE.find((x) => x.key === k)?.title ?? null
-  const { data: rows, error: rErr } = await supabase.from("presentation_sections").select("section_key, section_order, title, body").eq("presentation_id", input.presentationId).eq("brokerage_id", input.brokerageId).order("section_order")
+  const { data: rows, error: rErr } = await supabase.from("presentation_sections").select("section_key, section_order, title, body, status, delivered_at").eq("presentation_id", input.presentationId).eq("brokerage_id", input.brokerageId).order("section_order")
   if (rErr) return { ok: false, held: true, code: "unreadable", reason: `the presentation's plan could not be read (${rErr.message})` }
-  const planRows = (rows ?? []) as Array<{ section_key: string; section_order: number; title: string | null; body: Record<string, unknown> | null }>
+  const planRows = (rows ?? []) as Array<{ section_key: string; section_order: number; title: string | null; body: Record<string, unknown> | null; status?: string | null; delivered_at?: string | null }>
   const keys = planRows.length ? planRows.map((r) => r.section_key) : SECTION_SEQUENCE.map((x) => x.key)
   const rowTitle = (k: string) => planRows.find((r) => r.section_key === k)?.title ?? titleOf(k)
+  // A chapter whose message already went (or finally failed) needs no clip: the seller has it, or its sections moved on. Only the
+  // chapters still to be sent are made — a new deck version never pays for, or attaches, a clip of a chapter already delivered.
   const fromPlan = new Map<number, ChapterPlanNote>()
-  for (const r of planRows) { const c = readChapterPlan(r.body); if (c && c.leadKey === r.section_key) fromPlan.set(c.index, c) }
+  let planHasChapters = false
+  for (const r of planRows) {
+    const c = readChapterPlan(r.body)
+    if (!c || c.leadKey !== r.section_key) continue
+    planHasChapters = true
+    if (sectionWasSent(r) || r.status === "delivered" || r.status === "viewed" || r.status === "failed") continue
+    fromPlan.set(c.index, c)
+  }
+  if (planHasChapters && fromPlan.size === 0) return { ok: true, deck: deckRead.deck, appointmentId: p.appointment_id ?? null, source: "materialized_plan", chapters: [] }
   if (fromPlan.size) {
     const slots = [...fromPlan.values()].sort((a, b) => a.index - b.index)
     return { ok: true, deck: deckRead.deck, appointmentId: p.appointment_id ?? null, source: "materialized_plan", chapters: deckChaptersForPlan(deckRead.deck, slots, keys, p.appointment_id ?? null, rowTitle) }
@@ -1658,12 +1668,16 @@ export async function attachChapterReelsToSections(
     const l = readChapterVideoLink(s.body)
     return !!incomingVersion && !!l?.deck_version && l.deck_version !== incomingVersion && !sectionWasSent(s) && s.status !== "delivered" && s.status !== "viewed" && s.status !== "failed"
   }
+  // A slot no new clip may take: a part already sent (or finally failed) — its message and receipt are never rewritten — and a part
+  // that rides INSIDE another part's chapter message (it is never sent on its own, so a clip linked to it would never play).
+  const CLOSED_SLOT = "closed:sent-or-carried"
+  const closedSlot = (s: (typeof sections)[number]) => sectionWasSent(s) || s.status === "delivered" || s.status === "viewed" || s.status === "failed" || sectionPlanState(s.body) === CARRIED_IN_CHAPTER
   const byKey = new Map(sections.map((s) => [s.section_key, s]))
   const plan = planChapterReelSections(
     reels,
     sections.map((s) => ({
       section_key:          s.section_key,
-      alreadyLinkedVideoId: staleLink(s) ? null : (readChapterVideoLink(s.body)?.ai_video_project_id ?? null),
+      alreadyLinkedVideoId: staleLink(s) ? null : (readChapterVideoLink(s.body)?.ai_video_project_id ?? (closedSlot(s) ? CLOSED_SLOT : null)),
     })),
   )
 

@@ -119,6 +119,10 @@ export async function generatePropertyChapterVideos(
     return { success: false, held: true, videoIds: [], chapterTitles: [], error: `Held — chapters are made only from the full presentation deck a person approved: ${deckPlan.reason}` }
   }
   // Each chapter speaks its APPROVED words verbatim (never re-written by a model); a chapter with no approved words is not made.
+  // A plan whose every chapter has already gone (or finally failed) needs no clip — nothing is made or paid for (a hold, said).
+  if (deckPlan.chapters.length === 0) {
+    return { success: false, held: true, videoIds: [], chapterTitles: [], deckChapters: [], error: "Held — no chapter of this plan is still to be sent, so no clip is needed" }
+  }
   const deckChapters = deckPlan.chapters.filter((c) => c.narrationSource.trim().length > 0)
   if (deckChapters.length === 0) {
     return { success: false, held: true, videoIds: [], chapterTitles: [], error: "Held — the approved deck has no words to narrate for this plan's chapters" }
