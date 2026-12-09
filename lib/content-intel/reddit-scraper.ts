@@ -171,7 +171,7 @@ export interface RedditLicenseState { licenses: RedditPlatformLicense[]; readErr
 const SUBREDDIT_RE = /^[a-z0-9_]{2,40}$/
 
 /** PURE. A subreddit name as the license and the gate compare it ("r/Pensacola" → "pensacola"); null when unusable. */
-export function normalizeSubreddit(s: string | null | undefined): string | null {
+function normalizeSubreddit(s: string | null | undefined): string | null {
   const n = String(s ?? "").trim().replace(/^\/?r\//i, "").replace(/\/+$/, "").toLowerCase()
   return SUBREDDIT_RE.test(n) ? n : null
 }
@@ -223,7 +223,7 @@ type AuditRow = { action?: string | null; actor_user_id?: string | null; actor_e
 
 /** PURE. Fold the license's audit rows (oldest first) into its current state. A co-sign or a revoke for an unknown license is
  *  ignored; a co-sign by the recorder is never counted (separation of duties is also refused at the door). */
-export function foldRedditLicenseEvents(rows: readonly AuditRow[]): RedditPlatformLicense[] {
+function foldRedditLicenseEvents(rows: readonly AuditRow[]): RedditPlatformLicense[] {
   const byId = new Map<string, RedditPlatformLicense>()
   const sorted = [...rows].sort((a, b) => String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")))
   for (const r of sorted) {
@@ -321,7 +321,7 @@ export function decideRedditAccess(state: RedditLicenseState, q: { now: Date; en
  *  two concurrent serverless instances each hold their own window. */
 const REQUEST_TIMES = new Map<string, number[]>()
 /** Take one request slot under the license's per-minute limit; false = the limit is reached (the call is not made). */
-export function takeRedditRateSlot(licenseId: string, perMinute: number, nowMs: number): boolean {
+function takeRedditRateSlot(licenseId: string, perMinute: number, nowMs: number): boolean {
   const times = (REQUEST_TIMES.get(licenseId) ?? []).filter((t) => nowMs - t < 60_000)
   if (times.length >= perMinute) { REQUEST_TIMES.set(licenseId, times); return false }
   times.push(nowMs)

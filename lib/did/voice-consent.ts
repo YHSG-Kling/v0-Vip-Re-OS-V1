@@ -535,7 +535,7 @@ export interface TwinGrantInput {
 type GrantRefusal = { ok: false; code: VoiceConsentRecordRefusal; error: string }
 
 /** PURE. The grant input checked against the vocabulary, its domains normalised. A website channel needs at least one site. */
-export function validateTwinGrantInput(t: Omit<TwinGrantInput, "device" | "recordingMethod">):
+function validateTwinGrantInput(t: Omit<TwinGrantInput, "device" | "recordingMethod">):
   | { ok: true; channels: TwinChannel[]; domains: string[]; recipientClasses: TwinRecipientClass[]; scriptClasses: TwinScriptClass[]; likenessIds: string[] }
   | GrantRefusal {
   if (t.grantVersion !== TWIN_GRANT_WORDING.version) return { ok: false, code: "twin_grant_wording_stale", error: "The twin grant wording has changed since this page loaded — reload and confirm again. Nothing was recorded." }

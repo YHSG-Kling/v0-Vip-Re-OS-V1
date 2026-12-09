@@ -344,7 +344,7 @@ function slideNarration(s: DeckSlide, audience: DeckAudience, brand: ClientPdfBr
  * `seller_distribution` replaces the value-range and net-sheet slides with their price-free explanations and prints no subject
  * value beside the comparable sales. @proofSeam
  */
-export function deckForAudience(
+function deckForAudience(
   input: DeckSlide[], audience: DeckAudience,
   ctx: { brand: ClientPdfBrand; localMarket?: string[] | null; closingCostCategories?: string[] | null; stateName?: string | null },
 ): { slides: DeckSlide[]; sections: DeckSection[] } {
@@ -400,7 +400,7 @@ const CLAIM_OBJECT = /\b(roof|kitchen|bath(?:room)?s?|hvac|furnace|air condition
  * sentences that claim work on the home are kept only when every thing they claim appears in an update fact on file (a seller answer
  * or a record). The rest are returned as rejected — never printed. @proofSeam
  */
-export function screenHomeClaims(text: string | null | undefined, supported: string[]): { text: string | null; rejected: string[] } {
+function screenHomeClaims(text: string | null | undefined, supported: string[]): { text: string | null; rejected: string[] } {
   if (!text || !text.trim()) return { text: text ?? null, rejected: [] }
   const on = supported.join(" ").toLowerCase()
   const kept: string[] = [], rejected: string[] = []
@@ -580,7 +580,7 @@ export const DECK_AUDIENCES = ["agent_meeting", "seller_distribution"] as const
 export type DeckAudience = (typeof DECK_AUDIENCES)[number]
 const SELLER_DECK_SOURCE_SUFFIX = "--seller_distribution"
 /** PURE: the version line a deck audience lives on (kind presentation_deck, metadata.source_id). @proofSeam */
-export function deckSourceIdOf(presentationId: string, audience: DeckAudience): string {
+function deckSourceIdOf(presentationId: string, audience: DeckAudience): string {
   return audience === "seller_distribution" ? `${presentationId}${SELLER_DECK_SOURCE_SUFFIX}` : presentationId
 }
 
@@ -627,7 +627,7 @@ export type ApprovedDeckRefusal = { ok: false; code: ApprovedDeckRefusalCode; re
 const PERSON_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /** PURE: the stored sections of a version, checked against the full deck — null when a chapter is missing or empty. @proofSeam */
-export function fullDeckSectionsOf(detail: Record<string, unknown> | null | undefined): DeckSection[] | null {
+function fullDeckSectionsOf(detail: Record<string, unknown> | null | undefined): DeckSection[] | null {
   const raw = Array.isArray(detail?.sections) ? (detail!.sections as Array<Record<string, unknown>>) : null
   if (!raw) return null
   const sections = raw

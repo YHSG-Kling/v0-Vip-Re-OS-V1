@@ -380,7 +380,7 @@ export async function resolveUserIdsForCoordinatorRecords(
 export interface LiveAssignmentRow { transaction_id: string | null; coordinator_id: string | null; is_primary: boolean | null; assigned_at: string | null }
 
 /** A refused select that names the absent ended_at column (PostgREST 42703 / PGRST204), as against any other refusal. */
-export function isEndedAtColumnAbsent(error: { code?: string | null; message?: string | null } | null | undefined): boolean {
+function isEndedAtColumnAbsent(error: { code?: string | null; message?: string | null } | null | undefined): boolean {
   if (!error) return false
   return /ended_at/i.test(String(error.message ?? "")) && (error.code === "42703" || error.code === "PGRST204" || /does not exist|could not find/i.test(String(error.message ?? "")))
 }

@@ -317,7 +317,7 @@ function parseTicks(raw: unknown): ConsentTickEvent[] {
 }
 
 /** PURE — the evidence of ONE box: its last reported change to `checked` (the unchecked → checked event), or `not_reported`. */
-export function consentTickEvidence(sub: ConsentComponentSubmission, box: ConsentTickBox): Record<string, unknown> {
+function consentTickEvidence(sub: ConsentComponentSubmission, box: ConsentTickBox): Record<string, unknown> {
   const last = [...(sub.ticks ?? [])].reverse().find((t) => t.box === box)
   if (!last) return { tick_event: 'not_reported', initial_state: 'unchecked' }
   return { tick_event: { box, from: last.from, to: last.to, client_at_ms: last.client_at_ms, via: last.via, clock: 'browser (reported, not authoritative)' }, initial_state: 'unchecked' }

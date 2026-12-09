@@ -885,7 +885,7 @@ function letterScript(ch: string): "latin" | "cyrillic" | "greek" | "armenian" |
  * imitate Latin ones (the homograph that reads as a real brokerage's name). Labels are compared EXACTLY — never a suffix
  * test against another tenant's host.
  */
-export function domainHostRefusal(host: string): string | null {
+function domainHostRefusal(host: string): string | null {
   const h = String(host ?? "").trim().toLowerCase().replace(/\.$/, "")
   if (PUBLIC_SUFFIX_HOSTS.has(h)) {
     return "That is a shared address that many websites sit under, not a website of your own — enter your site's full address, e.g. www.yourbrokerage.com"

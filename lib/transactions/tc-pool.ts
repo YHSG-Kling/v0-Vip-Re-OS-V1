@@ -157,7 +157,7 @@ export function parseTcPoolPolicy(raw: unknown): { policy: TcPoolPolicy; invalid
 }
 
 /** The pool for a deal's office: the office's own, else the tenant's. */
-export function poolForOffice(policy: TcPoolPolicy, officeId: string | null): { scope: string; pool: TcPool } | null {
+function poolForOffice(policy: TcPoolPolicy, officeId: string | null): { scope: string; pool: TcPool } | null {
   if (officeId && policy.pools[officeId]) return { scope: officeId, pool: policy.pools[officeId] }
   const t = policy.pools[TC_POOL_TENANT_SCOPE]
   return t ? { scope: TC_POOL_TENANT_SCOPE, pool: t } : null
@@ -254,7 +254,7 @@ const HOLD_WORDS: Record<TcHoldReason, string> = {
 }
 
 /** Plain English for a person (no ids): what the pool decided and why. `nameOf` names a coordinator row. */
-export function describeTcDecision(d: TcDecision, nameOf: (coordinatorId: string) => string, dealType?: string | null): string {
+function describeTcDecision(d: TcDecision, nameOf: (coordinatorId: string) => string, dealType?: string | null): string {
   const unavailable = d.skipped.map((s) => `${nameOf(s.coordinatorId)} ${SKIP_WORDS[s.why]}`)
   const tail = unavailable.length ? ` (${unavailable.join("; ")})` : ""
   if (d.kind === "hold") return `${HOLD_WORDS[d.why]}${tail} The deal waits for a person to assign a coordinator.`
