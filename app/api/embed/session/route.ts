@@ -286,6 +286,23 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Twin avatar not ready", fallback }, { status: 409 })
   }
 
+  // ── THE TWIN MAY APPEAR AND SPEAK ON THIS WEBSITE? (wave 159 round Y, DG-02 — the gap lane Y8 reported) ─────────────────
+  // The portal door (app/api/did/agents/session) asks lib/did/speech-route.ts decideLiveAgentSpeech BEFORE it creates the D-ID
+  // agent or mints a key; this door minted first and left the refusal to /api/did/custom-llm's per-turn check, so a withdrawn or
+  // expired grant still put the person's face on a public website in a paid session that then could not speak. Asked here,
+  // with the website named (a grant covers the sites it names, for the public), before the ticket is claimed and before any
+  // paid call. A refusal keeps the text chat (the same fail-over handle every refusal below carries).
+  {
+    let grantDomain: string | null = originVerdict.proof === "own_site" ? null : originVerdict.proof.host
+    if (!grantDomain && judgedOrigin) { try { grantDomain = new URL(judgedOrigin).hostname } catch { grantDomain = null } }
+    const { decideLiveAgentSpeech } = await import("@/lib/did/speech-route")
+    const speech = await decideLiveAgentSpeech(supabase, {
+      agentId: twin.agent_id ?? null, tenantId: widget.brokerage_id, voiceId: twin.voice_id ?? null,
+      context: { channel: "website_embed", domain: grantDomain, recipientClass: "public" },
+    })
+    if (!speech.ok) return NextResponse.json({ error: speech.tenantMessage, code: speech.code, fallback }, { status: 409 })
+  }
+
   // ── CLAIM THE TICKET (wave 159 round Y review, A5) ──────────────────────────────────────────────────────────────────
   // The single-use check at the top is only a READ: N parallel POSTs with one ticket all passed it and each minted a paid
   // D-ID / Simli session, because the jti was spent only by the embed_sessions insert at the very end. The jti is now CLAIMED

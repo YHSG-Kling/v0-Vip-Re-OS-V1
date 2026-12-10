@@ -174,7 +174,7 @@ function world(opts: { tenant?: Row; ownership?: Row | null; grants?: Row[]; ext
   const widget = (id: string, pub: string, b: string, agent: string | null, team: string | null, twin: string, allowed: string[]): Row =>
     ({ id, public_id: pub, label: `Embed ${id}`, brokerage_id: b, agent_id: agent, team_id: team, default_twin_id: twin, allowed_domains: allowed, is_active: true, created_at: at(-10) })
   const twin = (id: string, agent: string, b: string): Row =>
-    ({ id, agent_id: agent, brokerage_id: b, did_avatar_id: `presenter-${id}`, voice_id: `voice-${id}`, personality: null, status: "ready", approval_status: "approved", label: "Agent", greeting: null, is_default: true })
+    ({ id, agent_id: agent, brokerage_id: b, did_avatar_id: `presenter-${id}`, voice_id: "21m00Tcm4TlvDq8ikWAM" /* a STOCK voice: this world proves the website door, not a clone's consent (that is test:wave159-f4 §P0-a2) */, personality: null, status: "ready", approval_status: "approved", label: "Agent", greeting: null, is_default: true })
   const ownership = opts.ownership === undefined ? provedOwnership() : opts.ownership
   return memSupabase({
     brokerages: [

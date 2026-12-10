@@ -171,7 +171,7 @@ function world(opts: { tenant?: Row; ownership?: Row | null; grants?: Row[]; ext
   const widget = (id: string, pub: string, b: string, agent: string | null, team: string | null, twin: string, allowed: string[]): Row =>
     ({ id, public_id: pub, label: `Embed ${id}`, brokerage_id: b, agent_id: agent, team_id: team, default_twin_id: twin, allowed_domains: allowed, is_active: true, created_at: at(-10) })
   const twin = (id: string, agent: string, b: string): Row =>
-    ({ id, agent_id: agent, brokerage_id: b, did_avatar_id: `presenter-${id}`, voice_id: `voice-${id}`, personality: null, status: "ready", approval_status: "approved", label: "Agent", greeting: null, is_default: true })
+    ({ id, agent_id: agent, brokerage_id: b, did_avatar_id: `presenter-${id}`, voice_id: "21m00Tcm4TlvDq8ikWAM" /* a STOCK voice: this world proves the website door, not a clone's consent (that is test:wave159-f4 §P0-a2) */, personality: null, status: "ready", approval_status: "approved", label: "Agent", greeting: null, is_default: true })
   const ownership = opts.ownership === undefined ? provedOwnership() : opts.ownership
   return memSupabase({
     brokerages: [
@@ -364,6 +364,85 @@ async function main() {
     check("N16 NEGATIVE a PUBLIC embed session whose capture linked a real client (a visitor typed their email) answers as anonymous: the client's name, deal and address never reach the model",
       leak.r?.status === 200 && G.__Y7A.model === 1 && !sawAny("9 Secret Lane", "Victoria"), { status: leak.r?.status, body: leak.body, model: G.__Y7A.model, threw: leak.threw })
   } else check("[load] the custom-llm route exports POST", false)
+
+  // ════ DG-02 on the website door — THE TWIN'S OWN GRANT (wave 159 round Y: the gap lane Y8 reported) ═══════════════════════
+  // The portal door asked decideLiveAgentSpeech before it minted; this door did not, so a person's cloned voice and face went
+  // live on a public website with no consent, on a site their grant never named, or after they withdrew it — the per-turn
+  // check in /api/did/custom-llm then refused to SPEAK, after the paid session existed. Now the door asks first. The consent
+  // row is the shape the one writer stores (lib/did/voice-consent.ts; the same rows test:wave159-y8 proves the gate on).
+  if (POST) {
+    section("G159-N16b DG-02 /api/embed/session — a cloned twin goes live on a website only under its owner's live grant naming that site")
+    const contractSrc = stripComments(src("lib/did/contract.ts"))
+    const WORDING_V = /version: "(voice-consent-[^"]+)"/.exec(contractSrc)?.[1] ?? "voice-consent-unregistered-at-this-root"
+    const PVC_V = /product: "pvc", version: "([^"]+)"/.exec(contractSrc)?.[1] ?? "unregistered-at-this-root"
+    const GRANT_V = /version: "(twin-grant-[^"]+)"/.exec(contractSrc)?.[1] ?? "twin-grant-absent-at-this-root"
+    const CLONE = "clone-agent-a-y7a"
+    const USES = ["video_narration", "presentation_clips", "marketing_reels", "standalone_tts", "ai_isa_phone", "live_avatar_agent"]
+    const CHANNELS = ["in_app", "client_portal", "email", "text_message", "phone_inbound", "phone_outbound", "website_embed", "social_post", "print_qr_page"]
+    const grantTerms = (domains: string[]): Row => ({
+      grantVersion: GRANT_V, channels: CHANNELS, domains, recipientClasses: ["public"], scriptClasses: ["model_generated"],
+      identity: { method: "authenticated_session", userId: AGENT_USER }, recordingMethod: "grantor_in_app_click", recordedByUserId: AGENT_USER,
+      device: { ip: "203.0.113.9", userAgent: "SIMULATED-UA/1.0 (wave159-y7a guard)", noticeVersion: GRANT_V }, evidenceNote: null,
+    })
+    const consentRow = (o: { terms: Row | null; revokedAt?: string | null }): Row => ({
+      id: "vc-y7a-agent-a", brokerage_id: T1, agent_id: AGENT, elevenlabs_voice_id: CLONE, consent_version: WORDING_V,
+      wording_status: "pending_owner_counsel_approval", consented_by_user_id: AGENT_USER, consented_at: new Date(RUN - 86_400_000).toISOString(),
+      source: "confirmation", revoked_at: o.revokedAt ?? null, revoked_by_user_id: o.revokedAt ? AGENT_USER : null,
+      voice_owner_user_id: AGENT_USER, allowed_uses: USES, expires_at: null, provider: "elevenlabs", provider_product: "pvc",
+      challenge_kind: "provider_generated_challenge", challenge_version: PVC_V, provider_verification_status: "verified",
+      provider_verified_voice_id: CLONE, clone_account: "voice_owner_own_account",
+      provider_response: { simulated: "SIMULATED provider verification stub — no provider was called" },
+      twin_grant: o.terms, evidence_sha256: o.terms ? "0".repeat(64) : null, likeness_ids: [`presenter-${TWIN}`],
+    })
+    const cloneWorld = (consents: Row[]): MemClient => world({ extra: {
+      agents: [{ id: AGENT, user_id: AGENT_USER, brokerage_id: T1, is_active: true, voice_id: null, prospect_voice_id: null }, { id: AGENT_B, user_id: AGENT_B_USER, brokerage_id: T2, is_active: true, voice_id: null, prospect_voice_id: null }],
+      agent_voice_profiles: [{ id: "vp-y7a-a", agent_id: AGENT, brokerage_id: T1, elevenlabs_voice_id: CLONE, training_status: "ready", is_default: true }],
+      agent_avatar_assets: [
+        { id: TWIN, agent_id: AGENT, brokerage_id: T1, did_avatar_id: `presenter-${TWIN}`, voice_id: CLONE, personality: null, status: "ready", approval_status: "approved", label: "Agent", greeting: null, is_default: true },
+        { id: TWIN_B, agent_id: AGENT_B, brokerage_id: T2, did_avatar_id: `presenter-${TWIN_B}`, voice_id: "21m00Tcm4TlvDq8ikWAM", personality: null, status: "ready", approval_status: "approved", label: "Agent", greeting: null, is_default: true },
+      ],
+      agent_voice_consents: consents, ai_identity_profiles: [], ai_isa_settings: [],
+    } })
+    const hostA = HOST_A
+    const savedEl = process.env.ELEVENLABS_API_KEY
+    process.env.ELEVENLABS_API_KEY = "SIMULATED-not-a-key" // a clone speaks through the platform key; the D-ID door is a counted stub
+    const liveOnSiteA = async (consents: Row[], visitor: string) => {
+      reset(cloneWorld(consents))
+      const r = await drive(() => POST!(post(URL_S, { publicId: "pub-agent", visitorId: visitor, originTicket: ticket("pub-agent", T1, `${SITE_A}/listings/12`) })))
+      return { ...r, did: G.__Y7A.did, simli: G.__Y7A.simli, sessions: (G.__Y7A.mem.tables.embed_sessions ?? []).length }
+    }
+    const refusedBeforePaid = (x: any, code: string) => x.r?.status === 409 && x.body?.code === code && x.did === 0 && x.simli === 0 && x.sessions === 0
+      && x.body?.fallback?.brokerageSlug === "harbor" && typeof x.body?.error === "string" && !/_|[0-9a-f]{8}-/.test(x.body.error)
+    const g1 = await liveOnSiteA([], "v-g1")
+    check("G1 NEGATIVE a cloned twin with NO consent on record does not go live on a website: 409 voice_consent_missing, zero D-ID/Simli calls, the ticket not spent, the text chat handed back",
+      refusedBeforePaid(g1, "voice_consent_missing"), { status: g1.r?.status, body: g1.body, did: g1.did, sessions: g1.sessions })
+    const g2 = await liveOnSiteA([consentRow({ terms: grantTerms(["another-site.example"]) })], "v-g2")
+    check("G2 NEGATIVE a live consent whose grant names ANOTHER website does not reach this one: 409 twin_grant_not_covering, zero paid calls",
+      refusedBeforePaid(g2, "twin_grant_not_covering") && g2.body.error.includes(hostA.replace(/^www\./, "")) /* the sentence names the site as a grant names it */, { status: g2.r?.status, body: g2.body, did: g2.did })
+    const g3 = await liveOnSiteA([consentRow({ terms: grantTerms([hostA]), revokedAt: new Date(RUN - 3_600_000).toISOString() })], "v-g3")
+    check("G3 NEGATIVE a grant the owner WITHDREW stops the twin on the very site it named: 409 voice_consent_revoked, zero paid calls",
+      refusedBeforePaid(g3, "voice_consent_revoked"), { status: g3.r?.status, body: g3.body, did: g3.did })
+    const g4 = await liveOnSiteA([consentRow({ terms: null })], "v-g4")
+    check("G4 NEGATIVE a consent recorded before website grants existed never reaches a named website: 409 twin_grant_missing, zero paid calls",
+      refusedBeforePaid(g4, "twin_grant_missing"), { status: g4.r?.status, body: g4.body, did: g4.did })
+    const g5 = await liveOnSiteA([consentRow({ terms: grantTerms([hostA]) })], "v-g5")
+    check("G5 POSITIVE the owner's live grant naming this website lets the twin go live there: 200, one D-ID agent and one session key (2 calls), one session row",
+      g5.r?.status === 200 && g5.did === 2 && g5.sessions === 1 && typeof g5.body?.clientKey === "string", { status: g5.r?.status, body: g5.body, did: g5.did, sessions: g5.sessions })
+    if (savedEl === undefined) delete process.env.ELEVENLABS_API_KEY; else process.env.ELEVENLABS_API_KEY = savedEl
+  }
+  {
+    // ORDER (stripped source): the twin's grant is asked before the ticket is claimed, and both before the paid D-ID calls.
+    // Comments stripped (a tombstone or this note is not a call site); string literals kept — the table name is one.
+    const order = (src: string) => {
+      const at = (re: RegExp) => { const m = re.exec(src); return m ? m.index : -1 }
+      const ask = at(/decideLiveAgentSpeech\(/), claim = at(/\.from\(\s*"embed_sessions"\s*\)\s*\.insert\(/), paid = at(/(?:ensureDIDAgent|issueClientKey)\(/)
+      return { ask, claim, paid, ok: ask > 0 && claim > ask && paid > ask && /channel:\s*"website_embed"/.test(src) }
+    }
+    const o6 = order(stripComments(src("app/api/embed/session/route.ts")))
+    check("G6 the door asks decideLiveAgentSpeech (channel website_embed, the website named) before it claims the ticket and before any paid call (stripped source)", o6.ok, o6)
+    check("G6 [control] a door that mints first and asks after is recognised (this check can fail)",
+      !order(`await ensureDIDAgent(a); await supabase.from("embed_sessions").insert({}); await decideLiveAgentSpeech(s, { context: { channel: "website_embed" } })`).ok)
+  }
 
   // ════ N19 ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════
   section("G159-N19 (embed half) — legacy embed websites inventoried, held to text chat, live again only after a NEW proof")

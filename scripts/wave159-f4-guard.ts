@@ -201,11 +201,15 @@ const AGENT_B = "cccccccc-0000-4000-8000-000000000002", AGENT_B_USER = "aaaaaaaa
 const TWIN = "dddddddd-0000-4000-8000-000000000001", TWIN_B = "dddddddd-0000-4000-8000-000000000002"
 const SITE_A = "https://agent-a.example", SITE_B = "https://agent-b.example", EVIL = "https://evil.example"
 const RUN = Date.now()
+const STOCK_VOICE = "21m00Tcm4TlvDq8ikWAM" // an ElevenLabs catalogue voice (lib/video/assistant-options.ts): nobody's clone
 function embedWorld(extra: Record<string, Row[]> = {}): MemClient {
   const widget = (id: string, public_id: string, b: string, agent_id: string, twin: string, allowed: string[]): Row =>
     ({ id, public_id, brokerage_id: b, agent_id, default_twin_id: twin, allowed_domains: allowed, is_active: true })
-  const twin = (id: string, agent_id: string, b: string): Row =>
-    ({ id, agent_id, brokerage_id: b, did_avatar_id: `presenter-${id}`, voice_id: `voice-${id}`, personality: null, status: "ready", approval_status: "approved", label: "Agent", greeting: null, is_default: true })
+  // The twin speaks in a STOCK voice here: §P0-a proves the ORIGIN and the throttles, and no clone consent is in play (wave 159
+  // round Y — the door now asks decideLiveAgentSpeech before it mints, so an unconsented clone is refused there). The clone's
+  // own rules on this door (no consent, a grant for another site, a withdrawn grant, a granted site) are test:wave159-y7a DG-02.
+  const twin = (id: string, agent_id: string, b: string, voice: string = STOCK_VOICE): Row =>
+    ({ id, agent_id, brokerage_id: b, did_avatar_id: `presenter-${id}`, voice_id: voice, personality: null, status: "ready", approval_status: "approved", label: "Agent", greeting: null, is_default: true })
   // Wave 159 round Y (Y7A): each tenant has PROVED its listed website (a named person ran the check, with evidence, not lapsed)
   // and GRANTED it to its agent for live voice — what a listed site needs now before the live agent runs on it.
   const day = 86_400_000, iso = (ms: number) => new Date(RUN + ms).toISOString()
@@ -346,6 +350,7 @@ async function main() {
     resetCounts(); G.__F4.mem = embedWorld({ embed_sessions: seeded.slice(0, 59) })
     const p13b = await drive(() => POST(postS({ publicId: "pub-hour", visitorId: "v-13b", originTicket: ticketFor("pub-hour", `${SITE_A}/`) })))
     check("P13 POSITIVE control 59 in the hour → the 60th mints", p13b.r?.status === 200 && G.__F4.did === 2, { status: p13b.r?.status })
+
   }
   // The page judges the Referer, never the `origin` query parameter (read in stripped source; the page is a server component
   // whose client child loads the D-ID SDK, so it is judged by source, with a specimen control).
