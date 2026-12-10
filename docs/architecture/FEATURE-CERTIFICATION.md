@@ -122,7 +122,7 @@ Wave 143, lane 143J. Live census read-only on 2026-10-23 (project hrvaqgvukzxfsk
 | ads_campaigns | R14 | NOT CONFIGURED | 1 |
 | competitor_monitor | R14 | NOT CONFIGURED | 1 |
 | content_performance_predictor | R14 | NOT CONFIGURED | 1 |
-| direct_mail | R12 | NOT CONFIGURED | 132 |
+| direct_mail | R12 | NOT CONFIGURED | 133 |
 | email_campaigns | R11 | NOT CONFIGURED | 14 |
 | listing_marketing_tiers | R01 | CERTIFIED | 2 |
 | marketing_studio | R19 | CERTIFIED | 3 |
@@ -138,7 +138,7 @@ Wave 143, lane 143J. Live census read-only on 2026-10-23 (project hrvaqgvukzxfsk
 | integration_setup | R24 | CERTIFIED | 0 |
 | training_library | R24 | CERTIFIED | 1 |
 | training_progress | R24 | CERTIFIED | 1 |
-| brokerage_settings | R23 | CERTIFIED | 72 |
+| brokerage_settings | R23 | CERTIFIED | 76 |
 | multi_location_settings | R23 | CERTIFIED | 0 |
 | provider_override | R23 | CERTIFIED | 1 |
 | team_management | R23 | CERTIFIED | 2 |

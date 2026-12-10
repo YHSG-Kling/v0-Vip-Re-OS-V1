@@ -949,10 +949,13 @@ export async function writeSsoDomainProof(
   svc: any,
   args: { connectionId: string; brokerageId: string; proof: SsoDomainProof; patch?: Record<string, unknown>; expectUpdatedAt?: string | null; nowMs: number },
 ): Promise<{ ok: true; row: SsoConnectionRow } | { ok: false; absent: boolean; error: string }> {
-  const write = svc.from("tenant_sso_connections")
+  // ONE awaited statement whose { data, error } is read below. The optimistic-concurrency predicate is applied in the same chain:
+  // with expectUpdatedAt the row must still carry that stamp; without it the third filter repeats the id (the same rows).
+  const { data, error } = await svc.from("tenant_sso_connections")
     .update({ ...(args.patch ?? {}), domain_proof: args.proof, updated_at: iso(args.nowMs) })
     .eq("id", args.connectionId).eq("brokerage_id", args.brokerageId)
-  const { data, error } = await (args.expectUpdatedAt ? write.eq("updated_at", args.expectUpdatedAt) : write).select(SSO_ROW_COLUMNS)
+    .eq(args.expectUpdatedAt ? "updated_at" : "id", args.expectUpdatedAt ? args.expectUpdatedAt : args.connectionId)
+    .select(SSO_ROW_COLUMNS)
   if (error) {
     if (isAbsentProofColumn(error)) return { ok: false, absent: true, error: SSO_PROOF_UNAVAILABLE }
     if (String((error as { code?: unknown }).code ?? "") === "23505") return { ok: false, absent: false, error: "That email domain is already connected to another workspace." }

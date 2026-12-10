@@ -126,11 +126,11 @@ None — every level the ruling names reaches every domain it should, on a real 
 
 ## Classification — every unfinished / not-configured / not-available sentence (ruling 9, lane 147H)
 
-Owner ruling 9 (2026-10-31): *"Build the missing capabilities and the ones that say 'not available yet'. Every exposed function works, gives an honest configuration message, or leaves the advertised launch surface."* Population: every line of STRIPPED source in `app/**` carrying the honest-state phrase family (and every "not available yet" line in `lib/**`) — 193 sentences (49 on screens, 144 server refusals a screen relays). Each sits in exactly one class, **derived from code** for 129 (an env var the runtime reads, a fail-closed tenant guard, a connection / provider probe, a migration stamp) and from the published allow-list (`CLASSIFIED_SURFACES`) for 64. A missing credential is configuration, never an engineering failure.
+Owner ruling 9 (2026-10-31): *"Build the missing capabilities and the ones that say 'not available yet'. Every exposed function works, gives an honest configuration message, or leaves the advertised launch surface."* Population: every line of STRIPPED source in `app/**` carrying the honest-state phrase family (and every "not available yet" line in `lib/**`) — 194 sentences (49 on screens, 145 server refusals a screen relays). Each sits in exactly one class, **derived from code** for 130 (an env var the runtime reads, a fail-closed tenant guard, a connection / provider probe, a migration stamp) and from the published allow-list (`CLASSIFIED_SURFACES`) for 64. A missing credential is configuration, never an engineering failure.
 
 | class | sentences |
 |---|---|
-| implemented-missing-owner-config | 191 |
+| implemented-missing-owner-config | 192 |
 | present-but-unwired | 0 |
 | incomplete-code | 0 |
 | missing-reader/writer/evidence | 0 |
@@ -234,7 +234,7 @@ Owner ruling 9 (2026-10-31): *"Build the missing capabilities and the ones that 
 | `app/api/did/custom-llm/route.ts` | 483 | server | not configured | implemented-missing-owner-config | code | platform env AI_GATEWAY_API_KEY | kept: honest configuration copy (derived) |
 | `app/api/did/generate-video/route.ts` | 77 | server | isn't available yet | implemented-missing-owner-config | code | tenant / provider connection probe (didConfigured) | kept: honest configuration copy (derived) |
 | `app/api/elevenlabs/voice-clone/route.ts` | 57 | server | not configured | implemented-missing-owner-config | code | platform env ELEVENLABS_API_KEY | kept: honest configuration copy (derived) |
-| `app/api/embed/session/route.ts` | 373 | server | not configured | implemented-missing-owner-config | code | platform env NEXT_PUBLIC_APP_URL | kept: honest configuration copy (derived) |
+| `app/api/embed/session/route.ts` | 427, 428 | server | not configured | implemented-missing-owner-config | code | platform env NEXT_PUBLIC_APP_URL | kept: honest configuration copy (derived) |
 | `app/api/integrations/oauth/[provider]/route.ts` | 232, 556 | server | not configured | implemented-missing-owner-config | allow-list | secret storage (SECRETS_ENCRYPTION_KEY) or the provider's OAuth client id/secret (platform env per catalog entry) is unset | kept: the redirect says nothing was stored |
 | `app/api/live-agent/simli-turn/route.ts` | 134 | server | not configured | implemented-missing-owner-config | code | platform env DID_CUSTOM_LLM_KEY, NEXT_PUBLIC_APP_URL | kept: honest configuration copy (derived) |
 | `app/api/platform/live-agent/session/route.ts` | 75 | server | not configured | implemented-missing-owner-config | code | platform env DID_ALLOWED_ORIGINS, NEXT_PUBLIC_APP_URL | kept: honest configuration copy (derived) |
@@ -412,7 +412,7 @@ A fallback naming an APPLIED migration fires only on a database missing it — d
 | operations · managers · reports | ↳ from More `/dashboard/system` | `app/dashboard/system/page.tsx` | app/actions/system-health.ts (getServiceStatuses, triggerManualHealthCheck, ServiceStatus, …) · app/actions/deconflict-cockpit.ts (getDeconflictActivity, DeconflictActivityRead) | BUILT |
 | operations · managers · reports | Workflow Monitor `/workflows` | `app/workflows/page.tsx` | app/actions/workflow-monitoring.ts (getWorkflowExecutions, getWorkflowExecutionDetails, retryWorkflowExecution, …) · app/actions/workflow-orchestrator.ts (getRunDetail, approveChainStep) | BUILT |
 | portals · dashboards · login · onboarding | ↳ from Brokerages & Users `/dashboard` | `app/dashboard/page.tsx` (redirects → app/login/page.tsx) | app/actions/tenant-sso.ts (checkSsoDomainAction) · app/actions/auth.ts (loginUser) | BUILT |
-| portals · dashboards · login · onboarding | Platform Admin & Overview `/dashboard/superadmin/platform` | `app/dashboard/superadmin/platform/page.tsx` | app/actions/superadmin/platform-controls.ts (getPlatformControlsAction, setPlatformControlsAction, setStatusNoticeAction, …) · app/actions/superadmin/platform-overview.ts (getPlatformOverviewAction, getCronHealthAction, getTenantSafetyFeedAction) | BUILT |
+| portals · dashboards · login · onboarding | Platform Admin & Overview `/dashboard/superadmin/platform` | `app/dashboard/superadmin/platform/page.tsx` | app/actions/superadmin/platform-controls.ts (getPlatformControlsAction, setPlatformControlsAction, setStatusNoticeAction, …) · app/actions/scrape-social-media.ts (recordRedditPlatformLicense, cosignRedditPlatformLicense, revokeRedditPlatformLicense, …) | BUILT |
 | portals · dashboards · login · onboarding | What's New & Status `/dashboard/whats-new` | `app/dashboard/whats-new/page.tsx` | app/actions/whats-new.ts (getTenantPlatformStatusAction) | BUILT |
 | settings · people · support | ↳ from More `/dashboard/admin/users` | `app/dashboard/admin/users/page.tsx` | app/actions/admin/invite-user.ts (inviteUser) · app/actions/agents.ts (createAgent) | BUILT |
 | settings · people · support | ↳ from More `/dashboard/admin/users/x` | `app/dashboard/admin/users/[userId]/page.tsx` | app/actions/admin/commission-agreement.ts (listCommissionAgreementFormsAction, getCommissionAgreementStatusAction, sendCommissionAgreementAction, …) · app/actions/admin/agent-profile.ts (getAgentProfileForUserAction, AgentProfile, OfficeOption, …) | BUILT |

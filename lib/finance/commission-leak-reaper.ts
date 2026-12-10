@@ -401,7 +401,7 @@ export async function reconcileClosedDealCommission(svc: Svc, input: ReconcileCl
           if (error) result.problems.push(`the resolution task was not completed: ${error.message}`)
           return { id: Array.isArray(data) && data.length > 0 ? String((data[0] as { id: string }).id) : null }
         },
-        { settle: () => ({ status: "executed", outcome: "exception_resolved" }), replay: () => ({ id: null }) },
+        { settle: () => ({ status: "executed", outcome: "exception_resolved" }), replay: (c) => { if (c.kind === "refused") result.problems.push(`the resolution could not be recorded: ${c.error}`); return { id: null } } },
         { client: svc as never },
       )
       result.resolvedId = raiseId
@@ -415,7 +415,7 @@ export async function reconcileClosedDealCommission(svc: Svc, input: ReconcileCl
         reasonDetail: verdict.label, idempotencyKey: `commission_reconciled:${input.transactionId}:${digest}`, riskClass: "FINANCIAL", systemSource: "commission_reconciler",
         detail: { verdict: verdict.verdict, state: verdict.state, label: verdict.label, trigger: input.trigger, payable_states: payableStates.map((p) => ({ payable_id: p.payableId, state: p.state })), receipts: verdict.receipts, attestation_id: facts.zeroFee?.valid ? facts.zeroFee.attestationId : null } },
       async () => ({ recorded: true }),
-      { settle: () => ({ status: "executed", outcome: "commission_reconciled" }), replay: () => ({ recorded: false }) },
+      { settle: () => ({ status: "executed", outcome: "commission_reconciled" }), replay: (c) => { if (c.kind === "refused") result.problems.push(`the reconciliation receipt could not be recorded: ${c.error}`); return { recorded: false } } },
       { client: svc as never },
     )
     if (receipt.recorded) {
@@ -465,7 +465,7 @@ export async function reconcileClosedDealCommission(svc: Svc, input: ReconcileCl
         }
         return { raised: true, taskId: task.id, notified: sent.sent }
       },
-      { settle: (r) => ({ status: "executed", outcome: r.taskId ? "exception_raised" : "exception_raised_task_missing" }), replay: () => ({ raised: false, taskId: null, notified: 0 }) },
+      { settle: (r) => ({ status: "executed", outcome: r.taskId ? "exception_raised" : "exception_raised_task_missing" }), replay: (c) => { if (c.kind === "refused") result.problems.push(`the exception could not be recorded: ${c.error}`); return { raised: false, taskId: null, notified: 0 } } },
       { client: svc as never },
     )
     result.taskId = raised.taskId
@@ -492,7 +492,7 @@ export async function reconcileClosedDealCommission(svc: Svc, input: ReconcileCl
         result.problems.push(...sent.problems)
         return { notified: sent.sent }
       },
-      { settle: () => ({ status: "executed", outcome: "exception_escalated" }), replay: () => ({ notified: 0 }) },
+      { settle: () => ({ status: "executed", outcome: "exception_escalated" }), replay: (c) => { if (c.kind === "refused") result.problems.push(`the overdue escalation could not be recorded: ${c.error}`); return { notified: 0 } } },
       { client: svc as never },
     )
     result.escalated = esc.notified > 0
