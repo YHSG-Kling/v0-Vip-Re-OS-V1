@@ -545,6 +545,7 @@ function deckNarrationBySectionKey(deck: ApprovedDeck, keys: readonly string[]):
  * appointment, the same deck version and the same chapter index used to share one key, so seller B was e-mailed seller A's
  * avatar clip) and a stable hash of the drip sections the chapter covers (a re-plan that regroups the chapters used to reuse a
  * stale clip). A clip is never reused across presentations.
+ * @proofSeam scripts/wave159-yrc-guard.ts asserts the key shape directly (review C2: presentation, appointment, deck version, position and covered sections) — deckChaptersForPlan in this file is its only product caller.
  */
 export function chapterClipKey(a: { presentationId: string; appointmentId: string | null; deckVersion: string; index: number; of: number; covers: readonly string[] }): string {
   const coversHash = createHash("sha256").update([...a.covers].sort().join("|")).digest("hex").slice(0, 12)

@@ -60,6 +60,7 @@ const CAMPAIGN_COLUMNS = "id, brokerage_id, agent_id, subject_line, content, tem
  * its claims (subject, preview, body, template), its recipients (segment, audience filter) and its sender (the campaign's agent)
  * and kind. An approval records the revision it approved (app/actions/email-campaigns.ts updateEmailCampaign); a scheduled send
  * goes out only when the revision now is the one approved, and every scheduled send cites the revision it sent.
+ * @proofSeam scripts/wave159-y10-guard.ts and scripts/wave159-yrb-guard.ts compute the expected revision with it (review B2: the template body included); emailCampaignRevisionOf is its only product caller.
  */
 export function emailCampaignRevision(row: Partial<Pick<CampaignRow, "subject_line" | "preview_text" | "content" | "template_id" | "audience_segment_id" | "audience_filter" | "agent_id" | "campaign_format">> & {
   /** Wave 159 round Y review (B2): the template's BODY as it reads now — what a campaign with no copy of its own actually sends.

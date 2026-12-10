@@ -669,7 +669,7 @@ export interface TwinPresentation {
 export const STOCK_VOICE_DISCLOSURE = "You're speaking with an AI assistant, not a person."
 export const TWIN_DISCLOSURE = "You're hearing an AI digital twin, made and used with this person's permission."
 
-/** PURE. The presentation of a stock (licensed catalogue) voice: discloses automation, never the agent. */
+/** PURE. The presentation of a stock (licensed catalogue) voice: discloses automation, never the agent. @proofSeam scripts/wave159-y8-guard.ts asserts that a stock voice discloses automation and never names the agent; decideLiveAgentSpeech and checkTwinGrant in this file are its only product callers. */
 export function stockPresentation(): TwinPresentation {
   return { discloseAutomation: true, mayPresentAsAgent: false, persona: "agents_ai_assistant", voiceLabel: NEUTRAL_STOCK_VOICE_LABEL, disclosure: STOCK_VOICE_DISCLOSURE }
 }
@@ -754,6 +754,7 @@ export async function checkTwinGrant(svc: SupabaseClient<any, any, any>, req: Tw
  * PURE. Does this line present a stock-voiced assistant AS the agent — a first-person claim to be the named agent, or a denial
  * of being an AI? The detector the live / phone / widget prompts are held to; a positive control lives in the guard.
  * "You are the agent's AI assistant" (a possessive) is NOT a claim to be the agent — the honesty lines themselves say it.
+ * @proofSeam scripts/wave159-y8-guard.ts asserts the agent-impersonation test directly on specimen scripts; honestPromptForVoice is its only product caller.
  */
 export function presentsAsAgent(text: string, agentName: string | null | undefined): boolean {
   const t = ` ${String(text ?? "").toLowerCase().replace(/[’']/g, "'")} `

@@ -22,7 +22,7 @@ Rows: **3170** — working **3049** · partial **0** · missing **59** · owner-
 | server_action (read-only, not rows) | 1212 |
 | capability (catalog-only, not callable — not rows) | 48 |
 | use-server modules scanned | 677 |
-| runtime files scanned | 5542 |
+| runtime files scanned | 5543 |
 
 | trigger kind | rows | working | partial | missing |
 |---|---|---|---|---|

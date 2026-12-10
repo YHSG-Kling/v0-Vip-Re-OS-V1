@@ -575,6 +575,7 @@ async function sha256Hex(text: string): Promise<string> {
  * The evidence fingerprint (`evidence_sha256`) is computed here over contract.ts twinGrantEvidenceText. An INSERT naming an
  * absent column is refused ENTIRELY (PGRST204, CLAUDE.md §3) — relayed as "not switched on yet", never retried without the
  * grant (which would record a wider consent than the person gave).
+ * @proofSeam scripts/wave159-y8-guard.ts and scripts/wave159-yrb-guard.ts drive the one grant-ledger writer directly (review B8: non-lossy re-grant); recordTwinGrant and recordTwinGrantEvidence in this file are its only product callers.
  */
 export async function writeTwinGrantRow(svc: Svc, r: {
   kind: "grant" | "evidence"

@@ -79,7 +79,9 @@ const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? 
 /**
  * PURE-READ (tenant-pinned): is this box kit's appointment a SELLER listing appointment? Refused — with a plain reason — when the
  * calendar booking is any other kind (a buyer consultation above all), when the presentation booked for it is a buyer consultation
- * (presell-policy isBuyerConsultationType, the one buyer test), or when either read fails. @proofSeam
+ * (presell-policy isBuyerConsultationType, the one buyer test), or when either read fails.
+ * @proofSeam scripts/wave158-h-guard.ts and scripts/wave159-k3-guard.ts resolve the kit's subject directly (seller vs buyer
+ * consultation, either read refused); shipPrelistingBoxKit in this file is its only product caller.
  */
 export async function boxKitSubjectOf(svc: Svc, a: { brokerageId: string; appointmentId: string | null; appointmentType?: string | null }): Promise<{ seller: true } | { seller: false; code: string; reason: string }> {
   const buyer = { seller: false as const, code: "buyer_consultation_no_box_kit", reason: "No box kit for a buyer consultation — the buyer keeps the consultation presentation and its digital materials; nothing was ordered." }

@@ -194,6 +194,7 @@ const onLeave = (m: TcPoolMember | undefined, onDate: string) => !!m && m.unavai
  * PURE — which coordinator takes ONE deal under ONE pool. Inputs are ids, a side and counts: no person's name, contact detail or
  * protected trait reaches it, so no split can be derived from anything but the admin's own lists. Deterministic: the same facts
  * always give the same coordinator (ties break by the pool's list order).
+ * @proofSeam scripts/wave159-y5-guard.ts asserts the pure pool decision (roster, deal type, workload, weighted turn, fallback) directly; applyTcAssignmentPools is its only product caller.
  */
 export function decideTcAssignment(input: {
   pool: TcPool | null

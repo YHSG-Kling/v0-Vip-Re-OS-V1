@@ -865,6 +865,7 @@ function stringList(v: unknown): string[] {
  * PURE. The revision of a TV spot version: the fields whose change makes it a different decision — where it runs (DMAs,
  * cities, ZIPs), what it spends (daily / lifetime budget, the CPM bid), what it shows (the video, the topic, the listing) and
  * on which provider. The creative URL is NOT in it: the broadcast gate itself repoints that at the TV master of the SAME video.
+ * @proofSeam scripts/wave159-y10-guard.ts computes the expected approved revision with it; ctvVersionApproval, forkCtvCampaignToCompliantGeography and approveCtvCampaignVersion in this file are its only product callers.
  */
 export function ctvCampaignRevision(row: Pick<CtvVersionRow, "platform" | "daily_budget" | "lifetime_budget" | "targeting_config">): string {
   const cfg = row.targeting_config ?? {}
