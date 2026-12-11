@@ -197,6 +197,11 @@ async function main() {
   installDeck()
   const drip = await tryLoad("lib/listing-presentation/section-drip.ts")
   const gen = await tryLoad("lib/video/chapter-video-generator.ts")
+  // The chapter clips below are narrated by the platform's licensed STOCK voice (NEUTRAL_STOCK_VOICE_ID). A likeness clip that
+  // records no voice or face id is refused at send by the twin grant (presell-policy readTwinGrantAtSend, DG-02 — proven in
+  // test:wave158-e), and that refusal would make every C2 clip, the negatives included, go out without its video for a reason
+  // that is not the one C2 judges. With an id recorded the grant is satisfied and C2 judges only the presentation binding.
+  const route = await tryLoad("lib/did/speech-route.ts")
 
   // ═══ C2 ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
   section("C2 · a chapter clip is never reused or delivered across presentations, nor across regrouped chapters")
@@ -246,6 +251,7 @@ async function main() {
     const leadCovers: string[] = lead.body?.plan?.chapter?.covers ?? [lead.section_key]
     const clipId = k === "FOR" ? CLIP_FOR : k === "COV" ? CLIP_COV : CLIP_GOOD
     const clip = T("ai_video_projects").find((r) => r.id === clipId)!
+    clip.provider_voice_id = route?.NEUTRAL_STOCK_VOICE_ID ?? null
     clip.video_metadata = k === "FOR" ? { presentation_id: P.GOOD, plan_covers: leadCovers, deck_version: "3" } : k === "COV" ? { presentation_id: P.COV, plan_covers: ["not_this_chapter"], deck_version: "3" } : { presentation_id: P.GOOD, plan_covers: leadCovers, deck_version: "3" }
     lead.scheduled_for = iso(-2)
     lead.body = { ...lead.body, chapter_video: { ai_video_project_id: clipId, chapter_index: 0, chapter_title: "Chapter one", deck_version: "3" } }

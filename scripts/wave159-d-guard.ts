@@ -38,6 +38,11 @@ import { makeSimulatedPlaybackFetch } from "./simulated-playback-fetch"
 const SIMULATED_PLAYBACK = makeSimulatedPlaybackFetch()
 
 const ROOT = process.env.W159D_ROOT || process.cwd()
+// The platform's licensed STOCK voice, read from its one definition (lib/did/speech-route.ts NEUTRAL_STOCK_VOICE_ID). A likeness
+// clip that records no voice or face id is refused at send by the twin grant (presell-policy readTwinGrantAtSend, DG-02 — proven in
+// test:wave158-e). The clips below record the voice id a render records, so the grant is satisfied and each check here judges what
+// it was written for, not the grant.
+const STOCK_VOICE_ID = (() => { try { return /NEUTRAL_STOCK_VOICE_ID\s*=\s*"([^"]+)"/.exec(readFileSync(join(ROOT, "lib/did/speech-route.ts"), "utf8"))?.[1] ?? null } catch { return null } })()
 const ORIGIN = "https://app.test"
 process.env.NEXT_PUBLIC_APP_URL = ORIGIN
 let passed = 0, failed = 0
@@ -229,8 +234,8 @@ function world(): MemClient {
     ],
     seller_intakes: [intake(u("6", 1), B1, C_RICH, RICH_ANSWERS), intake(u("6", 3), B1, C_FIX, RICH_ANSWERS), intake(u("6", 5), B1, C_DUP, RICH_ANSWERS), intake(u("6", 6), B1, C_Q, RICH_ANSWERS)],
     ai_video_projects: [
-      { id: V_OK, brokerage_id: B1, agent_id: A1, status: "completed", video_url: "https://bucket.test/meet-dana.mp4", thumbnail_url: "https://bucket.test/meet-dana.jpg", compliance_status: "passed", approval_status: "approved", approved_at: iso(-5), completed_at: iso(-6), video_provider: "did", provider_voice_id: null, provider_metadata: {}, script_content: "Hi, I'm Dana Reyes. You told us the back porch you rebuilt is what you love most, so that is where your listing will start. Our meeting is next week.", captions_enabled: true },
-      { id: V_QUEUED, brokerage_id: B1, agent_id: A1, status: "generating", video_url: null, thumbnail_url: null, compliance_status: "passed", approval_status: "approved", approved_at: iso(-5), completed_at: null, video_provider: "did", provider_voice_id: null, provider_metadata: {}, script_content: "QUEUED-SCRIPT words that must not print.", captions_enabled: true },
+      { id: V_OK, brokerage_id: B1, agent_id: A1, status: "completed", video_url: "https://bucket.test/meet-dana.mp4", thumbnail_url: "https://bucket.test/meet-dana.jpg", compliance_status: "passed", approval_status: "approved", approved_at: iso(-5), completed_at: iso(-6), video_provider: "did", provider_voice_id: STOCK_VOICE_ID, provider_metadata: {}, script_content: "Hi, I'm Dana Reyes. You told us the back porch you rebuilt is what you love most, so that is where your listing will start. Our meeting is next week.", captions_enabled: true },
+      { id: V_QUEUED, brokerage_id: B1, agent_id: A1, status: "generating", video_url: null, thumbnail_url: null, compliance_status: "passed", approval_status: "approved", approved_at: iso(-5), completed_at: null, video_provider: "did", provider_voice_id: STOCK_VOICE_ID, provider_metadata: {}, script_content: "QUEUED-SCRIPT words that must not print.", captions_enabled: true },
     ],
     agent_voice_profiles: [], agent_voice_consents: [],
     remotion_composition_renders: [],

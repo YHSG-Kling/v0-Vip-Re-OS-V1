@@ -265,9 +265,9 @@ function issueOf(r: Row): DesignIssue | null {
   return label ? { id: String(r.id), label, status: r.status ?? null, sendDate: d } : null
 }
 async function listDesignIssues(actor: DesignActor, deps: DesignDeps): Promise<{ ok: true; items: DesignIssue[] } | Fail> {
-  const r = await deps.client.from("newsletter_campaigns").select("id, brokerage_id, agent_id, campaign_name, send_date, status").eq("brokerage_id", actor.brokerageId).order("created_at", { ascending: false }).limit(100)
-  if (r.error) return { ok: false, error: `Your newsletter issues could not be read (${r.error.message}).` }
-  const items = ((r.data ?? []) as Row[]).filter((x) => x.agent_id == null || (actor.agentId != null && x.agent_id === actor.agentId)).map(issueOf).filter((x): x is DesignIssue => !!x)
+  const issues = await deps.client.from("newsletter_campaigns").select("id, brokerage_id, agent_id, campaign_name, send_date, status").eq("brokerage_id", actor.brokerageId).order("created_at", { ascending: false }).limit(100)
+  if (issues.error) return { ok: false, error: `Your newsletter issues could not be read (${issues.error.message}).` }
+  const items = ((issues.data ?? []) as Row[]).filter((x) => x.agent_id == null || (actor.agentId != null && x.agent_id === actor.agentId)).map(issueOf).filter((x): x is DesignIssue => !!x)
   return { ok: true, items }
 }
 

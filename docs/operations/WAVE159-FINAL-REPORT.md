@@ -396,6 +396,14 @@ The round-Y review lanes above read the diff up to `95a676a5a`. The 2026-12-11 p
 
 Still open: the reviewer could not check whether the reactor's downstream steps (kernel dispatch, sequence enrollment, portal cards) are safe to repeat. Nor could it check whether they honour a person's pause or do-not-contact inside the 48-hour replay window.
 
+The second full chain, at `7d650b2f8` (2026-12-11, `GUARD_EXIT=1`), stopped at step 143, `test:check-vocabulary`. That guard tells which table a row came from by the variable's name across the whole file, and two round-Y files reused a name:
+- `lib/design-studio/design-store.ts` called both a newsletter read and a QR mint result `r`;
+- `lib/finance/commission-leak-reaper.ts` called its referral and referral-line rows `r`, a name it also uses for task and ledger rows.
+
+Each flagged value is allowed for what it was compared against. The CHECKs on `referrals.status` and `commission_distributions.status` (read on 2026-12-11) hold "lost" and "voided". "placed" is the mint result's state, not a column. The variables are renamed, with no behaviour change and no baseline entry.
+
+The same commit fixes the fixtures of four presell guards: `test:wave157-m3`, `test:wave159-d`, `test:wave159-y1b` and `test:wave159-yrc`. Their likeness clips recorded neither a voice id nor a face id. Under the twin-grant refusal above, each clip therefore went out without its video. That turned the positives red, and it let those guards' negatives pass for a reason they were not written to judge. The clips now record the platform's licensed stock voice id, read from its one definition in `lib/did/speech-route.ts`, so each guard again judges what it was written for. Real renders record the presenter's id (`lib/video/avatar-track-submit.ts`).
+
 ### R7. Remaining owner security / consent / provider actions
 
 The order is the owner sheet's. Nothing below is done for the owner. Source: `WAVE159-OWNER-ACTION-SHEET.md` Step 6 "Apply order, safest first" and the register `WAVE159-OWNER-ITEMS.md`.

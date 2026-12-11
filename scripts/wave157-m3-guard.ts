@@ -40,6 +40,11 @@ import { makeSimulatedPlaybackFetch } from "./simulated-playback-fetch"
 const SIMULATED_PLAYBACK = makeSimulatedPlaybackFetch()
 
 const ROOT = process.env.W157M3_ROOT || process.cwd()
+// The platform's licensed STOCK voice, read from its one definition (lib/did/speech-route.ts NEUTRAL_STOCK_VOICE_ID). A likeness
+// clip that records no voice or face id is refused at send by the twin grant (presell-policy readTwinGrantAtSend, DG-02 — proven in
+// test:wave158-e). The clips below record the voice id a render records, so the grant is satisfied and each check here judges what
+// it was written for, not the grant.
+const STOCK_VOICE_ID = (() => { try { return /NEUTRAL_STOCK_VOICE_ID\s*=\s*"([^"]+)"/.exec(readFileSync(join(ROOT, "lib/did/speech-route.ts"), "utf8"))?.[1] ?? null } catch { return null } })()
 // The portal link the drip composes needs the app origin (the drip refuses to email a link that resolves nowhere).
 process.env.NEXT_PUBLIC_APP_URL = "https://app.test"
 let passed = 0, failed = 0
@@ -201,11 +206,11 @@ function world(): MemClient {
       pres(P4, B3, C4, null, APPT_H, { agent_id: null }), pres(P5, B1, C2, E5, APPT_H), pres(P6, B1, C1, E6, APPT_H), pres(P7, B1, C1, null, APPT_H), pres(P8, B4, C5, null, APPT_H, { agent_id: null }),
     ],
     ai_video_projects: [
-      { id: V_OK, brokerage_id: B1, agent_id: A1, status: "completed", video_url: "https://bucket.test/intro-reel.mp4", thumbnail_url: "https://bucket.test/intro-reel.jpg", compliance_status: "passed", approval_status: "approved", video_provider: "did", provider_metadata: {} },
-      { id: V_WRONG, brokerage_id: B1, agent_id: A_OTHER, status: "completed", video_url: "https://bucket.test/OTHER-AGENT.mp4", thumbnail_url: null, compliance_status: "passed", approval_status: "approved", video_provider: "did", provider_metadata: {} },
-      { id: V_LIKE, brokerage_id: B1, agent_id: A1, status: "completed", video_url: "https://bucket.test/UNAPPROVED-likeness.mp4", thumbnail_url: null, compliance_status: "passed", approval_status: "draft", video_provider: "did", provider_metadata: {} },
-      { id: V_SCRIPT, brokerage_id: B1, agent_id: A1, status: "script_ready", video_url: null, thumbnail_url: null, compliance_status: "not_evaluated", approval_status: "draft", video_provider: "did", provider_metadata: {} },
-      { id: V_LIKE2, brokerage_id: B3, agent_id: null, status: "completed", video_url: "https://bucket.test/held-likeness.mp4", thumbnail_url: "https://bucket.test/held-likeness.jpg", compliance_status: "passed", approval_status: "draft", video_provider: "did", provider_metadata: {} },
+      { id: V_OK, brokerage_id: B1, agent_id: A1, status: "completed", video_url: "https://bucket.test/intro-reel.mp4", thumbnail_url: "https://bucket.test/intro-reel.jpg", compliance_status: "passed", approval_status: "approved", video_provider: "did", provider_voice_id: STOCK_VOICE_ID, provider_metadata: {} },
+      { id: V_WRONG, brokerage_id: B1, agent_id: A_OTHER, status: "completed", video_url: "https://bucket.test/OTHER-AGENT.mp4", thumbnail_url: null, compliance_status: "passed", approval_status: "approved", video_provider: "did", provider_voice_id: STOCK_VOICE_ID, provider_metadata: {} },
+      { id: V_LIKE, brokerage_id: B1, agent_id: A1, status: "completed", video_url: "https://bucket.test/UNAPPROVED-likeness.mp4", thumbnail_url: null, compliance_status: "passed", approval_status: "draft", video_provider: "did", provider_voice_id: STOCK_VOICE_ID, provider_metadata: {} },
+      { id: V_SCRIPT, brokerage_id: B1, agent_id: A1, status: "script_ready", video_url: null, thumbnail_url: null, compliance_status: "not_evaluated", approval_status: "draft", video_provider: "did", provider_voice_id: STOCK_VOICE_ID, provider_metadata: {} },
+      { id: V_LIKE2, brokerage_id: B3, agent_id: null, status: "completed", video_url: "https://bucket.test/held-likeness.mp4", thumbnail_url: "https://bucket.test/held-likeness.jpg", compliance_status: "passed", approval_status: "draft", video_provider: "did", provider_voice_id: STOCK_VOICE_ID, provider_metadata: {} },
     ],
     remotion_composition_renders: [
       { id: R_PENDING, brokerage_id: B1, agent_user_id: U_AGENT, render_status: "rendering", output_url: null, thumbnail_url: null, used_did_avatar: false, used_voiceover: false, input_props: {} },
