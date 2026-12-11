@@ -220,18 +220,18 @@ Ledger words are copied from the `### G159-Nxx` headings. The owner action is co
 | N24 | Consent screen responsive and readable, correctly branded, legal links; bubble cannot cover consent | PARTIAL | |
 | N25 | Platform staff reach seller-decision work only through an authorized, audited, tenant-scoped act-as | OWNER-HELD | Owner applies m1401 (a platform write to a tenant's seller decisions needs an independently approved grant; grant rows are append-only history; no self-approval in the database). |
 | N26 | Agent and team domain and number grants need proven ownership and entitlement, with no hosting | OWNER-HELD | Owner applies m1403 (one active row per phone number; a team line names its team and an agent line names its agent) and m1402 (the proof needs a person, evidence and a lapse date). |
-| N27 | Full provenance, trigger, writer, receipt, reader, retry and owner for all new capabilities | OWNER-HELD | Owner decides OI-Y11-1 (which registered key owns the platform's data licensing — platform_sentinel or data_steward; the Reddit agreement's doors are the one round-Y row whose owner column waits) and OI-Y11-2 (build a cron_manager replay for kernel-event fan-out failures, or accept log-only for the 203 rows with no retry path). |
+| N27 | Full provenance, trigger, writer, receipt, reader, retry and owner for all new capabilities | PASS—CODE | |
 | N28 | Privileged live before/after probes with two tenants prove the owner-applied packets work | OWNER-HELD | Owner runs the N28 probe from docs/operations/WAVE159-OWNER-ACTION-SHEET.md (section 'N28 — two-tenant live probe'): save the BEFORE run with two seeded demo tenants (seat_a and seat_b), apply the staged packets in the sheet's Step 6 order with m1414 (anonymous and signed-in seats can no longer truncate) run last after the BEFORE reads are saved, run the AFTER probe, then run the judge on the AFTER output; only N28=PASS (exit 0) clears the gate. |
 | N29 | Full real preview: seller, short-notice, buyer, multi-agent, compliance, knowledge, widget, campaign | NOT RUN | Owner authorises an isolated, exact-commit preview and a safe end-to-end run covering: a seller with no questionnaire; a short-notice seller; a buyer; multi-agent and multi-TC offices; a compliance post-close correction; a knowledge-article author; an external widget on a proven site; and a campaign under standing approval. |
 | N30 | Final exact-commit guard chain, build, CI, adversarial review and five separate release states | pending | (integrator fills after the exact-commit chain, build, CI and review) |
 
-**Counts by word (30 gates):** PASS—CODE 16, OWNER-HELD 11, PARTIAL 1, NOT RUN 1, pending 1; PASS—RENDERED 0, PASS—LIVE READ 0, NOT PROVEN 0, FAIL 0. (recounted read-only on 2026-12-11 at `73e6fab7f`; unchanged)
+**Counts by word (30 gates):** PASS—CODE 17, OWNER-HELD 10, PARTIAL 1, NOT RUN 1, pending 1; PASS—RENDERED 0, PASS—LIVE READ 0, NOT PROVEN 0, FAIL 0. (recounted read-only on 2026-12-11 after the owner's OI-Y11-1 ruling went into code: N27 moved from OWNER-HELD to PASS—CODE; no other gate changed)
 
 Where a lane report words a gate differently from the ledger, the ledger word stands and the difference is:
 - N01: Y2 words it PASS—RENDERED on simulated data; the ledger keeps the weaker PASS—CODE.
 - N24: Y9 words it PASS—RENDERED (Chromium at 1440, 768 and 375 px, 182 passed, 0 failed, `scripts/wave159-y9-render.ts`); the ledger says PARTIAL because that script is not a chain step and has no package key, so the registered chain cites only the server render.
 - N12, N13, N15 to N19, N25, N26: the lane reports say PASS—CODE or "met in code"; the ledger says OWNER-HELD because the database half is a packet nobody has run.
-- N27: Y11's gate record says "Owner-held part: none"; the ledger and register say OWNER-HELD (OI-Y11-1, OI-Y11-2), and Y11's own sections 5 and 6 raise both questions. The two sources disagree.
+- N27: Y11's gate record says "Owner-held part: none"; the ledger said OWNER-HELD while OI-Y11-1 and OI-Y11-2 were open. Both were answered in code on 2026-12-11: data licensing is `data_steward`'s (the coverage ledger now derives it for the Reddit record door, checks H6 POSITIVE and H6 LIVE), and the kernel reaction replay is built. The ledger now says PASS—CODE and the two sources agree.
 
 ### R3. Old 163-row ledger status
 
@@ -239,17 +239,17 @@ The ledger now has 193 rows: 75 original cases, 60 owner canaries, 23 gates, 5 r
 
 | Evidence word | Whole ledger (193) | Old 163 now | Old 163 before round Y | Direction and why |
 |---|---|---|---|---|
-| PASS—CODE | 132 | 116 | 116 | unchanged; all 16 new PASS—CODE rows are child gates |
+| PASS—CODE | 133 | 116 | 116 | unchanged; all 17 new PASS—CODE rows are child gates |
 | PASS—RENDERED | 0 | 0 | 0 | |
 | PASS—LIVE READ | 0 | 0 | 0 | |
 | PARTIAL | 16 | 15 | 14 | up 1: OC-C60 |
-| OWNER-HELD | 32 | 21 | 21 | unchanged |
+| OWNER-HELD | 31 | 21 | 21 | unchanged (N27, a child gate, left OWNER-HELD on 2026-12-11) |
 | NOT RUN | 4 | 3 | 3 | unchanged |
 | NOT PROVEN | 2 | 2 | 2 | unchanged |
 | FAIL | 5 | 5 | 6 | down 1: OC-C60 |
 | pending | 2 | 1 | 1 | G159-R1 (CODE GREEN); the other is N30 |
 
-The "old 163 now" column is the whole-ledger column minus the 30 child gates' words. Totals in this table: whole ledger 193 (132 + 16 + 32 + 4 + 2 + 5 + 2); old 163 now 163 (116 + 15 + 21 + 3 + 2 + 5 + 1); old 163 before round Y 163 (116 + 14 + 21 + 3 + 2 + 6 + 1). Each column sums to its row count.
+The "old 163 now" column is the whole-ledger column minus the 30 child gates' words. Totals in this table: whole ledger 193 (133 + 16 + 31 + 4 + 2 + 5 + 2); old 163 now 163 (116 + 15 + 21 + 3 + 2 + 5 + 1); old 163 before round Y 163 (116 + 14 + 21 + 3 + 2 + 6 + 1). Each column sums to its row count.
 
 **FAIL rows (5).** All are live-security or open-P1 rows waiting for owner SQL or code that has not moved:
 - G159-02: owner, office, team, compliance and platform reach. Open P1 R2E-04 (every agent reads every listing's private terms; a TC reads tenant-wide; m1388 is drafted, NOT APPLIED, Part B blocked by 55 session-client sites in 30 files) and the R2A-06 residual (the compliance officer may open a deal through `submitOfferToCompliance`).
@@ -403,6 +403,17 @@ The second full chain, at `7d650b2f8` (2026-12-11, `GUARD_EXIT=1`), stopped at s
 Each flagged value is allowed for what it was compared against. The CHECKs on `referrals.status` and `commission_distributions.status` (read on 2026-12-11) hold "lost" and "voided". "placed" is the mint result's state, not a column. The variables are renamed, with no behaviour change and no baseline entry.
 
 The same commit fixes the fixtures of four presell guards: `test:wave157-m3`, `test:wave159-d`, `test:wave159-y1b` and `test:wave159-yrc`. Their likeness clips recorded neither a voice id nor a face id. Under the twin-grant refusal above, each clip therefore went out without its video. That turned the positives red, and it let those guards' negatives pass for a reason they were not written to judge. The clips now record the platform's licensed stock voice id, read from its one definition in `lib/did/speech-route.ts`, so each guard again judges what it was written for. Real renders record the presenter's id (`lib/video/avatar-track-submit.ts`).
+
+A serial run of every step after 141 on `81c858094` (2026-12-11, 984 steps, 972 passed) found twelve more reds before the third chain. Each was fixed at its cause:
+- `test:persona-journey-wiring`: a mutation's find-string no longer matched the code it mutates; it now matches the current upsert.
+- `test:immediate-operations`: a seller-decision door defaulted a missing act-as role to `admin`. The impersonation reader always sets the role, so the default was dead and is removed.
+- `test:canaries`: the commission canary wrote a phantom `amount` column to `agent_commissions`; it now writes the live gross, agent and net columns.
+- `test:wave147-canaries`: the kiosk fixture's brokerage had no name. Round Y's sender check (Y9) therefore read "our brokerage" against a page rendered for "Lane 147 Realty" and correctly recorded no permission. The fixture now names the brokerage; the assertion is unchanged.
+- `test:proxy-graph-budget`, `test:wave156-l`, `test:wave156-canaries`: the app's module union reached 5,301 against a budget of 5,300. `lib/kernel/machine-task-sources.ts` (one constant, one reader) merged into its only caller, `app/actions/tasks.ts`, with no capability removed. `test:wave156-l`'s export parser also missed a re-export block that followed a one-line local export; the parser is fixed, with a positive control.
+- `test:action-evidence-census`, `test:reactor-reaction-decisions`: a private helper in `lib/kernel/notification-engine.ts` hid the reaction ledger's door from both guards. The helper is inlined back into `processKernelEvent`, with no behaviour change; the replay hook reads the claim's kind.
+- `test:intent-driven-followup`: the topic read used a literal 14-day window. The window is now derived from the Reddit trend scorer (`redditTrendReadStart` in `lib/content-intel/topic-themes.ts`), so the read and the comparison cannot drift.
+- `test:proof-only-exports`: a tombstone named a line that had moved.
+- `test:wave156-m`: the census's owner-held set had moved by three rows in round Y. Two staff doors were answered from addendum §5. The Reddit record door joined the set and then left it on 2026-12-11 under the owner's OI-Y11-1 ruling (`data_steward`). The adjudication table now has 61 rows.
 
 ### R7. Remaining owner security / consent / provider actions
 

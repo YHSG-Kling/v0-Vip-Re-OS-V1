@@ -1452,10 +1452,16 @@ function classify(x: ClassInput): { c: Classification; ev: string } | null {
 //     its held question (no ruling is invented).
 const SECTION5_ONBOARDING = "Platform subscriber acquisition/onboarding → platform-level `platform_sentinel` and existing SaaS control plane"
 const SECTION5_RECOVERY = "Operational retries, missed sends, dead-letter queue and recovery → cron_manager"
-/** PURE — the §5 owner of a platform-staff door, or null (the door stays held). */
+// A THIRD OWNER, BY THE OWNER'S OWN RULING (not §5): OI-Y11-1 (docs/operations/WAVE159-OWNER-ITEMS.md) asked which registered key owns the
+// platform's data licensing — the Reddit agreement's record / co-sign / revoke doors — and the owner answered on 2026-12-11. The co-sign
+// and revoke doors already derive data_steward from the table they write; the record door writes only the staff audit log, so it was the
+// one row left holding the question. A staff door whose verb records, co-signs or revokes a platform data licence is data_steward's.
+const OWNER_RULING_DATA_LICENSING = "owner ruling OI-Y11-1 (2026-12-11): data_steward (\"source provenance\" — data licensing is provenance, not the SaaS control plane)"
+/** PURE — the §5 owner of a platform-staff door (or the owner's ruling for a data-licence door), or null (the door stays held). */
 function staffDoorSection5Owner(file: string, action: string): { owner: string; why: string } | null {
   if (/subscriber|onboard/i.test(file) || /subscriber|onboard/i.test(action)) return { owner: "platform_sentinel", why: `addendum §5 row, verbatim: "${SECTION5_ONBOARDING}"` }
   if (/^(?:replay|retry|reap|redrive)[A-Z_]/.test(action)) return { owner: "cron_manager", why: `addendum §5 row, verbatim: "${SECTION5_RECOVERY}"` }
+  if (/^(?:record|cosign|revoke)\w*PlatformLicense$/.test(action)) return { owner: "data_steward", why: OWNER_RULING_DATA_LICENSING }
   return null
 }
 // ══ 6c. WAVE 159 (lane Y11, gate G159-N27) — THE TWO RULES ROUND Y ADDED ═══════════════════════════════════════════════════
@@ -3742,14 +3748,15 @@ async function main(): Promise<void> {
     const kerRows = realRows.filter((r) => r.trigger_kind === "kernel_event" && r.consequential && r.failure_handling.startsWith("unresolved"))
     check(`H5b LIVE: the kernel-event survivor verifies on the real tree and binds every one of the ${kerRows.length} consequential kernel_event rows without a recovery of their own`,
       RECOVERY_SURVIVORS.some((x) => x.kind === "kernel_event") && kerRows.length > 0 && kerRows.every((r) => !!r.recovery_bound), `${kerRows.filter((r) => !r.recovery_bound).length} unbound`)
-    check("H6 POSITIVE: a staff door whose verb is a replay / retry / reap, or whose module says subscriber / onboarding, is owned by the §5 row verbatim — NEGATIVE: any other staff door (a Reddit licence, a platform announcement) keeps its held question",
+    check("H6 POSITIVE: a staff door whose verb is a replay / retry / reap, or whose module says subscriber / onboarding, is owned by the §5 row verbatim; a door that records / co-signs / revokes a platform data licence is data_steward's by the owner's ruling OI-Y11-1 — NEGATIVE: any other staff door (a platform announcement, a licence LISTING) keeps its held question",
       staffDoorSection5Owner("app/actions/superadmin/ai-ops.ts", "replaySignalAction")?.owner === "cron_manager" && staffDoorSection5Owner("app/actions/admin/create-subscriber.ts", "retrySubscriberInvite")?.owner === "platform_sentinel"
-      && staffDoorSection5Owner("app/actions/scrape-social-media.ts", "recordRedditPlatformLicense") === null && staffDoorSection5Owner("app/actions/superadmin/platform-announcements.ts", "postPlatformAnnouncementAction") === null
-      && staffDoorSection5Owner("app/actions/x.ts", "replayable") === null)
-    check("H6 LIVE: replaySignalAction is cron_manager's and retrySubscriberInvite platform_sentinel's (no longer held); recordRedditPlatformLicense stays owner-held with the staff-door question",
+      && staffDoorSection5Owner("app/actions/scrape-social-media.ts", "recordRedditPlatformLicense")?.owner === "data_steward" && staffDoorSection5Owner("app/actions/superadmin/platform-announcements.ts", "postPlatformAnnouncementAction") === null
+      && staffDoorSection5Owner("app/actions/scrape-social-media.ts", "listRedditPlatformLicenses") === null && staffDoorSection5Owner("app/actions/x.ts", "replayable") === null)
+    check("H6 LIVE: replaySignalAction is cron_manager's, retrySubscriberInvite platform_sentinel's and recordRedditPlatformLicense data_steward's (none held); NEGATIVE CONTROL: postPlatformAnnouncementAction keeps its held staff-door question",
       live("server_action:app/actions/superadmin/ai-ops.ts#replaySignalAction")?.registered_manager === "cron_manager" && live("server_action:app/actions/admin/create-subscriber.ts#retrySubscriberInvite")?.registered_manager === "platform_sentinel"
-      && live("server_action:app/actions/scrape-social-media.ts#recordRedditPlatformLicense")?.state === "owner-held",
-      JSON.stringify(["server_action:app/actions/superadmin/ai-ops.ts#replaySignalAction", "server_action:app/actions/admin/create-subscriber.ts#retrySubscriberInvite", "server_action:app/actions/scrape-social-media.ts#recordRedditPlatformLicense"].map((i) => [live(i)?.registered_manager, live(i)?.state])))
+      && live("server_action:app/actions/scrape-social-media.ts#recordRedditPlatformLicense")?.registered_manager === "data_steward" && live("server_action:app/actions/scrape-social-media.ts#recordRedditPlatformLicense")?.state !== "owner-held"
+      && live("server_action:app/actions/superadmin/platform-announcements.ts#postPlatformAnnouncementAction")?.state === "owner-held",
+      JSON.stringify(["server_action:app/actions/superadmin/ai-ops.ts#replaySignalAction", "server_action:app/actions/admin/create-subscriber.ts#retrySubscriberInvite", "server_action:app/actions/scrape-social-media.ts#recordRedditPlatformLicense", "server_action:app/actions/superadmin/platform-announcements.ts#postPlatformAnnouncementAction"].map((i) => [live(i)?.registered_manager, live(i)?.state])))
   }
 
   const st = { working: 0, partial: 0, missing: 0, "owner-held": 0 } as Record<State, number>

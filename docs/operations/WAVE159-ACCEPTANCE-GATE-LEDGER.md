@@ -16,11 +16,11 @@ Rows: 193 = 75 original cases + 60 owner canaries + 23 gates + 5 release states 
 
 | Evidence word | Rows |
 |---|---|
-| PASS—CODE | 132 |
+| PASS—CODE | 133 |
 | PASS—RENDERED | 0 |
 | PASS—LIVE READ | 0 |
 | PARTIAL | 16 |
-| OWNER-HELD | 32 |
+| OWNER-HELD | 31 |
 | NOT RUN | 4 |
 | NOT PROVEN | 2 |
 | FAIL | 5 |
@@ -546,15 +546,13 @@ Rows: 193 = 75 original cases + 60 owner canaries + 23 gates + 5 release states 
 - **OWNER-HELD — exact owner action:** Owner applies m1403 (one active row per phone number; a team line names its team and an agent line names its agent) and m1402 (the proof needs a person, evidence and a lapse date).
 - **Safe blocked behaviour meanwhile:** The code refuses each listed case; the one-active-row-per-number rule is enforced in the database only once m1403 is applied.
 
-### G159-N27 — OWNER-HELD
+### G159-N27 — PASS—CODE
 
 - **Pass condition (short):** Full provenance, trigger, writer, receipt, reader, retry and owner for all new capabilities.
 - **Lane:** Y11.
-- **Named evidence:** `test:wave159-y11` POS `POSITIVE: a fully wired fixture capability is working, every link named`, `POSITIVE CONTROL: the same function that also notifies a brokerage admin IS attended` · NEG `NEGATIVE: an UNASSIGNED workflow is detected and not counted working`, `NEGATIVE: a DEAD-END follow-up is detected and not counted working`<br>`test:os-coverage-ledger` POS `H2 POSITIVE: classify` · NEG `H1 NEGATIVE CONTROL`
+- **Named evidence:** `test:wave159-y11` POS `POSITIVE: a fully wired fixture capability is working, every link named`, `POSITIVE CONTROL: the same function that also notifies a brokerage admin IS attended` · NEG `NEGATIVE: an UNASSIGNED workflow is detected and not counted working`, `NEGATIVE: a DEAD-END follow-up is detected and not counted working`<br>`test:os-coverage-ledger` POS `H2 POSITIVE: classify`, `H6 POSITIVE` · NEG `H1 NEGATIVE CONTROL`, `H6 LIVE`
 - **Exercised:** driven-door.
-- **Note:** test:wave159-y11 24/0 on the merged tree and red at the pre-Y11 base (WAVE159_Y11_FAIL); test:os-coverage-ledger 183/0 (from 170/3): 3,170 rows, 3,049 working, 0 partial, 59 missing (every one frozen and named, none added), 62 owner-held. Disclosed narrowing: a DECISION event (rejected, cancelled, gated, dropped) is a fact, not an obligation.
-- **OWNER-HELD — exact owner action:** Owner decides OI-Y11-1 (which registered key owns the platform's data licensing — platform_sentinel or data_steward; the Reddit agreement's doors are the one round-Y row whose owner column waits) and OI-Y11-2 (build a cron_manager replay for kernel-event fan-out failures, or accept log-only for the 203 rows with no retry path).
-- **Safe blocked behaviour meanwhile:** Every round-Y gap the ledger found is closed in code (the ten round-Y rows; three failure events now notify brokerage admins). What waits is the owner column of one staff door and a platform-wide retry path for kernel-event fan-out failures — both published in the ledger, neither hidden.
+- **Note:** Both owner questions this gate held are answered in code (2026-12-11). OI-Y11-1: the owner named data_steward for the platform's data licensing, and the coverage ledger now derives it for the Reddit agreement's record door (scripts/os-coverage-ledger.ts staffDoorSection5Owner, checks H6 POSITIVE and H6 LIVE, with a platform-announcement door as the held negative control). OI-Y11-2: the kernel reaction replay is built (lib/kernel/kernel-reaction-replay.ts under cron_manager, test:kernel-reaction-replay). test:wave159-y11 24/0 and red at the pre-Y11 base (WAVE159_Y11_FAIL); test:os-coverage-ledger 185/0: 3,170 rows, 3,050 working, 0 partial, 59 missing (every one frozen and named, none added), 61 owner-held — the held rows are the wave-156 adjudication table's, each with its own owner question. Disclosed narrowing: a DECISION event (rejected, cancelled, gated, dropped) is a fact, not an obligation.
 
 ### G159-N28 — OWNER-HELD
 

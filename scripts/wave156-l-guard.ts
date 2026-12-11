@@ -116,10 +116,14 @@ function exportsOf(root: string, file: string, cache: Map<string, ExportInfo>): 
   if (file.endsWith(".json")) { info.local.add("default"); return info }
   const src = blankComments(fs.readFileSync(file, "utf8"))
   const res = (spec: string) => resolveSpec(root, spec, file)
-  for (const m of src.matchAll(/(?:^|\n)[ \t]*export\s+(?:declare\s+)?(?:default\s+)?(?:async\s+)?(?:abstract\s+)?(function\*?|const|let|var|class|enum|interface|type|namespace)\s+([A-Za-z_$][\w$]*)/g)) info.local.add(m[2])
-  for (const m of src.matchAll(/(?:^|\n)[ \t]*export\s+(?:const|let|var)\s+\{([^}]*)\}\s*=/g)) for (const p of m[1].split(",")) { const n = p.split(":").pop()!.trim(); if (n) info.local.add(n) }
-  if (/(?:^|\n)[ \t]*export\s+default\b/.test(src)) info.local.add("default")
-  for (const m of src.matchAll(/(?:^|\n)[ \t]*export\s+(?:type\s+)?\{([^}]*)\}\s*(from\s*["']([^"']+)["'])?/g)) {
+  // Each pattern starts a line by LOOKING BEHIND at its newline, never by consuming it. A local `export { a }` takes the
+  // whitespace after it (blanked comments included) as it looks for an optional `from`, and that ran through the next line's
+  // newline. The next `export { … } from` then had no line start left to match, and every name it re-exports read as dangling.
+  // lib/assets/screenshot-capture.ts is the case that showed it (round Y, 2026-12-11). Control in §B.
+  for (const m of src.matchAll(/(?:^|(?<=\n))[ \t]*export\s+(?:declare\s+)?(?:default\s+)?(?:async\s+)?(?:abstract\s+)?(function\*?|const|let|var|class|enum|interface|type|namespace)\s+([A-Za-z_$][\w$]*)/g)) info.local.add(m[2])
+  for (const m of src.matchAll(/(?:^|(?<=\n))[ \t]*export\s+(?:const|let|var)\s+\{([^}]*)\}\s*=/g)) for (const p of m[1].split(",")) { const n = p.split(":").pop()!.trim(); if (n) info.local.add(n) }
+  if (/(?:^|(?<=\n))[ \t]*export\s+default\b/.test(src)) info.local.add("default")
+  for (const m of src.matchAll(/(?:^|(?<=\n))[ \t]*export\s+(?:type\s+)?\{([^}]*)\}\s*(from\s*["']([^"']+)["'])?/g)) {
     for (const p of m[1].split(",")) {
       const t = p.trim().replace(/^type\s+/, ""); if (!t) continue
       const [orig, alias] = t.split(/\s+as\s+/).map((s) => s.trim())
@@ -127,8 +131,8 @@ function exportsOf(root: string, file: string, cache: Map<string, ExportInfo>): 
       else info.local.add(alias ?? orig)
     }
   }
-  for (const m of src.matchAll(/(?:^|\n)[ \t]*export\s+\*\s+from\s*["']([^"']+)["']/g)) { const r = res(m[1]); if (r) info.stars.push(r) }
-  for (const m of src.matchAll(/(?:^|\n)[ \t]*export\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from/g)) info.local.add(m[1])
+  for (const m of src.matchAll(/(?:^|(?<=\n))[ \t]*export\s+\*\s+from\s*["']([^"']+)["']/g)) { const r = res(m[1]); if (r) info.stars.push(r) }
+  for (const m of src.matchAll(/(?:^|(?<=\n))[ \t]*export\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from/g)) info.local.add(m[1])
   return info
 }
 function resolveSpec(root: string, spec: string, from: string): string | null {
@@ -269,14 +273,15 @@ async function main() {
   section("§B · every imported name still has an exporter; the moved symbols")
   {
     const dir = fixture({
-      "app/page.tsx": `import { ONE, GONE } from "../lib/barrel"\nimport { DEEP } from "../lib/barrel"\nexport default function P() { return ONE }\n`,
-      "lib/barrel.ts": `export { ONE } from "./one"\nexport * from "./deep"\n`,
-      "lib/one.ts": `export const ONE = 1\n`, "lib/deep.ts": `export * from "./deeper"\n`, "lib/deeper.ts": `export function DEEP() { return 1 }\n`,
+      "app/page.tsx": `import { ONE, GONE } from "../lib/barrel"\nimport { DEEP, NEXT, LOCAL } from "../lib/barrel"\nexport default function P() { return ONE }\n`,
+      "lib/barrel.ts": `export { ONE } from "./one"\nexport * from "./deep"\nexport { LOCAL } // a local re-export, then a comment line\n\n// ── the next block ──\nexport {\n  NEXT,\n} from "./one"\nconst LOCAL = 1\n`,
+      "lib/one.ts": `export const ONE = 1\nexport const NEXT = 2\n`, "lib/deep.ts": `export * from "./deeper"\n`, "lib/deeper.ts": `export function DEEP() { return 1 }\n`,
     })
     try {
       const d = danglingImports(dir, [path.join(dir, "app/page.tsx")])
       check("POSITIVE CONTROL: a planted dangling import (GONE) is found", d.some((x) => /imports GONE from lib\/barrel\.ts/.test(x)), d)
       check("CONTROL: a name exported only through an `export *` chain (DEEP) and a named re-export (ONE) resolve", !d.some((x) => /imports (DEEP|ONE) /.test(x)), d)
+      check("CONTROL: a named re-export block that follows a local `export { … }` and a comment line (NEXT) resolves, and so does the local one (LOCAL)", !d.some((x) => /imports (NEXT|LOCAL) /.test(x)), d)
     } finally { fs.rmSync(dir, { recursive: true, force: true }) }
   }
   const dangling = danglingImports(ROOT, now.union)

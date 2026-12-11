@@ -4136,7 +4136,6 @@
     "lib/kernel/local-lifestyle.ts": 1,
     "lib/kernel/lookalike-audience.ts": 3,
     "lib/kernel/lookalike-research.ts": 4,
-    "lib/kernel/machine-task-sources.ts": 1,
     "lib/kernel/manager-activity.ts": 2,
     "lib/kernel/manager-delegation.ts": 18,
     "lib/kernel/manager-dissent.ts": 6,
@@ -21821,9 +21820,6 @@
       "researchLookalikeDenominators",
       "composeResearchBriefs",
       "composeAcquisitionInputs"
-    ],
-    "lib/kernel/machine-task-sources.ts": [
-      "isMachineStateTaskSource"
     ],
     "lib/kernel/manager-activity.ts": [
       "activitySubjectOf",

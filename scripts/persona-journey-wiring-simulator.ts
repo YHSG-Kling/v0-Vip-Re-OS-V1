@@ -462,12 +462,13 @@ const CHECKS: Check[] = [
     },
     breaks: {
       file: F.tcPool,
-      // The upsert names its row object (the re-assignment clear is a guarded spread inside it, so the opposite-missing census can
-      // read the columns it writes); the mutation still renames the junction the one writer upserts.
+      // The upsert spreads its row object, and the re-assignment clear is a guarded spread inside it. That keeps the packet-only
+      // columns in the statement's own text, where the packet register reads them. The mutation still renames the junction the one
+      // writer upserts.
       find: `    .from("transaction_assignments")
-    .upsert(row, { onConflict`,
+    .upsert({ ...row,`,
       replace: `    .from("transaction_assignments_disabled")
-    .upsert(row, { onConflict`,
+    .upsert({ ...row,`,
     },
   },
   {

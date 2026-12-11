@@ -1,12 +1,12 @@
 {
  "generator": "scripts/os-coverage-ledger.ts --write (wave 155, lane 155B1) — GENERATED, do not edit; per-row ledger: coverage/os-arbitration-coverage.json (on demand)",
  "states": {
-  "working": 3049,
-  "owner-held": 62,
+  "working": 3050,
+  "owner-held": 61,
   "missing": 59
  },
  "classification": {
-  "OWNER_HELD": 62,
+  "OWNER_HELD": 61,
   "DECLARATIVE_READ_ONLY": 54,
   "SIMULATED_ONLY": 4,
   "UNKNOWN": 1
@@ -43,7 +43,7 @@
    "OWNER_HELD": 8
   },
   "acquisition": {
-   "OWNER_HELD": 3,
+   "OWNER_HELD": 2,
    "DECLARATIVE_READ_ONLY": 16
   }
  },
@@ -91,10 +91,10 @@
    ]
   },
   "OWNER_HELD": {
-   "rows": 62,
+   "rows": 61,
    "byKind": {
     "kernel_event": 38,
-    "server_action": 23,
+    "server_action": 22,
     "http": 1
    },
    "evidenceClass": {
@@ -103,7 +103,6 @@
     "OWNER_HELD entry: owner-held pending owner ruling (lane 155R22 part 3 — the census could not derive an accountable manager, and none is type": 4,
     "OWNER_HELD entry: owner-held (own record: notifications @ app/actions/notifications.ts:127): The seat's own record (lane 155R18 owner decisi": 1,
     "OWNER_HELD entry: owner-held (own record: notifications @ app/actions/notifications.ts:96): The seat's own record (lane 155R18 owner decisio": 1,
-    "OWNER_HELD entry: owner-held (platform-staff door: gateStaffAction @ app/actions/scrape-social-media.ts:391): Platform-staff acts: only plat": 1,
     "OWNER_HELD entry: owner-held (platform-staff door: gateStaffAction @ app/actions/superadmin/secret-migration.ts:18): Platform-staff acts: on": 1,
     "OWNER_HELD entry: owner-held (platform-staff door: platformStaffCan @ app/actions/superadmin/stripe-webhook-events.ts:32): Platform-staff ac": 1,
     "OWNER_HELD entry: owner-held (platform-staff door: requirePlatformCapability @ app/actions/superadmin/ai-ops.ts:32): Platform-staff acts: on": 1,
@@ -190,7 +189,7 @@
     },
     {
      "kind": "kernel_event",
-     "text": "bound by rule (addendum §5 \"Operational retries, missed sends, dead-letter queue and recovery → cron_manager\"): replayFailedKernelReactions @ lib/kernel/kernel-reaction-replay.ts:165 — a failed reaction receipt is re-dri"
+     "text": "bound by rule (addendum §5 \"Operational retries, missed sends, dead-letter queue and recovery → cron_manager\"): replayFailedKernelReactions @ lib/kernel/kernel-reaction-replay.ts:173 — a failed reaction receipt is re-dri"
     }
    ],
    "note": "recovery is REPORTED per row but is not a judged link (ECC agent-architecture-audit layer 12 cross-check): a failed autonomous run with no retry / sweep / escalation on its path. `rows` = rows with NO retry path at all (after the §5 rule binds each kind to its VERIFIED cron_manager survivor); a kind with no verified survivor (a kernel event's fan-out failure is logged, never re-driven) stays counted, never hidden"

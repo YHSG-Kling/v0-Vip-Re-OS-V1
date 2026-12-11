@@ -91,7 +91,7 @@ async function requireCaller(): Promise<{ ok: true; caller: Caller } | { ok: fal
       return {
         ok: true,
         caller: {
-          userId: imp.userId, brokerageId: imp.brokerageId, userType: (imp.userType || "admin") as UserRole, platformStaff: true,
+          userId: imp.userId, brokerageId: imp.brokerageId, userType: imp.userType as UserRole, platformStaff: true,
           actAs: { sessionId: imp.sessionId, impersonatorUserId: imp.impersonatorUserId, mode: imp.mode, tenantLevel: imp.userId === user.id },
         },
       }

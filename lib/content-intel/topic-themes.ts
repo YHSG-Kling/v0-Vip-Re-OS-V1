@@ -822,8 +822,13 @@ export interface RedditTopicRow {
  * theme RISING (≥ 3 threads this week and at least 1.5× last week, or new this week). Counts, subreddits and public engagement are
  * the evidence; no thread's words, no author. Window: 7 days against the 7 before.
  */
+const redditTrendWindowMs = (opts: { windowDays?: number }) => Math.max(1, opts.windowDays ?? 7) * 86_400_000
+/** Where the Reddit trend read starts: this window and the one before it — the two windows redditTrendThemes compares. */
+export function redditTrendReadStart(now: Date, opts: { windowDays?: number } = {}): Date {
+  return new Date(now.getTime() - 2 * redditTrendWindowMs(opts))
+}
 export function redditTrendThemes(rows: readonly RedditTopicRow[], now: Date, opts: { windowDays?: number } = {}): { themes: IntelTheme[]; dropped: Record<string, number> } {
-  const W = Math.max(1, opts.windowDays ?? 7) * 86_400_000
+  const W = redditTrendWindowMs(opts)
   const dropped: Record<string, number> = {}
   const drop = (k: string) => { dropped[k] = (dropped[k] ?? 0) + 1 }
   type Tally = { cur: number; prev: number; engagement: number; subs: Set<string>; url: string | null; newest: string }

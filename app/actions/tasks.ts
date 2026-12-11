@@ -16,10 +16,21 @@ import { emitKernelEvent } from "@/lib/kernel/emit"
 // RLS matched zero rows, and supabase-js RESOLVED the refusal — delete reported
 // success over nothing. New tenant-writing actions should adopt this seam.
 import { resolveWriteContext } from "@/lib/platform/acting-context"
-import { isMachineStateTaskSource } from "@/lib/kernel/machine-task-sources"
 // The ONE way a notifications row gets its tenant — the recipient's users.brokerage_id,
 // which is the exact value the badge-count reader compares against.
 import { resolveRecipientBrokerageId } from "@/lib/notifications/recipient-tenant"
+
+// TASK SOURCES WHOSE `description` COLUMN IS MACHINE STATE, NOT PROSE (Wave 159 round Y review, C1). A `tasks` row normally carries
+// a human's words in `description`. Two sources keep a JSON document there instead, and the code that reads it trusts it:
+//   · "coaching_moment" — lib/kernel/agent-coaching.ts MomentState (mentor grants, completedAt, the recorded mentor, the matched
+//     course), also sealed with an HMAC there;
+//   · "ai_callback"     — lib/ai-isa/callback-task.ts CallbackNote (the dispatch cron's schedule, lead id, attempt count).
+// updateTask below is the one generic writer of that column, so the list lives beside it (module-private: a "use server" file
+// exports only actions). It was lib/kernel/machine-task-sources.ts, merged here so the app reaches one module fewer.
+const MACHINE_STATE_TASK_SOURCES: readonly string[] = ["coaching_moment", "ai_callback"]
+function isMachineStateTaskSource(source: unknown): boolean {
+  return typeof source === "string" && MACHINE_STATE_TASK_SOURCES.includes(source)
+}
 
 /**
  * Get all tasks for a user or filtered by parameters.
@@ -309,7 +320,7 @@ export async function updateTask(params: {
     if (!before) return { success: false, error: "Task not found in your brokerage" }
 
     // Wave 159 round Y review (C1): a task whose source keeps machine state in `description` (a coaching moment's mentor
-    // grants and completion, an AI callback's schedule — lib/kernel/machine-task-sources.ts) is not editable here. This
+    // grants and completion, an AI callback's schedule — MACHINE_STATE_TASK_SOURCES above) is not editable here. This
     // writer let any brokerage seat rewrite that column with no look at the source, so an agent could grant a mentor a client
     // nobody shared or mark a moment "Completed" with no passed quiz. Title, due date, priority and status stay editable.
     // Evidence (integrator's read-only catalog query of the live database): public.tasks has policy tasks_tenant_update FOR UPDATE

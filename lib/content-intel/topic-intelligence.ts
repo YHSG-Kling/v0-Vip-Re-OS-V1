@@ -39,7 +39,7 @@ import { intakeTopicIdeas, type TopicIdea } from "./topic-intake"
 import {
   competitorPostThemes, viralPatternThemes, customerQuestionThemes, educationGapThemes, aiSearchGapThemes, marketThemes, publicResearchThemes,
   type CitationRow, type CompetitorContentRow, type IntelTheme, type MarketDataRow, type ModuleRow, type PublicResearchRow, type QuestionRow,
-  type TopicEvidence, type TopicFeed, type TopicSourceClass, redditTrendThemes, type RedditTopicRow,
+  type TopicEvidence, type TopicFeed, type TopicSourceClass, redditTrendThemes, redditTrendReadStart, type RedditTopicRow,
 } from "./topic-themes"
 // The ONE campaign delivery-evidence count (pure module, no imports — safe on every loader that loads this file; relative, like
 // this file's other imports, so no loader needs the "@/" alias to reach it).
@@ -206,9 +206,9 @@ export async function runTopicIntelligencePass(db: Db, brokerageId: string, opts
     if (/^[0-9a-f-]{36}$/i.test(brokerageId)) {
       const { data, error } = await db.from("content_topic_bank").select("topic_posted_at, source_url, status, expires_at, raw_data")
         .or(`brokerage_id.eq.${brokerageId},brokerage_id.is.null`).eq("raw_data->intake->>source_kind", "reddit_thread")
-        .gte("topic_posted_at", new Date(now.getTime() - 14 * DAY_MS).toISOString()).limit(1000)
+        .gte("topic_posted_at", redditTrendReadStart(now).toISOString()).limit(1000)
       if (error) out.blindSpots.push(`Reddit trends not read (${error.message ?? "unknown"})`)
-      else if ((data ?? []).length === 0) out.blindSpots.push("Reddit trends: no Reddit threads filed in the last 14 days (needs an active, licensed Reddit topic source)")
+      else if ((data ?? []).length === 0) out.blindSpots.push("Reddit trends: no Reddit threads filed this week or the week before (needs an active, licensed Reddit topic source)")
       else { const r = redditTrendThemes(data as RedditTopicRow[], now); addDropped(r.dropped); themes.push(...r.themes) }
     }
 

@@ -77,7 +77,7 @@ readback → next event or terminal outcome → recovery`. Where each fact lives
 Found and fixed: `same_contact` had TWO deciders at the starting commit (the AI ISA over touches, and a delegation's assignee when two
 managers raced on a delegation ABOUT a contact). A delegation race is not a touch; it is now `entity_version`.
 
-## The owner-held rows (63 — one per census owner-held row; recommendations: observation-only 25 · human/platform authority 16 · existing manager 11 · deterministic rule owner 10 · retire onto survivor 1 · wire-to-product 0)
+## The owner-held rows (61 — one per census owner-held row; recommendations: observation-only 25 · human/platform authority 14 · existing manager 11 · deterministic rule owner 10 · retire onto survivor 1 · wire-to-product 0)
 
 | row | recommendation | evidence | owner question |
 |---|---|---|---|
@@ -120,7 +120,6 @@ managers raced on a delegation ABOUT a contact). A delegation race is not a touc
 | `kernel_event:user_onboarding_completed` | **deterministic rule owner** | lib/kernel/event-reactor.ts:4919 — the one award trigger, evidence-gated, under recruiting_manager | Does the deterministic award rule (LIFECYCLE_AWARD_RULES under recruiting_manager, evidence-gated) count as the decision owner, with a person able to revoke an award? |
 | `kernel_event:user_onboarding_started` | **observation-only** | scripts/event-claims-ledger.ts:52 — the claims ledger's own reading: record? onboarding started (lib/kernel/onboarding.ts); the onboarding-health sweep already watches stalls | Is `user_onboarding_started` a record that nothing needs to act on? |
 | `kernel_event:user_onboarding_step_completed` | **deterministic rule owner** | lib/kernel/event-reactor.ts:4919 — the one award trigger, evidence-gated, under recruiting_manager | Does the deterministic award rule (LIFECYCLE_AWARD_RULES under recruiting_manager, evidence-gated) count as the decision owner, with a person able to revoke an award? |
-| `server_action:app/actions/admin/create-subscriber.ts#retrySubscriberInvite` | **human/platform authority** | app/actions/admin/create-subscriber.ts:221 — a platform-role gate on its own path; recorded in the staff audit log | Should this platform-staff act stay a human platform act recorded in the staff audit log, with no AI manager performing it? |
 | `server_action:app/actions/admin/manager-evals.ts#completeRegionalConventionReview` | **existing manager** | app/actions/admin/manager-evals.ts:892 — typed as finance_manager's at lib/managers/regional-convention-review.ts:51 | Is the yearly regional closing-cost convention review the Finance Manager's act, as the code already types it? |
 | `server_action:app/actions/admin/manager-evals.ts#overrideDeliberationWinner` | **human/platform authority** | app/actions/admin/manager-evals.ts:764 — recordPrincipalOverride writes the principal's call on the referral's manager_signals payload | Is a broker's override of a cross-manager deliberation a human authority act that no manager owns? |
 | `server_action:app/actions/buyer-lifecycle-core.ts#executeBuyerStateTransition` | **existing manager** | app/actions/buyer-lifecycle-core.ts:98 — the Shopping Agent owns the buyer side | Is every buyer lifecycle transition the Shopping Agent's act, whatever state it lands in? |
@@ -134,7 +133,6 @@ managers raced on a delegation ABOUT a contact). A delegation race is not a touc
 | `server_action:app/actions/notifications.ts#markAllRead` | **human/platform authority** | app/actions/notifications.ts:115 — own rows only | Is a write pinned to the signed-in seat's own rows a human act that needs no manager owner (the session is the authority)? |
 | `server_action:app/actions/notifications.ts#markNotificationRead` | **human/platform authority** | app/actions/notifications.ts:84 — own rows only | Is a write pinned to the signed-in seat's own rows a human act that needs no manager owner (the session is the authority)? |
 | `server_action:app/actions/social/generate-social-post.ts#generateContextualDraft` | **existing manager** | app/actions/social/generate-social-post.ts:516 — a draft returned to the composer, compliance-checked, nothing published | Is a contextual social-post draft the Campaign Orchestrator's act? |
-| `server_action:app/actions/superadmin/ai-ops.ts#replaySignalAction` | **human/platform authority** | app/actions/superadmin/ai-ops.ts:95 — a platform-role gate on its own path; recorded in the staff audit log | Should this platform-staff act stay a human platform act recorded in the staff audit log, with no AI manager performing it? |
 | `server_action:app/actions/superadmin/ai-ops.ts#runCredentialRefreshAction` | **human/platform authority** | app/actions/superadmin/ai-ops.ts:85 — a platform-role gate on its own path; recorded in the staff audit log | Should this platform-staff act stay a human platform act recorded in the staff audit log, with no AI manager performing it? |
 | `server_action:app/actions/superadmin/platform-announcements.ts#postPlatformAnnouncementAction` | **human/platform authority** | app/actions/superadmin/platform-announcements.ts:18 — a platform-role gate on its own path; recorded in the staff audit log | Should this platform-staff act stay a human platform act recorded in the staff audit log, with no AI manager performing it? |
 | `server_action:app/actions/superadmin/platform-reception.ts#bindPlatformReceptionAction` | **human/platform authority** | app/actions/superadmin/platform-reception.ts:35 — a platform-role gate on its own path; recorded in the staff audit log | Should this platform-staff act stay a human platform act recorded in the staff audit log, with no AI manager performing it? |
@@ -157,6 +155,12 @@ managers raced on a delegation ABOUT a contact). A delegation race is not a touc
 - `server_action:app/actions/lifetime-customer-touchpoints.ts#calculateEngagementScore` — now `working` — lane 157O.3 wired the nightly engagement-scores cron and a Recalculate control (D26)
 - `server_action:app/actions/transactions.ts#updateTransaction` — now `working` — lane 157O.3 wired the deal header's details editor (D26)
 - `server_action:app/actions/vendor-payments.ts#submitVendorInvoice` — now `working` — lane 157O.3 wired Submit / Issue draft on both vendor panels (D26)
+
+### Left the owner-held set in wave 159 round Y (each question answered in code; no `OWNER_HELD` entry was edited)
+
+- `server_action:app/actions/admin/create-subscriber.ts#retrySubscriberInvite` — now `working` under `platform_sentinel` — lane Y11 (N27) answered it from the addendum's §5 row verbatim ("Platform subscriber acquisition/onboarding → platform-level `platform_sentinel`"): scripts/os-coverage-ledger.ts staffDoorSection5Owner
+- `server_action:app/actions/superadmin/ai-ops.ts#replaySignalAction` — now `working` under `cron_manager` — lane Y11 (N27) answered it from the §5 row verbatim ("Operational retries, missed sends, dead-letter queue and recovery → cron_manager"): the same rule
+- `server_action:app/actions/scrape-social-media.ts#recordRedditPlatformLicense` — joined the set in round Y (the Reddit agreement's record door writes only the staff audit log, so nothing derived its owner) and left it on 2026-12-11 — now `working` under `data_steward` by the owner's ruling OI-Y11-1 (docs/operations/WAVE159-OWNER-ITEMS.md: data licensing is source provenance); the co-sign and revoke doors already derived `data_steward`
 
 ## No-link rows reconciled (59 rows, derived from the census JSON)
 

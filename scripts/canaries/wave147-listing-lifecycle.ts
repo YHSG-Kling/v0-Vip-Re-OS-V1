@@ -120,6 +120,12 @@ export async function run() {
   const oh = c.track(memSupabase({
     open_house_events: [{ id: EV, brokerage_id: B, listing_id: OHL, agent_id: AG, status: "scheduled" }],
     listings: [{ id: OHL, brokerage_id: B, address: "5 Sign-In St" }],
+    // The business that owns this form, by name: the server re-renders the consent wording with the brand IT reads off the form
+    // owner (lib/contact-pipeline/contact-capture.ts resolveConsentBrand) and, since wave 159 round Y (Y9, "never substitute one
+    // sender's permission for another's"), records NO permission when the page named a different business. The kiosk page below
+    // is rendered for "Lane 147 Realty", so the brokerage that owns the event is that business — without this row the server
+    // reads "our brokerage", the names differ, and every box correctly reads as not given.
+    brokerages: [{ id: B, name: "Lane 147 Realty" }],
     // is_active: the one intake door (C8, wave 148) honours an event's agent as the owner only while that agent is active
     // (lib/lead-assignment/contact-assignment.ts resolveAgentForContact) — the fixture models a working agent, as production does.
     agents: [{ id: AG, user_id: U, brokerage_id: B, is_active: true }, { id: AG2, user_id: U2, brokerage_id: B2, is_active: true }],
@@ -130,8 +136,11 @@ export async function run() {
   // WAVE 148 (lane 148B, contract C15 — re-asserted by the integrator): the kiosk door takes THE one consent component's
   // submission (booleans + door key; the wording is re-rendered server-side), never a hardcoded `tcpaConsent: true`
   // (ruling 3: consent is never fabricated). The visitor ticks the service box; the no-consent case sends nothing.
+  // c15:2026-12-09 (round Y, the two-box pattern): the service reply is a NOTICE, not a box, and the visitor's own service box is
+  // BOX A (serviceUpdates). The consent row this rule anchors to the contact is Box A's; ticking only the old service field
+  // records no consent, which is right, because no box was ticked.
   const cc = await import("../../lib/kernel/compliance/consent-component")
-  const ticked = cc.consentSubmissionFor({ ...cc.EMPTY_CONSENT_VALUE, serviceDelivery: true }, { door: "open_house_kiosk", brandName: "Lane 147 Realty" })
+  const ticked = cc.consentSubmissionFor({ ...cc.EMPTY_CONSENT_VALUE, serviceDelivery: true, serviceUpdates: true }, { door: "open_house_kiosk", brandName: "Lane 147 Realty" })
   const ev0 = w.events.length
   const ci = await quiet(async () => soh.checkInAttendee({ eventId: EV, name: "Pat Visitor", email: "pat.visitor.f147@example.test", phone: "8135550147", workingWithAgent: false, consent: ticked })) as Record<string, any>
   const att = tbl(oh, "open_house_attendees")[0] ?? {}, contact = tbl(oh, "contacts")[0] ?? {}, consent = tbl(oh, "contact_consent_events")[0] ?? {}

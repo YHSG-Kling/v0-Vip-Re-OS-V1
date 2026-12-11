@@ -193,12 +193,16 @@ async function main() {
   const ne = src("lib/kernel/notification-engine.ts")
   const OLD_HOOK = /replay:\s*\(claim\)\s*=>\s*\(claim\.kind\s*===\s*"refused"\s*\?\s*react\(\)/
   check("R4 POSITIVE CONTROL: the old hook (a refused claim of ANY kind reacts) is recognised", OLD_HOOK.test(`replay: (claim) => (claim.kind === "refused" ? react() : undefined),`))
-  check("R4 the fan-out's hook asks reactsOnNonActingClaim and the old hook is gone", /replay:\s*\(claim\)\s*=>\s*\(reactsOnNonActingClaim\(/.test(ne) && !OLD_HOOK.test(ne))
+  // The hook may read the claim's kind before asking the rule (the census of refusal-aware hooks reads `claim.kind`); what counts
+  // is that the rule decides and the old any-refusal hook is gone.
+  const ASKS_RULE = /replay:\s*\(claim\)\s*=>\s*\([^\n]*\breactsOnNonActingClaim\(/
+  check("R4 the fan-out's hook asks reactsOnNonActingClaim and the old hook is gone", ASKS_RULE.test(ne) && !OLD_HOOK.test(ne))
+  check("R4 CONTROL: a hook that never asks the rule is not read as asking it", !ASKS_RULE.test(`replay: (claim) => (claim.kind === "refused" && claim.error !== "x" ? react() : undefined),`))
   const REPLAY_FLAG = /reactsOnNonActingClaim\([^)]*\{\s*replaying:\s*!!params\.replaySince\s*\}\s*\)/
   check("R4 the hook tells the rule whether this run is a REPLAY (replaying: !!params.replaySince)", REPLAY_FLAG.test(ne))
   check("R4 POSITIVE CONTROL: that finder does not match a hook that drops the replay flag", !REPLAY_FLAG.test(`replay: (claim) => (reactsOnNonActingClaim(claim as { kind: string; error?: string }) ? react() : undefined),`))
   check("R4 the reaction receipt carries replay_envelope (reactionEnvelope of the params)", /const detail = \{[^}]*replay_envelope:\s*reactionEnvelope\(params\)/.test(ne))
-  const body = ne.slice(ne.indexOf("export async function processKernelEvent"), ne.indexOf("async function reactWithReceipt"))
+  const body = ne.slice(ne.indexOf("export async function processKernelEvent"), ne.indexOf("\nconst KERNEL_REACTION_MANAGER"))
   check("R4 a pre-claim throw is recorded (recordFailedAction with the reaction's own key) and RETHROWN", /catch\s*\(e\)[\s\S]*recordFailedAction\(\{[\s\S]*action:\s*`kernel\.reaction\.\$\{params\.event\}`[\s\S]*cycle:\s*params\.lifecycleEventId[\s\S]*throw e/.test(body), body.slice(0, 200))
   const bell = ne.slice(ne.indexOf("notified.add(recipient.user_id)"), ne.indexOf(`.from("notifications").insert(`))
   check("R4 a replay reads the person's prior bell for this event and entity BEFORE inserting, and skips on a hit or a refused read",
