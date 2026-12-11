@@ -606,6 +606,28 @@ section("N12 FOLLOW-UP — REASSIGNMENT ENDS ACCESS (§2C): the previous coordin
     const keepDeal = keepDb.tables.transactions.find((t) => t.id === D1)
     check("N12 PACKET-ONLY WRITE (m1415 NOT applied) — a named-helper request on today's schema is REFUSED (helper_needs_migration) and nothing is written: D1 still Jake's, no Gerald row",
       keepPre?.ok === false && keepPre.code === "helper_needs_migration" && keepDeal?.coordinator_id === TC_JAKE && !keepDb.tables.transaction_assignments.some((a) => a.transaction_id === D1 && a.coordinator_id === TC_GERALD), { keepPre, keepDeal })
+    // The OTHER writer of the two columns: Settings → Team → TC "unassign" (tc-actions → endCoordinatorAssignment). On today's
+    // schema it must end Jake's D1 assignment WITHOUT naming either column (demoted, kept on file, the deal's column released),
+    // so the live read admits nobody on D1; any statement naming ended_at / ended_by would be refused 42703 here and relayed as
+    // write_refused / read_refused, never a success.
+    const endDb = n12World(undefined, { missingColumns: { transaction_assignments: ["ended_at", "ended_by"] } })
+    const endScope = await quiet(() => pool.authorizeTcAssigner(endDb, { userId: U_ADM, brokerageId: BA, userType: "broker" })) as Row
+    const endPre = await quiet(() => pool.endCoordinatorAssignment(endDb, { brokerageId: BA, assignmentId: id("8", 1), endedByUserId: U_ADM, scope: endScope?.scope })) as Row
+    const endJake = endDb.tables.transaction_assignments.find((a) => a.id === id("8", 1))
+    const endDeal = endDb.tables.transactions.find((t) => t.id === D1)
+    const endLive = await quiet(() => oversight.readLiveAssignmentRows(endDb, BA, { transactionIds: [D1] })) as Row
+    check("N12 PACKET-ONLY END (m1415 NOT applied) — unassigning on today's schema succeeds without naming ended_at / ended_by: Jake's row demoted and kept on file, D1's coordinator released, and the live read admits nobody on D1",
+      endScope?.ok === true && endPre?.ok === true && !!endJake && endJake.is_primary === false && !("ended_at" in endJake) && !("ended_by" in endJake) && endDeal?.coordinator_id === null &&
+      endLive?.ok === true && endLive.endedAtColumn === false && endLive.rows.length === 0, { endScope: endScope?.ok, endPre, endJake, endDeal: endDeal?.coordinator_id, endLive })
+    const endAgain = await quiet(() => pool.endCoordinatorAssignment(endDb, { brokerageId: BA, assignmentId: id("8", 1), endedByUserId: U_ADM, scope: endScope?.scope })) as Row
+    check("N12 PACKET-ONLY END (m1415 NOT applied) — ending the same assignment again is refused as already ended, never a second success",
+      endAgain?.ok === false && endAgain.code === "not_found", endAgain)
+    const postDb = n12World()
+    const postScope = await quiet(() => pool.authorizeTcAssigner(postDb, { userId: U_ADM, brokerageId: BA, userType: "broker" })) as Row
+    const postEnd = await quiet(() => pool.endCoordinatorAssignment(postDb, { brokerageId: BA, assignmentId: id("8", 1), endedByUserId: U_ADM, scope: postScope?.scope })) as Row
+    const postJake = postDb.tables.transaction_assignments.find((a) => a.id === id("8", 1))
+    check("N12 PACKET-ONLY END (control) — once m1415 is applied the same call stamps ended_at and ended_by (the admin), so the finder above sees the columns it reports absent",
+      postEnd?.ok === true && !!postJake?.ended_at && postJake?.ended_by === U_ADM && postJake?.is_primary === false, { postEnd, postJake })
   }
   const writerSrc = stripComments(raw("lib/transactions/tc-pool.ts"))
   check("N12 FOLLOW-UP NEGATIVE — the coordinator writer never deletes an assignment row (ending is an update)", /export async function writeCoordinatorAssignment/.test(writerSrc) && !/transaction_assignments"\)\s*\.delete\(/.test(writerSrc.slice(writerSrc.indexOf("export async function writeCoordinatorAssignment"), writerSrc.indexOf("async function liveDealIdsOf"))))

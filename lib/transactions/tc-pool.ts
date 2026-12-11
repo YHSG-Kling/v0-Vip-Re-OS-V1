@@ -384,13 +384,11 @@ export async function writeCoordinatorAssignment(
   // changes nothing the old coordinator relied on; a refusal at (3) leaves the old row live but is REPORTED, and the retry is
   // not "already primary" (outgoing is non-empty) so it finishes the end.
   // A coordinator who was ended on this deal and is assigned again is live again (ended_at cleared); before m1415 there is none.
-  const row = {
-    transaction_id: transactionId, coordinator_id: coordinatorId, brokerage_id: brokerageId, assigned_by: input.assignedByUserId, is_primary: true,
-    ...(live.endedAtColumn ? { ended_at: null, ended_by: null } : {}),
-  }
+  // The packet-only columns stay in the statement's own text so scripts/packet-register.ts sees this registered pending use.
+  const row = { transaction_id: transactionId, coordinator_id: coordinatorId, brokerage_id: brokerageId, assigned_by: input.assignedByUserId, is_primary: true }
   const { data: junction, error: junctionError } = await svc
     .from("transaction_assignments")
-    .upsert(row, { onConflict: "transaction_id,coordinator_id" })
+    .upsert({ ...row, ...(live.endedAtColumn ? { ended_at: null, ended_by: null } : {}) }, { onConflict: "transaction_id,coordinator_id" })
     .select("id")
   if (junctionError) return { ok: false, code: "write_refused", error: `The assignment was not recorded: ${junctionError.message}` }
   if (!Array.isArray(junction) || junction.length === 0) return { ok: false, code: "zero_rows", error: "The assignment wrote no row." }
@@ -414,9 +412,8 @@ export async function writeCoordinatorAssignment(
       if (keepError) return { ok: false, code: "write_refused", error: `The previous coordinator could not be kept as a helper: ${keepError.message}` }
       keptHelperIds.push(...outgoing)
     } else {
-      const stamp = { is_primary: false, ended_at: new Date().toISOString(), ended_by: input.assignedByUserId }
       // Before m1415 there is no ended_at: demote alone — the live read treats a non-primary row as ended there (fail closed).
-      const ended = await svc.from("transaction_assignments").update(live.endedAtColumn ? stamp : { is_primary: false }).eq("transaction_id", transactionId).eq("brokerage_id", brokerageId).in("coordinator_id", outgoing).select("id")
+      const ended = await svc.from("transaction_assignments").update(live.endedAtColumn ? { is_primary: false, ended_at: new Date().toISOString(), ended_by: input.assignedByUserId } : { is_primary: false }).eq("transaction_id", transactionId).eq("brokerage_id", brokerageId).in("coordinator_id", outgoing).select("id")
       if (ended.error) return { ok: false, code: "write_refused", error: `The previous coordinator's assignment could not be ended: ${ended.error.message}` }
       endedCoordinatorIds.push(...outgoing)
     }
@@ -508,8 +505,8 @@ export async function endCoordinatorAssignment(svc: Svc, input: { brokerageId: s
     const { error: cErr } = await svc.from("transactions").update({ coordinator_id: null }).eq("id", row.transaction_id).eq("brokerage_id", brokerageId).eq("coordinator_id", row.coordinator_id).select("id")
     if (cErr) return { ok: false, code: "write_refused", error: `The deal's coordinator was not cleared: ${cErr.message}` }
   }
-  const stamp = live.endedAtColumn ? { is_primary: false, ended_at: new Date().toISOString(), ended_by: input.endedByUserId } : { is_primary: false }
-  const { data: ended, error: eErr } = await svc.from("transaction_assignments").update(stamp).eq("id", assignmentId).eq("brokerage_id", brokerageId).select("id")
+  // Before m1415 there is no ended_at: demote alone (the live read keeps primaries only there). The columns stay in the statement.
+  const { data: ended, error: eErr } = await svc.from("transaction_assignments").update(live.endedAtColumn ? { is_primary: false, ended_at: new Date().toISOString(), ended_by: input.endedByUserId } : { is_primary: false }).eq("id", assignmentId).eq("brokerage_id", brokerageId).select("id")
   if (eErr) return { ok: false, code: "write_refused", error: `The assignment could not be ended: ${eErr.message}` }
   if (!Array.isArray(ended) || ended.length === 0) return { ok: false, code: "zero_rows", error: "Assignment not found" }
   return { ok: true }
