@@ -130,3 +130,316 @@ Read on 2026-12-08 from the session records, not estimated.
 - **The m1388 read census does not see** foreign-key-name embeds (`listing:listing_id(*)`), `.from(<variable>)`, clients passed as parameters (hand verdicts), or callers outside the repository.
 - **245 seat-gate findings are open** of 3,329 doors (shrink-only ledger); the census is a floor, not proof of reach on each door.
 - **Counts that moved:** the NOT APPLIED ratchet rose from 7 to 36 (29 new owner packets, each named; it falls as the owner applies them); the orphan-export ratchet was re-based after five removals, each with a named survivor; the open-loop and coverage ledgers moved by line anchors after the last merges; the coverage ledger's partial rows fell from 1 to 0 and its working rows rose from 3,012 to 3,015; the writer-less read sweep's count of tables read fell from 757 to 756 (the prose specimen `t`, no longer counted), with tables written unchanged at 731 and writer-less reads 1 to 0 against a baseline of 0. Fewer findings anywhere here means a census accused fewer doors, not that the rest were proven safe.
+
+## 10. Round Y: the owner's post-certification addendum of 2026-12-09
+
+**Written by the integrator on 2026-12-11.** Twelve lanes ran it: Y1A, Y1B, Y2 to Y12. This section follows the addendum's section 7 order. It certifies nothing. Every round-Y proof is SIMULATED (in-memory database, counted provider stubs) or a component render; no lane touched the live database, called a paid provider or sent a message. Every round-Y database packet is NOT APPLIED. Evidence words are the ledger's: PASS—CODE, PASS—RENDERED, PASS—LIVE READ, OWNER-HELD, PARTIAL, NOT RUN, NOT PROVEN, FAIL and pending. The ledger writes the last one in capitals. This report writes it in lower case because a filled report carries no capitalized placeholder word (`test:wave159-o` D1). Counts below come from `docs/operations/WAVE159-ACCEPTANCE-GATE-LEDGER.md` as it stands in the tree (head `a7fdd827d` at the time of drafting); they were recounted read-only at `73e6fab7f` on 2026-12-11 and had not moved.
+
+### R1. Owner rulings executed
+
+Each row names the lane that built it, what the product now does, and the guard key that proves it. A guard key proves code over a fake database. None proves the live system. All 14 keys are in `package.json` and in the `guard` chain (read from `package.json`).
+
+| Addendum | Lane | What now happens in the product | Guard key |
+|---|---|---|---|
+| 1A buyer is not a seller kit | Y1A, Y2 | A buyer event or buyer presentation queues no box: 0 provider calls, seller control ships 1 (`boxKitSubjectOf`, fail closed). Buyer guide and buyer consultation worksheet are digital templates only. | `test:wave159-y1a`, `test:wave159-y2` |
+| 1A seller box and digital twin coexist | Y1A, Y2 | Ten printed pieces each carry a tracked QR to the same approved seller plan page; the print grant waits on all ten. Templates built from the owner's references, tenant-adaptable, no Kling/AXEN names (raw source and rendered pages scanned). | `test:wave159-y2`, `test:wave159-y1a` |
+| 1B intake is a bonus | Y1A, Y1B | Deck, CMA explanation and booklet print with no seller answers; a missing fact is a marked discussion item plus an agent prep task. Y1B removed a hidden dependency: the drip held two deck chapters for sellers with fewer than 3 insights; now every part is planned for every seller. | `test:wave159-y1a`, `test:wave159-y1b` |
+| 1C full deck first, video second | Y1A, Y1B | `getApprovedDeck` answers only for the seller copy, approved by a person and bound to its sha256. Chapters are made only from it, carry its version and hash, and are held (no row, no model call) when no approved deck exists. A late answer makes a new unapproved version; the old approval does not cover it. | `test:wave159-y1a`, `test:wave159-y1b` |
+| 1D every-other-day, short notice | Y1B | A 10-day booking gets chapters on alternate appointment-local days, 08 to 21 h; all-due-at-once sends one message that day. A 3-day booking is condensed to fewer, longer chapters with the whole deck covered once and an on-demand full-presentation link. A clip is linked only after a playability probe. Re-plan keeps delivered chapters. All six appointment-creation doors already record `listing.appointment_set` (judged by existing guards). | `test:wave159-y1b` |
+| 1E net sheet by audience | Y1A | The seller copy carries none of 9 private figures in raw PDF bytes, extracted text or narration; the plan page shows no figure to anyone but staff of the listing (server-side, not CSS). One estimate engine (`estimateClosingCosts`), no merge needed. | `test:wave159-y1a` |
+| 2A closed deal, no commission | Y3 | Closing runs a reconciler; a missing, zero or presumed commission raises one durable exception ("CLOSED — PAYOUT REVIEW"), a task with deadline, alerts to finance, coordinator, compliance and agent, and freezes payout. No amount is invented. A zero fee closes only on a finance admin's attestation against approved evidence; the deal's own agent, a compliance officer and a self-approving broker are refused. Finance panel on the payouts page. | `test:wave159-y3` |
+| 2B coaching moments | Y4 | A teachable moment routes to an authorized mentor, an Academy course with a quiz and a proven template, with why-it-fits. Accepting awards nothing; completion needs a persisted graded attempt; a mentor reads a redacted client card only under a per-contact, time-boxed grant. | `test:wave159-y4` |
+| 2C territories, multi-TC | Y5 | Territory terms (ZIP+4 read as ZIP, overlap, ended claim, fallback) route leads with a reason and receipt; ZIP is never a trait input (three proofs). A coordinator pool splits an office by an admin-defined rule, never by surname; held assignments notify admins; a cron now applies pools. Reassigning ends the old coordinator's assignment (code fails closed until m1415). | `test:wave159-y5` |
+| 2D compliance writes | Y6 | A compliance officer works and corrects a deal inside the office grant, including after close by appended correction; a signed original is never rewritten; party acts, broker signature and finance tier stay refused. | `test:wave159-y6` |
+| 2E knowledge articles | Y4 | An agent or team lead drafts and submits; regulated text needs a non-author broker, admin or compliance reviewer; a team lesson is not tenant-wide by approval alone; cross-tenant sharing is opt-in, scanned and refused whole on private details. Also fixed: Academy template listing and cloning now pin the session tenant. | `test:wave159-y4` |
+| 3 DG-01 / Q1 no domain, no live avatar | Y7A | Live voice and avatar run only on a website the tenant proved by DNS TXT, granted to that agent or team, from our own frame, with a single-use credential sealed for the tenant. Unverified sites get text chat. | `test:wave159-y7a` |
+| 3 DG-02 / Q2 twin grant ledger | Y8 | One versioned grant on `agent_voice_consents`: only the represented person grants, staff evidence is never live, withdrawal or leaving stops render, call and playback paths and writes provider-deletion human tasks. A licensed stock voice needs no clone consent, discloses automation and never speaks as the agent. | `test:wave159-y8` |
+| 3 DG-03 / Q3 SSO proof | Y7B | TXT record `_vipagents-sso.<exact FQDN>`, random one-time token, 7-day expiry, read from authoritative name servers; punycode exact match; public-suffix and homograph refusal; a proven parent approves named subdomains only; issuer and audience pinned; one tenant per domain. | `test:wave159-y7b` |
+| 3 DG-04 / Q4 terms | Y9 | A text edited under a reused version label is refused by the generator and the serving code; a hash mismatch blocks acceptance; every acceptance is its own insert. | `test:wave159-y9` |
+| 3 DG-05 / Q5 legacy rows | Y7A, Y7B | Legacy embed websites are inventoried and held to text chat; legacy SSO rows are not offered and are refused at the callback; nothing deleted; reactivation needs a new proof by a named person. | `test:wave159-y7a`, `test:wave159-y7b` |
+| 3 DG-06 Reddit | Y10 | One pure gate: no recorded platform agreement co-signed by a different person means zero Reddit requests (five callers). A moderator's permission alone never opens it. Handle-to-person resolution withdrawn. The alternate topic ladder runs instead. This supersedes the earlier "keep Reddit for scraping content and users" ruling (addendum precedence). | `test:wave159-y10` |
+| 3 DG-07 / Q6 CTV ZIPs | Y10 | A legacy ZIP draft refuses at stage, schedule and dispatch; the owner forks it to a city or region draft, which needs a new person's approval of that revision. Never stripped silently. | `test:wave159-y10` |
+| 3 DG-08 / Q7 scheduler | Y10 | A scheduled campaign with no recorded approval is held (`paused`, approval `pending`), with notices and an owner task; it sends only under a signed standing policy for that exact class. The cron is recorded as executor only. | `test:wave159-y10` |
+| 3 DG-09 act-as | Y6 | A bare platform role cannot write a tenant's seller decisions; a support session needs another staff member's approval; the session's own actor cannot approve. Opening a customer workspace needs `impersonate` (integrator commit `b1c76450d`, per register OI-Y6-1). | `test:wave159-y6` |
+| 3 DG-10 numbers, domains | Y7A | A number joins a team only when the carrier shows it in the tenant's own account; cross-tenant hijack, never-landed ports and spoofed parent-name DNS are refused; revoking a grant blocks live at once. | `test:wave159-y7a` |
+| 3 DG-11 embed defence | Y7A | Origin required, replay refused, rate limits, tenant-sealed credential; a forged public key reads no client data (a captured visitor answers as anonymous). | `test:wave159-y7a` |
+| 4 consent | Y9 | Two separate unchecked boxes: A service, B marketing calls and texts including AI voice; marketing email is a third preference. A phone number alone is not consent; a form of one business records nothing for another; demo seed contacts stay unconsented. The chat bubble steps aside from Box B. Every word is held `COUNSEL REVIEW REQUIRED`; the vacated FCC rule is not cited. | `test:wave159-y9` |
+| Templates, newsletter | Y2 | Newsletter is an original layout built from the platform's own newsletter sections. The Etsy page the owner named refused automated reading (HTTP 403, owner message 1209; ruling matrix), so nothing claims to mirror it. Printed edition refuses export without a mailing address and carries an unsubscribe line. | `test:wave159-y2` |
+| 5 manager map | Y11, all lanes | No lane reports adding a manager key (Y1A, Y3, Y4, Y9, Y10, Y11, Y12 say so). The coverage ledger now holds round-Y rows: 10 gaps closed, 59 frozen missing unchanged and none added, observation-only events judged by rule. | `test:wave159-y11`, `test:os-coverage-ledger` |
+| 7 priority zero, live probe | Y12 | A generator emits one rolled-back SQL file (BEFORE or AFTER) that probes cross-tenant, office, self-escalation, truncate and storage; a judge exits 0 only on `N28=PASS`. Nobody has run it. | `test:wave159-y12` |
+
+Notes. (1) The seven delegated domain questions are Q1 to Q7 above (DG-01, DG-02, DG-03, DG-04, DG-05, DG-07, DG-08); Reddit is the eighth ruling. Their source is `refs-y/OWNER-MESSAGE-1209.md`; the integrator's table is `WAVE159-OWNER-RULING-MATRIX.md` "Round Y". (2) DG-03 says "periodic re-check"; Y7B built re-check at sign-in after 24 hours, at Verify, at Check status and on an IdP change, and no schedule (Y7B section 6). See R6.
+
+### R1b. The owner's corrections of 2026-12-11
+
+The owner sent eleven corrections on 2026-12-11. Each was audited against the code before anything was written:
+
+| Correction | Finding | Change | Guard key |
+|---|---|---|---|
+| "telephone", not "telephony" | Six user-facing strings | Copy changed. Identifiers and env names left alone. | `test:tenant-facing-copy` |
+| Leads are the brokerage's and platform's; contacts go to active agents; assignment lives in user settings | Already enforced | None | `test:wave159-y5` |
+| Reddit trends: track competitors and real estate | No competitor lexicon | `REDDIT_COMPETITOR_LEXICON`, `competitor_keys` on topic rows. Market signal only, never a person. | `test:reddit-trends` |
+| The newsletter was basic, seasonal maintenance | Evergreen copy was maintenance | Local news, own-question categories, real-estate evergreen copy keyed to the date | `test:newsletter-sections` |
+| Fine print must not interfere with the dimensions | No fold rules | Fold geometry, validator refuses copy across a fold, imprint on the middle panel only, editor fold guides | `test:wave159-y2`, `test:wave159-s` |
+| Demo data only | Rule kept | No consent backfill | — |
+| D-ID and Simli use the cloned voice with the live agent | Confirmed. The presell send was the one door not asking the grant. | The presell send asks the twin grant | `test:wave158-e`, `test:wave159-y8` |
+| Self-healing across the app | 203 autonomous rows had no recovery | Kernel reaction replay on the existing reaper net | `test:kernel-reaction-replay`, `test:os-coverage-ledger` |
+| Settle owner decisions from earlier answers | 123 OPEN rows | 64 RESOLVED; 65 stay OPEN as owner actions or counsel items; OI-Q-1 changed in code | `test:wave159-o`, `test:wave156-n` |
+| No Sonnet for complex coding; low tokens | — | All complex coding done in the integrator session; no coding subagents | — |
+| Presell chapters: Remotion slides, cloned avatar in a circle | Confirmed (`ListingSectionReel` → `AvatarPIP`) | None | `test:presentation-drip` |
+
+### R2. The 30 additional gates
+
+Ledger words are copied from the `### G159-Nxx` headings. The owner action is copied from the ledger for every row that carries one. One word differs in N29: where the ledger says the site is checked by its owner's proof, it reads "proven site" here. The requirement is the same, a site the tenant proved by DNS, and the rewording keeps the line from reading as an undated live claim.
+
+| Gate | Pass condition (short) | Ledger word | Owner action (ledger) |
+|---|---|---|---|
+| N01 | Seller box and QR-linked digital twin work; a buyer appointment never queues a box | PASS—CODE | |
+| N02 | Full seller deck, CMA/market explanation and booklet render with no seller answers | PASS—CODE | |
+| N03 | A late seller answer makes a new cited deck version; only unreleased clips update | PASS—CODE | |
+| N04 | Full approved deck exists before narrated chapters; chapters carry its version and hash | PASS—CODE | |
+| N05 | Appointment 7+ days out: about one playable clip every other day, true receipts | PASS—CODE | |
+| N06 | Under 7 days: complete deck, fewer longer clips, on-demand player, no invented days | PASS—CODE | |
+| N07 | Net sheet dollars only in the agent meeting copy; seller copy, bytes and narration carry none | PASS—CODE | |
+| N08 | A closing with a reconciled commission records payable states and receipts | PASS—CODE | |
+| N09 | A zero-fee exception closes only with signed evidence and a finance-admin attestation | PASS—CODE | |
+| N10 | A coaching moment links an authorized mentor, an Academy course with quiz and a proven template | PASS—CODE | |
+| N11 | Sally May covers 32583 and 32570, Betty White 32571, one tenant, correct office | PASS—CODE | |
+| N12 | Jake Kennedy and Gerald Key each manage their admin-defined half of one office's deals | OWNER-HELD | Owner applies m1398 (a coordinator reads only the deals assigned to it) and m1399 (the roster and assignments are written by admins), then m1415 (a reassigned coordinator's assignment is ended, not deleted). |
+| N13 | An authorized Compliance Officer corrects a permitted deal while active, closing or closed | OWNER-HELD | Owner applies m1400 (a compliance correction is appended in jurisdiction and never rewrites a signed original); OI-Q-1 (the CDA override) stays with the owner. |
+| N14 | An agent or team drafts a knowledge article; reviewers publish; the Academy receives it | PASS—CODE | |
+| N15 | Licensed stock voice works in chat, widget and live for an eligible tenant, no cloning | OWNER-HELD | Owner applies m1406 then m1407 (the twin-grant columns, then the append-only history); counsel approves the grant wording; the provider-side voice and face deletion step is performed; the pre-ledger consent switch is decided. |
+| N16 | Only a proven external site embeds the text and voice widget, on scoped credentials, with no hosting | OWNER-HELD | Owner applies m1402 (a website runs the live agent only after its owner proves it; one session per credential), which closes the credential replay race in the database. |
+| N17 | DNS TXT claim, exact FQDN and authorized SSO login for the domain and an approved subdomain | OWNER-HELD | Owner applies m1404 (an SSO domain routes logins only once its tenant proves it by DNS); real DNS must then be reached for a live proof. |
+| N18 | Immutable terms v1 and v2 with distinct SHA-256 hashes; both receipts kept | OWNER-HELD | Owner applies m1408 (legal acceptance receipts are append-only). |
+| N19 | Legacy embed and SSO rows inventoried, disabled, reactivated only after new verification | OWNER-HELD | Owner runs m1402 (writes the embed inventory and quarantine lines; tell the tenants it lists to verify their websites) and m1405 (quarantines every legacy SSO connection and ends the sessions those rows already issued). |
+| N20 | Reddit stays in the topic architecture; authorized use has provenance; no agreement means no calls | PASS—CODE | |
+| N21 | A legacy ZIP CTV ad forks into a corrected, newly approved version, then broadcasts | PASS—CODE | |
+| N22 | A scheduled campaign under a valid standing approval sends only eligible artifact, recipient, channel, budget | PASS—CODE | |
+| N23 | Two distinct unchecked options record the correct tenant business, text versions and opt-outs | PASS—CODE | |
+| N24 | Consent screen responsive and readable, correctly branded, legal links; bubble cannot cover consent | PARTIAL | |
+| N25 | Platform staff reach seller-decision work only through an authorized, audited, tenant-scoped act-as | OWNER-HELD | Owner applies m1401 (a platform write to a tenant's seller decisions needs an independently approved grant; grant rows are append-only history; no self-approval in the database). |
+| N26 | Agent and team domain and number grants need proven ownership and entitlement, with no hosting | OWNER-HELD | Owner applies m1403 (one active row per phone number; a team line names its team and an agent line names its agent) and m1402 (the proof needs a person, evidence and a lapse date). |
+| N27 | Full provenance, trigger, writer, receipt, reader, retry and owner for all new capabilities | OWNER-HELD | Owner decides OI-Y11-1 (which registered key owns the platform's data licensing — platform_sentinel or data_steward; the Reddit agreement's doors are the one round-Y row whose owner column waits) and OI-Y11-2 (build a cron_manager replay for kernel-event fan-out failures, or accept log-only for the 203 rows with no retry path). |
+| N28 | Privileged live before/after probes with two tenants prove the owner-applied packets work | OWNER-HELD | Owner runs the N28 probe from docs/operations/WAVE159-OWNER-ACTION-SHEET.md (section 'N28 — two-tenant live probe'): save the BEFORE run with two seeded demo tenants (seat_a and seat_b), apply the staged packets in the sheet's Step 6 order with m1414 (anonymous and signed-in seats can no longer truncate) run last after the BEFORE reads are saved, run the AFTER probe, then run the judge on the AFTER output; only N28=PASS (exit 0) clears the gate. |
+| N29 | Full real preview: seller, short-notice, buyer, multi-agent, compliance, knowledge, widget, campaign | NOT RUN | Owner authorises an isolated, exact-commit preview and a safe end-to-end run covering: a seller with no questionnaire; a short-notice seller; a buyer; multi-agent and multi-TC offices; a compliance post-close correction; a knowledge-article author; an external widget on a proven site; and a campaign under standing approval. |
+| N30 | Final exact-commit guard chain, build, CI, adversarial review and five separate release states | pending | (integrator fills after the exact-commit chain, build, CI and review) |
+
+**Counts by word (30 gates):** PASS—CODE 16, OWNER-HELD 11, PARTIAL 1, NOT RUN 1, pending 1; PASS—RENDERED 0, PASS—LIVE READ 0, NOT PROVEN 0, FAIL 0. (recounted read-only on 2026-12-11 at `73e6fab7f`; unchanged)
+
+Where a lane report words a gate differently from the ledger, the ledger word stands and the difference is:
+- N01: Y2 words it PASS—RENDERED on simulated data; the ledger keeps the weaker PASS—CODE.
+- N24: Y9 words it PASS—RENDERED (Chromium at 1440, 768 and 375 px, 182 passed, 0 failed, `scripts/wave159-y9-render.ts`); the ledger says PARTIAL because that script is not a chain step and has no package key, so the registered chain cites only the server render.
+- N12, N13, N15 to N19, N25, N26: the lane reports say PASS—CODE or "met in code"; the ledger says OWNER-HELD because the database half is a packet nobody has run.
+- N27: Y11's gate record says "Owner-held part: none"; the ledger and register say OWNER-HELD (OI-Y11-1, OI-Y11-2), and Y11's own sections 5 and 6 raise both questions. The two sources disagree.
+
+### R3. Old 163-row ledger status
+
+The ledger now has 193 rows: 75 original cases, 60 owner canaries, 23 gates, 5 release states and the 30 child gates above. I compared the tree's ledger with its version before round Y (commit `7b6d18f41`, 163 rows): all 163 ids are present, and one word differs. No row was removed or loosened. The one change is OC-C60, FAIL to PARTIAL: after lane Y11 the coverage guards read `test:os-coverage-ledger` 183/0 (3,170 rows, 3,049 working, 59 missing each frozen and named, none added, 62 owner-held), and the missing and owner-held rows are not waived.
+
+| Evidence word | Whole ledger (193) | Old 163 now | Old 163 before round Y | Direction and why |
+|---|---|---|---|---|
+| PASS—CODE | 132 | 116 | 116 | unchanged; all 16 new PASS—CODE rows are child gates |
+| PASS—RENDERED | 0 | 0 | 0 | |
+| PASS—LIVE READ | 0 | 0 | 0 | |
+| PARTIAL | 16 | 15 | 14 | up 1: OC-C60 |
+| OWNER-HELD | 32 | 21 | 21 | unchanged |
+| NOT RUN | 4 | 3 | 3 | unchanged |
+| NOT PROVEN | 2 | 2 | 2 | unchanged |
+| FAIL | 5 | 5 | 6 | down 1: OC-C60 |
+| pending | 2 | 1 | 1 | G159-R1 (CODE GREEN); the other is N30 |
+
+The "old 163 now" column is the whole-ledger column minus the 30 child gates' words. Totals in this table: whole ledger 193 (132 + 16 + 32 + 4 + 2 + 5 + 2); old 163 now 163 (116 + 15 + 21 + 3 + 2 + 5 + 1); old 163 before round Y 163 (116 + 14 + 21 + 3 + 2 + 6 + 1). Each column sums to its row count.
+
+**FAIL rows (5).** All are live-security or open-P1 rows waiting for owner SQL or code that has not moved:
+- G159-02: owner, office, team, compliance and platform reach. Open P1 R2E-04 (every agent reads every listing's private terms; a TC reads tenant-wide; m1388 is drafted, NOT APPLIED, Part B blocked by 55 session-client sites in 30 files) and the R2A-06 residual (the compliance officer may open a deal through `submitOfferToCompliance`).
+- G159-03: storage, row security, suppression provenance. R2E-04, and the OWNER-HELD P0 rows R-01 (m1373, any signed-in user can rewrite their own platform role, tenant or office) and R-02 (m1374, an agent can rewrite their own split and fees).
+- G159-05: buyer tours, agreements, settlement boundaries. The R2A-06 residual.
+- G159-22: integrated quality assurance and adversarial review. R2E-04.
+- G159-R2: SECURITY READBACK GREEN. NOT MET; the holes were read on 2026-12-07 and again 2026-12-08T00:20Z and only the owner's packets m1373 to m1377 close them.
+
+Also NOT RUN: G159-12 and W159-67 (the app was never started), G159-R4. NOT PROVEN: W159-66, OC-C17. These did not move.
+
+### R4. Code vs live evidence
+
+**Proven in code (simulated).** Each lane drove the real door over `scripts/in-memory-supabase.ts` with counted provider stubs, with a negative check that is red at the base tree. The in-memory database has no row security, no CHECK, no foreign keys. Counts are the lane's own at its head, not the certified chain:
+
+| Guard key | Passed/failed at lane head | At base tree |
+|---|---|---|
+| `test:wave159-y1a` | 19/0 | 7/12 |
+| `test:wave159-y1b` | 37/0 | 6/31 |
+| `test:wave159-y2` | 109/0 | 12/34 |
+| `test:wave159-y3` | 66/0 | 14/52 |
+| `test:wave159-y4` | 163/0 | 13/150 |
+| `test:wave159-y5` | 121/0 | 25/92 |
+| `test:wave159-y6` | 44/0 | 14/30 |
+| `test:wave159-y7a` | 54/0 (integrator notes 59/0 after a later fix) | 12/25 |
+| `test:wave159-y7b` | 112/0 | 21/91 |
+| `test:wave159-y8` | 82/0 | 6/18 |
+| `test:wave159-y9` (+ render script, not in chain) | 55/0 (+ 182/0) | 24/27 (+ 65/113) |
+| `test:wave159-y10` | 53/0 | 13/40 |
+| `test:wave159-y11` | 24/0 | 1/9 |
+| `test:wave159-y12` | 87/0 | 6/27 |
+
+Rendered, not live: Y2 rendered and decoded the QR on every printed piece and gallery export (the lane's proof images, not committed); Y9 rendered the real forms in Chromium. These are component renders, not the running app.
+
+**Needs live evidence (none exists for round Y).**
+- Every database rule below is text in a packet. Row security was never exercised. The in-memory database cannot show that a policy, trigger or index refuses what the code refuses.
+- The N28 two-tenant probe has not been run (BEFORE or AFTER). A BEFORE run that shows no hole means the probe is blind (Y12).
+- Real DNS (TXT proofs for SSO and embeds), real carrier lookups, a real print provider, real render and send of a chapter video, a visual and audio sample of a clip, and any real Reddit or CTV call: none was made.
+- The sheet cites read-only live reads dated 2026-12-09 for m1406 (0 consent rows) and for the m1414 default-privilege residual (`supabase_admin`). The read output is not among the sources I was given; I quote the sheet.
+- The owner sheet's SECURITY READBACK row is still dated 2026-12-07.
+
+**Round-Y database packets.** All 13 files exist under `supabase/migrations/` and carry the header `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`. Each has a status line on `WAVE159-OWNER-ACTION-SHEET.md` Step 6 and a section in `WAVE159-OWNER-SQL-PACKETS.md`. No file exists for m1390 to m1397, m1409 to m1413 (Y1A, Y1B, Y3, Y4 and Y10 report their reserved numbers unused). The NOT APPLIED ratchet is 49 (`scripts/migration-claim-guard.ts`), which is the 36 before round Y plus these 13.
+
+| Packet | What it does | Needs first | Sheet status |
+|---|---|---|---|
+| m1398 | a coordinator reads a deal only when assigned to it | none | NOT APPLIED |
+| m1399 | coordinator roster and assignments are written only by tenant admins | none | NOT APPLIED |
+| m1400 | compliance correction appended in office jurisdiction; signed original never rewritten or deleted | m1349, m1375 | NOT APPLIED |
+| m1401 | platform write to seller decisions needs an independently approved grant; grant rows append-only | after m1400 | NOT APPLIED |
+| m1402 | a website proof needs a person and evidence; one session per embed credential; writes the legacy embed inventory | none | NOT APPLIED |
+| m1403 | one active row per phone number; a team line names its team, an agent line its agent | none (STEP 2 outside a transaction) | NOT APPLIED |
+| m1404 | an SSO domain routes logins only once proved by DNS; one tenant per proven domain; a browser can no longer write an SSO connection | none | NOT APPLIED |
+| m1405 | quarantines every legacy SSO connection; Part B ends the sessions it issued | m1404 | NOT APPLIED |
+| m1406 | twin-grant columns and constraints on `agent_voice_consents` | none | NOT APPLIED |
+| m1407 | twin grants append-only; read narrowed to the person and tenant admins | m1406 | NOT APPLIED |
+| m1408 | legal acceptance receipts append-only; the `(email, tos_version)` uniqueness goes | none | NOT APPLIED |
+| m1414 | revoke TRUNCATE from `anon`, `authenticated`, PUBLIC on public tables and in default privileges; reports the `supabase_admin` default as a named residual | run last | NOT APPLIED |
+| m1415 | a reassigned coordinator's assignment is ended, not deleted (written as m1404 by lane Y5, renumbered by the integrator) | none | NOT APPLIED |
+
+Source disagreement: the Y5 report names the coordinator-end packet m1404; the sheet, the ledger (N12) and the migration directory call it m1415, and m1404 is Y7B's SSO packet.
+
+### R5. Actual costs and licenses
+
+- **Provider spend this round: zero live calls.** Lane reports that say so in words: Y1A, Y1B, Y2, Y3, Y5, Y6, Y7A, Y8, Y9, Y12 (no live database, provider, send or push). Y4, Y7B and Y10 describe stubbed or counted seams; Y11 says no live database. No report states a dollar figure for round Y. No price is quoted in this section for that reason.
+- **Model and credit use for round Y.** These figures were read from the coordinating session's own record (`session_01GdDuXsLVyoQdZMvF46GBZk`) on 2026-12-11 at about 21:05 UTC. They are not estimates.
+  - Cumulative cost: $3,710.61. That covers 39.36 M output tokens, 3.94 M input, 10.20 B cache read and 160.0 M cache write.
+  - Section 8 read $3,107.19 on 2026-12-08, so the round-Y window adds $603.42 to this session (7.31 M output tokens).
+  - That record cannot split round Y from the end of the earlier work. Lanes that ran as their own sessions are not in it, and none was read for this section.
+  - The Opus weekly limit was hit on 2026-12-09. Lanes Y1B, Y2, Y5, Y8, Y9 and Y12 then continued on Sonnet, and Y11 and the review slices also ran on Sonnet. The guards and base-tree comparisons applied to all of them.
+  - The 2026-12-11 coding ran entirely in the integrator session, with no coding subagents; the owner asked that Sonnet not be used for complex coding. One read-only Sonnet reviewer read the 2026-12-11 product diff (R6).
+- **Licenses and contracts that round Y makes necessary, from the lane reports and ledger (none is recorded):**
+  - Reddit's commercial data agreement, recorded by the platform data and licensing owner and co-signed by a second staff member, covering endpoints, purposes, rate limit, retention, deletion and AI use (DG-06; Y10; N20). Until then every Reddit path makes zero requests. The owner sheet's provider table has no Reddit row; see R7.
+  - Voice and avatar vendors: D-ID plan terms (integrated ElevenLabs voices included or not) and ElevenLabs terms are already rows on the sheet with blank caps and status NOT MET. Provider-side voice and face deletion is not implemented by either vendor path; a person's task is written (Y8; sheet row "Provider-side voice deletion").
+  - A contracted print and mail provider for the seller box kit; "a real print provider is not contracted" (ledger N01).
+  - Carrier account lookups for number grants and real DNS reach for SSO and embed proofs (Y7A, Y7B); no price or contract is named.
+  - Licensed US counsel for: the consent wording (Box A, Box B, marketing email), the twin-grant wording `twin-grant-2026-12-09.pending`, the exact versioned legal texts that m1408 protects, and the cookie-banner default for US visitors (Y9 risk 3). Counsel fees are unknown to every lane (sheet Step 9).
+- Source note: the sheet's provider table carries vendor-published prices with read dates for older rows. I did not copy them here.
+
+### R6. Remaining engineering issues
+
+From the lane reports' "not done", "blind spots" and "risks". Items marked (open) have no recorded fix; (decision) wait on a ruling.
+
+**Seller deck, video and print (Y1A, Y1B, Y2)**
+- (open) Agent-meeting net-sheet appendix has no provenance block listing version, assumptions, dates and variable fees (addendum 1E asks for it). Y1A section 6.
+- (open) The byte search for private figures covers the seller PDF, its text and narration; clip audio and subtitles, box inserts and QR-served files are not separately searched (ledger N07 note).
+- (open) Clip proofs read SIMULATED MP4 bytes; no real visual or audio sample, no daylight-saving edge in the runway (Y1B).
+- (open) The booklet QR moved from the agent's public page to the seller plan; agents who relied on the old link lose it. Deck page counts change on the next version (Y1A risks).
+- (open) Y2: layout quality was judged by eye on contact sheets, not by a guard; a kit approved on the seven earlier pieces needs the three new inserts approved before a print grant; newsletter market figures need a stored reading or print blank with a warning.
+- Live rows already held as `held_needs_seller_facts` are released the next time `rebuildStaleSections` runs for those tenants (Y1B).
+
+**Money, coaching, territories, compliance (Y3 to Y6)**
+- (decision) Y3: a solo tenant cannot get an independent attestation (OI-Y3-1); `rate_presumed` freezes (OI-Y3-2). The lane's constants (2-day deadline, 10-day receipt overdue, $1 tolerance) are its own choices.
+- (open) Y3: a deal with no open exception task is not listed in the finance panel until the reaper's next sweep; the close-result toast on the transaction page was a cross-lane item and the follow-up did not record it as done; `commission_settlement_payments` is absent from the schema snapshot and the reconciler does not read it.
+- (open) Y3 notes the deal's own agent can pass a non-computed blocking closing-compliance row (`decideComplianceCheckChange`), the self-approval shape N09 refuses for commissions. Not changed.
+- (open) Y4: mentor client-grant has no revoke door (14-day expiry); outcome is measured only for tour-to-offer rate; the review policy is role-based, not tenant-configurable (needs an owner decision); the topic pool is not wired to articles; `expired_consent` detects only a withdrawal, since no rule or writer for an expiry date exists; a compliance officer is held at the existing team-less module reach.
+- (decision) Y4/OI-Y4-1: a mentee alone can log a held mentor session and pay both parties.
+- (decision) Y5/OI-Y5-1: the solo tier allows two producer seats (`TIER_SEAT_BANDS.solo_agent = 2`); the addendum says one. Not changed (pricing, pinned by `test:seat-bands` and the live `max_agents` column).
+- (open) Y5: leads carry no office column, so a territory's office is judged by its agent's office; an agent-session capture client cannot read `brokerage_settings` under row security and falls through to rules (safe failure); m1399 is wider than the app for the compliance officer.
+- (open) Y6: the officer's tenant-wide READ (reviewer reach) stays; R2A-06 narrowed but OPEN; OI-Q-1's change is made on 2026-12-11 (`manualOverrideCdaAction` admits only `BROKERAGE_FINANCE_ADMIN_USER_TYPES`; `test:wave156-n` refuses a compliance officer); the compliance officer cannot delete a deal's documents; not every desk refusal of a compliance seat leaves an audit row.
+
+**Identity, embeds, voice, consent (Y7A, Y7B, Y8, Y9)**
+- (closed 2026-12-11) Y8 reported that neither Y7A's widget door nor Y1B's narrated chapters called `checkTwinGrant`. Both doors ask it now: the embed session route through `decideLiveAgentSpeech` before any paid session (`test:wave159-y7a` N16b), and the presell send through `readTwinGrantAtSend` for the chapter video and the section card (`test:wave158-e`: a withdrawn grant and a grant without e-mail each send no video and raise no approval). Original note, kept for the record: A read-only grep of `app/` and `lib/` on the current tree finds callers only in `lib/voice/conversation-relay.ts` and `lib/voice/render-voice-drop.ts`; the embed session route and the chapter narration do not name it, and `decideCloneEligibility` has no call site outside its own module. Whether those doors reach the same rule another way: **unresolved**. N15 and N16 depend on it.
+- (open) Y7A: per-widget `frame-ancestors` is not set (cross-lane `proxy.ts`/`next.config.ts`); an unproved row held by one tenant blocks another's proof of the same host (OI-Y7-1); grants are read-modify-write JSON, so two admins at the same instant can lose one grant (visible, audited); no inbound-call ownership challenge; `/api/embed/capture` still links a visitor-typed email to an existing contact (no longer reaches a conversation).
+- (open) Y7B: DG-03 asks for a periodic re-check; built is sign-in (24 h), Verify, Check status and IdP change, no schedule. Federation not built. Production DNS egress unproven. GoTrue may refuse another tenant's registration while a quarantined legacy provider holds the domain. Until m1404 every SAML sign-in is refused and the callback needs the service-role key for every sign-in kind (OI-Y7-2).
+- (closed 2026-12-11) `seat-gate-census-ledger.json` evidence now cites `screenshot-capture.ts:1381` (the two rows at lines 1085 and 1097).
+- (open) Y8: concurrency not proven; the channel, audience and script a caller declares is the caller's word; 6 packet-column mentions in touched files could not be resolved by the register.
+- (open) Y9: the consent reader (`answerConsentQuestion`) lets a later Box-A-only submission shadow an earlier Box B for marketing questions; it fails closed but withdraws a consent nobody withdrew. Proposed fix written, not made. A phone-only submission still sets legacy `contacts.tcpa_consent` true (the send gate never trusts it alone). Clause-map row CM-08-01 is stale. If a stored brokerage name is a retired name, the boxes show it (renaming is a data change).
+
+**Marketing and coverage (Y10, Y11, Y12)**
+- (open) Y10: the Reddit rate window is per process; a held campaign needs a person to approve and re-schedule it; a brokerage campaign with no agent gets no task row (its owner task is the Approvals queue item); real broadcast and real send are untested.
+- (closed 2026-12-11) OI-Y11-2: the kernel reaction replay is built (`lib/kernel/kernel-reaction-replay.ts`, reaper-net health lane under `cron_manager`, `test:kernel-reaction-replay`); unbound autonomous rows fell from 203 to 5 (3 orchestrator_event, 2 webhook, published as residual). Still open from Y11: one route, `/api/errors/collect`, has no provable caller (**unresolved**); the owner column of the Reddit-license staff door waits on OI-Y11-1.
+- (open) Y12: AFTER cannot read PASS until m1414 runs; an under-seeded demo tenant prints INCONCLUSIVE, which blocks; m1351, m1354, m1355 have no named readback and are not probed; the probe covers `anon`/`authenticated` TRUNCATE but not cross-tenant INSERT.
+- (closed 2026-12-11) The round-Y registry entries exist (for example `zip_territories_and_coordinator_pools`, `closed_deal_commission_accounted_for`), and each names its co-owners in prose (`test:manager-cross-cooperation` 26/0). Original note: (commission reconciler; `territory_routing`; `tc_assignment_pools`). A read-only grep of `lib/kernel/manager-registry.ts` finds only older entries (`commission_leak_reaper`, `territory_coverage_settings`); whether the new wording was added: **unresolved**.
+
+**Independent review of the round-Y diff, and its repair lanes (git log since `697aa7fc`).**
+
+| Lane | Area | Findings fixed | Proof |
+|---|---|---|---|
+| RA (`3105c8511`, merged `28f338419`) | Identity and tenancy | A3 SSO admission at the request boundary, A4 embed-domain verification compare-and-set, A5, A7, A8, A9 | `test:wave159-yra` 53/0 |
+| A1/A2 (`a7fdd827d`) | Phone numbers | A phone line is judged as it will be written. Ownership is proved only in the tenant's own carrier account. | `test:wave159-y7a` |
+| RB (`23ca92417`, merged `a90cfc2f5`) | Consent, voice, marketing, Reddit | B1 a withdrawn twin voice refuses its face, B2, B3, B4, B5, B6, B8 | `test:wave159-yrb` |
+| RC (`b652ba9b7`, merged `c46a7dcae`) | Deals, money, presentation | C2 chapter clip keyed by presentation and covered sections, refused across sellers, C3 and others. C14 (`5917695c1`): zero-fee evidence must be an agreement, waiver or commission record. | `test:wave159-yrc` 70/0 |
+| RD (`802f6e28c`, merged `d25837cf3`) | Coaching and knowledge | C1, C6, C8, C12, C13 | `test:wave159-yrd` 44/0, 19/16 on the pre-fix files |
+
+Items the code cannot close are registered (`dbbffc8c3`). The 2026-12-11 type-check found five type errors in these merged lanes that no earlier step had caught. They are fixed in `73e6fab7f` and no behaviour changed, except that `getEmbedDomainsPanel` now refuses a seat with no tenant (fail closed).
+
+The first full chain at `73e6fab7f` (2026-12-11, `GUARD_EXIT=1`) stopped at `test:schema-drift`. `lib/transactions/tc-pool.ts` writes m1415's pending `transaction_assignments.ended_at` / `ended_by`, and the packet register no longer accepted those writes. There were two causes:
+- `73e6fab7f` itself had moved the columns out of the upsert statement into a variable, where the register's finder cannot see them.
+- RC's `endCoordinatorAssignment` wrote the same columns with no register row.
+
+Fixed in `0cffa2e70`:
+- the columns are back in the statement text at all three write sites, with no behaviour change;
+- m1415's register gained two rows;
+- `test:wave159-y5` gained "N12 PACKET-ONLY END (m1415 NOT applied)": on today's schema the unassign succeeds without naming either column, and the live read then admits nobody. A post-packet control is included. Result: 126/0.
+
+No allow-list or baseline entry was added.
+
+The round-Y review lanes above read the diff up to `95a676a5a`. The 2026-12-11 product change after it was read by a separate read-only reviewer on 2026-12-11. It covered 35 files under `app/` and `lib/`, about 716 added lines: replay, presell twin grant, CDA override, embeds, folds, Reddit lexicon and newsletter planner. It reported six items. Each was checked against the code before anything changed, and the fixes are in the commit that adds this paragraph:
+- **Replay starvation (confirmed).** Loop-stopped receipts stay failed and were dropped after the query's limit. Fifty of them from one outage would fill every read for 48 hours. They are now excluded in the query. The read reaches 200 candidates to find 50 that can be re-driven, and the rest wait, said as `batch_full`. Proof: `test:kernel-reaction-replay`, two STARVATION checks and BOUND.
+- **A replay reacting on a refused re-claim (confirmed in code).** No receipt counted that attempt, so it could re-run on every tick for the whole window. A replay now reacts only on a re-claim it made, and the original run is unchanged. Proof: R1 and R4, each with a control.
+- **A likeness video recording neither a voice id nor a face id passed the twin-grant check.** It is now refused before any read. Proof: `test:wave158-e` DG-02, with a control.
+- **Reddit trend counts read threads removed at source or past their retention.** These are now dropped (DG-06). Proof: `test:reddit-trends`, with a control.
+- **A Reddit-derived newsletter question was described to the writer as the tenant's own clients' question.** It now says public conversation. Proof: `test:newsletter-sections`, with a first-party control.
+- **Accepted, not changed:** on a replay, a later bell of the same type on the same entity hides the replayed bell. That drops an echo and never sends twice.
+
+Still open: the reviewer could not check whether the reactor's downstream steps (kernel dispatch, sequence enrollment, portal cards) are safe to repeat. Nor could it check whether they honour a person's pause or do-not-contact inside the 48-hour replay window.
+
+### R7. Remaining owner security / consent / provider actions
+
+The order is the owner sheet's. Nothing below is done for the owner. Source: `WAVE159-OWNER-ACTION-SHEET.md` Step 6 "Apply order, safest first" and the register `WAVE159-OWNER-ITEMS.md`.
+
+**Before any round-Y packet.** Run the N28 BEFORE probe (sheet section "N28 — two-tenant live probe") with two seeded demo tenants, and save it. It must read `N28=BLOCKED` with holes listed; a clean BEFORE means the probe is blind: stop. Refresh the live schema first (addendum section 7); do not run packets merely because they exist.
+
+**Packets, in the sheet's order (each: save its BEFORE readback, apply, run its AFTER positive and negative probes with two tenants, keep its rollback).**
+1. Group 2: m1398, m1399 (after the earlier security packets in that group; both independent).
+2. Group 3: m1400 (after m1349 and m1375), then m1401; m1404, then m1405 (before m1404, SAML sign-in is refused; confirm `SUPABASE_SERVICE_ROLE_KEY` is set on every deployment, OI-Y7-2); m1406, then m1407.
+3. Group 4: m1402 (tell the tenants it lists to verify their websites), m1403 (B1 must be 0; STEP 2 runs outside a transaction), m1408, m1415.
+4. Group 6, last: m1414, after every other packet's AFTER passed. Then the N28 AFTER run and the judge; only `N28=PASS` (exit 0) clears N28.
+5. After m1406 and m1407: decide the pre-ledger twin switch (OI-Y8-1). After m1408: regenerate `scripts/unique-indexes.ts`. After m1403, m1402, m1415: regenerate schema caches and vocabularies as each packet says.
+
+**Register items, by sheet step (all OPEN unless noted).**
+- Step 7: OI-Y12-1 (ask Supabase support to drop the `supabase_admin` default TRUNCATE grant, or accept it and rely on the N28 AFTER probe for each new table); OI-Y11-2 (build a `cron_manager` fan-out replay, or accept log-only for 203 rows).
+- Step 11: OI-Y3-1 (may platform finance attest a solo tenant's zero commission); OI-Y3-2 (freeze or alert on `rate_presumed`; confirm 2-day deadline, 10-day overdue, $1 tolerance, blank-gross-with-payee-share counts as recorded); OI-Y4-1 (require mentor confirmation of a held mentor session); OI-Y5-1 (solo tier one producer seat or two, a pricing decision); OI-Y7-1 (build a platform release of a pending embed-only domain row); OI-Y8-1 (`honoured_within_wording` or `regrant_required`); OI-Y11-1 (name the manager key that owns platform data licensing).
+- Step 12: OI-Y7-2 (service-role key on every deployment; m1404 then m1405 if any tenant needs SSO).
+- Resolved: OI-Y6-1 (DG-09).
+- Carried by round Y and named in the ledger: OI-Q-1 (CDA override by compliance) and R2A-06 / OI-F2-3 (who sends an offer to compliance).
+
+**Consent and counsel (Step 9).** Counsel reviews and approves exact versions of: Box A and Box B wording and the marketing email choice (held `COUNSEL REVIEW REQUIRED`); the twin-grant wording (`twin-grant-2026-12-09.pending`); the platform legal set whose receipts m1408 protects; the cookie default for US visitors. Nothing is signed. Record approved hashes in the release-state system. No demo row is consent; none is to be backfilled.
+
+**Provider and licensing actions (Step 10 and Y10).**
+- Record Reddit's commercial data agreement (or explicit authorization) through the staff doors (record, then a different staff member co-signs), naming endpoints, purposes, rate limit, retention, deletion and AI use. Until then Reddit makes zero requests. Name the owning key first (OI-Y11-1).
+- Provider-side deletion for withdrawn voices and faces: perform the human task that revocation writes; no vendor endpoint is confirmed.
+- D-ID, ElevenLabs, print and mail provider, carrier and DNS: contracts, plans and dollar caps stay blank and NOT MET on the sheet.
+- Source disagreement: the sheet's provider table has no Reddit row, and its row for OI-12 (and register rows OI-12, OI-F5-1) still describe "Reddit stays" with a vendor identity match stored at top tier. Y10 withdrew handle-to-person resolution under DG-06. The rows were not updated.
+
+**Preview and release (Steps 13 to 15).** Authorize an isolated exact-commit preview and one `workflow_dispatch` e2e run; run the manual end-to-end covering the N29 list; then the release decision, written in the owner's words with origin `owner`.
+
+Register count after the 2026-12-11 settlement (grep of `WAVE159-OWNER-ITEMS.md` at `73e6fab7f`): 65 `| OPEN |`, 64 `| RESOLVED |`. Before it, 122 lines carried `| OPEN |`; the final report section 7 counted 110 OPEN on 2026-12-08. The 65 still OPEN are owner actions (owner SQL, credentials, contracts, spend, the release go) or counsel items. Settling them on paper does not perform them. R7 above lists them as they stood on 2026-12-09; OI-Y11-2 and OI-Q-1 are closed since (R6).
+
+### R8. Five-state go/no-go
+
+The state names are those of `WAVE159-FINAL-REPORT.md` section 6, the owner sheet and `lib/platform/go-live-readiness.ts` `RELEASE_STATES`: CODE GREEN, SECURITY READBACK GREEN, LEGAL/LICENSING READY, PREVIEW LIVE VERIFIED, PUBLIC RELEASE AUTHORIZED. (The drafting brief named "MANUAL E2E GREEN" and "PREVIEW READY"; neither name exists in those sources. The manual end-to-end is Step 13 and part of PREVIEW LIVE VERIFIED.)
+
+| State | Status | Evidence |
+|---|---|---|
+| CODE GREEN | NOT MET when this section was committed | This section is part of the tree that the next CODE GREEN row certifies, so it cannot name its own result. Read the owner sheet's CODE GREEN row, which carries the exact commit, the chain's `GUARD_EXIT=`, the CI and build run ids and the review result. By rule that row is written in a sheet-only commit after the full chain ends `GUARD_EXIT=0` on the exact commit and CI is green on the exact pushed head. The last MET row certifies `1047a8b54470baa919393eaf16a1a9ac02f99f10` (2026-12-08: guards run 48069110951 and build run 48069110812 green; chain `GUARD_EXIT=0`). Round Y changed the tree after that row, so it is stale by rule (addendum sections 0 and 5; `test:wave159-o`). The first round-Y chain, at `73e6fab7f`, ended `GUARD_EXIT=1` (R6). |
+| SECURITY READBACK GREEN | NOT MET | Sheet row dated 2026-12-07 (live read, read-only). No round-Y packet applied; N28 probe never run; G159-R2 FAIL. m1414 must run last before N28 AFTER can pass. |
+| LEGAL/LICENSING READY | NOT MET | No counsel sign-off of any exact version; no provider licence or contract recorded; all consent and legal words are `COUNSEL REVIEW REQUIRED`; G159-R3 OWNER-HELD. |
+| PREVIEW LIVE VERIFIED | NOT MET | No deployment; manual e2e not run (sheet status line "NOT RUN"); G159-R4 NOT RUN; N29 NOT RUN. No simulated receipt or component render counts as live customer proof. |
+| PUBLIC RELEASE AUTHORIZED | NOT MET | The owner has not said go; the four states above are NOT MET; G159-R5 OWNER-HELD; N30 pending. |
+
+**Go/no-go reading from the sources: NO-GO.** Round Y built the code for every ruling in the addendum and each is proven over a simulated database. Five release-blocking classes cannot clear until the owner applies the packets and runs the N28 probe, counsel and provider contracts are recorded, and a preview runs. The call is the owner's.
+
+Source note: the sheet's PUBLIC RELEASE cell says "three of the other four states are NOT MET"; its own table shows all four NOT MET. I report the table.

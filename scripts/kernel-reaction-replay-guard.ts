@@ -58,6 +58,13 @@ async function main() {
   check("R1 NEGATIVE a LOOP-STOPPED key never reacts, nor does an executed / unknown / in-flight one",
     !R.reactsOnNonActingClaim({ kind: "refused", error: `${ledger.LEDGER_LOOP_STOPPED}: this exact action failed 3 times` })
     && !R.reactsOnNonActingClaim({ kind: "replay" }) && !R.reactsOnNonActingClaim({ kind: "unknown" }) && !R.reactsOnNonActingClaim({ kind: "in_flight" }))
+  // Review 2026-12-11: on a REPLAY a refused re-claim (a ledger error, a raced key, the ledger down) must not react — no receipt
+  // would count the attempt, so the reaction would re-run on every tick for the whole window and the loop cap would never engage.
+  const refusedKinds = ["Re-claim refused: statement timeout", "Idempotency key raced and the winner could not be re-read: no row", "Action ledger unavailable (timeout)"]
+  check("R1 NEGATIVE a REPLAY never reacts on a claim it could not make (re-claim refused, raced key, ledger down)",
+    refusedKinds.every((error) => !R.reactsOnNonActingClaim({ kind: "refused", error }, { replaying: true })), refusedKinds)
+  check("R1 POSITIVE CONTROL the same refusals on the ORIGINAL run still react (a refusing ledger changes nothing there)",
+    refusedKinds.every((error) => R.reactsOnNonActingClaim({ kind: "refused", error }, { replaying: false }) && R.reactsOnNonActingClaim({ kind: "refused", error })))
 
   const LC = uuid(1), ENT = uuid(2)
   const receipt = (over: Partial<Row> = {}): Row => ({ id: uuid(100), brokerage_id: A, action: "kernel.reaction.contact_created", subject_type: "contact", subject_id: ENT, attempts: 1, outcome: "reactor_failed",
@@ -129,6 +136,30 @@ async function main() {
   const resR = await R.replayFailedKernelReactions(A, memR as never, { now: NOW, process: async () => { throw new Error("must not run") } })
   check("R2 NEGATIVE a refused ledger read replays nothing and says so", resR.scanned === 0 && resR.errors.length === 1 && /permission denied/.test(resR.errors[0]), resR)
 
+  // Review 2026-12-11 — STARVATION. One outage can leave more loop-stopped receipts than a tick reads. They stay status=failed
+  // inside the window, so a filter applied AFTER the limit would fill every read with them and never reach the newer failure.
+  const fresh = (n: number, createdMin: number, over: Partial<Row> = {}): Row => ({ ...receipt({ id: uuid(5000 + n), detail: { event: "contact_created", lifecycle_event_id: uuid(7000 + n), replay_envelope: { contactId: ENT } }, ...over }), created_at: ago(createdMin), updated_at: ago(60), status: "failed" })
+  const stoppedFlood = Array.from({ length: R.KERNEL_REPLAY_BATCH + 10 }, (_, i) => ({ ...receipt({ id: uuid(3000 + i), outcome: ledger.LEDGER_LOOP_STOPPED, attempts: 3 }), created_at: ago(2000 - i), updated_at: ago(600), status: "failed" }))
+  const memF = world({ agent_action_ledger: [...stoppedFlood, fresh(1, 300)], lifecycle_events: [life({ id: uuid(7001) })] })
+  const drivenF: Row[] = []
+  const resF = await R.replayFailedKernelReactions(A, memF as never, { now: NOW, process: async (p) => { drivenF.push(p as Row) } })
+  check(`R2 STARVATION ${stoppedFlood.length} older loop-stopped receipts do not hide a newer failed reaction: it is re-driven, and the stopped ones are never read`,
+    drivenF.length === 1 && drivenF[0].lifecycleEventId === uuid(7001) && resF.scanned === 1, { driven: drivenF.length, scanned: resF.scanned })
+  // Receipts this sweep can never re-drive (their lifecycle row is gone) stay failed too: the read reaches past them.
+  const deadFlood = Array.from({ length: R.KERNEL_REPLAY_BATCH + 10 }, (_, i) => fresh(100 + i, 2000 - i))
+  const memD = world({ agent_action_ledger: [...deadFlood, fresh(1, 300)], lifecycle_events: [life({ id: uuid(7001) })] })
+  const drivenD: Row[] = []
+  const resD = await R.replayFailedKernelReactions(A, memD as never, { now: NOW, process: async (p) => { drivenD.push(p as Row) } })
+  check(`R2 STARVATION ${deadFlood.length} older receipts with no lifecycle row are skipped with their reason and the newer one is still re-driven`,
+    drivenD.length === 1 && drivenD[0].lifecycleEventId === uuid(7001) && resD.skipped.filter((x) => x.reason === "lifecycle_row_missing").length === deadFlood.length, { driven: drivenD.length, skipped: resD.skipped.length })
+  // The per-tick work stays bounded: at most KERNEL_REPLAY_BATCH re-drives; the rest wait for the next tick, said as batch_full.
+  const many = Array.from({ length: R.KERNEL_REPLAY_BATCH + 5 }, (_, i) => fresh(400 + i, 1000 - i))
+  const memB = world({ agent_action_ledger: many, lifecycle_events: many.map((_, i) => life({ id: uuid(7400 + i) })) })
+  const drivenB: Row[] = []
+  const resB = await R.replayFailedKernelReactions(A, memB as never, { now: NOW, process: async (p) => { drivenB.push(p as Row) } })
+  check(`R2 BOUND ${many.length} re-drivable receipts: exactly ${R.KERNEL_REPLAY_BATCH} are re-driven this tick (oldest first) and 5 wait, said as batch_full`,
+    drivenB.length === R.KERNEL_REPLAY_BATCH && drivenB[0].lifecycleEventId === uuid(7400) && resB.skipped.filter((x) => x.reason === "batch_full").length === 5, { driven: drivenB.length, skipped: resB.skipped })
+
   console.log("\n[R3 — the real action ledger]")
   const ctx = { brokerageId: A, action: "kernel.reaction.contact_created", actor: { type: "manager" as const, managerKey: "data_steward" }, subject: { type: "contact", id: ENT }, cycle: LC,
     riskClass: "COMMUNICATION" as const, systemSource: "event_reactor", detail: { event: "contact_created", lifecycle_event_id: LC, replay_envelope: { contactId: ENT } } }
@@ -163,6 +194,9 @@ async function main() {
   const OLD_HOOK = /replay:\s*\(claim\)\s*=>\s*\(claim\.kind\s*===\s*"refused"\s*\?\s*react\(\)/
   check("R4 POSITIVE CONTROL: the old hook (a refused claim of ANY kind reacts) is recognised", OLD_HOOK.test(`replay: (claim) => (claim.kind === "refused" ? react() : undefined),`))
   check("R4 the fan-out's hook asks reactsOnNonActingClaim and the old hook is gone", /replay:\s*\(claim\)\s*=>\s*\(reactsOnNonActingClaim\(/.test(ne) && !OLD_HOOK.test(ne))
+  const REPLAY_FLAG = /reactsOnNonActingClaim\([^)]*\{\s*replaying:\s*!!params\.replaySince\s*\}\s*\)/
+  check("R4 the hook tells the rule whether this run is a REPLAY (replaying: !!params.replaySince)", REPLAY_FLAG.test(ne))
+  check("R4 POSITIVE CONTROL: that finder does not match a hook that drops the replay flag", !REPLAY_FLAG.test(`replay: (claim) => (reactsOnNonActingClaim(claim as { kind: string; error?: string }) ? react() : undefined),`))
   check("R4 the reaction receipt carries replay_envelope (reactionEnvelope of the params)", /const detail = \{[^}]*replay_envelope:\s*reactionEnvelope\(params\)/.test(ne))
   const body = ne.slice(ne.indexOf("export async function processKernelEvent"), ne.indexOf("async function reactWithReceipt"))
   check("R4 a pre-claim throw is recorded (recordFailedAction with the reaction's own key) and RETHROWN", /catch\s*\(e\)[\s\S]*recordFailedAction\(\{[\s\S]*action:\s*`kernel\.reaction\.\$\{params\.event\}`[\s\S]*cycle:\s*params\.lifecycleEventId[\s\S]*throw e/.test(body), body.slice(0, 200))

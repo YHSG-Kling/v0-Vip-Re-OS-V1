@@ -174,6 +174,14 @@ console.log("\n[1 · the section selector chooses from what is REAL — 2 to 5 s
   const cvRival = (await P.gatherSectionCandidates(seedDb() as never, { brokerageId: "bA", agentId: null, now: NOW, localFacts: [], topics: [rival], audienceCities: [] })).candidates.find((c) => c.module === "community_value")
   check("RISING QUESTIONS: the tenant's own market_pulse theme is the community section (\"What people are asking\"); a competitor theme never reaches a consumer newsletter",
     cvPulse?.label === "What people are asking" && !cvRival, { cvPulse: cvPulse?.label, cvRival: cvRival?.label })
+  // Review 2026-12-11: a Reddit-derived question is PUBLIC conversation, never told to the writer as the tenant's own clients'.
+  const own = { id: "tOwn", topic_title: "Can we sell before we buy?", value_angle: "asked by several clients this month", source_url: null, categories: ["faq"], is_brokerage_local: true }
+  const cvOwn = (await P.gatherSectionCandidates(seedDb() as never, { brokerageId: "bA", agentId: null, now: NOW, localFacts: [], topics: [own], audienceCities: [] })).candidates.find((c) => c.module === "community_value")
+  const pulseFacts = (cvPulse?.facts ?? []).join(" "), ownFacts = (cvOwn?.facts ?? []).join(" ")
+  check("RISING QUESTIONS: the Reddit theme's facts call it public conversation and never 'your own clients' or first-party",
+    /public conversation/.test(pulseFacts) && /not your clients, never a person/.test(pulseFacts) && !/own clients|first-party/.test(pulseFacts), pulseFacts)
+  check("RISING QUESTIONS [control]: a first-party question the tenant's clients ask keeps the first-party line",
+    /own clients keep asking \(first-party, de-identified\)/.test(ownFacts) && !/public conversation/.test(ownFacts), ownFacts)
   const repeat = P.selectNewsletterSections(full.candidates, { now: NOW, recentModules: ["active_listing"] })
   check("frequency: a module that ran last issue is scored down (−0.2) and says so", (repeat.selected.find((s) => s.module === "active_listing")?.score ?? 9) < (listing as { score: number }).score && /ran last issue/.test(repeat.selected.find((s) => s.module === "active_listing")?.why ?? ""))
   const zeroDb = memSupabase({ market_data: [{ id: "z", brokerage_id: "bA", market_area: "X", data_date: day(0), source_type: "rentcast", median_sale_price: 0, sold_listings_30d: null, active_listings: 0, new_listings_30d: 0, avg_days_on_market: 0, months_of_inventory: 0, price_trend_pct_1yr: 0 }], listings: [] })

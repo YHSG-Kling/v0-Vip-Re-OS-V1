@@ -204,7 +204,7 @@ export async function runTopicIntelligencePass(db: Db, brokerageId: string, opts
     // threads the ONE license-gated read already filed (this tenant's sources and the platform's shared pool), counted by their
     // labels this week against last week (topic-themes.ts redditTrendThemes). Zero Reddit requests here.
     if (/^[0-9a-f-]{36}$/i.test(brokerageId)) {
-      const { data, error } = await db.from("content_topic_bank").select("topic_posted_at, source_url, raw_data")
+      const { data, error } = await db.from("content_topic_bank").select("topic_posted_at, source_url, status, expires_at, raw_data")
         .or(`brokerage_id.eq.${brokerageId},brokerage_id.is.null`).eq("raw_data->intake->>source_kind", "reddit_thread")
         .gte("topic_posted_at", new Date(now.getTime() - 14 * DAY_MS).toISOString()).limit(1000)
       if (error) out.blindSpots.push(`Reddit trends not read (${error.message ?? "unknown"})`)

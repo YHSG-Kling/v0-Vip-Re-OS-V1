@@ -605,6 +605,17 @@ async function main() {
   if (policy && fn(policy, "decideArtifactRelease")) {
     try {
     const P = { ...policy.DEFAULT_PRESELL_POLICY }, PA = { ...policy.DEFAULT_PRESELL_POLICY, likeness: "autonomous_with_consent" }
+    // Review 2026-12-11: a likeness artifact that records neither its voice nor its face cannot be judged against the twin grant —
+    // refused before any read (the grant check would otherwise see "no clone" and no face, and pass a withdrawn grant).
+    if (fn(policy, "readTwinGrantAtSend")) {
+      let reads = 0
+      const counting = { from: () => { reads++; throw new Error("must not read") } }
+      const noIds = await policy.readTwinGrantAtSend(counting, { tenantId: B1, speakerUserId: U_AGENT, voiceId: null, likenessId: "  ", now: new Date("2026-12-11T12:00:00Z") })
+      check("DG-02 NEGATIVE (review 2026-12-11) a likeness video recording no voice id and no face id is REFUSED at send, with its reason, before any grant read",
+        noIds?.ok === false && /records no voice or face id/.test(noIds.reason) && reads === 0, { noIds, reads })
+      const withVoice = await policy.readTwinGrantAtSend(counting, { tenantId: B1, speakerUserId: U_AGENT, voiceId: "el_voice_x", likenessId: null, now: new Date("2026-12-11T12:00:00Z") })
+      check("DG-02 [control] with a voice id recorded the grant IS read (the unreadable read here refuses, fail closed)", withVoice?.ok === false && reads > 0 && /could not be checked|not cleared/.test(withVoice.reason), { withVoice, reads })
+    } else check("DG-02 — presell-policy exports readTwinGrantAtSend", false)
     const d = policy.decideArtifactRelease
     check("T13 — release of the EXACT revision: an approval of an earlier render does not release a re-render; a current approval does",
       d({ likeness: true, approvalStatus: "approved", revisionCurrent: false, policy: P }).approved === false && d({ likeness: true, approvalStatus: "approved", revisionCurrent: true, policy: P }).approved === true && d({ likeness: true, reviewedInRelease: true, revisionCurrent: false, policy: P }).approved === false)

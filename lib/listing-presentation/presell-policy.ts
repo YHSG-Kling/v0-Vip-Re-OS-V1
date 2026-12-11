@@ -198,6 +198,12 @@ export async function readTwinGrantAtSend(
   svc: unknown,
   a: { tenantId: string; speakerUserId: string | null; voiceId: string | null; likenessId: string | null; now: Date },
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
+  // Asked only for an artifact that CARRIES a likeness. With neither its voice nor its face recorded there is nothing to judge
+  // against the grant: the voice gate would read "no clone" and the face check would not run, and a withdrawn grant would pass.
+  // So it fails closed (review, 2026-12-11).
+  if (!(a.voiceId ?? "").trim() && !(a.likenessId ?? "").trim()) {
+    return { ok: false, reason: "the video carries the agent's likeness but records no voice or face id, so it cannot be checked against their twin grant — it is not sent" }
+  }
   try {
     const { checkTwinGrant } = await import("@/lib/did/speech-route")
     const d = await checkTwinGrant(svc as never, {

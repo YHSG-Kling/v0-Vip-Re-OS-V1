@@ -128,8 +128,9 @@ async function reactWithReceipt(params: Parameters<typeof processKernelEvent>[0]
     detail,
   }, react, {
     settle: () => settleKernelReaction(decision, reaction, detail),
-    // A refused claim the ledger could not make still reacts (a refusing ledger changes nothing); a LOOP-STOPPED key never does.
-    replay: (claim) => (reactsOnNonActingClaim(claim as { kind: string; error?: string }) ? react() : undefined),
+    // A refused claim the ledger could not make still reacts (a refusing ledger changes nothing); a LOOP-STOPPED key never does,
+    // and neither does a REPLAY (it already ran once; only a made re-claim may run it again).
+    replay: (claim) => (reactsOnNonActingClaim(claim as { kind: string; error?: string }, { replaying: !!params.replaySince }) ? react() : undefined),
   }, { client: supabase as never })
 }
 

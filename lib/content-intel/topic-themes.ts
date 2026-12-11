@@ -812,7 +812,9 @@ export function competitorKeysOf(fenced: { text: string }): string[] {
 /** A Reddit topic the cron filed — labels and public counts only. */
 export interface RedditTopicRow {
   topic_posted_at: string | null; source_url: string | null
-  raw_data: { theme_keys?: unknown; competitor_keys?: unknown; subreddit?: unknown; evidence?: { value?: unknown } | null } | null
+  /** The pool row's status and retention bound: a thread deleted or removed at source, or past its licence's retention, is not counted. */
+  status?: string | null; expires_at?: string | null
+  raw_data: { theme_keys?: unknown; competitor_keys?: unknown; subreddit?: unknown; evidence?: { value?: unknown } | null; provenance?: unknown; source_removals?: unknown } | null
 }
 
 /**
@@ -828,6 +830,15 @@ export function redditTrendThemes(rows: readonly RedditTopicRow[], now: Date, op
   const tally = new Map<string, Tally>()
   const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && /^[a-z0-9_]{2,60}$/.test(x)) : [])
   for (const r of rows) {
+    // DG-06: a thread deleted or removed at Reddit, or past its licence's retention, leaves the count with its link. The intake
+    // (topic-intake reevaluateRemovedTopicSource) retires the row (`rejected` / `stale`) or empties its provenance; `expires_at`
+    // is the retention bound the read set. A row kept as `used` keeps its status, so an emptied provenance after a removal also
+    // leaves (review, 2026-12-11).
+    if (r.status === "rejected" || r.status === "stale") { drop("removed_at_source"); continue }
+    const removals = Array.isArray(r.raw_data?.source_removals) ? r.raw_data!.source_removals as unknown[] : []
+    if (removals.length > 0 && !(Array.isArray(r.raw_data?.provenance) && (r.raw_data!.provenance as unknown[]).length > 0)) { drop("removed_at_source"); continue }
+    const exp = Date.parse(r.expires_at ?? "")
+    if (Number.isFinite(exp) && exp <= now.getTime()) { drop("past_retention"); continue }
     const at = Date.parse(r.topic_posted_at ?? "")
     if (!Number.isFinite(at)) { drop("no_posted_at"); continue }
     const age = now.getTime() - at

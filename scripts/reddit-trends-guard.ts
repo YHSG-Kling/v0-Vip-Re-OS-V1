@@ -66,6 +66,19 @@ const code = (f: string) => blankStrings(stripComments(readFileSync(join(process
       && r.themes.every((t: any) => t.evidence.source_class === "community_interest" && t.evidence.theme_only === true && t.evidence.private_metrics === false && /^reddit_trend:/.test(t.evidence.theme_key)), r.themes.map((t: any) => t.evidence.engagement))
   check("R2 rows outside the two windows and rows with no date are dropped and counted", (r.dropped.outside_window ?? 0) === 1 && (r.dropped.no_posted_at ?? 0) === 1, r.dropped)
   check("R2 a competitor theme's angle forbids disparaging or misstating any company", !!z && /Never disparage, misstate or mock any company/.test(z.valueAngle))
+  // DG-06 (review 2026-12-11): a thread deleted or removed at Reddit, or past its licence's retention, leaves the count.
+  const opendoor = (d: number, n: number, over: Record<string, unknown> = {}) => ({ ...row(d, { competitor_keys: ["opendoor"] }, 100 + n), ...over })
+  const gone = [
+    opendoor(1, 1, { status: "rejected" }), opendoor(2, 2, { status: "stale" }),
+    opendoor(1, 3, { status: "used", raw_data: { competitor_keys: ["opendoor"], provenance: [], source_removals: [{ disposition: "deleted" }] } }),
+    opendoor(2, 4, { expires_at: ago(0.5) }),
+  ]
+  const rGone = T.redditTrendThemes([...rows, ...gone], NOW)
+  check("R2 NEGATIVE threads rejected or stale at source, a `used` row whose provenance a removal emptied, and a row past its retention are NOT counted: four such Opendoor threads make no theme",
+    !rGone.themes.some((t: any) => /Opendoor/.test(t.title)) && (rGone.dropped.removed_at_source ?? 0) === 3 && (rGone.dropped.past_retention ?? 0) === 1, { titles: rGone.themes.map((t: any) => t.title), dropped: rGone.dropped })
+  const kept = [opendoor(1, 5, { status: "new", expires_at: ago(-3) }), opendoor(2, 6, { status: "used", raw_data: { competitor_keys: ["opendoor"], provenance: [{ urls: ["https://x"] }], source_removals: [{ disposition: "deleted" }] } })]
+  check("R2 POSITIVE CONTROL two live Opendoor threads (one inside its retention, one `used` row that still has a source after a removal) DO make the theme",
+    T.redditTrendThemes([...rows, ...kept], NOW).themes.some((t: any) => /^Opendoor/.test(t.title)))
 
   console.log("\n[R3 · the one pass files them]")
   const A = "aaaaaaaa-0000-4000-8000-000000000001", B = "bbbbbbbb-0000-4000-8000-000000000002"

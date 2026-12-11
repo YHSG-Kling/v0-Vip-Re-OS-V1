@@ -41,8 +41,11 @@ export const KERNEL_REACTION_ACTION_PREFIX = "kernel.reaction."
 export const KERNEL_REPLAY_GRACE_MINUTES = 15
 /** Recovery is for hours, not weeks: an older failed reaction is left to the human surfaces. */
 export const KERNEL_REPLAY_LOOKBACK_HOURS = 48
-/** At most this many receipts per tenant per tick. */
+/** At most this many receipts are RE-DRIVEN per tenant per tick. */
 export const KERNEL_REPLAY_BATCH = 50
+/** Candidates READ per tick. A receipt this sweep can never re-drive (no cycle, its lifecycle row gone, another entity) stays
+ *  failed and inside the window, so the read reaches past them: up to this many, oldest first, are read to find BATCH re-drivable. */
+const KERNEL_REPLAY_READ = KERNEL_REPLAY_BATCH * 4
 
 /** The routing processKernelEvent forwards to the reactor — what the lifecycle row does NOT keep. */
 export const REPLAY_ENVELOPE_KEYS = [
@@ -69,7 +72,11 @@ export function reactionEnvelope(params: Partial<Record<ReplayEnvelopeKey, unkno
  * exact reaction failed LEDGER_FAILURE_LOOP_CAP times unchanged — acting anyway would be the storm the cap exists to stop.
  * An executed / unknown / in-flight key never acts again.
  */
-export function reactsOnNonActingClaim(claim: { kind: string; error?: string }): boolean {
+export function reactsOnNonActingClaim(claim: { kind: string; error?: string }, opts: { replaying?: boolean } = {}): boolean {
+  // A REPLAY never reacts on a claim it could not make. That reaction already ran and failed once, and only a successful
+  // re-claim raises `attempts`. Reacting without one would re-drive the reaction on every tick for the whole window, with the
+  // loop cap never reached. The receipt stays failed, and a later tick re-claims it once the ledger answers.
+  if (opts.replaying) return false
   return claim.kind === "refused" && !String(claim.error ?? "").startsWith(LEDGER_LOOP_STOPPED)
 }
 
@@ -179,11 +186,14 @@ export async function replayFailedKernelReactions(
     .eq("status", "failed")
     .gte("created_at", since)
     .lte("updated_at", settledBefore)
+    // The loop stop is excluded IN THE QUERY, before the limit. Filtered after it, 50 loop-stopped receipts from one outage
+    // would fill every read and starve the newer failures for the whole window (review, 2026-12-11). A bare `.neq` would drop
+    // a NULL outcome too (SQL `<>`), so NULL is admitted explicitly: a failed receipt is a candidate whatever its outcome says,
+    // unless it says loop_stopped (that key belongs to a person now).
+    .or(`outcome.is.null,outcome.neq.${LEDGER_LOOP_STOPPED}`)
     .order("created_at", { ascending: true })
-    .limit(KERNEL_REPLAY_BATCH)
+    .limit(KERNEL_REPLAY_READ)
   if (error) { out.errors.push(`failed reactions could not be read: ${error.message}`); return out }
-  // The loop stop is filtered HERE, not with `.neq` — SQL's `<>` drops a NULL outcome too, and a failed receipt is a candidate
-  // whatever its outcome says unless it says loop_stopped (that key belongs to a person now).
   const rows = ((data ?? []) as FailedReactionRow[]).filter((r) => r.outcome !== LEDGER_LOOP_STOPPED)
   out.scanned = rows.length
   if (rows.length === 0) return out
@@ -203,10 +213,13 @@ export async function replayFailedKernelReactions(
     await processKernelEvent(p)
   })
   const { recordSelfHeal } = await import("@/lib/kernel/self-heal-ledger")
+  let driven = 0
   for (const row of rows) {
     const cycle = receiptLifecycleId(row)
     const plan = replayPlan(row, cycle ? lifecycleById.get(cycle) ?? null : null, brokerageId)
     if (!plan.ok) { out.skipped.push({ id: row.id, reason: plan.reason }); continue }
+    if (driven >= KERNEL_REPLAY_BATCH) { out.skipped.push({ id: row.id, reason: "batch_full" }); continue }
+    driven++
     let threw: string | null = null
     try { await process(plan.params) } catch (e) { threw = (e as Error)?.message ?? String(e) }
     // What the ledger says now — the receipt, not the absence of a throw, is the verdict.

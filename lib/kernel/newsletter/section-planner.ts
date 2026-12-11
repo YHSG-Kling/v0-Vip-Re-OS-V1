@@ -267,7 +267,7 @@ export async function gatherSectionCandidates(db: Db, a: {
     candidates.push({
       module: "community_value", sectionType: finance ? "mortgage_rates" : (ct.categories ?? []).includes("neighborhood") ? "neighborhood_spotlight" : "tips",
       quality: ct.is_brokerage_local ? 0.7 : 0.6, local: !!ct.is_brokerage_local, assetReady: true, label: finance ? "Financing explainer" : ct.source_url ? "Community guide" : (ct.categories ?? []).includes("market_pulse") ? "What people are asking" : "A question your clients ask",
-      facts: [`${clean(ct.topic_title)}${ct.value_angle ? ` — ${clean(ct.value_angle)}` : ""}`, ct.source_url ? `Source: <${ct.source_url}> — explain it in the agent's own words${finance ? "; no rate, payment or approval promise" : ""}.` : "A question your own clients keep asking (first-party, de-identified) — answer it in the agent's own words; state no figure, date or rate."],
+      facts: [`${clean(ct.topic_title)}${ct.value_angle ? ` — ${clean(ct.value_angle)}` : ""}`, ct.source_url ? `Source: <${ct.source_url}> — explain it in the agent's own words${finance ? "; no rate, payment or approval promise" : ""}.` : (ct.categories ?? []).includes("reddit_trends") ? "A question rising in public conversation (public Reddit threads counted by label — not your clients, never a person) — answer it in the agent's own words; quote no thread and name no one; state no figure, date or rate." : "A question your own clients keep asking (first-party, de-identified) — answer it in the agent's own words; state no figure, date or rate."],
       provenance: { kind: "topic", topicId: ct.id, sourceUrl: ct.source_url },
     })
   }
