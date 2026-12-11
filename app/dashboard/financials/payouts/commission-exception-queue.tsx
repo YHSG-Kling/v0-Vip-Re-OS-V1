@@ -45,7 +45,7 @@ function ExceptionQueueCard() {
       if (!r.success) { setError(r.error); setItems([]); return }
       if (!("exceptions" in r)) { setError("The payout review queue could not be read."); setItems([]); return }
       setError(null)
-      setItems(r.exceptions)
+      setItems(r.exceptions ?? [])
     })
   }
   useEffect(load, [])

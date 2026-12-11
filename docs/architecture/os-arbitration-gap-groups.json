@@ -172,14 +172,14 @@
    ]
   },
   "autonomousConsequentialWithoutRecovery": {
-   "rows": 203,
+   "rows": 5,
    "withoutOwnPathRecovery": 323,
-   "boundByRule": 120,
+   "boundByRule": 318,
    "boundByKind": {
+    "kernel_event": 198,
     "manager_signal": 120
    },
    "noRetryPathByKind": {
-    "kernel_event": 198,
     "orchestrator_event": 3,
     "webhook": 2
    },
@@ -187,6 +187,10 @@
     {
      "kind": "manager_signal",
      "text": "bound by rule (addendum §5 \"Operational retries, missed sends, dead-letter queue and recovery → cron_manager\"): reapStuckManagerSignals @ lib/kernel/signal-reaper.ts:22 — a stalled handoff is re-handed to its addressee a"
+    },
+    {
+     "kind": "kernel_event",
+     "text": "bound by rule (addendum §5 \"Operational retries, missed sends, dead-letter queue and recovery → cron_manager\"): replayFailedKernelReactions @ lib/kernel/kernel-reaction-replay.ts:165 — a failed reaction receipt is re-dri"
     }
    ],
    "note": "recovery is REPORTED per row but is not a judged link (ECC agent-architecture-audit layer 12 cross-check): a failed autonomous run with no retry / sweep / escalation on its path. `rows` = rows with NO retry path at all (after the §5 rule binds each kind to its VERIFIED cron_manager survivor); a kind with no verified survivor (a kernel event's fan-out failure is logged, never re-driven) stays counted, never hidden"

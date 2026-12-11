@@ -339,6 +339,17 @@ async function main() {
   const rp = fn(drip, "replanOutstandingSections") ? await drive(() => drip.replanOutstandingSections(P_LONG, iso(24 * 11 + 5), svc(), { now: at(24) })) : { r: undefined, threw: "absent" }
   const afterSent = JSON.stringify(rowsOf(P_LONG).filter((r) => sent.some((s) => s.id === r.id)).map((r) => [r.id, r.status, r.delivered_at, r.body?.email_delivery, r.body?.chapter_video]))
   check("N03 NEGATIVE (a regression guard — also green at base, which already kept sent rows) — a re-plan after the new version leaves every delivered chapter byte-identical (receipt, clip, time): nothing replaced, nothing to resend", sent.length >= 1 && rp.r?.ok === true && sentSnapshot === afterSent, { rp: rp.r ?? rp.threw })
+  // THE AGENT IS TOLD THE CHANGED PLAN (addendum §1D "record and notify the agent of the changed plan"): one in-app notice, of the
+  // module's one notice type (§6), to the presentation's own agent in its own tenant, in plain words — and the same
+  // re-plan asked again (an idempotent retry) tells nobody twice.
+  const PLAN_CHANGED = "prelisting_presell_plan_changed" // the one spelling (lib/listing-presentation/section-drip.ts), pinned here
+  const planNotices = () => T("notifications").filter((n) => n.entity_id === P_LONG && n.type === PLAN_CHANGED)
+  const told = planNotices()
+  check("N03 POSITIVE — the appointment moved, so the agent is told the changed plan once: the one notice type, their own user and tenant, plain words (no ids, no keys)",
+    rp.r?.ok === true && told.length === 1 && told[0].user_id === U_AGENT && told[0].brokerage_id === B1
+      && told[0].entity_type === "listing_presentation" && !/[0-9a-f]{8}-[0-9a-f]{4}|_/.test(`${told[0].title} ${told[0].body}`), told)
+  const rpAgain = await drive(() => drip.replanOutstandingSections(P_LONG, iso(24 * 11 + 5), svc(), { now: at(24) }))
+  check("N03 NEGATIVE — the same re-plan asked again changes nothing and tells the agent nothing a second time", rpAgain.r?.ok === true && planNotices().length === 1, { again: rpAgain.r ?? rpAgain.threw, notices: planNotices().length })
   const sends0 = G.__Y1B.sends.length
   for (const r of rowsOf(P_LONG)) if (r.status === "delivered") r.scheduled_for = iso(-1)
   await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: at(24 * 6), decide: deliverAll }, svc()))

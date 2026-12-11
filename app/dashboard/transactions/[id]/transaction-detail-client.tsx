@@ -6212,7 +6212,7 @@ function DealDetailsEditor({ transactionId, details, version, closed, correction
     startTransition(async () => {
       const result = await updateTransaction(transactionId, changes as Parameters<typeof updateTransaction>[1], needsReason ? { reason: reason.trim(), expectedVersion: version } : undefined)
       if (!result?.success) {
-        setError(result?.error ?? "The deal details were not saved.")
+        setError((result && "error" in result && typeof result.error === "string" ? result.error : null) ?? "The deal details were not saved.")
         return
       }
       setSaved(`${needsReason ? "Corrected" : "Saved"}: ${Object.keys(changes).map((k) => FIELDS.find(([f]) => f === k)?.[1] ?? k).join(", ")}.${needsReason ? " The change and its reason are on the deal's history." : ""}`)

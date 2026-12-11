@@ -37,7 +37,7 @@ const src = (f: string): string => { const p = join(ROOT, f); return existsSync(
 const G = globalThis as any
 G.__YRA = {
   mem: null as MemClient | null, user: null as Row | null, seat: null as Row | null, headers: {} as Record<string, string>,
-  did: 0, mints: 0, didFail: false, refuseUsers: false, user: null as any, ssrUser: null as any, signedOut: 0, simli: 0, cap: 0, media: 0, model: 0, prompts: [] as string[], carrier: 0, routing: 0, bind: 0,
+  did: 0, mints: 0, didFail: false, refuseUsers: false, ssrUser: null as any, signedOut: 0, simli: 0, cap: 0, media: 0, model: 0, prompts: [] as string[], carrier: 0, routing: 0, bind: 0,
   creds: {} as Record<string, Row>, accounts: {} as Record<string, Record<string, string>>,
   txt: {} as Record<string, string[][]>, txtAsked: [] as string[], files: {} as Record<string, { status: number; body?: string }>, fetched: [] as Array<{ url: string; redirect: unknown }>,
 }

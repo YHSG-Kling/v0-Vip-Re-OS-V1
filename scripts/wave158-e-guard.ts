@@ -65,10 +65,13 @@ const C7 = u("c", 7), C8 = u("c", 8), C9 = u("c", 9), C10 = u("c", 10), C11 = u(
 const E_T10C = u("d", 9), E_T10O = u("d", 10), E_PEND = u("d", 11), E_FAIL = u("d", 12), E_UNR = u("d", 13), E_UNR2 = u("d", 14)
 const P_T10C = u("f", 9), P_T10O = u("f", 10), P_T10S = u("f", 11), P_PEND = u("f", 12), P_FAIL = u("f", 13), P_UNR = u("f", 14), P_UNR2 = u("f", 15)
 const V_PEND = u("9", 3), V_FAIL = u("9", 4), V_UNR = u("9", 5), V_UNR2 = u("9", 6)
+// DG-02 (wave 159 round Y): two more T13 sellers whose APPROVED chapter video speaks in a clone with no grant for this reach —
+// the agent WITHDREW it after the approval, or granted it for other channels than e-mail.
+const C13 = u("c", 13), C14 = u("c", 14), E_TWG = u("d", 15), E_TWN = u("d", 16), P_TWG = u("f", 19), P_TWN = u("f", 20), V_TWG = u("9", 7), V_TWN = u("9", 8)
 const CMA_A = u("3", 1), CMA_B = u("3", 2), SEC_CMA = u("4", 1)
 // §M — the meeting reel's caller: a seller WITH this tenant's CMA (C1) and one with none (C6).
 const P_REEL = u("f", 16), P_NOCMA = u("f", 17), P_REFUSE = u("f", 18)
-const VOICE = "el_voice_158e"
+const VOICE = "el_voice_158e", VOICE_GONE = "el_voice_158e_withdrawn", VOICE_NARROW = "el_voice_158e_no_email"
 
 // ── seams ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const G = globalThis as any
@@ -202,6 +205,40 @@ const T = (t: string): Row[] => (G.__W158E.mem as MemClient).tables[t] ?? []
 const deliverAll = async () => ({ optionId: "deliver", channel: "email", format: null, waitHours: null, rationale: "the next part helps the seller now", evidence: ["history"], confidence: 0.9 })
 const fn = (m: any, k: string) => (m && typeof m[k] === "function" ? m[k] : null)
 
+// DG-02 (wave 159 round Y): A CLONE REACHES THE SELLER ONLY UNDER ITS OWNER'S LIVE TWIN GRANT FOR THIS REACH. The presell send
+// asks presell-policy readTwinGrantAtSend → speech-route checkTwinGrant (e-mail, a known contact, presentation narration, playback).
+// The row is the shape the one writer stores (lib/did/voice-consent.ts) — the same rows test:wave159-y7a and test:wave159-y8 prove
+// the gate on; the versions are read from lib/did/contract.ts so a re-issued wording cannot leave this fixture behind.
+const TWIN_CHANNELS = ["in_app", "client_portal", "email", "text_message", "phone_inbound", "phone_outbound", "website_embed", "social_post", "print_qr_page"]
+function seedTwinGrant(voice: string, o: { revokedAt: string | null; channels: string[] }): void {
+  const contract = src("lib/did/contract.ts")
+  const ver = (re: RegExp, fallback: string) => re.exec(contract)?.[1] ?? fallback
+  const GRANT_V = ver(/version: "(twin-grant-[^"]+)"/, "twin-grant-absent-at-this-root")
+  const agent = T("agents").find((a) => a.id === A1)
+  if (agent) agent.is_active = true
+  const profiles = T("agent_voice_profiles")
+  const prof = profiles.find((p) => p.elevenlabs_voice_id === voice)
+  const ready = { id: `vp-158e-${voice}`, agent_id: A1, brokerage_id: B1, elevenlabs_voice_id: voice, training_status: "ready", is_default: voice === VOICE }
+  if (prof) Object.assign(prof, ready); else profiles.push(ready)
+  const consents = T("agent_voice_consents")
+  for (let i = consents.length - 1; i >= 0; i--) if (consents[i].elevenlabs_voice_id === voice) consents.splice(i, 1)
+  consents.push({
+    id: `vc-158e-${voice}`, brokerage_id: B1, agent_id: A1, elevenlabs_voice_id: voice, consent_version: ver(/version: "(voice-consent-[^"]+)"/, "voice-consent-unregistered-at-this-root"),
+    wording_status: "pending_owner_counsel_approval", consented_by_user_id: U_AGENT, consented_at: iso(-48), source: "confirmation",
+    revoked_at: o.revokedAt, revoked_by_user_id: o.revokedAt ? U_AGENT : null, voice_owner_user_id: U_AGENT,
+    allowed_uses: ["video_narration", "presentation_clips", "marketing_reels"], expires_at: null, provider: "elevenlabs", provider_product: "pvc",
+    challenge_kind: "provider_generated_challenge", challenge_version: ver(/product: "pvc", version: "([^"]+)"/, "unregistered-at-this-root"),
+    provider_verification_status: "verified", provider_verified_voice_id: voice, clone_account: "voice_owner_own_account",
+    provider_response: { simulated: "SIMULATED provider verification stub — no provider was called" },
+    twin_grant: {
+      grantVersion: GRANT_V, channels: o.channels, domains: [], recipientClasses: ["known_contacts"], scriptClasses: ["model_generated"],
+      identity: { method: "authenticated_session", userId: U_AGENT }, recordingMethod: "grantor_in_app_click", recordedByUserId: U_AGENT,
+      device: { ip: "203.0.113.9", userAgent: "SIMULATED-UA/1.0 (wave158-e guard)", noticeVersion: GRANT_V }, evidenceNote: null,
+    },
+    evidence_sha256: "0".repeat(64), likeness_ids: [],
+  })
+}
+
 function world(): MemClient {
   const pres = (id: string, c: string, ev: string | null, apptH: number, over: Row = {}): Row => ({ id, brokerage_id: B1, contact_id: c, agent_id: A1, agent_user_id: U_AGENT, property_address: "742 Evergreen Ter, Austin TX", presentation_type: "listing", appointment_at: iso(apptH), appointment_id: ev, delivery_approved_at: null, delivery_approved_by: null, cma_low_value: 500000, cma_mid_value: 525000, cma_high_value: 550000, cma_narrative: "Low inventory and steady demand.", slide_deck: { slides: [] }, state: "TX", status: "ready", ...over })
   const ev = (id: string, c: string, over: Row = {}): Row => ({ id, brokerage_id: B1, status: "scheduled", metadata: { lead_time_policy: { mode: "standard", full_programme_available: true } }, entity_type: "contact", entity_id: c, agent_user_id: U_AGENT, start_at: iso(200), ...over })
@@ -209,7 +246,7 @@ function world(): MemClient {
     brokerages: [{ id: B1, name: "Harbour & Co." }, { id: B2, name: "Second Realty" }],
     users: [{ id: U_AGENT, brokerage_id: B1, user_type: "agent", first_name: "Dana", last_name: "Reyes", email: "dana@harbour.test" }],
     agents: [{ id: A1, user_id: U_AGENT, brokerage_id: B1 }],
-    contacts: [C1, C2, C3, C4, C5, C6, C7, C8, C9, C10, C11, C12].map((id, i) => ({ id, brokerage_id: B1, email: `seller${i + 1}@home.test`, email_opt_out: false, email_unsubscribed: false, opted_out_at: null, deleted_at: null, dnc_status: false, first_name: "Sam", last_name: "Seller" })),
+    contacts: [C1, C2, C3, C4, C5, C6, C7, C8, C9, C10, C11, C12, C13, C14].map((id, i) => ({ id, brokerage_id: B1, email: `seller${i + 1}@home.test`, email_opt_out: false, email_unsubscribed: false, opted_out_at: null, deleted_at: null, dnc_status: false, first_name: "Sam", last_name: "Seller" })),
     calendar_events: [
       ev(E1, C1), ev(E2, C1),
       ev(E_SOLD, C2, { entity_type: "listing", entity_id: L_SOLD }),
@@ -218,7 +255,7 @@ function world(): MemClient {
       ev(E_STALE, C5),
       ev(E_SHORT, C6, { metadata: {} }),
       ev(E_ACK, C6, { metadata: { lead_time_policy: { mode: "short_notice", full_programme_available: false, short_notice: { acknowledged_by_user_id: U_AGENT, initiated_by: "seller", reason: "seller travels next week", acknowledged_at: iso(-1) } } } }),
-      ev(E_T10C, C7), ev(E_T10O, C8), ev(E_PEND, C9), ev(E_FAIL, C10), ev(E_UNR, C11), ev(E_UNR2, C12),
+      ev(E_T10C, C7), ev(E_T10O, C8), ev(E_PEND, C9), ev(E_FAIL, C10), ev(E_UNR, C11), ev(E_UNR2, C12), ev(E_TWG, C13), ev(E_TWN, C14),
     ],
     // L1 names its agent (A1 = U_AGENT's agents row): the CMA loaders now pass only the listing's agent or a seat with reach (159D, R2E-15a).
     listings: [{ id: L1, brokerage_id: B1, status: "draft", agent_id: A1 }, { id: L_SOLD, brokerage_id: B1, status: "sold" }, { id: L_OK, brokerage_id: B1, status: "draft" }],
@@ -228,6 +265,7 @@ function world(): MemClient {
       pres(P_T10C, C7, E_T10C, 192), pres(P_T10O, C8, E_T10O, 192), pres(P_T10S, C1, E1, 192),
       pres(P_PEND, C9, E_PEND, 192), pres(P_FAIL, C10, E_FAIL, 192), pres(P_UNR, C11, E_UNR, 192), pres(P_UNR2, C12, E_UNR2, 192),
       pres(P_REEL, C1, null, 192), pres(P_NOCMA, C6, null, 192), pres(P_REFUSE, C1, null, 192),
+      pres(P_TWG, C13, E_TWG, 192), pres(P_TWN, C14, E_TWN, 192),
     ],
     ai_video_projects: [
       { id: V_OK, brokerage_id: B1, agent_id: A1, status: "completed", video_url: "https://bucket.test/approved-revision.mp4", thumbnail_url: "https://bucket.test/approved.jpg", compliance_status: "passed", approval_status: "approved", approved_at: iso(-5), completed_at: iso(-6), video_provider: "did", provider_voice_id: VOICE, provider_metadata: {} },
@@ -238,6 +276,9 @@ function world(): MemClient {
       { id: V_FAIL, brokerage_id: B1, agent_id: A1, status: "failed", video_url: "https://bucket.test/FAILED-render.mp4", thumbnail_url: null, compliance_status: "passed", approval_status: "approved", approved_at: iso(-5), completed_at: iso(-6), video_provider: "did", provider_voice_id: VOICE, provider_metadata: {} },
       { id: V_UNR, brokerage_id: B1, agent_id: A1, status: "completed", video_url: "file:///var/render/UNREACHABLE-local.mp4", thumbnail_url: null, compliance_status: "passed", approval_status: "approved", approved_at: iso(-5), completed_at: iso(-6), video_provider: "did", provider_voice_id: VOICE, provider_metadata: {} },
       { id: V_UNR2, brokerage_id: B1, agent_id: A1, status: "completed", video_url: "https://10.0.0.7/UNREACHABLE-private.mp4", thumbnail_url: null, compliance_status: "passed", approval_status: "approved", approved_at: iso(-5), completed_at: iso(-6), video_provider: "did", provider_voice_id: VOICE, provider_metadata: {} },
+      // DG-02: approved, current, reachable — playable by the seller in every way EXCEPT the agent's own grant for this reach.
+      { id: V_TWG, brokerage_id: B1, agent_id: A1, status: "completed", video_url: "https://bucket.test/TWIN-WITHDRAWN.mp4", thumbnail_url: null, compliance_status: "passed", approval_status: "approved", approved_at: iso(-5), completed_at: iso(-6), video_provider: "did", provider_voice_id: VOICE_GONE, provider_metadata: {} },
+      { id: V_TWN, brokerage_id: B1, agent_id: A1, status: "completed", video_url: "https://bucket.test/TWIN-NO-EMAIL.mp4", thumbnail_url: null, compliance_status: "passed", approval_status: "approved", approved_at: iso(-5), completed_at: iso(-6), video_provider: "did", provider_voice_id: VOICE_NARROW, provider_metadata: {} },
     ],
     agent_voice_profiles: [{ agent_id: A1, elevenlabs_voice_id: VOICE }],
     agent_voice_consents: [],
@@ -363,7 +404,7 @@ async function main() {
     // section carried inside a scheduled chapter that names it — the whole series still reaches the seller.
     const schedRows = plan.filter((s: Row) => s.status === "scheduled")
     const times = schedRows.map((s: Row) => Date.parse(s.scheduled_for))
-    const leadsT09 = new Map(schedRows.map((s: Row) => [s.section_key, (s.body?.plan?.chapter?.covers ?? []) as string[]]))
+    const leadsT09 = new Map<string, string[]>(schedRows.map((s: Row) => [s.section_key, (s.body?.plan?.chapter?.covers ?? []) as string[]]))
     check("T09 — 7 sections, every one price-withheld: chapter messages strictly spaced on alternate days before the meeting's buffer, the rest carried inside them",
       plan.length === 7 && plan.every((s: Row) => s.price_withheld === true && (s.status === "scheduled" || (s.body?.plan?.state === "carried_in_chapter" && (leadsT09.get(s.body?.plan?.chapter?.lead_key) ?? []).includes(s.section_key))))
         && times.length >= 3 && times.every((t: number, i: number) => i === 0 || t - times[i - 1] >= 2 * 86_400_000 - 2 * 3_600_000) && times.every((t: number) => t <= at(8 * 24 - 12).getTime()), plan.map((s: Row) => [s.section_key, s.status]))
@@ -466,7 +507,13 @@ async function main() {
     // TODAY on another presentation (P_RES's delivered touch), so today's tick may send them nothing more. The same programme is
     // therefore also ticked on the seller's NEXT day: the unsent touches must go then — one, never the sent ones.
     const sendsMid = G.__W158E.sends.length
-    const tS2 = await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: at(24), decide: deliverAll }, svc()))
+    // THE SELLER'S NEXT DAY, INSIDE ITS SEND WINDOW — derived from the rule, never NOW + 24h. No zone is on file for this seller, so
+    // their day is the UTC day (nextSendDayIfAlreadySent) and the held parts move to that day's window opening (08:00). NOW + 24h
+    // is only past that opening when NOW is at or after 08:00 UTC: measured 2026-12-10 at 01:00Z, the held parts correctly waited
+    // for 08:00Z the next day, and a tick at 01:00Z the next day found them not yet due and read it as "not sent". Noon of the next
+    // UTC day is inside the window at every hour of the run.
+    const nextSellerDay = new Date(Date.UTC(NOW.getUTCFullYear(), NOW.getUTCMonth(), NOW.getUTCDate() + 1, 12))
+    const tS2 = await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: nextSellerDay, decide: deliverAll }, svc()))
     const tSends2 = G.__W158E.sends.slice(sendsMid).filter((m: Row) => m.metadata?.presentation_id === P_T10S)
     const tSends = [...tSends1, ...tSends2]
     const resent = tSends.filter((m: Row) => m.metadata?.section_key === s0?.section_key || m.metadata?.section_key === s1?.section_key)
@@ -534,6 +581,8 @@ async function main() {
     const intro = (p: string) => T("presentation_sections").find((s) => s.presentation_id === p && s.section_order === 0)!
     intro(P_OK).body = { ...intro(P_OK).body, chapter_video: { ai_video_project_id: V_OK, chapter_index: 0, chapter_title: "Meet Dana" } }
     intro(P_STALE).body = { ...intro(P_STALE).body, chapter_video: { ai_video_project_id: V_STALE, chapter_index: 0, chapter_title: "Meet Dana" } }
+    // The chapter videos speak in the agent's clone: from here on its owner has a LIVE twin grant covering this reach (DG-02).
+    seedTwinGrant(VOICE, { revokedAt: null, channels: TWIN_CHANNELS })
     G.__W158E.sends = []
     const tick = await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: NOW, decide: deliverAll }, svc()))
     const to = (c: number) => G.__W158E.sends.filter((m: Row) => m.to === `seller${c}@home.test`)
@@ -587,12 +636,20 @@ async function main() {
       { p: P_UNR, c: 11, v: V_UNR, marker: "UNREACHABLE-local", what: "a finished render at an UNREACHABLE address (file:)" },
       { p: P_UNR2, c: 12, v: V_UNR2, marker: "UNREACHABLE-private", what: "a finished render at an UNREACHABLE address (a private host)" },
     ]
-    for (const k of CASES) await drive(() => drip.materializePresentationSections(k.p, svc()))
-    for (const k of CASES) T("listing_presentations").find((p) => p.id === k.p)!.delivery_approved_at = iso(-1)
+    // DG-02: the two twin-grant sellers ride the SAME tick and the same receipt writer as the render cases.
+    const TWIN_CASES: Array<{ p: string; c: number; v: string; marker: string; what: string }> = [
+      { p: P_TWG, c: 13, v: V_TWG, marker: "TWIN-WITHDRAWN", what: "the agent WITHDREW their twin grant after the video was approved" },
+      { p: P_TWN, c: 14, v: V_TWN, marker: "TWIN-NO-EMAIL", what: "the agent's twin grant does not cover e-mail" },
+    ]
+    seedTwinGrant(VOICE_GONE, { revokedAt: iso(-1), channels: TWIN_CHANNELS })
+    seedTwinGrant(VOICE_NARROW, { revokedAt: null, channels: TWIN_CHANNELS.filter((c) => c !== "email") })
+    const ALL = [...CASES, ...TWIN_CASES]
+    for (const k of ALL) await drive(() => drip.materializePresentationSections(k.p, svc()))
+    for (const k of ALL) T("listing_presentations").find((p) => p.id === k.p)!.delivery_approved_at = iso(-1)
     // One due touch per presentation, due long enough ago that a pending render's bounded wait has passed (the touch is decided now).
-    for (const sRow of T("presentation_sections")) if (CASES.some((k) => k.p === sRow.presentation_id)) sRow.scheduled_for = sRow.section_order === 0 ? iso(-5) : iso(500)
+    for (const sRow of T("presentation_sections")) if (ALL.some((k) => k.p === sRow.presentation_id)) sRow.scheduled_for = sRow.section_order === 0 ? iso(-5) : iso(500)
     const introOf = (p: string) => T("presentation_sections").find((s) => s.presentation_id === p && s.section_order === 0)!
-    for (const k of CASES) introOf(k.p).body = { ...introOf(k.p).body, chapter_video: { ai_video_project_id: k.v, chapter_index: 0, chapter_title: "Meet Dana" } }
+    for (const k of ALL) introOf(k.p).body = { ...introOf(k.p).body, chapter_video: { ai_video_project_id: k.v, chapter_index: 0, chapter_title: "Meet Dana" } }
     const before13 = G.__W158E.sends.length
     const t13 = await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: NOW, decide: deliverAll }, svc()))
     const sent13 = G.__W158E.sends.slice(before13)
@@ -603,6 +660,25 @@ async function main() {
       check(`T13 NEGATIVE (${k.what}) — driven to the receipt: the touch went, and the receipt does NOT say a video was sent (no reel_sent, not verified playable, no URL) and the e-mail carries no link to it`,
         mail.length === 1 && rec?.ok === true && !!rec?.video && rec.video.state !== "reel_sent" && rec.video.verified_playable !== true && !rec.video.url && rec.reel === "none" && !body.includes(k.marker), { rec, sends: mail.length, tick: t13.r ?? t13.threw })
     }
+    // DG-02 NEGATIVES: an approved, current, reachable video in the agent's clone, with no live grant for this reach — the touch
+    // goes, the receipt names the grant, nothing claims a video, and NO approval task is raised (a person cannot release past it).
+    const raisedFor = (rows: Row[], ref: string) => rows.some((t) => (t.tags ?? []).some((tag: string) => String(tag).includes(ref)))
+    for (const k of TWIN_CASES) {
+      const mail = sent13.filter((m: Row) => m.to === `seller${k.c}@home.test`)
+      const rec = introOf(k.p).body?.email_delivery
+      const body = `${mail[0]?.html ?? ""}\n${mail[0]?.text ?? ""}`
+      check(`DG-02 NEGATIVE (${k.what}) — the touch went without the video: no reel_sent, not verified, no URL, no link in the e-mail, the receipt names the twin grant, and no approval was raised`,
+        mail.length === 1 && rec?.ok === true && !!rec?.video && rec.video.state !== "reel_sent" && rec.video.verified_playable !== true && !rec.video.url
+          && !body.includes(k.marker) && /digital twin|twin grant/.test(String(rec.video.reason ?? "")) && !raisedFor(T("tasks"), k.v),
+        { rec: rec?.video, sends: mail.length, tasks: T("tasks").map((t) => t.tags), tick: t13.r ?? t13.threw })
+    }
+    try {
+      const A = await tryLoad("lib/listing-presentation/presell-approvals.ts")
+      const scratch = memSupabase({ tasks: [], agents: [{ id: A1, user_id: U_AGENT, brokerage_id: B1 }] }, { uuidIds: true })
+      await quiet(() => A.ensurePresellApprovalTask(scratch, { brokerageId: B1, presentationId: P_TWG, contactId: C13, agentId: A1, agentUserId: U_AGENT, kind: "likeness_release", ref: V_TWG, deadlineIso: iso(24), proposedAt: iso(-1), now: NOW, title: "control", detail: "control" }))
+      check("DG-02 [control] the approval-task finder DOES see a likeness_release task when one is raised for the same ref",
+        raisedFor((scratch as MemClient).tables.tasks ?? [], V_TWG), (scratch as MemClient).tables.tasks)
+    } catch (e) { check("DG-02 [control] the approval writer loads", false, (e as Error).message) }
     const okRec2 = T("presentation_sections").find((s) => s.presentation_id === P_OK && s.section_order === 0)?.body?.email_delivery?.video
     check("T13 POSITIVE — the approved, current, reachable revision IS sent and claimed: reel_sent, verified playable, the exact URL (same drip, same receipt writer)",
       okRec2?.state === "reel_sent" && okRec2?.verified_playable === true && okRec2?.url === "https://bucket.test/approved-revision.mp4", okRec2)

@@ -383,11 +383,14 @@ export async function writeCoordinatorAssignment(
   // coordinator's live primary row, (2) the deal's coordinator_id, (3) the previous primaries ended. A refusal at (1) or (2)
   // changes nothing the old coordinator relied on; a refusal at (3) leaves the old row live but is REPORTED, and the retry is
   // not "already primary" (outgoing is non-empty) so it finishes the end.
-  const row = { transaction_id: transactionId, coordinator_id: coordinatorId, brokerage_id: brokerageId, assigned_by: input.assignedByUserId, is_primary: true }
   // A coordinator who was ended on this deal and is assigned again is live again (ended_at cleared); before m1415 there is none.
+  const row = {
+    transaction_id: transactionId, coordinator_id: coordinatorId, brokerage_id: brokerageId, assigned_by: input.assignedByUserId, is_primary: true,
+    ...(live.endedAtColumn ? { ended_at: null, ended_by: null } : {}),
+  }
   const { data: junction, error: junctionError } = await svc
     .from("transaction_assignments")
-    .upsert(live.endedAtColumn ? { ...row, ended_at: null, ended_by: null } : row, { onConflict: "transaction_id,coordinator_id" })
+    .upsert(row, { onConflict: "transaction_id,coordinator_id" })
     .select("id")
   if (junctionError) return { ok: false, code: "write_refused", error: `The assignment was not recorded: ${junctionError.message}` }
   if (!Array.isArray(junction) || junction.length === 0) return { ok: false, code: "zero_rows", error: "The assignment wrote no row." }

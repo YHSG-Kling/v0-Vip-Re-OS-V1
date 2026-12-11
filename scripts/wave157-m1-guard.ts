@@ -326,7 +326,7 @@ async function sectionC(drip: any) {
   // scheduled" — seven messages in eight days. The rule held now, no weaker: seven scoped seller-safe sections; the scheduled
   // ones (the chapter messages) go on ALTERNATE days (≥ 2 days apart — never two in a day), every one before appointment −
   // buffer; every other section rides INSIDE a scheduled chapter that names it, so the whole deck still reaches the seller.
-  const leads8 = new Map(eight.filter((s: any) => s.status === "scheduled").map((s: any) => [s.section_key, (s.body?.plan?.chapter?.covers ?? []) as string[]]))
+  const leads8 = new Map<string, string[]>(eight.filter((s: any) => s.status === "scheduled").map((s: any) => [s.section_key, (s.body?.plan?.chapter?.covers ?? []) as string[]]))
   check("F1 — an eight-day booking plans seven scoped seller-safe sections: chapter messages on alternate days before appointment − buffer, every other section carried inside one",
     eight.length === 7 && s8.length >= 3 && s8.length <= 4 && s8.every((t: number, i: number) => i === 0 || t - s8[i - 1] >= 2 * 86_400_000 - 2 * 3_600_000) && s8[s8.length - 1] <= at(8 * 24 - 12).getTime() + 1000 && eight.every((s: any) => s.price_withheld === true)
       && eight.every((s: any) => s.status === "scheduled" || (s.body?.plan?.state === "carried_in_chapter" && (leads8.get(s.body?.plan?.chapter?.lead_key) ?? []).includes(s.section_key))),
@@ -343,7 +343,7 @@ async function sectionC(drip: any) {
   // WAVE 159 (Y1B — G159-N06): a short runway no longer drops sections; it sends fewer, LONGER chapters. Each pending row is
   // still never sent on its own and still says why — now either the scheduled chapter that carries it (named on the row) or, when
   // no chapter can, not_in_runway with the reason.
-  const leads3 = new Map(three.filter((s: any) => s.status === "scheduled").map((s: any) => [s.section_key, (s.body?.plan?.chapter?.covers ?? []) as string[]]))
+  const leads3 = new Map<string, string[]>(three.filter((s: any) => s.status === "scheduled").map((s: any) => [s.section_key, (s.body?.plan?.chapter?.covers ?? []) as string[]]))
   check("F4 — the sections the runway cannot carry are kept on the plan as 'pending' (never sent), each saying why",
     held.length === 7 - s3.length && held.every((s: any) => typeof s.body?.plan?.reason === "string" && s.body.plan.reason.length > 0
       && (s.body?.plan?.state === "not_in_runway" || (s.body?.plan?.state === "carried_in_chapter" && (leads3.get(s.body?.plan?.chapter?.lead_key) ?? []).includes(s.section_key)))))

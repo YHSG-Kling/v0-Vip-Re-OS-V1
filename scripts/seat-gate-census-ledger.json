@@ -1082,7 +1082,7 @@
   },
   "app/actions/marketing/tenant-screenshots.ts::setTenantScreenshotUsesAction::f::lib/assets/screenshot-capture.ts:setScreenshotUses:marketing_assets": {
    "status": "ADJUDICATED",
-   "evidence": "callee pins the tenant conditionally (readQ.eq(\"brokerage_id\", scope.brokerageId)) - lib/assets/screenshot-capture.ts:1410; the census sees only the unconditional chain"
+   "evidence": "callee pins the tenant conditionally (readQ.eq(\"brokerage_id\", scope.brokerageId)) - lib/assets/screenshot-capture.ts:1381; the census sees only the unconditional chain"
   },
   "app/actions/superadmin/platform-social.ts::disconnectPlatformSocialAction::f::lib/platform/platform-social.ts:disconnectPlatformChannel:platform_social_accounts": {
    "status": "ADJUDICATED",
@@ -1094,7 +1094,7 @@
   },
   "app/actions/superadmin/screenshot-capture.ts::setScreenshotUsesAction::f::lib/assets/screenshot-capture.ts:setScreenshotUses:marketing_assets": {
    "status": "ADJUDICATED",
-   "evidence": "platform library only: the unscoped call pins visibility_scope = platform - lib/assets/screenshot-capture.ts:1410; staff gate requireMarketing at app/actions/superadmin/screenshot-capture.ts:65"
+   "evidence": "platform library only: the unscoped call pins visibility_scope = platform - lib/assets/screenshot-capture.ts:1381; staff gate requireMarketing at app/actions/superadmin/screenshot-capture.ts:65"
   },
   "app/actions/support.ts::getBrokerageTicketThread::f::lib/support/support-thread.ts:loadTicketThread:support_ticket_messages": {
    "status": "ADJUDICATED",

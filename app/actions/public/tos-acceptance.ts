@@ -329,12 +329,12 @@ export async function checkCurrentUserTosStatusAction(): Promise<
 }
 
 /** The signed-in person's documents awaiting acknowledgment, with the links the banner shows. */
-async function pendingPersonalDocuments(svc: any, email: string): Promise<{ ok: true; documents: Array<{ title: string; href: string; versionLabel: string; binding: boolean; key: string; sha256: string }> } | { ok: false }> {
+async function pendingPersonalDocuments(svc: any, email: string): Promise<{ ok: true; documents: Array<{ title: string; href: string; versionLabel: string; binding: boolean; key: string; documentId: string; sha256: string }> } | { ok: false }> {
   const agreement = await import("@/lib/legal/subscription-agreement")
   const state = await agreement.loadLegalDocumentState(svc)
   if (!state.ok) return { ok: false }
   const receipts = await agreement.readLegalReceipts(svc, email, state.documents.filter((d) => d.personal))
-  return { ok: true, documents: agreement.documentsNeedingAcknowledgment(state, receipts).map((d) => ({ title: d.title, href: agreement.legalDocumentHref(d), versionLabel: d.versionLabel, binding: d.binding, key: d.key, sha256: d.sha256 })) }
+  return { ok: true, documents: agreement.documentsNeedingAcknowledgment(state, receipts).map((d) => ({ title: d.title, href: agreement.legalDocumentHref(d), versionLabel: d.versionLabel, binding: d.binding, key: d.key, documentId: d.documentId, sha256: d.sha256 })) }
 }
 
 /** How a stored acceptance relates to the text served now. */

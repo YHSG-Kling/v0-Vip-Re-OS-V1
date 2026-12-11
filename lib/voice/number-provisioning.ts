@@ -440,24 +440,24 @@ export async function attachOwnedNumber(
 
   // GUARD 2 — ownership proof against the tenant's resolved Twilio account.
   const creds = await resolveTenantTwilioCreds(svc, params.brokerageId)
-  if (!creds) return { ok: false, error: "Telephony isn't connected yet, so number ownership can't be verified — nothing was added." }
+  if (!creds) return { ok: false, error: "The telephone line isn't connected yet, so number ownership can't be verified — nothing was added." }
   // Wave 159 round Y review (A2): THE PLATFORM'S OWN ACCOUNT PROVES NOTHING ABOUT A TENANT. resolveTenantTwilioCreds falls back
   // to the platform master when the tenant has neither its own Twilio (byo) nor a subaccount — and a lookup there finds every
   // number the PLATFORM holds, including lines in other tenants' service. Ownership is proved only in the tenant's own account
   // (byo or its subaccount — the port-in cron ensures the subaccount before it lands a port). Refused, nothing added.
   if (creds.tier === "master") {
-    return { ok: false, error: "Number ownership can only be verified in your brokerage's own telephony account, and none is set up yet — connect your Twilio account or finish phone setup first. Nothing was added." }
+    return { ok: false, error: "Number ownership can only be verified in your brokerage's own telephone account, and none is set up yet — connect your Twilio account or finish phone setup first. Nothing was added." }
   }
   const { findIncomingPhoneNumber } = await import("@/lib/providers/twilio/client")
   const own = await findIncomingPhoneNumber(creds, cleaned)
   if (!own.ok) return { ok: false, error: `Could not verify the number with the carrier (${own.status ?? "—"}) — nothing was added.` }
-  if (!own.data) return { ok: false, error: "That number isn't in your telephony account. Numbers must be owned by your brokerage before they can be added." }
+  if (!own.data) return { ok: false, error: "That number isn't in your telephone account. Numbers must be owned by your brokerage before they can be added." }
   const verifiedSid = own.data.sid
   // Wave 159 round Y (Y7A — G159-N26): a typed SID is a claim, the carrier's answer is the fact. A mismatch is somebody
   // else's number (or a paste error) — refused, nothing added.
   const claimed = params.claimedSid?.trim() || null
   if (claimed && claimed !== verifiedSid) {
-    return { ok: false, error: "The number ID you entered doesn't match the one your telephony account reports for this number — nothing was added." }
+    return { ok: false, error: "The number ID you entered doesn't match the one your telephone account reports for this number — nothing was added." }
   }
   if (params.scopeType === "team" && !params.teamId) return { ok: false, error: "Team not found" }
 

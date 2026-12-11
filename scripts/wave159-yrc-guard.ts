@@ -469,7 +469,7 @@ async function main() {
     const pol = await tryLoad("lib/finance/commission-leak-policy.ts")
     const facts = (payables: Row[]): Row => ({ now: new Date(), unreadable: [], deal: { status: "closed", stage: "CLOSED", closeDate: new Date(Date.now() - 2 * DAY).toISOString(), dealRate: 2.5, finalSource: null }, payables, rateResolvedFrom: "deal", cda: null, referralObligations: [], referralLinesLive: 0, approvedAdjustments: [], zeroFee: null })
     const pay = (agentId: string | null, side: string, gross: number, over: Row = {}): Row => ({ id: uid(), agentId, side, status: "pending", gross, ...over })
-    const dup = (p: Row[]) => (pol && pol.judgeClosedDealCommission(facts(p)).findings as Row[]).some((f) => f.kind === "duplicate_payable")
+    const dup = (p: Row[]) => (pol && pol.judgeClosedDealCommission(facts(p)).findings as Row[]).some((f: Row) => f.kind === "duplicate_payable")
     const A = uid()
     check("C9 NEGATIVE (red at base) — a referral and a transaction fee (no agent, the same side, different amounts) are NOT duplicates and freeze nothing", !!pol && dup([pay(null, "buyer", 500), pay(null, "buyer", 250)]) === false, pol ? pol.judgeClosedDealCommission(facts([pay(null, "buyer", 500), pay(null, "buyer", 250)])) : "absent")
     check("C9 POSITIVE — two non-agent payables that record the SAME figures on one side are duplicates", !!pol && dup([pay(null, "buyer", 500), pay(null, "buyer", 500)]) === true)

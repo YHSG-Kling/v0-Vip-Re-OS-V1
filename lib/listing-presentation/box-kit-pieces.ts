@@ -51,7 +51,8 @@ type Db = { from: (table: string) => any }
  *  them, so a scan of an insert is read under the plan's own access rules — the same as the presentation's code. */
 export const SELLER_BOX_INSERTS = ["welcome_note", "agent_team_brochure", "property_showcase"] as const
 export type SellerBoxInsert = (typeof SELLER_BOX_INSERTS)[number]
-export const SELLER_BOX_INSERT_LABEL: Readonly<Record<SellerBoxInsert, string>> = Object.freeze({
+/** The inserts' printed names — read only by boxKitPrintedLabel below (test:wave159-d pins the same three names). */
+const SELLER_BOX_INSERT_LABEL: Readonly<Record<SellerBoxInsert, string>> = Object.freeze({
   welcome_note: "Welcome Note", agent_team_brochure: "Agent and Team Brochure", property_showcase: "Property Showcase (preview)",
 })
 /** Everything the box prints: the owner's seven (presell-policy BOX_KIT_PIECES, the survivor) then the inserts. */

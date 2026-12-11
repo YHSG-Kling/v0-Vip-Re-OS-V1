@@ -45,7 +45,7 @@ const MAX_SECTIONS = 5
 const MIN_SECTIONS = 2
 
 type SectionModule =
-  | "market_education" | "local_event" | "active_listing" | "community_value" | "evergreen_education" | "next_action"
+  | "market_education" | "local_event" | "local_news" | "active_listing" | "community_value" | "evergreen_education" | "next_action"
 
 type SectionProvenance =
   | { kind: "market_data"; id: string; dataDate: string; area: string | null; source: string | null }
@@ -80,9 +80,12 @@ export interface SectionPlan {
 /** Module → the canonical section types a section written for it may carry. */
 const MODULE_SECTION_TYPES: Readonly<Record<SectionModule, readonly NewsletterSectionType[]>> = {
   market_education: ["market_update"],
-  local_event: ["local_event", "local_news"],
+  // One module per fact-bearing type (owner, 2026-12-11): local news is its own module now, so a news item is stamped with the
+  // news item's provenance — never an event's or a guide's.
+  local_event: ["local_event"],
+  local_news: ["local_news"],
   active_listing: ["property_highlight", "new_listings"],
-  community_value: ["neighborhood_spotlight", "tips", "mortgage_rates", "local_news"],
+  community_value: ["neighborhood_spotlight", "tips", "mortgage_rates"],
   evergreen_education: ["tips"],
   next_action: ["cta"],
 }
@@ -94,8 +97,13 @@ const FACT_SECTION_TYPES: ReadonlySet<NewsletterSectionType> = new Set<Newslette
   "neighborhood_spotlight", "mortgage_rates", "testimonial", "community_eats",
 ])
 
-const FACT_MODULES: readonly SectionModule[] = ["market_education", "local_event", "active_listing", "community_value"]
+const FACT_MODULES: readonly SectionModule[] = ["market_education", "local_event", "local_news", "active_listing", "community_value"]
 const COMMUNITY_CATEGORIES = ["neighborhood", "buyer_advice", "seller_advice", "finance"]
+/** The tenant's OWN first-party topics a newsletter may answer: a question its customers keep asking (faq), and a real-estate
+ *  question rising in public conversation (market_pulse — topic-themes.ts redditTrendThemes). A competitor theme never reaches
+ *  a consumer newsletter; it is the agent's content strategy, not the reader's news. */
+const OWN_QUESTION_CATEGORIES = ["faq", "market_pulse"]
+const NEWS_MAX_AGE_DAYS = 21
 
 const clean = (v: unknown) => String(v ?? "").replace(/\s+/g, " ").trim()
 const ymd = (d: Date) => d.toISOString().slice(0, 10)
@@ -107,7 +115,7 @@ const usd = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`
 interface LocalFactLike {
   topicId: string; kind: string; title: string; url: string | null; publisher: string | null
   eventStart: string | null; eventEnd: string | null; venue: string | null; city: string | null; state: string | null
-  confidence: number | null; temporal: string
+  confidence: number | null; temporal: string; publishedAt?: string | null
 }
 interface TopicLike {
   id: string; topic_title: string; value_angle: string | null; source_url: string | null; categories: string[]; is_brokerage_local?: boolean
@@ -204,6 +212,22 @@ export async function gatherSectionCandidates(db: Db, a: {
     })
   }
 
+  // 2b · a CURRENT local news item with its public source (owner, 2026-12-11: the issue is a real-estate newsletter — what is
+  // happening where the reader lives — not a maintenance flyer). Cited or not offered; published in the last 21 days.
+  const newsCutoff = ymd(new Date(now.getTime() - NEWS_MAX_AGE_DAYS * DAY_MS))
+  const news = a.localFacts
+    .filter((f) => f.kind === "local_news" && f.temporal === "current" && !!f.url && /^https?:\/\//i.test(String(f.url)) && (!f.publishedAt || f.publishedAt.slice(0, 10) >= newsCutoff))
+    .sort((x, y) => Number(isLocal(y.city)) - Number(isLocal(x.city)) || (y.confidence ?? 0) - (x.confidence ?? 0) || String(y.publishedAt ?? "").localeCompare(String(x.publishedAt ?? "")))
+  const nw = news[0]
+  if (nw) {
+    candidates.push({
+      module: "local_news", sectionType: "local_news", quality: Math.max(0.5, Math.min(1, nw.confidence ?? 0.6)),
+      local: isLocal(nw.city), assetReady: true, label: "Local news",
+      facts: [`${clean(nw.title)}${nw.publishedAt ? ` (published ${nw.publishedAt.slice(0, 10)})` : ""}`, `Source: ${nw.publisher ?? "the publisher"} <${nw.url}> — explain what it means for homeowners and buyers here, in the agent's own words; name no person.`],
+      provenance: { kind: "topic", topicId: nw.topicId, sourceUrl: nw.url },
+    })
+  }
+
   // 3 · the author's own ACTIVE listing (never sold inventory, never another agent's listing).
   if (a.agentId) {
     try {
@@ -236,13 +260,13 @@ export async function gatherSectionCandidates(db: Db, a: {
   // but never a newsletter section. It is admitted ONLY when it is the tenant's own row (is_brokerage_local): another
   // tenant's question, or a platform-wide row with no source, is not this tenant's evidence.
   const community = a.topics
-    .filter((t) => ((!!t.source_url && (t.categories ?? []).some((c) => COMMUNITY_CATEGORIES.includes(c))) || (!t.source_url && !!t.is_brokerage_local && (t.categories ?? []).includes("faq"))) && !(t.categories ?? []).includes("local_intel"))
+    .filter((t) => ((!!t.source_url && (t.categories ?? []).some((c) => COMMUNITY_CATEGORIES.includes(c))) || (!t.source_url && !!t.is_brokerage_local && (t.categories ?? []).some((c) => OWN_QUESTION_CATEGORIES.includes(c)))) && !(t.categories ?? []).includes("competitor_intel") && !(t.categories ?? []).includes("local_intel"))
   const ct = community[0]
   if (ct) {
     const finance = (ct.categories ?? []).includes("finance")
     candidates.push({
       module: "community_value", sectionType: finance ? "mortgage_rates" : (ct.categories ?? []).includes("neighborhood") ? "neighborhood_spotlight" : "tips",
-      quality: ct.is_brokerage_local ? 0.7 : 0.6, local: !!ct.is_brokerage_local, assetReady: true, label: finance ? "Financing explainer" : ct.source_url ? "Community guide" : "A question your clients ask",
+      quality: ct.is_brokerage_local ? 0.7 : 0.6, local: !!ct.is_brokerage_local, assetReady: true, label: finance ? "Financing explainer" : ct.source_url ? "Community guide" : (ct.categories ?? []).includes("market_pulse") ? "What people are asking" : "A question your clients ask",
       facts: [`${clean(ct.topic_title)}${ct.value_angle ? ` — ${clean(ct.value_angle)}` : ""}`, ct.source_url ? `Source: <${ct.source_url}> — explain it in the agent's own words${finance ? "; no rate, payment or approval promise" : ""}.` : "A question your own clients keep asking (first-party, de-identified) — answer it in the agent's own words; state no figure, date or rate."],
       provenance: { kind: "topic", topicId: ct.id, sourceUrl: ct.source_url },
     })
@@ -252,9 +276,32 @@ export async function gatherSectionCandidates(db: Db, a: {
 
 // ── Selection (pure) ─────────────────────────────────────────────────────────────────────────────────────────────
 
-const EVERGREEN: SectionCandidate = {
-  module: "evergreen_education", sectionType: "tips", quality: 0.5, local: false, assetReady: true, label: "Homeowner education",
-  facts: ["Evergreen advice only: no statistic, price, date, business, event or listing may be named."], provenance: null,
+/**
+ * THE EVERGREEN FALLBACK IS REAL-ESTATE EDUCATION, one subject a month (owner, 2026-12-11: "the objects are seasonal maintenance
+ * so these sections don't correlate to what the newsletter was supposed to be"). It used to be "Homeowner education", which the
+ * writer filled with gutters, filters and smoke alarms. A newsletter from an agent teaches how buying, selling and the market
+ * work; a home-care tip is at most a line, never the issue. Still no figure, date, business, event or listing.
+ */
+const EVERGREEN_SUBJECTS = [
+  "what moves a home's value over a year, and how to read your own home's number (the factors, no figures)",
+  "pre-qualified versus pre-approved, and what a seller looks for in an offer",
+  "planning a spring sale: what to do in the sixty days before listing",
+  "how an appraisal works, and what happens when it comes in below the price",
+  "the home inspection: what is normal to find, and how repairs are negotiated",
+  "moving in summer: timing a sale and a purchase together",
+  "how to read a market report: inventory, days on market and price trends",
+  "renting versus buying: the costs people forget on both sides",
+  "selling in the fall: pricing and presentation when buyers are fewer but more serious",
+  "property taxes and exemptions: the deadlines to check with your county",
+  "buying over the holidays: less competition, and what to watch for",
+  "year-end: the home records worth keeping, and planning next year's move",
+] as const
+function evergreenFor(now: Date): SectionCandidate {
+  return {
+    module: "evergreen_education", sectionType: "tips", quality: 0.5, local: false, assetReady: true, label: "Real estate, explained",
+    facts: [`Evergreen education only: no statistic, price, date, business, event or listing may be named.`, `This month's subject: ${EVERGREEN_SUBJECTS[now.getUTCMonth()]}. Teach how buying, selling or the market works — not home maintenance.`],
+    provenance: null,
+  }
 }
 const NEXT_ACTION: SectionCandidate = {
   module: "next_action", sectionType: "cta", quality: 1, local: false, assetReady: true, label: "Next step",
@@ -288,7 +335,8 @@ export function selectNewsletterSections(candidates: readonly SectionCandidate[]
   facts.sort((x, y) => y.score - x.score)
   const kept = facts.slice(0, MAX_SECTIONS - 1)
   for (const c of facts.slice(MAX_SECTIONS - 1)) omitted.push({ module: c.module, reason: "over_capacity" })
-  const body: PlannedSection[] = kept.length > 0 ? kept : [{ ...EVERGREEN, score: EVERGREEN.quality, why: "no verified fact module — evergreen only" }]
+  const evergreen = evergreenFor(opts.now ?? new Date())
+  const body: PlannedSection[] = kept.length > 0 ? kept : [{ ...evergreen, score: evergreen.quality, why: "no verified fact module — evergreen real-estate education only" }]
   const selected = [...body, { ...NEXT_ACTION, score: 1, why: "every issue ends with one next step" }]
     .sort((x, y) => NEWSLETTER_SECTION_TYPES[x.sectionType].defaultOrder - NEWSLETTER_SECTION_TYPES[y.sectionType].defaultOrder)
   return { format: SECTION_PLAN_FORMAT, decidedAt: (opts.now ?? new Date()).toISOString(), selected: selected.slice(0, Math.max(MIN_SECTIONS, Math.min(MAX_SECTIONS, selected.length))), omitted }

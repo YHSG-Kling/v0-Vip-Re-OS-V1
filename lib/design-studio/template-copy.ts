@@ -223,7 +223,7 @@ export const NEWSLETTER_COPY = Object.freeze({
   contentsTitle: "In this issue",
   snapshotSub: "Figures come from the market reading named under them, with its date. A figure with no source is left blank.",
   /** What a reader sees above a section, where the section model's own label is a working name (it is otherwise the label). */
-  readerLabels: Object.freeze({ agent_intro: "A note from your agent", tips: "Home tips", cta: "Your next step" } as Record<string, string>),
+  readerLabels: Object.freeze({ agent_intro: "A note from your agent", tips: "Real estate, explained", cta: "Your next step" } as Record<string, string>),
   /** What each slot asks the agent for, before it is filled. A section model key with no line here shows its own description. */
   slots: Object.freeze({
     agent_intro: "Your opening note: two or three sentences on what this issue covers and why it matters to the people reading it.",
@@ -234,13 +234,15 @@ export const NEWSLETTER_COPY = Object.freeze({
     testimonial: "A past client's own words, quoted with their written permission, and their name only if they agree to it.",
     community_eats: "A local café or restaurant you like, with its street and hours from its own listing.",
   } as Record<string, string>),
+  // REAL-ESTATE EDUCATION, not home maintenance (owner, 2026-12-11: "the objects are seasonal maintenance so these sections don't
+  // correlate to what the newsletter was supposed to be"). An agent's newsletter teaches how buying, selling and the market work.
   tips: Object.freeze([
-    { title: "Check the gutters", text: "Clear leaves before the next heavy rain so water drains away from the foundation." },
-    { title: "Change the filters", text: "A fresh heating and cooling filter every few months helps the system run efficiently." },
-    { title: "Find your records", text: "Keep receipts and permits for past work together. They help at insurance and sale time." },
-    { title: "Test the alarms", text: "Press the test button on each smoke and carbon monoxide alarm once a month, and change batteries once a year." },
-    { title: "Know your shut-offs", text: "Find the main water valve and the electrical panel now, before you need them in a hurry." },
-    { title: "Look at the caulk", text: "Fresh caulk around tubs, sinks and windows keeps water out of the walls and floors." },
+    { title: "Know your number", text: "A home's value is a range, not one figure. Ask for a review that shows the recent sales behind it." },
+    { title: "Pre-approved, not pre-qualified", text: "A pre-approval means a lender has checked the paperwork. Sellers weigh it when offers compete." },
+    { title: "Read the days on market", text: "When homes sell quickly, buyers move fast. When they sit, there is room to talk about price and terms." },
+    { title: "Price to recent sales", text: "A new listing draws its most attention early. A price set from recent sales nearby brings the strongest offers." },
+    { title: "Inspect before you list", text: "A pre-listing inspection finds surprises early, while there is still time to fix them or disclose them." },
+    { title: "Plan both moves", text: "Selling and buying at once? Line up the timing, the financing and a backup plan before the sign goes up." },
   ] as TemplateCard[]),
   eventsSub: "Listed from each organizer's own public notice. Check times with the organizer before you go.",
   eventLine: "Event name · day and time · place",

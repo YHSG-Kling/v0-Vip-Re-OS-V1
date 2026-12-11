@@ -341,15 +341,21 @@ async function sectionC() {
 
   const cda = await quiet(() => load("app/actions/cda-portal.ts"))
   const override = () => drive(() => cda.manualOverrideCdaAction({ cdaId: CDA1, reason: "Fixture reason that is long enough" }))
-  fresh(U_CO)
+  // RE-ANCHORED (OI-Q-1, resolved 2026-12-11): the money-gate override is the brokerage FINANCE tier's; compliance reviews and never
+  // keeps the books (m467). The seat that succeeds is the broker; the compliance officer is now a NEGATIVE.
+  fresh(U_BROKER)
   const ok = await override()
-  check("POSITIVE · compliance records a manual override on its tenant's CDA: success and the row carries the override",
-    ok.r?.success === true && T("closing_disclosure_agreement").find((r) => r.id === CDA1)?.manual_override_by === U_CO, ok.r ?? ok.threw)
-  fresh(U_CO); G.__N.rlsRefuseCdaUpdate = true
+  check("POSITIVE · the broker (finance tier) records a manual override on its tenant's CDA: success and the row carries the override",
+    ok.r?.success === true && T("closing_disclosure_agreement").find((r) => r.id === CDA1)?.manual_override_by === U_BROKER, ok.r ?? ok.threw)
+  fresh(U_CO)
+  const co = await override()
+  check("NEG · OI-Q-1: the compliance officer may NOT override the money gate (refused, nothing written)",
+    co.r?.success === false && /finance admins/.test(String(co.r?.error ?? "")) && T("closing_disclosure_agreement").find((r) => r.id === CDA1)?.manual_override_by == null, co.r ?? co.threw)
+  fresh(U_BROKER); G.__N.rlsRefuseCdaUpdate = true
   const silent = await override()
   check("NEG · row security refuses the update silently (no error, zero rows): the door reports a FAILURE, never success",
     silent.r?.success === false && T("closing_disclosure_agreement").find((r) => r.id === CDA1)?.manual_override_by == null, silent.r ?? silent.threw)
-  fresh(U_CO)
+  fresh(U_BROKER)
   const foreign = await drive(() => cda.manualOverrideCdaAction({ cdaId: CDA_X, reason: "Fixture reason that is long enough" }))
   const writes = (G.__N.mem as MemClient).writes.filter((w) => w.table === "closing_disclosure_agreement").length
   check("NEG · another tenant's CDA: refused and nothing is written", foreign.r?.success === false && writes === 0 && T("closing_disclosure_agreement").find((r) => r.id === CDA_X)?.manual_override_by == null, { r: foreign.r, writes })

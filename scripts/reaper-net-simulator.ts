@@ -40,8 +40,15 @@ async function main() {
   // over EVERY tenant — the signals lane only visits tenants with open bus traffic).
   const health = REAPER_NET.filter((e) => e.lane === "health")
   check("the OS health supervisor rides the health lane, owned by cron_manager", health.some((e) => e.domain === "os_health" && e.manager === "cron_manager"))
-  check("the health lane carries only the supervisor (no reaper double-fires through it)", health.every((e) => e.domain === "os_health"))
-  check("every other reaper is proactive", REAPER_NET.every((e) => e.lane === "proactive" || ["manager_handoffs", "unknown_action_outcomes", "os_health"].includes(e.domain)))
+  // RE-ANCHORED (wave 159, OI-Y11-2): the health lane runs over EVERY tenant, so the rule it guards is "no reaper double-fires
+  // through it" — each health domain is on that lane ONCE and on no other, and every one is the Cron Manager's. The kernel
+  // reaction replay joined it (cron_manager, every tenant) and runs BEFORE the supervisor, so a key it loop-stops is seen by
+  // os_health's ledger_loop_stops detector on the same tick.
+  check("the health lane is the Cron Manager's alone, each domain once (no reaper double-fires through it)",
+    health.every((e) => e.manager === "cron_manager") && health.every((e) => REAPER_NET.filter((x) => x.domain === e.domain).length === 1))
+  check("the kernel reaction replay rides the health lane and runs before the supervisor",
+    health.some((e) => e.domain === "kernel_reaction_replay") && REAPER_NET.findIndex((e) => e.domain === "kernel_reaction_replay") < REAPER_NET.findIndex((e) => e.domain === "os_health"))
+  check("every other reaper is proactive", REAPER_NET.every((e) => e.lane === "proactive" || ["manager_handoffs", "unknown_action_outcomes", "os_health", "kernel_reaction_replay"].includes(e.domain)))
   check("lanes are disjoint (every entry in exactly one lane)", proactive.length + signals.length + health.length === REAPER_NET.length)
 
   console.log("\n[coverage map is honest]")

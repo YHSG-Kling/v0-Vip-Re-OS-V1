@@ -252,7 +252,7 @@ export async function createIsaPhoneNumber(params: {
   })
   if (!attached.ok) return { success: false, error: attached.error }
   revalidatePath("/dashboard/settings/isa-calling")
-  return { success: true, id: attached.numberRowId ?? undefined, twilioNumberSid: attached.twilioSid }
+  return { success: true, id: attached.numberRowId ?? undefined, twilioNumberSid: attached.twilioSid ?? undefined }
   })
 }
 

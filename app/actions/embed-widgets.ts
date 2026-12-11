@@ -387,6 +387,12 @@ export async function listTwinsForEmbed(scope: "personal" | "brokerage"):
 export interface EmbedAnalytics {
   widgetId: string
   totalSessions: number
+  /**
+   * Sessions whose live agent never started: the door claimed the visitor's ticket, the paid mint then failed, and it closed
+   * the row (embed_sessions.ended_at, written only there — app/api/embed/session/route.ts) with no provider session bound.
+   * They are still visitors who opened the widget, so they stay in totalSessions; this says how many met the text chat only.
+   */
+  failedToStart: number
   totalLeads: number
   conversionRate: number
   /** Distinct visitor_ids seen in the window. */
@@ -497,7 +503,7 @@ export async function getEmbedAnalytics(params: {
   // resolved to a twin label below.
   const { data: sessions, error: sessionsError } = await supabase
     .from("embed_sessions")
-    .select("id, embed_widget_id, contact_id, origin, started_at, metadata, visitor_id, referrer, user_agent, did_session_ref")
+    .select("id, embed_widget_id, contact_id, origin, started_at, ended_at, metadata, visitor_id, referrer, user_agent, did_session_ref")
     .in("embed_widget_id", widgetIds)
     .gte("started_at", since)
     .order("started_at", { ascending: false })
@@ -606,6 +612,7 @@ export async function getEmbedAnalytics(params: {
     return {
       widgetId: wid,
       totalSessions: total,
+      failedToStart: wRows.filter((r: any) => !!r.ended_at && !r.did_session_ref).length,
       totalLeads: leads,
       conversionRate: total > 0 ? Math.round((leads / total) * 1000) / 10 : 0,
       uniqueVisitors,

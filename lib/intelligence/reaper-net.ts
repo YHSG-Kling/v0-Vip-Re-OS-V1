@@ -250,6 +250,23 @@ export const REAPER_NET: ReaperEntry[] = [
     },
   },
   {
+    // Wave 159 (Dec 11 corrections, OI-Y11-2 — owner: "make sure you coded self healing in the complete app"; addendum §5
+    // "Operational retries, missed sends, dead-letter queue and recovery → cron_manager"). A kernel event whose REACTION
+    // failed is re-driven through processKernelEvent with the SAME cycle: the action ledger re-claims the failed key, and at
+    // its cap stamps it loop_stopped, which the os_health entry below (ledger_loop_stops) hands to a person — so this runs
+    // FIRST on the health lane (every tenant, the 30-minute manager-signals tick; no new cron).
+    domain: "kernel_reaction_replay",
+    manager: "cron_manager",
+    lane: "health",
+    protects: "kernel events whose reaction failed — staff alerts, sequence enrollment, portal cards and every reactor handler they owe",
+    run: async (b, svc) => {
+      const { replayFailedKernelReactions } = await import("@/lib/kernel/kernel-reaction-replay")
+      const r = await replayFailedKernelReactions(b, svc)
+      if (r.errors.length > 0) console.error(`[reaper-net] kernel_reaction_replay ${b}:`, r.errors.slice(0, 5).join("; "))
+      return { scanned: r.scanned, reaped: r.reaped, escalated: r.escalated }
+    },
+  },
+  {
     // Wave 108 (lane 108C, owner: "Cron Manager = operational-health coordinator"). The ONE health
     // supervisor rides the net as its own lane: detectors read the survivors (provider health, missions,
     // workflow runs, webhook deliveries, reconcilers, meters, the bus, AI SLO, renders, compliance

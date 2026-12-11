@@ -30,7 +30,7 @@ export const TOPIC_SOURCE_CENSUS: Readonly<Record<TopicSourceClass, { writer: st
   customer_question:    { writer: "lib/content-intel/topic-intelligence.ts runTopicIntelligencePass", reads: "messages (inbound) + listing_inquiries — themes and counts only", since: "wave 145" },
   education_gap:        { writer: "lib/content-intel/topic-intelligence.ts runTopicIntelligencePass", reads: "customer questions × learning_modules coverage", since: "wave 145" },
   ai_search_gap:        { writer: "lib/content-intel/topic-intelligence.ts runTopicIntelligencePass", reads: "ai_search_citation_observations", since: "wave 145" },
-  community_interest:   { writer: "app/api/cron/content-intel-reddit/route.ts (and the rss / apify / exa twins) + lib/competitive-intel/brand-listening.ts", reads: "public chatter, feeds, brand mentions", since: "waves 18-143" },
+  community_interest:   { writer: "app/api/cron/content-intel-reddit/route.ts (and the rss / apify / exa twins) + lib/competitive-intel/brand-listening.ts + lib/content-intel/topic-intelligence.ts runTopicIntelligencePass (Reddit trends)", reads: "public chatter, feeds, brand mentions; Reddit trends count the filed threads' labels week over week", since: "waves 18-143" },
   tenant_performance:   { writer: "lib/content-intel/performance-aggregator.ts (content_topic_bank.performance_score)", reads: "content_topic_uses × engagement", since: "wave 19" },
   public_market_research: { writer: "lib/content-intel/topic-intelligence.ts runTopicIntelligencePass", reads: "raw_scraped_leads subject_kind market / job_civic_event / anonymous_question (Exa cited public pages through the ONE RawData producer — lib/lead-pipeline/exa-sourcer.ts), within their TTL", since: "wave 150" },
 })
@@ -771,4 +771,119 @@ export function ruleDerivedTopic(text: string, geoLabel: string | null | undefin
     themeKeys: themes.map((t) => t.key),
     feeds: [...new Set(top.flatMap((t) => t.feeds))],
   }
+}
+
+// ── REDDIT TRENDS (owner, 2026-12-11: "we can use this github idea [k5rs4n/reddit-trends-tracker] and instead of tracking ai, track
+//    competitors/real estate"). The idea's three readings — keyword frequency, subreddit activity, top threads — set over the
+//    threads the ONE gated Reddit read already filed (app/api/cron/content-intel-reddit: license-gated, reworded, retention-bound).
+//    ZERO new Reddit requests: this reads content_topic_bank. A thread's own words were never stored, so the cron tags each
+//    thread with LABELS only at read time — theme_keys (the theme rules) and competitor_keys (this lexicon) — and this producer
+//    counts labels: this week against last week (the tracker's growth, which its README claimed and its code never computed).
+//    A competitor is a topic people are asking about, never a target: the angle forbids disparaging or misstating anyone.
+
+/** The brands and platforms a real-estate conversation names: national portals, iBuyers, brokerages and agent CRMs. */
+export const REDDIT_COMPETITOR_LEXICON: ReadonlyArray<{ key: string; label: string; re: RegExp }> = Object.freeze([
+  { key: "zillow", label: "Zillow", re: /\bzillow\b|\bzestimate\b/i },
+  { key: "redfin", label: "Redfin", re: /\bredfin\b/i },
+  { key: "realtor_com", label: "Realtor.com", re: /\brealtor\.com\b/i },
+  { key: "homes_com", label: "Homes.com", re: /\bhomes\.com\b/i },
+  { key: "trulia", label: "Trulia", re: /\btrulia\b/i },
+  { key: "opendoor", label: "Opendoor", re: /\bopen ?door\b(?! policy)/i },
+  { key: "offerpad", label: "Offerpad", re: /\bofferpad\b/i },
+  { key: "homelight", label: "HomeLight", re: /\bhomelight\b/i },
+  { key: "compass", label: "Compass", re: /\bcompass (?:real estate|agent|realty|brokerage)\b/i },
+  { key: "exp_realty", label: "eXp Realty", re: /\bexp realty\b|\bexp agent/i },
+  { key: "keller_williams", label: "Keller Williams", re: /\bkeller williams\b|\bkw agent/i },
+  { key: "remax", label: "RE/MAX", re: /\bre\/?max\b/i },
+  { key: "coldwell_banker", label: "Coldwell Banker", re: /\bcoldwell banker\b/i },
+  { key: "century_21", label: "Century 21", re: /\bcentury ?21\b/i },
+  { key: "berkshire_hathaway", label: "Berkshire Hathaway HomeServices", re: /\bberkshire hathaway home ?services\b|\bbhhs\b/i },
+  { key: "sothebys", label: "Sotheby's International Realty", re: /\bsotheby'?s (?:international )?realty\b/i },
+  { key: "flat_fee", label: "Flat-fee and discount brokers", re: /\bflat[- ]fee (?:mls|broker|listing)|\bdiscount broker/i },
+  { key: "fsbo", label: "For sale by owner", re: /\bfsbo\b|\bfor sale by owner\b/i },
+])
+
+/** PURE — the competitor labels a thread names (keys only; the words are discarded by the caller). */
+export function competitorKeysOf(fenced: { text: string }): string[] {
+  const t = String(fenced?.text ?? "")
+  return REDDIT_COMPETITOR_LEXICON.filter((c) => c.re.test(t)).map((c) => c.key)
+}
+
+/** A Reddit topic the cron filed — labels and public counts only. */
+export interface RedditTopicRow {
+  topic_posted_at: string | null; source_url: string | null
+  raw_data: { theme_keys?: unknown; competitor_keys?: unknown; subreddit?: unknown; evidence?: { value?: unknown } | null } | null
+}
+
+/**
+ * PURE — REDDIT TRENDS as themes for the ONE pool: (a) every competitor named in ≥ 2 threads this week, and (b) every real-estate
+ * theme RISING (≥ 3 threads this week and at least 1.5× last week, or new this week). Counts, subreddits and public engagement are
+ * the evidence; no thread's words, no author. Window: 7 days against the 7 before.
+ */
+export function redditTrendThemes(rows: readonly RedditTopicRow[], now: Date, opts: { windowDays?: number } = {}): { themes: IntelTheme[]; dropped: Record<string, number> } {
+  const W = Math.max(1, opts.windowDays ?? 7) * 86_400_000
+  const dropped: Record<string, number> = {}
+  const drop = (k: string) => { dropped[k] = (dropped[k] ?? 0) + 1 }
+  type Tally = { cur: number; prev: number; engagement: number; subs: Set<string>; url: string | null; newest: string }
+  const tally = new Map<string, Tally>()
+  const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && /^[a-z0-9_]{2,60}$/.test(x)) : [])
+  for (const r of rows) {
+    const at = Date.parse(r.topic_posted_at ?? "")
+    if (!Number.isFinite(at)) { drop("no_posted_at"); continue }
+    const age = now.getTime() - at
+    if (age < 0 || age >= 2 * W) { drop("outside_window"); continue }
+    const keys = [...strs(r.raw_data?.theme_keys).map((k) => `theme:${k}`), ...strs(r.raw_data?.competitor_keys).map((k) => `competitor:${k}`)]
+    if (!keys.length) { drop("no_labels"); continue }
+    const sub = typeof r.raw_data?.subreddit === "string" ? r.raw_data.subreddit.slice(0, 40) : null
+    const eng = Number(r.raw_data?.evidence?.value)
+    for (const k of new Set(keys)) {
+      const t = tally.get(k) ?? { cur: 0, prev: 0, engagement: 0, subs: new Set<string>(), url: null, newest: "" }
+      if (age < W) {
+        t.cur++
+        if (Number.isFinite(eng) && eng > 0) t.engagement += eng
+        if (sub) t.subs.add(sub)
+        const iso = new Date(at).toISOString()
+        if (iso > t.newest) { t.newest = iso; t.url = r.source_url && /^https:\/\//.test(r.source_url) ? r.source_url : t.url }
+      } else t.prev++
+      tally.set(k, t)
+    }
+  }
+  const themes: IntelTheme[] = []
+  const days = Math.round(W / 86_400_000)
+  for (const [key, t] of tally) {
+    const [kind, k] = key.split(":") as ["theme" | "competitor", string]
+    const competitor = kind === "competitor" ? REDDIT_COMPETITOR_LEXICON.find((c) => c.key === k) : null
+    if (kind === "competitor" && !competitor) { drop("unknown_competitor"); continue }
+    const rising = t.cur >= 3 && (t.prev === 0 || t.cur >= 1.5 * t.prev)
+    if (competitor ? t.cur < 2 : !rising) { drop(competitor ? "competitor_quiet" : "theme_not_rising"); continue }
+    const label = competitor ? competitor.label : k.replace(/_/g, " ")
+    const subs = [...t.subs].sort().slice(0, 5)
+    const growth = t.prev ? `${Math.round(((t.cur - t.prev) / t.prev) * 100)}% on the week before (${t.prev})` : "new this week"
+    const facts = [`${t.cur} public Reddit thread(s) in the last ${days} days (${growth})`, subs.length ? `in ${subs.map((s) => `r/${s}`).join(", ")}` : "subreddit not recorded", `${Math.round(t.engagement)} public upvotes plus comments`, ...(t.url ? [`newest thread: ${t.url}`] : [])]
+    themes.push({
+      title: (competitor ? `${label} in the conversation — what people are asking` : `Rising on Reddit: ${label}`).slice(0, 200),
+      valueAngle: competitor
+        ? `People are discussing ${label} (${facts.slice(0, 3).join("; ")}). Answer the questions buyers and sellers raise about it with facts you can document. Never disparage, misstate or mock any company; compare only what you can show.`
+        : `A real-estate question is rising in public conversation (${facts.slice(0, 3).join("; ")}). Explain it plainly for your market, with sourced facts — never a person, never a protected trait.`,
+      categories: [competitor ? "competitor_intel" : "market_pulse", "reddit_trends", "topic_intelligence"],
+      engagementScore: Math.min(100, 30 + t.cur * 8 + (t.prev ? Math.min(20, Math.round(((t.cur - t.prev) / t.prev) * 10)) : 10)),
+      // NO source URL: a thread's permalink is that thread's own row in the pool (the intake would merge this theme INTO it).
+      // The newest thread is cited in the facts instead.
+      sourceUrl: null,
+      topicPostedAt: t.newest || now.toISOString(),
+      expiresDays: 14,
+      geo: null,
+      evidence: {
+        source_class: "community_interest", source: "content_topic_bank (Reddit threads the license-gated read filed — labels and public counts only)",
+        observed_at: t.newest || now.toISOString(), window_days: 2 * days,
+        engagement: { basis: "public_counts", metrics: { threads_this_window: t.cur, threads_prior_window: t.prev, upvotes_plus_comments: Math.round(t.engagement), subreddits: t.subs.size } },
+        confidence: clamp01(0.3 + 0.05 * t.cur + 0.05 * t.subs.size),
+        confidence_basis: `${t.cur} thread(s) across ${t.subs.size} subreddit(s); public chatter shows interest, not market fact`,
+        theme_key: `reddit_trend:${key.replace(":", "_")}`, theme_only: true, private_metrics: false,
+        feeds: competitor ? ["social_post", "education", "video"] : ["social_post", "local_market", "education", "video"], facts,
+      },
+    })
+  }
+  themes.sort((a, b) => b.engagementScore - a.engagementScore)
+  return { themes: themes.slice(0, 12), dropped }
 }

@@ -48,6 +48,9 @@ export async function processKernelEvent(params: {
   metadata?: Record<string, unknown> | null
   /** Set by the sequence engine's own emits so its events don't re-trigger enrollment (feedback loop). */
   suppressEnrollment?: boolean
+  /** WAVE 159 (OI-Y11-2): set ONLY by the replay sweep (lib/kernel/kernel-reaction-replay.ts) to the lifecycle event's time —
+   *  a person who already holds this event's notification for this entity since then is not rung twice. */
+  replaySince?: string
 }): Promise<void> {
 
   // CAUSATION (wave 97): everything this event sets off — child events (emitKernelEvent) and
@@ -57,6 +60,33 @@ export async function processKernelEvent(params: {
     return withCausationFrom(params.lifecycleEventId, () => processKernelEvent(params))
   }
 
+  // WAVE 159 (OI-Y11-2): a reaction that throws BEFORE its receipt is claimed (a refused import, a halt read) used to leave no
+  // row at all, so nothing could ever replay it. It now records a FAILED receipt under the SAME key the claim would take
+  // (recordFailedAction — a 23505 there means the claim happened and was settled already), then rethrows exactly as before.
+  try {
+    await reactWithReceipt(params)
+  } catch (e) {
+    if (params.lifecycleEventId) {
+      const { recordFailedAction } = await import("@/lib/kernel/action-ledger")
+      const { reactionEnvelope } = await import("@/lib/kernel/kernel-reaction-replay")
+      const r = await recordFailedAction({
+        brokerageId: params.brokerageId,
+        action: `kernel.reaction.${params.event}`,
+        actor: { type: "manager", managerKey: KERNEL_REACTION_MANAGER },
+        subject: { type: params.entityType, id: params.entityId },
+        cycle: params.lifecycleEventId,
+        riskClass: "COMMUNICATION",
+        systemSource: "event_reactor",
+        detail: { event: params.event, lifecycle_event_id: params.lifecycleEventId, replay_envelope: reactionEnvelope(params) },
+      }, (e as Error)?.message ?? String(e))
+      if (r.error && !r.duplicate) console.error(`[NotificationEngine] ${params.event}: the failed reaction could not be recorded for replay: ${r.error}`)
+    }
+    throw e
+  }
+}
+
+/** The reaction under its ONE receipt (private — processKernelEvent above is the only door). */
+async function reactWithReceipt(params: Parameters<typeof processKernelEvent>[0]): Promise<void> {
   const supabase = createServiceClient()
 
   // ─── THE REACTION'S DECISION AND ITS ONE RECEIPT (wave 155, lane 155R20, G04) ───────────────
@@ -84,7 +114,9 @@ export async function processKernelEvent(params: {
   })
   let reaction: KernelReaction | null = null
   const react = async (): Promise<void> => { reaction = await reactToKernelEvent(supabase, params, decision.allow) }
-  const detail = { event: params.event, lifecycle_event_id: params.lifecycleEventId ?? null, autonomy: decision.allow ? "allow" : "held" }
+  // replay_envelope (OI-Y11-2): the routing the lifecycle row does not keep, so a failed receipt can be re-driven as it ran.
+  const { reactionEnvelope, reactsOnNonActingClaim } = await import("@/lib/kernel/kernel-reaction-replay")
+  const detail = { event: params.event, lifecycle_event_id: params.lifecycleEventId ?? null, autonomy: decision.allow ? "allow" : "held", replay_envelope: reactionEnvelope(params) }
   await withActionLedger<void>({
     brokerageId: params.brokerageId,
     action: `kernel.reaction.${params.event}`,
@@ -96,7 +128,8 @@ export async function processKernelEvent(params: {
     detail,
   }, react, {
     settle: () => settleKernelReaction(decision, reaction, detail),
-    replay: (claim) => (claim.kind === "refused" ? react() : undefined),
+    // A refused claim the ledger could not make still reacts (a refusing ledger changes nothing); a LOOP-STOPPED key never does.
+    replay: (claim) => (reactsOnNonActingClaim(claim as { kind: string; error?: string }) ? react() : undefined),
   }, { client: supabase as never })
 }
 
@@ -186,6 +219,15 @@ async function reactToKernelEvent(
     for (const recipient of matchingRecipients) {
       if (notified.has(recipient.user_id)) continue
       notified.add(recipient.user_id)
+      // A REPLAY (OI-Y11-2) never rings a bell twice: a person who already holds this event's notification for this entity
+      // since the event is skipped. A refused read skips them too — a missed echo is recoverable, a doubled one is noise.
+      if (params.replaySince) {
+        const { data: had, error: hadErr } = await supabase.from("notifications").select("id")
+          .eq("user_id", recipient.user_id).eq("type", params.event).eq("entity_id", params.entityId)
+          .gte("created_at", params.replaySince).limit(1)
+        if (hadErr) { console.error(`[NotificationEngine] replay of ${params.event}: prior bell for ${recipient.user_id} unreadable — skipped: ${hadErr.message}`); continue }
+        if (Array.isArray(had) && had.length > 0) continue
+      }
       if (moment) {
         const prior = await findMomentAlert(supabase, {
           brokerageId: params.brokerageId, moment, dealKeys, recipient: { userId: recipient.user_id },

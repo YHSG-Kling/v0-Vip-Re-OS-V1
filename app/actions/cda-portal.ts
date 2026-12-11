@@ -1574,8 +1574,12 @@ export async function manualOverrideCdaAction(input: { cdaId: string; reason: st
   const auth = await requireAuth(supabase)
   if (!auth.ok) return { success: false as const, error: "unauthenticated" }; const cdaDesk = await cdaDeskGate(auth, { cdaId: input?.cdaId }); if (!cdaDesk.ok) return { success: false as const, error: "not_on_deal_desk: only the deal's team, its coordinator, compliance and the broker can act on this CDA" } // wave 156 (156D): the deal desk for THIS deal, fail closed
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); const act = async () => {
-  if (!COMPLIANCE_ROLES.has(auth.userType)) {
-    return { success: false as const, error: "forbidden" }
+  // OI-Q-1 (resolved 2026-12-11 from the owner's standing rulings): overriding the MONEY GATE keeps the books, and the compliance
+  // officer READS the books and never keeps them (m467; CLAUDE.md §4 — BROKERAGE_FINANCE_ADMIN_USER_TYPES is the roster minus
+  // team_lead and compliance_officer). The officer still approves CDAs (CDA_APPROVE_ROLES); only the override is the finance tier's.
+  const { BROKERAGE_FINANCE_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+  if (!BROKERAGE_FINANCE_ADMIN_USER_TYPES.has(auth.userType)) {
+    return { success: false as const, error: "forbidden: only the brokerage's finance admins may override the money gate (compliance reviews, it never keeps the books)" }
   }
   const reason = (input.reason ?? "").trim()
   if (reason.length < 10) {

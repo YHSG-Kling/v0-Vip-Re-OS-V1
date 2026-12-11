@@ -38,7 +38,7 @@ public release. A complete green branch may still be NOT READY for public subscr
 | SECURITY READBACK GREEN | NOT MET | 2026-12-07 | live_read | lane 159B (postgres, read-only SELECTs) | read 2026-12-07 17:54–17:59 UTC on hrvaqgvukzxfskkcrwbt (LR45–LR54): the five private document buckets have 19 bucket-wide PERMISSIVE policies and 0 RESTRICTIVE; listing-media has 4 PERMISSIVE and 0 RESTRICTIVE; §R.6 not applied (all 10 fingerprints equal 2026-12-04); m1347 and m1348 not applied; 4 portal seed seats unlinked; 0 policies name an office; anon holds TRUNCATE on 809 of 813 public tables; the two-tenant live checks NOT RUN. Open: R-1 … R-8 of WAVE159-OWNER-SQL-PACKETS.md. |
 | LEGAL/LICENSING READY | NOT MET | — | — | — | no counsel sign-off of any exact versioned document and no provider licence or contract recorded (steps 9 and 10) |
 | PREVIEW LIVE VERIFIED | NOT MET | — | — | — | no deployment exists; the owner-approved manual E2E has not run (steps 13 and 14) |
-| PUBLIC RELEASE AUTHORIZED | NOT MET | — | — | — | the owner has not said go; three of the other four states are NOT MET and blockers are open |
+| PUBLIC RELEASE AUTHORIZED | NOT MET | — | — | — | the owner has not said go; all four of the other states are NOT MET and blockers are open |
 <!-- release-states:end -->
 
 ### How CODE GREEN is written MET, and what may change after it
@@ -553,6 +553,13 @@ and none of them is MET.
 - **Live today:** each decision below is HELD in code with the narrower reading; nothing acts beyond it. Registers OI-12, OI-14,
   OI-15, OI-16, OI-17, OI-21 and OI-22. The Wave 158 decisions are carried in the table "Owner decisions held in code" below;
   the ones the owner ruled on 2026-12-07 say so.
+- **2026-12-11:** the owner handed the remaining product decisions back to engineering, to be settled from earlier answers and
+  the business process ("resolve the owner decision with previous answers and business processes"). Every OPEN register row was
+  settled in `WAVE159-OWNER-ITEMS.md`: each settled row starts "Resolved 2026-12-11" or "Decided 2026-12-11" and keeps its old
+  text as "(Was: …)". Rows still OPEN are the owner's own actions (owner SQL, credentials, contracts, spend, the release go) or
+  counsel items, and settling them on paper does not perform them. One decision changed code: the CDA money-gate override
+  (OI-Q-1, `manualOverrideCdaAction`) now admits only the brokerage's finance admins, not compliance (`test:wave156-n`).
+  No decision here authorizes a deploy, a live database change, provider spend or outreach.
 - **Who:** the owner. Each answer is a recorded decision (a reviewed code or setting change), never a lane's guess.
 - **Before:** the row's "Today" in the table below.
 - **Do:** answer each row. The integrator lands the change and its guard.

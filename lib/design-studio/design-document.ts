@@ -41,7 +41,7 @@ const DESIGN_TEMPLATE_AUTHOR_Y2 = "lane 159Y2" as const
 
 // ─── Sizes ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-interface DesignSize { label: string; width: number; height: number; print: boolean; bleed: number; safe: number; unit: "pt" | "px" }
+interface DesignSize { label: string; width: number; height: number; print: boolean; bleed: number; safe: number; unit: "pt" | "px"; folds?: readonly number[] }
 const P = (label: string, width: number, height: number, safe = 18): DesignSize => ({ label, width, height, print: true, bleed: 9, safe, unit: "pt" })
 const S = (label: string, width: number, height: number, safe = 48): DesignSize => ({ label, width, height, print: false, bleed: 0, safe, unit: "px" })
 /** Print sizes carry a 0.125 in bleed and a safe margin inside the trim. The box-kit sizes are lane 159D's print sizes
@@ -49,7 +49,8 @@ const S = (label: string, width: number, height: number, safe = 48): DesignSize 
 export const DESIGN_SIZES = {
   letter: P("US Letter 8.5×11 in", 612, 792),
   half_letter: P("Booklet 5.5×8.5 in", 396, 612),
-  trifold_letter: P("Tri-fold on Letter landscape", 792, 612),
+  // FOLDS (owner, 2026-12-11): a tri-fold sheet is three panels; the x of each crease. No word and no imprint may cross one.
+  trifold_letter: { ...P("Tri-fold on Letter landscape", 792, 612), folds: [264, 528] },
   postcard_6x9: P("Postcard 6×9 in", 648, 432),
   box_lid_12x9: P("Box lid 12×9 in", 864, 648, 27),
   sign_24x18: P("Yard sign 24×18 in", 1728, 1296, 54),
@@ -62,6 +63,8 @@ export const DESIGN_SIZES = {
   email_header_600x200: S("Email header 600×200", 600, 200, 16),
 } as const satisfies Record<string, DesignSize>
 type DesignSizeKey = keyof typeof DESIGN_SIZES
+/** The creases of a folded size (x in the size's units), empty for a flat one — the editor draws them, the validator holds them. */
+export const designFolds = (key: string): readonly number[] => (isDesignSizeKey(key) ? (DESIGN_SIZES[key] as DesignSize).folds ?? [] : [])
 const isDesignSizeKey = (v: unknown): v is DesignSizeKey => typeof v === "string" && Object.prototype.hasOwnProperty.call(DESIGN_SIZES, v)
 
 // ─── Artifact types ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -609,6 +612,12 @@ export function validateDesignStructure(doc: unknown, brand: DesignBrand | null)
       for (const kk of ["x", "y", "w", "h"] as const) if (typeof l[kk] !== "number" || !Number.isFinite(l[kk])) errors.push(`${name} has no ${kk}.`)
       if (!(l.w > 0) || !(l.h > 0)) errors.push(`${name} has no size.`)
       if (l.x + l.w < 0 || l.y + l.h < 0 || l.x > size.width || l.y > size.height) warnings.push(`${name} sits entirely off the page.`)
+      // FOLDS (owner, 2026-12-11): on a folded size no words, no code and no fine print cross a crease — the fold would split them
+      // across two panels of the folded piece. Art (photos, bands, tints) may run across; words may not.
+      if (l.kind === "text" || l.kind === "field" || l.kind === "qr" || l.kind === "imprint") {
+        const fold = ((size as DesignSize).folds ?? []).find((f) => l.x < f - 0.5 && l.x + l.w > f + 0.5)
+        if (fold != null) errors.push(`${name} runs across a fold (${(fold / 72).toFixed(2)} in from the left edge) — the crease would split it across two panels. Keep it inside one panel.`)
+      }
       switch (l.kind) {
         case "text":
           if (typeof l.text !== "string" || l.text.length > DESIGN_LIMITS.textChars) errors.push(`${name}: text up to ${DESIGN_LIMITS.textChars} characters.`)
@@ -650,6 +659,11 @@ export function validateDesignStructure(doc: unknown, brand: DesignBrand | null)
           const s = size.safe * (size.print ? 0.5 : 0.25)
           if (l.x < s - 0.5 || l.y < s - 0.5 || l.x + l.w > size.width - s + 0.5 || l.y + l.h > size.height - s + 0.5) errors.push(`${name}: the imprint must stay inside the page's safe area.`)
           if (brand && imprintNeededHeight(l, brand) > l.h + 0.5) errors.push(`${name}: the imprint's words do not fit — make it wider or taller (it is never cut).`)
+          // UNDER (owner, 2026-12-11): the fine print is never set on top of other words, a code or the logo — it would cover them
+          // or blur into them. Art behind it (a band, a tint, a photo) is how a footer is drawn; words are not.
+          for (const earlier of p.layers.slice(0, li)) {
+            if (earlier && !earlier.hidden && (earlier.kind === "text" || earlier.kind === "field" || earlier.kind === "qr" || (earlier.kind === "image" && earlier.role === "logo")) && overlaps(earlier, l)) errors.push(`${name}: the fine print sits on top of "${String(earlier.name ?? earlier.kind).slice(0, 40)}" — move one so neither covers the other.`)
+          }
           // COVERED: any layer drawn AFTER the imprint that overlaps it would hide it.
           for (const later of p.layers.slice(li + 1)) {
             if (later && !later.hidden && overlaps(later, l) && !(later.kind === "shape" && (later.fill == null || (later.opacity ?? 1) === 0) && !later.stroke)) errors.push(`${name}: "${String(later.name ?? later.kind).slice(0, 40)}" is drawn over the compliance imprint — move it, or send it behind.`)
@@ -1184,7 +1198,7 @@ const TEMPLATE_DEFS: Array<Omit<DesignTemplate, "build" | "origin" | "author"> &
     pages: (t, z) => {
       const im = () => pImprint(t.artifactType, z, 6)
       return [
-        page("Cover", [photo("Cover photo", 0, 0, 396, 360), shp("Band", "band", 0, 300, 396, 110, "brand:primary"), txt("Title", "A short guide", 30, 420, 336, 70, 28, { bold: true, color: "brand:primary" }), txt("Subtitle", "What to know before you decide", 30, 494, 336, 40, 13, { color: "muted" }), logo(30, 540, 120, 26), im()]),
+        page("Cover", [photo("Cover photo", 0, 0, 396, 360), shp("Band", "band", 0, 300, 396, 110, "brand:primary"), txt("Title", "A short guide", 30, 420, 336, 70, 28, { bold: true, color: "brand:primary" }), txt("Subtitle", "What to know before you decide", 30, 494, 336, 30, 13, { color: "muted" }), logo(30, 528, 120, 26), im()]),
         page("Chapter", [shp("Top rule", "rect", 30, 40, 60, 3, "brand:accent"), eyebrow("Chapter 1", 30, 52, 300, 9), txt("Chapter title", "Start with your goal", 30, 70, 336, 70, 24, { bold: true, color: "brand:primary" }), txt("Body", "Write the chapter here. One idea per paragraph, in the words you would use across a kitchen table.", 30, 150, 336, 360, 11, { lineHeight: 1.5 }), im()]),
         page("Body", [txt("Body", "Continue the chapter. A list of steps reads well on a page this size.", 30, 40, 336, 120, 11, { lineHeight: 1.5 }), ...iconRows([["check", "Step one", "What to do first."], ["check", "Step two", "What comes next."]], 30, 170, 336, 80, 36), im()]),
         page("Back", [shp("Back band", "rect", 0, 0, 396, 612, "brand:primary"), ...contactBlock(30, 60, 336, 13, true), qr(138, 300, 120), imprint(t.artifactType, z.safe, z.height - z.safe - 6 * 1.3 * 5, z.width - 2 * z.safe, 6 * 1.3 * 5, 6, "white")], "brand:primary"),
@@ -1301,10 +1315,20 @@ const TEMPLATE_DEFS: Array<Omit<DesignTemplate, "build" | "origin" | "author"> &
         shp("Cover band top", "band", 528, 0, 264, 130, "brand:primary", { flip: true }), txt("Cover title", "Preparing your home to sell", 552, 160, 220, 110, 28, { bold: true, color: "brand:primary" }), shp("Cover ribbon", "rect", 540, 284, 252, 60, "brand:primary"), txt("Cover subtitle", "A step-by-step guide", 552, 300, 228, 30, 15, { color: "white" }), photo("Cover photo", 528, 360, 264, 252),
         imprint(t.artifactType, 18, 520, 228, 74, 6.5),
       ]),
-      page("Inside", [eyebrow("Before we list", 26, 30, 740, 12), txt("Heading", "A simple checklist", 26, 52, 740, 40, 26, { bold: true, color: "brand:primary" }),
-        ...iconRows(PREP_STEPS.slice(0, 3).map((x, i): [DesignIcon, string, string] => [(["box", "sparkle", "home"] as const)[i], x.title, x.text]), 26, 110, 360, 120, 56),
-        ...iconRows(PREP_STEPS.slice(3, 6).map((x, i): [DesignIcon, string, string] => [(["tools", "camera", "key"] as const)[i], x.title, x.text]), 410, 110, 360, 120, 56),
-        imprint(t.artifactType, 18, 520, 756, 74, 6.5)]),
+      // THE INSIDE IS THREE PANELS (owner, 2026-12-11): each panel stands alone — its own label, heading and two steps — so no
+      // word crosses a crease, and the fine print sits whole on the third panel (it once ran 756 pt across both folds).
+      page("Inside", [
+        ...([["Before we list", "Clear and clean", 0], ["Inside and out", "Fix and freshen", 1], ["Last steps", "Ready for buyers", 2]] as const).flatMap(([label, head, n]) => {
+          const x = 22 + n * 264
+          const icons = [["box", "sparkle"], ["home", "tools"], ["camera", "key"]] as const
+          return [eyebrow(label, x, 36, 220, 11), txt(`Heading ${n + 1}`, head, x, 56, 220, 36, 22, { bold: true, color: "brand:primary" }),
+            ...iconRows(PREP_STEPS.slice(n * 2, n * 2 + 2).map((st, i): [DesignIcon, string, string] => [icons[n][i], st.title, st.text]), x, 116, 220, 104, 44),
+            shp(`Panel rule ${n + 1}`, "rule", x, 336, 60, 2, "brand:accent"),
+            ...(n === 0 ? card("A box for each room", "Pack what can go early, so each room shows its size and a buyer can picture their own things in it.", x, 356, 220, 110, 12)
+              : n === 1 ? card("Keep the receipts", "A short list of repairs and updates, with dates, helps a buyer trust what they see.", x, 356, 220, 110, 12)
+              : [eyebrow("Questions along the way?", x, 352, 220, 10), ...contactBlock(x, 374, 220, 10)])]
+        }),
+        imprint(t.artifactType, 546, 520, 228, 74, 6.5)]),
     ] },
   { id: "fp-box-just-listed-postcard", artifactType: "just_listed_postcard", label: "Just listed postcard", description: "Front: photo, JUST LISTED and the address. Back: the facts from the listing, your contact block and a QR.", size: "postcard_6x9",
     pages: (t, z) => [

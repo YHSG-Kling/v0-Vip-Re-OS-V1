@@ -186,6 +186,30 @@ export async function readLikenessConsentAtSend(svc: unknown, voiceId: string | 
   } catch { return "unreadable" }
 }
 
+/**
+ * WAVE 159 round Y (DG-02 — Y8 reported the presell send as the one playback door that never asked): THE TWIN GRANT, read AT SEND
+ * for a touch whose video carries the agent's cloned voice or face, through the ONE interface every render, call and playback door
+ * asks (lib/did/speech-route.ts checkTwinGrant — imported, never restated). A person's release approves the VIDEO; only the
+ * represented person's own grant lets their voice or face reach this seller — by e-mail (the portal card carries a title, never the
+ * video), a known contact, as presentation narration — and a withdrawal, a departure or a narrower grant stops it at send, whatever
+ * was approved before. A licensed stock voice needs no clone grant. A check that cannot run refuses (fail closed).
+ */
+export async function readTwinGrantAtSend(
+  svc: unknown,
+  a: { tenantId: string; speakerUserId: string | null; voiceId: string | null; likenessId: string | null; now: Date },
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  try {
+    const { checkTwinGrant } = await import("@/lib/did/speech-route")
+    const d = await checkTwinGrant(svc as never, {
+      tenantId: a.tenantId, speakerUserId: a.speakerUserId, voiceId: a.voiceId, likenessId: a.likenessId,
+      use: "presentation_clips", channel: "email", recipientClass: "known_contacts", phase: "playback", now: a.now,
+    })
+    return d.allowed ? { ok: true } : { ok: false, reason: `the agent's digital twin is not cleared for this message (${d.tenantMessage})` }
+  } catch (e) {
+    return { ok: false, reason: `the agent's twin grant could not be checked (${(e as Error).message}) — the video with their likeness is not sent` }
+  }
+}
+
 // ── The touch's video decision ──────────────────────────────────────────────────────────────────────────────────────────
 
 export type TouchArtifactState = "ready" | "held_for_approval" | "rejected" | "failed" | "stuck" | "wrong_attribution" | "not_configured" | "none"

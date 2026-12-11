@@ -191,6 +191,13 @@ export function memSupabase(seed: Record<string, Row[]>, opts: MemOptions = {}):
         filters.push((r) => typeof val(r, col) === "string" && re.test(val(r, col)))
         return b
       },
+      // Wave 159 (OI-Y11-2): `.like(col, pattern)` — the case-SENSITIVE sibling of `.ilike()`, same grammar.
+      like(col: string, pattern: string) {
+        filterCols.push(col)
+        const re = new RegExp(`^${pattern.replace(/[.*+?^${}()|[\]]/g, "\\$&").replace(/\\\\([%_])/g, (_m, c) => (c === "%" ? "\\x25" : "\\x5f")).replace(/%/g, ".*").replace(/_/g, ".")}$`)
+        filters.push((r) => typeof val(r, col) === "string" && re.test(val(r, col)))
+        return b
+      },
       in(col: string, vs: string[] | string) { filterCols.push(col); const set = new Set(parseList(vs).map(String)); filters.push((r) => set.has(String(val(r, col)))); return b },
       is(col: string, v: unknown) { filterCols.push(col); filters.push((r) => (v === null ? val(r, col) === null || val(r, col) === undefined : val(r, col) === v)); return b },
       not(col: string, operator: string, v: unknown) {

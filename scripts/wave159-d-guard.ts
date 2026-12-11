@@ -771,11 +771,12 @@ async function main() {
     const r = await drive(() => bkp.assembleSellerBoxKit({ brokerageId: B1, presentationId: P_K, actorUserId: U_AGENT, actorUserType: "agent", origin: ORIGIN }, { client: kw, now: NOW, font, host: docHost }))
     bk = r.r
     const seven = ["Pre-Listing Presentation", "Seller Discovery", "VIP Pre-Listing Experience (the box lid)", "Home Description Brochure", "Prep Your Home to Sell Brochure", "Just Listed Postcard", "Just Listed Sign"]
-    const names = [...seven, ...PRINTED.slice(7).map((k) => bkp?.SELLER_BOX_INSERT_LABEL?.[k] ?? k)]
+    const insertNames: Record<string, string> = { welcome_note: "Welcome Note", agent_team_brochure: "Agent and Team Brochure", property_showcase: "Property Showcase (preview)" }
+    const names = [...seven, ...PRINTED.slice(7).map((k) => insertNames[k] ?? k)]
     check("OC-30 POSITIVE (red at base) — the seven owner-named pieces first, then the box's inserts: each rendered, verified and stored as private client material for THIS appointment",
       bk?.ok === true && NP >= 7 && PRINTED.slice(0, 7).join(",") === (pp?.BOX_KIT_PIECES ?? []).join(",") && bk.pieces.length === NP && bk.pieces.map((p: Row) => p.label).join("|") === names.join("|") && bk.pieces.every((p: Row) => p.ok && p.state === "rendered_verified" && p.pageCount >= 1 && p.bytes?.length > 1000) && docsOf("seller_box_kit_piece", P_K).length === NP && docsOf("seller_box_kit_piece", P_K).every((d) => d.metadata?.artifact?.privacy_class === "private_client" && d.metadata?.artifact?.detail?.appointment_id === E_K && !d.metadata?.artifact?.superseded_by && d.metadata?.artifact?.version === 1),
       bk?.ok ? bk.pieces.map((p: Row) => [p.piece, p.state, p.pageCount, p.reason]) : bk ?? r.threw)
-    const sizes = bk?.ok ? bk.pieces.map((p: Row) => docsOf("seller_box_kit_piece", P_K).find((d) => d.id === p.documentId)?.metadata?.artifact?.detail?.page_size) : []
+    const sizes: unknown[] = bk?.ok ? bk.pieces.map((p: Row) => docsOf("seller_box_kit_piece", P_K).find((d) => d.id === p.documentId)?.metadata?.artifact?.detail?.page_size) : []
     check("OC-30 — each piece in its own printed format (letter presentation and questionnaire, half-letter booklet, tri-fold, 12×9 lid, 6×9 postcard, 24×18 sign; every insert a letter sheet for the presentation folder)", sizes.length === NP && sizes.slice(0, 7).join(",") === "letter,letter,box_lid_12x9,half_letter,trifold_letter,postcard_6x9,sign_24x18" && sizes.slice(7).every((x) => x === "letter"), sizes)
     const subj = fn(kit, "resolveKitSubject") ? await kit.resolveKitSubject(kw, { brokerageId: B1, presentationId: P_K }) : null
     const facts = subj?.ok ? await quiet(() => kit.loadMeetingKitFacts(kw, { brokerageId: B1, ...subj }, { now: NOW })) : null

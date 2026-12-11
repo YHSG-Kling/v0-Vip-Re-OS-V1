@@ -309,7 +309,7 @@ export function IsaCallingClient(props: Props) {
                         onChange={(e) => setNewTwilioSid(e.target.value)}
                       />
                       <p className="text-[11px] text-muted-foreground mt-1">
-                        Before a number is added we confirm it is in your own telephony
+                        Before a number is added we confirm it is in your own telephone
                         account and read its ID from there. A number that isn&apos;t in your
                         account yet — including a transfer that hasn&apos;t finished — can&apos;t be
                         added. If you enter an ID, it must match the one your account reports.

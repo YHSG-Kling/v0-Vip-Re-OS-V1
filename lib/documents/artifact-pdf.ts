@@ -1398,15 +1398,24 @@ export async function renderPrintPiecePdf(input: PrintPieceInput, opts: { font?:
     const per = input.layout === "panels" ? 3 : 1
     const pw = W / per, M = input.layout === "panels" ? 20 : Math.round(W * 0.06), CW = pw - M * 2
     const bandH = (input.layout === "panels" ? 22 : 34) * s
-    const fl = footerLines(k, input.brand, (input.layout === "panels" ? 7 : 8.5) * s, W - M * 2)
+    // THE FINE PRINT NEVER CROSSES A FOLD (owner, 2026-12-11: "be sure that the fine print doesn't interfere with the dimension").
+    // A face is one surface, so its imprint runs the face's width. A tri-fold sheet is THREE surfaces: an imprint set across the
+    // sheet's width ran over both folds, so the licence line broke across the crease onto three different faces of the folded
+    // piece. On panels the imprint is wrapped to ONE panel's measure and set on the middle panel (the back of the folded piece on
+    // the outside sheet), whole; the band under it stays sheet-wide art. The y2 guard reads every rendered tri-fold back and
+    // refuses any word that crosses a fold.
+    const fs = (input.layout === "panels" ? 7 : 8.5) * s
+    const imprintX = input.layout === "panels" ? pw + M : M
+    const fl = footerLines(k, input.brand, fs, input.layout === "panels" ? CW : W - M * 2)
+    const bandTop = bandH + fl.length * 9 * s + 2.4 * s
     const dl = disclaimers.flatMap((d) => wrap(k, d, 7 * s, CW))
     input.pages.forEach((pg, idx) => {
       if (idx % per === 0) {
         const p = doc.addPage([W, H]); pages.push(p)
         p.drawRectangle(edge({ x: 0, y: 0, width: W, height: bandH + fl.length * 9 * s, color: k.accent }))
         p.drawRectangle(edge({ x: 0, y: bandH + fl.length * 9 * s, width: W, height: 2.4 * s, color: second }))
-        fl.forEach((ln, j) => text(k, p, ln, M, bandH + (fl.length - 1 - j) * 9 * s - 4 * s, (input.layout === "panels" ? 7 : 8.5) * s, { color: WHITE }))
-        for (let c = 1; c < per; c++) p.drawRectangle({ x: c * pw, y: bandH + 30 * s, width: 0.5, height: H - bandH - 60 * s, color: FAINT })
+        fl.forEach((ln, j) => text(k, p, ln, imprintX, bandH + (fl.length - 1 - j) * 9 * s - 4 * s, fs, { color: WHITE }))
+        for (let c = 1; c < per; c++) p.drawRectangle({ x: c * pw, y: bandTop + 28 * s, width: 0.5, height: H - bandTop - 58 * s, color: FAINT })
         bannerOn(p, M, H - 10 * s, W - M)
       }
       const p = pages[pages.length - 1]

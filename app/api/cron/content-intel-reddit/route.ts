@@ -29,6 +29,7 @@ import { decideCronRun } from "@/lib/kernel/cron-logging"
 import { createServiceClient } from "@/lib/supabase/service"
 import { readRedditTopThreads, loadRedditLicenseState, decideRedditAccess, propagateRedditDeletion, redditRetentionPolicy, sweepRedditSourcedRows, type RedditRetentionPolicy, type RedditWindow } from "@/lib/content-intel/reddit-scraper"
 import { rowOwnerScope, rowOwnerBrokerageId, applyRowOwnerScope, type RowOwnerScope } from "@/lib/kernel/tenant-scope"
+import { competitorKeysOf } from "@/lib/content-intel/topic-themes"
 
 /** Why the platform owns a source row with no brokerage_id (lib/kernel/tenant-scope.ts rowOwnerScope's named branch). */
 const PLATFORM_SOURCE = "a platform Reddit topic source (brokerage_id IS NULL) — the platform's own, shared topic pool"
@@ -159,7 +160,7 @@ export async function GET(req: NextRequest) {
           rights: "public_read_reworded" as const,
           // Retention: never past the agreement's window (the intake keeps the earlier of this and the kind's own window).
           expiresAt: retentionEnds,
-          brief: { observation_key: observationDigest(fenced), transport: "reddit_api", consumer_question: d.consumerQuestion, topic_concept: d.title, theme_keys: d.themeKeys, subreddit: t.subreddit, rewording: d.status,
+          brief: { observation_key: observationDigest(fenced), transport: "reddit_api", consumer_question: d.consumerQuestion, topic_concept: d.title, theme_keys: d.themeKeys, competitor_keys: competitorKeysOf(fenced), subreddit: t.subreddit, rewording: d.status,
             // PROVENANCE (N20): the agreement this topic rode on.
             data_license: { license_id: read.licenseId, agreement_reference: read.agreementReference, endpoint: "subreddit_top_listing", purpose: "topic_research", ai_use: read.aiUse, retention_days: read.retentionDays } },
         })

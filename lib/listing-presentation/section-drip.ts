@@ -29,6 +29,7 @@ import {
   type PresentationLike,
 } from "@/lib/cma/customer-facing-guard"
 import { videoThumbnailEmbed } from "@/lib/video/video-thumbnail-embed"
+import { AVATAR_WORDS_PER_MINUTE } from "@/lib/video/duration-model"
 // THE resolver — one definition of "what is the playable URL + thumbnail for
 // this finished video?", across BOTH engines (D-ID ai_video_projects and
 // Remotion remotion_composition_renders). Type-only here so the drip cron's
@@ -187,8 +188,9 @@ const DEFAULT_SEND_WINDOW = Object.freeze({ startHour: 8, endHour: 21 })
 
 // ── CHAPTER LENGTH FROM THE WORDS (Y1B, G159-N04/N05 — addendum §1C "determine duration from actual narration and reading
 // speed … captions, screen legibility"). PURE; the planner, the chapter generator and the guard read ONE arithmetic.
-/** Spoken pace of the agent's avatar narration — lib/video/duration-model.ts AVATAR_WORDS_PER_MINUTE (135). */
-export const CHAPTER_NARRATION_WPM = 135
+// TOMBSTONE (wave 159 round Y, opposite-missing census 3): CHAPTER_NARRATION_WPM (135) was a second copy of the avatar's spoken
+// pace, exported and imported by nobody. The survivor is lib/video/duration-model.ts:279 AVATAR_WORDS_PER_MINUTE, which every
+// other avatar-narration length already reads; chapters now read it too, so the two can never drift apart.
 /** Caption paging (remotion-best-practices captions: a page switches no faster than every 1.2 s, ~4 words a page). */
 const CAPTION_WORDS_PER_PAGE = 4
 const CAPTION_PAGE_MIN_SECONDS = 1.2
@@ -207,7 +209,7 @@ function narrationWordCount(text: string | null | undefined): number {
  *  plus the bookends. Minutes for a real chapter — never a 10-second flash. */
 function chapterDurationSeconds(words: number, slides: number): number {
   const w = Math.max(0, Math.floor(words)), s = Math.max(0, Math.floor(slides))
-  const spoken = (w / CHAPTER_NARRATION_WPM) * 60
+  const spoken = (w / AVATAR_WORDS_PER_MINUTE) * 60
   const captions = Math.ceil(w / CAPTION_WORDS_PER_PAGE) * CAPTION_PAGE_MIN_SECONDS
   const dwell = s * SLIDE_DWELL_SECONDS
   return Math.round(Math.max(spoken, captions, dwell) + CHAPTER_BOOKEND_SECONDS)
@@ -512,7 +514,7 @@ async function readApprovedDeck(
  * dropped — addendum §1B "never shortened because the appointment is near"), and each listing drip section carries at least one.
  * A deck chapter whose drip section is not in this plan (the shorter set, an unknown key) goes with the plan's LAST section.
  */
-export const DECK_SECTION_TO_DRIP_KEY: Readonly<Record<string, string>> = Object.freeze({
+const DECK_SECTION_TO_DRIP_KEY: Readonly<Record<string, string>> = Object.freeze({
   property_story: "intro", agent_team: "credibility", local_market: "market", comparable_sales: "market",
   marketing_plan: "marketing", selling_process: "process", cma_explanation: "cma", net_sheet: "closing", next_steps: "closing",
 })
@@ -763,8 +765,9 @@ async function readChapterCalendarInputs(
   return { zone, window }
 }
 
-/** WAVE 159 (Y1B): the agent's notice that the seller's chapter plan was set or changed (one spelling, §6). */
-export const PRESELL_PLAN_CHANGED_NOTIFICATION_TYPE = "prelisting_presell_plan_changed"
+/** WAVE 159 (Y1B): the agent's notice that the seller's chapter plan was set or changed (one spelling, §6) — written by
+ *  notifyAgentOfChapterPlan and carryForwardFailedChapter, both in this file; test:wave159-y1b N03 pins the value. */
+const PRESELL_PLAN_CHANGED_NOTIFICATION_TYPE = "prelisting_presell_plan_changed"
 
 /** PURE (Y1B). The agent's plain-words description of a chapter plan — no keys, no enums, no ids (shown to a person). */
 function describeChapterPlanForAgent(runway: SectionRunway, titleOf: (key: string) => string, why: string): { title: string; body: string } {
@@ -2980,14 +2983,22 @@ async function chooseTouchVideo(
       const likeness = P.artifactCarriesLikeness({ source: "ai_video_project", videoProvider: row.video_provider, providerAvatarId: row.provider_avatar_id, providerVoiceId: row.provider_voice_id })
       // WAVE 158 (158E): the approval binds the revision it saw — a render that completed AFTER the approval is a new revision.
       const revisionCurrent = !(row.approved_at && row.completed_at && Date.parse(row.completed_at) > Date.parse(row.approved_at))
-      const consentAtSend = likeness && policy.likeness === "autonomous_with_consent" ? await consentAtSendFor(supabase, row.provider_voice_id ?? null) : null
-      const verdict = P.decideArtifactRelease({ likeness, approvalStatus: row.approval_status, revisionCurrent, consentAtSend, reviewPending: reel.state === "ready" && reel.reviewPending === true, policy })
-      evals.push({
-        kind: "chapter", state: reel.state, releasable: reel.state === "ready" && verdict.approved,
-        reason: reel.state === "none" ? `the chapter video is not playable (${reel.reason})` : verdict.approved ? verdict.reason : verdict.reason,
-        artifactState: reel.state === "none" ? "failed" : row.approval_status === "rejected" ? "rejected" : !verdict.approved ? "held_for_approval" : "ready",
-        reel, likenessRef: likeness && !verdict.approved && row.approval_status !== "rejected" ? chapterId : null,
-      })
+      // THE TWIN GRANT FIRST (DG-02, presell-policy readTwinGrantAtSend): no approval and no tenant mode can carry a likeness its
+      // owner has not granted for this reach.
+      // Refused → suppressed, no approval raised (a person cannot release past the owner's grant), the touch goes with its alternate.
+      const grant = likeness && reel.state === "ready" ? await P.readTwinGrantAtSend(supabase, { tenantId: s.brokerage_id, speakerUserId: ctx?.agentUserId ?? null, voiceId: row.provider_voice_id ?? null, likenessId: row.provider_avatar_id ?? null, now: t.now }) : null
+      if (grant && !grant.ok) {
+        evals.push({ kind: "chapter", state: reel.state, releasable: false, reason: grant.reason, artifactState: "not_configured", reel, likenessRef: null })
+      } else {
+        const consentAtSend = likeness && policy.likeness === "autonomous_with_consent" ? await consentAtSendFor(supabase, row.provider_voice_id ?? null) : null
+        const verdict = P.decideArtifactRelease({ likeness, approvalStatus: row.approval_status, revisionCurrent, consentAtSend, reviewPending: reel.state === "ready" && reel.reviewPending === true, policy })
+        evals.push({
+          kind: "chapter", state: reel.state, releasable: reel.state === "ready" && verdict.approved,
+          reason: reel.state === "none" ? `the chapter video is not playable (${reel.reason})` : verdict.approved ? verdict.reason : verdict.reason,
+          artifactState: reel.state === "none" ? "failed" : row.approval_status === "rejected" ? "rejected" : !verdict.approved ? "held_for_approval" : "ready",
+          reel, likenessRef: likeness && !verdict.approved && row.approval_status !== "rejected" ? chapterId : null,
+        })
+      }
     }
   }
   if (s.render_id) {
@@ -3003,9 +3014,15 @@ async function chooseTouchVideo(
       const reviewedUrl = reviewedRenders.get(s.render_id)
       const revisionCurrent = typeof reviewedUrl === "string" && reel.state === "ready" ? reviewedUrl === reel.videoUrl : undefined
       const voiceId = typeof row.input_props?.narrationVoiceId === "string" ? (row.input_props.narrationVoiceId as string) : null
-      const consentAtSend = likeness && policy.likeness === "autonomous_with_consent" ? await consentAtSendFor(supabase, voiceId) : null
-      const verdict = P.decideArtifactRelease({ likeness, reviewedInRelease: reviewedRenders.has(s.render_id), revisionCurrent, consentAtSend, reviewPending: reel.state === "ready" && reel.reviewPending === true, policy })
-      evals.push({ kind: "card", state: reel.state, releasable: reel.state === "ready" && verdict.approved, reason: reel.state === "none" ? `the section card is not playable (${reel.reason})` : verdict.reason, artifactState: reel.state === "none" ? "failed" : !verdict.approved ? "held_for_approval" : "ready", reel, likenessRef: null })
+      // THE TWIN GRANT (DG-02) — the card names its narration voice; it records no face id (section cards render no avatar).
+      const grant = likeness && reel.state === "ready" ? await P.readTwinGrantAtSend(supabase, { tenantId: s.brokerage_id, speakerUserId: ctx?.agentUserId ?? null, voiceId, likenessId: null, now: t.now }) : null
+      if (grant && !grant.ok) {
+        evals.push({ kind: "card", state: reel.state, releasable: false, reason: grant.reason, artifactState: "not_configured", reel, likenessRef: null })
+      } else {
+        const consentAtSend = likeness && policy.likeness === "autonomous_with_consent" ? await consentAtSendFor(supabase, voiceId) : null
+        const verdict = P.decideArtifactRelease({ likeness, reviewedInRelease: reviewedRenders.has(s.render_id), revisionCurrent, consentAtSend, reviewPending: reel.state === "ready" && reel.reviewPending === true, policy })
+        evals.push({ kind: "card", state: reel.state, releasable: reel.state === "ready" && verdict.approved, reason: reel.state === "none" ? `the section card is not playable (${reel.reason})` : verdict.reason, artifactState: reel.state === "none" ? "failed" : !verdict.approved ? "held_for_approval" : "ready", reel, likenessRef: null })
+      }
     }
   }
 

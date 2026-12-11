@@ -16,7 +16,7 @@ import {
 } from "@/app/actions/marketing-studio"
 import {
   DESIGN_SIZES, DESIGN_TEMPLATES, DESIGN_FIELDS, DESIGN_ICONS, DESIGN_ARTIFACT_TYPES, BRAND_COLOR_TOKENS, COLOR_TOKEN_LABEL, DESIGN_LIMITS,
-  pageSvg, mapLayer, reorderLayer, removeLayer, snapBox, alignToPage, applyBrandKit, newLayer, validateDesignStructure, isDesignColor,
+  pageSvg, mapLayer, reorderLayer, removeLayer, snapBox, alignToPage, applyBrandKit, newLayer, validateDesignStructure, isDesignColor, designFolds,
   type DesignDocument, type DesignLayer, type DesignBrand, type DesignListingFacts, type DesignColor, type DesignFieldKey, type DesignIcon,
 } from "@/lib/design-studio/design-document"
 import { Button } from "@/components/ui/button"
@@ -512,6 +512,8 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
               style={{ width: Math.round(size.width * scale), height: Math.round(size.height * scale) }}
             >
               <div aria-hidden className="pointer-events-none absolute inset-0" dangerouslySetInnerHTML={{ __html: svg }} />
+              {/* folds (a tri-fold's creases): no words and no fine print may cross one — the save refuses it */}
+              {designFolds(doc.size).map((f) => <div key={`fold-${f}`} aria-hidden title="Fold" className="pointer-events-none absolute top-0 h-full border-l border-dashed border-amber-500/70" style={{ left: f * scale }} />)}
               {/* safe area */}
               <div aria-hidden className="pointer-events-none absolute border border-dashed border-sky-400/50" style={{ left: size.safe * scale, top: size.safe * scale, width: (size.width - 2 * size.safe) * scale, height: (size.height - 2 * size.safe) * scale }} />
               {guides.map((g, i) => <div key={i} aria-hidden className="pointer-events-none absolute bg-fuchsia-500" style={g.axis === "x" ? { left: g.at * scale, top: 0, width: 1, height: "100%" } : { top: g.at * scale, left: 0, height: 1, width: "100%" }} />)}

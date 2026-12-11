@@ -39,7 +39,7 @@ import { intakeTopicIdeas, type TopicIdea } from "./topic-intake"
 import {
   competitorPostThemes, viralPatternThemes, customerQuestionThemes, educationGapThemes, aiSearchGapThemes, marketThemes, publicResearchThemes,
   type CitationRow, type CompetitorContentRow, type IntelTheme, type MarketDataRow, type ModuleRow, type PublicResearchRow, type QuestionRow,
-  type TopicEvidence, type TopicFeed, type TopicSourceClass,
+  type TopicEvidence, type TopicFeed, type TopicSourceClass, redditTrendThemes, type RedditTopicRow,
 } from "./topic-themes"
 // The ONE campaign delivery-evidence count (pure module, no imports — safe on every loader that loads this file; relative, like
 // this file's other imports, so no loader needs the "@/" alias to reach it).
@@ -198,6 +198,18 @@ export async function runTopicIntelligencePass(db: Db, brokerageId: string, opts
         if (error) out.blindSpots.push(`public-market research not read (${error.message ?? "unknown"})`)
         else { const r = publicResearchThemes((data ?? []) as PublicResearchRow[], now); addDropped(r.dropped); themes.push(...r.themes) }
       }
+    }
+
+    // REDDIT TRENDS (owner, 2026-12-11 — "track competitors/real estate" with the k5rs4n reddit-trends-tracker idea): the Reddit
+    // threads the ONE license-gated read already filed (this tenant's sources and the platform's shared pool), counted by their
+    // labels this week against last week (topic-themes.ts redditTrendThemes). Zero Reddit requests here.
+    if (/^[0-9a-f-]{36}$/i.test(brokerageId)) {
+      const { data, error } = await db.from("content_topic_bank").select("topic_posted_at, source_url, raw_data")
+        .or(`brokerage_id.eq.${brokerageId},brokerage_id.is.null`).eq("raw_data->intake->>source_kind", "reddit_thread")
+        .gte("topic_posted_at", new Date(now.getTime() - 14 * DAY_MS).toISOString()).limit(1000)
+      if (error) out.blindSpots.push(`Reddit trends not read (${error.message ?? "unknown"})`)
+      else if ((data ?? []).length === 0) out.blindSpots.push("Reddit trends: no Reddit threads filed in the last 14 days (needs an active, licensed Reddit topic source)")
+      else { const r = redditTrendThemes(data as RedditTopicRow[], now); addDropped(r.dropped); themes.push(...r.themes) }
     }
 
     // File in the ONE pool THROUGH THE ONE INTAKE (wave 154, lane 154G1 — this pass inserted directly at the batch-2 base),

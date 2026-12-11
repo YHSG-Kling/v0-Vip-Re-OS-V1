@@ -813,14 +813,18 @@ function embedDomainView(row: any, names: Map<string, string>, now: Date): Embed
     : o.method === "dns_txt"
       ? { kind: "dns_txt", recordName: domainProofRecordName(host), recordValue: domainProofExpectedValue(o.token) }
       : { kind: "well_known", fileUrl: domainProofFileUrl(host), fileContent: domainProofExpectedValue(o.token) }
-  const grants = (Array.isArray(v.grants) ? v.grants : []).filter((g: any) => g && typeof g === "object").map((g: any): EmbedDomainGrantView => {
-    const expires = Date.parse(String(g.expires_at ?? ""))
+  // The ONE grant parser (lib/platform/custom-domains.ts readDomainGrants) — the same one the website door's gate reads through
+  // liveDomainGrant. This view used to map the raw array itself and kept entries the gate drops (an unknown grantee kind shown
+  // as an agent, a grant with no grantor or no end date shown as active), so the screen could call a grant live that the door
+  // never honours. What is listed here is now exactly what the gate can see.
+  const grants = readDomainGrants(v.grants).map((g): EmbedDomainGrantView => {
+    const expires = Date.parse(g.expires_at)
     return {
       id: String(g.id ?? ""),
-      granteeKind: g.grantee_kind === "team" ? "team" : "agent",
+      granteeKind: g.grantee_kind,
       granteeName: names.get(`${g.grantee_kind}:${g.grantee_id}`) ?? (g.grantee_kind === "team" ? "A team no longer on the account" : "An agent no longer on the account"),
-      scopeLabels: (Array.isArray(g.scopes) ? g.scopes : []).map((s: string) => DOMAIN_GRANT_SCOPE_LABELS[s as DomainGrantScope] ?? "Other use"),
-      expiresAt: String(g.expires_at ?? ""),
+      scopeLabels: g.scopes.map((s) => DOMAIN_GRANT_SCOPE_LABELS[s] ?? "Other use"),
+      expiresAt: g.expires_at,
       active: !g.revoked_at && Number.isFinite(expires) && expires > now.getTime(),
       revokedAt: g.revoked_at ?? null,
     }
@@ -922,6 +926,8 @@ async function granteeNames(svc: any, brokerageId: string): Promise<{ names: Map
 export async function getEmbedDomainsPanel(): Promise<{ ok: true; panel: EmbedDomainsPanel } | { ok: false; error: string }> {
   const ctx = await resolveActingContext()
   if (!ctx.ok) return { ok: false, error: "Unauthorized" }
+  // Fail closed: a seat with no tenant (platform staff outside an act-as session) has no websites to list.
+  if (!ctx.brokerageId) return { ok: false, error: "Open a brokerage workspace to see its websites." }
   const svc = createServiceClient()
   const now = new Date()
   const [{ data: rows, error: rowsErr }, { data: widgets, error: widgetsErr }] = await Promise.all([

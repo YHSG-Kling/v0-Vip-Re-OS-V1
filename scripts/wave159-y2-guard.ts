@@ -316,6 +316,23 @@ async function sectionBox() {
   check("SAFE ZONE — every word on every page of every piece sits inside the trim inset by 0.125 in",
     rendered.length > 0 && rendered.every((r) => r.geo.some((p) => p.texts.length > 0) && safeProblems(r.geo).length === 0), rendered.map((r) => [r.piece, r.geo.reduce((a, p) => a + p.texts.length, 0), safeProblems(r.geo).slice(0, 2)]))
   {
+    // ── FOLDS (owner, 2026-12-11: "when doing the trifold or any templates, you need to be sure that the fine print doesn't
+    //    interfere with the dimension"). A tri-fold sheet is three surfaces; a word set across a fold breaks on the crease onto two
+    //    faces of the folded piece. Read back from the RENDERED bytes: no word on any tri-fold page crosses either fold, and every
+    //    sheet still carries the licence line whole (on one panel). [control] the same tri-fold content set as FACES (one surface
+    //    the sheet's width) is caught crossing a fold — the finder sees the defect it was written for.
+    const folds = (w: number) => [w / 3, (2 * w) / 3].map((f) => BLEED_PT + f)
+    const foldProblems = (g: PageGeo[], w: number) => g.flatMap((p, i) => folds(w).flatMap((f) => p.texts.filter((t) => t.x < f - 0.5 && t.x + t.w > f + 0.5).map((t) => `page ${i + 1}: "${t.s.slice(0, 50)}" crosses the fold at ${Math.round(f - BLEED_PT)} pt`)))
+    const tri = rendered.filter((r) => r.size === "trifold_letter")
+    const lic = KIT_BRAND_A.licenseLine
+    check("FOLDS — no word on any page of any tri-fold crosses a fold (the imprint is set on one panel, whole), and every tri-fold sheet carries the licence line",
+      tri.length >= 1 && tri.every((r) => foldProblems(r.geo, sizes[r.size].width).length === 0 && r.geo.every((p) => p.texts.some((t) => t.s.includes(lic)))),
+      tri.map((r) => [r.piece, foldProblems(r.geo, sizes[r.size]?.width ?? 0).slice(0, 2), r.geo.map((p) => p.texts.some((t) => t.s.includes(lic)))]))
+    const bt = builds.find((b) => b.ok && b.input.size === "trifold_letter")
+    const asFaces = bt ? await pdfGeometry((await AP.renderPrintPiecePdf({ ...bt.input, layout: "faces" }, { font })).bytes) : []
+    check("[control] the same tri-fold content set as one surface the sheet's width (faces) IS caught crossing a fold", !!bt && foldProblems(asFaces, sizes.trifold_letter.width).length > 0, foldProblems(asFaces, sizes.trifold_letter?.width ?? 0).slice(0, 2))
+  }
+  {
     // [control] the same piece rendered WITHOUT the bleed is caught; a specimen with a band stopping on the trim line and a word
     // 4 pt inside the trim is caught by the sliver and safe-zone finders, and its clean band and word are not.
     const b0 = builds.find((b) => b.ok && b.piece === "just_listed_postcard") ?? builds.find((b) => b.ok)
@@ -779,7 +796,7 @@ async function sectionNewsletter() {
   check("NEGATIVE — no issue chosen: the export is REFUSED and says to choose the issue (the label is never made up from the date)", refusedWith(noIssue, /choose the newsletter issue/i), brief(noIssue))
   const otherIssue = await nd.attempt((d) => { d.bindings.issueId = ISSUE_B })
   check("NEGATIVE — another workspace's issue: the save is REFUSED (the issue is re-read tenant-pinned, never trusted from the client)", refusedWith(otherIssue, /not one of your workspace's issues/i), brief(otherIssue))
-  const firm = nw.db.tables.brokerages.find((x: any) => x.id === BA)
+  const firm = nw.db.tables.brokerages.find((x: any) => x.id === BA) as Record<string, unknown>
   const keep = { ...firm }
   // No street line at all. (A row whose first line is empty but whose second holds a suite passes the shared rule — assemble-email
   // senderIdentityFrom reads address_line2 as a street. That is the rule's owner's to tighten; it is reported, not changed here.)

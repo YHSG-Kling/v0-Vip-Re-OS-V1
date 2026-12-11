@@ -1499,6 +1499,18 @@ function recoverySurvivors(read: (f: string) => string | null, cronPaths: string
     && !!net && /\breapStuckManagerSignals\b/.test(net) && !!route && /\brunReaperNet\s*\(/.test(route) && cronPaths.includes("/api/cron/manager-signals")
     && !!registry && /\bsignal_dead_letter_retry\s*:\s*\{\s*manager\s*:\s*["']cron_manager["']/.test(registry)
   if (verified) out.push({ kind: "manager_signal", text: `bound by rule (addendum §5 "Operational retries, missed sends, dead-letter queue and recovery → cron_manager"): reapStuckManagerSignals @ lib/kernel/signal-reaper.ts:${fnLine} — a stalled handoff is re-handed to its addressee a bounded number of times (shouldAutoReplaySignal) and then escalated to a person; run by REAPER_NET (lib/intelligence/reaper-net.ts) from /api/cron/manager-signals (CRON_REGISTRY); the addressed domain manager stays accountable` })
+  // WAVE 159 (Dec 11 corrections, OI-Y11-2): the KERNEL-EVENT survivor — a failed reaction receipt re-driven through the one
+  // fan-out on the reaper net's health lane. Every link is checked, the same way: the sweep exists and calls processKernelEvent
+  // and reads the loop stop, the fan-out stores the replay envelope and records a pre-claim failure, the reaper-net entry is on
+  // the health lane, the manager-signals cron runs that lane, and the registry names cron_manager.
+  const replay = read("lib/kernel/kernel-reaction-replay.ts"), engine = read("lib/kernel/notification-engine.ts")
+  const replayLine = line(replay, /export\s+async\s+function\s+replayFailedKernelReactions\b/)
+  const kernelVerified = !!replay && replayLine > 0 && /\bprocessKernelEvent\b/.test(replay) && /\bLEDGER_LOOP_STOPPED\b/.test(replay)
+    && !!engine && /\breplay_envelope\b/.test(engine) && /\brecordFailedAction\s*\(/.test(engine) && /\breactsOnNonActingClaim\s*\(/.test(engine)
+    && !!net && /domain:\s*["']kernel_reaction_replay["'][\s\S]{0,200}?lane:\s*["']health["'][\s\S]{0,600}?\breplayFailedKernelReactions\b/.test(net)
+    && !!route && /\brunReaperNet\s*\([^)]*lane:\s*["']health["']/.test(route) && cronPaths.includes("/api/cron/manager-signals")
+    && !!registry && /\bkernel_reaction_replay\s*:\s*\{\s*manager\s*:\s*["']cron_manager["']/.test(registry)
+  if (kernelVerified) out.push({ kind: "kernel_event", text: `bound by rule (addendum §5 "Operational retries, missed sends, dead-letter queue and recovery → cron_manager"): replayFailedKernelReactions @ lib/kernel/kernel-reaction-replay.ts:${replayLine} — a failed reaction receipt is re-driven through processKernelEvent with its own cycle on the health lane every 30 minutes; the action ledger re-claims it a bounded number of times and then stamps loop_stopped, which os-health hands to a person` })
   return out
 }
 let RECOVERY_SURVIVORS: RecoverySurvivor[] = []
@@ -3712,6 +3724,24 @@ async function main(): Promise<void> {
     const sigRows = realRows.filter((r) => r.trigger_kind === "manager_signal" && r.consequential && r.failure_handling.startsWith("unresolved"))
     check(`H5 LIVE: the survivor verifies on the real tree (${RECOVERY_SURVIVORS.map((x) => x.kind).join(", ") || "NONE"}) and binds every one of the ${sigRows.length} consequential manager_signal rows without a recovery of their own`,
       RECOVERY_SURVIVORS.some((x) => x.kind === "manager_signal") && sigRows.length > 0 && sigRows.every((r) => !!r.recovery_bound), `${sigRows.filter((r) => !r.recovery_bound).length} unbound`)
+    // WAVE 159 (Dec 11 corrections, OI-Y11-2): the kernel-event survivor, held to the same every-link rule.
+    const kfiles: Record<string, string> = {
+      "lib/kernel/kernel-reaction-replay.ts": "export async function replayFailedKernelReactions() { await processKernelEvent(p); LEDGER_LOOP_STOPPED }",
+      "lib/kernel/notification-engine.ts": "const detail = { replay_envelope: 1 }; await recordFailedAction(x); reactsOnNonActingClaim(c)",
+      "lib/intelligence/reaper-net.ts": 'domain: "kernel_reaction_replay", manager: "cron_manager", lane: "health", run: async () => replayFailedKernelReactions(b)',
+      "app/api/cron/manager-signals/route.ts": 'await runReaperNet(t.id, supabase, { lane: "health" })',
+      "lib/kernel/manager-registry.ts": 'kernel_reaction_replay: { manager: "cron_manager", proof: "x" }',
+    }
+    const ksv = recoverySurvivors(rd(kfiles), ["/api/cron/manager-signals"])
+    const kbrk = (k: string) => { const m = { ...kfiles }; delete m[k]; return recoverySurvivors(rd(m), ["/api/cron/manager-signals"]) }
+    check("H4b POSITIVE CONTROL: the kernel-event survivor with every link (sweep → processKernelEvent + loop stop, the envelope + pre-claim record + loop-stop rule in the fan-out, the health-lane entry, the cron running that lane, cron_manager in the registry) is returned — NEGATIVE: remove any ONE link, put the entry on another lane, or name another manager, and nothing is bound",
+      ksv.length === 1 && ksv[0].kind === "kernel_event" && Object.keys(kfiles).every((k) => kbrk(k).length === 0) && recoverySurvivors(rd(kfiles), []).length === 0
+      && recoverySurvivors(rd({ ...kfiles, "lib/intelligence/reaper-net.ts": kfiles["lib/intelligence/reaper-net.ts"].replace('"health"', '"proactive"') }), ["/api/cron/manager-signals"]).length === 0
+      && recoverySurvivors(rd({ ...kfiles, "lib/kernel/manager-registry.ts": 'kernel_reaction_replay: { manager: "data_steward" }' }), ["/api/cron/manager-signals"]).length === 0
+      && !!recoveryBinding(rr("kernel_event"), ksv) && recoveryBinding(rr("manager_signal"), ksv) === null)
+    const kerRows = realRows.filter((r) => r.trigger_kind === "kernel_event" && r.consequential && r.failure_handling.startsWith("unresolved"))
+    check(`H5b LIVE: the kernel-event survivor verifies on the real tree and binds every one of the ${kerRows.length} consequential kernel_event rows without a recovery of their own`,
+      RECOVERY_SURVIVORS.some((x) => x.kind === "kernel_event") && kerRows.length > 0 && kerRows.every((r) => !!r.recovery_bound), `${kerRows.filter((r) => !r.recovery_bound).length} unbound`)
     check("H6 POSITIVE: a staff door whose verb is a replay / retry / reap, or whose module says subscriber / onboarding, is owned by the §5 row verbatim — NEGATIVE: any other staff door (a Reddit licence, a platform announcement) keeps its held question",
       staffDoorSection5Owner("app/actions/superadmin/ai-ops.ts", "replaySignalAction")?.owner === "cron_manager" && staffDoorSection5Owner("app/actions/admin/create-subscriber.ts", "retrySubscriberInvite")?.owner === "platform_sentinel"
       && staffDoorSection5Owner("app/actions/scrape-social-media.ts", "recordRedditPlatformLicense") === null && staffDoorSection5Owner("app/actions/superadmin/platform-announcements.ts", "postPlatformAnnouncementAction") === null

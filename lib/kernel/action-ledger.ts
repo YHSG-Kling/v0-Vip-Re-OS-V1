@@ -591,6 +591,31 @@ export async function recordNonAction(
   }
 }
 
+/**
+ * WAVE 159 (Dec 11 corrections, OI-Y11-2) — an action that FAILED BEFORE ITS CLAIM (the reaction threw while reading its halt
+ * or loading its module) leaves a `failed` row under the SAME idempotency key its claim would have taken, so the replay sweep
+ * (lib/kernel/kernel-reaction-replay.ts) can find it and re-claim it like any other failed key. A 23505 means the claim DID
+ * happen and withActionLedger already settled it — nothing to add. Only keyed actions are recorded: without a cycle there is no
+ * idempotency, and a replay without idempotency is a duplicate. Never throws.
+ */
+export async function recordFailedAction(
+  ctx: ActionContext, error: string, opts?: { client?: LedgerClient },
+): Promise<{ recorded: boolean; duplicate?: boolean; error?: string }> {
+  const key = resolveIdempotencyKey(ctx)
+  if (!key) return { recorded: false, error: "no idempotency key (no cycle) — not recorded for replay" }
+  try {
+    const svc = opts?.client ?? createServiceClient()
+    const { error: insErr } = await insertLedgerRow(svc, ctx, "failed", key, { outcome: "threw_before_claim", error: error.slice(0, 2000), settled_at: new Date().toISOString() })
+    if (!insErr) return { recorded: true }
+    if (insErr.code === "23505") return { recorded: false, duplicate: true }
+    if (isSchemaAbsent(insErr)) { warnAbsentOnce("failed-action", insErr); return { recorded: false, error: insErr.message } }
+    console.error("[action-ledger] failed action not recorded:", insErr.code, insErr.message)
+    return { recorded: false, error: insErr.message }
+  } catch (e) {
+    return { recorded: false, error: (e as Error).message }
+  }
+}
+
 // ─── the wrapper the chokepoints use ──────────────────────────────────────────
 
 /**

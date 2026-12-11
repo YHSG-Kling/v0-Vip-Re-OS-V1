@@ -171,6 +171,26 @@ async function sectionTemplates() {
   const bad: string[] = []
   for (const b of [BA, BB, BC]) for (const t of D.DESIGN_TEMPLATES) { const v = D.validateDesignStructure(t.build(), BRANDS[b]); if (!v.ok) bad.push(`${t.id}@${BRANDS[b].displayName}: ${v.errors[0]}`) }
   check(`every template passes the save-time structure rules under all three fixture brands (${3 * D.DESIGN_TEMPLATES.length} checks)`, bad.length === 0, bad.slice(0, 5))
+  {
+    // FOLDS AND FINE PRINT (owner, 2026-12-11: "be sure that the fine print doesn't interfere with the dimension"). On the tri-fold
+    // (creases at 264 and 528 pt) a word, a code or the imprint set across a crease is REFUSED, and so is the fine print set on top
+    // of other words; the same placements on a flat Letter page are not fold errors. The tri-fold templates pass (above), and
+    // every tri-fold template's words and imprint each sit inside one panel.
+    const tri = D.designTemplateById("fp-box-prep-trifold")!.build()
+    const foldErr = (d: any) => (D.validateDesignStructure(d, BRANDS[BA]).errors as string[]).filter((e) => /runs across a fold/.test(e))
+    const withText = (d: any, x: number) => ({ ...d, pages: d.pages.map((p: any, i: number) => i ? p : { ...p, layers: [{ kind: "text", id: "foldprobe", name: "Fold probe", text: "Across the crease", x, y: 40, w: 120, h: 20, fontSize: 12, color: "ink", align: "left" }, ...p.layers] }) })
+    const imprintAt = (d: any, x: number, w: number) => ({ ...d, pages: d.pages.map((p: any, i: number) => i !== 1 ? p : { ...p, layers: p.layers.map((l: any) => l.kind === "imprint" ? { ...l, x, w } : l) }) })
+    const flat = { ...withText(tri, 220), size: "letter" }
+    const panelsOk = D.DESIGN_TEMPLATES.filter((t: any) => t.size === "trifold_letter").every((t: any) => t.build().pages.every((p: any) => p.layers.every((l: any) => !["text", "field", "qr", "imprint"].includes(l.kind) || [264, 528].every((f) => !(l.x < f - 0.5 && l.x + l.w > f + 0.5)))))
+    const underErr = (D.validateDesignStructure({ ...tri, pages: tri.pages.map((p: any, i: number) => i !== 1 ? p : { ...p, layers: [{ kind: "text", id: "underprobe", name: "Words under the fine print", text: "Hidden words", x: 560, y: 540, w: 150, h: 20, fontSize: 10, color: "ink", align: "left" }, ...p.layers] }) }, BRANDS[BA]).errors as string[]).filter((e) => /fine print sits on top of/.test(e))
+    check("FOLDS — the tri-fold size declares its two creases (264, 528 pt) and a flat size none; every tri-fold template's words, codes and imprint sit inside one panel",
+      JSON.stringify(D.designFolds("trifold_letter")) === "[264,528]" && D.designFolds("letter").length === 0 && panelsOk)
+    check("FOLDS — a word set across a crease is REFUSED; the same word inside a panel is not; the same word at the same x on a flat Letter page is not a fold error",
+      foldErr(withText(tri, 220)).length === 1 && foldErr(withText(tri, 30)).length === 0 && foldErr(flat).length === 0, { across: foldErr(withText(tri, 220)), inside: foldErr(withText(tri, 30)), flat: foldErr(flat) })
+    check("FOLDS — the fine print stretched across the inside's three panels (the old 756 pt imprint) is REFUSED; set whole on one panel it is not",
+      foldErr(imprintAt(tri, 18, 756)).some((e) => /imprint/i.test(e)) && foldErr(imprintAt(tri, 546, 228)).length === 0, foldErr(imprintAt(tri, 18, 756)))
+    check("FINE PRINT — the imprint set on top of other words is REFUSED (it would cover them)", underErr.length === 1, underErr)
+  }
   const docs = D.DESIGN_TEMPLATES.map((t: any) => t.build())
   check("no template carries a photo, a URL or a pasted logo — every image slot is empty until the tenant fills it from its own media", docs.every((d: any) => d.pages.every((p: any) => p.layers.every((l: any) => l.kind !== "image" || (l.role === "photo" ? l.src === null && l.assetRef === null : l.src === "brand:logo" && l.assetRef === null)))))
   const pageSigs = new Set(docs.map((d: any) => JSON.stringify(d.pages[0].layers.map((l: any) => [l.kind, Math.round(l.x / 20), Math.round(l.y / 20)]))))

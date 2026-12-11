@@ -462,10 +462,12 @@ const CHECKS: Check[] = [
     },
     breaks: {
       file: F.tcPool,
+      // The upsert names its row object (the re-assignment clear is a guarded spread inside it, so the opposite-missing census can
+      // read the columns it writes); the mutation still renames the junction the one writer upserts.
       find: `    .from("transaction_assignments")
-    .upsert(live.endedAtColumn`,
+    .upsert(row, { onConflict`,
       replace: `    .from("transaction_assignments_disabled")
-    .upsert(live.endedAtColumn`,
+    .upsert(row, { onConflict`,
     },
   },
   {
