@@ -421,6 +421,8 @@ The third full chain, at `67ccb1b2b` (2026-12-12, `GUARD_EXIT=0`), was pushed to
 - **Behaviour change the owner should know.** On a website, every twin face now needs a live face grant naming that site, including twins with a stock voice. The grant-ledger columns (m1406, m1407) are not applied to the live database. Until the owner applies them, a website live-avatar session is refused and the text chat fallback remains. In the app's own portal, a withdrawn face grant now refuses. With no grant rows at all, the portal keeps the rule that applied before the ledger.
 - **Still open.** Each live-agent turn (`app/api/did/custom-llm`) still asks the voice only. A face grant withdrawn during a running session stops the next session, not the current one.
 
+The fourth full chain, at `e9c905101` (2026-12-12, `GUARD_EXIT=1`), stopped at step 856, `test:ui-capability-surface`. `docs/architecture/CAPABILITY-SURFACE-AUDIT.md` cites the lines of three honest configuration sentences in the two session doors, and the face-grant fix moved them. The document is regenerated; no sentence or classification changed. The same fix had already moved lines cited by `ENVIRONMENT-INVENTORY.md` and `OPEN-LOOP-LEDGER.md`, which are regenerated in `e9c905101`.
+
 ### R7. Remaining owner security / consent / provider actions
 
 The order is the owner sheet's. Nothing below is done for the owner. Source: `WAVE159-OWNER-ACTION-SHEET.md` Step 6 "Apply order, safest first" and the register `WAVE159-OWNER-ITEMS.md`.
