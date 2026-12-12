@@ -153,7 +153,7 @@ In-product (presence only, no value ever carried into the result): **Superadmin 
 
 | Name | Requirement | Scope | Tenancy (matrix) | Purpose | Repo reads | Documented |
 |---|---|---|---|---|---|---|
-| `DID_ALLOWED_ORIGINS` | OPTIONAL | server config | platform | Comma list of extra origins allowed to open a D-ID agent session (app/api/did/agents/session/route.ts:261). | 3 @ app/api/did/agents/session/route.ts:272 | .env.example |
+| `DID_ALLOWED_ORIGINS` | OPTIONAL | server config | platform | Comma list of extra origins allowed to open a D-ID agent session (app/api/did/agents/session/route.ts:263). | 3 @ app/api/did/agents/session/route.ts:274 | .env.example |
 | `DID_API_KEY` | DEGRADED | server secret | platform_metered | D-ID avatar video and live-agent API key (17 read sites). ONE spelling: the registry said D_ID_API_KEY until wave 143. | 17 @ app/actions/avatar-voice-catalog.ts:42 | .env.example |
 | `DID_CUSTOM_LLM_KEY` | DEGRADED | server secret | platform | Shared secret D-ID's live agent presents to /api/did/custom-llm (app/api/did/custom-llm/route.ts:97). | 4 @ app/api/did/custom-llm/route.ts:99 | .env.example |
 | `DID_WEBHOOK_SECRET` | OPTIONAL | server secret | platform | D-ID webhook signature secret (door /api/webhooks/did). | 2 @ app/api/webhooks/did/route.ts:50 | .env.example |

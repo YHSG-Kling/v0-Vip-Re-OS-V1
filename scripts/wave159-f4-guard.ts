@@ -76,16 +76,18 @@ const REPLACE: Record<string, string> = {
   "lib/voice/voice-resolver.ts": "export async function resolveSelfVoice(){ return { voiceId: 'self-voice', source: 'agent_clone' } }",
   "lib/errors/collect-error.ts": "export async function collectError(){ return null }; export function collectErrorSync(){ return null }",
   "lib/vendor-governance/usage-logger.ts": "export async function logVendorUsage(){ return { ok: true } }",
-  // §R3: the session seat (requireAuth), the provider (counted), the paid door, the training job and the consent recorder.
+  // §R3: the session seat (requireAuth), the provider (counted), the paid door and the training job (the consent recorder is in OVERRIDE).
   "lib/kernel/api-auth.ts": `export async function requireAuth(){ const a = ${S}.auth; return a ? { ok: true, user: { id: a.userId, email: 'x@example.test' }, ...a } : { ok: false, response: new Response('no', { status: 401 }) } }`,
   "lib/agentic-os/connector-gateway.ts": `export async function callConnector(req){ ${S}.provider++; return { ok: true, status: 200, data: { voice_id: 'voice-SIMULATED-' + ${S}.provider }, headers: {}, drift: null, error: null } }`,
   "lib/vendor-governance/paid-egress.ts": `export async function runPaidEgress(opts, call){ const r = await call(); return { ran: true, result: r } }`,
   "lib/voice/voice-clone-training.ts": `export async function updateTrainingJobStatus(){ ${S}.training++; return { ok: true } }`,
-  "lib/did/voice-consent.ts": `export async function recordVoiceConsent(svc, a){ ${S}.consents.push(a); return { ok: true } }; export async function readVoiceConsent(){ return { state: 'missing' } }`,
 }
 // §R2C-02: the live brain's non-paid helpers, kept real except the named exports. The model is COUNTED and records what it was
 // shown (system prompt and messages), so a refusal is "model 0" and a leak is a name in what the model saw.
 const OVERRIDE: Record<string, string> = {
+  // §R3 counts the consent recorder and reads no prior consent; the rest of the module stays REAL, because the website door now
+  // asks the face's grant through it (readTwinGrantTerms — PR #52 review, 2026-12-12; the face grants are embedWorld's).
+  "lib/did/voice-consent.ts": `export async function recordVoiceConsent(svc, a){ ${S}.consents.push(a); return { ok: true } }; export async function readVoiceConsent(){ return { state: 'missing' } }`,
   "lib/ai/models.ts": `export function selectModelForTask(){ return { model: 'fixture-model' } }
     export async function streamTextRouted(o){ ${S}.model++; ${S}.prompts.push(JSON.stringify({ system: o?.system ?? null, messages: o?.messages ?? null })); return { textStream: (async function*(){ yield 'SIMULATED reply' })() } }`,
   "lib/ai-isa/brand-voice-prompt.ts": "export async function loadBrandVoicePrompt(){ return { systemBlock: '' } }",
@@ -202,6 +204,19 @@ const TWIN = "dddddddd-0000-4000-8000-000000000001", TWIN_B = "dddddddd-0000-400
 const SITE_A = "https://agent-a.example", SITE_B = "https://agent-b.example", EVIL = "https://evil.example"
 const RUN = Date.now()
 const STOCK_VOICE = "21m00Tcm4TlvDq8ikWAM" // an ElevenLabs catalogue voice (lib/video/assistant-options.ts): nobody's clone
+// THE FACE'S GRANT (PR #52 review, 2026-12-12): the website door asks the twin's face as well as its voice (DG-02, lib/did/
+// speech-route.ts resolveLikenessOwnership), so each stock-voiced twin's owner has granted their face on the sites this world
+// serves it on — the face-only row the one writer stores (lib/did/voice-consent.ts). The refusal cases are test:wave159-y7a's.
+const FACE_GRANT_V = /version: "(twin-grant-[^"]+)"/.exec(stripComments(readFileSync(join(ROOT, "lib/did/contract.ts"), "utf8")))?.[1] ?? "twin-grant-absent-at-this-root"
+const faceGrant = (o: { id: string; tenant: string; agent: string; user: string; face: string; domains: string[] }): Row => ({
+  id: o.id, brokerage_id: o.tenant, agent_id: o.agent, elevenlabs_voice_id: null, consent_version: "voice-consent-face-only",
+  wording_status: "pending_owner_counsel_approval", consented_by_user_id: o.user, consented_at: new Date(Date.now() - 86_400_000).toISOString(),
+  source: "confirmation", revoked_at: null, revoked_by_user_id: null, voice_owner_user_id: o.user, allowed_uses: ["live_avatar_agent"], expires_at: null,
+  twin_grant: { grantVersion: FACE_GRANT_V, channels: ["website_embed", "in_app", "client_portal"], domains: o.domains, recipientClasses: ["public"], scriptClasses: ["model_generated"],
+    identity: { method: "authenticated_session", userId: o.user }, recordingMethod: "grantor_in_app_click", recordedByUserId: o.user,
+    device: { ip: "203.0.113.9", userAgent: "SIMULATED-UA/1.0 (wave159-f4 guard)", noticeVersion: FACE_GRANT_V }, evidenceNote: null },
+  evidence_sha256: "f".repeat(64), likeness_ids: [o.face],
+})
 function embedWorld(extra: Record<string, Row[]> = {}): MemClient {
   const widget = (id: string, public_id: string, b: string, agent_id: string, twin: string, allowed: string[]): Row =>
     ({ id, public_id, brokerage_id: b, agent_id, default_twin_id: twin, allowed_domains: allowed, is_active: true })
@@ -232,6 +247,10 @@ function embedWorld(extra: Record<string, Row[]> = {}): MemClient {
     ],
     agent_avatar_assets: [twin(TWIN, AGENT, T1), twin(TWIN_B, AGENT_B, T2)],
     embed_sessions: [], live_agent_sessions: [],
+    agent_voice_consents: [
+      faceGrant({ id: "fg-a", tenant: T1, agent: AGENT, user: AGENT_USER, face: `presenter-${TWIN}`, domains: [new URL(SITE_A).hostname, new URL(APP_URL).hostname] }),
+      faceGrant({ id: "fg-b", tenant: T2, agent: AGENT_B, user: AGENT_B_USER, face: `presenter-${TWIN_B}`, domains: [new URL(SITE_B).hostname] }),
+    ],
     ...extra,
   })
 }

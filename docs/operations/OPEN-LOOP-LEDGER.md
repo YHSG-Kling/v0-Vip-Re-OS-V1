@@ -68,7 +68,7 @@ Owner rulings 18 + 23 (2026-11-01). Source: 60 files: lane14[2-7]*-notes.md + WA
 | `APIFY_API_TOKEN` | 1 | `lib/env/aliases.ts:66` |
 | `BATCHDATA_API_KEY` | 1 | `app/actions/lead-intelligence.ts:3010` |
 | `CE_PROVIDER_WEBHOOK_SECRET` | 1 | `app/api/webhooks/ce-provider/route.ts:13` |
-| `DID_ALLOWED_ORIGINS` | 1 | `app/api/did/agents/session/route.ts:272` |
+| `DID_ALLOWED_ORIGINS` | 1 | `app/api/did/agents/session/route.ts:274` |
 | `DID_CUSTOM_LLM_KEY` | 1 | `app/api/did/custom-llm/route.ts:99` |
 | `LOB_POSTCARD_BACK_TEMPLATE_ID` | 1 | not read by lib/ app/ (named only) |
 | `LOB_POSTCARD_FRONT_TEMPLATE_ID` | 1 | not read by lib/ app/ (named only) |
