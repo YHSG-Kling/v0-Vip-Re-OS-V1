@@ -108,12 +108,18 @@ async function main(): Promise<void> {
   {
     const adj = raw("docs/architecture/WAVE156-OWNER-HELD-ADJUDICATION.md")
     const rowRe = /^\|\s*`([^`]+)`\s*\|\s*\*\*([^*]+)\*\*/gm
-    const human = [...adj.matchAll(rowRe)].filter((m) => m[2] === "human/platform authority").map((m) => m[1])
+    // A row that LEFT the owner-held set (its owner question answered — wave 159 round Y, addendum §5) leaves the adjudication TABLE
+    // (scripts/wave156-m-guard.ts §F holds the table equal to the census's owner-held set), but the staff act it names still runs under
+    // its D22 approval path. The "Left the owner-held set" bullets carry the recommendation the row had, so the derived set is both.
+    const leftRe = /^-\s*`([^`]+)`[^\n]*\*\*human\/platform authority\*\*/gm
+    const human = [...[...adj.matchAll(rowRe)].filter((m) => m[2] === "human/platform authority").map((m) => m[1]), ...[...adj.matchAll(leftRe)].map((m) => m[1])]
     const keys = T ? Object.keys(T.D22_APPROVAL_PATHS) : []
     const missing = human.filter((h) => !keys.includes(h)), extra = keys.filter((k) => !human.includes(k))
     console.log(`  · adjudication rows recommended human/platform authority: ${human.length}; D22 table rows: ${keys.length}`)
     check(`A1 the table is EXACTLY the derived set (${human.length} rows; missing ${missing.length}, extra ${extra.length})`, human.length > 0 && missing.length === 0 && extra.length === 0, { missing, extra })
     check("  POSITIVE CONTROL · the row finder reads a planted row and ignores the header", [...`| row | rec |\n|---|---|\n| \`x:y\` | **human/platform authority** | a.ts:1 |`.matchAll(rowRe)].map((m) => m[1]).join() === "x:y")
+    check("  POSITIVE CONTROL · the left-the-set finder reads a planted bullet that keeps the recommendation and ignores one that does not",
+      [...`- \`x:left\` — now \`working\` — it was recommended **human/platform authority** and still runs under D22\n- \`x:gone\` — row gone — retired`.matchAll(leftRe)].map((m) => m[1]).join() === "x:left")
     const tiers: string[] = T ? (T.APPROVAL_TIERS as string[]) : []
     const bad = keys.filter((k) => !tiers.includes(T.D22_APPROVAL_PATHS[k].tier))
     const byTier = Object.fromEntries(tiers.map((t) => [t, keys.filter((k) => T.D22_APPROVAL_PATHS[k].tier === t).length]))

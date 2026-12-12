@@ -79,8 +79,11 @@ async function main() {
     check("only the owner differs between the working fixture and the unassigned one (the control is the same draft)", good.state === "working" && noOwner.missing.length === 1 && noOwner.missing[0] === "owner", [good.missing, noOwner.missing])
     const noTrigger = draft({ trigger: null })
     check("a workflow nothing triggers is `missing`, never working", noTrigger.state === "missing" && noTrigger.missing.includes("trigger"), [noTrigger.state, noTrigger.missing])
-    check("§5 staff-door rule never invents an owner: an unmapped platform door stays unassigned (null), a mapped one names its §5 row",
-      L.staffDoorSection5Owner("app/actions/scrape-social-media.ts", "recordRedditPlatformLicense") === null
+    check("§5 staff-door rule never invents an owner: an unmapped platform door stays unassigned (null), a mapped one names its §5 row, and a data-licence door names the owner's own ruling (OI-Y11-1, 2026-12-11)",
+      L.staffDoorSection5Owner("app/actions/superadmin/platform-announcements.ts", "postPlatformAnnouncementAction") === null
+      && L.staffDoorSection5Owner("app/actions/scrape-social-media.ts", "listRedditPlatformLicenses") === null
+      && L.staffDoorSection5Owner("app/actions/scrape-social-media.ts", "recordRedditPlatformLicense")?.owner === "data_steward"
+      && /OI-Y11-1/.test(L.staffDoorSection5Owner("app/actions/scrape-social-media.ts", "recordRedditPlatformLicense")?.why ?? "")
       && L.staffDoorSection5Owner("app/actions/superadmin/ai-ops.ts", "replaySignalAction")?.owner === "cron_manager"
       && L.staffDoorSection5Owner("app/actions/admin/create-subscriber.ts", "retrySubscriberInvite")?.owner === "platform_sentinel")
 
