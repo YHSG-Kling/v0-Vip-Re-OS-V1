@@ -534,8 +534,12 @@ interface OpenCommissionException {
 }
 
 /** READ-ONLY: the tenant's open CLOSED — PAYOUT REVIEW exceptions, from their open resolution tasks, each re-judged now (a task
- *  whose deal no longer judges as an exception is left for the reaper to resolve and is not listed). Never an amount. */
-export async function listOpenCommissionExceptions(svc: Svc, brokerageId: string, now: Date = new Date()): Promise<{ ok: true; exceptions: OpenCommissionException[] } | { ok: false; error: string }> {
+ *  whose deal no longer judges as an exception is left for the reaper to resolve and is not listed). Never an amount.
+ *  `admit` is the caller's BOOKS REACH, asked of each deal's agent (agents.id) BEFORE anything else about that deal is read — its
+ *  findings and its approved documents are the books of whoever keeps that agent's books (an office broker their offices, the
+ *  tenant owner every office: lib/kernel/financial.ts resolveBooksListScope). It is required: a caller that has not resolved a
+ *  reach has no queue to show (fail closed, CLAUDE.md §4). */
+export async function listOpenCommissionExceptions(svc: Svc, brokerageId: string, admit: (deal: { agentId: string | null }) => boolean, now: Date = new Date()): Promise<{ ok: true; exceptions: OpenCommissionException[] } | { ok: false; error: string }> {
   const { data: taskRows, error: taskErr } = await svc.from("transaction_tasks").select("id, transaction_id, due_date, created_at")
     .eq("brokerage_id", brokerageId).eq("category", COMMISSION_EXCEPTION_TASK_CATEGORY).in("status", ["pending", "in_progress"])
     .order("created_at", { ascending: true }).limit(100)
@@ -545,8 +549,12 @@ export async function listOpenCommissionExceptions(svc: Svc, brokerageId: string
     if (t.transaction_id && !byDeal.has(t.transaction_id)) byDeal.set(t.transaction_id, { id: t.id, due_date: t.due_date })
   }
   const exceptions: OpenCommissionException[] = []
-  for (const [transactionId, task] of [...byDeal.entries()].slice(0, 50)) {
+  for (const [transactionId, task] of byDeal.entries()) {
+    if (exceptions.length >= 50) break
     const { deal, verdict } = await readDealCommission(svc, brokerageId, transactionId, now)
+    // Outside the seat's reach: not listed, and its documents are never read. A deal that cannot be read (no row) names no agent,
+    // so only a tenant-wide seat's reach admits it.
+    if (!admit({ agentId: deal?.agent_id ?? null })) continue
     if (verdict.verdict !== "exception") continue
     const kinds = verdict.findings.map((x) => x.kind)
     const attestable = kinds.some((k) => k === "commission_missing" || k === "commission_zero_unexplained") && kinds.every((k) => ATTESTATION_OFFERED_FOR.has(k))

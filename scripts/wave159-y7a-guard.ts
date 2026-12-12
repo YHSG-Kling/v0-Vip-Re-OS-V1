@@ -167,6 +167,22 @@ const provedOwnership = (o: Row = {}): Row => ({
 const grant = (id: string, kind: "agent" | "team", who: string, scopes: string[], o: Row = {}): Row => ({
   id, grantee_kind: kind, grantee_id: who, scopes, granted_by_user_id: U_ADMIN, granted_at: at(-1), expires_at: at(30), revoked_at: null, revoked_by_user_id: null, ...o,
 })
+// THE FACE'S GRANT (PR #52 review, 2026-12-12). The website door now asks the twin's FACE as well as its voice: a stock voice
+// needs no clone consent, but the face is a person's likeness on a public website, and DG-02 shows it only under its owner's
+// live grant naming that site (lib/did/speech-route.ts resolveLikenessOwnership). This is the face-only row the one writer
+// stores (lib/did/voice-consent.ts — no voice, the face in likeness_ids, the owner's own in-app grant).
+const FACE_GRANT_V = /version: "(twin-grant-[^"]+)"/.exec(stripComments(src("lib/did/contract.ts")))?.[1] ?? "twin-grant-absent-at-this-root"
+const FACE_CHANNELS = ["in_app", "client_portal", "email", "text_message", "phone_inbound", "phone_outbound", "website_embed", "social_post", "print_qr_page"]
+const faceGrant = (o: { id: string; tenant: string; agent: string; user: string; face: string; domains: string[]; revokedAt?: string | null }): Row => ({
+  id: o.id, brokerage_id: o.tenant, agent_id: o.agent, elevenlabs_voice_id: null, consent_version: "voice-consent-face-only",
+  wording_status: "pending_owner_counsel_approval", consented_by_user_id: o.user, consented_at: new Date(Date.now() - 86_400_000).toISOString(),
+  source: "confirmation", revoked_at: o.revokedAt ?? null, revoked_by_user_id: o.revokedAt ? o.user : null, voice_owner_user_id: o.user,
+  allowed_uses: ["live_avatar_agent"], expires_at: null,
+  twin_grant: { grantVersion: FACE_GRANT_V, channels: FACE_CHANNELS, domains: o.domains, recipientClasses: ["public"], scriptClasses: ["model_generated"],
+    identity: { method: "authenticated_session", userId: o.user }, recordingMethod: "grantor_in_app_click", recordedByUserId: o.user,
+    device: { ip: "203.0.113.9", userAgent: "SIMULATED-UA/1.0 (wave159-y7a guard)", noticeVersion: FACE_GRANT_V }, evidenceNote: null },
+  evidence_sha256: "f".repeat(64), likeness_ids: [o.face],
+})
 function world(opts: { tenant?: Row; ownership?: Row | null; grants?: Row[]; extraDomains?: Row[]; extra?: Record<string, Row[]> } = {}): MemClient {
   const widget = (id: string, pub: string, b: string, agent: string | null, team: string | null, twin: string, allowed: string[]): Row =>
     ({ id, public_id: pub, label: `Embed ${id}`, brokerage_id: b, agent_id: agent, team_id: team, default_twin_id: twin, allowed_domains: allowed, is_active: true, created_at: at(-10) })
@@ -199,6 +215,11 @@ function world(opts: { tenant?: Row; ownership?: Row | null; grants?: Row[]; ext
       ...(opts.extraDomains ?? []),
     ],
     embed_sessions: [], live_agent_sessions: [], audit_log: [], tenant_phone_numbers: [], phone_number_events: [],
+    // Each twin's owner granted its face on the websites this world serves it on (the tenant's sites and its platform-host site).
+    agent_voice_consents: [
+      faceGrant({ id: "fg-a", tenant: T1, agent: AGENT, user: AGENT_USER, face: `presenter-${TWIN}`, domains: [HOST_A, new URL(APEX_A).hostname, new URL(LEGACY).hostname, new URL(APP_URL).hostname] }),
+      faceGrant({ id: "fg-b", tenant: T2, agent: AGENT_B, user: AGENT_B_USER, face: `presenter-${TWIN_B}`, domains: [HOST_A] }),
+    ],
     ...(opts.extra ?? {}),
   }, { uuidIds: true, stampCreatedAt: true })
 }
@@ -241,6 +262,22 @@ async function main() {
     reset(world())
     const own = await mint("pub-none", ticket("pub-none", T1, `${APP_URL}/site/harbor`))
     check("N16 POSITIVE the sandbox / the tenant's own site on a platform host runs live without a domain proof", own.r?.status === 200 && G.__Y7A.did === 2, { status: own.r?.status, body: own.body })
+
+    // THE FACE (PR #52 review, 2026-12-12): the twin above speaks in a STOCK voice, so no clone consent is asked — its face is.
+    const faceWorld = (rows: Row[]) => world({ extra: { agent_voice_consents: rows } })
+    reset(faceWorld([faceGrant({ id: "fg-a", tenant: T1, agent: AGENT, user: AGENT_USER, face: `presenter-${TWIN}`, domains: [HOST_A], revokedAt: at(-0.05) })]))
+    const fw = await mint("pub-agent", ticket("pub-agent", T1, `${SITE_A}/listings/1`))
+    check("N16 NEGATIVE (RED AT BASE) a STOCK-voiced twin whose owner WITHDREW the grant for their face does not go live on the website: 409 likeness_not_allowed, zero D-ID calls, no session row",
+      fw.r?.status === 409 && fw.body?.code === "likeness_not_allowed" && G.__Y7A.did === 0 && (G.__Y7A.mem.tables.embed_sessions ?? []).length === 0 && typeof fw.body?.fallback === "object",
+      { status: fw.r?.status, body: fw.body, did: G.__Y7A.did })
+    reset(faceWorld([]))
+    const fn = await mint("pub-agent", ticket("pub-agent", T1, `${SITE_A}/listings/1`))
+    check("N16 NEGATIVE (RED AT BASE) a STOCK-voiced twin whose face has NO grant naming the website does not go live there (DG-02): 409 likeness_not_allowed, zero D-ID calls",
+      fn.r?.status === 409 && fn.body?.code === "likeness_not_allowed" && G.__Y7A.did === 0, { status: fn.r?.status, body: fn.body, did: G.__Y7A.did })
+    reset(faceWorld([faceGrant({ id: "fg-a", tenant: T1, agent: AGENT, user: AGENT_USER, face: `presenter-${TWIN}`, domains: ["another-site.example"] })]))
+    const fo = await mint("pub-agent", ticket("pub-agent", T1, `${SITE_A}/listings/1`))
+    check("N16 NEGATIVE (RED AT BASE) a face grant naming ANOTHER website does not reach this one: 409 likeness_not_allowed, zero D-ID calls (POSITIVE CONTROL: the first N16 POSITIVE above is the same twin with a live grant naming this site)",
+      fo.r?.status === 409 && fo.body?.code === "likeness_not_allowed" && G.__Y7A.did === 0, { status: fo.r?.status, body: fo.body, did: G.__Y7A.did })
 
     reset(world())
     const n1 = await mint("pub-agent", ticket("pub-agent", T1, `${SITE_A}/`), { origin: null })

@@ -170,6 +170,19 @@ const provedOwnership = (o: Row = {}): Row => ({
 const grant = (id: string, kind: "agent" | "team", who: string, scopes: string[], o: Row = {}): Row => ({
   id, grantee_kind: kind, grantee_id: who, scopes, granted_by_user_id: U_ADMIN, granted_at: at(-1), expires_at: at(30), revoked_at: null, revoked_by_user_id: null, ...o,
 })
+// THE FACE'S GRANT (PR #52 review, 2026-12-12): the website door asks the twin's face as well as its voice (DG-02, lib/did/
+// speech-route.ts resolveLikenessOwnership), so each stock-voiced twin's owner has granted their face on the sites this world
+// serves it on — the face-only row the one writer stores (lib/did/voice-consent.ts). The refusal cases are test:wave159-y7a's.
+const FACE_GRANT_V = /version: "(twin-grant-[^"]+)"/.exec(stripComments(src("lib/did/contract.ts")))?.[1] ?? "twin-grant-absent-at-this-root"
+const faceGrant = (o: { id: string; tenant: string; agent: string; user: string; face: string; domains: string[] }): Row => ({
+  id: o.id, brokerage_id: o.tenant, agent_id: o.agent, elevenlabs_voice_id: null, consent_version: "voice-consent-face-only",
+  wording_status: "pending_owner_counsel_approval", consented_by_user_id: o.user, consented_at: new Date(Date.now() - 86_400_000).toISOString(),
+  source: "confirmation", revoked_at: null, revoked_by_user_id: null, voice_owner_user_id: o.user, allowed_uses: ["live_avatar_agent"], expires_at: null,
+  twin_grant: { grantVersion: FACE_GRANT_V, channels: ["website_embed", "in_app", "client_portal"], domains: o.domains, recipientClasses: ["public"], scriptClasses: ["model_generated"],
+    identity: { method: "authenticated_session", userId: o.user }, recordingMethod: "grantor_in_app_click", recordedByUserId: o.user,
+    device: { ip: "203.0.113.9", userAgent: "SIMULATED-UA/1.0 (wave159-yra guard)", noticeVersion: FACE_GRANT_V }, evidenceNote: null },
+  evidence_sha256: "f".repeat(64), likeness_ids: [o.face],
+})
 function world(opts: { tenant?: Row; ownership?: Row | null; grants?: Row[]; extraDomains?: Row[]; extra?: Record<string, Row[]> } = {}): MemClient {
   const widget = (id: string, pub: string, b: string, agent: string | null, team: string | null, twin: string, allowed: string[]): Row =>
     ({ id, public_id: pub, label: `Embed ${id}`, brokerage_id: b, agent_id: agent, team_id: team, default_twin_id: twin, allowed_domains: allowed, is_active: true, created_at: at(-10) })
@@ -202,6 +215,10 @@ function world(opts: { tenant?: Row; ownership?: Row | null; grants?: Row[]; ext
       ...(opts.extraDomains ?? []),
     ],
     embed_sessions: [], live_agent_sessions: [], audit_log: [], tenant_phone_numbers: [], phone_number_events: [],
+    agent_voice_consents: [
+      faceGrant({ id: "fg-a", tenant: T1, agent: AGENT, user: AGENT_USER, face: `presenter-${TWIN}`, domains: [HOST_A, new URL(APEX_A).hostname, new URL(LEGACY).hostname, new URL(APP_URL).hostname, HOST_S] }),
+      faceGrant({ id: "fg-b", tenant: T2, agent: AGENT_B, user: AGENT_B_USER, face: `presenter-${TWIN_B}`, domains: [HOST_A, HOST_S] }),
+    ],
     ...(opts.extra ?? {}),
   }, { uuidIds: true, stampCreatedAt: true })
 }

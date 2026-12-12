@@ -560,8 +560,33 @@ export async function decideLiveAgentSpeech(
     agentId: string | null; tenantId: string; voiceId?: string | null
     /** Wave 159 (Y8, DG-02): where this live agent is speaking (a website widget names its domain). Omitted = in-app / portal. */
     context?: TwinUseContext
+    /**
+     * The FACE the session will show (the twin's D-ID avatar id), when the caller is about to open one. PR #52 review
+     * (2026-12-12): the session doors asked only the voice, so a twin speaking in a STOCK voice still put a face whose grant was
+     * withdrawn on a public website in a paid session. Named here, the face is judged by its own survivor
+     * (resolveLikenessOwnership: this tenant's, ready, the speaker's own, and its grant's reach for `live_avatar_agent` in this
+     * context) after the voice, whichever voice it is. Omitted (the per-turn check, which shows no new face) = voice only.
+     */
+    likenessId?: string | null
   },
 ): Promise<LiveAgentSpeechDecision> {
+  const voice = await decideLiveAgentVoice(svc, a)
+  if (!voice.ok) return voice
+  const { speakerUserId, ...decision } = voice
+  if (!(a.likenessId ?? "").trim()) return decision
+  const face = await resolveLikenessOwnership(svc, {
+    actorId: String(a.likenessId), tenantId: a.tenantId, speakerUserId: speakerUserId ?? null,
+    use: "live_avatar_agent", context: { scriptClass: "model_generated", phase: "call", ...(a.context ?? {}) },
+  })
+  if (!face.ok) return { ok: false, code: "likeness_not_allowed", tenantMessage: face.tenantMessage }
+  return decision
+}
+
+/** The voice half of decideLiveAgentSpeech (module-private): which voice, and may it speak. `speakerUserId` is the agent's users.id, for the face. */
+async function decideLiveAgentVoice(
+  svc: SupabaseClient<any, any, any>,
+  a: { agentId: string | null; tenantId: string; voiceId?: string | null; context?: TwinUseContext },
+): Promise<LiveAgentSpeechDecision & { speakerUserId?: string | null }> {
   if (!a.agentId) {
     // No agent behind it (the platform's own agent): a clone cannot be judged, so only a stock voice is presented — as an AI.
     return { ok: true, voiceId: a.voiceId ?? null, speaksThroughOurKey: liveAgentSpeaksThroughOurKey(a.voiceId), presentation: stockPresentation() }
@@ -588,7 +613,7 @@ export async function decideLiveAgentSpeech(
     if (a.context?.channel === "website_embed" && !normalizeGrantDomain(a.context.domain)) {
       return { ok: false, code: "twin_grant_not_covering", tenantMessage: "A website widget names the website it is shown on; this one didn't, so the live agent did not start." }
     }
-    return { ok: true, voiceId: voiceId ?? null, speaksThroughOurKey, presentation: stockPresentation() }
+    return { ok: true, voiceId: voiceId ?? null, speaksThroughOurKey, presentation: stockPresentation(), speakerUserId: agentRow?.user_id ?? null }
   }
   const speakerUserId = agentRow?.user_id ?? null
   const owned = await resolveVoiceOwnership(svc, { voiceId, speakerUserId, tenantId: a.tenantId })
@@ -599,7 +624,7 @@ export async function decideLiveAgentSpeech(
   })
   if (!d.ok) return { ok: false, code: d.code, tenantMessage: d.tenantMessage }
   return {
-    ok: true, voiceId: voiceId ?? null, speaksThroughOurKey,
+    ok: true, voiceId: voiceId ?? null, speaksThroughOurKey, speakerUserId,
     presentation: { discloseAutomation: true, mayPresentAsAgent: true, persona: "agents_digital_twin", voiceLabel: "the agent's own voice (an AI digital twin, used with their permission)", disclosure: TWIN_DISCLOSURE },
   }
 }

@@ -296,9 +296,12 @@ export async function POST(request: NextRequest) {
     let grantDomain: string | null = originVerdict.proof === "own_site" ? null : originVerdict.proof.host
     if (!grantDomain && judgedOrigin) { try { grantDomain = new URL(judgedOrigin).hostname } catch { grantDomain = null } }
     const { decideLiveAgentSpeech } = await import("@/lib/did/speech-route")
+    // The FACE is asked too (PR #52 review, 2026-12-12): a stock voice needs no clone consent, but the twin's face is still a
+    // person's likeness on a public website — a withdrawn or ended face grant refuses here, before any paid call.
     const speech = await decideLiveAgentSpeech(supabase, {
       agentId: twin.agent_id ?? null, tenantId: widget.brokerage_id, voiceId: twin.voice_id ?? null,
       context: { channel: "website_embed", domain: grantDomain, recipientClass: "public" },
+      likenessId: twin.did_avatar_id,
     })
     if (!speech.ok) return NextResponse.json({ error: speech.tenantMessage, code: speech.code, fallback }, { status: 409 })
   }

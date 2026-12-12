@@ -347,6 +347,23 @@ async function main() {
     check("T10 POSITIVE — loadCommissionDisputesAction: the owner's queue holds both offices' disputes", sameSet(ids(dqo?.disputes), [CM1D, CM2D]), dqo)
     check("T10 NEGATIVE (RED AT BASE) — loadCommissionDisputesAction: the office-1 broker's queue holds office 1's dispute only; an agent is refused",
       sameSet(ids(dq1?.disputes), [CM1D]) && dqa?.success === false, { dq1: ids(dq1?.disputes), dqa })
+    // The payout review queue (PR #52 review, 2026-12-12): it listed every open commission exception in the tenant to an
+    // office-scoped broker. Two closed deals with no commission recorded — one per office — each with its open exception task.
+    {
+      const t = (G.__A1.mem as MemClient).tables
+      const DX1 = id("e", 91), DX2 = id("e", 92)
+      const closedDeal = (did: string, agent_id: string, where: string): Row => ({ id: did, brokerage_id: BA, agent_id, buyer_agent_id: null, seller_agent_id: null, coordinator_id: null, status: "closed", stage: "CLOSED", close_date: "2026-02-01", deleted_at: null, commission_percentage: null, commission_final_source: null, listing_id: null, buyer_contact_id: null, property_address: where })
+      t.transactions.push(closedDeal(DX1, AGA1, "1 Harbor Lane"), closedDeal(DX2, AGA2, "2 Summit Road"))
+      for (const tb of ["commission_calculations", "closing_disclosure_agreement", "referrals", "commission_adjustments", "transaction_documents"]) t[tb] ??= []
+      t.transaction_tasks = [DX1, DX2].map((tx, i) => ({ id: id("e", 95 + i), brokerage_id: BA, transaction_id: tx, category: "commission_exception", status: "pending", due_date: "2026-02-08", created_at: `2026-02-0${2 + i}T00:00:00.000Z` }))
+      const xq = async (ctx: Ctx) => { asSession(ctx); return typeof A.getCommissionExceptionAction === "function" ? await quiet(() => A.getCommissionExceptionAction()) : { success: false } }
+      const xo = await xq(OWN), x1 = await xq(BRK1), xa = await xq(AG1)
+      const deals = (r: any) => ((r?.exceptions ?? []) as Row[]).map((e) => e.transactionId)
+      check("T10b POSITIVE — getCommissionExceptionAction (the payout review queue): the owner's queue holds both offices' open exceptions",
+        xo?.success === true && sameSet(deals(xo), [DX1, DX2]), { xo: xo?.success === false ? xo.error : deals(xo) })
+      check("T10b NEGATIVE (RED AT BASE) — the payout review queue: the office-1 broker's queue holds office 1's exception only, never office 2's deal or address; an agent is refused",
+        x1?.success === true && sameSet(deals(x1), [DX1]) && !/Summit Road/.test(blob(x1)) && xa?.success === false, { x1: x1?.success === false ? x1.error : deals(x1), xa })
+    }
     // authorizeAgentScope — the three agent-money read actions share it.
     asSession(BRK1); const s12 = await quiet(() => A.loadAgentFinancialSummaryAction({ agentId: AGA2 })); const s11 = await quiet(() => A.loadAgentFinancialSummaryAction({ agentId: AGA1 }))
     asSession(OWN); const so2 = await quiet(() => A.loadAgentFinancialSummaryAction({ agentId: AGA2 }))

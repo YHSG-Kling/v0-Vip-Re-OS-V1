@@ -186,7 +186,9 @@ export async function POST(request: NextRequest) {
   {
     const { decideLiveAgentSpeech } = await import("@/lib/did/speech-route")
     const { createServiceClient } = await import("@/lib/supabase/service")
-    const speech = await decideLiveAgentSpeech(createServiceClient(), { agentId: agentRow.id, tenantId: contact.brokerage_id!, voiceId: voiceId ?? null })
+    // The face the session will show is asked too (PR #52 review, 2026-12-12): a withdrawn or ended face grant refuses here,
+    // whichever voice the twin speaks in — in-app, a face with no grant rows keeps the pre-ledger rule (resolveLikenessOwnership).
+    const speech = await decideLiveAgentSpeech(createServiceClient(), { agentId: agentRow.id, tenantId: contact.brokerage_id!, voiceId: voiceId ?? null, likenessId: presenterId })
     if (!speech.ok) return NextResponse.json({ error: speech.tenantMessage, refused: speech.code }, { status: 409 })
   }
 

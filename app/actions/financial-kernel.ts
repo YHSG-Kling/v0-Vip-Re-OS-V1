@@ -615,10 +615,12 @@ export async function attestZeroFeeCloseAction(input: { transactionId: string; e
  * REVIEW with every finding in plain English and each payable's state. Read-only (it records nothing). Reach: the deal's own
  * agent, or a seat whose books reach covers the deal's agent (the finance admin; the compliance officer reads). No amount is
  * returned — the agent sees their own figures on the earnings ledger, never here.
- * With NO deal named it is the payout review QUEUE (the payouts page's panel): the tenant's open exceptions, each with its
- * findings, deadline, task and — where the only problem is a zero commission — the deal's approved documents for the
- * attestation form. The queue is brokerage-wide money, so it is the finance tier's alone (isBrokerageFinanceAdmin, from the
- * session), checked before the service client is built.
+ * With NO deal named it is the payout review QUEUE (the payouts page's panel): the open exceptions, each with its findings,
+ * deadline, task and — where the only problem is a zero commission — the deal's approved documents for the attestation form.
+ * Who keeps the books is the finance tier (isBrokerageFinanceAdmin, from the session), checked before the service client is
+ * built. WHOSE books is the seat's reach (PR #52 review, 2026-12-12: an office broker read every office's exceptions and their
+ * waiver documents): the queue lists only deals whose agent the seat's books reach covers — an office broker their offices, the
+ * tenant owner every office — the same rule loadCommissionDisputesAction applies (resolveBooksListScope, lane 159A1).
  */
 export async function getCommissionExceptionAction(transactionId?: string) {
   try {
@@ -629,7 +631,12 @@ export async function getCommissionExceptionAction(transactionId?: string) {
       }
       const { createServiceClient } = await import("@/lib/supabase/service")
       const { listOpenCommissionExceptions } = await import("@/lib/finance/commission-leak-reaper")
-      const q = await listOpenCommissionExceptions(createServiceClient(), ctx.brokerageId)
+      const { agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+      const svc = createServiceClient()
+      const reach = await resolveBooksListScope(svc, ctx)
+      if (!reach.ok) return { success: false as const, error: reach.error }
+      const scope = reach.scope
+      const q = await listOpenCommissionExceptions(svc, ctx.brokerageId, (deal) => agentWorkInListScope(scope, { brokerageId: ctx.brokerageId, agentId: deal.agentId }))
       if (!q.ok) return { success: false as const, error: q.error }
       return { success: true as const, exceptions: q.exceptions }
     }
