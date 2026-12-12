@@ -66,9 +66,11 @@ const SOCIAL = "app/actions/social-media-automation.ts"
 const SOCIAL_UI = "app/dashboard/social/social-dashboard-client.tsx"
 const LEAD = "app/actions/lead-intelligence.ts"
 const TRACK_BEHAVIOR = "lib/lead-intelligence/track-behavior.ts"
+// Wave 157 (157H): trackExternalActivity left the "use server" file for the governed library entry.
+const EXTERNAL_ACTIVITY = "lib/intent/external-activity.ts"
 const CRM_UI = "app/crm/page.tsx"
 
-const ALL_FILES = [SOCIAL, SOCIAL_UI, LEAD, CRM_UI, TRACK_BEHAVIOR]
+const ALL_FILES = [SOCIAL, SOCIAL_UI, LEAD, CRM_UI, TRACK_BEHAVIOR, EXTERNAL_ACTIVITY]
 
 // ─── SOURCE ACCESS (cached, clearable for the negative-test re-runs) ─────────
 
@@ -676,26 +678,26 @@ function darkCapabilityLayer() {
 
   const ext = fnBody(LEAD, "scrapeExternalBehavior")
   const extInserts = writePayloads(ext, "external_behavior", "insert")
-  // This lane calls Apify (scrapeZillow / scrapeRealtorDotCom / scrapeRedfin)
-  // and hard-coded detected_via_zenrows: true on every row.
-  check("D5", "the Apify lane no longer labels its rows as ZenRows-collected",
-    extInserts.length === 1 && /detected_via_zenrows:\s*false/.test(extInserts[0]))
+  // Wave 157 (157H, CLAUDE.md §1 case 3): the listing lane's subjectless external_behavior row was retired — its address / city /
+  // attributes live in the property_intelligence insert beside it and its source + payload in the RawData observation; it had no
+  // reader. (Earlier rule: it must not label Apify rows as ZenRows-collected — the row no longer exists to mislabel.)
+  check("D5", "the listing lane writes NO external_behavior row; its survivors (property_intelligence + RawData) stay",
+    extInserts.length === 0 && writePayloads(ext, "property_intelligence", "insert").length === 1 && /ingestRawSourceBatch\(/.test(ext))
   check("D6", "...and it really is the Apify lane",
     /apify\.scrapeZillow\(/.test(ext) && !/zenrows\./.test(ext))
 
-  const trackExt = fnBody(LEAD, "trackExternalActivity")
-  const trackInserts = writePayloads(trackExt, "external_behavior", "insert")
-  check("D7", "trackExternalActivity states its collection vendor instead of asserting one",
-    trackInserts.length === 1 &&
-    /detected_via_zenrows:\s*data\.detectedViaZenrows\s*===\s*true/.test(trackInserts[0]))
-  // The parameter existed and was dropped on the floor; the column had no writer.
-  check("D8", "...and the searchCriteria argument reaches the column that had no writer",
-    trackInserts.length === 1 && /search_criteria_json:\s*data\.searchCriteria/.test(trackInserts[0]))
-  check("D9", "...its visitor lookup is tenant-scoped on a service client",
-    /from\(\s*["']behavioral_signals["']\s*\)[\s\S]{0,300}?\.eq\(\s*["']visitor_id["']\s*,\s*data\.visitorId\s*\)[\s\S]{0,200}?\.eq\(\s*["']brokerage_id["']\s*,\s*auth\.brokerageId\s*\)/.test(trackExt))
-  check("D10", "...and both of its writes report their errors",
-    /if\s*\(behaviorError\)\s*\{[^}]{0,240}?return\s*\{\s*success:\s*false/.test(trackExt) &&
-    /if\s*\(bumpError\)\s*\{[^}]{0,240}?return\s*\{\s*success:\s*false/.test(trackExt))
+  // Wave 157 (157H): the external-activity write lives in the survivor entry (lib/intent/external-activity.ts) — the connected
+  // IDX saved listing, on its own contact-keyed table. The visitor attach + the +10 intent bump are retired (D19).
+  const extWrite = fnBody(EXTERNAL_ACTIVITY, "writeContactActivityRow")
+  const trackInserts = writePayloads(extWrite, "lead_idx_property_interactions", "insert")
+  check("D7", "trackExternalActivity's row states the provider that OBSERVED it, with its evidence digest",
+    trackInserts.length === 1 && /provider:\s*ev\.provider/.test(trackInserts[0]) && /evidence_digest:\s*ev\.evidence_digest/.test(trackInserts[0]))
+  check("D8", "...and it is stamped at the EVENT's own time, never the fetch time",
+    trackInserts.length === 1 && /occurred_at:\s*ev\.observed_at/.test(trackInserts[0]))
+  check("D9", "...its contact lookup is tenant-scoped on a service client (the verified tenant, never a body value)",
+    /from\(\s*["']contacts["']\s*\)[\s\S]{0,200}?\.eq\(\s*["']id["']\s*,\s*verification\.contactId\s*\)[\s\S]{0,120}?\.eq\(\s*["']brokerage_id["']\s*,\s*verification\.brokerageId\s*\)/.test(fnBody(EXTERNAL_ACTIVITY, "trackExternalActivity")))
+  check("D10", "...and its write reports its error",
+    /if\s*\(error\)\s*return\s*\{\s*ok:\s*false,\s*error:\s*`lead_idx_property_interactions insert refused/.test(extWrite))
 
 
   section("[layer 6c · the visitor pixel cannot write an untenanted row]")
@@ -734,12 +736,15 @@ function darkCapabilityLayer() {
     /zenrows\.|googleSearch\(/.test("const r = await zenrows.googleSearch(q)") && /potential_leads_count:/.test("potential_leads_count: n,"))
 
   const enrich = fnBody(LEAD, "enrichPropertyIntelligence")
-  check("D19", "property enrichment refuses when BatchData is unconfigured",
-    /if\s*\(!process\.env\.BATCHDATA_API_KEY\)\s*\{[^}]{0,400}?dark:\s*true/.test(enrich))
-  check("D20", "...it actually calls BatchData now, instead of claiming to in a comment",
-    /new BatchDataClient\(\)/.test(enrich) && /batchData\.searchByAddress\(/.test(enrich))
-  check("D21", "...no match writes NOTHING rather than a row of nulls",
-    /if\s*\(!match\)\s*\{[^}]{0,300}?return\s*\{\s*success:\s*false/.test(enrich))
+  // Wave 157 (lane 157K round 3, D04): the address lookup is property facts — RentCast's record through the one chooser
+  // (lib/avm/provider-chain.ts requestPropertyFacts), no longer the dormant BatchData. The RULES these three held are unchanged:
+  // an unavailable source refuses by name (never presented as live), the door really calls the provider, no match writes nothing.
+  check("D19", "property enrichment refuses (with the chooser's plain sentence) when the source cannot be asked — never presented as live",
+    /if\s*\(looked\.notAvailable\)\s*\{[^}]{0,300}?return\s*\{\s*success:\s*false,\s*error:\s*looked\.notAvailable/.test(enrich))
+  check("D20", "...it actually calls the property-facts capability (RentCast's record), instead of claiming to in a comment",
+    /requestPropertyFacts\(\{/.test(enrich) && /await requestPropertyFacts\(/.test(enrich))
+  check("D21", "...no match writes NOTHING rather than a row of nulls (no record = notAvailable, returned before the row)",
+    enrich.indexOf("looked.notAvailable") > -1 && enrich.indexOf("looked.notAvailable") < enrich.indexOf("const row: Record<string, unknown>"))
 
   const enrichRow = /const\s+row:\s*Record<string,\s*unknown>\s*=\s*\{/.exec(enrich)
   const rowLiteral = enrichRow
@@ -747,7 +752,7 @@ function darkCapabilityLayer() {
         matchBrace(enrich, enrichRow.index + enrichRow[0].length - 1) + 1)
     : ""
   check("D22", "...the provenance label is the vendor it came from, not 'manual_entry'",
-    /data_sources:\s*\[\s*["']batchdata["']\s*\]/.test(rowLiteral) &&
+    /data_sources:\s*\[\s*["']rentcast["']\s*\]/.test(rowLiteral) && // wave 157 (157K): the vendor it now comes from
     !/manual_entry/.test(rowLiteral))
   check("D23", "...and it never persists the owner's identity",
     rowLiteral !== "" && !/owner_name/.test(rowLiteral) && !/owner_occupied/.test(rowLiteral))
@@ -816,7 +821,7 @@ function stayDarkLayer() {
     ["N3", "trackBehavior", "no consent artifact recorded at collection — unrelated to the wave-65 ruling, unchanged"],
     ["N4", "analyzeGoogleSearchIntent", "wired into the autonomous cron phase; google_search_intelligence still has no dashboard reader"],
     ["N5", "enrichPropertyIntelligence", "wired into the autonomous territory-intelligence cron phase, never a dashboard control"],
-    ["N6", "trackExternalActivity", "uncalled since wave 156 (156F removed the territory phase's city-match caller — a view nobody observed); gated, never a dashboard control"],
+    ["N6", "trackExternalActivity", "a library entry since wave 157 (157H) — reached by the connected-IDX sync, never a dashboard control"],
   ] as const) {
     check(id, `${fn} is still unreachable from a DASHBOARD control (${why})`,
       !new RegExp(`\\b${fn}\\b`).test(leadImports) && !callsFn(surfaces, fn))
@@ -830,7 +835,9 @@ function stayDarkLayer() {
     ["trackBehavior", code(TRACK_BEHAVIOR)] as const,
     ...["scrapeSocialSignalsWithZenRows", "enrichPropertyIntelligence",
         "analyzeGoogleSearchIntent", "createUnifiedLeadProfile", "scrapeExternalBehavior",
-        "trackExternalActivity"].map((n) => [n, leadSrc] as const),
+        ].map((n) => [n, leadSrc] as const),
+    // trackExternalActivity still exists — in lib/intent/external-activity.ts since wave 157 (no longer a server action).
+    ["trackExternalActivity", code(EXTERNAL_ACTIVITY)] as const,
     ...["getSocialQueue", "getSocialEngagement", "getPublishLog", "trackPostPerformance"]
         .map((n) => [n, socialSrc] as const),
   ]
@@ -1000,9 +1007,10 @@ const MUTATIONS: Mutation[] = [
     find: `  const territoryResult = await resolveTargetTerritory(brokerageId, location)\n  if (!territoryResult.ok) {\n    return { success: false, error: territoryResult.error, signals: [], count: 0, territoryRefused: true as const }\n  }\n  const territory = territoryResult.territory`,
     replace: `  const territory = { id: "x", city: location.city, state: location.state, zip_codes: null as string[] | null, monthly_budget_usd: null, spend_this_month: null }` },
 
-  { id: "D8", file: LEAD, note: "drop the caller's search criteria on the floor again",
-    find: `      search_criteria_json: data.searchCriteria ?? null,`,
-    replace: `` },
+  // WAVE 157 (157H): the write lives in lib/intent/external-activity.ts — same mutation, where the code is.
+  { id: "D8", file: EXTERNAL_ACTIVITY, note: "stamp the activity with the fetch time again",
+    find: `    occurred_at: ev.observed_at,`,
+    replace: `    occurred_at: ev.fetched_at,` },
 
   // WAVE 156 (156F round 2): trackBehavior lives in lib/lead-intelligence/track-behavior.ts — same mutation, where the code is.
   { id: "D14", file: TRACK_BEHAVIOR, note: "let a visitor id collide across tenants",
@@ -1013,12 +1021,12 @@ const MUTATIONS: Mutation[] = [
     find: `    scopeRefused: true as const,`,
     replace: `    scopeRefused: false as const,` },
 
-  { id: "D19", file: LEAD, note: "present an unconfigured BatchData as live",
-    find: `  if (!process.env.BATCHDATA_API_KEY) {`,
-    replace: `  if (false) {` },
+  { id: "D19", file: LEAD, note: "present an unavailable property source as live",
+    find: `    if (looked.notAvailable) {`,
+    replace: `    if (false) {` },
 
-  { id: "D22", file: LEAD, note: "mislabel a BatchData pull as manual entry",
-    find: `      data_sources: ["batchdata"],`,
+  { id: "D22", file: LEAD, note: "mislabel a RentCast pull as manual entry",
+    find: `      data_sources: ["rentcast"],`,
     replace: `      data_sources: ["manual_entry"],` },
 
   { id: "N4", file: CRM_UI, note: "surface the dark Google sampler on a screen",
@@ -1043,17 +1051,17 @@ const MUTATIONS: Mutation[] = [
     find: `  const brokerageId = auth.brokerageId\n\n  // TERRITORY-CENTRIC GATE (wave 65 ruling) — refuse BEFORE spending when the\n  // location is outside every active territory this brokerage owns.\n  const territoryResult = await resolveTargetTerritory(brokerageId, location)`,
     replace: `  const brokerageId = auth.brokerageId\n  const _proveOrder = "callConnector"\n\n  // TERRITORY-CENTRIC GATE (wave 65 ruling) — refuse BEFORE spending when the\n  // location is outside every active territory this brokerage owns.\n  const territoryResult = await resolveTargetTerritory(brokerageId, location)` },
 
-  { id: "D5", file: LEAD, note: "re-label the Apify lane's rows as ZenRows-collected",
-    find: `        detected_via_zenrows: false,\n        scraped_at: new Date().toISOString(),\n      })\n\n      // Store enriched property intelligence`,
-    replace: `        detected_via_zenrows: true,\n        scraped_at: new Date().toISOString(),\n      })\n\n      // Store enriched property intelligence` },
+  { id: "D5", file: LEAD, note: "bring back the listing lane's subjectless external_behavior row",
+    find: `      // Store enriched property intelligence`,
+    replace: `      await supabase.from("external_behavior").insert({ brokerage_id: auth.brokerageId, source: "zillow" })\n      // Store enriched property intelligence` },
 
   { id: "D11", file: TRACK_BEHAVIOR, note: "let the visitor pixel write an untenanted PII row again",
     find: `  if (!isValidUUID(sessionData.brokerage_id)) {`,
     replace: `  if (false && !isValidUUID(sessionData.brokerage_id)) {` },
 
   { id: "D23", file: LEAD, note: "persist the homeowner's identity from a public-records pull",
-    find: `      data_sources: ["batchdata"],`,
-    replace: `      owner_name: match.owner?.name ?? null,\n      data_sources: ["batchdata"],` },
+    find: `      data_sources: ["rentcast"],`,
+    replace: `      owner_name: (f.ownerNames as string[] | undefined)?.[0] ?? null,\n      data_sources: ["rentcast"],` },
 
   { id: "N1", file: CRM_UI, note: "surface the stub scraper on a screen",
     find: `import { getUnifiedLeadProfiles, getSocialIntelligence, createUnifiedLeadProfile } from "@/app/actions/lead-intelligence"`,
@@ -1135,12 +1143,14 @@ const OWNERSHIP: Record<string, string[]> = {
   [LEAD]: [
     "L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10", "L11",
     "L12", "L13", "L14", "L15", "L16", "L17", "L18", "L19", "L20",
-    "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10",
+    "D1", "D2", "D3", "D4", "D5", "D6",
     "D16", "D17", "D18", "D19", "D20", "D21",
     "D22", "D24", "N7", "T4", "T5", "T6",
   ],
   // Wave 156 (156F round 2): trackBehavior's rules read the module the code moved to.
   [TRACK_BEHAVIOR]: ["D11", "D13", "D14", "D15", "N7"],
+  // Wave 157 (157H): trackExternalActivity's rules read the module the code moved to.
+  [EXTERNAL_ACTIVITY]: ["D7", "D8", "D9", "D10", "N7"],
   [CRM_UI]: ["L21", "L22", "L23", "L24", "L26", "L28", "L29", "L30"],
 }
 
@@ -1156,7 +1166,7 @@ const VACUOUS_ON_BLANK: Record<string, string> = {
   "L25": "L26 (intent_strength / estimated_timeline must be rendered)",
   "L27": "L28 (the text[] column must be rendered)",
   "D12": "D13 (the signal insert must stamp the resolved tenant)",
-  "D23": "D22 + D24 (the row literal must exist and be labelled batchdata)",
+  "D23": "D22 + D24 (the row literal must exist and be labelled rentcast)",
   "N1": "N7 (the capability must still exist to be un-surfaced)",
   "N2": "N7", "N3": "N7", "N4": "N7", "N5": "N7", "N6": "N7",
   "N8": "N7 (a blank module exports nothing, so the lint passes trivially)",

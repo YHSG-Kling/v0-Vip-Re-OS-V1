@@ -180,6 +180,8 @@ export async function sendFirstLookText(input: {
     userId: auth.userId,
     contactId: contact.id,
     systemSource: "property_alert",
+    channelPurpose: "campaign", // W159 (159I): campaign purpose property_alert (owner W158-11) — consent purpose listing_alerts, no counsel
+    campaignPurpose: "property_alert",
     metadata: { source: "first_look_text", listingId: input.listingId ?? null },
   })
 

@@ -37,6 +37,9 @@ export interface SubmitRecruitInquiryInput {
   /** Stamped from ?ref=<agentId> in the URL when the lead followed an
    *  agent's personal referral link. agentId is the agents.id value. */
   referringAgentId?: string | null
+  /** WAVE 158 (158J): the ONE consent component's submission (door `web_form`, no marketing box offered). Untrusted: parsed
+   *  strictly and re-worded on the server; a missing or malformed one records NO consent and the inquiry is refused. */
+  consent?: unknown
 }
 
 export interface SubmitRecruitInquiryResult {
@@ -55,6 +58,14 @@ export async function submitRecruitInquiry(
   }
   if (!input.email?.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email)) {
     return { success: false, error: "A valid email is required so the broker can reach you" }
+  }
+  // WAVE 158 (158J) — THE APPLICANT'S FOLLOW-UP CONSENT. The form renders the ONE consent component (door `web_form`); what it
+  // posts is parsed strictly here, and the required box must be ticked. The words recorded are re-rendered on the server from the
+  // door and the TENANT'S OWN name (resolved below from the slug), never taken from the body.
+  const { parseConsentSubmission } = await import("@/lib/kernel/compliance/consent-component")
+  const consentSub = parseConsentSubmission(input.consent)
+  if (!consentSub || consentSub.door !== "web_form" || !consentSub.service_delivery) {
+    return { success: false, error: "Please tick the box so the broker may follow up with you." }
   }
 
   const svc = createServiceClient()
@@ -157,6 +168,34 @@ export async function submitRecruitInquiry(
 
   if (error || !recruit) {
     return { success: false, error: error?.message ?? "Failed to record your interest" }
+  }
+
+  // ── WAVE 158 (158J): record the follow-up consent through the ONE consent writer ──────────────────────────────────────
+  // A recruit is not a contact, so the rows are written PARTY-LESS (contact_id and lead_id null — the visitor-email capture's
+  // shape, lib/lead-intelligence/visitor-email-capture.ts), pinned to this tenant, with the recruit id in the evidence. Each row
+  // stores the exact sentence the applicant saw and its version (`c15:<version>:web_form`). A phone consent that could not be
+  // recorded takes the phone OFF the recruit row (no recorded basis to text or call it) — said loudly, never silently kept.
+  {
+    const { consentComponentWording, consentGrantsFor } = await import("@/lib/kernel/compliance/consent-component")
+    const { persistContactConsent, canonicalConsentPurposes } = await import("@/lib/kernel/compliance/require-contact-consent")
+    const wording = consentComponentWording({ door: "web_form", brandName: brokerage.name, version: consentSub.version })
+    const phone = input.phone?.trim() || null
+    const grants = consentGrantsFor(consentSub, wording, { email: true, phone: !!phone }).filter((g) => g.given)
+    let phoneRecorded = false
+    for (const g of grants) {
+      const w = await persistContactConsent({
+        client: svc, brokerageId: brokerage.id, agentId: recruiterAgentId, contactId: null, leadId: null,
+        consentText: g.text, consentSource: "recruiting_page", consented: true, channel: g.family,
+        scope: { textVersion: g.textVersion, purposes: canonicalConsentPurposes(g.purposes), channels: [...g.channels], sourceUrl: `/recruiting/${input.brokerageSlug}`,
+          evidence: { form: "recruiting", recruit_id: recruit.id, slot: g.slot, rendered_brand: consentSub.rendered_brand } },
+      })
+      if (!w.consentEventId) console.error(`[submitRecruitInquiry] ${g.family} follow-up consent NOT recorded for recruit ${recruit.id}: ${w.error ?? "no row"}`)
+      else if (g.family === "phone") phoneRecorded = true
+    }
+    if (phone && !phoneRecorded) {
+      const { data: cleared, error: clearErr } = await svc.from("recruits").update({ phone: null }).eq("id", recruit.id).eq("brokerage_id", brokerage.id).select("id")
+      if (clearErr || (cleared ?? []).length !== 1) console.error(`[submitRecruitInquiry] phone kept WITHOUT a recorded consent on recruit ${recruit.id} — clearing it was refused: ${clearErr?.message ?? "matched no row"}`)
+    }
   }
 
   // ── Notify the broker (best-effort) ───────────────────────────────────────

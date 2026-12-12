@@ -47,6 +47,8 @@ import {
   deleteTransactionCoordinator,
   assignTransactionToCoordinator,
   unassignTransactionFromCoordinator,
+  saveTcAssignmentPool,
+  applyTcAssignmentPool,
 } from "./tc-actions"
 
 interface Coordinator {
@@ -84,12 +86,27 @@ interface Assignment {
   assigned_at: string
 }
 
+/** The page's pool read (page.tsx readPoolSettings): labels arrive from the server, so this file restates no vocabulary. */
+interface PoolSettings {
+  canEdit: boolean
+  note: string
+  /** The scope value meaning "every office without its own pool". */
+  tenantScope: string
+  scopes: Array<{ value: string; label: string }>
+  agents: Array<{ id: string; name: string; officeId: string | null }>
+  methods: Array<{ value: string; label: string }>
+  sides: Array<{ value: string; label: string }>
+  current: Record<string, { method: string; fallbackCoordinatorId: string | null; members: Array<{ coordinatorId: string; weight: number; agentIds: string[]; dealTypes: string[]; unavailable: Array<{ from: string; to: string }> }> }>
+  invalid: Array<{ scope: string; error: string }>
+}
+
 interface TCSettingsClientProps {
   coordinators: Coordinator[]
   users: User[]
   transactions: Transaction[]
   assignments: Assignment[]
   brokerageId: string
+  pools: PoolSettings
 }
 
 export function TCSettingsClient({
@@ -98,6 +115,7 @@ export function TCSettingsClient({
   transactions,
   assignments: initialAssignments,
   brokerageId,
+  pools,
 }: TCSettingsClientProps) {
   const [coordinators, setCoordinators] = useState(initialCoordinators)
   const [assignments, setAssignments] = useState(initialAssignments)
@@ -346,6 +364,8 @@ export function TCSettingsClient({
         </Dialog>
       </div>
 
+      <CoordinatorPoolsCard pools={pools} coordinators={coordinators} />
+
       {/* Coordinators List */}
       <div className="grid gap-4">
         {coordinators.length === 0 ? (
@@ -554,5 +574,206 @@ export function TCSettingsClient({
         )}
       </div>
     </div>
+  )
+}
+
+// ─── COORDINATOR POOLS (wave 159 round Y, lane Y5, G159-N12) ─────────────────────────────────────────────────────────────────
+// The editor for the tenant's TC pool policy (lib/transactions/tc-pool.ts). It sends what a person chose; the save door
+// (tc-actions.ts saveTcAssignmentPool) validates every field again, gated, and refuses with plain words. "Half an office" is the
+// agent list a person ticks here for each coordinator — nothing reads a name to split an office.
+
+type DraftMember = { coordinatorId: string; weight: number; agentIds: string[]; dealTypes: string[]; leaveText: string }
+
+function draftOf(pool: PoolSettings["current"][string] | undefined) {
+  return {
+    method: pool?.method ?? "weighted_round_robin",
+    fallback: pool?.fallbackCoordinatorId ?? "",
+    members: (pool?.members ?? []).map((m) => ({
+      coordinatorId: m.coordinatorId,
+      weight: m.weight,
+      agentIds: [...m.agentIds],
+      dealTypes: [...m.dealTypes],
+      leaveText: m.unavailable.map((l) => `${l.from} to ${l.to}`).join("\n"),
+    })) as DraftMember[],
+  }
+}
+
+/** "2026-12-24 to 2026-12-31" per line. A line that is not two dates is sent as written, so the door names it. */
+function leavesOf(text: string) {
+  return text.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
+    const m = l.match(/^(\S+)\s+to\s+(\S+)$/i)
+    return m ? { from: m[1], to: m[2] } : { from: l, to: l }
+  })
+}
+
+function CoordinatorPoolsCard({ pools, coordinators }: { pools: PoolSettings; coordinators: Coordinator[] }) {
+  const [scope, setScope] = useState(pools.scopes[0]?.value ?? "")
+  const [draft, setDraft] = useState(() => draftOf(pools.current[pools.scopes[0]?.value ?? ""]))
+  const [reason, setReason] = useState("")
+  const [lastRun, setLastRun] = useState<string[]>([])
+  const [isPending, startTransition] = useTransition()
+  const nameOf = (id: string) => coordinators.find((c) => c.id === id)?.display_name || "Unnamed coordinator"
+  const agentsHere = pools.agents.filter((a) => scope === pools.tenantScope || a.officeId === scope)
+  const brokenHere = pools.invalid.find((i) => i.scope === scope)
+  const scopeLabel = (value: string) => pools.scopes.find((s) => s.value === value)?.label ?? "An office you do not manage"
+
+  const pickScope = (value: string) => { setScope(value); setDraft(draftOf(pools.current[value])); setReason("") }
+  const setMember = (i: number, patch: Partial<DraftMember>) =>
+    setDraft((d) => ({ ...d, members: d.members.map((m, j) => (j === i ? { ...m, ...patch } : m)) }))
+  const toggle = (list: string[], value: string) => (list.includes(value) ? list.filter((v) => v !== value) : [...list, value])
+
+  const save = (remove: boolean) => {
+    startTransition(async () => {
+      const pool = remove ? null : {
+        method: draft.method,
+        fallbackCoordinatorId: draft.fallback || null,
+        members: draft.members.map((m) => ({ coordinatorId: m.coordinatorId, weight: m.weight, agentIds: m.agentIds, dealTypes: m.dealTypes, unavailable: leavesOf(m.leaveText) })),
+      }
+      const result = await saveTcAssignmentPool({ scope, pool, reason })
+      if (result.success) { toast.success(remove ? "Pool turned off" : "Pool saved"); setReason("") }
+      else toast.error(result.error || "The pool was not saved")
+    })
+  }
+  const runNow = () => {
+    startTransition(async () => {
+      const result = await applyTcAssignmentPool()
+      if (!result.success) { toast.error(result.error || "The pools did not run"); return }
+      const lines = [...(result.assigned ?? []), ...(result.held ?? []), ...(result.failed ?? [])]
+      setLastRun(lines.length ? lines : ["Every live deal in your offices already has a coordinator."])
+      toast.success(`${result.assigned?.length ?? 0} assigned, ${result.held?.length ?? 0} waiting for a person`)
+    })
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2"><ClipboardList className="h-5 w-5" />Coordinator pools</CardTitle>
+        <CardDescription>
+          Decide who coordinates new deals in each office. A coordinator who is inactive, on leave or at their deal limit is skipped,
+          then the fallback coordinator; if nobody can take a deal it waits and your office broker is told.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {pools.note && <p className="text-sm text-muted-foreground">{pools.note}</p>}
+        {pools.invalid.length > 0 && (
+          <div className="text-sm text-amber-700 space-y-1">
+            {pools.invalid.map((i) => (
+              <p key={i.scope} className="flex items-center gap-1"><AlertTriangle className="h-4 w-4" />{scopeLabel(i.scope)}: this pool could not be read ({i.error}). Its deals wait for a person until it is saved again.</p>
+            ))}
+          </div>
+        )}
+        {!pools.canEdit ? (
+          <p className="text-sm text-muted-foreground">
+            {Object.keys(pools.current).length === 0 ? "No pool is set up." : `Pools are set up for: ${Object.keys(pools.current).map(scopeLabel).join(", ")}.`}
+          </p>
+        ) : (
+          <>
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="space-y-2">
+                <Label>Office</Label>
+                <Select value={scope} onValueChange={pickScope}>
+                  <SelectTrigger><SelectValue placeholder="Choose an office" /></SelectTrigger>
+                  <SelectContent>
+                    {pools.scopes.map((s) => <SelectItem key={s.value} value={s.value}>{s.label}{pools.current[s.value] ? " (pool on)" : ""}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label>How deals are shared</Label>
+                <Select value={draft.method} onValueChange={(v) => setDraft((d) => ({ ...d, method: v }))}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {pools.methods.map((m) => <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            {brokenHere && <p className="text-sm text-amber-700">The saved pool for this office could not be read; saving replaces it.</p>}
+
+            <div className="space-y-3">
+              {draft.members.map((m, i) => (
+                <div key={m.coordinatorId} className="rounded-md border p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium">{nameOf(m.coordinatorId)}</span>
+                    <Button variant="ghost" size="sm" onClick={() => setDraft((d) => ({ ...d, members: d.members.filter((_, j) => j !== i), fallback: d.fallback === m.coordinatorId ? "" : d.fallback }))}>
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                  {draft.method === "weighted_round_robin" && (
+                    <div className="flex items-center gap-2">
+                      <Label className="text-xs">Share of turns (1–100)</Label>
+                      <Input className="w-24" type="number" min={1} max={100} value={m.weight} onChange={(e) => setMember(i, { weight: parseInt(e.target.value) || 1 })} />
+                    </div>
+                  )}
+                  {draft.method === "transaction_type" && (
+                    <div className="flex flex-wrap gap-3 text-sm">
+                      {pools.sides.map((s) => (
+                        <label key={s.value} className="flex items-center gap-1">
+                          <input type="checkbox" checked={m.dealTypes.includes(s.value)} onChange={() => setMember(i, { dealTypes: toggle(m.dealTypes, s.value) })} />
+                          Takes {s.label} deals
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                  {draft.method === "agent_roster" && (
+                    <div className="space-y-1 text-sm">
+                      <p className="text-xs text-muted-foreground">The agents whose deals this coordinator works:</p>
+                      <div className="grid gap-1 md:grid-cols-2">
+                        {agentsHere.map((a) => {
+                          const elsewhere = draft.members.find((o, j) => j !== i && o.agentIds.includes(a.id))
+                          return (
+                            <label key={a.id} className={`flex items-center gap-1 ${elsewhere ? "opacity-50" : ""}`}>
+                              <input type="checkbox" disabled={!!elsewhere} checked={m.agentIds.includes(a.id)} onChange={() => setMember(i, { agentIds: toggle(m.agentIds, a.id) })} />
+                              {a.name}{elsewhere ? ` (on ${nameOf(elsewhere.coordinatorId)}'s list)` : ""}
+                            </label>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  <div className="space-y-1">
+                    <Label className="text-xs">Leave (one period per line, e.g. 2026-12-24 to 2026-12-31)</Label>
+                    <textarea className="w-full rounded-md border p-2 text-sm" rows={2} value={m.leaveText} onChange={(e) => setMember(i, { leaveText: e.target.value })} />
+                  </div>
+                </div>
+              ))}
+              <Select value="" onValueChange={(id) => setDraft((d) => ({ ...d, members: [...d.members, { coordinatorId: id, weight: 1, agentIds: [], dealTypes: [], leaveText: "" }] }))}>
+                <SelectTrigger><SelectValue placeholder="Add a coordinator to this pool" /></SelectTrigger>
+                <SelectContent>
+                  {coordinators.filter((c) => !draft.members.some((m) => m.coordinatorId === c.id)).map((c) => (
+                    <SelectItem key={c.id} value={c.id}>{c.display_name || "Unnamed coordinator"}{c.is_active ? "" : " (inactive)"}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="space-y-2">
+                <Label>Fallback coordinator</Label>
+                <Select value={draft.fallback || "__none__"} onValueChange={(v) => setDraft((d) => ({ ...d, fallback: v === "__none__" ? "" : v }))}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__">None — the deal waits for a person</SelectItem>
+                    {coordinators.map((c) => <SelectItem key={c.id} value={c.id}>{c.display_name || "Unnamed coordinator"}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label>Why this change? (kept on the record)</Label>
+                <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Optional" />
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={() => save(false)} disabled={isPending || !scope || draft.members.length === 0}>Save pool</Button>
+              {pools.current[scope] && <Button variant="outline" onClick={() => save(true)} disabled={isPending}>Turn this pool off</Button>}
+              <Button variant="secondary" onClick={runNow} disabled={isPending}>Assign waiting deals now</Button>
+            </div>
+            {lastRun.length > 0 && (
+              <ul className="text-sm text-muted-foreground list-disc pl-5 space-y-1">{lastRun.map((l, i) => <li key={i}>{l}</li>)}</ul>
+            )}
+          </>
+        )}
+      </CardContent>
+    </Card>
   )
 }

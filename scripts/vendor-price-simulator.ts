@@ -43,7 +43,7 @@ function sourceLayer() {
   console.log("\n[wiring — gated brief, cron, owned]")
   const lib = src("lib/kernel/vendor-price-intelligence.ts")
   check("benchmarks real vendor_bookings costs by category", /from\("vendor_bookings"\)\.select\("vendor_id, cost"\)/.test(lib) && /flagOverpricedVendors\(priced\)/.test(lib))
-  check("proposes ONE gated weekly deal_coordinator brief (deduped)", /VENDOR PRICING — \$\{isoWeekKey\(now\)\}[\s\S]*?agentKind: "deal_coordinator"/.test(lib))
+  check("proposes ONE gated weekly deal_coordinator brief (deduped)", /VENDOR PRICING — \$\{isoWeekOf\(now\)\}[\s\S]*?agentKind: "deal_coordinator"/.test(lib))
   const cron = src("app/api/cron/vendor-orchestration/route.ts")
   check("the daily vendor-orchestration cron runs the price intelligence", /runVendorPriceIntelligenceAll/.test(cron))
   const reg = src("lib/kernel/manager-registry.ts")

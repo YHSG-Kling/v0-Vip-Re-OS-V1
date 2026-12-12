@@ -206,7 +206,8 @@ interface Driver {
 }
 const DRIVERS: Driver[] = [
   { module: "app/actions/seller-cma.ts", label: "resolvePriceTrendAlert", action: "listing.price_trend_alert.resolve", risk: "LOW_RISK_WRITE", subject: X,
-    seed: { price_trend_alerts: [{ id: X, brokerage_id: B, is_resolved: false }] }, call: (m) => m.resolvePriceTrendAlert(X), failCol: { price_trend_alerts: ["is_resolved"] } },
+    // listing_id: price_trend_alerts.listing_id is NOT NULL live, and the door now judges reach over the alert's listing (159D, R2E census).
+    seed: { price_trend_alerts: [{ id: X, brokerage_id: B, listing_id: L, is_resolved: false }] }, call: (m) => m.resolvePriceTrendAlert(X), failCol: { price_trend_alerts: ["is_resolved"] } },
   { module: "app/actions/seller-coaching.ts", label: "dismissCoachingCard", action: "listing.coaching_card.dismiss", risk: "LOW_RISK_WRITE", subject: L,
     seed: { activities: [] }, call: (m) => m.dismissCoachingCard(L), failCol: { activities: ["activity_type"] } },
   { module: "app/actions/listing-health-actions.ts", label: "resolveListingInterventionAction", action: "listing.health_intervention.resolve", risk: "LOW_RISK_WRITE", subject: X,
@@ -218,7 +219,8 @@ const DRIVERS: Driver[] = [
   { module: "app/dashboard/stale/actions.ts", label: "markContactTouched", action: "contact.touch.mark", risk: "LOW_RISK_WRITE", subject: C,
     seed: {}, call: (m) => m.markContactTouched(C), failCol: { contacts: ["last_contacted_at"] } },
   { module: "app/actions/stock-video-upload.ts", label: "uploadStockClip", action: "marketing.stock_clip.upload", risk: "LOW_RISK_WRITE", subject: "",
-    seed: { video_assets: [] }, call: (m) => m.uploadStockClip({ category: "b_roll", fileUrl: "https://example.test/clip.mp4", title: "Clip", scope: "brokerage" }), failCol: { video_assets: ["category"] } },
+    seed: { video_assets: [] }, // 159F5 (R2D-P2f): a clip must be this project's storage object under listing-media/stock-clips/ — the fixture uploads one.
+    call: (m) => { process.env.NEXT_PUBLIC_SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://proj-fixture.supabase.co"; return m.uploadStockClip({ category: "b_roll", fileUrl: `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/listing-media/stock-clips/brokerage/1-clip.mp4`, title: "Clip", scope: "brokerage" }) }, failCol: { video_assets: ["category"] } },
   { module: "app/api/video-scripts/route.ts", label: "DELETE /api/video-scripts", action: "marketing.video_script.deactivate", risk: "LOW_RISK_WRITE", subject: X,
     seed: { video_scripts_library: [{ id: X, brokerage_id: B, is_active: true }] }, call: (m) => m.DELETE(new Request(`https://app.test/api/video-scripts?id=${X}`, { method: "DELETE" })), failCol: { video_scripts_library: ["is_active"] } },
   { module: "app/actions/tour-planner.ts", label: "updateTourStopOrder", action: "tour.stop.reorder", risk: "LOW_RISK_WRITE", subject: X,

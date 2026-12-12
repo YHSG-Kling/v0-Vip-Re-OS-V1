@@ -22,6 +22,8 @@ import { getPlatformProviderConfig, PLATFORM_PROVIDER_SPEC } from "@/lib/platfor
 import { PlatformProvidersPanel } from "./platform-providers-panel"
 import { loadStatusNotice } from "@/lib/platform/status-notice"
 import { StatusNoticePanel } from "./status-notice-panel"
+import { RedditLicensePanel } from "./reddit-license-panel"
+import { REDDIT_ENDPOINTS, REDDIT_ENDPOINT_LABELS, REDDIT_PURPOSES, REDDIT_PURPOSE_LABELS, REDDIT_AI_USES, REDDIT_AI_USE_LABELS } from "@/lib/content-intel/reddit-scraper"
 import { createServiceClient } from "@/lib/supabase/service"
 import { getPredictionAccuracyReport, composePredictionTrustChip } from "@/lib/analytics/prediction-accuracy"
 import { PredictionAccuracyPanel } from "@/components/analytics/prediction-accuracy-panel"
@@ -232,6 +234,11 @@ export default async function SuperadminPlatformPage() {
 
       {/* TENANT STATUS NOTICE — the incident broadcast every tenant sees on /dashboard/whats-new */}
       <StatusNoticePanel initial={statusNotice} />
+      <RedditLicensePanel
+        endpoints={REDDIT_ENDPOINTS.map((v) => ({ value: v, label: REDDIT_ENDPOINT_LABELS[v] }))}
+        purposes={REDDIT_PURPOSES.map((v) => ({ value: v, label: REDDIT_PURPOSE_LABELS[v] }))}
+        aiUses={REDDIT_AI_USES.map((v) => ({ value: v, label: REDDIT_AI_USE_LABELS[v] }))}
+      />
 
       {/* PLATFORM PROVIDERS — channel enablement + default vendors (read by resolveProvider at runtime) */}
       <PlatformProvidersPanel spec={PLATFORM_PROVIDER_SPEC} initial={platformProviders} />
@@ -315,7 +322,7 @@ export default async function SuperadminPlatformPage() {
             </div>
             <p className="text-3xl font-bold">{fmtCents(totals.total_ai_cents)}</p>
             <p className="text-xs text-muted-foreground mt-1">
-              + {fmtCents(totals.total_telephony_cents)} telephony (vendor ledger — not in margin)
+              + {fmtCents(totals.total_telephony_cents)} telephone (vendor ledger — not in margin)
             </p>
           </CardContent>
         </Card>
@@ -488,7 +495,7 @@ export default async function SuperadminPlatformPage() {
                   <th className="text-left px-4 py-2 font-medium text-muted-foreground">Tier</th>
                   <th className="text-right px-4 py-2 font-medium text-muted-foreground">MRR</th>
                   <th className="text-right px-4 py-2 font-medium text-muted-foreground">AI Cost</th>
-                  <th className="text-right px-4 py-2 font-medium text-muted-foreground" title="MTD telephony spend from vendor_usage_tracking (Twilio family) — informational; not part of the margin column">Telephony</th>
+                  <th className="text-right px-4 py-2 font-medium text-muted-foreground" title="MTD telephone spend from vendor_usage_tracking (Twilio family) — informational; not part of the margin column">Telephony</th>
                   <th className="text-right px-4 py-2 font-medium text-muted-foreground">Tokens</th>
                   <th className="text-right px-4 py-2 font-medium text-muted-foreground">Margin</th>
                   <th className="text-center px-4 py-2 font-medium text-muted-foreground">%</th>

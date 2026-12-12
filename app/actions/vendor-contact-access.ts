@@ -57,13 +57,18 @@ import { resolveActorNames } from "@/lib/kernel/actor-attribution"
 import { revalidatePath } from "next/cache"
 import { readRoleGrants, selectVendorId } from "@/lib/auth/role-grants"
 import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
+import { assertOverseesAgentWork, resolveAgentWorkListScope } from "@/lib/auth/agent-work-oversight"
+import { loadDealWorkAccess } from "@/lib/auth/deal-work-ownership"
+import { withActionLedger } from "@/lib/kernel/action-ledger"
 import {
   PAID_CONTACT_ACCESS_LEVEL,
   VENDOR_ACCESS_LEVELS,
   GATED_VENDOR_ACCESS_LEVELS,
+  readPaidContactAccessEvidence,
   type VendorAccessDoor,
   type VendorAccessLevel,
 } from "@/lib/vendor/assignment-access"
+import { assertVendorAccessLevelReach } from "@/lib/vendors/vendor-scope"
 
 // SCOPE LADDER (kept inline — admits agent/tc tiers): 'superadmin' removed —
 // dead as users.user_type (0 live rows); broker_owner added — storable seat
@@ -88,11 +93,13 @@ async function requireBrokerageMember(allowed: Set<string>): Promise<
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { ok: false, error: "Unauthenticated" }
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("users")
     .select("user_type, brokerage_id")
     .eq("id", user.id)
     .maybeSingle()
+  // A refused seat read must not read as "no brokerage" (CLAUDE.md §3) — say it.
+  if (error) return { ok: false, error: "Your seat could not be read right now." }
   if (!data?.brokerage_id) return { ok: false, error: "Brokerage not configured" }
   if (!allowed.has(data.user_type ?? "")) return { ok: false, error: "Forbidden" }
   return { ok: true, userId: user.id, brokerageId: data.brokerage_id, userType: data.user_type }
@@ -150,7 +157,7 @@ export async function assignVendorToContactAction(
   // "vendor not found" and mask a real failure.
   const [vendorRes, contactRes] = await Promise.all([
     svc.from("vendors").select("id, brokerage_id, access_level").eq("id", input.vendorId).maybeSingle(),
-    svc.from("contacts").select("id, brokerage_id").eq("id", input.contactId).maybeSingle(),
+    svc.from("contacts").select("id, brokerage_id, agent_id").eq("id", input.contactId).maybeSingle(),
   ])
   if (vendorRes.error)  return { ok: false, error: vendorRes.error.message }
   if (contactRes.error) return { ok: false, error: contactRes.error.message }
@@ -162,16 +169,42 @@ export async function assignVendorToContactAction(
   if (contact.brokerage_id !== auth.brokerageId) return { ok: false, error: "Contact belongs to another brokerage" }
 
   // Transaction is optional but must match brokerage if provided
+  type DealContactsRow = { id: string; brokerage_id: string | null; contact_id?: string | null; buyer_contact_id?: string | null; seller_contact_id?: string | null }
+  // A named type, not `typeof txRow`: the initial null narrows `typeof txRow` to null at the assignment, which made the row `never`.
+  let txRow: DealContactsRow | null = null
   if (input.transactionId) {
     const { data: tx, error: txErr } = await svc
       .from("transactions")
-      .select("id, brokerage_id")
+      .select("id, brokerage_id, contact_id, buyer_contact_id, seller_contact_id")
       .eq("id", input.transactionId)
       .maybeSingle()
     if (txErr) return { ok: false, error: txErr.message }
     if (!tx) return { ok: false, error: "Transaction not found" }
     if (tx.brokerage_id !== auth.brokerageId) {
       return { ok: false, error: "Transaction belongs to another brokerage" }
+    }
+    txRow = tx as DealContactsRow
+  }
+
+  // WAVE 159 (lane 159A3, audit row assignVendorToContactAction:118): the role list said WHO may grant and never WHOSE
+  // contact — an agent or a TC opened ANY tenant client's PII (up to `financial`) to an outside vendor, and a team lead or an
+  // office broker any team's or office's. Now the grantor's REACH over the contact's agent (lib/auth/agent-work-oversight.ts
+  // assertOverseesAgentWork — own book, led team, overseen office, tenant-wide), before any write. A TC owns no book: a TC is
+  // admitted only on a deal they are EXPLICITLY assigned to (lib/auth/deal-work-ownership.ts loadDealWorkAccess assignedTc)
+  // and only for a contact that deal names. A refused read refuses (fail closed).
+  {
+    const viewer = { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }
+    // WAVE 159 (lane 159X2, X2-04 — 159F2's ask): granting an outside vendor a client's details is a PARTY act on the contact, so
+    // the reach is asked as act "deal" — the compliance officer's tenant-wide REVIEW reach no longer opens a client to a vendor.
+    // (Revoking access below stays a review-reach act: cutting a vendor off a client's PII is the protective correction.)
+    const reach = await assertOverseesAgentWork(svc as never, viewer, { agentId: (contact as { agent_id?: string | null }).agent_id ?? null }, "contact", { act: "deal" })
+    if (!reach.ok) {
+      if (reach.unreadable || auth.userType !== "tc" || !txRow) return { ok: false, error: reach.error }
+      const onDeal = [txRow.contact_id, txRow.buyer_contact_id, txRow.seller_contact_id].includes(input.contactId)
+      if (!onDeal) return { ok: false, error: "That contact is not on the deal you named — only the contact's agent or their broker can grant access." }
+      const deal = await loadDealWorkAccess(svc as never, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType, transactionId: txRow.id })
+      if (!deal.ok) return { ok: false, error: "Your assignment on this deal could not be read, so nothing was granted." }
+      if (!deal.assignedTc) return { ok: false, error: "You are not the coordinator assigned to this deal — only its agent, their broker or its assigned coordinator can grant access." }
     }
   }
 
@@ -283,6 +316,31 @@ export async function revokeVendorContactAccessAction(params: {
   if (!auth.ok) return auth
 
   const svc = createServiceClient()
+  // WAVE 159 (lane 159A3, audit row revokeVendorContactAccessAction:278): the roster title alone let a team lead or an office
+  // broker cut another team's or office's vendor off a client mid-deal. The grant is read inside the session tenant and the
+  // revoker's REACH over its contact's agent is asked (assertOverseesAgentWork). The compliance officer keeps the power to cut
+  // access — closing a door to a client's PII is the protective act their tenant-wide oversight exists for. A refused read
+  // refuses; an unmatched grant falls through to the counted zero-row refusal below.
+  {
+    const { data: grant, error: grantErr } = await svc
+      .from("vendor_contact_assignments")
+      .select("id, contact_id")
+      .eq("id", params.assignmentId)
+      .eq("brokerage_id", auth.brokerageId)
+      .maybeSingle()
+    if (grantErr) return { ok: false, error: "The assignment could not be read, so access was NOT revoked." }
+    if (grant) {
+      const { data: c, error: cErr } = await svc
+        .from("contacts")
+        .select("agent_id")
+        .eq("id", (grant as { contact_id: string }).contact_id)
+        .eq("brokerage_id", auth.brokerageId)
+        .maybeSingle()
+      if (cErr) return { ok: false, error: "The assignment's contact could not be read, so access was NOT revoked." }
+      const reach = await assertOverseesAgentWork(svc as never, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }, { agentId: (c as { agent_id?: string | null } | null)?.agent_id ?? null }, "contact")
+      if (!reach.ok) return { ok: false, error: reach.error }
+    }
+  }
   // A REVOKE THAT MATCHED NO ROW MUST NEVER REPORT SUCCESS. postgrest resolves an
   // UPDATE that matches zero rows as a plain success, so without count:"exact"
   // this returned { ok: true } — and the operator walked away believing a vendor's
@@ -332,6 +390,11 @@ export async function revokeVendorContactAccessAction(params: {
 // WHO: the same roster that may REVOKE (tenant admins + the explicit platform
 // lane) — opening every client record in the tenant to an outside party is a
 // wider grant than any single assignment, so it is never an agent's call.
+// AND WITH WHAT REACH (wave 159, R2E-06 — the roster alone let a team lead, an
+// office broker or a compliance officer open the whole tenant): lib/vendors/
+// vendor-scope.ts assertVendorAccessLevelReach — tenant-wide is the tenant
+// owner's or finance's (tenant scope); an office broker sets only a vendor its
+// office sponsors, a team lead only its team's vendor; a compliance officer never.
 // WHAT: a level admitted by MEMBERSHIP in VENDOR_ACCESS_LEVELS (the live CHECK,
 // so the refusal is a sentence rather than a check_violation supabase-js would
 // resolve silently) AND in GATED_VENDOR_ACCESS_LEVELS (a level no gate reads —
@@ -371,29 +434,95 @@ export async function setVendorAccessLevelAction(
   // boundary is this comparison; the read error is destructured (§3).
   const { data: vendor, error: vendorErr } = await svc
     .from("vendors")
-    .select("id, brokerage_id, access_level, status")
+    .select("id, brokerage_id, access_level, status, updated_at")
     .eq("id", input.vendorId)
     .maybeSingle()
   if (vendorErr) return { ok: false, error: vendorErr.message }
   if (!vendor) return { ok: false, error: "Vendor not found" }
   if (vendor.brokerage_id !== auth.brokerageId) return { ok: false, error: "Vendor belongs to another brokerage" }
 
-  const before = (vendor.access_level as string | null) ?? null
-  if (before === accessLevel) return { ok: true, accessLevel, changed: false }
+  // REACH (R2E-06): the roster above is WHO may ask; this is WHAT they may set. The paid level is tenant-wide — the tenant owner
+  // of record or finance with the tenant scope; an office broker only for a vendor their office sponsors and never tenant-wide;
+  // a team lead only their team's vendor; a compliance officer never. Asked before anything is read or written.
+  const reach = await assertVendorAccessLevelReach(svc, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }, { vendorId: input.vendorId, tenantWide: accessLevel === PAID_CONTACT_ACCESS_LEVEL })
+  if (!reach.ok) return { ok: false, error: reach.error }
 
-  // COUNTED (§3): an UPDATE that matches nothing resolves as success.
-  const { data: updated, error: updErr } = await svc
-    .from("vendors")
-    .update({ access_level: accessLevel, updated_at: new Date().toISOString() })
-    .eq("id", input.vendorId)
-    .eq("brokerage_id", auth.brokerageId)
-    .select("id")
-  if (updErr) return { ok: false, error: updErr.message }
-  if ((updated?.length ?? 0) === 0) {
-    return { ok: false, error: "No vendor row matched — the access level was NOT changed. It may belong to another brokerage." }
+  const before = (vendor.access_level as string | null) ?? null
+  if (before === accessLevel) {
+    // An unchanged CLOSED level needs nothing. An unchanged PAID level needs its RECORD: the column may hold a value the
+    // vendor wrote itself (R2E-01), and "already open" must not be said of a door the reader keeps shut. With no record,
+    // this falls through and the brokerage's grant is recorded now.
+    if (accessLevel !== PAID_CONTACT_ACCESS_LEVEL) return { ok: true, accessLevel, changed: false }
+    const held = await readPaidContactAccessEvidence(svc, { vendorId: input.vendorId, brokerageId: auth.brokerageId })
+    if (!held.ok) return { ok: false, error: "The vendor's recorded access could not be read just now — nothing was changed. Please retry." }
+    if (held.evidenced) return { ok: true, accessLevel, changed: false }
   }
 
-  // Opening (or closing) every client record to an outside party is auditable.
+  // LAW 5 — the level is set INSIDE the action ledger, and the ledger row is door 2's evidence: who set it, why, under which
+  // rule, and what it cost (nothing is charged — door 2's billing awaits the owner's price shape). The cycle is the row as read
+  // (before → after @ updated_at): a refused claim does not change the level (fail closed), and a racing identical request
+  // changes it once.
+  type LevelResult = { ok: true; accessLevel: VendorAccessLevel; changed: boolean } | { ok: false; error: string }
+  const level = await withActionLedger<LevelResult>(
+    {
+      brokerageId: auth.brokerageId,
+      action: "vendor.contact_access.set_level",
+      actor: { type: "user", userId: auth.userId },
+      subject: { type: "vendor", id: input.vendorId },
+      reasonCode: "HUMAN_REQUESTED",
+      reasonDetail: input.reason ?? null,
+      cycle: `${before ?? "none"}->${accessLevel}@${(vendor.updated_at as string | null) ?? "never"}`,
+      riskClass: "LEGAL",
+      trustClass: "authorized_human",
+      detail: {
+        vendor_id: input.vendorId,
+        brokerage_id: auth.brokerageId,
+        access_level: accessLevel,
+        before,
+        reason: input.reason ?? null,
+        set_by_user_type: auth.userType,
+        reach: reach.scope,
+        reach_basis: reach.basis,
+        policy: "owner ruling: a vendor reaches a contact only by assignment unless it pays for contact access — door 2 (tenant-wide) is opened only by the tenant owner of record or finance with the tenant scope; an office broker sets access only for a vendor its office sponsors, a team lead only for its team's vendor, a compliance officer never (R2E-06) — through setVendorAccessLevelAction",
+        cost: "none charged — door 2's billing awaits the owner's sign-off on price shape",
+      },
+    },
+    async (): Promise<LevelResult> => {
+      // COUNTED (§3): an UPDATE that matches nothing resolves as success.
+      const { data: updated, error: updErr } = await svc
+        .from("vendors")
+        .update({ access_level: accessLevel, updated_at: new Date().toISOString() })
+        .eq("id", input.vendorId)
+        .eq("brokerage_id", auth.brokerageId)
+        .select("id")
+      if (updErr) return { ok: false, error: updErr.message }
+      if ((updated?.length ?? 0) === 0) {
+        return { ok: false, error: "No vendor row matched — the access level was NOT changed. It may belong to another brokerage." }
+      }
+      return { ok: true, accessLevel, changed: true }
+    },
+    {
+      settle: (r) => r.ok
+        ? { status: "executed", outcome: accessLevel === PAID_CONTACT_ACCESS_LEVEL ? "bench_wide_opened" : "bench_wide_closed", costUsd: null }
+        : { status: "failed", outcome: "not_changed", error: r.error },
+      replay: (claim) => claim.kind === "replay"
+        ? { ok: true, accessLevel, changed: false }
+        : {
+            ok: false,
+            error: claim.kind === "refused"
+              ? `The access level was NOT changed: the grant could not be recorded (${claim.error}).`
+              : claim.kind === "in_flight"
+                ? "The access level was NOT changed: an identical change is already in progress."
+                : "The access level was NOT changed: an earlier identical change has an unknown outcome — check the vendor before retrying.",
+          },
+    },
+  )
+  if (!level.ok) return level
+  // A replayed identical change (a race this request lost) changed nothing here: nothing to echo.
+  if (!level.changed) return { ok: true, accessLevel, changed: false }
+
+  // Opening (or closing) every client record to an outside party is auditable. This echo is the human-readable trail; the
+  // EVIDENCE is the ledger row above (audit_log accepts an insert from any authenticated seat, so it cannot be evidence).
   await sentinelWrite(svc, svc.from("audit_log").insert({
     before:      { access_level: before },
     after:       { brokerage_id: auth.brokerageId, vendor_id: input.vendorId, access_level: accessLevel, reason: input.reason ?? null },
@@ -405,12 +534,20 @@ export async function setVendorAccessLevelAction(
 
   revalidatePath("/dashboard/vendors")
   revalidatePath("/portal/vendor")
-  return { ok: true, accessLevel, changed: true }
+  // An OPEN is checked against what the vendor's reader will ask: if the record did not land (a settle that matched no row,
+  // a ledger not deployed), the door stays shut — say so rather than report it open. A retry records it.
+  if (accessLevel === PAID_CONTACT_ACCESS_LEVEL && level.changed) {
+    const landed = await readPaidContactAccessEvidence(svc, { vendorId: input.vendorId, brokerageId: auth.brokerageId })
+    if (!landed.ok || !landed.evidenced) {
+      return { ok: false, error: "The access level was stored, but its grant record did not land — the vendor's bench-wide access stays CLOSED until it does. Please retry." }
+    }
+  }
+  return { ok: true, accessLevel, changed: level.changed }
 }
 
 // ── READ (vendor side) ───────────────────────────────────────────────────────
 
-export interface VendorAssignedContactRow {
+interface VendorAssignedContactRow {
   /** NULL for a contact reached through the PAID bench-wide door: there is no
    *  assignment row behind it, and inventing an id would make a revoke button
    *  that revokes nothing. */
@@ -443,7 +580,9 @@ export interface VendorAssignedContactRow {
  * door: the vendor would be told it may read a contact it can never find.
  */
 export async function listVendorAssignedContactsAction(): Promise<
-  | { ok: true; rows: VendorAssignedContactRow[] }
+  /** `notice` is set when the account claims the paid level and no brokerage grant backs it (R2E-01): the rows are then
+   *  the vendor's explicit assignments only, and the notice says so in words. */
+  | { ok: true; rows: VendorAssignedContactRow[]; notice: string | null }
   | { ok: false; error: string }
 > {
   const supabase = await createClient()
@@ -535,7 +674,23 @@ export async function listVendorAssignedContactsAction(): Promise<
   // brokerage-wide door, and reading it as "all contacts everywhere" would be
   // the cross-tenant read CLAUDE.md §4 forbids. Deliberately NO financial or
   // document fields: this door confers PII only (PAID_ACCESS_GRANTED_SCOPES).
-  if (vendorRow.access_level === PAID_CONTACT_ACCESS_LEVEL && vendorRow.brokerage_id) {
+  //
+  // THE COLUMN IS ONLY THE CLAIM (R2E-01): any tenant seat — this vendor's own —
+  // can write vendors.access_level over REST. Door 2 opens on the gated
+  // writer's record (lib/vendor/assignment-access.ts readPaidContactAccessEvidence).
+  // No record: the vendor sees its explicit assignments only, and is told why.
+  // An unreadable record: refuse — never a short list served as the whole answer.
+  let notice: string | null = null
+  const paidClaimed = vendorRow.access_level === PAID_CONTACT_ACCESS_LEVEL && !!vendorRow.brokerage_id
+  const evidence = paidClaimed
+    ? await readPaidContactAccessEvidence(svc, { vendorId, brokerageId: vendorRow.brokerage_id as string })
+    : null
+  if (evidence && !evidence.ok) {
+    console.error("[vendor-contact-access] paid-door evidence read failed:", evidence.error)
+    return { ok: false, error: "Could not verify your contact access — please retry" }
+  }
+  if (evidence && evidence.ok && !evidence.evidenced) notice = evidence.note
+  if (evidence && evidence.ok && evidence.evidenced) {
     const seen = new Set(rows.map((r) => r.contact_id))
     const { data: tenantContacts, error: tenantErr } = await svc
       .from("contacts")
@@ -569,7 +724,7 @@ export async function listVendorAssignedContactsAction(): Promise<
     }
   }
 
-  return { ok: true, rows }
+  return { ok: true, rows, notice }
 }
 
 // ── READ (admin side — for /dashboard/vendors detail panel) ──────────────────
@@ -605,28 +760,45 @@ export async function listVendorAssignmentsForBrokerageAction(
     }
   | { ok: false; error: string }
 > {
-  const auth = await requireBrokerageMember(new Set([
-    "broker","broker_admin","admin","superadmin","team_lead","agent","tc","isa",
-  ]))
+  // WAVE 159 (lane 159A3, audit row listVendorAssignmentsForBrokerageAction:577): an inline seat list (agent, TC, ISA, team
+  // lead…; broker_owner and the compliance officer left out) read EVERY grant in the tenant — which vendor sees which client.
+  // The seats are now the roster plus the agent / TC / ISA desks, and the rows are the caller's REACH
+  // (resolveAgentWorkListScope over the grant's contact's agent): own book, led teams, overseen offices, or the tenant. The ISA
+  // desk (leads only) and any seat that oversees no book get no rows. An unreadable scope refuses.
+  const auth = await requireBrokerageMember(new Set([...TENANT_ADMIN_USER_TYPES, "agent", "tc", "isa"]))
   if (!auth.ok) return auth
 
   const svc = createServiceClient()
+  const listScope = await resolveAgentWorkListScope(svc as never, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType })
+  if (!listScope.ok) return { ok: false, error: listScope.error }
+  const scope = listScope.scope
+  if (scope.kind === "none" || scope.kind === "lead_desk") return { ok: true, rows: [] }
+  const narrowed = scope.kind !== "tenant"
   let q = svc
     .from("vendor_contact_assignments")
     .select(`
       id, vendor_id, contact_id, transaction_id, scope, status,
       granted_at, revoked_at, assigned_by, revoked_by, revoke_reason, notes,
       vendor:vendors!inner ( name ),
-      contact:contacts!inner ( first_name, last_name )
+      contact:contacts!inner ( first_name, last_name, agent_id )
     `)
     .eq("brokerage_id", auth.brokerageId)
     .order("granted_at", { ascending: false })
-    .limit(100)
+    // A narrower scope filters the page after the read (the owner column sits on the embedded contact), so it reads a wider
+    // window and keeps the newest 100 in reach.
+    .limit(narrowed ? 1000 : 100)
 
   if (vendorId) q = q.eq("vendor_id", vendorId)
 
-  const { data, error } = await q
+  const { data: rawData, error } = await q
   if (error) return { ok: false, error: error.message }
+  const inScope = new Set(scope.agentIds)
+  const data = narrowed
+    ? (rawData ?? []).filter((r: any) => {
+        const c = Array.isArray(r.contact) ? r.contact[0] : r.contact
+        return !!c?.agent_id && inScope.has(c.agent_id as string)
+      }).slice(0, 100)
+    : rawData
 
   // NAME THE TWO ACTORS. assigned_by / revoked_by are users.id — written from
   // the authenticated staffer, never an agents.id (the classes are disjoint,

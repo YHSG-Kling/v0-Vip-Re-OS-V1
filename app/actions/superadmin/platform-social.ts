@@ -77,7 +77,17 @@ export async function startPlatformSocialConnectAction(channel: string): Promise
   const auth = await gate({ requireWrite: true })
   if (!auth.ok) return auth
   if (!isPlatformSocialChannel(channel)) return { ok: false, error: `Unknown channel: ${channel}` }
-  const start = startPlatformSocialConnect(channel)
+  // D22 (wave 157, lane 157O.2): connecting a platform social account is PRIVILEGED_HUMAN_CONTROLLED — this staff member's own session
+  // holding 'marketing' with WRITE access, re-read at execution (lib/kernel/approval-tiers.ts).
+  const ch = channel // the narrowed channel, held as a const for the closure below
+  const { governPlatformSessionAct } = await import("@/lib/platform/approval-tiers-platform")
+  const governed = await governPlatformSessionAct(
+    "server_action:app/actions/superadmin/platform-social.ts#startPlatformSocialConnectAction", { type: "platform_social_channel", id: ch },
+    async () => startPlatformSocialConnect(ch),
+    { summarize: (s) => ("needsCreds" in s ? { channel, needsCreds: true } : { channel, started: true }) },
+  )
+  if (!governed.ok) return { ok: false, error: governed.error }
+  const start = governed.result
   if ("needsCreds" in start) {
     // Honest: the OAuth app isn't configured — name the exact env vars.
     return { ok: true, needsCreds: true, missingEnv: start.missingEnv }

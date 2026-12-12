@@ -403,6 +403,24 @@ export function buildSubscriptionRow(input: { brokerageId: string; tierId: strin
   }
 }
 
+/** R2C-11: does a sign-in (auth user) stand behind this users row? true / false, or null when the identity backend cannot be
+ *  asked (the caller refuses on null — fail closed). The same question lib/kernel/users.ts isAuthUser asks, read here so a refusal
+ *  is told apart from "no such user". */
+async function existingSignInHolds(service: any, userId: string): Promise<boolean | null> {
+  const admin = service?.auth?.admin
+  if (!admin || typeof admin.getUserById !== "function") return null
+  try {
+    const { data, error } = await admin.getUserById(userId)
+    if (data?.user) return true
+    const status = Number((error as { status?: number } | null)?.status ?? 0)
+    const msg = String((error as { message?: string } | null)?.message ?? "")
+    if (!error || status === 404 || /not.?found/i.test(msg)) return false
+    return null
+  } catch {
+    return null
+  }
+}
+
 function isValidEmail(e: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)
 }
@@ -452,6 +470,18 @@ export async function createTenantCore(service: any, input: TenantCreationInput,
     const resumed = await resumeTenantProvisioning(service, ownedBrokerageId, { expectKey: provisioningKey, deps, snapshotId: input.snapshotId ?? null, redirectTo: input.redirectTo })
     if (resumed.resumable) return resumed.result
     return { ok: false, error: "An account with this email already exists. Sign in instead.", extrasSkipped }
+  }
+  // 2b. R2C-11 (wave 159, lane 159X3): AN EXISTING SIGN-IN WITH NO TENANT IS NOT RE-PINNED BY WHOEVER TYPES ITS E-MAIL. The guard
+  //     above refused only a holder that already has a brokerage; a tenant-less holder fell through to provisionTenantOwner, which
+  //     reuses the existing auth user (resolveEmailHolder) and pins it to the NEW tenant as its admin — with no proof the signer owns
+  //     that address. The one door that may anchor such a user is that user's own verified session: adoptExistingOwner, whose
+  //     callers (ensure-agent-brokerage, sponsor-conversion) take the id from the session. Anything else is told to sign in. A row
+  //     with no sign-in behind it (a stale seed / failed pre-invite orphan) carries no identity to protect and keeps its existing
+  //     path (resolveEmailHolder frees it). Fail closed: an identity check that cannot run refuses.
+  const existingId = (existingUser as { id?: string | null } | null)?.id ?? null
+  if (existingId && !(input.adoptExistingOwner && input.adoptExistingOwner.userId === existingId)) {
+    const holds = await existingSignInHolds(service, existingId)
+    if (holds !== false) return { ok: false, error: "An account with this email already exists. Sign in with it first — a new workspace is then created from your own session.", extrasSkipped }
   }
 
   // 3. The brokerage row.
@@ -1033,6 +1063,11 @@ export async function resumeTenantProvisioning(service: any, brokerageId: string
   if (ownerErr) return { resumable: false, reason: "read_refused", detail: ownerErr.message }
   const owner = ownerRow as { id: string; email: string | null; first_name: string | null; last_name: string | null } | null
   if (!owner) return { resumable: false, reason: "no_owner" }
+  // OC-1 (wave 159, lane 159A0): a resumed tenant's owner of record holds a RECORDED tenant leadership grant — idempotent; a
+  // refusal is logged and never blocks the resume (the owner is already tenant-wide on the record meanwhile — resolve-user-office).
+  const ownerGrant = await materializeOwnerLeadershipGrant(service, { brokerageId, userId: owner.id, actorUserId: owner.id })
+  // `no_evidence` is the expected answer for a solo / team owner (not an owner seat) — only a refused read or write is logged.
+  if (!ownerGrant.ok && ownerGrant.code !== "no_evidence") console.error(`[tenant-creation] resume: the owner's tenant leadership grant was not recorded (${ownerGrant.code}): ${ownerGrant.error}`)
 
   let tierId: string | null = null
   const { data: tierRow, error: tierErr } = await service
@@ -1293,6 +1328,44 @@ async function grantMembership(svc: Svc, row: { brokerageId: string; userId: str
     return { ok: false, error: `membership write refused: ${error.message}` }
   }
   return { ok: true, created: true }
+}
+
+/**
+ * RECORD THE OWNER'S TENANT LEADERSHIP GRANT for an EXISTING tenant (wave 159, lane 159A0 — owner ruling OC-1, ADDENDUM §E/§K:
+ * "materialize/record a verifiable owner leadership grant at creation/migration, keep audit history"). A new tenant gets it from
+ * provisionTenantStructure (the `owner tenant leadership` grant, source 'provisioning'); this records it for an owner whose
+ * tenant predates that, on the ONE piece of owner-of-record evidence the live schema holds — this tenant's own creation record
+ * (brokerages.billing_metadata.provisioning.owner_user_id, read by lib/kernel/resolve-user-office.ts ownerOfRecordFrom) — and
+ * only for a seat that is still a member of this tenant in an owner seat (isOwnerOfRecord). A seat that merely CLAIMS the type
+ * with no such record is refused `no_evidence`. Idempotent (grantMembership: an active row is reused, never duplicated);
+ * AUDITED in the grant row itself (source, granted_by_user_id, evidence naming the record, joined_at — a revocation stamps
+ * revoked_at, never deletes). Tenant-pinned on every read and the write; never another tenant's grant.
+ * Consumers: resumeTenantProvisioning (above — every resumed tenant's owner), and the OWNER SQL PACKET
+ * supabase/migrations/m1349-*.sql writes the same row for every owner of record at once (NOT APPLIED — owner-held).
+ * @proofSeam scripts/wave159-a0-guard.ts drives the grant directly (canary 1); the production caller is resumeTenantProvisioning in this file.
+ */
+export async function materializeOwnerLeadershipGrant(
+  svc: Svc,
+  p: { brokerageId: string; userId: string; actorUserId: string | null },
+): Promise<{ ok: true; created: boolean } | { ok: false; code: "no_evidence" | "unreadable" | "write_refused"; error: string }> {
+  if (!p.brokerageId || !p.userId) return { ok: false, code: "no_evidence", error: "No tenant or owner was named." }
+  const { ownerOfRecordFrom, isOwnerOfRecord } = await import("@/lib/kernel/resolve-user-office")
+  const [{ data: b, error: bErr }, { data: u, error: uErr }] = await Promise.all([
+    svc.from("brokerages").select("id, billing_metadata").eq("id", p.brokerageId).maybeSingle(),
+    svc.from("users").select("id, user_type").eq("id", p.userId).eq("brokerage_id", p.brokerageId).maybeSingle(),
+  ])
+  if (bErr || uErr) return { ok: false, code: "unreadable", error: `The owner-of-record evidence could not be read: ${(bErr ?? uErr)?.message}` }
+  if (!b || !u) return { ok: false, code: "no_evidence", error: "That person is not a member of this workspace." }
+  const recorded = ownerOfRecordFrom((b as { billing_metadata?: unknown }).billing_metadata)
+  if (!isOwnerOfRecord({ userId: p.userId, userType: (u as { user_type?: string | null }).user_type ?? null, ownerOfRecordUserId: recorded })) {
+    return { ok: false, code: "no_evidence", error: "This workspace's creation record does not name this person as its owner — the owner leadership grant is not recorded on a claim alone." }
+  }
+  const r = await grantMembership(svc, {
+    brokerageId: p.brokerageId, userId: p.userId, scope: "tenant", access: "leadership", source: "provisioning", grantedBy: p.actorUserId, role: "leadership",
+    evidence: { basis: "owner_of_record", record: "brokerages.billing_metadata.provisioning.owner_user_id", recorded_by: "materializeOwnerLeadershipGrant" },
+  })
+  if (!r.ok) return { ok: false, code: "write_refused", error: r.error }
+  return { ok: true, created: r.created }
 }
 
 /**

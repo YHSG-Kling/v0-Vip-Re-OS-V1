@@ -203,11 +203,14 @@ export async function recordCalculatorOpen(input: { formId: string; attribution?
   return { success: r.success, error: r.error }
 }
 
+/** WAVE 159 (lane 159C): today as YYYY-MM-DD, read HERE at the edge — the engine is pure and an estimate's assumed closing window starts from it. */
+const todayIso = (): string => new Date().toISOString().slice(0, 10)
+
 /** A visitor computed. PUBLIC audience always; records calculation_completed on success; never a contact. */
-export async function computeCalculatorArtifact(input: { formId: string; inputs: Record<string, unknown>; estimateKeys?: string[]; attribution?: LeadMagnetAttribution | null }, deps: CalculatorDeps): Promise<{ success: true; outcome: CalculatorOutcome } | { success: false; error: string }> {
+export async function computeCalculatorArtifact(input: { formId: string; inputs: Record<string, unknown>; estimateKeys?: string[]; attribution?: LeadMagnetAttribution | null; /** WAVE 159 (159C): the estimate date; omitted → today, read here at the edge (the engine reads no clock). */ asOf?: string | null }, deps: CalculatorDeps): Promise<{ success: true; outcome: CalculatorOutcome } | { success: false; error: string }> {
   const art = await loadPublicCalculatorArtifact(deps.client, input.formId)
   if (!art) return { success: false, error: "Calculator not found" }
-  const outcome = runCalculator(art.config.kind, visibleInputs(art.config, input.inputs), { audience: "public", jurisdiction: art.config.jurisdiction, estimateKeys: input.estimateKeys ?? [] })
+  const outcome = runCalculator(art.config.kind, visibleInputs(art.config, input.inputs), { audience: "public", jurisdiction: art.config.jurisdiction, estimateKeys: input.estimateKeys ?? [], asOf: input.asOf ?? todayIso() })
   if (outcome.ok) {
     await (await track(deps))({ magnetId: art.formId, eventType: "calculation_completed", metadata: { calculatorKind: art.config.kind, period: outcome.period, engineVersion: outcome.engineVersion, ...attributionMeta(input.attribution) } }, { client: deps.client })
   }
@@ -226,6 +229,8 @@ export interface CalculatorOptInInput {
   formId: string
   inputs: Record<string, unknown>
   estimateKeys?: string[]
+  /** WAVE 159 (159C): the estimate date; omitted → today, read at the edge. */
+  asOf?: string | null
   intent: "save_results" | "talk_to_agent"
   contact: { first_name?: string; last_name?: string; email?: string; phone?: string }
   /** THE ONE CONSENT COMPONENT's submission (C15) — re-rendered server-side by the kernel. */
@@ -248,7 +253,7 @@ export async function optInCalculatorResult(input: CalculatorOptInInput, deps: C
   const email = text(input.contact?.email, 200)
   const phone = text(input.contact?.phone, 40)
   if (!first || (!email && !phone)) return { success: false, error: "Enter your first name and an email or phone number so we can keep your results." }
-  const outcome = runCalculator(art.config.kind, visibleInputs(art.config, input.inputs), { audience: "public", jurisdiction: art.config.jurisdiction, estimateKeys: input.estimateKeys ?? [] })
+  const outcome = runCalculator(art.config.kind, visibleInputs(art.config, input.inputs), { audience: "public", jurisdiction: art.config.jurisdiction, estimateKeys: input.estimateKeys ?? [], asOf: input.asOf ?? todayIso() })
   if (!outcome.ok) return { success: false, error: [...outcome.missing.map((m) => m.message), ...outcome.refused.map((r) => `${r.label}: ${r.reason}`)].join("; ") || "The calculation is incomplete." }
   const plan = planCalculatorFollowOn(art.config.kind, intent)
   const inputsJson = JSON.stringify(visibleInputs(art.config, input.inputs))
@@ -284,38 +289,85 @@ export async function optInCalculatorResult(input: CalculatorOptInInput, deps: C
   )
 }
 
-// ── the internal seller net sheet (authorized seat only) ──────────────────────────────────────────────────────────────
-/** Seats that may price a net sheet with the brokerage's AGREED commission: the operational tenant roster plus a licensed
- *  agent (CLAUDE.md §5: commission amounts are shown to the agent and the team lead). Never a vendor, contact, lender or ISA. */
+// ── the internal seller net sheet (authorized preparer only) ──────────────────────────────────────────────────────────
+// OWNER RULING D02 (2026-11-30, Wave 157 register): "Agent, explicitly assigned staff/TC, lead and authorized oversight prepare
+// seller net sheet; amounts from verified contractual terms or labeled scenario inputs; never fabricate rates."
+//   WHO   the agent; the team lead and authorized oversight = the operational tenant roster TENANT_ADMIN_USER_TYPES (team_lead,
+//         broker, broker_owner, broker_admin, admin, compliance_officer — spread, never restated); EXPLICITLY ASSIGNED staff = a
+//         `tc` seat, ONLY for a deal it is assigned to (lib/auth/deal-work-ownership.ts loadDealWorkAccess → assignedTc). A bare
+//         `tc` seat with no deal, or another deal's TC, is refused. Never a vendor, contact, lender, ISA or support seat.
+//   WHAT  the listing commission is the brokerage's verified term on file (commission_structures, basis brokerage_agreement);
+//         when NO term is on file the preparer may enter the figure, and it is LABELLED a scenario input (basis scenario_input,
+//         plus a note) — never a default, never 6%. Neither on file nor entered → "Enter a value" (the engine's refusal), never a
+//         guess. A term that could not be READ (any other failure) refuses — fail closed, never "nothing on file".
+/** Seats that may price with no deal named: the roster above plus a licensed agent (CLAUDE.md §5). */
 export const INTERNAL_NET_SHEET_EXTRA_SEATS = ["agent"] as const
+/** Staff seats admitted ONLY for a deal they are explicitly assigned to (D02 "explicitly assigned staff/TC"). */
+export const INTERNAL_NET_SHEET_ASSIGNED_SEATS = ["tc"] as const
+/** The commission inputs that become a LABELLED scenario when no term is on file. */
+const LISTING_COMMISSION_INPUTS = ["listingCommissionPct", "listingCommissionAmount"] as const
 
 export interface InternalSession { userId: string | null; brokerageId: string | null; userType: string | null }
+type AssignmentCheck = (a: { userId: string; brokerageId: string; transactionId: string }) => Promise<{ ok: true; assigned: boolean } | { ok: false; error: string }>
 
-/** Session → the brokerage's agreed listing commission → the engine with audience "internal". Fails closed. */
+/** Session → who may prepare → the brokerage's verified listing commission, or a labelled scenario input → the engine with
+ *  audience "internal". Fails closed. `transactionId` names the deal an assigned staff seat prepares the sheet for. */
 export async function computeInternalSellerNet(
-  input: { inputs: Record<string, unknown>; jurisdiction?: string | null; estimateKeys?: string[] },
+  input: { inputs: Record<string, unknown>; jurisdiction?: string | null; estimateKeys?: string[]; transactionId?: string | null; /** WAVE 159 (159C): the estimate date; omitted → today, read at the edge. */ asOf?: string | null },
   session: InternalSession,
-  deps: { loadAgreedCommission?: (brokerageId: string) => Promise<AgreedCommission | null> } = {},
+  deps: { loadAgreedCommission?: (brokerageId: string) => Promise<AgreedCommission | null>; isAssignedToDeal?: AssignmentCheck } = {},
 ): Promise<{ success: true; outcome: CalculatorOutcome } | { success: false; error: string }> {
   if (!session.userId || !session.brokerageId) return { success: false, error: "Sign in to use the brokerage net sheet." }
   const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
   const seat = String(session.userType ?? "").toLowerCase()
-  if (!TENANT_ADMIN_USER_TYPES.has(seat) && !(INTERNAL_NET_SHEET_EXTRA_SEATS as readonly string[]).includes(seat)) {
+  if ((INTERNAL_NET_SHEET_ASSIGNED_SEATS as readonly string[]).includes(seat)) {
+    const transactionId = typeof input.transactionId === "string" ? input.transactionId.trim() : ""
+    if (!transactionId) return { success: false, error: "A transaction coordinator prepares a net sheet for a deal you are assigned to — open it from that deal." }
+    const check = deps.isAssignedToDeal ?? defaultAssignmentCheck
+    let r: Awaited<ReturnType<AssignmentCheck>>
+    try { r = await check({ userId: session.userId, brokerageId: session.brokerageId, transactionId }) } catch (e) { r = { ok: false, error: (e as Error)?.message ?? String(e) } }
+    if (!r.ok) return { success: false, error: `Your assignment to this deal could not be confirmed, so nothing was priced: ${r.error}` }
+    if (!r.assigned) return { success: false, error: "You are not assigned to this deal, so you cannot prepare its net sheet. Ask the agent or a broker to assign you." }
+  } else if (!TENANT_ADMIN_USER_TYPES.has(seat) && !(INTERNAL_NET_SHEET_EXTRA_SEATS as readonly string[]).includes(seat)) {
     return { success: false, error: "Your seat cannot price a net sheet with the brokerage's commission terms — use the public estimate." }
   }
-  const load = deps.loadAgreedCommission ?? defaultAgreedCommission
+  // WAVE 158 (lane 158F, owner ruling "commission rate should only be for an example"). TOMBSTONE: the default loader here was
+  // agreedCommissionOnFile(brokerageId), the BROKERAGE's default commission structure, priced as if it were this seller's agreed term.
+  // A house default is not a contract with a seller. SURVIVOR: a caller that names a deal passes a loader reading that deal's EXECUTED
+  // listing agreement (app/actions/calculators.ts, through lib/offers/net-sheet-calc.ts signedCommissionFromAgreement); with no
+  // loader, nothing is on file and an entered figure is labelled an example below.
+  const load = deps.loadAgreedCommission ?? (async (_b: string): Promise<AgreedCommission | null> => null)
   let agreed: AgreedCommission | null = null
   try { agreed = await load(session.brokerageId) } catch (e) { return { success: false, error: `The brokerage's commission terms could not be read: ${(e as Error)?.message ?? String(e)}` } }
-  if (!agreed) return { success: false, error: "No default commission structure is configured for this brokerage — configure it, or use the public estimate and enter the commission." }
   const jurisdiction = input.jurisdiction == null || input.jurisdiction === "" ? null : String(input.jurisdiction).toUpperCase()
-  return { success: true, outcome: runCalculator("seller_net_sheet", input.inputs ?? {}, { audience: "internal", jurisdiction, agreedCommission: agreed, estimateKeys: input.estimateKeys ?? [] }) }
+  const inputs = input.inputs ?? {}
+  const asOf = input.asOf ?? todayIso()
+  if (agreed) {
+    const outcome = runCalculator("seller_net_sheet", inputs, { audience: "internal", jurisdiction, agreedCommission: agreed, estimateKeys: input.estimateKeys ?? [], asOf })
+    const entered = LISTING_COMMISSION_INPUTS.some((k) => inputs[k] !== undefined && inputs[k] !== null && inputs[k] !== "")
+    if (outcome.ok && entered) outcome.notes.push("The signed listing agreement's commission was used; the listing commission you entered was not, because the signed term wins.")
+    return { success: true, outcome }
+  }
+  // NO TERM ON FILE (D02): the entered figure is a LABELLED scenario input; nothing entered → the engine asks, never guesses.
+  const scenarioKeys = LISTING_COMMISSION_INPUTS.filter((k) => inputs[k] !== undefined && inputs[k] !== null && inputs[k] !== "")
+  const outcome = runCalculator("seller_net_sheet", inputs, { audience: "internal", jurisdiction, agreedCommission: null, estimateKeys: input.estimateKeys ?? [], scenarioKeys, asOf })
+  if (!outcome.ok) {
+    for (const m of outcome.missing) if (m.key === "listing_commission") m.message = "No signed listing agreement is on file for this deal. Enter a listing commission as an example (a % or a $ amount). It will be labelled an example you entered, not an agreed rate."
+    return { success: true, outcome }
+  }
+  outcome.notes.push("No signed listing agreement is on file: the listing commission is an example you entered, not an agreed rate.")
+  return { success: true, outcome }
 }
 
-/** PURE. The brokerage's default structure → the agreed listing commission the engine prices with (one mapping, two callers). */
-export function agreedCommissionFromStructure(s: { grossRateDecimal: number }): AgreedCommission { const pct = Math.round(s.grossRateDecimal * 100 * 10_000) / 10_000; return { listingRatePct: pct, flatAmount: null, label: `${pct}% — the brokerage's default commission structure` } }
-async function defaultAgreedCommission(brokerageId: string): Promise<AgreedCommission | null> {
-  const { getDefaultCommissionStructure } = await import("@/lib/brokerage/get-default-commission-structure")
-  return agreedCommissionFromStructure(await getDefaultCommissionStructure(brokerageId))
+// TOMBSTONE (wave 158): this file re-exported agreedCommissionFromStructure + agreedCommissionOnFile from
+// lib/calculators/agreed-commission.ts. Both are retired there (the brokerage's default structure is not a seller's agreement);
+// the survivor is signedCommissionForDeal in that same file, which computeInternalSellerNet above reaches through its
+// loadAgreedCommission seam.
+/** The explicit-assignment fact for a staff seat on one deal — the ONE deal-roster reader, tenant-pinned, fail closed. */
+const defaultAssignmentCheck: AssignmentCheck = async ({ userId, brokerageId, transactionId }) => {
+  const [{ createServiceClient }, { loadDealWorkAccess }] = await Promise.all([import("@/lib/supabase/service"), import("@/lib/auth/deal-work-ownership")])
+  const r = await loadDealWorkAccess(createServiceClient() as never, { userId, brokerageId, userType: "tc", transactionId })
+  return r.ok ? { ok: true, assigned: r.assignedTc } : { ok: false, error: r.error }
 }
 
 // ── performance (observable) ──────────────────────────────────────────────────

@@ -37,7 +37,7 @@
  *      build time, so on a `"use server"` export — a public HTTP endpoint — the
  *      column accepted any string in the body verbatim. THREE spellings of the
  *      pick list existed (§6). And the list could not simply be wired: it did
- *      not contain "manual", which is what lib/kernel/crm.ts:396 writes by
+ *      not contain "manual", which is what lib/kernel/crm.ts:456 writes by
  *      default, so enforcing it as-written would have refused the product's own
  *      default value on every manually-added contact.
  *
@@ -166,7 +166,7 @@ function pureLeadSource() {
   console.log("\n[pure · the lead-source vocabulary, both sides]")
 
   // THE TRAP THE OWNER NAMED. The pre-merge list did not contain "manual", and
-  // lib/kernel/crm.ts:396 writes exactly that by default. Wiring the old list
+  // lib/kernel/crm.ts:456 writes exactly that by default. Wiring the old list
   // unchanged would have started refusing the product's own default value.
   check("LS1 the product's OWN default 'manual' is IN the vocabulary — wiring the old 10-value list would have refused it",
     normalizeLeadSource("manual") === "manual")

@@ -1,5 +1,6 @@
 "use server"
 
+import { CREDENTIAL_FOUND } from "@/lib/connections/connection-truth"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { runAlert } from "@/lib/property-alerts/alert-engine"
@@ -535,7 +536,7 @@ export async function resolveAlertListingSourceStatus(brokerageId?: string) {
     }
 
     let source = resolveListingSource({
-      hasIdx: eligibility.idx.status === "connected",
+      hasIdx: eligibility.idx.status === CREDENTIAL_FOUND,
       hasRentcast: eligibility.eligible,
     })
     let idxCredentialTier: "tenant" | "platform_floor" | null =
@@ -755,6 +756,10 @@ export async function sendAlertResultNow(resultId: string) {
     alert,
     [{
       mls_number:       (row.mls_number as string) ?? "",
+      // WAVE 158 (158I, T41): what the send gate (lib/property-alerts/alert-notifier.ts confirmStillCurrent) re-judges this stored
+      // match by — our own listing is re-read on the board now; any other home by the status its source reported at match time.
+      listing_id:       (row.listing_id as string) ?? undefined,
+      listing_status:   (row.mls_status as string) ?? undefined,
       property_address: row.property_address as string,
       city:             (row.city as string) ?? undefined,
       state:            (row.state as string) ?? undefined,

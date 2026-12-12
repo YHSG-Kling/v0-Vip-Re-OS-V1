@@ -103,6 +103,13 @@ function regularBuyerRailSource() {
   check("scoped to current_status='active' and THIS brokerage's own markets", /eq\("brokerage_id", brokerageId\)\.eq\("current_status", "active"\)/.test(mw))
   check("scored through the SAME pure scoreCriteriaFit (maps beds/baths/city → ListingFacts)", /bedrooms: m\.beds, bathrooms: m\.baths, city: m\.city/.test(mw))
   check("delivered through the SAME property_matches upsert every source already uses", /upserts\.push\(\{[\s\S]*?match_reasons: \{ source: l\.__source, fit_score: score \}/.test(mw))
+  // Wave 159 (lane 159U finding): that criteria-fit RECORD is not a list of sentences — the buyer portal's read cast it to
+  // string[], so every market-watch match showed NO reason. The read now normalises both shapes (one line for a fit record).
+  const portal = stripped("app/actions/buyer-portal-matches.ts")
+  const castsRaw = (src: string) => /match_reasons:\s*\(m\.match_reasons\s*\?\?\s*\[\]\)\s*as\s*string\[\]/.test(src)
+  check("the buyer portal reads BOTH match_reasons shapes: sentences pass through, a market-watch fit record gets one honest line, and the raw string[] cast is gone (POSITIVE CONTROL: the old cast is seen)",
+    !castsRaw(portal) && /match_reasons:\s*reasonsOf\(m\.match_reasons\)/.test(portal) && /startsWith\("market_watch"\)/.test(portal)
+      && castsRaw(`match_reasons: (m.match_reasons ?? []) as string[],`))
 
   const cron = stripped("app/api/cron/buyer-market-watch/route.ts")
   check("cron still drives runMarketWatchForBuyer (no new cron — folded into the existing one)", /runMarketWatchForBuyer\(svc, p\.brokerage_id, p\.contact_id\)/.test(cron))
@@ -285,7 +292,7 @@ function activeListingSourceOrderWave69() {
   const resolverSrc = stripped("lib/buyer-search/listing-source-order.ts")
   check("resolveActiveListingSources imports resolveRentcastEligibility — the SAME cascade IDXBrokerClient.forBrokerage/test:idx-tenant-credential use",
     /import \{ resolveRentcastEligibility \} from "@\/lib\/property\/rentcast-eligibility"/.test(resolverSrc))
-  check("picks \"idx\" when the credential cascade reports connected", /eligibility\.idx\.status === "connected"[\s\S]{0,40}sources = \["idx"\]/.test(resolverSrc))
+  check("picks \"idx\" when the credential cascade reports connected", /eligibility\.idx\.status === CREDENTIAL_FOUND[\s\S]{0,40}sources = \["idx"\]/.test(resolverSrc))
   check("fails CLOSED to the DEFAULT (never guesses idx) when the credential check is unreadable",
     /eligibility\.idx\.status === "unreadable"[\s\S]{0,260}sources = \[\.\.\.DEFAULT_ACTIVE_LISTING_SOURCES\]/.test(resolverSrc))
   check("falls to \"rentcast\" only when RentCast itself is eligible (platform key + budget)",

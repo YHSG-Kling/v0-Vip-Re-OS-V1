@@ -15,10 +15,12 @@ import { handleError } from "@/lib/errors"
 import { z } from "zod"
 import { mayUseFeature } from "@/lib/billing/billing-access"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 import { checkBrandCompliance } from "@/lib/kernel/brand-compliance"
 import { KernelEvent } from "@/lib/kernel/events"
 import { processKernelEvent } from "@/lib/kernel/notification-engine"
 import type { NewsletterSectionInput } from "@/lib/kernel/content-creators"
+import { countCampaignDeliveryEvidence, DELIVERY_NOT_CONFIRMED_WORDS } from "@/lib/outcomes/reconciliation"
 
 // Wave 98 (98C): every model call in this file is BOOKED to the SESSION tenant (lib/ai/generate.ts::bookedGenerateObject).
 const generateObject = bookedGenerateObject("ai_newsletter")
@@ -52,7 +54,7 @@ export async function aiGenerateSubjectLines(params: {
   includeEmoji?: boolean
 }) {
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.isAuthenticated || !ctx.brokerageId) {
       return { success: false, error: "Unauthorized" }
     }
@@ -202,7 +204,7 @@ export async function aiWriteNewsletterContent(params: {
   // prompt, postcheckScript on the issue) and ended the per-section `.catch(() => allowed)`
   // fail-open. This door keeps what only a "use server" door can do: verify the SESSION.
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.isAuthenticated || !ctx.userId || !ctx.brokerageId) {
       return { success: false, error: "Unauthorized" }
     }
@@ -233,7 +235,7 @@ export async function aiOptimizeSendTime(params: {
   historicalData?: any[]
 }) {
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.isAuthenticated || !ctx.brokerageId) {
       return { success: false, error: "Unauthorized" }
     }
@@ -304,7 +306,7 @@ export async function aiPersonalizeNewsletter(params: {
   contactId: string
 }) {
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.isAuthenticated || !ctx.brokerageId) {
       return { success: false, error: "Unauthorized" }
     }
@@ -510,7 +512,7 @@ export async function createNewsletterCampaign(params: {
 // ============================================
 export async function sendNewsletter(params: { newsletterId: string; agentId?: string /* ignored — derived from session */; brokerageId?: string /* ignored — derived from session */ }) {
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.isAuthenticated || !ctx.brokerageId) {
       return { success: false, error: "Unauthorized" }
     }
@@ -789,21 +791,39 @@ export async function getNewsletterAnalytics(params: { newsletterId: string; age
 
     // Every count is destructured and a refusal ABORTS — a refused read folded
     // into `?? 0` would render as "nobody opened it" (§3).
-    const [total, delivered, opened, clicked, bounced] = await Promise.all([
+    //
+    // 159K2 follow-up 3: `sent_at` is when WE HANDED the message to the mail
+    // provider — it used to be counted here as "delivered", and the open rate
+    // divided by it. A hand-over is not a delivery. `sent` keeps that number
+    // under its own name; `delivered` is what the PROVIDER confirmed.
+    const [total, handedOver, opened, clicked, bounced] = await Promise.all([
       sendsBase(),
       sendsBase().not("sent_at", "is", null),
       sendsBase().not("opened_at", "is", null),
       sendsBase().not("clicked_at", "is", null),
       sendsBase().eq("status", "bounced"),
     ])
-    for (const r of [total, delivered, opened, clicked, bounced]) {
+    for (const r of [total, handedOver, opened, clicked, bounced]) {
       if (r.error) return { success: false, error: `Could not read the send ledger: ${r.error.message}` }
     }
     const totalSends = total.count ?? 0
-    const deliveredCount = delivered.count ?? 0
+    const sentCount = handedOver.count ?? 0
     const openedCount = opened.count ?? 0
     const clickedCount = clicked.count ?? 0
     const bouncedCount = bounced.count ?? 0
+
+    // DELIVERED = the provider's own confirmations, counted through THE ONE
+    // campaign-evidence count (lib/outcomes/reconciliation.ts
+    // countCampaignDeliveryEvidence — the same count behind an e-mail campaign's
+    // delivered_count). Read with the service client only AFTER the ownership
+    // gate above, pinned to the SESSION tenant. An open or a click is itself a
+    // provider report that the message arrived, so the confirmed number is never
+    // below the opened or clicked rows (each is a floor; the largest is kept —
+    // never their sum, which would count one message twice).
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const evidence = await countCampaignDeliveryEvidence(createServiceClient(), { brokerageId: sessionBrokerageId, campaignId: params.newsletterId })
+    if (!evidence.ok) return { success: false, error: `Could not read the delivery confirmations: ${evidence.refusal}` }
+    const deliveredCount = Math.max(evidence.confirmed, openedCount, clickedCount)
 
     // The schedule row still contributes what only IT knows: the audience size
     // estimated when the issue was scheduled. A campaign sent straight from the
@@ -829,7 +849,15 @@ export async function getNewsletterAnalytics(params: { newsletterId: string; age
 
     const analytics = {
       recipientCount,
+      /** handed to the mail provider (sent_at) — not a delivery */
+      sent: sentCount,
+      /** confirmed by the mail provider's own events; 0 until one arrives */
       delivered: deliveredCount,
+      /** the delivery in words: confirmed, or "Sent, delivery not yet confirmed" — never a hand-over called delivered */
+      deliveryStatus:
+        deliveredCount > 0 ? `Delivered (provider confirmed): ${deliveredCount} of ${sentCount}`
+        : sentCount > 0 ? DELIVERY_NOT_CONFIRMED_WORDS
+        : "Not sent yet",
       opened: openedCount,
       clicked: clickedCount,
       bounced: bouncedCount,
@@ -838,10 +866,11 @@ export async function getNewsletterAnalytics(params: { newsletterId: string; age
       // record of which issue prompted it. null, not a fabricated 0: the UI
       // renders it as "—" rather than claiming nobody unsubscribed.
       unsubscribed: null as number | null,
-      // Rates over DELIVERED sends, same denominator rule as the engagement
-      // rollup — dividing opens by suppressed recipients flatters the campaign.
-      openRate: deliveredCount > 0 ? (openedCount / deliveredCount) * 100 : 0,
-      clickRate: openedCount > 0 ? (clickedCount / openedCount) * 100 : 0,
+      // Rates over PROVIDER-CONFIRMED deliveries. Before the first confirmation
+      // the open rate is WITHHELD (null), never a 0% — "nobody opened it" and
+      // "we do not know it arrived" are different facts (follow-up 3).
+      openRate: deliveredCount > 0 ? (openedCount / deliveredCount) * 100 : null,
+      clickRate: openedCount > 0 ? (clickedCount / openedCount) * 100 : null,
       bounceRate: recipientCount > 0 ? (bouncedCount / recipientCount) * 100 : 0,
     }
 
@@ -857,7 +886,7 @@ export async function getNewsletterAnalytics(params: { newsletterId: string; age
 // ============================================
 export async function aiAnalyzeNewsletterPerformance(params: { agentId?: string /* ignored — derived from session */; brokerageId?: string /* ignored — derived from session */; newsletterId?: string }) {
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.isAuthenticated || !ctx.brokerageId) {
       return { success: false, error: "Unauthorized" }
     }
@@ -1154,151 +1183,11 @@ export async function deleteNewsletterCampaign(newsletterId: string) {
 // callers of either alias outside the the actions barrel (app/actions/index, deleted this wave) barrel, which
 // itself has zero importers.
 
-// ============================================
-// WORKFLOW OS — queue newsletter for a single contact
-// ============================================
-/**
- * Queue a newsletter send to a specific contact.
- * Used by the workflow OS newsletter channel adapter.
- *
- * Creates a single-recipient newsletter_sends row so the send is tracked,
- * then dispatches via the platform email layer.
- */
-export async function queueNewsletterForContact(params: {
-  brokerageId: string
-  contactId: string
-  templateId?: string
-  sectionIds?: string[]
-  subject?: string
-  customBody?: string
-}): Promise<{ success: boolean; newsletterId?: string; error?: string }> {
-  try {
-    const supabase = await createClient()
-
-    // Resolve contact's email + name
-    const { data: contact, error: cErr } = await supabase
-      .from("contacts")
-      .select("id, email, first_name, last_name")
-      .eq("id", params.contactId)
-      .maybeSingle()
-
-    if (cErr || !contact?.email) {
-      return { success: false, error: "Contact not found or has no email" }
-    }
-
-    // Build or fetch newsletter content
-    let html = params.customBody ?? ""
-    let subject = params.subject ?? "Your Newsletter"
-
-    if (!html && params.templateId) {
-      const { data: tmpl } = await supabase
-        .from("newsletter_templates")
-        .select("content, subject_line")
-        .eq("id", params.templateId)
-        .maybeSingle()
-      if (tmpl) {
-        html = typeof tmpl.content === "string" ? tmpl.content : JSON.stringify(tmpl.content)
-        subject = params.subject ?? (tmpl as any).subject_line ?? subject
-      }
-    }
-
-    // IDEMPOTENCY ON (contact, template) — the reader for newsletter_sends.
-    // template_id. A workflow step re-fired for the same contact (a retry, a
-    // re-enrollment, two sequences sharing a template) used to mail the same
-    // newsletter again; the column that could have told us was written here
-    // and read nowhere. Same shape as the per-campaign check in
-    // app/api/cron/publish-newsletters/route.ts:445, keyed on the template
-    // because a workflow send has no campaign. Seven days: a template that
-    // legitimately goes out weekly is not a duplicate the following week.
-    if (params.templateId) {
-      const dupSince = new Date(Date.now() - 7 * 86_400_000).toISOString()
-      const { data: prior, error: priorErr } = await supabase
-        .from("newsletter_sends")
-        .select("id")
-        .eq("brokerage_id", params.brokerageId)
-        .eq("contact_id", params.contactId)
-        .eq("template_id", params.templateId)
-        .in("status", ["sent", "opened", "clicked"])
-        .gte("sent_at", dupSince)
-        .limit(1)
-        .maybeSingle()
-      if (priorErr) {
-        // A refused check is not "no duplicate" — say so, but a read refusal
-        // must not block a send the workflow owes the contact.
-        console.error("[queueNewsletterForContact] duplicate check refused, sending anyway:", priorErr.message)
-      } else if (prior?.id) {
-        return { success: true, newsletterId: prior.id as string }
-      }
-    }
-
-    // Record the send intent. `subject` is NOT written here (wave 26, §1
-    // duplicate): it is newsletter_templates.subject_line, read at :1802 via
-    // the template_id this row keeps, or the step's own override, which the
-    // dispatch ledger records as vendor_usage_tracking.metadata.subject
-    // (lib/providers/dispatch.ts:515).
-    // WAVE 153 (lane 153P — the same 153K finding, a third site it did not list): this send was hardcoded FROM
-    // "newsletter@platform.com" with no setting at all. The sender domain is now required and refused by name BEFORE
-    // the send row is queued (no queued row for a send that cannot go out).
-    const queueFromDomain = process.env.NEWSLETTER_FROM_DOMAIN?.trim()
-    if (!queueFromDomain) {
-      return { success: false, error: "sender_unset: NEWSLETTER_FROM_DOMAIN is not configured — the newsletter was not queued" }
-    }
-
-    const { data: sendRow, error: insertErr } = await supabase
-      .from("newsletter_sends")
-      .insert({
-        brokerage_id: params.brokerageId,
-        contact_id: params.contactId,
-        template_id: params.templateId ?? null,
-        status: "queued",
-        queued_at: new Date().toISOString(),
-      })
-      .select("id")
-      .maybeSingle()
-
-    if (insertErr) {
-      // §3: a refused insert used to be silent. The send still goes out, but
-      // the ledger row that the queue-latency rollup and the duplicate check
-      // above depend on does not exist, and that must be visible in the log.
-      console.error("[queueNewsletterForContact] newsletter_sends insert refused, send untracked:", insertErr.message)
-    }
-
-    const newsletterId = sendRow?.id ?? `nws-${Date.now()}`
-
-    // Dispatch via platform email
-    const { dispatchEmail } = await import("@/lib/providers/dispatch")
-    const result = await dispatchEmail({
-      brokerageId: params.brokerageId,
-      systemSource: "newsletter",
-      contactId: params.contactId,
-      from: `newsletter@${queueFromDomain}`,
-      to: contact.email,
-      subject,
-      html: html || `<p>Hi ${contact.first_name ?? "there"},</p><p>Your newsletter is ready.</p>`,
-    })
-
-    // Update send status. sent_at ONLY on success: engagement-rollup counts the
-    // delivered denominator as `sent_at IS NOT NULL` and the queue→send latency
-    // as queued_at→sent_at, so stamping a failed send here inflated both.
-    if (sendRow?.id) {
-      void bestEffort(
-        supabase
-          .from("newsletter_sends")
-          .update({
-            status: result.success ? "sent" : "failed",
-            ...(result.success && { sent_at: new Date().toISOString() }),
-          })
-          .eq("id", sendRow.id),
-        "per-recipient send outcome; the dispatch result is returned to the caller",
-      )
-    }
-
-    return { success: result.success, newsletterId, error: result.error }
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    return { success: false, error: msg }
-  }
-}
+// TOMBSTONE (wave 159, integrator — closing lane 159F6's OPEN row): `queueNewsletterForContact` was deleted from this "use server"
+// file, where it was a PUBLIC endpoint taking the tenant id, the contact and a raw HTML body from its caller, and where it could
+// not do its one caller's job (it read the contact through the session client; the workflow executor has no session). SURVIVOR:
+// lib/workflow/adapters/newsletter.ts:24 `newsletterAdapter.execute` — the same send on the executor's service client, pinned to
+// the enrollment's tenant, with the idempotency check, the queued/sent ledger row, the QR block and the action-ledger evidence.
 
 export async function manageSubscriberBatch(params: {
   action: "add" | "remove" | "update_segment"

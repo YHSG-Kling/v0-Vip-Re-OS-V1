@@ -37,6 +37,8 @@ const EMPTY: SetupSnapshot = {
   hasEmailProvider: false, hasSmsProvider: false, hasTeamMembers: false, hasIsaPhone: false,
   hasAccountingSync: false, hasRecruitingPitch: false, hasOfficeLocations: false,
   hasTeamConfig: false, hasTeamBrand: false,
+  // wave 157 (lane 157N): the closing-gift policy items — nothing chosen, nothing delegated.
+  hasClosingGiftPolicy: false, closingGiftDelegatedToMyTeam: false, hasTeamClosingGiftPolicy: false,
 }
 const ALL_ROLES: SetupRole[] = ["agent", "team_lead", "isa", "tc", "compliance_officer", "broker", "admin", "superadmin", "vendor", "lender"]
 const ONBOARDING_ROLES: SetupRole[] = ["agent", "team_lead", "isa", "tc", "compliance_officer", "broker", "admin"]

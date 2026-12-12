@@ -4,7 +4,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { resolveInboundContext, validateTwilioSignature } from "@/lib/voice/twilio-voice"
 import { buildOutboundPrompt, twimlGatherTurn, twimlHangup, twimlPlay, appendTranscript } from "@/lib/voice/reception-brain"
 import { decodeOutboundBrief, composeVoicemailMessage } from "@/lib/voice/twilio-outbound"
-import { relayConfigured, twimlConnectRelay, conversationRelayTtsAttrs } from "@/lib/voice/conversation-relay"
+import { relayConfigured, twimlConnectRelay, gatedPhoneVoiceAttrs } from "@/lib/voice/conversation-relay"
 
 export const dynamic = "force-dynamic"
 
@@ -24,9 +24,16 @@ const xml = (body: string, status = 200) => new NextResponse(body, { status, hea
  * Google voice on the SAME relay transport when relay is configured at all,
  * and no relay configured at all → this function's own <Gather><Say> branch.
  */
-const answerOutboundTwiml = (opener: string, turnUrl: string, elevenlabsVoiceId?: string | null) => {
+//
+// WAVE 158 (158G, §9 #3): the voice is GATED — gatedPhoneVoiceAttrs speaks a clone only under its owner's live consent for
+// `ai_isa_phone` in THIS tenant, else the neutral stock voice (logged with its label). The contact's TCPA consent was
+// already required before the dial (outbound-call-gates step 3); this is the second, separate consent.
+const answerOutboundTwiml = async (svc: unknown, tenantId: string, opener: string, turnUrl: string, elevenlabsVoiceId?: string | null) => {
   if (!relayConfigured()) return twimlGatherTurn(opener, turnUrl)
-  const tts = conversationRelayTtsAttrs(elevenlabsVoiceId)
+  // Wave 159 (Y8, DG-02): the grant names outbound calls apart from inbound ones.
+  const gated = await gatedPhoneVoiceAttrs(svc, { voiceId: elevenlabsVoiceId, tenantId, direction: "outbound" })
+  if (gated.neutralVoiceLabel) console.warn(`[voice/outbound] cloned voice refused (${gated.refusedCode}); speaking ${gated.neutralVoiceLabel}`)
+  const tts = gated.attrs
   return twimlConnectRelay(
     process.env.CONVERSATION_RELAY_WSS_URL!,
     opener,
@@ -104,9 +111,15 @@ export async function POST(request: NextRequest) {
           voiceId: brief.elevenlabsVoiceId ?? ctx.identity.elevenlabsVoiceId,
           brokerageId: ctx.brokerageId,
           storageKeyHint: callSid,
+          voiceUse: "ai_isa_phone", // wave 158 (158G): the cloned-voice gate inside renderVoiceDrop — neutral voice on refusal
         })
-        if (rendered.ok) playUrl = rendered.audioUrl
-        else console.error(`[voice/outbound] AMD voice-drop render failed for CallSid ${callSid}, falling back to <Say>: ${rendered.error}`)
+        // Three outcomes, each said once (wave 158 integration): rendered in the agent's voice (silent), rendered in the neutral
+        // voice (warned, labelled), or not rendered (error, <Say> speaks). The earlier `else` hung off the LABEL test, so a clean
+        // render in the agent's own voice was logged as a failure with `undefined` for its reason.
+        if (rendered.ok) {
+          playUrl = rendered.audioUrl
+          if (rendered.neutralVoiceLabel) console.warn(`[voice/outbound] AMD voicemail for CallSid ${callSid} left in ${rendered.neutralVoiceLabel}`)
+        } else console.error(`[voice/outbound] AMD voice-drop render failed for CallSid ${callSid}, falling back to <Say>: ${rendered.error}`)
       } catch (e: any) {
         console.error(`[voice/outbound] AMD voice-drop render threw for CallSid ${callSid}, falling back to <Say>:`, e?.message ?? e)
       }
@@ -150,7 +163,7 @@ export async function POST(request: NextRequest) {
     transcription: appendTranscript((call as any).transcription, null, opener),
   }).eq("id", (call as any).id), { table: "voice_calls", flow: "voice_in_progress", reason: "the call must be answered; a lost status stamp is ledgered" })
 
-  return xml(answerOutboundTwiml(opener, url.replace(/\/outbound$/, "/turn"), brief.elevenlabsVoiceId ?? ctx.identity.elevenlabsVoiceId))
+  return xml(await answerOutboundTwiml(svc, ctx.brokerageId, opener, url.replace(/\/outbound$/, "/turn"), brief.elevenlabsVoiceId ?? ctx.identity.elevenlabsVoiceId))
 }
 
 /** A custom opener still leads with the legally-disclosed line — the brief's

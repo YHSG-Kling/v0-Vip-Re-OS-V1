@@ -43,12 +43,27 @@ export async function recordPortalQuestionReplyAction(input: { taskId: string; s
   const { data: task, error } = await svc.from("tasks").select("id, assigned_to_agent_id, transaction_id").eq("id", input.taskId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
   if (error) return { ok: false, error: "Could not read the task" }
   if (!task) return { ok: false, error: "Task not found" }
-  const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
-  let allowed = (!!ctx.agentId && task.assigned_to_agent_id === ctx.agentId) || TENANT_ADMIN_USER_TYPES.has(ctx.userType)
+  // WAVE 159 (lane 159A4, reach audit): "any tenant admin" was a user type, not a reach — a team lead wrote a reply into
+  // another team's client's portal. The assigned agent, or a seat whose reach covers that agent (the ONE rule:
+  // lib/auth/agent-work-oversight.ts, tasks.assigned_to_agent_id is an agents.id), or the deal's TC below.
+  let allowed = !!ctx.agentId && task.assigned_to_agent_id === ctx.agentId
+  if (!allowed) {
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    // { agentId: null } — an unassigned task — is admitted only to a tenant-wide seat.
+    const reach = await assertOverseesAgentWork(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { agentId: task.assigned_to_agent_id ?? null }, "task")
+    if (!reach.ok && reach.unreadable) return { ok: false, error: reach.error }
+    allowed = reach.ok
+  }
   if (!allowed && ctx.userType === "tc" && task.transaction_id) {
-    const { data: tx } = await svc.from("transactions").select("coordinator_id").eq("id", task.transaction_id).eq("brokerage_id", ctx.brokerageId).maybeSingle()
-    const { data: tc } = tx?.coordinator_id ? await svc.from("transaction_coordinators").select("user_id").eq("id", tx.coordinator_id).eq("brokerage_id", ctx.brokerageId).maybeSingle() : { data: null }
-    allowed = tc?.user_id === ctx.userId
+    // the deal's coordinator, through the ONE coordinator crossing (lib/auth/agent-work-oversight.ts — tenant-pinned, ACTIVE rows
+    // only). FAIL CLOSED: a deal or a crossing that cannot be read admits nobody, and says it could not be read.
+    const { data: tx, error: txErr } = await svc.from("transactions").select("coordinator_id").eq("id", task.transaction_id).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    if (txErr) return { ok: false, error: "The deal's coordinator could not be confirmed just now, so nothing was recorded. Try again shortly." }
+    const coordinatorRecordId = (tx as { coordinator_id?: string | null } | null)?.coordinator_id ?? null
+    const { resolveUserIdsForCoordinatorRecords } = await import("@/lib/auth/agent-work-oversight")
+    const coordinator = await resolveUserIdsForCoordinatorRecords(svc, ctx.brokerageId, [coordinatorRecordId])
+    if (!coordinator.ok) return { ok: false, error: "The deal's coordinator could not be confirmed just now, so nothing was recorded. Try again shortly." }
+    allowed = !!coordinatorRecordId && coordinator.userIdByCoordinatorId.get(coordinatorRecordId) === ctx.userId
   }
   if (!allowed) return { ok: false, error: "Only the assigned agent, the deal's TC or an admin can record this reply" }
   const { recordQuestionReply } = await import("@/lib/portal/question-answer-decision")

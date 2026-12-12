@@ -10,7 +10,9 @@
  *   title | value-range | net-sheet | marketing | timeline | next-steps | comps
  */
 
-import { useEffect, useState } from "react"
+import { useEffect, useState, useTransition } from "react"
+// WAVE 159 (159K3 — the 159D handoff): the buyer pack's button (shopping_agent's producer) is a server action door.
+import { createBuyerConsultationPackAction } from "@/app/actions/artifact-pdf-actions"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -33,10 +35,17 @@ export interface Presentation {
   netSheet: Array<{
     pricePoint:               "conservative" | "target" | "aspirational"
     listPrice:                number
-    estimatedCommission:      number
-    estimatedClosingCosts:    number
+    /** WAVE 158 (158F): null = not provided — never printed as $0. */
+    estimatedCommission:      number | null
+    estimatedClosingCosts:    number | null
     estimatedSellerProceeds:  number
+    /** WAVE 158 (158F): "Estimated proceeds BEFORE … not yet provided" — travels with the proceeds figure. */
+    proceedsLabel?: string
     breakdown?: Record<string, number | undefined>
+    /** WAVE 157 (D02): where the commission came from, and whether the totals exclude it. */
+    commissionBasis?: string
+    commissionLabel?: string
+    totalsExcludeCommission?: boolean
   }>
   marketingPlan: {
     comingSoonStrategy: string
@@ -57,6 +66,40 @@ export interface Presentation {
   status:           string
   agentName:        string | null
   brokerageName:    string | null
+  /** WAVE 159 (159K3): listing_presentations.presentation_type — a buyer consultation gets the buyer's pack, never a seller kit. */
+  presentationType?: string | null
+  /** WAVE 159 (159K3): the seller's PRIVATE plan link (signed for this seller and kit version); null when it cannot be issued. */
+  sellerShareUrl?: string | null
+  sellerShareNote?: string | null
+}
+
+/** WAVE 159 (159K3): the agent's actions on this plan — the buyer's pack (buyer consultation) or the seller's private link. */
+function PresentationActions({ presentation }: { presentation: Presentation }) {
+  const [pending, start] = useTransition()
+  const [note, setNote] = useState<string | null>(null)
+  const isBuyer = (presentation.presentationType ?? "").trim().toLowerCase() === "buyer_consultation"
+  if (isBuyer) {
+    return (
+      <div className="flex items-center gap-2">
+        <Button size="sm" variant="secondary" disabled={pending} onClick={() => start(async () => {
+          const r = await createBuyerConsultationPackAction({ presentationId: presentation.id })
+          setNote(r.success ? "The buyer's pack is ready — preview and approve it in Marketing Studio → Create." : (r.error ?? "The buyer's pack could not be prepared."))
+        })}>
+          {pending ? "Preparing…" : "Prepare the buyer's pack"}
+        </Button>
+        {note && <span role="status" className="text-xs text-muted-foreground">{note}</span>}
+      </div>
+    )
+  }
+  if (!presentation.sellerShareUrl) return presentation.sellerShareNote ? <span className="text-xs text-muted-foreground">{presentation.sellerShareNote}</span> : null
+  return (
+    <div className="flex items-center gap-2">
+      <Button size="sm" variant="secondary" onClick={() => { void navigator.clipboard?.writeText(presentation.sellerShareUrl!).then(() => setNote("Copied. Send it only to the seller.")).catch(() => setNote("Copy failed — select the link instead.")) }}>
+        Copy the seller&apos;s private link
+      </Button>
+      {note && <span role="status" className="text-xs text-muted-foreground">{note}</span>}
+    </div>
+  )
 }
 
 const layoutIcons: Record<Presentation["slideDeck"][number]["layout"], React.ElementType> = {
@@ -119,6 +162,7 @@ export default function PresentationViewer({ presentation }: { presentation: Pre
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
+              <PresentationActions presentation={presentation} />
               <Badge variant="outline">{slideIdx + 1} / {total}</Badge>
               <Button size="sm" variant="outline" onClick={() => setPresentMode(true)} className="gap-1">
                 <Maximize2 className="h-3.5 w-3.5" /> Present
@@ -237,7 +281,7 @@ function SlideContent({
                 <th className="text-right py-3">List price</th>
                 <th className="text-right py-3">Commission</th>
                 <th className="text-right py-3">Closing costs</th>
-                <th className={`text-right py-3 font-semibold ${presentMode ? "text-emerald-400" : "text-emerald-600"}`}>Net to you</th>
+                <th className={`text-right py-3 font-semibold ${presentMode ? "text-emerald-400" : "text-emerald-600"}`}>{(c.rows ?? presentation.netSheet).some((r) => r.proceedsLabel) ? "Proceeds before missing inputs*" : "Net to you"}</th>
               </tr>
             </thead>
             <tbody>
@@ -245,8 +289,8 @@ function SlideContent({
                 <tr key={row.pricePoint} className={`border-b ${presentMode ? "border-slate-700" : ""}`}>
                   <td className="py-3 font-medium capitalize">{row.pricePoint}</td>
                   <td className="text-right">${row.listPrice.toLocaleString()}</td>
-                  <td className={`text-right ${muted}`}>-${row.estimatedCommission.toLocaleString()}</td>
-                  <td className={`text-right ${muted}`}>-${row.estimatedClosingCosts.toLocaleString()}</td>
+                  <td className={`text-right ${muted}`} title={row.commissionLabel}>{row.totalsExcludeCommission || row.estimatedCommission == null ? "not provided" : `-$${row.estimatedCommission.toLocaleString()}`}</td>
+                  <td className={`text-right ${muted}`}>{row.estimatedClosingCosts == null ? "not provided" : `-$${row.estimatedClosingCosts.toLocaleString()}`}</td>
                   <td className={`text-right font-semibold ${presentMode ? "text-emerald-400" : "text-emerald-600"}`}>
                     ${row.estimatedSellerProceeds.toLocaleString()}
                   </td>
@@ -254,6 +298,13 @@ function SlideContent({
               ))}
             </tbody>
           </table>
+          {/* WAVE 157 (D02): the commission's source, said once under the table (never a default rate). */}
+          {(c.rows ?? presentation.netSheet)[0]?.commissionLabel && (
+            <p className={`mt-2 text-xs ${muted}`}>Commission: {(c.rows ?? presentation.netSheet)[0]?.commissionLabel}</p>
+          )}
+          {(c.rows ?? presentation.netSheet)[0]?.proceedsLabel && (
+            <p className={`mt-1 text-xs ${muted}`}>* {(c.rows ?? presentation.netSheet)[0]?.proceedsLabel}</p>
+          )}
         </div>
       )
     }

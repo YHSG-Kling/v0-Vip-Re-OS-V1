@@ -71,7 +71,7 @@ import {
   readReleaseEvidence, deriveO3, listingMediaPoliciesResolved,
   type Freshness, type GateState, type EvidenceRow,
 } from "./release-rules"
-import { RELEASE_STATES, releaseStateVerdict, releaseStateVerdicts, parseReleaseStateTable, releaseClaimAllowed, configurationNote, r6AppliedLive, packetStatusResolved, OWNER_ACTION_SHEET, P0_PACKET_155, type ReleaseStateKey, type ReleaseStateRow } from "./release-rules"
+import { RELEASE_STATES, releaseStateVerdict, releaseStateVerdicts, parseReleaseStateTable, releaseClaimAllowed, configurationNote, r6AppliedLive, packetStatusResolved, OWNER_ACTION_SHEET, P0_PACKET_155, manualE2ERecorded, codeShaFreshness, codeGreenSha, type ReleaseStateKey, type ReleaseStateRow } from "./release-rules"
 
 const ROOT = process.cwd()
 const read = (p: string) => readFileSync(join(ROOT, p), "utf8")
@@ -575,20 +575,29 @@ check("H1 POSITIVE CONTROL — HELD stays open; APPLIED LIVE on a local PostgreS
   !r6AppliedLive("- R6 status: HELD — not applied") && !r6AppliedLive("- R6 status: APPLIED LIVE 2026-12-01 — local PostgreSQL 16.15: 10 rows, vendor REFUSED")
   && !r6AppliedLive("- R6 status: APPLIED LIVE 2026-12-01 — 10 rows, REFUSED") && !r6AppliedLive("- R6 status: APPLIED LIVE 2026-12-01 — hrvaqgvukzxfskkcrwbt 10 rows")
   && r6AppliedLive("- R6 status: APPLIED LIVE 2026-12-01 — hrvaqgvukzxfskkcrwbt AFTER read-back 10 rows; two-tenant script 5 REFUSED then ROLLBACK"))
+// wave 157 (lane 157L, W157-31): the owner-approved manual E2E is an obligation, lifted only by the sheet's dated
+// `- MANUAL-E2E status: PASSED … run <id> workflow_dispatch head <sha> … did not overlap` line (release-rules manualE2ERecorded).
+const manualE2EOpen = !manualE2ERecorded(sheet156)
+obligations.push({ id: "MANUAL-E2E", kind: "owner-decision", open: manualE2EOpen, what: "the owner-approved MANUAL run of the e2e workflow (flows → credentialed half → credentialed half → verdict, one at a time) recorded from its real GitHub run id", where: `${OWNER_ACTION_SHEET} (MANUAL-E2E status line)` })
+check(`H1 the manual E2E is an obligation derived from the sheet's MANUAL-E2E status line (now: ${manualE2EOpen ? "OPEN" : "discharged"}); the sheet carries the line`, /^- MANUAL-E2E status:/m.test(sheet156))
 const STATE_KEYS = RELEASE_STATES.map((s) => s.key)
+// CODE GREEN certifies one exact commit (wave 157, W157-30): the specimen controls hand the verdict a reader that finds the
+// specimen's own commit fresh; the sheet's verdicts below read git.
+const specimenSha = codeGreenSha(RELEASE_STATES.find((s) => s.key === "CODE GREEN")!.specimen.evidence) ?? ""
+const specimenFresh = (sha: string) => (sha === specimenSha ? "fresh" as const : "stale" as const)
 check(`H2 the five release states are distinct in the one source (${STATE_KEYS.join(" · ")})`,
   STATE_KEYS.length === 5 && new Set(STATE_KEYS).size === 5 && ["CODE GREEN", "SECURITY READBACK GREEN", "LEGAL/LICENSING READY", "PREVIEW LIVE VERIFIED", "PUBLIC RELEASE AUTHORIZED"].every((k) => STATE_KEYS.includes(k as ReleaseStateKey)))
 const rowOfState = (k: ReleaseStateKey, over: Partial<ReleaseStateRow> = {}): ReleaseStateRow => { const s = RELEASE_STATES.find((x) => x.key === k)!; return { state: k, status: "MET", date: "2026-12-01", origin: s.specimen.origin, reader: s.specimen.reader, evidence: s.specimen.evidence, ...over } }
 const stateCtl: string[] = []
 for (const s of RELEASE_STATES) {
-  const ctx = { openBlockers: [] as string[], otherStatesMet: true }
+  const ctx = { openBlockers: [] as string[], otherStatesMet: true, codeShaFresh: specimenFresh }
   if (!releaseStateVerdict(s.key, rowOfState(s.key), ctx).met) stateCtl.push(`${s.key} specimen refused`)
   if (releaseStateVerdict(s.key, rowOfState(s.key, { date: "today" }), ctx).met) stateCtl.push(`${s.key} undated accepted`)
   if (releaseStateVerdict(s.key, rowOfState(s.key, { status: "NOT MET" }), ctx).met) stateCtl.push(`${s.key} NOT MET accepted`)
   if (s.live && releaseStateVerdict(s.key, rowOfState(s.key, { origin: "simulated" }), ctx).met) stateCtl.push(`${s.key} simulated origin accepted`)
   if (s.live && releaseStateVerdict(s.key, rowOfState(s.key, { origin: "local_db" }), ctx).met) stateCtl.push(`${s.key} local_db origin accepted`)
   if (s.live && releaseStateVerdict(s.key, rowOfState(s.key, { evidence: `${s.specimen.evidence}; measured on a local PostgreSQL 16 scratch database` }), ctx).met) stateCtl.push(`${s.key} local evidence accepted`)
-  if (s.blockedBy.length && releaseStateVerdict(s.key, rowOfState(s.key), { openBlockers: [s.blockedBy[0]], otherStatesMet: true }).met) stateCtl.push(`${s.key} met with ${s.blockedBy[0]} open`)
+  if (s.blockedBy.length && releaseStateVerdict(s.key, rowOfState(s.key), { openBlockers: [s.blockedBy[0]], otherStatesMet: true, codeShaFresh: specimenFresh }).met) stateCtl.push(`${s.key} met with ${s.blockedBy[0]} open`)
   for (const o of RELEASE_STATES) if (o !== s && releaseStateVerdict(s.key, rowOfState(s.key, { origin: o.specimen.origin, evidence: o.specimen.evidence, reader: o.specimen.reader }), ctx).met) stateCtl.push(`${s.key} accepts ${o.key}'s evidence`)
 }
 check(`H3 each state has its OWN evidence rule: every specimen accepted; undated, NOT MET, blocked, simulated, local and another state's evidence refused (${RELEASE_STATES.length} × 7 controls)`, stateCtl.length === 0, stateCtl.join("; "))
@@ -601,10 +610,11 @@ const p155 = has(P0_PACKET_155) ? read(P0_PACKET_155) : ""
 const statusOpen = ([["LEGAL", /\b(attorney|counsel)\b/i], ["LICENSES", /\blicense/i], ["LIVE-PROBES", /\bdpl_[A-Za-z0-9]+/]] as const).filter(([id, ev]) => !packetStatusResolved(p155, id, ev)).map(([id]) => id)
 const openBlockers156 = [...obligations.filter((o) => o.open).map((o) => o.id), ...statusOpen]
 const stateRows = parseReleaseStateTable(sheet156)
-const verdicts156 = releaseStateVerdicts(stateRows, openBlockers156)
+const treeFresh = codeShaFreshness(ROOT)
+const verdicts156 = releaseStateVerdicts(stateRows, openBlockers156, treeFresh)
 for (const v of verdicts156) console.log(`    ${v.met ? "MET    " : "NOT MET"} ${v.key.padEnd(26)} ${v.why}`)
 check(`H5 the sheet's release-state table names all five states and each verdict is the rule's over its row (${verdicts156.filter((v) => v.met).length} of 5 met; derived, never pinned)`,
-  STATE_KEYS.every((k) => stateRows.has(k)) && verdicts156.every((v) => v.met === releaseStateVerdict(v.key, stateRows.get(v.key), { openBlockers: openBlockers156, otherStatesMet: verdicts156.filter((x) => x.key !== "PUBLIC RELEASE AUTHORIZED").every((x) => x.met) }).met),
+  STATE_KEYS.every((k) => stateRows.has(k)) && verdicts156.every((v) => v.met === releaseStateVerdict(v.key, stateRows.get(v.key), { openBlockers: openBlockers156, otherStatesMet: verdicts156.filter((x) => x.key !== "PUBLIC RELEASE AUTHORIZED").every((x) => x.met), codeShaFresh: treeFresh }).met),
   STATE_KEYS.filter((k) => !stateRows.has(k)).join(", "))
 const publicAuthorized = verdicts156.find((v) => v.key === "PUBLIC RELEASE AUTHORIZED")!.met
 const claimHits: string[] = []

@@ -52,6 +52,15 @@ export async function logMentorSession(input: {
     const admin = await resolveTenantAdmin(caller.supabase, caller.userId, { user_type: caller.userType, brokerage_id: brokerageId })
     if (!admin.ok) return { ok: false, error: admin.error }
     if (!admin.isTenantAdmin) return { ok: false, error: "Only the mentor, the mentee or a brokerage admin can log this session." }
+    // WAVE 159 (lane 159A4): the roster is a role, not a reach — a team lead or an office broker logs (and so pays points for)
+    // only a pairing whose two agents sit in its list scope, with write reach (lib/auth/agent-work-oversight.ts). Before the
+    // insert, the event and the bell.
+    const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listed = await resolveAgentWorkListScope(svc, { userId: caller.userId, brokerageId, userType: caller.userType })
+    if (!listed.ok) return { ok: false, error: listed.error }
+    if (!listed.scope.canWrite || !agentWorkInListScope(listed.scope, { agentId: input.mentorAgentId }) || !agentWorkInListScope(listed.scope, { agentId: input.menteeAgentId })) {
+      return { ok: false, error: "This pairing includes an agent outside the teams or offices you oversee." }
+    }
   }
   const user = { id: caller.userId }
 
@@ -92,9 +101,11 @@ export async function logMentorSession(input: {
   if ((input.menteeRating ?? 5) <= 2 && brokerageId) {
     try {
       const { resolveOrgRecipients } = await import("@/lib/kernel/org-recipients")
-      const recipients = await resolveOrgRecipients(svc, brokerageId)
+      // WAVE 159 (lane 159A4): the mentee's office broker and the seats whose scope holds the mentee — not every broker.
+      const recipients = await resolveOrgRecipients(svc, brokerageId, { record: { agentId: input.menteeAgentId } })
       for (const uid of recipients) {
-        await svc.from("notifications").insert({ user_id: uid, brokerage_id: brokerageId, type: "mentor_mismatch_review", title: "A mentee rated a session poorly", body: "Consider reviewing this mentor pairing.", entity_type: "agent", entity_id: input.menteeAgentId, priority: "medium", is_read: false }).then(undefined, () => {})
+        const { error: bellErr } = await svc.from("notifications").insert({ user_id: uid, brokerage_id: brokerageId, type: "mentor_mismatch_review", title: "A mentee rated a session poorly", body: "Consider reviewing this mentor pairing.", entity_type: "agent", entity_id: input.menteeAgentId, priority: "medium", is_read: false })
+        if (bellErr) console.error(`[logMentorSession] mismatch bell refused for ${uid}: ${bellErr.message}`)
       }
     } catch { /* best-effort */ }
   }
@@ -285,6 +296,12 @@ export async function getMentorLift(): Promise<{ ok: true; lift: MentorLift } | 
   const brokerageId = caller.brokerageId
 
   const svc = createServiceClient()
+  // WAVE 159 (lane 159A4): the KPI is computed over the agents in the caller's list scope — the owner's tenant, an office
+  // broker's office, a team lead's team (lib/auth/agent-work-oversight.ts) — resolved before any read. The roster no longer
+  // reads every agent's production.
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listed = await resolveAgentWorkListScope(svc, { userId: caller.userId, brokerageId, userType: caller.userType })
+  if (!listed.ok) return { ok: false, error: listed.error }
   const [agentsRes, relsRes, scoresRes] = await Promise.all([
     svc.from("agents").select("id, years_experience, ytd_transactions").eq("brokerage_id", brokerageId).eq("is_active", true).limit(2000),
     svc.from("agent_mentor_relationships").select("mentee_agent_id").eq("brokerage_id", brokerageId).eq("status", "active").limit(2000),
@@ -292,7 +309,7 @@ export async function getMentorLift(): Promise<{ ok: true; lift: MentorLift } | 
   ])
   const refused = [agentsRes.error, relsRes.error, scoresRes.error].find(Boolean)
   if (refused) return { ok: false, error: `Mentor lift read refused: ${refused.message}` }
-  const agents = agentsRes.data
+  const agents = ((agentsRes.data ?? []) as Array<{ id: string }>).filter((a) => agentWorkInListScope(listed.scope, { agentId: a.id }))
   const rels = relsRes.data
   const scores = scoresRes.data
   const mentored = new Set(((rels ?? []) as any[]).map((r) => r.mentee_agent_id))
@@ -306,4 +323,62 @@ export async function getMentorLift(): Promise<{ ok: true; lift: MentorLift } | 
     ok: true,
     lift: computeMentorLift(newer.filter((a) => mentored.has(a.id)).map(toStat), newer.filter((a) => !mentored.has(a.id)).map(toStat)),
   }
+}
+
+// ─── Coaching moments (wave 159, round Y, lane Y4 — addendum §2B, gate G159-N10) ─────────────────────────────────────────
+//
+// The doors behind the Coaching page's "moments" card and the mentor's side of it. Tenant and person come from the SESSION
+// (requireCaller), never from the request; the rules live in lib/kernel/agent-coaching.ts. Nothing here awards points or a
+// badge: a display is not a completion.
+
+/** The agent's own response to a coaching moment: viewed, accepted (enrols them and asks their mentor for a check-in) or ignored. */
+export async function respondToCoachingMomentAction(
+  momentId: string,
+  event: "viewed" | "accepted" | "ignored",
+): Promise<{ ok: true; state: string; enrolled: boolean; mentorAsked: boolean } | { ok: false; error: string }> {
+  const caller = await requireCaller()
+  if (!caller.ok) return { ok: false, error: caller.error }
+  if (event !== "viewed" && event !== "accepted" && event !== "ignored") return { ok: false, error: "Choose view, accept or not now." }
+  const { recordMomentFeedback } = await import("@/lib/kernel/agent-coaching")
+  type Out = { ok: true; state: string; enrolled: boolean; mentorAsked: boolean } | { ok: false; error: string }
+  const respond = async (): Promise<Out> => {
+    const r = await recordMomentFeedback(createServiceClient(), { brokerageId: caller.brokerageId, userId: caller.userId, momentId, event })
+    if (!r.ok) return { ok: false, error: r.error }
+    return { ok: true, state: r.plan.state, enrolled: !!r.plan.course?.enrolled, mentorAsked: event === "accepted" && !!r.plan.mentor }
+  }
+  // WAVE 159 (lane Y11, gate N27): a DECISION (accept / not now) is a receipted act — it enrols the agent and asks a mentor. A bare view
+  // is a display, not a decision (addendum §2B), so it leaves no receipt.
+  if (event === "viewed") return respond()
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const r = await ledgerSessionAction({ brokerageId: caller.brokerageId, action: `coaching.moment.${event}`, actor: { type: "user", userId: caller.userId }, subject: { type: "coaching_moment", id: momentId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, respond)
+  return "ok" in r ? r : { ok: false, error: r.error ?? "Not run" }
+}
+
+/** The AGENT shares ONE of their own clients with their assigned mentor for a limited time. The contact gate runs first. */
+export async function shareClientWithMentorAction(
+  momentId: string,
+  contactId: string,
+): Promise<{ ok: true; expiresAt: string } | { ok: false; error: string }> {
+  const caller = await requireCaller()
+  if (!caller.ok) return { ok: false, error: caller.error }
+  const { assertCanActOnContact } = await import("@/lib/auth/contact-access")
+  const gate = await assertCanActOnContact(contactId, { intent: "read" })
+  if (!gate.ok) return { ok: false, error: gate.error }
+  const { grantMentorClientContext } = await import("@/lib/kernel/agent-coaching")
+  // WAVE 159 (lane Y11, gate N27): sharing a client with a mentor is a time-limited access GRANT — it leaves a receipt naming the moment and the contact.
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const r = await ledgerSessionAction({ brokerageId: caller.brokerageId, action: "coaching.mentor_client_context.grant", actor: { type: "user", userId: caller.userId }, subject: { type: "contact", id: contactId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { moment_id: momentId } },
+    () => grantMentorClientContext(createServiceClient(), { brokerageId: caller.brokerageId, userId: caller.userId, momentId, contactId }))
+  return "ok" in r ? r : { ok: false, error: r.error ?? "Not run" }
+}
+
+/** The MENTOR reads the redacted card of a client the agent shared. No grant, no card. */
+export async function readSharedClientCardAction(
+  momentId: string,
+  contactId: string,
+): Promise<{ ok: true; card: { firstName: string | null; stage: string | null } } | { ok: false; error: string }> {
+  const caller = await requireCaller()
+  if (!caller.ok) return { ok: false, error: caller.error }
+  const { readMentorClientContext } = await import("@/lib/kernel/agent-coaching")
+  return readMentorClientContext(createServiceClient(), { brokerageId: caller.brokerageId, mentorUserId: caller.userId, momentId, contactId })
 }

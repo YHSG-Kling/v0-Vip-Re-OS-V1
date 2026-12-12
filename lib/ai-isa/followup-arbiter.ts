@@ -187,6 +187,8 @@ interface ChannelConsent {
   email_unsubscribed?: boolean | null
   phone?: string | null
   tcpa_consent?: boolean | null
+  /** Wave 159 (159E1): the evidence-backed answer (phoneConsentEvidenceFor) — attached by the loader; absent → no text / call. */
+  phone_consent_evidence?: { sms?: boolean; voice?: boolean } | null
   sms_opt_out?: boolean | null
   phone_opt_out?: boolean | null
   call_stop_flag?: boolean | null
@@ -245,6 +247,7 @@ const tierOf = (usd: number | null | undefined): SpendTier => (usd === undefined
  * available or not, is shown to the model and written to the ledger with its reasons. Module-private (like every arbiter step):
  * scripts/intent-driven-followup-guard.ts drives every arm THROUGH arbitrateAndRecordExperience with seeded rows + seams.
  */
+const NO_PHONE_EVIDENCE = "flagged as consenting, but no consent record for this number is on file (what they agreed to, when and where) — the flag alone authorizes nothing"
 function evaluateChannelReadiness(input: ChannelReadinessInput): ChannelCheck[] {
   const c = input.consent
   const granted = grantedBySettings(input.tenantAllowed)
@@ -254,6 +257,9 @@ function evaluateChannelReadiness(input: ChannelReadinessInput): ChannelCheck[] 
     if (c.tcpa_consent !== true) refuse(channel === "voice_drop"
       ? "no recorded TCPA consent — a ringless voicemail is a call under the TCPA (FCC declaratory ruling, Nov 2022), so it needs the same prior express consent"
       : "no recorded TCPA consent for an AI / autodialed call (an AI-generated voice is an 'artificial voice' under the TCPA — FCC declaratory ruling, Feb 2024)")
+    // Wave 159 (159E1, G159-14 follow-up — addendum §J): the flag alone authorizes nothing; the evidence-backed answer the loader
+    // attaches (phoneConsentEvidenceFor) must say yes. Absent → refused (fail closed).
+    else if (c.phone_consent_evidence?.voice !== true) refuse(NO_PHONE_EVIDENCE)
     if (c.phone_opt_out) refuse("opted out of calls")
     if (c.call_stop_flag) refuse("asked us to stop calling (call_stop_flag)")
     if (c.dnc_status) refuse("on a do-not-call list")
@@ -271,6 +277,7 @@ function evaluateChannelReadiness(input: ChannelReadinessInput): ChannelCheck[] 
       case "sms":
         if (!c.phone) refuse("no phone number on file")
         if (c.tcpa_consent !== true) refuse("no recorded TCPA consent for texts")
+        else if (c.phone_consent_evidence?.sms !== true) refuse(NO_PHONE_EVIDENCE)
         if (c.sms_opt_out) refuse("opted out of texts")
         if (c.dnc_status) refuse("on a do-not-call list")
         break
@@ -1140,6 +1147,12 @@ export function lateResultDisposition(i: {
   if (o.humanEngagedAt && after(o.humanEngagedAt)) return { disposition: "stale_human_owns", reason: "a person on the team answered after the fallback — the AI does not compete" }
   if (i.fallbackAnswered || after(o.lastOutboundAt)) return { disposition: "stale_answered", reason: "the person was already answered (the fallback or a newer reply) — the late result would be a duplicate" }
   if (after(o.lastInboundAt)) return { disposition: "stale_newer_inbound", reason: "they wrote again after the fallback — that newer message gets its own fresh evaluation" }
+  // WAVE 159 (lane 159J, gate G159-20 — "a pending obligation cannot disappear just because the model returned no action"). The
+  // fallback's send FAILED and nobody has answered them: the obligation is still owed whatever the late model said. Before this, a
+  // late answer that named no usable option settled the obligation as stale_refused — the person stayed unanswered and nothing
+  // redrove it, while ANY usable late answer (even one agreeing with the failed fallback) re-arbitrated. The re-arbitration never
+  // executes the late answer; it is a fresh evaluation on the newest transcript, once per inbound (its own cycle).
+  if (!i.lateOptionId && i.fallbackDispatchFailed) return { disposition: "re_arbitrate", reason: "the fallback's send did not go, nobody has answered them, and the late model offered no usable action — the obligation still stands: a fresh evaluation on the newest transcript (consent, ownership and the at-most-once send key re-checked)" }
   if (!i.lateOptionId) return { disposition: "stale_refused", reason: "the late answer would have been refused by the closed menu's validator" }
   if (i.lateOptionId === i.fallbackOptionId && !i.fallbackDispatchFailed) return { disposition: "stale_same_as_fallback", reason: "the late answer agrees with the fallback that already ran" }
   return { disposition: "re_arbitrate", reason: i.fallbackDispatchFailed ? `the fallback's send did not go and nobody has answered them — a fresh evaluation on the newest transcript (consent, ownership and the at-most-once send key re-checked)` : `nobody has answered them and the late judgment (${i.lateOptionId}) differs from the fallback (${i.fallbackOptionId}) — a fresh evaluation on the newest transcript` }
@@ -1742,7 +1755,8 @@ export async function lawfulChannelsForContact(svc: { from: (t: string) => any }
   const { data: contact, error } = await svc.from("contacts").select(READINESS_CONTACT_COLUMNS).eq("id", a.contactId).eq("brokerage_id", a.brokerageId).maybeSingle()
   if (error) return { ok: false, reason: `contact consent read refused: ${error.message}` }
   if (!contact) return { ok: false, reason: "contact not in this brokerage" }
-  const checks = evaluateChannelReadiness({ consent: contact as ChannelConsent, tenantAllowed: EVERY_SETTINGS_GRANT, saturated: null, providers: null, unitCostUsd: {}, audienceMatch: false, deliveryFailures: null })
+  const phone_consent_evidence = await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenceFor(svc as any, { brokerageId: a.brokerageId, contactId: a.contactId, phone: (contact as ChannelConsent).phone ?? null })
+  const checks = evaluateChannelReadiness({ consent: { ...(contact as ChannelConsent), phone_consent_evidence }, tenantAllowed: EVERY_SETTINGS_GRANT, saturated: null, providers: null, unitCostUsd: {}, audienceMatch: false, deliveryFailures: null })
   const lawful = new Set<ArbiterChannel>(checks.filter((c) => c.available).map((c) => c.channel))
   const refusals: Record<string, string[]> = {}
   for (const c of checks) if (!c.available) refusals[c.channel] = c.reasons.filter((r) => !r.startsWith("caveat:")).slice(0, 3)
@@ -2219,7 +2233,7 @@ async function loadChannelReadiness(
   svc: { from: (t: string) => any },
   a: { brokerageId: string; contactId: string; tenantAllowed: readonly string[] },
   deps: {
-    providers?: (svc: unknown, brokerageId: string) => Promise<{ rows: Array<{ provider: string; category: string; ready: boolean }> }>
+    providers?: (svc: unknown, brokerageId: string) => Promise<{ rows: Array<{ provider: string; category: string; ready: boolean; state?: string }> }>
     budget?: (brokerageId: string) => Promise<{ allowed?: boolean; reason?: string; remainingBudget: number | null }>
     prices?: () => Promise<Partial<Record<ArbiterChannel, number | null>>>
   } = {},
@@ -2261,7 +2275,17 @@ async function loadChannelReadiness(
       for (const [ch, rule] of Object.entries(CHANNEL_PROVIDER_MATRIX) as Array<[ArbiterChannel, ChannelProviderRule]>) {
         if (!(rule.categories?.length || rule.providers?.length)) continue
         const rows = r.rows.filter((row) => (rule.categories ?? []).includes(row.category) || (rule.providers ?? []).includes(row.provider))
-        providers[ch] = rows.some((row) => row.ready) ? "ready" : "not_ready"
+        // WAVE 157 (integration of lane 157L) — DISPLAY TRUTH IS NOT A SEND VERDICT. A credential the tenant SAVED that no
+        // provider check has confirmed reads `saved_unverified` on every screen ("Waiting for confirmation", never Connected)
+        // and its readiness row is not ready. That is not evidence the lane is down: integration_credentials has no
+        // verification column, so such a row can never be confirmed, and before wave 157 it carried the send. Dropping the
+        // channel here would silently turn every automated follow-up for that tenant into a wait. The channel stays
+        // ATTEMPTABLE — this is a pre-check, the dispatcher's provider gate decides and the provider's answer to the real
+        // send is the confirmation — and the fact is published as a blind spot, never as "ready".
+        const confirmed = rows.some((row) => row.ready)
+        const savedOnly = !confirmed && rows.some((row) => row.state === "saved_unverified")
+        providers[ch] = confirmed || savedOnly ? "ready" : "not_ready"
+        if (savedOnly) tenantSpots.push(`provider: ${ch} rides a credential that is saved but not yet confirmed by its provider — the dispatcher's provider gate decides`)
       }
     } catch (e) {
       tenantSpots.push(`provider: the readiness scan could not run (${e instanceof Error ? e.message : String(e)}) — the dispatcher's provider gate decides`)
@@ -2302,7 +2326,8 @@ async function loadChannelReadiness(
   else deliveryFailures = deliveryFailuresFrom((dr.data ?? []) as Array<{ channel: string | null; verdict: string | null; provider_status: string | null }>)
 
   const checks = evaluateChannelReadiness({
-    consent: contact as ChannelConsent, tenantAllowed: a.tenantAllowed,
+    // Wave 159 (159E1): the evidence-backed phone answer, not the flag alone (addendum §J).
+    consent: { ...(contact as ChannelConsent), phone_consent_evidence: await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenceFor(svc as any, { brokerageId: a.brokerageId, contactId: a.contactId, phone: (contact as ChannelConsent).phone ?? null }) }, tenantAllowed: a.tenantAllowed,
     saturated, providers, unitCostUsd, budgetRemainingUsd, sendsBlocked, audienceMatch: false, deliveryFailures,
   })
   return { ok: true, checks, blindSpots }
@@ -3427,15 +3452,22 @@ export async function persistNextActionFollowOn(svc: { from: (t: string) => any 
  */
 export async function supersedeFollowOnsForPerson(
   svc: { from: (t: string) => any },
-  a: { brokerageId: string; subject: { type: "contact" | "lead"; id: string }; reason: "recipient_replied" | "opt_out_all" | "opt_out_channel"; channel?: string | null; now: Date; eventRef?: string | null },
+  a: { brokerageId: string; subject: { type: "contact" | "lead"; id: string }; reason: "recipient_replied" | "opt_out_all" | "opt_out_channel" | "evidence_withdrawn"; channel?: string | null; now: Date; eventRef?: string | null
+    /** WAVE 158 (158B): with reason `evidence_withdrawn` — the evidence / signal ids a dispute, correction or source revocation
+     *  withdrew (lib/intent/movement-signals.ts withdrawEvidenceDerivedSignals). Only a pending touch whose source event names one
+     *  of them is cancelled; an unrelated touch for the same person is left alone. */
+    evidenceIds?: readonly string[] },
   deps: { routeToAgent?: typeof routeToAgent } = {},
 ): Promise<{ consumed: number; cancelled: number; notified: number; errors: string[] }> {
   const out = { consumed: 0, cancelled: 0, notified: 0, errors: [] as string[] }
   try {
+    // WAVE 158 (158B): a withdrawal with no evidence named cancels nothing (fail closed — never "every touch for this person").
+    const withdrawn = new Set((a.evidenceIds ?? []).filter((x) => typeof x === "string" && x))
+    if (a.reason === "evidence_withdrawn" && withdrawn.size === 0) { out.errors.push("evidence_withdrawn names no evidence — nothing cancelled"); return out }
     // THE DECISION for an opt-out: the canonical suppression check confirms it on the person's own flags and the platform list
     // before anything is cancelled (an event that was reversed, or that names nobody suppressed, cancels nothing). A reply needs
     // no gate: the inbound message IS the evidence. A refused check cancels nothing here — every send still meets the same gate.
-    if (a.reason !== "recipient_replied" && a.subject.type === "contact") {
+    if (a.reason !== "recipient_replied" && a.reason !== "evidence_withdrawn" && a.subject.type === "contact") {
       const { checkSuppression } = await import("@/lib/kernel/compliance/check-suppression")
       const ch = a.reason === "opt_out_all" ? "email" : canonicalArbiterChannel(a.channel ?? "")
       const supChannel = ch === "email" || ch === "sms" || ch === "phone" ? ch : ch === "direct_mail" ? "mail" : null
@@ -3463,6 +3495,9 @@ export async function supersedeFollowOnsForPerson(
         else { status = "cancelled"; why = "superseded: the recipient replied — the live conversation owns the next step and this stale scheduled item is cancelled" }
       } else if (a.reason === "opt_out_all") {
         status = "cancelled"; why = "superseded: the recipient opted out of every channel — every schedule ends"
+      } else if (a.reason === "evidence_withdrawn") {
+        const refs = [p.source_event?.id, p.source_event?.causal_parent, p.evidence_ref, p.signal_id].filter((x): x is string => typeof x === "string")
+        if (refs.some((x) => withdrawn.has(x))) { status = "cancelled"; why = "superseded: the evidence this touch rested on was disputed, corrected or its source revoked — the derived signal is withdrawn" }
       } else if (isNext && channel && Array.isArray(p.eligibility?.channels) && (p.eligibility.channels as string[]).includes(channel)) {
         status = "cancelled"; why = `superseded: the recipient opted out of ${channel}`
       }

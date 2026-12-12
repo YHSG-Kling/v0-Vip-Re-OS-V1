@@ -42,6 +42,8 @@ import {
   ThumbsDown,
   ThumbsUp,
 } from "lucide-react"
+// WAVE 159 (159K3, COPY-AUDIT.tsv): stored keys are shown through THE one label map (app/components/layout/plain-label.ts), never as written.
+import { plainLabel, STAGE_LABEL, STATUS_LABEL } from "@/app/components/layout/plain-label"
 
 // ─── SELLER STAGE MEANING ─────────────────────────────────────────────────────
 
@@ -250,7 +252,7 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
       {/* Milestone-gated education for sellers. Lessons unlock as the
           listing moves through stages (listing_live → first_showing →
           offer_received → under_contract → closing_prep). Hides on empty. */}
-      <MilestoneEducationPanel contactId={contactId} />
+      <MilestoneEducationPanel contactId={contactId} view="seller" />
         <EducationTutorCard contactId={contactId} />
 
       {/* 0. WHAT'S NEW — kernel fan-out feeds milestones from listing
@@ -344,7 +346,7 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
             {milestones.filter((m: any) => m.status === 'pending').slice(0, 3).map((m: any) => (
               <div key={m.id} className="flex items-center gap-2 text-sm py-1">
                 <div className="h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0" />
-                <span className="text-foreground">{m.milestone_name?.replace(/_/g, ' ')}</span>
+                <span className="text-foreground">{plainLabel(STAGE_LABEL, m.milestone_name)}</span>
               </div>
             ))}
             <div className="mt-3">
@@ -594,7 +596,7 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
                       <p className="font-medium text-sm truncate">{va.vendor?.business_name || "Vendor"}</p>
                       <p className="text-xs text-muted-foreground">{va.vendor?.vendor_type || va.assignment_type}</p>
                     </div>
-                    <Badge variant="secondary">{va.status}</Badge>
+                    <Badge variant="secondary">{plainLabel(STATUS_LABEL, va.status)}</Badge>
                   </div>
                 ))}
               </div>

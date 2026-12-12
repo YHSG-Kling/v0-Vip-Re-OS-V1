@@ -27,9 +27,9 @@
  */
 
 import { createServiceClient } from "@/lib/supabase/service"
-import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { KernelEvent } from "@/lib/kernel/events"
 import { emitKernelEvent } from "@/lib/kernel/emit"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 export type ClaimHandoffResult =
   | { ok: true; contactId: string; notified: boolean; notifyError?: string }
@@ -38,7 +38,7 @@ export type ClaimHandoffResult =
 export async function claimHandoffAction(input: {
   qualificationId: string
 }): Promise<ClaimHandoffResult> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.userId || !ctx.brokerageId) {
     return { ok: false, error: "Unauthorized" }
   }

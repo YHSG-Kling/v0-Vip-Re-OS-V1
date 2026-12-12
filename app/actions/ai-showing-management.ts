@@ -68,8 +68,25 @@ export async function getTours(
     }
 
     // agents.id, from the session. Never a users.id, never a caller's claim.
+    // WAVE 159 (lane 159X2, X2-07 / R2E-12): an admin's `agentId` was taken as asked — an office broker read another office's
+    // agent's tour book, and with no `agentId` the whole tenant's. Now the ONE reach rule decides: a named agent must be one the
+    // seat oversees (lib/auth/agent-work-oversight.ts assertOverseesAgentWork — own book, led team, overseen office, the tenant
+    // owner, the compliance officer's review); with none named, the list is narrowed to the seat's list scope (own, led teams,
+    // overseen offices, the tenant). Every other seat reads its OWN book only. Fail closed, in words.
     let agentFilter: string | undefined
-    if (isAdminOrBroker({ user_type: ctx.userType })) {
+    let tourScope: import("@/lib/auth/agent-work-oversight").AgentWorkListScope | null = null
+    const oversightSeat = isAdminOrBroker({ user_type: ctx.userType }) || ["team_lead", "team_leader"].includes(String(ctx.userType ?? ""))
+    if (oversightSeat) {
+      const tourDb = createServiceClient()
+      const oversight = await import("@/lib/auth/agent-work-oversight")
+      if (agentId && agentId !== ctx.agentId) {
+        const reach = await oversight.assertOverseesAgentWork(tourDb as never, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { agentId }, "tour book")
+        if (!reach.ok) return { success: false, error: reach.error, tours: [] }
+      } else if (!agentId) {
+        const ls = await oversight.resolveAgentWorkListScope(tourDb as never, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+        if (!ls.ok) return { success: false, error: ls.error, tours: [] }
+        tourScope = ls.scope
+      }
       agentFilter = agentId
     } else {
       if (!ctx.agentId) return { success: false, error: "Agent profile not found", tours: [] }
@@ -87,6 +104,10 @@ export async function getTours(
       .order("tour_date", { ascending: false })
 
     if (agentFilter) query = query.eq("agent_id", agentFilter)
+    else if (tourScope) {
+      const { applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+      query = applyAgentWorkListScope(query, tourScope, { agent: "agent_id" })
+    }
     if (range?.from) query = query.gte("tour_date", range.from)
     if (range?.to) query = query.lte("tour_date", range.to)
 
@@ -130,16 +151,38 @@ export async function updateTour(tourId: string, updates: any) {
     // WAVE 155 (155R3): the receipt needs the SESSION actor; a signed-out caller already wrote nothing (RLS), so refusing it changes no outcome.
     const ctx = await getAgentContext()
     if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false, error: "Unauthorized" }
+    const tenantId: string = ctx.brokerageId // the checked tenant, held for the ledger callback (a property narrowing does not survive into it)
     const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
     return await ledgerSessionAction({ brokerageId: ctx.brokerageId, action: "showing.tour.update", actor: { type: "user", userId: ctx.userId, agentId: ctx.agentId ?? null }, subject: { type: "tour", id: isValidUUID(tourId) ? tourId : null, ref: isValidUUID(tourId) ? null : "tour" }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
+    // WAVE 159 (lane 159F2 — R2E-12): `{ ...updates }` was spread into the row, so a caller mass-assigned agent_id or brokerage_id
+    // (inside the tours RLS) and edited any colleague's tour. Only the tour's own working fields are written, the tour must be in
+    // the SESSION tenant and inside the ONE reach rule over its agent, and the write is pinned and counted (CLAUDE.md §3).
+    if (!isValidUUID(tourId)) return { success: false, error: "Invalid tour ID" }
+    const TOUR_EDITABLE: readonly string[] = ["status", "notes", "tour_date", "start_time", "start_address", "scheduled_at"]
+    const patch: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries((updates ?? {}) as Record<string, unknown>)) {
+      if (!TOUR_EDITABLE.includes(k)) return { success: false, error: "That change can't be made here — a tour's agent, buyer and brokerage are not edited from the tour panel." }
+      patch[k] = v
+    }
+    if (Object.keys(patch).length === 0) return { success: false, error: "Nothing to change." }
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const tourSvc = createServiceClient()
+    const { data: tourRow, error: tourReadErr } = await tourSvc.from("tours").select("id, agent_id").eq("id", tourId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    if (tourReadErr) return { success: false, error: "This tour could not be read — nothing was changed." }
+    if (!tourRow) return { success: false, error: "Tour not found in your brokerage" }
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const tourReach = await assertOverseesAgentWork(tourSvc, { userId: ctx.userId ?? "", brokerageId: tenantId, userType: ctx.userType }, { agentId: (tourRow as { agent_id?: string | null }).agent_id ?? null }, "tour", { act: "deal" })
+    if (!tourReach.ok) return { success: false, error: tourReach.error }
     const { data, error } = await supabase
       .from("tours")
-      .update({ ...updates, updated_at: new Date().toISOString() })
+      .update({ ...patch, updated_at: new Date().toISOString() })
       .eq("id", tourId)
+      .eq("brokerage_id", ctx.brokerageId)
       .select()
-      .single()
+      .maybeSingle()
 
     if (error) throw error
+    if (!data) return { success: false, error: "The tour was not changed — it may have been removed or changed since you opened it." }
     revalidatePath("/dashboard")
     return { success: true, tour: data }
     })
@@ -179,12 +222,37 @@ export async function optimizeTourRoute(tourId: string) {
     const svc = createServiceClient()
     const { data: tour, error: tourError } = await svc
       .from("tours")
-      .select("id, brokerage_id")
+      .select("id, brokerage_id, agent_id")
       .eq("id", tourId)
+      .eq("brokerage_id", ctx.brokerageId)
       .maybeSingle()
-    if (tourError) return { success: false, error: tourError.message }
+    if (tourError) return { success: false, error: "The tour could not be read — the route was not changed. Try again in a moment." }
     if (!tour || tour.brokerage_id !== ctx.brokerageId) {
       return { success: false, error: "Tour not found" }
+    }
+
+    // WAVE 159 (lane A2, handed over by 159A3 — audit §7.2 "no role or own-work gate"): a signed-in seat of the tenant is not
+    // reach over THIS tour. A tour is its agent's work (tours.agent_id → agents.id) and so is every showing booked on it; the
+    // caller must be that agent, or oversee that agent's work under the ONE office-aware rule (lib/auth/agent-work-oversight.ts
+    // assertOverseesAgentWork — owner tenant-wide, broker per office, team lead per team). Asked for the tour's agent and for each
+    // other agent a showing on the tour carries, BEFORE the optimizer runs: the optimizer geocodes every stop through a provider
+    // and rewrites the stop order, the tour's drive total and a route row. Any read it needs that fails refuses (fail closed).
+    {
+      const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+      const viewer = { userId: ctx.userId ?? "", brokerageId: ctx.brokerageId, userType: ctx.userType }
+      const tourAgentId = ((tour as { agent_id?: string | null }).agent_id ?? null) as string | null
+      const { data: tourShowings, error: showingsError } = await svc
+        .from("showings")
+        .select("agent_id")
+        .eq("tour_id", tourId)
+        .eq("brokerage_id", ctx.brokerageId)
+      if (showingsError) return { success: false, error: "This tour's showings could not be read — the route was not changed. Try again in a moment." }
+      const owners = new Set<string | null>([tourAgentId])
+      for (const s of (tourShowings ?? []) as Array<{ agent_id: string | null }>) if (s.agent_id) owners.add(s.agent_id)
+      for (const agentId of owners) {
+        const reach = await assertOverseesAgentWork(svc, viewer, { agentId }, "tour")
+        if (!reach.ok) return { success: false, error: reach.error }
+      }
     }
 
     const { optimizeTourRoute: runKernelOptimizer } = await import("@/lib/kernel/tour-optimizer")
@@ -488,7 +556,19 @@ export async function aiOptimizeShowingRoute(params: {
     // agents.id, from the session. Never a users.id, never a caller's claim.
     let agentFilter: string | undefined
     if (isAdminOrBroker({ user_type: ctx.userType })) {
-      agentFilter = params.agentId
+      // Wave 159 lane A2: a roster seat is not tenant-wide reach. The named agent must be inside the seat's oversight (the ONE
+      // rule, lib/auth/agent-work-oversight.ts — office-aware), asked BEFORE any read, geocode or write; and a route is one
+      // agent's day — with no agent named, the seat's own day, never the whole brokerage's showings re-timed at once.
+      if (params.agentId) {
+        const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+        const reach = await assertOverseesAgentWork(createServiceClient(), { userId: ctx.userId ?? "", brokerageId: ctx.brokerageId, userType: ctx.userType }, { agentId: params.agentId }, "showing route")
+        if (!reach.ok) return { success: false, error: reach.error }
+        agentFilter = params.agentId
+      } else if (ctx.agentId) {
+        agentFilter = ctx.agentId
+      } else {
+        return { success: false, error: "Choose the agent whose showings to route — a route is one agent's day." }
+      }
     } else {
       if (!ctx.agentId) return { success: false, error: "Agent profile not found" }
       agentFilter = ctx.agentId
@@ -664,21 +744,41 @@ export async function aiSendShowingConfirmation(showingId: string) {
   // Tenant for the AI cost ledger — SESSION (§4).
   const spendActor = await getAgentContext()
   const supabase = await createClient()
+  // WAVE 159 (lane 159X2, X2-06 / R2E-13): the showing is read INSIDE the session tenant and the sender must have reach over the
+  // showing's agent (the ONE rule, act "deal": a confirmation to a buyer is an act on the showing, never the compliance officer's
+  // review) — BEFORE the paid model call or any send. Fail closed.
+  if (!spendActor.isAuthenticated || !spendActor.brokerageId || !spendActor.userId) return { success: false, error: "Please sign in again — nothing was sent." }
+  {
+    const reachDb = createServiceClient()
+    const { data: own, error: ownErr } = await reachDb.from("showings").select("id, agent_id").eq("id", showingId).eq("brokerage_id", spendActor.brokerageId).maybeSingle()
+    if (ownErr) return { success: false, error: "The showing could not be read right now — nothing was sent." }
+    if (!own) return { success: false, error: "Showing not found" }
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOverseesAgentWork(reachDb as never, { userId: spendActor.userId, brokerageId: spendActor.brokerageId, userType: spendActor.userType }, { agentId: (own as { agent_id?: string | null }).agent_id ?? null }, "showing", { act: "deal" })
+    if (!reach.ok) return { success: false, error: `${reach.error} Nothing was sent.` }
+  }
 
   try {
     const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
     return await ledgerSessionAction({ brokerageId: spendActor.brokerageId ?? "", action: "showing.confirmation.draft", actor: { type: "user", userId: spendActor.userId || null, agentId: spendActor.agentId ?? null }, subject: { type: "showing", id: showingId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
-    const { data: showing } = await supabase
+    // The agent's name and contact details live on users, reached through showings.agent_id → agents.user_id (the integrator,
+    // after 159X2's OPEN: a bare `users(...)` embed has no join path from showings, so PostgREST refused the whole read and every
+    // call answered "Showing not found"). A refused read is reported as a refusal, never as an absent showing.
+    const { data: showing, error: showingErr } = await supabase
       .from("showings")
       .select(`
         *,
         listings(*),
         contacts(*),
-        users(first_name, last_name, phone, email)
+        agents(users(first_name, last_name, phone, email))
       `)
       .eq("id", showingId)
-      .single()
+      .eq("brokerage_id", spendActor.brokerageId)
+      .maybeSingle()
 
+    if (showingErr) {
+      return { success: false, error: `The showing could not be read (${showingErr.message}). Nothing was drafted or sent.` }
+    }
     if (!showing) {
       return { success: false, error: "Showing not found" }
     }
@@ -718,7 +818,7 @@ SHOWING DETAILS:
 - Property: ${showing.listings?.address}, ${showing.listings?.city}, ${showing.listings?.state}
 - Date: ${new Date(showing.scheduled_date).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}
 - Time: ${showing.scheduled_time}
-- Agent: ${showing.users?.first_name} ${showing.users?.last_name}
+- Agent: ${showing.agents?.users?.first_name ?? ""} ${showing.agents?.users?.last_name ?? ""}
 
 BUYER DETAILS:
 - Name: ${showing.contacts?.first_name}
@@ -744,18 +844,50 @@ Create JSON with both email and SMS versions:
       }
     }
 
-    // Log the confirmation
-    await bestEffort(supabase.from("showing_communications").insert({
+    // WAVE 159 (lane 159X2, X2-06 / R2E-13): THE CONFIRMATION IS SENT, OR IT IS NOT — and the record says which. This used to write
+    // showing_communications status 'sent' (and mark the showing confirmed) with NO dispatch at all: a message that never left the
+    // building read as delivered, and the dedupe above then refused ever to send the real one. Now the ONE dispatcher
+    // (lib/providers/dispatch.ts dispatchEmail — consent, suppression, DNC, quiet hours, de-confliction, the vendor budget) is called,
+    // and 'sent' is written only when it returns a provider message id. Otherwise the row is 'failed' with the dispatcher's reason,
+    // the showing is NOT marked confirmed, and the caller gets an honest "not sent" with that reason.
+    const buyer = (showing.contacts ?? null) as { id?: string | null; email?: string | null } | null
+    const buyerEmail = String(buyer?.email ?? "").trim()
+    let notSentReason: string | null = null
+    let providerMessageId: string | null = null
+    if (!buyerEmail) {
+      notSentReason = "The buyer has no e-mail address on file."
+    } else {
+      const { dispatchEmail } = await import("@/lib/providers/dispatch")
+      const escapeHtml = (v: unknown): string => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      const sent = await dispatchEmail({
+        to: buyerEmail,
+        subject: String(confirmationMessages.emailSubject ?? `Showing Confirmation - ${showing.listings?.address ?? ""}`).slice(0, 180),
+        html: `<p>${escapeHtml(confirmationMessages.emailBody ?? confirmationMessages.smsMessage ?? "").replace(/\n/g, "<br>")}</p>`,
+        brokerageId: spendActor.brokerageId as string,
+        contactId: buyer?.id ?? showing.contact_id ?? undefined,
+        userId: spendActor.userId,
+        ledger: { reasonCode: "HUMAN_REQUESTED", reasonDetail: "staff sent the showing confirmation to the buyer" },
+      })
+      if (sent.success && sent.messageId) providerMessageId = sent.messageId
+      else notSentReason = sent.error ?? "The e-mail provider did not accept the message."
+    }
+
+    const { error: logErr } = await supabase.from("showing_communications").insert({
       showing_id: showingId,
       communication_type: "confirmation",
       email_content: confirmationMessages,
       sms_content: confirmationMessages.smsMessage,
-      sent_at: new Date().toISOString(),
-      status: "sent",
-    }), "log of a confirmation already sent")
+      sent_at: providerMessageId ? new Date().toISOString() : null,
+      status: providerMessageId ? "sent" : "failed",
+    })
+    if (logErr) console.error("[aiSendShowingConfirmation] confirmation log NOT written:", logErr.message)
 
-    // Update showing status
-    const { error: confirmErr } = await supabase.from("showings").update({ status: "confirmed", confirmed_at: new Date().toISOString() }).eq("id", showingId)
+    if (!providerMessageId) {
+      return { success: false, notSent: true, error: `The confirmation was NOT sent: ${notSentReason}`, confirmationMessages }
+    }
+
+    // Update showing status — only once the buyer has actually been sent the confirmation.
+    const { error: confirmErr } = await supabase.from("showings").update({ status: "confirmed", confirmed_at: new Date().toISOString() }).eq("id", showingId).eq("brokerage_id", spendActor.brokerageId)
     if (confirmErr) return { success: false, error: `Confirmation sent, but the showing was not marked confirmed: ${confirmErr.message}` }
 
     revalidatePath("/showings")
@@ -984,13 +1116,19 @@ Analyze and provide:
 
     // Update contact's lead score based on showing feedback
     const feedbackContactId = (feedback as any).showings?.contacts?.id ?? (feedback as any).showings?.contact_id
+    // 159B / 159X3 (CLAUDE.md §3): supabase-js RESOLVES a refusal — the score write's { error } is read and the outcome is
+    // REPORTED BY VALUE (leadScore), never swallowed: the analysis still returns, and the caller is told the score did not move.
+    let leadScore: { adjusted: boolean; error: string | null } | null = null
     if (analysisResult.interestScore && feedbackContactId) {
       const scoreAdjustment = Math.round((analysisResult.interestScore - 50) / 5)
-      await supabase.rpc("adjust_lead_score", {
+      const { error: scoreErr } = await supabase.rpc("adjust_lead_score", {
         p_contact_id: feedbackContactId,
         p_adjustment: scoreAdjustment,
         p_reason: "showing_feedback",
       })
+      leadScore = scoreErr
+        ? { adjusted: false, error: `The contact's lead score was not updated: ${scoreErr.message}` }
+        : { adjusted: true, error: null }
     }
 
     revalidatePath("/showings")
@@ -998,6 +1136,7 @@ Analyze and provide:
     return {
       success: true,
       analysis: analysisResult,
+      leadScore,
     }
     })
   } catch (error) {
@@ -1017,6 +1156,15 @@ export async function getAIShowingInsights(agentId: string, dateRange?: { start:
   // Tenant for the AI cost ledger — SESSION, never `agentId` (§4).
   const spendActor = await getAgentContext()
   const supabase = await createClient()
+  // WAVE 159 (lane 159X2, X2-07 / R2E-12): `agentId` is a REQUEST value — any seat read (and spent the AI meter on) any agent's
+  // showing book. The ONE reach rule now decides, inside the SESSION tenant, before the read or the model: the seat's own agents
+  // row, or an agent it oversees (assertOverseesAgentWork — led team, overseen office, the tenant owner, the compliance review).
+  if (!spendActor.isAuthenticated || !spendActor.brokerageId || !spendActor.userId) return { success: false, error: "Please sign in again." }
+  if (agentId !== spendActor.agentId) {
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOverseesAgentWork(createServiceClient() as never, { userId: spendActor.userId, brokerageId: spendActor.brokerageId, userType: spendActor.userType }, { agentId }, "showing book")
+    if (!reach.ok) return { success: false, error: reach.error }
+  }
 
   try {
     const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
@@ -1028,6 +1176,7 @@ export async function getAIShowingInsights(agentId: string, dateRange?: { start:
         showing_feedback_requests(interest_score, ai_analysis)
       `)
       .eq("agent_id", agentId)
+      .eq("brokerage_id", spendActor.brokerageId)
 
     if (dateRange) {
       query = query.gte("scheduled_date", dateRange.start).lte("scheduled_date", dateRange.end)

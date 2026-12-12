@@ -209,17 +209,30 @@ group("148B", "one consent component, suppression sync, one intake door", [
     run: async () => {
       const C = await import("../lib/kernel/compliance/consent-component")
       const w = C.consentComponentWording({ door: "lead_magnet", brandName: "  Elm   Realty " })
-      const ticked = C.consentSubmissionFor({ serviceDelivery: true, marketing: { email: false, sms: true, voice: false, direct_mail: true } }, { door: "lead_magnet", brandName: "Elm Realty" })
+      // Wave 159 (lane Y9, c15:2026-12-09): Box B is ONE box for marketing texts AND calls, so the ticked marketing box is both phone
+      // channels together (a half box grants neither — asserted below as its own negative). Derived from the wording, not pinned.
+      const box = C.consentComponentWording({ door: "lead_magnet", brandName: "Elm Realty" }).boxA !== null
+      const ticked = C.consentSubmissionFor({ serviceDelivery: true, marketing: { email: false, sms: true, voice: box, direct_mail: true } }, { door: "lead_magnet", brandName: "Elm Realty" })
       const g = C.consentGrantsFor(ticked, w, { email: true, phone: true })
       const given = g.filter((x) => x.given).map((x) => `${x.family}:${x.slot}`).sort()
       const empty = C.consentSubmissionFor(C.EMPTY_CONSENT_VALUE, { door: "lead_magnet", brandName: "Elm Realty" })
-      const none = C.consentGrantsFor(empty, w, { email: true, phone: true })
+      // Wave 159 (159E1, owner ruling G159-14): since c15:2026-12-07 the service line is a NOTICE, so an untouched form records the
+      // request it makes (the service slot) and NO other permission. The retired c15:2026-11-01 box, left unticked, still grants
+      // nothing at all — its receipts are read on its own words.
+      const noneNow = C.consentGrantsFor(empty, w, { email: true, phone: true })
+      const wOld = C.consentComponentWording({ door: "lead_magnet", brandName: "Elm Realty", version: "c15:2026-11-01" })
+      const none = [
+        ...noneNow.filter((x) => !(w.serviceIsNotice && x.slot === "service_delivery")),
+        ...C.consentGrantsFor({ ...empty, version: "c15:2026-11-01", service_delivery: false }, wOld, { email: true, phone: true }),
+      ]
       const noPhone = C.consentGrantsFor(ticked, w, { email: true, phone: false })
       return {
         positive: w.brandName === "Elm Realty" && w.version === C.CONSENT_COMPONENT_VERSION
-          && JSON.stringify(given) === JSON.stringify(["email:service_delivery", "phone:marketing_sms", "phone:service_delivery"])
+          && JSON.stringify(given) === JSON.stringify(box ? ["email:service_delivery", "phone:marketing_sms", "phone:marketing_voice", "phone:service_delivery"] : ["email:service_delivery", "phone:marketing_sms", "phone:service_delivery"])
           && ticked.marketing.direct_mail === false, // direct mail was not OFFERED (default email/sms/voice) — a box not offered cannot be ticked
-        negative: none.every((x) => x.given === false) && !noPhone.some((x) => x.family === "phone"),
+        negative: none.every((x) => x.given === false) && !noPhone.some((x) => x.family === "phone")
+          // half a Box B (texts without calls) grants neither phone marketing row
+          && (!box || !C.consentGrantsFor(C.consentSubmissionFor({ serviceDelivery: true, marketing: { email: false, sms: true, voice: false, direct_mail: false } }, { door: "lead_magnet", brandName: "Elm Realty" }), w, { email: true, phone: true }).some((x) => x.given && (x.slot === "marketing_sms" || x.slot === "marketing_voice"))),
         detail: JSON.stringify({ given, offered: ticked.offered }),
       }
     },
@@ -339,7 +352,8 @@ function personaWorld(): MemClient {
   const stamp = (source: string) => ({ source, capability: "person.enrich", retrievedAt: "2026-10-01T00:00:00Z", matchConfidence: "0.9", purpose: "enrichment" })
   const RECENT = "2026-10-25T12:00:00Z"
   return memSupabase({
-    brokerages: [{ id: PB, name: "Alpha Realty" }], users: [],
+    // Wave 159 (159A4): the broker reader SITS in the tenant (the one list scope reads its users row); one office → tenant-wide.
+    brokerages: [{ id: PB, name: "Alpha Realty" }], users: [{ id: "u-broker", brokerage_id: PB, user_type: "broker" }],
     agents: [{ id: PAG1, brokerage_id: PB, user_id: "u-agent" }],
     teams: [{ id: PTEAM, brokerage_id: PB, team_lead_id: "u-tl", name: "North" }],
     contacts: [

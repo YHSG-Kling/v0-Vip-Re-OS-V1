@@ -118,8 +118,15 @@ async function main(): Promise<void> {
   const logOnly = byId.get(`server_action:${FX}#plantedLogOnly`), token = byId.get(`server_action:${FX}#plantedResolverToken`)
   check("POSITIVE CONTROL: a planted log-only write (self_heal_events + notifications) stays unowned", !!logOnly && logOnly.missing.includes("owner"), logOnly?.registered_manager)
   check("POSITIVE CONTROL: a planted resolver TOKEN in a server action is not a resolution — it stays unowned", !!token && token.missing.includes("owner"), token?.registered_manager)
-  const fakeOwner = c.rows.filter((r) => { const m = r.registered_manager; return !(m.startsWith("unresolved") || m.startsWith("feed") || m.startsWith("per-call") || MANAGER_KEYS.has(m)) })
-  check("no row names a manager outside MANAGERS", fakeOwner.length === 0, fakeOwner.slice(0, 5).map((r) => r.id).join(", "))
+  // Wave 159 round Y (lane Y11 — addendum §5): a PLATFORM-staff door is owned by a platform manager. Those are registered in the
+  // same registry (lib/kernel/manager-registry.ts PLATFORM_MANAGERS — platform_sentinel), and scripts/os-coverage-ledger.ts
+  // already counts both lists as registered owners. A row's owner must be a REGISTERED manager — tenant or platform — never an
+  // invented name. (The per-call reactor check above stays tenant-only: a tenant reactor is never owned by a platform manager.)
+  const REGISTERED_OWNER_KEYS = new Set([...MANAGER_KEYS, ...Object.keys((reg as { PLATFORM_MANAGERS?: object }).PLATFORM_MANAGERS ?? {})])
+  const isFakeOwner = (m: string) => !(m.startsWith("unresolved") || m.startsWith("feed") || m.startsWith("per-call") || REGISTERED_OWNER_KEYS.has(m))
+  const fakeOwner = c.rows.filter((r) => isFakeOwner(r.registered_manager))
+  check("POSITIVE CONTROL: an invented manager name is still caught, and a registered platform manager is not", isFakeOwner("invented_manager") && !isFakeOwner("platform_sentinel") && REGISTERED_OWNER_KEYS.size > MANAGER_KEYS.size)
+  check("no row names a manager outside the registry (MANAGERS + PLATFORM_MANAGERS)", fakeOwner.length === 0, fakeOwner.slice(0, 5).map((r) => r.id).join(", "))
 
   section("D — G09 (lane 155R18): every log-only path has a NAMED owner, and the audited-read rule is the registry's, never a guess")
   // REFERENCE RULE (lane 155R18 → 155R16, the way scripts/event-claims-guard.ts classify() was for 155R6): a path whose only
@@ -203,7 +210,9 @@ async function main(): Promise<void> {
     "server_action:app/actions/conversation-analytics.ts#runWeeklyAIAudit": { via: "read:conversation_logs" },
     "server_action:app/actions/idx-search.ts#searchProperties": { via: "lane:155S3" },
     "server_action:app/actions/lead-assignment/assign-lead.ts#acknowledgeLeadHandoffAction": { via: "log:assignment_log" },
-    "server_action:app/actions/lead-intelligence.ts#deliverIntelligentValue": { via: "log:intelligent_outreach_log" },
+    // WAVE 159 (lane 159F3, R2B-09): the door no longer writes intelligent_outreach_log — that row claimed 'sent' for a draft (a
+    // false record, removed). What the path does is read the scoped profile and draft from it, so the owner derives from that read.
+    "server_action:app/actions/lead-intelligence.ts#deliverIntelligentValue": { via: "read:unified_lead_profile" },
     "server_action:app/actions/listing-lifecycle.ts#setMilestonePortalVisibility": { via: "read:listings" },
     "server_action:app/actions/marketing/image-library.ts#searchStockImagesAction": { via: "read:platform_credentials" },
     "server_action:app/actions/newsletter/fetch-local-news.ts#fetchLocalNews": { via: "read:newsletter_local_content" },
@@ -231,7 +240,7 @@ async function main(): Promise<void> {
     "server_action:app/actions/notifications.ts#markAllRead": { via: "held:the seat's own record — R7 owner decision 2" },
     "server_action:app/actions/notifications.ts#markNotificationRead": { via: "held:the seat's own record — R7 owner decision 2" },
     "server_action:app/actions/onboarding/onboarding-ops.ts#nudgeOnboardingAgentsAction": { via: "read:agent_onboarding" },
-    "server_action:app/actions/onboarding/progress.ts#sendOnboardingReminder": { via: "retired:app/actions/onboarding/onboarding-ops.ts:55" }, // lane 155R27: duplicate of nudgeOnboardingAgentsAction (it looked an agents.id up in users)
+    "server_action:app/actions/onboarding/progress.ts#sendOnboardingReminder": { via: "retired:app/actions/onboarding/onboarding-ops.ts:69" }, // lane 155R27: duplicate of nudgeOnboardingAgentsAction (it looked an agents.id up in users)
     "server_action:app/actions/phone-provisioning.ts#getPhoneAllowanceStatusAction": { via: "read:tenant_phone_numbers" },
     "server_action:app/actions/phone-provisioning.ts#getTenantPhoneMeterAction": { via: "read:tenant_phone_numbers" },
     "server_action:app/actions/reporting-kernel.ts#exportReportCsvAction": { via: "read:financial_reports" },
@@ -259,7 +268,14 @@ async function main(): Promise<void> {
     // WAVE 156 (lane 156H): the seller net sheet now prices through lib/calculators/artifact.ts computeInternalSellerNet (the
     // brokerage's agreed commission — commission_structures, read in the engine's caller, not in this span), so its own span
     // writes only the ledger carrier: a log-only row whose subject is the commission structure → its steward.
-    "server_action:app/actions/calculators.ts#calculateSellerNet": { via: "domain", owner: "finance_manager" },
+    // RE-DERIVED (wave 158, lane 158F; owner ruling "commission rate should only be for an example"): the door no longer hands its
+    // worker the brokerage's default structure. It is handed a transactionId and its worker (lib/calculators/agreed-commission.ts
+    // signedCommissionForDeal) reads THAT deal by id and then the deal's executed listing agreement — a log-only row whose subject
+    // is the deal → the deal's steward. The owner is read from TABLE_MANAGER, not written here, so it cannot drift from the census.
+    "server_action:app/actions/calculators.ts#calculateSellerNet": { via: "read:transactions" },
+    // WAVE 157 (lane 157E): a sponsored agent downloads their OWN items after the payer cancels. The span reads the conversion offer
+    // (and the person's own rows) and writes only the evidence of the export — a log-only row whose subject is the offer → its steward.
+    "server_action:app/actions/sponsor-conversion.ts#exportMySponsorItemsAction": { via: "read:sponsor_conversion_offers" },
   }
   // A RETIRED door stays retired: it is no longer a census row, and its file no longer exports it as a public endpoint.
   const retired = Object.entries(G09).filter(([, d]) => d.via.startsWith("retired:"))

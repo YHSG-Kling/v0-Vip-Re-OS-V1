@@ -1,5 +1,6 @@
 "use server"
 
+import { requireStaffCaller } from "@/lib/auth/require-caller"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 // (the bestEffort import left with the inline timeline insert it wrapped — the line goes through addTimelineEntry now)
 import { createClient } from "@/lib/supabase/server"
@@ -1058,7 +1059,17 @@ export async function flagVendorReview(reviewId: string, reason: string): Promis
   const { createServiceClient } = await import("@/lib/supabase/service")
   const svc = createServiceClient()
 
-  const { data: review } = await svc.from("vendor_reviews").select("id, vendor_id, brokerage_id, moderation_status, flag_count").eq("id", reviewId).maybeSingle()
+  // WAVE 159 (lane 159A0b, §7.1 item 3 — cross-tenant review flag). The review was read by id alone on the service client and
+  // then flagged, re-counted and moved to `under_review` by id alone: any signed-in user of ANY tenant who knew a review id
+  // could push another brokerage's vendor review into its moderation queue (three flags from three accounts hid it). The
+  // tenant now comes from the caller's own seat (the SESSION user's users row) and the review is read, counted and written
+  // only inside it. A caller with no brokerage cannot flag (fail closed). getVendorReviews already lists only the tenant's own.
+  const { data: seat, error: seatErr } = await svc.from("users").select("brokerage_id").eq("id", user.id).maybeSingle()
+  if (seatErr) throw new Error("Your account could not be read — try again in a moment.")
+  const callerBrokerageId = (seat as { brokerage_id?: string | null } | null)?.brokerage_id ?? null
+  if (!callerBrokerageId) throw new Error("Your account is not linked to a brokerage, so it cannot flag a review.")
+  const { data: review, error: reviewErr } = await svc.from("vendor_reviews").select("id, vendor_id, brokerage_id, moderation_status, flag_count").eq("id", reviewId).eq("brokerage_id", callerBrokerageId).maybeSingle()
+  if (reviewErr) throw new Error("The review could not be read — try again in a moment.")
   if (!review) throw new Error("Review not found")
 
   // "Any authenticated user EXCEPT the vendor" — the reviewed vendor cannot flag
@@ -1081,13 +1092,15 @@ export async function flagVendorReview(reviewId: string, reason: string): Promis
   // Unique-violation (already flagged) is not an error for the caller.
   if (flagErr && !/duplicate key|unique/i.test(flagErr.message)) throw flagErr
 
-  const { count } = await svc.from("vendor_review_flags").select("id", { count: "exact", head: true }).eq("review_id", reviewId)
+  const { count, error: countErr } = await svc.from("vendor_review_flags").select("id", { count: "exact", head: true }).eq("review_id", reviewId).eq("brokerage_id", callerBrokerageId)
+  if (countErr) throw new Error("The flags could not be counted — your flag is saved; try again in a moment.")
   const flagCount = count ?? 0
 
   const { moderationAfterFlag } = await import("@/lib/kernel/vendor-review-moderation")
   const newStatus = moderationAfterFlag((review as any).moderation_status, flagCount)
-  const { error: flagCountErr } = await svc.from("vendor_reviews").update({ flag_count: flagCount, moderation_status: newStatus, updated_at: new Date().toISOString() }).eq("id", reviewId)
+  const { data: moved, error: flagCountErr } = await svc.from("vendor_reviews").update({ flag_count: flagCount, moderation_status: newStatus, updated_at: new Date().toISOString() }).eq("id", reviewId).eq("brokerage_id", callerBrokerageId).select("id")
   if (flagCountErr) console.error(`[vendor-marketplace] review flag/moderation NOT saved: ${flagCountErr.message}`)
+  else if (((moved ?? []) as unknown[]).length !== 1) console.error(`[vendor-marketplace] review flag/moderation matched ${((moved ?? []) as unknown[]).length} rows in the caller's brokerage — not saved`)
   return { flagCount, status: newStatus }
   }); if ("success" in r) throw new Error(r.error ?? "Not recorded"); return r
 }
@@ -1273,6 +1286,9 @@ export async function createVendorBookingWithKernelEvent(data: {
 
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) throw new Error("Not authenticated")
+  // wave 159 (159F6): the staff-seat floor — a client or vendor seat is refused before any read, write or send
+  const seat = await requireStaffCaller()
+  if (!seat.ok && seat.reason !== "no_brokerage") throw new Error(seat.error)
 
   const { data: profile } = await supabase
     .from("users")
@@ -1385,7 +1401,8 @@ export async function createVendorBookingWithKernelEvent(data: {
         brokerageId: profile?.brokerage_id ?? "",
         userId: user.id,
         systemSource: "vendor_booking",
-        from: `${(await import("@/lib/platform/product-brand")).DEFAULT_PRODUCT_BRAND.name} <${fromEmail}>`,
+        // WAVE 159 (159I, owner OC-27): the platform address sends as the COMPANY (VIPAgents.ai), never as the unnamed product.
+        from: `${(await import("@/lib/kernel/compliance/consent-component")).PLATFORM_CONTROLLER_NAME} <${fromEmail}>`,
         to: vendor.email,
         subject,
         html,

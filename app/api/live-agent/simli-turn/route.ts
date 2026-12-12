@@ -34,9 +34,35 @@
 import "server-only"
 import { type NextRequest, NextResponse } from "next/server"
 import { createServiceClient } from "@/lib/supabase/service"
-import { resolveOpenSimliSession } from "@/lib/did/live-session-metering"
+import { resolveOpenSimliSession, issueSimliSpeechTurn, preflightLiveAgentSpeech } from "@/lib/did/live-session-metering"
+import { checkPublicRateLimit } from "@/lib/security/public-rate-limit"
+import { withActionLedger, doorTrust } from "@/lib/kernel/action-ledger"
+import { createHash, randomUUID } from "node:crypto"
 
 export const runtime = "nodejs"
+
+/**
+ * BOUNDED TURNS (wave 159, lane 159M). Every turn buys a model reply (custom-llm → ai_tool_usage) and, in the browser's next
+ * call, paid speech — and this door is reachable by anyone holding a live session id. Two ceilings, both read off the
+ * SESSION ROW (never the body): one conversation (a person speaks about once every few seconds; 12 a minute is generous),
+ * and one tenant across all its open live faces (a ceiling no single tenant's traffic can push past to drain the shared
+ * model budget). HONESTY: lib/security/public-rate-limit.ts is a per-instance window — the real ceiling is the limit times
+ * the warm instances; the per-tenant vendor budget (runPaidEgress) and the AI fair-use cap remain the hard stops.
+ */
+// Not exported: a route module may export only its handlers and Next's route config.
+const SIMLI_TURN_LIMITS = Object.freeze({
+  perSession: { limit: 12, windowMs: 60_000 },
+  perTenant: { limit: 240, windowMs: 60_000 },
+})
+
+/**
+ * WHO SPEAKS THE REPLY (wave 159, lane 159M). custom-llm books a reply's ElevenLabs characters as D-ID speaking through our
+ * key (voice_tts_via_did) whenever the agent's voice is a clone — true on the D-ID leg. On THIS leg D-ID never speaks: the
+ * browser sends the reply to /api/internal/voice-tts, whose paid door books the characters it actually synthesized. Without
+ * this marker every Simli turn in a cloned voice was charged twice — once for speech that happened and once for a D-ID
+ * speech that never did. The consent gate in custom-llm still runs; only the phantom booking is skipped.
+ */
+const SIMLI_SPEECH_LEG = "self_tts" as const
 
 interface Body {
   liveSessionId?: string
@@ -67,6 +93,20 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: resolved.error }, { status: resolved.status })
   }
   const session = resolved.session
+
+  // ── Bounded per conversation and per tenant (SIMLI_TURN_LIMITS above) — keyed off the ROW, never the body ──────────────
+  for (const [surface, key, opts] of [
+    ["simli-turn-session", session.id, SIMLI_TURN_LIMITS.perSession],
+    ["simli-turn-tenant", session.brokerageId, SIMLI_TURN_LIMITS.perTenant],
+  ] as const) {
+    const verdict = checkPublicRateLimit(surface, key, opts)
+    if (!verdict.allowed) {
+      return NextResponse.json(
+        { error: "Too many messages at once — please wait a moment and try again.", retryAfterSeconds: verdict.retryAfterSeconds },
+        { status: 429, headers: { "Retry-After": String(verdict.retryAfterSeconds) } },
+      )
+    }
+  }
 
   // ── Resolve the SAME [[CTX:...]] marker custom-llm already parses ───────
   let marker: string
@@ -104,8 +144,12 @@ export async function POST(request: NextRequest) {
         Authorization: `Basic ${Buffer.from(`${customLlmKey}:`).toString("base64")}`,
       },
       body: JSON.stringify({
-        messages: [{ role: "user", content: `${marker}${text}` }],
+        // R2C-02 (wave 159, 159F4): the marker is the SERVER's (off the session row); any marker the visitor typed is removed
+        // from their words, so it can never join the leading run custom-llm reads.
+        messages: [{ role: "user", content: `${marker}${text.replace(/\[\[CTX:[^\]]*\]\]/gi, " ").trim() || "(continue)"}` }],
         stream: true,
+        // SIMLI_SPEECH_LEG above: the reply is spoken by our own TTS door, not by D-ID — never booked as D-ID speech.
+        speech_leg: SIMLI_SPEECH_LEG,
       }),
     })
   } catch (e) {
@@ -147,5 +191,43 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  return NextResponse.json({ reply: full.trim() })
+  // ── THE SPOKEN-TURN RECORD (wave 159, lane 159F4 — R2C-04): the reply is produced HERE, so this is where it becomes the one
+  // text the voice leg may speak for this session (lib/did/live-session-metering.ts issueSimliSpeechTurn). /api/internal/voice-tts
+  // speaks only a text whose sha256 matches this record, once. A record that cannot be written leaves the reply as text only.
+  // Issuing the turn AUTHORIZES one paid synthesis, so it is decided and evidenced (LAW 4 / LAW 5), with the same rule and the same
+  // receipt the sibling brain route (app/api/did/custom-llm) uses for a live reply's speech: the tenant's vendor budget
+  // (preflightLiveAgentSpeech → checkVendorBudget) and one agent_action_ledger row (withActionLedger). Over budget → the reply is
+  // returned as text only and nothing is issued.
+  const reply = full.trim()
+  let speechTurnId: string | null = null
+  let voicePaused = false
+  if (reply) {
+    const budget = await preflightLiveAgentSpeech(session.brokerageId)
+    if (!budget.allowed) {
+      voicePaused = true
+    } else {
+      const issued = await withActionLedger<Awaited<ReturnType<typeof issueSimliSpeechTurn>>>(
+        {
+          brokerageId: session.brokerageId,
+          action: "voice.live_agent.speech_turn_issued",
+          // ORIGIN TRUST (wave156-m §I): anyone holding a live session id reaches this door, so the turn is the visitor's input,
+          // never verified first-party — the same class the sibling embed session doors state.
+          actor: { type: "system" }, ...doorTrust("anonymous_public_request"),
+          subject: { type: "live_agent_turn", id: null, ref: session.id },
+          idempotencyKey: `simli-speech-turn:${session.id}:${randomUUID()}`,
+          systemSource: "simli_live_agent",
+          detail: { reply_sha256: createHash("sha256").update(reply, "utf8").digest("hex"), reply_chars: reply.length },
+        },
+        () => issueSimliSpeechTurn(svc, session.id, reply),
+        {
+          settle: (r) => (r.ok ? { status: "executed", outcome: "speech_turn_issued", providerRef: r.turnId } : { status: "failed", outcome: "speech_turn_not_issued", error: r.error }),
+          replay: () => ({ ok: false, error: "an identical turn was already issued" }),
+        },
+        { client: svc },
+      )
+      if (issued.ok) speechTurnId = issued.turnId
+      else console.warn("[simli-turn] spoken-turn record not written — reply returned as text only:", issued.error)
+    }
+  }
+  return NextResponse.json({ reply, speechTurnId, ...(voicePaused ? { voicePaused: true } : {}) })
 }

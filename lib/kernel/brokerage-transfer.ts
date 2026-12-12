@@ -212,7 +212,7 @@ export const CHILD_TRANSFER_CLASS_MEANING: Readonly<Record<ChildTransferClass, s
 const CHILD_CLASS_GROUPS: ReadonlyArray<{ cls: ChildTransferClass; rule: string; tables: readonly string[] }> = [
   // ── not transferable ──
   { cls: "not_transferable", rule: "MONEY — commission, payout, earnest-money (trust), books, cost, invoice and referral-fee records stay with the brokerage that booked them; money never crosses tenants (m765; ruling 9: a referral obligation is the executing brokerage's)", tables: [
-    "agent_commissions", "commission_adjustments", "commission_calculations", "commission_distributions", "commission_splits", "transaction_commissions",
+    "agent_commissions", "commission_adjustments", "commission_calculations", "commission_distributions", "commission_settlement_payments", "commission_splits", "transaction_commissions",
     "closing_disclosure_agreement", "company_books_obligations", "deposits", "cost_breakdown_tracking", "transaction_cost_breakdown", "net_sheet_reconciliations",
     "referrals", "listing_marketing_packages", "listing_marketing_services", "vendor_invoices",
     // wave 145 (lane 145Z, from lane 145C Outside-lane 9): the partner's EXECUTED referral agreement (m860) is the
@@ -249,6 +249,10 @@ const CHILD_CLASS_GROUPS: ReadonlyArray<{ cls: ChildTransferClass; rule: string;
     "website_visitors", "calculator_history", "google_search_activity", "nextdoor_activity", "listing_page_analytics", "ai_search_citation_observations",
     "intelligence_signals_log", "manager_signals", "open_house_attendees", "open_house_feedback", "social_publish_log", "listing_syndication_tracking"] },
   { cls: "historical_immutable", rule: "AUDIT, EVIDENCE AND PROVENANCE — policy decisions, compliance and fair-housing logs, privacy acceptances, e-sign envelopes, extraction / field audits, dedup / assignment / distribution logs, support tickets", tables: [
+    // wave 158 (m1201): the former brokerage's own record of what was decided about a departing agent's deal — the two brokers'
+    // attestations, the client's authorization and the lineage. It is evidence the former brokerage keeps (its trigger makes the
+    // lineage immutable), so it stays with the archived source even when the deal it names is moved.
+    "deal_mobility_cases",
     "communication_audit_log", "outbound_message_compliance_log", "transaction_compliance_log", "policy_decisions", "fair_housing_logs", "privacy_acceptances",
     "document_field_audit", "document_extraction_log", "signature_requests", "deconflict_suppression_log", "assignment_log", "lead_deduplication_log", "data_health_logs",
     "automation_errors", "outcome_reconciliations", "platform_lead_distributions", "lead_sla_tracking", "seo_optimization_log", "support_tickets", "business_card_scans",
@@ -287,6 +291,10 @@ const CHILD_CLASS_GROUPS: ReadonlyArray<{ cls: ChildTransferClass; rule: string;
     "listing_presentations", "presentation_sections", "listing_promo_videos", "open_house_events", "property_upgrades", "cma_reports", "showing_requests",
     "showing_feedback", "tour_stops", "tours", "appointments", "neighbor_notification_campaigns"] },
   { cls: "follows_parent", rule: "THE CLIENT RECORD — the client's stated preferences, saved homes, journey state, opt-outs, qualification and the agent's notes / reviews / intro videos", tables: [
+    // wave 158 (m1241): what the seller told the agent about their own home and plans (upgrades, timing, their worry, video or
+    // print), each answer with who said it and through which door. It is the client's stated record and follows the client; like
+    // every follows_parent child it moves only once the owner authorizes the table (TRANSFER_AUTHORIZED_FOLLOWING_CHILDREN is empty).
+    "seller_intakes",
     "contact_portal_modules", "contact_portal_preferences", "contact_suppression_list", "property_interests", "property_preferences", "property_feedback",
     "saved_properties", "collaborative_searches", "collaborative_search_properties", "offer_intents", "valuation_requests", "journey_states",
     "journey_stage_progress", "journey_task_completions", "ai_isa_qualifications", "ai_assistant_notes", "drip_campaigns", "agent_reviews", "agent_intro_videos"] },
@@ -403,7 +411,7 @@ async function copyRestrictionsToTarget(svc: any, table: string, sourceId: strin
 /** Rows a closure count stops at (a count, not a census — the human sees "N+" beyond it). */
 const CLOSURE_COUNT_CAP = 500
 
-export type TransferHumanTouchpoint = "consent_requested" | "consent_recorded" | "declined" | "verification_failed" | "data_move_failed" | "billing_pending" | "target_not_ready" | "completed" | "explicit_transfer_pending"
+export type TransferHumanTouchpoint = "consent_requested" | "consent_recorded" | "declined" | "verification_failed" | "data_move_failed" | "billing_pending" | "target_not_ready" | "completed" | "explicit_transfer_pending" | "commission_obligations_pending"
 
 /** HUMANS THROUGH REGISTERED MANAGERS ONLY (owner, wave 141). Every value is a MANAGERS key. */
 export const TRANSFER_HUMAN_ROUTES: Readonly<Record<TransferHumanTouchpoint, ManagerKey>> = Object.freeze({
@@ -417,6 +425,8 @@ export const TRANSFER_HUMAN_ROUTES: Readonly<Record<TransferHumanTouchpoint, Man
   billing_pending: "finance_manager",
   // wave 145 (ruling 24): explicit-transfer / safety-critical children left in the archived source need a human decision.
   explicit_transfer_pending: "data_steward",
+  // wave 158 (lane 158A, W157 §9 #1): unpaid commission lines in the source hold the adoption — money custody.
+  commission_obligations_pending: "finance_manager",
 })
 
 /** users.user_type values that are SEATS of the moving tenant (the operational admin roster spread,
@@ -633,7 +643,9 @@ export interface RequestBrokerageTransferInput {
 
 export type RequestBrokerageTransferResult =
   | { ok: true; request: TransferRequestRow; notified: { subject: boolean } }
-  | { ok: false; error: string }
+  /** `subjectSide` (wave 159, 159A4): the refusal is about WHO the email belongs to — a door facing a browser answers all of
+   *  these with one sentence (app/actions/brokerage-transfer.ts), so the rail is not an account-enumeration oracle. */
+  | { ok: false; error: string; subjectSide?: true }
 
 export async function requestBrokerageTransfer(svc: any, input: RequestBrokerageTransferInput, deps: BrokerageTransferDeps = {}): Promise<RequestBrokerageTransferResult> {
   const targetId = String(input.targetBrokerageId ?? "")
@@ -647,39 +659,43 @@ export async function requestBrokerageTransfer(svc: any, input: RequestBrokerage
   if (!target.row || target.row.deleted_at) return { ok: false, error: "Your brokerage record could not be found." }
   if (!ADOPTING_STATUSES.has(String(target.row.status ?? ""))) return { ok: false, error: `Your brokerage is '${target.row.status}' — only an active brokerage can adopt a workspace.` }
   if (target.row.plan_tier === "solo_agent") return { ok: false, error: "A solo workspace cannot adopt another workspace — the adopting side must be a team, brokerage or multi-location tenant." }
+  // The ADOPTING side's own checks run BEFORE the account is looked up (wave 159, 159A4): a plan or billing refusal that
+  // arrived only after the email had passed every subject check told the caller the email was a valid independent owner.
+  const tierAllows = deps.tierAllowsRole ?? (await import("@/lib/kernel/tier-role-matrix")).tierAllowsRole
+  if (!tierAllows(target.row.plan_tier, input.targetRole)) return { ok: false, error: `Your ${String(target.row.plan_tier ?? "").replace(/_/g, " ")} plan does not seat a ${input.targetRole.replace(/_/g, " ")}.` }
+  const afford = deps.mayUseAndAfford ?? (await import("@/lib/billing/billing-access")).mayUseAndAfford
+  const access = await afford({ brokerageId: targetId, capability: "app.access", client: svc })
+  if (!access.allowed) return { ok: false, error: `Your subscription cannot take on a workspace right now (${access.reason}).` }
 
   const { data: subjectRow, error: subjectErr } = await svc.from("users").select("id, email, brokerage_id, user_type, platform_role, first_name, last_name").eq("email", email).maybeSingle()
   if (subjectErr) return { ok: false, error: `Could not look the account up: ${subjectErr.message}` }
   const subject = subjectRow as { id: string; brokerage_id: string | null; user_type: string | null; platform_role: string | null; first_name: string | null; last_name: string | null } | null
-  if (!subject) return { ok: false, error: "No account with that email — the agent must be an independent subscriber on the platform to be adopted." }
-  if (subject.platform_role) return { ok: false, error: "That account is platform staff, not a subscriber." }
+  if (!subject) return { ok: false, subjectSide: true, error: "No account with that email — the agent must be an independent subscriber on the platform to be adopted." }
+  if (subject.platform_role) return { ok: false, subjectSide: true, error: "That account is platform staff, not a subscriber." }
   const sourceId = subject.brokerage_id
-  if (!sourceId) return { ok: false, error: "That account holds no workspace — invite them as a user instead (Settings → Users)." }
+  if (!sourceId) return { ok: false, subjectSide: true, error: "That account holds no workspace — invite them as a user instead (Settings → Users)." }
   if (sourceId === targetId) return { ok: false, error: "That account is already a member of your brokerage." }
 
   const source = await readBrokerage(svc, sourceId)
   if (source.error) return { ok: false, error: `Could not read the independent workspace: ${source.error}` }
-  if (!source.row || source.row.deleted_at) return { ok: false, error: "The independent workspace could not be found." }
-  if (source.row.archived_at || source.row.status === "archived") return { ok: false, error: "That workspace is already archived." }
-  if (!isIndependentSubscriberTier(source.row.plan_tier)) return { ok: false, error: `That account belongs to a ${String(source.row.plan_tier ?? "").replace(/_/g, " ")} tenant, not an independent solo/team subscription — a brokerage's member cannot be adopted away; they must leave it first.` }
-  if (!TENANT_ADMIN_USER_TYPES.has(String(subject.user_type ?? ""))) return { ok: false, error: "That account is not the owner of its workspace — only the independent workspace's owner can consent to a transfer." }
+  if (!source.row || source.row.deleted_at) return { ok: false, subjectSide: true, error: "The independent workspace could not be found." }
+  if (source.row.archived_at || source.row.status === "archived") return { ok: false, subjectSide: true, error: "That workspace is already archived." }
+  if (!isIndependentSubscriberTier(source.row.plan_tier)) return { ok: false, subjectSide: true, error: `That account belongs to a ${String(source.row.plan_tier ?? "").replace(/_/g, " ")} tenant, not an independent solo/team subscription — a brokerage's member cannot be adopted away; they must leave it first.` }
+  if (!TENANT_ADMIN_USER_TYPES.has(String(subject.user_type ?? ""))) return { ok: false, subjectSide: true, error: "That account is not the owner of its workspace — only the independent workspace's owner can consent to a transfer." }
 
   // One open request per source tenant (the m765 partial unique index says the same).
   const { data: open, error: openErr } = await svc.from("brokerage_transfer_requests").select("id, brokerage_id, status").eq("source_brokerage_id", sourceId).in("status", [...OPEN_TRANSFER_STATUSES]).limit(1)
   if (openErr) return { ok: false, error: `Could not check for an open request: ${openErr.message}` }
   if ((open ?? []).length) {
     const o = (open as Array<{ brokerage_id: string; status: string }>)[0]
-    return { ok: false, error: o.brokerage_id === targetId ? `A request for this workspace is already ${o.status}.` : "That workspace already has an open adoption request with another brokerage." }
+    return o.brokerage_id === targetId
+      ? { ok: false, error: `A request for this workspace is already ${o.status}.` }
+      : { ok: false, subjectSide: true, error: "That workspace already has an open adoption request with another brokerage." }
   }
 
-  const tierAllows = deps.tierAllowsRole ?? (await import("@/lib/kernel/tier-role-matrix")).tierAllowsRole
-  if (!tierAllows(target.row.plan_tier, input.targetRole)) return { ok: false, error: `Your ${String(target.row.plan_tier ?? "").replace(/_/g, " ")} plan does not seat a ${input.targetRole.replace(/_/g, " ")}.` }
   const gate = deps.seatGate ?? (await import("@/lib/kernel/seat-usage")).seatGate
   const seat = await gate(svc, targetId, input.targetRole, { subjectUserId: subject.id })
   if (!seat.allowed) return { ok: false, error: seat.message ?? `Seat check refused (${seat.reason}).` }
-  const afford = deps.mayUseAndAfford ?? (await import("@/lib/billing/billing-access")).mayUseAndAfford
-  const access = await afford({ brokerageId: targetId, capability: "app.access", client: svc })
-  if (!access.allowed) return { ok: false, error: `Your subscription cannot take on a workspace right now (${access.reason}).` }
 
   // C34 placement target — verified INSIDE the adopting tenant (never another tenant's office or team).
   const locId = input.targetLocationId ? String(input.targetLocationId) : null
@@ -910,6 +926,16 @@ export async function runBrokerageTransferMigration(svc: any, input: RunTransfer
       // authorized child that is not follows_parent (money, consent, documents and another party's rows never move here).
       const classProblems = transferClassificationProblems(TRANSFER_DATA_FAMILIES.map((f) => f.table), authorizedChildren)
       checks.push({ key: "child_classification", ok: classProblems.length === 0, detail: classProblems.length ? classProblems.join("; ") : `${TRANSFER_DATA_FAMILIES.length} families + ${authorizedChildren.length} authorized child table(s), all follows_parent` })
+      // W157 §9 #1 (wave 158, lane 158A): an EARNED commission obligation must survive the move. The membership step moves the
+      // agents rows and the teams the source's unpaid commission lines are routed through, and the data step moves their deals —
+      // so an unpaid line left in the archived source would re-route to "direct" or lose its deal (measured by test:wave157-f §O).
+      // Fail closed BEFORE anything moves: the lines are paid or settled in the source first (money never crosses tenants), and
+      // the Finance Manager is told. A refused read is a refusal, never "none owed". Paid lines are history and do not block.
+      if (!membershipDone) {
+        const { data: unpaid, error: unpaidErr } = await svc.from("commission_distributions").select("id").eq("brokerage_id", sourceId).is("paid_at", null).is("voided_at", null).limit(CLOSURE_COUNT_CAP)
+        const owed = (unpaid ?? []).length
+        checks.push({ key: "source_commission_obligations", ok: !unpaidErr && owed === 0, detail: unpaidErr ? `the workspace's commission lines could not be read (${unpaidErr.message})` : owed ? `${owed >= CLOSURE_COUNT_CAP ? `${CLOSURE_COUNT_CAP}+` : owed} unpaid commission line(s) are still owed in the independent workspace — they are paid or settled there before the agents and teams they are routed through move` : "no unpaid commission line in the workspace" })
+      }
       const failed = checks.filter((c) => !c.ok)
       const verification = { at: nowIso(deps), ok: failed.length === 0, checks, ...(req.verification?.placement ? { placement: req.verification.placement } : {}) }
       const r = await patchRequest(svc, req.id, { verification, ...(failed.length === 0 ? { status: "migrating" } : {}) }, deps)
@@ -917,7 +943,10 @@ export async function runBrokerageTransferMigration(svc: any, input: RunTransfer
       if (failed.length) return { error: `verification failed: ${failed.map((c) => `${c.key} (${c.detail})`).join("; ")}` }
       return { detail: `${checks.length} checks passed` }
     })
-    if (!okV) return stall("verification", "verification_failed", `The adoption of ${ref.source?.name ?? sourceId} could not be verified: ${record.last_error}. Nothing moved.`, false)
+    if (!okV) {
+      const moneyHeld = /source_commission_obligations/.test(record.last_error ?? "")
+      return stall("verification", moneyHeld ? "commission_obligations_pending" : "verification_failed", `The adoption of ${ref.source?.name ?? sourceId} could not be verified: ${record.last_error}. Nothing moved.`, false)
+    }
     req.status = "migrating"
 
     // ── membership: the canonical users.ts movers, owner first; source grants retired first ──
@@ -1190,4 +1219,779 @@ export async function listBrokerageTransferRequests(svc: any, input: { brokerage
   const { data, error } = await svc.from("brokerage_transfer_requests").select("*").eq("source_brokerage_id", input.brokerageId).order("created_at", { ascending: false }).limit(limit)
   if (error) return { ok: false, error: error.message, requests: [] }
   return { ok: true, requests: (data ?? []) as TransferRequestRow[] }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// 6. DEPARTING AGENT — OPEN-DEAL MOBILITY, DEAL BY DEAL (wave 158, lane 158A)
+// Owner, 2026-12-03 (verbatim): "there are times where the agent can leave with their open deal to their new brokerage and/or
+// team." Directive W158-02: optional and case-dependent, never all-or-nothing; computed from RECORDED facts only.
+//
+// ONE RAIL, THREE PATHS NEVER CONFLATED (classifyAgentMovePath):
+//   · team_change           — same brokerage, another team: the deal does not move; only membership changes
+//                             (lib/kernel/users.ts assignUserToTeam). Refused here, in words.
+//   · sponsored_conversion  — a sponsored seat whose payer stopped paying: custody is decided by lib/kernel/sponsor-conversion.ts
+//                             (decideDepartedDealCustodyAction). Refused here, in words.
+//   · independent_move      — another, independent brokerage: THIS section, one case per open deal.
+//
+// THE DECISION (decideOpenDealMobility — PURE): transfer_as_active | split_archived_copy_and_new_active_case |
+// retain_at_former_brokerage | held_for_approval. A missing fact is held_for_approval with the sentence that names it — never a
+// guess. An attestation or a client authorization counts only when a PERSON recorded it through a session door (method
+// "session"); anything a model produced is not one. Signed contract parties and commissions are never rewritten.
+//
+// MONEY NEVER CROSSES TENANTS (W157 §9 #1 / #12): the former brokerage keeps the ORIGINAL deal row (archived, never deleted) with
+// every commission line, referral and trust deposit keyed to it, so its earned money and its settlement graph are untouched; the
+// new brokerage gets a NEW case (a new id) with the contract's terms copied as written and no commission, CDA or payout row. Each
+// side reads only its own rows; the immutable lineage (old id → new id) lives on the case row (m1201 deal_mobility_cases).
+// EXACTLY ONE ACTIVE CONTROLLING DEAL: the old row is archived in the same execution, or the new one is removed again (rollback),
+// or the case lands in the named reconcile state with both brokerages and platform staff told.
+// MANAGERS (W158-16): deal_coordinator owns every emitted action; finance_manager (unresolved money) and compliance_officer
+// (agreements, supervision, client authorization) receive TYPED referrals on the case — never a second writer.
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+export const AGENT_MOVE_PATHS = ["team_change", "sponsored_conversion", "independent_move"] as const
+export type AgentMovePath = (typeof AGENT_MOVE_PATHS)[number]
+
+/** PURE: which of the three paths a move is. A sponsored seat is the conversion door's whatever the destination.
+ * @proofSeam scripts/wave158-a-guard.ts calls classifyAgentMovePath directly on fixture inputs; production caller in this file: gatherMobilityFacts, openDealMobilityCase. */
+export function classifyAgentMovePath(f: { sourceBrokerageId: string; targetBrokerageId: string; sponsoredSeat: boolean }): AgentMovePath {
+  if (f.sponsoredSeat) return "sponsored_conversion"
+  if (f.sourceBrokerageId === f.targetBrokerageId) return "team_change"
+  return "independent_move"
+}
+
+export const DEAL_MOBILITY_DECISIONS = ["transfer_as_active", "split_archived_copy_and_new_active_case", "retain_at_former_brokerage", "held_for_approval"] as const
+export type DealMobilityDecisionKind = (typeof DEAL_MOBILITY_DECISIONS)[number]
+/** awaiting_destination_compliance (m1202): the executed contract was copied to the destination and its own compliance gate has not
+ *  allowed a deal there yet (lib/transactions/transaction-creation-gate.ts) — nothing archived, nothing created. */
+export const DEAL_MOBILITY_STATUSES = ["open", "held", "awaiting_destination_compliance", "executed", "retained", "reconcile_required"] as const
+export type DealMobilityStatus = (typeof DEAL_MOBILITY_STATUSES)[number]
+
+export interface DealMobilityAttestation {
+  side: "former" | "new"
+  user_id: string
+  brokerage_id: string
+  at: string
+  /** Only "session" counts — a person signed in and pressed the button. */
+  method: string
+  /** Set by anything that is not a person's own act (a model draft, an import). Such a record is never an attestation. */
+  origin?: string | null
+  contract_permits_transfer: "yes" | "no" | "unknown"
+  supervision_released: boolean
+  obligations_acknowledged: boolean
+  statement: string
+}
+export interface DealMobilityClientAuthorization { recorded_by_user_id: string; at: string; method: string; origin?: string | null; evidence_ref: string }
+
+interface DealMobilityFacts {
+  path: AgentMovePath
+  dealLive: boolean
+  underContract: boolean
+  executedClientAgreement: boolean
+  destinationSeat: boolean
+  /** null = the read was refused (never "0"). */
+  unpaidCommissionLines: number | null
+  openReferrals: number | null
+  heldDeposits: number | null
+  openEnvelopes: number | null
+  documentsAtSource: number | null
+  /** The destination's invitation is still proof: the case's transfer request is open, or (when the case opened on a user invitation)
+   *  that invitation is still pending and unexpired, or accepted. false = withdrawn / revoked / expired / unreadable. */
+  invitationOpen: boolean
+  settlementPartyOnFile: boolean
+  formerAttestation: DealMobilityAttestation | null
+  newAttestation: DealMobilityAttestation | null
+  clientAuthorization: DealMobilityClientAuthorization | null
+}
+
+export interface DealMobilityDecision {
+  decision: DealMobilityDecisionKind
+  /** Plain sentences — what decided it, or exactly which fact is missing. */
+  reasons: string[]
+  /** THE action owner (one per emitted action). */
+  owner: ManagerKey
+  referrals: Array<{ to: ManagerKey; why: string }>
+}
+
+const personMade = (r: { method?: string; origin?: string | null; user_id?: string; recorded_by_user_id?: string } | null): boolean =>
+  !!r && r.method === "session" && !r.origin && !!(r.user_id ?? r.recorded_by_user_id)
+
+/** PURE: the deal-by-deal decision, from recorded facts only. */
+function decideOpenDealMobility(f: DealMobilityFacts): DealMobilityDecision {
+  const owner: ManagerKey = "deal_coordinator"
+  const referrals: DealMobilityDecision["referrals"] = []
+  if (f.path === "team_change") return { decision: "retain_at_former_brokerage", owner, referrals, reasons: ["Same brokerage, another team: the deal does not change brokerage — only the team membership changes."] }
+  if (f.path === "sponsored_conversion") return { decision: "retain_at_former_brokerage", owner, referrals, reasons: ["A sponsored seat's deals are decided by the sponsored-conversion custody door, not here."] }
+  if (!f.dealLive) return { decision: "retain_at_former_brokerage", owner, referrals, reasons: ["The deal is closed, cancelled or archived — it is the former brokerage's record and stays there."] }
+  const held: string[] = []
+  const unread = ([["commission lines", f.unpaidCommissionLines], ["referrals", f.openReferrals], ["trust deposits", f.heldDeposits], ["e-sign envelopes", f.openEnvelopes], ["deal documents", f.documentsAtSource]] as const).filter(([, n]) => n === null).map(([k]) => k)
+  if (unread.length) held.push(`The former brokerage's ${unread.join(", ")} could not be read — nothing moves until they can.`)
+  const former = personMade(f.formerAttestation) ? f.formerAttestation : null
+  const neu = personMade(f.newAttestation) ? f.newAttestation : null
+  if (f.formerAttestation && !former) held.push("The former broker's attestation on file was not made by the broker in person (a model or an import cannot attest) — it does not count.")
+  if (f.newAttestation && !neu) held.push("The new broker's attestation on file was not made by the broker in person (a model or an import cannot attest) — it does not count.")
+  if (!former) held.push("Missing: the former supervising broker's attestation.")
+  else if (former.contract_permits_transfer === "no") {
+    referrals.push({ to: "compliance_officer", why: "the client agreement does not permit transfer" })
+    return { decision: "retain_at_former_brokerage", owner, referrals, reasons: ["The former broker attests the client agreement does not permit this deal to transfer — it stays with the former brokerage."] }
+  } else if (former.contract_permits_transfer !== "yes") held.push("Missing: whether the client agreement permits transfer (the former broker must say yes or no).")
+  if (!neu) held.push("Missing: the new supervising broker's attestation.")
+  if (f.underContract && former && !former.supervision_released) held.push("Missing: the former broker's release of supervision for a deal under contract.")
+  const clientAuth = personMade(f.clientAuthorization) && !!f.clientAuthorization?.evidence_ref?.trim() ? f.clientAuthorization : null
+  if ((f.executedClientAgreement || f.underContract) && !clientAuth) {
+    held.push("Missing: the client's authorization, with its evidence, for a deal under an executed agreement or contract.")
+    referrals.push({ to: "compliance_officer", why: "client authorization required" })
+  }
+  if (!f.invitationOpen) held.push("Missing: the destination brokerage's invitation (its transfer request or its invitation to join, for this agent) is no longer open — nothing moves without it.")
+  if (!f.destinationSeat) held.push("Missing: the agent has no seat in the destination brokerage yet — nothing moves until they do.")
+  if ((f.openEnvelopes ?? 0) > 0) held.push(`${f.openEnvelopes} e-sign envelope(s) are still out for signature at the former brokerage — complete or void them there first.`)
+  const money = (f.unpaidCommissionLines ?? 0) + (f.openReferrals ?? 0) + (f.heldDeposits ?? 0)
+  if (money > 0) {
+    referrals.push({ to: "finance_manager", why: `${money} unresolved money obligation(s) stay with the former brokerage` })
+    if (!former?.obligations_acknowledged) held.push(`Missing: the former broker's acknowledgement of ${money} unresolved obligation(s) (unpaid commission lines, an open referral or a trust deposit) that stay with the former brokerage.`)
+  }
+  if (held.length) return { decision: "held_for_approval", owner, referrals, reasons: held }
+  const clean = !f.underContract && !f.executedClientAgreement && money === 0 && (f.documentsAtSource ?? 0) === 0
+  return clean
+    ? { decision: "transfer_as_active", owner, referrals, reasons: ["Both brokers attested, nothing is under contract or executed, and no money or document stays behind: the case moves as active."] }
+    : { decision: "split_archived_copy_and_new_active_case", owner, referrals, reasons: ["Both brokers attested and the client authorized: the former brokerage keeps the original deal (archived) with its money and documents; the new brokerage gets a new active case."] }
+}
+export interface DealMobilityCaseRow {
+  id: string
+  brokerage_id: string
+  source_brokerage_id: string
+  target_brokerage_id: string
+  subject_user_id: string
+  source_transaction_id: string
+  source_agent_id: string | null
+  target_transaction_id: string | null
+  transfer_request_id: string | null
+  status: DealMobilityStatus
+  decision: DealMobilityDecisionKind
+  facts: Record<string, unknown> | null
+  attestations: { former?: DealMobilityAttestation; new?: DealMobilityAttestation } | null
+  client_authorization: DealMobilityClientAuthorization | null
+  reasons: string[] | null
+  referrals: DealMobilityDecision["referrals"] | null
+  lineage: Record<string, unknown> | null
+  notices: Record<string, unknown> | null
+  /** m1202: the destination's lineage-stamped copy of the executed contract (offer + documents) its compliance gate judges. */
+  staged_evidence?: DealMobilityStagedEvidence | null
+  created_by_user_id: string
+  created_at: string
+  updated_at: string
+  executed_at: string | null
+}
+
+const MOBILITY_TABLE = "deal_mobility_cases"
+const MOBILITY_OPEN: readonly DealMobilityStatus[] = ["open", "held", "awaiting_destination_compliance", "executed", "reconcile_required"]
+/** The statuses a decision may still be written over (never executed / retained / reconcile_required). */
+const MOBILITY_UNDECIDED: readonly DealMobilityStatus[] = ["open", "held", "awaiting_destination_compliance"]
+/** The columns of a deal a new case carries AS WRITTEN (the contract's own terms; never a party id of another tenant, never a commission row). */
+const MOBILITY_COPY_COLUMNS = [
+  "property_address", "property_city", "property_state", "property_zip", "legal_description", "deal_name", "deal_type", "client_name",
+  "status", "stage", "purchase_price", "contract_date", "close_date", "estimated_close_date", "contract_closing_date", "contract_closing_terms",
+  "financing_type", "financing_subtype", "loan_amount", "down_payment_amount", "down_payment_percent", "earnest_money",
+  "inspection_period_days", "inspection_deadline", "financing_contingency_days", "financing_deadline", "appraisal_contingency_days", "appraisal_deadline",
+  "commission_percentage", "listing_offered_commission_percentage", "possession_terms", "escalation_clause", "escalation_cap",
+  "closing_cost_contribution", "due_diligence_fee", "tax_proration",
+] as const
+const UNDER_CONTRACT_STATUSES: ReadonlySet<string> = new Set(["under_contract", "pending", "clear_to_close"])
+const TERMINAL_TASK_STATUSES = ["completed", "cancelled", "done"]
+
+/** @proofSeam production never passes these. */
+export interface DealMobilityDeps {
+  now?: () => Date
+  notifyAdmins?: BrokerageTransferDeps["notifyAdmins"]
+  notifyStaff?: BrokerageTransferDeps["notifyStaff"]
+}
+
+export interface DealMobilityActor { userId: string; /** the SESSION tenant — never a body value */ brokerageId: string }
+
+const MOBILITY_ADMIN_TYPES: ReadonlySet<string> = new Set([...TENANT_ADMIN_USER_TYPES].filter((t) => t !== "team_lead" && t !== "compliance_officer"))
+
+async function readMobilityCase(svc: any, id: string): Promise<{ row: DealMobilityCaseRow | null; error: string | null }> {
+  if (!UUID_RE.test(String(id ?? ""))) return { row: null, error: null }
+  const { data, error } = await svc.from(MOBILITY_TABLE).select("*").eq("id", id).maybeSingle()
+  if (error) return { row: null, error: error.message }
+  return { row: (data ?? null) as DealMobilityCaseRow | null, error: null }
+}
+
+/** A supervising broker of ONE side, judged by the ONE office scope (lib/kernel/resolve-user-office.ts) against the agent's office there. */
+async function mobilityBrokerOf(svc: any, actor: DealMobilityActor, brokerageId: string, agentId: string | null): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (actor.brokerageId !== brokerageId) return { ok: false, error: "That deal belongs to another brokerage." }
+  const { data: u, error } = await svc.from("users").select("user_type, brokerage_id, platform_role").eq("id", actor.userId).maybeSingle()
+  if (error) return { ok: false, error: `Could not resolve your seat: ${error.message}` }
+  const seat = u as { user_type: string | null; brokerage_id: string | null; platform_role: string | null } | null
+  if (!seat || seat.brokerage_id !== brokerageId || seat.platform_role) return { ok: false, error: "Only a supervising broker of that brokerage can do this." }
+  if (!MOBILITY_ADMIN_TYPES.has(String(seat.user_type ?? ""))) return { ok: false, error: "Only a supervising broker (owner, broker, broker admin or admin) can attest for a brokerage." }
+  const { resolveRecordGateScope, resolveRecordOffice, recordInScope } = await import("@/lib/kernel/resolve-user-office")
+  const gate = await resolveRecordGateScope(svc, { userId: actor.userId, brokerageId })
+  if (!gate.ok) return { ok: false, error: "Your office assignment could not be read — this is held until it can." }
+  if (gate.scope.kind === "tenant") return { ok: true }
+  const office = await resolveRecordOffice(svc, brokerageId, { agentId })
+  if (!office.ok) return { ok: false, error: "The agent's office could not be read — this is held until it can." }
+  return recordInScope(gate.scope, { locationId: office.locationId, teamId: office.teamId, ownWork: false }) ? { ok: true } : { ok: false, error: "That agent works out of an office outside your assignment." }
+}
+
+/** Every fact the decision reads, re-read from the database on every evaluation (never cached from the opener). */
+/** The user_invitations statuses that can be PROOF the destination invited the agent (the live CHECK is accepted | expired | failed |
+ *  pending | revoked — revoked, expired and failed are never proof). Pending must also be unexpired; accepted must name its user. */
+export const DESTINATION_INVITATION_PROOF_STATUSES = ["pending", "accepted"] as const
+type UserInvitationRow = { id: string; brokerage_id: string; email: string | null; status: string; expires_at: string | null; accepted_user_id: string | null }
+const UI_COLS = "id, brokerage_id, email, status, expires_at, accepted_user_id"
+/** PURE. Is this user_invitations row proof, at `nowMs`? */
+function isDestinationInvitationProof(row: Pick<UserInvitationRow, "status" | "expires_at" | "accepted_user_id">, nowMs: number): boolean {
+  // one rule per proof status, keyed by the constant's own vocabulary (user_invitations.status — never another table's)
+  const rule: Record<(typeof DESTINATION_INVITATION_PROOF_STATUSES)[number], () => boolean> = {
+    pending: () => !row.expires_at || Date.parse(row.expires_at) > nowMs,
+    accepted: () => !!row.accepted_user_id,
+  }
+  return Object.prototype.hasOwnProperty.call(rule, row.status) ? rule[row.status as keyof typeof rule]() : false
+}
+/** The case's recorded user-invitation proof (facts.destination_invitation), when it opened on one. */
+function recordedUserInvitation(c: DealMobilityCaseRow): { kind: "user_invitation"; id: string } | null {
+  const di = (c.facts as Record<string, any> | null)?.destination_invitation
+  return di && di.kind === "user_invitation" && typeof di.id === "string" ? { kind: "user_invitation", id: di.id } : null
+}
+
+async function gatherMobilityFacts(svc: any, c: DealMobilityCaseRow, nowMs: number = Date.now()): Promise<{ ok: true; facts: DealMobilityFacts; deal: Record<string, any> | null; targetAgentId: string | null } | { ok: false; error: string }> {
+  const src = c.source_brokerage_id
+  const { data: deal, error: dErr } = await svc.from("transactions").select("*").eq("id", c.source_transaction_id).eq("brokerage_id", src).maybeSingle()
+  if (dErr) return { ok: false, error: `the deal could not be read: ${dErr.message}` }
+  const d = (deal ?? null) as Record<string, any> | null
+  const { isTransactionLive } = await import("@/lib/enrichment/deal-vocabulary")
+  const count = async (q: PromiseLike<{ data: unknown[] | null; error: { message: string } | null }>): Promise<number | null> => { const { data, error } = await q; return error ? null : (data ?? []).length }
+  const tx = c.source_transaction_id
+  const [lines, referrals, deposits, envelopes, docs, escrow, la, bba, seat, sponsor, invitation] = await Promise.all([
+    count(svc.from("commission_distributions").select("id").eq("brokerage_id", src).eq("transaction_id", tx).is("paid_at", null).is("voided_at", null)),
+    count(svc.from("referrals").select("id").eq("brokerage_id", src).eq("transaction_id", tx).not("status", "in", "(closed,lost)")),
+    count(svc.from("deposits").select("id").eq("brokerage_id", src).eq("transaction_id", tx).not("status", "in", "(disbursed,forfeited,returned)")),
+    count(svc.from("signature_requests").select("id").eq("brokerage_id", src).eq("transaction_id", tx).in("request_status", ["pending", "sent", "partially_signed"])),
+    count(svc.from("transaction_documents").select("id").eq("brokerage_id", src).eq("transaction_id", tx)),
+    count(svc.from("transaction_title_escrow").select("id").eq("brokerage_id", src).eq("transaction_id", tx)),
+    d?.listing_id ? count(svc.from("listing_agreements").select("id").eq("brokerage_id", src).eq("listing_id", d.listing_id).not("fully_executed_at", "is", null)) : Promise.resolve(0),
+    d?.buyer_contact_id ? count(svc.from("buyer_broker_agreements").select("id").eq("brokerage_id", src).eq("buyer_contact_id", d.buyer_contact_id).not("signed_at", "is", null)) : Promise.resolve(0),
+    svc.from("agents").select("id").eq("brokerage_id", c.target_brokerage_id).eq("user_id", c.subject_user_id).limit(1),
+    count(svc.from("sponsor_conversion_offers").select("id").eq("brokerage_id", src).eq("subject_user_id", c.subject_user_id).in("status", ["offered", "accepted"])),
+    c.transfer_request_id ? count(svc.from("brokerage_transfer_requests").select("id").eq("id", c.transfer_request_id).eq("target_brokerage_id", c.target_brokerage_id).eq("source_brokerage_id", src).eq("subject_user_id", c.subject_user_id).in("status", [...OPEN_TRANSFER_STATUSES]))
+      : recordedUserInvitation(c) ? (async () => {
+        // the user invitation the case opened on, re-read in the DESTINATION: still proof now? (a refused read is null → not open)
+        const { data, error } = await svc.from("user_invitations").select(UI_COLS).eq("id", recordedUserInvitation(c)!.id).eq("brokerage_id", c.target_brokerage_id).maybeSingle()
+        return error ? null : data && isDestinationInvitationProof(data as UserInvitationRow, nowMs) ? 1 : 0
+      })() : Promise.resolve(0),
+  ])
+  if (seat.error) return { ok: false, error: `the destination seat could not be read: ${seat.error.message}` }
+  if (la === null || bba === null || escrow === null || sponsor === null) return { ok: false, error: "the deal's agreements, settlement party or sponsorship could not be read" }
+  const targetAgentId = ((seat.data ?? []) as Array<{ id: string }>)[0]?.id ?? null
+  const status = String(d?.status ?? "")
+  const facts: DealMobilityFacts = {
+    path: classifyAgentMovePath({ sourceBrokerageId: src, targetBrokerageId: c.target_brokerage_id, sponsoredSeat: sponsor > 0 }),
+    dealLive: !!d && !d.deleted_at && isTransactionLive({ status: d.status, stage: d.stage }),
+    underContract: UNDER_CONTRACT_STATUSES.has(status) || !!d?.contract_date,
+    executedClientAgreement: la + bba > 0,
+    destinationSeat: !!targetAgentId,
+    unpaidCommissionLines: lines, openReferrals: referrals, heldDeposits: deposits, openEnvelopes: envelopes, documentsAtSource: docs,
+    invitationOpen: (invitation ?? 0) > 0,
+    settlementPartyOnFile: escrow > 0,
+    formerAttestation: c.attestations?.former ?? null, newAttestation: c.attestations?.new ?? null, clientAuthorization: c.client_authorization ?? null,
+  }
+  return { ok: true, facts, deal: d, targetAgentId }
+}
+
+async function mobilityLedgered<T extends { ok: boolean; error?: string }>(svc: any, ctx: { brokerageId: string; action: string; actorUserId: string; subjectId: string; key: string; riskClass: "LOW_RISK_WRITE" | "FINANCIAL"; detail: Record<string, unknown> }, run: () => Promise<T>, onReplay: (why: string) => T): Promise<T> {
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  return withActionLedger<T>({
+    brokerageId: ctx.brokerageId, action: ctx.action, actor: { type: "user", userId: ctx.actorUserId },
+    subject: { type: "deal_mobility_case", id: ctx.subjectId, ref: ctx.key }, reasonCode: "HUMAN_REQUESTED", idempotencyKey: ctx.key,
+    riskClass: ctx.riskClass, systemSource: "deal_mobility", detail: { ...ctx.detail, action_owner: "deal_coordinator" },
+  }, run, {
+    // A HOLD is not a failure (lane 158L's loop cap counts failures only): a result that names a `hold` (the destination's gate
+    // held, or an adoption was refused to a person) settles SKIPPED with that outcome and the reason; "failed" is kept for what
+    // actually broke (a write that errored, a refusal that could not be recorded, an archive that did not take).
+    settle: (r) => r.ok ? { status: "executed", outcome: ctx.action.split(".").pop() ?? "done", providerRef: ctx.subjectId, error: null }
+      : (r as { hold?: string }).hold ? { status: "skipped", outcome: String((r as { hold?: string }).hold), error: r.error ?? null }
+      : { status: "failed", outcome: "refused", error: r.error ?? null },
+    replay: (claim) => onReplay(claim.kind === "refused" ? claim.error : claim.kind),
+  }, { client: svc })
+}
+
+async function mobilityBell(svc: any, userId: string, brokerageId: string, caseId: string, title: string, body: string): Promise<boolean> {
+  const { error } = await svc.from("notifications").insert({ user_id: userId, brokerage_id: brokerageId, type: "deal_mobility", title: title.slice(0, 200), body: body.slice(0, 480), entity_type: "deal_mobility_case", entity_id: caseId, priority: "high", channel: "in_app", is_read: false })
+  return !error
+}
+async function mobilityAdmins(svc: any, deps: DealMobilityDeps, brokerageId: string, caseId: string, title: string, body: string): Promise<number> {
+  try {
+    const notify = deps.notifyAdmins ?? (await import("@/lib/notifications/brokerage-admins")).notifyBrokerageAdmins
+    return await notify(svc, brokerageId, { type: "deal_mobility", title, body, entityType: "deal_mobility_case", entityId: caseId, priority: "high" })
+  } catch { return 0 }
+}
+
+export type DealMobilityResult = { ok: true; case: DealMobilityCaseRow; decision: DealMobilityDecision; /** set when the destination's creation gate refused the move */ creationGate?: { allowed: false; refusals: Array<{ requirement: string; message: string }> } } | { ok: false; error: string }
+
+/** OPEN a case for ONE open deal of the former brokerage. The opener is that brokerage's supervising broker (office-scoped)
+ *  or the departing agent themself, from a session in the FORMER brokerage. The destination is verified, never trusted. */
+export async function openDealMobilityCase(svc: any, input: { actor: DealMobilityActor; transactionId: string; targetBrokerageId: string; subjectUserId?: string | null }, deps: DealMobilityDeps = {}): Promise<DealMobilityResult> {
+  const src = input.actor.brokerageId
+  if (!UUID_RE.test(String(input.transactionId ?? "")) || !UUID_RE.test(String(input.targetBrokerageId ?? ""))) return { ok: false, error: "Name the deal and the destination brokerage." }
+  const { data: deal, error: dErr } = await svc.from("transactions").select("id, agent_id, buyer_agent_id, seller_agent_id, status, stage").eq("id", input.transactionId).eq("brokerage_id", src).maybeSingle()
+  if (dErr) return { ok: false, error: `Could not read the deal: ${dErr.message}` }
+  if (!deal) return { ok: false, error: "That deal is not one of your brokerage's deals." }
+  const d = deal as { id: string; agent_id: string | null; buyer_agent_id: string | null; seller_agent_id: string | null }
+  const sideIds = [d.agent_id, d.buyer_agent_id, d.seller_agent_id].filter((x): x is string => !!x)
+  const { data: sideRows, error: sErr } = sideIds.length ? await svc.from("agents").select("id, user_id").eq("brokerage_id", src).in("id", sideIds) : { data: [], error: null }
+  if (sErr) return { ok: false, error: `Could not read the deal's agents: ${sErr.message}` }
+  const sides = (sideRows ?? []) as Array<{ id: string; user_id: string | null }>
+  const actorIsAgent = sides.find((a) => a.user_id === input.actor.userId) ?? null
+  const subjectUserId = actorIsAgent ? input.actor.userId : String(input.subjectUserId ?? "")
+  const subjectAgent = sides.find((a) => !!a.user_id && a.user_id === subjectUserId) ?? null
+  if (!subjectAgent) return { ok: false, error: "The departing agent must be an agent on this deal." }
+  if (!actorIsAgent) { const b = await mobilityBrokerOf(svc, input.actor, src, subjectAgent.id); if (!b.ok) return b }
+  const target = await readBrokerage(svc, input.targetBrokerageId)
+  if (target.error) return { ok: false, error: `Could not read the destination brokerage: ${target.error}` }
+  if (!target.row || target.row.deleted_at || target.row.status !== "active") return { ok: false, error: "The destination brokerage is not an active account on the platform." }
+  const { data: sp, error: spErr } = await svc.from("sponsor_conversion_offers").select("id").eq("brokerage_id", src).eq("subject_user_id", subjectUserId).in("status", ["offered", "accepted"]).limit(1)
+  if (spErr) return { ok: false, error: `Could not read the sponsorship: ${spErr.message}` }
+  const path = classifyAgentMovePath({ sourceBrokerageId: src, targetBrokerageId: target.row.id, sponsoredSeat: (sp ?? []).length > 0 })
+  if (path === "team_change") return { ok: false, error: "That is a team change inside your own brokerage: the deal stays where it is and only the team membership changes (Settings → Teams)." }
+  if (path === "sponsored_conversion") return { ok: false, error: "This agent's seat is sponsored and their sponsor stopped paying: their deals are decided on the sponsored-conversion offer, not here." }
+  // THE INVITATION: the destination is corroborated by a SERVER-SIDE record, never only by the caller's input — an open transfer
+  // request (OPEN_TRANSFER_STATUSES, the module's own list) from THAT destination, for THIS agent, out of THIS brokerage. Without one
+  // nothing is recorded and the destination is told nothing.
+  const { data: inv, error: invErr } = await svc.from("brokerage_transfer_requests").select("id").eq("target_brokerage_id", target.row.id).eq("source_brokerage_id", src).eq("subject_user_id", subjectUserId).in("status", [...OPEN_TRANSFER_STATUSES]).limit(1)
+  if (invErr) return { ok: false, error: `Could not check for the destination's invitation: ${invErr.message}` }
+  const invitationId = ((inv ?? []) as Array<{ id: string }>)[0]?.id ?? null
+  // PROOF (b) (integrator's ruling, third follow-up): the destination's ordinary USER INVITATION of this person — a user_invitations
+  // row in the destination for the departing agent's OWN email on file (read from their users row in THIS tenant, never from the
+  // caller's input; trimmed, case-insensitive), pending and unexpired or accepted with its user. Revoked / expired / failed, another
+  // brokerage's or another email's invitation is not proof. A refused read refuses (fail closed) and says so.
+  let userInvitation: { kind: "user_invitation"; id: string; status: string; read_at: string } | null = null
+  if (!invitationId) {
+    const { data: who, error: whoErr } = await svc.from("users").select("email").eq("id", subjectUserId).eq("brokerage_id", src).maybeSingle()
+    if (whoErr) return { ok: false, error: `Could not read the departing agent's email on file (${whoErr.message}) — the case was not opened and that brokerage was not contacted.` }
+    const onFile = String((who as { email?: string | null } | null)?.email ?? "").trim().toLowerCase()
+    if (onFile) {
+      const { data: invs, error: uiErr } = await svc.from("user_invitations").select(UI_COLS).eq("brokerage_id", target.row.id).ilike("email", `%${onFile}%`).in("status", [...DESTINATION_INVITATION_PROOF_STATUSES])
+      if (uiErr) return { ok: false, error: `Could not read the destination's invitations (${uiErr.message}) — nothing was recorded and that brokerage was not contacted.` }
+      const nowMs = Date.parse(nowIso(deps))
+      // the ilike above only NARROWS (a padded or differently-cased stored email still matches; _ and % are wildcards to it):
+      // the exact (trimmed, lower-cased) comparison is made here
+      const hit = ((invs ?? []) as UserInvitationRow[]).find((r) => r.brokerage_id === target.row!.id && String(r.email ?? "").trim().toLowerCase() === onFile && isDestinationInvitationProof(r, nowMs))
+      if (hit) userInvitation = { kind: "user_invitation", id: hit.id, status: hit.status, read_at: nowIso(deps) }
+    }
+  }
+  if (!invitationId && !userInvitation) return { ok: false, error: `${target.row.name ?? "That brokerage"} has not invited this agent: a deal can only follow an agent to a brokerage that has an open transfer request for them or has invited them to join. Nothing was recorded and that brokerage was not contacted.` }
+  const { data: existing, error: exErr } = await svc.from(MOBILITY_TABLE).select("id, status").eq("source_transaction_id", d.id).in("status", [...MOBILITY_OPEN]).limit(1)
+  if (exErr) return { ok: false, error: `Could not check for an open case: ${exErr.message}` }
+  if ((existing ?? []).length) return { ok: false, error: `This deal already has a ${(existing as Array<{ status: string }>)[0].status} mobility case — one case per deal.` }
+  const at = nowIso(deps)
+  const targetRow = target.row
+  return mobilityLedgered<DealMobilityResult>(svc, {
+    brokerageId: src, action: "deal.mobility.open", actorUserId: input.actor.userId, subjectId: d.id, key: `deal_mobility:open:${d.id}:${targetRow.id}:${at}`, riskClass: "LOW_RISK_WRITE",
+    detail: { target_brokerage_id: targetRow.id, subject_user_id: subjectUserId, path },
+  }, async () => {
+    const { data: ins, error: insErr } = await svc.from(MOBILITY_TABLE).insert({
+      brokerage_id: src, source_brokerage_id: src, target_brokerage_id: targetRow.id, subject_user_id: subjectUserId,
+      source_transaction_id: d.id, source_agent_id: subjectAgent.id, target_transaction_id: null, transfer_request_id: invitationId,
+      status: "open", decision: "held_for_approval", facts: userInvitation ? { destination_invitation: userInvitation } : null, attestations: {}, client_authorization: null, reasons: [], referrals: [], lineage: null, notices: null,
+      created_by_user_id: input.actor.userId, created_at: at, updated_at: at, executed_at: null,
+    }).select("*").single()
+    if (insErr || !ins) return { ok: false as const, error: `The case was not recorded: ${insErr?.message ?? "no row"}` }
+    const row = ins as DealMobilityCaseRow
+    const ev = await evaluateDealMobility(svc, row, { userId: input.actor.userId, brokerageId: src }, deps)
+    if (!ev.ok) return ev
+    await mobilityBell(svc, subjectUserId, src, row.id, "Deal Coordinator: your open deal and your move", `A case was opened for moving your open deal to ${targetRow.name ?? "your new brokerage"}. ${ev.decision.reasons.join(" ")}`)
+    await mobilityAdmins(svc, deps, targetRow.id, row.id, "Deal Coordinator: an arriving agent's open deal", "An agent joining you asked to bring an open deal. Your attestation is needed before anything moves.")
+    return ev
+  }, (why) => ({ ok: false, error: `This case was already opened (${why}).` }))
+}
+
+/** The supervising broker of EITHER side attests (side = the actor's SESSION tenant). Never a model: origin must be empty. */
+export async function attestDealMobility(svc: any, input: { actor: DealMobilityActor; caseId: string; contractPermitsTransfer: "yes" | "no" | "unknown"; supervisionReleased?: boolean; obligationsAcknowledged?: boolean; statement: string; origin?: string | null }, deps: DealMobilityDeps = {}): Promise<DealMobilityResult> {
+  if (input.origin) return { ok: false, error: "An attestation is the supervising broker's own act — a model's or an import's output cannot attest." }
+  const read = await readMobilityCase(svc, input.caseId)
+  if (read.error) return { ok: false, error: `Could not read the case: ${read.error}` }
+  const c = read.row
+  if (!c) return { ok: false, error: "Case not found." }
+  if (c.status !== "open" && c.status !== "held") return { ok: false, error: `This case is ${c.status} — it cannot be attested again.` }
+  const side: "former" | "new" | null = input.actor.brokerageId === c.source_brokerage_id ? "former" : input.actor.brokerageId === c.target_brokerage_id ? "new" : null
+  if (!side) return { ok: false, error: "That case belongs to other brokerages." }
+  let agentId = c.source_agent_id
+  if (side === "new") {
+    const { data: a, error: aErr } = await svc.from("agents").select("id").eq("brokerage_id", c.target_brokerage_id).eq("user_id", c.subject_user_id).limit(1)
+    if (aErr) return { ok: false, error: `Could not read the agent's new seat: ${aErr.message}` }
+    agentId = ((a ?? []) as Array<{ id: string }>)[0]?.id ?? null
+  }
+  const b = await mobilityBrokerOf(svc, input.actor, side === "former" ? c.source_brokerage_id : c.target_brokerage_id, agentId)
+  if (!b.ok) return b
+  const statement = String(input.statement ?? "").trim()
+  if (statement.length < 8) return { ok: false, error: "Your attestation needs your own statement (a sentence) — it is recorded as evidence." }
+  const permits = (["yes", "no", "unknown"] as const).includes(input.contractPermitsTransfer) ? input.contractPermitsTransfer : "unknown"
+  const att: DealMobilityAttestation = { side, user_id: input.actor.userId, brokerage_id: input.actor.brokerageId, at: nowIso(deps), method: "session", origin: null, contract_permits_transfer: side === "former" ? permits : "unknown", supervision_released: side === "former" && input.supervisionReleased === true, obligations_acknowledged: side === "former" && input.obligationsAcknowledged === true, statement: statement.slice(0, 1000) }
+  const attestations = { ...(c.attestations ?? {}), [side]: att }
+  const { data: up, error: upErr } = await svc.from(MOBILITY_TABLE).update({ attestations, updated_at: att.at }).eq("id", c.id).in("status", ["open", "held"]).select("*")
+  if (upErr) return { ok: false, error: `The attestation was not recorded: ${upErr.message}` }
+  if ((up ?? []).length !== 1) return { ok: false, error: "The case changed underneath you — nothing recorded." }
+  return evaluateDealMobility(svc, (up as DealMobilityCaseRow[])[0], input.actor, deps)
+}
+
+/** The client's authorization — recorded by a person (either side's supervising broker, or the agent), WITH its evidence reference. */
+export async function recordDealMobilityClientAuthorization(svc: any, input: { actor: DealMobilityActor; caseId: string; evidenceRef: string; origin?: string | null }, deps: DealMobilityDeps = {}): Promise<DealMobilityResult> {
+  if (input.origin) return { ok: false, error: "A client's authorization is recorded by a person from the client's own signed or written authorization — a model's output is not one." }
+  const evidence = String(input.evidenceRef ?? "").trim()
+  if (evidence.length < 3) return { ok: false, error: "Name the evidence — the signed authorization or the client's written instruction (a document id or reference)." }
+  const read = await readMobilityCase(svc, input.caseId)
+  if (read.error) return { ok: false, error: `Could not read the case: ${read.error}` }
+  const c = read.row
+  if (!c) return { ok: false, error: "Case not found." }
+  if (c.status !== "open" && c.status !== "held") return { ok: false, error: `This case is ${c.status}.` }
+  const isSubject = input.actor.userId === c.subject_user_id && (input.actor.brokerageId === c.source_brokerage_id || input.actor.brokerageId === c.target_brokerage_id)
+  if (!isSubject) {
+    const sideTenant = input.actor.brokerageId === c.source_brokerage_id ? c.source_brokerage_id : input.actor.brokerageId === c.target_brokerage_id ? c.target_brokerage_id : null
+    if (!sideTenant) return { ok: false, error: "That case belongs to other brokerages." }
+    const b = await mobilityBrokerOf(svc, input.actor, sideTenant, sideTenant === c.source_brokerage_id ? c.source_agent_id : null)
+    if (!b.ok) return b
+  }
+  const auth: DealMobilityClientAuthorization = { recorded_by_user_id: input.actor.userId, at: nowIso(deps), method: "session", origin: null, evidence_ref: evidence.slice(0, 300) }
+  const { data: up, error: upErr } = await svc.from(MOBILITY_TABLE).update({ client_authorization: auth, updated_at: auth.at }).eq("id", c.id).in("status", ["open", "held"]).select("*")
+  if (upErr) return { ok: false, error: `The authorization was not recorded: ${upErr.message}` }
+  if ((up ?? []).length !== 1) return { ok: false, error: "The case changed underneath you — nothing recorded." }
+  return evaluateDealMobility(svc, (up as DealMobilityCaseRow[])[0], input.actor, deps)
+}
+
+/** Re-read every fact, decide, and — when the decision moves the deal — EXECUTE in the same call (routine, authorized, evidenced).
+ *  Also the retry door: a held case is re-evaluated once its missing fact is recorded.
+ * @proofSeam scripts/wave158-a-guard.ts calls evaluateDealMobility directly on fixture inputs; production caller in this file: openDealMobilityCase, attestDealMobility, recordDealMobilityClientAuthorization (+1 more). */
+export async function evaluateDealMobility(svc: any, c: DealMobilityCaseRow, actor: DealMobilityActor, deps: DealMobilityDeps = {}): Promise<DealMobilityResult> {
+  if (actor.brokerageId !== c.source_brokerage_id && actor.brokerageId !== c.target_brokerage_id) return { ok: false, error: "That case belongs to other brokerages." }
+  if (c.status === "executed" || c.status === "retained") return { ok: true, case: c, decision: { decision: c.decision, reasons: c.reasons ?? [], owner: "deal_coordinator", referrals: c.referrals ?? [] } }
+  if (c.status === "reconcile_required") return { ok: false, error: "This case needs reconciling by support before anything else happens to it." }
+  const g = await gatherMobilityFacts(svc, c, Date.parse(nowIso(deps)))
+  if (!g.ok) return { ok: false, error: `The case is held: ${g.error}.` }
+  const dec = decideOpenDealMobility(g.facts)
+  const at = nowIso(deps)
+  const factSnapshot = { ...g.facts, formerAttestation: !!g.facts.formerAttestation, newAttestation: !!g.facts.newAttestation, clientAuthorization: !!g.facts.clientAuthorization, at }
+  if (dec.decision === "held_for_approval" || dec.decision === "retain_at_former_brokerage") {
+    const status: DealMobilityStatus = dec.decision === "held_for_approval" ? (c.staged_evidence?.offer_id ? "awaiting_destination_compliance" : "held") : "retained"
+    // A case that ends at the former brokerage WITHDRAWS the destination's staged copy (counted); a case that is only held keeps it.
+    let staged_evidence = c.staged_evidence ?? null
+    if (status === "retained" && staged_evidence?.offer_id) {
+      const w = await withdrawStagedEvidence(svc, c.target_brokerage_id, staged_evidence)
+      if (!w.ok) return { ok: false, error: `The case was not retained: the destination's copy of the contract could not be withdrawn (${w.error}).` }
+      staged_evidence = { ...staged_evidence, withdrawn_at: at, withdrawn: w.removed }
+    }
+    // the case's OWN recorded keys survive a re-decided hold: the execution key's hold epoch and the invitation proof it opened on
+    const prior = (c.facts ?? {}) as Record<string, unknown>
+    const kept = Object.fromEntries((["gate_holds", "destination_invitation"] as const).filter((k) => prior[k] !== undefined).map((k) => [k, prior[k]]))
+    const { data: up, error } = await svc.from(MOBILITY_TABLE).update({ status, decision: dec.decision, reasons: dec.reasons, referrals: dec.referrals, facts: { ...factSnapshot, ...kept }, staged_evidence, updated_at: at }).eq("id", c.id).in("status", [...MOBILITY_UNDECIDED]).select("*")
+    if (error) return { ok: false, error: `The decision was not recorded: ${error.message}` }
+    if ((up ?? []).length !== 1) return { ok: false, error: "The case changed underneath you." }
+    return { ok: true, case: (up as DealMobilityCaseRow[])[0], decision: dec }
+  }
+  return executeDealMobility(svc, c, g, dec, actor, deps)
+}
+
+/** The retry door, by id: a party to the case (either side's supervising broker, office-scoped, or the departing agent) asks for the
+ *  case to be decided again — e.g. once the destination's compliance review has passed on the carried contract. */
+export async function reevaluateDealMobilityCase(svc: any, input: { actor: DealMobilityActor; caseId: string }, deps: DealMobilityDeps = {}): Promise<DealMobilityResult> {
+  const read = await readMobilityCase(svc, input.caseId)
+  if (read.error) return { ok: false, error: `Could not read the case: ${read.error}` }
+  const c = read.row
+  if (!c) return { ok: false, error: "Case not found." }
+  const sideTenant = input.actor.brokerageId === c.source_brokerage_id ? c.source_brokerage_id : input.actor.brokerageId === c.target_brokerage_id ? c.target_brokerage_id : null
+  if (!sideTenant) return { ok: false, error: "That case belongs to other brokerages." }
+  if (input.actor.userId !== c.subject_user_id) {
+    const b = await mobilityBrokerOf(svc, input.actor, sideTenant, sideTenant === c.source_brokerage_id ? c.source_agent_id : null)
+    if (!b.ok) return b
+  }
+  return evaluateDealMobility(svc, c, input.actor, deps)
+}
+
+/** The destination's copy of the executed contract, recorded on the case (m1202). Source ids beside every copied id. */
+export interface DealMobilityStagedEvidence {
+  /** The destination's offer row (NULL when the former deal has no executed contract to carry — the gate then refuses). */
+  offer_id: string | null
+  source_offer_id: string | null
+  source_brokerage_id: string
+  document_ids: string[]
+  source_document_ids: string[]
+  /** Documents of the former brokerage NOT carried, with why (a brokerage-party agreement is the former brokerage's). */
+  not_carried: Array<{ source_document_id: string; classification: string | null; why: string }>
+  none_reason?: string | null
+  staged_at: string
+  staged_by_user_id: string
+  withdrawn_at?: string | null
+  withdrawn?: { documents: number; offers: number } | null
+}
+
+/** A brokerage-party agreement is between the client and the FORMER brokerage: never copied, so the destination can neither show
+ *  it as its own nor let it satisfy the destination's checklist. A new agreement is executed with the destination. */
+const MOBILITY_UNCARRIED_CLASSIFICATIONS: ReadonlySet<string> = new Set(["listing_agreement", "seller_broker_agreement", "commission_agreement", "agency_disclosure"])
+
+/** Remove the destination's staged copy — documents first, then the offer — COUNTED (a delete that matches nothing also resolves). */
+async function withdrawStagedEvidence(svc: any, targetBrokerageId: string, st: Pick<DealMobilityStagedEvidence, "offer_id" | "document_ids">): Promise<{ ok: true; removed: { documents: number; offers: number } } | { ok: false; error: string }> {
+  let documents = 0
+  if (st.document_ids.length) {
+    const { data, error } = await svc.from("documents").delete().eq("brokerage_id", targetBrokerageId).in("id", st.document_ids).is("transaction_id", null).select("id")
+    if (error) return { ok: false, error: `the copied documents could not be removed: ${error.message}` }
+    documents = (data ?? []).length
+    if (documents !== st.document_ids.length) return { ok: false, error: `${st.document_ids.length - documents} copied document(s) matched no row (or are already on a deal)` }
+  }
+  let offers = 0
+  if (st.offer_id) {
+    const { data, error } = await svc.from("offers").delete().eq("brokerage_id", targetBrokerageId).eq("id", st.offer_id).is("transaction_id", null).select("id")
+    if (error) return { ok: false, error: `the copied offer could not be removed: ${error.message}` }
+    offers = (data ?? []).length
+    if (offers !== 1) return { ok: false, error: "the copied offer matched no row (or is already on a deal)" }
+  }
+  return { ok: true, removed: { documents, offers } }
+}
+
+/** STAGE THE EVIDENCE the destination's creation gate reads INSIDE its own tenant: the former deal's governing executed offer AS
+ *  WRITTEN and the documents filed against its accepted sequence (and its executed addenda), each an immutable, lineage-stamped
+ *  copy (`metadata.carried_from` names the source brokerage, record and case). What is NEVER copied: any `*_id` (another tenant's
+ *  contact, listing, envelope), the compliance stamp (`compliance_passed_at` / `ready_for_compliance_at` — only the DESTINATION's
+ *  compliance review may write those; a copied "passed" would be the mover minting its own approval), and the brokerage-party
+ *  agreements above. The former brokerage's originals are only READ. A half-made copy is removed again, counted. */
+async function stageMobilityEvidence(svc: any, c: DealMobilityCaseRow, targetAgentId: string, actor: DealMobilityActor, deps: DealMobilityDeps): Promise<{ ok: true; staged: DealMobilityStagedEvidence } | { ok: false; error: string }> {
+  const at = nowIso(deps)
+  const base: DealMobilityStagedEvidence = { offer_id: null, source_offer_id: null, source_brokerage_id: c.source_brokerage_id, document_ids: [], source_document_ids: [], not_carried: [], none_reason: null, staged_at: at, staged_by_user_id: actor.userId }
+  const { governingContractTerms, governingOfferPacket } = await import("@/lib/offers/governing-terms")
+  const gov = await governingContractTerms(svc, c.source_brokerage_id, { transactionId: c.source_transaction_id })
+  if (!gov.ok) return { ok: false, error: `the former deal's executed contract could not be read (${gov.reason})` }
+  const govOfferId = gov.governing.governingVersion?.offerId ?? null
+  if (!govOfferId) return { ok: true, staged: { ...base, none_reason: "the former deal has no executed contract on file to carry" } }
+  const { data: o, error: oErr } = await svc.from("offers").select("*").eq("id", govOfferId).eq("brokerage_id", c.source_brokerage_id).maybeSingle()
+  if (oErr) return { ok: false, error: `the executed offer could not be read: ${oErr.message}` }
+  if (!o) return { ok: true, staged: { ...base, none_reason: "the former deal's governing offer is not on file" } }
+  const packet = await governingOfferPacket(svc, c.source_brokerage_id, govOfferId)
+  const sequence = packet.ok ? packet.packet.sequence : [govOfferId]
+  const addenda = packet.ok ? packet.packet.addendumDocumentIds : []
+  const srcDocs = new Map<string, Record<string, any>>()
+  for (const offerId of sequence) {
+    const { data, error } = await svc.from("documents").select("*").eq("brokerage_id", c.source_brokerage_id).filter("metadata->>linked_offer_id", "eq", offerId)
+    if (error) return { ok: false, error: `the executed contract's documents could not be read: ${error.message}` }
+    for (const d of (data ?? []) as Array<Record<string, any>>) srcDocs.set(String(d.id), d)
+  }
+  if (addenda.length) {
+    const { data, error } = await svc.from("documents").select("*").eq("brokerage_id", c.source_brokerage_id).in("id", addenda)
+    if (error) return { ok: false, error: `the executed addenda could not be read: ${error.message}` }
+    for (const d of (data ?? []) as Array<Record<string, any>>) srcDocs.set(String(d.id), d)
+  }
+  const carriedFrom = (sourceId: string) => ({ brokerage_id: c.source_brokerage_id, record_id: sourceId, deal_mobility_case_id: c.id, carried_at: at, carried_by_user_id: actor.userId })
+  const asWritten = (row: Record<string, any>, drop: ReadonlySet<string>) => { const out: Record<string, unknown> = {}; for (const [k, v] of Object.entries(row)) if (!k.endsWith("_id") && !drop.has(k)) out[k] = v; return out }
+  const offerCopy = { ...asWritten(o as Record<string, any>, new Set(["id", "created_at", "updated_at", "compliance_passed_at", "ready_for_compliance_at"])),
+    brokerage_id: c.target_brokerage_id, agent_id: targetAgentId, transaction_id: null, parent_offer_id: null, compliance_passed_at: null, ready_for_compliance_at: null,
+    metadata: { ...(((o as any).metadata ?? {}) as Record<string, unknown>), carried_from: { ...carriedFrom(govOfferId), offer_id: govOfferId } }, created_at: at, updated_at: at }
+  // The destination tenant is restated AT the write: the copy is built a few lines up, and a reader (and the tenant-scope guard) must
+  // see which brokerage this insert lands in without tracing the variable.
+  const { data: madeO, error: mOErr } = await svc.from("offers").insert({ ...offerCopy, brokerage_id: c.target_brokerage_id }).select("id")
+  if (mOErr || !(madeO ?? []).length) return { ok: false, error: `the executed contract could not be copied to the destination (${mOErr?.message ?? "no row"}) — nothing moved` }
+  const stagedOfferId = String((madeO as Array<{ id: string }>)[0].id)
+  const staged: DealMobilityStagedEvidence = { ...base, offer_id: stagedOfferId, source_offer_id: govOfferId }
+  const rows: Record<string, unknown>[] = []
+  for (const d of srcDocs.values()) {
+    if (MOBILITY_UNCARRIED_CLASSIFICATIONS.has(String(d.classification ?? ""))) { staged.not_carried.push({ source_document_id: String(d.id), classification: d.classification ?? null, why: "a brokerage-party agreement is the former brokerage's — the destination executes its own" }); continue }
+    staged.source_document_ids.push(String(d.id))
+    rows.push({ ...asWritten(d, new Set(["id", "created_at", "updated_at"])), brokerage_id: c.target_brokerage_id, transaction_id: null,
+      metadata: { ...((d.metadata ?? {}) as Record<string, unknown>), linked_offer_id: stagedOfferId, carried_from: { ...carriedFrom(String(d.id)), document_id: String(d.id) } }, created_at: at, updated_at: at })
+  }
+  if (rows.length) {
+    const { data: madeD, error: mDErr } = await svc.from("documents").insert(rows).select("id")
+    staged.document_ids = ((madeD ?? []) as Array<{ id: string }>).map((r) => String(r.id))
+    if (mDErr || staged.document_ids.length !== rows.length) {
+      const w = await withdrawStagedEvidence(svc, c.target_brokerage_id, staged)
+      return { ok: false, error: `the executed contract's documents could not be copied (${mDErr?.message ?? `${staged.document_ids.length} of ${rows.length}`}) — ${w.ok ? "the partial copy was removed again; nothing moved" : `AND the partial copy could not be removed (${w.error}) — support must remove offer ${stagedOfferId}`}` }
+    }
+  }
+  return { ok: true, staged }
+}
+
+/** EXECUTE. The destination's deal comes into existence ONLY after the ONE creation gate (lib/transactions/transaction-creation-gate.ts
+ *  assertTransactionCreationAllowed) allowed it FOR THE DESTINATION TENANT, judging the destination's own copy of the contract against
+ *  the destination's own checklist and compliance review. A refusal creates nothing, archives nothing, and is recorded on the case
+ *  with the gate's own words so both brokers see why. */
+async function executeDealMobility(svc: any, c: DealMobilityCaseRow, g: { facts: DealMobilityFacts; deal: Record<string, any> | null; targetAgentId: string | null }, dec: DealMobilityDecision, actor: DealMobilityActor, deps: DealMobilityDeps): Promise<DealMobilityResult> {
+  const d = g.deal
+  const targetAgentId = g.targetAgentId
+  if (!d || !targetAgentId) return { ok: false, error: "The deal or the agent's new seat is gone — nothing moved." }
+  // (0) THE EVIDENCE the gate reads inside the destination: staged once, before any gate run, and kept across retries.
+  let staged = c.staged_evidence ?? null
+  let cur = c
+  if (!staged) {
+    const st = await stageMobilityEvidence(svc, c, targetAgentId, actor, deps)
+    if (!st.ok) return { ok: false, error: `The move is held: ${st.error}.` }
+    staged = st.staged
+    const { data: up, error: upErr } = await svc.from(MOBILITY_TABLE).update({ staged_evidence: staged, updated_at: staged.staged_at }).eq("id", c.id).in("status", [...MOBILITY_UNDECIDED]).select("*")
+    if (upErr || (up ?? []).length !== 1) {
+      const w = await withdrawStagedEvidence(svc, c.target_brokerage_id, staged)
+      return { ok: false, error: `The case changed underneath the move (${upErr?.message ?? "matched no row"}) — ${w.ok ? "the destination's copy was removed again; nothing moved" : `AND the destination's copy could not be removed (${w.error})`}.` }
+    }
+    cur = (up as DealMobilityCaseRow[])[0]
+    if (staged.offer_id) await mobilityAdmins(svc, deps, c.target_brokerage_id, c.id, "Deal Coordinator: review an arriving agent's executed contract", `The executed contract for ${String(d.property_address ?? "an arriving agent's deal")} was copied to your brokerage (${staged.document_ids.length} document(s), each naming where it came from). Your compliance review must pass on it before the deal moves; nothing has been archived at the former brokerage.`)
+  }
+  const sideOf = (): "buyer" | "seller" | "dual" => { const b = d.buyer_agent_id === c.source_agent_id, s = d.seller_agent_id === c.source_agent_id; return b && s ? "dual" : s ? "seller" : "buyer" }
+  const caseRef = cur
+  const stagedRef = staged
+  type Exec = DealMobilityResult | { ok: false; error: string; hold: "gate_held"; heldCase: DealMobilityCaseRow; refusals: Array<{ requirement: string; message: string }> } | { ok: false; error: string; hold: "adoption_refused" }
+  // THE EXECUTION KEY: one claim per case per HOLD EPOCH, never per clock reading. `facts.gate_holds` counts the holds the gate
+  // recorded on this case (written only by the held branch below). Between two holds every attempt is the SAME key: a real
+  // failure repeated unchanged is re-claimed and lane 158L's cap stops it at the third; a hold advances the epoch, so the next
+  // attempt (the facts changed, which is why it is tried) is a fresh claim. Why not ONE key for the case's whole life: the
+  // ledger counts attempts cumulatively per key (a re-claimed skip counts too), so a case that waited on the destination's review
+  // twice would be stopped for good by its FIRST real failure. Why not updated_at (the earlier key): it made the behaviour
+  // depend on the clock (a new row per attempt under a real clock, one re-claimed row under a frozen one).
+  const holdEpoch = Number((cur.facts as Record<string, unknown> | null)?.gate_holds ?? 0) || 0
+  const r = await mobilityLedgered<Exec>(svc, {
+    brokerageId: c.source_brokerage_id, action: "deal.mobility.execute", actorUserId: actor.userId, subjectId: c.id, key: `deal_mobility:execute:${c.id}:hold${holdEpoch}`, riskClass: "FINANCIAL",
+    detail: { decision: dec.decision, source_transaction_id: c.source_transaction_id, target_brokerage_id: c.target_brokerage_id, staged_offer_id: stagedRef.offer_id, referrals: dec.referrals },
+  }, async () => {
+    const at = nowIso(deps)
+    // RECONCILE / ESCALATE: a named terminal state; both brokerages and platform staff told. Never a silent stall.
+    const reconcile = async (why: string, targetTx: string | null, title: string, hold?: "adoption_refused") => {
+      const { error: recErr } = await svc.from(MOBILITY_TABLE).update({ status: "reconcile_required", ...(targetTx ? { target_transaction_id: targetTx } : {}), reasons: [`RECONCILE: ${why}.`], updated_at: at }).eq("id", c.id).select("id")
+      await mobilityAdmins(svc, deps, c.source_brokerage_id, c.id, `Deal Coordinator: ${title}`, `${why}. Do not work either deal until support reconciles it.`)
+      await mobilityAdmins(svc, deps, c.target_brokerage_id, c.id, `Deal Coordinator: ${title}`, `${why}. Do not work either deal until support reconciles it.`)
+      try { const staff = deps.notifyStaff ?? (async (client: any, n: any) => (await import("@/lib/notifications/platform-staff")).notifyPlatformStaff(client as never, n)); await staff(svc, { type: "deal_mobility_reconcile", title: "Deal move needs reconciling", body: why, entityType: "deal_mobility_case", entityId: c.id, priority: "high" }) } catch { /* the case row carries the state */ }
+      const error = `The move needs reconciling: ${why}.${recErr ? ` The case record could not be marked (${recErr.message}).` : ""} Both brokerages and platform support were told.`
+      // An adoption REFUSED to a person (and recorded) is a hold; a reconcile whose record failed, or one after a write broke, is a failure.
+      return hold && !recErr ? { ok: false as const, error, hold } : { ok: false as const, error }
+    }
+    // (0) DID THE DESTINATION'S OWN DOOR ALREADY MAKE THE DEAL? Its compliance review (app/actions/buyer-offer/submit-to-compliance.ts)
+    //     creates the transaction from the copy itself, through the same gate. Read the copy (destination tenant, this case's lineage).
+    let doorTx: string | null = null
+    if (stagedRef.offer_id) {
+      const { data: cp, error: cpErr } = await svc.from("offers").select("id, brokerage_id, transaction_id, metadata").eq("id", stagedRef.offer_id).eq("brokerage_id", c.target_brokerage_id).maybeSingle()
+      if (cpErr) return { ok: false as const, error: `The destination's copy of the contract could not be read (${cpErr.message}) — nothing moved.` }
+      // No copy in the destination → nothing to adopt; the gate below re-reads the offer and refuses in its own words (a missing
+      // or another tenant's offer is gate_could_not_run), and the case waits — never an adoption, never an insert.
+      if (cp && (cp as any).metadata?.carried_from?.deal_mobility_case_id !== c.id) return reconcile(`offer ${stagedRef.offer_id} does not carry this case's lineage — it is not this case's copy`, null, "a deal move points at the wrong contract", "adoption_refused")
+      doorTx = cp && (cp as any).transaction_id ? String((cp as any).transaction_id) : null
+    }
+    // (1) THE ONE GATE, for the DESTINATION tenant, on the destination's own copy. Its full read runs on EVERY path — the adoption
+    //     below included: a deal the destination's door made is adopted only when the gate's only objection is that very deal.
+    const { assertTransactionCreationAllowed } = await import("@/lib/transactions/transaction-creation-gate")
+    const gate = await assertTransactionCreationAllowed(svc, { brokerageId: c.target_brokerage_id, offerId: stagedRef.offer_id, contactIds: [], agentUserId: c.subject_user_id, dealType: sideOf(), stateCode: (d.property_state as string | null) ?? null, door: "deal mobility" })
+    let newId: string
+    let adopted = false
+    let lo: unknown[] | null = null, ld: unknown[] | null = null, loErr: { message: string } | null = null, ldErr: { message: string } | null = null
+    if (doorTx) {
+      // (1a) ADOPTION — the deal must be IN THE DESTINATION, made FROM THIS COPY and no other, with the copy's compliance passed.
+      const { data: tx, error: txErr } = await svc.from("transactions").select("id, brokerage_id, offer_id, status, deleted_at").eq("id", doorTx).maybeSingle()
+      if (txErr) return { ok: false as const, error: `The destination's deal ${doorTx} could not be read (${txErr.message}) — nothing moved.` }
+      const t = tx as { id: string; brokerage_id: string; offer_id: string | null; deleted_at: string | null } | null
+      if (!t || t.deleted_at) return reconcile(`the copy says it became deal ${doorTx}, which does not exist`, null, "a deal move points at a missing deal", "adoption_refused")
+      if (t.brokerage_id !== c.target_brokerage_id) return reconcile(`the copy says it became deal ${doorTx}, which belongs to ANOTHER brokerage — never adopted`, null, "a deal move points at another brokerage's deal", "adoption_refused")
+      if (t.offer_id !== stagedRef.offer_id) return reconcile(`destination deal ${doorTx} was made from a different offer (${t.offer_id ?? "none"}), not this case's copy ${stagedRef.offer_id} — never adopted`, null, "a deal move points at a deal from another contract", "adoption_refused")
+      const objections = gate.refusals.filter((x) => !(x.requirement === "governing_packet" && x.message.includes(doorTx!)))
+      if (objections.length) return reconcile(`destination deal ${doorTx} exists but the destination's creation gate does not stand behind it (${objections.map((x) => x.requirement).join(", ")}: ${objections.map((x) => x.message).join(" ")}) — never adopted`, null, "a destination deal exists without a passed compliance review", "adoption_refused")
+      newId = t.id
+      adopted = true
+      // The copied documents follow the deal the door made (counted; a shortfall is SAID, never undone — the deal is the destination's own).
+      const r2 = stagedRef.document_ids.length ? await svc.from("documents").update({ transaction_id: newId, updated_at: at }).eq("brokerage_id", c.target_brokerage_id).in("id", stagedRef.document_ids).is("transaction_id", null).select("id") : { data: [], error: null }
+      ld = r2.data; ldErr = r2.error
+    } else {
+      if (!gate.allowed) {
+        const status: DealMobilityStatus = stagedRef.offer_id ? "awaiting_destination_compliance" : "held"
+        const facts = { ...(caseRef.facts ?? {}), gate_holds: holdEpoch + 1, creation_gate: { allowed: false, requirements: gate.refusals.map((x) => x.requirement), missing_required: gate.detail.missingRequired, unexecuted: gate.detail.unexecuted.map((u) => ({ document_id: u.documentId, label: u.label, missing_signatures: u.missingSignatures, missing_initials: u.missingInitials, unscanned: u.unscanned })), compliance_state: gate.detail.complianceState, checked_at: gate.detail.checkedAt } }
+        const reasons = [...gate.refusals.map((x) => x.message), stagedRef.offer_id ? "Nothing was created in the destination and nothing was archived at the former brokerage: the deal moves once the destination's own compliance gate allows it." : "Nothing was created or archived: without an executed contract the destination's compliance gate cannot allow a deal there."]
+        const { data: up, error: upErr } = await svc.from(MOBILITY_TABLE).update({ status, decision: dec.decision, reasons, referrals: dec.referrals, facts, updated_at: at }).eq("id", c.id).in("status", [...MOBILITY_UNDECIDED]).select("*")
+        if (upErr || (up ?? []).length !== 1) return { ok: false as const, error: `The destination's compliance gate refused the move (${gate.reason}) and the refusal could not be recorded on the case (${upErr?.message ?? "matched no row"}). Nothing moved.` }
+        const told = `The deal at ${String(d.property_address ?? "")} has not moved — the destination's compliance gate refused: ${gate.reason}`
+        await mobilityAdmins(svc, deps, c.source_brokerage_id, c.id, "Deal Coordinator: a deal move is waiting on the destination's compliance", told)
+        await mobilityAdmins(svc, deps, c.target_brokerage_id, c.id, "Deal Coordinator: an arriving deal is waiting on your compliance review", told)
+        return { ok: false as const, error: gate.reason, hold: "gate_held" as const, heldCase: (up as DealMobilityCaseRow[])[0], refusals: gate.refusals }
+      }
+      // (2) THE NEW ACTIVE CASE in the destination — only now: the contract's terms AS WRITTEN, linked to the destination's own reviewed
+      //     offer copy; the departing agent's side re-pointed to their own seat there; every other party id is NOT carried. No
+      //     commission, CDA or payout row is created.
+      const copy: Record<string, unknown> = {}
+      for (const k of MOBILITY_COPY_COLUMNS) if (d[k] !== undefined) copy[k] = d[k]
+      const mine = (v: unknown) => (v && v === c.source_agent_id ? targetAgentId : null)
+      const newRow = { ...copy, brokerage_id: c.target_brokerage_id, offer_id: stagedRef.offer_id, agent_id: targetAgentId, buyer_agent_id: mine(d.buyer_agent_id), seller_agent_id: mine(d.seller_agent_id), coordinator_id: null, created_at: at, updated_at: at }
+      // The destination tenant is restated AT the write (as at the offer copy above): a reader and the tenant-scope guard see
+      // which brokerage this deal lands in without tracing `newRow`.
+      const { data: ins, error: insErr } = await svc.from("transactions").insert({ ...newRow, brokerage_id: c.target_brokerage_id }).select("id")
+      if (insErr || !(ins ?? []).length) return { ok: false as const, error: `The new case could not be created in the destination brokerage: ${insErr?.message ?? "no row"} — nothing moved.` }
+      newId = String((ins as Array<{ id: string }>)[0].id)
+      // (2b) The destination's offer copy and its documents now belong to the new deal (compare-and-set; counted). The offer's
+      //      back-pointer is set through its ONE writer's file (lib/transactions/offer-bridge.ts) — never written from here.
+      const { setOfferTransactionPointer } = await import("@/lib/transactions/offer-bridge")
+      const r1 = stagedRef.offer_id
+        ? await setOfferTransactionPointer(svc, { brokerageId: c.target_brokerage_id, offerId: stagedRef.offer_id, transactionId: newId, at })
+        : { data: [] as Array<{ id: string }>, error: { message: "the case holds no contract copy to attach" } }
+      lo = r1.data; loErr = r1.error
+      const r2 = stagedRef.document_ids.length ? await svc.from("documents").update({ transaction_id: newId, updated_at: at }).eq("brokerage_id", c.target_brokerage_id).in("id", stagedRef.document_ids).is("transaction_id", null).select("id") : { data: [], error: null }
+      ld = r2.data; ldErr = r2.error
+    }
+    const linked = adopted || (!loErr && (lo ?? []).length === 1 && !ldErr && (ld ?? []).length === stagedRef.document_ids.length)
+    // (3) THE ORIGINAL IS ARCHIVED (never deleted) — compare-and-set on its status, rows counted. Refused or unmatched → ROLLBACK.
+    const { data: arch, error: archErr } = linked ? await svc.from("transactions").update({ status: "archived", updated_at: at }).eq("id", c.source_transaction_id).eq("brokerage_id", c.source_brokerage_id).eq("status", d.status).select("id") : { data: [], error: { message: `the destination's contract copy could not be attached to the new case (${loErr?.message ?? ldErr?.message ?? "matched no row"})` } }
+    if (archErr || (arch ?? []).length !== 1) {
+      // An ADOPTED deal is the destination's own (its door made it): it is never deleted by the mover — two live deals is the named state.
+      if (adopted) return reconcile(`the destination's own deal ${newId} was adopted but the original could not be archived (${archErr?.message ?? "matched no row"})`, newId, "a deal move needs reconciling")
+      // ROLLBACK WHOLE, every step counted: detach the copy (it stays staged — the destination's compliance review of it is kept),
+      // then remove the new case.
+      const { clearOfferTransactionPointer } = await import("@/lib/transactions/offer-bridge")
+      const { data: uo, error: uoErr } = stagedRef.offer_id
+        ? await clearOfferTransactionPointer(svc, { brokerageId: c.target_brokerage_id, offerId: stagedRef.offer_id, transactionId: newId })
+        : { data: [] as Array<{ id: string }>, error: null }
+      const { data: ud, error: udErr } = stagedRef.document_ids.length ? await svc.from("documents").update({ transaction_id: null }).eq("brokerage_id", c.target_brokerage_id).eq("transaction_id", newId).select("id") : { data: [], error: null }
+      const { data: gone, error: delErr } = await svc.from("transactions").delete().eq("id", newId).eq("brokerage_id", c.target_brokerage_id).select("id")
+      const detached = !uoErr && (uo ?? []).length === (lo ?? []).length && !udErr && (ud ?? []).length === (ld ?? []).length
+      if (detached && !delErr && (gone ?? []).length === 1) return { ok: false as const, error: `The original deal could not be archived (${archErr?.message ?? "it changed underneath"}) — the new case was removed again and the contract copy detached (${(uo ?? []).length} offer, ${(ud ?? []).length} document(s)); nothing moved.` }
+      return reconcile(`the original could not be archived (${archErr?.message ?? "matched no row"}) AND the new case ${newId} could not be removed cleanly (delete: ${delErr?.message ?? `${(gone ?? []).length} row(s)`}; copy detached: ${detached ? "yes" : `no — ${uoErr?.message ?? udErr?.message ?? "counts differ"}`})`, newId, "a deal move needs reconciling")
+    }
+    // (4) LIVE WORK follows a case that moves AS ACTIVE (transfer_as_active): its open tasks are copied to the new case and the
+    //     agent's seat there; a split case starts its own checklists in the destination. Counted; a refusal is SAID, not undone.
+    let tasksCopied = 0
+    const warnings: string[] = []
+    if (dec.decision === "transfer_as_active") {
+      const { data: open, error: tErr } = await svc.from("tasks").select("title, description, due_date, priority, status").eq("brokerage_id", c.source_brokerage_id).eq("transaction_id", c.source_transaction_id).not("status", "in", `(${TERMINAL_TASK_STATUSES.join(",")})`)
+      if (tErr) warnings.push(`open tasks were not copied (${tErr.message})`)
+      else if ((open ?? []).length) {
+        // Named apart from the staged DOCUMENT `rows` above (they carry `metadata`; `tasks` has no such column): the schema guard
+        // resolves an inserted variable by NAME within the file, so one shared name made it read this insert as naming tasks.metadata.
+        const taskCopies = (open as Array<Record<string, unknown>>).map((t) => ({ ...t, brokerage_id: c.target_brokerage_id, transaction_id: newId, assigned_to_agent_id: targetAgentId, source: "deal_mobility", created_at: at, updated_at: at }))
+        const { data: made, error: mErr } = await svc.from("tasks").insert(taskCopies).select("id")
+        if (mErr) warnings.push(`open tasks were not copied (${mErr.message})`)
+        else tasksCopied = (made ?? []).length
+      }
+    }
+    // (5) NOTICES through the existing dispatch, each with its receipt. A settlement party on file is never contacted
+    //     automatically (no recorded permission) — a task for a person in the destination says so.
+    const notices: Record<string, unknown> = { at }
+    notices.agent = await mobilityBell(svc, c.subject_user_id, c.target_brokerage_id, c.id, "Deal Coordinator: your deal moved", `Your deal at ${String(d.property_address ?? "the property")} is now an active case in your new brokerage. The former brokerage keeps its original record${g.facts.unpaidCommissionLines ? " and the commission lines it owes" : ""}.`)
+    notices.former_admins = await mobilityAdmins(svc, deps, c.source_brokerage_id, c.id, "Deal Coordinator: a departing agent's deal moved", `The deal at ${String(d.property_address ?? "")} was ${dec.decision === "transfer_as_active" ? "transferred" : "split"}: your original is archived with its money, documents and history; your TC and vendors keep only that archived record.`)
+    notices.new_admins = await mobilityAdmins(svc, deps, c.target_brokerage_id, c.id, "Deal Coordinator: an arriving agent's deal is now active", `The deal at ${String(d.property_address ?? "")} is a new active case, created after your compliance gate passed on your copy of the executed contract. Assign a transaction coordinator; no commission, CDA or listing agreement was carried — they come from your own signed terms.`)
+    if (g.facts.settlementPartyOnFile) {
+      const { data: task, error: taskErr } = await svc.from("tasks").insert({ brokerage_id: c.target_brokerage_id, transaction_id: newId, assigned_to_agent_id: targetAgentId, title: "Tell the title company / closing attorney about the change of brokerage", description: "There is no recorded permission to contact the settlement party automatically. Confirm with them, in writing, which brokerage now represents your client.", priority: "high", status: "pending", source: "deal_mobility", auto_generated: true, created_at: at, updated_at: at }).select("id")
+      notices.settlement_party_task = taskErr ? `refused: ${taskErr.message}` : ((task ?? []) as Array<{ id: string }>)[0]?.id ?? null
+    }
+    if (adopted && ldErr) warnings.push(`the copied documents were not attached to the adopted deal (${ldErr.message})`)
+    else if (adopted && (ld ?? []).length !== stagedRef.document_ids.length) warnings.push(`${stagedRef.document_ids.length - (ld ?? []).length} copied document(s) were already attached elsewhere and were left as they are`)
+    // ADOPTED: the gate's full read ran and its ONLY objection was this very deal ("already became transaction"); the deal was made
+    // by the destination's own compliance door, which ran the same gate when it created it.
+    const creationGate = adopted
+      ? { allowed: "adopted" as const, adopted_transaction_id: newId, made_by: "destination compliance door (createTransactionFromOffer)", only_objection: gate.refusals.map((x) => x.requirement), compliance_evidence: gate.detail.complianceEvidence, execution_evidence: gate.detail.executionEvidence, required_total: gate.detail.requiredTotal, checked_at: gate.detail.checkedAt }
+      : { allowed: true, reason: gate.reason, compliance_evidence: gate.detail.complianceEvidence, execution_evidence: gate.detail.executionEvidence, required_total: gate.detail.requiredTotal, checked_at: gate.detail.checkedAt }
+    const lineage = { source_transaction_id: c.source_transaction_id, target_transaction_id: newId, source_brokerage_id: c.source_brokerage_id, target_brokerage_id: c.target_brokerage_id, decision: dec.decision, executed_by_user_id: actor.userId, at, adopted, transfer_request_id: c.transfer_request_id ?? null, tasks_copied: tasksCopied, carried_offer_id: stagedRef.offer_id, source_offer_id: stagedRef.source_offer_id, carried_document_ids: stagedRef.document_ids, source_document_ids: stagedRef.source_document_ids, not_carried: stagedRef.not_carried, creation_gate: creationGate, warnings }
+    const { data: done, error: doneErr } = await svc.from(MOBILITY_TABLE).update({ status: "executed", decision: dec.decision, target_transaction_id: newId, lineage, reasons: dec.reasons, referrals: dec.referrals, notices, executed_at: at, updated_at: at }).eq("id", c.id).in("status", [...MOBILITY_UNDECIDED]).select("*")
+    if (doneErr || (done ?? []).length !== 1) return { ok: false as const, error: `The deal moved (new case ${newId}) but the case record was not updated: ${doneErr?.message ?? "matched no row"} — support must record the lineage.` }
+    return { ok: true as const, case: (done as DealMobilityCaseRow[])[0], decision: dec }
+  }, (why) => ({ ok: false, error: `This move was already executed (${why}).` }))
+  // A gate refusal is a HELD case, not a failed call: the ledger keeps it as refused (evidence), the caller gets the case and the reasons.
+  if (!r.ok && "heldCase" in r) return { ok: true, case: r.heldCase, decision: { ...dec, reasons: r.heldCase.reasons ?? [] }, creationGate: { allowed: false, refusals: r.refusals } }
+  return r as DealMobilityResult
+}
+
+/** Each side reads ONLY its own cases (session tenant); the case row carries no money. */
+export async function listDealMobilityCases(svc: any, input: { brokerageId: string; limit?: number }): Promise<{ ok: boolean; error?: string; cases: DealMobilityCaseRow[] }> {
+  const limit = Math.min(Math.max(input.limit ?? 25, 1), 100)
+  const [a, b] = await Promise.all([
+    svc.from(MOBILITY_TABLE).select("*").eq("source_brokerage_id", input.brokerageId).order("created_at", { ascending: false }).limit(limit),
+    svc.from(MOBILITY_TABLE).select("*").eq("target_brokerage_id", input.brokerageId).order("created_at", { ascending: false }).limit(limit),
+  ])
+  const err = a.error ?? b.error
+  if (err) return { ok: false, error: err.message, cases: [] }
+  return { ok: true, cases: [...(a.data ?? []), ...(b.data ?? [])] as DealMobilityCaseRow[] }
 }

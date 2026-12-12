@@ -1056,6 +1056,19 @@ export async function updateListingStatus(
 
     if (error) throw error
 
+    // A WITHDRAWN LISTING CANCELS ITS PENDING LISTING APPOINTMENT'S SELLER PROGRAMME (wave 157 round 2, lane 157M.1 — F6):
+    // through the ONE handler, at the time of the withdrawal, with a logged receipt. Best-effort: the status change stands.
+    if (status === "withdrawn") {
+      try {
+        const { createServiceClient } = await import("@/lib/supabase/service")
+        const { handleListingWithdrawnForPresell } = await import("@/lib/workflow-orchestrator/chains/listing-appt-prep")
+        const w = await handleListingWithdrawnForPresell(createServiceClient(), { brokerageId: callerRow.brokerage_id, listingId, reason: "the listing was withdrawn", actor: { type: "user", userId: user.id } })
+        if (!w.ok) console.error(`[listings-kernel] listing ${listingId} withdrawn but its listing-appointment programme was NOT stopped: ${w.error}`)
+      } catch (e) {
+        console.error(`[listings-kernel] listing ${listingId} withdrawn — presell stop threw: ${(e as Error)?.message ?? e}`)
+      }
+    }
+
     revalidatePath("/dashboard/listings")
     revalidatePath(`/dashboard/listings/${listingId}`)
     revalidatePath(`/dashboard/listings/${listingId}/lifecycle`)
@@ -1123,7 +1136,7 @@ export async function sendListingAgreementForSignatureAction(params: {
 
   const { data: listing, error: listingErr } = await svc
     .from("listings")
-    .select("id, brokerage_id, address, city, state, seller_contact_id, external_provider_source, external_provider_transaction_id")
+    .select("id, brokerage_id, agent_id, address, city, state, seller_contact_id, external_provider_source, external_provider_transaction_id")
     .eq("id", params.listingId)
     .maybeSingle()
   if (listingErr) return { success: false, error: `Could not read the listing: ${listingErr.message}` }
@@ -1132,6 +1145,26 @@ export async function sendListingAgreementForSignatureAction(params: {
   const { checkAgentTransactable } = await import("@/lib/compliance/agent-readiness-gate")
   const readiness = await checkAgentTransactable(svc, ctx.userId)
   if (!readiness.transactable) return { success: false, error: readiness.message ?? "Agent not clear to transact", blockerType: "agent_readiness" }
+
+  // WAVE 159 resume (lane 159A1 — owner ruling OC-13, canary 24): the seller's agreement names the LOCATION brokerage that
+  // supervises the listing agent (the agent's office), resolved BEFORE anything is sent; the agreement row records it (m1365
+  // location_id + responsible_brokerage). Until the owner applies m1365 the columns are absent: a tenant with fewer than two
+  // offices sends exactly as before, a multi-office tenant is refused before the envelope — the record could not say which office.
+  let listingAgentId = (listing.agent_id as string | null) ?? null
+  if (!listingAgentId) {
+    const { data: me, error: meErr } = await svc.from("agents").select("id").eq("user_id", ctx.userId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    if (meErr) return { success: false, error: "Your agent record could not be read — nothing was sent.", blockerType: "responsible_office" }
+    listingAgentId = (me as { id?: string } | null)?.id ?? null
+  }
+  const { resolveResponsibleOfficeBrokerage, responsibleBrokerageRecord, responsibleBrokerageColumnsAbsent } = await import("@/lib/brokerage/compliance-identity")
+  const responsible = await resolveResponsibleOfficeBrokerage(svc, ctx.brokerageId, { agentId: listingAgentId })
+  if (!responsible.ok) return { success: false, error: responsible.error, blockerType: "responsible_office" }
+  const { error: officeProbeErr } = await svc.from("listing_agreements").select("location_id").eq("listing_id", listing.id as string).eq("brokerage_id", ctx.brokerageId).limit(1)
+  const officeColumns = !responsibleBrokerageColumnsAbsent(officeProbeErr)
+  if (!officeColumns && responsible.office.basis === "agent_office") {
+    return { success: false, error: "This brokerage has more than one office, and the listing agreement record cannot yet name the office responsible for it — the owner's database update for agreement offices must be applied first. Nothing was sent.", blockerType: "responsible_office" }
+  }
+  const officeFields = officeColumns ? { location_id: responsible.office.locationId, responsible_brokerage: responsibleBrokerageRecord(responsible.office) } : {}
 
   const docs = (params.documents ?? []).filter((d) => d?.storagePath?.trim())
   const providerWindow = docs.length === 0 && params.providerWindow ? params.providerWindow : null
@@ -1241,7 +1274,7 @@ export async function sendListingAgreementForSignatureAction(params: {
   } else if (openAgreement?.id) {
     const { data: repointed, error: repointErr } = await svc
       .from("listing_agreements")
-      .update({ provider_name: dispatch.providerName ?? null, provider_ref: dispatch.envelopeId ?? null, esign_status: agreementStatus, upload_mode: "provider_pull", updated_at: new Date().toISOString() })
+      .update({ provider_name: dispatch.providerName ?? null, provider_ref: dispatch.envelopeId ?? null, esign_status: agreementStatus, upload_mode: "provider_pull", updated_at: new Date().toISOString(), ...officeFields })
       .eq("id", openAgreement.id as string)
       .eq("brokerage_id", ctx.brokerageId)
       .select("id")
@@ -1264,6 +1297,7 @@ export async function sendListingAgreementForSignatureAction(params: {
         commission_is_flat_fee:    false,
         has_commission_adjustment: false,
         compliance_passed:         false,
+        ...officeFields,
       })
     if (agreementInsertErr) warnings.push(`the listing agreement row was not created (${agreementInsertErr.message}) — the signed copy will not move the listing automatically`)
   }

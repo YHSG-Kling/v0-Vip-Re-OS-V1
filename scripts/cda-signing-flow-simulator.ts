@@ -28,17 +28,24 @@ function main() {
   check("can't broker-sign before compliance approval (submitted)", canBrokerSignCda({ status: "submitted", brokerSigned: false, role: "broker" }).error === "cannot_sign_from_status:submitted")
   check("already signed → blocked", canBrokerSignCda({ status: "approved", brokerSigned: true, role: "broker" }).error === "already_signed")
 
-  console.log("\n[send-to-title gate — only after the broker signs]")
-  check("approved + broker-signed → ok to send", canSendCdaToTitle({ status: "approved", brokerSigned: true }).ok)
-  check("approved but NOT broker-signed → blocked (broker_signature_required)", canSendCdaToTitle({ status: "approved", brokerSigned: false }).error === "broker_signature_required")
-  check("not approved → can't send", canSendCdaToTitle({ status: "submitted", brokerSigned: true }).error === "cannot_send_from_status:submitted")
+  // RE-POINTED (wave 159, lane 159A2, R2A-01 — not weakened): the gate now carries WHO releases (the approve ∪ broker-sign roster),
+  // so every status / signature case below names a releasing seat, and the roster is asserted beside them.
+  console.log("\n[send-to-title gate — only after the broker signs, only by the brokerage's releasing roster]")
+  check("approved + broker-signed → ok to send (broker)", canSendCdaToTitle({ status: "approved", brokerSigned: true, role: "broker" }).ok)
+  check("approved but NOT broker-signed → blocked (broker_signature_required)", canSendCdaToTitle({ status: "approved", brokerSigned: false, role: "broker" }).error === "broker_signature_required")
+  check("not approved → can't send", canSendCdaToTitle({ status: "submitted", brokerSigned: true, role: "broker" }).error === "cannot_send_from_status:submitted")
+  check("the releasing roster is the approve ∪ broker-sign rosters: compliance officer, broker, broker owner, broker admin, admin each may send",
+    ["compliance_officer", "broker", "broker_owner", "broker_admin", "admin"].every((role) => canSendCdaToTitle({ status: "approved", brokerSigned: true, role }).ok))
+  check("the deal's agent, its coordinator and a team lead CANNOT release the authorization (forbidden_release_roster), nor a seat with no role",
+    ["agent", "tc", "team_lead", "isa", "vendor", "contact", ""].every((role) => canSendCdaToTitle({ status: "approved", brokerSigned: true, role }).error === "forbidden_release_roster")
+    && canSendCdaToTitle({ status: "approved", brokerSigned: true, role: null }).error === "forbidden_release_roster")
 
   console.log("\n[the happy-path sequence holds end to end]")
   const approve = canApproveCda({ status: "submitted", agentSignedOff: true, role: "compliance_officer" })
   const brokerSign = canBrokerSignCda({ status: "approved", brokerSigned: false, role: "broker" })
-  const send = canSendCdaToTitle({ status: "approved", brokerSigned: true })
+  const send = canSendCdaToTitle({ status: "approved", brokerSigned: true, role: "compliance_officer" })
   check("approve → broker-sign → send all OK in order", approve.ok && brokerSign.ok && send.ok)
-  check("skipping broker-sign blocks the send", !canSendCdaToTitle({ status: "approved", brokerSigned: false }).ok)
+  check("skipping broker-sign blocks the send", !canSendCdaToTitle({ status: "approved", brokerSigned: false, role: "compliance_officer" }).ok)
 
   console.log("\n──────────────────────────────────────────────────")
   if (fails.length) { console.log("FAILURES:"); fails.forEach((f) => console.log("  - " + f)) }

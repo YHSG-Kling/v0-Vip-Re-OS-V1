@@ -46,6 +46,7 @@
  */
 
 import "server-only"
+import { createHash, randomUUID } from "node:crypto"
 import { createServiceClient } from "@/lib/supabase/service"
 import { logVendorUsage } from "@/lib/vendor-governance/usage-logger"
 import {
@@ -287,6 +288,99 @@ export async function resolveOpenSimliSession(
   }
 }
 
+/**
+ * THE SPOKEN-TURN RECORD (wave 159, lane 159F4 — R2C-04). /api/internal/voice-tts speaks in an agent's CLONED voice for anyone
+ * holding a live Simli session id, and it used to speak whatever `text` the caller sent. The anonymous embed door hands that id
+ * to any visitor, so a script could make a real agent's cloned voice say anything, billed to the tenant. Now the voice leg may
+ * speak ONLY the reply the brain produced for this session's current turn:
+ *   · issueSimliSpeechTurn — called by app/api/live-agent/simli-turn where the reply is produced. It writes a server-held
+ *     record on the session row (`live_agent_sessions.metadata`, which nothing else writes): a fresh turn id, the sha256 of
+ *     the reply text, when it was issued, and spoken_at null. Only the latest turn is speakable.
+ *   · claimSimliSpeechTurn — called by voice-tts BEFORE any voice resolution or provider call. The turn id must be the
+ *     session's current one, the text's sha256 must match the reply's, the turn must be fresh, and the claim is a counted
+ *     compare-and-set (spoken_at null → now): exactly one row, or the call is refused. One synthesis per turn; a replay,
+ *     a foreign text or a stale turn reaches no provider.
+ * Fail closed: an unreadable row or an update that matched nothing refuses.
+ */
+export const SIMLI_SPEECH_TURN_TTL_MS = 2 * 60 * 1000
+
+function sha256Hex(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex")
+}
+
+export async function issueSimliSpeechTurn(
+  svc: Svc,
+  liveSessionId: string,
+  replyText: string,
+  nowMs: number = Date.now(),
+): Promise<{ ok: true; turnId: string } | { ok: false; error: string }> {
+  const { data: row, error: readErr } = await svc
+    .from("live_agent_sessions")
+    .select("id, metadata, status")
+    .eq("id", liveSessionId)
+    .maybeSingle()
+  if (readErr || !row) return { ok: false, error: "session could not be read" }
+  if ((row as { status?: string }).status !== "active") return { ok: false, error: "session is not active" }
+  const turnId: string = randomUUID()
+  const prior = ((row as { metadata?: unknown }).metadata ?? {}) as Record<string, unknown>
+  const metadata: Record<string, unknown> = {
+    ...(prior && typeof prior === "object" && !Array.isArray(prior) ? prior : {}),
+    speech_turn_id: turnId,
+    speech_turn_sha256: sha256Hex(replyText.trim()),
+    speech_turn_issued_at: new Date(nowMs).toISOString(),
+    speech_turn_spoken_at: null,
+  }
+  const { data: written, error: writeErr } = await svc
+    .from("live_agent_sessions")
+    .update({ metadata })
+    .eq("id", liveSessionId)
+    .eq("status", "active")
+    .select("id")
+  if (writeErr) return { ok: false, error: writeErr.message }
+  if (!Array.isArray(written) || written.length !== 1) return { ok: false, error: "session turn record was not written" }
+  return { ok: true, turnId }
+}
+
+export type ClaimSimliSpeechTurnResult = { ok: true } | { ok: false; status: 403 | 409 | 503; error: string }
+
+export async function claimSimliSpeechTurn(
+  svc: Svc,
+  liveSessionId: string,
+  turnId: string | null | undefined,
+  text: string,
+  nowMs: number = Date.now(),
+): Promise<ClaimSimliSpeechTurnResult> {
+  const notOurs = { ok: false as const, status: 403 as const, error: "Only the assistant's own reply in this conversation can be spoken. Nothing was spoken." }
+  if (!turnId) return notOurs
+  const { data: row, error: readErr } = await svc
+    .from("live_agent_sessions")
+    .select("id, metadata, status")
+    .eq("id", liveSessionId)
+    .maybeSingle()
+  if (readErr || !row) return { ok: false, status: 503, error: "The conversation could not be read, so nothing was spoken." }
+  const meta = ((row as { metadata?: unknown }).metadata ?? {}) as Record<string, unknown>
+  if (meta.speech_turn_id !== turnId) return notOurs
+  if (meta.speech_turn_sha256 !== sha256Hex(text.trim())) return notOurs
+  if (meta.speech_turn_spoken_at) return { ok: false, status: 409, error: "This reply has already been spoken once. Nothing was spoken again." }
+  const issuedMs = new Date(String(meta.speech_turn_issued_at ?? "")).getTime()
+  if (!Number.isFinite(issuedMs) || nowMs - issuedMs > SIMLI_SPEECH_TURN_TTL_MS) {
+    return { ok: false, status: 409, error: "This reply is too old to be spoken. Ask again and the new answer will be spoken." }
+  }
+  const { data: claimed, error: claimErr } = await svc
+    .from("live_agent_sessions")
+    .update({ metadata: { ...meta, speech_turn_spoken_at: new Date(nowMs).toISOString() } })
+    .eq("id", liveSessionId)
+    .eq("status", "active")
+    .filter("metadata->>speech_turn_id", "eq", turnId)
+    .filter("metadata->>speech_turn_spoken_at", "is", null)
+    .select("id")
+  if (claimErr) return { ok: false, status: 503, error: "The conversation could not be updated, so nothing was spoken." }
+  if (!Array.isArray(claimed) || claimed.length !== 1) {
+    return { ok: false, status: 409, error: "This reply has already been spoken once. Nothing was spoken again." }
+  }
+  return { ok: true }
+}
+
 export async function sweepStaleLiveAgentSessions(
   svc: Svc = createServiceClient(),
 ): Promise<{ swept: number; errors: number }> {
@@ -374,5 +468,63 @@ export async function listLiveAgentSessionsForBrokerage(params: {
       estimatedUsd: Math.round(estimatedUsd * 10000) / 10000,
       active: sessions.filter((s) => s.status === "active").length,
     },
+  }
+}
+
+// ─── THE SPOKEN REPLY (wave 157, lane 157G round 2) ──────────────────────────────────────────────────────────────────
+//
+// A live D-ID Agent configured with a CLONE speaks every reply through OUR ElevenLabs key (lib/did/agents.ts hands it over
+// at create / update exactly when lib/did/speech-route.ts liveAgentSpeaksThroughOurKey is true). The session minutes above
+// are D-ID's bill; the CHARACTERS are ElevenLabs' — a second billed account no row recorded. They are booked here, per
+// reply, on the same rails as the render's external-key leg (vendor_usage_tracking elevenlabs / voice_tts_via_did, through
+// lib/vendor-governance/paid-egress.ts runPaidEgress): a budget verdict asked BEFORE the reply is generated (the reply's
+// length is unknown then, so the pre-flight asks for LIVE_REPLY_PREFLIGHT_CHARS), one row for the text we actually
+// returned to D-ID, and one receipt per idempotency key — a retried turn (the same conversation) books once.
+// The characters are DERIVED from the text we returned; D-ID's own consumption and the invoice are not read
+// (`invoice_verified: false`). A voice D-ID speaks from its own catalogue books nothing here.
+
+/** The characters the budget pre-flight reserves for one spoken reply (a reply's length is unknown until it is written). */
+export const LIVE_REPLY_PREFLIGHT_CHARS = 1200
+
+export async function preflightLiveAgentSpeech(brokerageId: string): Promise<import("@/lib/vendor-governance/budget-gate").VendorBudgetResult> {
+  const { checkVendorBudget } = await import("@/lib/vendor-governance/budget-gate")
+  const { estimatePlatformVendorCost } = await import("@/lib/vendor-governance/meter-vendor")
+  return checkVendorBudget({ brokerageId, addCost: estimatePlatformVendorCost("elevenlabs", LIVE_REPLY_PREFLIGHT_CHARS) })
+}
+
+/**
+ * Book the ElevenLabs characters of ONE reply a live D-ID Agent spoke through our key. `brokerageId` null = the platform's
+ * own live agent (platform-paid, no tenant ceiling). Never throws; returns whether a row was booked.
+ */
+export async function bookLiveAgentSpokenReply(a: {
+  brokerageId: string | null
+  text: string
+  voiceId: string | null
+  idempotencyKey: string
+  surface: "tenant" | "platform"
+  preflight?: import("@/lib/vendor-governance/budget-gate").VendorBudgetResult
+}): Promise<{ booked: boolean; reason: string }> {
+  const chars = a.text.length
+  if (chars <= 0) return { booked: false, reason: "nothing was spoken" }
+  try {
+    const { runPaidEgress } = await import("@/lib/vendor-governance/paid-egress")
+    const { estimatePlatformVendorCost } = await import("@/lib/vendor-governance/meter-vendor")
+    const cost = estimatePlatformVendorCost("elevenlabs", chars)
+    const paid = await runPaidEgress<string>({
+      brokerageId: a.brokerageId, vendor: "elevenlabs", usageType: "voice_tts_via_did", action: "voice.live_agent.speak",
+      estimatedCostUsd: cost, units: chars,
+      subject: { type: "live_agent_turn", id: null, ref: a.surface },
+      actor: { type: "system" }, idempotencyKey: a.idempotencyKey, systemSource: "did_live_agent",
+      ...(a.preflight ? { preflight: a.preflight } : {}),
+      metadata: {
+        via: "did_x_api_key_external", surface: a.surface, voice_id: a.voiceId,
+        derived_from: "reply_text_returned_to_did", invoice_verified: false,
+      },
+    }, async () => a.text, (t) => ({ ok: t.length > 0, costUsd: cost, units: chars }))
+    if (paid.ran) return { booked: paid.booked, reason: paid.booked ? "booked" : "not booked" }
+    return { booked: false, reason: paid.reason }
+  } catch (e) {
+    console.error("[live-agent] spoken reply not booked:", e instanceof Error ? e.message : e)
+    return { booked: false, reason: "error" }
   }
 }

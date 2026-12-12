@@ -137,6 +137,30 @@ export async function markAllRead(): Promise<{
   return { success: true }
 }
 
+// ── revokeWeekReviewAudioLinkAction ───────────────────────────────────────────
+//
+// WAVE 159 RESUME (lane 159A0b — owner ruling OC-9: "revocation invalidates it immediately"). The weekly brief's notification
+// carries the open-door link to the agent's own audio (lib/kernel/week-in-review.ts registerWeekReviewAudio); this is the bell's
+// "Revoke link". The act-as write seam gates first (read_only refused); the revoker then admits only the brief's RECIPIENT in
+// the session tenant, so the service client it writes on is reached after the gate, and its one update is counted. Each revoke
+// leaves evidence (CLAUDE.md §1 law 5): the revoker runs it under withActionLedger, claimed once per brief, naming the
+// accountable human (the real staff actor when acting-as), the document id, the rule (OC-9) and the outcome.
+export async function revokeWeekReviewAudioLinkAction(
+  ref: string,
+): Promise<{ success: boolean; error?: string }> {
+  const ctx = await resolveWriteContext()
+  if (!ctx.ok) {
+    return { success: false, error: ctx.error }
+  }
+  if (!ctx.brokerageId) {
+    return { success: false, error: "Your brokerage could not be confirmed, so nothing was changed." }
+  }
+  const { revokeWeekReviewAudioLink } = await import("@/lib/kernel/week-in-review")
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const r = await revokeWeekReviewAudioLink(createServiceClient(), { userId: ctx.userId, actorUserId: ctx.actorUserId, brokerageId: ctx.brokerageId }, String(ref ?? ""))
+  return r.ok ? { success: true } : { success: false, error: r.error }
+}
+
 // TOMBSTONE (CLAUDE.md §1 case 3 — wave 155, integrator). `createNotification` DELETED: a public "use server" endpoint that wrote
 // a notification of any type for any agent of the caller's brokerage through the service client. Its last caller,
 // app/actions/communications.ts sendNotificationToAgent, was itself retired this wave (lane 155B2 — an ungated door), which left

@@ -88,6 +88,17 @@ check("…and the send result is READ (a refused send is logged, not assumed)", 
 
 console.log("\n── CONTROLS ──")
 check("POSITIVE CONTROL: the intent finder would catch a copied classifier", /query_showings|morning_standup/.test('if (intent === "morning_standup")'))
+// R2C-18 (wave 159): the door vouches for a sender by the number a text came from, which can be spoofed — so the brain refuses
+// a door-vouched user that holds ANY platform role, after the profile read and before the first model call or data read.
+const platformRefusal = (s: string): boolean => {
+  const at = s.search(/if \(\s*actingViaDoor\s*&&[^)]*platform_role\b[^{]*\{\s*return NextResponse\.json\([^)]*status:\s*403/)
+  const profileAt = s.search(/\.from\("users"\)[\s\S]{0,120}platform_role/)
+  const firstModel = s.search(/\bgenerateTextRouted\(/)
+  return at > 0 && profileAt > 0 && profileAt < at && (firstModel < 0 || at < firstModel)
+}
+check("a text never acts as a platform account: a door-vouched user with any platform_role is refused (403) before the first model call", platformRefusal(BRAIN))
+check("POSITIVE CONTROL: the platform-refusal finder fails when the refusal is removed",
+  !platformRefusal(BRAIN.replace(/if \(\s*actingViaDoor\s*&&[^)]*platform_role\b/, "if (false")))
 check("POSITIVE CONTROL: the order finder fails when the door comes after the match",
   (() => { const s = 'x.from("contacts") … runStaffTextCommand('; return !(s.indexOf("runStaffTextCommand") > 0 && s.indexOf('.from("contacts")') > s.indexOf("runStaffTextCommand")) })())
 check("BLINDNESS CONTROL: scans read comment-STRIPPED source",

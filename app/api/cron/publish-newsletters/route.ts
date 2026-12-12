@@ -124,7 +124,16 @@ export async function GET(req: NextRequest) {
 
   const results: CampaignResult[] = []
 
+  const { delegatedQueueVerdict } = await import("@/lib/marketing/agent-delegated-work")
   for (const c of (campaigns ?? []) as CampaignRow[]) {
+    // WAVE 157 (lane 157B, D16): A NEWSLETTER STAFF QUEUED FOR AN AGENT needs the agent's `send` grant and the agent's approved
+    // version NOW — the same execution check the social publisher runs. Stale → returned to the agent (draft + notice), 0 sends;
+    // unreadable → held for the next tick.
+    const delegated = await delegatedQueueVerdict(svc as never, c, new Date(), "newsletter_campaigns")
+    if (delegated.verdict === "returned" || delegated.verdict === "unverified") {
+      results.push({ campaign_id: c.id, brokerage_id: c.brokerage_id, agent_id: c.agent_id, outcome: delegated.verdict === "returned" ? "returned_to_agent" : "held_unverified", recipients: 0, sent: 0, suppressed: 0, errors: 0, reason: delegated.why })
+      continue
+    }
     const r = await publishCampaign(svc, c)
     results.push(r)
   }

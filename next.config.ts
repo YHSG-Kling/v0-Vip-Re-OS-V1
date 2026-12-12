@@ -238,6 +238,9 @@ const nextConfig: NextConfig = {
     "/api/internal/remotion/**": [
       "./remotion/**/*.{ts,tsx}",
       "./lib/{ai,charts,format,remotion,video}/**/*.{ts,tsx}",
+      // Wave 159: remotion/ProductPromoReel.tsx reads the configurable product name (DEFAULT_PRODUCT_BRAND). ONE file, no
+      // imports of its own — not all of lib/platform, which would spend the function budget on server modules nothing renders.
+      "./lib/platform/product-brand.ts",
       "./public/fonts/inter/**/*",
       "./node_modules/@remotion/media/**/*",
       "./node_modules/@remotion/motion-blur/**/*",
@@ -245,6 +248,17 @@ const nextConfig: NextConfig = {
       "./node_modules/mediabunny/dist/modules/**/*.js",
       "./node_modules/@remotion/compositor-linux-x64-gnu/**/*",
     ],
+    // WAVE 157 (lane 157D) — THE PRINT FONT RIDES WITH EVERY FUNCTION THAT RENDERS A BOOK / PRESENTATION PDF. The producers
+    // (lib/documents/artifact-pdf.ts loadPrintFont, PRINT_FONT_PATH) read the repository's own Inter (SIL OFL 1.1, OFL.txt
+    // beside it) from the function root by a runtime path the tracer cannot see; without this entry a deployed render says
+    // "screen edition (fonts not embedded)". The doors are server actions (app/actions/artifact-pdf-actions.ts) executed by
+    // the Marketing Studio page. scripts/wave157-d-guard.ts holds this entry and PRINT_FONT_PATH together.
+    "/dashboard/marketing/studio": ["./public/fonts/inter/inter-latin-wght-normal.woff2", "./public/fonts/inter/OFL.txt"],
+    // Lane 157M.2 — the pre-listing MEETING KIT renders through the same producers: by a person from the appointment desk
+    // (app/actions/meeting-kit-actions.ts, executed by /dashboard/listing-appointments/[runId]) and autonomously by the daily
+    // prep cron's checkpoint sweep. scripts/wave157-m2-guard.ts holds both entries to PRINT_FONT_PATH.
+    "/dashboard/listing-appointments/**": ["./public/fonts/inter/inter-latin-wght-normal.woff2", "./public/fonts/inter/OFL.txt"],
+    "/api/cron/listing-presentation-prep": ["./public/fonts/inter/inter-latin-wght-normal.woff2", "./public/fonts/inter/OFL.txt"],
   },
   outputFileTracingExcludes: {
     "/api/internal/remotion/**": [

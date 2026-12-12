@@ -11,6 +11,7 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { adaptResponse, type ConnectorShapeSpec, type ShapeDrift } from "./connector-shape"
 import { retryAsync } from "@/lib/errors"
 import { declaredConnectorAlternate, getConnectorSpec, type ConnectorAlternate } from "./connector-registry"
+import { isIpv4MappedIpv6, isPublicHostName } from "@/lib/net/public-address"
 
 export type GatewayAuth =
   | { style: "bearer"; token: string }                       // Authorization: Bearer <token>
@@ -70,6 +71,71 @@ export interface GatewayRequest {
    *  caller waiting out a dead vendor; a skipped call writes no outcome row, so the cool-down still
    *  expires into `fallback` and the next real call probes it (the half-open design below). */
   skipWhenFailing?: boolean
+  /** Wave 159 (lane 159X3, R2D-P2e): the target is a URL a tenant typed (a feed). The host rule (publicFetchUrlRefusal) is applied
+   *  at FETCH time to the address, to every address its name resolves to, and to every redirect hop (followed by hand). Always on
+   *  for the `rss` connector. */
+  publicHostOnly?: boolean
+}
+
+/**
+ * R2D-P2e (wave 159, lane 159X3) — THE ONE HOST RULE for a URL a tenant supplies. Moved here from app/actions/content-intel/
+ * sources.ts (lane 159F5's save-time check, which now calls this) so the SAVE door and the FETCH apply the same rule: a URL naming
+ * this machine, a private network, a link-local / cloud-metadata address, a multicast or reserved range, a bare intranet name, or
+ * carrying credentials is refused. PURE. Returns the refusal in plain words, or null when the URL names a public host.
+ */
+export function publicFetchUrlRefusal(raw: string): string | null {
+  const refusal = "That feed address points at a private or internal network, so it was not saved. Use the feed's public web address."
+  let u: URL
+  try { u = new URL(raw) } catch { return "That feed address is not a valid web address, so it was not saved." }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return "That feed address must start with http:// or https://, so it was not saved."
+  if (u.username || u.password) return "A feed address cannot carry a username or password, so it was not saved."
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, "")
+  return privateHostRefusal(host) ? refusal : null
+}
+
+/** PURE — true when a host name or address literal is not a public internet host (the rule publicFetchUrlRefusal applies).
+ *  Wave 159 round Y (integrator): the address and name tests that lived here were a second, weaker copy of THE one public-address
+ *  rule — they read IPv4-compatible / NAT64 / Teredo IPv6, documentation and benchmark ranges, and every non-`::`-prefixed
+ *  spelling of a mapped loopback as public. Survivor: lib/net/public-address.ts isPublicHostName (:99) → isPublicIpAddress (:50).
+ *  Kept here, on top of it: an IPv4-mapped IPv6 literal is refused outright (as before), and a numeric or hex spelling that is
+ *  not a canonical IP literal is refused (fail closed). */
+function privateHostRefusal(hostIn: string): boolean {
+  const host = hostIn.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "")
+  if (!isPublicHostName(host) || isIpv4MappedIpv6(host)) return true
+  return !/^\d{1,3}(\.\d{1,3}){3}$/.test(host) && !host.includes(":") && (/^[\d.]+$/.test(host) || /^0x/i.test(host))
+}
+
+/** The FETCH-time check: the host rule on the URL, then on every address its name resolves to (a public name that resolves to a
+ *  private address — DNS rebinding — is refused). A name that cannot be resolved refuses (fail closed). */
+async function publicFetchRefusal(raw: string): Promise<string | null> {
+  const ruled = publicFetchUrlRefusal(raw)
+  if (ruled) return ruled
+  const host = new URL(raw).hostname.toLowerCase().replace(/^\[|\]$/g, "")
+  if (/^[\d.]+$/.test(host) || host.includes(":")) return null // an address literal: already judged above
+  try {
+    const { lookup } = await import("node:dns/promises")
+    const addrs: Array<{ address: string }> = await lookup(host, { all: true, verbatim: true })
+    if (addrs.length === 0 || addrs.some((a) => privateHostRefusal(a.address))) return "That feed address resolves to a private or internal network, so it was not fetched."
+    return null
+  } catch {
+    return "That feed address could not be resolved, so it was not fetched."
+  }
+}
+
+/** Fetch with the host rule on EVERY hop: redirects are not followed by fetch (`redirect: "manual"`) but here, each Location
+ *  re-judged by publicFetchRefusal before it is requested. At most five hops. */
+async function fetchPublicHops(url: string, init: RequestInit): Promise<Response> {
+  let current: string = url
+  for (let hop = 0; hop <= 5; hop++) {
+    const res = await fetch(current, { ...init, redirect: "manual" })
+    const loc = res.headers?.get?.("location") ?? null
+    if (![301, 302, 303, 307, 308].includes(res.status) || !loc) return res
+    const next: string = new URL(loc, current).toString()
+    const refused = await publicFetchRefusal(next)
+    if (refused) throw new Error(`redirect refused: ${refused}`)
+    current = next
+  }
+  throw new Error("too many redirects — the feed was not fetched")
 }
 
 export interface GatewayResponse<T = any> {
@@ -356,13 +422,20 @@ async function executeConnector<T = any>(req: GatewayRequest): Promise<GatewayRe
       : req.bodyType === "binary" || req.bodyType === "multipart"
         ? (req.body as BodyInit)
         : JSON.stringify(req.body)
+  // R2D-P2e (159X3): a tenant-typed target (every `rss` call) is judged at FETCH time, not only when it was saved.
+  const publicOnly: boolean = req.publicHostOnly === true || req.connector === "rss"
+  if (publicOnly) {
+    const refused = await publicFetchRefusal(url)
+    if (refused) return { ok: false, status: null, data: null, headers: {}, drift: null, error: refused } as GatewayResponse<T>
+  }
   try {
-    const res = await fetch(url, {
+    const init: RequestInit = {
       method: req.method ?? (req.body !== undefined ? "POST" : "GET"),
       headers,
       ...(serializedBody !== undefined ? { body: serializedBody } : {}),
       signal: AbortSignal.timeout(req.timeoutMs ?? 15_000),
-    })
+    }
+    const res = publicOnly ? await fetchPublicHops(url, init) : await fetch(url, init)
     const respHeaders: Record<string, string> = {}
     if (res.headers && typeof res.headers.forEach === "function") {
       res.headers.forEach((v, k) => { respHeaders[k.toLowerCase()] = v })

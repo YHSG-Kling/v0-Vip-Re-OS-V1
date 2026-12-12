@@ -1,0 +1,943 @@
+/**
+ * lib/design-studio/design-store.ts — THE DESIGN STUDIO'S SERVER SIDE (wave 159, lane 159S; OC-29, G159-11; accountable manager
+ * asset_manager, approval and delivery by campaign_orchestrator through the existing marketing approval rule).
+ *
+ * WHERE A DESIGN LIVES — THE EXISTING RECORD, NOT A NEW TABLE. A design is a `marketing_assets` row (LIVE READ 2026-12-07: the
+ * table carries metadata / variants / rights / brand jsonb, approval_status pending|approved|rejected, visibility_scope, and is
+ * what the ONE Content & Channel Command Center already indexes — lib/marketing/content-catalog.ts — with the ONE rights judge
+ * (lib/kernel/media-intelligence.ts rightsVerdict) and the ONE approval rule (lib/kernel/approval-authority.ts
+ * decideMarketingApproval, approveAsset's version stamp, marketingApprovalReopened). The document, its revision, its named
+ * versions, its approval request and its export receipts sit in `metadata.design`; `variants.design` carries the revision and
+ * digest so every saved edit changes the row's approval fingerprint (MARKETING_ASSET_SUBSTANTIVE_FIELDS) and RE-OPENS an approval
+ * given to an earlier version; `preview_text` carries the words so approveAsset's fair-housing content gate reads them.
+ * A tenant's own templates are `marketing_assets` rows of asset_type `template` with `metadata.design_template`.
+ *
+ * WHO. The tenant, the person and their seat come from the SESSION (the doors in app/actions/marketing-studio.ts pass them in).
+ * Every read and write is pinned to that tenant. A design is opened by its owner (`agent_user_id`) or a seat that oversees the
+ * owner's work (lib/auth/agent-work-oversight.ts assertOverseesAgentWork — team lead, office/tenant admin roster). Fail closed:
+ * an unreadable fact refuses.
+ *
+ * WHAT A SAVE PROVES. The structure (design-document.ts validateDesignStructure: one locked, visible, uncovered imprint per page
+ * with exactly the disclaimers the type needs; a logo is only the brand kit's) AND the facts only the server can read: every
+ * photo is one of THIS tenant's media records with a recorded right (its rights and URL are stamped here from the record — the
+ * client's are ignored), every QR code is this tenant's, the bound listing is inside the seat's listing scope. A save that fails
+ * any of it writes NOTHING. A save that loses a race (the stored revision moved) writes nothing and says so.
+ *
+ * WHAT AN EXPORT PROVES. It renders the SAVED document (never the client's copy) after the save-time rules plus: every bound
+ * field has a value, no fair-housing hard flag, a License # on file for a print piece, every photo re-fetched from the platform's
+ * own storage and printed at ≥ 150 ppi, every QR code still active in this tenant. The PDF is drawn on the artifact-pdf kit
+ * (lib/documents/artifact-pdf.ts — the same embedded Inter, the same vector QR, the same producer stamp) with the print bleed and
+ * trim box; the PNG is the same page SVG the editor draws, rasterised by sharp. Bytes are verified, stored in the document-class
+ * bucket and recorded on the row, and the export runs under the action ledger (law 5).
+ *
+ * VENDOR EDITORS (Xara, Canva) are NOT integrated (docs/operations/WAVE159-DESIGN-STUDIO-SCORECARD.md): `vendorEditorGate`
+ * refuses every call while the flag is off, and with the flag on it still refuses (no contract, no credential). No vendor key
+ * exists in code, and nothing here can reach a vendor host.
+ *
+ * Not "server-only": every collaborator is a seam (client, brand, fetchImage, host, mintQr, font, now) so
+ * scripts/wave159-s-guard.ts drives it in memory with real PDF and PNG bytes.
+ */
+import {
+  DESIGN_SCHEMA, DESIGN_SIZES, DESIGN_ARTIFACT_TYPES, DESIGN_TEMPLATES, ICON_PATHS, PRINT_PPI_REFUSE, PRINT_PPI_WARN, designTemplateById, validateDesignStructure,
+  designWords, designDigest, resolveField, imageRect, effectivePpi, shapePath, imprintLines, ehoMarkPath, placeLines, layoutText, resolveColor, pageSvg, bleedExtend,
+  DESIGN_SOURCED_FIELDS, sellerQrProblems,
+  type DesignDocument, type DesignBrand, type DesignListingFacts, type DesignImageRights, type ImageLayer, type DesignLayer, type DesignArtifactType,
+  type DesignBoundFacts, type DesignMarketFacts, type DesignFieldKey,
+} from "./design-document"
+
+type Db = { from: (t: string) => any; storage?: any }
+export interface DesignActor { userId: string; brokerageId: string; userType: string | null; agentId: string | null }
+export interface DesignDeps {
+  client: Db
+  now?: Date
+  /** The tenant's brand kit for the design's owner (default: resolveBrandContext, mapped). */
+  brand?: (actor: DesignActor, ownerUserId: string) => Promise<DesignBrand>
+  /** Image bytes for a URL (default: only https on the platform's own storage host — a tenant-typed URL is never fetched). */
+  fetchImage?: (url: string) => Promise<Uint8Array | null>
+  /** Store export bytes (default: hostRenderedMedia into the document-class bucket). Returns the stored reference. */
+  host?: (svc: Db, path: string, bytes: Uint8Array, contentType: string) => Promise<string>
+  /** The ONE QR minter (default: lib/marketing/tracked-qr.ts resolveArtifactQrSlot). */
+  mintQr?: (args: Record<string, unknown>, svc: Db) => Promise<{ status: string; qrCodeId?: string; slug?: string; scanUrl?: string; reason?: string }>
+  /** The print font bytes (default: loadPrintFont — the repository's Inter). */
+  font?: Uint8Array | null
+  /** The seat's listing scope (default: resolveAgentWorkListScope). */
+  listingScope?: (svc: Db, actor: DesignActor) => Promise<{ ok: true; apply: <Q>(q: Q) => Q } | { ok: false; error: string }>
+  /** Oversight of another agent's work (default: assertOverseesAgentWork). */
+  oversees?: (svc: Db, actor: DesignActor, ownerUserId: string) => Promise<{ ok: boolean; error?: string }>
+  /** THE market reading for one ZIP (default: lib/market-reports/market-twin.ts loadMarketTwin with NO provider read — the export
+   *  reads what the tenant already holds and never spends a metered call). */
+  marketTwin?: (svc: Db, a: { brokerageId: string; zip: string }) => Promise<{ zips: Array<Record<string, any>> } | null>
+}
+type Fail = { ok: false; error: string; errors?: string[]; conflict?: boolean }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const ASSET_COLUMNS = "id, brokerage_id, agent_user_id, created_by, team_id, visibility_scope, asset_type, asset_name, asset_url, thumbnail_url, preview_text, approval_status, metadata, variants, rights, brand, listing_id, created_at, updated_at"
+const DESIGN_EXPORT_BUCKET = "documents" as const
+const MAX_VERSIONS = 30
+const MAX_EXPORTS = 20
+const MAX_IMAGE_BYTES = 25 * 1024 * 1024
+
+/** marketing_assets.asset_type for a design (live CHECK: video, snippet, script, graphic, template, social_post, newsletter,
+ *  blog, podcast, mailer, ad_creative, qr, image) — the catalog's artifact vocabulary follows from it. */
+function designAssetType(t: DesignArtifactType): "graphic" | "social_post" | "newsletter" | "mailer" | "image" {
+  if (t === "social_post" || t === "story_cover" || t === "infographic") return "social_post"
+  if (t === "newsletter") return "newsletter"
+  if (t === "postcard" || t === "just_listed_postcard") return "mailer"
+  if (t === "thumbnail" || t === "email_header") return "image"
+  return "graphic"
+}
+/** marketing_assets.purpose (live CHECK) — a goal, which the catalog maps to its delivery path. */
+function designPurpose(t: DesignArtifactType): "listing_promo" | "social" | "email_thumbnail" | "brand" | "buyer_education" | "seller_equity" {
+  if (t === "social_post" || t === "story_cover" || t === "infographic" || t === "thumbnail") return "social"
+  if (t === "email_header") return "email_thumbnail"
+  if (t === "buyer_presentation") return "buyer_education"
+  if (DESIGN_ARTIFACT_TYPES[t].audience === "seller") return "seller_equity"
+  if (DESIGN_ARTIFACT_TYPES[t].listing) return "listing_promo"
+  return "brand"
+}
+
+// ─── defaults (lazy: the doors' graph stays light) ──────────────────────────────────────────────────────────────────────────
+
+async function defaultBrand(actor: DesignActor, ownerUserId: string): Promise<DesignBrand> {
+  const { resolveBrandContext } = await import("@/lib/branding/resolve-brand-context")
+  const b = await resolveBrandContext({ brokerageId: actor.brokerageId, agentUserId: ownerUserId })
+  return {
+    brokerageName: b.brokerageName, displayName: b.displayName, agentName: b.agentName ?? null, phone: b.display.phone, website: b.display.websiteWordmark,
+    tagline: b.display.tagline, licenseLine: b.display.licenseLine, brokerageLicenseLine: b.display.brokerageLicenseLine ?? null,
+    primary: b.visual.primaryColor, secondary: b.visual.secondaryColor, accent: b.visual.accentColor, logoUrl: b.visual.logoUrl, fairHousing: b.fairHousing.shortDisclosure, fontFamily: b.visual.fontFamily,
+  }
+}
+/** PURE — an image is fetched server-side only from the platform's OWN storage host over https (the rule
+ *  lib/lead-magnets/book-publishing-produce.ts logoFetchAllowed holds for brand logos). */
+function designImageFetchAllowed(url: string, storageOrigin: string | null | undefined): boolean {
+  try { const u = new URL(url), s = storageOrigin ? new URL(storageOrigin) : null; return u.protocol === "https:" && !!s && u.host === s.host } catch { return false }
+}
+async function defaultFetchImage(url: string): Promise<Uint8Array | null> {
+  if (!designImageFetchAllowed(url, process.env.NEXT_PUBLIC_SUPABASE_URL)) return null
+  const res = await fetch(url)
+  if (!res.ok) return null
+  const buf = new Uint8Array(await res.arrayBuffer())
+  return buf.length > 0 && buf.length <= MAX_IMAGE_BYTES ? buf : null
+}
+async function defaultHost(svc: Db, path: string, bytes: Uint8Array, contentType: string): Promise<string> {
+  const { hostRenderedMedia } = await import("@/lib/remotion/media-host")
+  // The bucket is NAMED at the call (document-class: signed on read through the session door) — never a pass-through.
+  return hostRenderedMedia(svc, path, Buffer.from(bytes), contentType, "documents")
+}
+async function defaultMintQr(args: Record<string, unknown>, svc: Db) {
+  const { resolveArtifactQrSlot } = await import("@/lib/marketing/tracked-qr")
+  return resolveArtifactQrSlot(args as never, svc as never) as never
+}
+async function defaultListingScope(svc: Db, actor: DesignActor) {
+  const { resolveAgentWorkListScope, applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const r = await resolveAgentWorkListScope(svc as never, { userId: actor.userId, brokerageId: actor.brokerageId, userType: actor.userType })
+  if (!r.ok) return { ok: false as const, error: r.error }
+  return { ok: true as const, apply: <Q,>(q: Q) => applyAgentWorkListScope(q, r.scope, { agent: "agent_id", record: "listing" }) }
+}
+async function defaultMarketTwin(svc: Db, a: { brokerageId: string; zip: string }) {
+  const { loadMarketTwin } = await import("@/lib/market-reports/market-twin")
+  return loadMarketTwin(svc, { brokerageId: a.brokerageId, zips: [a.zip], allowProviderRead: false }) as unknown as { zips: Array<Record<string, any>> }
+}
+async function defaultOversees(svc: Db, actor: DesignActor, ownerUserId: string) {
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const r = await assertOverseesAgentWork(svc as never, { userId: actor.userId, brokerageId: actor.brokerageId, userType: actor.userType }, ownerUserId, "design")
+  return r.ok ? { ok: true } : { ok: false, error: r.error }
+}
+
+// ─── reads ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+type Row = Record<string, any>
+const designOf = (row: Row | null | undefined) => (row?.metadata && typeof row.metadata === "object" ? (row.metadata as Row).design : null) as Row | null
+
+/** THE ONE WRITE LOCK ON A DESIGN ROW (integrator, 2026-12-08 — the PR review's third finding, on c446f4ca9). A design lives
+ *  inside marketing_assets.metadata, and every writer of that row rewrites the whole jsonb from what it READ. The save already
+ *  wrote only on the revision it read, but nothing else did: an export receipt, a named version or an approval request that
+ *  READ revision N and wrote after an autosave reached N+1 put revision N's document back and rolled the revision back with it,
+ *  and the Command Center's approve and reject did the same from their own read. A save that landed after one of those
+ *  read the row equally dropped what it had recorded (the receipt, the version, the approval stamp). `metadata.design.seq`
+ *  now advances on EVERY write to a design row — save, QR placement, named version, approval request, export receipt, approve,
+ *  reject — and each write matches only while the stored seq is still the one it read (`is null` for a row written before the
+ *  lock existed, and for a row that carries no design, whose metadata this leaves byte-identical). A write that matches nothing
+ *  wrote nothing: a patch re-reads and re-applies itself to the fresh row, and a save whose revision moved refuses as a conflict.
+ *  `metadata` is not one of MARKETING_ASSET_SUBSTANTIVE_FIELDS, so the seq never re-opens an approval. */
+export const DESIGN_WRITE_LOCK = "metadata->design->>seq" as const
+export function designWriteLock(readMetadata: unknown, nextMetadata: Row): { metadata: Row; op: "is" | "eq"; value: string | null } {
+  const read = readMetadata && typeof readMetadata === "object" && !Array.isArray(readMetadata) ? (readMetadata as Row) : {}
+  const d = read.design && typeof read.design === "object" ? (read.design as Row) : null
+  const seq = d && d.seq !== undefined && d.seq !== null && Number.isFinite(Number(d.seq)) ? Number(d.seq) : null
+  const next = nextMetadata.design && typeof nextMetadata.design === "object" ? { ...nextMetadata, design: { ...(nextMetadata.design as Row), seq: (seq ?? 0) + 1 } } : nextMetadata
+  return { metadata: next, op: seq === null ? "is" : "eq", value: seq === null ? null : String(seq) }
+}
+/** How many times a design write re-reads and re-applies itself after another write took the row first. */
+const DESIGN_WRITE_ATTEMPTS = 3
+
+/** One design row the actor may open — tenant-pinned, owner or overseer. */
+async function openDesignRow(actor: DesignActor, id: string, deps: DesignDeps, purpose: "read" | "write"): Promise<{ ok: true; row: Row } | Fail> {
+  if (!actor.userId || !actor.brokerageId) return { ok: false, error: "Sign in to use the Design Studio." }
+  if (!UUID.test(String(id ?? ""))) return { ok: false, error: "Choose a design first." }
+  const { data, error } = await deps.client.from("marketing_assets").select(ASSET_COLUMNS).eq("id", id).eq("brokerage_id", actor.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: `The design could not be read (${error.message}).` }
+  if (!data || !designOf(data)) return { ok: false, error: "That design is not in your workspace." }
+  const owner = String((data as Row).agent_user_id ?? "")
+  if (owner !== actor.userId) {
+    if (!owner) return { ok: false, error: "This design has no owner on record — nobody can edit it until one is set." }
+    const o = await (deps.oversees ?? defaultOversees)(deps.client, actor, owner)
+    if (!o.ok) return { ok: false, error: o.error ?? `You can't ${purpose === "write" ? "edit" : "open"} another agent's design.` }
+  }
+  return { ok: true, row: data as Row }
+}
+
+interface DesignMediaItem { table: "marketing_assets" | "listing_media"; id: string; label: string; url: string; thumbUrl: string | null; rights: DesignImageRights; listingId: string | null }
+
+/** PURE — the right to print, from a media record's own rights (marketing_assets.rights via the ONE judge, or listing_media's
+ *  attested source). null = no recorded right (the photo cannot be used). */
+function mediaRights(table: "marketing_assets" | "listing_media", r: Row, brokerageName: string, verdict: (rights: unknown, model: unknown) => { ok: boolean }): DesignImageRights | null {
+  if (table === "marketing_assets") {
+    const rt = (r.rights ?? {}) as Row
+    if (!verdict(rt, r.generation_model).ok) return null
+    switch (rt.source) {
+      case "tenant_upload": return { basis: "owned", holder: brokerageName, credit: rt.attribution ?? null, source: "marketing_assets" }
+      case "render": case "generated": return { basis: "brokerage_owned", holder: brokerageName, credit: rt.source === "generated" ? `generated (${String(r.generation_model ?? "model")})` : rt.attribution ?? null, source: "marketing_assets" }
+      case "stock": return { basis: "licensed", holder: String(rt.attribution ?? "stock library"), licenseRef: String(rt.licence ?? ""), credit: rt.attribution ?? null, source: "marketing_assets" }
+      case "external": return { basis: "licensed", holder: String(rt.attribution ?? rt.provenance_url ?? "rights holder"), licenseRef: String(rt.licence ?? ""), credit: rt.provenance_url ?? null, source: "marketing_assets" }
+      default: return null
+    }
+  }
+  if (r.photo_source === "owner_upload" && r.ownership_attested_by) return { basis: "owned", holder: brokerageName, credit: "uploaded with an ownership attestation", source: "listing_media" }
+  if (r.photo_source === "vendor_delivery" && r.ownership_attested_by && r.vendor_booking_id) return { basis: "licensed", holder: "the photographer (vendor delivery)", licenseRef: `vendor booking ${r.vendor_booking_id}`, source: "listing_media" }
+  return null
+}
+
+/** The tenant's OWN rights-recorded photos the actor may place: their own studio images and the brokerage-wide ones, plus the
+ *  attested photos of listings inside their listing scope. Tenant-pinned; a refused read refuses (never "no media"). */
+async function listDesignMedia(actor: DesignActor, deps: DesignDeps, brokerageName: string): Promise<{ ok: true; items: DesignMediaItem[] } | Fail> {
+  const svc = deps.client
+  const { rightsVerdict } = await import("@/lib/kernel/media-intelligence")
+  const verdict = (rt: unknown, m: unknown) => rightsVerdict(rt as never, (m as string | null) ?? null)
+  const a = await svc.from("marketing_assets").select("id, agent_user_id, visibility_scope, asset_type, asset_name, asset_url, thumbnail_url, rights, generation_model, metadata").eq("brokerage_id", actor.brokerageId).in("asset_type", ["image", "graphic"]).limit(300)
+  if (a.error) return { ok: false, error: `Your media library could not be read (${a.error.message}).` }
+  const items: DesignMediaItem[] = []
+  for (const r of (a.data ?? []) as Row[]) {
+    if (designOf(r)) continue // a design is not a photo
+    const mine = r.agent_user_id === actor.userId || r.visibility_scope === "brokerage" || r.visibility_scope === "multi_location"
+    if (!mine || typeof r.asset_url !== "string" || !/^https:\/\//.test(r.asset_url)) continue
+    const rights = mediaRights("marketing_assets", r, brokerageName, verdict)
+    if (rights) items.push({ table: "marketing_assets", id: String(r.id), label: String(r.asset_name ?? "Image"), url: r.asset_url, thumbUrl: r.thumbnail_url ?? null, rights, listingId: null })
+  }
+  const scope = await (deps.listingScope ?? defaultListingScope)(svc, actor)
+  if (!scope.ok) return { ok: false, error: scope.error }
+  const ls = await scope.apply(svc.from("listings").select("id").eq("brokerage_id", actor.brokerageId).is("deleted_at", null)).limit(300)
+  if (ls.error) return { ok: false, error: `Your listings could not be read (${ls.error.message}).` }
+  const listingIds = ((ls.data ?? []) as Row[]).map((x) => String(x.id))
+  if (listingIds.length) {
+    const m = await svc.from("listing_media").select("id, listing_id, file_url, thumbnail_url, caption, media_type, photo_source, usage_intent, ownership_attested_by, vendor_booking_id").eq("brokerage_id", actor.brokerageId).eq("media_type", "photo").in("listing_id", listingIds).limit(500)
+    if (m.error) return { ok: false, error: `Your listing photos could not be read (${m.error.message}).` }
+    for (const r of (m.data ?? []) as Row[]) {
+      if (!["public_marketing", "both"].includes(String(r.usage_intent)) || typeof r.file_url !== "string" || !/^https:\/\//.test(r.file_url)) continue
+      const rights = mediaRights("listing_media", r, brokerageName, verdict)
+      if (rights) items.push({ table: "listing_media", id: String(r.id), label: String(r.caption ?? "Listing photo"), url: r.file_url, thumbUrl: r.thumbnail_url ?? null, rights, listingId: String(r.listing_id) })
+    }
+  }
+  return { ok: true, items }
+}
+
+/** The listings the seat may bind a design to (its listing scope — never the tenant's whole board for an agent). */
+// The tenant is pinned at the call site as well as inside the scope: an injected `listingScope` cannot widen a read past the
+// session's brokerage, and `test:tenant-scope` can see the predicate it judges.
+async function listDesignListings(actor: DesignActor, deps: DesignDeps): Promise<{ ok: true; items: DesignListingFacts[] } | Fail> {
+  const scope = await (deps.listingScope ?? defaultListingScope)(deps.client, actor)
+  if (!scope.ok) return { ok: false, error: scope.error }
+  const r = await scope.apply(deps.client.from("listings").select("id, address, city, state, zip, list_price, bedrooms, bathrooms, sqft").eq("brokerage_id", actor.brokerageId).is("deleted_at", null)).limit(200)
+  if (r.error) return { ok: false, error: `Your listings could not be read (${r.error.message}).` }
+  return { ok: true, items: ((r.data ?? []) as Row[]).map(listingFacts) }
+}
+const listingFacts = (r: Row): DesignListingFacts => ({ id: String(r.id), address: r.address ?? null, city: r.city ?? null, state: r.state ?? null, price: r.list_price == null ? null : Number(r.list_price), beds: r.bedrooms == null ? null : Number(r.bedrooms), baths: r.bathrooms == null ? null : Number(r.bathrooms), sqft: r.sqft == null ? null : Number(r.sqft), zip: r.zip == null ? null : String(r.zip) })
+
+/** The newsletter issues a design may name (newsletter_campaigns — the issue and its send record): this tenant's, and only the
+ *  brokerage's own issues or the seat's own. The label is the record's: its name, and the month it sends when one is set. */
+interface DesignIssue { id: string; label: string; status: string | null; sendDate: string | null }
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+function issueOf(r: Row): DesignIssue | null {
+  const name = String(r.campaign_name ?? "").trim()
+  const d = typeof r.send_date === "string" && /^\d{4}-\d{2}-\d{2}/.test(r.send_date) ? r.send_date.slice(0, 10) : null
+  const month = d ? `${MONTHS[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}` : null
+  const label = [name, month].filter(Boolean).join(" · ")
+  return label ? { id: String(r.id), label, status: r.status ?? null, sendDate: d } : null
+}
+async function listDesignIssues(actor: DesignActor, deps: DesignDeps): Promise<{ ok: true; items: DesignIssue[] } | Fail> {
+  const issues = await deps.client.from("newsletter_campaigns").select("id, brokerage_id, agent_id, campaign_name, send_date, status").eq("brokerage_id", actor.brokerageId).order("created_at", { ascending: false }).limit(100)
+  if (issues.error) return { ok: false, error: `Your newsletter issues could not be read (${issues.error.message}).` }
+  const items = ((issues.data ?? []) as Row[]).filter((x) => x.agent_id == null || (actor.agentId != null && x.agent_id === actor.agentId)).map(issueOf).filter((x): x is DesignIssue => !!x)
+  return { ok: true, items }
+}
+
+/** PURE — the market twin's reading for one ZIP as the snapshot prints it: the twin's own figures (listing statistics), formatted,
+ *  with the reading's source and as-of date. No reading, or a reading with no date, is null — the snapshot then prints blanks. */
+function marketFactsFrom(zip: Row | null | undefined): DesignMarketFacts | null {
+  if (!zip || zip.via === "none" || typeof zip.asOf !== "string" || !zip.asOf) return null
+  const l = (zip.listing ?? {}) as Record<string, { value?: unknown } | null>
+  const n = (f: { value?: unknown } | null | undefined) => (f && Number.isFinite(Number(f.value)) && Number(f.value) > 0 ? Number(f.value) : null)
+  const figures: DesignMarketFacts["figures"] = {}
+  const count = (x: number | null) => (x == null ? undefined : Math.round(x).toLocaleString("en-US"))
+  figures.active_listings = count(n(l.activeListings))
+  figures.new_listings_30d = count(n(l.newListings30d))
+  const price = n(l.medianAskingPrice)
+  figures.median_asking_price = price == null ? undefined : `$${Math.round(price).toLocaleString("en-US")}`
+  const dom = n(l.avgDaysOnMarket)
+  figures.avg_days_on_market = dom == null ? undefined : `${Math.round(dom)} days`
+  const provider = zip.source?.provider === "rentcast" ? "RentCast listing statistics" : zip.source?.provider === "tenant_market_data" ? "RentCast listing statistics (your stored reading)" : null
+  return provider ? { zip: String(zip.zip), asOf: zip.asOf, source: provider, figures } : null
+}
+
+interface DesignSummary { id: string; title: string; artifactType: string; revision: number; updatedAt: string | null; approval: "draft" | "awaiting_approval" | "approved" | "rejected" | "reopened"; ownerIsMe: boolean }
+function approvalOf(row: Row, approvalReopened: (row: Row) => boolean): DesignSummary["approval"] {
+  const d = designOf(row)
+  if (row.approval_status === "rejected") return "rejected"
+  if (row.approval_status === "approved") return approvalReopened(row) ? "reopened" : "approved"
+  return d?.approval_request ? "awaiting_approval" : "draft"
+}
+
+/** The studio's opening read: the brand kit, the gallery (first-party + this tenant's templates), the seat's designs. */
+export async function loadDesignStudio(actor: DesignActor, deps: DesignDeps) {
+  if (!actor.userId || !actor.brokerageId) return { ok: false as const, error: "Sign in to use the Design Studio." }
+  const svc = deps.client
+  const brand = await (deps.brand ?? defaultBrand)(actor, actor.userId)
+  const { marketingApprovalReopened } = await import("@/lib/kernel/approval-authority")
+  const mine = await svc.from("marketing_assets").select(ASSET_COLUMNS).eq("brokerage_id", actor.brokerageId).eq("agent_user_id", actor.userId).order("updated_at", { ascending: false }).limit(200)
+  if (mine.error) return { ok: false as const, error: `Your designs could not be read (${mine.error.message}).` }
+  const rows = (mine.data ?? []) as Row[]
+  const designs: DesignSummary[] = rows.filter((r) => designOf(r)).map((r) => ({ id: String(r.id), title: String(r.asset_name ?? "Untitled"), artifactType: String(designOf(r)!.doc?.artifactType ?? ""), revision: Number(designOf(r)!.revision ?? 0), updatedAt: r.updated_at ?? null, approval: approvalOf(r, (x) => marketingApprovalReopened(x, actor.brokerageId).reopened), ownerIsMe: true }))
+  const tpl = await svc.from("marketing_assets").select("id, agent_user_id, visibility_scope, asset_name, metadata").eq("brokerage_id", actor.brokerageId).eq("asset_type", "template").limit(200)
+  if (tpl.error) return { ok: false as const, error: `Your saved templates could not be read (${tpl.error.message}).` }
+  const tenantTemplates = ((tpl.data ?? []) as Row[]).filter((r) => r.metadata?.design_template && (r.agent_user_id === actor.userId || r.visibility_scope === "brokerage" || r.visibility_scope === "multi_location"))
+    .map((r) => ({ id: String(r.id), label: String(r.asset_name ?? "Saved template"), artifactType: String(r.metadata.design_template.doc?.artifactType ?? ""), shared: r.visibility_scope !== "agent", doc: r.metadata.design_template.doc as DesignDocument }))
+  return {
+    ok: true as const, brand,
+    templates: DESIGN_TEMPLATES.map((t) => ({ id: t.id, label: t.label, description: t.description, artifactType: t.artifactType, size: t.size, origin: t.origin, author: t.author })),
+    tenantTemplates, designs,
+    // The outside-editor gate's verdict for this workspace (always false today: flag off by default, no vendor contracted).
+    // The editor shows no vendor control while it is false — a control that is not built is not shown.
+    vendorEditorAvailable: vendorEditorGate("any", process.env).ok,
+  }
+}
+
+// ─── evidence (law 5) ────────────────────────────────────────────────────────────────────────────────────────────────────────
+//
+// EVERY DESIGN ACT LEAVES ONE ROW through the ledger survivor (lib/kernel/action-ledger.ts withActionLedger): create, the opening
+// save of an editing session, a named version, an approval request, a template publish, a QR placement, an export. The row names
+// who (actor.userId, and the seat's type and agent id in detail.seat), the tenant (brokerageId — from the SESSION, the doors pass
+// it in), the subject (the marketing_assets row), what changed (detail), which rule permitted it (detail.permitted_by) and, at
+// settle, the outcome.
+//
+// THE AUTOSAVE RULE. The editor autosaves 1.5 s after a pause, so a row per save would be a row per keystroke burst. A save OPENS
+// an editing session — and leaves exactly one `marketing.design.edit_session` row — when nobody is editing (no session on the
+// design), the session is another seat's, or this seat's last save is more than EDIT_SESSION_GAP_MS old. Every other save in the
+// session writes NO ledger row; it is evidenced on the design row itself (metadata.design.edit_session.saves / last_at and the
+// revision, saved_by, saved_at it stamps). The acts that matter on their own (version, approval request, template, QR, export)
+// are never coalesced.
+//
+// A LEDGER REFUSAL NEVER LETS A SAVE FAIL SILENTLY. Every act claims with a per-act key (subject + cycle), so the claim fails
+// CLOSED: a ledger that cannot write refuses the act, nothing is changed, and the caller gets a refusal that says the evidence
+// row could not be written (refusedByLedger). That includes the session-opening save — the editor shows "not saved" and retries
+// on the next edit. A save INSIDE an open session does not touch the ledger, so it cannot be failed by it.
+const EDIT_SESSION_GAP_MS = 30 * 60 * 1000
+const DESIGN_PERMIT = "the Marketing Studio feature for this seat (assertMarketingStudioAccess) + the design write scope (openDesignRow: the session tenant, the owner or a seat that oversees the owner)"
+type LedgerClaim = { kind: string; entry?: Row; error?: string }
+/** A claim that did not act → the refusal the person reads. Nothing was changed. */
+function refusedByLedger(claim: LedgerClaim): Fail {
+  const why = claim.kind === "refused" ? claim.error : claim.kind === "in_flight" ? "the same change is already in progress" : claim.kind === "replay" ? "that change was already made" : "an earlier attempt's outcome is unknown"
+  return { ok: false, error: `Nothing was changed — the evidence record for this change could not be opened (${why}).` }
+}
+/** ONE design act under the ledger. `cycle` + the subject make the key (tenant-namespaced), so a claim fails closed. */
+async function ledgeredDesignAct<T extends { ok: boolean }>(
+  actor: DesignActor, deps: DesignDeps,
+  act: { action: string; id: string; cycle: string; reasonDetail: string; detail: Row },
+  run: () => Promise<T>, outcome: (r: T) => { outcome: string; ref?: string | null }, replay: (claim: LedgerClaim) => T,
+): Promise<T> {
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  return withActionLedger(
+    {
+      brokerageId: actor.brokerageId, action: act.action, actor: { type: "user", userId: actor.userId }, subject: { type: "marketing_assets", id: act.id },
+      cycle: act.cycle, reasonCode: "HUMAN_REQUESTED", reasonDetail: act.reasonDetail.slice(0, 500), riskClass: "LOW_RISK_WRITE", systemSource: "design_studio",
+      detail: { ...act.detail, seat: { user_id: actor.userId, user_type: actor.userType, agent_id: actor.agentId }, tenant_source: "session", permitted_by: DESIGN_PERMIT },
+    } as never,
+    run,
+    {
+      settle: (r: T) => (r.ok ? { status: "executed", outcome: outcome(r).outcome, providerRef: outcome(r).ref ?? null } : { status: "failed", outcome: "refused", error: (r as unknown as Fail).error }) as never,
+      // The claim's KIND is forwarded as read (refused / in flight / replay / unknown) — each caller's `replay` words it, and
+      // only a true replay may answer "already done". Never a blanket answer for every non-acting claim.
+      replay: (claim) => replay({ kind: claim.kind, entry: (claim as { entry?: Row }).entry, error: (claim as { error?: string }).error }),
+    },
+    { client: deps.client as never, now: deps.now ?? new Date() },
+  )
+}
+
+// ─── create / read ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** A new design from a first-party template or one of this tenant's saved templates — the actor owns it. */
+export async function createDesign(actor: DesignActor, input: { templateId: string }, deps: DesignDeps): Promise<{ ok: true; id: string } | Fail> {
+  if (!actor.userId || !actor.brokerageId) return { ok: false, error: "Sign in to use the Design Studio." }
+  const svc = deps.client
+  let doc: DesignDocument | null = designTemplateById(String(input?.templateId ?? ""))?.build() ?? null
+  if (!doc && UUID.test(String(input?.templateId ?? ""))) {
+    const { data, error } = await svc.from("marketing_assets").select("id, agent_user_id, visibility_scope, asset_name, metadata").eq("id", input.templateId).eq("brokerage_id", actor.brokerageId).eq("asset_type", "template").maybeSingle()
+    if (error) return { ok: false, error: `That template could not be read (${error.message}).` }
+    const t = data as Row | null
+    if (t?.metadata?.design_template && (t.agent_user_id === actor.userId || t.visibility_scope === "brokerage" || t.visibility_scope === "multi_location")) {
+      doc = { ...(t.metadata.design_template.doc as DesignDocument), template: { id: String(t.id), origin: "tenant", author: "your workspace", label: String(t.asset_name ?? "Saved template") } }
+    }
+  }
+  if (!doc) return { ok: false, error: "That template is not in the gallery." }
+  const now = (deps.now ?? new Date()).toISOString()
+  const made: DesignDocument = doc
+  // The id is chosen here so the evidence row names the design it creates before the insert runs.
+  const newId = (await import("node:crypto")).randomUUID()
+  const insert = async (): Promise<{ ok: true; id: string } | Fail> => {
+    const { data, error } = await svc.from("marketing_assets").insert({
+      id: newId, brokerage_id: actor.brokerageId, agent_user_id: actor.userId, created_by: actor.userId, visibility_scope: "agent",
+      asset_type: designAssetType(made.artifactType), asset_name: made.title, purpose: designPurpose(made.artifactType), approval_status: "pending",
+      preview_text: designWords(made).slice(0, 4000), variants: { design: { revision: 1, digest: designDigest(made) } },
+      rights: { source: "render", attribution: "Design Studio (first-party)", images: [] }, brand: {},
+      metadata: { design: { schema: DESIGN_SCHEMA, doc: made, revision: 1, saved_at: now, saved_by: actor.userId, versions: [], exports: [], approval_request: null, template: made.template } },
+    }).select("id").single()
+    if (error || !data) return { ok: false, error: `The design could not be created (${error?.message ?? "no row"}).` }
+    return { ok: true, id: String((data as Row).id) }
+  }
+  return ledgeredDesignAct(actor, deps,
+    { action: "marketing.design.create", id: newId, cycle: "create", reasonDetail: `new ${made.artifactType} design from template ${made.template?.id ?? String(input.templateId)}`, detail: { design_id: newId, template_id: made.template?.id ?? String(input.templateId), template_origin: made.template?.origin ?? null, artifact_type: made.artifactType, revision: 1 } },
+    insert, (r) => ({ outcome: "design_created", ref: r.ok ? r.id : null }), refusedByLedger)
+}
+
+/** Open one design: its SAVED document and revision, its versions and exports, and what the editor needs (brand, media, listings). */
+export async function readDesign(actor: DesignActor, id: string, deps: DesignDeps) {
+  const o = await openDesignRow(actor, id, deps, "read")
+  if (!o.ok) return o
+  const d = designOf(o.row)!
+  const owner = String(o.row.agent_user_id)
+  const brand = await (deps.brand ?? defaultBrand)(actor, owner)
+  const [media, listings] = await Promise.all([listDesignMedia(actor, deps, brand.brokerageName), listDesignListings(actor, deps)])
+  if (!media.ok) return media
+  if (!listings.ok) return listings
+  // The issue picker is read only for a piece that prints an issue line (a refused read there refuses the open — fail closed).
+  const needsIssue = ((d.doc as DesignDocument)?.pages ?? []).some((p) => p.layers.some((l) => l.kind === "field" && l.field === "issue.label"))
+  const issues = needsIssue ? await listDesignIssues(actor, deps) : { ok: true as const, items: [] as DesignIssue[] }
+  if (!issues.ok) return issues
+  const { marketingApprovalReopened } = await import("@/lib/kernel/approval-authority")
+  return {
+    ok: true as const, id, doc: d.doc as DesignDocument, revision: Number(d.revision ?? 0), savedAt: d.saved_at ?? null,
+    versions: ((d.versions ?? []) as Row[]).map((v) => ({ n: Number(v.n), name: String(v.name), at: String(v.at), revision: Number(v.revision) })),
+    exports: ((d.exports ?? []) as Row[]).map((x) => ({ format: String(x.format), revision: Number(x.revision), sha256: String(x.sha256), at: String(x.at), byteSize: Number(x.byte_size) })),
+    approval: approvalOf(o.row, (x) => marketingApprovalReopened(x, actor.brokerageId).reopened), approvalRequest: d.approval_request ?? null,
+    brand, media: media.items, listings: listings.items, issues: issues.items,
+  }
+}
+
+// ─── save ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** The server's own facts behind a document: photos re-stamped from THIS tenant's media records, QR codes this tenant's, the
+ *  listing in scope. Returns the stamped document, or every refusal. */
+async function stampFacts(actor: DesignActor, doc: DesignDocument, deps: DesignDeps, brand: DesignBrand): Promise<{ ok: true; doc: DesignDocument; images: Row[] } | Fail> {
+  const errors: string[] = []
+  const photos = doc.pages.flatMap((p) => p.layers).filter((l): l is ImageLayer => l.kind === "image" && l.role === "photo" && !!l.assetRef)
+  let media: DesignMediaItem[] = []
+  if (photos.length) {
+    const m = await listDesignMedia(actor, deps, brand.brokerageName)
+    if (!m.ok) return m
+    media = m.items
+  }
+  const images: Row[] = []
+  const stamp = (l: DesignLayer): DesignLayer => {
+    if (l.kind !== "image" || l.role !== "photo" || !l.assetRef) return l
+    const item = media.find((x) => x.table === l.assetRef!.table && x.id === l.assetRef!.id)
+    if (!item) { errors.push(`"${l.name}": that photo is not in your media library with a recorded right to use it — choose one of your own photos.`); return l }
+    images.push({ layer: l.id, table: item.table, id: item.id, basis: item.rights.basis, holder: item.rights.holder, license_ref: item.rights.licenseRef ?? null })
+    return { ...l, src: item.url, rights: item.rights }
+  }
+  const stamped: DesignDocument = { ...doc, pages: doc.pages.map((p) => ({ ...p, layers: p.layers.map(stamp) })) }
+  const qrs = doc.pages.flatMap((p) => p.layers).filter((l) => l.kind === "qr" && (l as any).qrCodeId) as Array<{ name: string; qrCodeId: string; scanUrl: string | null; slug: string | null }>
+  if (qrs.length) {
+    const ids = [...new Set(qrs.map((q) => q.qrCodeId).filter((x) => UUID.test(x)))]
+    const { data, error } = ids.length ? await deps.client.from("qr_codes").select("id, slug, brokerage_id, is_active").eq("brokerage_id", actor.brokerageId).in("id", ids) : { data: [], error: null }
+    if (error) return { ok: false, error: `The QR codes could not be checked (${error.message}).` }
+    for (const q of qrs) {
+      const row = ((data ?? []) as Row[]).find((r) => r.id === q.qrCodeId)
+      if (!row || !q.scanUrl || !q.slug || row.slug !== q.slug || !q.scanUrl.endsWith(`/qr/${row.slug}`)) errors.push(`"${q.name}": that QR code is not one of your workspace's codes — place it again from the panel.`)
+    }
+  }
+  if (doc.bindings?.listingId) {
+    const l = await listDesignListings(actor, deps)
+    if (!l.ok) return l
+    if (!l.items.some((x) => x.id === doc.bindings.listingId)) errors.push("The listing this design is bound to is not one you can use.")
+  }
+  if (doc.bindings?.issueId) {
+    const is = await listDesignIssues(actor, deps)
+    if (!is.ok) return is
+    if (!is.items.some((x) => x.id === doc.bindings.issueId)) errors.push("The newsletter issue this design names is not one of your workspace's issues — choose it again.")
+  }
+  return errors.length ? { ok: false, error: errors[0], errors } : { ok: true, doc: stamped, images }
+}
+
+/** Save (autosave and explicit save are the same door): validate → stamp the server's facts → write, only on the revision the
+ *  client started from. Nothing is written on any refusal. */
+export async function saveDesign(actor: DesignActor, input: { id: string; doc: unknown; baseRevision: number }, deps: DesignDeps): Promise<{ ok: true; revision: number; warnings: string[]; doc: DesignDocument } | Fail> {
+  return commitDesignSave(actor, input, deps, "edit_session")
+}
+/** The save itself. `evidence` "edit_session" = the autosave rule above; "covered" = the caller's own act already holds the
+ *  ledger row for this write (a QR placement), so the save opens no session of its own. */
+async function commitDesignSave(actor: DesignActor, input: { id: string; doc: unknown; baseRevision: number }, deps: DesignDeps, evidence: "edit_session" | "covered"): Promise<{ ok: true; revision: number; warnings: string[]; doc: DesignDocument } | Fail> {
+  const o = await openDesignRow(actor, input?.id, deps, "write")
+  if (!o.ok) return o
+  const d = designOf(o.row)!
+  const owner = String(o.row.agent_user_id)
+  const brand = await (deps.brand ?? defaultBrand)(actor, owner)
+  if (String((input?.doc as Row | null)?.artifactType) !== String(d.doc?.artifactType)) return { ok: false, error: "A design keeps its piece type — start a new design from the gallery for a different piece." }
+  const v = validateDesignStructure(input?.doc, brand)
+  if (!v.ok || !v.doc) return { ok: false, error: v.errors[0] ?? "The design is not valid.", errors: v.errors }
+  const current = Number(d.revision ?? 0)
+  if (Number(input.baseRevision) !== current) return { ok: false, conflict: true, error: `This design changed elsewhere (now revision ${current}, you started from ${Number(input.baseRevision)}). Reload it before saving — nothing was overwritten.` }
+  const stamped = await stampFacts(actor, v.doc, deps, brand)
+  if (!stamped.ok) return stamped
+  const doc = stamped.doc
+  const revision = current + 1
+  const now = (deps.now ?? new Date()).toISOString()
+  const es = (d.edit_session ?? null) as Row | null
+  const lastAt = es ? Date.parse(String(es.last_at ?? "")) : NaN
+  const opens = evidence === "edit_session" && (!es || es.by !== actor.userId || !(Date.parse(now) - lastAt <= EDIT_SESSION_GAP_MS))
+  const session = opens ? { by: actor.userId, opened_at: now, opened_revision: revision, last_at: now, saves: 1 } : es && evidence === "edit_session" ? { ...es, last_at: now, saves: Number(es.saves ?? 0) + 1 } : es
+  // THE REVISION CHECK IS PART OF THE WRITE (integrator, 2026-12-08 — the PR review's finding). The check above compares the
+  // revision this call READ; two saves that both started from revision N (two tabs, an autosave racing an explicit save) both
+  // pass it, both wrote N+1 and both reported success, and the later one silently replaced the other's edit. The UPDATE now
+  // matches only while the stored revision is still the one read, so exactly one of two racing saves lands and the other
+  // writes nothing and is told so as a conflict. A design with no stored revision is matched by `is null`, never by "0".
+  // It also carries THE ONE WRITE LOCK (designWriteLock above): when the row moved only because a receipt, a version, an
+  // approval request or an approval decision was recorded (the revision is unchanged), the save re-reads and rebuilds its
+  // metadata on the fresh row, so it keeps what that write recorded instead of writing back the jsonb it first read.
+  const write = async (): Promise<{ ok: true; revision: number; warnings: string[]; doc: DesignDocument } | Fail> => {
+    let row = o.row
+    for (let attempt = 0; attempt < DESIGN_WRITE_ATTEMPTS; attempt++) {
+      const fresh = designOf(row)
+      if (!fresh || Number(fresh.revision ?? 0) !== current) break
+      const storedRevision = fresh.revision === undefined || fresh.revision === null ? null : String(fresh.revision)
+      const lock = designWriteLock(row.metadata, { ...(row.metadata ?? {}), design: { ...fresh, doc, revision, saved_at: now, saved_by: actor.userId, digest: designDigest(doc), edit_session: session } })
+      const { data, error } = await deps.client.from("marketing_assets").update({
+        asset_name: doc.title, asset_type: designAssetType(doc.artifactType), preview_text: designWords(doc).slice(0, 4000), listing_id: doc.bindings?.listingId ?? null,
+        variants: { ...(row.variants ?? {}), design: { revision, digest: designDigest(doc) } },
+        rights: { source: "render", attribution: "Design Studio (first-party)", images: stamped.images }, metadata: lock.metadata, updated_at: now,
+      }).eq("id", input.id).eq("brokerage_id", actor.brokerageId)
+        .filter("metadata->design->>revision", storedRevision === null ? "is" : "eq", storedRevision)
+        .filter(DESIGN_WRITE_LOCK, lock.op, lock.value)
+        .select("id")
+      if (error) return { ok: false, error: `The design was not saved (${error.message}).` }
+      if ((data ?? []).length === 1) return { ok: true, revision, warnings: v.warnings, doc }
+      const again = await openDesignRow(actor, input.id, deps, "write")
+      if (!again.ok) break
+      row = again.row
+    }
+    return { ok: false, conflict: true, error: `This design changed while you were saving (another save reached revision ${revision} first), or it is no longer in your workspace. Reload it before saving — nothing was overwritten.` }
+  }
+  if (!opens) return write()
+  return ledgeredDesignAct(actor, deps,
+    { action: "marketing.design.edit_session", id: input.id, cycle: `edit_session:r${revision}`, reasonDetail: `editing session opened at revision ${revision}`, detail: { design_id: input.id, opened_revision: revision, from_revision: current, coalesces_saves_within_minutes: EDIT_SESSION_GAP_MS / 60000, previous_session_by: es?.by ?? null } },
+    write, (r) => ({ outcome: "design_edit_session_opened", ref: r.ok ? `r${r.revision}` : null }), refusedByLedger)
+}
+
+/** Record something ON the design (a named version, an approval request, an export receipt) without touching its document.
+ *  `patchOf` is computed from the row AS IT IS when written, never from an earlier read: under THE ONE WRITE LOCK a write that
+ *  lost the row to another one re-reads and re-applies itself, and `patchOf` may refuse when the fresh row makes the patch
+ *  wrong (an approval request for a revision that is no longer the saved one). */
+async function patchDesign(actor: DesignActor, id: string, row: Row, patchOf: (design: Row) => { patch: Row } | Fail, deps: DesignDeps, extra: Row = {}): Promise<Fail | null> {
+  const now = (deps.now ?? new Date()).toISOString()
+  let cur = row
+  for (let attempt = 0; attempt < DESIGN_WRITE_ATTEMPTS; attempt++) {
+    const d = designOf(cur)
+    if (!d) return { ok: false, error: "The update matched no design in your workspace." }
+    const p = patchOf(d)
+    if ("ok" in p) return p
+    const lock = designWriteLock(cur.metadata, { ...(cur.metadata ?? {}), design: { ...d, ...p.patch } })
+    const { data, error } = await deps.client.from("marketing_assets").update({ metadata: lock.metadata, updated_at: now, ...extra }).eq("id", id).eq("brokerage_id", actor.brokerageId)
+      .filter(DESIGN_WRITE_LOCK, lock.op, lock.value)
+      .select("id")
+    if (error) return { ok: false, error: `The design was not updated (${error.message}).` }
+    if ((data ?? []).length === 1) return null
+    const again = await openDesignRow(actor, id, deps, "write")
+    if (!again.ok) return { ok: false, error: "The update matched no design in your workspace." }
+    cur = again.row
+  }
+  return { ok: false, conflict: true, error: "This design kept changing while the change was being recorded. Reload it and try again — nothing was overwritten." }
+}
+
+/** A NAMED VERSION of the saved document (the last 30 are kept). */
+export async function saveDesignVersion(actor: DesignActor, input: { id: string; name: string }, deps: DesignDeps): Promise<{ ok: true; n: number } | Fail> {
+  const o = await openDesignRow(actor, input?.id, deps, "write")
+  if (!o.ok) return o
+  const d = designOf(o.row)!
+  const name = String(input?.name ?? "").trim().slice(0, 80)
+  if (!name) return { ok: false, error: "Name the version." }
+  const versions = ((d.versions ?? []) as Row[])
+  const n = (versions.reduce((m, v) => Math.max(m, Number(v.n) || 0), 0)) + 1
+  const entry = { n, name, at: (deps.now ?? new Date()).toISOString(), by: actor.userId, revision: Number(d.revision ?? 0), digest: designDigest(d.doc), doc: d.doc }
+  // the version list is re-read under the lock: two versions named at once must not both become version n
+  const withEntry = (fresh: Row): { patch: Row } | Fail => {
+    const vs = ((fresh.versions ?? []) as Row[])
+    return vs.some((x) => Number(x.n) === n) ? { ok: false, conflict: true, error: `Another version was saved as version ${n} at the same moment. Name this one again — nothing was overwritten.` } : { patch: { versions: [...vs, entry].slice(-MAX_VERSIONS) } }
+  }
+  const run = async (): Promise<{ ok: true; n: number } | Fail> => (await patchDesign(actor, input.id, o.row, withEntry, deps)) ?? { ok: true, n }
+  return ledgeredDesignAct(actor, deps,
+    { action: "marketing.design.version_save", id: input.id, cycle: `version:${n}:r${entry.revision}`, reasonDetail: `named version ${n} "${name}" of revision ${entry.revision}`, detail: { design_id: input.id, version: n, version_name: name, revision: entry.revision, digest: entry.digest } },
+    run, (r) => ({ outcome: "design_version_saved", ref: r.ok ? `v${r.n}` : null }), refusedByLedger)
+}
+/** A named version's document (the editor loads it and the next save makes it current — nothing is overwritten silently). */
+export async function readDesignVersion(actor: DesignActor, input: { id: string; n: number }, deps: DesignDeps): Promise<{ ok: true; doc: DesignDocument; name: string } | Fail> {
+  const o = await openDesignRow(actor, input?.id, deps, "read")
+  if (!o.ok) return o
+  const v = ((designOf(o.row)!.versions ?? []) as Row[]).find((x) => Number(x.n) === Number(input?.n))
+  return v ? { ok: true, doc: v.doc as DesignDocument, name: String(v.name) } : { ok: false, error: "That version is not on this design." }
+}
+
+/** REQUEST APPROVAL of the saved revision: the row reads awaiting approval in the Command Center, where the EXISTING approval
+ *  door (approveAsset — decideMarketingApproval + brand and fair-housing content gates + the version stamp) decides it. */
+export async function requestDesignApproval(actor: DesignActor, input: { id: string; note?: string }, deps: DesignDeps): Promise<{ ok: true } | Fail> {
+  const o = await openDesignRow(actor, input?.id, deps, "write")
+  if (!o.ok) return o
+  const d = designOf(o.row)!
+  const brand = await (deps.brand ?? defaultBrand)(actor, String(o.row.agent_user_id))
+  const v = validateDesignStructure(d.doc, brand)
+  if (!v.ok) return { ok: false, error: v.errors[0], errors: v.errors }
+  if (v.warnings.some((w) => w.startsWith("FAIR_HOUSING"))) return { ok: false, error: "A phrase in this design may steer buyers by a protected class. Reword it before asking for approval." }
+  const revision = Number(d.revision ?? 0)
+  const request = { revision, digest: designDigest(d.doc), by: actor.userId, at: (deps.now ?? new Date()).toISOString(), note: String(input?.note ?? "").slice(0, 300) || null }
+  // approval is asked for THIS revision: if a save moved the design while the request was being recorded, it refuses
+  const onSameRevision = (fresh: Row): { patch: Row } | Fail => (Number(fresh.revision ?? 0) !== revision ? { ok: false, conflict: true, error: `This design changed while approval was being requested (it is now revision ${Number(fresh.revision ?? 0)}). Reload it and ask again — nothing was overwritten.` } : { patch: { approval_request: request } })
+  const run = async (): Promise<{ ok: true } | Fail> => (await patchDesign(actor, input.id, o.row, onSameRevision, deps, { approval_status: "pending" })) ?? { ok: true }
+  return ledgeredDesignAct(actor, deps,
+    { action: "marketing.design.approval_request", id: input.id, cycle: `approval_request:r${revision}`, reasonDetail: `approval requested for revision ${revision}`, detail: { design_id: input.id, revision, digest: request.digest, decided_by: "the existing marketing approval door (approveAsset)" } },
+    // the same revision asked twice is the same request: an executed one reads as done, anything else refuses
+    run, () => ({ outcome: "design_approval_requested", ref: `r${revision}` }), (claim) => (claim.kind === "replay" ? { ok: true } : refusedByLedger(claim)))
+}
+
+/** SAVE AS TEMPLATE for the tenant: a tenant admin shares it with the whole workspace; anyone else keeps it for themselves. */
+export async function saveDesignAsTemplate(actor: DesignActor, input: { id: string; name: string }, deps: DesignDeps): Promise<{ ok: true; templateId: string; shared: boolean } | Fail> {
+  const o = await openDesignRow(actor, input?.id, deps, "read")
+  if (!o.ok) return o
+  const name = String(input?.name ?? "").trim().slice(0, 80)
+  if (!name) return { ok: false, error: "Name the template." }
+  const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+  const shared = !!actor.userType && TENANT_ADMIN_USER_TYPES.has(actor.userType)
+  // A template keeps the layout and words; photos, codes and the bound listing are cleared (they belong to one piece).
+  const src = designOf(o.row)!.doc as DesignDocument
+  const doc: DesignDocument = { ...src, title: name, bindings: { listingId: null }, template: null, pages: src.pages.map((p) => ({ ...p, layers: p.layers.map((l): DesignLayer => l.kind === "image" && l.role === "photo" ? { ...l, assetRef: null, src: null, rights: null } : l.kind === "qr" ? { ...l, scanUrl: null, qrCodeId: null, slug: null } : l) })) }
+  const fromRevision = Number(designOf(o.row)!.revision ?? 0)
+  const run = async (): Promise<{ ok: true; templateId: string; shared: boolean } | Fail> => {
+    const { data, error } = await deps.client.from("marketing_assets").insert({
+      brokerage_id: actor.brokerageId, agent_user_id: actor.userId, created_by: actor.userId, visibility_scope: shared ? "brokerage" : "agent", asset_type: "template",
+      asset_name: name, approval_status: "pending", preview_text: designWords(doc).slice(0, 4000), rights: { source: "render", attribution: "Design Studio template (tenant)" },
+      metadata: { design_template: { schema: DESIGN_SCHEMA, doc, from_design: input.id, by: actor.userId, at: (deps.now ?? new Date()).toISOString() } },
+    }).select("id").single()
+    if (error || !data) return { ok: false, error: `The template was not saved (${error?.message ?? "no row"}).` }
+    return { ok: true, templateId: String((data as Row).id), shared }
+  }
+  return ledgeredDesignAct(actor, deps,
+    { action: "marketing.design.template_publish", id: input.id, cycle: `template:r${fromRevision}:${designDigest({ name } as never).slice(0, 16)}`, reasonDetail: `template "${name}" from revision ${fromRevision} (${shared ? "shared with the workspace" : "kept for the seat"})`, detail: { design_id: input.id, from_revision: fromRevision, template_name: name, visibility_scope: shared ? "brokerage" : "agent", shared_because: shared ? "the seat is in TENANT_ADMIN_USER_TYPES" : "the seat is not a tenant admin" } },
+    // the same name from the same revision is the same template: an executed one returns the template it made
+    run, (r) => ({ outcome: "design_template_published", ref: r.ok ? r.templateId : null }),
+    (claim) => (claim.kind === "replay" && claim.entry?.provider_ref ? { ok: true, templateId: String(claim.entry.provider_ref), shared } : refusedByLedger(claim)))
+}
+
+/** PLACE A QR CODE from the ONE minter onto a QR layer of the SAVED design (the code is minted for this design and slot). */
+export async function placeDesignQr(actor: DesignActor, input: { id: string; pageIndex: number; layerId: string; destinationUrl: string }, deps: DesignDeps): Promise<{ ok: true; revision: number; scanUrl: string } | Fail> {
+  const o = await openDesignRow(actor, input?.id, deps, "write")
+  if (!o.ok) return o
+  const dest = String(input?.destinationUrl ?? "").trim()
+  if (!/^https:\/\/[^\s]+$/.test(dest)) return { ok: false, error: "A QR destination must be an https link." }
+  const d = designOf(o.row)!
+  const doc = d.doc as DesignDocument
+  const p = doc.pages[Number(input.pageIndex)]
+  const layer = p?.layers.find((l) => l.id === input.layerId)
+  if (!layer || layer.kind !== "qr") return { ok: false, error: "That QR layer is not on the saved design — save first." }
+  const size = DESIGN_SIZES[doc.size]
+  const base = Number(d.revision ?? 0)
+  const run = async (): Promise<{ ok: true; revision: number; scanUrl: string; qrCodeId: string } | Fail> => {
+    const r = await (deps.mintQr ?? defaultMintQr)({
+      brokerageId: actor.brokerageId, sourceTable: "marketing_assets", sourceId: input.id, slot: size.print ? "flyer_panel" : "page_footer", destinationUrl: dest,
+      creatorUserId: String(o.row.agent_user_id), listingId: doc.bindings?.listingId ?? null, variant: layer.id,
+      size: size.print ? { sideInches: Math.min(layer.w, layer.h) / 72 } : { sidePx: Math.min(layer.w, layer.h) },
+    }, deps.client)
+    if (r.status !== "placed" || !r.scanUrl || !r.qrCodeId) return { ok: false, error: `The QR code was not placed: ${r.reason ?? r.status}.` }
+    const next: DesignDocument = { ...doc, pages: doc.pages.map((pg, i) => (i !== Number(input.pageIndex) ? pg : { ...pg, layers: pg.layers.map((l) => (l.id === layer.id ? { ...l, destinationUrl: dest, scanUrl: r.scanUrl!, qrCodeId: r.qrCodeId!, slug: r.slug ?? null } : l)) })) }
+    // this act's own row covers the save it makes — the save opens no editing session of its own
+    const s = await commitDesignSave(actor, { id: input.id, doc: next, baseRevision: base }, deps, "covered")
+    return s.ok ? { ok: true, revision: s.revision, scanUrl: r.scanUrl, qrCodeId: r.qrCodeId } : s
+  }
+  const placed = await ledgeredDesignAct(actor, deps,
+    { action: "marketing.design.qr_place", id: input.id, cycle: `qr:${layer.id}:r${base}`, reasonDetail: `QR code placed on page ${Number(input.pageIndex) + 1}, layer ${layer.id}`, detail: { design_id: input.id, page_index: Number(input.pageIndex), layer_id: layer.id, destination_url: dest, from_revision: base } },
+    run, (r) => ({ outcome: "design_qr_placed", ref: r.ok ? r.qrCodeId : null }), refusedByLedger)
+  return placed.ok ? { ok: true, revision: placed.revision, scanUrl: placed.scanUrl } : placed
+}
+
+// ─── export ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+interface ResolvedImage { bytes: Uint8Array; kind: "png" | "jpg"; width: number; height: number }
+interface DesignRenderContext { brand: DesignBrand; listing: DesignListingFacts | null; facts?: DesignBoundFacts | null; images: Record<string, ResolvedImage>; font?: Uint8Array | null; createdAt?: Date | null }
+
+/** Image bytes → a PNG or JPEG the PDF and SVG can carry, with its pixel size (sharp re-encodes anything else to PNG). */
+async function normaliseImage(bytes: Uint8Array): Promise<ResolvedImage | null> {
+  try {
+    const sharp = (await import("sharp")).default
+    const meta = await sharp(Buffer.from(bytes)).metadata()
+    if (!meta.width || !meta.height) return null
+    if (meta.format === "jpeg") return { bytes, kind: "jpg", width: meta.width, height: meta.height }
+    if (meta.format === "png") return { bytes, kind: "png", width: meta.width, height: meta.height }
+    const png = await sharp(Buffer.from(bytes)).png().toBuffer()
+    return { bytes: new Uint8Array(png), kind: "png", width: meta.width, height: meta.height }
+  } catch { return null }
+}
+
+/** Everything an export needs, or every reason it cannot run. Reads the SAVED design only. */
+async function prepareExport(actor: DesignActor, row: Row, deps: DesignDeps, format: "pdf" | "png"): Promise<{ ok: true; doc: DesignDocument; ctx: DesignRenderContext; warnings: string[] } | Fail> {
+  const d = designOf(row)!
+  const doc = d.doc as DesignDocument
+  let brand = await (deps.brand ?? defaultBrand)(actor, String(row.agent_user_id))
+  const v = validateDesignStructure(doc, brand)
+  if (!v.ok) return { ok: false, error: v.errors[0], errors: v.errors }
+  const errors: string[] = []
+  const warnings = v.warnings.filter((w) => !w.startsWith("FAIR_HOUSING"))
+  if (v.warnings.some((w) => w.startsWith("FAIR_HOUSING"))) errors.push("A phrase in this design may steer buyers by a protected class — it cannot be exported until it is reworded.")
+  const size = DESIGN_SIZES[doc.size]
+  if (size.print && !brand.licenseLine && !brand.brokerageLicenseLine) errors.push("No License # is on file in your brand settings. A printed piece is not produced without it (many states require it on advertising).")
+  // the server's facts again (rights, codes, listing scope) — an export never trusts what the save saw
+  const st = await stampFacts(actor, doc, deps, brand)
+  if (!st.ok) return st
+  let listing: DesignListingFacts | null = null
+  if (doc.bindings?.listingId) {
+    const l = await listDesignListings(actor, deps)
+    if (!l.ok) return l
+    listing = l.items.find((x) => x.id === doc.bindings.listingId) ?? null
+  }
+  const layers = st.doc.pages.flatMap((p, pi) => p.layers.map((l) => ({ l, pi })))
+  const bound = new Set(layers.filter(({ l }) => l.kind === "field" && !l.hidden).map(({ l }) => (l as { field: DesignFieldKey }).field))
+  // Round Y follow-up — THE FACTS BEYOND THE BRAND AND THE LISTING, read only when the page prints them:
+  //   the sender's mailing address: the brokerages row by its key, composed by the email footer's own rule (assemble-email.ts
+  //     senderIdentityFrom), so the printed page and the email footer carry the same address or neither does;
+  //   the issue line: the bound newsletter_campaigns row (tenant-pinned, re-read here — never the client's label);
+  //   the market snapshot: the market twin for the bound listing's ZIP (no provider read; a figure the reading lacks prints blank).
+  if (bound.has("brokerage.postal_address")) {
+    const { data: firm, error: firmErr } = await deps.client.from("brokerages").select("name, dba, address, address_line2, city, state, zip").eq("id", actor.brokerageId).maybeSingle()
+    if (firmErr) return { ok: false, error: `Your office mailing address could not be read (${firmErr.message}). Nothing is produced without it.` }
+    const { senderIdentityFrom } = await import("@/lib/kernel/communications/assemble-email")
+    brand = { ...brand, postalAddress: senderIdentityFrom((firm ?? null) as never).postalAddress }
+  }
+  const facts: DesignBoundFacts = {}
+  if (bound.has("issue.label") && doc.bindings?.issueId) {
+    const is = await listDesignIssues(actor, deps)
+    if (!is.ok) return is
+    const hit = is.items.find((x) => x.id === doc.bindings.issueId)
+    facts.issue = hit ? { id: hit.id, label: hit.label } : null
+  }
+  if ([...bound].some((f) => f.startsWith("market.")) && listing?.zip && /^\d{5}$/.test(listing.zip)) {
+    const twin = await (deps.marketTwin ?? defaultMarketTwin)(deps.client, { brokerageId: actor.brokerageId, zip: listing.zip }).catch(() => null)
+    facts.market = marketFactsFrom(twin?.zips?.find((z) => String(z.zip) === listing!.zip))
+  }
+  if ([...bound].some((f) => f.startsWith("market.")) && !Object.values(facts.market?.figures ?? {}).some(Boolean)) warnings.push("No market reading is on file for this listing's ZIP, so the market figures print blank. A figure is never filled in without its source.")
+  for (const { l, pi } of layers) {
+    if (l.kind === "field" && !l.hidden && !DESIGN_SOURCED_FIELDS.has(l.field) && !resolveField(l.field, brand, listing, facts)) {
+      const why = l.field === "brokerage.postal_address" ? "add your office mailing address (street, city, state and ZIP) in your brokerage settings. A newsletter is never printed or emailed without it"
+        : l.field === "issue.label" ? "choose the newsletter issue this design is for. The issue line comes from that issue's send record"
+        : l.field.startsWith("listing.") && !listing ? "bind the design to a listing first" : "the record has no value for this field"
+      errors.push(`Page ${pi + 1}, "${l.name}": ${why} — nothing is printed in its place.`)
+    }
+    if (l.kind === "qr" && !l.hidden && (!l.scanUrl || !l.qrCodeId)) errors.push(`Page ${pi + 1}, "${l.name}": place the QR code from the panel (or remove the layer).`)
+  }
+  // G159-N01 at this door: a seller piece's code must be there, visible, large enough, on the page and uncovered.
+  errors.push(...sellerQrProblems(st.doc))
+  const qrIds = [...new Set(layers.map((x) => x.l).filter((l) => l.kind === "qr" && l.qrCodeId).map((l) => (l as any).qrCodeId as string))]
+  if (qrIds.length) {
+    const { data, error } = await deps.client.from("qr_codes").select("id, is_active").eq("brokerage_id", actor.brokerageId).in("id", qrIds)
+    if (error) return { ok: false, error: `The QR codes could not be checked (${error.message}).` }
+    for (const id of qrIds) if (!((data ?? []) as Row[]).some((r) => r.id === id && r.is_active !== false)) errors.push("A QR code on this design is paused or retired — place a new one.")
+  }
+  const images: Record<string, ResolvedImage> = {}
+  const fetchImage = deps.fetchImage ?? defaultFetchImage
+  let logo: ResolvedImage | null | undefined
+  for (const { l, pi } of layers) {
+    if (l.kind !== "image" || l.hidden) continue
+    if (l.role === "logo") {
+      if (logo === undefined) logo = brand.logoUrl ? await fetchImage(brand.logoUrl).then((b) => (b ? normaliseImage(b) : null)) : null
+      if (!logo) { errors.push(`Page ${pi + 1}, "${l.name}": ${brand.logoUrl ? "your brand kit's logo file could not be read" : "your brand kit has no logo — add one in brand settings or remove the layer"}.`); continue }
+      images[l.id] = logo
+      continue
+    }
+    if (!l.assetRef || !l.src) { errors.push(`Page ${pi + 1}, "${l.name}": choose a photo from your media library (or remove the layer).`); continue }
+    const bytes = await fetchImage(l.src)
+    const img = bytes ? await normaliseImage(bytes) : null
+    if (!img) { errors.push(`Page ${pi + 1}, "${l.name}": the photo file could not be read from your storage.`); continue }
+    if (format === "pdf" && size.print) {
+      const ppi = effectivePpi(l, img.width, img.height)
+      if (ppi < PRINT_PPI_REFUSE) errors.push(`Page ${pi + 1}, "${l.name}": the photo is ${Math.round(ppi)} pixels per inch at this size — too low to print sharply (at least ${PRINT_PPI_REFUSE}). Use a larger file or make the photo smaller.`)
+      else if (ppi < PRINT_PPI_WARN) warnings.push(`Page ${pi + 1}, "${l.name}": the photo prints at ${Math.round(ppi)} ppi — acceptable, but ${PRINT_PPI_WARN}+ looks sharper.`)
+    }
+    images[l.id] = img
+  }
+  if (errors.length) return { ok: false, error: errors[0], errors }
+  return { ok: true, doc: st.doc, ctx: { brand, listing, facts, images, font: deps.font }, warnings }
+}
+
+/** PURE-ish (pdf-lib, no I/O) — THE PDF of a design, drawn on the artifact-pdf kit: every page with the print bleed (trim and
+ *  bleed boxes set), every layer in z-order, text on the shared line breaker, the imprint with its fair-housing mark. */
+async function renderDesignPdf(doc: DesignDocument, ctx: DesignRenderContext) {
+  const { PDFDocument, rgb, pushGraphicsState, popGraphicsState, rectangle, clip, endPath, moveTo, appendBezierCurve, closePath } = await import("pdf-lib")
+  const { makeKit, text, drawQr, finish, loadPrintFont, imageRightsProblem, ArtifactRenderRefused } = await import("@/lib/documents/artifact-pdf")
+  const { hexToRgb } = await import("@/lib/documents/client-pdf")
+  const size = DESIGN_SIZES[doc.size]
+  const b = size.print ? size.bleed : 0
+  const W = size.width + 2 * b, H = size.height + 2 * b
+  const pdf = await PDFDocument.create()
+  const font = ctx.font !== undefined ? ctx.font : await loadPrintFont()
+  const k = await makeKit(pdf, ctx.brand.primary, font)
+  const col = (c: string | null) => (c ? hexToRgb(c) : undefined)
+  const credits: string[] = []
+  const embedded = new Map<string, any>()
+  for (const [pi, pg] of doc.pages.entries()) {
+    const page = pdf.addPage([W, H])
+    if (b) { page.setTrimBox(b, b, size.width, size.height); page.setBleedBox(0, 0, W, H) }
+    const X = (x: number) => x + b, Y = (y: number) => H - (y + b)
+    page.drawRectangle({ x: 0, y: 0, width: W, height: H, color: col(resolveColor(pg.background, ctx.brand)) ?? rgb(1, 1, 1) })
+    for (const raw of pg.layers) {
+      const l = bleedExtend(raw, size, b)
+      if (l.hidden && l.kind !== "imprint") continue
+      switch (l.kind) {
+        case "text": case "field": {
+          const s = l.kind === "text" ? (l.caps ? l.text.toUpperCase() : l.text) : `${l.prefix ?? ""}${resolveField(l.field, ctx.brand, ctx.listing, ctx.facts ?? null) ?? ""}`
+          const lines = placeLines(layoutText(s, l.fontSize, l.w), l, l.fontSize, l.align, l.kind === "text" ? l.lineHeight ?? 1.25 : 1.2, !!l.bold)
+          const color = col(resolveColor(l.color, ctx.brand)) ?? rgb(0, 0, 0)
+          for (const ln of lines) if (ln.text) text(k, page, ln.text, X(ln.x), Y(ln.baseline), ln.size, { bold: ln.bold, color })
+          break
+        }
+        case "shape": {
+          const fill = col(resolveColor(l.fill, ctx.brand)), stroke = col(resolveColor(l.stroke ?? null, ctx.brand))
+          if (l.shape === "icon") {
+            const s = Math.min(l.w, l.h) / 24
+            page.drawSvgPath(ICON_PATHS[l.icon ?? "home"], { x: X(l.x + (l.w - 24 * s) / 2), y: Y(l.y + (l.h - 24 * s) / 2), scale: s, borderColor: stroke ?? fill ?? rgb(0, 0, 0), borderWidth: l.strokeWidth ?? 1.6, borderLineCap: 1 as never })
+          } else {
+            page.drawSvgPath(shapePath(l), { x: X(l.x), y: Y(l.y), color: fill, opacity: l.opacity ?? 1, borderColor: stroke, borderWidth: stroke ? l.strokeWidth ?? 1 : 0 })
+          }
+          break
+        }
+        case "image": {
+          const img = ctx.images[l.id]
+          if (!img) throw new ArtifactRenderRefused(`"${l.name}" has no image to print.`)
+          if (l.role === "photo") {
+            const problem = imageRightsProblem({ rights: l.rights ? { basis: l.rights.basis, holder: l.rights.holder, credit: l.rights.credit ?? null, licenseRef: l.rights.licenseRef ?? null } : null, caption: l.name })
+            if (problem) throw new ArtifactRenderRefused(`Unlicensed image refused: ${problem}.`)
+            credits.push(`${l.name}: ${l.rights!.credit ?? `© ${l.rights!.holder}`} (${l.rights!.basis.replace(/_/g, " ")}${l.rights!.licenseRef ? `, ${l.rights!.licenseRef}` : ""})`)
+          }
+          const key = `${l.id}`
+          const emb = embedded.get(key) ?? (img.kind === "png" ? await pdf.embedPng(img.bytes) : await pdf.embedJpg(img.bytes))
+          embedded.set(key, emb)
+          const r = imageRect(l, img.width, img.height)
+          const clipOps = l.mask === "circle"
+            ? (() => { const cx = X(l.x + l.w / 2), cy = Y(l.y + l.h / 2), rr = Math.min(l.w, l.h) / 2, c = rr * 0.5523; return [moveTo(cx - rr, cy), appendBezierCurve(cx - rr, cy + c, cx - c, cy + rr, cx, cy + rr), appendBezierCurve(cx + c, cy + rr, cx + rr, cy + c, cx + rr, cy), appendBezierCurve(cx + rr, cy - c, cx + c, cy - rr, cx, cy - rr), appendBezierCurve(cx - c, cy - rr, cx - rr, cy - c, cx - rr, cy), closePath()] })()
+            : [rectangle(X(l.x), Y(l.y + l.h), l.w, l.h)]
+          page.pushOperators(pushGraphicsState(), ...clipOps, clip(), endPath())
+          page.drawImage(emb, { x: X(r.x), y: Y(r.y + r.h), width: r.w, height: r.h })
+          page.pushOperators(popGraphicsState())
+          break
+        }
+        case "qr": {
+          if (!l.scanUrl) throw new ArtifactRenderRefused(`"${l.name}" has no QR code placed.`)
+          const side = Math.min(l.w, l.h)
+          drawQr(k, page, l.scanUrl, X(l.x), Y(l.y + side), side)
+          break
+        }
+        case "imprint": {
+          const color = col(resolveColor(l.color, ctx.brand)) ?? rgb(0, 0, 0)
+          page.drawSvgPath(ehoMarkPath(0, 0, l.fontSize * 1.8), { x: X(l.x), y: Y(l.y), color })
+          for (const ln of imprintLines(l, ctx.brand)) if (ln.text) text(k, page, ln.text, X(ln.x), Y(ln.baseline), ln.size, { color })
+          break
+        }
+      }
+    }
+    void pi
+  }
+  return finish(k, { title: doc.title, author: ctx.brand.agentName ?? ctx.brand.displayName, subject: DESIGN_ARTIFACT_TYPES[doc.artifactType].label, keywords: ["design-studio", doc.artifactType, doc.template?.id ?? "custom"], createdAt: ctx.createdAt ?? null }, { name: doc.size, width: W, height: H }, doc.pages.map((p, i) => ({ title: p.name, page: i + 1 })), credits)
+}
+
+/** THE PNG of one page: the same SVG the editor draws (images inlined as data), rasterised by sharp. Print pieces at 150 dpi
+ *  trim size; screen pieces at their native pixels.
+ *
+ *  @proofSeam scripts/wave159-s-guard.ts rasterises fixture designs through it and decodes the bytes; the production caller is the export door below in this file. */
+export async function renderDesignPng(doc: DesignDocument, pageIndex: number, ctx: DesignRenderContext): Promise<{ bytes: Uint8Array; width: number; height: number; sha256: string }> {
+  const size = DESIGN_SIZES[doc.size]
+  const pixelWidth = size.print ? Math.round((size.width / 72) * 150) : size.width
+  const images: Record<string, { href: string; width: number; height: number }> = {}
+  for (const [id, img] of Object.entries(ctx.images)) images[id] = { href: `data:image/${img.kind === "png" ? "png" : "jpeg"};base64,${Buffer.from(img.bytes).toString("base64")}`, width: img.width, height: img.height }
+  const svg = pageSvg(doc, pageIndex, { brand: ctx.brand, listing: ctx.listing, facts: ctx.facts ?? null, images, mode: "export" }, { pixelWidth })
+  const sharp = (await import("sharp")).default
+  const out = await sharp(Buffer.from(svg)).png().toBuffer({ resolveWithObject: true })
+  const { createHash } = await import("node:crypto")
+  return { bytes: new Uint8Array(out.data), width: out.info.width, height: out.info.height, sha256: createHash("sha256").update(out.data).digest("hex") }
+}
+
+/** EXPORT the SAVED design: PDF (every page, print bleed) or PNG (one page). The client must be on the stored revision (the
+ *  editor saves first) — an export never carries an edit that did not persist. Stored, recorded on the row, ledgered. */
+export async function exportDesign(actor: DesignActor, input: { id: string; format: "pdf" | "png"; pageIndex?: number; expectRevision: number }, deps: DesignDeps): Promise<{ ok: true; format: "pdf" | "png"; bytes: Uint8Array; sha256: string; fileName: string; mime: string; revision: number; pageCount: number; warnings: string[]; ref: string } | Fail> {
+  const o = await openDesignRow(actor, input?.id, deps, "read")
+  if (!o.ok) return o
+  const format = input?.format === "png" ? "png" : input?.format === "pdf" ? "pdf" : null
+  if (!format) return { ok: false, error: "Export as PDF or PNG." }
+  const d = designOf(o.row)!
+  const revision = Number(d.revision ?? 0)
+  if (Number(input.expectRevision) !== revision) return { ok: false, conflict: true, error: `Your latest edit is not saved yet (saved revision ${revision}, editor at ${Number(input.expectRevision)}). Save, then export — an export only ever carries a saved edit.` }
+  const prep = await prepareExport(actor, o.row, deps, format)
+  if (!prep.ok) return prep
+  const doc = prep.doc
+  const now = deps.now ?? new Date()
+  const run = async (): Promise<{ ok: true; format: "pdf" | "png"; bytes: Uint8Array; sha256: string; fileName: string; mime: string; revision: number; pageCount: number; warnings: string[]; ref: string } | Fail> => {
+    let bytes: Uint8Array, sha256: string, pageCount: number
+    const pageIndex = Math.max(0, Math.min(doc.pages.length - 1, Number(input.pageIndex ?? 0) || 0))
+    try {
+      if (format === "pdf") {
+        const r = await renderDesignPdf(doc, { ...prep.ctx, createdAt: now })
+        const { verifyPdfBytes } = await import("@/lib/documents/artifact-pdf")
+        const ev = await verifyPdfBytes(r.bytes, { pageCount: r.pageCount, sha256: r.sha256 })
+        if (!ev.ok) return { ok: false, error: `The PDF did not verify: ${ev.problems.join("; ")}` }
+        if (DESIGN_SIZES[doc.size].print && !r.fontsEmbedded) prep.warnings.push("The print font could not be embedded — this file is a screen proof, not print-ready.")
+        bytes = r.bytes; sha256 = r.sha256; pageCount = r.pageCount
+      } else {
+        const r = await renderDesignPng(doc, pageIndex, prep.ctx)
+        bytes = r.bytes; sha256 = r.sha256; pageCount = 1
+      }
+    } catch (e) {
+      return { ok: false, error: `The ${format.toUpperCase()} could not be produced: ${(e as Error)?.message ?? String(e)}` }
+    }
+    const ext = format === "pdf" ? "pdf" : "png", mime = format === "pdf" ? "application/pdf" : "image/png"
+    const path = `client-docs/${actor.brokerageId}/designs/${input.id}/r${revision}${format === "png" ? `-p${pageIndex + 1}` : ""}-${sha256.slice(0, 12)}.${ext}`
+    let ref: string
+    try { ref = await (deps.host ?? defaultHost)(deps.client, path, bytes, mime) } catch (e) { return { ok: false, error: `The file was produced but could not be stored: ${(e as Error)?.message ?? String(e)}` } }
+    const receipt = { format, revision, page: format === "png" ? pageIndex + 1 : null, sha256, byte_size: bytes.length, page_count: pageCount, at: now.toISOString(), by: actor.userId, ref, bucket: DESIGN_EXPORT_BUCKET, path }
+    // the receipt is appended to the receipts AS STORED when it is written (an autosave may have landed while this rendered)
+    const f = await patchDesign(actor, input.id, o.row, (fresh) => ({ patch: { exports: [...((fresh.exports ?? []) as Row[]), receipt].slice(-MAX_EXPORTS) } }), deps)
+    if (f) return f
+    const safe = doc.title.replace(/[^A-Za-z0-9 _-]+/g, "").trim().replace(/\s+/g, "-").slice(0, 60) || "design"
+    return { ok: true, format, bytes, sha256, fileName: `${safe}-r${revision}${format === "png" ? `-page${pageIndex + 1}` : ""}.${ext}`, mime, revision, pageCount, warnings: prep.warnings, ref }
+  }
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  return withActionLedger(
+    { brokerageId: actor.brokerageId, action: "marketing.design.export", actor: { type: "user", userId: actor.userId }, subject: { type: "marketing_assets", id: input.id }, reasonCode: "HUMAN_REQUESTED", reasonDetail: `${format} of ${doc.artifactType} revision ${revision}`, riskClass: "LOW_RISK_WRITE", systemSource: "design_studio", detail: { format, revision, artifact_type: doc.artifactType } } as never,
+    run,
+    { settle: (r) => (r.ok ? { status: "executed", outcome: `design_${r.format}_exported`, providerRef: r.ref } : { status: "failed", outcome: "refused", error: r.error }) as never, replay: (claim) => refusedByLedger({ kind: claim.kind, error: (claim as { error?: string }).error }) },
+    { client: deps.client as never, now },
+  )
+}
+
+// ─── vendor editors ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** The vendor-editor flag. OFF unless the platform sets it — and even ON, no vendor is contracted, so the gate still refuses. */
+export const DESIGN_VENDOR_EDITOR_FLAG = "DESIGN_STUDIO_VENDOR_EDITOR" as const
+/** PURE — may a vendor editor (Xara / Canva) open? Never with the flag off; with it on, only a vendor whose contract and
+ *  server-side credential are recorded (none is). No vendor key exists in code and nothing reaches the browser.
+ *
+ *  @proofSeam scripts/wave159-s-guard.ts asserts the refusal (0 calls) with the flag off and on; the production caller is the studio's capability read above in this file. */
+export function vendorEditorGate(vendor: string, env: Record<string, string | undefined>): { ok: false; error: string; calls: 0 } {
+  if (env[DESIGN_VENDOR_EDITOR_FLAG] !== "on") return { ok: false, error: "Editing in an outside designer is turned off. The Design Studio is the editor.", calls: 0 }
+  return { ok: false, error: `${String(vendor).slice(0, 20)} is not contracted: rights, price and a server-side credential are unverified (see the design studio scorecard). Nothing was sent.`, calls: 0 }
+}

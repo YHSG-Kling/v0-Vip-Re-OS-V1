@@ -14,17 +14,23 @@ import { updateWhisperBridgeStatus } from "@/lib/voice/whisper-bridge-status"
  *     THROWS, so a short/forged X-Twilio-Signature answered 500, not 401.
  *     Tombstone — survivor `lib/voice/twilio-voice.ts:32` validateTwilioSignature
  *     (length-checked, timing-safe).
- *   · Its GET variant appended the query params to a URL that already carries
- *     them; Twilio signs a GET as the full URL alone, so a GET could never
- *     verify. GET is now signed with no params.
- *   · placeCall (lib/providers/messaging/index.ts) passes `Url` with NO
- *     `Method`, and Twilio's default is POST — so the answered agent leg asked
- *     POST for its TwiML and got an empty <Response/>: the whisper was never
- *     spoken and the contact never dialed. POST now answers the same TwiML when
- *     the OS-authored query (contactPhone + whisper) is present.
+ *
+ * WAVE 159 (lane 159E1 — bridge-call P0, review R-04). THIS LEG WAS A SECOND WAY IN, and is not any more:
+ *   · It <Dial>ed whatever `contactPhone` its URL said and spoke whatever `whisper` it said — a crafted URL, signed by anyone
+ *     who could get the platform to place one leg, rang an arbitrary number. The URL now carries no number and no words: the
+ *     answer step takes ONE short-lived signed token (lib/voice/whisper-bridge-status.ts verifyWhisperBridgeToken) minted by the
+ *     door AFTER the consumer passed the gate stack, and answerWhisperBridge reads the contact's number from the contact row in
+ *     the token's tenant and judges the consumer AGAIN before it answers a <Dial>.
+ *   · It checked the signature with the PLATFORM's TWILIO_AUTH_TOKEN, because the leg rode the platform account. The leg now
+ *     rides the TENANT's own connection (lib/voice/twilio-tenancy.ts), so the signature is checked with that tenant's token —
+ *     the tenant named inside the signed answer token, or the `b` the door wrote into its own status-callback URL (that URL is
+ *     itself covered by the signature, so it cannot be swapped).
+ *   · The GET variant is TOMBSTONED: the door sets `Method: POST` for both URLs, so nothing the OS authors ever fetches GET —
+ *     it served only the old query shape. SURVIVOR: POST below.
+ *   · A request with no step, or an old `contactPhone` URL, is refused (401) — nothing is dialled.
  */
 
-/** The URL Twilio signed: the app URL this OS authored into placeCall + this path + the query. */
+/** The URL Twilio signed: the app URL this OS authored into the dial + this path + the query. */
 function signedUrl(req: NextRequest): string {
   const appUrl = (process.env.NEXT_PUBLIC_APP_URL ?? "").replace(/\/$/, "")
   if (!appUrl) return req.url
@@ -32,56 +38,41 @@ function signedUrl(req: NextRequest): string {
   return `${appUrl}${u.pathname}${u.search}`
 }
 
-/** Fail closed: no TWILIO_AUTH_TOKEN, no signature, or a mismatch → false (the caller answers 401). */
-function verifyTwilioRequest(req: NextRequest, postParams: Record<string, string>): boolean {
-  const secret = process.env.TWILIO_AUTH_TOKEN
-  if (!secret) {
-    console.error("[whisper-bridge] TWILIO_AUTH_TOKEN not set — rejecting")
+/** Fail closed: no tenant connection, no signature, or a mismatch → false (the caller answers 401). */
+async function tenantSignatureOk(req: NextRequest, brokerageId: string | null, postParams: Record<string, string>): Promise<boolean> {
+  if (!brokerageId) return false
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { resolveTenantTwilioCreds } = await import("@/lib/voice/twilio-tenancy")
+  const creds = await resolveTenantTwilioCreds(createServiceClient(), brokerageId)
+  if (!creds?.authToken) {
+    console.error("[whisper-bridge] no Twilio connection for the call's tenant — rejecting")
     return false
   }
-  return validateTwilioSignature(secret, signedUrl(req), postParams, req.headers.get("x-twilio-signature"))
+  return validateTwilioSignature(creds.authToken, signedUrl(req), postParams, req.headers.get("x-twilio-signature"))
 }
 
-/** The bridge TwiML: whisper to the agent, then dial the contact (both XML-escaped). */
-function bridgeTwiml(contactPhone: string, whisper: string): NextResponse {
-  const twiml = `<?xml version="1.0" encoding="UTF-8"?>
-<Response>
-  <Say voice="alice">${escapeXml(whisper)}</Say>
-  <Dial>
-    ${escapeXml(contactPhone)}
-  </Dial>
-</Response>`
-  return new NextResponse(twiml, { headers: { "Content-Type": "text/xml" } })
-}
-
-export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url)
-  // A GET is signed over the full URL alone (the query is already in it).
-  if (!verifyTwilioRequest(req, {})) {
-    return new NextResponse("Unauthorized", { status: 401 })
-  }
-
-  const contactPhone = searchParams.get("contactPhone")
-  const whisper = searchParams.get("whisper")
-
-  if (!contactPhone || !whisper) {
-    return new NextResponse("Missing required parameters", { status: 400 })
-  }
-
-  return bridgeTwiml(contactPhone, whisper)
-}
+const unauthorized = () => new NextResponse("<Response></Response>", { headers: { "Content-Type": "text/xml" }, status: 401 })
 
 export async function POST(req: NextRequest) {
   const formData = await req.formData()
   const params: Record<string, string> = {}
   formData.forEach((v, k) => { params[k] = String(v) })
+  const { searchParams } = new URL(req.url)
+  const step = searchParams.get("step")
 
-  if (!verifyTwilioRequest(req, params)) {
-    return new NextResponse("<Response></Response>", {
-      headers: { "Content-Type": "text/xml" },
-      status: 401,
-    })
+  // ── THE ANSWERED AGENT LEG ASKS WHAT TO DO ────────────────────────────────
+  if (step === "answer") {
+    const { verifyWhisperBridgeToken, answerWhisperBridge } = await import("@/lib/voice/whisper-bridge-status")
+    const claims = await verifyWhisperBridgeToken(searchParams.get("token"))
+    if (!claims) return unauthorized()
+    if (!(await tenantSignatureOk(req, claims.b, params))) return unauthorized()
+    const answer = await answerWhisperBridge(claims, { callSid: params["CallSid"] ?? null, calledTo: params["To"] ?? params["Called"] ?? null })
+    return new NextResponse(answer.twiml, { headers: { "Content-Type": "text/xml" } })
   }
+
+  if (step !== "status") return unauthorized()
+  const brokerageId = searchParams.get("b")
+  if (!brokerageId || !(await tenantSignatureOk(req, brokerageId, params))) return unauthorized()
 
   const callSid = params["CallSid"]
   const callStatus = params["CallStatus"]
@@ -97,14 +88,14 @@ export async function POST(req: NextRequest) {
     // (the §3 shape), the result was never read, and voice_calls.status stayed
     // "initiated" forever on every whispered call. The write now lives at
     // lib/voice/whisper-bridge-status.ts on this route's own authorization —
-    // the Twilio signature verified above, service client, tenant resolved
-    // from the call record — exactly the pattern the agent_heard stamp below
-    // was built around the dead gate to use.
+    // the tenant's Twilio signature verified above, service client, the row
+    // pinned to that tenant (wave 159).
     const writeback = await updateWhisperBridgeStatus({
       callSid,
       status: callStatus,
       duration: callDuration ? parseInt(callDuration) : undefined,
       outcome: callStatus,
+      brokerageId,
     })
     if (!writeback.success) {
       console.error("[whisper-bridge] status writeback refused — voice_calls keeps its last status:", writeback.error)
@@ -121,29 +112,25 @@ export async function POST(req: NextRequest) {
     // surface is worse than an empty one.
     //
     // This is where the fact becomes known, and it is knowable exactly. The
-    // TwiML above plays `<Say>{whisper}</Say>` on the AGENT'S leg BEFORE it
+    // answer TwiML plays `<Say>{whisper}</Say>` on the AGENT'S leg BEFORE it
     // `<Dial>`s the contact, so the briefing is heard if and only if the agent
     // leg was ANSWERED. Twilio reports that in the terminal call status.
     //
-    // AUTHORIZATION: the Twilio signature verified above is this request's
-    // credential — stronger than a session for a caller that is not a browser.
-    // This stamp was originally built AROUND the session-gated action this
-    // route once called for the status writeback (that gate refused every
-    // webhook invocation); both writes now ride the same
-    // signature-then-service-client lane, the status half via
-    // lib/voice/whisper-bridge-status.ts.
+    // AUTHORIZATION: the tenant's Twilio signature verified above is this
+    // request's credential; the row is read in that tenant only.
     const heard = agentAnsweredWhisper(callStatus, callDuration)
     if (heard !== null) {
       try {
         const { createServiceClient } = await import("@/lib/supabase/service")
         const svc = createServiceClient()
         // The whisper row hangs off voice_calls, which is keyed by the provider
-        // call sid — the same pointer app/actions/voice-call-bridge.ts:114
+        // call sid — the pointer lib/voice/twilio-outbound.ts placeWhisperBridgeCall
         // stores when it places the bridge.
         const { data: call } = await svc
           .from("voice_calls")
           .select("id")
           .eq("vendor_call_id", callSid)
+          .eq("brokerage_id", brokerageId)
           .maybeSingle()
         if (call?.id) {
           const { error } = await svc
@@ -159,13 +146,6 @@ export async function POST(req: NextRequest) {
       }
     }
   }
-
-  // Twilio's default Url method is POST: the answered agent leg fetches its
-  // TwiML here. The OS-authored query (app/actions/voice-call-bridge.ts) marks that fetch.
-  const { searchParams } = new URL(req.url)
-  const contactPhone = searchParams.get("contactPhone")
-  const whisper = searchParams.get("whisper")
-  if (contactPhone && whisper) return bridgeTwiml(contactPhone, whisper)
 
   return new NextResponse("<Response></Response>", {
     headers: { "Content-Type": "text/xml" },
@@ -200,13 +180,4 @@ function agentAnsweredWhisper(status: string, durationRaw?: string | null): bool
     return true
   }
   return null // queued / initiated / ringing — not decided yet
-}
-
-function escapeXml(unsafe: string): string {
-  return unsafe
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;")
 }

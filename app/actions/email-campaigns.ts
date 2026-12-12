@@ -1,5 +1,6 @@
 "use server"
 
+import { requireStaffCaller } from "@/lib/auth/require-caller"
 /**
  * app/actions/email-campaigns.ts
  * ─────────────────────────────────────────────────────────────────────────────
@@ -151,6 +152,11 @@ export interface UpdateEmailCampaignParams {
    *  deliberately NOT settable here. */
   status?: "draft" | "scheduled" | "sent" | "cancelled"
   approvalStatus?: "pending" | "approved" | "rejected"
+  /** The campaign's `updated_at` as the person opened it — the version a compliance officer's approval decision is checked
+   *  against (owner ruling OC-4: recorded, version-checked compliance writes). */
+  expectedVersion?: string | null
+  /** Why — recorded on the compliance officer's audit row. */
+  reason?: string | null
 }
 
 export interface AiComposeEmailParams {
@@ -265,6 +271,72 @@ export async function getEmailCampaign(campaignId: string) {
   }
 }
 
+// ─── WHO MAY CHANGE, APPROVE OR SEND ONE CAMPAIGN (wave 159 resume, lane 159A3) ──────────────────────────────────────
+//
+// Three separate authorities, each asked of an existing rule (no new resolver):
+//   · WORK (change the copy, send it): the campaign's author (created_by), its agent (agent_id is an agents.id — crossed
+//     through agents.user_id by lib/auth/agent-work-oversight.ts, never compared to a users.id), or a roster seat with REACH
+//     over that agent (assertOverseesAgentWork: led teams, the office scope, the tenant).
+//   · APPROVAL DECISION (approval_status): the C5 tiers and grants — lib/kernel/approval-authority.ts approverFor (asset kind
+//     "publication", the campaign's agent) narrowed by permittedApproversInReach (the roster only inside the offices / teams the
+//     approver's hierarchy covers; role GRANTS count, user_type alone never does). Owner ruling OC-4 / the 159A3 question
+//     "agent-type approver override": approval authority comes from the role tiers and grants, never from the approver's agent
+//     type alone. Before this wave ANY seat of the tenant could set approval_status on ANY campaign (an ungranted bypass).
+//   · THE COMPLIANCE OFFICER (owner ruling OC-4, 2026-12-07: "may inspect, correct, approve and send campaigns … within their
+//     granted tenant/office/deal scope, through recorded role-based writes with version checks, immutable audit"): an approval
+//     decision and a send go through lib/auth/agent-work-oversight.ts withComplianceWrite (act approve_campaign / send_campaign)
+//     — the current grant checked against THIS campaign at the moment of the write, the version the officer saw compared and
+//     then compare-and-set, one audit row claimed before the write. A send needs an APPROVED campaign ("an authorized
+//     campaign"). The copy itself is changed by its agent or their broker: the compliance write vocabulary names no copy
+//     correction for a campaign (owner-held — see the 159A3 report).
+
+type CampaignAuthorityRow = { id: string; status: string | null; brokerage_id: string | null; created_by: string | null; agent_id: string | null; approval_status?: string | null; updated_at?: string | null }
+type CampaignViewer = { userId: string; brokerageId: string; userType: string }
+
+/** The SESSION seat's user_type, read fresh (error read — CLAUDE.md §3), and whether it is the compliance officer seat. */
+async function readCampaignSeat(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  auth: { userId: string; brokerageId: string },
+): Promise<{ ok: true; viewer: CampaignViewer; compliance: boolean } | { ok: false; error: string }> {
+  const { data: seat, error: seatError } = await supabase.from("users").select("user_type").eq("id", auth.userId).maybeSingle()
+  if (seatError) return { ok: false, error: `Could not verify your role: ${seatError.message}` }
+  const userType = String((seat as { user_type?: string | null } | null)?.user_type ?? "")
+  const { toCanonicalRole } = await import("@/lib/security/types")
+  return { ok: true, viewer: { userId: auth.userId, brokerageId: auth.brokerageId, userType }, compliance: toCanonicalRole(userType) === "compliance_officer" }
+}
+
+/** WORK authority over the campaign (see above). `own` = the author or the agent themself. Fail closed on a blind read. */
+async function campaignWorkReach(viewer: CampaignViewer, campaign: CampaignAuthorityRow, verb: "change" | "send" | "schedule" | "delete"): Promise<{ ok: true; own: boolean } | { ok: false; error: string }> {
+  if (campaign.created_by === viewer.userId) return { ok: true, own: true }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertOverseesAgentWork(createServiceClient() as never, viewer, { agentId: campaign.agent_id ?? null }, "campaign")
+  if (!reach.ok) {
+    return { ok: false, error: reach.unreadable ? "We couldn't confirm who this campaign belongs to. Try again in a moment." : `Only the campaign's author, its agent, or a brokerage admin who oversees that agent can ${verb} it.` }
+  }
+  if (reach.basis === "own work") return { ok: true, own: true }
+  const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+  if (!TENANT_ADMIN_USER_TYPES.has(viewer.userType)) return { ok: false, error: `Only the campaign's author, its agent, or a brokerage admin can ${verb} it.` }
+  return { ok: true, own: false }
+}
+
+/** APPROVAL authority over the campaign (C5 tiers and grants, narrowed to reach — see above). Never the seat's type alone. */
+async function campaignApprovalAuthority(viewer: CampaignViewer, campaign: CampaignAuthorityRow): Promise<{ ok: true; tier: string } | { ok: false; error: string }> {
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const { approverFor, permittedApproversInReach } = await import("@/lib/kernel/approval-authority")
+  const scope = campaign.agent_id ? { agentId: campaign.agent_id } : {}
+  const decision = await approverFor({ brokerageId: viewer.brokerageId, assetKind: "publication", scope, client: svc as never })
+  if (!decision.ok) return { ok: false, error: `This campaign's approver could not be decided: ${decision.reason}` }
+  const inReach = await permittedApproversInReach(svc as never, viewer.brokerageId, decision, scope)
+  if (!inReach.includes(viewer.userId)) return { ok: false, error: `You are not an approver of this campaign — ${decision.reason}.` }
+  return { ok: true, tier: decision.tier }
+}
+
+/** The compliance write's target: the campaign's agent's work, or (no agent) the tenant. */
+const complianceTargetOf = (campaign: CampaignAuthorityRow) =>
+  campaign.agent_id ? ({ kind: "agent_work", owner: { agentId: campaign.agent_id } } as const) : ({ kind: "tenant" } as const)
+
 // ─── UPDATE ───────────────────────────────────────────────────────────────────
 
 export async function updateEmailCampaign(
@@ -277,8 +349,25 @@ export async function updateEmailCampaign(
       return { success: false, error: "Invalid campaign ID" }
     }
 
+    // wave 159 (159F6 pass 2): the staff-seat floor — a client or vendor seat is refused before any read, write, send or spend
+    const seat = await requireStaffCaller()
+    if (!seat.ok) return { success: false, error: seat.error }
     const auth = await requireCaller()
     if (!auth.ok) return { success: false, error: auth.error }
+    // WAVE 159 (lane Y10 — DG-08, G159-N22): AN APPROVAL RECORDS THE REVISION IT APPROVED. The scheduled send goes out on a
+    // person's approval only while the campaign is still that revision (lib/marketing/email-campaign-sender.ts
+    // emailCampaignRevision); the revision rides the same receipt as the decision (detail.revision). Unreadable → not recorded.
+    let approvedRevision: string | null = null
+    // Wave 159 round Y review (B6): the row version the revision was computed from — the non-compliance approve below is a
+    // compare-and-set on it, so an approval can only land on the content its revision describes.
+    let revisionReadVersion: string | null = null
+    if (updates.approvalStatus === "approved") {
+      const rv = await campaignRevisionAfter(campaignId, auth.brokerageId, updates)
+      if (!rv.ok) return { success: false, error: rv.error }
+      approvedRevision = rv.revision
+      revisionReadVersion = rv.version
+    }
+  const decisionDetail = updates.approvalStatus !== undefined ? { approval_decision: updates.approvalStatus, ...(approvedRevision ? { revision: approvedRevision } : {}) } : null
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const ledgered = async () => {
 
@@ -286,7 +375,7 @@ export async function updateEmailCampaign(
 
     const { data: existing, error: existingError } = await supabase
       .from("email_campaigns")
-      .select("status, brokerage_id")
+      .select("id, status, brokerage_id, created_by, agent_id, approval_status, updated_at")
       .eq("id", campaignId)
       .maybeSingle()
 
@@ -303,6 +392,49 @@ export async function updateEmailCampaign(
       return { success: false, error: "Campaign is currently sending" }
     }
 
+    // WAVE 159 resume (lane 159A3, OC-4): WHO may make this change — see "WHO MAY CHANGE, APPROVE OR SEND ONE CAMPAIGN" above.
+    // Before this, the tenant check was the only gate: any seat of the tenant edited any agent's campaign and set its
+    // approval_status (an ungranted approval bypass).
+    const campaignRow = existing as CampaignAuthorityRow
+    const seat = await readCampaignSeat(supabase, auth)
+    if (!seat.ok) return { success: false, error: seat.error }
+    const decides = updates.approvalStatus !== undefined
+    const changesWork = (["campaignName", "subjectLine", "content", "previewText", "sendDate", "status"] as const).some((k) => updates[k] !== undefined)
+    if (seat.compliance) {
+      if (changesWork) return { success: false, error: "A compliance officer records the approval decision on a campaign; its copy and schedule are changed by its agent or their broker." }
+      if (!decides) return { success: false, error: "Nothing to change." }
+      const { createServiceClient } = await import("@/lib/supabase/service")
+      const { withComplianceWrite } = await import("@/lib/auth/agent-work-oversight")
+      const svc = createServiceClient()
+      const decided = await withComplianceWrite(svc as never, seat.viewer, {
+        act: "approve_campaign", target: complianceTargetOf(campaignRow), record: { table: "email_campaigns", id: campaignId },
+        expectedVersion: updates.expectedVersion ?? null, currentVersion: campaignRow.updated_at ?? null, reason: updates.reason ?? null,
+        // 159F5 (R2D-02): the decision itself rides the audit row — the sender reads WHO approved from here (resolveCampaignApprover).
+        // Y10 (DG-08): with the revision it approved — a scheduled send checks the campaign is still that revision.
+        detail: decisionDetail ?? { approval_decision: updates.approvalStatus },
+      }, async ({ expectedVersion }) => {
+        // Compare-and-set on the version the officer saw; the row count is the answer (0 rows = it changed since).
+        const { data: rows, error: casError } = await svc.from("email_campaigns")
+          .update({ approval_status: updates.approvalStatus, updated_at: new Date().toISOString() })
+          .eq("id", campaignId).eq("brokerage_id", auth.brokerageId).eq("updated_at", expectedVersion)
+          .select("id, approval_status, updated_at")
+        if (casError) return { error: `The decision was not saved: ${casError.message}` }
+        const list = (rows ?? []) as Array<Record<string, unknown>>
+        return { rows: list.length, result: list[0] ?? null }
+      })
+      if (!decided.ok) return { success: false, error: decided.error }
+      revalidatePath("/dashboard/marketing/studio")
+      return { success: true, campaign: decided.result }
+    }
+    if (changesWork) {
+      const work = await campaignWorkReach(seat.viewer, campaignRow, "change")
+      if (!work.ok) return { success: false, error: work.error }
+    }
+    if (decides) {
+      const approver = await campaignApprovalAuthority(seat.viewer, campaignRow)
+      if (!approver.ok) return { success: false, error: approver.error }
+    }
+
     const payload: Record<string, unknown> = {}
     if (updates.campaignName !== undefined) payload.campaign_name = updates.campaignName
     if (updates.subjectLine !== undefined) payload.subject_line = updates.subjectLine
@@ -311,25 +443,211 @@ export async function updateEmailCampaign(
     if (updates.sendDate !== undefined) payload.send_date = updates.sendDate
     if (updates.status !== undefined) payload.status = updates.status
     if (updates.approvalStatus !== undefined) payload.approval_status = updates.approvalStatus
+    // 159F5 (R2D-P2b): AN EDIT AFTER APPROVAL RESETS APPROVAL. The approver approved THESE words; changed words are not approved.
+    // Before this, an approved campaign's subject or body could be rewritten and then sent (or sent by a compliance officer) as
+    // approved. A request that both edits and decides is an approver deciding on the words they are saving, and stands.
+    const changesCopy = (["campaignName", "subjectLine", "content", "previewText"] as const).some((k) => updates[k] !== undefined)
+    const approvalReset = changesCopy && !decides && campaignRow.approval_status === "approved"
+    if (approvalReset) payload.approval_status = "pending"
 
-    const { data, error } = await supabase
+    // Wave 159 round Y review (B6): an APPROVAL by a non-compliance approver is a compare-and-set. It lands only on the version
+    // the reviewer opened (expectedVersion, when they sent it) AND the version its recorded revision was computed from — the
+    // row count is the answer, so an approval can never attach to copy that changed after it was read. A miss refuses honestly.
+    const approving = updates.approvalStatus === "approved"
+    if (approving) {
+      const opened = updates.expectedVersion ?? null
+      if (opened !== null && (opened !== campaignRow.updated_at || opened !== revisionReadVersion)) {
+        return { success: false, error: "This campaign changed after you opened it. Reload it, review the new copy, and approve again. Nothing was approved." }
+      }
+      if (!revisionReadVersion) return { success: false, error: "The campaign's version could not be confirmed, so the approval was not recorded." }
+    }
+    let q = supabase
       .from("email_campaigns")
       .update(payload)
       .eq("id", campaignId)
       .eq("brokerage_id", auth.brokerageId)
+    if (approving) q = q.eq("updated_at", revisionReadVersion as string)
+    const { data, error } = await q
       .select()
       .maybeSingle()
 
     if (error) throw error
+    // Wave 159 round Y review (B6): an approval that lost the compare-and-set on updated_at says so (the row exists, it moved).
+    if (!data && approving) return { success: false, error: "This campaign changed while you were approving it, so the approval was not recorded. Reload it, review the new copy, and approve again." }
     if (!data) return { success: false, error: "Update was refused — campaign not found in your brokerage" }
 
     revalidatePath("/dashboard/marketing/studio")
     revalidatePath("/newsletters")
-    return { success: true, campaign: data }
+    return approvalReset
+      ? { success: true, campaign: data, approvalReset: true, notice: "Saved. The copy changed after it was approved, so the campaign needs approval again before a compliance officer can send it." }
+      : { success: true, campaign: data }
   }
-  return await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "email.campaign.update", actor: { type: "user", userId: auth.userId }, subject: { type: "email_campaign", id: campaignId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, ledgered).then((r) => r as Awaited<ReturnType<typeof ledgered>>)
+  // 159F5 (R2D-02): the approval decision rides this receipt (detail.approval_decision) — the sender reads the approver from it.
+  return await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "email.campaign.update", actor: { type: "user", userId: auth.userId }, subject: { type: "email_campaign", id: campaignId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", ...(decisionDetail ? { detail: decisionDetail } : {}) }, ledgered).then((r) => r as Awaited<ReturnType<typeof ledgered>>)
   } catch (error) {
     return handleError(error, "updateEmailCampaign")
+  }
+}
+
+/** The campaign's revision AS IT WILL BE after this update (its stored fields with the update's copy laid over them). Read with
+ *  the session's client; a refused read refuses the approval (fail closed). A row that is absent or another tenant's yields NO
+ *  revision — the door's own checks below refuse it in their own words (and a decision recorded without a revision never
+ *  releases a scheduled send: the sender holds it). Not exported. */
+async function campaignRevisionAfter(campaignId: string, brokerageId: string, updates: UpdateEmailCampaignParams): Promise<{ ok: true; revision: string | null; version: string | null } | { ok: false; error: string }> {
+  const supabase = await createClient()
+  const { data, error } = await supabase.from("email_campaigns")
+    .select("brokerage_id, updated_at, subject_line, preview_text, content, template_id, audience_segment_id, audience_filter, agent_id, campaign_format")
+    .eq("id", campaignId).maybeSingle()
+  if (error) return { ok: false, error: `The approval was not recorded — the campaign could not be read (${error.message}).` }
+  if (!data || (data as { brokerage_id?: string | null }).brokerage_id !== brokerageId) return { ok: true, revision: null, version: null }
+  const { brokerage_id: _tenant, updated_at: readVersion, ...row } = data as Record<string, unknown>
+  const after = {
+    ...row,
+    ...(updates.subjectLine !== undefined ? { subject_line: updates.subjectLine } : {}),
+    ...(updates.content !== undefined ? { content: updates.content } : {}),
+    ...(updates.previewText !== undefined ? { preview_text: updates.previewText } : {}),
+  }
+  // Wave 159 round Y review (B2): the revision includes the template's body (read with the service client — the SAME read the
+  // scheduled send makes, so the two sides cannot disagree on what the template says). A refused read refuses the approval.
+  const { emailCampaignRevisionOf } = await import("@/lib/marketing/email-campaign-sender")
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const rv = await emailCampaignRevisionOf(createServiceClient() as never, after as Parameters<typeof emailCampaignRevisionOf>[1])
+  if (!rv.ok) return { ok: false, error: `The approval was not recorded — the campaign's template could not be read (${rv.error}).` }
+  return { ok: true, revision: rv.revision, version: typeof readVersion === "string" ? readVersion : null }
+}
+
+// ─── STANDING AUTOMATION POLICY (wave 159, lane Y10 — DG-08, G159-N22) ──────────
+// A brokerage-level approver (a roster seat — broker, admin, owner, compliance officer — or a role grant pinned to this tenant:
+// lib/kernel/approval-authority.ts standingPolicySignerPermitted) may authorize an EXACT class of low-risk scheduled email sends:
+// channel, purpose, audience, templates (never free-written copy), senders, a recipient ceiling, a start and an expiry. The
+// policy is stored under publication_approval.standing_automation (the ONE settings writer, versioned as tenant policy), signed
+// with a SHA-256 digest and receipted on the action ledger under the signer's session. Revoking it is a separate receipted act.
+// Consent and suppression stay per recipient at send time (dispatchEmail); no policy can waive them.
+
+export async function recordStandingEmailAutomationPolicy(input: {
+  purposes: string[]
+  segmentIds?: string[]
+  subscriberList?: boolean
+  templateIds: string[]
+  senders: string[]
+  maxRecipients: number
+  effectiveFrom: string
+  expiresAt: string
+}): Promise<{ success: true; policyId: string; digest: string } | { success: false; error: string }> {
+  try {
+    const seat = await requireStaffCaller()
+    if (!seat.ok) return { success: false, error: seat.error }
+    const auth = await requireCaller()
+    if (!auth.ok) return { success: false, error: auth.error }
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const svc = createServiceClient()
+    const authority = await import("@/lib/kernel/approval-authority")
+    // Gate first (CLAUDE.md §4): the SESSION's person must hold a brokerage approver seat in the SESSION's tenant.
+    const signer = await authority.standingPolicySignerPermitted(svc, auth.brokerageId, auth.userId)
+    if (!signer.ok) return { success: false, error: `Not recorded — ${signer.reason}.` }
+    const now = new Date()
+    const v = authority.validateStandingAutomationClass({
+      channel: "email", purposes: input?.purposes, audience: { segment_ids: input?.segmentIds ?? [], subscriber_list: input?.subscriberList === true },
+      template_ids: input?.templateIds, senders: input?.senders, max_recipients: input?.maxRecipients,
+      effective_from: input?.effectiveFrom, expires_at: input?.expiresAt,
+    }, now)
+    if (!v.ok) return { success: false, error: `Not recorded — ${v.errors.join("; ")}.` }
+    const { data: u, error: uErr } = await svc.from("users").select("user_type").eq("id", auth.userId).maybeSingle()
+    if (uErr) return { success: false, error: `Not recorded — your seat could not be read (${uErr.message}).` }
+    const body = {
+      id: crypto.randomUUID(), ...v.value, consent_rule: authority.STANDING_AUTOMATION_CONSENT_RULE,
+      signed_by: auth.userId, signer_user_type: String((u as { user_type?: string | null } | null)?.user_type ?? ""), signed_at: now.toISOString(),
+    }
+    const digest = await authority.standingAutomationDigest(body)
+    const policy = { ...body, digest }
+    const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+    const recorded = async (): Promise<{ success: true; policyId: string; digest: string } | { success: false; error: string }> => {
+      const { mergeBrokerageSettings } = await import("@/lib/settings/brokerage-settings-merge")
+      const key = authority.PUBLICATION_APPROVAL_POLICY_KEY
+      const w = await mergeBrokerageSettings(svc, auth.brokerageId, (cur) => {
+        const pa = cur[key] && typeof cur[key] === "object" && !Array.isArray(cur[key]) ? (cur[key] as Record<string, unknown>) : {}
+        const list = Array.isArray(pa[authority.STANDING_AUTOMATION_KEY]) ? (pa[authority.STANDING_AUTOMATION_KEY] as unknown[]) : []
+        return { [key]: { ...pa, [authority.STANDING_AUTOMATION_KEY]: [...list, policy] } }
+      }, { policy: { type: "user", userId: auth.userId, reason: "standing automation policy recorded (DG-08)" } })
+      if (!w.ok) return { success: false, error: `Not recorded — ${w.error}` }
+      return { success: true, policyId: policy.id, digest }
+    }
+    const out = await ledgerSessionAction({
+      brokerageId: auth.brokerageId, action: "marketing.standing_automation.record", actor: { type: "user", userId: auth.userId },
+      subject: { type: "brokerage", id: auth.brokerageId }, riskClass: "COMMUNICATION", reasonCode: "HUMAN_REQUESTED",
+      detail: { policy_id: policy.id, digest, class: v.value },
+    }, recorded)
+    if ("success" in out && out.success) revalidatePath("/dashboard/marketing/studio")
+    return out as { success: true; policyId: string; digest: string } | { success: false; error: string }
+  } catch (error) {
+    return handleError(error, "recordStandingEmailAutomationPolicy") as { success: false; error: string }
+  }
+}
+
+/** WAVE 159 (lane Y11, gate N27): the READER of what the two doors below write — the studio's "Standing automation" panel
+ *  (app/dashboard/marketing/studio/marketing-studio-client.tsx StandingAutomationPanel) lists the tenant's policies with their
+ *  signer, window and revocation, and the tenant's own templates a policy may name. A refused read is reported, never "none". */
+export async function listStandingEmailAutomationPolicies(): Promise<
+  | { success: true; policies: Array<{ id: string; purposes: string[]; templateIds: string[]; maxRecipients: number; effectiveFrom: string; expiresAt: string; signedAt: string; revokedAt: string | null }>; templates: Array<{ id: string; name: string }> }
+  | { success: false; error: string }
+> {
+  try {
+    const auth = await requireCaller()
+    if (!auth.ok) return { success: false, error: auth.error }
+    const supabase = await createClient()
+    const { data: st, error: stErr } = await supabase.from("brokerage_settings").select("settings").eq("brokerage_id", auth.brokerageId).maybeSingle()
+    if (stErr) return { success: false, error: `The standing policies could not be read (${stErr.message}).` }
+    const { parseStandingAutomationPolicies } = await import("@/lib/kernel/approval-authority")
+    const { data: tpl, error: tplErr } = await supabase.from("email_templates").select("id, name").eq("brokerage_id", auth.brokerageId).limit(200)
+    if (tplErr) return { success: false, error: `Your email templates could not be read (${tplErr.message}).` }
+    const policies = parseStandingAutomationPolicies((st as { settings?: unknown } | null)?.settings).map((p) => ({
+      id: p.id, purposes: p.purposes, templateIds: p.template_ids, maxRecipients: p.max_recipients, effectiveFrom: p.effective_from, expiresAt: p.expires_at, signedAt: p.signed_at, revokedAt: p.revoked_at ?? null,
+    }))
+    return { success: true, policies, templates: ((tpl ?? []) as Array<{ id: string; name: string | null }>).map((t) => ({ id: t.id, name: t.name ?? t.id })) }
+  } catch (error) {
+    return handleError(error, "listStandingEmailAutomationPolicies") as { success: false; error: string }
+  }
+}
+
+export async function revokeStandingEmailAutomationPolicy(policyId: string, reason: string): Promise<{ success: true } | { success: false; error: string }> {
+  try {
+    if (!isValidUUID(policyId)) return { success: false, error: "Invalid policy" }
+    const why = String(reason ?? "").trim()
+    if (!why) return { success: false, error: "Say why the policy is revoked." }
+    const seat = await requireStaffCaller()
+    if (!seat.ok) return { success: false, error: seat.error }
+    const auth = await requireCaller()
+    if (!auth.ok) return { success: false, error: auth.error }
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const svc = createServiceClient()
+    const authority = await import("@/lib/kernel/approval-authority")
+    const signer = await authority.standingPolicySignerPermitted(svc, auth.brokerageId, auth.userId)
+    if (!signer.ok) return { success: false, error: `Not revoked — ${signer.reason}.` }
+    const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+    const revoked = async (): Promise<{ success: true } | { success: false; error: string }> => {
+      const { mergeBrokerageSettings } = await import("@/lib/settings/brokerage-settings-merge")
+      const key = authority.PUBLICATION_APPROVAL_POLICY_KEY
+      let found = false
+      const w = await mergeBrokerageSettings(svc, auth.brokerageId, (cur) => {
+        const pa = cur[key] && typeof cur[key] === "object" && !Array.isArray(cur[key]) ? (cur[key] as Record<string, unknown>) : {}
+        const list = Array.isArray(pa[authority.STANDING_AUTOMATION_KEY]) ? (pa[authority.STANDING_AUTOMATION_KEY] as Array<Record<string, unknown>>) : []
+        found = list.some((p) => p?.id === policyId)
+        const next = list.map((p) => (p?.id === policyId && !p.revoked_at ? { ...p, revoked_at: new Date().toISOString(), revoked_by: auth.userId, revoke_reason: why.slice(0, 500) } : p))
+        return { [key]: { ...pa, [authority.STANDING_AUTOMATION_KEY]: next } }
+      }, { policy: { type: "user", userId: auth.userId, reason: `standing automation policy revoked: ${why.slice(0, 200)}` } })
+      if (!w.ok) return { success: false, error: `Not revoked — ${w.error}` }
+      if (!found) return { success: false, error: "No such standing policy in your brokerage." }
+      return { success: true }
+    }
+    const out = await ledgerSessionAction({
+      brokerageId: auth.brokerageId, action: "marketing.standing_automation.revoke", actor: { type: "user", userId: auth.userId },
+      subject: { type: "brokerage", id: auth.brokerageId }, riskClass: "COMMUNICATION", reasonCode: "HUMAN_REQUESTED",
+      detail: { policy_id: policyId, reason: why.slice(0, 500) },
+    }, revoked)
+    if ("success" in out && out.success) revalidatePath("/dashboard/marketing/studio")
+    return out as { success: true } | { success: false; error: string }
+  } catch (error) {
+    return handleError(error, "revokeStandingEmailAutomationPolicy") as { success: false; error: string }
   }
 }
 
@@ -350,7 +668,7 @@ export async function deleteEmailCampaign(campaignId: string) {
 
     const { data: existing, error: existingError } = await supabase
       .from("email_campaigns")
-      .select("status, brokerage_id")
+      .select("id, status, brokerage_id, created_by, agent_id, approval_status, updated_at")
       .eq("id", campaignId)
       .maybeSingle()
 
@@ -362,14 +680,28 @@ export async function deleteEmailCampaign(campaignId: string) {
     if (existing.status === "sent") {
       return { success: false, error: "Cannot delete a sent campaign" }
     }
+    if (existing.status === "sending") return { success: false, error: "This campaign is sending right now and cannot be deleted." }
 
-    const { error } = await supabase
+    // 159F5 (R2D-02): WHO may delete — the same WORK authority as a change (campaignWorkReach: the author, the campaign's agent, or
+    // a tenant admin who oversees that agent). Before this the tenant check was the only gate, so any seat deleted any agent's
+    // campaign. A compliance officer approves and sends; deleting an agent's work is not in that seat's write vocabulary.
+    const seat = await readCampaignSeat(supabase, auth)
+    if (!seat.ok) return { success: false, error: seat.error }
+    if (seat.compliance) return { success: false, error: "A compliance officer approves and sends campaigns but does not delete them — the campaign's agent or their broker can. Nothing was deleted." }
+    const work = await campaignWorkReach(seat.viewer, existing as CampaignAuthorityRow, "delete")
+    if (!work.ok) return { success: false, error: work.error }
+
+    // COUNTED (CLAUDE.md §3): a delete that matches nothing resolves exactly like one that worked.
+    const { data: removed, error } = await supabase
       .from("email_campaigns")
       .delete()
       .eq("id", campaignId)
       .eq("brokerage_id", auth.brokerageId)
+      .neq("status", "sending").neq("status", "sent")
+      .select("id")
 
     if (error) throw error
+    if (((removed ?? []) as unknown[]).length !== 1) return { success: false, error: "The campaign was not deleted — it changed or was already gone. Reload and try again." }
 
     revalidatePath("/dashboard/marketing/studio")
     revalidatePath("/newsletters")
@@ -385,6 +717,9 @@ export async function deleteEmailCampaign(campaignId: string) {
 
 export async function aiComposeEmail(params: AiComposeEmailParams) {
   try {
+    // wave 159 (159F6 pass 2): the staff-seat floor — a client or vendor seat is refused before any read, write, send or spend
+    const seat = await requireStaffCaller()
+    if (!seat.ok) return { success: false, error: seat.error }
     const auth = await requireCaller()
     if (!auth.ok) return { success: false, error: auth.error }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
@@ -452,13 +787,39 @@ Return ONLY valid JSON with NO markdown:
 
 // ─── SEND ─────────────────────────────────────────────────────────────────────
 
-/** @ownerRuled documented-hold — manual counterpart to the live send-email-campaigns cron lane, waiting on an email-campaign management surface not yet built (see the note above scheduleEmailCampaign below); do not repoint at newsletters to satisfy the orphan count */
-export async function sendEmailCampaign(campaignId: string, _actorUserId?: string, _brokerageId?: string) {
+/**
+ * THE MANUAL EMAIL-CAMPAIGN SEND (wave 157, lane 157O.3 — owner D26: WIRED). Called by the Studio's email-campaign list
+ * (EmailCampaignSendButton, app/dashboard/marketing/studio/marketing-studio-client.tsx) — the manual counterpart of the send-email-campaigns cron,
+ * through the SAME sender (lib/marketing/email-campaign-sender.ts sendCampaignNow: the final copy check, the 'sending' claim, the
+ * consent-gated dispatchEmail per recipient, the per-recipient rows, the version record, EMAIL_CAMPAIGN_SENT).
+ *   · WHO (D16 — send is its own authorization): the campaign's own composer (created_by) or agent (agent_id), or a tenant admin
+ *     (TENANT_ADMIN_USER_TYPES). Another agent in the same brokerage is refused. Tenant from the SESSION; the campaign must be its.
+ *   · AT MOST ONCE: the campaign's own status transition is the lock, not a replay key. This door refuses a 'sent' / 'sending'
+ *     campaign before anything runs, and the sender CLAIMS the campaign (draft/scheduled → 'sending', pinned with
+ *     .neq('sending').neq('sent'), the claimed row read back) before the first message — a second click, or two clicks racing,
+ *     finds the claim taken and dispatches nothing (test:wave157-o3 drives both).
+ *   · RECEIPT: an agent_action_ledger row per request (`email.campaign.send`) with NO idempotency key: it is a person's request,
+ *     and a key would replay the first attempt's refusal (no sender configured, an empty audience) to a second, legitimate
+ *     one after the cause is fixed (test:ledger-receipts-marketing1; the same ruling as vendor.invoice.submit, c4ad52bd5).
+ *   · RECOVERY: a refusal BEFORE the claim (no sender configured, an empty audience, the copy check) leaves the campaign in its
+ *     prior status and the receipt `failed`, so the person fixes the cause and presses Send again; a campaign left 'sending' is
+ *     reported as in flight and is never re-sent from here.
+ */
+export async function sendEmailCampaign(
+  campaignId: string,
+  _actorUserId?: string,
+  _brokerageId?: string,
+  /** The campaign's `updated_at` as the person saw it — a compliance officer's send is checked against it (OC-4). */
+  opts?: { expectedVersion?: string | null; reason?: string | null },
+) {
   try {
     if (!isValidUUID(campaignId)) {
       return { success: false, error: "Invalid campaign ID" }
     }
 
+    // wave 159 (159F6 pass 2): the staff-seat floor — a client or vendor seat is refused before any read, write, send or spend
+    const seat = await requireStaffCaller()
+    if (!seat.ok) return { success: false, error: seat.error }
     const auth = await requireCaller()
     if (!auth.ok) return { success: false, error: auth.error }
 
@@ -474,7 +835,7 @@ export async function sendEmailCampaign(campaignId: string, _actorUserId?: strin
 
     const { data: campaign, error: campaignError } = await supabase
       .from("email_campaigns")
-      .select("id, status, brokerage_id")
+      .select("id, status, brokerage_id, created_by, agent_id, approval_status, updated_at")
       .eq("id", campaignId)
       .maybeSingle()
 
@@ -483,6 +844,56 @@ export async function sendEmailCampaign(campaignId: string, _actorUserId?: strin
     if (campaign.brokerage_id !== brokerageId) {
       return { success: false, error: "Forbidden" }
     }
+    if (campaign.status === "sent") return { success: false, error: "This campaign has already been sent." }
+    if (campaign.status === "sending") return { success: false, error: "This campaign is already sending — its outcome is being recorded; it will not be sent again." }
+
+    // SEND AUTHORITY (D16): the campaign's own people, or the tenant's admin roster. Fail closed on an unreadable seat.
+    // WAVE 159 (lane 159A3, §7.2 sendEmailCampaign): `campaign.agent_id === actorUserId` compared an agents.id with a users.id —
+    // disjoint id spaces (CLAUDE.md §3) — so the campaign's own agent was never recognised; and the roster TITLE alone let a team
+    // lead or an office broker send another team's or office's campaign to its whole audience. Now the campaign's agent is
+    // crossed through agents.user_id, and anyone else needs the roster seat AND reach over that agent
+    // (lib/auth/agent-work-oversight.ts assertOverseesAgentWork — a campaign with no agent is a tenant-wide seat's to send).
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { sendCampaignNow } = await import("@/lib/marketing/email-campaign-sender")
+    let ownCampaign = campaign.created_by === actorUserId
+    if (!ownCampaign) {
+      // WAVE 159 resume (lane 159A3, OC-4): WORK authority (campaignWorkReach above) — or the compliance officer's RECORDED send.
+      const seat = await readCampaignSeat(supabase, { userId: actorUserId, brokerageId })
+      if (!seat.ok) return { success: false, error: seat.error }
+      if (seat.compliance) {
+        // The compliance officer sends an AUTHORIZED (approved) campaign, inside their CURRENT grant, at the version they saw:
+        // withComplianceWrite checks the grant against this campaign now, claims one audit row (compliance.campaign.send,
+        // keyed on the version — at most once), compare-and-sets the version, and only then hands the campaign to the ONE
+        // sender (whose own 'sending' claim still makes it at most once). Nothing is sent on any refusal.
+        const row = campaign as CampaignAuthorityRow
+        if (row.approval_status !== "approved") return { success: false, error: "This campaign has not been approved yet — approve it before sending it." }
+        const svc = createServiceClient()
+        const { withComplianceWrite } = await import("@/lib/auth/agent-work-oversight")
+        type Sent = { recipientCount?: number; sent?: number; failed?: number }
+        const sentOut = await withComplianceWrite<Sent>(svc as never, seat.viewer, {
+          act: "send_campaign", target: complianceTargetOf(row), record: { table: "email_campaigns", id: campaignId },
+          expectedVersion: opts?.expectedVersion ?? null, currentVersion: row.updated_at ?? null, reason: opts?.reason ?? null,
+        }, async ({ expectedVersion }) => {
+          const { data: rows, error: casError } = await svc.from("email_campaigns")
+            .update({ updated_at: new Date().toISOString() })
+            .eq("id", campaignId).eq("brokerage_id", brokerageId).eq("updated_at", expectedVersion)
+            .neq("status", "sending").neq("status", "sent")
+            .select("id")
+          if (casError) return { error: `The campaign was not sent: ${casError.message}` }
+          const claimed = ((rows ?? []) as unknown[]).length
+          if (claimed !== 1) return { rows: claimed, result: {} }
+          const result = await sendCampaignNow(svc, campaignId, { sentBy: actorUserId })
+          if (!result.ok) return { error: result.error ?? "Send failed" }
+          return { rows: 1, result: { recipientCount: result.recipients, sent: result.sent, failed: result.failed } }
+        })
+        revalidatePath("/dashboard/marketing/studio")
+        revalidatePath("/newsletters")
+        return sentOut.ok ? { success: true, ...sentOut.result } : { success: false, error: sentOut.error }
+      }
+      const work = await campaignWorkReach(seat.viewer, campaign as CampaignAuthorityRow, "send")
+      if (!work.ok) return { success: false, error: work.error }
+      ownCampaign = work.own
+    }
 
     // ONE sender (lib/marketing/email-campaign-sender) serves this manual
     // action AND the send-email-campaigns cron — auth here, egress there
@@ -490,16 +901,21 @@ export async function sendEmailCampaign(campaignId: string, _actorUserId?: strin
     // content from the campaign body OR the linked template (listing
     // campaigns keep their content in email_templates) and drains queued
     // email_sends rows when they exist.
-    const { createServiceClient } = await import("@/lib/supabase/service")
-    const { sendCampaignNow } = await import("@/lib/marketing/email-campaign-sender")
-    const result = await sendCampaignNow(createServiceClient(), campaignId)
-    if (!result.ok) return { success: false, error: result.error ?? "Send failed" }
-
-    void actorUserId // auth-derived; the sender attributes from the campaign's agent
+    const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+    type SendOutcome = { success: boolean; error?: string; recipientCount?: number; sent?: number; failed?: number }
+    const out = (await ledgerSessionAction({
+      brokerageId, action: "email.campaign.send", actor: { type: "user", userId: actorUserId },
+      subject: { type: "email_campaign", id: campaignId },
+      riskClass: "COMMUNICATION", reasonCode: "HUMAN_REQUESTED", channel: "email", detail: { own_campaign: ownCampaign },
+    }, async (): Promise<SendOutcome> => {
+      const result = await sendCampaignNow(createServiceClient(), campaignId, { sentBy: actorUserId })
+      if (!result.ok) return { success: false, error: result.error ?? "Send failed" }
+      return { success: true, recipientCount: result.recipients, sent: result.sent, failed: result.failed }
+    })) as SendOutcome
 
     revalidatePath("/dashboard/marketing/studio")
     revalidatePath("/newsletters")
-    return { success: true, recipientCount: result.recipients, sent: result.sent, failed: result.failed }
+    return out
   } catch (error) {
     return handleError(error, "sendEmailCampaign")
   }
@@ -552,7 +968,7 @@ export async function scheduleEmailCampaign(
 
     const { data: existing, error: existingError } = await supabase
       .from("email_campaigns")
-      .select("status, content, subject_line, brokerage_id")
+      .select("id, status, content, subject_line, brokerage_id, created_by, agent_id, approval_status, updated_at")
       .eq("id", campaignId)
       .maybeSingle()
 
@@ -562,8 +978,20 @@ export async function scheduleEmailCampaign(
       return { success: false, error: "Forbidden" }
     }
     if (existing.status === "sent") return { success: false, error: "Cannot schedule a sent campaign" }
+    if (existing.status === "sending") return { success: false, error: "This campaign is sending right now — it cannot be rescheduled." }
     if (!existing.content) return { success: false, error: "Add content before scheduling" }
     if (!existing.subject_line) return { success: false, error: "Add a subject line before scheduling" }
+
+    // 159F5 (R2D-02): a schedule is a DEFERRED SEND — the send-email-campaigns cron mails the agent's audience at send_date — so
+    // it takes the send's own WORK authority (campaignWorkReach: the author, the campaign's agent, or a tenant admin who oversees
+    // that agent). Before this the tenant check was the only gate: any seat scheduled any agent's campaign to its audience. A
+    // compliance officer sends an approved campaign NOW through the recorded compliance send; the schedule is the agent's or
+    // their broker's (the same split updateEmailCampaign already holds for send_date).
+    const seat = await readCampaignSeat(supabase, auth)
+    if (!seat.ok) return { success: false, error: seat.error }
+    if (seat.compliance) return { success: false, error: "A compliance officer sends an approved campaign now; the schedule is set by its agent or their broker. Nothing was scheduled." }
+    const work = await campaignWorkReach(seat.viewer, existing as CampaignAuthorityRow, "schedule")
+    if (!work.ok) return { success: false, error: work.error }
 
     const { data, error } = await supabase
       .from("email_campaigns")
@@ -573,14 +1001,19 @@ export async function scheduleEmailCampaign(
       })
       .eq("id", campaignId)
       .eq("brokerage_id", auth.brokerageId)
+      .neq("status", "sending").neq("status", "sent")
       .select()
       .maybeSingle()
 
     if (error) throw error
+    if (!data) return { success: false, error: "The campaign was not scheduled — it changed since you opened it. Reload and try again." }
 
     revalidatePath("/dashboard/marketing/studio")
     revalidatePath("/newsletters")
-    return { success: true, campaign: data }
+    // Y10 (DG-08): scheduling is not approving. Say so now, not at send time.
+    return existing.approval_status === "approved"
+      ? { success: true, campaign: data }
+      : { success: true, campaign: data, notice: "Scheduled. It is not approved yet — unless an approver approves this version (or a standing automation policy covers it) before the send time, it will be held, not sent, and the approvers will be told." }
   }
   return await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "email.campaign.schedule", actor: { type: "user", userId: auth.userId }, subject: { type: "email_campaign", id: campaignId }, riskClass: "COMMUNICATION", reasonCode: "HUMAN_REQUESTED", detail: { scheduled_for: scheduledDate } }, ledgered).then((r) => r as Awaited<ReturnType<typeof ledgered>>)
   } catch (error) {

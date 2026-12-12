@@ -150,7 +150,9 @@ function sectionA() {
   }
   const cap = src("lib/contact-pipeline/contact-capture.ts")
   check("captureContact takes the injected-client contract (opts.client + opts.effects) and threads it into assignment and the enrichment queue",
-    /export async function captureContact\(\s*params: CaptureContactParams,\s*opts: CaptureContactOptions = \{\}/.test(cap) && /client: supabase,?\s*\}\)/.test(cap) && /queueContactEnrichmentAndScore\([^)]*\{ client: p\.client(, notify)? \}/.test(cap))
+    /export async function captureContact\(\s*params: CaptureContactParams,\s*opts: CaptureContactOptions = \{\}/.test(cap) && /client: supabase,?\s*\}\)/.test(cap) && /queueContactEnrichmentAndScore\([^)]*\{ client: p\.client(, notify)?(, enqueue: p\.enqueue)? \}/.test(cap))
+  // WAVE 159 (lane 159T, R-06 round 2): `enqueue: p.enqueue` was added — the create path passes false (the reactor's
+  // CONTACT_CAPTURED branch is the ONE enqueue); the client is still threaded into the score step exactly as before.
   check("captureConsentedContact hands ITS client to captureContact (the capture rides the client the tenant was gated with)", /\}, \{ client: svc, effects: opts\.effects \}\)/.test(cap))
   check("resolveAgentForContact accepts the injected client", /client\?: \{ from: \(table: string\) => any \}/.test(src("lib/lead-assignment/contact-assignment.ts")) && /input\.client \?\? createServiceClient\(\)/.test(src("lib/lead-assignment/contact-assignment.ts")))
 }
@@ -215,9 +217,15 @@ async function sectionC() {
   const cap = await import("../lib/contact-pipeline/contact-capture")
   const w = C.consentComponentWording({ door: "home_value", brandName: "Alpha Realty" })
   check("same (door, brand) → byte-identical wording (the page and the door cannot drift)", JSON.stringify(w) === JSON.stringify(C.consentComponentWording({ door: "home_value", brandName: "  Alpha   Realty " })))
-  check("the service box names exactly its channels (email, phone call, text) and the thing asked for", /by email, phone call or text message/.test(w.serviceDelivery) && /home value estimate/.test(w.serviceDelivery))
+  // Wave 159 (159E1, owner ruling G159-14): c15:2026-12-07 retired the one required box naming email, phone call and text. Its
+  // receipts still read in its words, so the box is checked on that version; the current service line is a NOTICE (no box).
+  const wOld = C.consentComponentWording({ door: "home_value", brandName: "Alpha Realty", version: "c15:2026-11-01" })
+  check("the service box names exactly its channels (email, phone call, text) and the thing asked for (c15:2026-11-01, the version its receipts were stored under)", wOld.version === "c15:2026-11-01" && /by email, phone call or text message/.test(wOld.serviceDelivery) && /home value estimate/.test(wOld.serviceDelivery))
+  check("the current service line is a NOTICE, not a box: the reply about the request uses the details given, and a phone number signs nobody up for automated calls or texts",
+    w.serviceIsNotice === true && /reply about your request using the email address or phone number you gave/.test(w.serviceDelivery) && /does not sign you up for automated or prerecorded calls or texts/.test(w.serviceDelivery))
   check("the SMS marketing box carries the carrier disclosure and STOP; the footer names the unsubscribe link and STOP; consent is not a condition",
-    /Reply STOP to opt out/.test(w.marketing.sms) && /Msg & data rates may apply/.test(w.marketing.sms) && /unsubscribe link/.test(w.footer) && /reply STOP/.test(w.footer) && /not a condition/.test(w.footer))
+    // Wave 159 round Y (Y9): c15:2026-12-09 spells the carrier disclosure in the owner's words ("message and data rates may apply").
+    /Reply STOP to opt out/.test(w.marketing.sms) && /(Msg & data|message and data) rates may apply/i.test(w.marketing.sms) && /unsubscribe link/.test(w.footer) && /reply STOP/.test(w.footer) && /not a condition/.test(w.footer))
   const good = C.consentSubmissionFor({ serviceDelivery: true, marketing: { email: true, sms: false, voice: true, direct_mail: true } }, { door: "home_value", brandName: "Alpha Realty" })
   check("a box the form did not OFFER cannot be ticked (direct_mail not offered → false)", good.marketing.direct_mail === false && good.marketing.voice === true)
   check("CONSENT NEVER FABRICATED: a malformed submission parses to NULL (string booleans, unknown door, old version, absent)",
@@ -228,8 +236,22 @@ async function sectionC() {
   check("no phone given → no phone grant at all (a phone consent with no number is a consent to nothing)", !grants.some((g) => g.family === "phone"))
   const both = C.consentGrantsFor(good, w, { email: true, phone: true })
   const slots = both.map((g) => `${g.family}:${g.slot}:${g.given ? 1 : 0}`).sort()
-  check("one grant per box: service (email + phone), marketing email ✓, marketing sms ✗ (unticked → given:false, writes nothing), marketing voice ✓",
-    JSON.stringify(slots) === JSON.stringify(["email:marketing:1", "email:service_delivery:1", "phone:marketing_sms:0", "phone:marketing_voice:1", "phone:service_delivery:1"]), slots.join(","))
+  // Wave 159 round Y (Y9): derived from the component. Before c15:2026-12-09 text and call were separate boxes, so a ticked call box
+  // alone granted calls. From c15:2026-12-09 Box B is ONE box for calls AND texts (owner ruling Q4): a body ticking calls without
+  // texts is a state no page produces, so it grants NEITHER; Box A (service_updates) is its own optional row, unticked here.
+  const twoBox = w.boxA != null
+  check(twoBox
+    ? "one grant per box: service (email + phone), marketing email ✓, Box A ✗ (unticked), Box B half-ticked (calls without texts — no page produces it) → neither marketing sms nor marketing voice"
+    : "one grant per box: service (email + phone), marketing email ✓, marketing sms ✗ (unticked → given:false, writes nothing), marketing voice ✓",
+    JSON.stringify(slots) === JSON.stringify(twoBox
+      ? ["email:marketing:1", "email:service_delivery:1", "email:service_updates:0", "phone:marketing_sms:0", "phone:marketing_voice:0", "phone:service_delivery:1", "phone:service_updates:0"]
+      : ["email:marketing:1", "email:service_delivery:1", "phone:marketing_sms:0", "phone:marketing_voice:1", "phone:service_delivery:1"]), slots.join(","))
+  if (twoBox) {
+    const whole = C.consentSubmissionFor({ serviceDelivery: true, serviceUpdates: true, marketing: { email: false, sms: true, voice: true, direct_mail: false } }, { door: "home_value", brandName: "Alpha Realty" })
+    const wholeSlots = C.consentGrantsFor(whole, w, { email: true, phone: true }).filter((g) => g.given).map((g) => `${g.family}:${g.slot}`).sort()
+    check("POSITIVE CONTROL: the whole Box B grants both marketing calls and texts, and a ticked Box A grants its service rows",
+      JSON.stringify(wholeSlots) === JSON.stringify(["email:service_delivery", "email:service_updates", "phone:marketing_sms", "phone:marketing_voice", "phone:service_delivery", "phone:service_updates"]), wholeSlots.join(","))
+  }
   const fromServer = cap.consentGrantsFromComponent({ ...good, rendered_brand: "Evil Corp" }, { door: "home_value", brandName: "Alpha Realty", provided: { email: true, phone: true } })
   check("a browser that rendered another brand is EVIDENCE only — the stored words use the server's brand",
     fromServer.evidence.rendered_brand_mismatch === "Evil Corp" && fromServer.grants.every((g) => !String(g.text).includes("Evil Corp")) && fromServer.grants.some((g) => String(g.text).includes("Alpha Realty")))
@@ -284,7 +306,14 @@ async function sectionD() {
   check("CREATE on the injected client (no service client minted) — assigned back to the creator, creator recorded, situation stored",
     r1.action === "created" && jane?.agent_id === AGENT_A && jane?.source_agent_id === "u-a1" && jane?.timeline === "3-6_months" && jane?.status === "new", JSON.stringify(jane ?? null).slice(0, 300))
   check("the welcome and the portal invite ran ONCE for the new contact", welcomes.length === 1 && invites.length === 1)
-  check("enrichment was queued on the injected client", rows(svc, "lead_enrichment_queue").some((q) => q.contact_id === r1.contactId))
+  // WAVE 159 (lane 159T, R-06 round 2) — RE-POINTED. This assertion pinned the DUPLICATE: the create path queued enrichment
+  // directly AND handed CONTACT_CAPTURED to the reactor, which queues it again (two entry points for one contact). The direct
+  // call is removed (the tombstone in contact-capture.ts names the survivor, lib/kernel/event-reactor.ts:407). The rule held
+  // here is the one entry: the CONTACT_CAPTURED event reaches the door's notify (the reactor's branch — in production the real
+  // processKernelEvent — queues it), and the create path writes NO queue row of its own. One captured contact -> one row ->
+  // one purchase is DRIVEN end to end through the real reactor and drain in scripts/wave159-t-guard.ts (T21).
+  check("enrichment reaches its ONE entry: CONTACT_CAPTURED is handed to the door's notify (the reactor queues it) and the create path queues no second row",
+    notified.includes("contact_captured") && !rows(svc, "lead_enrichment_queue").some((q) => q.contact_id === r1.contactId), JSON.stringify({ notified, rows: rows(svc, "lead_enrichment_queue").length }))
   // WAVE 148Z — lane J2's canary: the score step's fan-out called processKernelEvent directly (it mints its own service
   // client), so an injected-client capture still made one on create and one on merge. It now rides the door's `notify`.
   check("INJECTED CLIENT END TO END: the capture (dedupe → insert → score → fan-out) minted NO service client, and the score's CONTACT_SCORED fan-out went to the door's own notify",
@@ -321,7 +350,10 @@ async function sectionD() {
 
   // ── C8 + C15 on the injected client ──
   const csvc = seed(); G.__148B.svc = csvc
-  const sub = C.consentSubmissionFor({ serviceDelivery: true, marketing: { email: true, sms: true, voice: false, direct_mail: false } }, { door: "qr_landing", brandName: "Alpha Realty" })
+  // wave 159 (lane Y9, c15:2026-12-09): Box B is ONE box for marketing texts AND calls, so a ticked phone box is both channels
+  // (a half box grants neither — asserted elsewhere in this guard). Whether the two-box structure applies is DERIVED from the wording.
+  const twoBox = C.consentComponentWording({ door: "qr_landing", brandName: "Alpha Realty" }).boxA !== null
+  const sub = C.consentSubmissionFor({ serviceDelivery: true, marketing: { email: true, sms: true, voice: twoBox, direct_mail: false } }, { door: "qr_landing", brandName: "Alpha Realty" })
   const g = cap.consentGrantsFromComponent(sub, { door: "qr_landing", brandName: "Alpha Realty", provided: { email: true, phone: true } })
   const params = {
     brokerageId: A, ownerAgentId: AGENT_A, creatorUserId: "u-a1", source: "qr_scan", first_name: "Pat", last_name: "Lee", email: "pat@example.test", phone: "+15125550142",
@@ -330,8 +362,11 @@ async function sectionD() {
   const c1 = await cap.captureConsentedContact(params as never, { client: csvc, effects })
   const ev = rows(csvc, "contact_consent_events").filter((e) => e.contact_id === c1.contactId)
   const types = ev.map((e) => `${e.consent_type}:${(e.channels ?? []).join("+")}:${e.evidence?.consent_box}`).sort()
-  check("one consent row PER TICKED BOX (service email + service phone + marketing email + marketing sms), none for the unticked voice box",
-    c1.ok && ev.length === 4 && JSON.stringify(types) === JSON.stringify(["email:email:marketing", "email:email:service_delivery", "tcpa:sms+voice:service_delivery", "tcpa:sms:marketing_sms"]), JSON.stringify({ ok: c1.ok, r: c1.reason, types }))
+  // Wave 159 (159E1, G159-14): the phone service record covers what the service line names — texts and calls under the
+  // c15:2026-11-01 box, a call back only under the c15:2026-12-07 notice (a phone number is never permission to text). Derived.
+  const svcPhone = C.consentComponentWording({ door: "qr_landing", brandName: "Alpha Realty" }).serviceIsNotice ? "voice" : "sms+voice"
+  check("one consent row PER TICKED BOX (service email + service phone + marketing email + marketing sms; under c15:2026-12-09 Box B also writes its voice row), none for an unticked box",
+    c1.ok && ev.length === (twoBox ? 5 : 4) && JSON.stringify(types) === JSON.stringify(["email:email:marketing", "email:email:service_delivery", `tcpa:${svcPhone}:service_delivery`, "tcpa:sms:marketing_sms", ...(twoBox ? ["tcpa:voice:marketing_voice"] : [])].sort()), JSON.stringify({ ok: c1.ok, r: c1.reason, types }))
   check("each row stores the server-rendered words, the C15 version, the creator, and the marketing purposes only on marketing boxes",
     ev.every((e) => String(e.consent_text).includes("Alpha Realty") && String(e.consent_text_version).startsWith("c15:") && e.evidence?.creator_user_id === "u-a1")
     && ev.filter((e) => e.evidence?.consent_box === "service_delivery").every((e) => !(e.purposes ?? []).includes("market_updates"))
@@ -432,7 +467,8 @@ async function sectionE() {
     serviceOnly.basis === "purpose_not_covered" && !serviceOnly.allowed && marketingBox.allowed && marketingBox.basis === "consent_record", JSON.stringify({ serviceOnly: serviceOnly.basis, marketingBox: marketingBox.basis }))
   const refusing = /CAMPAIGN_SMS_REFUSING_BASES[^=]*=\s*new Set\(\[([^\]]*)\]\)/.exec(disp)?.[1] ?? ""
   check("dispatchSms asks the ONE consent-scope reader for a CAMPAIGN text (channelPurposeFor → consentScopeFor → answerConsentQuestion) and refuses purpose_not_covered + unreadable (fail closed)",
-    /channelPurposeFor\(params\)\s*===\s*"campaign"/.test(smsFn) && /consentScopeFor\(/.test(smsFn) && /answerConsentQuestion\(/.test(smsFn) && /CAMPAIGN_SMS_REFUSING_BASES\.has\(/.test(smsFn)
+    // wave 157 (157R.1, D11): a text's purpose is smsChannelPurpose(params) — stated, else campaign (never the permissive one)
+    /(?:channelPurposeFor|smsChannelPurpose)\(params\)\s*===\s*"campaign"/.test(smsFn) && /consentScopeFor\(/.test(smsFn) && /answerConsentQuestion\(/.test(smsFn) && /CAMPAIGN_SMS_REFUSING_BASES\.has\(/.test(smsFn)
     && /"purpose_not_covered"/.test(refusing) && /"unreadable"/.test(refusing), refusing)
   check("ONE channel-purpose inference for email AND sms (no second spelling inside dispatchEmail)",
     /channelPurposeFor\(params\)/.test(emailFn) && !/systemSource\?\.includes\("campaign"\)/.test(emailFn))

@@ -15,6 +15,7 @@ import { getRecentLifeChanges } from "@/app/actions/contact-enrichment"
 import { identifyReferralOpportunities } from "@/app/actions/ai-referral-management"
 import { bestEffort } from "@/lib/db/best-effort"
 import { recordLifetimeTouchpointSent } from "@/lib/sphere/lifetime-touchpoint-ledger"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 /**
  * Log a touchpoint for a lifetime customer
@@ -247,8 +248,12 @@ export async function getLifetimeCustomers({
     transactionMap.get(t.contact_id).push(t)
   })
 
+  // referral_potential_score is NOT a column (wave 157, lane 157O.3): it is derived here, from the stored row, by the SAME pure
+  // function the scorer uses (lib/sphere/client-engagement-score.ts referralPotentialFromStored) — so a reload shows exactly the
+  // number the scorer produced, and the page's "high referral" count stops reading a column nobody writes.
+  const { referralPotentialFromStored } = await import("@/lib/sphere/client-engagement-score")
   const engagementMap = new Map(
-    (engagementScores || []).map(e => [e.contact_id, e])
+    (engagementScores || []).map(e => [e.contact_id, { ...e, referral_potential_score: referralPotentialFromStored({ score: (e as { engagement_score?: number | null }).engagement_score ?? null, referrals_given: (e as { referrals_given?: number | null }).referrals_given ?? null }) }])
   )
 
   let pastClients = filteredContacts
@@ -555,12 +560,12 @@ export async function getAISuggestedTouchpoint(contactId: string) {
 // ============================================
 
 export async function scoreSphereEngagement() {
-  const { agentId } = await getAgentContext()
+  const { agentId } = await getStaffAgentContext()
   return aiScoreSphereEngagement({ agentId: agentId ?? "" })
 }
 
 export async function segmentSphere() {
-  const { agentId } = await getAgentContext()
+  const { agentId } = await getStaffAgentContext()
   return aiSegmentSphere({ agentId: agentId ?? "" })
 }
 
@@ -585,7 +590,7 @@ export async function generateTouchpoint(params: {
 }
 
 export async function optimizeReferralAsk(contactId: string) {
-  const { agentId } = await getAgentContext()
+  const { agentId } = await getStaffAgentContext()
   return aiOptimizeReferralAsk({ agentId: agentId ?? "", contactId })
 }
 
@@ -600,7 +605,7 @@ export async function getLifeChangeSignals(daysBack = 7) {
 
 export async function findReferralOpportunities() {
   // WAVE 155 (lane 155S3): SESSION GATE FIRST (see scheduleTouchpoint) — no session / tenant / agents row → refused, no model.
-  const { agentId, brokerageId, userId, isAuthenticated } = await getAgentContext()
+  const { agentId, brokerageId, userId, isAuthenticated } = await getStaffAgentContext()
   const { ledgerSessionAction, resultFamily } = await import("@/lib/kernel/action-ledger")
   const ledgered = async () => {
   return identifyReferralOpportunities(agentId ?? "")

@@ -6,7 +6,7 @@
 // 154C's classifyTopicExclusion for `exclude`. Nothing here schedules or publishes: distribution stays on executePipeline →
 // scheduleSocialPost → the publish cron, which alone records a provider acknowledgement (external_post_id).
 
-import { classifyTopicExclusion, refurbishTriggerKindForTopicSource } from "@/lib/content-intel/topic-intake"
+import { classifyTopicExclusion, intakeTopicIdeas, refurbishTriggerKindForTopicSource, type TopicIdea } from "@/lib/content-intel/topic-intake"
 import { assessOriginality, buildRefurbishIdeaBrief, composeRefurbishPrompt, fenceUntrustedSource, labelCompetitorEvidence, refurbishTriggerVerdict, type ComposeInput, type IdeaSourceInput, type OriginalityResult, type RefurbishExcludeFn } from "@/lib/repurpose/refurbish-idea"
 
 /**
@@ -16,7 +16,7 @@ import { assessOriginality, buildRefurbishIdeaBrief, composeRefurbishPrompt, fen
  * client the caller holds (the session's cookie client, or the service client of a cron whose tenant came from the row).
  * Dynamic imports keep both off the static graph of the server-action module that imports this file.
  */
-export async function loadRefurbishVoiceFor(client: unknown, brokerageId: string, userId: string, audiencePersona: string | null = null): Promise<{ voiceBriefText: string; voiceVersion: string; themFirstText: string }> {
+export async function loadRefurbishVoiceFor(client: unknown, brokerageId: string, userId: string, audiencePersona: string | null = null): Promise<{ voiceBriefText: string; voiceVersion: string; themFirstText: string; ownVoice: boolean }> {
   const [{ loadSenderVoiceBrief, renderSenderVoiceBrief }, { themFirstDraftBrief, renderThemFirstDraftBrief }] = await Promise.all([
     import("@/lib/kernel/brand-voice"),
     import("@/lib/marketing/them-first-draft-brief"),
@@ -26,6 +26,9 @@ export async function loadRefurbishVoiceFor(client: unknown, brokerageId: string
     voiceBriefText: renderSenderVoiceBrief(brief),
     voiceVersion: brief.version,
     themFirstText: renderThemFirstDraftBrief(themFirstDraftBrief({ personas: audiencePersona, source: "refurbish broadcast audience" })),
+    // Wave 157 (157C): a voice of the sender's OWN — agent-scope sources only (brand_voice_profile@agent overlay, farm_territories@agent,
+    // the sender's own approved finals, ai_identity_profiles@agent). A licence number or the brokerage's base voice is not one.
+    ownVoice: brief.sources.some((s) => /@agent/.test(s)),
   }
 }
 
@@ -102,7 +105,7 @@ export async function abstractIdeaFromUntrusted(deps: RefurbishDraftDeps, untrus
 // ledger (its idempotency key is the dedup). The creative step is executeTopicRefurbishDefault (lane 154H2).
 
 export type TopicRefurbishRoute = "refurbish" | "omnipresence" | "both" | "research" | "hold" | "close"
-type TopicTriggerKind = "google_trend" | "public_chatter" | "competitor_watch" | "own_underperformer" | "first_party_question"
+type TopicTriggerKind = "google_trend" | "public_chatter" | "competitor_watch" | "own_underperformer" | "first_party_question" | "own_winner"
 type Svc = { from: (t: string) => any }
 
 // ══ WAVE 155 (lane 155K — directive K3, owner R14): MARKETING EDUCATION IS NOT PERSON ACQUISITION ═══════════════════════════════
@@ -119,6 +122,7 @@ type Svc = { from: (t: string) => any }
 // The territory check on the pull itself (resolveActivePullGate on every scrape / paid geography pull) is untouched.
 export const FIRST_PARTY_TOPIC_SOURCE_KINDS: ReadonlySet<string> = new Set([
   "website_question", "search_demand_first_party", "search_demand_search_console", "own_content_outcome", "own_observation", "own_asset", "producer_outcome", "topic_intelligence",
+  "own_content_winner", // wave 157 (157K, D05): the tenant's own measured winner — its own delivered content, no territory needed
 ])
 /** PURE — does this pool topic's source need an acquisition territory? Unknown / empty kinds are third-party (fail closed). */
 export function topicAcquisitionClass(sourceKind: string | null | undefined): "first_party" | "third_party" {
@@ -162,11 +166,13 @@ export interface TopicRefurbishDeps {
   creative?: TopicCreativeDeps
   /** @proofSeam — production: recordNonAction (lib/kernel/action-ledger.ts). */
   record?: (svc: Svc, row: Record<string, unknown>) => Promise<{ recorded: boolean; error?: string }>
+  /** @proofSeam wave 157 (157K) — the measured-winner producer; production: produceOwnContentWinnerTopics (this file). */
+  winners?: (svc: Svc, brokerageId: string, opts: { now?: Date }) => Promise<OwnWinnerResult>
 }
 
 export interface TopicRefurbishResult { route: TopicRefurbishRoute; trigger: string | null; reason: string; duplicate: boolean; started: boolean }
 
-const TRIGGER_KINDS: ReadonlySet<string> = new Set(["google_trend", "public_chatter", "competitor_watch", "own_underperformer", "first_party_question"])
+const TRIGGER_KINDS: ReadonlySet<string> = new Set(["google_trend", "public_chatter", "competitor_watch", "own_underperformer", "first_party_question", "own_winner"])
 const ledgerRecord = async (s: Svc, r: Record<string, unknown>) => (await import("@/lib/kernel/action-ledger")).recordNonAction(r as never, { client: s as never })
 
 /**
@@ -212,7 +218,10 @@ export async function startTopicRefurbish(svc: Svc, a: { brokerageId: string; to
   if (!rights || rights === "unknown") return out("hold", "the topic's source rights are unknown — no refurbish without a recorded basis", trigger)
   const gate = classifyTopicExclusion({ title: String(t.topic_title ?? ""), sourceKind })
   if (gate.excluded) return out("hold", `excluded before any generation: ${gate.reason}`, trigger)
-  const own = rd.own_performance && typeof rd.own_performance === "object" ? { measuredRate: typeof rd.own_performance.measuredRate === "number" ? rd.own_performance.measuredRate : null, baselineRate: typeof rd.own_performance.baselineRate === "number" ? rd.own_performance.baselineRate : null } : { measuredRate: null, baselineRate: null }
+  const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null)
+  const own = rd.own_performance && typeof rd.own_performance === "object"
+    ? { measuredRate: num(rd.own_performance.measuredRate), baselineRate: num(rd.own_performance.baselineRate), baselineSample: num(rd.own_performance.baselineSample), impressions: num(rd.own_performance.impressions) }
+    : { measuredRate: null, baselineRate: null, baselineSample: null, impressions: null }
   let authorized: boolean | undefined
   if (trigger === "competitor_watch") {
     const w = await (deps.watchlisted ?? competitorOnWatchlist)(svc, a.brokerageId, rd).catch((e: unknown) => ({ authorized: false, why: `the watchlist check threw (${e instanceof Error ? e.message : String(e)}) — not authorized` }))
@@ -413,7 +422,7 @@ export async function executeTopicRefurbishDefault(svc: Svc, a: { brokerageId: s
     if (!ent.allowed) return hold(`not entitled: ${ent.reason}`, { outcome: "refused_entitlement" })
     // THE BRIEF from the STORED reworded topic (never a source's wording — the pool stores none).
     const question = String(rd.creative_brief?.consumer_question ?? t.topic_title ?? "").trim()
-    const kind: IdeaSourceInput["kind"] = a.trigger === "own_underperformer" || a.trigger === "first_party_question" ? "own_asset" : a.trigger === "competitor_watch" ? "competitor_post" : a.trigger === "google_trend" ? "google_trend" : "public_chatter"
+    const kind: IdeaSourceInput["kind"] = a.trigger === "own_underperformer" || a.trigger === "first_party_question" || a.trigger === "own_winner" ? "own_asset" : a.trigger === "competitor_watch" ? "competitor_post" : a.trigger === "google_trend" ? "google_trend" : "public_chatter"
     const topics = [...(t.categories ?? []).filter((c) => c && c !== "competitor_intel"), ...String(t.topic_title ?? "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 4)].slice(0, 3)
     const ev = String(rd.evidence?.kind ?? rd.popularity_evidence_type ?? "unknown")
     const built = buildRefurbishIdeaBrief({ exclude: refurbishExcludeDefault }, {
@@ -523,6 +532,10 @@ export async function runTopicRefurbishPass(svc: Svc, brokerageId: string, opts:
   const now = opts.now ?? new Date()
   const out = { considered: 0, started: 0, held: 0, skipped: 0, variants: 0, errors: [] as string[] }
   try {
+    // WAVE 157 (157K, D05): the tenant's MEASURED own winners join the pool first (first-party evidence, no territory), so the same
+    // starter below decides them under the same gates. An unmeasurable tenant files nothing and says "unknown".
+    const winners = await (deps.winners ?? produceOwnContentWinnerTopics)(svc, brokerageId, { now })
+    if (winners.errors.length) out.errors.push(...winners.errors.slice(0, 2).map((e) => `own winners: ${e}`))
     const { data, error } = await svc.from("content_topic_bank").select("id, expires_at, scraped_at").eq("brokerage_id", brokerageId).eq("status", "fresh").gt("expires_at", now.toISOString()).order("scraped_at", { ascending: false }).limit(25)
     if (error) { out.errors.push(`fresh topics unreadable: ${error.message}`); return out }
     const topics = (data ?? []) as Array<{ id: string; expires_at: string }>
@@ -598,4 +611,166 @@ export async function runFirstPartyTopicSweep(svc: Svc, opts: { now?: Date; maxT
     out.errors.push(`first-party topic sweep threw: ${e instanceof Error ? e.message : String(e)}`)
   }
   return out
+}
+
+// ══ WAVE 157 (lane 157K — ratified D05, Wave 156 open item "market intelligence row 8"): THE MEASURED-WINNER INPUT ══════════════
+// MEASURED AT BASE 968ce599: the pool's `own_content_outcome` kind mapped only to "own_underperformer", no producer wrote it with
+// own_performance, and refurbishTriggerVerdict refused every winner. D05: "verified successful tenant content can trigger an ORIGINAL
+// Refurbish draft and optional Omnipresence distribution under approvals". This is the producer, built ONLY from evidence that exists:
+//   delivered  — social_posts the PUBLISH CRON recorded as published WITH the provider's external id (a draft, an approval-pending post
+//                or a "published" row without an acknowledgement is never a winner — it was never delivered);
+//   engagement — the post's LATEST social_engagement_tracking capture (counters are cumulative snapshots: the newest is the total, a sum
+//                would double count), rate = (likes + comments + shares) ÷ impressions; no impressions = unknown;
+//   baseline   — the tenant's OWN 28-day baseline for that platform + post type (the social_post_baselines_28d view, the one the ROI reader
+//                getRefurbishResults already compares against), with its sample size;
+//   verdict    — refurbishTriggerVerdict("own_winner") under OWN_WINNER_POLICY; anything unmeasured is UNKNOWN and files nothing.
+// A winner files ONE pool topic (source kind own_content_winner, rights own_content, brand owner = the post's author) through the ONE
+// intake; runTopicRefurbishPass then starts it like any first-party topic — originality, fair housing, entitlement and the Command
+// Center approval all unchanged; omnipresence variants only from the APPROVED master. A refresh of a refresh is never re-filed.
+
+export interface OwnWinnerResult {
+  /** "measured" = at least one delivered post had a readable result AND baseline; "unknown" = nothing could be measured (said why). */
+  status: "measured" | "unknown"
+  deliveredPosts: number
+  measuredPosts: number
+  winners: number
+  filed: number
+  reason: string
+  /** Per delivered post: its verdict (a receipt of why each was or was not a winner). */
+  verdicts: Array<{ postId: string; start: boolean; reason: string }>
+  errors: string[]
+}
+
+const OWN_WINNER_WINDOW_DAYS = 28
+
+export async function produceOwnContentWinnerTopics(svc: Svc, brokerageId: string, opts: { now?: Date } = {}, deps: { intake?: typeof intakeTopicIdeas } = {}): Promise<OwnWinnerResult> {
+  const now = opts.now ?? new Date()
+  const out: OwnWinnerResult = { status: "unknown", deliveredPosts: 0, measuredPosts: 0, winners: 0, filed: 0, reason: "", verdicts: [], errors: [] }
+  const unknown = (reason: string) => ({ ...out, status: "unknown" as const, reason })
+  try {
+    if (!brokerageId) return unknown("no tenant")
+    const since = new Date(now.getTime() - OWN_WINNER_WINDOW_DAYS * 86_400_000).toISOString()
+    const { data: posts, error: pErr } = await svc.from("social_posts").select("id, user_id, platform, post_type, content, status, external_post_id, published_at, created_at, post_brief")
+      .eq("brokerage_id", brokerageId).eq("status", "published").not("external_post_id", "is", null).gte("created_at", since).limit(200)
+    if (pErr) { out.errors.push(`delivered posts unreadable: ${pErr.message}`); return unknown(`delivered posts could not be read (${pErr.message}) — unknown, never "no winner"`) }
+    type Post = { id: string; user_id: string | null; platform: string | null; post_type: string | null; content: string | null; status: string | null; external_post_id: string | null; published_at: string | null; created_at: string | null; post_brief: Record<string, any> | null }
+    const delivered = ((posts ?? []) as Post[]).filter((p) => p.status === "published" && !!p.external_post_id)
+    out.deliveredPosts = delivered.length
+    if (!delivered.length) return unknown(`no provider-acknowledged published post in the last ${OWN_WINNER_WINDOW_DAYS} days — a winner cannot be measured yet`)
+    const ids = delivered.map((p) => p.id)
+    // LIKE WITH LIKE (wave 157, 157K round 2). The baseline is the m167 view social_post_baselines_28d
+    // (supabase/migrations/m167-social-organic-baselines.sql:19-42): numerator SUM(social_media_analytics.engagements), denominator
+    // SUM(social_media_analytics.impressions), rows measured in the last 28 days, per (tenant, platform, post_type). The piece's rate is
+    // therefore read from THE SAME TABLE with THE SAME definition and window: its own social_media_analytics row(s) measured in the last
+    // 28 days (lib/social/analytics-sync.ts writes one row per post and platform, refreshed in place), engagements ÷ impressions — and
+    // only when the platform actually EXPOSED both figures (metadata.exposed; a zero-filled metric is unknown, never a zero).
+    // social_engagement_tracking (likes + comments + shares ÷ impressions_count, a different numerator) is NOT compared against that
+    // baseline: a post measured only there is UNKNOWN, and where both exist and disagree the verdict says so and uses the baseline's own
+    // definition.
+    const since28 = new Date(now.getTime() - OWN_WINNER_WINDOW_DAYS * 86_400_000).toISOString()
+    const [{ data: sma, error: aErr }, { data: eng, error: eErr }, { data: base, error: bErr }] = await Promise.all([
+      svc.from("social_media_analytics").select("post_id, impressions, engagements, measured_at, metadata").eq("brokerage_id", brokerageId).in("post_id", ids).gte("measured_at", since28),
+      svc.from("social_engagement_tracking").select("social_post_id, likes_count, comments_count, shares_count, impressions_count, captured_at").eq("brokerage_id", brokerageId).in("social_post_id", ids),
+      svc.from("social_post_baselines_28d").select("platform, post_type, posts_measured, engagement_rate").eq("brokerage_id", brokerageId),
+    ])
+    if (aErr) { out.errors.push(`analytics unreadable: ${aErr.message}`); return unknown(`the posts' measurements could not be read (${aErr.message}) — unknown`) }
+    if (bErr) { out.errors.push(`baseline unreadable: ${bErr.message}`); return unknown(`the tenant's own baseline could not be read (${bErr.message}) — unknown`) }
+    const measured = new Map<string, { eng: number; imp: number; exposed: boolean }>()
+    for (const r of (sma ?? []) as Array<{ post_id: string; impressions: number | null; engagements: number | null; metadata: Record<string, any> | null }>) {
+      const ex = r.metadata?.exposed
+      const exposed = !ex || (ex.impressions !== false && ex.engagements !== false)
+      const m = measured.get(r.post_id) ?? { eng: 0, imp: 0, exposed: true }
+      measured.set(r.post_id, { eng: m.eng + (r.engagements ?? 0), imp: m.imp + (r.impressions ?? 0), exposed: m.exposed && exposed })
+    }
+    const tracking = new Map<string, { inter: number; imp: number | null; at: string }>()
+    if (!eErr) for (const e of (eng ?? []) as Array<{ social_post_id: string; likes_count: number | null; comments_count: number | null; shares_count: number | null; impressions_count: number | null; captured_at: string | null }>) {
+      const at = String(e.captured_at ?? "")
+      const prev = tracking.get(e.social_post_id)
+      if (prev && prev.at >= at) continue
+      tracking.set(e.social_post_id, { inter: (e.likes_count ?? 0) + (e.comments_count ?? 0) + (e.shares_count ?? 0), imp: typeof e.impressions_count === "number" ? e.impressions_count : null, at })
+    }
+    const baselineOf = (platform: string | null, postType: string | null) => {
+      const b = ((base ?? []) as Array<{ platform: string; post_type: string; posts_measured: number | null; engagement_rate: string | number | null }>).find((r) => r.platform === platform && r.post_type === (postType ?? "unknown"))
+      if (!b) return null
+      const rate = b.engagement_rate === null ? null : Number(b.engagement_rate)
+      return { rate: rate !== null && Number.isFinite(rate) ? rate : null, sample: typeof b.posts_measured === "number" ? b.posts_measured : null }
+    }
+    const ideas: TopicIdea[] = []
+    for (const p of delivered) {
+      if (p.post_brief?.trigger === "own_winner") { out.verdicts.push({ postId: p.id, start: false, reason: "a refresh of a refresh is never re-filed" }); continue }
+      const m = measured.get(p.id)
+      const b = baselineOf(p.platform, p.post_type)
+      const t = tracking.get(p.id)
+      if (!m || !m.exposed || !(m.imp > 0)) {
+        out.verdicts.push({ postId: p.id, start: false, reason: m && !m.exposed ? "the platform did not expose engagements and impressions for this post — unknown (a zero-filled metric is never compared)" : t ? "measured only in social_engagement_tracking (likes + comments + shares), which is not the baseline's definition (platform engagements from social_media_analytics) — unknown, never compared across definitions" : "no measurement in the last 28 days — unknown" })
+        continue
+      }
+      const measuredRate = m.eng / m.imp
+      if (b?.rate != null) out.measuredPosts++
+      const other = t && t.imp && t.imp > 0 ? t.inter / t.imp : null
+      const disagreement = other !== null && Math.abs(other - measuredRate) > Math.max(0.005, measuredRate * 0.25)
+        ? ` (social_engagement_tracking reads ${other.toFixed(4)} under a different definition — not used; the baseline's own definition decides)` : ""
+      const own = { measuredRate, baselineRate: b?.rate ?? null, baselineSample: b?.sample ?? null, impressions: m.imp }
+      const v = refurbishTriggerVerdict({ kind: "own_winner", own })
+      out.verdicts.push({ postId: p.id, start: v.start, reason: `${v.reason}${disagreement}` })
+      if (!v.start) continue
+      out.winners++
+      const title = String(p.content ?? "").replace(/(^|\s)#[\p{L}0-9_]+/gu, " ").replace(/https?:\/\/\S+/g, " ").replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s/)[0]?.slice(0, 160) ?? ""
+      ideas.push({
+        sourceKind: "own_content_winner", title, observedAt: now.toISOString(), publishedAt: p.published_at ?? p.created_at,
+        evidence: { kind: "measured", metric: "engagement_rate_vs_own_28d_baseline", value: Math.round((measuredRate! / own.baselineRate!) * 100) / 100, unit: "ratio", note: "the tenant's own delivered post vs its own baseline" },
+        rights: "own_content", dedupKey: `own_winner:${p.id}`,
+        brief: {
+          observation_key: `own_winner:${p.id}`, transport: "own_outcome",
+          own_performance: { ...own, metric: "engagement_rate", definition: "SUM(engagements) ÷ SUM(impressions), social_media_analytics, last 28 days — the baseline view's own definition", source_post_id: p.id, platform: p.platform, post_type: p.post_type, evidence: "social_media_analytics (this post) ÷ social_post_baselines_28d (the tenant's own)" },
+          brand_owner_user_id: p.user_id, brand_owner_brokerage_id: brokerageId,
+        },
+      })
+    }
+    if (out.measuredPosts === 0) return unknown(`${delivered.length} delivered post(s), none with both a measured result and a baseline — unknown`)
+    out.status = "measured"
+    if (!ideas.length) { out.reason = `${out.measuredPosts} measured post(s), no winner under the policy`; return out }
+    const res = await (deps.intake ?? intakeTopicIdeas)(svc, { brokerageId, ideas, now })
+    out.filed = res.inserted + res.merged
+    if (res.refused) out.errors.push(res.refused)
+    out.errors.push(...res.errors, ...res.excluded.map((e) => `winner not filed (${e.title.slice(0, 60)}): ${e.reason}`))
+    out.reason = `${out.winners} measured winner(s); ${out.filed} filed to the topic pool`
+    return out
+  } catch (e) {
+    out.errors.push(`own-winner producer threw: ${e instanceof Error ? e.message : String(e)}`)
+    return unknown("the producer failed — unknown")
+  }
+}
+
+// ─── COORDINATED POSTING VARIANTS (wave 157, lane 157C round 2 — owner D17 ruling 3: "format variants … in each sender's voice") ──
+// The coordinated fan-out (lib/social/coordinated-posting.ts) drafts each opted-in sender's copy through THIS file's rails — the
+// sender's own voice brief (loadRefurbishVoiceFor), the ONE composer in tenant_owned mode on the approved text (draftRefurbishOutput,
+// exactly as produceApprovedMasterVariants does), the entitlement / spend gate (prodEntitle), the metered model call (prodGenerate),
+// outbound compliance (prodCompliance) and the usage meter (prodCountUse). No second generator. The caller then runs the existing
+// fair-housing gate on the result and stages it as THAT sender's draft (never auto-approved on their behalf).
+
+/** Does this sender have a voice of their OWN on file (an agent-scope voice source)? No model call. */
+export async function senderHasOwnVoice(svc: unknown, brokerageId: string, userId: string): Promise<boolean> {
+  return (await loadRefurbishVoiceFor(svc, brokerageId, userId, null)).ownVoice
+}
+
+/** Draft ONE sender's variant of an approved text for one channel. A media-only channel keeps the approved caption. */
+export async function draftCoordinatedSenderVariant(
+  svc: Svc,
+  a: { brokerageId: string; senderUserId: string; platform: string; approvedText: string },
+  d: Pick<TopicCreativeDeps, "generate" | "entitle" | "voice" | "compliance" | "countUse"> = {},
+): Promise<{ ok: true; text: string; voiceVersion: string } | { ok: false; reason: string; sameText: boolean }> {
+  const fmt = TEXT_FORMAT_BY_PLATFORM[a.platform]
+  if (!fmt) return { ok: false, reason: `${a.platform} carries the approved media and caption as is`, sameText: true }
+  const ent = await (d.entitle ?? prodEntitle)(svc, { userId: a.senderUserId, brokerageId: a.brokerageId, estTokens: EST_TOKENS_PER_DRAFT })
+  if (!ent.allowed) return { ok: false, reason: `No variant was drafted (${ent.reason})`, sameText: true }
+  const voice = await (d.voice ?? ((s, b, u) => loadRefurbishVoiceFor(s, b, u, null)))(svc, a.brokerageId, a.senderUserId)
+  const generate = d.generate ?? prodGenerate
+  const v = await draftRefurbishOutput({ generate: (p) => generate(p, { userId: a.senderUserId, brokerageId: a.brokerageId }) }, { mode: "tenant_owned", format: fmt.displayName, maxLength: fmt.maxLength, voiceBriefText: voice.voiceBriefText, themFirstText: voice.themFirstText, brief: null, reusableSourceText: a.approvedText, sourceLabel: "the approved campaign post", untrustedSourceText: null })
+  if (!v.ok) return { ok: false, reason: `No variant was drafted (${v.message})`, sameText: true }
+  if (fmt.maxLength && v.draft.length > fmt.maxLength) return { ok: false, reason: "The drafted variant was too long for the channel", sameText: true }
+  const comp = await (d.compliance ?? prodCompliance)(svc, { userId: a.senderUserId, brokerageId: a.brokerageId, content: v.draft })
+  if (!comp.allowed) return { ok: false, reason: `The drafted variant was refused by compliance (${comp.reason ?? "refused"})`, sameText: true }
+  await (d.countUse ?? prodCountUse)(svc, a.senderUserId).catch(() => {})
+  return { ok: true, text: v.draft, voiceVersion: voice.voiceVersion }
 }

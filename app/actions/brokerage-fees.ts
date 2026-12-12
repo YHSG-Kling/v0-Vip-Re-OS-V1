@@ -16,6 +16,40 @@
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveActingContext, resolveWriteContextForTenant } from "@/lib/platform/acting-context"
 import { isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
+import { assertOverseesAgentWork, resolveAgentWorkListScope, applyAgentWorkListScope } from "@/lib/auth/agent-work-oversight"
+
+/** WAVE 159 (lane 159A4): a charge is marked paid or waived only by a seat whose reach covers the charged agent (the ONE rule —
+ *  an office broker their office's agents, the owner the tenant). Read inside the session tenant first; a refused read refuses. */
+async function requireChargeInReach(svc: ReturnType<typeof createServiceClient>, ctx: { userId: string; brokerageId: string; userType: string }, chargeId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { data: charge, error } = await svc.from("agent_fee_charges").select("agent_id").eq("id", chargeId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: "The charge could not be read — nothing was changed" }
+  if (!charge) return { ok: false, error: "Charge not found in your brokerage" }
+  const reach = await assertOverseesAgentWork(svc, ctx, { agentId: (charge as { agent_id: string | null }).agent_id ?? null }, "charge")
+  return reach.ok ? { ok: true } : { ok: false, error: reach.error }
+}
+
+/** WAVE 159 (lane 159F1, finding R2A-03): WHOSE fee schedule. A fee type charged to every agent (`all_agents`) or to a role is the
+ *  WHOLE brokerage's money policy — the tenant owner's or finance's; one for a team, that team; one for named agents, those agents.
+ *  The finance roster alone let an office broker of a multi-office tenant create (and switch on) an `all_agents` fee that the cron
+ *  (lib/billing/brokerage-fee-charges.ts generatePeriodicCharges) then charged to EVERY office, and named agents were never checked
+ *  against the tenant. Asked of the ONE money-policy rule (lib/auth/agent-work-oversight.ts assertMoneyPolicyReach) before any
+ *  write. Fail closed: an unreadable fee or assignment refuses. */
+async function requireFeePolicyReach(
+  svc: ReturnType<typeof createServiceClient>,
+  ctx: { userId: string; brokerageId: string; userType: string },
+  fee: { appliesTo: string; teamId: string | null; agentIds: readonly string[] },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { assertMoneyPolicyReach } = await import("@/lib/auth/agent-work-oversight")
+  const target = fee.appliesTo === "specific_agents"
+    ? { kind: "agents" as const, agentIds: fee.agentIds }
+    : fee.appliesTo === "team" && fee.teamId
+      ? { kind: "team" as const, teamId: fee.teamId }
+      : { kind: "tenant" as const }
+  const r = await assertMoneyPolicyReach(svc as never, ctx, target)
+  return r.ok ? { ok: true } : { ok: false, error: r.error }
+}
+
+const FEE_APPLIES_TO: readonly AppliesTo[] = ["all_agents", "specific_agents", "role", "team"]
 
 // ---------------------------------------------------------------------------
 // Types
@@ -92,9 +126,15 @@ export async function createFeeType(input: CreateFeeTypeInput): Promise<{
   if (!isBrokerRole(ctx.userType)) {
     return { success: false, error: "Only broker / admin / superadmin can create fees" }
   }
+  if (!FEE_APPLIES_TO.includes(input?.appliesTo)) return { success: false, error: "Choose who the fee applies to: all agents, specific agents, a role or a team." }
+  if (!(Number(input.amount) > 0) || !Number.isFinite(Number(input.amount))) return { success: false, error: "Amount must be positive" }
+  if (input.appliesTo === "team" && !input.appliesToTeam) return { success: false, error: "Choose the team this fee applies to." }
+  if (input.appliesTo === "specific_agents" && !(input.agentIds?.length)) return { success: false, error: "Choose the agents this fee applies to." }
+  {
+    const reach = await requireFeePolicyReach(createServiceClient(), { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { appliesTo: input.appliesTo, teamId: input.appliesToTeam ?? null, agentIds: input.agentIds ?? [] })
+    if (!reach.ok) return { success: false, error: reach.error }
+  }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); const act = async (): ReturnType<typeof createFeeType> => {
-  if (input.amount <= 0) return { success: false, error: "Amount must be positive" }
-
   const svc = createServiceClient()
 
   const { data: feeType, error } = await svc
@@ -145,17 +185,36 @@ export async function toggleFeeType(params: {
   isActive: boolean
 }): Promise<{ success: boolean; error?: string }> {
   const ctx = await resolveWriteContextForTenant()
-  if (!ctx.ok || !isBrokerRole(ctx.userType)) {
+  if (!ctx.ok || !ctx.brokerageId || !isBrokerRole(ctx.userType)) {
     return { success: false, error: "Unauthorized" }
+  }
+  {
+    // The fee as stored (inside the session tenant) decides whose policy this is — never the caller's description of it.
+    const svc = createServiceClient()
+    const { data: fee, error: feeErr } = await svc.from("brokerage_fee_types").select("id, applies_to, applies_to_team").eq("id", params.feeTypeId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    if (feeErr) return { success: false, error: "The fee could not be read — nothing was changed." }
+    if (!fee) return { success: false, error: "Fee not found in your brokerage" }
+    const f = fee as { applies_to: string | null; applies_to_team: string | null }
+    let agentIds: string[] = []
+    if (f.applies_to === "specific_agents") {
+      const { data: asg, error: asgErr } = await svc.from("agent_fee_assignments").select("agent_id").eq("fee_type_id", params.feeTypeId).eq("brokerage_id", ctx.brokerageId)
+      if (asgErr) return { success: false, error: "The fee's agents could not be read — nothing was changed." }
+      agentIds = ((asg ?? []) as Array<{ agent_id: string | null }>).map((a) => String(a.agent_id ?? "")).filter(Boolean)
+    }
+    const reach = await requireFeePolicyReach(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { appliesTo: String(f.applies_to ?? ""), teamId: f.applies_to_team ?? null, agentIds })
+    if (!reach.ok) return { success: false, error: reach.error }
   }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); const act = async (): ReturnType<typeof toggleFeeType> => {
   const svc = createServiceClient()
-  const { error } = await svc
+  const { data: written, error } = await svc
     .from("brokerage_fee_types")
     .update({ is_active: params.isActive })
     .eq("id", params.feeTypeId)
     .eq("brokerage_id", ctx.brokerageId!)
-  return error ? { success: false, error: error.message } : { success: true }
+    .select("id")
+  if (error) return { success: false, error: error.message }
+  // CLAUDE.md §3: an UPDATE that matched nothing also resolves — counted, never reported as a change.
+  return (written ?? []).length === 1 ? { success: true } : { success: false, error: "The fee was not changed — it is no longer in your brokerage." }
   }; return (await ledgerSessionAction({ brokerageId: ctx.brokerageId!, action: "finance.fee_type.toggle", actor: { type: "user", userId: ctx.actorUserId }, subject: { type: "brokerage_fee_type", id: params.feeTypeId }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED" }, act)) as Awaited<ReturnType<typeof act>>
 }
 
@@ -237,14 +296,19 @@ export async function listBrokerageCharges(filter?: {
   if (!ctx.ok || !ctx.brokerageId || !isBrokerRole(ctx.userType)) return []
 
   const svc = createServiceClient()
-  let q = svc
+  // WAVE 159 (lane 159A4, reach audit; Q33 "books tenant-wide to the owner, office-filtered for the office broker"): the finance
+  // roster is a list of user types, not a reach — an office-1 broker listed every office's agents' charges. The ONE list scope
+  // (lib/auth/agent-work-oversight.ts) filters the query; a refused scope read refuses the list.
+  const ls = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+  if (!ls.ok) return []
+  let q = applyAgentWorkListScope(svc
     .from("agent_fee_charges")
     .select(`
       id, agent_id, fee_type_id, period_start, period_end,
       amount, currency, status, due_date, paid_at, payment_method, notes,
       brokerage_fee_types(name)
     `)
-    .eq("brokerage_id", ctx.brokerageId)
+    .eq("brokerage_id", ctx.brokerageId), ls.scope, { agent: "agent_id" })
 
   if (filter?.status) q = q.eq("status", filter.status)
   if (filter?.agentId) q = q.eq("agent_id", filter.agentId)
@@ -301,6 +365,10 @@ export async function markChargePaid(params: {
   if (!ctx.ok || !isBrokerRole(ctx.userType)) {
     return { success: false, error: "Unauthorized" }
   }
+  {
+    const inReach = await requireChargeInReach(createServiceClient(), { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, params.chargeId)
+    if (!inReach.ok) return { success: false, error: inReach.error }
+  }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); const act = async (): ReturnType<typeof markChargePaid> => {
   const svc = createServiceClient()
   const { error } = await svc
@@ -323,6 +391,10 @@ export async function waiveCharge(params: {
   const ctx = await resolveWriteContextForTenant()
   if (!ctx.ok || !isBrokerRole(ctx.userType)) {
     return { success: false, error: "Unauthorized" }
+  }
+  {
+    const inReach = await requireChargeInReach(createServiceClient(), { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, params.chargeId)
+    if (!inReach.ok) return { success: false, error: inReach.error }
   }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); const act = async (): ReturnType<typeof waiveCharge> => {
   const svc = createServiceClient()

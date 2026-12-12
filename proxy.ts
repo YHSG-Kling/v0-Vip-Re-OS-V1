@@ -67,6 +67,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { PROTECTED_ROUTES, classifyProxyPath } from "@/app/constants/auth"
 import { siteUrl } from "@/lib/platform/site-url"
 import { isPaywalledPath, resolveRequestAccess } from "@/lib/billing/billing-access"
+import { admitSsoSession, ssoIdentityOf } from "@/lib/platform/tenant-sso"
 
 export default async function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname
@@ -218,6 +219,31 @@ export default async function proxy(request: NextRequest) {
   const { data: { user }, error } = await supabase.auth.getUser()
   if (error || !user) {
     return NextResponse.redirect(new URL("/login", request.url))
+  }
+
+  // ── SSO ADMISSION AT THE REQUEST BOUNDARY (wave 159 round Y review, A3) ─────────────────────────────────────────────
+  // The admission gate used to live ONLY in /auth/callback. A SAML sign-in that came back anywhere else (a redirect_to the IdP
+  // flow was handed that Supabase allows but that is not the callback, exchanged by the browser client on that page; a legacy
+  // provider that is still registered; a refreshed token) held a session this proxy accepted for every protected route. Every
+  // protected request by an SSO identity now asks the same rule — without DNS (no resolver) — and a refusal, or a gate that
+  // throws, ends the session and sends the person to /login. Non-SSO identities are untouched.
+  if (ssoIdentityOf(user)) {
+    let admitted = false
+    try {
+      const admission = await admitSsoSession(createServiceClient(), user, null, Date.now())
+      admitted = !admission.sso || admission.admitted
+    } catch (e) {
+      console.error("[proxy] SSO admission threw — refusing:", (e as Error)?.message)
+    }
+    if (!admitted) {
+      try { await supabase.auth.signOut({ scope: "global" }) } catch (e) { console.error("[proxy] sign-out of a refused SSO session threw:", (e as Error)?.message) }
+      const refusedSso = NextResponse.redirect(new URL("/login?sso=refused", request.url))
+      for (const c of request.cookies.getAll()) {
+        if (c.name.startsWith("sb-")) refusedSso.cookies.set(c.name, "", { path: "/", maxAge: 0 })
+      }
+      refusedSso.headers.set("Cache-Control", "private, no-store")
+      return refusedSso
+    }
   }
 
   // ── SESSION-LEAK GUARD, required on Vercel specifically ───────────────────

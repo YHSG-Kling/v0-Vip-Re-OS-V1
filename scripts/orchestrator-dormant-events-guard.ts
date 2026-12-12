@@ -8,8 +8,10 @@
  *      moment the kernel bus already reacts to are gone from lib/orchestrator/internal.ts (no EVENT_HANDLERS key, no `case`),
  *      their cores are gone from the handler modules and called nowhere, and EACH TOMBSTONE NAMES A LIVE SURVIVOR LINE: every
  *      `path:line` the tombstone carries resolves to CODE (not a comment) and one of them carries the survivor's token.
- *   B  OWNER-HELD, DORMANT (case 3): transaction.contingency_cleared and transaction.closing_soon are kept (never deleted without
- *      a survivor) and STILL have no emitter anywhere (fixed-string sweep of app/ lib/ supabase/ — comments stripped, so a
+ *      (Wave 157, lane 157O.3: transaction.contingency_cleared joined part A on the owner's D25 ruling — retired onto the deadline
+ *      monitor that watches contingency deadlines; its tombstone carries the 157O.3 marker.)
+ *   B  OWNER-HELD, DORMANT (case 3): none left — transaction.closing_soon was ruled by owner D30 and retired onto its survivor
+ *      (wave 157, lane 157N; part A). A held entry would be kept (never deleted without a survivor) and STILL have no emitter anywhere (fixed-string sweep of app/ lib/ supabase/ — comments stripped, so a
  *      tombstone is not an emitter). The day one appears this goes red: the owner question must be answered first.
  *   C  DECIDED AND RECEIPTED (SIMULATED — in-memory PostgREST via scripts/canaries/_harness.ts; the render and the proposal are
  *      counted stubs; the model module is a stub that fails if called; fetch refused and counted): journey.stage_completed /
@@ -36,7 +38,7 @@ function check(name: string, ok: boolean, detail = ""): void {
 
 const ORCH = "lib/orchestrator/internal.ts", LET = "lib/listing-lifecycle/lifecycle-event-tasks.ts"
 const CREDIT = "lib/credit/credit-event-handlers.ts", VIDEO = "lib/video/video-event-reactions.ts"
-interface Retired { event: string; konst: string; cores: Array<[string, string]>; tokens: string[] }
+interface Retired { event: string; konst: string; cores: Array<[string, string]>; tokens: string[]; /** the retiring lane's tombstone marker (default: wave 155, lane 155R24) */ tomb?: string }
 /** The eight case-1 retirements: the dotted event, its EVENT_TYPES constant, the cores only it reached, the survivor's tokens. */
 const RETIRED: Retired[] = [
   { event: "listing.offer_received", konst: "LISTING_OFFER_RECEIVED", cores: [[LET, "offerReceivedTasks"]], tokens: ["afterInboundOfferRead", "KernelEvent.OFFER_RECEIVED"] },
@@ -47,8 +49,14 @@ const RETIRED: Retired[] = [
   { event: "transaction.close_approaching", konst: "TRANSACTION_CLOSE_APPROACHING", cores: [[LET, "closingApproachingTasks"]], tokens: ["walkthrough_unscheduled", "wire_instructions_missing", "KernelEvent.CD_DUE"] },
   { event: "video.published", konst: "VIDEO_PUBLISHED", cores: [[VIDEO, "reactToVideoPublished"]], tokens: ["\"ai_video_projects\"", "KernelEvent.SOCIAL_POST_PUBLISHED"] },
   { event: "video.high_engagement", konst: "VIDEO_HIGH_ENGAGEMENT", cores: [[VIDEO, "reactToVideoHighEngagement"]], tokens: ["KernelEvent.VIDEO_HIGH_PERFORMER_DETECTED"] },
+  // Wave 157 (lane 157O.3, owner D25): the owner-held dormant consumer retired onto the survivor that watches contingency deadlines.
+  { event: "transaction.contingency_cleared", konst: "TRANSACTION_CONTINGENCY_CLEARED", cores: [[LET, "contingencyClearedTasks"]], tokens: ["\"inspection_deadline\"", "raiseMilestoneOverdue"], tomb: "TOMBSTONE (wave 157, lane 157O.3" },
+  // Wave 157 (lane 157N, owner D25 + D30): the owner-held closing-gift consumer retired onto the closing-gift policy door — the
+  // final-walkthrough handoff and the one paid door (its unique reader, the deal's Closing Gift card, was migrated first).
+  { event: "transaction.closing_soon", konst: "TRANSACTION_CLOSING_SOON", cores: [[LET, "scheduleClosingGiftForListing"]], tokens: ["onFinalWalkthroughScheduled", "requestPolicyGiftOrder"], tomb: "TOMBSTONE (wave 157, lane 157N" },
 ]
-const HELD = [{ event: "transaction.contingency_cleared", konst: "TRANSACTION_CONTINGENCY_CLEARED" }, { event: "transaction.closing_soon", konst: "TRANSACTION_CLOSING_SOON" }]
+// Wave 157 (lane 157N): the last owner-held dormant consumer (transaction.closing_soon) was ruled by D30 and retired above.
+const HELD: Array<{ event: string; konst: string }> = []
 
 const reEsc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 /** PURE — a live EVENT_HANDLERS key (comments blanked, strings kept: the key IS a string). */
@@ -58,10 +66,10 @@ const liveCase = (raw: string, k: string) => new RegExp(`\\bcase\\s+EVENT_TYPES\
 /** PURE — a live definition or call of a function name. */
 const liveFn = (raw: string, fn: string) => new RegExp(`\\b${fn}\\s*\\(`).test(stripComments(raw))
 /** PURE — the comment block (consecutive `//` lines) of the 155R24 tombstone that names `needle`. */
-function tombstoneBlock(raw: string, needle: string): string {
+function tombstoneBlock(raw: string, needle: string, marker = "TOMBSTONE (wave 155, lane 155R24"): string {
   const lines = raw.split("\n")
   for (let at = 0; at < lines.length; at++) {
-    if (!/\/\/\s*TOMBSTONE \(wave 155, lane 155R24/.test(lines[at])) continue
+    if (!new RegExp(`//\\s*${reEsc(marker)}`).test(lines[at])) continue
     const out = [lines[at]]
     for (let i = at + 1; i < lines.length && /^\s*\/\//.test(lines[i]) && !/TOMBSTONE \(/.test(lines[i]); i++) out.push(lines[i])
     const block = out.join("\n")
@@ -92,9 +100,9 @@ function partA(): void {
     check(`A1 ${r.event}: no EVENT_HANDLERS key and no \`case EVENT_TYPES.${r.konst}:\` in ${ORCH}`, !liveKey(orch, r.event) && !liveCase(orch, r.konst))
     const liveCores = r.cores.filter(([f, fn]) => liveFn(src(f), fn))
     check(`A2 ${r.event}: its core(s) ${r.cores.map((c) => c[1]).join(", ")} are gone from their module(s)`, liveCores.length === 0, liveCores.map((c) => c.join("#")).join(", "))
-    const block = tombstoneBlock(orch, `"${r.event}"`) || tombstoneBlock(orch, `EVENT_TYPES.${r.konst}`)
+    const block = tombstoneBlock(orch, `"${r.event}"`, r.tomb) || tombstoneBlock(orch, `EVENT_TYPES.${r.konst}`, r.tomb)
     const a = anchorsOf(block, r.tokens, readOrNull)
-    check(`A3 ${r.event}: the 155R24 tombstone names survivor line(s) that resolve to live code carrying ${r.tokens.join(" | ")}`, block.length > 0 && a.anchors.length > 0 && a.dead.length === 0 && a.tokenHit, `anchors ${a.anchors.join(", ") || "none"}${a.dead.length ? ` · dead ${a.dead.join(", ")}` : ""}${a.tokenHit ? "" : " · no survivor token near any anchor"}`)
+    check(`A3 ${r.event}: the ${r.tomb ? "retiring lane's" : "155R24"} tombstone names survivor line(s) that resolve to live code carrying ${r.tokens.join(" | ")}`, block.length > 0 && a.anchors.length > 0 && a.dead.length === 0 && a.tokenHit, `anchors ${a.anchors.join(", ") || "none"}${a.dead.length ? ` · dead ${a.dead.join(", ")}` : ""}${a.tokenHit ? "" : " · no survivor token near any anchor"}`)
   }
   // A4 — no caller anywhere still names a retired core (stripped source of app/ lib/).
   const callers = new Map<string, string[]>()
@@ -301,7 +309,7 @@ async function main(): Promise<void> {
   console.log("  · Part B proves 'no emitter' in this repository only; a provider console or an external caller cannot post an orchestrator event (emitEvent is session-gated).")
   console.log(`\nRESULT: ${pass} passed, ${fail} failed`)
   if (fail) { for (const f of failures) console.log(`  ✗ ${f}`); console.log("❌ ORCHESTRATOR_DORMANT_EVENTS_FAIL"); process.exit(1) }
-  console.log("✅ ORCHESTRATOR_DORMANT_EVENTS_PASS — eight dormant duplicates retired onto live survivors, two held dormant with no emitter, six reactions decided and receipted")
+  console.log(`✅ ORCHESTRATOR_DORMANT_EVENTS_PASS — ${RETIRED.length} dormant consumers retired onto live survivors, ${HELD.length} held dormant with no emitter, six reactions decided and receipted`)
 }
 
 main().catch((e) => { console.error(e); process.exit(1) })

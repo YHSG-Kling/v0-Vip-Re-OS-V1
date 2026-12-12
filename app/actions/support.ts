@@ -55,6 +55,8 @@ import {
   resolveTicketQueueScope, scopeTicketQuery, ticketWithinScope,
   type TicketQueueScope,
 } from "@/lib/support/ticket-scope"
+import { resolveAgentWorkListScope, agentWorkInListScope, applyAgentWorkListScope, type AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // TOMBSTONE (wave 142, lane 142A; §6): `const ADMIN_ROLES = new Set(["broker",
 // "broker_owner", "broker_admin", "admin", "team_lead", "support"])` stood here, and
@@ -132,6 +134,33 @@ async function resolveQueueScope(ctx: { userType: string; brokerageId: string | 
   // the same two-part test requireStaff applies in the console.
   const gate = await requirePlatformCapability("support")
   return resolveTicketQueueScope({ platformSupport: gate.ok && !!gate.userId, userType: ctx.userType, brokerageId: ctx.brokerageId })
+}
+
+// ── WHICH OF THE TENANT'S TICKETS (wave 159, lane 159A4 — Q33: "support queues: tenant-wide only to support roles of that
+// tenant") ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// resolveQueueScope pins a desk seat to its tenant, and every seat of the roster then read EVERY ticket of it — a team lead
+// of team A read, re-statused and answered team B's agents' tickets, an office-1 broker office 2's. Inside the tenant the
+// desk is now: the tenant's own 'support' seat and a tenant-wide seat (the owner; a broker with oversight of every office)
+// → every ticket; a team lead → the tickets of the agents of the teams they lead; an office broker → their offices'; the
+// compliance officer reads tenant-wide and changes nothing (lib/auth/agent-work-oversight.ts, the one list scope). A ticket
+// is judged by its agent (agent_id → agents) or its submitter (submitted_by_user_id → users). Platform support is unchanged.
+type DeskReach =
+  | { kind: "all"; canWrite: boolean }
+  | { kind: "scoped"; scope: AgentWorkListScope; canWrite: boolean }
+async function resolveDeskReach(
+  ctx: { userId: string | null; userType: string },
+  scope: Exclude<TicketQueueScope, { kind: "refused" }>,
+): Promise<{ ok: true; reach: DeskReach } | { ok: false; error: string }> {
+  if (scope.kind === "platform") return { ok: true, reach: { kind: "all", canWrite: true } }
+  if (ctx.userType === "support") return { ok: true, reach: { kind: "all", canWrite: true } }
+  const listed = await resolveAgentWorkListScope(createServiceClient(), { userId: ctx.userId ?? "", brokerageId: scope.brokerageId, userType: ctx.userType })
+  if (!listed.ok) return { ok: false, error: listed.error }
+  if (listed.scope.kind === "tenant") return { ok: true, reach: { kind: "all", canWrite: listed.scope.canWrite } }
+  return { ok: true, reach: { kind: "scoped", scope: listed.scope, canWrite: listed.scope.canWrite } }
+}
+function ticketInDeskReach(reach: DeskReach, t: { agent_id?: string | null; submitted_by_user_id?: string | null }): boolean {
+  if (reach.kind === "all") return true
+  return agentWorkInListScope(reach.scope, { agentId: t.agent_id ?? null, userId: t.submitted_by_user_id ?? null })
 }
 
 function mapTicket(r: Record<string, unknown>): SupportTicket {
@@ -288,7 +317,7 @@ async function callerIsTicketSubmitter(
 
 // ─── Agent: reply to my own ticket + read its thread (two-way conversation) ──────
 export async function replyToMyTicket(input: { ticketId: string; body: string }): Promise<{ ok: boolean; error?: string }> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated) return { ok: false, error: "Unauthorized" }
   const svc = createServiceClient()
   const mine = await callerIsTicketSubmitter(svc, input.ticketId, ctx)
@@ -316,7 +345,7 @@ export async function rateMyTicket(input: {
   rating: number
   comment?: string
 }): Promise<{ ok: boolean; error?: string }> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated) return { ok: false, error: "Unauthorized" }
   const svc = createServiceClient()
   const mine = await callerIsTicketSubmitter(svc, input.ticketId, ctx)
@@ -395,15 +424,19 @@ export async function listBrokerageTickets(filters: {
   // else is refused BEFORE the service client is created (gate first, §4).
   const scope = await resolveQueueScope(ctx)
   if (scope.kind === "refused") return { ok: false, error: "Forbidden" }
+  const desk = await resolveDeskReach(ctx, scope)
+  if (!desk.ok) return { ok: false, error: desk.error }
 
   const svc = createServiceClient()
-  let query = scopeTicketQuery(
+  let base = scopeTicketQuery(
     svc
       .from("support_tickets")
       .select(TICKET_COLUMNS)
       .eq("lane", filters.lane),
     scope,
   )
+  if (desk.reach.kind === "scoped") base = applyAgentWorkListScope(base, desk.reach.scope, { agent: "agent_id", user: "submitted_by_user_id" })
+  let query = base
     .order("created_at", { ascending: false })
     .limit(300)
   if (filters.status) query = query.eq("status", filters.status)
@@ -438,11 +471,17 @@ export async function updateTicketStatus(
 
   // The prior state, read through the SAME pinned scope — it keys the ledger (a double-click replays; a later
   // reopen-and-resolve is a new cycle) and names the submitter the closure is reported to.
-  const { data: prior, error: priorErr } = await scopeTicketQuery(svc.from("support_tickets").select("id, brokerage_id, lane, status, updated_at, subject, submitted_by_user_id").eq("id", ticketId), scope).maybeSingle()
+  const { data: prior, error: priorErr } = await scopeTicketQuery(svc.from("support_tickets").select("id, brokerage_id, lane, status, updated_at, subject, submitted_by_user_id, agent_id").eq("id", ticketId), scope).maybeSingle()
   if (priorErr) return { ok: false, error: tenantSafeError("The ticket could not be read", priorErr.message) }
   if (!prior) return { ok: false, error: "Ticket not found" }
-  const before = prior as { id: string; brokerage_id: string | null; lane: string | null; status: string | null; updated_at: string | null; subject: string | null; submitted_by_user_id: string | null }
+  const before = prior as { id: string; brokerage_id: string | null; lane: string | null; status: string | null; updated_at: string | null; subject: string | null; submitted_by_user_id: string | null; agent_id: string | null }
   if (!before.brokerage_id) return { ok: false, error: "Ticket has no tenant" }
+  // The desk reach (wave 159, 159A4) — a ticket of an agent the caller answers for, and a seat that may change it — before
+  // the ledger claim and the write.
+  const desk = await resolveDeskReach(ctx, scope)
+  if (!desk.ok) return { ok: false, error: desk.error }
+  if (!desk.reach.canWrite) return { ok: false, error: "Your seat can read the support queue but not change it." }
+  if (!ticketInDeskReach(desk.reach, before)) return { ok: false, error: "Ticket not found" }
   // C23 — a status CHANGE carries its reason (lib/kernel/status-override.ts decideStatusOverride, the ONE decision); a
   // priority-only edit (status unchanged) is not a status pick and needs none.
   const statusChange = before.status !== status
@@ -520,10 +559,19 @@ export async function logSupportRequestOnBehalf(input: {
   const body = String(input.body ?? "").trim()
   if (!email || !body) return { ok: false, error: "The requester's email and what they asked are required" }
 
+  // The desk reach (wave 159, 159A4): a seat that may write, logging for a person it answers for — the tenant's support seat
+  // and a tenant-wide seat for anyone of the tenant, a team lead / office broker for the people of their teams / offices.
+  const desk = await resolveDeskReach(ctx, scope)
+  if (!desk.ok) return { ok: false, error: desk.error }
+  if (!desk.reach.canWrite) return { ok: false, error: "Your seat can read the support queue but not log requests into it." }
+
   const svc = createServiceClient()
   const { data: requester, error: rErr } = await svc.from("users").select("id").eq("brokerage_id", scope.brokerageId).ilike("email", email).limit(1).maybeSingle()
   if (rErr) return { ok: false, error: tenantSafeError("The requester could not be looked up", rErr.message) }
   if (!requester) return { ok: false, error: "No one with that email works with this office" }
+  if (desk.reach.kind === "scoped" && !desk.reach.scope.userIds.includes((requester as { id: string }).id)) {
+    return { ok: false, error: "No one with that email works with this office" }
+  }
   const { createHash } = await import("node:crypto")
   const fingerprint = createHash("sha256").update(`${(requester as { id: string }).id}|${channel}|${input.subject ?? ""}|${body}`).digest("hex").slice(0, 24)
   const { openInboundSupportTicket } = await import("@/lib/support/ticket-triage")
@@ -542,7 +590,7 @@ export async function logSupportRequestOnBehalf(input: {
 // brokerage (tenant anchor) unless the caller is platform staff.
 
 /** Resolve a ticket the caller is allowed to touch, WITH ITS LANE, or nothing. */
-async function resolveAdminTicketScope(ticketId: string): Promise<
+async function resolveAdminTicketScope(ticketId: string, mode: "read" | "write" = "read"): Promise<
   | { ok: true; svc: ReturnType<typeof createServiceClient>; userId: string; lane: string }
   | { ok: false }
 > {
@@ -550,10 +598,14 @@ async function resolveAdminTicketScope(ticketId: string): Promise<
   if (!ctx.isAuthenticated) return { ok: false }
   const scope = await resolveQueueScope(ctx)
   if (scope.kind === "refused") return { ok: false }
+  // The desk reach (wave 159, 159A4) — resolved before the ticket is read; a reply needs a seat that may write.
+  const desk = await resolveDeskReach(ctx, scope)
+  if (!desk.ok) return { ok: false }
+  if (mode === "write" && !desk.reach.canWrite) return { ok: false }
   const svc = createServiceClient()
   const { data: t, error } = await svc
     .from("support_tickets")
-    .select("id, brokerage_id, lane")
+    .select("id, brokerage_id, lane, agent_id, submitted_by_user_id")
     .eq("id", ticketId)
     .maybeSingle()
   // The refusal is READ and SAID: a refused ticket read is a permissions/outage event, never "no ticket".
@@ -562,13 +614,14 @@ async function resolveAdminTicketScope(ticketId: string): Promise<
   // The thread (support_ticket_messages) inherits the parent's scope — m468's rule —
   // so the ONE predicate decides here, before any message is read or posted.
   if (!ticketWithinScope(t as { brokerage_id?: string | null }, scope)) return { ok: false }
+  if (!ticketInDeskReach(desk.reach, t as { agent_id?: string | null; submitted_by_user_id?: string | null })) return { ok: false }
   return { ok: true, svc, userId: ctx.userId, lane: String((t as { lane?: string | null }).lane ?? "") }
 }
 
 export async function getBrokerageTicketThread(
   ticketId: string,
 ): Promise<import("@/lib/support/support-thread").TicketThread | null> {
-  const scope = await resolveAdminTicketScope(ticketId)
+  const scope = await resolveAdminTicketScope(ticketId, "read")
   if (!scope.ok) return null
   const { loadTicketThread } = await import("@/lib/support/support-thread")
   return loadTicketThread(scope.svc, ticketId)
@@ -578,7 +631,7 @@ export async function replyToBrokerageTicket(input: {
   ticketId: string
   body: string
 }): Promise<{ ok: boolean; error?: string }> {
-  const scope = await resolveAdminTicketScope(input.ticketId)
+  const scope = await resolveAdminTicketScope(input.ticketId, "write")
   if (!scope.ok) return { ok: false, error: "Ticket not found" }
   const { postTicketReply } = await import("@/lib/support/support-thread")
   // WHICH SIDE OF THE THREAD THIS IS DEPENDS ON THE LANE, and it used to be
@@ -662,7 +715,7 @@ export async function getHelpArticle(
   id: string,
   source: "article" | "kb",
 ): Promise<{ title: string; content: string; category: string | null } | null> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated) return null
   const supabase = await createClient()
 
@@ -694,10 +747,26 @@ export async function voteArticleHelpful(
   id: string,
   helpful: boolean,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated) return { ok: false, error: "Unauthorized" }
   const svc = createServiceClient()
   const col = helpful ? "helpful_count" : "not_helpful_count"
+
+  // CROSS-TENANT (wave 159, lane 159A4, §7.2). The counter took ANY article id: a signed-in seat of tenant A moved the
+  // helpful / not-helpful counts on tenant B's own articles (and on drafts nobody may see). The article is now read first
+  // and must be one getHelpArticle would show this caller — published, and the platform's or the caller's own tenant's —
+  // before the counter moves. A refused read refuses.
+  if (typeof id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return { ok: false, error: "Article not found" }
+  const { data: article, error: articleErr } = await svc
+    .from("knowledge_articles")
+    .select("id, status, brokerage_id")
+    .eq("id", id)
+    .maybeSingle()
+  if (articleErr) return { ok: false, error: tenantSafeError("Your vote could not be recorded", articleErr.message) }
+  const a = article as { status: string | null; brokerage_id: string | null } | null
+  if (!a || a.status !== "published" || (a.brokerage_id !== null && a.brokerage_id !== ctx.brokerageId)) {
+    return { ok: false, error: "Article not found" }
+  }
 
   // ATOMIC. This was a read-modify-write: two people voting on the same article
   // in the same moment both read N and both wrote N+1, so one vote was lost.

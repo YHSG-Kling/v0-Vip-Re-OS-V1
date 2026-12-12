@@ -1,12 +1,17 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Loader2, CheckCircle } from "lucide-react"
-import { createClient } from "@/lib/supabase/client"
+// WAVE 158 (158J): this form used to INSERT into listing_inquiries from the browser with the public client — no consent, no
+// tenant pin, no evidence. It now posts to the server door submitListingInquiry (app/actions/listing-landing.ts), which pins the
+// tenant to the listing row and records the ticks through captureConsentedContact. The consent boxes are THE one component
+// (door `listing_inquiry`), the same module the showing form beside it already loads.
+import { getListingConsentBrand, submitListingInquiry } from "@/app/actions/listing-landing"
+import { ConsentBoxes, useConsentBoxes } from "@/app/components/forms/ConsentBoxes"
 
 interface Props {
   listingId: string
@@ -15,9 +20,17 @@ interface Props {
 export function PublicInfoForm({ listingId }: Props) {
   const [status, setStatus] = useState<"idle" | "submitting" | "success" | "error">("idle")
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [consentBrand, setConsentBrand] = useState("our brokerage")
+  const consent = useConsentBoxes("listing_inquiry", consentBrand)
+  useEffect(() => { getListingConsentBrand(listingId).then((b) => setConsentBrand(b.brandName)).catch(() => null) }, [listingId])
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
+    if (!consent.serviceGiven) {
+      setErrorMsg("Please tick the first box so the agent can answer your question.")
+      setStatus("error")
+      return
+    }
     setStatus("submitting")
     setErrorMsg(null)
 
@@ -28,22 +41,12 @@ export function PublicInfoForm({ listingId }: Props) {
     const message = String(fd.get("message") ?? "").trim()
 
     try {
-      const supabase = createClient()
-
-      // Insert a lead note / inquiry against this listing
-      const { error } = await supabase.from("listing_inquiries").insert({
-        listing_id: listingId,
-        name,
-        email,
-        phone: phone || null,
-        message: message || null,
-        source: "public_listing_page",
-      })
-
-      if (error) {
-        throw error
+      const result = await submitListingInquiry({ listingId, name, email, phone: phone || null, message: message || null, consent: consent.submission })
+      if (!result.success) {
+        setErrorMsg(result.error ?? "Something went wrong. Please try again or contact us directly.")
+        setStatus("error")
+        return
       }
-
       setStatus("success")
     } catch {
       setErrorMsg("Something went wrong. Please try again or contact us directly.")
@@ -119,6 +122,8 @@ export function PublicInfoForm({ listingId }: Props) {
         />
       </div>
 
+      <ConsentBoxes {...consent.boxProps} idPrefix="public-info-consent" compact />
+
       {errorMsg && (
         <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded px-2 py-1.5">
           {errorMsg}
@@ -140,6 +145,8 @@ export function PublicInfoForm({ listingId }: Props) {
           "Send Message"
         )}
       </Button>
+      {/* WAVE 158 (158J): the notice at collection, beside the one consent component above. */}
+      <p className="text-xs text-muted-foreground"><a href="/privacy/request#notice" className="underline underline-offset-2" data-privacy-notice-link="listing_info_request">Privacy notice and requests</a></p>
     </form>
   )
 }

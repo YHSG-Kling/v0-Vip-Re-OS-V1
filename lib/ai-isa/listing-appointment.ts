@@ -107,6 +107,15 @@ import { DEFAULT_WORKING_HOURS, type WorkingHours, type FreeSlot } from "@/lib/p
 // low-level messaging sender is never imported here (egress-send-guard).
 import { dispatchEmail } from "@/lib/providers/dispatch"
 import { daysBetween } from "@/lib/format/dates"
+// THE ONE lead-time policy for a LISTING appointment (wave 157, lane 157M.1) — seven full local days.
+import {
+  LISTING_APPOINTMENT_MIN_FULL_DAYS,
+  decideListingAppointmentBooking,
+  earliestListingAppointmentAt,
+  listingAppointmentPolicyStamp,
+  rankListingAppointmentSlots,
+  resolveListingAppointmentTimeZone,
+} from "@/lib/home-value/listing-appointment"
 import { markProspectDemoScheduled, markProspectDemoConfirmed } from "@/lib/platform/prospect-capture"
 import type { PlatformSalesRep } from "@/lib/platform/sales-rep"
 
@@ -115,8 +124,12 @@ type Svc = ReturnType<typeof createServiceClient>
 // ── Tunables ──────────────────────────────────────────────────────────────
 
 /** Owner ruling: "at least a week out." Every slot offered and every booking
- *  accepted is checked against this — never trusted from the caller. */
-export const LISTING_APPOINTMENT_MIN_DAYS_OUT = 7
+ *  accepted is checked against this — never trusted from the caller.
+ *  TOMBSTONE (wave 157, lane 157M.1, §6): this module's own `7` is RETIRED onto the ONE definition,
+ *  lib/home-value/listing-appointment.ts LISTING_APPOINTMENT_MIN_FULL_DAYS; the listing kind's slots, bookings and
+ *  confirmations are judged by decideListingAppointmentBooking there (seven FULL local days), not by the 24-hour
+ *  day count below, which stays only for the demo kind's one-day floor. */
+export const LISTING_APPOINTMENT_MIN_DAYS_OUT = LISTING_APPOINTMENT_MIN_FULL_DAYS
 
 /** A product demo needs no week-long runway — the rep just has to be able to
  *  confirm it first. Next-day earliest. */
@@ -351,6 +364,8 @@ export type FindAgentAppointmentSlotsResult =
 
 interface FindSlotsCoreParams {
   kind: AppointmentKind
+  /** The listing appointment's market zone (wave 157) — the zone bookAppointmentCore judges the booking in. */
+  listingZone?: string | null
   /** users.id whose CONNECTED calendar is read. */
   calendarUserId: string
   hours: WorkingHours
@@ -368,7 +383,11 @@ async function findSlotsOnConnectedCalendar(params: FindSlotsCoreParams): Promis
   const count = params.count ?? 3
   const durationMinutes = params.durationMinutes ?? spec.durationMinutes
 
-  const startDate = new Date(Date.now() + minDaysOut * 86_400_000)
+  const listingZone = params.kind === "listing_appointment" ? (params.listingZone ?? null) : null
+  // The listing kind never searches before THE policy's first eligible instant; a caller's larger minDaysOut only narrows.
+  const startDate = params.kind === "listing_appointment"
+    ? new Date(Math.max(earliestListingAppointmentAt(new Date(), listingZone).getTime(), params.minDaysOut !== undefined ? Date.now() + params.minDaysOut * 86_400_000 : 0))
+    : new Date(Date.now() + minDaysOut * 86_400_000)
   const endDate = new Date(startDate.getTime() + SEARCH_HORIZON_DAYS * 86_400_000)
 
   // FAIL CLOSED — getAvailabilityViaPersonal (not the mock-fallback
@@ -396,7 +415,10 @@ async function findSlotsOnConnectedCalendar(params: FindSlotsCoreParams): Promis
   // Second, independent floor — computeFreeSlots already starts the window
   // at `startDate`, but re-asserting the rule here means a future change to
   // the window math can never silently admit a sub-floor slot.
-  let slots = avail.slots.filter((s) => isAtLeastMinDaysOut(s.startTime, minDaysOut))
+  // The listing kind is judged by THE policy (seven full local days, wave 157); the demo kind keeps its one-day count.
+  let slots = params.kind === "listing_appointment"
+    ? rankListingAppointmentSlots(avail.slots, (s) => s.startTime, { timeZone: listingZone }).filter((s) => params.minDaysOut === undefined || isAtLeastMinDaysOut(s.startTime, params.minDaysOut))
+    : avail.slots.filter((s) => isAtLeastMinDaysOut(s.startTime, minDaysOut))
 
   const preferredWindow = params.preferredWindows?.[0] ?? null
   if ((params.preferredDays && params.preferredDays.length > 0) || preferredWindow) {
@@ -416,8 +438,9 @@ export async function findAgentAppointmentSlots(
   }
   const svc = createServiceClient()
   const hours = await resolveAgentWorkingHoursForAgent(svc, params.agentId, params.brokerageId)
+  const listingZone = await listingAppointmentZoneForBrokerage(svc, params.brokerageId)
   return findSlotsOnConnectedCalendar({
-    kind: "listing_appointment", calendarUserId: agentUserId, hours,
+    kind: "listing_appointment", calendarUserId: agentUserId, hours, listingZone,
     preferredDays: params.preferredDays, preferredWindows: params.preferredWindows,
     minDaysOut: params.minDaysOut, count: params.count, durationMinutes: params.durationMinutes,
   })
@@ -442,6 +465,14 @@ export async function findDemoAppointmentSlots(params: FindDemoAppointmentSlotsP
     kind: "demo_appointment", calendarUserId: params.rep.userId, hours: DEFAULT_WORKING_HOURS,
     preferredDays: params.preferredDays, preferredWindows: params.preferredWindows, count: params.count,
   })
+}
+
+/** The listing appointment's market zone: the brokerage's state (the same zone the home-value slots and booking use). */
+async function listingAppointmentZoneForBrokerage(svc: Svc, brokerageId: string | null): Promise<string> {
+  if (!brokerageId) return resolveListingAppointmentTimeZone({}).zone
+  const { data, error } = await svc.from("brokerages").select("state").eq("id", brokerageId).maybeSingle()
+  if (error) console.error(`[listing-appointment] brokerage ${brokerageId} unreadable — judging in the fallback zone: ${error.message}`)
+  return resolveListingAppointmentTimeZone({ brokerageState: (data as { state?: string | null } | null)?.state ?? null }).zone
 }
 
 /** agent-scope → brokerage-scope working-hours cascade, same shape as
@@ -478,10 +509,19 @@ type BookAppointmentCoreResult =
 async function bookAppointmentCore(params: BookAppointmentCoreParams): Promise<BookAppointmentCoreResult> {
   const spec = APPOINTMENT_KIND_SPEC[params.kind]
   const eventType = spec.eventType
-  if (!isAtLeastMinDaysOut(params.slot.startTime, spec.minDaysOut)) {
+  const svc = createServiceClient()
+  // THE LISTING KIND ASKS THE ONE POLICY (wave 157, lane 157M.1): seven full local days, no exception — an AI booking can
+  // never acknowledge a short-notice meeting for the agent. The decision is stamped on the row the chain reads.
+  let leadTimeStamp: Record<string, unknown> | null = null
+  let listingZone: string | null = null
+  if (params.kind === "listing_appointment") {
+    listingZone = await listingAppointmentZoneForBrokerage(svc, params.brokerageId)
+    const lead = decideListingAppointmentBooking({ startAt: params.slot.startTime, timeZone: listingZone })
+    if (!lead.ok) return { success: false, error: `${lead.message} (An earlier meeting can only be booked by the agent as a short-notice exception.)` }
+    leadTimeStamp = listingAppointmentPolicyStamp(lead, new Date(), "ai_isa_booking")
+  } else if (!isAtLeastMinDaysOut(params.slot.startTime, spec.minDaysOut)) {
     return { success: false, error: `${spec.label}s must be at least ${spec.minDaysOut} day${spec.minDaysOut === 1 ? "" : "s"} out — the chosen slot is sooner than that.` }
   }
-  const svc = createServiceClient()
 
   // ── cancel-on-reschedule: supersede any prior OPEN appointment of this kind
   // for this entity before creating the new one, so the reminder sweep (which
@@ -508,7 +548,7 @@ async function bookAppointmentCore(params: BookAppointmentCoreParams): Promise<B
   }
 
   const calendarEventId = crypto.randomUUID()
-  const baseMetadata = { ...params.metadata, reminder_tiers_sent: [], superseded_appointment_id: supersededAppointmentId }
+  const baseMetadata = { ...params.metadata, reminder_tiers_sent: [], superseded_appointment_id: supersededAppointmentId, ...(leadTimeStamp ? { lead_time_policy: leadTimeStamp } : {}) }
 
   const inserted = await sentinelWrite(
     svc,
@@ -522,7 +562,7 @@ async function bookAppointmentCore(params: BookAppointmentCoreParams): Promise<B
       title: params.title,
       start_at: params.slot.startTime,
       end_at: params.slot.endTime,
-      timezone_name: "UTC",
+      timezone_name: listingZone ?? "UTC",
       location: params.location,
       is_system_generated: true,
       status: LISTING_APPOINTMENT_STATUS.PENDING_AGENT_CONFIRMATION,
@@ -531,6 +571,19 @@ async function bookAppointmentCore(params: BookAppointmentCoreParams): Promise<B
     { table: "calendar_events", flow: `${params.kind}_book`, brokerageId: params.brokerageId },
   )
   if (!inserted) return { success: false, error: "Failed to create the appointment." }
+
+  // THE FUNNEL IS TOLD AT THE TIME OF THE RESCHEDULE (wave 157 round 2 — F6 / W157-50). The superseded listing appointment's
+  // unsent seller parts stop NOW (revivably — the new booking adopts the prep when the agent confirms it), with a logged
+  // receipt; before, they kept sending on the old date until the next send attempt or the agent's confirm.
+  if (params.kind === "listing_appointment" && supersededAppointmentId) {
+    try {
+      const { handleListingAppointmentChanged } = await import("@/lib/workflow-orchestrator/chains/listing-appt-prep")
+      const r = await handleListingAppointmentChanged(svc, { brokerageId: params.brokerageId, calendarEventId: supersededAppointmentId, change: "superseded", origin: "ai_isa_rebook", reason: "the seller rebooked the listing appointment", actor: { type: "manager", managerKey: "ai_isa" } })
+      if (!r.ok) console.error(`[listing_appointment] superseded booking ${supersededAppointmentId}: its drip was NOT paused — ${r.error}`)
+    } catch (e) {
+      console.error(`[listing_appointment] superseded booking ${supersededAppointmentId}: drip pause threw — ${(e as Error)?.message ?? e}`)
+    }
+  }
 
   // Tentative hold on the calendar owner's OWN connected calendar. Best-effort —
   // the internal calendar_events row above is the durable record; a failed
@@ -784,7 +837,18 @@ async function confirmAppointmentCore(params: ConfirmCoreParams): Promise<Confir
     return { success: false, error: `This ${spec.label.toLowerCase()} was superseded by a reschedule and can no longer be confirmed.` }
   }
   const alreadyConfirmed = r.status === LISTING_APPOINTMENT_STATUS.CONFIRMED
-  const metadata = r.metadata ?? {}
+  let metadata = r.metadata ?? {}
+
+  // SEVEN FULL DAYS AFTER CONFIRMATION (wave 157, lane 157M.1 — owner ruling 1 measures from CONFIRMATION). A tentative
+  // hold the agent confirms late may no longer leave the seller seven full days; it is then refused with words the agent
+  // can act on (move it, or book the earlier time through the calendar's short-notice exception) — never silently
+  // confirmed into a crushed programme. The re-measured decision replaces the booking-time stamp.
+  if (!alreadyConfirmed && params.kind === "listing_appointment") {
+    const zone = await listingAppointmentZoneForBrokerage(svc, r.brokerage_id)
+    const lead = decideListingAppointmentBooking({ startAt: r.start_at, timeZone: zone })
+    if (!lead.ok) return { success: false, error: `This listing appointment is now fewer than seven full days away. ${lead.message}` }
+    metadata = { ...metadata, lead_time_policy: listingAppointmentPolicyStamp(lead, new Date(), "ai_isa_confirmation") }
+  }
 
   if (!alreadyConfirmed) {
     const confirmed = await sentinelWrite(

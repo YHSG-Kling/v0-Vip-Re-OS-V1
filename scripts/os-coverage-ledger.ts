@@ -119,7 +119,6 @@ const OWNER_HELD: Record<string, string> = {
   // WAVE 155 (lane 155R16, folding lane 155R18 request B1 — exact line from its notes): no caller in app/ lib/ scripts/
   // (app/newsletters/newsletters-client.tsx and marketing-studio-client.tsx say why NOT to call it); the scheduled path's survivor is
   // app/api/cron/send-email-campaigns; scripts/orphan-export-guard.ts already lists it as owner-ruled.
-  "server_action:app/actions/email-campaigns.ts#sendEmailCampaign": "@ownerRuled documented-hold — manual counterpart of the send-email-campaigns cron, waiting on an email-campaign management surface (email-campaigns.ts:454)",
   // WAVE 155 (lane 155R20 request R2, applied by the integrator): four rows whose owner the census rule cannot derive. Each is
   // dispositioned in scripts/owner-resolution-guard.ts §D with a reference owner; whether that reference IS the owner is the
   // owner's ruling (lane 155R18 owner decision 3), so they are held with the question — never frozen into the baseline.
@@ -145,8 +144,6 @@ const OWNER_HELD: Record<string, string> = {
   "server_action:app/actions/buyer-lifecycle-core.ts#executeBuyerStateTransition": "owner-held pending owner ruling (lane 155R22 part 3 — the census could not derive an accountable manager, and none is typed): Is every buyer lifecycle transition, whatever state it lands in, the Shopping Agent's act — or does each target state belong to the manager its event reaches? Until ruled: the act runs for the session seat under its gate, it is recorded, and no manager acts on its own",
   "server_action:app/actions/newsletter/fetch-local-news.ts#fetchLocalNews": "owner-held pending owner ruling (lane 155R22 part 3 — the census could not derive an accountable manager, and none is typed): Are a tenant's local news SOURCES part of the newsletter (the Campaign Orchestrator stewards local_news_sources) or tenant data the Data Steward keeps? The read ties one table of each. Until ruled: the act runs for the session seat under its gate, it is recorded, and no manager acts on its own",
   "server_action:app/actions/social/generate-social-post.ts#generateContextualDraft": "owner-held pending owner ruling (lane 155R22 part 3 — the census could not derive an accountable manager, and none is typed): Is a contextual social-post draft — returned to the composer, compliance-checked, nothing published — the Campaign Orchestrator's act? No table on its path says so (its only stewarded read is inside the compliance gate). Until ruled: the act runs for the session seat under its gate, it is recorded, and no manager acts on its own",
-  "orchestrator_event:transaction.contingency_cleared": "owner-held pending owner decision (lane 155R24): build or retire? Nothing produces the moment — no writer of transactions.*_contingency_removed_at, no trigger, no catalog milestone; the consumer is kept dormant (nothing runs)",
-  "orchestrator_event:transaction.closing_soon": "owner-held pending owner decision (lane 155R24): build or retire? A closing gift (closing_gifts.price_cents) is spend; the producer would be the deadline watcher's close-date approach; kept dormant (nothing runs) until the gift policy is ruled",
   "kernel_event:referral_converted": "owner-held pending owner decision 2 (does a registered manager's deterministic evidence rule count as the decision owner?): the award is decided by referralEvidenceTransaction (a closed/funded transaction must evidence the won referral) under recruiting_manager — a rule, not a named gate token",
   // ROUND 7 (lane 155R27) — four P2 rows whose only writes are carriers, each folded into a question the owner already holds: a principal's
   // governance act over the managers (two), the roster announcement beside its held sibling, and the seat's own audit row (own-record ruling).
@@ -157,18 +154,22 @@ const OWNER_HELD: Record<string, string> = {
   // ROUND 7 (lanes 155R28 / 155R29 / 155R30) — KEPT DOORS NOTHING CALLS. Each has no survivor to retire onto, is gated and receipted, and waits on
   // ONE product decision: wire it or retire it. Five sibling doors with a screen and readers were BUILT instead (the deal page's title / escrow,
   // participant and deadline dialogs); these seven are the ones where the missing half is a choice between designs, which is the owner's.
-  "server_action:app/actions/transactions.ts#updateTransaction": "owner-held pending owner decision (lanes 155R28 / 155R30): WIRE OR RETIRE? The only door that corrects a deal's own details (property address, client name) after creation. Nothing in the product calls it and the deal header has no edit affordance to hang it on. Kept safe meanwhile: tenant from the session, the agent on the deal or a tenant admin, its own fields only, a counted write, one receipt",
-  "server_action:app/actions/transactions.ts#generateCostBreakdown": "owner-held pending owner decision (lanes 155R28 / 155R30): WIRE, REPLACE OR RETIRE? The only writer of cost_breakdown_tracking (its reader card and the actual-cost input stand on it) is a MODEL-authored closing-cost estimate. Its prompt named an invented 6% commission and a column that does not exist (the price always read $0); both are fixed — it is now handed only recorded facts or 'not on file' — but a model writing money estimates a client may see is the owner's call (a deterministic estimator would be the honest survivor). Not wired; gated before any model spend",
   "server_action:app/actions/lead-intelligence.ts#resolveIdentity": "owner-held pending owner decision (lane 155R29, Q1): WIRE OR RETIRE? A staff re-match of one stored visitor signal to a contact. The automatic capture loop (trackBehavior → resolveSignalIdentity) already does this on arrival; nothing calls the manual door. If kept, should it be a lead-desk control (Leads belong to the brokerage — today any seat of the tenant may run it)? Kept safe meanwhile: uuid refusal, tenant from the session, one receipt",
-  "server_action:app/actions/lifetime-customer-touchpoints.ts#calculateEngagementScore": "owner-held pending owner decision (lane 155R29, Q2): WIRE (a recalculate control on the past-clients / referrals screen, or the nightly sphere cycle) OR RETIRE WITH ITS READERS? It is the ONLY writer of client_engagement_scores, which app/referrals/page.tsx reads for its sphere figures — until it is wired those figures have nothing to read. Kept safe meanwhile: tenant from the session, the contact proven in it, tenant-pinned reads that throw, a counted upsert, one receipt",
-  "server_action:app/actions/listing-lifecycle.ts#scheduleListingAppointment": "owner-held pending owner decision (lane 155R29, Q3): ROUTE THE LISTING-CONSULTATION SCHEDULER THROUGH IT (stage → APPOINTMENT_SET, listings.appointment_at) OR MERGE THOSE TWO WRITES ONTO createAppointment AND RETIRE IT? Two designs, one product rule (an appointment with a signed agreement is the owner's stated stage rule). Kept safe meanwhile: the listing and the contact proven in the session's tenant before any write, one receipt",
-  "server_action:app/actions/vendor-payments.ts#submitVendorInvoice": "owner-held pending owner decision (lane 155R29, Q4; the wave-146 money_legal ruling still holds): WIRE draft → submit beside createVendorInvoice on the vendor bills panel, OR RETIRE both onto the multi-persona submitVendorInvoice? Kept safe meanwhile: gated, tenant-pinned, counted, one FINANCIAL receipt",
-  "server_action:app/actions/communications.ts#addContactNote": "owner-held pending the wave-146 owner decision, unchanged (lane 155R29, Q5): should contact notes still sync to the external CRM? The live note door is app/actions/contacts.ts addContactNote; this namesake is the one that syncs, nothing calls it, and retiring it retires the sync",
   // WAVE 156 (integrator, after lane 156F): ONE MORE KEPT DOOR NOTHING CALLS. Lane 156F removed its only caller (the territory phase, which
   // recorded an off-site listing "view" for anonymous visitors who merely shared a city — a fabrication) and then retired the door; the
   // retirement named no survivor while external_behavior still has readers (lead-pipeline freshness / coverage / planner, the behavioral
   // summary, the person timeline, the privacy export), so the door was restored exactly as it stood: gated, tenant-pinned, uncalled.
-  "server_action:app/actions/lead-intelligence.ts#trackExternalActivity": "owner-held pending owner decision (wave 156, lanes 156F / integrator): WIRE OR RETIRE WITH ITS READERS? The only writer of external_behavior. Its one caller fabricated off-site views and is gone; the only legitimate caller would be a real first-party observation of ONE known visitor's off-site activity (a listing they saved or shared from a partner site, reported by their own signed-in portal or app session) — never an inference from city, IP or place. Kept safe meanwhile: gated by requireCallerOrCron and pinned to the caller's tenant; nothing runs",
+  // WAVE 157 (lane 157Q) — TEN ENTRIES LEFT THIS MAP, each because its question was answered in code (never to move a number):
+  //   ROW GONE (the door or consumer was retired or moved; the check above demands a real row):
+  //     contingency_cleared (157O.3: handler removed — the deadline monitor is the survivor), closing_soon (owner ruling D30: retired onto
+  //     its survivor, 157N's lib/gifting/closing-gift-handoff.ts walkthrough door → requestPolicyGiftOrder — recorded in
+  //     scripts/orchestrator-dormant-events-guard.ts, whose HELD list is now empty), generateCostBreakdown (157O.3: retired onto the deterministic
+  //     closing-cost estimate), scheduleListingAppointment (157O.3: retired), communications.ts addContactNote (157O.3: retired onto
+  //     app/actions/contacts.ts addContactNote), trackExternalActivity (157H: moved to lib/intent/external-activity.ts, a library
+  //     function — no longer a server action).
+  //   READS `working` WITHOUT THE HOLD (157O.3 wired each door the owner ruled on, D26): sendEmailCampaign (Studio "Send now"),
+  //     updateTransaction (deal header editor), calculateEngagementScore (nightly engagement-scores cron + Recalculate),
+  //     submitVendorInvoice (vendor panels' Submit / Issue draft).
 }
 /** Set by the census: manifest capabilities that are discoverable but not callable over MCP / REST (published, not rows). */
 let capabilityCatalogOnly = 0
@@ -421,8 +422,44 @@ const SIGNATURE_RE = new RegExp(`${SIGNATURE_CALL_RE.source}|\\bprocess\\.env\\.
 //     link decided; the holder proves the grant. A token lookup with no expiry, or no refusal, is not one.
 const EXPIRY_RE = /\bnew\s+Date\s*\(\s*[\w$.?]*expires_at\s*\)|\b[\w$.?]*expires_at\b\s*(?:[<>]=?|\)\s*[<>])/
 const REFUSAL_RE = /\bif\s*\(\s*!\s*[\w$.]+\s*\)\s*(?:\{\s*)?return\b/
-/** PURE (over string-blanked source) — the fail-closed internal shared-secret refusal, or null. */
-function internalSecretAt(ids: string): { token: string; index: number } | null {
+// (3) WAVE 159 (integrator, after lane 159E1's review fix R-07) — A SIGNED PER-CALL PURPOSE TOKEN. /api/voice/twilio/whisper used
+//     to compare ONE platform-wide secret with timingSafeEqual in its own file (a decision this census credited); the fix replaced
+//     it with a token that binds the tenant, the call, the conference and the number rung, and expires in minutes — a STRONGER
+//     door the census could not see, so the repair read as a NEW P0 gap. The shape, fail-closed BY CODE:
+//     `const c = await verifyXToken(…)` immediately followed by `if (!c) return …`, where verifyXToken is the ONE signer's
+//     verifier (lib/security/secret-crypto.ts verifyPurposeToken) or a lib/ export whose OWN body calls it — DERIVED
+//     (purposeTokenVerifiers), never a retyped list. A verifier call with no refusal on its result, and a function merely NAMED
+//     like one, are not doors (controls: section G5).
+let purposeVerifiers: Set<string> | null = null
+/** DERIVED — the one purpose-token verifier, and every lib/ export whose own body calls it. */
+function purposeTokenVerifiers(): Set<string> {
+  if (purposeVerifiers) return purposeVerifiers
+  const out = new Set<string>(["verifyPurposeToken"])
+  for (const file of FILES) {
+    if (!file.startsWith("lib/")) continue
+    const raw = rawOf(file)
+    if (!raw.includes("verifyPurposeToken")) continue
+    const src = blankStrings(blankComments(raw))
+    for (const m of src.matchAll(/\bexport\s+(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/g)) {
+      const close = matchParen(src, m.index! + m[0].length - 1)
+      // the body's brace is the first `{` that follows a `)` … `>`/identifier run on the signature line — skip a `{` that opens
+      // an inline return TYPE by taking the LAST top-level `{` before the first statement: the span to the matching brace of the
+      // first `{` after the signature that is followed by a newline.
+      const open = src.slice(close).search(/\{\s*\n/)
+      if (open < 0) continue
+      const at = close + open
+      if (/\bverifyPurposeToken\s*\(/.test(src.slice(at, matchBrace(src, at) + 1))) out.add(m[1])
+    }
+  }
+  return (purposeVerifiers = out)
+}
+/** PURE (over string-blanked source) — the fail-closed internal shared-secret refusal, or the signed purpose-token door, or null. */
+function internalSecretAt(ids: string, verifiers: Set<string> = purposeTokenVerifiers()): { token: string; index: number } | null {
+  for (const d of ids.matchAll(/\b(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:await\s+)?([A-Za-z_$][\w$]*)\s*\(/g)) {
+    if (!verifiers.has(d[2])) continue
+    const close = matchParen(ids, d.index! + d[0].length - 1)
+    if (new RegExp(`^\\s*;?\\s*if\\s*\\(\\s*!\\s*${reEsc(d[1])}\\s*\\)\\s*(?:\\{\\s*)?return\\b`).test(ids.slice(close + 1, close + 240))) return { token: `signed per-call purpose token (${d[2]})`, index: d.index! }
+  }
   const cron = /\b(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*verifyCronAuth\s*\([^;\n]*\)\s*;?\s*\n?\s*if\s*\(\s*\1\s*\)\s*(?:\{\s*)?return\b/.exec(ids)
   if (cron) return { token: "verifyCronAuth (fail-closed CRON_SECRET)", index: cron.index }
   for (const d of ids.matchAll(/\b(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*process\.env\.([A-Z0-9_]*(?:SECRET|TOKEN)[A-Z0-9_]*)\b/g)) {
@@ -827,6 +864,10 @@ interface Row {
   /** what the row's OWN path writes / sends / spends (the read-only rule and the ratchet both read this, never the verdict) */
   path_effects: { writes: string[]; egress: string[]; spend: string | null }
   classification: Classification | null; classification_evidence: string; root_cause_group: string | null; risk_class: RiskClass
+  /** WAVE 159 (lane Y11, gate N27): an audit-only kernel event's §5 verdict — "fact" · "attended: <token @ file:line>" · "UNATTENDED" ("n/a" for every other row) */
+  observation: string
+  /** WAVE 159 (lane Y11, gate N27): the cron_manager retry / dead-letter survivor a consequential autonomous row is BOUND to by rule when its own path names no recovery (null otherwise) */
+  recovery_bound: string | null
 }
 type Classification = "EXECUTABLE_GAP" | "DECLARATIVE_READ_ONLY" | "LEGACY_ORPHAN" | "SIMULATED_ONLY" | "OWNER_HELD" | "UNKNOWN"
 type RiskClass = "P0" | "P1" | "P2"
@@ -843,6 +884,9 @@ interface Draft {
   /** kernel event: true = every emission site passes `auditOnly: true` (emit.ts shouldFanOut skips the reactor by design);
    *  false = some site fans out; null = an emission site is not a door call this file can read (unprovable) */
   auditOnlyEmits?: boolean | null
+  /** WAVE 159 (lane Y11): the §5 verdict of an audit-only event (observationVerdict) — derived from the emitting function, never typed */
+  observation?: ObservationVerdict
+  observationWhy?: string
   /** files OTHER than the registry / the row's own module that still carry its value or name (a dynamic reference) */
   elsewhere?: string[]
   /** assistant tool: lib/ai-isa/persona-tool-policy.ts riskClassForTool */
@@ -977,9 +1021,11 @@ function actsAsGate(f: Facts): boolean {
  *  judged by name and structure only. */
 const AUTH_MODULE_RE = /(?:^|\/)(?:auth|security)\/|(?:^|\/)(?:[\w-]*-auth|auth-[\w-]*|require-[\w-]+)\.tsx?$/
 function isAuthorizationModule(file: string): boolean { return AUTH_MODULE_RE.test(file) }
-interface DelegatedWorker { name: string; at: string; reads: string[] }
+interface DelegatedWorker { name: string; at: string; reads: string[]
+  /** WAVE 157 (lane 157Q, rule K): the tables this worker reads BY PRIMARY KEY (`.eq("id", …)` on the read's own chain) */
+  addressed?: string[] }
 /** PURE — the worker-hop owner (rule above). `own` = the action's own span, `path` = its whole path, `workers` = its delegates. */
-function ownerOfDelegatedRead(own: Facts, path: Facts, workers: DelegatedWorker[]): { owner: string | null; why: string } | null {
+function ownerOfDelegatedRead(own: Facts, path: Facts, workers: DelegatedWorker[], keys: string[] = []): { owner: string | null; why: string } | null {
   if (!path.writes.size || [...path.writes.keys()].some((t) => !CARRIER_TABLES.has(t) && !isLogTable(t))) return null
   if ([...path.writes.keys()].some((t) => !CARRIER_TABLES.has(t) && !GENERIC_TELEMETRY.has(t) && !!TABLE_MANAGER[t])) return null
   if ([...own.reads].some((t) => !ACTOR_IDENTITY_READS.has(t) && !CARRIER_TABLES.has(t) && !!TABLE_MANAGER[t])) return null
@@ -990,10 +1036,61 @@ function ownerOfDelegatedRead(own: Facts, path: Facts, workers: DelegatedWorker[
     const m = TABLE_MANAGER[t]; if (!m) continue
     if (!by.has(m)) by.set(m, []); by.get(m)!.push({ table: t, worker: w })
   }
+  if (by.size > 1) return addressedRowOwner(workers, keys)
   if (by.size !== 1) return null
   const [owner, hits] = [...by.entries()][0]
   const w0 = hits[0].worker
   return { owner, why: `steward of what the worker it delegates to reads (${w0.name} @ ${w0.at} reads ${[...new Set(hits.map((h) => h.table))].slice(0, 2).join(", ")}); its only writes are carriers / logs` }
+}
+// WAVE 157 (lane 157Q, rule K) — THE ROW THE ACT IS ADDRESSED TO. When the workers' stewarded reads name TWO OR MORE stewards (the
+// rule above resolves nothing), the act's subject is still readable when BOTH ends name the same row: the ACTION is handed that
+// row's key (one of its own parameters is `<stem>Id` / `<stem>_id` — actionKeyStems) AND its delegates read exactly ONE stewarded
+// table whose name carries that stem BY ITS PRIMARY KEY (`.eq("id", …)` on that read's own chain): that is the row the act is
+// about; the reads keyed by an owner or tenant column (`.eq("agent_user_id", uid)`, `.eq("brokerage_id", b)`) are what the act
+// collects or is configured by. The key half is required: a delegate's id-keyed read of a row the caller never names (the brand-
+// voice loader's optional contact read, reached from draftTeamAnnouncementAction, whose input is { subject, body }) is not the act's
+// subject — the first measurement of K without it credited that action to the contacts' steward, a false owner. The census found it
+// on app/actions/sponsor-conversion.ts exportMySponsorItemsAction (lane 157E): the worker reads the conversion offer by id and the
+// person's own calendar entries and connected accounts by their user id — three stewards, so unresolved, while
+// scripts/owner-resolution-guard.ts §D (G09) names the offer's steward. Applied ONLY where the worker rule found two or more
+// stewards (it never overrides a single-steward answer, and never creates an owner where the workers read nothing stewarded);
+// identity tables (ACTOR_IDENTITY_READS) and carriers never count; two addressed stewards resolve NOTHING. Controls: section G (G14 K).
+// Blind spot: lexical — a key column other than `id`, a `.match({ id })`, an `.in("id", …)` or a key read through a helper outside the
+// worker's same-file closure is not seen (the row stays unresolved, as before).
+function addressedRowOwner(workers: DelegatedWorker[], keys: string[]): { owner: string | null; why: string } | null {
+  if (!keys.length) return null
+  const named = (t: string) => t.split("_").some((seg) => keys.includes(seg.replace(/s$/, "")))
+  const addr = subjectReads(workers.flatMap((w) => w.addressed ?? [])).filter((t) => !ACTOR_IDENTITY_READS.has(t) && named(t))
+  const stewards = [...new Set(addr.map((t) => TABLE_MANAGER[t]).filter(Boolean))]
+  if (stewards.length !== 1) return null
+  const w0 = workers.find((w) => (w.addressed ?? []).some((t) => TABLE_MANAGER[t] === stewards[0]))!
+  return { owner: stewards[0], why: `steward of the row its delegate addresses by primary key (${w0.name} @ ${w0.at} reads ${addr.filter((t) => TABLE_MANAGER[t] === stewards[0]).slice(0, 2).join(", ")} by id; its other stewarded reads are keyed by owner / tenant); its only writes are carriers / logs` }
+}
+/** PURE (rule K) — the stems of the row keys an action is HANDED: every `<stem>Id` / `<stem>_id` identifier in its signature (the text
+ *  of its first parameter list, string-blanked), lower-cased, at least three letters (`offerId` → "offer"; `id` alone names nothing). */
+function actionKeyStems(signature: string): string[] {
+  return [...new Set([...signature.matchAll(/\b([a-z][A-Za-z]{2,}?)(?:Id|_id)\b/g)].map((m) => m[1].toLowerCase()))]
+}
+/** PURE (rule K) — the tables read BY PRIMARY KEY in [start, end) of a file: a READ `.from("t")` (a real call — present in the
+ *  string-blanked view) whose own chain, cut at the next `.from(` or the end of its statement, carries `.eq("id", …)`. `code` is the
+ *  COMMENT-BLANKED source (strings kept), so a key in a comment is not one. */
+function addressedReadsIn(code: string, ids: string, froms: FromLit[], start: number, end: number): string[] {
+  const out = new Set<string>()
+  const R = new RegExp(READ_RE.source)
+  for (const s of froms) {
+    if (s.at < start || s.at >= end || !ids.startsWith(".from(", s.at)) continue
+    const r = R.exec(s.text); if (!r) continue
+    const rest = code.slice(s.at + 6, end)
+    const cut = rest.search(/\.from\(|;|\n\s*\n|\n\s*(?:const|let|if|return|for|throw)\b/)
+    const chain = cut < 0 ? rest : rest.slice(0, cut)
+    if (/\.eq\(\s*["'`]id["'`]\s*,/.test(chain)) out.add(r[1])
+  }
+  return [...out]
+}
+/** PURE (lane 157Q, rule L) — the identifiers a span PASSES as a bare call argument (`f(b, getX)`, `f(getX)`): a function handed to
+ *  a worker that the worker invokes is a delegate too. A call (`getX()`), a member (`o.getX`), an assignment and a string are not. */
+function passedReferences(ids: string): Set<string> {
+  return new Set([...ids.matchAll(/[(,]\s*([A-Za-z_$][\w$]*)\s*(?=[,)])/g)].map((m) => m[1]))
 }
 const CALLEE_RE = /\b([A-Za-z_$][\w$]*)\s*(?:<[^<>()]*>)?\s*\(/g
 /** The delegates of the span [from, to) of `file` (rule above). `fns` / `v` are passed so a planted fixture walks too. */
@@ -1011,7 +1108,8 @@ function delegatedWorkers(file: string, v: Views, fns: FnSpan[], from: number, t
       return
     }
     const byName = new Map(tfns.map((f) => [f.name, f]))
-    const reads = new Set<string>(); const seen = new Set([fn.name]); const queue = [fn]
+    const reads = new Set<string>(); const addressed = new Set<string>(); const seen = new Set([fn.name]); const queue = [fn]
+    let tcode: string | null = null
     while (queue.length) {
       const cur = queue.pop()!
       const cf = factsOfSpan(tFile, tv, cur.start, cur.end)
@@ -1019,11 +1117,19 @@ function delegatedWorkers(file: string, v: Views, fns: FnSpan[], from: number, t
       // helper whatever its name (app/actions/open-house-kernel.ts resolveOpenHouseScope: getAgentContext + the tenant proof)
       if (actsAsGate(cf)) { if (cur === fn) return; continue }
       for (const t of cf.reads) reads.add(t)
+      if (cf.reads.size) { tcode ??= viewCache.get(tFile) === tv ? codeOf(tFile) : null; if (tcode) for (const t of addressedReadsIn(tcode, tv.ids, tv.froms, cur.start, cur.end)) addressed.add(t) }
       for (const m of tv.ids.slice(cur.start, cur.end).matchAll(CALLEE_RE)) { const c = byName.get(m[1]); if (c && !seen.has(c.name) && !isNotAWorker(c.name)) { seen.add(c.name); queue.push(c) } }
     }
-    out.set(key, { name: fnName, at: `${tFile}:${fn.line}`, reads: [...reads] })
+    out.set(key, { name: fnName, at: `${tFile}:${fn.line}`, reads: [...reads], addressed: [...addressed] })
   }
   const called = new Set([...ids.matchAll(CALLEE_RE)].map((m) => m[1]))
+  // WAVE 157 (lane 157Q, rule L): an imported function the span HANDS to a worker as an argument (`agreedCommissionOnFile(b,
+  // getDefaultCommissionStructure)`) is invoked by that worker — a delegate exactly as if the span called it. Found on
+  // app/actions/calculators.ts calculateSellerNet: lane 157R.1 changed `loadAgreedCommission: async (b) => f(await
+  // getDefaultCommissionStructure(b))` into `(b) => agreedCommissionOnFile(b, getDefaultCommissionStructure)` — the same reader of
+  // the brokerage's commission terms, now passed instead of called, and the worker hop lost it. IMPORTED bindings only (a same-file
+  // value passed on is a local, not a door), through the same gate / identity / ledger filters as a call. Controls: section G (G14 L).
+  const passed = passedReferences(ids)
   for (const n of called) if (n !== self && fns.some((x) => x.name === n)) add(file, v, fns, n, n)
   for (const e of edgesOf(file)) {
     if (e.target === file) continue
@@ -1031,7 +1137,7 @@ function delegatedWorkers(file: string, v: Views, fns: FnSpan[], from: number, t
     for (const p of e.pairs) {
       if (!p.local) { if (inSpan && p.name !== "*" && p.name !== "default") add(e.target, views(e.target), fnsOf(e.target), p.name, p.name); continue }
       if (p.name === "*") { for (const m of ids.matchAll(new RegExp(`\\b${reEsc(p.local)}\\s*\\.\\s*([A-Za-z_$][\\w$]*)\\s*\\(`, "g"))) add(e.target, views(e.target), fnsOf(e.target), m[1], m[1]); continue }
-      if (p.name !== "default" && called.has(p.local)) add(e.target, views(e.target), fnsOf(e.target), p.name, p.local)
+      if (p.name !== "default" && (called.has(p.local) || passed.has(p.local))) add(e.target, views(e.target), fnsOf(e.target), p.name, p.local)
     }
   }
   return [...out.values()]
@@ -1175,7 +1281,7 @@ function finish(d: Draft): Row {
   const text = rowText(d, effects.writes.filter((t) => !METER_TABLES.has(t)))
   const domain_b2 = domainOf(planes, text)
   const risk_class = riskOf(text, effects.egress, d.toolRisk, consequential, domain_b2)
-  const cls = classify({ id: d.id, kind: d.kind, state: st, missing, consequential, worker: !!d.worker, effects, auditOnlyEmits: d.auditOnlyEmits, elsewhere: d.elsewhere,
+  const cls = classify({ id: d.id, kind: d.kind, state: st, missing, consequential, worker: !!d.worker, effects, auditOnlyEmits: d.auditOnlyEmits, observation: d.observation, elsewhere: d.elsewhere,
     providerRoute: d.kind !== "server_action" && PROVIDER_ROUTES.has("/" + d.entry.split(":")[0].replace(/^app\//, "").replace(/\/route\.tsx?$/, "")),
     externalCaller: d.kind === "server_action" ? null : verifiedExternalCaller("/" + d.entry.split(":")[0].replace(/^app\//, "").replace(/\/route\.tsx?$/, ""), readRepoFile), ownerHeldWhy: heldWhy })
   const sourceTrust = f.session ? "authenticated session" : d.kind === "webhook" || (d.kind === "http" && decision?.startsWith("provider of record")) ? (f.signature ? "provider (signature-verified)" : "provider (UNVERIFIED)")
@@ -1219,7 +1325,10 @@ function finish(d: Draft): Row {
     consequential, state: st, missing,
     why: heldWhy ?? (missing.length ? `missing: ${missing.join(", ")}` : consequential ? "trigger → worker → owner → decision → evidence → readback" : "read / decide surface: trigger → worker"),
     ...row0, root_cause_group: null,
+    observation: d.kind === "kernel_event" && d.auditOnlyEmits === true && d.observation ? (d.observation === "attended" ? `attended: ${d.observationWhy ?? ""}` : d.observation === "UNATTENDED" ? "UNATTENDED" : "fact") : "n/a",
+    recovery_bound: null,
   }
+  out.recovery_bound = recoveryBinding(out, RECOVERY_SURVIVORS)
   out.root_cause_group = groupOf(out)
   return out
 }
@@ -1302,7 +1411,7 @@ function effectsOf(d: Draft): Row["path_effects"] {
   return { writes: [...o.writes.keys()], egress: [...new Set(o.egress.map((e) => e.token))], spend: o.budget ? `${o.budget.token} @ ${o.budget.at}` : null }
 }
 interface ClassInput { id: string; kind: TriggerKind; state: State; missing: Link[]; consequential: boolean; worker: boolean; effects: Row["path_effects"]
-  auditOnlyEmits?: boolean | null; elsewhere?: string[]; providerRoute?: boolean; externalCaller?: string | null; ownerHeldWhy?: string }
+  auditOnlyEmits?: boolean | null; elsewhere?: string[]; providerRoute?: boolean; externalCaller?: string | null; ownerHeldWhy?: string; observation?: ObservationVerdict }
 /** PURE — the classification rule (directive B1). Returns null for a working row (nothing to classify). */
 function classify(x: ClassInput): { c: Classification; ev: string } | null {
   if (x.state === "working") return null
@@ -1325,11 +1434,96 @@ function classify(x: ClassInput): { c: Classification; ev: string } | null {
     return { c: "UNKNOWN", ev: `${x.kind}: the caller may be outside the repo (provider console, external client, another scheduler) — unreferenced is not dead (CLAUDE.md §1)` }
   }
   if (x.missing.includes("worker")) {
+    // WAVE 159 (lane Y11, N27; addendum §5: "An observation-only outcome must not leave an obligation unattended"): an audit-only
+    // event whose NAME says an obligation was left (a failure, a stall, a refusal, an exhausted budget) and whose emitting function
+    // tells no one and retries nothing is NOT a closed record — it is a gap, whatever its emit flag says.
+    if (x.kind === "kernel_event" && x.auditOnlyEmits === true && x.observation === "UNATTENDED") return { c: "EXECUTABLE_GAP", ev: "an observation-only event that names a left obligation (failed / stalled / refused / exhausted …) and whose emitting function notifies no one, escalates nothing and retries nothing (addendum §5: an observation-only outcome must not leave an obligation unattended)" }
     if (x.kind === "kernel_event" && x.auditOnlyEmits === true) return { c: "DECLARATIVE_READ_ONLY", ev: "every emission site passes `auditOnly: true` (lib/kernel/emit.ts shouldFanOut skips the reactor): the lifecycle_events row IS the record; no write, send or spend follows it" }
     return { c: "EXECUTABLE_GAP", ev: x.kind === "kernel_event" ? (x.auditOnlyEmits === null ? "emitted and fanned out with no consumer (an emission site is not a readable door call — audit-only cannot be proven)" : "emitted and fanned out to the reactor, which has no consumer") : "registered, nothing executes it" }
   }
   if (x.kind === "assistant_tool" && noEffects && x.worker) return { c: "DECLARATIVE_READ_ONLY", ev: "the tool's own case writes no table, calls no egress door and passes no spend gate; it is consequential only because its risk class is not READ" }
   return { c: "EXECUTABLE_GAP", ev: `a reachable path lacks ${x.missing.join(", ")}` }
+}
+
+// (3) A PLATFORM-STAFF DOOR THE ADDENDUM §5 MAP ANSWERS VERBATIM. STAFF_DOOR_Q holds every staff act with no derivable owner. Two rows of §5
+//     name an owner for a staff act outright: "Platform subscriber acquisition/onboarding → platform-level `platform_sentinel` and existing
+//     SaaS control plane" and "Operational retries, missed sends, dead-letter queue and recovery → cron_manager". A staff door whose module or
+//     verb says subscriber / onboarding, or whose verb is a replay / retry / reap, is owned by that row's owner; every other staff door keeps
+//     its held question (no ruling is invented).
+const SECTION5_ONBOARDING = "Platform subscriber acquisition/onboarding → platform-level `platform_sentinel` and existing SaaS control plane"
+const SECTION5_RECOVERY = "Operational retries, missed sends, dead-letter queue and recovery → cron_manager"
+// A THIRD OWNER, BY THE OWNER'S OWN RULING (not §5): OI-Y11-1 (docs/operations/WAVE159-OWNER-ITEMS.md) asked which registered key owns the
+// platform's data licensing — the Reddit agreement's record / co-sign / revoke doors — and the owner answered on 2026-12-11. The co-sign
+// and revoke doors already derive data_steward from the table they write; the record door writes only the staff audit log, so it was the
+// one row left holding the question. A staff door whose verb records, co-signs or revokes a platform data licence is data_steward's.
+const OWNER_RULING_DATA_LICENSING = "owner ruling OI-Y11-1 (2026-12-11): data_steward (\"source provenance\" — data licensing is provenance, not the SaaS control plane)"
+/** PURE — the §5 owner of a platform-staff door (or the owner's ruling for a data-licence door), or null (the door stays held). */
+function staffDoorSection5Owner(file: string, action: string): { owner: string; why: string } | null {
+  if (/subscriber|onboard/i.test(file) || /subscriber|onboard/i.test(action)) return { owner: "platform_sentinel", why: `addendum §5 row, verbatim: "${SECTION5_ONBOARDING}"` }
+  if (/^(?:replay|retry|reap|redrive)[A-Z_]/.test(action)) return { owner: "cron_manager", why: `addendum §5 row, verbatim: "${SECTION5_RECOVERY}"` }
+  if (/^(?:record|cosign|revoke)\w*PlatformLicense$/.test(action)) return { owner: "data_steward", why: OWNER_RULING_DATA_LICENSING }
+  return null
+}
+// ══ 6c. WAVE 159 (lane Y11, gate G159-N27) — THE TWO RULES ROUND Y ADDED ═══════════════════════════════════════════════════
+// (1) OBSERVATION-ONLY EVENTS (addendum §5: "An observation-only outcome must not leave an obligation unattended"). An audit-only
+//     kernel event (every emission passes `auditOnly: true`) is a RECORD. A record of a FACT (created, completed, approved, updated …)
+//     leaves nothing to do. A DECISION (rejected / declined / cancelled / gated / dropped / disabled: a reviewer, an actor or a policy
+//     chose it, the record carries the reason, and the chooser already knows) is a fact too. A record of a LEFT OBLIGATION — its name says failed / stalled / refused / exhausted / blocked / expired — is
+//     closed only when the function that emits it also tells a person or a manager, opens a task, escalates, retries or self-heals.
+//     The emit door itself never counts (NEXT_RE names emitKernelEvent: using it here would make the rule vacuous).
+// (2) RECOVERY BY RULE (addendum §5: "Operational retries, missed sends, dead-letter queue and recovery → cron_manager; the domain
+//     manager whose task failed remains accountable"). A consequential autonomous row whose own path names no retry / sweep /
+//     escalation is BOUND to the platform survivor of its trigger kind — only when that survivor VERIFIES in code on every run
+//     (the function exists, its policy is called, a CRON_REGISTRY cron reaches it, the registry names cron_manager). A kind with no
+//     verified survivor stays unbound and is COUNTED, not hidden.
+type ObservationVerdict = "fact" | "attended" | "UNATTENDED"
+const OBLIGATION_EVENT_RE = /(?:^|_)(?:failed|failure|error|stalled|exhausted|refused|blocked|expired)(?:_|$)/
+const ATTEND_CALL_RE = /\b(?:notify\w*|createNotification|insertNotification|raise\w*Notification\w*|publishManagerSignal|requestDelegation|escalate\w*|retry\w*|recordSelfHeal|reportOperationOutcome|collectError|recordCronFailure\w*|createTask\w*|recordNonAction)\s*\(/
+const ATTEND_TABLE_RE = /\.from\(\s*["'`](?:notifications|tasks|transaction_tasks|approval_items|manager_signals|self_heal_events|ingress_dead_letters|automation_errors)["'`]\s*\)\s*\.(?:insert|upsert)\b/
+/** PURE — the §5 verdict of an audit-only event from its name and what its emitting function does (`attendedBy`: the first attending token, or null). */
+function observationVerdict(value: string, attendedBy: string | null): { verdict: ObservationVerdict; why: string } {
+  if (!OBLIGATION_EVENT_RE.test(value)) return { verdict: "fact", why: "a record of a fact: its name leaves no obligation" }
+  if (attendedBy) return { verdict: "attended", why: `names a left obligation; its emitting function attends it: ${attendedBy}` }
+  return { verdict: "UNATTENDED", why: "names a left obligation and its emitting function notifies no one, escalates nothing and retries nothing" }
+}
+/** PURE — the first attending call / table write in a function span (`ids` is the blankStrings view, `code` the comment-blanked view of the same span), as `token @ file:line`. */
+function attendingToken(ids: string, code: string, file: string, lineOf: (i: number) => number): string | null {
+  const c = ATTEND_CALL_RE.exec(ids); if (c) return `${c[0].replace(/\s*\($/, "")} @ ${file}:${lineOf(c.index)}`
+  const t = ATTEND_TABLE_RE.exec(code); if (t) return `${t[0].replace(/\s+/g, "")} @ ${file}:${lineOf(t.index)}`
+  return null
+}
+/** A verified survivor: where the retry / dead-letter machinery lives and the sentence a bound row carries. */
+interface RecoverySurvivor { kind: TriggerKind; text: string }
+/** PURE over `read` (a file's text or null) and the scheduled cron paths — the survivors that VERIFY. A survivor missing any link is simply absent. */
+function recoverySurvivors(read: (f: string) => string | null, cronPaths: string[]): RecoverySurvivor[] {
+  const out: RecoverySurvivor[] = []
+  const reaper = read("lib/kernel/signal-reaper.ts"), policy = read("lib/kernel/signal-reaper-policy.ts"), net = read("lib/intelligence/reaper-net.ts")
+  const route = read("app/api/cron/manager-signals/route.ts"), registry = read("lib/kernel/manager-registry.ts")
+  const line = (t: string | null, re: RegExp) => { if (!t) return 0; const m = re.exec(t); return m ? t.slice(0, m.index).split("\n").length : 0 }
+  const fnLine = line(reaper, /export\s+async\s+function\s+reapStuckManagerSignals\b/)
+  const verified = !!reaper && fnLine > 0 && /\bshouldAutoReplaySignal\s*\(/.test(reaper) && !!policy && /export\s+(?:const|function)\s+(?:shouldAutoReplaySignal|SIGNAL_AUTO_REPLAY_CAP)\b/.test(policy)
+    && !!net && /\breapStuckManagerSignals\b/.test(net) && !!route && /\brunReaperNet\s*\(/.test(route) && cronPaths.includes("/api/cron/manager-signals")
+    && !!registry && /\bsignal_dead_letter_retry\s*:\s*\{\s*manager\s*:\s*["']cron_manager["']/.test(registry)
+  if (verified) out.push({ kind: "manager_signal", text: `bound by rule (addendum §5 "Operational retries, missed sends, dead-letter queue and recovery → cron_manager"): reapStuckManagerSignals @ lib/kernel/signal-reaper.ts:${fnLine} — a stalled handoff is re-handed to its addressee a bounded number of times (shouldAutoReplaySignal) and then escalated to a person; run by REAPER_NET (lib/intelligence/reaper-net.ts) from /api/cron/manager-signals (CRON_REGISTRY); the addressed domain manager stays accountable` })
+  // WAVE 159 (Dec 11 corrections, OI-Y11-2): the KERNEL-EVENT survivor — a failed reaction receipt re-driven through the one
+  // fan-out on the reaper net's health lane. Every link is checked, the same way: the sweep exists and calls processKernelEvent
+  // and reads the loop stop, the fan-out stores the replay envelope and records a pre-claim failure, the reaper-net entry is on
+  // the health lane, the manager-signals cron runs that lane, and the registry names cron_manager.
+  const replay = read("lib/kernel/kernel-reaction-replay.ts"), engine = read("lib/kernel/notification-engine.ts")
+  const replayLine = line(replay, /export\s+async\s+function\s+replayFailedKernelReactions\b/)
+  const kernelVerified = !!replay && replayLine > 0 && /\bprocessKernelEvent\b/.test(replay) && /\bLEDGER_LOOP_STOPPED\b/.test(replay)
+    && !!engine && /\breplay_envelope\b/.test(engine) && /\brecordFailedAction\s*\(/.test(engine) && /\breactsOnNonActingClaim\s*\(/.test(engine)
+    && !!net && /domain:\s*["']kernel_reaction_replay["'][\s\S]{0,200}?lane:\s*["']health["'][\s\S]{0,600}?\breplayFailedKernelReactions\b/.test(net)
+    && !!route && /\brunReaperNet\s*\([^)]*lane:\s*["']health["']/.test(route) && cronPaths.includes("/api/cron/manager-signals")
+    && !!registry && /\bkernel_reaction_replay\s*:\s*\{\s*manager\s*:\s*["']cron_manager["']/.test(registry)
+  if (kernelVerified) out.push({ kind: "kernel_event", text: `bound by rule (addendum §5 "Operational retries, missed sends, dead-letter queue and recovery → cron_manager"): replayFailedKernelReactions @ lib/kernel/kernel-reaction-replay.ts:${replayLine} — a failed reaction receipt is re-driven through processKernelEvent with its own cycle on the health lane every 30 minutes; the action ledger re-claims it a bounded number of times and then stamps loop_stopped, which os-health hands to a person` })
+  return out
+}
+let RECOVERY_SURVIVORS: RecoverySurvivor[] = []
+/** PURE — the binding a row earns: consequential, autonomous, no recovery on its own path, and a verified survivor for its kind. */
+function recoveryBinding(r: { consequential: boolean; trigger_kind: TriggerKind; failure_handling: string }, survivors: RecoverySurvivor[]): string | null {
+  if (!r.consequential || !AUTONOMOUS.includes(r.trigger_kind) || !r.failure_handling.startsWith("unresolved")) return null
+  return survivors.find((x) => x.kind === r.trigger_kind)?.text ?? null
 }
 
 // ── THE ROOT-CAUSE GROUPS: one shared change closes each. First matching rule wins; every EXECUTABLE_GAP lands in exactly one
@@ -1341,6 +1535,9 @@ const isSessionDecided = (r: Row) => /^(session actor|human approver)/.test(r.de
 const OWNER_FROM_WRITES_KINDS: TriggerKind[] = ["http", "webhook", "server_action", "kernel_event"]
 const unstewarded = (r: Row) => r.path_effects.writes.filter((t) => !CARRIER_TABLES.has(t) && !isLogTable(t) && !TABLE_MANAGER[t])
 const GROUPS: GroupDef[] = [
+  { id: "G15-observation-unattended", title: "audit-only events that name a left obligation (failed / stalled / refused / exhausted …) whose emitting function tells no one — an observation-only outcome left unattended (addendum §5)", leverage: [["lib/kernel/emit.ts", "emitKernelEvent"], ["lib/kernel/manager-signals.ts", "publishManagerSignal"]],
+    fix: "at the emit site: tell the accountable person or manager (notification / task / publishManagerSignal), escalate, or retry — the same function that records the failure attends it", proof: "scripts/wave159-y11-guard.ts: an unattended obligation fixture is an EXECUTABLE_GAP and is never counted working; an attended one is closed", split: "per emitting module",
+    match: (r) => r.trigger_kind === "kernel_event" && r.observation === "UNATTENDED" },
   { id: "G01-event-no-consumer", title: "kernel events emitted and fanned out, but the reactor has no case — the event dies at the bus", leverage: [["lib/kernel/event-reactor.ts", "dispatchKernelEvent"], ["lib/kernel/emit.ts", "emitKernelEvent"]],
     fix: "per event: a reactor case that publishes the owning manager's registered signal (the 151 routed events are the pattern), OR — where the owner has ruled it a record — `auditOnly: true` at the emit site (an owner decision, never a default)", proof: "a canary emits each event through dispatchKernelEvent against memSupabase and asserts a manager_signals row for the named consumer; red at the base (zero rows)", split: "split by domain (one lane per 2–3 domains); the reactor file is shared — serialize edits",
     match: (r) => r.trigger_kind === "kernel_event" && r.missing.includes("worker") },
@@ -1741,7 +1938,11 @@ function topLevelFns(v: Views): FnSpan[] {
     const s = m.index! + m[1].length
     let i = s + m[0].length - m[1].length
     if (m[3]) {
-      // past the parameter list, then the first `{` that is a BODY (a return-type object is followed by > | & , [ { =)
+      // past the parameter list, then the first `{` that is a BODY (a return-type object is followed by > | & , [ { = or `)`).
+      // `)` (wave 157): a return type that PARENTHESISES an intersection — `Promise<{ ok: true } | (Fail & { choices?: … })>` — closes
+      // its object type against a `)`. Without it the type literal was taken for the body, the function's span ended there, and a
+      // door that writes read as read-only and LEFT the census (scheduleDelegatedMarketingPost did, 3108 → 3107 rows). A top-level
+      // function declaration's body is never followed by `)`. Control: section G.
       let depth = 0, j = v.ids.indexOf("(", s)
       for (; j < v.ids.length; j++) { const c = v.ids[j]; if (c === "(") depth++; else if (c === ")") { depth--; if (depth === 0) break } }
       i = j + 1
@@ -1749,7 +1950,7 @@ function topLevelFns(v: Views): FnSpan[] {
         const o = v.ids.indexOf("{", i); if (o < 0) { i = -1; break }
         const close = matchBrace(v.ids, o)
         const after = v.ids.slice(close + 1).match(/^\s*(\S)/)?.[1] ?? ""
-        if (/[>|&,\[{=]/.test(after)) { i = close + 1; continue }
+        if (/[>|&,\[{=)]/.test(after)) { i = close + 1; continue }
         out.push({ name, start: s, end: close + 1, exported: !!m[2], line: lineAt(v, s) }); break
       }
     } else {
@@ -1910,9 +2111,11 @@ function apiCallers(file: string): string[] {
 async function census(extraCron: Array<{ path: string; schedule: string }> = [], fixtureFiles: Array<{ file: string; raw: string }> = [], plantedOnly = false): Promise<Census> {
   const reg = await import("../lib/kernel/manager-registry")
   TABLE_MANAGER = reg.TABLE_MANAGER as Record<string, string>
-  MANAGER_KEYS = new Set(Object.keys(reg.MANAGERS))
+  // WAVE 159 (lane Y11): the platform tier's registered manager (PLATFORM_MANAGERS — platform_sentinel) is a registry key too; an owner outside both stays invented
+  MANAGER_KEYS = new Set([...Object.keys(reg.MANAGERS), ...Object.keys((reg as { PLATFORM_MANAGERS?: object }).PLATFORM_MANAGERS ?? {})])
   const CRON_MANAGER = reg.CRON_MANAGER as Record<string, string>
   const { CRON_REGISTRY } = await import("../lib/kernel/cron-dispatch")
+  RECOVERY_SURVIVORS = recoverySurvivors(readRepoFile, CRON_REGISTRY.map((x: { path: string }) => x.path))
   const { SIGNAL_REGISTRY } = await import("../lib/kernel/signal-registry")
   const { KernelEvent } = await import("../lib/kernel/events")
   const capReg = await import("../lib/agentic-os/app-capability-registry")
@@ -2107,7 +2310,7 @@ async function census(extraCron: Array<{ path: string; schedule: string }> = [],
       worker, owner: ow.owner, ownerWhy: ow.why, facts, actorHint: "kernel event bus",
       decisionHint: link ? `routed to ${link.map(([, dcs]) => dcs).join("; ")} — the decision is judged on manager_signal:${link[0][0]}` : undefined,
       evidenceHint: link ? `manager_signals row (publishManagerSignal, signal "${link.map(([s]) => s).join(", ")}") @ ${worker}` : undefined,
-      auditOnlyEmits,
+      auditOnlyEmits, ...(auditOnlyEmits === true ? observationOf(key, value, emitters) : {}),
       heldWhy: eventLedgerHold(value, { worker: !!worker, emitted: emitters.length > 0, auditOnlyEmits }, EVENT_OWNER_HELD),
       elsewhere: emitters.length ? [] : [...new Set([...(kernelRefs.get(key) ?? []), ...(LIT_FILES.get(value) ?? [])]
         .filter((f) => f !== "lib/kernel/events.ts" && !reactorFiles.includes(f) && !(consumerSites.get(key) ?? []).some((s) => s.file === f))
@@ -2131,6 +2334,25 @@ async function census(extraCron: Array<{ path: string; schedule: string }> = [],
       .filter(([s]) => !al.spans.some(([a, b]) => s >= a && s < b))
     callsCache.set(f, calls)
     return calls
+  }
+  /** WAVE 159 (lane Y11, N27): the §5 verdict of an audit-only event — read from the FUNCTION that emits it at each site (the
+   *  innermost top-level function around the site; the whole file when none surrounds it). One site that attends is enough for
+   *  "attended" (the event is not silent anywhere); a named obligation with NO attending site is UNATTENDED. */
+  function observationOf(key: string, value: string, files: string[]): { observation: ObservationVerdict; observationWhy: string } {
+    let attended: string | null = null
+    for (const f of files) {
+      const v = views(f)!; const code = emitCode.get(f) ?? codeOf(f)
+      const sites = [...v.ids.matchAll(new RegExp(`\\bKernelEvent\\.${key}\\b`, "g"))].map((m) => m.index!)
+        .concat([...code.matchAll(new RegExp(`["'\`]${reEsc(value)}["'\`]`, "g"))].map((m) => m.index!).filter((i) => literalEventSite(code, i, fileDoorCalls(f))))
+      const fns = fnsOf(f)
+      for (const at of sites) {
+        const around = fns.filter((x) => x.start <= at && at < x.end).sort((a, b) => (a.end - a.start) - (b.end - b.start))[0]
+        const from = around?.start ?? 0, to = around?.end ?? v.ids.length
+        attended ??= attendingToken(v.ids.slice(from, to), code.slice(from, to), f, (i) => lineAt(v, from + i))
+      }
+    }
+    const o = observationVerdict(value, attended)
+    return { observation: o.verdict, observationWhy: attended ?? o.why }
   }
   function auditOnlyEmission(key: string, value: string, files: string[]): boolean | null {
     let any = false
@@ -2382,7 +2604,7 @@ async function census(extraCron: Array<{ path: string; schedule: string }> = [],
       const callers = [...(importers?.get(fn.name) ?? []), ...(importers?.get("*") ?? [])]
       // WAVE 155 (lane 155R22): …then the worker hop (ownerOfDelegatedRead) where the own span read no stewarded table at all
       // …and FIRST a write through a same-file literal table map (rule I, part 3): a write outranks any read
-      const ow = ((o) => { if (o.owner) return o; const tm = tableMapOwner(file, v, fixture ? codeOf(file, fixture.raw) : codeOf(file), closureSpans(fns, v, fn)); if (tm) return tm; const own = factsOfSpan(file, v, fn.start, fn.end); return ownerOfAuditedRead(own, facts) ?? ownerOfDelegatedRead(own, facts, delegatedWorkers(file, v, fns, fn.start, fn.end, fn.name)) ?? o })(ownerFromWrites(facts))
+      const ow = ((o) => { if (o.owner) return o; const tm = tableMapOwner(file, v, fixture ? codeOf(file, fixture.raw) : codeOf(file), closureSpans(fns, v, fn)); if (tm) return tm; const own = factsOfSpan(file, v, fn.start, fn.end); return ownerOfAuditedRead(own, facts) ?? ownerOfDelegatedRead(own, facts, delegatedWorkers(file, v, fns, fn.start, fn.end, fn.name), actionKeyStems(/\(([^)]*)\)/.exec(v.ids.slice(fn.start, fn.end))?.[1] ?? "")) ?? o })(ownerFromWrites(facts))
       // WAVE 155 (lane 155B1) — A SIBLING CALL IS A CALLER. An export that no file imports may still run: another export of the
       // SAME module that IS imported calls it (closureSpans — the exact same-file call graph the facts already walk). The
       // census read only importers, so such an export read as "no trigger". Controls: section F (a sibling-called export
@@ -2396,6 +2618,8 @@ async function census(extraCron: Array<{ path: string; schedule: string }> = [],
         staffDoor: ow.owner ? undefined : platformStaffDoorAt(file, v, closureSpans(fns, v, fn)) ?? undefined,
         ownRecord: ow.owner ? undefined : ownRecordWriteAt(file, v, fn, [...facts.writes.keys()], fixture ? codeOf(file, fixture.raw) : codeOf(file)) ?? undefined,
       }
+      // WAVE 159 (lane Y11, N27): a platform-staff door the addendum §5 map answers verbatim is owned by that row (staffDoorSection5Owner)
+      if (d.staffDoor && !d.owner) { const s5 = staffDoorSection5Owner(file, fn.name); if (s5) { d.owner = s5.owner; d.ownerWhy = s5.why; d.staffDoor = undefined } }
       if (!d.trigger) { d.elsewhere = []; orphanCandidates.push({ d, name: fn.name, file, start: fn.start, end: fn.end }) }
       drafts.push(d)
     }
@@ -2623,7 +2847,21 @@ function gapGroups(rows: Row[]): Record<string, unknown> {
     blindSpots: {
       evidenceCreditedByAnEventsDomainTable: { rows: rewrittenCredit.length, note: "a record-suffixed table that runtime code REWRITES (a domain table: calendar_events, open_house_events, voice_calls …) taken as evidence — 0 by construction since lane 155R16 (isLogTable); a non-zero count means the predicate was bypassed", sample: rewrittenCredit.slice(0, 5).map((r) => r.id) },
       evidenceCreditedByAnAppendOnlySuffixTable: { rows: eventsCredit.length, note: "evidence is a write to a record-suffixed table that is not a log BY NAME but that no runtime code rewrites (append-only: compliance_events, contact_consent_events, usage_events …). Taken as a ledger by rule; a gate's own ledger (compliance_events) evidences the decision on the path, not the action's outcome", byTable: tally(eventsCredit, (r) => r.ledger_evidence.slice(4).split(" ")[0]), sample: eventsCredit.slice(0, 5).map((r) => r.id) },
-      autonomousConsequentialWithoutRecovery: { rows: rows.filter((r) => r.consequential && AUTONOMOUS.includes(r.trigger_kind) && r.failure_handling.startsWith("unresolved")).length, note: "recovery is REPORTED per row but is not a judged link (ECC agent-architecture-audit layer 12 cross-check): a failed autonomous run with no retry / sweep / escalation on its path" },
+      // WAVE 159 (lane Y11, N27): the count is now AFTER the rule — a row bound to a VERIFIED cron_manager survivor is not "without recovery".
+      // Both halves are published: what the rows lacked on their own path, what the rule bound, and what still has no retry path.
+      autonomousConsequentialWithoutRecovery: (() => {
+        const own = rows.filter((r) => r.consequential && AUTONOMOUS.includes(r.trigger_kind) && r.failure_handling.startsWith("unresolved"))
+        const bound = own.filter((r) => r.recovery_bound)
+        const none = own.filter((r) => !r.recovery_bound)
+        return { rows: none.length, withoutOwnPathRecovery: own.length, boundByRule: bound.length, boundByKind: tally(bound, (r) => r.trigger_kind), noRetryPathByKind: tally(none, (r) => r.trigger_kind),
+          survivors: RECOVERY_SURVIVORS.map((x) => ({ kind: x.kind, text: x.text.slice(0, 220) })),
+          note: "recovery is REPORTED per row but is not a judged link (ECC agent-architecture-audit layer 12 cross-check): a failed autonomous run with no retry / sweep / escalation on its path. `rows` = rows with NO retry path at all (after the §5 rule binds each kind to its VERIFIED cron_manager survivor); a kind with no verified survivor (a kernel event's fan-out failure is logged, never re-driven) stays counted, never hidden" }
+      })(),
+      observationOnlyEvents: (() => {
+        const o = rows.filter((r) => r.trigger_kind === "kernel_event" && r.observation !== "n/a")
+        return { rows: o.length, fact: o.filter((r) => r.observation === "fact").length, attended: o.filter((r) => r.observation.startsWith("attended")).length, unattended: o.filter((r) => r.observation === "UNATTENDED").length,
+          note: "addendum §5: an observation-only outcome must not leave an obligation unattended — a fact is a closed record; an obligation-shaped name is closed only when its emitting function attends it (observationVerdict)" }
+      })(),
     },
   }
 }
@@ -3027,6 +3265,33 @@ async function main(): Promise<void> {
 
   section("G — THE ANALYZER TELLS THE TRUTH IN BOTH DIRECTIONS (wave 155, lane 155R16): each change has a positive and a negative control")
   {
+    // G0 (wave 157) — THE BODY OF A FUNCTION WHOSE RETURN TYPE PARENTHESISES AN OBJECT TYPE. `Promise<{ ok: true } | (Fail & { choices?:
+    // … })>` closes an object type against a `)`. topLevelFns took that type literal for the body: the span ended inside the
+    // signature, the function "wrote nothing", and its door left the census as read-only (13 of 20,504 top-level function
+    // declarations in app/ lib/ components/ were truncated this way, measured 2026-12-01 — one of them a door this wave had just made).
+    const pv = views("app/actions/__os_coverage_paren_return__.ts", [
+      `"use server"`,
+      `type Fail = { success: false; error: string }`,
+      `export async function plantedParenReturn(id: string): Promise<{ success: true; id: string } | (Fail & { choices?: Array<{ id: string; name: string }> })> {`,
+      `  const { data, error } = await svc.from("social_posts").insert({ id }).select("id")`,
+      `  return error ? { success: false, error: error.message } : { success: true, id: data[0].id }`,
+      `}`,
+      `export async function plantedPlainReturn(id: string): Promise<{ success: true } | Fail> {`,
+      `  await svc.from("social_posts").update({}).eq("id", id)`,
+      `  return { success: true }`,
+      `}`,
+    ].join("\n"))!
+    const pf = topLevelFns(pv)
+    const bodyOf = (n: string) => { const f = pf.find((x) => x.name === n); return f ? pv.ids.slice(f.start, f.end) : "" }
+    check("G0 POSITIVE (newly FOUND): a function whose return type closes an object type against `)` keeps its BODY — the insert is inside its span, and its facts name the table it writes",
+      /\.insert\(/.test(bodyOf("plantedParenReturn")) && factsOfSpan("app/actions/__os_coverage_paren_return__.ts", pv, pf.find((x) => x.name === "plantedParenReturn")!.start, pf.find((x) => x.name === "plantedParenReturn")!.end).writes.has("social_posts"), bodyOf("plantedParenReturn").slice(0, 160))
+    check("G0 CONTROL: a plain `Promise<{ … } | Fail>` return type is spanned exactly as before, and the two functions do not swallow each other",
+      /\.update\(/.test(bodyOf("plantedPlainReturn")) && !/\.insert\(/.test(bodyOf("plantedPlainReturn")) && !/\.update\(/.test(bodyOf("plantedParenReturn")) && pf.length === 2, pf.map((x) => x.name).join())
+    check("G0 NEGATIVE CONTROL: the follow-set as it was (no `)`) ends that span at the type literal — no write inside it, which is how the door read as read-only",
+      (() => { const src = pv.ids; const s0 = src.indexOf("export async function plantedParenReturn"); let d = 0, j = src.indexOf("(", s0); for (; j < src.length; j++) { const c = src[j]; if (c === "(") d++; else if (c === ")") { d--; if (d === 0) break } }
+        let i = j + 1; for (;;) { const o = src.indexOf("{", i); const close = matchBrace(src, o); const after = src.slice(close + 1).match(/^\s*(\S)/)?.[1] ?? ""; if (/[>|&,\[{=]/.test(after)) { i = close + 1; continue } return !/\.insert\(/.test(src.slice(s0, close + 1)) } })())
+    check("G0 LIVE: the door that showed it is a ROW again — scheduleDelegatedMarketingPost (it queues a post) — and the door the same blindness had always hidden is a row too: generateWeeklyCoachingReport",
+      realRows.some((r) => r.id === "server_action:app/actions/marketing-studio.ts#scheduleDelegatedMarketingPost") && realRows.some((r) => r.id === "server_action:app/actions/coaching.ts#generateWeeklyCoachingReport"))
     // G1 — the log rule (G08b): one predicate for ownership AND evidence
     check("G1 POSITIVE: a log by name is a log even when rewritten (agent_action_ledger); an append-only record-suffixed table is a log — NEGATIVE: a REWRITTEN record-suffixed table (calendar_events) and a plain domain table are not",
       logTableRule("agent_action_ledger", true) && logTableRule("compliance_events", false) && !logTableRule("calendar_events", true) && !logTableRule("deals", false))
@@ -3132,6 +3397,17 @@ async function main(): Promise<void> {
     const readOnly = `const s = process.env.X_SECRET\nconsole.log(Boolean(s))`
     check("G5 POSITIVE: a fail-closed bearer comparison and `verifyCronAuth` + early return are internal-caller doors — NEGATIVE: a fail-OPEN check (the shape lane 86G removed), an equality test and a bare secret read are not",
       !!internalSecretAt(blankStrings(bearer)) && !!internalSecretAt(blankStrings(cronOk)) && !internalSecretAt(blankStrings(failOpen)) && !internalSecretAt(blankStrings(equality)) && !internalSecretAt(blankStrings(readOnly)))
+    // WAVE 159 — the signed per-call purpose token (shape 3). The verifier set is DERIVED from the code; the controls plant one.
+    const planted = new Set(["verifyPurposeToken", "verifyPlantedToken"])
+    const tokenOk = `const claims = await verifyPlantedToken(url.searchParams.get("token"), to)\nif (!claims) {\n  return new Response(null, { status: 404 })\n}`
+    const tokenUnchecked = `const claims = await verifyPlantedToken(url.searchParams.get("token"), to)\nconsole.log(claims)`
+    const tokenOtherName = `const claims = await verifyLookalikeToken(url.searchParams.get("token"))\nif (!claims) return new Response(null, { status: 404 })`
+    check("G5 POSITIVE: a signed purpose-token verification whose result is refused when absent is an internal-caller door — NEGATIVE: the same call with no refusal on its result, and a function merely named like a verifier, are not",
+      !!internalSecretAt(blankStrings(tokenOk), planted) && !internalSecretAt(blankStrings(tokenUnchecked), planted) && !internalSecretAt(blankStrings(tokenOtherName), planted))
+    const derived = purposeTokenVerifiers()
+    check("G5 the purpose-token verifiers are DERIVED from the one signer: every derived name's defining lib/ body calls verifyPurposeToken, a session helper is not one, and the derivation is not empty beyond the root",
+      derived.has("verifyPurposeToken") && derived.size > 1 && !derived.has("getAgentContext") && !derived.has("signPurposeToken"),
+      [...derived].join(", "))
     const httpRow = (internalAt: string | null) => { const f = emptyFacts(); f.writes.set("deals", `${FX}:5`); f.evidence.push({ token: "withActionLedger", at: `${FX}:5` }); if (internalAt) f.internal = { token: "fail-closed shared secret X_SECRET", at: internalAt }; return finish({ id: "planted:g5", kind: "http", entry: `${FX}:3`, action: "POST /x", source_event: "x", trigger: "t", worker: "w", owner: "deal_coordinator", facts: f }) }
     check("G5 POSITIVE: an http route whose OWN file refuses without the secret is decided by the internal caller — NEGATIVE: the same route with the check only in another module, or with no check, stays red (missing decision)",
       !httpRow(`${FX}:4`).missing.includes("decision") && httpRow("lib/elsewhere.ts:9").missing.includes("decision") && httpRow(null).missing.includes("decision"))
@@ -3362,6 +3638,125 @@ async function main(): Promise<void> {
       check("G13 J LIVE: app/actions/vendor-portfolio.ts writes and reads vendor_portfolio_items through its TABLE constant, and its `.storage.from(BUCKET)` (\"documents\") is NOT read as the documents table",
         vpFacts.writes.has("vendor_portfolio_items") && vpFacts.reads.has("vendor_portfolio_items") && !vpFacts.writes.has("documents"), JSON.stringify([...vpFacts.writes.keys()]))
     }
+
+    // G14 — lane 157Q: RULE K (the row the act is addressed to) and RULE L (a function handed to a worker is a delegate).
+    {
+      const kRaw = [
+        "export async function k(svc, id, uid) {",
+        '  const { data } = await svc.from("k_alpha").select("*").eq("id", id).maybeSingle()',
+        '  const { data: b } = await svc.from("k_beta").select("x").eq("agent_user_id", uid)',
+        '  // const { data: c } = await svc.from("k_gamma").select("*").eq("id", id)',
+        '  const specimen = \'svc.from("k_delta").select("*").eq("id", id)\'',
+        '  await svc.from("k_eps").select("*").eq("brokerage_id", uid); const q = await svc.from("k_zeta").select("*").eq("id", id)',
+        "}",
+      ].join("\n")
+      const kv = views("__os_coverage_k__.ts", kRaw)!
+      const got = addressedReadsIn(codeOf("__os_coverage_k__.ts", kRaw), kv.ids, kv.froms, 0, kv.ids.length).sort()
+      check("G14 K PURE: a read keyed `.eq(\"id\", …)` on its own chain is ADDRESSED (k_alpha, and k_zeta after a `;`) — NEGATIVE: a read keyed by an owner column, one in a comment, one inside a string, and the read BEFORE the `;` are not",
+        got.join(",") === "k_alpha,k_zeta", got.join(","))
+      const wk = (reads: string[], addressed: string[]): DelegatedWorker => ({ name: "w", at: `${FX}:1`, reads, addressed })
+      const kStem = (t: string) => t.split("_").map((x) => x.replace(/s$/, "")).filter((x) => x.length >= 3)[0] ?? t
+      check(`G14 K POSITIVE: workers reading two stewards (${hopA} → ${TABLE_MANAGER[hopA]}, ${hopB} → ${TABLE_MANAGER[hopB]}) resolve to the steward of the ONE table read by primary key`,
+        ownerOfDelegatedRead(fx8([]), fx8(["audit_log"]), [wk([hopA, hopB], [hopA])], [kStem(hopA)])?.owner === TABLE_MANAGER[hopA])
+      check("G14 K NEGATIVE: an action handed NO key of the row (the draftTeamAnnouncementAction shape), a key naming another table, no addressed read, two addressed stewards, an identity-only addressed read, a domain write, and an own-span stewarded read resolve NOTHING — and a single-steward worker answer is never overridden by K",
+        ownerOfDelegatedRead(fx8([]), fx8(["audit_log"]), [wk([hopA, hopB], [hopA])]) === null
+        && ownerOfDelegatedRead(fx8([]), fx8(["audit_log"]), [wk([hopA, hopB], [hopA])], ["zzzunrelated"]) === null
+        && ownerOfDelegatedRead(fx8([]), fx8(["audit_log"]), [wk([hopA, hopB], [])], [kStem(hopA)]) === null
+        && ownerOfDelegatedRead(fx8([]), fx8(["audit_log"]), [wk([hopA, hopB], [hopA, hopB])], [kStem(hopA), kStem(hopB)]) === null
+        && ownerOfDelegatedRead(fx8([]), fx8(["audit_log"]), [wk([hopA, hopB, "users"], ["users"])], ["user"]) === null
+        && ownerOfDelegatedRead(fx8([]), fx8([hopA]), [wk([hopA, hopB], [hopA])], [kStem(hopA)]) === null
+        && ownerOfDelegatedRead(fx8([], [hopB]), fx8(["audit_log"]), [wk([hopA, hopB], [hopA])], [kStem(hopA)]) === null
+        && ownerOfDelegatedRead(fx8([]), fx8(["audit_log"]), [wk([hopA], [hopB])], [kStem(hopB)])?.owner === TABLE_MANAGER[hopA])
+      check("G14 K PURE: the keys an action is handed are its `<stem>Id` / `<stem>_id` parameters (offerId → offer, contact_id → contact) — NEGATIVE: a bare `id`, `subject`, `body` name nothing",
+        actionKeyStems("offerId: string").join() === "offer" && actionKeyStems("input: { contact_id: string; offerId: string }").sort().join() === "contact,offer"
+        && actionKeyStems("id: string").length === 0 && actionKeyStems("input: { subject: string; body: string }").length === 0)
+      const pr = (t: string) => passedReferences(blankStrings(t))
+      check("G14 L PURE: a bare argument is a passed reference (`f(b, getX)`, `f(getX)`) — NEGATIVE: a call `f(getX())`, a member `f(o.getX)`, an assignment and a string are not",
+        pr("f(b, getX)").has("getX") && pr("f(getX)").has("getX") && !pr("f(getX())").has("getX") && !pr("f(o.getX)").has("getX") && !pr("const y = getX").has("getX") && !pr(`const s = "f(b, getX)"`).has("getX"))
+      const live = (id: string) => realRows.find((r) => r.id === id)?.registered_manager
+      check("G14 K LIVE NEGATIVE: draftTeamAnnouncementAction (handed { subject, body }) is NOT credited to the steward of the contact row its brand-voice loader may read by id — its worker reads stay unresolved (the action stays held with its own question)",
+        !!realRows.find((r) => r.id === "server_action:app/actions/communications.ts#draftTeamAnnouncementAction") && realRows.find((r) => r.id === "server_action:app/actions/communications.ts#draftTeamAnnouncementAction")!.registered_manager.startsWith("unresolved"),
+        realRows.find((r) => r.id === "server_action:app/actions/communications.ts#draftTeamAnnouncementAction")?.registered_manager)
+      // RESTATED (wave 158, lane 158F): calculateSellerNet was rule L's live row while it PASSED the brokerage-default reader to its
+      // worker. The owner ruled a commission is only ever an example, so the door stopped reading the brokerage default; it is now
+      // handed a transactionId and its worker reads that deal by id — rule K, the deal's steward. Rule L has NO live row today and is
+      // held by "G14 L PURE" above; that is a published blind spot, not a clean bill for the hop that uses it.
+      check("G14 LIVE (the rows that showed them): calculateSellerNet is owned by the steward of the deal it is handed by id, whose executed agreement its worker prices from (rule K since wave 158F), exportMySponsorItemsAction by the steward of the offer its worker reads by id (rule K) — the owners scripts/owner-resolution-guard.ts §D names",
+        live("server_action:app/actions/calculators.ts#calculateSellerNet") === TABLE_MANAGER.transactions && live("server_action:app/actions/sponsor-conversion.ts#exportMySponsorItemsAction") === TABLE_MANAGER.sponsor_conversion_offers,
+        `${live("server_action:app/actions/calculators.ts#calculateSellerNet")} · ${live("server_action:app/actions/sponsor-conversion.ts#exportMySponsorItemsAction")}`)
+    }
+  }
+
+  section("H — WAVE 159 (lane Y11, gate N27): observation-only events, recovery by rule, the §5 staff-door rows — each with a positive and a negative control")
+  {
+    const FXH = "lib/__os_coverage_obs_fixture__.ts"
+    const attend = (raw: string, name: string) => { const v = views(FXH, raw)!; const fn = topLevelFns(v).find((f) => f.name === name)!; return attendingToken(v.ids.slice(fn.start, fn.end), codeOf(FXH, raw).slice(fn.start, fn.end), FXH, (i) => lineAt(v, fn.start + i)) }
+    const rawH = [
+      `export async function fails(id: string) { await emitKernelEvent({ event: KernelEvent.PLANTED_FAILED, entityId: id, auditOnly: true }) }`,
+      `export async function tells(id: string) { await emitKernelEvent({ event: KernelEvent.PLANTED_FAILED, entityId: id, auditOnly: true }); await notifyBrokerageAdmins(id) }`,
+      `// TOMBSTONE: this used to notifyBrokerageAdmins( — a comment is not a call`,
+      `export async function onlyWords(id: string) { const s = "notifyBrokerageAdmins( escalate( retry("; await emitKernelEvent({ event: KernelEvent.PLANTED_FAILED, entityId: id, auditOnly: true }) }`,
+      `export async function tasks(id: string) { await emitKernelEvent({ event: KernelEvent.PLANTED_FAILED, entityId: id, auditOnly: true }); await svc.from("tasks").insert({ title: id }) }`,
+    ].join("\n")
+    check("H1 POSITIVE: a function that emits an obligation-shaped event and only emits it attends nothing — the emit door does not count — NEGATIVE: one that notifies, or opens a task, attends it",
+      attend(rawH, "fails") === null && !!attend(rawH, "tells")?.startsWith("notifyBrokerageAdmins") && !!attend(rawH, "tasks")?.includes("tasks"), JSON.stringify([attend(rawH, "fails"), attend(rawH, "tells"), attend(rawH, "tasks")]))
+    check("H1 NEGATIVE CONTROL: a tombstone comment and a string that name notify / escalate / retry are not an attending call", attend(rawH, "onlyWords") === null, String(attend(rawH, "onlyWords")))
+    check("H2 POSITIVE: an obligation-shaped name with no attending token is UNATTENDED — NEGATIVE: the same name attended is closed, and a fact (created / completed / approved) is a closed record",
+      observationVerdict("scrape_source_run_failed", null).verdict === "UNATTENDED" && observationVerdict("brokerage_transfer_stalled", null).verdict === "UNATTENDED" && observationVerdict("scraping_budget_exhausted", null).verdict === "UNATTENDED"
+      && observationVerdict("scrape_source_run_failed", "notify @ x:1").verdict === "attended" && observationVerdict("custom_domain_verified", null).verdict === "fact" && observationVerdict("script_rejected", null).verdict === "fact" && observationVerdict("raw_record_viability_gated", null).verdict === "fact" && observationVerdict("script_approved", null).verdict === "fact")
+    check("H2 POSITIVE: classify — an audit-only event that names an UNATTENDED obligation is an EXECUTABLE_GAP in G15 and never DECLARATIVE_READ_ONLY — NEGATIVE: attended or fact keeps the closed record",
+      cOf({ kind: "kernel_event", missing: ["worker"], worker: false, auditOnlyEmits: true, observation: "UNATTENDED" }) === "EXECUTABLE_GAP"
+      && cOf({ kind: "kernel_event", missing: ["worker"], worker: false, auditOnlyEmits: true, observation: "attended" }) === "DECLARATIVE_READ_ONLY"
+      && cOf({ kind: "kernel_event", missing: ["worker"], worker: false, auditOnlyEmits: true, observation: "fact" }) === "DECLARATIVE_READ_ONLY"
+      && groupOf({ ...realRows[0], classification: "EXECUTABLE_GAP", trigger_kind: "kernel_event", observation: "UNATTENDED", missing: ["worker"] } as Row) === "G15-observation-unattended")
+    const obs = realRows.filter((r) => r.trigger_kind === "kernel_event" && r.observation !== "n/a")
+    check(`H3 LIVE: every audit-only event in the tree is a closed fact or an attended obligation — 0 UNATTENDED of ${obs.length} (${obs.filter((r) => r.observation === "fact").length} facts · ${obs.filter((r) => r.observation.startsWith("attended")).length} attended); the finder still sees the defect (H1/H2 controls)`,
+      obs.length > 0 && obs.every((r) => r.observation !== "UNATTENDED"), obs.filter((r) => r.observation === "UNATTENDED").map((r) => r.id).join(", "))
+    const files: Record<string, string> = {
+      "lib/kernel/signal-reaper.ts": "export async function reapStuckManagerSignals() { if (shouldAutoReplaySignal({})) {} }", "lib/kernel/signal-reaper-policy.ts": "export function shouldAutoReplaySignal() {}",
+      "lib/intelligence/reaper-net.ts": "run: reapStuckManagerSignals", "app/api/cron/manager-signals/route.ts": "await runReaperNet(b)", "lib/kernel/manager-registry.ts": 'signal_dead_letter_retry: { manager: "cron_manager", proof: "x" }',
+    }
+    const rd = (m: Record<string, string>) => (f: string) => (Object.prototype.hasOwnProperty.call(m, f) ? m[f] : null)
+    const sv = recoverySurvivors(rd(files), ["/api/cron/manager-signals"])
+    const brk = (k: string) => { const m = { ...files }; delete m[k]; return recoverySurvivors(rd(m), ["/api/cron/manager-signals"]) }
+    check("H4 POSITIVE CONTROL: a survivor with every link (function, policy call, reaper-net entry, a scheduled cron that runs it, the registry naming cron_manager) is returned — NEGATIVE: remove any ONE link, or the cron row, and nothing is bound",
+      sv.length === 1 && sv[0].kind === "manager_signal" && Object.keys(files).every((k) => brk(k).length === 0) && recoverySurvivors(rd(files), []).length === 0
+      && recoverySurvivors(rd({ ...files, "lib/kernel/manager-registry.ts": 'signal_dead_letter_retry: { manager: "data_steward" }' }), ["/api/cron/manager-signals"]).length === 0)
+    const rr = (k: TriggerKind, over: Partial<Pick<Row, "consequential" | "failure_handling">> = {}) => ({ consequential: true, trigger_kind: k, failure_handling: "unresolved: no retry", ...over })
+    check("H4 POSITIVE: a consequential autonomous row with no recovery of its own is bound to the verified survivor of its kind — NEGATIVE: a kind with no survivor (kernel_event), a row with a recovery of its own, a read-only row and a server action are NOT bound",
+      !!recoveryBinding(rr("manager_signal"), sv) && recoveryBinding(rr("kernel_event"), sv) === null && recoveryBinding(rr("manager_signal", { failure_handling: "retryX @ f:1" }), sv) === null
+      && recoveryBinding(rr("manager_signal", { consequential: false }), sv) === null && recoveryBinding(rr("server_action"), sv) === null && recoveryBinding(rr("manager_signal"), []) === null)
+    const live = (id: string) => realRows.find((r) => r.id === id)
+    const sigRows = realRows.filter((r) => r.trigger_kind === "manager_signal" && r.consequential && r.failure_handling.startsWith("unresolved"))
+    check(`H5 LIVE: the survivor verifies on the real tree (${RECOVERY_SURVIVORS.map((x) => x.kind).join(", ") || "NONE"}) and binds every one of the ${sigRows.length} consequential manager_signal rows without a recovery of their own`,
+      RECOVERY_SURVIVORS.some((x) => x.kind === "manager_signal") && sigRows.length > 0 && sigRows.every((r) => !!r.recovery_bound), `${sigRows.filter((r) => !r.recovery_bound).length} unbound`)
+    // WAVE 159 (Dec 11 corrections, OI-Y11-2): the kernel-event survivor, held to the same every-link rule.
+    const kfiles: Record<string, string> = {
+      "lib/kernel/kernel-reaction-replay.ts": "export async function replayFailedKernelReactions() { await processKernelEvent(p); LEDGER_LOOP_STOPPED }",
+      "lib/kernel/notification-engine.ts": "const detail = { replay_envelope: 1 }; await recordFailedAction(x); reactsOnNonActingClaim(c)",
+      "lib/intelligence/reaper-net.ts": 'domain: "kernel_reaction_replay", manager: "cron_manager", lane: "health", run: async () => replayFailedKernelReactions(b)',
+      "app/api/cron/manager-signals/route.ts": 'await runReaperNet(t.id, supabase, { lane: "health" })',
+      "lib/kernel/manager-registry.ts": 'kernel_reaction_replay: { manager: "cron_manager", proof: "x" }',
+    }
+    const ksv = recoverySurvivors(rd(kfiles), ["/api/cron/manager-signals"])
+    const kbrk = (k: string) => { const m = { ...kfiles }; delete m[k]; return recoverySurvivors(rd(m), ["/api/cron/manager-signals"]) }
+    check("H4b POSITIVE CONTROL: the kernel-event survivor with every link (sweep → processKernelEvent + loop stop, the envelope + pre-claim record + loop-stop rule in the fan-out, the health-lane entry, the cron running that lane, cron_manager in the registry) is returned — NEGATIVE: remove any ONE link, put the entry on another lane, or name another manager, and nothing is bound",
+      ksv.length === 1 && ksv[0].kind === "kernel_event" && Object.keys(kfiles).every((k) => kbrk(k).length === 0) && recoverySurvivors(rd(kfiles), []).length === 0
+      && recoverySurvivors(rd({ ...kfiles, "lib/intelligence/reaper-net.ts": kfiles["lib/intelligence/reaper-net.ts"].replace('"health"', '"proactive"') }), ["/api/cron/manager-signals"]).length === 0
+      && recoverySurvivors(rd({ ...kfiles, "lib/kernel/manager-registry.ts": 'kernel_reaction_replay: { manager: "data_steward" }' }), ["/api/cron/manager-signals"]).length === 0
+      && !!recoveryBinding(rr("kernel_event"), ksv) && recoveryBinding(rr("manager_signal"), ksv) === null)
+    const kerRows = realRows.filter((r) => r.trigger_kind === "kernel_event" && r.consequential && r.failure_handling.startsWith("unresolved"))
+    check(`H5b LIVE: the kernel-event survivor verifies on the real tree and binds every one of the ${kerRows.length} consequential kernel_event rows without a recovery of their own`,
+      RECOVERY_SURVIVORS.some((x) => x.kind === "kernel_event") && kerRows.length > 0 && kerRows.every((r) => !!r.recovery_bound), `${kerRows.filter((r) => !r.recovery_bound).length} unbound`)
+    check("H6 POSITIVE: a staff door whose verb is a replay / retry / reap, or whose module says subscriber / onboarding, is owned by the §5 row verbatim; a door that records / co-signs / revokes a platform data licence is data_steward's by the owner's ruling OI-Y11-1 — NEGATIVE: any other staff door (a platform announcement, a licence LISTING) keeps its held question",
+      staffDoorSection5Owner("app/actions/superadmin/ai-ops.ts", "replaySignalAction")?.owner === "cron_manager" && staffDoorSection5Owner("app/actions/admin/create-subscriber.ts", "retrySubscriberInvite")?.owner === "platform_sentinel"
+      && staffDoorSection5Owner("app/actions/scrape-social-media.ts", "recordRedditPlatformLicense")?.owner === "data_steward" && staffDoorSection5Owner("app/actions/superadmin/platform-announcements.ts", "postPlatformAnnouncementAction") === null
+      && staffDoorSection5Owner("app/actions/scrape-social-media.ts", "listRedditPlatformLicenses") === null && staffDoorSection5Owner("app/actions/x.ts", "replayable") === null)
+    check("H6 LIVE: replaySignalAction is cron_manager's, retrySubscriberInvite platform_sentinel's and recordRedditPlatformLicense data_steward's (none held); NEGATIVE CONTROL: postPlatformAnnouncementAction keeps its held staff-door question",
+      live("server_action:app/actions/superadmin/ai-ops.ts#replaySignalAction")?.registered_manager === "cron_manager" && live("server_action:app/actions/admin/create-subscriber.ts#retrySubscriberInvite")?.registered_manager === "platform_sentinel"
+      && live("server_action:app/actions/scrape-social-media.ts#recordRedditPlatformLicense")?.registered_manager === "data_steward" && live("server_action:app/actions/scrape-social-media.ts#recordRedditPlatformLicense")?.state !== "owner-held"
+      && live("server_action:app/actions/superadmin/platform-announcements.ts#postPlatformAnnouncementAction")?.state === "owner-held",
+      JSON.stringify(["server_action:app/actions/superadmin/ai-ops.ts#replaySignalAction", "server_action:app/actions/admin/create-subscriber.ts#retrySubscriberInvite", "server_action:app/actions/scrape-social-media.ts#recordRedditPlatformLicense", "server_action:app/actions/superadmin/platform-announcements.ts#postPlatformAnnouncementAction"].map((i) => [live(i)?.registered_manager, live(i)?.state])))
   }
 
   const st = { working: 0, partial: 0, missing: 0, "owner-held": 0 } as Record<State, number>
@@ -3375,4 +3770,6 @@ async function main(): Promise<void> {
 // Run only when invoked as the guard, so a probe can import the extractor.
 if (/os-coverage-ledger\.ts$/.test(process.argv[1] ?? "")) main().catch((e) => { console.error(e); process.exit(1) })
 export { topLevelFns, factsOfSpan, pathFacts, exportFacts, views, judge, stateOf, census, classify, groupOf, ratchet, auditOnlyAt, siblingCaller, routingLink, caseSpanEnd,
-  delegatedWorkers, ownerOfDelegatedRead, isNotAWorker, eventLedgerHold, staleEventHolds }
+  delegatedWorkers, ownerOfDelegatedRead, isNotAWorker, eventLedgerHold, staleEventHolds,
+  // WAVE 159 (lane Y11, gate N27) — the pure rules scripts/wave159-y11-guard.ts drives
+  finish, emptyFacts, observationVerdict, attendingToken, recoverySurvivors, recoveryBinding, staffDoorSection5Owner, OBLIGATION_EVENT_RE }

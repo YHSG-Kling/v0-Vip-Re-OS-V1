@@ -95,8 +95,10 @@ export async function trackBehavior(sessionData: {
         .update({
           last_seen_date: new Date().toISOString(),
           total_sessions: totalSessions,
-          ip_address: sessionData.ip_address,
-          user_agent: sessionData.user_agent,
+          // WAVE 158 (158J, T56): a visit stores no raw IP and no user agent — nothing reads them back, and together they
+          // can name an anonymous visitor. A return visit CLEARS whatever an older version of this writer stored.
+          ip_address: null,
+          user_agent: null,
         })
         .eq("id", signal.id), { table: "behavioral_signals", flow: "behavioral_signals_write", reason: "visit analytics on an existing signal" })
 
@@ -108,8 +110,8 @@ export async function trackBehavior(sessionData: {
         .insert({
           visitor_id: sessionData.visitor_id,
           brokerage_id: brokerageId,
-          ip_address: sessionData.ip_address,
-          user_agent: sessionData.user_agent,
+          // WAVE 158 (158J, T56): no raw IP, no user agent on a visit row (see the update above). The request's IP / user
+          // agent still reach the consent writer below when the visitor TICKS a consent box — that is consent evidence.
           city: location.city,
           state: location.state,
           zip: location.zip,

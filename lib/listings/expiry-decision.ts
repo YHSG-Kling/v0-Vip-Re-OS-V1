@@ -159,10 +159,11 @@ export async function runExpiryDecisions(
     const listPrice = lst.list_price != null ? Number(lst.list_price) : null
     const costs = defaultSellerCosts({
       listPrice,
-      commissionRateDecimal: lst.commission_rate != null ? Number(lst.commission_rate) / 100 : 0.06,
+      // WAVE 157 (157R.1, D02): no assumed 6%. With no commission on the listing, no price-cut net is shown (below).
+      commissionRateDecimal: lst.commission_rate != null ? Number(lst.commission_rate) / 100 : 0,
       hoaDuesMonthly: lst.hoa_dues != null ? Number(lst.hoa_dues) : null,
     })
-    const priceCutNets = listPrice
+    const priceCutNets = listPrice && lst.commission_rate != null
       ? [3, 5].map((cutPct) => {
           const price = Math.round(listPrice * (1 - cutPct / 100))
           return { price, cutPct, net: computeNetProceeds({ offerPrice: price, buyerClosingCredit: 0 }, costs) }

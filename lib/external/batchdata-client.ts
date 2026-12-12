@@ -1,5 +1,5 @@
 import { stableContentDigest, type NormalizedScrapedRecord } from "@/lib/lead-pipeline/raw-record-types"
-import { resolveBatchDataToken } from "@/lib/external/batchdata-tokens"
+import { platformBatchDataKey, type BatchDataKeyUse } from "@/lib/external/batchdata-tokens"
 import { householdFinancialsFromBatchData, type HouseholdFinancials } from "@/lib/lead-pipeline/enrichment-column-map"
 
 // ─── CLASS ALIAS (backward compat for callers using `new BatchDataClient()`) ──
@@ -59,7 +59,7 @@ export class BatchDataClient {
   }
 }
 
-const BATCHDATA_API_KEY = process.env.BATCHDATA_API_KEY!
+// wave 157 (157K): the platform key is released ONLY by lib/external/batchdata-tokens.ts platformBatchDataKey (the one rule) — no module constant.
 const BATCHDATA_API_URL = 'https://api.batchdata.com/api/v1'
 
 export interface BatchDataRecord {
@@ -803,10 +803,14 @@ export function buildPropertySearchBody(opts: FetchMotivatedSellersOptions): { s
 
 // Single egress: all BatchData Property Search calls route through the connector-gateway
 // (one way in/out). Throws on error to preserve the callers' contract.
-async function batchDataPropertySearch(body: unknown, errorLabel: string, tenant?: { apiKey?: string | null; brokerageId?: string | null }): Promise<any> {
+async function batchDataPropertySearch(body: unknown, errorLabel: string, tenant: { apiKey?: string | null; brokerageId?: string | null } | undefined, use: BatchDataKeyUse): Promise<any> {
   // Wave 151 (151F): a tenant-keyed search uses the TENANT's token and nothing else — an empty tenant key refuses here.
   const tenantKeyed = !!tenant && "apiKey" in tenant
   if (tenantKeyed && !(tenant!.apiKey ?? "").trim()) throw new Error(`${errorLabel}: tenant BatchData key absent — no fallback to the platform key`)
+  // Wave 157 (157K, D04): the PLATFORM key is released only by the one rule (platformBatchDataKey → decidePlatformProviderUse) for what
+  // this search buys; a tenant's own key is its own account and bill (never judged here).
+  const platform = tenantKeyed ? null : await platformBatchDataKey("search", use)
+  if (platform?.refusal) throw new Error(platform.refusal)
   const { callConnector } = await import("@/lib/agentic-os/connector-gateway")
   const res = await callConnector<any>({
     connector: "batchdata",
@@ -815,7 +819,7 @@ async function batchDataPropertySearch(body: unknown, errorLabel: string, tenant
     method: "POST",
     // Token strategy (lib/external/batchdata-tokens.ts, wave 67): property/search is
     // the "search" purpose — always BATCHDATA_API_KEY. Tenant-keyed (151F): the tenant's own token.
-    auth: { style: "bearer", token: tenantKeyed ? (tenant!.apiKey as string).trim() : (resolveBatchDataToken("search") ?? BATCHDATA_API_KEY) },
+    auth: { style: "bearer", token: tenantKeyed ? (tenant!.apiKey as string).trim() : (platform?.token ?? "") },
     ...(tenant?.brokerageId ? { brokerageId: tenant.brokerageId } : {}),
     body,
   })
@@ -856,6 +860,7 @@ export async function fetchMotivatedSellers(params: FetchMotivatedSellersOptions
     buildPropertySearchBody(params),
     "BatchData API error",
     "apiKey" in params ? { apiKey: params.apiKey, brokerageId: params.brokerageId ?? null } : undefined,
+    "motivated_seller_list", // wave 157 (157K): a quicklist / motivated-seller pull — UNIQUE to BatchData
   )
   const properties: any[] = data?.results?.properties ?? data?.results ?? []
   const records = properties.map((p) => normalizeBatchDataProperty(p, types[0] ?? 'distressed'))
@@ -883,7 +888,7 @@ export async function fetchMotivatedSellers(params: FetchMotivatedSellersOptions
   }
 }
 
-export async function searchProperties(address: string, opts?: { take?: number }): Promise<{
+export async function searchProperties(address: string, opts?: { take?: number; /** wave 157 (157K, D04): what the search buys — "property_facts" (an address lookup, REDUNDANT) by default; list building passes "motivated_seller_list" (UNIQUE). */ use?: BatchDataKeyUse }): Promise<{
   matches: any[]
   cost: number
 }> {
@@ -894,6 +899,8 @@ export async function searchProperties(address: string, opts?: { take?: number }
   const data = await batchDataPropertySearch(
     { searchCriteria: { query: address }, options: { take, skip: 0 } },
     "BatchData property search error",
+    undefined,
+    opts?.use ?? "property_facts", // wave 157 (157K): an address lookup is property facts (REDUNDANT — Versium/RentCast); list building names motivated_seller_list
   )
 
   return {
@@ -1016,6 +1023,8 @@ export async function fetchBatchRankPropensity(address: string): Promise<BatchRa
         dataset: ["core", "batchrank"],
       },
       "BatchRank lookup error",
+      undefined,
+      "motivated_seller_list", // wave 157 (157K): BatchRank seller propensity — UNIQUE to BatchData
     )
     const prop = (data?.results?.properties ?? data?.results ?? [])[0] ?? null
     return readBatchRankFromLookup(prop)
@@ -1204,6 +1213,8 @@ export async function createSmartSearchSubscription(params: {
     return { ok: false, subscriptionId: null, status: null, error: "no geographies to pool — nothing wants this quicklist", provisioningRequired: false }
   }
   const query = buildPooledSmartSearchQuery(params.geographies)
+  const platform = await platformBatchDataKey("search", "motivated_seller_list")
+  if (platform.refusal) return { ok: false, subscriptionId: null, status: null, error: platform.refusal, provisioningRequired: false }
 
   try {
     const { callConnector } = await import("@/lib/agentic-os/connector-gateway")
@@ -1212,8 +1223,8 @@ export async function createSmartSearchSubscription(params: {
       baseUrl: BATCHDATA_API_V2_URL,
       path: SMART_SEARCH_PATH,
       method: "POST",
-      // Token strategy: Smart Search registration is the "search" purpose.
-      auth: { style: "bearer", token: resolveBatchDataToken("search") ?? BATCHDATA_API_KEY },
+      // Token strategy: Smart Search registration is the "search" purpose; wave 157 (157K): released by the one rule (list building — UNIQUE).
+      auth: { style: "bearer", token: platform.token ?? "" },
       body: {
         searchCriteria: { query, orQuickLists: quicklists },
         deliveryConfig: {
@@ -1247,6 +1258,8 @@ export async function createSmartSearchSubscription(params: {
 export async function deleteSmartSearchSubscription(subscriptionId: string): Promise<{ ok: boolean; status: number | null; error: string | null }> {
   if (!process.env.BATCHDATA_API_KEY) return { ok: false, status: null, error: "BATCHDATA_API_KEY not configured" }
   if (!subscriptionId) return { ok: false, status: null, error: "no subscriptionId supplied" }
+  // Wave 157 (157K): removing a subscription stops spend — a free account action, released without a capability judgement.
+  const platform = await platformBatchDataKey("search", "account_read")
   try {
     const { callConnector } = await import("@/lib/agentic-os/connector-gateway")
     const res = await callConnector<Record<string, any>>({
@@ -1254,7 +1267,7 @@ export async function deleteSmartSearchSubscription(subscriptionId: string): Pro
       baseUrl: BATCHDATA_API_V2_URL,
       path: `${SMART_SEARCH_PATH}/${encodeURIComponent(subscriptionId)}`,
       method: "DELETE",
-      auth: { style: "bearer", token: resolveBatchDataToken("search") ?? BATCHDATA_API_KEY },
+      auth: { style: "bearer", token: platform.token ?? "" },
     })
     return { ok: res.ok, status: res.status, error: res.ok ? null : (res.error ?? `HTTP ${res.status ?? "network"}`) }
   } catch (e) {
@@ -1271,6 +1284,7 @@ export async function deleteSmartSearchSubscription(subscriptionId: string): Pro
  *  been cancelled on their side, e.g. by a human via their dashboard). */
 export async function listSmartSearchSubscriptions(): Promise<{ ok: boolean; subscriptionIds: string[]; error: string | null }> {
   if (!process.env.BATCHDATA_API_KEY) return { ok: false, subscriptionIds: [], error: "BATCHDATA_API_KEY not configured" }
+  const platform = await platformBatchDataKey("search", "account_read") // wave 157 (157K): a free listing of the account's subscriptions
   try {
     const { callConnector } = await import("@/lib/agentic-os/connector-gateway")
     const res = await callConnector<Record<string, any>>({
@@ -1278,7 +1292,7 @@ export async function listSmartSearchSubscriptions(): Promise<{ ok: boolean; sub
       baseUrl: BATCHDATA_API_V2_URL,
       path: SMART_SEARCH_PATH,
       method: "GET",
-      auth: { style: "bearer", token: resolveBatchDataToken("search") ?? BATCHDATA_API_KEY },
+      auth: { style: "bearer", token: platform.token ?? "" },
     })
     if (!res.ok) return { ok: false, subscriptionIds: [], error: res.error ?? `HTTP ${res.status ?? "network"}` }
     const rows: any[] = res.data?.result?.subscriptions ?? res.data?.result ?? res.data?.results ?? res.data?.subscriptions ?? []
@@ -1518,6 +1532,10 @@ export async function skipTraceBatchDataV3Batch(
     return { matches: people.map((p) => ({ ref: p.ref, matched: false, phones: [], emails: [] })), cost: 0 }
   }
 
+  // Wave 157 (157K, D04): a skip trace buys contact points — REDUNDANT (the active Versium serves owner_contact), so the dormant platform
+  // account is never asked; the rows come back unmatched at $0 and the caller's chain continues.
+  const platform = await platformBatchDataKey("skip_trace", "owner_contact")
+  if (platform.refusal) return { matches: people.map((p) => ({ ref: p.ref, matched: false, phones: [], emails: [] })), cost: 0 }
   const chunks: BatchDataSkipTraceInput[][] = []
   for (let i = 0; i < people.length; i += SKIP_TRACE_BATCH_LIMIT) chunks.push(people.slice(i, i + SKIP_TRACE_BATCH_LIMIT))
 
@@ -1534,7 +1552,7 @@ export async function skipTraceBatchDataV3Batch(
         // Token strategy: skip-trace is billed pay-as-you-go per matched record —
         // a dedicated BATCHDATA_SKIP_TRACE_TOKEN keeps its provisioning (and cost)
         // isolated from the search lane's token.
-        auth: { style: "bearer", token: resolveBatchDataToken("skip_trace") ?? BATCHDATA_API_KEY },
+        auth: { style: "bearer", token: platform.token ?? "" },
         body: {
           requests: chunk.map((p) => ({
             propertyAddress: p.address ? { street: p.address, city: p.city, state: p.state, zip: p.zip } : undefined,
@@ -1689,7 +1707,7 @@ export async function reverseSkipTraceBatchData(
     "reverse_skip_trace",
     { requests },
     async () => {
-      const token = resolveBatchDataToken("skip_trace") ?? BATCHDATA_API_KEY
+      const token = (await platformBatchDataKey("skip_trace", "reverse_contact")).token // wave 157 (157K, D04): REDUNDANT — null while dormant
       if (!token) return null
       const { callConnector } = await import("@/lib/agentic-os/connector-gateway")
       const res = await callConnector<Record<string, any>>({
@@ -1756,7 +1774,9 @@ function batchDataOwnerNames(owner: Record<string, any> | null | undefined): str
   return [...new Set(out)]
 }
 
-export async function enrichPropertyDatasetsBatchData(address: string): Promise<BatchDataPropertyEnrichment> {
+/** Wave 158 (158C): `datasets` lets the field-level lien leg (lib/ai-isa/property-lookup-rail.ts runPropertyLienStatusLeg) ask for
+ *  the INCLUDED datasets only — an add-on (deed / valuation / demographic) is never requested silently. Omitted = the original list. */
+export async function enrichPropertyDatasetsBatchData(address: string, datasets?: readonly string[]): Promise<BatchDataPropertyEnrichment> {
   const empty = { equityPercent: null, estimatedValue: null, mortgageBalance: null, foreclosureStatus: null, lastDeedType: null, ownerOccupied: null }
   if (!process.env.BATCHDATA_API_KEY) {
     return { ok: false, ...empty, cost: 0, error: "BATCHDATA_API_KEY not configured" }
@@ -1772,9 +1792,11 @@ export async function enrichPropertyDatasetsBatchData(address: string): Promise<
         // Lane 85C — "demographic" rides the SAME lookup: BatchData bills the returned record, not the
         // dataset list, so marital status / household income / net worth arrive at no extra record
         // cost (the seller-signal probe has asked for it since #297). Mapped by the ONE mapper.
-        dataset: ["core", "valuation", "mortgage-liens", "foreclosure", "deed", "owner", "demographic"],
+        dataset: datasets && datasets.length > 0 ? [...datasets] : ["core", "valuation", "mortgage-liens", "foreclosure", "deed", "owner", "demographic"],
       },
       "BatchData property enrichment error",
+      undefined,
+      "property_lien_status", // wave 157 (157K) / 158 (158C): decided PER FIELD — Versium covers the mortgage / LTV fields; BatchData is unique for pre-foreclosure
     )
     const prop = (data?.results?.properties ?? data?.results ?? [])[0]
     if (!prop) return { ok: false, ...empty, cost: 0, error: "no property matched this address" }
@@ -1845,6 +1867,9 @@ export async function lookupBatchDataPropertiesByIds(
   if (!tenantKeyed && !process.env.BATCHDATA_API_KEY) {
     return { ok: false, properties: [], cost: 0, error: "BATCHDATA_API_KEY not configured" }
   }
+  // Wave 157 (157K, D04): hydrating the records a list pull / Smart Search push named — part of list building (UNIQUE).
+  const platform = tenantKeyed ? null : await platformBatchDataKey("listing", "motivated_seller_list")
+  if (platform?.refusal) return { ok: false, properties: [], cost: 0, error: platform.refusal }
   const chunks: string[][] = []
   for (let i = 0; i < ids.length; i += PROPERTY_LOOKUP_BATCH_LIMIT) chunks.push(ids.slice(i, i + PROPERTY_LOOKUP_BATCH_LIMIT))
 
@@ -1861,7 +1886,7 @@ export async function lookupBatchDataPropertiesByIds(
         // Token strategy: property-lookup hydration backs the listing/monitoring
         // lanes (Smart Search hydrate, active-listing discovery) — BATCHDATA_LISTING_TOKEN.
         // Tenant-keyed (151F): the tenant's own token, nothing else.
-        auth: { style: "bearer", token: tenantKeyed ? (opts!.apiKey as string).trim() : (resolveBatchDataToken("listing") ?? BATCHDATA_API_KEY) },
+        auth: { style: "bearer", token: tenantKeyed ? (opts!.apiKey as string).trim() : (platform?.token ?? "") },
         ...(opts?.brokerageId ? { brokerageId: opts.brokerageId } : {}),
         body: { requests: chunk.map((propertyId) => ({ propertyId })), ...(opts?.dataset ? { dataset: opts.dataset } : {}) },
       })
@@ -1977,6 +2002,8 @@ export async function fetchIncrementalPropertySearch(params: {
     const data = await batchDataPropertySearch(
       { searchCriteria, options },
       "BatchData incremental search error",
+      undefined,
+      "motivated_seller_list", // wave 157 (157K): an incremental list pull (investor off-market / territory feed) — UNIQUE
     )
     const properties: any[] = data?.results?.properties ?? data?.results ?? []
     const records = properties.map((p) => normalizeBatchDataProperty(p, params.quicklist))
@@ -2121,6 +2148,8 @@ export async function fetchBatchDataPropertyFallback(
         ...(opts.comps ? { dataset: ["core", "valuation", "comps"] } : {}),
       },
       "BatchData property fallback error",
+      undefined,
+      "property_valuation", // wave 157 (157K): the valuation backup — REDUNDANT (RentCast); a dormant account is never the fallback
     )
     const row = (data?.results?.properties ?? [])[0] as Record<string, any> | undefined
     if (!row) return empty(null, true)
@@ -2253,6 +2282,7 @@ export async function fetchBatchDataWalletBalance(opts?: { apiKey?: string | nul
   const tenantKeyed = !!opts && "apiKey" in opts
   if (tenantKeyed && !(opts!.apiKey ?? "").trim()) return { ok: false, balanceUsd: null, error: "tenant BatchData key absent — no fallback to the platform key", httpStatus: null }
   if (!tenantKeyed && !process.env.BATCHDATA_API_KEY) return { ok: false, balanceUsd: null, error: "BATCHDATA_API_KEY not configured" }
+  const platform = tenantKeyed ? null : await platformBatchDataKey("search", "account_read") // wave 157 (157K): a free account read
   try {
     const { callConnector } = await import("@/lib/agentic-os/connector-gateway")
     const res = await callConnector<Record<string, any>>({
@@ -2261,7 +2291,7 @@ export async function fetchBatchDataWalletBalance(opts?: { apiKey?: string | nul
       path: "wallet/balance",
       method: "GET",
       // Account-wide read — always the master key regardless of purpose tokens; tenant-keyed → the tenant's own token.
-      auth: { style: "bearer", token: tenantKeyed ? (opts!.apiKey as string).trim() : (resolveBatchDataToken("search") ?? BATCHDATA_API_KEY) },
+      auth: { style: "bearer", token: tenantKeyed ? (opts!.apiKey as string).trim() : (platform?.token ?? "") },
       ...(opts?.brokerageId ? { brokerageId: opts.brokerageId } : {}),
     })
     if (!res.ok || !res.data) return { ok: false, balanceUsd: null, error: res.error ?? `HTTP ${res.status ?? "network"}`, httpStatus: res.status ?? null }
@@ -2287,6 +2317,7 @@ export interface BatchDataConsumptionReport {
 
 export async function fetchBatchDataWalletConsumptionReport(params?: { since?: string }): Promise<BatchDataConsumptionReport> {
   if (!process.env.BATCHDATA_API_KEY) return { ok: false, totalConsumedUsd: null, periodStart: null, periodEnd: null, error: "BATCHDATA_API_KEY not configured" }
+  const platform = await platformBatchDataKey("search", "account_read") // wave 157 (157K): a free account read
   try {
     const { callConnector } = await import("@/lib/agentic-os/connector-gateway")
     const res = await callConnector<Record<string, any>>({
@@ -2294,7 +2325,7 @@ export async function fetchBatchDataWalletConsumptionReport(params?: { since?: s
       baseUrl: BATCHDATA_API_URL,
       path: "wallet/consumption-report",
       method: "GET",
-      auth: { style: "bearer", token: resolveBatchDataToken("search") ?? BATCHDATA_API_KEY },
+      auth: { style: "bearer", token: platform.token ?? "" },
       query: params?.since ? { since: params.since } : undefined,
     })
     if (!res.ok || !res.data) return { ok: false, totalConsumedUsd: null, periodStart: null, periodEnd: null, error: res.error ?? `HTTP ${res.status ?? "network"}` }

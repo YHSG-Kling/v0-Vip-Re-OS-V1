@@ -282,17 +282,24 @@ async function sectionB() {
     check(`POS · the same contact: a ${p} (servicing) text is still permitted by the representation`, r.allowed === true, r)
   }
   const unstated = await ask(undefined)
-  check("POS · an UNSTATED purpose keeps the previous behavior (servicing is never cut off by a caller that did not say)", unstated.allowed === true, unstated)
+  // WAVE 157 (157R.1, owner ruling D11 round 2): an UNSTATED purpose is never the permissive one — it gets the promotional
+  // treatment; every production SMS caller now states its purpose (scripts/wave157-r1-guard.ts §D enumerates them).
+  check("NEG · an UNSTATED purpose is treated as promotional: the representation does not stand in (wave 157 D11)", unstated.allowed === false, unstated)
   const none = await ask("transactional", contact(), {})
   check("CONTROL · with no agreement and no consent, even a servicing text is refused (the representation is what carried it)", none.allowed === false, none)
-  const consented = await ask("campaign", contact({ tcpa_consent: true }))
+  // Wave 159 (159E1, owner addendum §J): "real consent on file" is a consent RECORD (what they agreed to, when, where) — the
+  // tcpa_consent flag alone authorizes nothing (scripts/wave159-e1-guard.ts I3 drives that negative through this same gate).
+  const consentedRow = contact({ tcpa_consent: true })
+  const consented = await ask("campaign", consentedRow, { ...signed, contacts: [consentedRow], privacy_acceptances: [],
+    contact_consent_events: [{ id: "ce-156n", brokerage_id: B1, contact_id: C1, consent_type: "sms", consented: true, channels: ["sms"], purposes: ["real_estate_services", "market_updates", "listing_alerts"],
+      consent_text: "Our brokerage may text me market updates and new listings.", created_at: "2026-11-01T00:00:00.000Z" }] })
   check("CONTROL · real consent on file: a campaign text is permitted (the rule narrows representation only)", consented.allowed === true, consented)
   const optedOut = await ask("transactional", contact({ sms_opt_out: true }))
   check("CONTROL · an SMS opt-out still blocks a servicing text (opt-out honored on every purpose)", optedOut.allowed === false, optedOut)
 
   const ar = await quiet(() => load("lib/kernel/compliance/active-representation.ts"))
-  check("the pure rule: campaign is never covered; conversation / update / transactional / unstated are",
-    typeof ar.representationConsentCovers === "function" && ar.representationConsentCovers("campaign") === false && ["conversation", "update", "transactional", undefined].every((p) => ar.representationConsentCovers(p) === true))
+  check("the pure rule: campaign and an UNSTATED purpose are never covered (wave 157 D11); conversation / update / transactional are",
+    typeof ar.representationConsentCovers === "function" && ar.representationConsentCovers("campaign") === false && ar.representationConsentCovers(undefined) === false && ["conversation", "update", "transactional"].every((p) => ar.representationConsentCovers(p) === true))
   const kernel = stripComments(raw("lib/kernel/compliance.ts"))
   const rule = (src: string) => /representationConsentCovers\(\s*params\.channelPurpose\s*\)\s*&&\s*\(await hasActiveRepresentation\(/.test(src)
   check("the kernel content gate (Gate 2) asks the same rule before treating representation as consent (stripped source)", rule(kernel))
@@ -334,15 +341,21 @@ async function sectionC() {
 
   const cda = await quiet(() => load("app/actions/cda-portal.ts"))
   const override = () => drive(() => cda.manualOverrideCdaAction({ cdaId: CDA1, reason: "Fixture reason that is long enough" }))
-  fresh(U_CO)
+  // RE-ANCHORED (OI-Q-1, resolved 2026-12-11): the money-gate override is the brokerage FINANCE tier's; compliance reviews and never
+  // keeps the books (m467). The seat that succeeds is the broker; the compliance officer is now a NEGATIVE.
+  fresh(U_BROKER)
   const ok = await override()
-  check("POSITIVE · compliance records a manual override on its tenant's CDA: success and the row carries the override",
-    ok.r?.success === true && T("closing_disclosure_agreement").find((r) => r.id === CDA1)?.manual_override_by === U_CO, ok.r ?? ok.threw)
-  fresh(U_CO); G.__N.rlsRefuseCdaUpdate = true
+  check("POSITIVE · the broker (finance tier) records a manual override on its tenant's CDA: success and the row carries the override",
+    ok.r?.success === true && T("closing_disclosure_agreement").find((r) => r.id === CDA1)?.manual_override_by === U_BROKER, ok.r ?? ok.threw)
+  fresh(U_CO)
+  const co = await override()
+  check("NEG · OI-Q-1: the compliance officer may NOT override the money gate (refused, nothing written)",
+    co.r?.success === false && /finance admins/.test(String(co.r?.error ?? "")) && T("closing_disclosure_agreement").find((r) => r.id === CDA1)?.manual_override_by == null, co.r ?? co.threw)
+  fresh(U_BROKER); G.__N.rlsRefuseCdaUpdate = true
   const silent = await override()
   check("NEG · row security refuses the update silently (no error, zero rows): the door reports a FAILURE, never success",
     silent.r?.success === false && T("closing_disclosure_agreement").find((r) => r.id === CDA1)?.manual_override_by == null, silent.r ?? silent.threw)
-  fresh(U_CO)
+  fresh(U_BROKER)
   const foreign = await drive(() => cda.manualOverrideCdaAction({ cdaId: CDA_X, reason: "Fixture reason that is long enough" }))
   const writes = (G.__N.mem as MemClient).writes.filter((w) => w.table === "closing_disclosure_agreement").length
   check("NEG · another tenant's CDA: refused and nothing is written", foreign.r?.success === false && writes === 0 && T("closing_disclosure_agreement").find((r) => r.id === CDA_X)?.manual_override_by == null, { r: foreign.r, writes })

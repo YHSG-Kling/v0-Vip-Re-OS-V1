@@ -68,6 +68,22 @@ import { CRON_REGISTRY } from "../lib/kernel/cron-dispatch"
  */
 const CRON_DISPATCHED_PATHS = new Set(CRON_REGISTRY.map((c) => c.path))
 
+/**
+ * A second variable-target caller the literal scanner cannot see: a LINK minted into an outbound message. The recipient's
+ * mail client issues the GET (List-Unsubscribe / footer link), never a fetch( in this tree. Each entry names the minting
+ * file and the exact URL prefix it builds; the exemption holds ONLY while that file (comment-stripped) still mints it, and
+ * only for GET (a POST on the same path is judged like any other method). Wave 159 (159E2): /api/unsubscribe's GET became
+ * a no-write redirect to the confirmation page (RFC 8058 §3.2 — a scanner's GET is not consent) and its last in-tree GET
+ * caller went away with the merge onto the one opt-out writer, so the link is now its only caller.
+ */
+const MESSAGE_LINK_GETS: ReadonlyArray<{ path: string; mintedIn: string; prefix: string }> = [
+  { path: "/api/unsubscribe", mintedIn: "lib/kernel/communications/assemble-email.ts", prefix: "${baseUrl}/api/unsubscribe?" },
+]
+const mintsLink = (src: string, prefix: string) => src.includes(prefix)
+const MESSAGE_LINK_GET_PATHS = new Set(
+  MESSAGE_LINK_GETS.filter((e) => { try { return mintsLink(stripComments(readFileSync(join(process.cwd(), e.mintedIn), "utf8")), e.prefix) } catch { return false } }).map((e) => e.path),
+)
+
 const root = process.cwd()
 const rel = (abs: string) => abs.slice(root.length + 1).replace(/\\/g, "/")
 
@@ -229,6 +245,7 @@ for (const route of routes) {
   if (!routeHasAnyHit.get(route.file)) continue // out of scope — opposite-missing's door
   for (const method of route.methods) {
     if (method === "GET" && CRON_DISPATCHED_PATHS.has(route.path)) continue // dynamic dispatcher, see header note
+    if (method === "GET" && MESSAGE_LINK_GET_PATHS.has(route.path)) continue // a link minted into outbound mail, see MESSAGE_LINK_GETS
     const called = hits.some((h) => h.route.file === route.file && h.call.method === method)
     if (called) continue
     if (UNRESOLVED_METHODS.has(`${route.file}::${method}`)) unresolvedMethods.push({ route, method })
@@ -341,6 +358,12 @@ console.log("[positive controls]")
     CRON_DISPATCHED_PATHS.has("/api/cron/deal-health-scan"))
   control("CONTROL the exemption is GET-only — a non-GET method on the SAME cron path still reports uncalled",
     !(("POST" as Method) === "GET" && CRON_DISPATCHED_PATHS.has("/api/cron/deal-health-scan")))
+  control("CONTROL every message-link exemption is still EARNED (its minting file still builds the link) — a stale entry exempts nothing",
+    MESSAGE_LINK_GET_PATHS.size === MESSAGE_LINK_GETS.length, `${MESSAGE_LINK_GET_PATHS.size}/${MESSAGE_LINK_GETS.length}`)
+  control("POSITIVE CONTROL a minting file that no longer builds the link does NOT earn the exemption",
+    !mintsLink(stripComments("// oneClickUrl = `${baseUrl}/api/unsubscribe?c=${id}`\nconst x = 1\n"), "${baseUrl}/api/unsubscribe?"))
+  control("CONTROL the message-link exemption is GET-only — a POST on /api/unsubscribe is judged like any method",
+    !(("POST" as Method) === "GET" && MESSAGE_LINK_GET_PATHS.has("/api/unsubscribe")))
 }
 console.log(`  (${controlsPassed} passed, ${controlsFailed} failed)`)
 

@@ -11,8 +11,10 @@ import { z } from "zod"
 // THE SPEND ACTOR — SESSION, never `params.agentId` (§4). This file already
 // resolves it this way further down; hoisted to a static import so the AI
 // ledger's tenant has one provenance in this module, not two.
-import { getAgentContext } from "@/lib/identity/get-agent-context"
+// (159F6 swapped every call to getStaffAgentContext below; the bare getAgentContext import it left
+// behind is removed — survivor: lib/auth/require-caller.ts::getStaffAgentContext.)
 import { SPHERE_CONTACT_TYPES } from "@/lib/contact-types"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // Wave 98 (98C): every model call in this file is BOOKED to the SESSION tenant (lib/ai/generate.ts::bookedGenerateObject).
 const generateObject = bookedGenerateObject("ai_referral_management")
@@ -33,7 +35,7 @@ export async function identifyReferralOpportunities(agentId: string) {
       return { success: false, error: "Invalid agent ID" }
     }
     // WAVE 155 (155R2): this public endpoint ran a paid model and stamped contacts with no session check (sibling gate: analyzeReferralProgram).
-    const spendActor = await getAgentContext()
+    const spendActor = await getStaffAgentContext()
     if (!spendActor.isAuthenticated || !spendActor.brokerageId) return { success: false, error: "Unauthorized" }
     // WAVE 155 (lane 155S2): the agent still came from the ARGUMENT — any seat could mine (and stamp) another agent's sphere.
     // The sibling's exact rule (analyzeReferralProgram below): a DIFFERENT agent than the session's is refused, never
@@ -164,7 +166,7 @@ Identify:
   } catch (error) {
     return handleError(error, "identifyReferralOpportunities")
   }
-  }; const session = await getAgentContext(); if (!session.isAuthenticated || !session.brokerageId) return act(); return (await ledgerSessionAction({ brokerageId: session.brokerageId, action: "referral.opportunity.ai_identify", actor: { type: "user", userId: session.userId }, subject: { type: "agent", id: agentId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, act)) as Awaited<ReturnType<typeof act>>
+  }; const session = await getStaffAgentContext(); if (!session.isAuthenticated || !session.brokerageId) return act(); return (await ledgerSessionAction({ brokerageId: session.brokerageId, action: "referral.opportunity.ai_identify", actor: { type: "user", userId: session.userId }, subject: { type: "agent", id: agentId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, act)) as Awaited<ReturnType<typeof act>>
 }
 
 /**
@@ -200,7 +202,7 @@ export async function generateReferralRequest(params: {
 }) {
   try {
     // Tenant for the AI cost ledger — SESSION, never `params.agentId` (§4).
-    const spendActor = await getAgentContext()
+    const spendActor = await getStaffAgentContext()
     const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); const act = async () => {
     // WAVE 155 (155R2): the session was read but never checked — the paid model ran for an unsigned caller.
     if (!spendActor.isAuthenticated || !spendActor.brokerageId) return { success: false, error: "Unauthorized" }
@@ -543,8 +545,7 @@ Consider:
  */
 export async function analyzeReferralProgram(requestedAgentId?: string) {
   try {
-    const { getAgentContext } = await import("@/lib/identity/get-agent-context")
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.isAuthenticated || !ctx.agentId) {
       return { success: false, error: "Unauthorized" }
     }

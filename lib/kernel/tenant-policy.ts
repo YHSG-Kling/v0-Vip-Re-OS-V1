@@ -52,6 +52,9 @@ export interface TenantPolicyDefinition {
   store: TenantPolicyStore
   /** What a missing live value means (shown, never written). */
   defaultNote: string
+  /** Set when re-applying an older version would grant what only a person's explicit choice may grant (a consent): revertPolicy
+   *  (app/actions/admin/tenant-policy.ts) refuses the revert with these words, and the value changes only through its writer. */
+  revertRefused?: string
 }
 
 /** brokerage_settings.settings keys that ARE tenant operating policy (versioned on every change). */
@@ -69,6 +72,18 @@ export const TENANT_POLICY_SETTINGS_KEYS: Record<string, TenantPolicyDefinition>
   direct_mail_sender_address: { label: "Direct-mail sender (return) address", store: "direct_mail_sender_addresses", defaultNote: "none approved — the dispatcher refuses the send by name (never the platform's address)" },
   ai_agent_capabilities:   { label: "AI agent capabilities (enabled / custom tools)", store: "brokerage_settings.settings", defaultNote: "every catalogue capability enabled, no custom tools" },
   lead_routing:            { label: "Lead routing switches (mailbox-owner preference)", store: "brokerage_settings.settings", defaultNote: "mailbox-owner preference ON" },
+  // Wave 159 round Y (lane Y5, G159-N11): which of the tenant's agent ZIP territories (Settings → Territories, the agent-grain
+  // rows of subscriber_service_areas) ROUTE leads, and on what terms — { claims: { [claimId]: { eligible, officeId, startsOn,
+  // endsOn, capacity, priority, fallbackAgentUserId } } }. Read by lib/lead-assignment/routing-profiles.ts loadTerritoryRouting
+  // (the territory rung of lib/lead-assignment/tier-routing.ts and contact-assignment.ts); written ONLY by
+  // app/actions/settings/territories.ts setTerritoryRoutingTerms (a brokerage admin; mergeBrokerageSettings, policy named). An
+  // agent's own claim routes nothing until an admin approves it here — leads belong to the brokerage.
+  territory_routing:       { label: "Territory lead routing (which agent ZIP territories receive leads, and on what terms)", store: "brokerage_settings.settings", defaultNote: "no territory routes leads — the assignment rules and the default method decide" },
+  // Wave 159 round Y (lane Y5, G159-N12): the transaction-coordinator pools — { pools: { tenant | <office id>: { method,
+  // members: [{ coordinatorId, weight, agentIds, dealTypes, unavailable }], fallbackCoordinatorId } } }. Read by
+  // lib/transactions/tc-pool.ts applyTcAssignmentPools (an admin's "Apply pools now" and the hourly closing watchtower);
+  // written ONLY by app/dashboard/settings/team/tc/tc-actions.ts saveTcAssignmentPool (mergeBrokerageSettings, policy named).
+  tc_assignment_pools:     { label: "Transaction coordinator pools (who coordinates new deals, per office)", store: "brokerage_settings.settings", defaultNote: "no pool — a person assigns every deal's coordinator by hand" },
   contact_fatigue_weights: { label: "Contact fatigue weights", store: "brokerage_settings.settings", defaultNote: "platform default weights" },
   topic_video_cadence:     { label: "Topic video cadence", store: "brokerage_settings.settings", defaultNote: "platform default cadence" },
   vendor_tier_pricing:     { label: "Vendor tier pricing overrides", store: "brokerage_settings.settings", defaultNote: "platform default vendor prices" },
@@ -93,6 +108,9 @@ export const TENANT_POLICY_SETTINGS_KEYS: Record<string, TenantPolicyDefinition>
   // recruiting-need rule are judged against — read by lib/kernel/brokerage-twin.ts
   // resolveWorkforceThresholds (DEFAULT_WORKFORCE_THRESHOLDS when absent), written only through
   // the policy-proposal promotion path (improvement_proposals → appendTenantPolicyVersion → mergeBrokerageSettings).
+  // Wave 157 (157F, D15): WHO SENDS the commission money — { schedule: [{ topology, effective_from }], team_overrides: [...] } read by
+  // lib/commission/settlement-ledger.ts loadPaymentTopologySetting; written only by its setPaymentTopology (mergeBrokerageSettings, policy named).
+  commission_payment_topology:    { label: "Commission payment topology (every agent paid directly vs a team paying its own agents)", store: "brokerage_settings.settings", defaultNote: "each team and each agent is paid directly" },
   // Wave 107 (107B, marketplace procurement): { enabled, max_auto_approve_usd, allowed_service_categories } read by
   // lib/kernel/procurement.ts loadProcurementAutonomy — DEFAULT OFF (recommendation only, agent approval required).
   procurement_autonomy:    { label: "Procurement autonomy (auto-approve cap + allowed vendor categories)", store: "brokerage_settings.settings", defaultNote: "off — every vendor purchase waits for agent approval" },
@@ -106,6 +124,9 @@ export const TENANT_POLICY_SETTINGS_KEYS: Record<string, TenantPolicyDefinition>
   // read by lib/intelligence/network-benchmarks.ts readNetworkOptIn (absent / unreadable = NOT contributing);
   // written by app/actions/network-intelligence.ts setNetworkBenchmarksOptIn (tenant admin, session actor).
   network_benchmarks_opt_in: { label: "Network benchmarks — contribute anonymized aggregates", store: "brokerage_settings.settings", defaultNote: "opted OUT (no owner ruling yet — contribution is opt-in)" },
+  // Wave 157 (157C, owner D17 "Post to All"): { enabled, office_ids, team_ids, destinations: { [social_media_accounts.id]: owner grant } }
+  // read by lib/social/coordinated-posting.ts (planner + the publish cron's send-time check); written ONLY by its two session-gated writers.
+  coordinated_posting:     { label: "Coordinated posting across authorized agent channels (Post to All)", store: "brokerage_settings.settings", defaultNote: "OFF — no reach level enabled, no destination opted in" },
   // Wave 108 (108G, SELF-OPTIMIZING MANAGER TEAMS — lib/kernel/self-optimization.ts): what the manager team's ALLOWED
   // classes promote — { experience_bias: { education?, properties? } (±15, read by lib/ai-isa/lead-action-plan.ts
   // planNextBestExperience), provider_skip: { property_valuation?: [backup providers] } (read by lib/avm/provider-chain.ts
@@ -172,7 +193,33 @@ export const TENANT_POLICY_SETTINGS_KEYS: Record<string, TenantPolicyDefinition>
   // loadComingSoonPolicy → evaluateComingSoonReadiness (an entry is effective only once a compliance approver attests it; absent /
   // unattested / unreadable = UNKNOWN = coming soon stays closed). Written ONLY by the `policy` proposal promotion path
   // (lib/compliance/vocabulary-healing.ts reportComingSoonPolicy → approveVocabularyProposal, compliance approver) and the attestation.
+  // Wave 157 (157R.2, owner ruling D08): THE HELD-SEND REVIEW WINDOW — { days } (whole days, held to [7, 90]) read ONLY through
+  // lib/kernel/held-send-expiry.ts loadHeldSendExpiryPolicy (approveHeldSend, the expiry sweep, the approval queue). Written ONLY by
+  // app/actions/command-center.ts setHeldSendExpiryDaysAction (an approver seat, session actor) through mergeBrokerageSettings.
+  held_send_expiry:        { label: "Held message review window (days before an unreviewed held message expires — never sent)", store: "brokerage_settings.settings", defaultNote: "30 days (owner default); a tenant value is held to 7–90 days" },
+  // Wave 157 (157O.2; owner: "packets auto pass when everything matches"): { enabled: boolean, set_by, set_at } — whether an executed
+  // packet whose EVERY covered term was compared and agrees passes on the recorded deterministic decision with no person. Read ONLY
+  // through lib/kernel/compliance/representation-gate.ts readPacketAutoPassPolicy (absent = ON; unreadable = OFF, a person reviews);
+  // written ONLY by app/actions/compliance/representation-review.ts setPacketAutoPassAction (tenant admin, session actor).
+  packet_auto_pass:        { label: "Executed-packet auto-pass (every compared term agrees → passes without a reviewer)", store: "brokerage_settings.settings", defaultNote: "on — a packet whose every covered term agrees passes on the deterministic decision; any mismatch, missing or uncovered term is held for a person" },
   coming_soon_policy:      { label: "MLS coming-soon rules (permitted, max days, showings, MLS submission window — cited, compliance-attested)", store: "brokerage_settings.settings", defaultNote: "unknown — coming soon stays closed until a compliance approver records the MLS's published rule" },
+  // Wave 157 (157N, owner D30): THE CLOSING-GIFT POLICY — { mode: budgeted_provider | manual, provider_vendor_id, payment_source,
+  // per_gift_usd, period, period_cap_usd, approval_mode, approver_user_id, eligible_occasions, payor, lead_time_days,
+  // delegate_to_offices, offices{} }. Read ONLY through lib/gifting/closing-gift-policy.ts loadClosingGiftPolicy; written ONLY by
+  // app/actions/closing-gift-policy.ts saveClosingGiftPolicyAction (the principal; an office manager for its own delegated office).
+  closing_gift_policy:     { label: "Closing-gift policy (budgeted provider or manual reminder at the final walkthrough)", store: "brokerage_settings.settings", defaultNote: "not configured — no gift is bought and no reminder is created until the principal chooses" },
+  // Wave 157 (157M.3, owner rulings 5 + 7): THE PRE-LISTING PRESELL RELEASE MODE — { base_programme: human_release | autonomous,
+  // likeness: human_release | autonomous_with_consent, unapproved_artifact: send_alternate | hold_touch, postal_kit { enabled,
+  // max_usd_per_kit } }. Read ONLY through lib/listing-presentation/presell-policy.ts loadPresellPolicy (the release proposer, the
+  // drip, the postal-kit step); written ONLY by app/actions/command-center.ts setPrelistingPresellPolicyAction (an approver seat).
+  // Wave 159 resume (lane 159A1, owner ruling OC-11): THE OUTSIDE ACCOUNTANT'S STATEMENT SHARES — { shares: [{ id, recipient_email,
+  // report_types, scope_version, status: active | revoked, granted_by_user_id, opted_in_at, recipient_confirmed_at, revoked_at,
+  // revoked_by_user_id }] }. Read ONLY through lib/kernel/financial.ts statementSharesOf (emailFinancialReport admits an outside
+  // address only on an active share naming it); written ONLY by lib/kernel/financial.ts grantFinancialReportShare /
+  // revokeFinancialReportShare (the tenant's books authority, session actor, one ledger row each). Never reverted: a revoked share
+  // returns only by a new explicit opt-in with the address typed twice.
+  financial_statement_shares: { label: "Outside accountant statement shares (who agreed, when, which address, which statement, which version)", store: "brokerage_settings.settings", defaultNote: "no share — the brokerage's statements are e-mailed only to its own finance admins and compliance officer", revertRefused: "A statement share is granted only by a person's explicit choice with the accountant's address typed twice — an older version is never re-applied. Share it again from the financial reports page." },
+  prelisting_presell:      { label: "Pre-listing presell release (base programme, cloned-likeness videos, unapproved video, postal kit spend)", store: "brokerage_settings.settings", defaultNote: "a person releases the programme and each likeness video; an unapproved video is replaced by a branded card or text; no postal kit is bought" },
 }
 
 /** Real columns that are tenant operating policy. */

@@ -2,7 +2,7 @@
 
 import { createServiceClient } from "@/lib/supabase/service"
 import type { OptOutChannel } from "@/lib/ai-isa/opt-out-utils"
-import { getAgentContext } from "@/lib/identity/get-agent-context"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 import {
   optOutEntityBrokerage,
   writeOptOut,
@@ -44,7 +44,7 @@ export async function processOptOut(params: OptOutParams): Promise<OptOutResult>
     return { success: false, channelsSuppressed: [], globalDNC: false, error: "inbound provenance is recorded only by the signature-verified inbound doors" }
   }
 
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { success: false, channelsSuppressed: [], globalDNC: false, error: "Unauthorized" }
   }

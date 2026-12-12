@@ -256,6 +256,15 @@ export async function createAgent(agentData: {
     return { error: "That user is not in your brokerage." }
   }
 
+  // REACH (wave 159, lane 159A4). The roster gate above admits a team lead and an office broker to the whole tenant; the seat
+  // they create an agent record for must be one they oversee (a team lead's own team, an office broker's offices — the users.id
+  // form of the one record rule, which reads the person's own team and office pin), and the team the record is pinned to must
+  // be one they may change. Asked BEFORE the existing-record probe, the team read and the write.
+  const { assertOverseesAgentWork, resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const viewer = { userId: ctx.userId ?? "", brokerageId: ctx.brokerageId, userType: ctx.userType }
+  const reach = await assertOverseesAgentWork(svc, viewer, agentData.user_id, "agent record")
+  if (!reach.ok) return { error: reach.error }
+
   // TENANT-SCOPED PROBE. The check above already proves this user belongs to the
   // caller's brokerage, so an unscoped read here could not actually leak — but
   // that safety lives in a DIFFERENT statement, and a reader (or a scanner)
@@ -278,13 +287,20 @@ export async function createAgent(agentData: {
     if (!isValidUUID(agentData.team_id)) return { error: "That team id is not valid." }
     const { data: team, error: teamErr } = await svc
       .from("teams")
-      .select("id, brokerage_id")
+      .select("id, brokerage_id, location_id")
       .eq("id", agentData.team_id)
       .maybeSingle()
     if (teamErr) return { error: teamErr.message }
     if (!team || team.brokerage_id !== ctx.brokerageId) {
       return { error: "That team is not in your brokerage." }
     }
+    const listed = await resolveAgentWorkListScope(svc, viewer)
+    if (!listed.ok) return { error: "Your reach could not be confirmed — no agent record was created." }
+    const teamOk =
+      listed.scope.canWrite &&
+      (listed.scope.kind === "tenant" ||
+        agentWorkInListScope(listed.scope, { teamId: team.id, locationId: (team as { location_id?: string | null }).location_id ?? null }))
+    if (!teamOk) return { error: "That team is outside the teams you manage." }
   }
 
   const { data, error } = await svc
@@ -789,6 +805,11 @@ export async function getExpenseSummary(
     if (!target || target.brokerage_id !== ctx.brokerageId) {
       return { ok: false, ...empty, error: "That agent is not in your brokerage." }
     }
+    // REACH (wave 159, lane 159A4): the roster gate admits a team lead and an office broker to every agent's expenses. The
+    // agent must be one the caller oversees — a team lead's own team, an office broker's offices — before the book is read.
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOverseesAgentWork(svc, { userId: ctx.userId ?? "", brokerageId: ctx.brokerageId, userType: ctx.userType }, { agentId }, "expense summary")
+    if (!reach.ok) return { ok: false, ...empty, error: reach.error }
   }
 
   const currentYear = year || new Date().getFullYear()
@@ -1035,6 +1056,14 @@ export async function getBrokerageStats(): Promise<{
   agentCount: number
   riskLevel: "Normal" | "Elevated" | "Critical" | "Unknown"
   openComplianceFlags: number
+  /**
+   * WAVE 159 (lane 159X2, X2-13): how many of this tenant's deals that CLOSED this month have no commission recorded
+   * (no agent_commissions row) — `monthlyGCI` is the sum of RECORDED commissions only, so these are not in it. Null when the count
+   * could not be read (degraded "closedWithoutCommission"): "nobody checked" never renders as "none missing".
+   */
+  closedWithoutCommission: number | null
+  /** The words shown beside the total (lib/finance/commission-leak-policy.ts closedWithoutCommissionNote — the ONE sentence); null when none. */
+  closedWithoutCommissionNote: string | null
   /** Names of the reads that FAILED — never silently folded into a zero. */
   degraded: string[]
   error?: string
@@ -1049,6 +1078,8 @@ export async function getBrokerageStats(): Promise<{
     agentCount: 0,
     riskLevel: "Unknown" as const,
     openComplianceFlags: 0,
+    closedWithoutCommission: null,
+    closedWithoutCommissionNote: null,
     degraded: [] as string[],
   }
   if (!ctx.isAuthenticated) return { ok: false, ...blank, error: "Not authenticated" }
@@ -1141,6 +1172,49 @@ export async function getBrokerageStats(): Promise<{
     riskLevel = openFlags > 5 ? "Critical" : openFlags > 2 ? "Elevated" : "Normal"
   }
 
+  // WAVE 159 (lane 159X2, X2-13): THE TOTAL IS RECORDED COMMISSIONS ONLY — SAY WHAT IS NOT IN IT. This page's GCI (now the survivor
+  // of the deleted lib/data/brokerKPIs.ts) summed agent_commissions.gross_commission and nothing else, so a deal that closed this
+  // month with no commission recorded silently counted as $0 and the total said nothing. The total is unchanged (never an invented
+  // figure — no price × rate stands in); the closed deals of this tenant and month with NO agent_commissions row are COUNTED and
+  // worded by the ONE sentence (lib/finance/commission-leak-policy.ts closedWithoutCommissionNote, lane 159C). "Closed" is the one
+  // closed column (PIPELINE_COLUMN_STATUSES.closed). Either read refused → degraded, the count null, no sentence (never "0 missing").
+  let closedWithoutCommission: number | null = null
+  let closedWithoutCommissionNote: string | null = null
+  {
+    const { closedWithoutCommissionNote: noteFor } = await import("@/lib/finance/commission-leak-policy")
+    const { PIPELINE_COLUMN_STATUSES } = await import("@/lib/transactions/transaction-status")
+    const { data: closedDeals, error: closedErr } = await supabase
+      .from("transactions")
+      .select("id")
+      .eq("brokerage_id", brokerageId)
+      .in("status", [...PIPELINE_COLUMN_STATUSES.closed] as string[])
+      .gte("close_date", thisMonthDate)
+    if (closedErr) {
+      console.error("Error reading this month's closed deals:", closedErr)
+      degraded.push("closedWithoutCommission")
+    } else {
+      const closedIds: string[] = ((closedDeals ?? []) as Array<{ id: string }>).map((d) => d.id)
+      let recorded = new Set<string>()
+      let recordedErr: { message: string } | null = null
+      if (closedIds.length > 0) {
+        const { data: recRows, error: recErr } = await supabase
+          .from("agent_commissions")
+          .select("transaction_id")
+          .eq("brokerage_id", brokerageId)
+          .in("transaction_id", closedIds)
+        recordedErr = recErr
+        recorded = new Set(((recRows ?? []) as Array<{ transaction_id: string | null }>).map((r) => String(r.transaction_id ?? "")))
+      }
+      if (recordedErr) {
+        console.error("Error reading the commissions recorded on this month's closed deals:", recordedErr)
+        degraded.push("closedWithoutCommission")
+      } else {
+        closedWithoutCommission = closedIds.filter((dealId) => !recorded.has(dealId)).length
+        closedWithoutCommissionNote = noteFor(closedWithoutCommission)
+      }
+    }
+  }
+
   // Only claim a trend when BOTH sides of the comparison were actually read.
   const gciChange =
     degraded.includes("monthlyGCI") || degraded.includes("lastMonthGCI") || lastMonthGCI <= 0
@@ -1157,6 +1231,8 @@ export async function getBrokerageStats(): Promise<{
     agentCount,
     riskLevel,
     openComplianceFlags: openFlags,
+    closedWithoutCommission,
+    closedWithoutCommissionNote,
     degraded,
   }
 }

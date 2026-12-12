@@ -19,6 +19,7 @@ import { searchAvailableLocalNumbers, purchaseIncomingPhoneNumber, releaseIncomi
 import { ensureTenantSubaccount, resolveTenantTwilioCreds, type TwilioCreds } from "@/lib/voice/twilio-tenancy"
 import type { CarrierKickoffResult } from "@/lib/voice/a2p-registration"
 import type { LocalNumberCandidate, TenantLocationAnchor } from "@/lib/voice/local-number-search"
+import { normalizePhoneE164 } from "@/lib/ads/connectors/pii"
 
 const NOT_CONFIGURED = "Twilio not configured (missing TWILIO_ACCOUNT_SID / AUTH_TOKEN)"
 
@@ -294,7 +295,7 @@ export async function provisionNumber(svc: any, params: ProvisionNumberParams): 
     brokerage_id: params.brokerageId,
     scope_type: params.scopeType,
     phone_number: targetNumber,
-    phone_digits: targetNumber.replace(/\D/g, ""),
+    phone_digits: normalizePhoneE164(targetNumber) ?? targetNumber.replace(/\D/g, ""), // R2C-12 rest (159X3): the ONE stored spelling
     twilio_number_sid: purchasedSid,
     number_source: "byoc_twilio",
     is_active: true,
@@ -325,7 +326,7 @@ export async function provisionNumber(svc: any, params: ProvisionNumberParams): 
   let bound = false
   let bindNote: string | undefined
   if (params.bindToVoiceLane && numberRowId) {
-    const { bindNumberToTwilioLane } = await import("@/lib/voice/twilio-voice")
+    const { bindNumberToTwilioLane } = await import("@/lib/voice/inbound-number-binding")
     const bind = await bindNumberToTwilioLane(svc, numberRowId).catch((err: any) => ({ ok: false as const, error: String(err?.message ?? err) }))
     bound = bind.ok
     if (!bind.ok) bindNote = `Purchased + saved, but webhook binding failed: ${bind.error}`
@@ -403,17 +404,26 @@ export async function attachOwnedNumber(
   params: {
     brokerageId: string
     phoneNumber: string
-    /** 'agent' needs agentUserId (+ agentId for the audit FK); else brokerage inventory. */
-    scopeType: "agent" | "brokerage"
+    /** 'agent' needs agentUserId (+ agentId for the audit FK); 'team' needs teamId; else brokerage inventory. */
+    scopeType: "agent" | "brokerage" | "team"
     agentUserId?: string | null
     agentId?: string | null
+    /** teams.id — the caller has already proved it is the session tenant's (wave 159 round Y, Y7A). */
+    teamId?: string | null
+    department?: string | null
+    /** Retire the agent's current active line first (the agent-phone door: one line per agent). Default true. */
+    retireAgentCurrent?: boolean
+    /** A SID the admin typed — when given it must be the SID the carrier reports for this number in the tenant's account. */
+    claimedSid?: string | null
     source: "manually_added" | "ported_in"
     eventSource: string
   },
 ): Promise<AttachOwnedNumberResult> {
-  const digits = String(params.phoneNumber ?? "").replace(/\D/g, "")
-  if (digits.length < 10 || digits.length > 15) return { ok: false, error: "Enter a valid phone number" }
-  const cleaned = digits.length === 10 ? `+1${digits}` : `+${digits}`
+  // R2C-12 rest (159X3; CLAUDE.md §6): the ONE stored spelling (lib/ads/connectors/pii.ts normalizePhoneE164) — the collision read
+  // and the insert below use it, so a number typed with or without its country code is the same number.
+  const digits = normalizePhoneE164(String(params.phoneNumber ?? "")) ?? ""
+  if (!digits) return { ok: false, error: "Enter a valid phone number" }
+  const cleaned = `+${digits}`
 
   // GUARD 1 — global collision (deliberately NOT tenant-scoped).
   const { data: collision, error: collisionErr } = await svc
@@ -430,14 +440,28 @@ export async function attachOwnedNumber(
 
   // GUARD 2 — ownership proof against the tenant's resolved Twilio account.
   const creds = await resolveTenantTwilioCreds(svc, params.brokerageId)
-  if (!creds) return { ok: false, error: "Telephony isn't connected yet, so number ownership can't be verified — nothing was added." }
+  if (!creds) return { ok: false, error: "The telephone line isn't connected yet, so number ownership can't be verified — nothing was added." }
+  // Wave 159 round Y review (A2): THE PLATFORM'S OWN ACCOUNT PROVES NOTHING ABOUT A TENANT. resolveTenantTwilioCreds falls back
+  // to the platform master when the tenant has neither its own Twilio (byo) nor a subaccount — and a lookup there finds every
+  // number the PLATFORM holds, including lines in other tenants' service. Ownership is proved only in the tenant's own account
+  // (byo or its subaccount — the port-in cron ensures the subaccount before it lands a port). Refused, nothing added.
+  if (creds.tier === "master") {
+    return { ok: false, error: "Number ownership can only be verified in your brokerage's own telephone account, and none is set up yet — connect your Twilio account or finish phone setup first. Nothing was added." }
+  }
   const { findIncomingPhoneNumber } = await import("@/lib/providers/twilio/client")
   const own = await findIncomingPhoneNumber(creds, cleaned)
   if (!own.ok) return { ok: false, error: `Could not verify the number with the carrier (${own.status ?? "—"}) — nothing was added.` }
-  if (!own.data) return { ok: false, error: "That number isn't in your telephony account. Numbers must be owned by your brokerage before they can be added." }
+  if (!own.data) return { ok: false, error: "That number isn't in your telephone account. Numbers must be owned by your brokerage before they can be added." }
   const verifiedSid = own.data.sid
+  // Wave 159 round Y (Y7A — G159-N26): a typed SID is a claim, the carrier's answer is the fact. A mismatch is somebody
+  // else's number (or a paste error) — refused, nothing added.
+  const claimed = params.claimedSid?.trim() || null
+  if (claimed && claimed !== verifiedSid) {
+    return { ok: false, error: "The number ID you entered doesn't match the one your telephone account reports for this number — nothing was added." }
+  }
+  if (params.scopeType === "team" && !params.teamId) return { ok: false, error: "Team not found" }
 
-  if (params.scopeType === "agent") {
+  if (params.scopeType === "agent" && params.retireAgentCurrent !== false) {
     if (!params.agentUserId) return { ok: false, error: "Agent not found" }
     // Deactivate any existing active number for this agent (read the refusal).
     const { error: deErr } = await svc.from("tenant_phone_numbers").update({ is_active: false })
@@ -450,23 +474,26 @@ export async function attachOwnedNumber(
     .from("tenant_phone_numbers")
     .insert({
       agent_user_id: params.scopeType === "agent" ? params.agentUserId : null,
+      team_id: params.scopeType === "team" ? params.teamId : null,
       brokerage_id: params.brokerageId,
       scope_type: params.scopeType,
       phone_number: cleaned,
       phone_digits: digits,
       twilio_number_sid: verifiedSid,
       number_source: params.source === "ported_in" ? "ported" : "byoc_twilio",
+      department: params.department ?? null,
       is_active: true,
     })
     .select("id")
     .single()
-  if (error) return { ok: false, error: error.message }
+  // 23505: the one-active-row-per-number index (owner packet m1403) caught a race GUARD 1 could not see.
+  if (error) return { ok: false, error: (error as { code?: string }).code === "23505" ? "That number is already in use on this platform" : error.message }
 
   let bound = false
   let bindNote: string | undefined
   const numberRowId = (inserted as { id?: string } | null)?.id ?? null
   if (numberRowId) {
-    const { bindNumberToTwilioLane } = await import("@/lib/voice/twilio-voice")
+    const { bindNumberToTwilioLane } = await import("@/lib/voice/inbound-number-binding")
     const bind = await bindNumberToTwilioLane(svc, numberRowId).catch((err: any) => ({ ok: false as const, error: String(err?.message ?? err) }))
     bound = bind.ok
     if (!bind.ok) bindNote = `Number saved, but pointing it at the AI lane failed: ${bind.error}`

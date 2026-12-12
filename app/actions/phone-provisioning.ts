@@ -46,6 +46,76 @@ export async function getBrokeragePhoneSettings(): Promise<BrokeragePhoneSetting
   }
 }
 
+// ─── The ISA phone voice's REAL consent state (wave 158, lane 158G — Wave 157 §9 #3) ───────────────────────────────────
+// The phone-settings page had no consent box: a cloned ISA voice showed as "selected" with nothing saying whether it may
+// speak on a call. This reads the SAME rule the call routes run (lib/did/speech-route.ts gateClonedVoice, use
+// `ai_isa_phone`) and the SAME record the Twin Studio card shows (lib/did/voice-consent.ts readVoiceConsentRecords — one
+// scope rule, consentRowInScope, Wave 157 §9 #15), with the tenant from the SESSION. It also hands the page the consent
+// wording and the provider's requirement as plain data, so the client component imports no server-only module (157P).
+
+export interface IsaVoiceConsentStatus {
+  voiceId: string | null
+  /** "stock" — a standard voice (needs no consent); "clone" — a cloned voice; "none" — nothing selected. */
+  voiceKind: "none" | "stock" | "clone"
+  /** The recorded consent for a clone (or "unknown" when it could not be read — never shown as consented). */
+  consentState: "live" | "revoked" | "missing" | "expired" | "unknown" | "not_needed"
+  /** The gate's answer for a CALL: may this voice speak on the phone? */
+  speaksOnCalls: boolean
+  /** When it may not: the gate's own reason, and the voice that answers instead. */
+  refusalMessage: string | null
+  neutralVoiceLabel: string | null
+  allowedUses: string[]
+  /** Labels for every separately grantable use, for the consent box (key → label). */
+  useLabels: Record<string, string>
+  wording: { version: string; attestation: string; approval: string }
+  /** What the provider of the path this page clones on requires — its verbatim words where they are verified, else why it is held. */
+  provider: { provider: string; product: string; kind: string; url: string; statement: string | null; usable: boolean; heldReason: string | null }
+}
+
+export async function getIsaVoiceConsentStatus(): Promise<{ ok: true; status: IsaVoiceConsentStatus } | { ok: false; error: string }> {
+  const ctx = await resolveActingContext()
+  if (!ctx.ok || !ctx.brokerageId) return { ok: false, error: "Unauthorized" }
+  const svc = createServiceClient()
+  const { data: b, error: bErr } = await svc.from("brokerages").select("default_isa_voice_id").eq("id", ctx.brokerageId).maybeSingle()
+  if (bErr) return { ok: false, error: `The brokerage's ISA voice could not be read (${bErr.message}).` }
+  const voiceId = ((b as { default_isa_voice_id?: string | null } | null)?.default_isa_voice_id ?? "").trim() || null
+  const { VOICE_CONSENT_WORDING, CLONED_VOICE_USE_LABELS, providerRequirementFor, providerStatementFor } = await import("@/lib/did/contract")
+  const { gateClonedVoice, liveAgentSpeaksThroughOurKey } = await import("@/lib/did/speech-route")
+  const { readVoiceConsentRecords } = await import("@/lib/did/voice-consent")
+  const req = providerRequirementFor("elevenlabs", "ivc") // the path this page's "Record a custom voice" button uses (/v1/voices/add)
+  const base: Omit<IsaVoiceConsentStatus, "voiceKind" | "consentState" | "speaksOnCalls" | "refusalMessage" | "neutralVoiceLabel" | "allowedUses"> = {
+    voiceId,
+    useLabels: { ...CLONED_VOICE_USE_LABELS },
+    wording: { version: VOICE_CONSENT_WORDING.version, attestation: VOICE_CONSENT_WORDING.attestation, approval: VOICE_CONSENT_WORDING.approval },
+    provider: {
+      provider: "ElevenLabs", product: "Instant Voice Clone", kind: req?.kind ?? "unknown", url: req?.url ?? "",
+      statement: req ? providerStatementFor(req, "english") : null, usable: !!req?.usableInPlatform, heldReason: req?.heldReason ?? null,
+    },
+  }
+  if (!voiceId) return { ok: true, status: { ...base, voiceKind: "none", consentState: "not_needed", speaksOnCalls: true, refusalMessage: null, neutralVoiceLabel: null, allowedUses: [] } }
+  const gate = await gateClonedVoice(svc, { voiceId, tenantId: ctx.brokerageId, use: "ai_isa_phone", direct: true })
+  if (!liveAgentSpeaksThroughOurKey(voiceId)) { // a premade (standard) voice — nobody's clone
+    return { ok: true, status: { ...base, voiceKind: "stock", consentState: "not_needed", speaksOnCalls: true, refusalMessage: null, neutralVoiceLabel: null, allowedUses: [] } }
+  }
+  if (gate.allowed && gate.kind === "stock") {
+    return { ok: true, status: { ...base, voiceKind: "stock", consentState: "not_needed", speaksOnCalls: true, refusalMessage: null, neutralVoiceLabel: null, allowedUses: [] } }
+  }
+  const records = await readVoiceConsentRecords(svc, { brokerageId: ctx.brokerageId, voiceIds: [voiceId], viewerUserId: ctx.userId, viewerAgentId: ctx.agentId })
+  const rec = records?.get(voiceId) ?? null
+  return {
+    ok: true,
+    status: {
+      ...base,
+      voiceKind: "clone",
+      consentState: !records ? "unknown" : rec ? rec.state : "missing",
+      speaksOnCalls: gate.allowed,
+      refusalMessage: gate.allowed ? null : gate.tenantMessage,
+      neutralVoiceLabel: gate.allowed ? null : gate.neutralVoiceLabel,
+      allowedUses: rec?.allowedUses ? [...rec.allowedUses] : [],
+    },
+  }
+}
+
 export async function updateBrokeragePhoneSettings(params: {
   autoProvisionPhoneNumbers?: boolean
   defaultIsaVoiceId?: string | null
@@ -258,6 +328,13 @@ export async function manuallyAddAgentPhone(params: {
   if (agent.brokerage_id !== ctx.brokerageId) {
     return { success: false, error: "Agent belongs to a different brokerage" }
   }
+  // WAVE 159 (lane 159A4, reach audit): the finance roster is a list of user types, not a reach — an office-1 broker cut over an
+  // office-2 agent's line. A broker adds a number only for an agent their reach covers (the ONE rule; the agent for themselves).
+  if (isBroker && ctx.agentId !== params.agentId) {
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOverseesAgentWork(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { agentId: params.agentId }, "agent's phone line")
+    if (!reach.ok) return { success: false, error: reach.error }
+  }
 
   // Wave 83D — the two guards (global collision, ownership proof on the SDK),
   // the row, the webhook bind, the phone_number_events line and the automatic
@@ -315,6 +392,9 @@ export async function getPhoneAllowanceStatusAction(): Promise<
 > {
   const ctx = await resolveActingContext()
   if (!ctx.ok || !ctx.brokerageId) return { success: false, error: "Unauthorized" }
+  // R2C-17 (wave 159, 159F4): the plan's prices and overage are the brokerage's billing — read by the seats that may buy a
+  // number (isBrokerRole, the same roster as the purchase door below), never by a contact, vendor or lender seat (CLAUDE.md §5).
+  if (!isBrokerRole(ctx.userType)) return { success: false, error: "Only a broker or admin of your brokerage can see the phone plan's billing." }
   const svc = createServiceClient()
   // READ ONLY (wave 155, lane 155R27): the card never pages staff; a refused purchase does (evaluateTenantNumberProvisioning).
   const v = await readTenantNumberProvisioning(svc, ctx.brokerageId)
@@ -360,6 +440,8 @@ export async function getTenantPhoneMeterAction(month?: string): Promise<
 > {
   const ctx = await resolveActingContext()
   if (!ctx.ok || !ctx.brokerageId) return { success: false, error: "Unauthorized" }
+  // R2C-17: the billable overage is the brokerage's billing — the purchasing roster only (see getPhoneAllowanceStatusAction).
+  if (!isBrokerRole(ctx.userType)) return { success: false, error: "Only a broker or admin of your brokerage can see the phone plan's billing." }
   // Refuse a malformed month rather than silently metering the wrong period.
   if (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
     return { success: false, error: "Month must be YYYY-MM." }

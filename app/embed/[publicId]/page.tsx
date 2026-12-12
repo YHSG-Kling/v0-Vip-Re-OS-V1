@@ -5,12 +5,17 @@
  * anon-friendly variant of AgentsWidget with lead-capture flow built in.
  *
  * No Supabase auth here — visitors are unauthenticated. The session route
- * authorizes via the embed's allowed_domains + cap-checks the brokerage's
- * tier limits before issuing a D-ID client_key.
+ * authorizes the live agent against a website the tenant PROVED it owns and
+ * granted to the widget's agent / team (wave 159 round Y, lane Y7A) + cap-checks
+ * the brokerage's tier limits before issuing a D-ID client_key. A listed website
+ * that was never proved gets the text chat only.
  */
 
 import { notFound } from "next/navigation"
+import { headers } from "next/headers"
 import { createServiceClient } from "@/lib/supabase/service"
+import { embedParentFromHeaders, signEmbedOriginTicket, EMBED_ORIGIN_TICKET_TTL_MS } from "@/lib/widget/resolve-widget-tenant"
+import { checkPublicRateLimit, callerIpFrom } from "@/lib/security/public-rate-limit"
 import { EmbedWidget } from "./embed-widget"
 import { normalizeEnabledModes } from "@/lib/embed/widget-modes"
 
@@ -23,7 +28,7 @@ interface PageProps {
 
 export default async function EmbedPage({ params, searchParams }: PageProps) {
   const { publicId } = await params
-  const { v: visitorId, origin, ref: referrer, page: pageUrl } = await searchParams
+  const { v: visitorId, ref: referrer, page: pageUrl } = await searchParams
 
   if (!publicId || !visitorId) notFound()
 
@@ -39,10 +44,24 @@ export default async function EmbedPage({ params, searchParams }: PageProps) {
   // Origin allowlist enforcement at iframe-load time. The script-tag check
   // protects the bubble; this guards against someone embedding the iframe
   // directly via <iframe src="…/embed/abc">.
+  // WAVE 159 (159F4 — R2C-03): judged from the browser's own Referer on THIS navigation (the embedding page), never the
+  // `origin` query parameter, which anyone can type and an omitted one skipped the check. The judgment is sealed into a
+  // signed ticket the session route verifies before it mints a paid live session (lib/widget/resolve-widget-tenant.ts).
   const allowed = (widget.allowed_domains ?? []) as string[]
-  if (allowed.length > 0 && origin && !allowed.includes(origin)) {
+  const h = await headers()
+  const parent = embedParentFromHeaders(h)
+  if (allowed.length > 0 && !parent.ownSite && (!parent.parentOrigin || !allowed.includes(parent.parentOrigin))) {
     notFound()
   }
+  // WAVE 159 round Y (lane Y7A — G159-N16): the ticket is the embed's short-lived credential — sealed with the widget's TENANT
+  // (from the widget row, never the request) and a single-use id, and minted at most 30 times a minute per caller address
+  // (lib/security/public-rate-limit.ts, the one public-door limiter). Over the limit the frame still renders — the text chat
+  // answers — but no credential is sealed, so no live session can be minted from it. Whether a listed parent may run the
+  // live agent is the session route's decision (proof + grant), not this page's.
+  const ticketRate = checkPublicRateLimit("embed-ticket-ip", callerIpFrom(h), { limit: 30, windowMs: 60_000 })
+  const originTicket = ticketRate.allowed
+    ? signEmbedOriginTicket({ publicId, brokerageId: widget.brokerage_id, parentOrigin: parent.parentOrigin, ownSite: parent.ownSite, expiresAtMs: Date.now() + EMBED_ORIGIN_TICKET_TTL_MS })
+    : null
 
   // C15 (wave 148, lane 148B — owner recommendation: "the embed widget gets the consent component"): the consent names the
   // widget's BROKERAGE, read here exactly as /api/embed/capture re-renders it — the shown words are the stored words.
@@ -64,7 +83,8 @@ export default async function EmbedPage({ params, searchParams }: PageProps) {
           <EmbedWidget
             publicId={publicId}
             visitorId={visitorId}
-            origin={origin ?? null}
+            origin={parent.parentOrigin}
+            originTicket={originTicket}
             referrer={referrer ?? null}
             pageUrl={pageUrl ?? null}
             welcomeMessage={widget.welcome_message ?? null}

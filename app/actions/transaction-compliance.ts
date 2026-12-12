@@ -10,6 +10,7 @@ import { getAgentContext } from "@/lib/identity/get-agent-context"
 // roster the override authority is DERIVED from (never retyped — CLAUDE.md §4).
 import { decideComplianceCheckChange } from "@/lib/transactions/closing-compliance-core"
 import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
+import { toCanonicalRole } from "@/lib/security/types"
 
 /**
  * WHO MAY OVERRIDE a blocking / computed compliance check — the authority requireOverrideActor (lib/kernel/portal-auth.ts) holds for
@@ -17,6 +18,68 @@ import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
  * financial approval). Derived by named subtraction from the ONE roster. Module-private ("use server": every export is an endpoint).
  */
 const COMPLIANCE_OVERRIDE_USER_TYPES: ReadonlySet<string> = new Set([...TENANT_ADMIN_USER_TYPES].filter((t) => t !== "team_lead"))
+
+/**
+ * WAVE 159 (lane A2): every door below took the tenant from the session and then let ANY seat of the tenant — an agent on
+ * another agent's deal, a broker of another office, a vendor seat — read, seed, pass or waive that deal's compliance checks on the
+ * service client. A deal's compliance checklist is a deal action: the ONE deal desk (lib/transactions/role-guard.ts
+ * decideDealDesk — office-aware) is asked with the session seat BEFORE any service-client read or write, and its refusal is
+ * relayed in English. Not exported (a "use server" export is a public endpoint).
+ */
+async function complianceDesk(ctx: { userId?: string | null; brokerageId?: string | null; userType?: string | null }, transactionId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!ctx.userId || !ctx.brokerageId) return { ok: false, error: "Not authenticated" }
+  const { decideDealDesk } = await import("@/lib/transactions/role-guard")
+  const desk = await decideDealDesk({ userId: ctx.userId, role: String(ctx.userType ?? ""), brokerageId: ctx.brokerageId, transactionId })
+  if (!desk.allowed) return { ok: false, error: desk.reason }
+  // OC-5 (owner, wave 159 resume): a coordinator works only the deals explicitly assigned to them — the ONE assignment resolver
+  // (lib/auth/agent-work-oversight.ts assertAssignedWork) decides, never "every deal of the tenant". Fail closed.
+  if (toCanonicalRole(String(ctx.userType ?? "")) === "tc") {
+    const { assertAssignedWork } = await import("@/lib/auth/agent-work-oversight")
+    const assigned = await assertAssignedWork(createServiceClient(), { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { kind: "deal", id: transactionId })
+    if (!assigned.ok) return { ok: false, error: assigned.error }
+  }
+  return { ok: true }
+}
+
+/** The row version a compliance officer edits (OC-4): the check's last change, or its creation when it was never changed. */
+const checkVersionOf = (row: { updated_at?: string | null; created_at?: string | null }): string | null => row.updated_at ?? row.created_at ?? null
+
+/**
+ * OC-4 (owner, wave 159 resume — "a compliance officer is NOT read-only"): a compliance officer CORRECTS a deal's compliance check
+ * through the ONE compliance write (lib/auth/agent-work-oversight.ts withComplianceWrite): their CURRENT grant is checked against
+ * THIS deal, the version they edited must be the row's version now, the write is a compare-and-set on that version and counted,
+ * and the act is recorded on the action ledger before it lands. A WAIVER is the actual party's act (`regulated_waiver`, a reserved
+ * act) — refused for this seat, never written. Not exported.
+ */
+async function complianceOfficerCheckWrite(
+  svc: ReturnType<typeof createServiceClient>,
+  ctx: { userId: string; brokerageId: string; userType: string | null | undefined },
+  input: { transactionId: string; row: { id: string; updated_at?: string | null; created_at?: string | null }; toStatus: string; expectedVersion: string | null | undefined; patch: Record<string, unknown>; reason?: string | null },
+): Promise<{ ok: true; version: string } | { ok: false; error: string }> {
+  const { withComplianceWrite } = await import("@/lib/auth/agent-work-oversight")
+  const current = checkVersionOf(input.row)
+  const stamped = new Date().toISOString()
+  const done = await withComplianceWrite<{ version: string }>(
+    svc as any,
+    ctx,
+    {
+      act: input.toStatus === STATUS_WAIVED ? "regulated_waiver" : "amend_compliance_document",
+      target: { kind: "deal", transactionId: input.transactionId },
+      record: { table: "transaction_compliance_log", id: input.row.id },
+      expectedVersion: input.expectedVersion, currentVersion: current, reason: input.reason ?? null,
+    },
+    async ({ expectedVersion }) => {
+      let q = svc.from("transaction_compliance_log").update({ ...input.patch, updated_at: stamped })
+        .eq("id", input.row.id).eq("transaction_id", input.transactionId).eq("brokerage_id", ctx.brokerageId)
+      // Compare-and-set on the version the officer edited: the column that carried it must still hold it.
+      q = input.row.updated_at ? q.eq("updated_at", expectedVersion) : q.is("updated_at", null).eq("created_at", expectedVersion)
+      const { data, error } = await q.select("id")
+      if (error) return { error: "The compliance check could not be saved right now — nothing was changed. Try again in a moment." }
+      return { rows: (data ?? []).length, result: { version: stamped } }
+    },
+  )
+  return done.ok ? { ok: true, version: done.result.version } : { ok: false, error: done.error }
+}
 
 // ─── COMPLIANCE CHECK DEFINITIONS ────────────────────────────────────────────
 // These checks are seeded when a transaction advances to INSPECTION stage
@@ -53,6 +116,8 @@ export async function seedTransactionComplianceChecks(
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false, inserted: 0, error: "Not authenticated" }
   const brokerageId = ctx.brokerageId
+  const desk = await complianceDesk(ctx, transactionId)
+  if (!desk.ok) return { success: false, inserted: 0, error: desk.error }
 
   const supabase = createServiceClient()
 
@@ -130,7 +195,9 @@ export async function updateComplianceCheck(params: {
   status: ComplianceCheckStatus
   resolutionNotes?: string
   failureReason?: string
-}): Promise<{ success: boolean; error?: string }> {
+  /** OC-4: the version of the check the compliance officer edited (its updated_at, else created_at, as the list returned it). */
+  expectedVersion?: string | null
+}): Promise<{ success: boolean; error?: string; version?: string }> {
   if (!isValidUUID(params.checkId)) return { success: false, error: "Invalid check ID" }
   if (!isValidUUID(params.transactionId)) return { success: false, error: "Invalid transaction ID" }
 
@@ -140,13 +207,15 @@ export async function updateComplianceCheck(params: {
   }
   const brokerageId = ctx.brokerageId
   const user = { id: ctx.userId }
+  const desk = await complianceDesk(ctx, params.transactionId)
+  if (!desk.ok) return { success: false, error: desk.error }
 
   const supabase = createServiceClient()
 
   // Get current check for context (a refused read is said, never read as "not found")
   const { data: check, error: checkErr } = await supabase
     .from("transaction_compliance_log")
-    .select("check_type, check_label, status, is_blocking")
+    .select("id, check_type, check_label, status, is_blocking, updated_at, created_at")
     .eq("id", params.checkId)
     .eq("transaction_id", params.transactionId)
     .eq("brokerage_id", brokerageId)
@@ -199,7 +268,18 @@ export async function updateComplianceCheck(params: {
   }
 
   let wrote: { updated: number; error: string | null }
-  if (decision.override) {
+  let officerVersion: string | undefined
+  if (toCanonicalRole(String(ctx.userType ?? "")) === "compliance_officer") {
+    // OC-4: the compliance officer's correction — grant-checked on this deal, version-checked, compare-and-set, ledgered first.
+    const { updated_at: _stampedBelow, ...patch } = updateData
+    const officer = await complianceOfficerCheckWrite(supabase, { userId: String(user.id ?? ""), brokerageId, userType: ctx.userType }, {
+      transactionId: params.transactionId, row: check as { id: string; updated_at?: string | null; created_at?: string | null },
+      toStatus: params.status, expectedVersion: params.expectedVersion, patch, reason: params.resolutionNotes ?? null,
+    })
+    if (!officer.ok) return { success: false, error: officer.error }
+    wrote = { updated: 1, error: null }
+    officerVersion = officer.version
+  } else if (decision.override) {
     // LAW 5: the override is the consequential act — who, why (the written reason), what check, from → to.
     const { withActionLedger } = await import("@/lib/kernel/action-ledger")
     wrote = await withActionLedger<{ updated: number; error: string | null }>(
@@ -263,7 +343,7 @@ export async function updateComplianceCheck(params: {
   revalidatePath(`/dashboard/transactions/${params.transactionId}`)
   revalidatePath("/dashboard/compliance")
 
-  return { success: true }
+  return officerVersion ? { success: true, version: officerVersion } : { success: true }
 }
 
 // ─── CAN PROCEED TO CLOSING PREP ────────────────────────────────────────────────
@@ -286,6 +366,8 @@ export async function canProceedToClosingPrep(
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { allowed: false, blockers: ["Not authenticated"] }
   const brokerageId = ctx.brokerageId
+  const desk = await complianceDesk(ctx, transactionId)
+  if (!desk.ok) return { allowed: false, blockers: [desk.error] }
 
   const supabase = createServiceClient()
 
@@ -360,6 +442,8 @@ export async function getTransactionComplianceChecks(
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false, checks: [], error: "Not authenticated" }
   const brokerageId = ctx.brokerageId
+  const desk = await complianceDesk(ctx, transactionId)
+  if (!desk.ok) return { success: false, checks: [], error: desk.error }
 
   const supabase = createServiceClient()
 
@@ -427,6 +511,18 @@ export async function getAllTransactionComplianceLogs(filters?: {
 
   const supabase = createServiceClient()
 
+  // WAVE 159 (lane A2): this read every compliance check of the tenant for ANY seat of the tenant. It now follows the deal
+  // desk's rule for the whole list at once: the one list scope (lib/auth/agent-work-oversight.ts) over each check's deal agent;
+  // a coordinator sees the checks of the deals explicitly ASSIGNED to them (OC-5 — scope kind "assigned", judged by the deal's
+  // id; this list used to show a coordinator every deal of the tenant); a seat that oversees no agent's records sees none.
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listScope = await resolveAgentWorkListScope(supabase, { userId: user.id, brokerageId: profile.brokerage_id as string, userType: profile.user_type as string | null })
+  if (!listScope.ok) return { success: false, logs: [], error: listScope.error }
+  const scope = listScope.scope
+  if (scope.kind === "none" || scope.kind === "lead_desk") {
+    return { success: false, logs: [], error: "Your seat does not oversee any deal's compliance checks." }
+  }
+
   let query = supabase
     .from("transaction_compliance_log")
     .select(`
@@ -456,7 +552,11 @@ export async function getAllTransactionComplianceLogs(filters?: {
     return { success: false, logs: [], error: error.message }
   }
 
-  return { success: true, logs: data ?? [] }
+  const logs = (data ?? []) as Array<{ transaction_id?: string | null; transaction?: { agent_id?: string | null } | null }>
+  const visible = scope.kind === "tenant"
+    ? logs
+    : logs.filter((r) => agentWorkInListScope(scope, { brokerageId: profile.brokerage_id as string, agentId: r.transaction?.agent_id ?? null, record: { kind: "deal", id: r.transaction_id ?? null } }))
+  return { success: true, logs: visible as any[] }
 }
 
 // ─── BATCH UPDATE COMPLIANCE CHECK ──────────────────────────────────────────────
@@ -468,6 +568,8 @@ export async function batchPassComplianceChecks(params: {
   transactionId: string
   brokerageId: string
   resolutionNotes?: string
+  /** OC-4: a compliance officer's batch carries the version of each check they saw (check id → updated_at, else created_at). */
+  expectedVersions?: Record<string, string | null | undefined>
 }): Promise<{ success: boolean; updated: number; refused?: Array<{ id: string; label: string; reason: string }>; error?: string }> {
   if (!isValidUUID(params.transactionId)) return { success: false, updated: 0, error: "Invalid transaction ID" }
   if (!params.checkIds.length) return { success: true, updated: 0 }
@@ -484,6 +586,8 @@ export async function batchPassComplianceChecks(params: {
     return { success: false, updated: 0, error: "Not authenticated" }
   }
   const brokerageId = ctx.brokerageId
+  const desk = await complianceDesk(ctx, params.transactionId)
+  if (!desk.ok) return { success: false, updated: 0, error: desk.error }
 
   const supabase = createServiceClient()
 
@@ -492,19 +596,48 @@ export async function batchPassComplianceChecks(params: {
   // opens it on its own; only non-blocking manual review items are passed together.
   const { data: rows, error: readErr } = await supabase
     .from("transaction_compliance_log")
-    .select("id, check_type, check_label, is_blocking, status")
+    .select("id, check_type, check_label, is_blocking, status, updated_at, created_at")
     .in("id", params.checkIds)
     .eq("transaction_id", params.transactionId)
     .eq("brokerage_id", brokerageId)
   if (readErr) return { success: false, updated: 0, error: "The selected checks could not be read right now — nothing was changed. Try again in a moment." }
   const refused: Array<{ id: string; label: string; reason: string }> = []
   const passable: string[] = []
-  for (const r of (rows ?? []) as Array<{ id: string; check_type: string | null; check_label: string | null; is_blocking: boolean | null }>) {
+  type BatchRow = { id: string; check_type: string | null; check_label: string | null; is_blocking: boolean | null; updated_at?: string | null; created_at?: string | null }
+  for (const r of (rows ?? []) as BatchRow[]) {
     const d = decideComplianceCheckChange({ checkType: String(r.check_type ?? ""), isBlocking: r.is_blocking === true, toStatus: STATUS_PASS, actorMayOverride: false, batch: true })
     if (d.ok) passable.push(r.id)
     else refused.push({ id: r.id, label: String(r.check_label ?? r.check_type ?? r.id), reason: d.reason })
   }
   if (passable.length === 0) return { success: true, updated: 0, refused }
+
+  // OC-4: a compliance officer passes each selected check through the ONE compliance write — one version-checked, ledgered,
+  // compare-and-set write per check (never one unversioned bulk update); a check whose version they did not send, or that changed
+  // since they saw it, is named back as refused.
+  if (toCanonicalRole(String(ctx.userType ?? "")) === "compliance_officer") {
+    const stamp = new Date().toISOString()
+    let updatedByOfficer = 0
+    for (const r of (rows ?? []) as BatchRow[]) {
+      if (!passable.includes(r.id)) continue
+      const w = await complianceOfficerCheckWrite(supabase, { userId: user.id, brokerageId, userType: ctx.userType }, {
+        transactionId: params.transactionId, row: r, toStatus: STATUS_PASS, expectedVersion: params.expectedVersions?.[r.id] ?? null,
+        patch: { status: STATUS_PASS, checked_by: user.id, checked_at: stamp, resolved_by: user.id, resolved_at: stamp, resolution_notes: params.resolutionNotes ?? null },
+        reason: params.resolutionNotes ?? null,
+      })
+      if (w.ok) updatedByOfficer++
+      else refused.push({ id: r.id, label: String(r.check_label ?? r.check_type ?? r.id), reason: w.error })
+    }
+    if (updatedByOfficer > 0) {
+      await sentinelWrite(supabase, supabase.from("transaction_timeline").insert({
+        transaction_id: params.transactionId, brokerage_id: brokerageId, activity_type: "compliance_batch_pass",
+        description: `${updatedByOfficer} compliance check${updatedByOfficer === 1 ? "" : "s"} marked as pass by the compliance officer${refused.length ? ` (${refused.length} refused)` : ""}`,
+        performed_by: user.id, metadata: { refused_ids: refused.map((r) => r.id), status: STATUS_PASS, compliance_write: true }, created_at: stamp,
+      }), { table: "transaction_timeline", flow: "transaction_timeline_write", reason: "timeline echo of compliance-officer passes already written (counted above)" })
+    }
+    revalidatePath(`/dashboard/transactions/${params.transactionId}`)
+    revalidatePath("/dashboard/compliance")
+    return { success: true, updated: updatedByOfficer, refused }
+  }
 
   // Normalize writes: use "pass" — counted (CLAUDE.md §3: an UPDATE that matches nothing also resolves)
   const { data: passed, error } = await supabase

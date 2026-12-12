@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { openDocumentReference, signDocumentLink, DOCUMENT_OPEN_PATH } from "@/lib/storage/signed-doc-url"
 import { loadDealWorkAccess } from "@/lib/auth/deal-work-ownership"
+import { resolveAgentWorkListScope, agentWorkInListScope } from "@/lib/auth/agent-work-oversight"
 import { TENANT_ADMIN_USER_TYPES, BROKERAGE_FINANCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import { resolveExternalPartnerIdentity, externalPartnerTransactionLane } from "@/lib/kernel/portal-auth"
 import { isClientVisibleDealDocument } from "@/lib/kernel/deal-document-visibility"
@@ -60,6 +61,25 @@ export async function GET(req: Request) {
         tenantAdminUserTypes: TENANT_ADMIN_USER_TYPES,
         financeReaderUserTypes: new Set([...BROKERAGE_FINANCE_ADMIN_USER_TYPES, "compliance_officer"]),
         clientVisibleDealDocument: isClientVisibleDealDocument,
+        // WAVE 159 (lane 159A4): the roster arm's REACH — the ONE list scope of the session seat, never the role alone.
+        staffScope: async () => {
+          const listed = await resolveAgentWorkListScope(svc as never, { userId, brokerageId, userType })
+          if (!listed.ok) return { ok: false, error: listed.error }
+          const scope = listed.scope
+          return {
+            ok: true,
+            tenantWide: scope.kind === "tenant",
+            holds: (o) => (!!o.agentId && agentWorkInListScope(scope, { agentId: o.agentId })) || (!!o.userId && agentWorkInListScope(scope, { userId: o.userId })),
+          }
+        },
+        // WAVE 159 (lane 159A1, Q33): WHOSE books this seat reads — lane 159A0's list scope for the session seat (the board packet
+        // needs the whole tenant; a receipt needs its expense's agent / team / office inside the scope). A refused read is a 503.
+        booksReach: async (owner) => {
+          const r = await resolveAgentWorkListScope(svc as never, { userId, brokerageId, userType })
+          if (!r.ok) return { ok: false, error: r.error }
+          if ("wholeTenant" in owner || (!owner.agentId && !owner.teamId && !owner.locationId)) return { ok: true, allowed: r.scope.kind === "tenant" }
+          return { ok: true, allowed: agentWorkInListScope(r.scope, { brokerageId, agentId: owner.agentId, teamId: owner.teamId, locationId: owner.locationId }) }
+        },
         dealRead: async (transactionId) => {
           const r = await loadDealWorkAccess(svc as never, { userId, brokerageId, userType, transactionId })
           return r.ok ? { ok: true, read: r.access.capabilities.read } : { ok: false, error: r.error }
@@ -85,7 +105,23 @@ export async function GET(req: Request) {
   )
 
   const noStore = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" }
-  if (answer.status === 302) return NextResponse.redirect(answer.location, { status: 302, headers: noStore })
+  if (answer.status === 302) {
+    // WAVE 157 (157D): an approved book / presentation ARTIFACT just opened by someone OUTSIDE the tenant's seats (a contact in
+    // the portal, or the recipient of an emailed share link) is a DELIVERY, and this read is its receipt — recorded once per
+    // version + recipient + channel (lib/documents/artifact-producer.ts recordArtifactDoorOpen). A staff preview never counts;
+    // a failed recording never blocks the document.
+    const o = answer.opened
+    if (o?.isArtifact && (o.via === "share_grant" || o.userType === "contact")) {
+      try {
+        const { recordArtifactDoorOpen } = await import("@/lib/documents/artifact-producer")
+        const r = await recordArtifactDoorOpen(svc as never, { brokerageId: o.brokerageId, documentId: o.rowId, via: o.via === "share_grant" ? "share_grant" : "portal_session", recipient: o.contactId ? `contact:${o.contactId}` : o.recipientKey })
+        if (!r.ok && !r.ignored) console.error(`[documents/open] the artifact delivery was not recorded: ${r.error}`)
+      } catch (e) {
+        console.error("[documents/open] the artifact delivery could not be recorded:", e instanceof Error ? e.message : String(e))
+      }
+    }
+    return NextResponse.redirect(answer.location, { status: 302, headers: noStore })
+  }
   if (answer.status === 401) {
     const back = `${DOCUMENT_OPEN_PATH}?ref=${encodeURIComponent(rawRef ?? "")}`
     return NextResponse.redirect(new URL(`/auth/login?redirect=${encodeURIComponent(back)}`, url.origin), { status: 302, headers: noStore })

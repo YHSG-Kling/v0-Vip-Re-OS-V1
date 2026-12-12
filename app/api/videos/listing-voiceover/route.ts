@@ -228,10 +228,16 @@ export async function POST(request: NextRequest) {
         text: script,
         voice_id: elevenlabs_voice_id,
         upload_to_storage: true,
+        // Wave 158 (158G): a listing walkthrough is a marketing reel. The TTS route's paid door now gates the caller-named
+        // voice id — another agent's or another tenant's clone, or a clone without a live consent for this use, is refused.
+        voice_use: "marketing_reels",
       }),
     })
 
     const ttsData = await ttsRes.json()
+    if (ttsData?.errorCode === "voice_consent_refused") {
+      return NextResponse.json({ error: ttsData.error ?? "That cloned voice can't be used for this video.", errorCode: "voice_consent_refused" }, { status: 422 })
+    }
     if (ttsData?.budgetExceeded === true) {
       return NextResponse.json({ error: ttsData.error ?? "This month's vendor budget is used up — no voiceover was generated.", budgetExceeded: true }, { status: 402 })
     }

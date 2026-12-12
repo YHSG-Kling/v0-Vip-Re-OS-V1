@@ -33,6 +33,7 @@ import { join } from "node:path"
 import { createRequire } from "node:module"
 import { stripComments } from "./strip-comments"
 import { memSupabase, type Row, type MemClient } from "./in-memory-supabase"
+import { mentionsFigure, figureFinderControl } from "./figure-absence"
 
 const ROOT = process.cwd()
 const _require = createRequire(import.meta.url)
@@ -89,7 +90,7 @@ const agentCtx = () => SESSION.userId
   nodeModule._load = function (request: string, ...rest: unknown[]) {
     if (request === "server-only" || /[\\/]node_modules[\\/]server-only[\\/]/.test(request)) return {}
     if (is(request, "lib/supabase/service")) return { createServiceClient: () => MEM }
-    if (is(request, "lib/supabase/server")) return { createClient: async () => MEM }
+    if (is(request, "lib/supabase/server")) return { createClient: async () => MEM, createServerClient: async () => MEM } // createServerClient: app/actions/copilot.ts (generateCopilotPlan's home since wave 158 lane 158P) imports it
     if (request === "next/cache") return { revalidatePath: () => {}, revalidateTag: () => {}, unstable_cache: (f: unknown) => f }
     if (request === "next/headers") return { headers: G.__S3__.headers, cookies: G.__S3__.cookies }
     if (is(request, "lib/identity/get-agent-context")) return { ...realLoad.call(this, request, ...rest), getAgentContext: G.__S3__.getAgentContext }
@@ -97,7 +98,7 @@ const agentCtx = () => SESSION.userId
   }
   const SHIMS: Record<string, string> = {
     "lib/supabase/service": "export const createServiceClient = (...a) => globalThis.__S3__.createServiceClient(...a)",
-    "lib/supabase/server": "export const createClient = (...a) => globalThis.__S3__.createClient(...a)",
+    "lib/supabase/server": "export const createClient = (...a) => globalThis.__S3__.createClient(...a); export const createServerClient = (...a) => globalThis.__S3__.createClient(...a)",
     "next/cache": "export const revalidatePath = () => {}; export const revalidateTag = () => {}; export const unstable_cache = (f) => f; export const unstable_noStore = () => {}",
     "next/headers": "export const headers = (...a) => globalThis.__S3__.headers(...a); export const cookies = (...a) => globalThis.__S3__.cookies(...a); export const draftMode = async () => ({ isEnabled: false })",
     "server-only": "export {}",
@@ -266,8 +267,9 @@ async function driven() {
   }
 
   // 8. workflows generateCopilotPlan ─────────────────────────────────────────────────────────────────────────────
+  // (wave 158 lane 158P: the function MOVED VERBATIM to app/actions/copilot.ts — the same door, driven where it lives now)
   {
-    const m = await mod("app/actions/workflows")
+    const m = await mod("app/actions/copilot")
     const seed = () => ({ contacts: [{ id: C, brokerage_id: A, first_name: "Ann", last_name: "Lee" }], copilot_plans: [{ id: X, contact_id: C, brokerage_id: A, status: "active" }] })
     fresh(seed(), { missingColumns: { copilot_plans: ["plan_data"] } })
     const r = await as(AS_AGENT, () => m.generateCopilotPlan(C))
@@ -337,7 +339,8 @@ async function driven() {
   // 13. lead-magnets saveMagnetLandingContentAction ──────────────────────────────────────────────────────────────
   {
     const m = await mod("app/actions/lead-magnets-actions")
-    const seed = () => ({ lead_capture_forms: [{ id: X, brokerage_id: A, agent_id: VA, landing_content: null }, { id: Y, brokerage_id: A, agent_id: AG, landing_content: null }] })
+    // Wave 159 (159A3): the magnets' owners exist as agents rows (the door now asks the reach rule of the magnet's agent).
+    const seed = () => ({ lead_capture_forms: [{ id: X, brokerage_id: A, agent_id: VA, landing_content: null }, { id: Y, brokerage_id: A, agent_id: AG, landing_content: null }], agents: [{ id: AG, user_id: U, brokerage_id: A, team_id: null }, { id: VA, user_id: V, brokerage_id: A, team_id: null }] })
     fresh(seed())
     const r = await as(AS_AGENT, () => m.saveMagnetLandingContentAction(X, { headline: "mine now" }))
     const r1 = await as(AS_AGENT, () => m.saveMagnetLandingContentAction(u(99), { headline: "ghost" }))
@@ -405,7 +408,8 @@ async function driven() {
     neg("setSellerMortgageBalance: no session → refused, the seller's balance unchanged", !ok(r) && T("contacts")[0].metadata.mortgage_balance === 100000, `${JSON.stringify(r)} md=${JSON.stringify(T("contacts")[0].metadata)}`)
     fresh(seed(AS_CONTACT))
     const r2 = await as(AS_CONTACT, () => m.setSellerMortgageBalance(C, 250000))
-    check("setSellerMortgageBalance: the seller themselves → saved (counted), one receipt that carries no amount", ok(r2) && T("contacts")[0].metadata.mortgage_balance === 250000 && receipts("portal.seller_mortgage_balance.set").length === 1 && !JSON.stringify(receipts("portal.seller_mortgage_balance.set")[0]).includes("250000"), JSON.stringify(r2))
+    check("setSellerMortgageBalance: the seller themselves → saved (counted), one receipt that carries no amount", ok(r2) && T("contacts")[0].metadata.mortgage_balance === 250000 && receipts("portal.seller_mortgage_balance.set").length === 1 && !mentionsFigure(JSON.stringify(receipts("portal.seller_mortgage_balance.set")[0]), "250000"), JSON.stringify(r2))
+    check("CONTROL (figure finder): it sees a figure that is in the data, and not the same digits inside a run-minted id or timestamp — where a plain substring search is fooled", figureFinderControl())
   }
 
   // 18. generate-social-post generateWeeklyContentPlan ───────────────────────────────────────────────────────────
@@ -460,7 +464,10 @@ async function driven() {
   // 21. buyer-broker-agreements cancelBBAAction ──────────────────────────────────────────────────────────────────
   {
     const m = await mod("app/actions/buyer-broker-agreements")
-    const seed = () => ({ users: [usersRow(AS_AGENT)], agents: [agentsRow()], buyer_broker_agreements: [{ id: X, brokerage_id: A, status: "active" }, { id: Y, brokerage_id: B, status: "active" }, { id: Z, brokerage_id: A, status: "executed" }, { id: M, brokerage_id: A, status: "cancelled", cancellation_reason: "first" }] })
+    // Lane 157R.1 (owner ruling D10, m1180): only the agreement's OWN agent, their team lead or the brokerage's oversight may cancel.
+    // The positives are therefore held by the actor's agent (AG); W is a colleague's agreement in the SAME tenant (agent AG2).
+    const AG2 = u(23), W = u(44)
+    const seed = () => ({ users: [usersRow(AS_AGENT)], agents: [agentsRow(), { id: AG2, user_id: u(14), brokerage_id: A, is_active: true, team_id: null }], teams: [], buyer_broker_agreements: [{ id: X, brokerage_id: A, agent_id: AG, status: "active" }, { id: Y, brokerage_id: B, agent_id: AG, status: "active" }, { id: Z, brokerage_id: A, agent_id: AG, status: "executed" }, { id: M, brokerage_id: A, agent_id: AG, status: "cancelled", cancellation_reason: "first" }, { id: W, brokerage_id: A, agent_id: AG2, status: "active" }] })
     fresh(seed())
     const r = await as(AS_AGENT, () => m.cancelBBAAction({ agreementId: Y, reason: "changed plans" }))
     const r1 = await as(AS_AGENT, () => m.cancelBBAAction({ agreementId: Z, reason: "changed plans" }))
@@ -469,6 +476,9 @@ async function driven() {
     const r2 = await as(AS_AGENT, () => m.cancelBBAAction({ agreementId: X, reason: "changed plans" }))
     const r3 = await as(AS_AGENT, () => m.cancelBBAAction({ agreementId: M, reason: "again please" }))
     check("cancelBBAAction: an active agreement → cancelled; an already-cancelled one → ok, its first reason stands", ok(r2) && ok(r3) && T("buyer_broker_agreements").find((a) => a.id === X)?.status === "cancelled" && T("buyer_broker_agreements").find((a) => a.id === M)?.cancellation_reason === "first", `${JSON.stringify(r2)} ${JSON.stringify(r3)}`)
+    fresh(seed())
+    const r4 = await as(AS_AGENT, () => m.cancelBBAAction({ agreementId: W, reason: "changed plans" }))
+    neg("cancelBBAAction (D10): ANOTHER agent's agreement in the same tenant → refused, nothing written, it stays active", !ok(r4) && /another agent/i.test(String((r4 as { error?: string }).error ?? "")) && T("buyer_broker_agreements").find((a) => a.id === W)?.status === "active" && !T("buyer_broker_agreements").find((a) => a.id === W)?.cancelled_by, JSON.stringify(r4))
   }
 
   // 22. isa-phone-numbers toggle / delete ────────────────────────────────────────────────────────────────────────
@@ -535,9 +545,10 @@ const GATES: Array<[string, string, RegExp]> = [
   ["app/actions/ai-client-portal.ts", "markResourceCompleted", /requireContactAccess\(/],
   ["app/actions/cma-presentation/cma-generator.ts", "generateCMA", /requireCallerWithAgent\(\)/],
   ["app/actions/seller-equity.ts", "setSellerMortgageBalance", /requireContactAccess\(/],
-  ["app/actions/social/generate-social-post.ts", "generateWeeklyContentPlan", /requireCallerTenant\(params\.brokerageId\)/],
+  ["app/actions/social/generate-social-post.ts", "generateWeeklyContentPlan", /require(?:Staff)?CallerTenant\(params\.brokerageId\)/],
   ["app/actions/lead-governance/govern-lead.ts", "governLead", /resolveLeadVisibility\(/],
-  ["app/actions/lead-magnets-actions.ts", "saveMagnetLandingContentAction", /isAdminOrBroker\(/],
+  // Wave 159 (159A3): the gate is the ONE reach rule on the magnet's owner (no longer the roster by seat name).
+  ["app/actions/lead-magnets-actions.ts", "saveMagnetLandingContentAction", /assertOverseesAgentWork\(/],
 ]
 
 function staticChecks() {

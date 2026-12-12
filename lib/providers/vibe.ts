@@ -14,6 +14,7 @@
 // launches. FAIR HOUSING: targeting is GEOGRAPHY + device only — never age or
 // gender — matching the staging layer's geography-only rule.
 
+import { CREDENTIAL_FOUND, type CredentialFound } from "@/lib/connections/connection-truth"
 import "server-only"
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveConnectionResult, type ResolvedConnection } from "@/lib/integrations/connection-manager"
@@ -38,7 +39,7 @@ export type VibeCredential = Pick<ResolvedConnection, "apiKey" | "apiSecret" | "
 }
 
 export type VibeCredentialResolution =
-  | { status: "connected"; conn: VibeCredential }
+  | { status: CredentialFound; conn: VibeCredential }
   | { status: "not_connected"; reason: string }
   /** `detail` names the store that refused; `reason` is the sentence a caller
    *  that makes no claim of its own may relay verbatim. */
@@ -60,9 +61,9 @@ export async function resolveVibeCredential(brokerageId: string): Promise<VibeCr
       reason: `vibe_connection_unreadable — the Vibe credential could not be READ (${resolved.detail}); this is not "not connected"`,
     }
   }
-  const conn = resolved.status === "connected" ? resolved.connection : null
+  const conn = resolved.status === CREDENTIAL_FOUND ? resolved.connection : null
   if (!conn || !conn.apiKey || !conn.apiSecret) return { status: "not_connected", reason: "vibe_not_connected" }
-  return { status: "connected", conn: { ...conn, brokerageId } }
+  return { status: CREDENTIAL_FOUND, conn: { ...conn, brokerageId } }
 }
 
 /**
@@ -97,7 +98,7 @@ export async function isVibeConfigured(brokerageId: string): Promise<boolean> {
   // Kept as the direct discriminated read on purpose: test:credential-cascade-refusal
   // (C9) pins this exact two-line shape as the posture read wave 19 fixed.
   const resolved = await resolveConnectionResult({ brokerageId, provider: VIBE_PROVIDER })
-  return resolved.status === "connected" && !!resolved.connection.apiKey && !!resolved.connection.apiSecret
+  return resolved.status === CREDENTIAL_FOUND && !!resolved.connection.apiKey && !!resolved.connection.apiSecret
 }
 
 export interface CtvDispatchResult {

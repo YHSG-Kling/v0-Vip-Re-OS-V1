@@ -94,10 +94,38 @@ export interface ListingPresentationSlideProps {
     brokerageName:   string
     licenseLine?:    string
     showEhoMark?:    boolean
+    /** WAVE 159 (159V), deck layout only — every value from the TENANT's brand kit at render time, never a default identity. */
+    columnColor?:       string   // the dark brand column; defaults to primaryColor
+    fontFamily?:        string   // body type
+    headingFontFamily?: string   // display type (the reference deck sets titles in an italic serif)
+    imprint?:           string   // the footer imprint: agent | team | brokerage, as the tenant spells it
   }
+  /**
+   * WAVE 159 (159V) — THE DECK LAYOUT the owner's reference presentation uses ("use the uploaded sample as a
+   * template" — structure and framing, not identity). Absent / "classic" renders exactly as before.
+   *   · a card (kind title / closing): a light content column (~60 %) — logo, letter-spaced eyebrow, display
+   *     title, accent rule, subtitle — and a dark brand column (~40 %) holding the presenter CIRCLE, centred
+   *     (reference pp. 1, 2, 15);
+   *   · a content slide (any other kind): the content column (~72 %) — logo, eyebrow (the section), display
+   *     title, accent rule, one to three short points — and a narrow dark column (~28 %) with the chapter
+   *     number large in the accent colour, the section label, and the presenter circle under them (pp. 3–14);
+   *   · every slide: an accent bar across the top and the imprint line in the footer.
+   */
+  layout?:         "classic" | "deck_columns"
+  /** Deck layout: the letter-spaced line above the title (the section — "Discovery", "Pricing" …). */
+  eyebrow?:        string | null
+  /** Deck layout, cards: the line under the accent rule (the property, the team, the website). */
+  subtitle?:       string | null
+  /** Deck layout, content slides: the chapter number shown large in the brand column. */
+  chapterNumber?:  number | null
 }
 
-export const ListingPresentationSlide: React.FC<ListingPresentationSlideProps> = ({
+export const ListingPresentationSlide: React.FC<ListingPresentationSlideProps> = (props) => {
+  if (props.layout === "deck_columns") return <DeckColumnsSlide {...props} />
+  return <ClassicSlide {...props} />
+}
+
+const ClassicSlide: React.FC<ListingPresentationSlideProps> = ({
   kind, slideNumber, totalSlides, title, body, heroImageUrl,
   bodyContent, avatarVideoUrl, avatarStartFrame, avatarEndFrame,
   agentPhotoUrl, agentName, brand,
@@ -196,6 +224,82 @@ export const ListingPresentationSlide: React.FC<ListingPresentationSlideProps> =
       <div style={{ position: "absolute", ...cinemaDisclosureStyle(width, height), bottom: stack.disclosureBottom, right: stack.presenterRight, color: brand.primaryColor, opacity: 0.9 }}>
         {disclosure}
       </div>
+    </AbsoluteFill>
+  )
+}
+
+/* ─────────── WAVE 159 (159V): the deck layout ─────────── */
+
+/** The deck's column split, shared with the full presentation so its caption band stays clear of the brand column. */
+export function deckColumnWidth(width: number, isCard: boolean): number {
+  return Math.round(width * (isCard ? 0.4 : 0.28))
+}
+
+const DeckColumnsSlide: React.FC<ListingPresentationSlideProps> = ({
+  kind, title, body, eyebrow, subtitle, chapterNumber, avatarVideoUrl, avatarStartFrame, avatarEndFrame,
+  agentPhotoUrl, agentName, brand,
+}) => {
+  const { width, height } = useVideoConfig()
+  const { safe, type } = cinemaFrame(width, height)
+  // One design unit, from the ONE type scale (its body step is 40 px on a full-HD short side) — never a literal frame size.
+  const u = type.body / 40
+  const isCard = kind === "title" || kind === "closing"
+  const colW = deckColumnWidth(width, isCard)
+  const leftW = width - colW
+  const surface = brand.surfaceColor ?? "#FFFFFF"
+  const column = brand.columnColor ?? brand.primaryColor
+  const bodyFont = brand.fontFamily ?? "system-ui, -apple-system, sans-serif"
+  const displayFont = brand.headingFontFamily ?? "Georgia, 'Times New Roman', serif"
+  const disclosure = slideDisclosureText(brand)
+  const footerLine = [brand.imprint, disclosure].filter((s) => !!s && String(s).trim()).join("  ·  ")
+  // The presenter circle sits IN the brand column, inside the frame's safe area.
+  const circle = Math.round(Math.min(colW * (isCard ? 0.62 : 0.6), height * (isCard ? 0.5 : 0.3)))
+  const circleLeft = leftW + Math.round((colW - circle) / 2)
+  const circleTop = isCard ? Math.round((height - circle) / 2) : Math.min(height - safe.bottom - circle - Math.round(48 * u), Math.round(height * 0.56))
+  const points = body.filter((b) => b && b.trim()).slice(0, isCard ? 2 : 3)
+  return (
+    <AbsoluteFill style={{ backgroundColor: surface, fontFamily: bodyFont, color: brand.primaryColor }}>
+      <div style={{ position: "absolute", left: leftW, top: 0, width: colW, height, backgroundColor: column }} />
+      <div style={{ position: "absolute", left: 0, top: 0, width, height: Math.max(6, Math.round(10 * u)), backgroundColor: brand.accentColor }} />
+      <div style={{ position: "absolute", left: safe.left, top: safe.top, width: leftW - safe.left - Math.round(64 * u), bottom: safe.bottom + Math.round(64 * u), display: "flex", flexDirection: "column" }}>
+        {brand.logoUrl
+          ? <SafeImg src={brand.logoUrl} style={{ height: Math.round(64 * u), objectFit: "contain", alignSelf: "flex-start" }} />
+          : <div style={{ fontSize: Math.round(26 * u), fontWeight: 700, letterSpacing: Math.round(3 * u) }}>{brand.brokerageName}</div>}
+        <div style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "center" }}>
+          {eyebrow ? <div style={{ fontSize: Math.round(24 * u), letterSpacing: Math.round(8 * u), textTransform: "uppercase", color: brand.accentColor, fontWeight: 600, marginBottom: Math.round(18 * u) }}>{eyebrow}</div> : null}
+          <div style={{ fontFamily: displayFont, fontStyle: "italic", fontSize: Math.round((isCard ? 96 : 76) * u), lineHeight: 1.08, color: brand.primaryColor }}>{title}</div>
+          <div style={{ width: Math.round(140 * u), height: Math.max(3, Math.round(5 * u)), backgroundColor: brand.accentColor, margin: `${Math.round(28 * u)}px 0` }} />
+          {subtitle ? <div style={{ fontSize: Math.round(32 * u), opacity: 0.85, marginBottom: Math.round(12 * u) }}>{subtitle}</div> : null}
+          {points.map((p, i) => (
+            <div key={i} style={{ display: "flex", gap: Math.round(18 * u), alignItems: "baseline", fontSize: Math.round(34 * u), lineHeight: 1.35, marginTop: Math.round(10 * u) }}>
+              {!isCard ? <span style={{ width: Math.round(12 * u), height: Math.round(12 * u), borderRadius: 999, backgroundColor: brand.accentColor, flex: "none", position: "relative", top: -Math.round(4 * u) }} /> : null}
+              <span>{p}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+      {!isCard && chapterNumber != null ? (
+        <div style={{ position: "absolute", left: leftW, width: colW, top: safe.top + Math.round(10 * u), textAlign: "center" }}>
+          <div style={{ fontFamily: displayFont, fontSize: Math.round(200 * u), lineHeight: 1, color: brand.accentColor }}>{String(chapterNumber).padStart(2, "0")}</div>
+          {eyebrow ? <div style={{ marginTop: Math.round(14 * u), fontSize: Math.round(20 * u), letterSpacing: Math.round(7 * u), textTransform: "uppercase", color: surface, opacity: 0.85 }}>{eyebrow}</div> : null}
+        </div>
+      ) : null}
+      <AvatarPIP
+        avatarVideoUrl={avatarVideoUrl}
+        agentPhotoUrl={agentPhotoUrl}
+        agentName={agentName}
+        startFrame={avatarStartFrame}
+        endFrame={avatarEndFrame}
+        accentColor={brand.accentColor}
+        primaryColor={column}
+        size={circle}
+        ringWidth={Math.max(3, Math.round(6 * u))}
+        placement={{ left: circleLeft, top: circleTop }}
+      />
+      <div style={{ position: "absolute", left: leftW, width: colW, top: circleTop + circle + Math.round(18 * u), textAlign: "center", color: surface, fontSize: Math.round(24 * u), fontWeight: 600 }}>{agentName}</div>
+      {footerLine ? (
+        <div style={{ position: "absolute", left: safe.left, width: leftW - safe.left - Math.round(48 * u), bottom: safe.bottom, fontSize: Math.round(18 * u), letterSpacing: Math.round(3 * u), textTransform: "uppercase", opacity: 0.75 }}>{footerLine}</div>
+      ) : null}
     </AbsoluteFill>
   )
 }

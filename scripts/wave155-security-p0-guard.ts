@@ -89,10 +89,19 @@ const STUB_BY_SPEC: Record<string, string> = {
   "@/lib/deal-health/health-scorer": "export const calculateDealHealth = async () => { globalThis.__S1.calls.deal++; return { overallScore: 71, riskLevel: 'healthy', scoreDelta: null } }",
   "@/lib/listing-health/health-scorer": "export const calculateListingHealth = async () => { globalThis.__S1.calls.listing++; return { overallScore: 64, riskLevel: 'watch', scoreDelta: null } }",
 }
+// wave 159 (159P): run-scrape-test now imports BatchDataClient from its defining module, @/lib/external/batchdata-client, not
+// the lib/external barrel. The SAME paid-call seam is served to that one importer, so every other module in this graph still
+// gets the real batchdata-client exactly as before (keyed on importer + specifier, never on the specifier alone).
+const STUB_FOR_IMPORTER: Array<{ importer: string; spec: string; src: string }> = [
+  { importer: "/app/actions/admin/run-scrape-test.ts", spec: "@/lib/external/batchdata-client", src: STUB_BY_SPEC["@/lib/external"] },
+]
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
     const stub = STUB_BY_SPEC[spec]
     if (stub !== undefined) return { url: `data:text/javascript,${encodeURIComponent(stub)}`, shortCircuit: true }
+    const parent = String(ctx?.parentURL ?? "")
+    const scoped = STUB_FOR_IMPORTER.find((s) => s.spec === spec && parent.endsWith(s.importer))
+    if (scoped) return { url: `data:text/javascript,${encodeURIComponent(scoped.src)}`, shortCircuit: true }
     return next(spec, ctx)
   },
 })
@@ -160,7 +169,9 @@ const world = (extra: Record<string, Row[]> = {}): MemClient => memSupabase({
     { id: TX_B, brokerage_id: BRK_B, agent_id: AG_B, coordinator_id: null, status: "active", stage: "under_contract", deal_name: "9 Oak", property_address: "9 Oak Ave", purchase_price: 900000, loan_amount: null, contact_id: null, buyer_contact_id: C_A, seller_contact_id: C_B, property_state: "FL", property_city: "Navarre", close_date: null, contract_date: null },
   ],
   contacts: [
-    { id: C_A, brokerage_id: BRK_A, contact_user_id: U_CONTACT_A, email: "pat@example.test" },
+    // agent_id: since wave 159 (lane 159F3) the portal gate's staff branch admits staff whose REACH covers the contact
+    // (assertCanActOnContact) — agent A works this buyer, which is what makes A "the tenant's own staff" for §2's positive.
+    { id: C_A, brokerage_id: BRK_A, contact_user_id: U_CONTACT_A, email: "pat@example.test", agent_id: AG_A },
     { id: C_A2, brokerage_id: BRK_A, contact_user_id: U_CONTACT_A2, email: "lee@example.test" },
     { id: C_B, brokerage_id: BRK_B, contact_user_id: null, email: "sam@example.test" },
   ],
@@ -272,7 +283,7 @@ async function main() {
     ok("POSITIVE · the opt-in AI explanation runs ONCE, only after the gate", p2.success === true && G.__S1.calls.model === 1, `model=${G.__S1.calls.model}`)
     fresh(ex(), U_AGENT_A)
     const p3 = await quiet(() => bcc.getBuyerClosingCosts({ contactId: C_A, transactionId: TX_A }))
-    ok("POSITIVE · the tenant's own staff read the tenant's deal", p3.success === true, JSON.stringify(p3).slice(0, 160))
+    ok("POSITIVE · the tenant's own staff who work this contact (its agent) read the tenant's deal", p3.success === true, JSON.stringify(p3).slice(0, 160))
   })
 
   // ══ 3 ══

@@ -63,6 +63,8 @@ const F = {
   // The two enhancer checks below follow the rule to the survivor.
   descriptionTool: "lib/listings/listing-description-tool.ts",
   studio: "app/dashboard/marketing/studio/marketing-studio-client.tsx",
+  // Wave 157 (lane 157O.3, owner D26): the manual email-campaign send is a product door — its ONE control.
+  studioSend: "app/dashboard/marketing/studio/marketing-studio-client.tsx", // EmailCampaignSendButton merged into the Studio client (wave 157, lane 157P)
   // THE CAMPAIGN AUDIENCE WIRE. `marketing_campaigns` carries the audience
   // criteria twice: `target_audience` (jsonb, written, resolved by nothing) and
   // six typed columns the resolver actually reads. The typed six had READERS
@@ -194,9 +196,10 @@ const CHECKS: Check[] = [
     name: "readiness logging identity comes from the session (getAgentContext), not the caller",
     assert: (s) => {
       const body = fnBody(s, "resolveLoggingIdentity")
-      return body.length > 0 && callsFunction(body, "getAgentContext") && /ctx\.agentId/.test(body)
+      // wave 159 (159F6): getStaffAgentContext is getAgentContext behind the staff-seat floor — still the session
+      return body.length > 0 && (callsFunction(body, "getAgentContext") || callsFunction(body, "getStaffAgentContext")) && /ctx\.agentId/.test(body)
     },
-    mutate: (raw) => replaceOnce(raw, "const ctx = await getAgentContext()\n  if (!ctx.isAuthenticated) return { ok: false, error: \"Unauthorized\" }", "const ctx = { isAuthenticated: true, brokerageId: null, agentId: null, userId: \"\" } as any"),
+    mutate: (raw) => replaceOnce(raw, "const ctx = await getStaffAgentContext()\n  if (!ctx.isAuthenticated) return { ok: false, error: \"Unauthorized\" }", "const ctx = { isAuthenticated: true, brokerageId: null, agentId: null, userId: \"\" } as any"),
   },
   {
     id: "readiness/no-identity-substitution",
@@ -324,7 +327,9 @@ const CHECKS: Check[] = [
     file: "email",
     name: "no `const { data } = await supabase…` in email-campaigns (every query destructures error)",
     assert: (s) => undestructuredSupabaseReads(s) === 0,
-    mutate: (raw) => replaceOnce(raw, "const { data: existing, error: existingError } = await supabase\n      .from(\"email_campaigns\")\n      .select(\"status, brokerage_id\")", "const { data: existing } = await supabase\n      .from(\"email_campaigns\")\n      .select(\"status, brokerage_id\")\n    const existingError = null"),
+    // 159F5: the campaign reads now select the authority columns too (work reach, approval reset) — the anchor is the read's
+    // destructuring, not its column list.
+    mutate: (raw) => replaceOnce(raw, "const { data: existing, error: existingError } = await supabase\n      .from(\"email_campaigns\")", "const existingError = null\n    const { data: existing } = await supabase\n      .from(\"email_campaigns\")"),
   },
   {
     id: "email/stats-checks-errors",
@@ -656,9 +661,23 @@ const CHECKS: Check[] = [
   {
     id: "surface/studio-does-not-send",
     file: "studio",
+    // Wave 157 (lane 157O.3, owner D26 — "finish manual email send as a real product door"): the Studio may now reach the GATED
+    // door (sendEmailCampaign → the one sender → the consent-gated dispatchEmail) through its send control; it still never calls
+    // the egress itself. The rule keeps exactly what it was for: no dispatchEmail / sendCampaignNow on the screen.
     name: "the Studio never sends directly — egress stays on the consent-gated path",
-    assert: (s) => !callsFunction(s, "sendEmailCampaign") && !callsFunction(s, "dispatchEmail") && !callsFunction(s, "sendCampaignNow"),
-    mutate: (raw) => replaceOnce(raw, "const { updateEmailCampaign } = await import(\"@/app/actions/email-campaigns\")", "const { updateEmailCampaign, sendEmailCampaign } = await import(\"@/app/actions/email-campaigns\")\n      await sendEmailCampaign(editingEmailCampaign.id)"),
+    assert: (s) => !callsFunction(s, "dispatchEmail") && !callsFunction(s, "sendCampaignNow"),
+    mutate: (raw) => replaceOnce(raw, "const { updateEmailCampaign } = await import(\"@/app/actions/email-campaigns\")", "const { updateEmailCampaign } = await import(\"@/app/actions/email-campaigns\")\n      await dispatchEmail({ to: \"x\" } as any)"),
+  },
+  {
+    id: "surface/manual-send-through-gated-door",
+    file: "studioSend",
+    name: "the Studio's manual send calls ONLY the gated sendEmailCampaign, after the person confirms, and reads success before saying sent",
+    assert: (s) => callsFunction(s, "sendEmailCampaign") && !callsFunction(s, "dispatchEmail") && !callsFunction(s, "sendCampaignNow")
+      // Wave 159 resume (159A3, OC-4): the call now also hands the row's version (a compliance officer's send is version-checked);
+      // the assertion follows the call's opening `sendEmailCampaign(campaignId` — the order rule is unchanged.
+      && /window\.confirm\(/.test(s) && s.indexOf("sendEmailCampaign(campaignId") > -1 && s.indexOf("window.confirm(") < s.indexOf("sendEmailCampaign(campaignId")
+      && /if\s*\(\s*!result\?\.success\s*\)/.test(s) && s.search(/if\s*\(\s*!result\?\.success\s*\)/) < s.indexOf("onDone("),
+    mutate: (raw) => replaceOnce(raw, "const result = await sendEmailCampaign(campaignId, undefined, undefined, { expectedVersion: version ?? null })", "const result = await sendCampaignNow({} as any, campaignId) as any"),
   },
 
   // ══ E. Ad-OS actions — the 4.2 → 4.3 → 4.5 chain is real ══════════════════

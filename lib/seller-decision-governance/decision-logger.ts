@@ -36,6 +36,16 @@ import type { UserRole } from "@/lib/auth/resolve-user-role"
  */
 export type DecisionLogResult = { ok: true } | { ok: false; error: string }
 
+/**
+ * WHICH CLIENT (wave 159 round Y, lane Y6, G159-N25). Every logger below writes on the caller's own client, as before — unless the
+ * door hands it one: app/actions/seller-decision-governance.ts passes the SERVICE client only for a platform staff member inside a
+ * support session whose GRANT it has just decided (another staff member's approval, or a bounded break-glass), and the entry then
+ * carries `acted_as`. A bare platform role never reaches this with a client (the door refuses it first).
+ */
+async function clientOr(client: unknown): Promise<Awaited<ReturnType<typeof createClient>>> {
+  return (client ?? (await createClient())) as Awaited<ReturnType<typeof createClient>>
+}
+
 async function insertListingActivities(
   supabase: Awaited<ReturnType<typeof createClient>>,
   listingId: string,
@@ -116,24 +126,26 @@ export interface DecisionReversalEvent {
 /**
  * Log decision state transition
  */
-export async function logDecisionTransition(event: DecisionTransitionEvent): Promise<DecisionLogResult> {
+export async function logDecisionTransition(event: DecisionTransitionEvent, client?: unknown): Promise<DecisionLogResult> {
   if (!isValidUUID(event.listing_id)) {
     // A refusal the CALLER can see. This used to console.error and return void,
     // so a bad id and a written audit row were indistinguishable upstream.
     return { ok: false, error: "Invalid listing ID" }
   }
   
-  const supabase = await createClient()
+  const supabase = await clientOr(client)
   
   return insertListingActivities(supabase, event.listing_id, [{
     activity_type: "seller.decision.transition",
     metadata: {
+      // Wave 159 round Y review (C5): caller metadata goes FIRST — the judged fields below are written after it, so a caller
+      // cannot override what the action layer judged (to_state, override_flag, authority_role, approved_by_role ...).
+      ...event.metadata,
       from_state: event.from_state,
       to_state: event.to_state,
       authority_role: event.authority_role,
       override_flag: event.override_flag || false,
       override_reason: event.override_reason,
-      ...event.metadata,
     },
   }])
 }
@@ -141,24 +153,26 @@ export async function logDecisionTransition(event: DecisionTransitionEvent): Pro
 /**
  * Log CMA quality verification
  */
-export async function logCMAQualityVerified(event: CMAQualityEvent): Promise<DecisionLogResult> {
+export async function logCMAQualityVerified(event: CMAQualityEvent, client?: unknown): Promise<DecisionLogResult> {
   if (!isValidUUID(event.listing_id)) {
     // A refusal the CALLER can see. This used to console.error and return void,
     // so a bad id and a written audit row were indistinguishable upstream.
     return { ok: false, error: "Invalid listing ID" }
   }
   
-  const supabase = await createClient()
+  const supabase = await clientOr(client)
   
   return insertListingActivities(supabase, event.listing_id, [{
     activity_type: "seller.cma.quality_verified",
     metadata: {
+      // Wave 159 round Y review (C5): caller metadata goes FIRST — the judged fields below are written after it, so a caller
+      // cannot override what the action layer judged (to_state, override_flag, authority_role, approved_by_role ...).
+      ...event.metadata,
       comparable_count: event.comparable_count,
       oldest_comparable_months: event.oldest_comparable_months,
       max_radius_miles: event.max_radius_miles,
       quality_score: event.quality_score,
       approved_by_role: event.approved_by_role,
-      ...event.metadata,
     },
   }])
 }
@@ -166,14 +180,14 @@ export async function logCMAQualityVerified(event: CMAQualityEvent): Promise<Dec
 /**
  * Log net sheet event
  */
-export async function logNetSheetEvent(event: NetSheetEvent): Promise<DecisionLogResult> {
+export async function logNetSheetEvent(event: NetSheetEvent, client?: unknown): Promise<DecisionLogResult> {
   if (!isValidUUID(event.listing_id)) {
     // A refusal the CALLER can see. This used to console.error and return void,
     // so a bad id and a written audit row were indistinguishable upstream.
     return { ok: false, error: "Invalid listing ID" }
   }
   
-  const supabase = await createClient()
+  const supabase = await clientOr(client)
   
   const eventTypeMap = {
     generated: "seller.net_sheet.generated",
@@ -185,9 +199,11 @@ export async function logNetSheetEvent(event: NetSheetEvent): Promise<DecisionLo
   return insertListingActivities(supabase, event.listing_id, [{
     activity_type: eventTypeMap[event.event_type],
     metadata: {
+      // Wave 159 round Y review (C5): caller metadata goes FIRST — the judged fields below are written after it, so a caller
+      // cannot override what the action layer judged (to_state, override_flag, authority_role, approved_by_role ...).
+      ...event.metadata,
       days_remaining: event.days_remaining,
       validity_days: event.validity_days,
-      ...event.metadata,
     },
   }])
 }
@@ -195,14 +211,14 @@ export async function logNetSheetEvent(event: NetSheetEvent): Promise<DecisionLo
 /**
  * Log presentation event
  */
-export async function logPresentationEvent(event: PresentationEvent): Promise<DecisionLogResult> {
+export async function logPresentationEvent(event: PresentationEvent, client?: unknown): Promise<DecisionLogResult> {
   if (!isValidUUID(event.listing_id)) {
     // A refusal the CALLER can see. This used to console.error and return void,
     // so a bad id and a written audit row were indistinguishable upstream.
     return { ok: false, error: "Invalid listing ID" }
   }
   
-  const supabase = await createClient()
+  const supabase = await clientOr(client)
   
   const eventTypeMap = {
     assembled: "seller.presentation.assembled",
@@ -220,22 +236,24 @@ export async function logPresentationEvent(event: PresentationEvent): Promise<De
 /**
  * Log decision reversal
  */
-export async function logDecisionReversal(event: DecisionReversalEvent): Promise<DecisionLogResult> {
+export async function logDecisionReversal(event: DecisionReversalEvent, client?: unknown): Promise<DecisionLogResult> {
   if (!isValidUUID(event.listing_id)) {
     // A refusal the CALLER can see. This used to console.error and return void,
     // so a bad id and a written audit row were indistinguishable upstream.
     return { ok: false, error: "Invalid listing ID" }
   }
   
-  const supabase = await createClient()
+  const supabase = await clientOr(client)
   
   return insertListingActivities(supabase, event.listing_id, [{
     activity_type: "seller.decision.reversed",
     metadata: {
+      // Wave 159 round Y review (C5): caller metadata goes FIRST — the judged fields below are written after it, so a caller
+      // cannot override what the action layer judged (to_state, override_flag, authority_role, approved_by_role ...).
+      ...event.metadata,
       from_state: event.from_state,
       reversal_reason: event.reversal_reason,
       authority_role: event.authority_role,
-      ...event.metadata,
     },
   }])
 }
@@ -248,7 +266,8 @@ export async function batchLogEvents(
   events: Array<{
     eventType: string
     metadata?: Record<string, any>
-  }>
+  }>,
+  client?: unknown,
 ): Promise<DecisionLogResult> {
   if (!isValidUUID(listingId)) {
     return { ok: false, error: "Invalid listing ID" }
@@ -258,7 +277,7 @@ export async function batchLogEvents(
   // the caller is told which by getting a real result either way.
   if (events.length === 0) return { ok: true }
 
-  const supabase = await createClient()
+  const supabase = await clientOr(client)
   
   return insertListingActivities(
     supabase,
@@ -270,12 +289,12 @@ export async function batchLogEvents(
 /**
  * Query decision history for a listing
  */
-export async function queryDecisionHistory(listingId: string, limit = 50) {
+export async function queryDecisionHistory(listingId: string, limit = 50, client?: unknown) {
   if (!isValidUUID(listingId)) {
     return []
   }
   
-  const supabase = await createClient()
+  const supabase = await clientOr(client)
   
   const { data, error } = await supabase
     .from("activities")
@@ -288,9 +307,11 @@ export async function queryDecisionHistory(listingId: string, limit = 50) {
     .limit(limit)
   
   if (error) {
+    // Lane 159F1 (R2A-12, CLAUDE.md §3): a refused read is not "no decisions yet" — it was swallowed to [] and the panel showed an
+    // empty trail. Thrown, so the one caller (app/actions/seller-decision-governance.ts getSellerDecisionHistory) says it in words.
     console.error("[v0] Error querying decision history:", error)
-    return []
+    throw new Error("The listing's decision history could not be read right now.")
   }
-  
+
   return data || []
 }

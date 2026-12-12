@@ -84,9 +84,11 @@ export async function GET(request: NextRequest) {
         .in("contact_type", LIFETIME_CONTACT_TYPES)
         .is("deleted_at", null)
 
+      // One read of each agent's own commission history per brokerage run (the referral value's only basis).
+      const historyCache = new Map()
       for (const c of (contacts ?? []) as Array<{ id: string }>) {
         try {
-          await scoreContactNpv({ contactId: c.id, brokerageId: b.id })
+          await scoreContactNpv({ contactId: c.id, brokerageId: b.id, historyCache })
           summary.contacts_scored += 1
         } catch (e) {
           console.error(`[lifetime-npv-rollup] contact ${c.id}:`, e)

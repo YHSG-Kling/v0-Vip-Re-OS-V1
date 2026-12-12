@@ -21,7 +21,9 @@
 // Pure rule at the top; the I/O half (loader + the three writers) below takes the service client and the SESSION actor.
 
 import { isBrokerageFinanceAdmin, TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
-import { calendarDay, type AgreementActor } from "@/lib/agreements/agent-agreements"
+// WAVE 159 (lane 159A1, Q33): the roster says WHO records and verifies a client fee; assertAgreementAgentReach (lane 159A0's rule)
+// says WHOSE — the agreement's agent inside the seat's reach. The agreement's own agent records their own.
+import { calendarDay, assertAgreementAgentReach, type AgreementActor } from "@/lib/agreements/agent-agreements"
 
 // ─── Vocabulary (mirrors the m859 CHECKs) ───────────────────────────────────────────────────────────────────────────
 
@@ -315,6 +317,10 @@ export async function enterClientAgreementFee(db: Db, actor: AgreementActor, ent
   const ag = await loadEstablishingAgreement(db, actor.brokerageId, entry)
   if (!ag.ok) return ag
   if (!isTenantStaff(actor) && (!actor.agentId || actor.agentId !== ag.agentId)) return { ok: false, error: "forbidden: only the agreement's own agent or brokerage staff record its fees" }
+  if (!actor.agentId || actor.agentId !== ag.agentId) {
+    const reach = await assertAgreementAgentReach(db, actor, ag.agentId, "agreement")
+    if (!reach.ok) return reach
+  }
   let id: string | null = null
   const res = await ledger(db, actor, "finance.client_fee.entered", null, ag.id, `${entry.kind.replace(/_/g, " ")} entered from the ${ag.kind.replace(/_/g, " ")} (awaiting verification)`, { agreement: ag, entry }, async () => {
     const { data, error } = await db.from("client_agreement_fees").insert({
@@ -358,6 +364,10 @@ export async function verifyClientAgreementFee(
   const ag = await loadEstablishingAgreement(db, actor.brokerageId, { listingAgreementId: row.listing_agreement_id ?? null, buyerBrokerAgreementId: row.buyer_broker_agreement_id ?? null })
   if (!ag.ok) return ag
   if (!ag.executed) return { ok: false, error: "agreement_not_executed: a fee is verified only against the EXECUTED agreement" }
+  {
+    const reach = await assertAgreementAgentReach(db, actor, ag.agentId, "agreement")
+    if (!reach.ok) return reach
+  }
   const now = new Date().toISOString()
   return ledger(db, actor, input.brokeragePolicyPermits ? "finance.client_fee.verified" : "finance.client_fee.refused_by_policy", input.feeId, ag.id,
     input.brokeragePolicyPermits ? `client ${row.fee_kind.replace(/_/g, " ")} verified against the executed ${ag.kind.replace(/_/g, " ")}` : `client ${row.fee_kind.replace(/_/g, " ")} NOT permitted by brokerage policy (${ref})`,
@@ -388,6 +398,10 @@ export async function amendClientAgreementFee(
   const p = prev as (ClientFeeRow & { agent_id?: string | null }) | null
   if (!p) return { ok: false, error: "fee_not_found" }
   if (p.status !== "entered" && p.status !== "verified") return { ok: false, error: `not_live: this fee is ${p.status}` }
+  {
+    const reach = await assertAgreementAgentReach(db, actor, p.agent_id ?? null, "agreement")
+    if (!reach.ok) return reach
+  }
   const entry: ClientFeeEntry = { ...input.entry, kind: p.fee_kind as ClientFeeKind, listingAgreementId: p.listing_agreement_id ?? null, buyerBrokerAgreementId: p.buyer_broker_agreement_id ?? null }
   const bad = validateEntry(entry)
   if (bad) return { ok: false, error: bad }

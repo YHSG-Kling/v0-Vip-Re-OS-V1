@@ -113,16 +113,25 @@ export async function listAgentConcessionsAction(transactionId: string): Promise
   if (!s.ok) return { success: false, error: s.error }
   const { createServiceClient } = await import("@/lib/supabase/service")
   const svc = createServiceClient()
-  const canDecide = isBrokerageFinanceAdmin({ user_type: s.actor.userType, is_tenant_principal: s.actor.isTenantPrincipal })
+  let canDecide = isBrokerageFinanceAdmin({ user_type: s.actor.userType, is_tenant_principal: s.actor.isTenantPrincipal })
+  const { data: tx, error: txErr } = await svc
+    .from("transactions")
+    .select("agent_id, buyer_agent_id, seller_agent_id")
+    .eq("id", transactionId)
+    .eq("brokerage_id", s.actor.brokerageId)
+    .maybeSingle()
+  if (txErr) return { success: false, error: `transaction_read_refused: ${txErr.message}` }
+  const t = (tx ?? {}) as { agent_id?: string | null; buyer_agent_id?: string | null; seller_agent_id?: string | null }
+  // WAVE 159 (lane 159A1, row 70 — report Q33 "owners tenant wide, brokers per location"): the finance roster saw — and was told it
+  // could decide — every deal's concessions. It now holds only on a deal whose primary agent is inside the seat's reach (the
+  // decide door's own rule, lib/agreements/agent-agreements.ts assertAgreementAgentReach); elsewhere the seat is judged as an
+  // agent on the deal, as below. A refused read never widens anything.
+  if (canDecide) {
+    const { assertAgreementAgentReach } = await import("@/lib/agreements/agent-agreements")
+    const reach = await assertAgreementAgentReach(svc as never, s.actor, t.agent_id ?? t.buyer_agent_id ?? t.seller_agent_id ?? null, "deal")
+    if (!reach.ok) canDecide = false
+  }
   if (!canDecide) {
-    const { data: tx, error } = await svc
-      .from("transactions")
-      .select("agent_id, buyer_agent_id, seller_agent_id")
-      .eq("id", transactionId)
-      .eq("brokerage_id", s.actor.brokerageId)
-      .maybeSingle()
-    if (error) return { success: false, error: `transaction_read_refused: ${error.message}` }
-    const t = (tx ?? {}) as { agent_id?: string | null; buyer_agent_id?: string | null; seller_agent_id?: string | null }
     if (!s.actor.agentId || ![t.agent_id, t.buyer_agent_id, t.seller_agent_id].includes(s.actor.agentId)) return { success: false, error: "forbidden" }
   }
   const { listAgentConcessions, AGENT_CONCESSION_APPROVAL_LABEL } = await import("@/lib/commission/agent-concession")
@@ -181,7 +190,9 @@ export async function getCommissionPayoutPolicyAction(): Promise<ActionResult<{
     agentConcessionApproval: b.agent_concession_approval ?? null,
     concessionRequiresApproval: resolveAgentConcessionPolicy(b.agent_concession_approval).requiresApproval,
     timingOptions,
-    canEdit: isBrokerageFinanceAdmin({ user_type: s.actor.userType, is_tenant_principal: s.actor.isTenantPrincipal }),
+    // The same rule the setter asks (lane 159F1): an office broker of a multi-office tenant reads the policy and is not offered the edit.
+    canEdit: isBrokerageFinanceAdmin({ user_type: s.actor.userType, is_tenant_principal: s.actor.isTenantPrincipal })
+      && (await (await import("@/lib/auth/agent-work-oversight")).assertMoneyPolicyReach(createServiceClient() as never, { userId: s.actor.userId, brokerageId: s.actor.brokerageId, userType: s.actor.userType, isTenantPrincipal: s.actor.isTenantPrincipal }, { kind: "tenant" })).ok,
   }
 }
 
@@ -207,6 +218,13 @@ export async function setCommissionPayoutPolicyAction(input: {
 
   const { createServiceClient } = await import("@/lib/supabase/service")
   const svc = createServiceClient()
+  // WAVE 159 (lane 159F1, finding R2A-03): the payout timing and the concession approval are the WHOLE brokerage's money policy —
+  // the tenant owner's or finance's, never an office broker's for every office. The ONE money-policy rule decides, before any read.
+  {
+    const { assertMoneyPolicyReach } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertMoneyPolicyReach(svc as never, { userId: s.actor.userId, brokerageId: s.actor.brokerageId, userType: s.actor.userType, isTenantPrincipal: s.actor.isTenantPrincipal }, { kind: "tenant" })
+    if (!reach.ok) return { success: false, error: reach.error }
+  }
   const { data: before, error: readErr } = await svc.from("brokerages").select("*").eq("id", s.actor.brokerageId).maybeSingle()
   if (readErr) return { success: false, error: `policy_read_refused: ${readErr.message}` }
   const b = (before ?? {}) as { offers_cda?: boolean | null; commission_payout_timing?: string | null; agent_concession_approval?: string | null }

@@ -15,24 +15,32 @@
  * styles/globals.css is the unreferenced v0 template (nothing imports it) — not a second palette.
  */
 
+/*
+ * WAVE 159 · LANE 159K1 — THE PLATFORM DEFAULT THEME (the owner's visual reference, Wave 159: sidebar navy #102946,
+ * ink #12223a, action navy #204a7a, cyan #187995, blue #345cdd, canvas #f3f6f8, line #dce3ea, 18 px panels). These are
+ * the DEFAULT values only: a tenant's own brand (lib/branding/resolve-brand-context.ts — logo, primary colour, office
+ * overrides) still governs every piece that tenant prints, mails, publishes or shows a client. Every pair below is
+ * MEASURED, light and dark, by scripts/ui-palette-contrast-guard.ts (the primitive pairs, sidebar included) and
+ * scripts/wave159-k1-guard.ts (the shell pairs this lane added: muted sidebar text, the soft state pills, the canvas).
+ */
 :root {
   --background: 0 0% 100%;
-  --foreground: 222.2 84% 4.9%;
+  --foreground: 216 52.6% 14.9%;
   --card: 0 0% 100%;
-  --card-foreground: 222.2 84% 4.9%;
+  --card-foreground: 216 52.6% 14.9%;
   --popover: 0 0% 100%;
-  --popover-foreground: 222.2 84% 4.9%;
-  --primary: 222.2 47.4% 11.2%;
+  --popover-foreground: 216 52.6% 14.9%;
+  --primary: 212 58.4% 30.2%;
   --primary-foreground: 210 40% 98%;
   --secondary: 210 40% 96.1%;
-  --secondary-foreground: 222.2 47.4% 11.2%;
+  --secondary-foreground: 216 52.6% 14.9%;
   --muted: 210 40% 96.1%;
   --muted-foreground: 215.4 16.3% 44%;
   --accent: 210 40% 96.1%;
-  --accent-foreground: 222.2 47.4% 11.2%;
+  --accent-foreground: 216 52.6% 14.9%;
   --destructive: 0 72.2% 50.6%;
   --destructive-foreground: 210 40% 98%;
-  --border: 214.3 31.8% 91.4%;
+  --border: 210 25% 89%;
   --input: 215 16% 57%;
   --ring: 222.2 84% 4.9%;
   --radius: 0.5rem;
@@ -41,14 +49,51 @@
   --chart-3: 197 37% 24%;
   --chart-4: 43 74% 66%;
   --chart-5: 27 87% 67%;
-  --sidebar: 0 0% 98%;
-  --sidebar-foreground: 222.2 84% 4.9%;
-  --sidebar-primary: 222.2 47.4% 11.2%;
-  --sidebar-primary-foreground: 210 40% 98%;
-  --sidebar-accent: 210 40% 96.1%;
-  --sidebar-accent-foreground: 222.2 47.4% 11.2%;
-  --sidebar-border: 214.3 31.8% 91.4%;
-  --sidebar-ring: 222.2 84% 4.9%;
+  /* The workspace sidebar is navy (the reference): light text on it, the current page a lighter navy, the focus ring a
+     pale cyan that stays visible on navy (9.4:1). --sidebar-muted-foreground is the journey heading colour. */
+  --sidebar: 212.2 62.8% 16.9%;
+  --sidebar-foreground: 206.5 34.7% 80.8%;
+  --sidebar-primary: 211.9 53.3% 23.5%;
+  --sidebar-primary-foreground: 0 0% 100%;
+  --sidebar-accent: 212 55% 21%;
+  --sidebar-accent-foreground: 0 0% 100%;
+  --sidebar-border: 206.3 36.8% 30.4%;
+  --sidebar-ring: 191.8 58.7% 76.3%;
+  --sidebar-muted-foreground: 208.2 29.5% 66.1%;
+  /* The page canvas the white panels sit on, and the brand accents (charts, the brand mark, progress). */
+  --canvas: 204 26.3% 96.3%;
+  --brand-navy: 212.2 62.8% 16.9%;
+  --brand-cyan: 193.4 72.3% 33.9%;
+  --brand-blue: 225.8 71.3% 53.5%;
+  /* ── WAVE 158 · LANE 158K — the five shared states, touch target, 8-pt rhythm, type scale, density ─────────────────
+     Semantic STATE colours (empty / loading use the neutral muted pair; error is --destructive). Each pair is measured by
+     scripts/wave158-k-guard.ts §D: the state colour as TEXT on --background, and --*-foreground on the state colour as a
+     solid chip, both >= 4.5:1, in light AND dark. "Held" is deliberately NOT red: a hold (an owner has not recorded a
+     License, an approval is pending) is not an error and must not read as one; "unknown" is never green. */
+  --success: 142 72% 24%;
+  --success-foreground: 0 0% 100%;
+  --warning: 30 92% 28%;
+  --warning-foreground: 0 0% 100%;
+  --info: 217 80% 40%;
+  --info-foreground: 0 0% 100%;
+  --held: 262 52% 42%;
+  --held-foreground: 0 0% 100%;
+  --unknown: 215 19% 35%;
+  --unknown-foreground: 0 0% 100%;
+  /* WCAG 2.2 target size (2.5.5 AAA / platform guidance): every tappable control is at least 44 x 44 CSS px. */
+  --touch-target: 44px;
+  /* 8-pt rhythm: row height per density. Comfortable is the default; compact applies only to a fine pointer (mouse) so a
+     touch screen never drops below --touch-target. */
+  --row-height: 48px;
+}
+
+[data-density="compact"] {
+  --row-height: 48px;
+}
+@media (pointer: fine) {
+  [data-density="compact"] {
+    --row-height: 40px;
+  }
 }
 
 .dark {
@@ -84,6 +129,21 @@
   --sidebar-accent-foreground: 210 40% 98%;
   --sidebar-border: 217.2 32.6% 17.5%;
   --sidebar-ring: 212.7 26.8% 83.9%;
+  --sidebar-muted-foreground: 215 20.2% 65.1%;
+  --canvas: 222.2 84% 4.9%;
+  --brand-navy: 212.2 62.8% 16.9%;
+  --brand-cyan: 191.8 58.7% 76.3%;
+  --brand-blue: 225.8 90% 75%;
+  --success: 142 69% 58%;
+  --success-foreground: 222.2 84% 4.9%;
+  --warning: 38 92% 60%;
+  --warning-foreground: 222.2 84% 4.9%;
+  --info: 213 94% 72%;
+  --info-foreground: 222.2 84% 4.9%;
+  --held: 262 83% 80%;
+  --held-foreground: 222.2 84% 4.9%;
+  --unknown: 215 20% 72%;
+  --unknown-foreground: 222.2 84% 4.9%;
 }
 
 @theme inline {
@@ -125,6 +185,39 @@
   --color-sidebar-accent-foreground: hsl(var(--sidebar-accent-foreground));
   --color-sidebar-border: hsl(var(--sidebar-border));
   --color-sidebar-ring: hsl(var(--sidebar-ring));
+  --color-sidebar-muted-foreground: hsl(var(--sidebar-muted-foreground));
+  --color-canvas: hsl(var(--canvas));
+  --color-brand-navy: hsl(var(--brand-navy));
+  --color-brand-cyan: hsl(var(--brand-cyan));
+  --color-brand-blue: hsl(var(--brand-blue));
+  /* rounded-panel / shadow-panel — the 18 px card radius and the soft navy shadow of the reference's panels. */
+  --radius-panel: 18px;
+  --shadow-panel: 0 7px 24px rgb(16 41 70 / 0.075);
+  --color-success: hsl(var(--success));
+  --color-success-foreground: hsl(var(--success-foreground));
+  --color-warning: hsl(var(--warning));
+  --color-warning-foreground: hsl(var(--warning-foreground));
+  --color-info: hsl(var(--info));
+  --color-info-foreground: hsl(var(--info-foreground));
+  --color-held: hsl(var(--held));
+  --color-held-foreground: hsl(var(--held-foreground));
+  --color-unknown: hsl(var(--unknown));
+  --color-unknown-foreground: hsl(var(--unknown-foreground));
+  /* min-h-touch / min-w-touch / h-touch / size-touch — use these, never a hard-coded [44px]. */
+  --spacing-touch: var(--touch-target);
+  /* h-row — the density-aware list row (48 px comfortable, 40 px compact on a fine pointer). */
+  --spacing-row: var(--row-height);
+  /* Type scale (ratio ~1.25 from a 16 px body): text-caption, text-body, text-title, text-heading, text-display. */
+  --text-caption: 0.75rem;
+  --text-caption--line-height: 1rem;
+  --text-body: 1rem;
+  --text-body--line-height: 1.5rem;
+  --text-title: 1.25rem;
+  --text-title--line-height: 1.75rem;
+  --text-heading: 1.5rem;
+  --text-heading--line-height: 2rem;
+  --text-display: 1.875rem;
+  --text-display--line-height: 2.25rem;
 }
 
 @layer base {
@@ -133,6 +226,19 @@
   }
   body {
     @apply bg-background text-foreground;
+  }
+}
+
+/* WAVE 159 · LANE 159K1 — reduced motion (WCAG 2.2 SC 2.3.3): a person who asked their device for less motion gets no
+   spinners sliding, no smooth scrolling and no animated transitions anywhere in the app — the state still changes. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 

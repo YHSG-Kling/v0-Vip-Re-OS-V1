@@ -49,7 +49,7 @@ export interface OfferIntentRow {
 }
 
 type CallerScope =
-  | { ok: true; brokerageId: string; userId: string; agentId: string | null; isAdmin: boolean }
+  | { ok: true; brokerageId: string; userId: string; agentId: string | null; isAdmin: boolean; userType: string }
   | { ok: false; error: string }
 
 /** Resolve who is calling and how wide their offer_intents view is allowed to
@@ -71,7 +71,16 @@ async function resolveCallerScope(): Promise<CallerScope> {
   const isAdmin = isAdminOrBroker({ user_type: profile?.user_type ?? "" })
   if (!agentId && !isAdmin) return { ok: false, error: "Forbidden" }
 
-  return { ok: true, brokerageId, userId: user.id, agentId, isAdmin }
+  return { ok: true, brokerageId, userId: user.id, agentId, isAdmin, userType: String(profile?.user_type ?? "") }
+}
+
+// Wave 159 lane A2: a ROSTER seat (isAdmin) is not tenant-wide reach. Its single-record reach is the ONE oversight rule over the
+// buyer's agent (lib/auth/agent-work-oversight.ts — office-aware for a broker, team-bound for a team lead, tenant-wide for the
+// owner), and its list is the same rule's list scope. Never a second resolver.
+async function rosterReachOverAgent(svc: ReturnType<typeof createServiceClient>, scope: Extract<CallerScope, { ok: true }>, agentId: string | null): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertOverseesAgentWork(svc, { userId: scope.userId, brokerageId: scope.brokerageId, userType: scope.userType }, { agentId }, "buyer")
+  return reach.ok ? { ok: true } : { ok: false, error: reach.error }
 }
 
 /**
@@ -99,6 +108,11 @@ export async function listPendingOfferIntentsForAgent(): Promise<
   if (!scope.isAdmin) {
     if (!scope.agentId) return { success: true, intents: [] }
     q = q.eq("agent_id", scope.agentId)
+  } else {
+    const { resolveAgentWorkListScope, applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listScope = await resolveAgentWorkListScope(svc, { userId: scope.userId, brokerageId: scope.brokerageId, userType: scope.userType })
+    if (!listScope.ok) return { success: false, error: listScope.error }
+    q = applyAgentWorkListScope(q, listScope.scope, { agent: "agent_id" })
   }
   const { data, error } = await q
   if (error) {
@@ -111,6 +125,7 @@ export async function listPendingOfferIntentsForAgent(): Promise<
   const contactIds = [...new Set(rows.map((r) => r.contact_id).filter(Boolean))]
   const { data: contacts } = await svc
     .from("contacts").select("id, first_name, last_name")
+    .eq("brokerage_id", scope.brokerageId)
     .in("id", contactIds.length ? contactIds : ["00000000-0000-0000-0000-000000000000"])
   const nameById = new Map(
     ((contacts ?? []) as any[]).map((c) => [c.id, [c.first_name, c.last_name].filter(Boolean).join(" ") || "Buyer"]),
@@ -153,6 +168,10 @@ export async function listOfferIntentsForContact(
   if (contactError) return { success: false, error: "Could not verify the buyer" }
   if (!contact) return { success: false, error: "Buyer not found" }
   if (!scope.isAdmin && contact.agent_id !== scope.agentId) return { success: false, error: "Forbidden" }
+  if (scope.isAdmin) {
+    const reach = await rosterReachOverAgent(svc, scope, (contact.agent_id as string | null) ?? null)
+    if (!reach.ok) return { success: false, error: reach.error }
+  }
 
   const { data, error } = await svc
     .from("offer_intents")
@@ -191,10 +210,18 @@ async function transitionIntent(
   if (!isValidUUID(intentId)) return { success: false, error: "Invalid request ID" }
   const scope = await resolveCallerScope()
   if (!scope.ok) return { success: false, error: scope.error }
+  const svc = createServiceClient()
+  if (scope.isAdmin) {
+    // The roster seat's reach over THIS request's buyer agent, read inside the session tenant BEFORE the ledger and the write.
+    const { data: intent, error: readErr } = await svc.from("offer_intents").select("id, agent_id").eq("id", intentId).eq("brokerage_id", scope.brokerageId).maybeSingle()
+    if (readErr) return { success: false, error: "Could not update this request" }
+    if (!intent) return { success: false, error: "This request was already handled, or you don't have access to it." }
+    const reach = await rosterReachOverAgent(svc, scope, ((intent as { agent_id?: string | null }).agent_id) ?? null)
+    if (!reach.ok) return { success: false, error: reach.error }
+  }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return await ledgerSessionAction({ brokerageId: scope.brokerageId, action: "offer.intent.transition", actor: { type: "user", userId: scope.userId, agentId: scope.agentId }, subject: { type: "offer_intent", id: intentId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { to_status: toStatus } }, async () => {
 
-  const svc = createServiceClient()
   let q = svc
     .from("offer_intents")
     .update({

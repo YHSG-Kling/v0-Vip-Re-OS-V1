@@ -428,7 +428,7 @@ async function main() {
   check("the AVM chain asks RentCast → the BatchData BACKUP (inside the capability) → Perplexity, and the backup is guarded by a named miss + a tenant + the caller's exclusions (skipProviders)",
     iRc > -1 && iBd > iRc && iCap > -1 && iPx > iCap
     && /if \(!out\.rentcastMiss\)[\s\S]{0,160}continue/.test(cap) && /if \(!req\.brokerageId/.test(cap)
-    && /routeCapability\("property_valuation", health, exclude\)/.test(cap) && /exclude: \[\.\.\.skip\]/.test(avm), JSON.stringify({ iRc, iBd, iCap, iPx }))
+    && /routeCapability\("property_valuation", health, exclude[,)]/.test(cap) && /exclude: \[\.\.\.skip\]/.test(avm), JSON.stringify({ iRc, iBd, iCap, iPx }))
   check("POSITIVE CONTROL: a BatchData-before-RentCast fixture fails the same ordering test",
     (() => { const fx = "await tryBatchDataBackup(req, out.rentcastMiss)\nawait tryRentcast(req"; return !(fx.indexOf("await tryRentcast(req") < fx.indexOf("await tryBatchDataBackup(req, out.rentcastMiss")) })())
   const comp = stripped("lib/cma/comp-provider.ts")

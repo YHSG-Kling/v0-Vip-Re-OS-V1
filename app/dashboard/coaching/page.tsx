@@ -6,7 +6,9 @@ import { getBuyerCoaching } from "@/lib/intelligence/coaching-engine"
 // Weekly Report card is now fed by the OUTCOME-BASED agent-coaching loop (single source
 // of truth). getAgentWeeklyReport returns the exact dashboard shape the retired
 // getLatestWeeklyReport did ({overall_score, headline, wins, gaps, ...id, created_at}).
-import { getAgentWeeklyReport } from "@/lib/kernel/agent-coaching"
+import { getAgentWeeklyReport, listMyCoachingMoments, listClientsSharedWithMe } from "@/lib/kernel/agent-coaching"
+import { MentorSharePanel, MyArticlesPanel, SharedWithMePanel } from "./coaching-extras"
+import { createServiceClient } from "@/lib/supabase/service"
 import { getSellerCoaching } from "@/lib/seller-coaching/coaching-generator"
 // Call-behaviour tips derived from the last 7 days of call_coaching_insights
 // (them-first score, talk/listen ratio). Distinct from the per-call insight list
@@ -112,12 +114,39 @@ export default async function CoachingPage() {
     return { listing: listingRow, coaching }
   })
 
+  // WAVE 159 (Y4, addendum §2B): this agent's own teachable moments — tenant and person from the SESSION above.
+  const moments = brokerageId
+    ? await listMyCoachingMoments(createServiceClient(), { brokerageId, userId: user.id })
+    : []
+
+  // The agent's own clients (for the mentor share), what is shared WITH them as a mentor, and their own articles. All three are
+  // read for the SESSION user in the SESSION tenant; none carries another person's record.
+  const service = createServiceClient()
+  type OwnContact = { id: string; first_name: string | null; last_name: string | null }
+  type OwnArticle = { id: string; title: string; summary: string | null; body: string | null; status: string; team_id: string | null }
+  let ownContactRows: OwnContact[] = []
+  let myArticleRows: OwnArticle[] = []
+  let sharedWithMe: Awaited<ReturnType<typeof listClientsSharedWithMe>> = []
+  if (brokerageId) {
+    if (agentId) {
+      const { data } = await service.from("contacts").select("id, first_name, last_name").eq("brokerage_id", brokerageId).eq("agent_id", agentId).is("deleted_at", null).order("updated_at", { ascending: false }).limit(25)
+      ownContactRows = (data ?? []) as OwnContact[]
+    }
+    sharedWithMe = await listClientsSharedWithMe(service, { brokerageId, mentorUserId: user.id })
+    const { data: arts } = await service.from("learning_modules").select("id, title, summary, body, status, team_id").eq("brokerage_id", brokerageId).eq("authored_by", user.id).order("updated_at", { ascending: false }).limit(20)
+    myArticleRows = (arts ?? []) as OwnArticle[]
+  }
+  const ownContacts = ownContactRows.map((c) => ({ id: c.id, name: [c.first_name, c.last_name].filter(Boolean).join(" ") || "Client" }))
+  const shareable = moments.filter((m) => m.state === "accepted" && m.mentor).map((m) => ({ momentId: m.momentId, label: m.label, mentorName: m.mentor!.name }))
+  const myArticles = myArticleRows.map((a) => ({ id: a.id, title: a.title, summary: a.summary, body: a.body, status: a.status, teamScoped: !!a.team_id }))
+
   const [buyerCoachingResults, sellerCoachingResults] = await Promise.all([
     Promise.all(buyerCoachingPromises),
     Promise.all(sellerCoachingPromises),
   ])
 
   return (
+    <>
     <CoachingDashboardClient
       agentId={agentId}
       brokerageId={brokerageId}
@@ -128,6 +157,13 @@ export default async function CoachingPage() {
       interventions={interventions}
       suggestions={suggestions}
       callCoachingTips={coachingTipsResult?.tips ?? []}
+      moments={moments}
     />
+    <div className="mx-auto flex max-w-5xl flex-col gap-6 px-6 pb-10">
+      <MentorSharePanel moments={shareable} contacts={ownContacts} />
+      <SharedWithMePanel items={sharedWithMe} />
+      <MyArticlesPanel articles={myArticles} />
+    </div>
+    </>
   )
 }

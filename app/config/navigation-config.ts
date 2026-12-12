@@ -1037,18 +1037,21 @@ export const NAVIGATION_BY_ROLE: Record<UserRole, NavigationConfig> = {
   // superadmin — same full access as admin + platform management
   superadmin: {
     sidebarItems: [
-      { id: 'platform', label: 'Platform Admin', href: '/dashboard/superadmin/platform', icon: 'ShieldAlert' },
-      { id: 'platform-overview', label: 'Platform Overview', href: '/dashboard/superadmin/platform', icon: 'TrendingUp' }, FRAUD_NETWORK_ITEM,
+      // Wave 158 (lane 158K, one menu entry per destination): 'platform-overview' ("Platform Overview", the same
+      // /dashboard/superadmin/platform href) MERGED here — the label now carries both names. Survivor: this item.
+      { id: 'platform', label: 'Platform Admin & Overview', href: '/dashboard/superadmin/platform', icon: 'ShieldAlert' }, FRAUD_NETWORK_ITEM,
       // Wave 150 (lane 150DAC — 150AC "one command center for platform / office / team / solo"): the command center
       // already serves platform staff platform-wide (isPlatformSuperadminIdentity → loadCommandCenter({ platform })),
       // but the platform menu never linked it — the platform tier's door was unreachable. Same href every other
       // principal tier uses; nothing new built.
       { id: 'command-center', label: 'AI Command Center', href: '/dashboard/admin/command-center', icon: 'Bot' },
-      { id: 'brokerages', label: 'Brokerages', href: '/dashboard/superadmin/brokerages', icon: 'Building2' },
-      // Cross-tenant user management lives in the god console's per-brokerage panels.
-      { id: 'users', label: 'Users by Brokerage', href: '/dashboard/superadmin/brokerages', icon: 'Users' },
+      // Cross-tenant user management lives in the god console's per-brokerage panels. Wave 158 (lane 158K): the
+      // separate 'users' item ("Users by Brokerage", the SAME href) MERGED here — survivor: this item, label names both.
+      { id: 'brokerages', label: 'Brokerages & Users', href: '/dashboard/superadmin/brokerages', icon: 'Building2' },
       { id: 'divider1', divider: true },
-      { id: 'observability', label: 'Observability', href: '/dashboard/superadmin/observability', icon: 'Radar' },
+      // Wave 158 (lane 158K): the sidebar's 'system-health' item ("System Health", the SAME href, lower in this list)
+      // MERGED here — survivor: this item. The mobile bar and command palette keep their System Health entries.
+      { id: 'observability', label: 'Observability & System Health', href: '/dashboard/superadmin/observability', icon: 'Radar' },
       { id: 'ai-quality', label: 'AI Quality', href: '/dashboard/ai-quality', icon: 'Sparkles' },
       { id: 'patterns', label: 'Behavioral Patterns', href: '/dashboard/patterns', icon: 'Activity' },
       { id: 'stale', label: 'Stale Queue', href: '/dashboard/stale', icon: 'AlertCircle' },
@@ -1076,7 +1079,6 @@ export const NAVIGATION_BY_ROLE: Record<UserRole, NavigationConfig> = {
       { id: 'lead-intake', label: 'Lead Intake', href: '/dashboard/admin/lead-intake', icon: 'Inbox' },
       { id: 'scrape-diagnostics', label: 'Scrape Diagnostics', href: '/dashboard/admin/scrape-diagnostics', icon: 'Radar' },
       { id: 'cron-health', label: 'Cron Health', href: '/dashboard/admin/cron-health', icon: 'HeartPulse' },
-      { id: 'system-health', label: 'System Health', href: '/dashboard/superadmin/observability', icon: 'Activity' },
       { id: 'ai-audit', label: 'AI Audit', href: '/dashboard/admin/ai-audit', icon: 'Eye' },
       // Platform release/status surface — relocated out of the tenant admin nav (kept reachable here).
       { id: 'whats-new', label: "What's New & Status", href: '/dashboard/whats-new', icon: 'Megaphone' },
@@ -1347,6 +1349,348 @@ export function getNavigationForRole(role: string | string[]): NavigationConfig 
     if (NAVIGATION_BY_ROLE[r as UserRole]) return NAVIGATION_BY_ROLE[r as UserRole]
   }
   return NAVIGATION_BY_ROLE.contact
+}
+
+// ─── OFFICE SCOPE (wave 158, lane 158K) ───────────────────────────────────────
+//
+// OWNER, 2026-12-03, verbatim: "owners should be tenant wide and brokers should be per location."
+//
+// `broker_owner`, `broker` and `broker_admin` all canonicalise to the ONE nav role `broker` (lib/security/types.ts), so
+// the role alone cannot tell the tenant owner from an office broker. The difference is the RECORDED scope — the C34
+// hierarchy (lib/kernel/resolve-user-office.ts resolveViewerHierarchy, lane 158A's resolver), read server-side from the
+// session by /api/dashboard/badge-counts and handed to the shell as `nav_scope`. This is not a second navigation: it is
+// a filter over the one definition above.
+//
+// An item a seat cannot use is ABSENT, not dead: Office Locations lists and edits every office, and its own gate
+// (app/actions/admin/locations.ts requireAdmin) refuses anyone without the all-office view — so it is shown only when the
+// recorded scope is `tenant`. Unknown scope (still loading, unreadable, or the route failed) hides it: fail closed.
+// When a roster admin is narrowed, the shell SAYS so and names where the tenant owner grants all-office access —
+// "nobody granted it" must never read as "there is nothing here".
+
+/** Items that need the all-office (tenant) view: their page refuses everyone else. Read only by the filter below. */
+const TENANT_WIDE_NAV_ITEM_IDS: ReadonlySet<string> = new Set(['locations'])
+
+export type NavScopeKind = 'tenant' | 'offices' | 'teams' | 'own' | 'unknown'
+export interface NavScope {
+  kind: NavScopeKind
+  /** True when a roster admin sees less than the whole tenant (or the scope could not be confirmed). */
+  narrowed: boolean
+  /** How many offices the recorded scope names (never their names — the shell shows counts only). */
+  officeCount?: number
+  /** True when the scope is unknown for a reason the reader cannot act on (the route failed) — hide, but say nothing. */
+  silent?: boolean
+}
+
+/** Where the tenant owner grants office and all-office access (Settings → Offices, lane 150C). */
+export const OFFICE_ACCESS_HREF = '/dashboard/settings/offices'
+
+/** PURE — the scope the shell applies, from the hierarchy the server resolved. Null = not a tenant roster admin. */
+export function navScopeFromHierarchy(
+  h: { ok: true; scope: { kind: 'tenant' | 'offices' | 'teams' | 'own'; locationIds: string[] } } | { ok: false } | null,
+): NavScope | null {
+  if (!h) return null
+  if (!h.ok) return { kind: 'unknown', narrowed: true }
+  return { kind: h.scope.kind, narrowed: h.scope.kind !== 'tenant', officeCount: h.scope.locationIds.length }
+}
+
+/** PURE — the plain sentence a narrowed roster admin reads above their work. Null when there is nothing to say. */
+function navScopeNotice(scope: NavScope | null | undefined): string | null {
+  if (!scope || !scope.narrowed || scope.silent) return null
+  const where = 'The tenant owner grants all-office access in Settings → Offices.'
+  switch (scope.kind) {
+    case 'offices': {
+      const n = scope.officeCount ?? 0
+      return `You are seeing ${n === 1 ? 'one office' : `${n} offices`} — the office${n === 1 ? '' : 's'} your recorded access covers, not the whole brokerage. ${where}`
+    }
+    case 'teams':
+      return `You are seeing your team's work only — no office access is recorded for you. ${where}`
+    case 'own':
+      return `No office or all-office access is recorded for you, so you are seeing your own work only — other offices are not empty, they are outside your access. ${where}`
+    case 'unknown':
+      return 'Your office access could not be confirmed just now, so items that cover every office are hidden. Reload the page; if this stays, ask the tenant owner to check Settings → Offices.'
+    default:
+      return null
+  }
+}
+
+function withoutTenantWide(items: NavItem[]): NavItem[] {
+  const out: NavItem[] = []
+  for (const item of items) {
+    if (item.id && TENANT_WIDE_NAV_ITEM_IDS.has(item.id)) continue
+    if (item.children) {
+      const children = withoutTenantWide(item.children)
+      if (children.length === 0 && !item.href) continue
+      out.push({ ...item, children })
+    } else out.push(item)
+  }
+  return out
+}
+
+/** PURE — the one navigation, narrowed to the recorded scope. Only `tenant` keeps the all-office items. */
+export function scopeNavigation(nav: NavigationConfig, scope: NavScope | null | undefined): { navigation: NavigationConfig; notice: string | null } {
+  const notice = navScopeNotice(scope)
+  if (scope?.kind === 'tenant') return { navigation: nav, notice }
+  return {
+    navigation: {
+      sidebarItems: withoutTenantWide(nav.sidebarItems),
+      topNavItems: withoutTenantWide(nav.topNavItems),
+      mobileBottomNav: withoutTenantWide(nav.mobileBottomNav),
+      commandPaletteItems: withoutTenantWide(nav.commandPaletteItems),
+    },
+    notice,
+  }
+}
+
+// ─── THE SEVEN JOURNEYS (wave 159, lane 159K1) ────────────────────────────────────────────────────────────────────────
+//
+// Directive 159K: "Seven navigation journeys must be visually coherent: Platform Control/health; Tenant/office
+// administration; Acquisition & Signals; Unified Marketing Content/Channel Studio; Seller & Buyer Experiences; Deal
+// Desk/Compliance/Finance; People/Recruiting/Support/Education."
+//
+// This is a GROUPING of the one NAVIGATION_BY_ROLE above, never a second navigation: every role keeps exactly the items it
+// had (same ids, hrefs, labels, order inside a group), and the sidebar shows them under the journey each belongs to, with
+// "Home" first and "Your account" last. Who may see an item is still decided above (the role's own list, then
+// scopeNavigation for the office scope); a journey with no item for this person is simply not drawn. External personas
+// (a customer, a vendor, a lender, a title partner) keep their short flat portal menu — the journeys are the staff
+// workspace's. scripts/wave159-k1-guard.ts proves the grouping is LOSSLESS for every role and that no item falls outside a
+// named journey; the "More" section below exists only so an unclassified item is never hidden at run time.
+
+export type NavSectionKey =
+  | 'home' | 'platform' | 'administration' | 'acquisition' | 'marketing' | 'clients' | 'deals' | 'people' | 'account' | 'other'
+
+/** The seven journeys, in the directive's order — plain-English labels a person reads as sidebar headings. */
+export const NAV_JOURNEYS: ReadonlyArray<{ key: Exclude<NavSectionKey, 'home' | 'account' | 'other'>; label: string; description: string }> = [
+  { key: 'platform', label: 'Platform control', description: 'Platform health, tenants, providers and subscriptions. Platform staff only.' },
+  { key: 'administration', label: 'Tenant & office administration', description: 'Offices, access, routing, brand, usage and how the AI managers are running.' },
+  { key: 'acquisition', label: 'Acquisition & signals', description: 'Where new business comes from: leads, signals, market data and the calling desk.' },
+  { key: 'marketing', label: 'Marketing content & channels', description: 'Content, campaigns, video and print, and the channels that carry them.' },
+  { key: 'clients', label: 'Seller & buyer experiences', description: 'Your clients, listings, showings, offers, portals and conversations.' },
+  { key: 'deals', label: 'Deal desk, compliance & finance', description: 'Transactions, documents, compliance review, commissions and fees.' },
+  { key: 'people', label: 'People, recruiting & learning', description: 'Your team, recruiting, coaching, education and help.' },
+]
+
+/** Every section the sidebar can draw, in order. Home and Your account bracket the seven journeys. */
+export const NAV_SECTIONS: ReadonlyArray<{ key: NavSectionKey; label: string }> = [
+  { key: 'home', label: 'Home' },
+  ...NAV_JOURNEYS.map((j) => ({ key: j.key, label: j.label })),
+  { key: 'account', label: 'Your account' },
+  { key: 'other', label: 'More' },
+]
+
+/** Which section a top-level item belongs to, by its id. Read only by navSectionOf below. */
+const NAV_SECTION_BY_ID: Readonly<Record<string, NavSectionKey>> = {
+  // Home — your dashboards, decisions, schedule and your own numbers.
+  dashboard: 'home', briefing: 'home', 'command-center': 'home', approvals: 'home', notifications: 'home', calendar: 'home',
+  overdue: 'home', operations: 'home', 'weekly-insights': 'home', 'ai-tools': 'home', 'voice-command': 'home',
+  'intelligence-report': 'home', reports: 'home', 'reporting-center': 'home', analytics: 'home',
+  // What the AI returned against what it cost is the books; a business diagnosis feeds coaching; the stale queue is leads.
+  'ai-roi': 'deals', diagnosis: 'people', stale: 'acquisition',
+  // Platform control — platform staff's console.
+  platform: 'platform', brokerages: 'platform', observability: 'platform', 'cron-health': 'platform', 'feature-governance': 'platform',
+  integrations: 'platform', 'system-providers': 'platform', 'scrape-diagnostics': 'platform', 'subscription-contracts': 'platform',
+  'demo-room': 'platform', 'whats-new': 'platform', coordination: 'platform',
+  // Tenant & office administration.
+  locations: 'administration', billing: 'administration', 'usage-metrics': 'administration', 'assignment-rules': 'administration',
+  'phone-settings': 'administration', 'ai-call-setup': 'administration', 'brand-compliance': 'administration', 'brand-markets': 'administration',
+  knowledge: 'administration', 'required-documents': 'administration', 'error-handler': 'administration', 'sla-monitor': 'administration',
+  'manager-trust': 'administration', 'system-intel': 'administration', workflows: 'administration', 'privacy-requests': 'administration',
+  'ops-insights': 'administration', intel: 'administration', intelligence: 'administration', 'team-ai-identity': 'administration',
+  // Acquisition & signals.
+  acquisition: 'acquisition', 'lead-intel': 'acquisition', leads: 'acquisition', 'lead-funnel': 'acquisition', 'lead-lineage': 'acquisition',
+  'lead-intake': 'acquisition', 'movement-signals': 'acquisition', 'market-insights': 'acquisition', patterns: 'acquisition',
+  'visitor-tracking': 'acquisition', calling: 'acquisition', outreach: 'acquisition', scripts: 'acquisition', 'isa-settings': 'acquisition',
+  'voice-intelligence': 'acquisition',
+  // Marketing content & channels.
+  content: 'marketing', campaigns: 'marketing', 'video-tools': 'marketing', 'video-analytics': 'marketing', 'video-templates': 'marketing',
+  'agent-tools': 'marketing', sequences: 'marketing',
+  // Seller & buyer experiences.
+  contacts: 'clients', crm: 'clients', 'portal-clients': 'clients', listings: 'clients', 'listing-health': 'clients', 'open-houses': 'clients',
+  'showing-prep': 'clients', offers: 'clients', 'buyer-offer-requests': 'clients', sphere: 'clients', 'referral-network': 'clients',
+  'credit-pipeline': 'clients', communications: 'clients', 'my-portal': 'clients',
+  // Deal desk, compliance & finance (and the partner portals' deal work).
+  transactions: 'deals', 'transaction-pipeline': 'deals', 'closing-concierge': 'deals', deals: 'deals', checklists: 'deals', documents: 'deals',
+  'contract-review': 'deals', 'forms-library': 'deals', forms: 'deals', compliance: 'deals', 'compliance-queue': 'deals', violations: 'deals',
+  policies: 'deals', audits: 'deals', logs: 'deals', 'compliance-settings': 'deals', 'tcpa-compliance': 'deals', 'ai-audit': 'deals',
+  'ai-quality': 'deals', 'comm-intel': 'deals', financials: 'deals', 'team-financials': 'deals', 'brokerage-fees': 'deals', 'income-truth': 'deals',
+  vendors: 'deals', 'fraud-network': 'deals', pipeline: 'deals', underwriting: 'deals', orders: 'deals', status: 'deals', closing: 'deals',
+  jobs: 'deals', earnings: 'deals', invoices: 'deals', plans: 'deals', portfolio: 'deals', connections: 'deals',
+  // People, recruiting & learning (support and help included).
+  academy: 'people', coaching: 'people', 'coaching-sessions': 'people', practice: 'people', challenges: 'people', goals: 'people',
+  motivation: 'people', leaderboard: 'people', education: 'people', 'learning-modules': 'people', 'learning-module-approvals': 'people',
+  'refer-agent': 'people', 'first-deal': 'people', 'help-support': 'people', 'support-tickets': 'people', onboarding: 'people',
+  'onboarding-steps': 'people', 'agent-roster': 'people', team: 'people', 'team-heatmap': 'people',
+  // Your account.
+  settings: 'account', 'my-profile': 'account',
+}
+
+/** The few ids that mean different things on different seats, settled by their destination (`id href`). */
+const NAV_SECTION_BY_ID_AND_HREF: Readonly<Record<string, NavSectionKey>> = {
+  'billing /dashboard/superadmin/subscriptions': 'platform',
+  'settings /admin/settings': 'platform',
+  'campaigns /dashboard/isa/campaigns': 'acquisition',
+  'analytics /dashboard/isa/analytics': 'acquisition',
+  'intelligence /dashboard/communications/intelligence': 'acquisition',
+  'reports /compliance/reports': 'deals',
+}
+
+/**
+ * PURE — the section one top-level item belongs to; null when it is not classified (the guard holds that at zero).
+ *
+ * @proofSeam scripts/wave159-k1-guard.ts asserts every top-level item lands in exactly one section; the production callers are the grouping and breadcrumb builders in this file.
+ */
+export function navSectionOf(item: Pick<NavItem, 'id' | 'href'>): NavSectionKey | null {
+  if (item.href) {
+    const pair = NAV_SECTION_BY_ID_AND_HREF[`${item.id} ${item.href}`]
+    if (pair) return pair
+  }
+  return NAV_SECTION_BY_ID[item.id] ?? null
+}
+
+export interface NavSectionGroup { key: NavSectionKey; label: string; items: NavItem[] }
+
+/** PURE — the person's sidebar grouped into Home, the journeys they have and Your account; null for an external persona
+ *  (no staff role and not platform staff), whose short portal menu stays flat. Lossless: every item appears exactly once,
+ *  in its original order inside its section. Dividers are dropped — the section headings replace them. */
+export function groupNavigationByJourney(items: readonly NavItem[], roles: readonly string[] | undefined | null): NavSectionGroup[] | null {
+  const held = new Set((roles ?? []).map((r) => String(r)))
+  const staff = STAFF_NAV_PRECEDENCE.some((r) => held.has(r as string)) || held.has('superadmin')
+  if (!staff) return null
+  const buckets = new Map<NavSectionKey, NavItem[]>()
+  for (const item of items) {
+    if (item.divider) continue
+    const key = navSectionOf(item) ?? 'other'
+    const list = buckets.get(key) ?? []
+    list.push(item)
+    buckets.set(key, list)
+  }
+  return NAV_SECTIONS.filter((s) => (buckets.get(s.key)?.length ?? 0) > 0).map((s) => ({ key: s.key, label: s.label, items: buckets.get(s.key)! }))
+}
+
+/** One step of the breadcrumb trail. `href` is absent on the current page and on a heading that is not a page. */
+export interface NavCrumb { label: string; href?: string }
+
+const pathOf = (href: string) => (href.split('?')[0].replace(/\/+$/, '') || '/')
+
+/** PURE — where the person is, in the words of their own menu: journey › group › page. The deepest menu item whose
+ *  destination is the current path (or an ancestor of it) wins; nothing outside the person's own menu is named, so a
+ *  breadcrumb can never reveal a page their role does not have. An unmatched path yields no trail (no invented crumbs). */
+function menuTrailFor(pathname: string, items: readonly NavItem[]): NavItem[] | null {
+  const here = pathOf(pathname || '/')
+  let best: NavItem[] | null = null
+  let bestLen = -1
+  const visit = (list: readonly NavItem[] | undefined, trail: NavItem[]) => {
+    for (const item of list ?? []) {
+      if (item.divider) continue
+      const nextTrail = [...trail, item]
+      if (item.href) {
+        const p = pathOf(item.href)
+        if ((here === p || (p !== '/' && here.startsWith(p + '/'))) && p.length > bestLen) { best = nextTrail; bestLen = p.length }
+      }
+      visit(item.children, nextTrail)
+    }
+  }
+  visit(items, [])
+  return best
+}
+
+/** @proofSeam scripts/wave159-k1-guard.ts drives the breadcrumb trail on fixture routes; the production caller is the shell model builder below in this file. */
+export function breadcrumbsFor(pathname: string, items: readonly NavItem[], roles: readonly string[] | undefined | null): NavCrumb[] {
+  const trail = menuTrailFor(pathname, items)
+  if (!trail) return []
+  const grouped = groupNavigationByJourney(items, roles) !== null
+  const top = trail[0]
+  const section = grouped ? NAV_SECTIONS.find((s) => s.key === (navSectionOf(top) ?? 'other')) : undefined
+  const crumbs: NavCrumb[] = section && section.key !== 'home' ? [{ label: section.label }] : []
+  trail.forEach((item, i) => {
+    const last = i === trail.length - 1
+    crumbs.push(last || !item.href ? { label: item.label ?? '' } : { label: item.label ?? '', href: item.href })
+  })
+  return crumbs.filter((c) => c.label)
+}
+
+/** PURE — the scope chip the header shows: how much of the business this person is looking at, in words, counts only
+ *  (never an office or team name). From the RECORDED scope the server resolved (nav_scope); for a seat with no roster
+ *  scope it is the plain fact of the seat. Null when there is nothing honest to say. Unknown never reads as "everything". */
+export function navScopeChip(scope: NavScope | null | undefined, roles: readonly string[] | undefined | null): { label: string; detail: string; state: 'known' | 'unknown' } | null {
+  const held = new Set((roles ?? []).map((r) => String(r)))
+  if (held.has('superadmin')) return { label: 'Platform', detail: 'Platform staff view: totals across tenants, never a customer’s private records.', state: 'known' }
+  if (scope) {
+    switch (scope.kind) {
+      case 'tenant': return { label: 'Whole brokerage', detail: 'You see every office in this brokerage.', state: 'known' }
+      case 'offices': {
+        const n = scope.officeCount ?? 0
+        return { label: n === 1 ? 'One office' : `${n} offices`, detail: `You see the office${n === 1 ? '' : 's'} your recorded access covers.`, state: 'known' }
+      }
+      case 'teams': return { label: 'Your team', detail: 'You see your team’s work.', state: 'known' }
+      case 'own': return { label: 'Your own work', detail: 'No office access is recorded for you, so you see your own work.', state: 'known' }
+      default: return { label: 'Access not confirmed', detail: 'Your access could not be confirmed yet, so office-wide items stay hidden.', state: 'unknown' }
+    }
+  }
+  if (held.has('agent')) return { label: 'Your own work', detail: 'You see your own clients and deals.', state: 'known' }
+  if (held.has('isa')) return { label: 'Lead desk', detail: 'You see the leads routed to the lead desk.', state: 'known' }
+  return null
+}
+
+/** The shell's context for the page the person is on — everything derived from their OWN menu, so the header can never
+ *  offer a page their role does not have:
+ *    crumbs     where they are (breadcrumbsFor);
+ *    section    the journey this page belongs to, with its one-line description (the contextual help);
+ *    decisions  their decisions queue (the menu's `approvals` item) and the RESOLVED pending count — null while unknown,
+ *               never a guessed zero;
+ *    primary    the one primary next action: "What needs you" → the Command Center when the menu has one, else the
+ *               person's own dashboard; absent on that page itself;
+ *    help       the Help & Support page from their menu (null for a seat whose menu has none). */
+export interface ShellPageContext {
+  crumbs: NavCrumb[]
+  section: { key: NavSectionKey; label: string; description: string } | null
+  decisions: { href: string; label: string; count: number | null } | null
+  primary: { href: string; label: string } | null
+  help: { href: string; label: string } | null
+}
+
+const SECTION_HELP: Readonly<Record<'home' | 'account' | 'other', string>> = {
+  home: 'Your day: what needs you, what the AI managers did, and what is waiting on your decision.',
+  account: 'Your profile, preferences and settings.',
+  other: 'More tools available to your role.',
+}
+
+function findNavItem(items: readonly NavItem[] | undefined, match: (i: NavItem) => boolean): NavItem | null {
+  for (const item of items ?? []) {
+    if (item.href && match(item)) return item
+    const inner = findNavItem(item.children, match)
+    if (inner) return inner
+  }
+  return null
+}
+
+/** PURE — see ShellPageContext. `pendingDecisions` is the badge route's resolved count (undefined/null while unknown). */
+export function shellPageContext(
+  pathname: string,
+  items: readonly NavItem[],
+  roles: readonly string[] | undefined | null,
+  pendingDecisions?: number | null,
+): ShellPageContext {
+  const here = pathOf(pathname || '/')
+  const crumbs = breadcrumbsFor(pathname, items, roles)
+  let section: ShellPageContext['section'] = null
+  if (groupNavigationByJourney(items, roles) !== null) {
+    const top = menuTrailFor(pathname, items)?.[0]
+    const key = top ? navSectionOf(top) ?? 'other' : null
+    if (key) {
+      const journey = NAV_JOURNEYS.find((j) => j.key === key)
+      const meta = NAV_SECTIONS.find((s) => s.key === key)!
+      section = { key, label: meta.label, description: journey?.description ?? SECTION_HELP[key as 'home' | 'account' | 'other'] }
+    }
+  }
+  const approvals = findNavItem(items, (i) => i.id === 'approvals')
+  const decisions = approvals?.href
+    ? { href: approvals.href, label: 'Decisions', count: typeof pendingDecisions === 'number' && Number.isFinite(pendingDecisions) ? Math.max(0, Math.floor(pendingDecisions)) : null }
+    : null
+  const target = findNavItem(items, (i) => i.id === 'command-center') ?? findNavItem(items, (i) => i.id === 'dashboard')
+  const primary = target?.href && pathOf(target.href) !== here ? { href: target.href, label: 'What needs you' } : null
+  const helpItem = findNavItem(items, (i) => i.id === 'help-support')
+  const help = helpItem?.href ? { href: helpItem.href, label: 'Help & Support' } : null
+  return { crumbs, section, decisions, primary, help }
 }
 
 // TOMBSTONE (orphan burn-down, lane E): `filterNavItemsByPermissions` DELETED.

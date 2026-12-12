@@ -107,7 +107,7 @@ check("`guard` is still ONE chain in package.json (no second list of steps: no o
   Object.entries(pkg.scripts).filter(([k, v]) => k !== "guard" && (v.match(/npm run test:/g) ?? []).length > 100).map(([k]) => k))
 
 console.log("\n[4 · every workflow that runs the chain runs exactly these halves — and none runs it whole]")
-interface Step { name?: string; run?: string; if?: string; uses?: string }
+interface Step { name?: string; run?: string; if?: string; uses?: string; with?: Record<string, unknown> }
 interface Job { needs?: string[] | string; if?: string; name?: string; "timeout-minutes"?: number; env?: Record<string, string>; strategy?: { "fail-fast"?: boolean; "max-parallel"?: number; matrix?: { shard?: string[] } }; steps?: Step[] }
 type Jobs = Record<string, Job>
 const WORKFLOW_DIR = ".github/workflows"
@@ -141,6 +141,11 @@ function auditWorkflow(jobs: Jobs): { halves: string[]; problems: string[] } {
     if (!same(j.strategy?.matrix?.shard ?? [], names)) problems.push(`'${id}' matrix [${(j.strategy?.matrix?.shard ?? []).join(", ")}] is not the definition [${names.join(", ")}]`)
     if (j.strategy?.["fail-fast"] !== false) problems.push(`'${id}' lets one failing half cancel the other (fail-fast is not false)`)
     if (!(typeof j["timeout-minutes"] === "number" && j["timeout-minutes"] <= 60)) problems.push(`'${id}' timeout is ${j["timeout-minutes"] ?? "absent"} (a number no greater than 60: the lever is another shard)`)
+    // FULL HISTORY (wave 157). A half runs test:wave157-l, whose W157-30 judges the owner sheet's CODE GREEN row against git: it diffs
+    // the certified commit against the tree. The row is written in a later sheet-only commit, so a shallow checkout of that
+    // commit does not hold the certified one, the rule refuses, and the half is red on a true row.
+    const checkouts = (j.steps ?? []).filter((st) => /^actions\/checkout@/.test(st.uses ?? ""))
+    if (checkouts.length !== 1 || checkouts[0].with?.["fetch-depth"] !== 0) problems.push(`'${id}' does not check out full history (${checkouts.length} checkout step(s), fetch-depth ${JSON.stringify(checkouts[0]?.with?.["fetch-depth"] ?? "absent")}): the chain's CODE GREEN rule cannot see the certified commit in a shallow clone`)
     const verdicts = Object.entries(jobs).filter(([vid, v]) => vid !== id && needsOf(v).includes(id) && runsOf(v).some((st) => (st.run ?? "").includes(resultExpr(id))))
     if (verdicts.length !== 1) problems.push(`'${id}' has ${verdicts.length} verdict jobs reading its combined result (exactly one must)`)
     for (const [vid, v] of verdicts) {
@@ -200,7 +205,7 @@ console.log("\n[5 · controls: the same audit, on workflows built to break each 
 {
   const VERDICT = (id: string): string => `R="${resultExpr(id)}"\nif [ "$R" = "success" ]; then exit 0; fi\nexit 1`
   const good = (over: Partial<Job> = {}, verdictOver: Partial<Job> = {}, script?: string): Jobs => ({
-    halves: { "timeout-minutes": 60, strategy: { "fail-fast": false, matrix: { shard: [...names] } }, steps: [{ uses: "actions/checkout@v4" }, { run: RUN_HALF }], ...over },
+    halves: { "timeout-minutes": 60, strategy: { "fail-fast": false, matrix: { shard: [...names] } }, steps: [{ uses: "actions/checkout@v4", with: { "fetch-depth": 0 } }, { run: RUN_HALF }], ...over },
     verdict: { needs: ["halves"], if: "${{ always() }}", "timeout-minutes": 5, steps: [{ run: script ?? VERDICT("halves") }], ...verdictOver },
   })
   const bad = (jobs: Jobs, word: string): boolean => auditWorkflow(jobs).problems.some((p) => p.includes(word))
@@ -212,6 +217,9 @@ console.log("\n[5 · controls: the same audit, on workflows built to break each 
     bad(good({ strategy: { "fail-fast": false, matrix: { shard: names.slice(0, -1) } } }), "is not the definition") && bad(good({ strategy: { "fail-fast": false, matrix: { shard: [...names, "third"] } } }), "is not the definition") && bad(good({ strategy: { "fail-fast": false, matrix: { shard: [...names].reverse() } } }), "is not the definition"))
   check("NEGATIVE CONTROL: fail-fast left on, a timeout raised past 60, and a missing timeout are each seen",
     bad(good({ strategy: { matrix: { shard: [...names] } } }), "fail-fast") && bad(good({ "timeout-minutes": 90 }), "timeout is 90") && bad(good({ "timeout-minutes": undefined }), "timeout is absent"))
+  check("NEGATIVE CONTROL: a half that checks out SHALLOW (no fetch-depth, fetch-depth 1) or does not check out at all is seen — the chain's CODE GREEN rule could not see the certified commit",
+    bad(good({ steps: [{ uses: "actions/checkout@v4" }, { run: RUN_HALF }] }), "full history") && bad(good({ steps: [{ uses: "actions/checkout@v4", with: { "fetch-depth": 1 } }, { run: RUN_HALF }] }), "full history")
+    && bad(good({ steps: [{ run: RUN_HALF }] }), "full history") && !bad(good(), "full history"))
   check("NEGATIVE CONTROL: halves with NO verdict, and a verdict that does not wait for them, are seen", bad({ halves: good().halves }, "0 verdict jobs") && bad(good({}, { needs: [] }), "0 verdict jobs"))
   check("NEGATIVE CONTROL: a verdict without if: always() is seen (it would be skipped, not red, when a half fails)", bad(good({}, { if: undefined }), "no if: always()"))
   check("NEGATIVE CONTROL: a verdict that always exits 0, and one that treats `cancelled` as fine, are seen by executing them",

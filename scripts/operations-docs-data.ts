@@ -261,7 +261,8 @@ add("avatar", "secret", [
   ["SIMLI_API_KEY", "Simli — BACKUP live face-render provider behind lib/live-agent/face-render.ts."],
 ])
 add("avatar", "config", [
-  ["DID_ALLOWED_ORIGINS", "Comma list of extra origins allowed to open a D-ID agent session (app/api/did/agents/session/route.ts:261).", "OPTIONAL"],
+  ["DID_ALLOWED_ORIGINS", "Comma list of extra origins allowed to open a D-ID agent session (app/api/did/agents/session/route.ts:263).", "OPTIONAL"],
+  ["SIMLI_FACE_MODEL", "Simli face model version a new face is built with; whitelisted to GSA_2.0 (default) or GSA_1.0, never passed raw (lib/providers/simli/faces.ts:111).", "OPTIONAL"],
   ["PLATFORM_LIVE_AGENT_PRESENTER_ID", "Seed-script input for the platform's own live-agent presenter (scripts/seed-showcase-tenant.ts); never read by the deployed app.", "CI/TOOLING"],
   ["PLATFORM_LIVE_AGENT_VOICE_ID", "Seed-script input (as above).", "CI/TOOLING"],
   ["PLATFORM_LIVE_AGENT_NAME", "Seed-script input (as above).", "CI/TOOLING"],
@@ -272,11 +273,11 @@ add("render", "config", [
   ["CHROMIUM_PACK_URL", "URL of the @sparticuz/chromium pack tarball for Vercel renders; a default constant ships (lib/remotion/chromium-executable.ts:106).", "OPTIONAL"],
   ["CHROMIUM_EXECUTABLE_PATH", "Local/self-hosted chromium binary for direct puppeteer launches (lib/remotion/chromium-executable.ts:109).", "OPTIONAL"],
   ["PLAYWRIGHT_BROWSERS_PATH", "Playwright browser cache the chromium resolver scans when no explicit path is set (CI/dev containers).", "OPTIONAL"],
-  ["SCREENSHOT_PROVIDER", "The literal 'hosted' routes public-page captures to a ScreenshotOne-shaped API; anything else = puppeteer (lib/assets/screenshot-capture.ts:796).", "OPTIONAL"],
-  ["SCREENSHOT_API_URL", "Base URL of the hosted screenshot API (lib/assets/screenshot-capture.ts:770).", "OPTIONAL"],
+  ["SCREENSHOT_PROVIDER", "The literal 'hosted' routes public-page captures to a ScreenshotOne-shaped API; anything else = puppeteer (lib/assets/screenshot-capture.ts:767).", "OPTIONAL"],
+  ["SCREENSHOT_API_URL", "Base URL of the hosted screenshot API (lib/assets/screenshot-capture.ts:741).", "OPTIONAL"],
 ])
 add("render", "secret", [
-  ["SCREENSHOT_API_KEY", "Key for the hosted screenshot API (lib/assets/screenshot-capture.ts:771).", "OPTIONAL"],
+  ["SCREENSHOT_API_KEY", "Key for the hosted screenshot API (lib/assets/screenshot-capture.ts:742).", "OPTIONAL"],
 ])
 add("render", "provided", [
   ["AWS_LAMBDA_FUNCTION_NAME", "Set by the Lambda-based runtime; with VERCEL it selects the serverless chromium path (lib/remotion/chromium-executable.ts:52).", "PROVIDED"],
@@ -294,7 +295,7 @@ add("voice", "config", [
   ["TWILIO_INTELLIGENCE_SERVICE_SID", "Twilio Voice Intelligence service SID (app/api/voice/twilio/inbound/route.ts:34).", "OPTIONAL"],
   ["CONVERSATION_RELAY_WSS_URL", "wss:// URL of the voice relay brain the TwiML points Twilio ConversationRelay at."],
   ["PLATFORM_RECEPTION_FORWARD_NUMBER", "Forwarding number for the platform's own reception line (lib/voice/platform-reception.ts:102).", "OPTIONAL"],
-  ["VOICE_TOOL_ROUND_DEADLINE_MS", "Voice tool-round deadline in ms; default 4000 (lib/voice/twilio-voice.ts:420).", "OPTIONAL"],
+  ["VOICE_TOOL_ROUND_DEADLINE_MS", "Voice tool-round deadline in ms; default 4000 (lib/voice/twilio-voice.ts:378).", "OPTIONAL"],
   ["VAPI_ISA_ASSISTANT_ID", "RETIRED Vapi lane (replaced by Twilio-native). The census sees it only because lib/kernel/manager-registry.ts quotes it in prose (the voice manager's RETIRED-lane note).", "RETIRED"],
 ])
 

@@ -15,12 +15,12 @@
  * sweep filtering lifecycle_stage="active" and status="closed" — neither of which exists — so it
  * matched zero rows on every run since it shipped.
  *
- * MEASURED AT GENERATION: 496 tables, 993 columns.
+ * MEASURED AT GENERATION: 501 tables, 1016 columns.
  *
  * ── PROVENANCE — this file is MACHINE-WRITTEN. Do not hand-edit it. ──────────
- * generated: 2026-11-25
+ * generated: 2026-12-03
  * source: public.live_check_constraints_json()
- * body-sha256: d41885cac2e64fbdce9ae4a5a8206e72947a0728b1c0b60139a3658734e70836
+ * body-sha256: cc320b3e00b899eb7ae77cd4152ae4ed5c41937e25dacc03c426b2a1b84ef8c7
  *
  * scripts/schema-cache-drift-guard.ts recomputes body-sha256 from the bytes below and compares
  * this file against the LIVE database. A hand-edit fails the first check even with no credentials;
@@ -175,6 +175,16 @@ export const CHECK_VOCABULARIES: Record<string, Record<string, string[]>> = {
   },
   agent_state_machine: {
     entity_type: ["contact", "lead", "listing", "transaction"],
+  },
+  agent_voice_consents: {
+    capture_method: ["attestation_click", "in_app_camera", "in_app_microphone", "provider_hosted"],
+    challenge_kind: ["fixed_statement", "provider_attestation", "provider_generated_challenge"],
+    clone_account: ["platform_account", "voice_owner_own_account"],
+    provider: ["did", "elevenlabs"],
+    provider_product: ["clone_voice", "ivc", "pvc"],
+    provider_verification_status: ["failed", "not_applicable", "pending", "verified"],
+    source: ["confirmation", "enrollment"],
+    wording_status: ["approved", "pending_owner_counsel_approval"],
   },
   agent_voice_profiles: {
     default_expression: ["happy", "neutral", "serious", "surprise"],
@@ -558,6 +568,15 @@ export const CHECK_VOCABULARIES: Record<string, Record<string, string[]>> = {
     rule_type: ["desk_fee", "eo_fee", "override", "referral", "residual", "royalty", "team_split", "technology_fee", "transaction_fee"],
     source_of_funds: ["agent", "brokerage"],
   },
+  commission_settlement_payments: {
+    entry_type: ["payment", "reversal"],
+    leg: ["brokerage_to_payee", "brokerage_to_team", "team_to_member"],
+    method: ["ach", "check", "other", "payroll", "wire"],
+    origin: ["external_attested"],
+    payee_type: ["agent", "referral_partner", "team"],
+    payer_type: ["brokerage", "team"],
+    verification_status: ["attested", "payee_confirmed"],
+  },
   commission_splits: {
     status: ["approved", "cancelled", "disputed", "paid", "pending"],
   },
@@ -717,6 +736,10 @@ export const CHECK_VOCABULARIES: Record<string, Record<string, string[]>> = {
   },
   deal_health_scores: {
     risk_level: ["at_risk", "critical", "healthy", "watch"],
+  },
+  deal_mobility_cases: {
+    decision: ["held_for_approval", "retain_at_former_brokerage", "split_archived_copy_and_new_active_case", "transfer_as_active"],
+    status: ["awaiting_destination_compliance", "executed", "held", "open", "reconcile_required", "retained"],
   },
   deal_team_members: {
     member_type: ["agent", "inspector", "insurance_provider", "lender", "other", "title"],
@@ -1378,7 +1401,7 @@ export const CHECK_VOCABULARIES: Record<string, Record<string, string[]>> = {
   },
   platform_contract_templates: {
     approval_status: ["approved", "draft"],
-    contract_type: ["subscription_agreement"],
+    contract_type: ["consent_wording", "privacy_notice", "subscription_agreement"],
   },
   platform_coupons: {
     applies_to_tier: ["brokerage", "multi_location", "solo_agent", "team"],
@@ -1488,6 +1511,7 @@ export const CHECK_VOCABULARIES: Record<string, Record<string, string[]>> = {
     price_type: ["list", "prediction", "reduction", "sold"],
   },
   privacy_acceptances: {
+    evidence_kind: ["acknowledged", "consented", "notice_shown", "revoked"],
     policy_type: ["ccpa_notice", "cookie_policy", "gdpr_notice", "privacy_policy", "tcpa_consent", "terms_of_service"],
   },
   proactive_interventions: {
@@ -1621,6 +1645,10 @@ export const CHECK_VOCABULARIES: Record<string, Record<string, string[]>> = {
     domain: ["connector", "data_flow"],
     outcome: ["dismissed", "escalated", "failed", "healed", "resolved"],
   },
+  seller_intakes: {
+    opened_door: ["agent_calendar", "ai_isa", "cron_safety_net", "portal", "seller_self_booking", "staff"],
+    status: ["closed", "complete", "deferred", "partial", "requested"],
+  },
   seller_stage_coaching: {
     persona: ["analytical", "emotional", "indecisive", "investor", "motivated", "skeptical"],
   },
@@ -1695,6 +1723,11 @@ export const CHECK_VOCABULARIES: Record<string, Record<string, string[]>> = {
   },
   social_publish_log: {
     publish_status: ["cancelled", "failed", "published", "queued"],
+  },
+  sponsor_conversion_offers: {
+    status: ["accepted", "converted", "declined", "expired", "offered", "withdrawn"],
+    subject_kind: ["agent", "team"],
+    trigger: ["cancel_requested", "nonrenewal", "payment_suspension", "sponsorship_removed"],
   },
   state_appraiser_adjustment_rates: {
     rate_basis: ["pct_of_comp_price", "per_unit_dollars"],

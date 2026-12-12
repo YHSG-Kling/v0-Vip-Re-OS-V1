@@ -1,0 +1,1187 @@
+{
+ "findings": {
+  "app/actions/accounting-sync.ts::pushAgentCommissionToQuickBooksAction": {
+   "status": "ADJUDICATED",
+   "evidence": "own-row: read and write pinned to the SESSION agent - lib/finance/scoped-accounting-export.ts:188 and :234 .eq(\"agent_id\", agentRow.id)"
+  },
+  "app/actions/accounting-sync.ts::pushTeamPnlToQuickBooksAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - money: BROKERAGE_FINANCE_ADMIN_USER_TYPES"
+  },
+  "app/actions/admin/update-user.ts::updateUser": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
+  },
+  "app/actions/ai-client-gifting.ts::aiGenerateThankYouNote": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - contact reach: assertAgentOwnsContact"
+  },
+  "app/actions/ai-client-gifting.ts::aiRecommendGift": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - contact reach: assertAgentOwnsContact"
+  },
+  "app/actions/ai-cma.ts::generateAICMA": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/ai-isa/accept-handoff.ts::acceptAIISAHandoff": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
+  },
+  "app/actions/ai-isa/engage-contact.ts::engageContact": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
+  },
+  "app/actions/ai-listing-intake.ts::aiCheckDocumentStatus": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/ai-listing-intake.ts::aiCheckListingCompliance": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/ai-listing-intake.ts::aiSuggestListPrice": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/ai-listing-intake.ts::generateListingLandingPage": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/ai-listing-packet.ts::autoGeneratePacketOnLive": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/ai-listing-packet.ts::generateListingPacket": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/ai-listing-presentation.ts::generateListingPresentation": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/ai-offer-creation.ts::aiCalculateEscalation": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/ai-offer-creation.ts::aiCounterOfferStrategy": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/ai-offer-creation.ts::aiGenerateBuyerLetter": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/ai-offer-creation.ts::aiRecommendContingencies": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/ai-offer-creation.ts::getOfferForms": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/ai-offer-creation.ts::runCompleteOfferWorkflow": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/ai-referral-management.ts::nurturePendingReferral": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
+  },
+  "app/actions/ai-referral-management.ts::recommendReferralReward": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
+  },
+  "app/actions/ai-review-automation.ts::aiExtractTestimonials": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
+  },
+  "app/actions/ai-review-automation.ts::aiGenerateReviewResponse": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/ai-showing-management.ts::aiAnalyzeShowingFeedback": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/ai-showing-management.ts::aiCollectShowingFeedback": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/ai-showing-management.ts::aiScheduleShowing": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/auth/signup-brokerage.ts::signupBrokerageAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/avatar-video.ts::createTeammateExplainerVideo": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  },
+  "app/actions/avatar-video.ts::getTeammateExplainerReadiness": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  },
+  "app/actions/avatar-voice-catalog.ts::createTalkingPhotoVideo": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  },
+  "app/actions/brand-template-registry.ts::classifyTemplateAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/brand-template-registry.ts::getBrandRequirementsAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/brand-template-registry.ts::validateBrandComplianceAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/brief-audio.ts::generateBriefAudio": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
+  },
+  "app/actions/buyer-broker-agreements.ts::clickThroughSignBBAAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/buyer-financial.ts::connectBuyerToLender": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - money: BROKERAGE_FINANCE_ADMIN_USER_TYPES"
+  },
+  "app/actions/buyer-financial.ts::uploadFinancialVerificationDocument": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - money: BROKERAGE_FINANCE_ADMIN_USER_TYPES"
+  },
+  "app/actions/buyer-financial.ts::upsertFinancialProfile": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - money: BROKERAGE_FINANCE_ADMIN_USER_TYPES"
+  },
+  "app/actions/buyer-insights.ts::refreshBuyerInsights": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/buyer-lifecycle-core.ts::getBuyerLifecycleStatistics": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/buyer-lifecycle-core.ts::getBuyersInSpecificState": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/buyer-offer/convert-to-transaction.ts::convertOfferToTransaction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/buyer-offer/handle-multi-offer.ts::checkDuplicateOffer": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/buyer-offer/handle-multi-offer.ts::checkPendingOfferLimit": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/buyer-offer/respond-to-counter.ts::respondToCounter": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/buyer-offer/submit-for-signature.ts::submitForSignature": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/buyer-offers.ts::confirmSigningOrderAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/buyer-offers.ts::recordOfferOutcome": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/buyer-offers.ts::sendOfferForESign": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/calculators.ts::emailCalculationResults": {
+   "status": "OPEN",
+   "rank": "d",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/call-review-actions.ts::flagCallForCompliance": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/cma-presentation/presentation-assembler.ts::assemblePresentation": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/commission-policy/commission-policy.ts::requestAgentConcessionAction": {
+   "status": "ADJUDICATED",
+   "evidence": "callee decides reach: agent must be on the offer (lib/commission/agent-concession.ts:285) or on the tenant-pinned deal (:300); the concession comes off actor.agentId only (:338)"
+  },
+  "app/actions/commission-policy/commission-policy.ts::withdrawAgentConcessionAction": {
+   "status": "ADJUDICATED",
+   "evidence": "own-row: update pinned to brokerage + concession_agent_id = session agent + requested state - lib/commission/agent-concession.ts:507-510"
+  },
+  "app/actions/compliance-bridge-actions.ts::acceptOfferConditionallyAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/compliance-bridge-actions.ts::emitCompliancePassedAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/contact-persona.ts::deriveContactPersona": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - contact reach: assertAgentOwnsContact"
+  },
+  "app/actions/contact-vendor-booking.ts::rateVendorBookingAsClient": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
+  },
+  "app/actions/contact-vendor-booking.ts::requestContactVendorBooking": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
+  },
+  "app/actions/contacts.ts::updateContact": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "R2B-01 (known door, in repair)"
+  },
+  "app/actions/content-approval-workflow.ts::decideContentApproval": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  },
+  "app/actions/cron-kernel.ts::createCronRunContextAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
+  },
+  "app/actions/cron-kernel.ts::recordCronFailureAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
+  },
+  "app/actions/cron-kernel.ts::recordCronProgressAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
+  },
+  "app/actions/cron-kernel.ts::recordCronStartAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
+  },
+  "app/actions/cron-kernel.ts::recordCronSuccessAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
+  },
+  "app/actions/custom-video.ts::createDescribedVideoAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  },
+  "app/actions/custom-video.ts::getVideoGuideAction": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  },
+  "app/actions/custom-video.ts::suggestVideoWordingAction": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  },
+  "app/actions/deal-shaky.ts::setDealShakyAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/demo-auth.ts::demoSignIn": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/document-extractions.ts::verifyExtractionAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/documents.ts::askDocumentQuestion": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/documents.ts::getDocumentWithAnalysis": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/dotloop-integration.ts::accessSharedDocument": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/dotloop-integration.ts::logDocumentAccess": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/forms-kernel.ts::launchEsignAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/forms-kernel.ts::recordPropertyActionAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/forms-kernel.ts::saveFormDraftAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/forms-kernel.ts::syncEsignDocsAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/gift-studio.ts::orderGiftSelectionAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - contact reach: assertAgentOwnsContact"
+  },
+  "app/actions/home-value.ts::convertValuationRequestToContact": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/inbox-quick-draft.ts::quickDraftForConversation": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/income-engine.ts::completeRecommendedActionAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/income-engine.ts::dismissRecommendedActionAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/intent-writers.ts::assignVendorToContact": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/intent-writers.ts::logPropertyUpgrade": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/intent-writers.ts::requestDocument": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/intent-writers.ts::setPortalMilestonePreferences": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/jobs.ts::runJobAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/journey-tasks.ts::submitTaskForm": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/listings-kernel.ts::createListingWithSellerContact": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/listings-kernel.ts::launchListingAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/listings-kernel.ts::updateListingStatus": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/listings-kernel.ts::verifyMlsSyndicationAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/negotiation-copilot.ts::negotiationCoPilot": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
+  },
+  "app/actions/notifications.ts::revokeWeekReviewAudioLinkAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/offers/present-to-seller.ts::presentOfferToSeller": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/offers/present-to-seller.ts::unpresentOfferFromSeller": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/onboarding/license.ts::submitLicenseDetails": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/onboarding/mentor-session.ts::respondToCoachingMomentAction": {
+   "status": "ADJUDICATED",
+   "evidence": "own-row: recordMomentFeedback refuses unless the moment belongs to the SESSION user (m.s.agentUserId !== input.userId) - lib/kernel/agent-coaching.ts:1067; tenant and user from requireCaller - app/actions/onboarding/mentor-session.ts:339; the learning_assignments write is the agent own enrolment"
+  },
+  "app/actions/onboarding/progress.ts::claimCertification": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/open-house-automation.ts::generatePerformanceInsights": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/open-house-automation.ts::generatePersonalizedInvite": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/open-house-automation.ts::optimizeOpenHouseTiming": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/open-house-automation.ts::predictAttendance": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/partner-orders.ts::createLenderApplication": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
+  },
+  "app/actions/partner-orders.ts::createTitleOrder": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
+  },
+  "app/actions/partner-orders.ts::updateLenderApplicationStatus": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
+  },
+  "app/actions/partner-orders.ts::updateTitleOrderStatus": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
+  },
+  "app/actions/photo-management.ts::analyzePhoto": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  },
+  "app/actions/photo-management.ts::batchEnhancePhotos": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  },
+  "app/actions/photo-management.ts::enhancePhoto": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  },
+  "app/actions/photo-management.ts::processVendorPhotos": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  },
+  "app/actions/portal-buyer-financial.ts::uploadBuyerFinancialFromPortalAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - money: BROKERAGE_FINANCE_ADMIN_USER_TYPES"
+  },
+  "app/actions/portal-invites.ts::createPortalInviteForContact": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/portal-stream.ts::dispositionPortalEventAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/privacy/privacy-notice.ts::acknowledgePrivacyNoticeAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - contact reach: assertAgentOwnsContact"
+  },
+  "app/actions/privacy/privacy-notice.ts::consentToPrivacyPurposeAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - contact reach: assertAgentOwnsContact"
+  },
+  "app/actions/privacy/privacy-notice.ts::recordPrivacyNoticeShownAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - contact reach: assertAgentOwnsContact"
+  },
+  "app/actions/privacy/privacy-notice.ts::revokePrivacyConsentAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - contact reach: assertAgentOwnsContact"
+  },
+  "app/actions/property-alerts/alert-actions.ts::buyerAdjustAlert": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/property-alerts/alert-actions.ts::deletePropertyAlert": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/property-alerts/alert-actions.ts::markResultViewed": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/property-alerts/alert-actions.ts::pausePropertyAlert": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/property-alerts/alert-actions.ts::resumePropertyAlert": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/property-alerts/alert-actions.ts::runAlertNow": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/property-alerts/alert-actions.ts::saveAlertResultForBuyer": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/property-alerts/alert-actions.ts::sendAlertResultNow": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/property-alerts/alert-actions.ts::updatePropertyAlert": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/public/tos-acceptance.ts::acceptCurrentTosAsCurrentUserAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/public/tos-acceptance.ts::recordTosAcceptanceAction": {
+   "status": "ADJUDICATED",
+   "evidence": "public pre-account sign-up door: no seat exists yet, so there is no seat to judge - capped by decidePublicDoor before any write, and the session is read ONLY to refuse a stranger accepting for an e-mail that already has an account (the session's own e-mail must equal it) - app/actions/public/tos-acceptance.ts:62"
+  },
+  "app/actions/push-subscriptions.ts::subscribePush": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/push-subscriptions.ts::unsubscribePush": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/referrals/agent-referral-actions.ts::createAgentReferralAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
+  },
+  "app/actions/seller-coaching.ts::dismissCoachingCard": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/seller-coaching.ts::getListingCoaching": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/seller-coaching.ts::refreshSellerCoaching": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/settings/business-registration.ts::saveBusinessRegistrationAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/smart-insights.ts::updateShowingFeedback": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/social-dm.ts::sendSocialDmReply": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  },
+  "app/actions/social-media-automation.ts::createListingPosts": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  },
+  "app/actions/social-publishing.ts::createSocialPost": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  },
+  "app/actions/social-publishing.ts::disconnectSocialAccount": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  },
+  "app/actions/social-publishing.ts::generateSocialContent": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  },
+  "app/actions/sponsor-conversion.ts::requestSponsorItemsReleaseAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/title/closing-appointment.ts::proposeClosingAppointment": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/tour-planner.ts::completeTour": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/tour-planner.ts::confirmTourStop": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/tour-planner.ts::createTourFromShowingRecommendation": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/tour-planner.ts::createTourPlan": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/tour-planner.ts::finalizeTour": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/tour-planner.ts::generateTourNarrative": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/tour-planner.ts::rateTourStop": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/tour-planner.ts::scheduleTourStops": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/tour-planner.ts::stampTourStopPresence": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/tour-planner.ts::updateTourStopOrder": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/actions/transaction-document-signatures.ts::resendDocumentForSignature": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/transaction-document-signatures.ts::sendDocumentForSignature": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/transaction-milestones.ts::sendAppraiserPacketAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/transactions.ts::withdrawCommissionTermChangeAction": {
+   "status": "ADJUDICATED",
+   "evidence": "own-row: update pinned to requested_by_user_id = session user and brokerage - lib/commission/commission-term-change.ts:741"
+  },
+  "app/actions/transactions/closing-cost-actual.ts::recordClosingCostActualAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/twin-studio.ts::withdrawMyTwinGrant": {
+   "status": "ADJUDICATED",
+   "evidence": "own-row: ownTwinForGrant - app/actions/twin-studio.ts:759 pins the twin to the SESSION agent and brokerage (.eq agent_id/brokerage_id :767), refuses a stand-in (actorUserId !== userId :764) and proves the voice is the session user own through ownVoiceForConsent :774; called :824 - a person withdrawing their own twin grant"
+  },
+  "app/actions/twin-studio.ts::withdrawMyVoiceConsent": {
+   "status": "ADJUDICATED",
+   "evidence": "own-row: ownVoiceForConsent - app/actions/twin-studio.ts:667, called :713; a person withdrawing their own voice consent"
+  },
+  "app/actions/vendor-billing.ts::createVendorSubscriptionCheckout": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - money: BROKERAGE_FINANCE_ADMIN_USER_TYPES"
+  },
+  "app/actions/vendor-document-corrections.ts::submitIssuerDocumentCorrectionAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
+  },
+  "app/actions/vendor-invite.ts::acceptVendorInviteAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
+  },
+  "app/actions/vendor-marketplace.ts::flagVendorReview": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
+  },
+  "app/actions/vendor-marketplace.ts::rateVendorBooking": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
+  },
+  "app/actions/vendor-marketplace.ts::respondToVendorReview": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
+  },
+  "app/actions/vendor-marketplace.ts::submitVendorReview": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
+  },
+  "app/actions/vendor-payments.ts::confirmVendorInvoiceCheckout": {
+   "status": "ADJUDICATED",
+   "evidence": "gated by a same-file helper the census cannot name: verifyContactCaller (own contact or staff, app/actions/vendor-payments.ts:1717, called :1850) plus the Stripe session verified paid for this invoice (:1874)"
+  },
+  "app/actions/vendor-respa.ts::acknowledgeVendorDisclosureAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
+  },
+  "app/actions/video.ts::generateVideoScriptAction": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  },
+  "app/actions/video/memory-video.ts::saveMemoryVideoDictationAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  },
+  "app/actions/voice-assistant.ts::processVoiceCommand": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  },
+  "app/actions/voice-assistant/draft-listing-from-voice.ts::voiceDraftListing": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  },
+  "app/actions/voice-assistant/draft-offer-from-voice.ts::voiceDraftOffer": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/actions/walkthrough-outcome.ts::setWalkthroughOutcomeAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/actions/workflow-monitoring.ts::retryWorkflowExecution": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
+  },
+  "app/actions/workflow-orchestrator.ts::triggerChainsForEvent": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
+  },
+  "app/api/agent-assistant/session/route.ts::PATCH": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/api/agentic-os/voice/route.ts::POST": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  },
+  "app/api/did/create-avatar/route.ts::POST": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  },
+  "app/api/internal/voice-tts/route.ts::POST": {
+   "status": "ADJUDICATED",
+   "evidence": "the service write sits in the SESSIONLESS Simli branch, bound to the live session row (app/api/internal/voice-tts/route.ts:81) and a counted claim of the sha256 of the reply simli-turn issued under that turn id (:90, 159F4 R2C-04); the session branch only resolves the caller's own voice (:134). The census joins the two branches into one export."
+  },
+  "app/api/listings/[listingId]/upload-document/route.ts::POST": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/api/offers/upload/route.ts::POST": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - deal desk: requireDealDesk"
+  },
+  "app/api/onboarding/brand/generate-sample/route.ts::POST": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
+  },
+  "app/api/onboarding/performance-report/route.ts::POST": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
+  },
+  "app/api/portal/escalate/route.ts::POST": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/api/videos/listing-voiceover/route.ts::POST": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  },
+  "app/api/voice/end-call/route.ts::POST": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  },
+  "app/api/voice/initiate-call/route.ts::POST": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  },
+  "app/api/workflow/intake/approve-packet/route.ts::POST": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
+  },
+  "app/api/workflow/listing-presentation/route.ts::POST": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/dashboard/listings/health/actions.ts::draftSellerActionEmail": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/dashboard/listings/health/actions.ts::resolveIntervention": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/dashboard/settings/offices/actions.ts::grantOfficeMembershipAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/dashboard/settings/offices/actions.ts::revokeOfficeMembershipAction": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/dashboard/settings/widget/actions.ts::saveWidgetSettings": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/dashboard/showings/prep/actions.ts::regenerateShowingBriefing": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
+  },
+  "app/dashboard/sphere/actions.ts::approveSphereTouch": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/dashboard/sphere/actions.ts::dismissSphereTouch": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/dashboard/sphere/actions.ts::updateSphereMessage": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/dashboard/stale/actions.ts::markContactTouched": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/dashboard/wealth/actions.ts::dismissWealthOpportunity": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/dashboard/wealth/actions.ts::markWealthActed": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "app/dashboard/wealth/actions.ts::pushWealthToPortal": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - seat triage"
+  },
+  "lib/ads/ad-creator.ts::generateAdCreative": {
+   "status": "OPEN",
+   "rank": "c",
+   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  },
+  "lib/ads/ad-monitor.ts::generateInsights": {
+   "status": "OPEN",
+   "rank": "e",
+   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
+  }
+ },
+ "f": {
+  "app/actions/auth/signup-brokerage.ts::signupBrokerageAction::f::lib/legal/subscription-agreement.ts:readLegalReceipts:platform_tos_acceptances": {
+   "status": "ADJUDICATED",
+   "evidence": "pre-account signup: reads only the signer's own receipts by the email being signed up; the map decides a re-prompt and is never returned - lib/legal/subscription-agreement.ts:769"
+  },
+  "app/actions/calculators.ts::calculateHomeValue::f::app/actions/home-value.ts:getAgentBySlug:agents": {
+   "status": "ADJUDICATED",
+   "evidence": "public agent-slug lookup (agent landing pages are public by design) - app/actions/home-value.ts:1745"
+  },
+  "app/actions/coordination.ts::endAgentSession::f::lib/intelligence/multi-agent-router.ts:endAgentSession:agent_state_machine": {
+   "status": "ADJUDICATED",
+   "evidence": "pre-verified: sessionBelongsToTenant(gate, sessionId) before the callee - app/actions/coordination.ts:117"
+  },
+  "app/actions/cron-kernel.ts::recordCronFailureAction::f::lib/kernel/cron-logging.ts:recordCronFailure:cron_execution_logs": {
+   "status": "ADJUDICATED",
+   "evidence": "soft check by design (cron bookkeeping; adjudicated in the sessionless census) - app/actions/cron-kernel.ts:106"
+  },
+  "app/actions/cron-kernel.ts::recordCronSuccessAction::f::lib/kernel/cron-logging.ts:recordCronSuccess:cron_execution_logs": {
+   "status": "ADJUDICATED",
+   "evidence": "soft check by design (cron bookkeeping; adjudicated in the sessionless census) - app/actions/cron-kernel.ts:106 (same pattern)"
+  },
+  "app/actions/lead-readiness/evaluate-readiness.ts::evaluateAndLogLeadReadiness::f::lib/lead-readiness/readiness-evaluator.ts:evaluateLeadReadiness:activities": {
+   "status": "ADJUDICATED",
+   "evidence": "pre-verified: leadReadinessDoor (resolveLeadVisibility + leadRowInScope) before any read - app/actions/lead-readiness/evaluate-readiness.ts:36"
+  },
+  "app/actions/lead-readiness/evaluate-readiness.ts::evaluateAndLogLeadReadiness::f::lib/lead-readiness/readiness-evaluator.ts:evaluateLeadReadiness:leads": {
+   "status": "ADJUDICATED",
+   "evidence": "pre-verified: leadReadinessDoor (resolveLeadVisibility + leadRowInScope) before any read - app/actions/lead-readiness/evaluate-readiness.ts:36"
+  },
+  "app/actions/marketing/tenant-screenshots.ts::setTenantScreenshotUsesAction::f::lib/assets/screenshot-capture.ts:setScreenshotUses:marketing_assets": {
+   "status": "ADJUDICATED",
+   "evidence": "callee pins the tenant conditionally (readQ.eq(\"brokerage_id\", scope.brokerageId)) - lib/assets/screenshot-capture.ts:1381; the census sees only the unconditional chain"
+  },
+  "app/actions/superadmin/platform-social.ts::disconnectPlatformSocialAction::f::lib/platform/platform-social.ts:disconnectPlatformChannel:platform_social_accounts": {
+   "status": "ADJUDICATED",
+   "evidence": "platform-staff gate with requireWrite; the \"id\" is an enum channel checked by isPlatformSocialChannel - app/actions/superadmin/platform-social.ts:125"
+  },
+  "app/actions/superadmin/platform-social.ts::verifyPlatformSocialAction::f::lib/platform/platform-social.ts:verifyPlatformChannel:platform_social_accounts": {
+   "status": "ADJUDICATED",
+   "evidence": "platform-staff gate, enum channel - app/actions/superadmin/platform-social.ts:141"
+  },
+  "app/actions/superadmin/screenshot-capture.ts::setScreenshotUsesAction::f::lib/assets/screenshot-capture.ts:setScreenshotUses:marketing_assets": {
+   "status": "ADJUDICATED",
+   "evidence": "platform library only: the unscoped call pins visibility_scope = platform - lib/assets/screenshot-capture.ts:1381; staff gate requireMarketing at app/actions/superadmin/screenshot-capture.ts:65"
+  },
+  "app/actions/support.ts::getBrokerageTicketThread::f::lib/support/support-thread.ts:loadTicketThread:support_ticket_messages": {
+   "status": "ADJUDICATED",
+   "evidence": "pre-verified: resolveAdminTicketScope(ticketId, \"read\") - app/actions/support.ts:623"
+  },
+  "app/actions/support.ts::getBrokerageTicketThread::f::lib/support/support-thread.ts:loadTicketThread:support_tickets": {
+   "status": "ADJUDICATED",
+   "evidence": "pre-verified: resolveAdminTicketScope(ticketId, \"read\") - app/actions/support.ts:623"
+  },
+  "app/actions/support.ts::getMyTicketThread::f::lib/support/support-thread.ts:loadTicketThread:support_ticket_messages": {
+   "status": "ADJUDICATED",
+   "evidence": "pre-verified: callerIsTicketSubmitter - app/actions/support.ts:335"
+  },
+  "app/actions/support.ts::getMyTicketThread::f::lib/support/support-thread.ts:loadTicketThread:support_tickets": {
+   "status": "ADJUDICATED",
+   "evidence": "pre-verified: callerIsTicketSubmitter - app/actions/support.ts:335"
+  },
+  "app/actions/workflow-monitoring.ts::retryWorkflowExecution::f::lib/workflow-orchestrator/engine.ts:advanceRun:workflow_runs": {
+   "status": "ADJUDICATED",
+   "evidence": "pre-read on the COOKIE client under the live policy workflow_runs_tenant_select (brokerage_id = current_user_brokerage_id()) - app/actions/workflow-monitoring.ts:130; seat breadth stays with the finding"
+  }
+ },
+ "sample": {
+  "seed": 1593,
+  "findings": {
+   "app/actions/video-generation.ts::saveVideoScript": "RIGHT: session read, identity/tenant check only (no role/reach decision) before a service write, send or spend",
+   "app/actions/tour-planner.ts::createTourPlan": "RIGHT: session read, identity/tenant check only (no role/reach decision) before a service write, send or spend",
+   "app/actions/notifications.ts::revokeWeekReviewAudioLinkAction": "RIGHT (own-row, adjudicable): id-only resolveWriteContext, write pinned to the session user",
+   "app/actions/privacy/privacy-notice.ts::consentToPrivacyPurposeAction": "RIGHT (own-row, adjudicable): the person records their own consent",
+   "app/actions/ai-direct-mail.ts::aiSelectTargetAudience": "RIGHT: session read, identity/tenant check only (no role/reach decision) before a service write, send or spend",
+   "app/actions/social-dm.ts::sendSocialDmReply": "RIGHT: session read, identity/tenant check only (no role/reach decision) before a service write, send or spend",
+   "lib/marketing/campaign-registry.ts::confirmAgentMarketingDelegation": "RIGHT (own-row, adjudicable): callee refuses unless the grant principal is the session user (lib/marketing/agent-delegated-work.ts:696)",
+   "app/actions/ai-document-intelligence.ts::aiClassifyDocument": "RIGHT: session read, identity/tenant check only (no role/reach decision) before a service write, send or spend",
+   "app/actions/walkthrough-outcome.ts::setWalkthroughOutcomeAction": "RIGHT: session read, identity/tenant check only (no role/reach decision) before a service write, send or spend",
+   "app/actions/ai-isa.ts::toggleCampaignStatus": "RIGHT: session read, identity/tenant check only (no role/reach decision) before a service write, send or spend",
+   "app/actions/open-house-automation.ts::generatePerformanceInsights": "RIGHT: session read, identity/tenant check only (no role/reach decision) before a service write, send or spend",
+   "app/actions/property-alerts/alert-actions.ts::markResultViewed": "RIGHT: session read, identity/tenant check only (no role/reach decision) before a service write, send or spend",
+   "app/actions/support.ts::replyToMyTicket": "RIGHT (own-row, adjudicable): callerIsTicketSubmitter",
+   "app/actions/ai-listing-packet.ts::aiPacketQualityCheck": "RIGHT: session read, identity/tenant check only (no role/reach decision) before a service write, send or spend",
+   "app/actions/social-publishing.ts::disconnectSocialAccount": "RIGHT (own-row, adjudicable): update pinned to user_id = session user",
+   "app/actions/academy-learning.ts::submitModuleQuiz": "RIGHT (own-row, adjudicable): moduleInLearnerScope, attempt recorded for the session user",
+   "app/actions/referrals/referral-appreciation.ts::recordReferralGiftSentAction": "RIGHT: session read, identity/tenant check only (no role/reach decision) before a service write, send or spend",
+   "app/actions/listings-kernel.ts::updateListingStatus": "RIGHT: session read, identity/tenant check only (no role/reach decision) before a service write, send or spend",
+   "app/actions/ai-cma.ts::updateCMAReport": "RIGHT: session read, identity/tenant check only (no role/reach decision) before a service write, send or spend",
+   "app/actions/buyer-offer/submit-for-signature.ts::submitForSignature": "WRONG (false positive): resolvePacketActor refuses contact/vendor/suspended seats via formLibrarySeatRefusal (lib/forms/tenant-form-packets.ts:224) - a seat decision in a lib/forms resolver the gate derivation does not scan",
+   "app/actions/generate-marketing-image.ts::generateMarketingImage": "RIGHT: session read, identity/tenant check only (no role/reach decision) before a service write, send or spend",
+   "app/actions/ai-listing-packet.ts::autoGeneratePacketOnLive": "RIGHT: session read, identity/tenant check only (no role/reach decision) before a service write, send or spend",
+   "app/actions/ai-identity.ts::generateIdentityPreview": "RIGHT: session read, identity/tenant check only (no role/reach decision) before a service write, send or spend",
+   "app/actions/lead-signal-ingest.ts::ingestOfferLostSignalAction": "RIGHT: session read, identity/tenant check only (no role/reach decision) before a service write, send or spend",
+   "app/actions/ai-cma.ts::getAIPriceAdjustmentRecommendation": "RIGHT: session read, identity/tenant check only (no role/reach decision) before a service write, send or spend",
+   "app/actions/ai-document-intelligence.ts::aiVerifySignatures": "RIGHT: session read, identity/tenant check only (no role/reach decision) before a service write, send or spend",
+   "app/actions/seller-showings.ts::showingTimeDecline": "RIGHT: session read, identity/tenant check only (no role/reach decision) before a service write, send or spend",
+   "app/actions/objection-training.ts::endPracticeSession": "RIGHT (own-row, adjudicable): session read pinned agent_user_id = session user",
+   "app/actions/marketing/lead-magnet-copy.ts::generateLeadMagnetCopyAction": "RIGHT: session read, identity/tenant check only (no role/reach decision) before a service write, send or spend",
+   "app/actions/listing-media.ts::runComplianceCheck": "RIGHT (conclusion right, sink misattributed): tenant-only requireCallerTenant; the real write is listing_media two hops away (lib/kernel/brand-compliance.ts:445); the blog/newsletter branches named are unreachable for contentType listing_media"
+  },
+  "nonFindings": {
+   "app/actions/fraud-network.ts::openFraudBulletin": "RIGHT: the gate read is a real role/reach decision before the sink, or there is no service write/send/spend (reads, cookie-client writes)",
+   "app/actions/ai-transaction-documents.ts::analyzeTransactionDocument": "RIGHT: the gate read is a real role/reach decision before the sink, or there is no service write/send/spend (reads, cookie-client writes)",
+   "app/api/admin/transaction-forms/route.ts::GET": "RIGHT: the gate read is a real role/reach decision before the sink, or there is no service write/send/spend (reads, cookie-client writes)",
+   "app/actions/embed-widgets.ts::getEmbedAnalytics": "RIGHT: the gate read is a real role/reach decision before the sink, or there is no service write/send/spend (reads, cookie-client writes)",
+   "app/actions/accounting-sync.ts::retrySyncError": "RIGHT: the gate read is a real role/reach decision before the sink, or there is no service write/send/spend (reads, cookie-client writes)",
+   "app/actions/onboarding/tech-stack.ts::getMaskedCredentials": "RIGHT: the gate read is a real role/reach decision before the sink, or there is no service write/send/spend (reads, cookie-client writes)",
+   "app/actions/ai-transaction-documents.ts::checkTransactionDisclosures": "RIGHT: the gate read is a real role/reach decision before the sink, or there is no service write/send/spend (reads, cookie-client writes)",
+   "app/actions/privacy/data-subject-requests.ts::fulfillDeleteRequestAction": "RIGHT: the gate read is a real role/reach decision before the sink, or there is no service write/send/spend (reads, cookie-client writes)",
+   "app/actions/buyer-search/conversational-search.ts::saveHomeFromLinkAction": "RIGHT: the gate read is a real role/reach decision before the sink, or there is no service write/send/spend (reads, cookie-client writes)",
+   "app/dashboard/marketing/content-intel/topic-actions.ts::publishCommunityVideoAction": "RIGHT: the gate read is a real role/reach decision before the sink, or there is no service write/send/spend (reads, cookie-client writes)",
+   "app/actions/ai-isa.ts::launchAIISACampaign": "RIGHT: the gate read is a real role/reach decision before the sink, or there is no service write/send/spend (reads, cookie-client writes)",
+   "app/actions/compliance-monitoring.ts::scanContentCompliance": "RIGHT: the gate read is a real role/reach decision before the sink, or there is no service write/send/spend (reads, cookie-client writes)",
+   "app/actions/admin/agent-profile.ts::updateAgentProfileAction": "RIGHT: the gate read is a real role/reach decision before the sink, or there is no service write/send/spend (reads, cookie-client writes)",
+   "app/actions/lead-magnets-actions.ts::advanceBookProjectAction": "WRONG (false negative): id-only getAgentContext, then advanceBookProject binds `deps.client ?? createServiceClient()` (lib/lead-magnets/book-creator.ts:630), writes the book and spends on the manuscript writers two hops away; mayUseAndAfford is a billing check, not a seat decision",
+   "app/actions/billing.ts::createBrokerageBillingPortalAction": "RIGHT: the gate read is a real role/reach decision before the sink, or there is no service write/send/spend (reads, cookie-client writes)",
+   "app/actions/superadmin/deal-room-demo.ts::getDealRoomDemoStatusAction": "RIGHT: the gate read is a real role/reach decision before the sink, or there is no service write/send/spend (reads, cookie-client writes)",
+   "app/actions/marketing-studio.ts::createCampaignTask": "RIGHT: the gate read is a real role/reach decision before the sink, or there is no service write/send/spend (reads, cookie-client writes)",
+   "app/actions/dotloop-integration.ts::getDotloopSigningStatus": "RIGHT: the gate read is a real role/reach decision before the sink, or there is no service write/send/spend (reads, cookie-client writes)",
+   "app/actions/superadmin/tenant-readiness.ts::repairTenantReadinessAction": "RIGHT: the gate read is a real role/reach decision before the sink, or there is no service write/send/spend (reads, cookie-client writes)",
+   "app/actions/phone-port-in.ts::getPortInStatusAction": "RIGHT: the gate read is a real role/reach decision before the sink, or there is no service write/send/spend (reads, cookie-client writes)",
+   "app/actions/marketing-studio.ts::readDesignAction": "RIGHT: the gate read is a real role/reach decision before the sink, or there is no service write/send/spend (reads, cookie-client writes)",
+   "app/actions/vendor-contact-access.ts::revokeVendorContactAccessAction": "RIGHT: the gate read is a real role/reach decision before the sink, or there is no service write/send/spend (reads, cookie-client writes)",
+   "app/actions/commission-policy/client-agreement-fees.ts::listClientAgreementFeesAction": "RIGHT: the gate read is a real role/reach decision before the sink, or there is no service write/send/spend (reads, cookie-client writes)",
+   "app/actions/portal-buyer-financial.ts::loadFinancialProfileFromPortalAction": "RIGHT: the gate read is a real role/reach decision before the sink, or there is no service write/send/spend (reads, cookie-client writes)",
+   "app/actions/vendor-portal.ts::declineVendorBookingAction": "RIGHT: the gate read is a real role/reach decision before the sink, or there is no service write/send/spend (reads, cookie-client writes)",
+   "app/actions/open-house.ts::aiGenerateEventInvitation": "RIGHT: the gate read is a real role/reach decision before the sink, or there is no service write/send/spend (reads, cookie-client writes)",
+   "app/api/dashboard/badge-counts/route.ts::GET": "RIGHT: the gate read is a real role/reach decision before the sink, or there is no service write/send/spend (reads, cookie-client writes)",
+   "app/actions/superadmin/subscription-contracts.ts::planPlatformContractDocumentUploadAction": "RIGHT: the gate read is a real role/reach decision before the sink, or there is no service write/send/spend (reads, cookie-client writes)",
+   "app/actions/smart-insights.ts::removeCommuteDestination": "WRONG (false negative): cookie session, no gate; refresh path spends on gatewayChatJSON (app/actions/smart-insights.ts:161 via generateCommuteInsights) for any propertyId even when RLS refused the contact update - gatewayChat* is not in the spend vocabulary",
+   "app/actions/campaign-bundle-dispatch.ts::sendCampaignBundleToContactAction": "WRONG (false negative): id-only resolveWriteContext + tenant contact read, then orchestrateBundleSend (mail/email/SMS/voicedrop) whose service client is bound as `opts.client ?? createServiceClient()` (lib/direct-mail/orchestrate-bundle-send.ts:450) - the binding detector misses `??`, and the send verb is not in the vocabulary"
+  }
+ }
+}

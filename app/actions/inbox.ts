@@ -27,7 +27,7 @@
  */
 
 import { createClient } from "@/lib/supabase/server"
-import { requireCaller } from "@/lib/auth/require-caller"
+import { requireCaller, requireStaffCaller } from "@/lib/auth/require-caller"
 import { isCrmContactStaff } from "@/lib/auth/crm-contact-staff"
 import { buildActorContext } from "@/lib/kernel/actor-context"
 import {
@@ -144,6 +144,23 @@ export async function sendInboxMessage(params: SendInboxMessageParams): Promise<
   error?: string
 }> {
   try {
+    // WAVE 159 (lane 159F3, R2B-03): REACH OVER THIS CONTACT before anything is sent. The send ran on the session client, and the
+    // contacts SELECT policies admit a coordinator and an office broker tenant-wide (and the compliance officer reads the tenant),
+    // so any of them could e-mail or text ANY contact of the brokerage from the inbox. The ONE contact rule decides
+    // (lib/auth/contact-access.ts assertCanActOnContact, write intent: the contact's agent, their team lead, their office's
+    // broker, the owner of record, an assigned coordinator; a read-only act-as grant refused). The compliance officer reviews
+    // conversations and never replies as the brokerage; non-acting platform staff do not either. The consent and suppression
+    // gates run after this, unchanged (lib/kernel/communications.ts sendInboxReply → evaluateOutboundEligibility, whose stage 1
+    // reads the suppression list BEFORE either e-mail lane — the agent's own mailbox included).
+    const { assertCanActOnContact } = await import("@/lib/auth/contact-access")
+    const access = await assertCanActOnContact(params.contactId, { intent: "write" })
+    if (!access.ok) {
+      return { success: false, error: `This message was not sent: ${access.error}. Only the contact's agent, their team lead or their broker can message this contact.` }
+    }
+    if (access.basis === "compliance_review" || access.basis === "platform_staff_read") {
+      return { success: false, error: "This message was not sent: a compliance officer reviews conversations — the contact's agent or their broker replies." }
+    }
+
     const actorContext = await resolveActorContext()
 
     const result = await sendInboxReply({
@@ -197,15 +214,30 @@ export async function forceComplianceOverrideAndSend(
 
   const supabase = await createClient()
 
-  const { data: contact } = await supabase
+  const { data: contact, error: contactErr } = await supabase
     .from("contacts")
     .select("id, first_name, last_name, email, phone, brokerage_id, agent_id, dnc_status, tcpa_consent")
     .eq("id", params.contactId)
     .eq("brokerage_id", overrideCtx.brokerageId)
     .maybeSingle()
 
+  if (contactErr) {
+    return { success: false, error: "The contact could not be read, so nothing was sent." }
+  }
   if (!contact) {
     return { success: false, error: "Contact not found in your brokerage" }
+  }
+
+  // WAVE 159 (lane 159A3, audit row lib/kernel/portal-auth.ts requireOverrideActor:474): the override gate names WHO may
+  // override (a seat list) and carries no record, so a broker scoped to one office forced a blocked message out to another
+  // office's client. The record is here: the overrider's REACH over the contact's agent is asked through the ONE rule
+  // (lib/auth/agent-work-oversight.ts assertOverseesAgentWork — the compliance officer is tenant-wide, as the override intends)
+  // before anything is evaluated or sent. A refused read refuses (fail closed).
+  {
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOverseesAgentWork(createServiceClient() as never, { userId: overrideCtx.userId, brokerageId: overrideCtx.brokerageId, userType: overrideCtx.userType }, { agentId: (contact as { agent_id?: string | null }).agent_id ?? null }, "contact")
+    if (!reach.ok) return { success: false, error: reach.error }
   }
 
   if (contact.dnc_status === true) {
@@ -214,7 +246,10 @@ export async function forceComplianceOverrideAndSend(
       error: "Cannot override DNC — contact has explicitly opted out. This is a legal boundary, not a compliance suggestion.",
     }
   }
-  if ((params.channel === "sms" || params.channel === "email") && contact.tcpa_consent !== true) {
+  // Wave 159 (159E1, G159-14 follow-up — addendum §J): a text also needs the evidence-backed answer the ONE TCPA gate enforces
+  // (service client, the contact's own tenant) — the flag alone authorizes nothing. Fails closed.
+  if (((params.channel === "sms" || params.channel === "email") && contact.tcpa_consent !== true)
+    || (params.channel === "sms" && !(await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenced((await import("@/lib/supabase/service")).createServiceClient() as any, { brokerageId: contact.brokerage_id, contactId: contact.id, channel: "sms", phone: contact.phone ?? null })))) {
     return {
       success: false,
       error: `Cannot override TCPA — contact has not consented to ${params.channel.toUpperCase()} contact.`,
@@ -418,6 +453,9 @@ export async function convertLeadFromInbox(params: { leadId: string }): Promise<
   error?: string
 }> {
   try {
+    // wave 159 (159F6 pass 2): the staff-seat floor — a client or vendor seat is refused before any read, write, send or spend
+    const seat = await requireStaffCaller()
+    if (!seat.ok) return { success: false, error: seat.error }
     const actorContext = await resolveActorContext()
     const supabase = await createClient()
 

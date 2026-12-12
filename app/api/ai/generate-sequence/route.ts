@@ -11,7 +11,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { createClient } from "@/lib/supabase/server"
 import { generateAIResponse } from "@/lib/ai"
-import { getAgentContext } from "@/lib/identity/get-agent-context"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 const SYSTEM_PROMPT = `You are a real estate ISA outreach expert. Generate a sequence of outreach steps as a JSON array.
 Each item must have exactly these fields:
@@ -41,13 +41,15 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Prompt is required" }, { status: 400 })
   }
   // WAVE 155 (lane 155R19): ONE receipt (session user, SESSION tenant) for the draft; the spend stays on the AI cost ledger. A non-2xx answer settles it failed.
-  const sessionCtx = await getAgentContext()
+  const sessionCtx = await getStaffAgentContext()
+  // wave 159 (159F6): a brokerage staff tool — a client or vendor seat is refused before the receipt and the model
+  if (!sessionCtx.isAuthenticated || !sessionCtx.brokerageId) return NextResponse.json({ error: "Sequence drafting is a brokerage staff tool. Your account is a client or vendor account." }, { status: 403 })
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const ledgered = await ledgerSessionAction({ brokerageId: sessionCtx.brokerageId ?? "", action: "sequence.steps.generate", actor: { type: "user", userId: user.id }, subject: { type: "user", id: user.id }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => { const res = await (async (): Promise<NextResponse> => {
 
   try {
     // Get actor context for governance
-    const agentCtx = await getAgentContext()
+    const agentCtx = await getStaffAgentContext()
     const actorContext = agentCtx
       ? { userId: agentCtx.userId, brokerageId: agentCtx.brokerageId }
       : undefined

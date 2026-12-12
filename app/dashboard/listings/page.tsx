@@ -124,20 +124,20 @@ export default async function ListingsPage() {
       <div className="flex flex-wrap items-center gap-2 px-4 sm:px-6 py-3 border-b border-border bg-muted/30">
         <ListingsNewButton brokerageId={brokerageId} agentUserId={user.id} teamId={teamId} />
         <Link href="/dashboard/listings/analytics">
-          <Button variant="outline" size="sm" className="gap-2 min-h-[44px] sm:min-h-0">
+          <Button variant="outline" size="sm" className="gap-2 min-h-touch sm:min-h-0">
             <BarChart3 className="h-4 w-4" />
             Analytics
           </Button>
         </Link>
         <Link href="/dashboard/listings/marketing">
-          <Button variant="outline" size="sm" className="gap-2 min-h-[44px] sm:min-h-0">
+          <Button variant="outline" size="sm" className="gap-2 min-h-touch sm:min-h-0">
             <Share2 className="h-4 w-4" />
             Marketing Hub
           </Button>
         </Link>
         <div className="flex-1 hidden sm:block" />
         <Link href="/dashboard/listings/ai-pricing">
-          <Button variant="ghost" size="sm" className="gap-2 text-primary min-h-[44px] sm:min-h-0">
+          <Button variant="ghost" size="sm" className="gap-2 text-primary min-h-touch sm:min-h-0">
             <Sparkles className="h-4 w-4" />
             AI Price Analysis
           </Button>

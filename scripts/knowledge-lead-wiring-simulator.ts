@@ -239,7 +239,9 @@ function leadLayer() {
   check("an unscored profile cannot turn a workload row into NaN",
     /if\s*\(t\s*===\s*"hot"\s*\|\|\s*t\s*===\s*"warm"\s*\|\|\s*t\s*===\s*"cold"\)/.test(workloadFn))
   check("every supabase read in the workload path destructures its error",
-    /const\s*\{\s*data,\s*error\s*\}\s*=\s*await supabase[\s\S]{0,300}?if\s*\(error\)/.test(workloadFn))
+    // WAVE 159 (lane 159F3): re-pointed from the spelling `await supabase…` to the RULE — the read's error is destructured and
+    // read. The workload read now awaits a reach-scoped query (leadIntelReach), not a bare `supabase.from(…)` chain.
+    /const\s*\{\s*data,\s*error\s*\}\s*=\s*await\s[\s\S]{0,300}?if\s*\(error\)/.test(workloadFn))
 }
 
 async function liveLayer() {

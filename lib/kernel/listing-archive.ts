@@ -103,7 +103,7 @@
 //     queries means without editing any of them — CLAUDE.md §6's defect exactly.
 //
 // `deleted_at` is also already this repository's ONE spelling of soft-delete
-// (§6). The survivor pattern is `archiveContactRecord` at lib/kernel/crm.ts:936:
+// (§6). The survivor pattern is `archiveContactRecord` at lib/kernel/crm.ts:1229:
 // `.update({ deleted_at: now, updated_at: now })`, guarded `.is("deleted_at",
 // null)` so a second archive is a no-op rather than a lie, and `.select()`ed so
 // a zero-row update cannot report success. Three further writers spell it the
@@ -236,7 +236,7 @@ export const LISTING_CHILD_RULES: readonly ChildRule[] = [
   { table: "social_posts", column: "listing_id", disposition: "block", why: "published content on a social account" },
   { table: "ai_message_drafts", column: "listing_id", disposition: "block", why: "belongs to a conversation / message thread" },
 
-  // ── detach (16): a hard delete kept the row and NULLED its pointer. ───────
+  // ── detach (17): a hard delete kept the row and NULLED its pointer. ───────
   // Archive keeps the row AND the pointer. This is the sharpest single argument
   // for archive over delete: `transactions.listing_id` is how a closed deal
   // finds the property it closed on, and a delete cleared it.
@@ -286,6 +286,9 @@ export const LISTING_CHILD_RULES: readonly ChildRule[] = [
   { table: "agent_assistant_sessions", column: "context_listing_id", disposition: "detach", why: "an optional CONTEXT pointer, named as one" },
   { table: "income_gap_recommended_actions", column: "listing_id", disposition: "detach", why: "owned by a gap analysis" },
   { table: "listing_landing_pages", column: "listing_id", disposition: "detach", why: "app/listing/[slug]/page.tsx renders the null case" },
+  // wave 158 (m1241, applied 2026-12-03): the seller's intake belongs to the seller's contact and the appointment. A prospect who
+  // booked before any listing exists has no listing row, so the pointer is optional and the live rule is ON DELETE SET NULL.
+  { table: "seller_intakes", column: "listing_id", disposition: "detach", why: "owned by the seller's contact and the appointment; the listing pointer is optional (a prospect has no listing yet)" },
   // TOMBSTONE — `{ table: "open_houses", column: "property_id" }` was the 16th
   // detach entry and is GONE. m542 dropped that column and its foreign key from
   // the live database (APPLIED 2026-08-23 hrvaqgvukzxfskkcrwbt): under the ruling
@@ -475,7 +478,7 @@ function describeArchiveFailure(out: ListingArchiveOutcome): string | null {
     case "not-found-or-already-archived":
       // Deliberately does not distinguish "does not exist" from "not yours" —
       // that difference is an id-enumeration oracle across tenants. Same reason
-      // as lib/kernel/crm.ts:977.
+      // as lib/kernel/crm.ts:1270.
       return "Listing not found, already archived, or not yours to archive."
     case "update-refused":
       return `This listing could not be archived (${out.updateError}).`
@@ -585,7 +588,7 @@ export async function archiveListing(
   // `.select()` because a zero-row UPDATE is NOT an error in PostgREST — it
   // resolves, empty, byte-identical to an update that worked (§3). That is the
   // trap that made archiveContactRecord write an audit trail for an archive that
-  // never happened; see lib/kernel/crm.ts:960.
+  // never happened; see lib/kernel/crm.ts:1253.
   //
   // `status` and `lifecycle_stage` are READ BACK, not written. The record keeps
   // saying what it really was, and the outcome carries the proof.

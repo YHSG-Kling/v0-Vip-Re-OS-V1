@@ -8,7 +8,7 @@ import { logUserActivity } from '@/app/actions/workflows'
 import { Sidebar } from './sidebar'
 import { Header } from './header'
 import { MobileBottomNav } from './mobile-bottom-nav'
-import { getNavigationForRole, resolvePrimaryRole } from '@/app/config/navigation-config'
+import { getNavigationForRole, resolvePrimaryRole, scopeNavigation, OFFICE_ACCESS_HREF, type NavScope } from '@/app/config/navigation-config'
 import { Loader2, X } from 'lucide-react'
 import { PageContextAssistant } from '@/app/components/shared/page-context-assistant'
 import { CommandPalette } from '@/app/components/command-palette'
@@ -60,7 +60,7 @@ export function AppShell({ children }: AppShellProps) {
 
   // Fetch live badge counts — only after auth resolves and user has a session.
   // Refreshes on each navigation (revalidateOnFocus) and every 60 seconds.
-  const { data: badgeCounts } = useSWR<Partial<BadgeCounts>>(
+  const { data: badgeCounts } = useSWR<Partial<BadgeCounts> & { nav_scope?: NavScope | null }>(
     user ? '/api/dashboard/badge-counts' : null,
     badgeFetcher,
     { refreshInterval: 60_000, revalidateOnFocus: true }
@@ -184,7 +184,13 @@ export function AppShell({ children }: AppShellProps) {
   // getNavigationForRole now merges them in a fixed precedence.
   const heldRoles: UserContext['roles'] =
     userContext?.roles?.length ? userContext.roles : (['agent'] as UserContext['roles'])
-  const navigation = getNavigationForRole(heldRoles)
+  // ONE navigation definition, narrowed to the RECORDED office scope (wave 158, lane 158K — owner: "owners should be tenant
+  // wide and brokers should be per location"). Until the server has answered, the all-office items stay hidden (fail
+  // closed); a narrowed roster admin reads WHY (scopeNotice) and where the tenant owner grants all-office access.
+  const { navigation, notice: scopeNotice } = scopeNavigation(
+    getNavigationForRole(heldRoles),
+    badgeCounts ? (badgeCounts.nav_scope ?? null) : { kind: 'unknown', narrowed: true, silent: true },
+  )
   // Where a surface genuinely needs ONE role name, it comes from the shared
   // precedence — never from heldRoles[0], which is unordered.
   const primaryRole = resolvePrimaryRole(heldRoles)
@@ -206,31 +212,48 @@ export function AppShell({ children }: AppShellProps) {
 
   return (
     <ShellProvider>
-      <div className="flex h-screen bg-white">
+      {/* WAVE 159 (lane 159K1): the shared shell in the owner's visual reference — navy journey rail, a header carrying the
+          breadcrumb, scope chip, search, help, decisions and one primary action, the page on the light canvas. A keyboard user
+          skips the rail with the first Tab. */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-xl focus:bg-card focus:px-4 focus:py-3 focus:text-sm focus:font-semibold focus:text-foreground focus:shadow-panel focus:outline-none focus:ring-2 focus:ring-ring"
+      >
+        Skip to main content
+      </a>
+      <div className="flex h-screen bg-canvas">
         {/* Desktop sidebar — hidden below lg breakpoint */}
-        <div className="hidden lg:flex w-64 border-r border-gray-200 bg-white">
+        <div className="hidden lg:flex w-64 border-r border-sidebar-border bg-sidebar">
           <Sidebar navigation={navigation} userContext={safeUserContext} badgeCounts={badgeCounts} />
         </div>
 
         <div className="flex-1 flex flex-col overflow-hidden">
-          <Header navigation={navigation} userContext={safeUserContext} />
+          <Header navigation={navigation} userContext={safeUserContext} badgeCounts={badgeCounts} scope={badgeCounts?.nav_scope ?? null} />
 
           {/* Staff "act as tenant" banner — visible only during an active impersonation. */}
           <ImpersonationBanner />
           {/* ToS re-acceptance gate — visible only when the signed-in user's
               acceptance is behind the current platform_settings.tos_version. */}
           <TosReacceptanceBanner />
+          {scopeNotice && (
+            <p role="status" data-testid="office-scope-notice" className="border-b border-border bg-muted px-4 py-2 text-sm text-foreground">
+              {scopeNotice}{' '}
+              <a href={OFFICE_ACCESS_HREF} className="inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-2">
+                Offices and access
+              </a>
+            </p>
+          )}
 
-          <main className="flex-1 overflow-auto pb-20 lg:pb-0 bg-white">
+          <main id="main-content" tabIndex={-1} className="flex-1 overflow-auto pb-20 lg:pb-0 bg-canvas focus:outline-none">
             <div className="h-full">{children}</div>
             {/* The platform's DISPLAYED rights notice (wave 144 — owner ruling 18; lane 144H Outside-lane 5). */}
-            <footer className="border-t border-gray-200 px-4 py-3 text-xs text-gray-500">
-              <a href="/legal" className="underline underline-offset-2 hover:text-gray-700">Copyright and licensing notice</a>
+            <footer className="border-t border-border px-4 py-3 text-xs text-muted-foreground">
+              <a href="/legal" className="underline underline-offset-2 hover:text-foreground">Copyright and licensing notice</a>
             </footer>
           </main>
 
           {!hideBottomNav && (
-            <div className="lg:hidden fixed bottom-0 left-0 right-0 border-t border-gray-200 bg-white">
+            <div className="lg:hidden fixed bottom-0 left-0 right-0 border-t border-border bg-card">
               <MobileBottomNav items={navigation.mobileBottomNav} />
             </div>
           )}
@@ -295,10 +318,21 @@ function MobileSidebarDrawer({ navigation, userContext, badgeCounts }: MobileSid
   const { mobileSidebarOpen, setMobileSidebarOpen } = useShell()
   const pathname = usePathname()
 
+  const closeRef = React.useRef<HTMLButtonElement>(null)
+
   // Close drawer on navigation
   useEffect(() => {
     setMobileSidebarOpen(false)
   }, [pathname, setMobileSidebarOpen])
+
+  // A modal menu: focus moves into it on open and Escape closes it (WCAG 2.1.2 / 2.4.3).
+  useEffect(() => {
+    if (!mobileSidebarOpen) return
+    closeRef.current?.focus()
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMobileSidebarOpen(false) }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [mobileSidebarOpen, setMobileSidebarOpen])
 
   if (!mobileSidebarOpen) return null
 
@@ -309,20 +343,25 @@ function MobileSidebarDrawer({ navigation, userContext, badgeCounts }: MobileSid
       onClick={() => setMobileSidebarOpen(false)}
     >
       {/* Dim overlay */}
-      <div className="absolute inset-0 bg-black/40" />
+      <div className="absolute inset-0 bg-foreground/40" aria-hidden="true" />
 
       {/* Drawer panel — stop click propagation so clicks inside don't close */}
       <div
-        className="absolute left-0 top-0 h-full w-72 bg-white shadow-xl flex flex-col"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Navigation"
+        className="absolute left-0 top-0 h-full w-72 max-w-[85vw] bg-sidebar shadow-xl flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-end p-3 border-b">
+        <div className="flex items-center justify-end p-2 border-b border-sidebar-border">
           <button
+            ref={closeRef}
+            type="button"
             onClick={() => setMobileSidebarOpen(false)}
-            className="p-1.5 rounded hover:bg-gray-100 transition-colors"
+            className="grid min-h-touch min-w-touch place-items-center rounded-xl text-sidebar-foreground hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring transition-colors"
             aria-label="Close navigation"
           >
-            <X className="w-5 h-5 text-gray-600" />
+            <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
         <div className="flex-1 overflow-y-auto">

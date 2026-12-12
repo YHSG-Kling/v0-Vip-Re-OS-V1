@@ -236,6 +236,8 @@ const BOUNDARIES: readonly { file: string; bucket: string }[] = [
   { file: "app/api/storage/upload-temp/route.ts", bucket: "video-assets" },
   { file: "app/api/offers/upload/route.ts", bucket: "offer-documents" },
   { file: "app/api/offers/[offerId]/upload-document/route.ts", bucket: "documents" },
+  // wave 157 (157O.1 round 2): the deal page's addendum upload — same bucket, same writer (lib/documents/deal-document-store.ts).
+  { file: "app/api/transactions/[transactionId]/upload-document/route.ts", bucket: "documents" },
   { file: "app/api/listings/[listingId]/upload-document/route.ts", bucket: "documents" },
   { file: "app/api/workflow/buyer-intake/upload/route.ts", bucket: "client-documents" },
   { file: "app/api/admin/transaction-forms/route.ts", bucket: "brokerage-forms" },

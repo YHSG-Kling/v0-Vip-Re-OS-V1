@@ -1,5 +1,6 @@
 "use server"
 
+import { handleError } from "@/lib/errors"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
@@ -14,6 +15,7 @@ import {
 } from "@/lib/providers/esign"
 import { syncDotloopLoopDocuments } from "@/lib/transactions/dotloop-document-sync"
 import { recordDocumentAccess } from "@/lib/documents/document-access-log"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 interface DotloopSyncData {
   loopId: string
@@ -25,7 +27,7 @@ export async function syncDotloopDocuments(data: DotloopSyncData) {
   try {
     // AUTH GATE — was pulling signed documents from any Dotloop loop and
     // writing them into any caller-supplied contact/transaction row.
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.isAuthenticated || !ctx.brokerageId) {
       return { success: false, error: "Unauthorized" }
     }
@@ -42,7 +44,7 @@ export async function syncDotloopDocuments(data: DotloopSyncData) {
       contactId: data.contactId,
       transactionId: data.transactionId ?? null,
     })
-    if (!r.success) return { success: false, error: r.error }
+    if (!r.success) return { success: false, error: handleError(r.error ?? "Dotloop did not accept the request", "dotloop-integration").error }
 
     revalidatePath(`/transactions/${data.transactionId}`)
 
@@ -118,7 +120,7 @@ export async function sendForDotloopSignature(data: {
   try {
     // AUTH GATE — was initiating esign workflows on any caller-supplied
     // document with no auth, and writing audit entries under a spoofed user.
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.isAuthenticated || !ctx.brokerageId) {
       return { success: false, error: "Unauthorized" }
     }
@@ -179,7 +181,7 @@ export async function sendForDotloopSignature(data: {
         name: signer.name,
         role: signer.role,
       })
-      if (!r.success) return { success: false, error: r.error ?? "addParticipant failed" }
+      if (!r.success) return { success: false, error: handleError(r.error ?? "Dotloop did not add the participant", "dotloop-integration.add-participant").error }
     }
 
     // Upload document to Dotloop if not already there
@@ -433,7 +435,7 @@ export async function getDotloopDocumentStatus(loopId: string, documentId?: stri
     }
 
     const activityRes = await getLoopActivity(ctx.brokerageId, loopId)
-    if (!activityRes.success) return { success: false, error: activityRes.error ?? "getLoopActivity failed" }
+    if (!activityRes.success) return { success: false, error: handleError(activityRes.error ?? "Dotloop did not return the loop activity", "dotloop-integration.activity").error }
     const allActivities = activityRes.activities
 
     let signatureActivities = allActivities.filter(
@@ -1141,6 +1143,8 @@ export async function logDocumentAccess(data: {
   ipAddress?: string
   userAgent?: string
 }): Promise<{ success: boolean; error?: string }> {
+  // wave 159 (159F6): NOT on the staff-seat floor — accessSharedDocument (reached from /documents/shared/[token]) calls
+  // this in-file, so the reverse-import closure cannot clear it; flooring it would drop that page's access log.
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { success: false, error: "Unauthorized" }

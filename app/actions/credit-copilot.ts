@@ -1,5 +1,6 @@
 "use server"
 
+import { requireStaffCaller } from "@/lib/auth/require-caller"
 import { createServerClient } from "@/lib/supabase/server"
 import { bestEffort } from "@/lib/db/best-effort"
 import { getAgentContext } from "@/lib/identity"
@@ -350,6 +351,9 @@ export async function getCreditPipelineStats() {
 }
 
 export async function advanceCreditFlow(accountId: string, toStage: string, notes?: string) {
+  // wave 159 (159F6): the staff-seat floor — a client or vendor seat is refused before any read, write or send
+  const seat = await requireStaffCaller()
+  if (!seat.ok) throw new Error(seat.reason === "unauthenticated" ? "Not authenticated" : seat.error)
   const supabase = await createServerClient()
 
   const {
@@ -448,6 +452,7 @@ async function triggerCreditFlowActions(accountId: string, stage: string, accoun
           to: account.contact.phone,
           contactId: account.contact_id,
           systemSource: "credit_copilot",
+          channelPurpose: "update", // D11 (157R.1): about the person's own credit application (PENDING COUNSEL)
           message: `Hi ${account.contact.first_name}! Just checking in on your credit application. Let me know if you need any help completing it. I'm here to support you!`,
         })
       }
@@ -490,6 +495,7 @@ async function triggerCreditFlowActions(accountId: string, stage: string, accoun
           to: account.contact.phone,
           contactId: account.contact_id,
           systemSource: "credit_copilot",
+          channelPurpose: "update", // D11 (157R.1): about the person's own credit application
           message: `🎉 Great news ${account.contact.first_name}! Your credit application has been approved. Next steps coming soon!`,
         })
       }

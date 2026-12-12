@@ -84,13 +84,15 @@ const OVERRIDE: Record<string, string> = {
   // The host is bucket-aware here: a private (personal-videos) object comes back as a stored reference, a public one as a
   // public URL — exactly the two shapes issueBucketObjectUrl returns. Every hosting is recorded with its bucket.
   "lib/remotion/media-host.ts": "export async function hostRenderedMedia(_svc, path, bytes, _ct, bucket = 'video-assets'){ globalThis.__S.hosted.push({ bucket, path }); globalThis.__S.blobs[bucket + '/' + path] = Buffer.from(bytes); return bucket === 'documents' ? 'docref://documents/' + path : bucket === 'personal-videos' ? 'docref://personal-videos/' + path : 'https://public.example.test/' + bucket + '/' + path }",
-  "lib/supabase/server.ts": "export async function createClient(){ return globalThis.__S.mem }; export async function createServerClient(){ return globalThis.__S.mem }",
+  "lib/supabase/server.ts": "export async function createClient(){ const m = globalThis.__S.mem; return new Proxy(m, { get(t, p) { if (p === 'auth' && !t.auth) return { getUser: async () => ({ data: { user: globalThis.__S.auth ? { id: globalThis.__S.auth.userId } : null }, error: null }) }; return t[p] } }) }; export async function createServerClient(){ return globalThis.__S.mem }",
   "lib/did/consent.ts": "export async function resolveConsentIdForAvatar(){ return 'consent-fixture' }; export async function findVerifiedConsent(){ return { id: 'consent-fixture' } }",
   "lib/kernel/providers.ts": "export async function resolveProvider(){ return { providerKey: 'did' } }",
   // generateStandupAudio's non-paid collaborators (the session's write context, the standup lines, the broker's voice).
-  "lib/platform/acting-context.ts": "export async function resolveWriteContextForTenant(){ const a = globalThis.__S.auth; return a ? { ok: true, userId: a.userId, actorUserId: a.userId, brokerageId: a.brokerageId } : { ok: false } }",
+  "lib/platform/acting-context.ts": "export async function resolveWriteContextForTenant(){ const a = globalThis.__S.auth; return a ? { ok: true, userId: a.userId, actorUserId: a.userId, brokerageId: a.brokerageId, userType: a.userType, isImpersonating: false } : { ok: false } }",
   "lib/intelligence/manager-standup.ts": "export async function generateManagerStandup(){ return [{ managerKey: 'asset_manager', label: 'Asset Manager', did: ['rendered two reels'], needs: [], touches: { count: 2 } }] }",
-  "lib/voice/voice-resolver.ts": "export async function resolveSelfVoice(){ return { voiceId: 'v-broker', source: 'agent_clone' } }",
+  // Wave 158 (158G): a STANDARD (premade) voice — the paid voice door now refuses an id recorded nowhere (it could be any
+  // tenant's clone in the platform account); these scenarios prove metering, and a premade voice passes the gate as nobody's.
+  "lib/voice/voice-resolver.ts": "export async function resolveSelfVoice(){ return { voiceId: 'EXAVITQu4vr4xnSDxMaL', source: 'generic' } }",
 }
 const REPLACE: Record<string, string> = {
   "lib/providers/elevenlabs/client.ts": `const n = () => { const S = globalThis.__S; S.calls.elevenlabs++; return (S.fail === true || S.fail === 'elevenlabs') ? { ok: false, status: 500, data: null, error: 'fixture: provider down' } : null }
@@ -335,7 +337,21 @@ async function main() {
     [/convai\/agents\/create|convai\/conversation\/get_signed_url/, "an ElevenLabs agent definition / session URL — billed per conversation minute on the session, not per call"],
     [/^"?\/agents|`\/agents\//, "a D-ID agent definition / client key — billed per streamed minute on the session, not per call"],
   ]
+  // Wave 159 (159V, closing 159M's own regression): REMOVING a provider resource is not a per-call render either. Scoped to the
+  // METHOD and the PATH together — the same path's POST (face creation) stays billable, and a DELETE of any other path stays
+  // billable until it is named here with its reason (control below). A deletion must also never sit behind a spend ceiling:
+  // a departed agent's face is removed whatever the budget says.
+  const NOT_BILLED_DELETE: Array<[RegExp, string]> = [
+    [/^`\/faces\/trinity\/\$\{/, "a Simli face DELETION (docs.simli.com delete-a-face, 204) — lib/providers/simli/faces.ts deleteSimliFace removes a departed agent's face (lib/did/voice-consent.ts revokeAgentLikenessEverywhere); no price is published for a removal, and the booked Simli units are face creation and the session token (driven below)"],
+  ]
   const billable = (x: Site) => x.method !== "GET" && !NOT_BILLED.some(([re]) => re.test(x.path))
+    && !(x.method === "DELETE" && NOT_BILLED_DELETE.some(([re]) => re.test(x.path)))
+  {
+    const site = (method: string, path: string): Site => ({ file: "x.ts", fn: "f", vendor: "simli", family: "video", method, path, line: 1, kind: "gateway" })
+    check("CONTROL: the deletion exemption is a DELETE of a face id only — the face creation POST and a DELETE of any other path stay billable",
+      billable(site("POST", `"/faces/trinity"`)) && !billable(site("DELETE", "`/faces/trinity/${encodeURIComponent(faceId.trim()")) && billable(site("DELETE", `"/videos/abc"`))
+      && sites.some((y) => y.file === "lib/providers/simli/faces.ts" && y.method === "DELETE" && !billable(y)))
+  }
   // A transport's method is its caller's (didRequest takes `init.method ?? "GET"`), so its site is expanded regardless.
   const TRANSPORT_FNS = new Set(["didPost", "didRequest", "transcribeWithScribe", "transcribeWithGatewayWhisper"])
   // A transport (a private wrapper every caller goes through) is attributed to its CALLERS, one hop, by name.
@@ -576,7 +592,16 @@ async function main() {
   const cloneRoute = await load("app/api/elevenlabs/voice-clone/route.ts")
   await proveDoor({
     name: "ElevenLabs voice-clone route", count: () => G.__S.calls.elevenlabs, books: "unknown_unit", same: (a, b) => !!a?.elevenlabs_voice_id && a.elevenlabs_voice_id === b?.elevenlabs_voice_id,
-    call: async () => cloneRoute.POST(post({ name: "Ada", sample_audio_urls: ["https://bucket.example.test/s.mp3"], isa_default: true, profile_id: "p-1", training_id: "train-1" })),
+    // Re-pointed by lane 159F4 (R3-02, wave 159): the route now refuses — before any spend — a profile that is not the caller's own
+    // and a sample outside the tenant's own voice-sample storage. The fixture had neither (no p-1 row; an arbitrary bucket URL), so
+    // it seeds the caller's own profile and an own-storage sample; the paid-door rule asserted here is unchanged.
+    call: async (b, db) => {
+      db.tables.agent_voice_profiles = [{ id: "p-1", agent_id: AGENT, brokerage_id: b, elevenlabs_voice_id: null, training_status: "training" }]
+      const prevDb = process.env.NEXT_PUBLIC_SUPABASE_URL
+      process.env.NEXT_PUBLIC_SUPABASE_URL = "https://bucket.example.test"
+      try { return await cloneRoute.POST(post({ name: "Ada", sample_audio_urls: [`https://bucket.example.test/storage/v1/object/public/twin-voice-samples/${b}/isa/s.mp3`], isa_default: true, profile_id: "p-1", training_id: "train-1" })) }
+      finally { if (prevDb === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL; else process.env.NEXT_PUBLIC_SUPABASE_URL = prevDb }
+    },
     replay: () => {},
   })
   const stt = await load("lib/repurpose/transcribe-core.ts")
@@ -632,7 +657,8 @@ async function main() {
     // its narration leg is the paid voice door (synthesizeSpeech), its D-ID submit runPaidEgress under the send's key.
     const dispatch = await load("lib/providers/dispatch.ts")
     const seedVoice = (db: MemClient) => {
-      db.tables.agent_voice_profiles = [{ agent_id: AGENT, elevenlabs_voice_id: "v-1", did_photo_url: "https://bucket.example.test/agent.jpg", did_video_url: null, did_avatar_id: null, default_expression: "happy", expression_intensity: 0.7 }]
+      // Wave 158 (158G): a premade voice — see the resolveSelfVoice override's note (metering, not voice identity, is proven here).
+      db.tables.agent_voice_profiles = [{ agent_id: AGENT, elevenlabs_voice_id: "EXAVITQu4vr4xnSDxMaL", did_photo_url: "https://bucket.example.test/agent.jpg", did_video_url: null, did_avatar_id: null, default_expression: "happy", expression_intensity: 0.7 }]
       const prev = (db as any).storage
       ;(db as any).storage = { from: (bucket: string) => ({ ...(prev?.from?.(bucket) ?? {}), upload: async () => ({ error: null }), getPublicUrl: (p: string) => ({ data: { publicUrl: `https://public.example.test/media/${p}` } }) }) }
     }

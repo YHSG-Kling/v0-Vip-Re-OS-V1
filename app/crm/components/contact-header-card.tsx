@@ -16,7 +16,7 @@
  * consistent regardless of which surface the agent uses.
  */
 
-import { useState, useTransition } from "react"
+import { useCallback, useEffect, useState, useTransition } from "react"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -32,16 +32,16 @@ import {
 import {
   Phone, Mail, MessageSquare, MessageCircle, Globe, MapPin, AlertTriangle,
   ChevronDown, MoreHorizontal, Share2, FileText, Loader2, ChevronUp, X,
-  UserCog, GitMerge, Moon, Sun,
+  UserCog, GitMerge, Moon, Sun, ShieldCheck, RefreshCw,
 } from "lucide-react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { logActivity } from "@/app/actions/activities"
-import { setContactDormancy, updateContact } from "@/app/actions/contacts"
+import { getContactEditAccess, setContactDormancy, updateContact } from "@/app/actions/contacts"
 import type { ContactStatus } from "@/lib/contact-promotion/qualification"
 import { personaLabel } from "@/constants/crm-standards"
 import { AIPilotControl } from "@/app/crm/components/ai-pilot-control"
-import { ReassignContactDialog } from "@/app/crm/components/reassign-contact-dialog"
+import { ReassignContactDialog, ContactHelpersDialog } from "@/app/crm/components/reassign-contact-dialog"
 import { MergeContactsDialog } from "@/app/crm/components/merge-contacts-dialog"
 import { cn } from "@/lib/utils"
 import type { AIPilotLevel } from "@/app/actions/contact-intelligence"
@@ -54,6 +54,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 // re-exported by lib/video/multilingual-reel.ts) — imported from the PURE module because this
 // is a "use client" file and multilingual-reel.ts reaches server-only code via dynamic imports.
 import { LANGUAGE_OPTIONS, DEFAULT_LANGUAGE } from "@/lib/video/language-vocabulary"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
 
 interface ContactBasic {
   id: string
@@ -127,7 +131,23 @@ export function ContactHeaderCard({
   // Reassign + Merge/Dedupe affordances (dialogs enforce their own server-side
   // gates: reassign is principal/manager-only; merge is owner-or-manager).
   const [reassignOpen, setReassignOpen] = useState(false)
+  // The contact's coordinator / ISA (wave 159 OC-5) — beside the agent assignment; the door gates itself (the contact's agent or
+  // a broker in reach), app/actions/contact-reassignment.ts contactHelperAssignmentAction.
+  const [helpersOpen, setHelpersOpen] = useState(false)
   const [mergeOpen, setMergeOpen] = useState(false)
+
+  // WAVE 159 (lane 159A0): WHICH edit control this seat gets is the SERVER's answer (app/actions/contacts.ts getContactEditAccess —
+  // the same reach and field rules the writes use). Until it answers no edit control shows (fail closed), and a seat that cannot
+  // edit a field never sees its control (no inert control). A compliance officer gets "Correct record" — never the plain edit.
+  const [editAccess, setEditAccess] = useState<EditAccess | null>(null)
+  const [correctOpen, setCorrectOpen] = useState(false)
+  const loadEditAccess = useCallback(async () => {
+    try { setEditAccess(await getContactEditAccess(contact.id)) }
+    catch { setEditAccess({ success: false, error: "The edit controls could not be checked." }) }
+  }, [contact.id])
+  useEffect(() => { void loadEditAccess() }, [loadEditAccess, contact.status, contact.preferred_language])
+  const editFields: readonly string[] = editAccess?.success && editAccess.mode === "edit" ? editAccess.fields : []
+  const correction = editAccess?.success && editAccess.mode === "correct" ? editAccess : null
 
   const initials = [contact.first_name?.[0], contact.last_name?.[0]]
     .filter(Boolean).join("").toUpperCase() || "?"
@@ -350,9 +370,18 @@ export function ContactHeaderCard({
                 </DropdownMenuItem>
               )}
               <DropdownMenuSeparator />
+              {/* A compliance officer's ONE write on this record: a correction with a written reason and the version they read. */}
+              {correction && (
+                <DropdownMenuItem onClick={() => setCorrectOpen(true)} className="gap-2 text-xs">
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  Correct record
+                </DropdownMenuItem>
+              )}
               {/* Dormancy toggle — the dedicated 'inactive' setter (see
                   handleDormancyToggle). Distinct from Archive: a dormant
-                  contact stays on working lists; only automation stops. */}
+                  contact stays on working lists; only automation stops.
+                  Shown only to a seat that may set this contact's status. */}
+              {editFields.includes("status") && (
               <DropdownMenuItem onClick={handleDormancyToggle} disabled={dormancyPending} className="gap-2 text-xs">
                 {dormancyPending ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -363,9 +392,14 @@ export function ContactHeaderCard({
                 )}
                 {isDormant ? "Reactivate contact" : "Mark dormant"}
               </DropdownMenuItem>
+              )}
               <DropdownMenuItem onClick={() => setReassignOpen(true)} className="gap-2 text-xs">
                 <UserCog className="h-3.5 w-3.5" />
                 Reassign to another agent
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setHelpersOpen(true)} className="gap-2 text-xs">
+                <UserCog className="h-3.5 w-3.5" />
+                Coordinator and ISA
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => setMergeOpen(true)} className="gap-2 text-xs">
                 <GitMerge className="h-3.5 w-3.5" />
@@ -387,6 +421,13 @@ export function ContactHeaderCard({
             currentAgentId={contact.agent_id ?? null}
             onReassigned={() => router.refresh()}
           />
+          <ContactHelpersDialog
+            open={helpersOpen}
+            onOpenChange={setHelpersOpen}
+            contactId={contact.id}
+            contactName={fullName}
+            onChanged={() => router.refresh()}
+          />
           <MergeContactsDialog
             open={mergeOpen}
             onOpenChange={setMergeOpen}
@@ -394,6 +435,17 @@ export function ContactHeaderCard({
             contactName={fullName}
             agentId={agentId}
           />
+          {correction && (
+            <ComplianceCorrectionDialog
+              open={correctOpen}
+              onOpenChange={setCorrectOpen}
+              contactId={contact.id}
+              contactName={fullName}
+              access={correction}
+              onReload={async () => { await loadEditAccess(); router.refresh() }}
+              onSaved={() => { void loadEditAccess(); onStatusChanged?.(); router.refresh() }}
+            />
+          )}
 
           <button
             type="button"
@@ -420,6 +472,8 @@ export function ContactHeaderCard({
                 <X className="h-3 w-3" />
               </button>
             </div>
+            {/* Shown only to a seat that may set the language through the ordinary edit (a compliance officer corrects it through Correct record). */}
+            {editFields.includes("preferred_language") && (
             <div className="flex items-center justify-between gap-2 pb-1">
               <span className="text-xs text-muted-foreground">Preferred language</span>
               <Select
@@ -437,6 +491,7 @@ export function ContactHeaderCard({
                 </SelectContent>
               </Select>
             </div>
+            )}
             <div className="grid grid-cols-2 gap-2">
               <ChannelToggle
                 label="Email"
@@ -482,6 +537,156 @@ export function ContactHeaderCard({
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+type EditAccess = Awaited<ReturnType<typeof getContactEditAccess>>
+type CorrectAccess = Extract<EditAccess, { mode: "correct" }>
+
+/** The correction's fields in words (the server's list decides WHICH show; this only names them). */
+const CORRECTION_FIELD_LABELS: Record<string, string> = {
+  first_name: "First name", last_name: "Last name", preferred_name: "Preferred name",
+  legal_first_name: "Legal first name", legal_middle_name: "Legal middle name", legal_last_name: "Legal last name",
+  email: "E-mail", phone: "Phone", phone_secondary: "Second phone",
+  mailing_address: "Mailing address", mailing_city: "City", mailing_state: "State", mailing_zip: "ZIP code",
+  preferred_language: "Preferred language",
+}
+const fieldLabel = (f: string) => CORRECTION_FIELD_LABELS[f] ?? "Another field"
+const languageName = (code: string | null | undefined) => LANGUAGE_OPTIONS.find((o) => o.code === code)?.name ?? (code || "—")
+
+/**
+ * WAVE 159 (lane 159A0, owner OC-4 "compliance needs to also have write capabilities to fix"): the compliance officer's CORRECTION.
+ * It asks for the reason in the officer's own words (required), carries the record version it read (the server compares-and-sets
+ * on it — a record saved since is refused, and this says "This record changed — reload"), sends ONLY the fields that changed, and
+ * shows the receipt the record's audit trail keeps: who, why, what changed, which rule permitted it under which grant.
+ */
+function ComplianceCorrectionDialog({ open, onOpenChange, contactId, contactName, access, onReload, onSaved }: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  contactId: string
+  contactName: string
+  access: CorrectAccess
+  onReload: () => Promise<void>
+  onSaved: () => void
+}) {
+  const [draft, setDraft] = useState<Record<string, string>>({})
+  const [reason, setReason] = useState("")
+  const [pending, setPending] = useState(false)
+  const [stale, setStale] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [receipt, setReceipt] = useState<null | { policy: string; grant: string; reason: string; changes: Array<{ label: string; from: string; to: string }> }>(null)
+  const current = (f: string) => access.values[f] ?? ""
+  // A fresh open (or a reload that brought a newer version) starts from the record as it is now; the typed reason is kept on a reload.
+  useEffect(() => {
+    if (!open) return
+    setDraft(Object.fromEntries(access.fields.map((f) => [f, access.values[f] ?? ""])))
+    setStale(false); setError(null)
+  }, [open, access.version, access.fields, access.values])
+  useEffect(() => { if (open) { setReason(""); setReceipt(null) } }, [open])
+
+  const changed = access.fields.filter((f) => (draft[f] ?? "").trim() !== current(f).trim())
+  const canSave = reason.trim().length > 0 && changed.length > 0 && !pending && !stale
+  const shown = (f: string, v: string) => (f === "preferred_language" ? languageName(v) : v.trim() || "(blank)")
+
+  async function save() {
+    if (!canSave) return
+    setPending(true); setError(null)
+    try {
+      // Only what changed; a cleared field is sent as empty (null). The SERVER judges every key against the act's list.
+      const updates = Object.fromEntries(changed.map((f) => [f, (draft[f] ?? "").trim() || null])) as unknown as Parameters<typeof updateContact>[1]
+      const res = await updateContact(contactId, updates, { expectedVersion: access.version, reason: reason.trim() })
+      if (!res.success) {
+        // The server compared the version this screen read: a record saved since is refused, never overwritten.
+        if (/changed since you opened it/i.test(String(res.error ?? ""))) setStale(true)
+        else setError(res.error ?? "The correction was not saved.")
+        return
+      }
+      const r = (res as { receipt?: { policy?: string; grant?: string } }).receipt
+      setReceipt({
+        policy: r?.policy ?? "Compliance correction of a contact record", grant: r?.grant ?? "", reason: reason.trim(),
+        changes: changed.map((f) => ({ label: fieldLabel(f), from: shown(f, current(f)), to: shown(f, draft[f] ?? "") })),
+      })
+      onSaved()
+    } finally {
+      setPending(false)
+    }
+  }
+
+  const savedAt = (() => { const d = new Date(access.version); return Number.isNaN(d.getTime()) ? null : d.toLocaleString() })()
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl" data-testid="compliance-correction-dialog">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-indigo-600" />Correct {contactName}&apos;s record</DialogTitle>
+          <DialogDescription>
+            A compliance correction. Your reason and what you change are kept on this contact&apos;s audit trail.
+            {savedAt && !receipt ? ` You are correcting the record as it was saved on ${savedAt}.` : ""}
+          </DialogDescription>
+        </DialogHeader>
+
+        {receipt ? (
+          <div className="space-y-3 text-sm" data-testid="compliance-correction-receipt">
+            <p className="flex items-center gap-2 font-medium text-emerald-700"><ShieldCheck className="h-4 w-4" />Correction saved</p>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
+              <dt className="text-muted-foreground">Who</dt><dd>You, as this brokerage&apos;s compliance officer</dd>
+              <dt className="text-muted-foreground">Why</dt><dd>&ldquo;{receipt.reason}&rdquo;</dd>
+              <dt className="text-muted-foreground">Changed</dt>
+              <dd><ul className="space-y-0.5">{receipt.changes.map((c) => <li key={c.label}><span className="font-medium">{c.label}</span>: {c.from} → {c.to}</li>)}</ul></dd>
+              <dt className="text-muted-foreground">Permitted by</dt><dd>{receipt.policy}{receipt.grant ? ` — your grant: ${receipt.grant}` : ""}</dd>
+            </dl>
+            <Link href={`/dashboard/admin/ai-audit?entityType=contact&entityId=${contactId}`} className="inline-flex min-h-[24px] items-center text-indigo-700 underline underline-offset-2">
+              See it on this contact&apos;s audit trail
+            </Link>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {stale && (
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="compliance-correction-stale">
+                <span><span className="font-semibold">This record changed — reload.</span> Someone saved this contact after you opened it, so nothing was changed. Reload to see it as it is now, then make your correction again.</span>
+                <Button size="sm" variant="outline" className="gap-1" onClick={() => { void onReload() }}><RefreshCw className="h-3.5 w-3.5" />Reload</Button>
+              </div>
+            )}
+            {error && <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {access.fields.map((f) => (
+                <div key={f} className="space-y-1">
+                  <Label htmlFor={`cc-${f}`} className="text-xs">{fieldLabel(f)}{changed.includes(f) ? " · changed" : ""}</Label>
+                  {f === "preferred_language" ? (
+                    <Select value={draft[f] || DEFAULT_LANGUAGE} onValueChange={(v) => setDraft((d) => ({ ...d, [f]: v }))}>
+                      <SelectTrigger id={`cc-${f}`} className="h-9 text-sm"><SelectValue /></SelectTrigger>
+                      <SelectContent>{LANGUAGE_OPTIONS.map((o) => <SelectItem key={o.code} value={o.code}>{o.name}</SelectItem>)}</SelectContent>
+                    </Select>
+                  ) : (
+                    <Input id={`cc-${f}`} value={draft[f] ?? ""} onChange={(e) => setDraft((d) => ({ ...d, [f]: e.target.value }))} className="h-9 text-sm" />
+                  )}
+                </div>
+              ))}
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="cc-reason" className="block text-xs leading-snug">Why is this correction needed? <span className="text-red-600">(required — in your own words)</span></Label>
+              <Textarea id="cc-reason" value={reason} onChange={(e) => setReason(e.target.value)} rows={3} placeholder="For example: the buyer's legal name on the signed agreement is spelled differently." />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              A correction changes only this record&apos;s name, contact details, mailing address and language. Who works the contact, its consent and opt-out choices, its stage and its type stay with the people who own them.
+            </p>
+          </div>
+        )}
+
+        <DialogFooter className="gap-2">
+          {receipt ? (
+            <Button onClick={() => onOpenChange(false)}>Done</Button>
+          ) : (
+            <>
+              <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+              <Button onClick={save} disabled={!canSave} className="gap-1">
+                {pending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Save correction{changed.length > 0 ? ` (${changed.length})` : ""}
+              </Button>
+            </>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
 
 const AVATAR_COLORS: Record<string, { bg: string; text: string; border: string }> = {
   buyer:             { bg: "bg-blue-100",    text: "text-blue-700",    border: "border-l-blue-500" },

@@ -1,8 +1,10 @@
 import React from "react"
 import type { Metadata, Viewport } from 'next'
 import { Geist, Geist_Mono } from 'next/font/google'
-import { Analytics } from '@vercel/analytics/next'
 import { Providers } from '@/components/providers'
+// WAVE 159 (159E1): Vercel Web Analytics now loads INSIDE the website acknowledgment banner, and only while the visitor's
+// analytics choice is on (Global Privacy Control honored) — app/components/forms/ConsentBoxes.tsx SiteConsentBanner.
+import { SiteConsentBanner } from '@/app/components/forms/ConsentBoxes'
 import { AppShell } from '@/app/components/layout/app-shell'
 import './globals.css'
 
@@ -68,7 +70,7 @@ export default function RootLayout({
         <Providers>
           <AppShell>{children}</AppShell>
         </Providers>
-        <Analytics />
+        <SiteConsentBanner />
       </body>
     </html>
   )

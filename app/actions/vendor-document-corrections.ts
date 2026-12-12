@@ -142,14 +142,17 @@ export async function recordOffPlatformIssuerDocumentAction(input: {
   if (tErr) return { success: false, error: "The deal couldn't be read just now, so nothing was filed. Try again shortly." }
   if (!tx) return { success: false, error: "This deal isn't in your account, so nothing was filed." }
   const t = tx as { agent_id: string | null; buyer_agent_id: string | null; seller_agent_id: string | null; coordinator_id: string | null }
-  let coordinatorUserId: string | null = null
-  if (t.coordinator_id) {
-    const { data: tc, error: tcErr } = await svc.from("transaction_coordinators").select("user_id").eq("id", t.coordinator_id).eq("brokerage_id", B).maybeSingle()
-    if (tcErr) return { success: false, error: "The deal team couldn't be read just now, so nothing was filed. Try again shortly." }
-    coordinatorUserId = (tc as { user_id?: string | null } | null)?.user_id ?? null
-  }
-  const { mayAttestClosing } = await import("@/lib/commission/closing-verification")
+  // transactions.coordinator_id FKs transaction_coordinators.id; the PERSON is crossed through the ONE coordinator crossing
+  // (lib/auth/agent-work-oversight.ts — tenant-pinned, ACTIVE rows only: an inactive coordinator row is not the deal's coordinator).
+  const { resolveUserIdsForCoordinatorRecords } = await import("@/lib/auth/agent-work-oversight")
+  const coordinator = await resolveUserIdsForCoordinatorRecords(svc, B, [t.coordinator_id])
+  if (!coordinator.ok) return { success: false, error: "The deal team couldn't be read just now, so nothing was filed. Try again shortly." }
+  const coordinatorUserId: string | null = t.coordinator_id ? coordinator.userIdByCoordinatorId.get(t.coordinator_id) ?? null : null
+  const { mayAttestClosing, closingStaffReach } = await import("@/lib/commission/closing-verification")
   if (!mayAttestClosing(s.actor, { agentIds: [t.agent_id, t.buyer_agent_id, t.seller_agent_id], coordinatorUserId })) return { success: false, error: "Only the deal's agent, its TC or your compliance team can file a vendor's document for this deal." }
+  // WAVE 159 (159A1, the closing-question root): the roster is not a reach — the deal desk decides which deals, before any storage.
+  const reach = await closingStaffReach(s.actor, input.transactionId, { agentIds: [t.agent_id, t.buyer_agent_id, t.seller_agent_id], coordinatorUserId })
+  if (!reach.ok) return { success: false, error: "This deal is outside your team or office (or your access could not be confirmed just now), so nothing was filed." }
 
   const stored = await storeCorrectionFile(B, input.transactionId, input.fileName, input.contentType, input.fileData)
   if (!stored.ok) return { success: false, error: stored.error }

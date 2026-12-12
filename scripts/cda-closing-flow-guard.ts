@@ -143,7 +143,7 @@ async function main() {
   check("SWEPT: reaper-net carries cda_deadline → reapCdaDeadlines; the reaper escalates to the brokerage admins AND the finance bus, idempotent per CDA + state", /domain: "cda_deadline"/.test(code("lib/intelligence/reaper-net.ts")) && /reapCdaDeadlines\(/.test(code("lib/intelligence/reaper-net.ts")) && /notifyBrokerageAdmins\(/.test(reaper) && /publishManagerSignal\(/.test(reaper) && /cda_deadline_at_risk/.test(reaper) && /\.eq\("is_read", false\)/.test(reaper))
 
   // ── E · DELIVERY ───────────────────────────────────────────────────────────────────────────
-  console.log("\n[E · delivery: portal inbox on the deal team, else the verified email; never twice]")
+  console.log("\n[E · delivery: portal inbox on the deal team, else the title e-mail recorded on the deal; never twice]")
   check("ROUTE: title on the deal team → portal; else a valid email → email; neither → none with the reason; a requested route the facts cannot honour is refused by name",
     cdaDeliveryRoute({ titlePortalUserId: "u-title" }).route === "portal" && cdaDeliveryRoute({ titleEmail: "closer@title.test" }).route === "email" && cdaDeliveryRoute({}).reason === "no_title_recipient"
     && cdaDeliveryRoute({ requested: "portal" }).reason === "title_not_on_deal_team" && cdaDeliveryRoute({ requested: "email", titleEmail: "not-an-email" }).reason === "title_email_missing_or_invalid" && cdaDeliveryRoute({ titlePortalUserId: "u", titleEmail: "a@b.co" }).route === "portal")
@@ -218,7 +218,11 @@ async function main() {
   const INLINE = /contact_type:\s*LIFETIME_CUSTOMER_TYPE/
   check("WIRED at CLOSE: closeTransactionCommand reads the policy, converts or HOLDS through the one writer; the inline conversion and the inline schedule are gone (tombstoned)", /readLifetimeConversionPolicy\(/.test(txk) && /promoteDealContactsToLifetime\(/.test(txk) && /holdLifetimeConversionPendingPayout\(/.test(txk) && !INLINE.test(txk) && !/from\("lifetime_customer_touchpoints"\)\.insert/.test(txk))
   check("POSITIVE CONTROL: the inline-conversion scan recognises the HEAD shape", INLINE.test(`.update({ contact_type: LIFETIME_CUSTOMER_TYPE, lifecycle_state: LIFETIME_CUSTOMER_TYPE })`))
-  check("WIRED at PAYOUT: markCommissionPaid releases a held conversion (releaseLifetimeConversionOnPayout) after the payout record lands; the policy key is a registered tenant policy", slice("markCommissionPaid").includes("releaseLifetimeConversionOnPayout(") && /lifetime_conversion:\s*\{/.test(code("lib/kernel/tenant-policy.ts")))
+  // Wave 157 (lane 157F): the payout's consequences moved, body unchanged, into the ONE payout tail (recordCommissionPaidTail) that
+  // markCommissionPaid AND the settlement ledger's attested door both call — the rule is "the payout releases", wherever it lands.
+  const payoutPath = slice("markCommissionPaid").includes("releaseLifetimeConversionOnPayout(")
+    || (/recordCommissionPaidTail\(/.test(slice("markCommissionPaid")) && slice("recordCommissionPaidTail").includes("releaseLifetimeConversionOnPayout("))
+  check("WIRED at PAYOUT: markCommissionPaid releases a held conversion (releaseLifetimeConversionOnPayout, directly or through its one payout tail) after the payout record lands; the policy key is a registered tenant policy", payoutPath && /lifetime_conversion:\s*\{/.test(code("lib/kernel/tenant-policy.ts")))
   const lc = code("lib/kernel/lifetime-conversion.ts")
   check("the release converts only a CLOSED transaction of the SAME tenant, and completes the CLOSED / PAYOUT PENDING activity (counted)", /!== "closed"/.test(lc) && /\.eq\("brokerage_id", args\.brokerageId\)/.test(lc) && /lifetime_conversion_pending_payout/.test(lc) && /\.eq\("status", "pending"\)\s*\n?\s*\.select\("id"\)/.test(lc))
 

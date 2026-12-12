@@ -5,6 +5,7 @@ import { redirect } from "next/navigation"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { createServiceClient } from "@/lib/supabase/service"
+import { createClient } from "@/lib/supabase/server"
 import { BillingDashboard } from "@/app/components/features/admin/billing-dashboard"
 import {
   SubscriptionTierCard,
@@ -26,6 +27,51 @@ import { getReferralEarningsAction } from "@/app/actions/admin/referral-earnings
 import type { ReferralEarningRow } from "@/lib/platform/referral-payouts"
 import { isPlatformSuperadminIdentity } from "@/lib/platform/platform-staff-roster"
 import { RoleGateNotice } from "@/app/components/shared/role-gate-notice"
+import { getMySponsorConversionOffersAction, getPayerSponsorConversionViewAction } from "@/app/actions/sponsor-conversion"
+import { SponsorConversionOfferCard, SponsorConversionPayerCard } from "./sponsor-conversion-card"
+import { getOfficeBillingViewAction, type OfficeBillingView } from "@/app/actions/billing"
+
+const usd = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD" })
+
+/** WAVE 159 resume (lane 159A1 — OC-2 / OC-10, canaries 3, 32, 33): each office's billing a seat may open — seat cap, active
+ *  agents and the earnings of the vendors the office sponsors; for a tenant-wide seat, also the tenant aggregate. */
+function OfficeBillingPanel({ view }: { view: OfficeBillingView }) {
+  return (
+    <div className="rounded-lg border bg-card p-4 space-y-4">
+      <div>
+        <h2 className="text-lg font-semibold">{view.scope === "tenant" ? "Offices" : "Your office's billing"}</h2>
+        {!view.sponsorRecorded && (
+          <p className="text-xs text-muted-foreground mt-1">
+            Which office sponsors each vendor is not recorded yet, so vendor earnings are shown to the account owner and finance only.
+          </p>
+        )}
+      </div>
+      {view.offices.length === 0 && <p className="text-sm text-muted-foreground">No offices are set up for this account.</p>}
+      {view.offices.map((o) => (
+        <div key={o.id} className="rounded border p-3 text-sm space-y-1">
+          <p className="font-medium">{o.name}</p>
+          <p className="text-muted-foreground">
+            {o.activeAgents} active agent{o.activeAgents === 1 ? "" : "s"}{o.seatCap != null ? ` of ${o.seatCap} seats` : ""}
+          </p>
+          <p className="text-muted-foreground">
+            {o.vendorEarnings.vendors === 0
+              ? "No vendors are sponsored by this office."
+              : `Vendors this office sponsors (${o.vendorEarnings.vendors}): earned ${usd(o.vendorEarnings.net)} net — ${usd(o.vendorEarnings.pending)} pending, ${usd(o.vendorEarnings.available)} available, ${usd(o.vendorEarnings.paidOut)} paid out.`}
+          </p>
+        </div>
+      ))}
+      {view.tenantVendorAggregate && (
+        <div className="rounded border border-dashed p-3 text-sm space-y-1">
+          <p className="font-medium">All vendors on this account</p>
+          <p className="text-muted-foreground">
+            {view.tenantVendorAggregate.vendors} vendor{view.tenantVendorAggregate.vendors === 1 ? "" : "s"}: earned {usd(view.tenantVendorAggregate.gross)} gross, {usd(view.tenantVendorAggregate.net)} net
+            {view.tenantVendorAggregate.unsponsoredVendors > 0 ? ` — ${view.tenantVendorAggregate.unsponsoredVendors} with no recorded sponsoring office (shown here only).` : "."}
+          </p>
+        </div>
+      )}
+    </div>
+  )
+}
 
 /**
  * Billing & Tiering Admin Workspace
@@ -45,35 +91,74 @@ export default async function BillingAdminPage({
 }: {
   searchParams: Promise<{ brokerageId?: string }>
 }) {
-  const supabase = await createServiceClient()
-
-  // Get current user from session
+  // WAVE 159 (lane 159A1 — reach audit §7.2 "BillingAdminPage calls auth.getUser() on the service client"). The identity was
+  // asked of the SERVICE-ROLE client, which carries no person's session: a service key is not a signed-in user, so the gate
+  // below was judging nobody (and a blocked tenant routed here at login was bounced to the sign-in page). The person now comes
+  // from the cookie session (lib/supabase/server), and only then is the service client used — gate first (CLAUDE.md §4).
+  const session = await createClient()
   const {
     data: { user },
-  } = await supabase.auth.getUser()
+  } = await session.auth.getUser()
 
   if (!user) {
     redirect("/login")
   }
+  const supabase = createServiceClient()
 
   // PAYWALL FIX: this page is where a blocked (past-due/expired) tenant is
   // routed at login — it must admit the TENANT'S OWN billing admins, not just
   // superadmin (the old superadmin-only gate bounced blocked tenants straight
   // back to /dashboard, defeating the paywall). Superadmin may inspect any
   // brokerage via ?brokerageId=; a tenant admin is pinned to their own.
-  const { data: userProfile } = await supabase
+  const { data: userProfile, error: profileErr } = await supabase
     .from("users")
     .select("user_type, platform_role, brokerage_id")
     .eq("id", user.id)
     .maybeSingle()
+  // A refused read is not "no profile" (which sends a person to onboarding): fail closed, in words.
+  if (profileErr) {
+    return <div className="max-w-3xl mx-auto px-4 py-8 text-sm text-muted-foreground">We could not confirm your seat right now, so billing is not shown. Please try again shortly.</div>
+  }
 
   // ONE DEFINITION (owner ruling 1, 2026-08-24): the both-columns test was spelled
   // out here. Survivor: lib/platform/platform-staff-roster.ts:isPlatformSuperadminIdentity.
   const isSuper = isPlatformSuperadminIdentity(userProfile?.user_type, (userProfile as any)?.platform_role)
   const isTenantBillingAdmin = isBrokerageFinanceAdmin({ user_type: userProfile?.user_type ?? "" })
   if (!userProfile) redirect("/dashboard/onboarding")
+  // WAVE 157 (lane 157E, D13): a seat whose payer cancelled lands HERE (the paywall's exempt page) — its own conversion offer is
+  // its billing surface. The SESSION's own offers only (the action reads auth, never a parameter).
+  const mySponsorOffers = await getMySponsorConversionOffersAction()
+  const sponsorOfferCard = mySponsorOffers.ok && mySponsorOffers.offers.length > 0
+    ? <SponsorConversionOfferCard view={mySponsorOffers} />
+    : null
   if (!isSuper && !isTenantBillingAdmin) {
+    if (sponsorOfferCard) return <div className="max-w-3xl mx-auto px-4 py-8">{sponsorOfferCard}</div>
     return <RoleGateNotice surface="Billing" audience="your broker, broker owner and brokerage admins" />
+  }
+
+  // WAVE 159 resume (lane 159A1 — owner ruling OC-2, canary 3): WHICH billing this seat opens. A tenant-wide books seat (the
+  // owner of record, a tenant grant, finance — or any books seat of a tenant with fewer than two offices) gets the whole page
+  // below; an OFFICE broker of a multi-office tenant gets their own office's billing and nothing of the tenant account — no
+  // plan card, no seat purchase, no "Manage billing" portal, no subscription or cancellation (each of those doors also refuses
+  // them server-side: app/actions/billing.ts tenantBillingReach). A refused or blind read shows its words (fail closed).
+  const officeView = isSuper ? null : await getOfficeBillingViewAction()
+  if (officeView && !officeView.ok) {
+    return <div className="max-w-3xl mx-auto px-4 py-8 text-sm text-muted-foreground">{officeView.error ?? "Billing could not be opened."}</div>
+  }
+  if (officeView?.scope === "offices") {
+    return (
+      <div className="max-w-4xl mx-auto px-4 py-8 space-y-6">
+        {sponsorOfferCard}
+        <div>
+          <h1 className="text-3xl font-bold mb-2">Office billing</h1>
+          <p className="text-sm text-muted-foreground">
+            Your office&apos;s seats and the vendors it sponsors. Plan, payment-method, refund and subscription changes are made by the
+            account owner or finance.
+          </p>
+        </div>
+        <OfficeBillingPanel view={officeView} />
+      </div>
+    )
   }
 
   const params = await searchParams
@@ -104,6 +189,9 @@ export default async function BillingAdminPage({
   // another tenant sees their OWN earnings or nothing, never someone else's
   // acknowledgment buttons. Pre-m573 the ledger is absent and this renders
   // nothing (the action reports `unavailable`, the card returns null on empty).
+  // The PAYER's view of the conversion offers its cancellation produced — status only (lib/kernel/sponsor-conversion.ts).
+  const payerSponsorView = isTenantBillingAdmin && (userProfile as any).brokerage_id ? await getPayerSponsorConversionViewAction() : null
+
   let referralEarnings: ReferralEarningRow[] = []
   if (isTenantBillingAdmin && (userProfile as any).brokerage_id) {
     const earningsRes = await getReferralEarningsAction()
@@ -178,8 +266,9 @@ export default async function BillingAdminPage({
           </div>
         </div>
 
-        {/* Brokerage Selector */}
-        <div className="mb-6 p-4 bg-gray-50 rounded-lg border">
+        {/* Brokerage Selector — platform staff only (wave 159): ?brokerageId= is honoured for them alone, so a tenant admin was
+            shown a raw id and an invitation to view "other brokerages" that the page then ignored. */}
+        {isSuper && <div className="mb-6 p-4 bg-gray-50 rounded-lg border">
           <label className="text-sm font-semibold">Current Brokerage ID:</label>
           <input
             type="text"
@@ -190,12 +279,15 @@ export default async function BillingAdminPage({
           <p className="mt-2 text-xs text-gray-600">
             Pass ?brokerageId=YOUR_ID to view other brokerages
           </p>
-        </div>
+        </div>}
 
         {/* Main Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Left Column - Subscription & Features */}
           <div className="lg:col-span-2 space-y-6">
+            {sponsorOfferCard}
+            {payerSponsorView?.ok && <SponsorConversionPayerCard view={payerSponsorView} />}
+            {officeView?.ok && <OfficeBillingPanel view={officeView} />}
             <SeatDoorCard />
             {agreementView && <SubscriptionAgreementCard initialView={agreementView} />}
             {referralEarnings.length > 0 && <ReferralEarningsCard initialRows={referralEarnings} />}

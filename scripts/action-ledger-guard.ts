@@ -530,7 +530,11 @@ async function main() {
       if (/\breasonCode\b|Ledger\(|\bledger\s*[:,}]|humanApproved\s*:\s*true/.test(arg)) return true
       // The systemSource VALUE (to the end of its line): a literal, a `x ?? "fallback"`, or a ternary
       // of literals. Every literal in it must map; an expression with no literal does not resolve.
-      const value = /systemSource\s*:\s*([^\n]*)/.exec(arg)?.[1] ?? ""
+      // …and to the next COMMA: the value ends where the next property begins. Reading to the end of the line made the next
+      // property's quoted value on the same line count as a systemSource literal (wave 157: `systemSource: "x", channelPurpose:
+      // "transactional"` read "transactional" as an unmapped source and accused a call that names its WHY). A source name
+      // carries no comma, and neither a ternary nor a `??` of literals does.
+      const value = /systemSource\s*:\s*([^,\n]*)/.exec(arg)?.[1] ?? ""
       // Only RESULT literals count (at the start, or after `??` / `?` / `:`) — not a comparison operand.
       const lits = [...value.matchAll(/(?:^|\?\?|\?|:)\s*["'`]([a-z0-9_:]+)["'`]/g)].map((x) => x[1])
       return lits.length > 0 && lits.every((lit) => (canonicalReasonCode("system_source", lit) ?? canonicalReasonCode("system_source_prefix", lit)) !== null)
@@ -564,6 +568,10 @@ async function main() {
       !namesWhy(`{ brokerageId, to, subject }`) && !namesWhy(`{ systemSource: "banana_source" }`) && !namesWhy(`{ systemSource: spec.systemSource }`)
       && !namesWhy(`{ systemSource: x ? "ai_isa" : "banana_source" }`) && namesWhy(`{ systemSource: r === "ghosted" ? "ghost_recovery" : "ai_isa" }`) && namesWhy(`{ systemSource: "ai_isa" }`) && namesWhy(`{ ledger: { reasonCode: "CAMPAIGN_STEP" } }`)
       && isForwarder("params as never") && !isForwarder("{ to }"))
+    check("POSITIVE CONTROL (wave 157): a mapped systemSource followed ON THE SAME LINE by another quoted property still names its WHY — NEGATIVE: an unmapped one in the same position does not, and the next property's value never stands in for it",
+      namesWhy(`{ transactional: true, systemSource: "ai_isa", channelPurpose: "transactional", to }`)
+      && !namesWhy(`{ transactional: true, systemSource: "banana_source", channelPurpose: "transactional", to }`)
+      && !namesWhy(`{ systemSource: spec.systemSource, channelPurpose: "ai_isa" }`))
     console.log("  · blind spots: a `systemSource: args.x ?? \"literal\"` site is judged by its FALLBACK (a caller passing another spelling resolves at run time through the same map, or records UNSPECIFIED); the other ledger writers (web push, social, Stripe lifecycle, AI tool wrapper, recordNonAction) fix their WHY inside the chokepoint and are proven by behaviour in sections 3/9, not by this census")
   }
 
@@ -1084,6 +1092,32 @@ async function main() {
       !nameOk("strategy.activate", false) && !nameOk("compliance.${x}", true) && nameOk("strategy.mission.activate", false) && nameOk("compliance.${ledger.subject}.attest", true))
     check("POSITIVE CONTROL: the door finder sees withActionLedger, ledgeredRoutingCall and the strategy engine's injected ledger",
       [...`await withActionLedger<T>({ action: "a.b" })\nledgeredRoutingCall({ action: "a.b.c" })\nawait (deps.ledger ?? defaultLedger)({ action: "x.y" })`.matchAll(DOORS)].length === 3)
+  }
+
+  console.log("\n[isTimeoutLike — 504 is a status code, not three digits anywhere (wave 157)]")
+  {
+    // The ONE "did the provider answer?" rule. It matched a bare `504`, so a plain failure whose message merely quoted an id that
+    // contains those digits was settled `unknown` (a provider timeout) — found when test:ledger-receipts-round5, whose ids are minted
+    // per run, went red in the chain on a ghost id.
+    const { isTimeoutLike } = await import("../lib/kernel/action-ledger")
+    const timeouts = ["HTTP 504", "Request failed with status code 504", "504 Gateway Timeout", "upstream answered (504)", "status=504", "twilio error 504: no answer from carrier", "The operation timed out", "connect ETIMEDOUT 10.0.0.1:443", "socket hang up", "This operation was aborted"]
+    const failures = [
+      "No suggestion 3f504a12-7c1e-4b2a-9d3e-0a1b2c3d4e5f is visible to you to mark actioned",
+      "row e7d2b504-11aa-4c55-8f00-9d3e0a1b2c3d was not found in this brokerage",
+      "invoice 1504 was not found", "amount 5040 exceeds the cap", "contact c504 is not in this tenant", "permission denied for table tasks", "", null,
+    ]
+    check("POSITIVE: a 504 that stands alone, a timeout, a reset, an abort and a hung socket all read as 'the provider did not answer'", timeouts.every((m) => isTimeoutLike(m)), timeouts.filter((m) => !isTimeoutLike(m)).join(" | "))
+    check("NEGATIVE: a failure that merely QUOTES an id, an invoice number or an amount containing the digits 504 is NOT a timeout — nor is an empty or absent message", failures.every((m) => !isTimeoutLike(m)), failures.filter((m) => isTimeoutLike(m)).join(" | "))
+    const OLD = /timed?[\s-]?out|ETIMEDOUT|ESOCKETTIMEDOUT|ECONNRESET|AbortError|aborted|socket hang up|504|gateway timeout/i
+    const { randomUUID } = await import("node:crypto")
+    let oldHits = 0, newHits = 0
+    for (let i = 0; i < 20_000; i++) { const m = `No suggestion ${randomUUID()} is visible to you to mark actioned`; if (OLD.test(m)) oldHits++; if (isTimeoutLike(m)) newHits++ }
+    check(`POSITIVE CONTROL: the rule as it was (a bare 504) reads the quoted-id message as a timeout, and misreads ${oldHits} of 20,000 messages that carry one random id (about 0.54% expected); the rule now misreads ${newHits}`,
+      OLD.test(String(failures[0])) && oldHits > 0 && newHits === 0, `old ${oldHits} · new ${newHits}`)
+    const { stripComments } = await import("./strip-comments")
+    const { readFileSync } = await import("node:fs")
+    const copies = ["lib/social/publisher.ts", "lib/voice/twilio-outbound.ts"].map((f) => ({ f, src: stripComments(readFileSync(f, "utf8")) }))
+    check("ONE rule: the social publisher and the voice dialer settle 'unknown' by isTimeoutLike — neither keeps its own timeout regex", copies.every((c) => /isTimeoutLike\(r\.error\)/.test(c.src) && !/ETIMEDOUT\|ECONNRESET/.test(c.src)), copies.filter((c) => !/isTimeoutLike\(r\.error\)/.test(c.src) || /ETIMEDOUT\|ECONNRESET/.test(c.src)).map((c) => c.f).join())
   }
 
   console.log("\n[blind spots]")

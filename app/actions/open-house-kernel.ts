@@ -24,10 +24,10 @@
  * guaranteed foreign-key rejection rather than a soft mismatch.
  */
 
-import { getAgentContext } from "@/lib/identity"
 import { decideClaimedTenant } from "@/lib/platform/acting-context"
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveUserIdToAgentRecord } from "@/lib/kernel/agent-identity-resolver"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 import {
   resolveOrCreateOpenHouseContact,
   createOpenHouseAttendeeFromContact,
@@ -79,7 +79,7 @@ async function resolveOpenHouseScope(
 ): Promise<{ ok: true; scope: OpenHouseScope } | { ok: false; error: string }> {
   if (!openHouseId) return { ok: false, error: "An open house id is required." }
 
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated) return { ok: false, error: "Not authenticated." }
   if (!ctx.brokerageId) return { ok: false, error: "Your sign-in has no brokerage attached." }
   if (!ctx.agentId) {
@@ -153,14 +153,14 @@ export async function createOpenHouseAttendeeFromContactAction(input: {
   check_in_method?: string
   interest_level?: number
   notes?: string
-  /** TCPA consent, carried through from the check-in form. Without it the
-   *  kernel records the attendance but retains no phone number. */
+  /** The walk-in form's box, ticked by STAFF — the kernel records it as the signed-in staff member's ATTESTATION (wave 159), never
+   *  as the visitor's consent. Without it the kernel records the attendance but retains no phone number on the check-in. */
   tcpa_consent?: boolean
 }) {
   const scoped = await resolveOpenHouseScope(input.open_house_id)
   if (!scoped.ok) return { success: false as const, attendee_id: null, error: scoped.error }
 
-  return withReceipt({ brokerageId: scoped.scope.brokerageId, userId: scoped.scope.actingUserId, agentId: scoped.scope.actingAgentId, action: "open_house.attendee.create", subject: { type: "contact", id: input.contact_id }, riskClass: "LOW_RISK_WRITE", detail: { open_house_id: input.open_house_id, tcpa_consent: !!input.tcpa_consent } }, () => createOpenHouseAttendeeFromContact({
+  return withReceipt({ brokerageId: scoped.scope.brokerageId, userId: scoped.scope.actingUserId, agentId: scoped.scope.actingAgentId, action: "open_house.attendee.create", subject: { type: "contact", id: input.contact_id }, riskClass: "LOW_RISK_WRITE", detail: { open_house_id: input.open_house_id, consent_attested_by_staff: !!input.tcpa_consent } }, () => createOpenHouseAttendeeFromContact({
     open_house_id: input.open_house_id,
     contact_id: input.contact_id,
     brokerage_id: scoped.scope.brokerageId,
@@ -172,6 +172,8 @@ export async function createOpenHouseAttendeeFromContactAction(input: {
     interest_level: input.interest_level,
     notes: input.notes,
     tcpa_consent: input.tcpa_consent,
+    // The attesting seat is the SESSION's (CLAUDE.md §4) — never a body field.
+    attested_by_user_id: scoped.scope.actingUserId,
   }), (error) => ({ success: false as const, error }))
 }
 
@@ -458,7 +460,7 @@ export async function resolveAutopilotActionStatus(input: {
     return { success: false, error: "Outcome must be 'executed' or 'skipped'." }
   }
 
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated) return { success: false, error: "Not authenticated." }
   if (!ctx.brokerageId) return { success: false, error: "Your sign-in has no brokerage attached." }
   if (!ctx.agentId) return { success: false, error: "Your sign-in has no agent profile." }

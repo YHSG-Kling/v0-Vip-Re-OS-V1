@@ -28,6 +28,20 @@ import { LISTING_STAGES_AFTER } from "@/lib/enrichment/deal-vocabulary"
 
 type Svc = ReturnType<typeof createServiceClient>
 
+/**
+ * THE LIKENESS-REVOCATION CAPABILITY (wave 159, 159V — the integrator's test:provider-adapter finding on 159M's a7b8c228a).
+ * Architectural law 3, agents request capabilities, not vendors: this module asks for "withdraw this departed agent's
+ * cloned voice and live face" and imports no vendor path. The CALLER binds the door: app/actions/agent-deactivation.ts
+ * likenessRevocation, which is the ONE agent-wide door (lib/did/voice-consent.ts revokeAgentLikenessEverywhere) with the
+ * provider deleters bound. The outcome is carried back exactly as the door returned it; this module names only the part
+ * it reports on (the human tasks and the errors). If no door is handed in, nothing is withdrawn here and the result
+ * says so (likenessNotRevoked). It is never a silent pass.
+ */
+export type RevokeAgentLikeness = (
+  svc: Svc,
+  a: { brokerageId: string; agentId: string; userId: string | null; revokedByUserId: string },
+) => Promise<{ humanTasks: string[]; errors: string[] }>
+
 /** Task statuses that mean the work is DONE and stays as history (same list the
  *  per-contact reassignment uses — one spelling, §6). */
 export const CLOSED_TASK_STATUSES = ["completed", "cancelled", "done", "closed"] as const
@@ -317,6 +331,11 @@ export interface DeactivationResult {
   reassignedPropertyAlerts: number
   /** Database refusals inside the move set — reported, never swallowed. */
   moveRefusals: string[]
+  /** Wave 159 (159M): the departed agent's cloned voices and faces, withdrawn through the injected capability
+   *  (RevokeAgentLikeness, above). Null when the agent was not deactivated, no actor was recorded to sign the withdrawal, or
+   *  no door was handed in (`likenessNotRevoked` says which). */
+  likenessRevocation: Awaited<ReturnType<RevokeAgentLikeness>> | null
+  likenessNotRevoked?: string
 }
 
 /**
@@ -337,6 +356,9 @@ export async function executeAgentDeactivation(
     successorAgentId: string | null
     agentBookDisposition: AgentBookDisposition
     actorUserId?: string | null
+    /** Wave 159 (159M; 159V): the likeness-revocation door, bound by the server action with the provider deletion calls
+     *  (law 3: this module imports no vendor path). Absent → nothing is withdrawn and likenessNotRevoked says so. */
+    revokeLikeness?: RevokeAgentLikeness | null
   },
 ): Promise<DeactivationResult> {
   const { brokerageId, agentId, userId, successorAgentId, agentBookDisposition, actorUserId } = params
@@ -344,6 +366,7 @@ export async function executeAgentDeactivation(
     ok: false, reassignedContacts: 0, archivedContacts: 0, reassignedLeads: 0,
     inFlightForcedReassign: 0, agentDeactivated: false, reintroductionsProposed: 0, reassignedDealRoles: 0,
     reassignedOpenTasks: 0, reassignedListings: 0, reassignedCalendarEvents: 0, reassignedPropertyAlerts: 0, moveRefusals: [],
+    likenessRevocation: null,
   }
   const reassignedContactIds: string[] = []
   if (!brokerageId || !agentId) return { ...result, reason: "brokerageId + agentId required" }
@@ -440,6 +463,26 @@ export async function executeAgentDeactivation(
     const { error } = await svc.from("agents")
       .update({ is_active: false }).eq("id", agentId).eq("brokerage_id", brokerageId)
     result.agentDeactivated = !error
+  }
+
+  // ── WAVE 159 (159M): THE LIKENESS LEAVES WITH THE AGENT. A departed agent's cloned voice and live face must not keep
+  //    speaking for the brokerage they left: every live voice consent is withdrawn (each gate obeys it on the next use),
+  //    each Simli face deleted and un-cached, and every provider deletion that is not wired becomes a human task — through
+  //    the ONE agent-wide door, which the caller binds and hands in (params.revokeLikeness; law 3). Only once the agent is
+  //    actually inactive. ──
+  if (result.agentDeactivated) {
+    if (!actorUserId) {
+      result.likenessNotRevoked = "no acting user was recorded to sign the consent withdrawal — withdraw it in Twin Studio"
+    } else if (!params.revokeLikeness) {
+      result.likenessNotRevoked = "this path was not given the likeness withdrawal — withdraw the cloned voice and face in Twin Studio"
+    } else {
+      try {
+        result.likenessRevocation = await params.revokeLikeness(svc, { brokerageId, agentId, userId, revokedByUserId: actorUserId })
+      } catch (e) {
+        // The agent is already inactive: report the failed withdrawal, never a thrown deactivation that reads as "nothing happened".
+        result.likenessNotRevoked = `the likeness withdrawal failed (${(e as Error)?.message ?? "error"}) — withdraw the cloned voice and face in Twin Studio`
+      }
+    }
   }
 
   // ── WARM HAND-OFF: re-INTRODUCE the successor to every inherited client. A reassigned

@@ -1,0 +1,2572 @@
+# Wave 159 — owner SQL packets (lane 159B)
+
+**Status: NOT APPLIED.** Every packet below is staged SQL. No lane, agent or integrator runs it.
+
+- **Who runs it:** the owner, or platform-owner execution with the owner's explicit approval recorded first, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`.
+- **What a lane did:** lane 159B only READ the live database, through catalog SELECTs and counts. Every query and every result is in `WAVE159-LIVE-SECURITY-READBACK.md`:
+  - Appendix A: LR01–LR31, 2026-12-04.
+  - Appendix B: LR45–LR93, 2026-12-07.
+- **Who wrote the packets:**
+  - Packets 1 and 2: lane 159B.
+  - Packets 3–10: other lanes (A0, A4, T, L, D, S and A1).
+  - Packets 11 and 12: lanes V and K2 wrote the files; lane 159B wrote their sections from the files and LR70 / LR71.
+  - Packets 13–18 (m1373–m1377, m1379): lane 159B, from the independent review's live-reach findings (A, B, C, R2E-01, R2E-02) and lane 159A0's consent finding. Each section carries its column split, its census of session-client writers, and its read-backs.
+  - The sections headed `## Packet — m13NN` near the end: lane 159B2 (m1378, m1380–m1387); the m1388 section is lane 159W's (R2E-04). They carry no ordinal, so they are never renumbered.
+  - Packet 19 (m1369): lane 159A4 wrote the file and its section. It was headed "Packet 11" when it landed; lane 159B renumbered it to 19 (file order) so every ordinal is unique.
+  - Packets 20 and 21 (m1370, m1371): lane 159B, from the catalog sweep (LR89, LR90, LR92, LR93).
+  - Lane 159B wrote the owner section for each of Packets 3–9 from that file's own header, plus the live reads LR55, LR56 and LR58–LR60 (2026-12-07). The section cites the file's statements by line rather than copying them, so there is one copy of every statement.
+  - Lane 159A1 wrote Packet 10's section the same way. Its live reads are labelled in the section and listed in the lane's report.
+- **One section per staged file.** The guard reads `supabase/migrations/` and fails until every staged Wave 159 file has its own `## Packet` section here.
+  - Numbers are allocated in `$S/wave159/MIGRATION-NUMBERS.md`.
+  - Lane V (m1355) and lane K2 (m1360) are merged; their sections are Packets 11 and 12.
+- **The guard that holds this:** `scripts/wave159-b-guard.ts` fails when:
+  - a staged packet loses its `-- OWNER SQL PACKET — NOT APPLIED — Wave 159` header;
+  - a migration newer than the last one applied live carries neither that header nor an owner-approval stamp;
+  - any code in `app/`, `lib/`, `components/`, `hooks/` or `supabase/functions/` names a table, column or function that exists only in a packet, unless that use is a row under **Code waiting on this packet:** in the packet's own section (below).
+
+**Code waiting on a packet.** Code may use a packet's schema before the owner runs it only when the refusal is read and relayed in words. Such code works before and after the packet; the harm is a refusal that is SWALLOWED (a read that fails a whole list, or a write PostgREST refuses entirely). Each such use is one row in a table under **Code waiting on this packet:** in that packet's section:
+- the file, the exported function, read or write, and the packet-only schema it names;
+- the proof: a guard key in `package.json` and the id of the assertion that drives the absent-column answer through that function (42703 for a read, PGRST204 for a write) and shows the refusal is relayed.
+
+The guard fails on:
+- a use with no row;
+- a row whose code is gone;
+- a row whose schema is already in `scripts/schema-snapshot.ts` — the packet was applied, so delete the row;
+- a row whose guard key or assertion id is missing;
+- a row under a packet whose first line no longer says NOT APPLIED.
+
+**How a packet becomes live.**
+1. The owner runs the BEFORE readback. If any value differs from the expectation, STOP.
+2. The owner runs the change, then the AFTER readback, and saves both results.
+3. The owner replaces the packet's first line with `-- OWNER APPROVED AND APPLIED <date> — <who> — <where the saved result is> — Wave 159`.
+   Keep the closing `Wave 159`. `scripts/wave158-n-guard.ts` uses the wave named on a first line to tell this wave's m13NN files from Wave 158's. Without it, an applied packet would be judged as a Wave 158 file.
+4. After that, the integrator regenerates the schema caches (CLAUDE.md §3). Only then may code use the new schema.
+
+| # | File | What it does | Rows it touches (LR) | Risk |
+|---|---|---|---|---|
+| 1 | `supabase/migrations/m1347-an-opt-out-keeps-its-origin-and-is-never-erased.sql` | Adds immutable origin provenance to the platform do-not-contact list. The list can never be deleted from or truncated. **The m1346 FK is kept.** | 0 (LR06) | Low data risk. The superadmin removal door is refused by design. |
+| 2 | `supabase/migrations/m1348-three-more-deal-tables-take-a-row-only-onto-a-deal-the-writer-is-on.sql` | Applies the §R.6 fix to the three deal tables OUTSIDE the WAVE156 packet: `closing_checklist_items`, `transaction_lenders`, `transaction_documents`. | 0 (policies only; LR30: 0 / 1 / 0 rows) | Low. A plain agent loses deal-less `transaction_documents` inserts (0 such rows today). |
+| 3 | `supabase/migrations/m1349-every-owner-of-record-holds-a-recorded-tenant-leadership-grant.sql` (A0, OC-1) | Records a tenant `leadership` grant in `organization_members` for every existing owner of record. | 0 (LR55: would-insert 0, would-upgrade 0) | Low. It is data only. The rollback is keyed on the packet's own evidence markers. |
+| 4 | `supabase/migrations/m1350-a-human-isa-is-assigned-a-contact-by-name.sql` (A0, OC-5) | Adds `contacts.isa_user_id`, with a same-tenant trigger. | 0 (additive column) | Low. See the trigger note under Packet 4. |
+| 5 | `supabase/migrations/m1351-video-templates-tenant-library.sql` (A4) | Adds a nullable owner column, `video_templates.brokerage_id`. | 0 (LR55: 5 rows, all stay NULL) | Low. No rollback is written in the file; the rollback is in Packet 5. |
+| 6 | `supabase/migrations/m1361-contact-type-is-one-of-four.sql` (T) | Tightens `contacts_contact_type_check` to four values or NULL, and sets the AI ISA switch to default ON. | 0 (LR55 census: buyer 2, seller 1, lifetime_customer 1) | Low. The CHECK change needs the vocabulary cache regenerated afterwards. |
+| 7 | `supabase/migrations/m1353-platform-legal-document-set-approval-types.sql` (L) | Gives each of the ten subscriber legal documents that lack one its own approval type: the `platform_contract_templates` contract-type CHECK grows to 13 values. A document receipt in `platform_tos_acceptances` becomes final: no UPDATE or DELETE. | 0 (LR58: 0 templates, 0 acceptances) | Low. Run it only after counsel has approved the documents' words. Regenerate the vocabulary cache afterwards. |
+| 8 | `supabase/migrations/m1354-one-presell-reel-per-section-and-appointment.sql` (D) | Three partial UNIQUE indexes: one part per chapter reel, one released series per appointment and deck kind, and one live meeting CMA reel per presentation. | 0 (LR59: all three tables empty; 0 duplicate groups) | Low. **The file has no rollback**; the exact inverse is in Packet 8. |
+| 9 | `supabase/migrations/m1372-a-marketing-asset-may-be-a-draft.sql` (S) | Adds `draft` to `marketing_assets_approval_status_check`, so the column's own default stops being refused. | 0 (LR60: 0 rows) | Low. **The file's rollback is in words only**; the exact inverse is in Packet 9. Regenerate the vocabulary cache afterwards. |
+| 10 | `supabase/migrations/m1365-a-vendor-and-a-representation-agreement-record-their-responsible-office.sql` (A1, OC-10 and OC-13) | Records the office that sponsors a vendor (`vendors.sponsor_location_id`) and the office responsible for a buyer's or seller's agreement (`location_id` + `responsible_brokerage` on `buyer_broker_agreements` and `listing_agreements`). Each has a same-tenant trigger. | 0 (LIVE READ 2026-12-07T20:12:51Z: backfill 0 + 0 vendors; 0 + 0 agreements) | Low. Additive columns. The file holds its exact rollback. Code waiting on it is registered under Packet 10. |
+| 11 | `supabase/migrations/m1355-the-full-presentation-is-a-registered-composition.sql` (V) | Registers the `FullListingPresentation` composition (one row). Until then the render and queue doors refuse. | 1 inserted (LR70: 0 such rows, 34 compositions) | Low. Rollback deletes the row. |
+| 12 | `supabase/migrations/m1360-an-email-handed-to-the-provider-is-not-a-delivery.sql` (K2) | Adds `email_campaigns.accepted_count` (handed to the provider, not delivered), with a CHECK and a ledger backfill. | 0 (LR71: 0 campaigns) | Low. Additive column. |
+| 13 | `supabase/migrations/m1373-a-user-cannot-rewrite-their-own-role-tenant-or-office.sql` | **P0.** A signed-in user can no longer change their own role, platform role, tenant, office, team or status. No end-user insert. `repoint_user_identity` becomes server-only. A sign-up can no longer pick its tenant or role. | 0 (LR61, LR66, LR73, LR79, LR90) | Medium. It narrows writes the code no longer makes; the invitation re-send now writes the seat itself (same commit). |
+| 14 | `supabase/migrations/m1374-an-agent-cannot-rewrite-their-own-split-fees-team-or-office.sql` | **P0.** An agent can no longer change their own split, fees, autopay, payment identity, tier, team, office, tenant or activation. No end-user insert. | 0 (LR61, LR65, LR66, LR73) | Medium. certifyAgent moved to the service client (317974fb0). |
+| 15 | `supabase/migrations/m1375-contacts-reach-follows-assignment-and-office.sql` | **P1.** A coordinator reads only its assigned contacts (OC-5); a broker reaches by office, an owner by recorded grant (OC-2). **Apply after m1349**; it refuses itself otherwise. | 0 (LR69) | Medium. The code's doors already apply the same rule. |
+| 16 | `supabase/migrations/m1376-a-vendor-row-is-changed-only-by-tenant-staff.sql` | **P0.** Only tenant staff change or delete a vendor; nobody signed in changes its access, category, status, verification or placement. | 0 (LR72, LR75, LR83, LR84) | Low. Every writer is on the service client. |
+| 17 | `supabase/migrations/m1377-a-showing-or-open-house-row-never-leaves-its-tenant.sql` | **P1 (latent).** Drops the NULL-tenant arm on four tables; staff and assigned-coordinator reach; the portal keeps its own showings; the tenant of a row never moves. | 0 (LR75: 0 rows in all four) | Low. The ShowingTime sync passes (same value). |
+| 18 | `supabase/migrations/m1379-a-stop-or-consent-flag-is-written-only-by-the-consent-door.sql` | **P0.** No signed-in user changes a stop, opt-out, DNC or TCPA column on contacts or leads; the consent doors (service role) do. | 0 (LR78, LR87, LR88) | Low. The two browser writers moved (A0, e0d13fbab). |
+| 19 | `supabase/migrations/m1369-a-stored-secret-is-not-readable-by-a-signed-in-browser.sql` (A4) | Revokes browser SELECT on the provider-secret columns of nine tables (see the section). | 0 (grants only) | See Packet 19. |
+| 20 | `supabase/migrations/m1370-a-lead-score-is-moved-only-by-staff-of-the-contacts-tenant.sql` | **P0.** `adjust_lead_score` is no longer callable signed out, and a signed-in caller must be tenant staff of the contact's tenant. `search_path` pinned. | 0 (LR89, LR92) | Low. The one caller (a staff seat's feedback analysis) is unchanged. |
+| 21 | `supabase/migrations/m1371-an-invitation-never-seats-someone-above-what-its-inviter-may-assign.sql` | **P0 role.** A team lead's invitation is only of a type a team lead may assign (the `inviteUser` bound) and names the team lead as inviter; nobody writes a `superadmin` invitation. | 0 (LR90, LR93: 0 invitations) | Low. Every writer is on the service client. |
+| 22 | `supabase/migrations/m1388-a-listings-private-terms-are-read-only-by-those-who-work-the-listing.sql` (159W, R2E-04) | **P1.** Part A: one reach rule for a listing's private terms (own agent, team lead, office broker, compliance, an ASSIGNED coordinator, platform), a reach-gated read door, a coordinator reads only its assigned listings (OC-5), listing agreements follow the same rule. Part B: revokes browser SELECT on `commission_rate`, `seller_walkaway_price`, `showing_instructions`. | 0 (LR-W1 to LR-W12, 2026-12-08: 3 listings, 0 agreements, 0 coordinators) | Part A low. **Part B is blocked by 55 session-client sites in 30 files** (the table in Packet m1388). Apply after m1349, m1375 and m1386. |
+
+**Apply order for Packets 13–18:** m1373, then m1374, m1376, m1377 and m1379 (any order; m1379's code precondition is met at e0d13fbab), then m1375 only after m1349 (Packet 3). The P0s first: m1373, m1374, m1376, m1379. **Packets 20 and 21** (m1370, m1371) depend on nothing and may run any time; both are P0.
+
+The Wave 158 migrations that are already live are NOT packets here. Their acceptance and their exact rollback SQL are in `WAVE159-LIVE-SECURITY-READBACK.md` §3.
+
+---
+
+## Packet 1 — m1347: an opt-out keeps where it came from, and is never erased (acceptance 19)
+
+File: `supabase/migrations/m1347-an-opt-out-keeps-its-origin-and-is-never-erased.sql` (lane 159B).
+
+**Who runs it:** the owner. The `data_steward` validates the provenance and the `compliance_officer` validates the never-erase rule.
+
+**Why.** Read live 2026-12-04 (LR06, LR11, LR12, LR28, LR31):
+- `platform_suppression_list` has one FK, m1346's `source_brokerage_id → brokerages ON DELETE SET NULL`.
+  - A brokerage deletion therefore keeps the opt-out but forgets where it came from.
+- Nothing makes the list append-only:
+  - `psl_del_p` lets a platform-admin session delete a row.
+  - The service role deletes rows in `removeSuppressionEntryAction` (`app/actions/superadmin/suppression.ts:146`).
+  - `anon` and `authenticated` hold TRUNCATE on the table, which row security does not govern.
+
+**BEFORE readback** (expected values from 2026-12-04):
+```sql
+SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'platform_suppression_list';  -- 10
+SELECT count(*) FROM pg_trigger WHERE tgrelid = 'public.platform_suppression_list'::regclass AND NOT tgisinternal;           -- 0
+SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'platform_suppression_list_source_brokerage_id_fkey';      -- FOREIGN KEY (source_brokerage_id) REFERENCES brokerages(id) ON DELETE SET NULL
+SELECT has_table_privilege('authenticated', 'public.platform_suppression_list', 'TRUNCATE');                                -- true
+SELECT count(*) FROM public.platform_suppression_list;                                                                       -- 0 (record it)
+```
+
+**The change** (verbatim in the file, one transaction):
+1. Two nullable columns are added:
+   - `origin_brokerage_id uuid`, with **no** FK;
+   - `origin_recorded_at timestamptz`.
+   - A backfill sets both from `source_brokerage_id` and `created_at` (0 rows today).
+2. `platform_suppression_list_origin_stamp()` is a BEFORE INSERT trigger. It stamps the origin from the row being written, so a caller cannot supply or forge it.
+3. `platform_suppression_list_never_erased()` runs as a BEFORE UPDATE OR DELETE row trigger and as a BEFORE TRUNCATE statement trigger.
+   - It refuses every DELETE and TRUNCATE (42501).
+   - It refuses every UPDATE except the one the FK itself performs: `source_brokerage_id` set to NULL, with every other column unchanged.
+   - The service role is bound too.
+4. `REVOKE TRUNCATE … FROM anon, authenticated`.
+
+**AFTER readback:**
+```sql
+SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'platform_suppression_list'
+  AND column_name IN ('origin_brokerage_id', 'origin_recorded_at');                                                         -- 2 rows
+SELECT tgname FROM pg_trigger WHERE tgrelid = 'public.platform_suppression_list'::regclass AND NOT tgisinternal ORDER BY 1;  -- never_erased, never_truncated, origin_stamp
+SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'platform_suppression_list_source_brokerage_id_fkey';      -- unchanged (the FK is kept)
+SELECT has_table_privilege('authenticated', 'public.platform_suppression_list', 'TRUNCATE');                                -- false
+SELECT count(*) FROM public.platform_suppression_list;                                                                       -- the BEFORE number
+```
+- **Positive:** the SQL above returns:
+  - the 2 new columns;
+  - the 3 triggers;
+  - the unchanged FK;
+  - TRUNCATE revoked;
+  - the BEFORE row count.
+- **Negative:** the rehearsal below shows that DELETE, UPDATE and TRUNCATE are each refused (42501), and that a brokerage deletion leaves the origin in place.
+
+**Two-tenant rehearsal.** Run it in ONE transaction that ends in `ROLLBACK`, and save the output:
+1. Insert a throw-away brokerage and one suppression row naming it.
+2. Delete that brokerage. Expect `source_brokerage_id` NULL and `origin_brokerage_id` equal to its id.
+3. `DELETE` the row. Expect 42501.
+4. `UPDATE … SET reason = 'manual_admin'`. Expect 42501.
+5. `TRUNCATE`. Expect 42501.
+6. `ROLLBACK`.
+
+**Rollback** (exact; it keeps the two columns because they hold provenance):
+```sql
+BEGIN;
+DROP TRIGGER IF EXISTS platform_suppression_list_never_truncated ON public.platform_suppression_list;
+DROP TRIGGER IF EXISTS platform_suppression_list_never_erased ON public.platform_suppression_list;
+DROP TRIGGER IF EXISTS platform_suppression_list_origin_stamp ON public.platform_suppression_list;
+DROP FUNCTION IF EXISTS public.platform_suppression_list_never_erased();
+DROP FUNCTION IF EXISTS public.platform_suppression_list_origin_stamp();
+GRANT TRUNCATE ON public.platform_suppression_list TO anon, authenticated;
+COMMIT;
+-- destructive, separate: ALTER TABLE public.platform_suppression_list DROP COLUMN origin_recorded_at, DROP COLUMN origin_brokerage_id;
+```
+
+**What the owner accepts by applying.**
+- `removeSuppressionEntryAction` (superadmin) stops working. Its DELETE is refused, and it returns `{ ok: false }` with the refusal text, so nothing reports a removal that did not happen.
+- An entry recorded in error becomes an owner decision with its own evidence, never a delete.
+- Once m1347 is live and the schema cache is regenerated, a code lane may build a lift-as-evidence path. **No code may name the two columns before then.** The guard enforces this.
+
+**Not covered by this packet** (owner decision, LR31):
+- The TENANT-level list `contact_suppression_list` cascades away with its brokerage: `contact_suppression_list_brokerage_id_fkey ON DELETE CASCADE`.
+- Today that is reachable only through the creation rollback of a seconds-old tenant (`lib/kernel/tenant-creation-rollback.ts`).
+- `reopenLeadOnInboundConsent` (`lib/lead-intent/lead-opt-out.ts:749`) deletes tenant rows when the person consents again. That is a consented lift, not an erasure of the platform wall.
+
+## Packet 2 — m1348: three more deal tables take a row only onto a deal the writer is on
+
+File: `supabase/migrations/m1348-three-more-deal-tables-take-a-row-only-onto-a-deal-the-writer-is-on.sql` (lane 159B).
+
+**Who runs it:** the owner, with or after the WAVE156 §R.6 packet (still HELD; LR04 and LR46 show it unapplied). The agent statements are the §R.6 text verbatim, applied to three more tables. The broker statements follow §R.6 except for one difference, required by OC-5: `tc` reaches only assigned deals.
+
+**Why.**
+- LR29 shows `trx_agent_closing_checklist_items`, `trx_agent_transaction_lenders` and `trx_agent_transaction_documents` with `WITH CHECK (brokerage_id = current_user_brokerage_id())`.
+  - That CHECK never names the deal, so any seat can insert onto any deal id, including another tenant's.
+- `RLS-ADJUDICATION.tsv` marks these doors NOT_CONFINED: rows 224, 225, 227, 229, 231 and 235 (`transaction_documents`), and row 590 (`transaction_lenders`).
+
+**BEFORE readback.** Expect exactly these fingerprints, and STOP if any differs:
+```sql
+SELECT policyname, md5(policyname || cmd || coalesce(qual,'') || coalesce(with_check,'')) FROM pg_policies
+ WHERE schemaname = 'public' AND tablename IN ('closing_checklist_items','transaction_lenders','transaction_documents')
+   AND policyname LIKE 'trx\_%' ORDER BY 1;
+-- trx_agent_closing_checklist_items   661d0f78f20bd64963089c673ea40f33
+-- trx_agent_transaction_documents     83b4d9ad3621fe3d3ce9c85e2926b98f
+-- trx_agent_transaction_lenders       271508dc18a45b1cc2f6b389a0587258
+-- trx_broker_closing_checklist_items  76197bd93fd6d36018d91562964de6e3
+-- trx_broker_transaction_documents    92f8469918a08193d54504f9e9f52e33   (NOT changed by this packet)
+-- trx_broker_transaction_lenders      5074ce042a7dfd95a86e70637b07db82
+```
+
+**The change** (verbatim in the file): five `ALTER POLICY` statements in one transaction.
+- **Agent WITH CHECK.** The deal must be in the writer's tenant AND the writer must be an agent on it.
+- **Broker policy** (checklist and lenders only):
+  - It names `broker, broker_owner, broker_admin, admin, compliance_officer`.
+  - It drops the dead name `super_admin`.
+  - On write it requires the deal to be in the tenant.
+- **Transaction coordinators** (owner correction OC-5, 2026-12-07; revised the same day):
+  - `tc` is no longer tenant-wide on these two tables. A `tc` seat reads and writes a row only when the row's deal is assigned to it, through `transactions.coordinator_id` or a `transaction_assignments` row whose `transaction_coordinators.user_id` is the caller.
+  - This is the rule `lib/auth/deal-work-ownership.ts` already applies in code.
+  - LR52 (2026-12-07) counted 1 `tc` seat, 0 coordinator rows, 0 assignment rows and 0 deals with a coordinator. Today that seat reaches no checklist or lender row by its own session until a deal is assigned to it.
+  - LR54 (2026-12-07) evaluated every USING and WITH CHECK expression of this file as a read-only `WHERE` clause on its own table. All seven parse and resolve their names on the live database. Read with no signed-in user, they admit 0 rows, including the 1 live `transaction_lenders` row.
+- No USING clause on an agent policy changes.
+
+**AFTER readback:**
+- Run the same SELECT.
+  - Five fingerprints change.
+  - `trx_broker_transaction_documents` still reads `92f84699…`.
+- **Positive:**
+  - Signed in as an agent on deal D of tenant A, inserting onto deal D succeeds.
+  - With deal D assigned to a test `tc` seat of tenant A, that seat succeeds inserting a checklist row onto D.
+- **Negative:**
+  - Signed in as a contact seat and as a vendor seat of a test tenant, an INSERT into each table is refused (42501).
+  - The agent's insert onto a deal of tenant B is refused.
+  - The `tc` seat's insert onto an unassigned deal E of tenant A is refused (42501), and that seat reads no checklist or lender row of E (OC-5).
+
+**Rollback** (exact; restores the LR29 text; reopens cross-tenant inserts, so use it only to undo a measured breakage):
+```sql
+BEGIN;
+ALTER POLICY trx_agent_closing_checklist_items ON public.closing_checklist_items WITH CHECK (brokerage_id = current_user_brokerage_id());
+ALTER POLICY trx_agent_transaction_lenders ON public.transaction_lenders WITH CHECK (brokerage_id = current_user_brokerage_id());
+ALTER POLICY trx_agent_transaction_documents ON public.transaction_documents WITH CHECK (brokerage_id = current_user_brokerage_id());
+ALTER POLICY trx_broker_closing_checklist_items ON public.closing_checklist_items
+  USING ((brokerage_id = current_user_brokerage_id()) AND (current_user_type() = ANY (ARRAY['broker'::text, 'admin'::text, 'super_admin'::text, 'tc'::text])))
+  WITH CHECK ((brokerage_id = current_user_brokerage_id()) AND (current_user_type() = ANY (ARRAY['broker'::text, 'admin'::text, 'super_admin'::text, 'tc'::text])));
+ALTER POLICY trx_broker_transaction_lenders ON public.transaction_lenders
+  USING ((brokerage_id = current_user_brokerage_id()) AND (current_user_type() = ANY (ARRAY['broker'::text, 'admin'::text, 'super_admin'::text, 'tc'::text])))
+  WITH CHECK ((brokerage_id = current_user_brokerage_id()) AND (current_user_type() = ANY (ARRAY['broker'::text, 'admin'::text, 'super_admin'::text, 'tc'::text])));
+COMMIT;
+```
+
+## Packet 3 — m1349: every owner of record holds a recorded tenant leadership grant (lane A0, OC-1)
+
+File: `supabase/migrations/m1349-every-owner-of-record-holds-a-recorded-tenant-leadership-grant.sql`.
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it. The `data_steward` validates that each grant names its record.
+
+**Why** (file lines 6–17):
+- A new tenant's owner already gets the grant from the one creation sink (`lib/kernel/tenant-creation.ts`).
+- This packet records the same grant for every EXISTING owner of record.
+- The only owner-of-record fact the live schema holds is `brokerages.billing_metadata.provisioning.owner_user_id`. A seat that merely claims `broker_owner` with no record is not granted (fail closed), and nothing is granted across tenants.
+- Meanwhile `lib/kernel/resolve-user-office.ts` already treats the owner of record as tenant-wide, so no legitimate owner waits on this packet.
+
+**BEFORE readback.** Run the file's DRY RUN (lines 22–33): two counts, `would_insert` and `would_upgrade`. Quote them, and STOP if either differs from what you expect.
+- LR55 (2026-12-07 18:48 UTC) read them as 0 and 0.
+- The same read found: `organization_members` 0 rows; 0 active tenant leadership rows; 0 brokerages carrying a provisioning owner record.
+- LR56 confirmed every column the INSERT names exists live:
+  - `organization_id` and `organization_type`, which it omits, are nullable;
+  - `access_level`, `scope_kind` and `source` CHECKs admit `leadership`, `tenant` and `provisioning`.
+
+**The change** (cited; one transaction, lines 35–64):
+1. **Lines 37–49.** An owner of record already holding an ACTIVE tenant `member` row has THAT row raised to `leadership`. The prior level is kept in `evidence.m1349_upgraded_from`.
+2. **Lines 51–62.** An owner of record with no active tenant row gets one tenant `leadership` row, with `source = 'provisioning'`. Its evidence is `{basis: owner_of_record, record: …, m1349_backfill: true}`.
+3. Both steps require the user's `brokerage_id` to equal the brokerage's, the brokerage not to be deleted, and the seat to be one of admin / broker / broker_owner / broker_admin.
+
+**AFTER readback.** Run the file's READBACK (lines 66–69). `inserted` must equal the BEFORE `would_insert` and `upgraded` the BEFORE `would_upgrade` — 0 and 0 on today's data.
+- **Positive** (on a test tenant, inside a transaction that ends in ROLLBACK): a brokerage whose provisioning record names its `broker_owner` seat gets one active tenant `leadership` row for that seat.
+- **Negative:** each of these gets NO row:
+  - a seat typed `broker_owner` with no provisioning record;
+  - a provisioning owner whose `users.brokerage_id` is another tenant;
+  - a `team_lead` or `compliance_officer` seat.
+
+**Rollback** (cited, exact inverse): the file's ROLLBACK (lines 71–77).
+- It deletes the rows marked `m1349_backfill`.
+- It restores each upgraded row's level from `m1349_upgraded_from`.
+- **Note:** step 1 overwrites any `basis` / `record` keys a row's evidence already held, and the rollback removes those keys. A row that carried its own `basis` before this packet would lose it. LR55 counts 0 such rows today.
+
+## Packet 4 — m1350: a human ISA is assigned a Contact by name (lane A0, OC-5)
+
+File: `supabase/migrations/m1350-a-human-isa-is-assigned-a-contact-by-name.sql`.
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it.
+
+**Why** (file lines 4–16):
+- OC-5: a named human ISA works only the Contacts explicitly assigned to them.
+- The live schema records a coordinator's assignment, but not a human ISA's. `contacts`, `listings` and `leads` carry no ISA user column.
+
+**BEFORE readback.** Run the file's READBACK queries (lines 38–39) before applying. Both must return 0 rows.
+- LR55 (2026-12-07): `contacts.isa_user_id` 0; trigger `contacts_isa_user_same_tenant` 0; its function 0; index `contacts_isa_user_id_idx` 0.
+
+**The change** (cited; one transaction, lines 18–36):
+1. **Lines 20–21.** A nullable `contacts.isa_user_id uuid → users(id) ON DELETE SET NULL`, with a partial index on `(brokerage_id, isa_user_id)`.
+2. **Lines 23–34.** `contacts_isa_user_same_tenant()`, run BEFORE INSERT OR UPDATE OF `isa_user_id, brokerage_id`. It refuses an assignee who is not a user of the row's brokerage (23503).
+
+**AFTER readback.** The same two queries: 1 column row (`uuid`) and 1 trigger row.
+- **Positive** (a test tenant, inside a transaction that ends in ROLLBACK): assigning a tenant-A contact to a tenant-A ISA seat succeeds.
+- **Negative:**
+  - Assigning a tenant-A contact to a tenant-B user is refused (23503).
+  - Signed in as that ISA seat, no unassigned contact is listed.
+- **Risk to read before applying:** the trigger function is SECURITY INVOKER. Its same-tenant lookup on `public.users` therefore sees only the users rows the WRITER may read. A session-client writer who cannot read the assignee's row would be refused a legitimate assignment. Service-client writes are not affected. The owner may want it SECURITY DEFINER with a pinned `search_path` — A0's lane to decide.
+
+**Rollback** (cited): the file's ROLLBACK (lines 42–48) drops the trigger, function, index and column. Dropping the column loses every assignment recorded since.
+
+**Code waiting on this packet:**
+
+| File | Exported function | Read or write | Packet-only schema | Guard key | Assertion id | What the assertion drives |
+|---|---|---|---|---|---|---|
+| `lib/auth/agent-work-oversight.ts` | `resolveAssignedWork` | read | `contacts.isa_user_id` | `test:wave159-a0` | `CANARY 11 DENIED` | It drives an ISA seat through `resolveAssignedWork` on today's live schema, built with `missingColumns: { contacts: ["isa_user_id"] }`. The read gets 42703. The assertion requires `ok: false` with "not recorded yet": the refusal is relayed in words and no contact is listed. Verified 2026-12-07 by lane 159B: the guard ran 82 passed, 0 failed. |
+| `app/actions/contact-reassignment.ts` | `contactHelperAssignmentAction` | read | `contacts.isa_user_id` | `test:wave159-a0` | `§6 D7 ISA PROBE` | It drives the door's read path (the contact's own agent, no `set`) through the exported action on today's live schema, built with `missingColumns: { contacts: ["isa_user_id"] }`. The one isolated probe gets 42703. The action treats only a missing-column error as "not recorded"; any other refusal refuses the whole read. The assertion requires `ok: true`, `isaRecorded: false`, `isaUserId: null` and no ISA choice listed, while the coordinator choices are still offered and a coordinator assignment on the same contact succeeds. `ok: true` with `isaRecorded: false` can only come from that missing-column branch, so the refusal is relayed as a typed flag, not swallowed into an empty list. Assertion `§6 P2 READ` shows `isaRecorded: true` when the column exists. The dialog's words ("Inside sales (ISA) assignment is not recorded yet in this workspace — owner action pending.", `app/crm/components/reassign-contact-dialog.tsx`) are not asserted by this guard. |
+| `app/actions/contact-reassignment.ts` | `contactHelperAssignmentAction` | write | `contacts.isa_user_id` | `test:wave159-a0` | `§6 D7 ISA BEFORE m1350` | It drives an ISA assignment through the exported action. The UPDATE naming `isa_user_id` is refused PGRST204 (simulated: "Could not find the 'isa_user_id' column of 'contacts' in the schema cache"), and reads keep the in-memory 42703. The assertion requires `ok: false` with "ISA assignment is not recorded yet in this workspace — owner action pending.". It also requires exactly one PGRST204 write attempt, so the write was reached rather than skipped, and exactly one ledger row `contact.assignment.isa`, settled `failed` / `isa_column_not_recorded`, with no executed row. |
+
+Both `contact-reassignment.ts` rows were verified 2026-12-07 by lane 159B on head `f20fff17d`. Each assertion was read in the stripped source of `scripts/wave159-a0-guard.ts`, the action's code paths were read, and the guard was run: 96 passed, 0 failed.
+
+Until the owner runs this packet:
+- an ISA seat sees no assigned contacts and is told why;
+- the assignment dialog offers no ISA choice and says why;
+- an ISA assignment is refused in words.
+
+After the packet is applied and the caches are regenerated, the reads return that ISA's assigned contacts and the assignment is written. All three rows then go STALE and must be deleted.
+
+## Packet 5 — m1351: a brokerage can own its video templates (lane A4)
+
+File: `supabase/migrations/m1351-video-templates-tenant-library.sql`.
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it.
+
+**Why** (file lines 5–15):
+- `video_templates` has no tenant column, so every row is in every tenant's template picker.
+- Wave 159 closed tenant writes to it (fail closed).
+- This packet is the missing half: a nullable owner column. NULL keeps today's meaning, the platform's shared library. A value makes the row that brokerage's own.
+
+**BEFORE readback.** Both must hold; STOP if either differs.
+```sql
+SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'video_templates' AND column_name = 'brokerage_id';  -- 0
+SELECT count(*) FROM public.video_templates;                                                                                                       -- record it (LR55: 5)
+```
+LR55 (2026-12-07): 13 columns, no `brokerage_id`, 5 rows, and index `video_templates_brokerage_id_idx` absent.
+
+**The change** (cited; three idempotent statements):
+1. **Lines 20–21.** `brokerage_id uuid NULL → brokerages(id) ON DELETE CASCADE`.
+2. **Lines 23–25.** A partial index where `brokerage_id IS NOT NULL`.
+3. **Lines 27–28.** A column comment.
+
+The file has no BEGIN/COMMIT. Run it as one script. No row changes, and RLS on `video_templates` is unchanged.
+
+**AFTER readback.**
+- **Positive:** the first query returns 1; the row count equals the BEFORE number; `SELECT count(*) FROM public.video_templates WHERE brokerage_id IS NULL` equals it too (every existing row stays in the shared library).
+- **Negative** (inside a transaction that ends in ROLLBACK): an INSERT naming a brokerage id that does not exist is refused (23503).
+- **After the integrator regenerates the caches and A4's code follow-up lands**, a template saved by tenant A is not listed in tenant B's picker.
+
+**Rollback** (the file carries none; this is its exact inverse — A4's lane should add it to the file):
+```sql
+BEGIN;
+DROP INDEX IF EXISTS public.video_templates_brokerage_id_idx;
+ALTER TABLE public.video_templates DROP COLUMN IF EXISTS brokerage_id;
+COMMIT;
+```
+Dropping the column loses every tenant's ownership of its own templates. The template rows themselves survive.
+- **ON DELETE CASCADE note:** while the column exists, deleting a brokerage deletes that brokerage's own templates. Shared (NULL) rows are untouched.
+
+## Packet 6 — m1361: a contact's type is one of four (lane T)
+
+File: `supabase/migrations/m1361-contact-type-is-one-of-four.sql`.
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt` (file lines 5–6). No lane and no integrator applies it.
+- The code written by lane T works before and after it.
+- `lib/contact-types.ts` `classifyContactType` is the one mapper.
+
+**BEFORE readback** (cited): the file's three BEFORE queries (lines 30–34). LR55 (2026-12-07) read:
+- `contacts_contact_type_check` admits the eight values `buyer, seller, both, lifetime_customer, sphere, vendor, referral_partner, other`.
+- Census: buyer 2, lifetime_customer 1, seller 1. 0 sphere, vendor, referral_partner, other or NULL.
+- `ai_isa_settings.is_active` defaults to `false`, and the table has 0 rows.
+
+So the backfill is expected to touch 0 rows. STOP if the census shows a value you did not expect.
+
+**The change** (cited; one transaction, lines 36–77):
+1. **Lines 39–47.** `sphere` and `referral_partner` become a TAG, and the type becomes NULL.
+2. **Lines 49–58.** `vendor` becomes NULL plus the tag `vendor_review`. The row is not deleted.
+3. **Lines 60–65.** `other` becomes NULL.
+4. Each of steps 1–3 keeps the original in `metadata.contact_type_before_m1361`.
+5. **Lines 67–70.** The CHECK becomes `contact_type IS NULL OR contact_type IN ('buyer','seller','both','lifetime_customer')`.
+6. **Lines 72–75.** `ai_isa_settings.is_active` defaults to `true`. Existing rows are not changed.
+
+**AFTER readback** (cited): the file's AFTER queries (lines 79–86).
+- **Positive:** the census shows only the four values or NULL; the CHECK reads as in line 82; the default reads `true`.
+- **Negative** (inside a transaction that ends in ROLLBACK): an INSERT or UPDATE setting `contact_type = 'sphere'` is refused (23514). A tenant row in `ai_isa_settings` that was `false` stays `false`.
+
+**Then the integrator** regenerates `scripts/check-vocabularies.ts` from live (CLAUDE.md §3) and does the code follow-ups the file names (lines 87–92).
+
+**Rollback** (cited): the file's ROLLBACK (lines 94–106).
+- It restores the eight-value CHECK and each original type from `metadata.contact_type_before_m1361`.
+- It sets the default back to `false`.
+- The tags added in steps 1–2 stay. They are true.
+
+## Packet 7 — m1353: every subscriber legal document can carry its own recorded approval, and a document receipt is never rewritten (lane L)
+
+File: `supabase/migrations/m1353-platform-legal-document-set-approval-types.sql`.
+
+**Who runs it** (file lines 9–13): the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`, and ONLY after licensed counsel has approved the exact words of the documents. No lane and no integrator applies it.
+- Running it approves nothing. It only lets an approval be recorded.
+- Until it runs, 10 of the 12 documents in the v2026-12-07 set can never be binding. `legalDocumentBinding` in `lib/legal/subscription-agreement.ts` calls a document with no approval type "not binding". Production sign-up stays held, which is the safe direction.
+
+**BEFORE readback** (cited): the file's two SELECTs (lines 35–37). STOP if either differs. LR58 (2026-12-07) read:
+- `platform_contract_templates_contract_type_check` admits the three values `subscription_agreement`, `privacy_notice` and `consent_wording`. The table has 0 rows.
+- `platform_tos_acceptances` has no non-internal trigger, and the function `platform_tos_acceptances_document_receipt_is_final` is absent.
+- `platform_tos_acceptances`: 7 columns, 0 rows, 0 document receipts (a `tos_version` containing `@`). Row-level security is on, with 0 policies, so only the service role reaches it.
+- 0 migration rows after m1346.
+
+**The change** (cited; one transaction, lines 50–83):
+1. **Lines 52–59.** The contract-type CHECK gains ten values: each document's own key, from `platform_terms` to `electronic_records_consent`, 13 values in all. The subscription agreement and the platform privacy notice keep their existing types.
+2. **Lines 61–62.** A comment on that constraint.
+3. **Lines 64–76.** `platform_tos_acceptances_document_receipt_is_final()` raises `check_violation` when the OLD row's `tos_version` contains `@`, which is a document receipt. It is SECURITY INVOKER with a pinned `search_path`.
+4. **Lines 78–81.** The trigger of the same name, BEFORE UPDATE OR DELETE, for each row.
+
+No table is created, no column is added, and no policy changes (line 48).
+
+**AFTER readback** (cited): the same two SELECTs (line 38) return thirteen values and one trigger, `platform_tos_acceptances_document_receipt_is_final`.
+- **Positive** (inside a transaction that ends in ROLLBACK):
+  - a `platform_contract_templates` row with `contract_type = 'platform_terms'` passes the CHECK;
+  - a document receipt (`tos_version` like `platform_terms@<label>#<12 hex>`) can be INSERTed;
+  - an UPDATE of an older bare-version terms row (no `@`, such as `2026-07-01`) still succeeds, so the existing re-acceptance upsert keeps working (lines 30–31).
+- **Negative** (same transaction):
+  - an UPDATE or DELETE of that document receipt is refused (23514, "A legal document receipt (…) is final");
+  - a `contract_type` outside the thirteen is refused (23514).
+- **Not covered:** TRUNCATE is not a row event, so the row trigger does not see it. The only reader that matters is the service role, because row-level security is on with no policy.
+
+**Then the integrator** (lines 39–41):
+- regenerates `scripts/check-vocabularies.ts`, because this changes a CHECK;
+- sets `approvalContractType` for each of the ten documents in `PLATFORM_LEGAL_DOCUMENT_ROLES` (`lib/legal/subscription-agreement.ts`) to its own key, in the same change.
+
+Until then, all ten carry `approvalContractType: null`, and no code writes a new value (checked by lane 159B on `f20fff17d`).
+
+**Rollback** (cited): the file's ROLLBACK (lines 42–47). It drops the trigger and function, and puts back the three-value CHECK.
+- The CHECK part works only while no row uses a new value. If one does, the ADD CONSTRAINT fails and the transaction changes nothing.
+- The file writes the rollback with `IN (…)`, which Postgres stores as the same `= ANY (ARRAY[…])` that LR58 read.
+
+## Packet 8 — m1354: one pre-sell reel per section and appointment (lane D)
+
+File: `supabase/migrations/m1354-one-presell-reel-per-section-and-appointment.sql`.
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt` ("after owner-reviewed migration", file line 2). No lane and no integrator applies it.
+- Until it runs, the code enforces each rule itself and fails closed (lines 12–16): `deliverDueSections` → `readDuplicateSeries`, `attachChapterReelsToSections`, and `renderMeetingCmaReelForPresentation`.
+- The packet makes a racing second insert a Postgres refusal (23505) instead of a read (lines 27–28).
+
+**Why** (lines 4–10):
+- `presentation_sections` is already unique on (presentation_id, section_key) (m179).
+- Three things are not: one chapter reel could ride two parts; two released presentations of one kind could run two series for one appointment; and `enqueueCmaReelRender` inserts a fresh meeting CMA reel on every call.
+
+**BEFORE readback** (cited): the file's three PRE-FLIGHT queries (lines 18–25). Each must return zero rows, or the index build fails. Resolve duplicates by hand, never by script. LR59 (2026-12-07) read:
+- 0 duplicate groups for each of the three.
+- All three tables are empty: `presentation_sections` 0 rows, `listing_presentations` 0, `remotion_composition_renders` 0.
+- None of the three new indexes exists, and the m179 UNIQUE (presentation_id, section_key) index is present (1).
+
+**The change** (cited; one transaction, lines 30–47):
+1. **Lines 33–35.** UNIQUE `presentation_sections_one_part_per_chapter_reel` on `body->'chapter_video'->>'ai_video_project_id'`, where it is not null.
+2. **Lines 38–40.** UNIQUE `listing_presentations_one_released_series_per_appointment` on (brokerage_id, appointment_id, coalesce(presentation_type, 'listing')), where an appointment is set and delivery is approved.
+3. **Lines 43–45.** UNIQUE `remotion_renders_one_live_meeting_reel_per_presentation` on (brokerage_id, entity_id), for live `CMAReel` renders of a `listing_presentation` (queued, rendering or succeeded).
+
+The indexes are built without CONCURRENTLY, so each blocks writes to its table while it builds. All three tables are empty today (LR59), so the build is immediate.
+
+**AFTER readback.** `SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname IN ('presentation_sections_one_part_per_chapter_reel', 'listing_presentations_one_released_series_per_appointment', 'remotion_renders_one_live_meeting_reel_per_presentation');` returns 3 rows.
+- **Positive** (inside a transaction that ends in ROLLBACK):
+  - a meeting CMA reel whose earlier reel for the same presentation is `failed` or `cancelled` can be inserted;
+  - a buyer consultation and a listing presentation released for the same appointment can both exist (the deck kind is part of the key).
+- **Negative** (same transaction): each of these is refused (23505):
+  - a second part carrying the same chapter reel;
+  - a second released presentation of the same kind for the same appointment;
+  - a second queued meeting CMA reel for the same presentation.
+
+**Then the integrator** regenerates the schema caches (CLAUDE.md §3; line 27). No CHECK is added, so the vocabulary cache is unchanged.
+
+**Rollback.** The file carries none. This is its exact inverse; lane D should add it to the file:
+```sql
+BEGIN;
+DROP INDEX IF EXISTS public.presentation_sections_one_part_per_chapter_reel;
+DROP INDEX IF EXISTS public.listing_presentations_one_released_series_per_appointment;
+DROP INDEX IF EXISTS public.remotion_renders_one_live_meeting_reel_per_presentation;
+COMMIT;
+```
+No row is lost. The code's own read-based checks keep enforcing each rule.
+
+## Packet 9 — m1372: a marketing asset may be a draft (lane S, Design Studio)
+
+File: `supabase/migrations/m1372-a-marketing-asset-may-be-a-draft.sql`.
+
+**Who runs it** (file lines 5–6): the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it.
+
+**Why** (lines 8–18):
+- `marketing_assets.approval_status` defaults to `'draft'`, a value its own CHECK refuses. So an INSERT that leaves the column out is refused (23514), and every writer must name a status.
+- The code is fail-closed either way. `lib/design-studio/design-store.ts` writes every design as `'pending'` and records an approval request in `metadata.design.approval_request`. `lib/marketing/content-catalog.ts` shows a pending design with no request as "draft". Nothing in the code writes `'draft'`, so this packet changes no row and no reader.
+
+**BEFORE readback.** The file's two VERIFY queries (lines 31–33), plus a row census:
+```sql
+SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'marketing_assets_approval_status_check';   -- 3 values: pending, approved, rejected
+SELECT column_default FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'marketing_assets' AND column_name = 'approval_status';  -- 'draft'::text
+SELECT approval_status, count(*) FROM public.marketing_assets GROUP BY 1;                                       -- record it (LR60: no rows)
+```
+LR60 (2026-12-07) read:
+- the CHECK admits `pending`, `approved` and `rejected`;
+- the default is `'draft'::text`, and the column is NOT NULL;
+- 0 rows, and exactly 1 CHECK names `approval_status`.
+
+STOP if any value differs.
+
+**The change** (cited; one transaction, lines 22–29): **Lines 24–27** drop `marketing_assets_approval_status_check` and add it back with four values: `draft`, `pending`, `approved` and `rejected`.
+
+**AFTER readback.** The same queries: the CHECK lists the four values, and the default still reads `'draft'::text`.
+- **Positive** (inside a transaction that ends in ROLLBACK): an INSERT that names every other required column but leaves `approval_status` out is accepted and stored `'draft'`. Today it is refused (23514).
+- **Negative** (same transaction): `approval_status = 'archived'` is refused (23514).
+
+**Then the integrator** regenerates `scripts/check-vocabularies.ts` (line 6; CLAUDE.md §3).
+
+**Rollback.** The file states it only in words (line 20: "drop the constraint and re-add the three-value form (only if no row holds 'draft')"). This is its exact inverse, restoring the CHECK exactly as LR60 read it; lane S should add it to the file:
+```sql
+BEGIN;
+ALTER TABLE public.marketing_assets DROP CONSTRAINT IF EXISTS marketing_assets_approval_status_check;
+ALTER TABLE public.marketing_assets ADD CONSTRAINT marketing_assets_approval_status_check
+  CHECK (approval_status = ANY (ARRAY['pending'::text, 'approved'::text, 'rejected'::text]));
+COMMIT;
+```
+- If any row holds `'draft'` (`SELECT count(*) FROM public.marketing_assets WHERE approval_status = 'draft'`), the ADD CONSTRAINT fails and the transaction changes nothing.
+- The rollback brings back today's contradiction: the default is refused by the CHECK.
+
+## Packet 10 — m1365: a vendor and a representation agreement record their responsible office (lane A1, OC-10 and OC-13)
+
+File: `supabase/migrations/m1365-a-vendor-and-a-representation-agreement-record-their-responsible-office.sql`.
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it.
+
+**Why** (file lines 6–31):
+- OC-10: an office's broker sees the earnings of the vendors their office sponsors; the owner and finance see the tenant aggregate; the vendor sees its own; an unrelated office sees nothing. Nothing in the live schema says which office sponsors a vendor (LIVE READ 2026-12-07T18:21:24Z: no office, location or sponsor column on any vendor table).
+- OC-13: a buyer's or seller's agreement names the LOCATION brokerage that supervises the agent, on the draft, the rendered document and the record. The draft and the document already name it; the record has nowhere to keep it (LIVE READ 2026-12-07T18:35:51Z: no location column on `buyer_broker_agreements` or `listing_agreements`).
+
+**BEFORE readback.** The file's DRY RUN (lines 33–38), plus a catalog check that nothing of the packet exists yet:
+```sql
+SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public'
+  AND ((table_name = 'vendors' AND column_name = 'sponsor_location_id')
+    OR (table_name IN ('buyer_broker_agreements','listing_agreements') AND column_name IN ('location_id','responsible_brokerage')));   -- 0
+SELECT count(*) FROM pg_proc WHERE proname IN ('vendors_sponsor_location_same_tenant','agreement_location_same_tenant');            -- 0
+```
+LIVE READ 2026-12-07T20:12:51Z (counts only):
+- columns 0, functions 0;
+- DRY RUN `via_team` 0 and `via_inviter` 0, so the vendor backfill touches 0 rows;
+- `buyer_broker_agreements` 0 rows and `listing_agreements` 0 rows, so the agreement backfill touches 0 rows.
+
+STOP if any value differs.
+
+**The change** (cited; one transaction, lines 40–146):
+1. **Lines 43–46.** A nullable `vendors.sponsor_location_id uuid → locations(id) ON DELETE SET NULL`, with a partial index.
+2. **Lines 49–61.** `vendors_sponsor_location_same_tenant()`, run BEFORE INSERT OR UPDATE OF `sponsor_location_id, brokerage_id`. It refuses an office of another tenant (23514). SECURITY DEFINER with a pinned `search_path`.
+3. **Lines 65–79.** Backfill from what the vendor row already holds, same tenant only: the inviting (else owning) team's office, then the inviter's own office pin. Anything else stays NULL (sponsor unknown, fail closed).
+4. **Lines 82–91.** Nullable `location_id uuid → locations(id) ON DELETE RESTRICT` and `responsible_brokerage jsonb` on both agreement tables, with partial indexes.
+5. **Lines 94–109.** `agreement_location_same_tenant()` on both tables, the same rule as step 2.
+6. **Lines 114–144.** Backfill each agreement with the agent's office, else the tenant's only active office. A multi-office tenant's agreement whose agent has no office stays NULL: a person names the office, nothing is guessed.
+
+**AFTER readback.** The file's READBACK (lines 150–155): the catalog check above returns 5 columns and 2 functions, and `cross_tenant` is 0.
+- **Positive** (a test tenant, inside a transaction that ends in ROLLBACK): setting a vendor's `sponsor_location_id` to an office of its own tenant succeeds, and so does an agreement's `location_id`.
+- **Negative** (same transaction): the same writes naming an office of ANOTHER tenant are refused (23514).
+
+**Then the integrator** regenerates `scripts/schema-snapshot.ts` and the FK map (line 148; CLAUDE.md §3). The rows below then go STALE and must be deleted.
+
+**Rollback** (cited): the file's ROLLBACK (lines 157–170) is the exact inverse. It drops the triggers, functions, indexes and columns. Dropping the columns loses every sponsor and agreement office recorded since; the code then fails closed again, exactly as it does today.
+
+**Code waiting on this packet:**
+
+| File | Exported function | Read or write | Packet-only schema | Guard key | Assertion id | What the assertion drives |
+|---|---|---|---|---|---|---|
+| `app/actions/buyer-broker-agreements.ts` | `createBBADraftAction` | write | `buyer_broker_agreements.location_id` | `test:wave159-a1` | `T60 NEGATIVE (m1365 NOT applied — today's live schema; RED AT BASE)` | A multi-office tenant's draft through the exported action. The insert naming the office is refused PGRST204 (simulated, exactly as PostgREST words it), reached exactly once. The assertion requires `ok: false` with "cannot yet name the office" and zero agreement rows. `T60 POSITIVE (m1365 NOT applied)` shows a one-office tenant drafting as before after the same refusal. |
+| `app/actions/buyer-broker-agreements.ts` | `createBBADraftAction` | write | `buyer_broker_agreements.responsible_brokerage` | `test:wave159-a1` | `T60 NEGATIVE (m1365 NOT applied — today's live schema; RED AT BASE)` | The same insert, which names both columns; the same assertion. |
+| `app/actions/listings-kernel.ts` | `sendListingAgreementForSignatureAction` | read | `listing_agreements.location_id` | `test:wave159-a1` | `T61 NEGATIVE (m1365 NOT applied — today's live schema; RED AT BASE)` | The send's one isolated probe gets 42703. The assertion requires blocker `responsible_office` with "cannot yet name the office", zero listing-agreement writes and no e-sign provider reached. `T61 POSITIVE — with m1365 applied` shows a one-office tenant passing the office rule after the same probe. |
+| `app/actions/seller-listing/execution-engine.ts` | `markAgreementSigned` | write | `listing_agreements.location_id` | `test:wave159-a1` | `T61 NEGATIVE (m1365 NOT applied — the executed agreement; RED AT BASE)` | A multi-office tenant's executed agreement through the exported action. The insert naming the office is refused PGRST204, reached exactly once. The assertion requires `success: false` with "cannot yet name the office" and zero listing-agreement rows. `T61 POSITIVE (the executed agreement; RED AT BASE)` shows a one-office tenant recording as before after the same refusal. |
+| `app/actions/seller-listing/execution-engine.ts` | `markAgreementSigned` | write | `listing_agreements.responsible_brokerage` | `test:wave159-a1` | `T61 NEGATIVE (m1365 NOT applied — the executed agreement; RED AT BASE)` | The same insert, which names both columns; the same assertion. |
+| `lib/brokerage/compliance-identity.ts` | `agreementResponsibleOffice` | read | `buyer_broker_agreements.location_id` | `test:wave159-a1` | `T60 POSITIVE — an agreement already drafted names the office recorded on it` | The read of the recorded office gets 42703. Only a missing-column answer falls back to the agent's office now; any other refusal refuses. The assertion requires the agent's office (Harbor) without the column, the recorded office (Summit) with it, and no office for another tenant. |
+| `lib/brokerage/compliance-identity.ts` | `agreementResponsibleOffice` | read | `listing_agreements.location_id` | `test:wave159-a1` | `T61 POSITIVE (an executed listing agreement names its office; RED AT BASE)` | The same rule for a listing agreement: 42703 falls back to the agent's office now, the column names the recorded office, and another tenant gets none. |
+| `lib/vendors/vendor-scope.ts` | `readVendorSponsorOffices` | read | `vendors.sponsor_location_id` | `test:wave159-a1` | `T62 NEGATIVE (m1365 NOT applied — today's live schema; fail closed)` | The read gets 42703 and returns `recorded: false`. The assertion requires the office-1 broker to read none of the vendor's earnings, told in words that the sponsoring office is not recorded, while the owner still reads them and the billing page says sponsors are not recorded. |
+| `lib/vendors/vendor-scope.ts` | `recordVendorSponsorOffice` | write | `vendors.sponsor_location_id` | `test:wave159-a1` | `T62 NEGATIVE (the writer before m1365; RED AT BASE)` | The update is refused PGRST204, reached exactly once. The assertion requires `outcome: not_recorded_yet` with "not recorded yet … owner action pending" and no sponsor written. With the column it records Harbor Office; a second inviter gets `already_sponsored` (the update is selected and counted). `T62 POSITIVE (the writer; RED AT BASE)` drives the same write through `inviteVendorToPlatformAction`. |
+
+Verified 2026-12-07 by lane 159A1: `test:wave159-a1` ran 207 passed, 0 failed (`WAVE159_A1_PASS`), and 88 passed, 119 failed at base `77122101c`.
+
+Until the owner runs this packet:
+- an office broker reads none of a vendor's earnings, and is told why;
+- a one-office tenant drafts, sends and records agreements exactly as before;
+- a multi-office tenant's agreement is refused in words before anything is written or sent.
+
+## Packet 11 — m1355: the full presentation is a registered composition (lane V, gate G159-08)
+
+File: `supabase/migrations/m1355-the-full-presentation-is-a-registered-composition.sql` (lane 159V; section written by lane 159B from the file and LR70).
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it.
+
+**Why** (file lines 2–19). The whole pre-listing presentation — the approved chapter clips in deck order, the tenant's brand cards and a call to action — has a composition (`remotion/FullListingPresentation.tsx`) but no row in `remotion_compositions`. Until the row exists, nothing renders, nothing is charged and nothing is sent: both doors that would use it refuse first.
+
+**BEFORE readback.** LIVE READ LR70 2026-12-07T20:57:53Z (counts and catalog only):
+```sql
+SELECT count(*) FROM public.remotion_compositions WHERE composition_id = 'FullListingPresentation';   -- 0
+SELECT count(*) FROM public.remotion_compositions;                                                   -- 34
+SELECT count(*) FROM public.remotion_compositions WHERE composition_id = 'VideoCoverThumb';          -- 1 (the thumbnail it names)
+SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'public.remotion_compositions'::regclass AND contype IN ('c','p');
+-- category CHECK admits 'presentation'; orientation CHECK admits 'horizontal'; PRIMARY KEY (composition_id)
+```
+All 19 columns the INSERT names exist (LR70). STOP if the first count is not 0 or a CHECK no longer admits the two values.
+
+**The change** (cited; file lines 20–35). One INSERT of the `FullListingPresentation` row: 1920×1080, 30 fps, `duration_frames` 16530 (the CAP: 540 s of body plus 11 s of cards, mirrored in `lib/remotion/composition-geometry.ts` and `remotion/Root.tsx`), `tier_access` `{solo_agent}` like `ListingSectionReel`, no stock bookends, thumbnail `VideoCoverThumb`. `ON CONFLICT (composition_id) DO UPDATE` re-activates it if a row appears first. It adds no column, table or function, so no code is registered under the schema register.
+
+**AFTER readback.**
+```sql
+SELECT composition_id, category, orientation, duration_frames, is_active, thumbnail_composition_id
+  FROM public.remotion_compositions WHERE composition_id = 'FullListingPresentation';   -- 1 row: presentation, horizontal, 16530, true, VideoCoverThumb
+SELECT count(*) FROM public.remotion_compositions;                                      -- 35
+```
+- **Positive:** the row reads back as above, and queueing a full presentation for a test listing whose chapters are approved returns `queued: true` (one render row, `render_status` queued).
+- **Negative:** queueing for a listing with an unapproved chapter still returns `state: refused` with the planner's reasons. The planner, not the registry, decides what is assembled. A second queue for the same presentation finds the first render and does not add another.
+
+**Rollback** (exact inverse; nothing else writes this row):
+```sql
+DELETE FROM public.remotion_compositions WHERE composition_id = 'FullListingPresentation';
+```
+Both doors then refuse again, exactly as today.
+
+**Code that waits on this row (not on schema):**
+
+| File | Exported function | What it does before the row exists |
+|---|---|---|
+| `app/api/internal/remotion/render-composition/route.ts` | `POST` | Throws `composition_not_registered` before any provider call (line 126). |
+| `lib/video/playable-video.ts` | `queueFullPresentation` | Reads the registry row before queueing and returns `state: "owner_held"` with "its composition is not registered (owner SQL packet m1355). Nothing was queued." (lines 621–624). |
+
+## Packet 12 — m1360: an e-mail handed to the provider is not a delivery (lane K2)
+
+File: `supabase/migrations/m1360-an-email-handed-to-the-provider-is-not-a-delivery.sql` (lane 159K2; section written by lane 159B from the file and LR71).
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it.
+
+**Why** (file lines 3–27). The campaign sender used to store the number of messages the mail provider ACCEPTED in `email_campaigns.delivered_count`, and the Command Center read `delivered_count > 0` as "Delivered". The sender no longer writes it. `delivered_count` is now written only from the provider's own delivery events. The accepted number is derived from the outcome ledger and stored nowhere. This packet gives it its own column.
+
+**BEFORE readback.** The file's BEFORE (lines 29–35). LIVE READ LR71 2026-12-07T20:57:55Z:
+- `email_campaigns` has `delivered_count`, `recipient_count`, `status` and `brokerage_id`, and **no** `accepted_count`;
+- 0 campaigns, 0 sent, 0 campaign claims in `outcome_reconciliations`;
+- the CHECK is not present.
+
+So the backfill touches 0 rows today. STOP if `accepted_count` already exists.
+
+**The change** (cited; one transaction, lines 37–60):
+1. Lines 40–46: a nullable `accepted_count integer`, a CHECK that it is NULL or ≥ 0, and a column comment. NULL means "not recorded", never zero.
+2. Lines 48–58: backfill from the ledger, one claim per accepted message, same tenant only. A campaign with no claim keeps NULL.
+
+**AFTER readback.** The file's AFTER (lines 62–74): the column is integer, nullable, with no default; the CHECK text reads back.
+- **Positive:** `delivered_exceeds_ledger` is 0 — no campaign claims more confirmed deliveries than the ledger holds claims for it.
+- **Negative:** inside `BEGIN … ROLLBACK`, `UPDATE public.email_campaigns SET accepted_count = -1 WHERE id = '<test campaign>'` is refused by `email_campaigns_accepted_count_nonnegative` (23514).
+
+**Rollback** (cited): the file's ROLLBACK (lines 76–82, commented) drops the CHECK and the column. Only the backfill is lost, and the ledger can recompute it.
+
+No code names `accepted_count` today (the guard's §B scan finds no use), so no row is registered. After the owner applies it and the integrator regenerates `scripts/schema-snapshot.ts`, the sender may write `accepted_count: sent` (file lines 24–27).
+
+## Packet 13 — m1373: a user cannot rewrite their own role, tenant or office (lane 159B, review finding A, P0)
+
+File: `supabase/migrations/m1373-a-user-cannot-rewrite-their-own-role-tenant-or-office.sql` (lane 159B).
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it.
+
+**Apply order:** first of the reach packets. It depends on nothing. The code change it needs (the invitation re-send, below) is in the same commit as the packet.
+
+**What is open today** (LIVE READS LR61 2026-12-07T20:16:24Z, LR62 20:17:18Z, LR63 20:17:37Z, LR73 20:58:37Z, LR79 21:03:23Z, LR90 21:44:03Z):
+1. Policy "Users can update own row" is PERMISSIVE UPDATE for `authenticated`, USING and WITH CHECK `id = auth.uid()`. Both `authenticated` and `anon` hold table-level INSERT, UPDATE, DELETE and TRUNCATE (ACL `arwdDxtm`), and there is no trigger on `public.users`. So any signed-in user can `PATCH /rest/v1/users?id=eq.<self>` and make themselves platform staff (`platform_role`), change `user_type`, or move their own tenant, office or team.
+2. Policy "Users can insert own row" (INSERT, `id = auth.uid()`): a user whose row is absent inserts it with any role and tenant.
+3. `repoint_user_identity(p_from, p_to)` is SECURITY DEFINER, and EXECUTE is granted to `anon` and `authenticated` (LR62). It copies one users row onto another id, repoints every foreign key and deletes the original: any caller can take over any identity.
+4. `handle_new_auth_user()` (AFTER INSERT ON `auth.users`) seeds `brokerage_id` and `user_type` from `raw_user_meta_data`. The PUBLIC sign-up endpoint lets the person set that, so a sign-up can name its own tenant and role, and the default type was `agent`.
+
+**The end-user test, and why it is not `current_user` alone.** The trigger treats a statement as an end user's when `current_user` is `authenticated`/`anon` **or** the PostgREST JWT role claim is `authenticated`/`anon`.
+- Inside a SECURITY DEFINER function `current_user` is the owner (`postgres`), so a `current_user`-only test would let every definer rpc an end user can call rewrite these columns for them. The claim half refuses that.
+- service_role passes (every server door built on `lib/supabase/service.ts`), and so do pg_cron, the SQL editor and GoTrue (no claim).
+- The public functions whose bodies write `public.users` today (LR62) are:
+  - `repoint_user_identity` — closed to end users by step 4;
+  - `handle_new_auth_user` — runs under GoTrue with no claim, so it passes;
+  - the invoker self-tests `assert_cross_tenant_read_isolation` and `assert_tenant_isolation`. Their users INSERTs run before they set any claim (LR68 20:55:37Z), so the owner can still run them from the SQL editor.
+
+**The column split** (the packet's `privileged` array and its `GRANT UPDATE (…)` list are the only copies; `scripts/wave159-b-guard.ts` §F checks the two are disjoint and together are exactly the 29 columns in `scripts/schema-snapshot.ts`):
+
+| Privileged — the server only (18) | Why |
+|---|---|
+| `id`, `created_at`, `created_by` | Identity and provenance never change. |
+| `email` | Identity. It changes through Supabase Auth (`auth.users`), and `users_email_key` is unique (LR65); the server's `repoint_user_identity` is the door. |
+| `username`, `password_hash` | A unique login handle (`users_username_key`) and a credential. |
+| `user_type`, `role` | The seat's role — the tenant roster (CLAUDE.md §4). |
+| `platform_role` | Platform staff. |
+| `brokerage_id`, `brokerage` | The tenant (CLAUDE.md §4: tenant comes from the session, never from the user). |
+| `location_id` | The office — OC-2 office scope reads it. |
+| `team_id` | The team — a team lead's board reads it. |
+| `status` | Suspension and deactivation. |
+| `deleted_at` | A deleted seat must not undelete itself. |
+| `is_contact`, `contact_type`, `contact_persona` | Whether the seat is a client. Portal and staff reach both read it. |
+
+| Self-service — the person, through the existing policy (11) | Why |
+|---|---|
+| `first_name`, `last_name`, `email_signature`, `personal_website_url`, `presentation_take`, `assistant_wake_name` | The person's own name and presentation. |
+| `phone` | The person's own number. **Decision:** it stays self-service, because the person must be able to correct it, and SQL cannot tell a correction from a redirect. **Code-side constraint for lane E1** (not blocked in SQL): the whisper bridge dials `users.phone` (lane R), and `lib/voice/text-command.ts:69` resolveStaffByPhone authenticates an inbound text command by matching `users.phone`, first match wins. A staff seat that sets its phone to another staff member's number would take that member's text commands. Both doors must refuse an ambiguous match and dial or trust only a verified number. |
+| `communication_preferences`, `predictive_auto_send_opt_out` | The person's own preferences, including opting themselves out of a feature. |
+| `updated_at`, `last_dashboard_visit_at` | Timestamps the person's own edits and visits set. |
+
+**BEFORE readback** (file lines 35–40; STOP if any differs):
+```sql
+SELECT count(*) FROM pg_trigger WHERE tgrelid = 'public.users'::regclass AND NOT tgisinternal;          -- 0
+SELECT policyname, cmd FROM pg_policies WHERE schemaname = 'public' AND tablename = 'users' ORDER BY 1;  -- 3 rows
+SELECT has_table_privilege('anon', 'public.users', 'UPDATE'), has_table_privilege('authenticated', 'public.users', 'UPDATE'),
+       has_function_privilege('anon', 'public.repoint_user_identity(uuid, uuid)', 'EXECUTE');           -- t, t, t
+SELECT count(*) FROM public.users WHERE platform_role IS NOT NULL;                                      -- 3 (LR66)
+```
+Rows this packet changes: 0. The `handle_new_auth_user` replacement affects only future sign-ups.
+
+**The change** (cited; one transaction, file lines 42–148):
+1. Lines 45–76: `users_privileged_columns_are_server_only()`, BEFORE INSERT OR UPDATE. For an end user it refuses any INSERT and any CHANGE of a privileged column (42501, with words). A write that carries the same value passes.
+2. Lines 80–82: revoke table-level INSERT, UPDATE, DELETE and TRUNCATE from `anon` and `authenticated`, then grant UPDATE back to `authenticated` on the 11 self-service columns by name. A column REVOKE alone does nothing while the table-level grant stands, because the table grant covers every column. The trigger is the rule; the grants are defence in depth.
+3. Line 85: drop "Users can insert own row". No end-user insert path exists in the code (census below).
+4. Lines 88–89: `repoint_user_identity` executes for `service_role` only.
+5. Lines 97–146: `handle_new_auth_user()` seeds `brokerage_id` and `user_type` only from `raw_app_meta_data`, which only the service role can set. A seat no server door has typed yet is seeded as `contact` with no tenant, never `agent`. LR90 shows `users.user_type` is NOT NULL with no default, so the trigger must name a value. On conflict the existing tenant wins (`COALESCE(public.users.brokerage_id, EXCLUDED.brokerage_id)`).
+
+The LR79 text this replaces, quoted in full so the rollback is exact:
+```sql
+CREATE OR REPLACE FUNCTION public.handle_new_auth_user()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+DECLARE
+  meta_full_name text;
+  parsed_first   text;
+  parsed_last    text;
+BEGIN
+  meta_full_name := COALESCE(
+    NEW.raw_user_meta_data->>'full_name',
+    NEW.raw_user_meta_data->>'name',
+    NULLIF(TRIM(BOTH ' ' FROM
+      COALESCE(NEW.raw_user_meta_data->>'first_name','') ||
+      ' ' ||
+      COALESCE(NEW.raw_user_meta_data->>'last_name','')
+    ), '')
+  );
+  parsed_first := COALESCE(
+    NEW.raw_user_meta_data->>'first_name',
+    split_part(COALESCE(meta_full_name, ''), ' ', 1)
+  );
+  parsed_last := COALESCE(
+    NEW.raw_user_meta_data->>'last_name',
+    NULLIF(
+      regexp_replace(COALESCE(meta_full_name, ''), '^\S+\s*', ''),
+      ''
+    )
+  );
+  INSERT INTO public.users (
+    id, email, first_name, last_name, brokerage_id, user_type, is_contact, created_at, updated_at
+  ) VALUES (
+    NEW.id, NEW.email,
+    COALESCE(NULLIF(parsed_first, ''), ''), COALESCE(NULLIF(parsed_last, ''), ''),
+    NULLIF(NEW.raw_user_meta_data->>'brokerage_id', '')::uuid,
+    COALESCE(NEW.raw_user_meta_data->>'user_type', 'agent'),
+    false, NOW(), NOW()
+  )
+  ON CONFLICT (id) DO UPDATE SET
+    email        = EXCLUDED.email,
+    first_name   = COALESCE(NULLIF(EXCLUDED.first_name, ''), public.users.first_name),
+    last_name    = COALESCE(NULLIF(EXCLUDED.last_name, ''),  public.users.last_name),
+    brokerage_id = COALESCE(EXCLUDED.brokerage_id, public.users.brokerage_id),
+    user_type    = COALESCE(public.users.user_type, EXCLUDED.user_type),
+    updated_at   = NOW();
+  RETURN NEW;
+END;
+$function$
+```
+
+**The invite census** (why step 5 breaks no invite). Every door that creates an auth user, and who writes the users row:
+
+| Door | Writes the users row? |
+|---|---|
+| `lib/kernel/users.ts` inviteUser (`inviteUserByEmail` at line 1017) and the bulk door (line 1418) | Yes, on the service client, right after the invite. |
+| `lib/kernel/users.ts` redispatchInvitation (line 1211) | **Changed in this pass.** It leaned on the metadata seed. It now writes `user_type`, `role`, `brokerage_id` and `team_id` itself on the service client, only onto a row with no tenant and no platform role (`.is("brokerage_id", null).is("platform_role", null)`). A refused write is reported and returned as "Sent, but the member's user row was refused". Callers: `app/actions/admin/invitations.ts:151` (tenant from the session) and `app/actions/superadmin/tenant-users.ts:397`. |
+| `app/actions/superadmin/platform-staff.ts:92` | Yes, on the service client. |
+| `lib/auth/provision-isa-actor.ts:51` (`createUser`) | Yes, on the service client. |
+| `app/actions/demo-auth.ts:190` (`signUp`) | Yes: provisionDemoProfile on the service client. |
+| `app/actions/vendor-invite.ts:232` | At acceptance (acceptVendorInvitation, service client). Until the vendor accepts, the row reads `contact` with no tenant. That is safe: the auth callback honours `next` first, and the accept flow refuses only a tenant mismatch. |
+| `app/actions/admin/create-subscriber.ts:271` | Re-invites a seat whose row is already written; its metadata seed becomes moot. |
+| `app/login/page.tsx:167`, `app/portal/login/page.tsx:42`, `lib/portal/portal-invite-core.ts:257` (`signInWithOtp`) | A self-created account is a `contact` with no tenant until a server door types it. |
+| `lib/assets/screenshot-capture.ts:796` (`generateLink`) | An existing demo owner; it creates nobody. |
+
+**AFTER readback** (file lines 150–165):
+```sql
+SELECT tgname FROM pg_trigger WHERE tgrelid = 'public.users'::regclass AND NOT tgisinternal;   -- users_privileged_columns_are_server_only
+SELECT has_table_privilege('anon', 'public.users', 'UPDATE'), has_table_privilege('authenticated', 'public.users', 'UPDATE'),
+       has_column_privilege('authenticated', 'public.users', 'first_name', 'UPDATE'),
+       has_column_privilege('authenticated', 'public.users', 'platform_role', 'UPDATE'),
+       has_function_privilege('anon', 'public.repoint_user_identity(uuid, uuid)', 'EXECUTE');  -- f, f, t, f, f
+```
+Run the rest as the owner, inside `BEGIN … ROLLBACK`. For a signed-in test user: `SET LOCAL ROLE authenticated`, then `set_config('request.jwt.claims', '{"sub":"<id>","role":"authenticated"}', true)`.
+- **Positive:** a signed-in test user's `UPDATE public.users SET first_name = first_name WHERE id = '<self>'` updates 1 row.
+- **Positive:** as `service_role`, `UPDATE … SET status = status, team_id = team_id` updates 1 row.
+- **Positive:** an admin invite of a new test e-mail through the product (Users › Invite) yields the invited type and the tenant.
+- **Negative:** the same signed-in user's `UPDATE public.users SET user_type = 'admin' WHERE id = '<self>'` is refused 42501.
+- **Negative:** `SELECT public.repoint_user_identity('<a>', '<b>')` as `authenticated` is refused 42501.
+- **Negative:** a public sign-up of a new test e-mail sending `data: {user_type: 'admin', brokerage_id: '<a tenant>'}` yields `contact, NULL`.
+
+**Rollback** (file lines 167–177, exact inverse): drop the trigger and its function; revoke the 11 column grants; grant INSERT, UPDATE, DELETE and TRUNCATE back to `anon` and `authenticated`; recreate "Users can insert own row"; grant EXECUTE on `repoint_user_identity` back to PUBLIC, `anon` and `authenticated`; re-run the LR79 `handle_new_auth_user` text quoted above.
+
+**Session-client writers of these columns:**
+
+| File | Function | Columns | Client | Once applied |
+|---|---|---|---|---|
+| (none) | — | — | — | The census (`scripts/wave159-b-guard.ts` §F) finds 0 end-user session writes of a privileged `users` column. |
+| `app/actions/user-profile.ts` (lines 26, 98, 227, 243) | profile actions | self-service only | act-as seam (`resolveWriteContext().db`) | Unaffected. |
+| `app/actions/agent-settings.ts:93`, `app/actions/settings/reputation-preferences.ts:58` | settings | `assistant_wake_name`, preferences | session | Unaffected. |
+| `app/api/agent/update-video-profile/route.ts:76` | `POST` | `users.elevenlabs_voice_id` | session | That column is ABSENT live, and the write is best-effort today (incidental finding, listed OPEN below). |
+
+**Code waiting on this packet:** none. The packet adds no column; its new functions are named by no code.
+
+**Open code-side finding (P0, needs a lane, not SQL):** `lib/identity/get-agent-context.ts:141` and `:150`, and `lib/auth/useAuth.ts:121` and `:202`, fall back to the auth user's `user_metadata` for `user_type` and `brokerage_id` when the users row lacks them. The person can write `user_metadata` themselves (`auth.updateUser`). This packet stops the ROW from being rewritten, but those readers would still trust a self-written claim. They must read only the users row (or `app_metadata`) and fail closed.
+
+## Packet 14 — m1374: an agent cannot rewrite their own split, fees, team or office (lane 159B, review finding B, P0)
+
+File: `supabase/migrations/m1374-an-agent-cannot-rewrite-their-own-split-fees-team-or-office.sql` (lane 159B).
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it.
+
+**Apply order:** after m1373 (same end-user test; either order works, but m1373 first closes the row the agents row hangs off).
+
+**What is open today** (LIVE READS LR61 2026-12-07T20:16:24Z, LR65 20:54:55Z, LR66 20:55:17Z, LR73 20:58:37Z):
+1. Policy `agents_update_own` is PERMISSIVE UPDATE, roles `public`, USING and WITH CHECK `user_id = auth.uid()`. `authenticated` and `anon` hold table-level INSERT, UPDATE, DELETE and TRUNCATE. The only triggers are:
+   - `agents_gamification_points_server_only`, which guards `gamification_points` alone and lets any statement with `auth.uid()` NULL through;
+   - `agents_start_date_from_agreement`, which validates `start_date`.
+
+   So an agent can set their own `commission_split`, every fee, `team_id`, `location_id`, `brokerage_id` and `is_active`.
+2. Policy `agents_insert_own` (INSERT, `user_id = auth.uid()`) with `agents_user_id_key` UNIQUE (LR65): any signed-in user with no agents row can insert ONE, naming any tenant and any split. LR66 counts 18 of 23 live users with no agents row, among them 4 contact seats and 4 vendor seats.
+
+**The end-user test** is m1373's, for the same reason. The public functions whose bodies write `public.agents` (LR62, LR67):
+- `award_agent_points` and `award_agent_points_once`: SECURITY DEFINER, EXECUTE for `service_role` only, reached from `lib/gamification/award-points.ts` on the service client — claim `service_role`, so they pass;
+- the invoker self-test `assert_cross_tenant_read_isolation`, which inserts before it sets any claim (LR68).
+
+**The column split** (the packet's `privileged` array and `GRANT UPDATE (…)` list are the only copies; together exactly the 59 columns in the snapshot):
+
+| Privileged — the brokerage's door only (43) | Why |
+|---|---|
+| `id`, `user_id`, `created_at` | Identity, and the one link to the seat (`agents_user_id_key`). |
+| `brokerage_id`, `team_id`, `location_id` | Tenant, team and office — reach. |
+| `is_active`, `onboarding_status` | Activation is the brokerage's certification (certifyAgent). |
+| `commission_split`, `transaction_fee`, `desk_fee`, `technology_fee`, `eo_insurance_fee`, `royalty_percent` | The money terms of the agent's agreement. |
+| `fees_autopay_enabled` | **Decision: privileged.** No code writes it (census: 0 writers in `app/`, `lib/`, `components/`). It tells the brokerage whether to charge the agent's saved card automatically, which is a payment instruction. An agent choosing autopay is legitimate, but that choice must come through a server door that records consent, and none exists yet. |
+| `default_payment_method_id`, `stripe_customer_id` | Payment identity, written by the billing door. A self-set customer id points billing at another customer. |
+| `anniversary_date`, `start_date`, `start_date_source` | Cap-year anchors: the cap resolver reads them. |
+| `career_tier`, `tier_updated_at` | The tier the career-tier door sets; it drives plan terms. |
+| `gamification_points`, `ytd_gci`, `ytd_transactions`, `total_sales_lifetime`, `listings_active`, `transactions_ytd` | Production and points computed by the server; leaderboards and tiers read them. |
+| `ethics_completed_at`, `ethics_due_date`, `ce_hours_required`, `ce_hours_completed`, `ce_cycle_end_date` | Compliance records. A self-set completion is a false compliance record. |
+| `covering_agent_id`, `coverage_until` | Who covers the agent's work — reach to their contacts. |
+| `conv_ai_agent_id`, `voice_id`, `avatar_id`, `assistant_voice_id`, `assistant_avatar_id`, `prospect_voice_id`, `voice_preference` | Provider resources bound to paid accounts and recorded voice consent, written by the voice and avatar doors. |
+| `public_slug` | The agent's public address, unique (`agents_public_slug_key`). A self-set slug can take another agent's page address. |
+
+| Self-service — the agent, through `agents_update_own` (16) | Why |
+|---|---|
+| `bio`, `profile_image_url`, `photo_url`, `languages`, `specializations`, `years_experience` | The agent's own profile. |
+| `phone_mobile`, `phone_office` | The agent's own numbers (the same E1 constraint as `users.phone` applies to text-command's second door, `lib/voice/text-command.ts:91`). |
+| `license_number`, `license_state`, `license_expiry` | The agent's own license details, entered in onboarding (`app/actions/onboarding/license.ts:369`, session client). Verification lives in `license_verifications`, not here. |
+| `widget_embed_enabled`, `widget_position`, `direct_mail_size_prefs`, `notification_preferences` | The agent's own display and notification preferences. |
+| `updated_at` | Timestamp. |
+
+**BEFORE readback** (file lines 26–29; STOP if any differs):
+```sql
+SELECT tgname FROM pg_trigger WHERE tgrelid = 'public.agents'::regclass AND NOT tgisinternal ORDER BY 1;   -- 2 rows
+SELECT policyname, cmd FROM pg_policies WHERE schemaname = 'public' AND tablename = 'agents' ORDER BY 1;     -- 4 rows
+SELECT has_table_privilege('anon', 'public.agents', 'UPDATE'), has_table_privilege('authenticated', 'public.agents', 'INSERT');  -- t, t
+```
+Rows this packet changes: 0.
+
+**The change** (cited; one transaction, file lines 31–75):
+1. Lines 33–64: `agents_privileged_columns_are_server_only()`, BEFORE INSERT OR UPDATE. For an end user it refuses any INSERT and any CHANGE of a privileged column (42501). A write of the same value passes.
+2. Lines 68–70: revoke the table-level write grants from `anon` and `authenticated`; grant UPDATE back on the 16 self-service columns.
+3. Line 73: drop `agents_insert_own`. Both agents INSERTs in the code run on the service client.
+
+**AFTER readback** (file lines 77–87):
+```sql
+SELECT tgname FROM pg_trigger WHERE tgrelid = 'public.agents'::regclass AND NOT tgisinternal ORDER BY 1;     -- 3 rows
+SELECT has_table_privilege('authenticated', 'public.agents', 'INSERT'),
+       has_column_privilege('authenticated', 'public.agents', 'bio', 'UPDATE'),
+       has_column_privilege('authenticated', 'public.agents', 'commission_split', 'UPDATE'),
+       has_table_privilege('anon', 'public.agents', 'UPDATE');                                                 -- f, t, f, f
+```
+- **Positive:** a signed-in test agent's `UPDATE public.agents SET bio = bio WHERE user_id = '<self>'` updates 1 row.
+- **Positive:** as `service_role`, `UPDATE … SET commission_split = commission_split` updates 1 row.
+- **Negative:** the same test agent's `UPDATE public.agents SET commission_split = 100 WHERE user_id = '<self>'` is refused 42501.
+- **Negative:** a signed-in contact seat with no agents row: `INSERT INTO public.agents (user_id, brokerage_id) VALUES ('<seat>', '<any>')` is refused 42501.
+
+**Rollback** (file lines 89–96, exact inverse): drop the trigger and function; revoke the 16 column grants; grant the table-level writes back to `anon` and `authenticated`; recreate `agents_insert_own`.
+
+**Session-client writers of these columns:**
+
+| File | Function | Columns | Client | Once applied |
+|---|---|---|---|---|
+| `app/actions/ai-agent-onboarding.ts` | `certifyAgent` | `is_active`, `onboarding_status` | was the session client; **moved to the service client** behind its existing gate (commit 317974fb0) | Unaffected. |
+| `app/actions/onboarding/license.ts:369` | license step | `license_number`, `license_state`, `license_expiry` (self-service) | session | Unaffected. |
+| (none other) | — | — | — | The census finds 0 remaining end-user session writes of a privileged `agents` column. |
+
+**Code waiting on this packet:** none (no column added).
+
+## Packet 15 — m1375: a contact is reached by assignment and by office, not by seat type (lane 159B, review finding C, P1; OC-5 and OC-2)
+
+File: `supabase/migrations/m1375-contacts-reach-follows-assignment-and-office.sql` (lane 159B).
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it.
+
+**Apply order: after m1349 (Packet 3).** The packet's step 0 (file lines 30–40) refuses the whole packet, changing nothing, while any owner of record lacks a tenant leadership grant. So a tenant owner is never narrowed to one office for want of the grant row. It does not use m1350 (`contacts.isa_user_id`). A human ISA has no contacts policy today and gets none here; that fails closed, and the ISA's doors read through the service client.
+
+**Which existing packet covers contacts?** None of R-1…R-8 touches `public.contacts` (R-3 and m1348 are deal tables; R-7 says office scope has no packet). This packet is the one.
+
+**What is open today** (LIVE READ LR69 2026-12-07T20:55:45Z):
+- `tc_read_brokerage_contacts` admits a seat typed `tc` / `transaction_coordinator` to EVERY contact of its tenant. **OC-5:** a coordinator (and a human ISA) reaches only what it is assigned.
+- `broker_read_brokerage_contacts`, `broker_update_brokerage_contacts` and `broker_delete_brokerage_contacts` admit a seat typed `broker` / `broker_owner` to the whole tenant. **OC-2:** an owner reaches the whole tenant only on recorded owner-of-record evidence; an office broker reaches its own office.
+- `agent_update_own_contacts` is fine and is not touched.
+
+**The rule is the code's.** For a broker or broker_owner seat of the contact's tenant, the packet's `broker_office_reaches_contact()` (file lines 44–88) admits the contact when ANY of these holds; everything else, and any missing fact, is no row:
+- (a) the tenant has fewer than two active offices;
+- (b) the seat holds an active tenant leadership grant (m1349);
+- (c) the contact is the seat's own work;
+- (d) the contact's office is one the seat holds. The office is the contact's own office, else its team's office, else its agent's office. The seat holds it by an office grant, as its managing broker, or as its own `users.location_id`;
+- (e) the contact's team is one the seat leads or holds a team grant for.
+
+This is the rule `lib/kernel/resolve-user-office.ts` resolveRecordGateScope / resolveHierarchyScope / resolveRecordOffice / recordInScope apply in code (asked by `lib/auth/contact-access.ts`). The coordinator arm is `contacts.tc_user_id = auth.uid()`, the column `lib/auth/agent-work-oversight.ts` resolveAssignedWork reads.
+
+**BEFORE readback.** Record the four policies' text and expect it to equal the LR69 text quoted in the file's rollback (lines 117–129):
+```sql
+SELECT policyname, cmd, qual, with_check FROM pg_policies WHERE schemaname = 'public' AND tablename = 'contacts'
+   AND policyname IN ('tc_read_brokerage_contacts','broker_read_brokerage_contacts','broker_update_brokerage_contacts','broker_delete_brokerage_contacts');
+SELECT count(*) FROM pg_proc WHERE proname = 'broker_office_reaches_contact';   -- 0
+```
+STOP if the text differs. Rows this packet changes: 0 (policies and one function only).
+
+**The change** (cited): step 0 (lines 30–40); the helper, SECURITY DEFINER with a pinned `search_path`, EXECUTE for `authenticated` and `service_role` only (lines 44–88); `tc_read_brokerage_contacts` gains `tc_user_id = auth.uid()` (lines 91–92); the three broker policies become the helper (lines 95–101). The UPDATE policy gains a WITH CHECK, so a broker cannot move a contact out of its reach either.
+
+**AFTER readback** (file lines 105–113). Run as the owner, inside `BEGIN … ROLLBACK`:
+- **Positive:** a single-office test tenant's broker reads every contact of the tenant.
+- **Positive:** a coordinator seat reads exactly 1 contact after a service write assigns it one (`tc_user_id`).
+- **Positive:** a broker_owner seat reads office B's contact after its tenant leadership grant row is written.
+- **Negative (OC-5):** the same coordinator with no contact assigned reads 0 rows.
+- **Negative (OC-2):** in a two-office test tenant, a broker pinned to office A reads office B's contact: 0 rows.
+- **Negative (OC-2, m1349):** a seat typed broker_owner WITHOUT a recorded tenant leadership grant, pinned to office A, reads office B's contact: 0 rows (own office only).
+
+**Rollback** (file lines 115–131, exact inverse): restores the LR69 text of all four policies. `broker_update_brokerage_contacts` is dropped and recreated, because `ALTER POLICY` cannot remove a WITH CHECK. Then the helper is dropped.
+
+**What the code sees once applied.** The contact doors already gate on the same rule in code before they read or write (`lib/auth/contact-access.ts`), so an out-of-reach request is refused in words before the query. A session-client read by a coordinator or office broker that skipped the gate would now return only in-reach rows, and an update outside reach matches 0 rows. Row security does not raise an error; the doors that write contacts count what came back (CLAUDE.md §3).
+
+**Code waiting on this packet:** none (no column is added; the helper is named by no code).
+
+## Packet 16 — m1376: a vendor row is changed only by tenant staff (lane 159B, review finding R2E-01, P0)
+
+File: `supabase/migrations/m1376-a-vendor-row-is-changed-only-by-tenant-staff.sql` (lane 159B).
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it.
+
+**Apply order:** any time; it depends on no other packet. With m1365 it composes either way: `vendors.sponsor_location_id` is in neither list here, so once the table-level grant is gone it is granted to no end user, whichever lands first.
+
+**What is open today** (LIVE READS LR72 2026-12-07T20:58:06Z, LR73 20:58:37Z, LR82 21:13:25Z, LR83 21:15:44Z, LR84 21:16:15Z, LR86 21:17:03Z):
+1. `vendors_tenant_update` (UPDATE, roles `public`, USING and WITH CHECK `brokerage_id = current_user_brokerage_id()`) and `vendors_tenant_delete` (DELETE, same USING) carry no seat predicate. `vendors_tenant_insert` does carry `is_tenant_staff_seat()`.
+2. `authenticated` and `anon` hold table-level INSERT, UPDATE, DELETE and TRUNCATE, so column UPDATE on all 29 columns (LR83). RLS is enabled and not forced.
+3. There is no trigger on `public.vendors`, and no public function writes it (LR82).
+
+**Consequence:** a vendor seat PATCHes its OWN row to the paid tenant-wide `access_level`. `vendor_has_contact_access()` then returns true for every contact of the tenant, and `listVendorAssignedContactsAction` (`app/actions/vendor-contact-access.ts`) lists up to 500 contacts with name, e-mail and phone. Any seat of the tenant, a client-portal seat included, can do the same for any vendor, flip a paid placement, re-categorise a vendor as a lender (a role change, CLAUDE.md §4), or delete it. This breaks the owner ruling that a vendor sees only its assigned contacts.
+
+**`is_tenant_staff_seat()`** (LR86) admits `users.user_type` IN agent, isa, tc, team_lead, broker, broker_admin, broker_owner, admin, compliance_officer, title_agent, support, superadmin. It does not admit vendor or contact seats. (`title_agent` left the CHECK in m307 and no live row is `superadmin`: both are dead arms, not widened here.)
+
+**Decision — does a vendor keep UPDATE on its own profile? No, not through REST.** No code path lets a vendor seat edit its vendors row (census below: 19 writers, none a vendor's session). The vendor's self-described profile lives in `vendor_marketplace_profiles`. A vendor-profile editor, when one is built, is a server door.
+
+**The column split** (the packet's `privileged` array and `GRANT UPDATE (…)` list are the only copies; together exactly the 29 snapshot columns):
+
+| Privileged — the vendor door on the service role only (19) | Why |
+|---|---|
+| `id`, `created_at` | Identity. |
+| `brokerage_id` | The tenant. |
+| `category` | A lender or title agent is a vendor category (CLAUDE.md §4), so a self-set category is a role change. Staff still NAME it when creating a vendor (INSERT grant; the insert policy pins the tenant). |
+| `access_level`, `access_expires_at` | Decides contact reach (`vendor_has_contact_access()`); the paid level is billed. |
+| `status` | Active or suspended — reach. |
+| `ai_verification_score`, `verification_flags`, `verified_at`, `verified_by`, `compliance_credentials` | Verification and compliance evidence, written by the verification doors. |
+| `invited_by_user_id`, `invited_by_team_id`, `team_id` | Sponsorship and team: office/team reach (OC-10). |
+| `platform_vendor_id` | The link to the platform marketplace record. |
+| `preferred`, `display_priority`, `visible_in_portal` | Paid placement (`lib/vendors/premium-placement.ts`). |
+
+| Self-service — tenant staff curation (10) | Why |
+|---|---|
+| `name`, `email`, `phone`, `website` | The directory entry staff keep. |
+| `rating`, `notes` | Staff's own assessment (the agent-side rating rollup writes `rating`). |
+| `estimated_turnaround_days`, `audience_tags`, `stage_tags` | Staff's matching hints. |
+| `updated_at` | Timestamp. |
+
+**BEFORE readback** (file lines 32–38; STOP if any differs):
+```sql
+SELECT count(*) FROM pg_trigger WHERE tgrelid = 'public.vendors'::regclass AND NOT tgisinternal;                       -- 0
+SELECT policyname, cmd, qual FROM pg_policies WHERE schemaname = 'public' AND tablename = 'vendors' ORDER BY 1;          -- 4 rows (LR84)
+SELECT has_column_privilege('authenticated', 'public.vendors', 'access_level', 'UPDATE'),
+       has_column_privilege('anon', 'public.vendors', 'access_level', 'UPDATE');                                     -- t, t
+SELECT access_level, count(*) FROM public.vendors GROUP BY 1;                                                         -- transaction_only 1 (LR75)
+```
+Rows this packet changes: **0**. It changes policies and grants and adds a trigger; it writes no row.
+
+**The change** (cited; one transaction, file lines 40–86):
+1. Lines 42–69: `vendors_privileged_columns_are_server_only()`, BEFORE UPDATE, with the m1373 end-user test. It refuses an end user's CHANGE of a privileged column (42501); the same value passes.
+2. Lines 72–76: UPDATE and DELETE require `is_tenant_staff_seat()` of the vendor's tenant, exactly as INSERT already does.
+3. Lines 81–84: revoke the table-level writes from `anon`, and INSERT, UPDATE and TRUNCATE from `authenticated`. Then grant back UPDATE on the 10 curation columns and INSERT on those plus `category` and `brokerage_id`. `access_level` and `status` then take their defaults on a staff insert (`transaction_only`, `active`, LR83).
+
+**AFTER readback** (file lines 88–99):
+```sql
+SELECT policyname, qual FROM pg_policies WHERE schemaname = 'public' AND tablename = 'vendors' AND cmd IN ('UPDATE','DELETE');  -- both name is_tenant_staff_seat()
+SELECT has_column_privilege('authenticated', 'public.vendors', 'access_level', 'UPDATE'),
+       has_column_privilege('authenticated', 'public.vendors', 'notes', 'UPDATE'),
+       has_table_privilege('anon', 'public.vendors', 'UPDATE');                                                      -- f, t, f
+```
+- **Positive:** a test agent of the vendor's tenant: `UPDATE public.vendors SET notes = notes WHERE id = '<test vendor>'` updates 1 row.
+- **Positive:** as `service_role`: `UPDATE … SET access_level = access_level` updates 1 row (`setVendorAccessLevelAction` keeps working).
+- **Negative:** the vendor's own seat: `UPDATE public.vendors SET access_level = 'brokerage_full_access' WHERE id = '<its vendor>'` is refused 42501.
+- **Negative:** the vendor's own seat: `UPDATE … SET notes = 'x'` matches 0 rows (not staff).
+- **Negative:** a test agent: `UPDATE … SET preferred = true` is refused 42501.
+- **Negative:** a client-portal seat: `DELETE FROM public.vendors WHERE id = '<test vendor>' RETURNING id` returns 0 rows.
+
+**Rollback** (file lines 101–111, exact inverse): drop the trigger and function; restore the two LR84 policies; revoke the column grants; grant the table-level writes back to `anon` and `authenticated`.
+
+**Session-client writers of these columns:**
+
+| File | Function | Columns | Client | Once applied |
+|---|---|---|---|---|
+| (none) | — | — | — | 0 end-user session writes of a privileged `vendors` column. |
+| `app/actions/vendor-contact-access.ts:436` | `setVendorAccessLevelAction` | `access_level` | service | Unaffected. |
+| `app/actions/vendor-verification.ts` (43, 61, 111, 226, 278), `lib/kernel/vendor-verification.ts:160`, `lib/kernel/vendor-doc-compliance.ts` (146, 161) | verification doors | verification and status columns | service (direct or passed by a service caller) | Unaffected. |
+| `lib/vendors/premium-placement.ts` (360, 446) | placement | `preferred`, `display_priority`, `visible_in_portal` | service | Unaffected. |
+| `app/actions/vendor-invite.ts` (56, 499) | invite / link | `invited_by_*`, `platform_vendor_id` | service | Unaffected. |
+| `lib/vendors/vendor-scope.ts:295` | `recordVendorSponsorOffice` | `sponsor_location_id` (m1365) | service | Unaffected. |
+| `lib/vendor-marketplace/vendor-ratings.ts:104` | rating rollup | `rating` (curation) | passed in by the caller | Unaffected (not a privileged column). |
+| `lib/kernel/vendors.ts` (433, 504), `app/actions/business-card/business-card-actions.ts:446`, `lib/ai-isa/user-type-tools.ts:228` | create / patch | curation columns, plus category and tenant at insert | service | Unaffected. |
+
+**Code waiting on this packet:** none (no column added).
+
+## Packet 17 — m1377: a showing or open-house row never leaves its tenant (lane 159B, review finding R2E-02, P1 latent)
+
+File: `supabase/migrations/m1377-a-showing-or-open-house-row-never-leaves-its-tenant.sql` (lane 159B).
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it.
+
+**Apply order:** any time; it depends on no other packet. It is latent today (0 rows), so this is the cheapest moment.
+
+**What is open today** (LIVE READS LR75 2026-12-07T21:00:34Z, LR82 21:13:25Z, LR84 21:16:15Z, LR85 21:16:54Z, LR86 21:17:03Z, LR87 21:23:43Z), on `showings`, `open_house_attendees`, `showing_feedback_requests` and `open_house_events`:
+1. `<table>_tenant_update` and `<table>_tenant_delete` (roles `authenticated`) are `(brokerage_id IS NULL) OR (brokerage_id = current_user_brokerage_id())`: no seat predicate, and a NULL-tenant arm.
+2. `<table>_tenant_select` is the same on the first three (`open_house_events` SELECT is tenant-only). `<table>_tenant_insert` carries `is_tenant_staff_seat()` but keeps the NULL arm.
+3. `authenticated` and `anon` hold table-level UPDATE, so UPDATE(`brokerage_id`), on all four (LR87; the reviewer's `tours` is listed OPEN in the sweep below). There is no trigger, and no public function writes them (LR82).
+
+**Consequence:** any seat of a tenant, vendor and client-portal seats included, can set `brokerage_id` to NULL on a row. After that, every signed-in user of every tenant can read, change and delete it (visitor name, e-mail and phone; showing notes and access codes). Even without the move, any vendor or client seat reads every showing and open-house visitor of its tenant. LIVE: 0 rows in all four tables, 0 with `brokerage_id` NULL (LR75).
+
+**What a NULL `brokerage_id` would mean:** an unstamped write. Every insert in the code names `brokerage_id` (census). The one historical NULL writer, the ShowingTime sync, already stamps the listing's tenant (`app/actions/seller-showings.ts:169–189`). After this packet a NULL row is reachable by no signed-in user at all (only the service role), never by every tenant.
+
+**The reach rule** (one helper, `showing_family_reach()`, file lines 52–75, used by SELECT, UPDATE and DELETE):
+- A staff seat of the row's tenant (`is_tenant_staff_seat()`) reaches the row, with two exceptions:
+  - **OC-5:** a `tc` seat reaches only a row whose contact is assigned to it (`contacts.tc_user_id = auth.uid()`);
+  - a human ISA reaches none through REST, because its assignment column (m1350) is not applied — fail closed.
+- Vendor and contact seats are not staff.
+- A client-portal seat keeps reading the showings of ITS OWN contact or of the listing it sells, through `showing_contact_party_visible()` (lines 77–92). That is the party test `offer_contact_party_visible()` uses for offers (LR86), minus its `document_account_active()` gate, which today's showings read does not have either; adding it is an owner decision.
+
+**Why a trigger rather than REVOKE UPDATE(`brokerage_id`).** `syncShowingTimeShowings` upserts on the session client with `ON CONFLICT (showingtime_id) DO UPDATE`, which names every inserted column, `brokerage_id` included. Postgres checks column UPDATE privilege for that statement when it is planned, conflict or not, so a column REVOKE would refuse every ShowingTime sync. Instead, `row_tenant_is_server_only()` (lines 95–129) refuses an end user's CHANGE of `id`, `brokerage_id` or `created_at`. The same value passes, and the trigger binds any future SECURITY DEFINER path too.
+
+**BEFORE readback** (file lines 40–48; STOP if any differs):
+```sql
+SELECT 'showings', count(*), count(*) FILTER (WHERE brokerage_id IS NULL) FROM public.showings
+UNION ALL SELECT 'open_house_attendees', count(*), count(*) FILTER (WHERE brokerage_id IS NULL) FROM public.open_house_attendees
+UNION ALL SELECT 'showing_feedback_requests', count(*), count(*) FILTER (WHERE brokerage_id IS NULL) FROM public.showing_feedback_requests
+UNION ALL SELECT 'open_house_events', count(*), count(*) FILTER (WHERE brokerage_id IS NULL) FROM public.open_house_events;  -- 0/0 ×4 (LR75)
+SELECT tablename, policyname, cmd FROM pg_policies WHERE schemaname = 'public'
+   AND tablename IN ('showings','open_house_attendees','showing_feedback_requests','open_house_events') ORDER BY 1, 2;  -- 16 rows (LR84)
+```
+If any NULL row exists, STOP: stamp it from its listing, event or showing on the service role first. Rows this packet changes: **0**.
+
+**The change** (cited; one transaction, file lines 50–175): the two helpers; the trigger function and its four BEFORE UPDATE triggers; 16 `ALTER POLICY` statements that drop every NULL arm and put the reach rule on SELECT, UPDATE and DELETE and the staff seat on INSERT (lines 131–169); `anon` loses every write grant and `authenticated` loses TRUNCATE (lines 172–173).
+
+**AFTER readback** (file lines 177–189). Run as the owner, inside `BEGIN … ROLLBACK`, with a test showing written first by the service role:
+```sql
+SELECT tablename, policyname, qual FROM pg_policies WHERE schemaname = 'public'
+   AND tablename IN ('showings','open_house_attendees','showing_feedback_requests','open_house_events') AND qual ILIKE '%IS NULL%';  -- 0 rows
+SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%row_tenant_is_server_only' AND NOT tgisinternal;               -- 4
+```
+- **Positive:** a test agent of tenant T reads the showing (1) and `UPDATE … SET notes = notes` updates 1 row.
+- **Positive:** the client-portal seat whose contact is the showing's contact reads it (1).
+- **Negative:** the same agent's `UPDATE public.showings SET brokerage_id = NULL` is refused 42501.
+- **Negative:** a vendor seat of T reads 0 `open_house_attendees`.
+- **Negative:** a client-portal seat of T that is not the showing's party reads 0 showings.
+- **Negative:** a `tc` seat of T whose contact is not assigned reads 0 showings.
+- **Negative:** an agent of ANOTHER tenant, after the service role sets one test row's `brokerage_id` NULL, reads 0.
+
+**Rollback** (file lines 191–218, exact inverse): drop the four triggers; restore all 16 LR84 policy texts; drop the three functions; grant the writes back to `anon` and TRUNCATE back to `authenticated`.
+
+**Session-client writers of these columns:**
+
+| File | Function | Columns | Client | Once applied |
+|---|---|---|---|---|
+| `app/actions/seller-showings.ts:184–189` | `syncShowingTimeShowings` | `showings.brokerage_id` (upsert, `ON CONFLICT (showingtime_id) DO UPDATE`) | session (server) | **Passes.** It writes the listing's own `brokerage_id`, the value the row already holds, so the trigger sees no change. It would be refused only for a legacy NULL-tenant row (0 live, LR75; the BEFORE step requires any to be stamped first). A `tc` seat running the sync on an unassigned contact's showing is refused by the WITH CHECK (OC-5). |
+
+Readers on the session client that keep working: the portal pages (`app/portal/[contactId]/showings/page.tsx:81`, `properties/page.tsx:189/194`, `buyer-home.tsx:168`, `lib/portal/resolve-seller-context.ts:111/154`) read through the party arm; the staff pages read as staff. The other session writers of the family (`app/actions/open-house-automation.ts`, `seller-open-house.ts`, `ai-showing-management.ts`, `showings.ts`, `smart-insights.ts`, `copilot.ts:1111`, `app/api/open-house/convert-attendee`) write no privileged column in an UPDATE (the census reads only the write payload).
+
+**Code waiting on this packet:** none (no column added).
+
+## Packet 18 — m1379: a stop or consent flag is written only by the consent door (lane 159B, from lane 159A0's P0)
+
+File: `supabase/migrations/m1379-a-stop-or-consent-flag-is-written-only-by-the-consent-door.sql` (lane 159B).
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it.
+
+**Apply order:** after lane 159A0's server doors replaced the two browser writers. **MET** on the integration branch at e0d13fbab: both now call `app/actions/contacts/update-channel-controls.ts` setCallStopHold, which writes through `lib/lead-intent/lead-opt-out.ts` applyCallStopHold / liftCallStopHold on the service client. The consent rule is that a person's STOP is lifted only by the person's own message.
+
+**What is open today** (LIVE READS LR78 2026-12-07T21:02:41Z, LR82 21:13:25Z, LR87 21:23:43Z, LR88 21:23:52Z):
+- Across the schema, LR78 found 83 stop/consent columns on 27 tables, and `authenticated` and `anon` may each UPDATE 80 of them.
+- On `public.contacts` (27 such columns) and `public.leads` (16), the column UPDATE comes from the table-level grant (`arwdDxtm`, LR87). The UPDATE policies say nothing about these columns:
+  - contacts: `agent_update_own_contacts`, `broker_update_brokerage_contacts`, `platform_admin_update_contacts`;
+  - leads: `leads_update`.
+
+  So any seat that may update a contact or lead over REST can lift a person's STOP, clear an opt-out or a DNC mark, or write a TCPA consent the person never gave.
+- No trigger guards them. contacts has one trigger, `trg_contacts_emit_agent_assigned` (AFTER INSERT OR UPDATE OF `agent_id`; it reads no consent column, LR88); leads has none.
+- The public functions that write contacts or leads (LR82) are `adjust_lead_score` (`engagement_score` only; see the sweep) and the two invoker self-tests. None writes a consent column.
+- The REST hole stays open until this packet runs, even though the two browser writers are gone.
+
+**The lists are derived, not chosen.** Each trigger's `privileged` array is every column of its table whose name matches `call_stop_*`, `*opt_out*`, `opted_out*`, `*dnc*`, `tcpa_*`, `*consent*` or `*unsubscri*`. `scripts/wave159-b-guard.ts` §F re-derives the set from `scripts/schema-snapshot.ts` and fails if a list differs, so a new consent column fails the guard until it is listed.
+- contacts (27): `call_stop_flag`, `direct_mail_opt_out`, `dnc_status`, `dnc_verified_at`, `email_opt_out`, `email_unsubscribed`, `email_unsubscribed_at`, `opt_out_channels`, `opt_out_reason`, `opt_out_source`, `opted_out_at`, `phone_opt_out`, `phone_secondary_dnc_status`, `phone_secondary_opt_out`, `sms_opt_out`, `sms_unsubscribed`, `sms_unsubscribed_at`, `tcpa_consent`, `tcpa_consent_at`, `tcpa_consent_date`, `tcpa_consent_ip`, `tcpa_consent_source`, `tcpa_consent_text`, `tcpa_marked_at`, `tcpa_marked_by`, `unsubscribe_token`, `video_opt_out`.
+- leads (16): `call_stop_flag`, `direct_mail_opt_out`, `dnc_status`, `email_opt_out`, `opt_out_channels`, `opt_out_reason`, `opt_out_source`, `opted_out_at`, `phone_opt_out`, `sms_opt_out`, `tcpa_consent`, `tcpa_consent_at`, `tcpa_consent_ip`, `tcpa_consent_source`, `tcpa_consent_text`, `tcpa_consent_user_agent`.
+- Not in the derived set and therefore not locked (owner decision): `contacts.isa_reengage_allowed`.
+
+**Why a trigger rather than REVOKE UPDATE (column).** Revoking these columns would mean revoking the table-level UPDATE grant and granting back about 170 (contacts) and 100 (leads) columns by name. That is a frozen list that would silently refuse every column added later. And the capture door's merge (a session-client UPDATE) names these columns in its SET with their existing values. Postgres checks column UPDATE privilege for every column a statement names, so a column REVOKE would refuse that merge although it changes nothing. The trigger refuses only a CHANGE by an end user (the m1373 test, so a SECURITY DEFINER rpc called by an end user is refused too). `anon` loses every write grant on both tables (defence in depth: anon has no tenant).
+
+**Setting a stop keeps working, through the server doors** (all on the service role, so they pass):
+- `app/actions/contacts/update-channel-controls.ts` (contacts and leads channel controls);
+- `lib/kernel/compliance/check-suppression.ts` addSuppression;
+- `lib/kernel/compliance/require-contact-consent.ts` persistContactConsent;
+- `lib/ai-isa/post-call-outcome.ts` and `lib/kernel/ai-sentinel.ts`;
+- the unsubscribe and inbound-STOP routes.
+
+From a session client, setting a stop is refused just like lifting one. One rule: the consent door writes consent.
+
+**BEFORE readback** (file lines 43–47; STOP if any differs):
+```sql
+SELECT tgname FROM pg_trigger WHERE tgrelid IN ('public.contacts'::regclass, 'public.leads'::regclass) AND NOT tgisinternal ORDER BY 1;  -- trg_contacts_emit_agent_assigned only
+SELECT has_column_privilege('authenticated', 'public.contacts', 'call_stop_flag', 'UPDATE'),
+       has_column_privilege('anon', 'public.leads', 'call_stop_flag', 'UPDATE');                                    -- t, t
+```
+Rows this packet changes: **0**.
+
+**The change** (cited; one transaction, file lines 49–111): the two trigger functions (lines 51–97), the two BEFORE UPDATE triggers (lines 99–106), and `REVOKE INSERT, UPDATE, DELETE, TRUNCATE … FROM anon` on both tables (line 109).
+
+**AFTER readback** (file lines 113–122). Run as the owner, inside `BEGIN … ROLLBACK`:
+```sql
+SELECT tgname FROM pg_trigger WHERE tgname LIKE '%consent_columns_are_server_only' AND NOT tgisinternal;          -- 2 rows
+SELECT has_table_privilege('anon', 'public.contacts', 'UPDATE'), has_table_privilege('anon', 'public.leads', 'UPDATE');  -- f, f
+```
+- **Positive:** a test agent who owns a test contact: `UPDATE … SET notes = notes` updates 1 row.
+- **Positive:** the same agent: `UPDATE … SET call_stop_flag = call_stop_flag` updates 1 row (same value).
+- **Positive:** as `service_role`: `UPDATE … SET call_stop_flag = NOT coalesce(call_stop_flag, false)` updates 1 row.
+- **Negative:** the agent: `SET call_stop_flag = false` on a contact whose flag is true is refused 42501.
+- **Negative:** the agent: `SET tcpa_consent = true` on a contact without consent is refused 42501.
+- **Negative:** an ISA seat: `UPDATE public.leads SET sms_opt_out = false` on an opted-out lead is refused 42501.
+
+**Rollback** (file lines 124–131, exact inverse): drop both triggers and functions; grant the writes back to `anon`.
+
+**Session-client writers of these columns:**
+
+| File | Function | Columns | Client | Once applied |
+|---|---|---|---|---|
+| `app/dashboard/communications/handoffs/handoffs-cockpit-client.tsx` | handleRemoveCallStop | `contacts.call_stop_flag` | was the BROWSER client; **moved** by lane 159A0 to setCallStopHold (service) — tombstone at line 305 | Unaffected. |
+| `app/dashboard/isa/ai-isa-console-client.tsx` | handleComplianceHold | `leads.call_stop_flag` | was the BROWSER client; **moved** by lane 159A0 to setCallStopHold (service) — tombstone at line 371 | Unaffected. |
+| `lib/contact-pipeline/contact-capture.ts` (insert 579–580; merge 775–781; intake 881–887) | the one contact writer | `tcpa_consent`, `tcpa_consent_date`, source, text, ip | the caller's client (`opts.client ?? createServiceClient()`). Session callers: `lib/kernel/listings.ts:386`, `lib/application/lead-application-service.ts:406`, `lib/kernel/crm.ts:344`, `lib/kernel/open-house.ts:193` | **Passes.** An INSERT is not checked by an UPDATE trigger. On a merge, a seat-supplied consent is forced to `false` and kept as a staff-attestation note (R2B-07, lines 443–461), so the merge writes `existing.tcpa_consent` / `existing.tcpa_consent_date`, the same values. |
+| `lib/application/lead-application-service.ts:406` | lead application | consent via contact-capture | session | Passes, as above. |
+
+Blind spot: session writers of contacts or leads whose payload is a variable built elsewhere were checked by hand (no consent column found). The census cannot read a payload held in an identifier.
+
+**Code waiting on this packet:** none (no column added).
+
+## The catalog sweep: the same shape on every public table (lane 159B, 2026-12-07)
+
+Read-only catalog SELECTs, one per call, on project `hrvaqgvukzxfskkcrwbt`. Every query and its result head is in `WAVE159-LIVE-SECURITY-READBACK.md` Appendix B (LR64, LR74, LR78, LR81, LR90). No live read was refused for permission. LR74's result exceeded the tool's output size and was read from the saved result file.
+
+**Four variants, one family** (plus the money variant the integrator asked for):
+- **V1 — self- or tenant-match write with no role.** An UPDATE, DELETE or ALL policy for an end-user role whose predicate is only "my own row" (`auth.uid()`, `current_user_agent_id()`, `is_own_agent_id`) or only "my tenant", with no role or seat predicate.
+- **V2 — column grants on a reach, money or role column.** `authenticated` or `anon` may UPDATE a column that carries tenant, office, team, owner, role, status, approval, verification or money.
+- **V3 — the NULL-tenant arm.** `brokerage_id IS NULL OR …` in an end-user policy.
+- **V4 — stop and consent columns.** A browser or session client may write them.
+
+**Denominators.**
+
+| Read | What it counted |
+|---|---|
+| LR64 2026-12-07T20:19:19Z | 813 public tables; 624 with an end-user UPDATE/ALL policy; 31 whose only end-user UPDATE predicate is self-match; 30 of those carry a reach, money or role column. |
+| LR74 2026-12-07T20:59:36Z | 813 tables; 2,067 policies; 2,040 end-user PERMISSIVE; 1,054 end-user write policies. V1: 387 tables. V3: 173 tables (136 on UPDATE/DELETE/ALL, 37 on SELECT/INSERT only). 425 tables hit by V1 or V3; on 418 of them `anon` also holds UPDATE on an exposed column (V2). |
+| LR78 2026-12-07T21:02:41Z | V4: 27 tables, 83 stop/consent columns; `authenticated` 80 updatable, `anon` 80. |
+| LR81 2026-12-07T21:05:40Z | Money variant: 96 tables, 175 policies whose write arm admits the row's own subject. |
+
+**Exclusions** (§2: published beside the number). A policy whose text names any of these counts as role-gated and is NOT a hit: `user_type`, `current_user_type`, `is_tenant_staff_seat`, `is_platform`, `platform_role`, `is_tenant_principal`, `team_lead_id`, `_admin(`, `is_admin`, `is_broker`, `role()`, `service_role`, `is_lead_visible_role`, `organization_members`, `is_tenant_admin`, `can_*(`.
+
+**Blind spots:**
+- A helper on that list that does not really check a role makes the sweep undercount.
+- A role check hidden in a helper NOT on the list makes it overcount.
+- Exposed columns are found by NAME (tenant, team, location, owner, role, status, approval, verified, amount, price, budget, fee, stripe, subscription); a money column with another name is missed.
+- RESTRICTIVE policies are not subtracted. LR51 found 4 in `public`, all DELETE-only, on `tier_budgets`, `transaction_cost_breakdown`, `tier_distributions` and `business_expenses`; a V1 hit on those four tables' DELETE is narrower than it reads.
+- Row counts per hit table were not read; most are latent or small.
+
+**Ranked.**
+- **P0, role, tenant or money (26 tables).** V1 with a money or role column:
+  - drafted here: `users` (m1373), `agents` (m1374), `vendors` (m1376);
+  - drafted by lane 159B2: `listing_agreements` (m1386), `transaction_commissions` (m1383);
+  - **no packet yet:** `ai_assistant_notes`, `buyer_financial_profiles`, `client_documents`, `client_gifts`, `cma_price_adjustments`, `collaborative_search_members`, `contact_vendors`, `cost_breakdown_tracking`, `lead_intelligence`, `marketing_campaigns`, `offers`, `pricing_history`, `team_heatmap_snapshots`, `team_performance`, `title_company_users`, `transaction_lenders`, `transaction_participants`, `transaction_title_escrow`, `transaction_vendor_services`, `vendor_bookings`, `vendor_marketplace_profiles`.
+- **P1, approval or verification (18 tables).** V1 on an approval column:
+  - drafted by lane 159B2: `email_campaigns` (m1385);
+  - **no packet yet:** `ad_creative_variations`, `agent_avatar_assets`, `ai_video_projects`, `blog_posts`, `brokerage_required_documents`, `direct_mail_campaigns`, `document_checklist`, `license_verifications`, `listing_media`, `marketing_assets`, `newsletter_brokers_templates`, `newsletter_campaigns`, `podcast_episodes`, `repurposed_content_log`, `social_posts`, `video_scripts_library`, `video_snippets`.
+- **V3 on a write policy (136 tables)**, OPEN, read 2026-12-07T20:59:36Z:
+  - the four of m1377 are drafted;
+  - the entitlement and money tables in this list are P0-shaped: `ai_tool_usage` (the AI cost ledger, CLAUDE.md §5), `ai_subscription_tier`, `feature_access_overrides`, `tenant_phone_numbers`, `credit_status`;
+  - the full list is in `$S/wave159/159B/rp0/sweep-ranked.txt`.
+- **V3 on read or insert only (37 tables)**, OPEN, same read time; `offers` and `vendors` among them.
+- **V4:** `contacts` and `leads` are drafted (m1379). The other 25 consent tables are OPEN, same read time (LR78 by_table).
+
+**Packets drafted by lane 159B2** (counted here, not redone): m1378 `agent_cap_tracking`, m1380 `closing_disclosure_agreement`, m1381 `agent_fee_charges`, m1382 `commission_distributions`, m1383 `transaction_commissions`, m1384 `vendor_contact_assignments`, m1385 `email_campaigns`, m1386 `listing_agreements` / `showing_requests` / `showing_feedback` / `showing_analytics` / `calendar_sync_conflicts` / `calendar_sync_logs` / `calendar_sync_mappings`, m1387 `agent_voice_profiles`.
+
+**The money variant** — the 21 of LR81's 96 tables that a money computation READS, with the sink that trusts each:
+
+| Table | Sink that reads it | Packet |
+|---|---|---|
+| `activities` | `lib/kernel/financial.ts`, `app/actions/cda-portal.ts` | none |
+| `agent_cap_tracking` | `lib/kernel/financial.ts`, waterfall step 11, `lib/commission/cap-resolver.ts` | 159B2 (m1378) |
+| `agent_commission_profiles` | `lib/kernel/financial.ts`, agreement onboarding and terms | none (led-team arm only, m473's ruling) |
+| `agent_earnings` | `lib/kernel/financial.ts` | none |
+| `agent_fee_assignments` | `lib/billing/brokerage-fee-charges` | none |
+| `agent_fee_charges` | brokerage fee charges, `cda-portal` | 159B2 (m1381) |
+| `agents` | `lib/kernel/financial.ts`, settlement ledger, commission-term change | m1374 |
+| `business_expenses` | `lib/kernel/financial.ts`, quarterly tax concierge, QuickBooks reconciliation | none |
+| `buyer_broker_agreements` | waterfall step 01 (rate), closing verification, client agreement fees | none |
+| `closing_disclosure_agreement` | `lib/kernel/financial.ts`, commission-term change, CDA correction | 159B2 (m1380) |
+| `commission_calculations` | `lib/kernel/financial.ts`, waterfall step 11, closing verification | none |
+| `contacts` | finance invoice draft | m1375 (reach), m1379 (consent) |
+| `listings` | commission-term change | none |
+| `offers` | agent concession, commission-term change | none |
+| `referral_partners` | settlement ledger, waterfall step 03b, closing verification | none |
+| `referrals` | waterfall steps 03b and 11, closing verification | none |
+| `team_members` | waterfall step 08 (team split), team P&L writer | none |
+| `transaction_commissions` | `lib/kernel/financial.ts`, tracking reconciliation, ledger sync | 159B2 (m1383) |
+| `transaction_documents` | CDA correction, `cda-portal` | m1348 (deal-bound) |
+| `transaction_title_escrow` | settlement ledger, `cda-portal` | R-3 (WAVE156 §R.6) |
+| `transactions` | `lib/kernel/financial.ts`, agent concession, settlement ledger | none |
+
+These are listed, not adjudicated. Each needs a read of whose subject arm writes which money column before a packet is drafted.
+
+**Further hits — the integrator allocates a number before any packet is written** (ranked by exposure):
+1. `adjust_lead_score(uuid, integer, text)` (LR82 21:13:25Z, LR89 21:13:33Z) — SECURITY DEFINER, EXECUTE for PUBLIC, `anon` and `authenticated`, body `UPDATE public.contacts SET engagement_score = … WHERE id = p_contact_id` with no tenant check. Anyone, signed in or not, can move any tenant's contact score. P0. **Packet drafted: m1370 (Packet 20).**
+2. `vendor_marketplace_profiles` (`vendor_profiles_self_update`): Stripe account, payout method, subscription tier and status, category. P0 money.
+3. `title_company_users` (self update): `access_level`, `brokerage_id`. P0 reach.
+4. `vendor_bookings` (`vendor_update_own`): budget and approval columns. P0 money.
+5. `buyer_financial_profiles` (`bfp_agent_own`): pre-approval and down-payment amounts, verified flags. P0 money.
+6. `user_invitations` (`user_invitations_tenant_write`, ALL; LR90 21:44:03Z): admits `team_lead` with no limit on the invited `user_type`, so a team lead can write an invitation row for an admin or broker seat. P0 role: the resend door honours the row today (Packet 21). **Packet drafted: m1371 (Packet 21).**
+7. `tours` (`tours_agent_own`, ALL): `agent_id`, `status` and `brokerage_id` updatable. P1.
+8. The V3 entitlement tables: `ai_tool_usage`, `ai_subscription_tier`, `feature_access_overrides`, `tenant_phone_numbers`. P0-shaped; NULL-row counts not yet read.
+9. The rest of the P0 list above, then the P1 list.
+
+**Other OPEN findings from this pass** (no packet; code-side or latent):
+- `lib/identity/get-agent-context.ts:141`/`:150` and `lib/auth/useAuth.ts:121`/`:202` trust user-writable `user_metadata` for `user_type` and `brokerage_id` (P0, code; Packet 13).
+- `vendor_has_contact_access()` ignores `access_expires_at`, so an expired grant still reaches.
+- `showings.access_code` is readable through the party arm of Packet 17. That is the same as today, but worth an owner decision.
+- `is_self_contact(contact_id)` shadows its argument name with the column (latent; LR76 21:01:35Z, LR77 21:01:48Z: 0 portal-linked contacts today).
+- `users.elevenlabs_voice_id` is absent live, but `app/api/agent/update-video-profile/route.ts:76` writes it best-effort.
+- The `agent_cap_tracking` double count (`lib/application/transactions.ts:1411` calculateCommissions re-adds `cap_paid_to_date` on every recalculation, and its error is swallowed) is handed to lane 159B2 with m1378.
+
+## Owner actions behind the 2026-12-07 live readback
+None of these adds new SQL. Each cites the owner SQL that already exists, so there is one copy of every statement.
+
+The verdicts are in `docs/operations/WAVE159-LIVE-SECURITY-READBACK.md` §8. Every action below runs on project `hrvaqgvukzxfskkcrwbt`, by the owner only.
+
+**R-1 — Five private document buckets.** `agent-documents`, `brokerage-forms`, `client-documents`, `offer-documents` and `transaction-documents`.
+- **Before:** run LR45 (readback §8). Expect 19 BUCKET-WIDE PERMISSIVE `authenticated` policies, 0 RESTRICTIVE and 0 objects. STOP if objects > 0.
+- **Do:** OWNER-SQL.md §F / §G, in the order of §N.1.
+  - Run it as `supabase_storage_admin` (Dashboard → Storage → Policies, or the SQL editor). `postgres` is refused 42501.
+- **After:**
+  - Positive: LR45 shows 0 BUCKET-WIDE rows on the five buckets, with each bucket's policies naming the tenant folder.
+  - Negative: a seat of tenant A is refused a read and an upload under tenant B's folder.
+- **Rollback:** OWNER-SQL.md §Q.2 (`brokerage-forms`), and the per-bucket rollbacks under §F / §G.
+
+**R-2 — `listing-media` tenant folders.**
+- **Before:** LR45 shows 4 PERMISSIVE, 0 RESTRICTIVE.
+- **Do:** OWNER-SQL.md §M.1 (the L3 verdict), as `supabase_storage_admin`.
+- **After:**
+  - Positive: LR45 shows the RESTRICTIVE tenant-folder policy present.
+  - Negative: tenant A's seat is refused an upload into tenant B's listing folder. The public read still serves a published photo.
+- **Rollback:** the §M.1 rollback block.
+
+**R-3 — §R.6 on the five deal tables.**
+- **Before:** LR46 fingerprints, equal to LR04 (2026-12-04).
+- **Do:** `docs/operations/WAVE156-R6-DEAL-TABLE-POLICY-PACKET.md` (OWNER-SQL §R.6).
+- **After:** the packet's own AFTER and two-tenant script.
+- **Rollback:** the packet's own rollback.
+- **OC-5 conflict — resolve it IN the packet text before the owner runs it.**
+  - The held text (WAVE156 packet §3, and OWNER-SQL §R.6, from which it is copied) gives `tc` TENANT-WIDE reach on five deal tables: `tc` is the last entry of the broker-tier array in both USING and WITH CHECK. OC-5 says a coordinator reaches only the deals assigned to it.
+  - Running the text as written would make the tenant-wide `tc` reach the owner's own signed policy. Exactly these five policies change, and nothing else:
+    1. `trx_broker_transaction_participants` on `public.transaction_participants` (WAVE156 §3 lines 67–69);
+    2. `trx_broker_transaction_deadlines` on `public.transaction_deadlines` (lines 72–74);
+    3. `trx_broker_transaction_title_escrow` on `public.transaction_title_escrow` (lines 77–79);
+    4. `trx_broker_transaction_repair_negotiations` on `public.transaction_repair_negotiations` (lines 82–84);
+    5. `trx_broker_transaction_timeline` on `public.transaction_timeline` (lines 87–89).
+  - **How.** In each of the five, replace the USING and the WITH CHECK with exactly the two expressions of Packet 2's `trx_broker_closing_checklist_items`:
+    - m1348 line 90 for USING;
+    - m1348 line 91 for WITH CHECK.
+    - Neither expression names its table: each reads only the row's `brokerage_id` and `transaction_id`. So the text is the same on all five tables, and is already parse-proved live by LR54.
+    - That means:
+      - `'tc'` leaves the array, which becomes `broker, broker_owner, broker_admin, admin, compliance_officer`;
+      - WITH CHECK keeps "the deal is in the tenant" for that tier;
+      - a new OR-arm admits `current_user_type() = 'tc'` only when `transaction_id` is a deal of the tenant whose `coordinator_id` is one of the caller's `transaction_coordinators` rows, or that has a `transaction_assignments` row naming one.
+  - **Unchanged:** the five `trx_agent_*` statements, the BEFORE read and the rollback text.
+  - **Also re-run with the change:** the packet's §4 seat table measures `tc` as tenant-wide ("allowed" on every operation). Re-measure it, expecting a `tc` seat to be allowed on an assigned deal and refused (42501) on an unassigned deal of the same tenant.
+  - The owner may instead rule that `tc` keeps tenant-wide reach on these five. Either way the ruling is recorded in the packet before it runs. `scripts/wave159-b-guard.ts` §E fails while any WAVE156 broker statement listing `tc` tenant-wide is not named here.
+
+**R-4 — m1348** (Packet 2 above).
+
+**R-5 — m1347** (Packet 1 above).
+- Separate finding, LR50: `anon` and `authenticated` hold TRUNCATE and DELETE on `platform_suppression_list`. TRUNCATE ignores row security.
+- Packet 1's `REVOKE TRUNCATE` closes the TRUNCATE half for this table.
+
+**R-6 — Four portal seed seats.**
+- **Before:** LR47. Expect 4 unlinked `contact` seats (…0013–…0016), each with exactly 1 same-tenant same-email unlinked contact and 0 other-tenant matches.
+- **Do:** OWNER-SQL.md §I Remediation A (§N.2 order).
+- **After:**
+  - Positive: LR47 shows `linked_to_contact = true` ×4.
+  - Negative: each seed seat signed in is refused another tenant's portal.
+- **Rollback:** the §I rollback block.
+
+**R-7 — Office scope at the database layer. NO PACKET YET.**
+- LR49: 0 policies name a location, office, `organization_members` or managing broker. The positive control (`team_lead_id`) found 8.
+- Office scope (OC-2) exists only in application code: `lib/kernel/resolve-user-office.ts`, which uses the service client.
+- `transactions`, `vendors` and both agreement tables carry no `location_id` (digest §5–§6). An office-scope RLS packet first needs an office anchor on those tables. A lane must draft it; nothing is staged here.
+
+**R-8 — Default TRUNCATE grants** (hardening; no packet).
+- LR51: `anon` holds TRUNCATE on 809 of 813 public tables, and `authenticated` on 810.
+- PostgREST exposes no TRUNCATE, and no public function body names TRUNCATE (0). So today the API does not reach these grants.
+- A `REVOKE TRUNCATE … FROM anon, authenticated` sweep is the owner's choice.
+
+## Other cross-tenant shapes found, with no packet drafted
+These are from `RLS-ADJUDICATION.tsv`. They are listed for the security lanes and the owner. No SQL is staged for them.
+
+**`closing_disclosure_agreement_revisions`**
+- `cda_revisions_insert` admits any signed-in user, for any `cda_id`.
+- Rows affected: 219, 220, 221, 226, 232, 235.
+
+**`marketing_campaigns`**
+- `Agents can manage own campaigns` has no tenant predicate.
+- Rows affected: 512, 515, 516, 537.
+
+**`automation_logs`, `conversation_insights`, `conversation_intelligence`, `social_media_analytics`**
+- Their INSERT CHECK is the constant `true`.
+- `conversation_intelligence` and `social_media_analytics` also have an UPDATE CHECK of `true`.
+- Rows affected: 1172, 1179.
+
+**`tenant_safety_findings`**
+- Its SELECT and UPDATE are gated by user_type only, and the table has no tenant column.
+- Row affected: 1311.
+- The decision-gated fix is already OWNER-SQL §C (m795).
+
+**The `client-documents` bucket and the four other private buckets**
+- Their policies are bucket-wide `authenticated`.
+- Row affected: 685.
+- The fix is already OWNER-SQL §N.1 / Step 1 of the Wave 158 sheet.
+
+---
+
+The nine sections below are lane 159B2's (money, deal and reach tables the second review proved open). Each packet file carries
+its full live read, its exact SQL, its exact rollback and its risk in its header; each section here is what the owner needs to
+decide and run it, and cites the file for the rest (one copy of every statement).
+
+**How the live reads were taken (lane 159B2).** One plain `SELECT` per call over `pg_policies`, `pg_class`, `pg_proc`,
+`pg_trigger`, `pg_constraint`, `information_schema` and `COUNT(*)`, on project `hrvaqgvukzxfskkcrwbt`, 2026-12-07 (UTC):
+- LIVE READ 2026-12-07T21:20:09Z — policies on the five money tables.
+- LIVE READ 2026-12-07T21:20:19Z — policies on `vendor_contact_assignments`, `email_campaigns` and the six reach tables.
+- LIVE READ 2026-12-07T21:20:34Z — bodies of the policy helpers (`is_tenant_staff_seat`, `is_tenant_staff`,
+  `is_brokerage_finance_admin`, `current_user_agent_id`, `has_brokerage_access`, `is_compliance_officer_role`, …).
+- LIVE READ 2026-12-07T21:20:43Z — column INSERT/UPDATE privileges of `anon` and `authenticated`.
+- LIVE READ 2026-12-07T21:20:56Z — table grants, RLS enabled/forced, triggers.
+- LIVE READ 2026-12-07T21:21:14Z — row counts (`agent_cap_tracking` 4; every other table here 0).
+- LIVE READ 2026-12-07T21:25:42Z — md5 fingerprints of all 52 policies on these tables.
+- LIVE READ 2026-12-07T21:25:04Z / 21:25:15Z / 21:25:25Z / 21:27:12Z / 21:29:28Z — CHECKs, columns, FKs, CDA defaults.
+- LIVE READ 2026-12-07T21:27:41Z — the contacts self-read rule (`contact_read_self`: `contact_user_id = auth.uid()`).
+- LIVE READ 2026-12-07T21:28:01Z — seats per user_type: 4 contact and 4 vendor seats, 0 of any type linked to a contact.
+- LIVE READ 2026-12-07T21:35:36Z — `agent_voice_profiles` policy, grants, triggers, columns, FKs, count (m1387).
+- LIVE READ 2026-12-07T21:39:31Z — PARSE PROOF: every new USING / WITH CHECK expression of m1378–m1387 evaluated as a read-only
+  `WHERE` on its own table. All parse and resolve their names; with no signed-in user each admits 0 rows (the 4
+  `agent_cap_tracking` rows included). The m1380 trigger body is plpgsql and is not parse-proved by a SELECT.
+
+**Why the register below is headed differently.** Every packet here changes who may WRITE; none adds a column, table or function
+that code names. The §B register (`Code waiting on this packet:`, held by `scripts/wave159-b-guard.ts`) is for uses of
+packet-only SCHEMA and judges each row against one; a row for a door the packet newly refuses would read as STALE there. So the
+session-client doors each packet newly refuses are registered under **Code waiting on this packet (session-client writers it
+newly refuses):**, held by `scripts/wave159-b2-guard.ts` (`test:wave159-b2`): each row's file and exported function must exist,
+and every session-client writer of the table must be either in the register or named in the packet file as kept.
+
+**Why no column REVOKE for `authenticated`.** The grants are TABLE grants (the default every public table has, R-8). Every
+signed-in seat is the one database role `authenticated`, so revoking a column from it binds the finance seat too. The per-seat
+rule is the policy (and, on the CDA, a trigger). `anon` loses INSERT, UPDATE and DELETE outright on each table here.
+
+## Packet — m1378: an agent's cap counter is kept by finance (lane 159B2)
+
+File: `supabase/migrations/m1378-an-agents-cap-counter-is-kept-by-finance.sql` (lane 159B2; R2A-02, P0).
+
+**Who runs it:** the owner. No lane and no integrator applies it.
+
+**Why** (file lines 7–21). An agent, or their team lead, can PATCH `cap_paid_to_date` / `cap_amount` on the agent's own cap row
+through PostgREST. `createCommissionRecord` (`lib/kernel/financial.ts`) then reads the cap as met and pays the agent the
+brokerage's share. 4 rows today.
+
+**BEFORE readback** (file lines 36–39): the four fingerprints (`_delete 53b576d0…`, `_insert abeecf06…`, `_select 8db1e5cb…`,
+`_update c3cefeb9…`); anon UPDATE true; 4 rows. STOP if any differs.
+
+**The change** (file lines 66–80, one transaction): INSERT/UPDATE/DELETE become the finance seat only
+(`is_brokerage_finance_admin()`); WITH CHECK keeps the row's agent inside the writer's tenant; anon loses INSERT/UPDATE/DELETE.
+SELECT unchanged — the agent and team lead still read the cap.
+
+**AFTER readback** (file lines 40–45).
+- **Positive:** `_select` unchanged; the three changed policies name `is_brokerage_finance_admin()` only; the finance doors (service
+  client) still write; row count unchanged.
+- **Negative:** anon UPDATE false; an agent's `PATCH /rest/v1/agent_cap_tracking?agent_id=eq.<own>` returns `[]`; so does a team
+  lead's on a member's row.
+
+**Rollback** (file lines 46–57): exact 2026-12-07 text of the three policies, and the anon grant back.
+
+**Risk.** 7 write sites; 6 service client; 1 session client (below), whose refusal is swallowed today and stays swallowed.
+
+**Code waiting on this packet (session-client writers it newly refuses):**
+
+| File | Exported function | Read or write | What it does after the packet | What must change |
+|---|---|---|---|---|
+| `lib/application/transactions.ts` | `calculateCommissions` | write | an agent or team lead running it has the cap update (line 1411) refused; the try/catch swallows it | move onto the deal-desk service context behind the finance tier (lane 159F1 is doing this) |
+
+**Owner one-liner.** An agent can raise their own cap counter and get paid the brokerage's share early. This packet stops that.
+Until you run it, any agent (or their team lead) can do it through the API.
+
+## Packet — m1380: a CDA is approved and signed by its approvers, not its agent (lane 159B2)
+
+File: `supabase/migrations/m1380-a-cda-is-approved-and-signed-by-its-approvers-not-its-agent.sql` (lane 159B2; R2A-13, P0).
+
+**Who runs it:** the owner. No lane and no integrator applies it.
+
+**Why** (file lines 7–27). The CDA's own agent can PATCH `status='approved'`, `broker_approved_at` and `agent_net` on their CDA;
+`sendCdaToTitleAction` trusts exactly those columns, so the disbursement authorization goes to title without compliance approval or
+a broker signature. 50 columns UPDATE-granted, 0 triggers, 0 rows.
+
+**BEFORE readback** (file lines 56–59): six fingerprints (`_compliance_insert e26dd40f…`, `_compliance_update a6a98e4c…`,
+`_tenant_delete 13d33f71…`, `_tenant_insert 5f85178d…`, `_tenant_select 240c1f6f…`, `_tenant_update 4f450261…`); 0 triggers;
+0 rows.
+
+**The change** (file lines 89–165).
+1. `_tenant_delete`: finance seat only.
+2. `_tenant_insert` / `_tenant_update` WITH CHECK: the deal is the tenant's, and on the agent arm the deal's own agent is the writer.
+3. A BEFORE INSERT OR UPDATE trigger, `closing_disclosure_agreement_approval_is_the_approvers()`. For a signed-in caller who is not
+   an approver (`is_platform_admin()`, `is_brokerage_finance_admin()`, `is_compliance_officer_role()` — the live mirror of
+   `CDA_APPROVE_ROLES`), it refuses (42501): creating a CDA past draft or with approval fields filled; changing any approval,
+   signature-check, override, changes-request, send-to-title or close field, or the agent, tenant or deal; moving status except
+   draftable → `drafting`/`submitted`; changing the money figures once the CDA is decided. The service client is not judged.
+4. anon loses INSERT/UPDATE/DELETE.
+
+**AFTER readback** (file lines 60–64).
+- **Positive:** the compliance and select fingerprints unchanged; the trigger listed; the agent still drafts money figures and
+  submits; a broker still approves and signs.
+- **Negative:** anon UPDATE false; the agent's `PATCH … {"status":"approved","broker_approved_at":…}` is refused 42501, and so is
+  `{"agent_net":1}` on an approved CDA.
+
+**Rollback** (file lines 64–77): drops the trigger and function, restores the three policies' exact text and the anon grant.
+
+**Risk.** 26 write sites; 21 session client (19 in `app/actions/cda-portal.ts`, 2 in `cda-template-field-actions.ts`), 5
+service. The approver doors run as approvers and pass. Two doors an AGENT runs are newly refused (below). A `tc` on the deal desk
+was already refused by today's policy (neither agent arm nor finance) and is unchanged.
+
+**Code waiting on this packet (session-client writers it newly refuses):**
+
+| File | Exported function | Read or write | What it does after the packet | What must change |
+|---|---|---|---|---|
+| `app/actions/cda-portal.ts` | `returnExternallySignedCdaAction` | write | the agent's write of `status='approved'` + `broker_approved_at` (line 2553) is refused 42501; the error is returned | write that one row update on the service client after the door's own gates (agent of the CDA, external-form route, status submitted, signed document filed) |
+| `app/actions/cda-portal.ts` | `runSignatureCheckForCdaAction` | write | when the agent runs the scan, the write of `signature_check_passed` / `missing_docs` (line 1497) is refused 42501; the error is returned | write the scan result on the service client after the desk gate |
+
+**Owner one-liner.** An agent can mark their own commission statement approved and broker-signed and change their payout, and the
+system would send it to title. This packet stops that. Until you run it, the only protection is the screens.
+
+## Packet — m1381: an agent does not mark their own fee paid (lane 159B2)
+
+File: `supabase/migrations/m1381-an-agent-does-not-mark-their-own-fee-paid.sql` (lane 159B2; R2A-14, P1).
+
+**Who runs it:** the owner. No lane and no integrator applies it.
+
+**Why** (file lines 7–22). An agent can PATCH their own brokerage fee charge to `paid`, `waived` or a smaller amount, or delete
+it, around `markChargePaid` / `waiveCharge`. 0 rows.
+
+**BEFORE readback** (file lines 31–34): four fingerprints (`_delete 087a40e8…`, `_insert 0377e8b4…`, `_select 3aad1fad…`,
+`_update ed1a06b4…`); anon UPDATE true; 0 rows.
+
+**The change** (file lines 58–72): INSERT/UPDATE/DELETE finance seat only, the charged agent inside the writer's tenant; anon loses
+writes. SELECT unchanged.
+
+**AFTER readback** (file lines 35–41).
+- **Positive:** `_select` unchanged; the broker's `markChargePaid` still works.
+- **Negative:** anon UPDATE false; the charged agent's `PATCH … {"status":"paid"}` and `DELETE` each return `[]`.
+
+**Rollback** (file lines 42–53): exact text and the anon grant.
+
+**Risk.** None to a working door: 3 write sites, all service client (`app/actions/brokerage-fees.ts:327`, `:354`;
+`lib/billing/brokerage-fee-charges.ts:83`). No session-client writer, so no register rows.
+
+**Owner one-liner.** An agent can mark their own brokerage fee paid or waived. This packet stops that. Until you run it, fees can
+disappear from the books without the broker doing anything.
+
+## Packet — m1382: a commission distribution is written by finance (lane 159B2)
+
+File: `supabase/migrations/m1382-a-commission-distribution-is-written-by-finance.sql` (lane 159B2; R2A-15, P0).
+
+**Who runs it:** the owner. No lane and no integrator applies it.
+
+**Why** (file lines 7–27). The write policies admit `is_tenant_staff()` — agent, ISA, TC, compliance officer and more. Any of
+them can add a referral or team payee to any deal of the tenant, or zero or delete the real payee while it is pending; the CDA
+disburse instruction reads it as a payee. 0 rows.
+
+**BEFORE readback** (file lines 37–41): four fingerprints (`_delete 95c5a9a4…`, `_insert bd7fe3c4…`, `_select 8dc2c265…`,
+`_update e006930b…`); the append-only trigger alone; 0 rows.
+
+**The change** (file lines 71–85): INSERT/UPDATE/DELETE finance seat only; WITH CHECK keeps the deal and the agent inside the
+tenant; anon loses writes. The append-only trigger and SELECT are untouched.
+
+**AFTER readback** (file lines 42–48).
+- **Positive:** `_select` and the trigger unchanged; the finance doors (service client) still write; a broker's session insert onto
+  a deal of the tenant succeeds.
+- **Negative:** anon INSERT false; an agent's, ISA's and TC's `POST` of a referral row is refused 42501; `PATCH` of a pending row
+  returns `[]`.
+
+**Rollback** (file lines 49–60): exact text and the anon grant.
+
+**Risk.** Lane 159F1's writer list (`$S/wave159/reports/159F1-money-writers.md`), three rows re-verified by lane 159B2 (its #1
+`addCommission` on `actingWriteContext` → session `gate.db`; its #4 `markCommissionPaid` on `dealDeskWriteContext` →
+`createServiceClient()` at `lib/application/transactions.ts:3574`; its #18 browser button on `@/lib/supabase/client`): 11 writer
+rows on this table, 9 service client, 2 session client (below).
+
+**Code waiting on this packet (session-client writers it newly refuses):**
+
+| File | Exported function | Read or write | What it does after the packet | What must change |
+|---|---|---|---|---|
+| `lib/application/transactions.ts` | `calculateCommissions` | write | a non-finance seat's insert of the distributions (line 1396) is refused and SWALLOWED (try/catch, "Silent fail") | move onto the deal-desk service context behind the finance tier (lane 159F1) |
+| `app/dashboard/transactions/[id]/cda/cda-workflow-client.tsx` | `default` | write | the browser "mark agent paid" button (line 958), shown to broker, admin and compliance_officer: a compliance officer's click is refused; the error is shown | hide it from compliance_officer, or route it through `lib/commission/payment-tracker.ts` (finance door) |
+
+**Owner one-liner.** Any agent, ISA or coordinator can add themselves as a payee on any deal, or remove the real payee. This
+packet stops that. Until you run it, the disbursement instruction can name a payee nobody in finance approved.
+
+## Packet — m1383: a transaction commission is written by finance (lane 159B2)
+
+File: `supabase/migrations/m1383-a-transaction-commission-is-written-by-finance.sql` (lane 159B2; R2A-08, P1).
+
+**Who runs it:** the owner. No lane and no integrator applies it.
+
+**Why** (file lines 7–21). `trx_agent_transaction_commissions` (FOR ALL) lets the deal's agent write the commission lines, with a
+WITH CHECK that never names the deal; `trx_broker_transaction_commissions` (FOR ALL) lets broker, admin and `tc` write
+tenant-wide. 0 rows.
+
+**BEFORE readback** (file lines 38–40): `trx_agent_… ea9a9e01…` and `trx_broker_… ebd81ef9…`, both ALL; 0 rows.
+
+**The change** (file lines 72–94): both policies are re-created FOR SELECT with their USING text unchanged (every read stays,
+including `tc`'s tenant-wide READ — that is the OC-5 question, not this packet's); three new write policies,
+`transaction_commissions_finance_insert` / `_update` / `_delete`, admit the finance seat on a deal of its tenant; anon loses writes.
+
+**AFTER readback** (file lines 41–48).
+- **Positive:** five policies; the two `trx_*` now SELECT with the same qual; the finance door and a broker's session insert work;
+  the deal's agent still reads the deal's lines.
+- **Negative:** anon INSERT false; the deal's agent's and a `tc`'s `POST` is refused 42501; `PATCH … {"status":"paid"}` returns `[]`.
+
+**Rollback** (file lines 44–61): drops the three new policies and re-creates both FOR ALL policies with the exact 2026-12-07 text;
+the anon grant back.
+
+**Risk.** 159F1's list: 7 writer rows on this table, 5 service, 2 session (below).
+
+**Code waiting on this packet (session-client writers it newly refuses):**
+
+| File | Exported function | Read or write | What it does after the packet | What must change |
+|---|---|---|---|---|
+| `lib/application/transactions.ts` | `addCommission` | write | the deal's agent or a `tc` adding a line (line 1264) is refused 42501; the error is returned | move onto the deal-desk service context behind the finance tier (lane 159F1) |
+| `lib/application/transactions.ts` | `calculateCommissions` | write | the recalculated amount (line 1437) is refused for the same seats; the error is returned | the same (lane 159F1) |
+
+**Owner one-liner.** A deal's agent, or any coordinator, can write and mark paid the commission lines the books reconcile from.
+This packet keeps that with finance. Until you run it, the lines are only as safe as the screen in front of them.
+
+## Packet — m1384: a vendor grant is written by the seat that oversees the contact (lane 159B2)
+
+File: `supabase/migrations/m1384-a-vendor-grant-is-written-by-the-seat-that-oversees-the-contact.sql` (lane 159B2; R2E-03, P1).
+
+**Who runs it:** the owner. No lane and no integrator applies it.
+
+**Why** (file lines 7–23). `vca_tenant_write` (FOR ALL) admits any agent or team lead of the tenant for ANY contact, at any scope
+up to `financial`, around `assertOverseesAgentWork`. 0 rows.
+
+**BEFORE readback** (file lines 37–39): `vca_tenant_read 9bfc9ed3…`, `vca_tenant_write 42f17cc1…`, `vca_vendor_read_own 2b68a86c…`;
+0 rows.
+
+**The change** (file lines 56–64): `vca_tenant_write` keeps name, command and roles; USING and WITH CHECK require the contact to be
+one the caller oversees (broker tier: any tenant contact; team lead: their team's; agent: their own) and the deal (if named) to be
+the tenant's; anon loses writes. The two read policies are untouched.
+
+**AFTER readback** (file lines 40–42).
+- **Positive:** the read policies unchanged; the vendor-access doors still grant and revoke; an agent's REST grant on their own
+  contact succeeds.
+- **Negative:** anon INSERT false; agent A's grant on agent B's contact is refused 42501, and a compliance officer's is refused.
+
+**Rollback** (file lines 43–50): exact text and the anon grant.
+
+**Risk.** None to a working door: 3 write sites, all service client (`app/actions/vendor-contact-access.ts:240`, `:261`, `:343`).
+No register rows.
+
+**Owner one-liner.** Any agent can give a vendor access to any client's file, financials included. This packet limits that to the
+client's own agent, their team lead and the broker. Until you run it, the screen's check is the only check.
+
+## Packet — m1385: a campaign is changed by its owner or its approver (lane 159B2)
+
+File: `supabase/migrations/m1385-a-campaign-is-changed-by-its-owner-or-its-approver.sql` (lane 159B2; R2D-02, P1).
+
+**Who runs it:** the owner. No lane and no integrator applies it.
+
+**Why** (file lines 7–22). UPDATE and DELETE on `email_campaigns` check the tenant only (and admit tenant-less rows to every
+tenant): any seat can schedule, approve, rewrite or delete another agent's campaign through PostgREST. 0 rows, 0 tenant-less.
+
+**BEFORE readback** (file lines 43–45): four fingerprints (`_delete 9d565a7d…`, `_insert df9bcb9b…`, `_select 866e8e87…`,
+`_update 58066b8e…`); 0, 0.
+
+**The change** (file lines 72–83): UPDATE and DELETE require a staff seat that owns the campaign (its agent or its creator), the
+broker tier, the campaign agent's team lead, or — for a campaign with no agent — any staff seat; the tenant-less arm goes; anon
+loses writes. No trigger on `approval_status`: the database holds no mirror of `approverFor` (the C5 decision lets the owner
+approve), and a second resolver would be a second vocabulary.
+
+**AFTER readback** (file lines 46–48).
+- **Positive:** `_insert` and `_select` unchanged; the owner and the broker edit, schedule and delete.
+- **Negative:** anon UPDATE false; agent B's `PATCH`/`DELETE` on agent A's campaign returns `[]`; so do an ISA's and a contact
+  seat's.
+
+**Rollback** (file lines 49–58): exact text and the anon grant.
+
+**Risk.** 21 write sites; 16 service client or inserts; 5 session client in `app/actions/email-campaigns.ts`. Three are registered.
+
+**Code waiting on this packet (session-client writers it newly refuses):**
+
+| File | Exported function | Read or write | What it does after the packet | What must change |
+|---|---|---|---|---|
+| `app/actions/email-campaigns.ts` | `updateEmailCampaign` | write | a roster-granted approver who is neither owner, broker tier nor team lead: the decision write (line 427) matches 0 rows and returns "Update was refused" | write the decision on the service client, as the compliance branch already does |
+| `app/actions/email-campaigns.ts` | `deleteEmailCampaign` | write | a non-overseer's delete (line 478) matches 0 rows and the door still says success | `.select()` the delete, treat 0 rows as refused, and check work reach |
+| `app/actions/email-campaigns.ts` | `scheduleEmailCampaign` | write | a non-overseer's schedule (line 758) matches 0 rows and the door still says success | check work reach, and treat a null row as refused |
+
+**Owner one-liner.** Any seat in the brokerage can schedule, approve or delete another agent's email campaign. This packet stops
+that. Until you run it, a campaign can go to an agent's audience without that agent or their broker doing anything.
+
+## Packet — m1386: a contact or vendor seat does not read listing terms or showings (lane 159B2)
+
+File: `supabase/migrations/m1386-a-contact-or-vendor-seat-does-not-read-listing-terms-or-showings.sql` (lane 159B2; R2E-15, P1).
+
+**Who runs it:** the owner. No lane and no integrator applies it. The showings and open-house tables are lane 159B's m1377.
+
+**Why** (file lines 10–22). On `listing_agreements`, `showing_requests`, `showing_feedback`, `showing_analytics`,
+`calendar_sync_logs` and `calendar_sync_mappings`, SELECT, UPDATE and DELETE are `brokerage_id = tenant` with no seat: a vendor or
+contact seat reads every agreement's commission terms and every showing request and feedback, and can change them. All six empty.
+
+**BEFORE readback** (file lines 37–43). The 24 fingerprints (LIVE READ 2026-12-07T21:25:42Z):
+
+| policy | fp | policy | fp |
+|---|---|---|---|
+| calendar_sync_logs_tenant_delete | 305bfe8eaae24fb9e9f4fc2ff8538446 | showing_analytics_tenant_delete | ea28a936e07d7ef538ffa7bb2689e1d8 |
+| calendar_sync_logs_tenant_insert (kept) | 7b69e389043871c7e00a15cffae9a496 | showing_analytics_tenant_insert (kept) | 2cc70a84d532cf31224d0d091ebfd66e |
+| calendar_sync_logs_tenant_select | 77a530e24f71d2a1541d445918f6af7a | showing_analytics_tenant_select | 37c86f43035844f8d4c856539e0ca29e |
+| calendar_sync_logs_tenant_update | 90f11a427a7328f0b6ee17ea32f91c0f | showing_analytics_tenant_update | 0f431505a0cf147bb744d5beba7414f3 |
+| calendar_sync_mappings_tenant_delete | f0ad6ba3c3d5df93a9d54798bf9589b5 | showing_feedback_tenant_delete | 91256289809492e87475594995e854fd |
+| calendar_sync_mappings_tenant_insert (kept) | b9c7e8e612f6201b71cc1f8626c1a8f6 | showing_feedback_tenant_insert (kept) | acb99667ecd77a07b3511d08f50050c0 |
+| calendar_sync_mappings_tenant_select | e56a1678f575daa85b9a094ec9594ee7 | showing_feedback_tenant_select | cfbfcd45ee6a77e62264277beff5b517 |
+| calendar_sync_mappings_tenant_update | 6ba907cbdd2dc28eb2cfaf0e0508ca33 | showing_feedback_tenant_update | 5bef5e7f06747f49af57058fa3514c5e |
+| listing_agreements_tenant_delete | 19042f3a33e61ef5fe6692c61827f903 | showing_requests_tenant_delete | f7f5452aedf8e9d6b71bd9befd6ed8f7 |
+| listing_agreements_tenant_insert (kept) | 798f76dc49f4d8d1bcfe0be027e78a7f | showing_requests_tenant_insert (kept) | 9dbb02e9d74afed99acca696403b1e09 |
+| listing_agreements_tenant_select | 5d4ab3fd2d1d8b78fe62a67be511a172 | showing_requests_tenant_select | c93ba703b0fc33f21de5e4143d7f445b |
+| listing_agreements_tenant_update | 17781d72c300fc3800fc07af042e13cf | showing_requests_tenant_update | de25a1e1f40313f6df70c30f582c80ef |
+
+**The change** (file lines 84–134): 18 `ALTER POLICY` statements. UPDATE/DELETE on all six, and SELECT on the two calendar tables:
+tenant AND `is_tenant_staff_seat()`. SELECT on the four listing/showing tables: tenant AND (a staff seat OR the contact seat's OWN
+row — the seller's own agreement; the buyer's own showing request; feedback and analytics on the seller's own listing). "Own" uses
+the live `contact_read_self` rule (`contacts.contact_user_id = auth.uid()`). A vendor seat gets no arm. No grant changes.
+
+**AFTER readback** (file lines 44–50).
+- **Positive:** the six `_insert` fingerprints unchanged; every changed policy names `is_tenant_staff_seat()`; an agent reads and
+  updates a showing request; a linked buyer reads their own request; a linked seller reads their own agreement.
+- **Negative:** a vendor seat's `GET …/listing_agreements?select=listing_commission_rate` and `GET …/showing_requests` return
+  `[]`; a contact seat sees no other buyer's request, and its `PATCH` of its own request returns `[]`.
+
+**Rollback** (file lines 51–72): the 18 policies back to `(brokerage_id = current_user_brokerage_id())`.
+
+**Risk.** 0 rows. 36 write sites, 21 session client; every session UPDATE/DELETE sits behind a dashboard (staff) page
+(`app/actions/seller-showings.ts`, `app/actions/showings.ts` `cancelShowing`, `lib/kernel/calendar-sync.ts`); inserts keep their
+policy. Contact-session readers (`app/portal/[contactId]/showings`, `properties`, `calendar`, `calendar.ics`) filter by the
+contact's own id and are kept by the own-row arm once the seat is linked; today's 4 contact seats are unlinked (R-6), and the tables
+are empty. `app/actions/portal-seller.ts` reads terms on the service client. No register rows.
+
+**Owner one-liner.** A vendor or client logged into your brokerage can read every listing's commission terms and every showing
+request. This packet stops that, while a client still sees their own. Until you run it, those terms are visible to them through
+the API.
+
+## Packet — m1387: a voice profile is written only by the person whose voice it is (lane 159B2)
+
+File: `supabase/migrations/m1387-a-voice-profile-is-written-only-by-the-person-whose-voice-it-is.sql` (lane 159B2; seat-gate census).
+
+**Who runs it:** the owner. No lane and no integrator applies it.
+
+**Why** (file lines 7–17). One policy, `avp_brokerage`, FOR ALL, tenant only: any seat can insert, change or delete another
+agent's voice profile; `app/api/elevenlabs/voice-clone/route.ts` writes it on the session client and `lib/voice/sync-voice-id.ts`
+then sets that agent's `agents.voice_id` on the service client. 0 rows.
+
+**BEFORE readback** (file lines 33–35): `avp_brokerage` ALL `bafdd57af2678d670f10b3e2c91f5525`; 0 rows.
+
+**The change** (file lines 66–84): `avp_brokerage` re-created FOR SELECT for staff seats (`is_tenant_staff_seat()`) and a contact
+seat reading its own agent's profile (the contact portal layout reads the agent's D-ID fields); `avp_own_insert` / `_update` /
+`_delete` admit the platform admin or the agent whose profile it is, and WITH CHECK keeps the row on that agent and tenant; anon
+loses writes.
+
+**AFTER readback** (file lines 36–42).
+- **Positive:** four policies; an agent writes their own profile; the D-ID cron and rehost sweep (service client) still write.
+- **Negative:** anon UPDATE false; agent B's `PATCH` of agent A's profile returns `[]` and a `POST` naming agent A is refused
+  42501; a vendor seat's `GET` returns `[]`.
+
+**Rollback** (file lines 43–54): drops the four policies and re-creates `avp_brokerage` FOR ALL with the exact text; anon grant back.
+
+**Risk.** 16 write sites; 6 service client; 10 session client. Own-profile writers keep working (`app/actions/agent-settings.ts`
+`updateAgentSettings`, `app/api/agent/update-video-profile/route.ts`). Newly refused for anyone but that agent (below).
+
+**Code waiting on this packet (session-client writers it newly refuses):**
+
+| File | Exported function | Read or write | What it does after the packet | What must change |
+|---|---|---|---|---|
+| `app/api/elevenlabs/voice-clone/route.ts` | `POST` | write | the update by request-supplied profile id (line 302) matches 0 rows for another agent's profile | lane 159F4 is binding it to the caller's own profile in code |
+| `app/actions/video-voice.ts` | `createVoiceProfile` | write | a caller-supplied `agentId` that is not the caller (lines 195, 211) is refused | bind to the caller's own agent, or say in words why a broker acts for an agent; count the rows |
+| `app/actions/video-voice.ts` | `updateVoiceProfileSamples` | write | another agent's profile (line 284) matches 0 rows | the same |
+| `app/actions/video-voice.ts` | `setDefaultVoiceProfile` | write | another agent's profiles (lines 360, 366) match 0 rows | the same |
+| `app/actions/video-voice.ts` | `startVoiceCloneTraining` | write | another agent's profile (line 473) matches 0 rows | the same |
+
+**Owner one-liner.** Anyone in the brokerage can replace an agent's cloned voice, and the system then speaks as that agent in that
+voice. This packet stops that. Until you run it, an agent's voice is only as safe as the screen.
+
+## Packet — m1388: a listing's private terms are read only by those who work the listing (lane 159W, R2E-04, P1)
+
+File: `supabase/migrations/m1388-a-listings-private-terms-are-read-only-by-those-who-work-the-listing.sql` (lane 159W; R2E-04, P1). This section replaces the earlier "Owner question — every agent reads every listing's private terms" (lane 159B2, no packet drafted). The question is answered by the owner's own rulings, quoted in the file's header: OC-5 ("transaction coordinators and human isas have access to the contacts, listings and deals they are assigned to"), CLAUDE.md §5 (commission shown to the agent's own and the team lead's teams', never another agent's), OC-2 ("owners should be tenant wide and brokers should be per location") and OC-4 (compliance reviews tenant-wide).
+
+**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor. No lane and no integrator applies it. **Two parts, each its own transaction.** Part A (the reach rule, the read door, two row policies) changes no column grant and breaks no reader; it can run alone. Part B (the column revoke that actually hides the three terms) must not run until the CODE PRECONDITION table below has no BREAKS row left. **Apply order:** m1349, m1375, m1386, then m1388 (Part A's step 0 refuses without m1375 and without m1386).
+
+**How it extends m1386 (one canonical path).** m1386 restricts contact and vendor seats on `listing_agreements` and the showing tables by `ALTER POLICY … is_tenant_staff_seat()`. It does not touch `public.listings` (the earlier brief said it did; it does not), and a staff seat, every agent, still reads every agreement. m1388 uses the same style (a policy predicate over a `SECURITY DEFINER` helper with a pinned `search_path`, as m1375 does), supersedes exactly one of m1386's eighteen policies (`listing_agreements_tenant_select`) and takes the office arm from m1375's `broker_office_reaches_contact()` rather than writing a second office resolver. m1386 is not edited: it stays a correct first step and runs first. The column mechanism is m1369's (a table-level REVOKE cannot be narrowed by a column REVOKE, so the table grant goes and every other column is granted back by name).
+
+**Why** (file header). LIVE READ 2026-12-08T01:05:44Z (`pg_policies` on `listings`, 15 policies; 3 rows): `agent_read_own_listings` is `user_type = 'agent' AND brokerage_id = <the caller's tenant>`, so every agent reads every listing row, `commission_rate`, `seller_walkaway_price` and `showing_instructions` included; `tc_read_brokerage_listings` reads the whole tenant (OC-5 says assigned only). LIVE READ 2026-12-08T01:05:57Z: `anon` and `authenticated` hold SELECT on all 73 columns at table level. LIVE READ 2026-12-08T01:09:36Z: 6 agent, 1 broker, 1 tc, 1 team_lead, 1 compliance_officer, 3 admin, 4 contact, 4 vendor, 2 system seats.
+
+**The rule.** Who may read a listing's private terms: (1) its own agent; (2) the team lead of its team or its agent's team; (3) a broker or broker_owner by office (m1375's rule); (4) a compliance officer, tenant-wide; (5) a coordinator only on a listing it is assigned (an active `transaction_coordinators` row, on a transaction of the listing, by `transactions.coordinator_id` or `transaction_assignments` — exactly `resolveAssignedWork`); (6) platform staff (`is_platform_admin()`). A human ISA has no listing assignment anywhere in the repo (`resolveAssignedWork` returns `listingIds: []` for the ISA seat), so it reads no listing's terms: fail closed. A contact or a vendor seat matches none. Everyone else in the tenant still reads the public facts. The rule lives in ONE function, `listing_private_terms_reachable(listing_id)`; `listing_private_terms(uuid[])` is the read door and the `listing_agreements` select policy asks the same function.
+
+**BEFORE readback** (file header). Expect, and STOP if any differs:
+```sql
+SELECT policyname, md5(policyname || cmd || coalesce(qual,'') || coalesce(with_check,'')) FROM pg_policies
+ WHERE schemaname = 'public' AND tablename = 'listings' AND policyname = 'tc_read_brokerage_listings';   -- 658e31ae2a93d58207314f1f203fc6a1
+SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public'
+   AND p.proname IN ('listing_private_terms','listing_private_terms_reachable','tc_assigned_to_listing');   -- 0
+SELECT has_column_privilege('authenticated','public.listings','commission_rate','SELECT');                  -- t
+SELECT count(*) FROM public.listing_agreements;                                                             -- 0
+```
+Also m1375 and m1386 applied (the file's step 0 checks both and refuses otherwise).
+
+**The change.** Part A: three `SECURITY DEFINER` functions (`tc_assigned_to_listing`, `listing_private_terms_reachable`, `listing_private_terms`), EXECUTE for `authenticated` and `service_role` only; `tc_read_brokerage_listings` gains the assigned-listing arm; `listing_agreements_tenant_select` becomes tenant AND (the listing's terms reachable OR the agreement's own agent OR the seller's own agreement). Part B: `REVOKE SELECT ON public.listings` from `anon` and `authenticated`, then `GRANT SELECT (<the 70 other columns>)`, the column list derived from the catalog at run time, never typed. The one list is `restricted constant text[]` in Part B.
+
+**AFTER readback.**
+- **Positive (Part A):** a test agent reads exactly its own listing through `listing_private_terms(ARRAY[<own listing>])`; a coordinator seat reads exactly 1 listing after a service write assigns it a transaction on one test listing.
+- **Negative (Part A):** the same agent reads 0 rows for a colleague's listing; an unassigned coordinator reads 0 listings (OC-5); a contact seat and a vendor seat read 0 rows from the door; a second agent reads 0 `listing_agreements` for the first agent's listing.
+- **Positive (Part B):** `SELECT id, list_price, address FROM public.listings` as an agent still returns every listing of the tenant (public facts); `commission_rate` through the door returns 1 row for the agent's own listing; `service_role` still reads `commission_rate`; `authenticated` holds exactly 70 SELECT columns.
+- **Negative (Part B):** as an agent, `SELECT commission_rate FROM public.listings` and `SELECT * FROM public.listings` are refused with 42501; `has_column_privilege` is false for the three columns for `authenticated` and `anon`, true for `service_role`.
+
+**Rollback** (file header, exact). Part B: revoke the column grants, grant table-level SELECT back to `anon` and `authenticated`. Part A: `tc_read_brokerage_listings` back to `(is_tc_role() AND has_brokerage_access(brokerage_id))`; `listing_agreements_tenant_select` back to m1386's text; drop the three functions.
+
+**What stays open (not decided here).** Row reach for the PUBLIC facts of a listing is unchanged: every agent still reads every listing of the tenant (showings and co-op need it), a broker reads across offices (OC-2) on the listing row, and an `admin` / `broker_admin` seat has no listing policy at all. `marketing_budget`, `appointment_notes` and `metadata` are not restricted. `showing_instructions` is on the list because the earlier owner question named it; if the owner rules that a colleague's agent must read it to book a showing, remove it from the `restricted` list and from the door's return list before Part B.
+
+**CODE PRECONDITION** (Part B only; Part A breaks nothing). This is not a pending-use register: the packet creates no table or column. It is a census of every chain that asks for a restricted column, or for `*`, of `listings` — directly, or embedded in another table's select. The database expands `*` to every column, so ONE revoked column refuses the whole request (42501, not a trimmed row). Comment-stripped (`scripts/strip-comments.ts`), 5,460 files in `app/ lib/ components/ hooks/ supabase/functions/`: **78 chains, 15 on the service client (unaffected), 50 on a session client, 13 whose client the scanner cannot read.** After hand resolution **55 sites in 30 files BREAK and must move first**: read the terms through `listing_private_terms()` or on the service client behind the existing reach rule (`assertOverseesAgentWork` / `assertAssignedWork`, tenant from the SESSION), and name public columns instead of `*`. NOT fixed in this lane: moving 30 files blind, with no type-check allowed, is the larger risk. The table is re-derived by `scripts/wave159-b-guard.ts` section H every run; a file or a count that differs fails it, so the table cannot go stale. Some embeds (`listings(*)` inside a table with more than one foreign key to `listings`) already fail today with PGRST201; those are listed too, because the fix is the same.
+
+**Session-client readers of the restricted columns:**
+
+| file | sites | client | what the site asks for | verdict once SELECT on the restricted columns is revoked |
+|---|---|---|---|---|
+| `app/actions/ai-calendar-management.ts` | 1 | session | embed of listings in showings: star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/ai-client-portal.ts` | 1 | session | star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/ai-content-generation.tsx` | 2 | session | star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/ai-market-intelligence.ts` | 1 | session | star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/ai-marketing-automation.ts` | 1 | session | star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/ai-offer-creation.ts` | 1 | session | star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/ai-showing-management.ts` | 3 | session | embed of listings in showings: star; embed of listings in showing_feedback_requests: star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/ai-transaction-coordinator.ts` | 4 | session | embed of listings in transactions: star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/ai-vendor-management.ts` | 1 | session | star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/assistant.ts` | 1 | unresolved | star | session (createServerClient is lib/supabase/server's own alias): BREAKS |
+| `app/actions/cma-presentation/cma-generator.ts` | 1 | session | star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/cma-presentation/presentation-assembler.ts` | 2 | session | star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/copilot.ts` | 1 | session | star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/email-campaigns.ts` | 1 | session | embed of listings in transactions: star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/listing-video.ts` | 2 | session | embed of listings in transactions: star; star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/listings-kernel.ts` | 1 | session | returning-star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/marketing-package-automation.ts` | 3 | session | embed of listings in transactions: star | session client: BREAKS (42501 for the whole request) |
+| `app/actions/mls-check.ts` | 1 | session | named | session client: BREAKS (42501 for the whole request) |
+| `app/actions/open-house-automation.ts` | 9 | session | star; embed of listings in open_house_events: star | session client: BREAKS (42501 for the whole request) |
+| `app/dashboard/listings/[id]/offers/page.tsx` | 1 | session | named | session client: BREAKS (42501 for the whole request) |
+| `app/dashboard/listings/[id]/showings/page.tsx` | 1 | session | named | session client: BREAKS (42501 for the whole request) |
+| `lib/agent-action-queue/composer.ts` | 1 | unresolved | named | reached on the session client (app/actions/agent-action-queue.ts, app/api/agent-assistant/tool-call/route.ts): BREAKS |
+| `lib/application/listings.ts` | 2 | session | star; returning-star | session client: BREAKS (42501 for the whole request) |
+| `lib/application/transactions.ts` | 2 | session | embed of listings in transactions: star | session client: BREAKS (42501 for the whole request) |
+| `lib/commission/commission-term-change.ts` | 1 | unresolved | named | every caller passes createServiceClient() (app/actions/transactions.ts:494, :526): keeps working |
+| `lib/communications/send-invitation.ts` | 3 | session | embed of listings in open_house_events: star | session client: BREAKS (42501 for the whole request) |
+| `lib/kernel/appraiser-packet.ts` | 1 | unresolved | star | client defaults to createServiceClient() (lines 469, 976): keeps working |
+| `lib/kernel/compliance/representation-gate.ts` | 1 | unresolved | named | service from app/actions/compliance/representation-review.ts; session from lib/listings/listing-compliance-loop.ts callers (app/actions/seller-listing/execution-engine.ts, lib/kernel/listings.ts): BREAKS on those |
+| `lib/kernel/listings.ts` | 4 | session | returning-star; star | session client: BREAKS (42501 for the whole request) |
+| `lib/kernel/offer-net-sheet.ts` | 1 | unresolved | named | callers pass the service client (present-to-seller svc, the cron's createServiceClient, manager-signals Svc): keeps working |
+| `lib/listing-lifecycle/readiness-checker.ts` | 1 | unresolved | named | reached on the session client (app/actions/listing-lifecycle-core.ts, lib/application/listing-lifecycle.ts): BREAKS |
+| `lib/listings/expiry-decision.ts` | 1 | unresolved | named | the one caller is the cron route on createServiceClient(): keeps working |
+| `lib/managers/deliberation.ts` | 1 | unresolved | named | Svc is ReturnType<typeof createServiceClient>: keeps working |
+| `lib/offers/closing-cost-accuracy.ts` | 1 | unresolved | named | UNRESOLVED (generic client type; the callers seen pass svc) |
+| `lib/services/content-generation.service.ts` | 1 | session | star | session client: BREAKS (42501 for the whole request) |
+| `lib/transactions/closing-compliance.ts` | 1 | unresolved | named | UNRESOLVED (generic client type; lib/documents/scan-uploaded-document.ts:528 passes `supabase`): treat as BREAKS until proven service |
+| `lib/voice/reception-inventory.ts` | 2 | unresolved | dynamic | UNRESOLVED (a column list held in a variable; the parameter is named svc) |
+
+**Blind spots (published beside the number).** The scan reads supabase-js chains whose table is a string literal: `.from("listings")` and an embed written `listings(...)`, `alias:listings(...)`, `listings!fk(...)`. It does NOT see an embed through a foreign-key column name (`listing:listing_id(*)`), a `.from(<variable>)`, a view or an RPC that selects from `listings` on the session client (none exists in the catalog: LIVE READ 2026-12-08, no public view or function body names the three columns), a PostgREST call made from outside this repository, or a restricted column named only in a spread or a constant column list (`dynamic`: 2 service-side and 2 unresolved sites are counted, not guessed). A client held in a parameter is `unresolved` and was resolved by hand by reading its callers (the verdict column); the hand verdicts are not re-derived by the guard, the file list and counts are. Writers need no census: m1388 revokes SELECT only, so an INSERT or UPDATE that does not ask for its row back keeps working; one that does (`returning-star`) is in the table. `listing_agreements` and `tc_read_brokerage_listings` change ROWS, not columns, so a reader there sees fewer rows, never an error.
+
+**Owner one-liner.** Every agent in your brokerage can read every listing's commission rate and the seller's walk-away price, and your transaction coordinator can read the whole book. Part A of this packet makes a coordinator see only the listings it is assigned, and ties the listing agreements to the same rule. Part B is what hides the numbers, and it cannot run until the code that reads them is moved; the table above is that work. Until Part B runs, the private terms are readable through the API.
+
+---
+
+## Packet — m1398: a coordinator reads only the deals assigned to it (lane Y5)
+
+File: `supabase/migrations/m1398-a-coordinator-reads-only-the-deals-assigned-to-it.sql` (round Y, lane Y5, gate G159-N12).
+
+**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor. One transaction. Independent of m1399.
+
+**Why.** OC-5: "transaction coordinators and human isas have access to the contacts, listings and deals they are assigned to." G159-N12's negative: two coordinators of one office must not read each other's unassigned deals by virtue of the same-office role alone. LIVE READ LR18: `transactions_brokerage_staff_read` is `has_brokerage_access(brokerage_id) AND (can_read_brokerage_books() OR is_tc_role())`, so every coordinator reads every deal of the tenant through PostgREST. LIVE READ LR52: 1 `tc` seat, 0 coordinator rows, 0 assignments.
+
+**BEFORE readback.** `transactions_brokerage_staff_read` exists and its qual names `is_tc_role()`; no function `tc_assigned_to_transaction`; 1 `tc` seat; 0 coordinator rows. The file's step 0 refuses otherwise.
+
+**The change.** One `SECURITY DEFINER` function, `tc_assigned_to_transaction(transaction_id, brokerage_id)` (an active coordinator row of the caller, in the deal's tenant, is the deal's `coordinator_id` or holds a `transaction_assignments` row on it — the same "assigned" as `resolveAssignedWork` and m1388's `tc_assigned_to_listing`), EXECUTE for `authenticated` and `service_role` only. `transactions_brokerage_staff_read` becomes `has_brokerage_access(brokerage_id) AND (can_read_brokerage_books() OR tc_assigned_to_transaction(id, brokerage_id))`.
+
+**AFTER readback.**
+- **Positive:** a coordinator assigned one test deal reads exactly 1 transaction; a broker still reads every deal of the tenant.
+- **Negative:** a second coordinator of the same office with no assignment reads 0 transactions, and 0 when it names the first one's deal.
+
+**Rollback** (file header, exact). Put the policy's USING back to the `is_tc_role()` arm, then drop the function.
+
+**Not changed here.** `users_insert_transactions` keeps its `is_tc_role()` arm (a coordinator can still open a deal file; that is a product decision). The deal-document tables carry their own coordinator arms (m1348, Packet 2).
+
+**Owner one-liner.** Today every transaction coordinator in your brokerage can read every deal through the API. After this runs, a coordinator reads only the deals you assigned to it; brokers and finance staff still read every deal.
+
+---
+
+## Packet — m1399: the coordinator roster and deal assignments are written by admins (lane Y5)
+
+File: `supabase/migrations/m1399-the-coordinator-roster-and-deal-assignments-are-written-by-admins.sql` (round Y, lane Y5, gate G159-N12).
+
+**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor. One transaction. Independent of m1398.
+
+**Why.** LIVE READ LR52: `transaction_assignments.tca_brokerage` and `transaction_coordinators.tc_brokerage` are each the table's only policy — ALL, PERMISSIVE, `{public}`, qual `(brokerage_id = current_user_brokerage_id())`. Any signed-in seat of the tenant, a coordinator included, can insert an assignment row naming itself on any deal, or edit the roster, whatever the app's gate says. The app now assigns only through `lib/transactions/tc-pool.ts` (seat gate first, then the service client).
+
+**BEFORE readback.** Exactly 2 policies on the two tables, `tca_brokerage` and `tc_brokerage`; 0 coordinators and 0 assignments (LR52). The file's step 0 refuses otherwise.
+
+**The change.** Each table: the ALL policy is replaced by a tenant SELECT policy and an ALL policy for `brokerage_id = current_user_brokerage_id() AND is_brokerage_admin()` in both USING and WITH CHECK. `is_brokerage_admin()` is the SQL mirror of `TENANT_ADMIN_USER_TYPES` (m602), the same roster the roster page's gate (`isAdminOrBroker`) reads.
+
+**AFTER readback.**
+- **Positive:** a coordinator still reads its own roster row; a broker inserts an assignment for a coordinator of its tenant (1 row).
+- **Negative:** a coordinator's INSERT of an assignment naming itself is refused (42501); an agent's UPDATE of a roster row changes 0 rows.
+
+**Rollback** (file header, exact). Drop the four new policies and recreate `tca_brokerage` and `tc_brokerage` as LR52 read them.
+
+**Code precondition** (session-client writers of the two tables, this lane's scan): `app/dashboard/settings/team/tc/tc-actions.ts` (create, update and delete a coordinator, unassign) writes on the session client behind `requireTcAdmin`, whose roster is `is_brokerage_admin()`'s, so it keeps working. `lib/transactions/tc-pool.ts` and `lib/kernel/users.ts` write on the service client and are unaffected. No other file writes either table.
+
+**Owner one-liner.** Today anyone signed in to your brokerage can put themselves on a deal as its coordinator through the API. After this runs, only your admins can change who coordinates a deal or who is on the coordinator list.
+
+---
+
+## Packet — m1414: signed-in and anonymous seats can no longer truncate a table (lane Y12, R-8, register OI-08)
+
+File: `supabase/migrations/m1414-signed-in-and-anonymous-seats-can-no-longer-truncate-a-table.sql` (Wave 159 round Y, lane Y12; Step 7 of the owner sheet; no P-rank, it is hardening).
+
+**Who runs it:** the owner, as the `postgres` role, in the SQL editor. No lane and no integrator applies it. Nothing in the file has been run: it was only parsed outside the repository.
+
+**Why** (file lines 9–17). TRUNCATE is not a row-level-security command, so no policy can refuse it. LR51 (2026-12-07) read `anon` holding it on 809 of 813 public tables and `authenticated` on 810, with 0 public function bodies naming it. The public API exposes no TRUNCATE and no code here sends one (guard `test:wave159-y12` section J scans `app/`, `lib/`, `scripts/` and `supabase/functions`), so today it is an unused default; it stays a hole for any future path to a role that holds it. The default comes from the default table privileges of the roles that create tables in `public`, so every new table gets it again until those are changed too.
+
+**BEFORE readback** (file lines 31–43): LR51's SQL verbatim; STOP unless `anon_truncate_tables` and `authenticated_truncate_tables` are above 0 and `public_functions_mentioning_truncate` is 0 (a function body naming it needs a lane to say whether it runs as the caller). Then read which roles hand TRUNCATE out by default (`pg_default_acl`) and save the names of the tables that do not hold the privilege today (4 for `anon` and 3 for `authenticated` on 2026-12-07), so a rollback can be exact.
+
+**The change** (file lines 65–155), one transaction.
+- **Step 0** refuses, changing nothing, when a role other than `postgres` or `supabase_admin` hands TRUNCATE to `anon`, `authenticated` or PUBLIC by default (it names each such role and never guesses), when the person running the file may not act as a role whose default must change, or when a table that exposes TRUNCATE belongs to a role the person may not revoke for (a silent no-op otherwise). It records how many tables `service_role` holds TRUNCATE on.
+- **Step 1** `REVOKE TRUNCATE ON ALL TABLES IN SCHEMA public FROM anon, authenticated, PUBLIC`.
+- **Scope correction (integrator, 2026-12-09, read-only live read).**
+  - **What the live database showed.** TRUNCATE is handed out by default in five schemas, not one: postgres's defaults in `public` and `storage`, and `supabase_admin`'s in `public`, `graphql`, `graphql_public` and `supabase_functions`. `postgres` may not act as `supabase_admin` (`pg_has_role` false). All 813 public tables are owned by `postgres`.
+  - **Why the first version could not run.** Its Step 0 refused on `supabase_admin`, and its post-check counted every schema and every grantor, so it could only roll itself back.
+  - **What the packet does now.** It checks and changes exactly what the runner can change: schema `public` (or global defaults), for grantors it may act as, which live means `postgres`.
+  - **The named residual.** `supabase_admin`'s default is reported with `RAISE NOTICE` and is neither refused on nor passed silently. A table the platform role later creates in `public` would still hand TRUNCATE to `anon` and `authenticated`. None of the 813 is its today, and the N28 probe counts every public table live.
+  - **Guard.** `test:wave159-y12` J22, with positive control J23, holds this rule.
+- **Step 2** for each role step 0 found handing it out, `ALTER DEFAULT PRIVILEGES … IN SCHEMA public` (and global where the default is global) `REVOKE TRUNCATE ON TABLES FROM anon, authenticated, PUBLIC`, so a table created later does not re-acquire it.
+- **Step 3** a post-check raises, and so undoes everything, unless `anon` and `authenticated` hold it on 0 tables, no default grants it, and `service_role` holds it on as many tables as before. `service_role` and `postgres` are never named. Every other privilege is untouched.
+
+**AFTER readback** (file lines 44–51).
+- **Positive:** `service_role` still holds TRUNCATE on the same number of tables; `authenticated` still holds select, insert, update and delete where it did; a table created by `postgres` in a non-production branch does not give `anon` or `authenticated` TRUNCATE; `scripts/n28-live-probe.ts --mode after` reports `TR-anon` and `TR-authenticated` PASS (the probe discovers this file like any packet and reads the privilege live on every public table).
+- **Negative:** the LR51 SQL reads `anon_truncate_tables` 0 and `authenticated_truncate_tables` 0; the default-privilege read returns no row for `anon`, `authenticated` or PUBLIC; the N28 `--truncate-temp-copy` run reports every governed table REFUSED, for tenant A's seat and tenant B's.
+
+**Rollback** (file lines 52–59): `GRANT TRUNCATE ON ALL TABLES IN SCHEMA public TO anon, authenticated` plus the default-privilege grants for the roles step 0 named. That is slightly wider than 2026-12-07 (it also reaches the 4 and 3 tables that never held it), so re-run the REVOKE for the table names saved at BEFORE to restore the exact shape.
+
+**Risk.** No spend. Proof that no code needs TRUNCATE through `anon` or `authenticated`: guard section J reads comment-stripped source and finds 0 string literals in `app/`, `lib/` and `supabase/functions` that send a TRUNCATE statement or call a function named for one, with a planted statement as its positive control. The scripts that hold the word are guards and the probe generator, none of which opens a database client. Blind spots: SQL assembled from fragments, functions in the database (LR51 counted 0 on 2026-12-07, a read the owner repeats at BEFORE), and anything run as `service_role` or `postgres`, which this packet does not touch. A table created later by a role step 0 did not find is not covered by step 2; the AFTER read catches that.
+
+**Owner one-liner.** Any signed-in person, and any anonymous visitor, is allowed by default to empty a whole table for every brokerage at once, if a way to ask ever appears. Nothing here asks today. This packet takes the permission away, and stops new tables from getting it back.
+
+---
+
+## Packet 19 — m1369: a stored secret is not readable by a signed-in browser (lane 159A4)
+
+File: `supabase/migrations/m1369-a-stored-secret-is-not-readable-by-a-signed-in-browser.sql`.
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`, as `postgres`. `postgres` owns all nine tables and granted every grant this packet revokes (BEFORE query 1). No lane and no integrator applies it.
+
+**Why** (file lines 8–13):
+- `anon` and `authenticated` hold TABLE-level SELECT on nine tables that store provider secrets.
+- Row security decides which ROWS a seat reads. It never decides which COLUMNS. So any seat a table's SELECT policy admits can ask for a secret column straight from the browser (`?select=api_key`). The server-side masker (`maskStaffSecret`, `lib/platform/staff-action-gate.ts:176`) never sees that request.
+- On `global_settings` the SELECT policy admits every seat in the brokerage.
+- Nothing is exposed today: all nine tables hold 0 rows (LIVE READ 2026-12-07T21:27Z). The grant is latent, and it opens the moment a tenant saves a key.
+
+**How it handles the table grant** (file lines 15–20). A column REVOKE cannot narrow a table-level grant: `REVOKE SELECT (api_key)` removes only a column grant, and there are none. So for each table the packet:
+1. revokes table-level SELECT from `anon` and `authenticated`;
+2. grants SELECT back on every column except the secret ones.
+
+INSERT, UPDATE, DELETE and the other grants are not touched. `service_role` and `postgres` are not touched. The non-secret columns are granted back to `anon` too, so a logged-out reader keeps exactly today's reach on them. Dropping `anon` from the re-grant is a stronger choice the owner may make.
+
+**The 24 secret columns** (167 columns on the nine tables; the other 143 are granted back):
+
+| Table | Secret columns (no SELECT for `anon` / `authenticated`) | Granted back |
+|---|---|---|
+| `agent_api_credentials` | `access_token`, `api_key`, `api_secret`, `refresh_token` | 13 |
+| `brokerage_settings` | `dotloop_access_token`, `esign_api_key`, `ghl_api_key`, `google_calendar_token`, `idx_api_key` | 10 |
+| `global_settings` | `airtable_api_key` (retired; live until m771), `ghl_api_key`, `smtp_password` | 26 |
+| `integration_credentials` | `api_key`, `api_secret` | 7 |
+| `platform_credentials` | `access_token`, `api_key`, `refresh_token` | 19 |
+| `provider_monitors` | `webhook_secret_ciphertext` | 17 (`secret_env` holds an environment variable NAME, not a secret) |
+| `social_media_accounts` | `access_token`, `refresh_token` | 12 |
+| `tenant_webhook_subscriptions` | `previous_secret`, `secret` | 17 |
+| `vendor_marketplace_profiles` | `api_key`, `api_key_encrypted` | 22 |
+
+**BEFORE readback.** Run all three; STOP if any value differs. All three were run live, exactly as written here, by lane 159A4 (read-only catalog SELECTs; no value read).
+
+Query 1 — who granted what. Expect 9 rows, each: owner `postgres`, row security on, `browser_select_grants` 2, `granted_by_owner` 2, `service_reads` true, `column_acls` 0.
+```sql
+SELECT c.relname AS table_name,
+       pg_get_userbyid(c.relowner) AS owner,
+       c.relrowsecurity AS row_security,
+       count(a.grantee) FILTER (WHERE a.privilege_type = 'SELECT' AND pg_get_userbyid(a.grantee) IN ('anon', 'authenticated')) AS browser_select_grants,
+       count(a.grantee) FILTER (WHERE a.privilege_type = 'SELECT' AND pg_get_userbyid(a.grantee) IN ('anon', 'authenticated') AND a.grantor = c.relowner) AS granted_by_owner,
+       has_table_privilege('service_role', c.oid, 'SELECT') AS service_reads,
+       (SELECT count(*) FROM pg_attribute x WHERE x.attrelid = c.oid AND x.attnum > 0 AND NOT x.attisdropped AND x.attacl IS NOT NULL) AS column_acls
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+LEFT JOIN LATERAL aclexplode(c.relacl) a ON true
+WHERE n.nspname = 'public'
+  AND c.relname IN ('agent_api_credentials', 'brokerage_settings', 'global_settings', 'integration_credentials', 'platform_credentials',
+                    'provider_monitors', 'social_media_accounts', 'tenant_webhook_subscriptions', 'vendor_marketplace_profiles')
+GROUP BY c.oid, c.relname, c.relowner, c.relrowsecurity
+ORDER BY 1;
+```
+LIVE READ 2026-12-07T21:44:39Z: exactly that, on all nine tables. If `granted_by_owner` is ever less than 2, a REVOKE run as `postgres` would not remove that grant: STOP.
+
+Query 2 — the packet names every live column, and only live columns. Expect `live_but_unnamed` 0 and `named_but_absent` 0 on every row, and `secret_present` = `secret_named`. A column added since this was written makes `live_but_unnamed` 1: STOP, because that column would lose browser SELECT without being judged. If m771 was applied first, `global_settings` shows `named_but_absent` 1 and `secret_present` 2; that one difference is expected.
+```sql
+WITH packet(t, secret, regrant) AS (VALUES
+  ('agent_api_credentials', ARRAY['access_token','api_key','api_secret','refresh_token'],
+   ARRAY['agent_id','brokerage_id','config','created_at','error_message','id','is_active','is_verified','last_verified_at','service_name','service_type','token_expires_at','updated_at']),
+  ('brokerage_settings', ARRAY['dotloop_access_token','esign_api_key','ghl_api_key','google_calendar_token','idx_api_key'],
+   ARRAY['active_listing_sources','brokerage_id','created_at','esign_provider','id','live_agent_face_provider_order','review_request_delay_days','settings','social_accounts','updated_at']),
+  ('global_settings', ARRAY['airtable_api_key','ghl_api_key','smtp_password'],
+   ARRAY['additional_settings','agent_notification_enabled','app_logo_url','app_name','brokerage_id','buyer_notification_enabled','created_at','created_by_user_id','currency_symbol','date_format','email_notifications_enabled','fiscal_year_start','font_family','from_email','from_name','id','primary_color','push_notifications_enabled','secondary_color','seller_notification_enabled','sms_notifications_enabled','smtp_host','smtp_port','smtp_username','timezone','updated_at']),
+  ('integration_credentials', ARRAY['api_key','api_secret'],
+   ARRAY['brokerage_id','created_at','id','is_active','provider_name','updated_at','webhook_url']),
+  ('platform_credentials', ARRAY['access_token','api_key','refresh_token'],
+   ARRAY['account_id','account_name','agent_user_id','api_url','brokerage_id','config','created_at','id','is_active','last_synced_at','last_tested_at','owner_id','owner_type','platform','scope','sync_error','test_status','token_expires_at','updated_at']),
+  ('provider_monitors', ARRAY['webhook_secret_ciphertext'],
+   ARRAY['brokerage_id','cadence','created_at','created_by_user_id','deliveries','id','last_delivery_at','last_delivery_event_id','market_id','play_key','provider','provider_monitor_id','search','secret_env','status','updated_at','webhook_path']),
+  ('social_media_accounts', ARRAY['access_token','refresh_token'],
+   ARRAY['account_id','account_name','agent_id','brokerage_id','created_at','id','is_active','platform','scope','token_expires_at','updated_at','user_id']),
+  ('tenant_webhook_subscriptions', ARRAY['previous_secret','secret'],
+   ARRAY['active','brokerage_id','consecutive_failures','created_at','created_by','description','disabled_at','disabled_reason','events','failure_count','id','last_failure_at','last_success_at','previous_secret_expires_at','secret_rotated_at','updated_at','url']),
+  ('vendor_marketplace_profiles', ARRAY['api_key','api_key_encrypted'],
+   ARRAY['api_endpoint','category','company_name','created_at','default_revenue_share_percent','description','id','logo_url','payout_method','revenue_share_percent','status','stripe_account_id','stripe_customer_id','stripe_onboarding_complete','stripe_subscription_id','subscription_status','subscription_tier','support_email','support_phone','updated_at','user_id','website'])
+), live AS (
+  SELECT c.relname::text AS t, array_agg(a.attname::text) AS cols
+  FROM pg_attribute a
+  JOIN pg_class c ON c.oid = a.attrelid
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public' AND a.attnum > 0 AND NOT a.attisdropped AND c.relname IN (SELECT t FROM packet)
+  GROUP BY c.relname
+)
+SELECT p.t AS table_name,
+       cardinality(l.cols) AS live_columns,
+       (SELECT count(*) FROM unnest(l.cols) x WHERE x <> ALL (p.secret || p.regrant)) AS live_but_unnamed,
+       (SELECT count(*) FROM unnest(p.secret || p.regrant) x WHERE x <> ALL (l.cols)) AS named_but_absent,
+       (SELECT count(*) FROM unnest(p.secret) x WHERE x = ANY (l.cols)) AS secret_present,
+       cardinality(p.secret) AS secret_named
+FROM packet p LEFT JOIN live l ON l.t = p.t
+ORDER BY 1;
+```
+LIVE READ 2026-12-07T21:45Z: 0 and 0 on all nine rows. Live columns: 17, 15, 29, 9, 22, 18, 14, 19, 24. `secret_present` = `secret_named` on every row, 24 in all. That non-zero match is the query's positive control: the same comparison that finds nothing unnamed does find each secret column.
+
+Query 3 — the privilege counts. This is the same query as the AFTER readback below. Expect `24 | 24 | 24 | 24 | 143 | 143 | 143 | 9` today.
+LIVE READ 2026-12-07T21:45:16Z: exactly `24 | 24 | 24 | 24 | 143 | 143 | 143 | 9`.
+
+**The change** (cited; the file runs as one transaction, lines 47–101):
+- Lines 49–99: for each of the nine tables, one `REVOKE SELECT ON TABLE … FROM anon, authenticated` and one `GRANT SELECT (<the columns granted back>) … TO anon, authenticated`.
+- Lines 103–108: Part 2 (`config`), held and commented out. It is not part of this packet.
+
+**What it does to `select("*")` callers.** Once a role holds only column grants, `*` (and supabase-js `.select()` with no argument) is refused 42501 "permission denied for table …" for that role. So are a filter, an ORDER BY or an upsert that names a secret column (`ON CONFLICT DO UPDATE SET col = EXCLUDED.col` reads the column). A plain INSERT, and an UPDATE that does not return the secret, still work. Count per table, census of 441 reads and writes in 205 files (`app/`, `lib/`, `components/`, `hooks/`, `services/`, `supabase/functions/`):
+
+| Table | `*` through a session or browser client (refused after the packet) | `*` through the service client (unaffected) |
+|---|---|---|
+| `global_settings` | 0 | 5: `app/dashboard/settings/page.tsx:83`; `lib/kernel/global-settings.ts:161`, `:192` (insert returning `*`), `:207`; `lib/platform/config-snapshots.ts:110` (its one caller, `app/actions/superadmin/config-snapshots.ts:79`, passes the service client) |
+| `vendor_marketplace_profiles` | 0 | 1: `app/actions/vendor-billing.ts:25` |
+| the other seven | 0 | 0 |
+
+Embeds of these tables inside another select: 5. Each names its columns. The one naming a secret (`lib/platform/tenant-webhooks.ts:527`) runs on the service client.
+
+**AFTER readback.** One query. The owner saves the result.
+```sql
+WITH secret(t, cols) AS (VALUES
+  ('agent_api_credentials',        ARRAY['access_token','api_key','api_secret','refresh_token']),
+  ('brokerage_settings',           ARRAY['dotloop_access_token','esign_api_key','ghl_api_key','google_calendar_token','idx_api_key']),
+  ('global_settings',              ARRAY['airtable_api_key','ghl_api_key','smtp_password']),
+  ('integration_credentials',      ARRAY['api_key','api_secret']),
+  ('platform_credentials',         ARRAY['access_token','api_key','refresh_token']),
+  ('provider_monitors',            ARRAY['webhook_secret_ciphertext']),
+  ('social_media_accounts',        ARRAY['access_token','refresh_token']),
+  ('tenant_webhook_subscriptions', ARRAY['previous_secret','secret']),
+  ('vendor_marketplace_profiles',  ARRAY['api_key','api_key_encrypted'])
+), col AS (
+  SELECT c.oid, a.attname::text AS column_name, (a.attname::text = ANY (x.cols)) AS is_secret
+  FROM secret x
+  JOIN pg_class c ON c.relname = x.t
+  JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
+  JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+)
+SELECT
+  count(*) FILTER (WHERE is_secret)                                                                    AS secret_columns,
+  count(*) FILTER (WHERE is_secret AND has_column_privilege('service_role', oid, column_name, 'SELECT'))  AS secret_service_reads,
+  count(*) FILTER (WHERE is_secret AND has_column_privilege('authenticated', oid, column_name, 'SELECT')) AS secret_browser_reads,
+  count(*) FILTER (WHERE is_secret AND has_column_privilege('anon', oid, column_name, 'SELECT'))          AS secret_anon_reads,
+  count(*) FILTER (WHERE NOT is_secret)                                                                AS other_columns,
+  count(*) FILTER (WHERE NOT is_secret AND has_column_privilege('authenticated', oid, column_name, 'SELECT')) AS other_browser_reads,
+  count(*) FILTER (WHERE NOT is_secret AND has_column_privilege('anon', oid, column_name, 'SELECT'))          AS other_anon_reads,
+  count(DISTINCT oid) FILTER (WHERE has_table_privilege('authenticated', oid, 'SELECT') OR has_table_privilege('anon', oid, 'SELECT')) AS tables_with_browser_table_select
+FROM col;
+```
+Expect `24 | 24 | 0 | 0 | 143 | 143 | 143 | 0`.
+- **Positive** (the service path still reads): `secret_service_reads` is 24. The server doors keep every secret column, and the browser keeps every other column (`other_browser_reads` and `other_anon_reads` are 143).
+- **Negative** (the browser role cannot): `secret_browser_reads` and `secret_anon_reads` are 0, and `tables_with_browser_table_select` is 0. If it is not 0, a table grant survived, and the column REVOKE did nothing on that table.
+- **Optional behavioural check**, each block inside a transaction that ends in ROLLBACK:
+  ```sql
+  BEGIN; SET LOCAL ROLE authenticated; SELECT id, platform, account_name FROM public.platform_credentials LIMIT 0; ROLLBACK;  -- succeeds
+  BEGIN; SET LOCAL ROLE authenticated; SELECT api_key FROM public.platform_credentials LIMIT 0; ROLLBACK;                    -- 42501
+  BEGIN; SET LOCAL ROLE authenticated; SELECT * FROM public.platform_credentials LIMIT 0; ROLLBACK;                          -- 42501
+  ```
+
+**Rollback** (the file carries the same text at lines 110–122). A table-level REVOKE also clears the column grants, then the table grant returns:
+```sql
+BEGIN;
+REVOKE SELECT ON TABLE public.agent_api_credentials        FROM anon, authenticated;  GRANT SELECT ON TABLE public.agent_api_credentials        TO anon, authenticated;
+REVOKE SELECT ON TABLE public.brokerage_settings           FROM anon, authenticated;  GRANT SELECT ON TABLE public.brokerage_settings           TO anon, authenticated;
+REVOKE SELECT ON TABLE public.global_settings              FROM anon, authenticated;  GRANT SELECT ON TABLE public.global_settings              TO anon, authenticated;
+REVOKE SELECT ON TABLE public.integration_credentials      FROM anon, authenticated;  GRANT SELECT ON TABLE public.integration_credentials      TO anon, authenticated;
+REVOKE SELECT ON TABLE public.platform_credentials         FROM anon, authenticated;  GRANT SELECT ON TABLE public.platform_credentials         TO anon, authenticated;
+REVOKE SELECT ON TABLE public.provider_monitors            FROM anon, authenticated;  GRANT SELECT ON TABLE public.provider_monitors            TO anon, authenticated;
+REVOKE SELECT ON TABLE public.social_media_accounts        FROM anon, authenticated;  GRANT SELECT ON TABLE public.social_media_accounts        TO anon, authenticated;
+REVOKE SELECT ON TABLE public.tenant_webhook_subscriptions FROM anon, authenticated;  GRANT SELECT ON TABLE public.tenant_webhook_subscriptions TO anon, authenticated;
+REVOKE SELECT ON TABLE public.vendor_marketplace_profiles  FROM anon, authenticated;  GRANT SELECT ON TABLE public.vendor_marketplace_profiles  TO anon, authenticated;
+COMMIT;
+```
+After the rollback, the AFTER readback returns the BEFORE numbers: `24 | 24 | 24 | 24 | 143 | 143 | 143 | 9`.
+
+**Code waiting on this packet — the session-client readers that stop working when it runs.** Each line below reads, filters on or upserts a secret column through a session client: the signed-in user's own role. After the packet, the database refuses each one with 42501. Move each one to the service client behind its existing gate before running the packet, or accept the loss.
+
+| Secret column | Code (file:line) | Exported function | What the person sees after the packet |
+|---|---|---|---|
+| `platform_credentials.api_key` | `app/actions/seller-showings.ts:85` | `syncShowingTimeShowings` | "ShowingTime credentials not configured". The refusal is swallowed (`{ data: cred }`, no error read), so the message is wrong. |
+| `platform_credentials.api_key` | `app/actions/seller-showings.ts:206` | `showingTimeConfirm` | the same wrong "not configured" |
+| `platform_credentials.api_key` | `app/actions/seller-showings.ts:257` | `showingTimeReschedule` | the same wrong "not configured" |
+| `platform_credentials.api_key` | `app/actions/seller-showings.ts:309` | `showingTimeDecline` | the same wrong "not configured" |
+| `platform_credentials.api_key`, `.access_token` (filters: `IS NOT NULL`) | `app/actions/settings/integrations.ts:170`, `:171` | `getPlatformCredentials` | the integrations settings list fails to load ("permission denied for table platform_credentials"). Under a support grant the read uses the service client and keeps working. |
+| `platform_credentials.api_key`, `.access_token` | `lib/blog/wordpress-connection.ts:113` (`resolveWordPressCredential`), called with the session client by `app/actions/blog.ts:377` | `publishToWordPress` | Nothing today: WordPress is not a connectable provider (`lib/connections/scope.ts` has no `cms` domain), so the read is never reached. Once it is connectable: "WordPress credentials not configured". The refusal is swallowed, so that message would be wrong. |
+| `integration_credentials.api_key` | `lib/content-intel/newsapi-ai.ts:38` (`resolveNewsApiAiKey`), called with the session client by `app/actions/newsletter/fetch-local-news.ts:29` | `fetchLocalNews` | nothing visible. The refusal is swallowed, the tenant's own key is ignored, and the platform's licensed key is used and billed. |
+| `integration_credentials.api_key`, `.api_secret` (upsert) | `app/actions/crm-connect.ts:152` | `connectCrmAction` (brokerage branch) | connecting a brokerage CRM fails with "permission denied for table integration_credentials" |
+| `agent_api_credentials.api_key`, `.api_secret` (upsert) | `app/actions/crm-connect.ts:131` | `connectCrmAction` (agent branch) | connecting an agent's own CRM fails with "permission denied for table agent_api_credentials" |
+| `agent_api_credentials.access_token`, `.refresh_token` (upsert) | `app/api/integrations/oauth/[provider]/route.ts:461` | `GET` (OAuth callback, agent mailbox mirror) | the mailbox connects (the owner-scoped token is saved by plain insert and update), but the agent's personal mail no longer sends from their mailbox. The failure appears only in the server log. |
+| `social_media_accounts.access_token`, `.refresh_token` (upsert) | `app/api/social/oauth/[platform]/route.ts:340` | `GET` (social OAuth callback) | "Failed to save credentials". Connecting any social account fails. |
+| `social_media_accounts.access_token` | `lib/connections/resolve-scoped.ts:376` (`readSocialAccountCredential`), reached with the session client through `chooseTenantMetaPage` from `app/api/social/oauth/[platform]/route.ts:370` | `GET` (social OAuth callback) | "That connection could not be read right now" (reached only once the line above is fixed) |
+
+That is 12 rows: 13 statements in 10 exported functions, one of them dormant. No browser component reads a secret column. Every other reader of these 24 columns uses the service client and is unaffected, including:
+- the census doors: `ai-listing-intake.ts:617`/`:728`, `ai-offer-creation.ts:390`, `crm-pull-actions.ts:131`, `image-library.ts:48`, `social-dm.ts:100`/`:131`, `tenant-connections.ts:222`, `tenant-webhooks.ts:129`/`:264`/`:338`, `api/workflow/trigger/route.ts:124`/`:145`, and the cron and webhook routes;
+- the lib readers whose client is a parameter, each followed to its callers: the ads connectors (two cron routes), `accounting-scopes`, `zoom`, `meeting-kit`, `platform-social`, `provider-posture`, `tenant-webhooks`, `exa/monitors`, `analytics-sync`, `inbound-social`, `token-refresh`, `twilio-tenancy` and `resolve-user-provider`.
+
+**`config` — Part 2, held.** `config` stays readable by the browser, because a column privilege cannot hide one jsonb key. It can carry a provider key: the IDX partner key, a Twilio auth token, or the Google Ads developer token copied from the environment. The session readers of `config`, and their state after this commit:
+- `app/dashboard/settings/integrations/idx-broker/page.tsx`: **closed in this commit (SM-2).** The page no longer reads `platform_credentials` from the browser. It asks `getIdxBrokerCredentialView` in `app/actions/settings/integrations.ts`, which checks the session's tenant-admin seat and returns only the masked partner key and whether an API key is stored. A new key typed in the page replaces the stored one; the stored key never reaches the browser. The page's Disconnect button still updates the row from the browser and keeps working after this packet: it filters on `brokerage_id` and `platform` and sets `is_active` and `updated_at`, all non-secret columns.
+- `app/actions/settings/integrations.ts` `getPlatformCredentials` (`:169`) and `app/actions/onboarding/tech-stack.ts` `getMaskedCredentials` (`:404`): server reads that mask `config` before returning it (`redactConfigSecrets`; `maskStaffSecret`).
+- `app/api/integrations/test/[provider]/route.ts:94`: a server read that uses `config` to call the provider and does not return it.
+
+**What changes for later work:**
+- A column added to one of these nine tables is not readable by `anon` or `authenticated` until a `GRANT SELECT (<column>)` names it. A later migration that adds a non-secret column must grant it, or a browser read naming it is refused 42501.
+- The schema-cache generators must read `information_schema.columns` as `postgres`, as they do today. That view lists only the columns the reading role may use.
+
+**Blind spots of the census:**
+- A table name held in a variable (`.from(table)`) is not found. The store-driven sweeps that do this run on the service client.
+- A client is resolved by its declaration in the file. Every secret read whose client is a function parameter was followed to its callers: two levels deep for the ads connectors, one level elsewhere.
+- Row-security policy expressions and SECURITY DEFINER functions are not subject to the caller's column privileges. 0 views and 0 public functions reference these tables' secret columns (LIVE READ 2026-12-07T21:25Z).
+- No browser realtime subscription to these tables was found.
+- jsonb keys inside `brokerage_settings.settings` / `social_accounts` and `global_settings.additional_settings` are not column-protected. Like `config`, they are held.
+
+**Why the list above is not under the guard's register heading.** The guard (`scripts/wave159-b-guard.ts` §B) reads a table under the exact heading "Code waiting on this packet:" as code that uses schema only this packet creates. It marks any row STALE whose column is already in `scripts/schema-snapshot.ts`. Every column above is live, and this packet takes access away rather than creating schema. So a register row here would always read as STALE. This packet creates no schema, so it has no register rows; the list keeps the same name with a suffix, so the guard does not parse it.
+
+## Packet 20 — m1370: a lead score is moved only by staff of the contact's tenant (lane 159B, from the catalog sweep, P0)
+
+File: `supabase/migrations/m1370-a-lead-score-is-moved-only-by-staff-of-the-contacts-tenant.sql` (lane 159B).
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it.
+
+**Apply order:** any time; it depends on no other packet.
+
+**What is open today** (LIVE READS LR82 2026-12-07T21:13:25Z, LR89 21:13:33Z, LR92 22:20:20Z):
+1. `public.adjust_lead_score(p_contact_id uuid, p_adjustment integer, p_reason text)` is SECURITY DEFINER, owned by `postgres`, with no `search_path` setting.
+2. EXECUTE is granted to PUBLIC, `anon`, `authenticated` and `service_role`.
+3. Its whole body adds `p_adjustment` to `contacts.engagement_score` WHERE `id = p_contact_id`. It has no tenant, seat or reach check, and as `postgres` no contacts policy holds it.
+4. One overload. No public function calls it. 4 contacts, all 4 with a score.
+
+**Consequence:** anyone with the project's public key, signed in or not, can call `/rest/v1/rpc/adjust_lead_score` and move any tenant's contact score by any amount. The score feeds lead ranking and routing.
+
+**Callers in the repository** (comment-stripped search of app, lib, components, hooks, supabase/functions and services): one.
+
+| File | Function | Client | Once applied |
+|---|---|---|---|
+| `app/actions/ai-showing-management.ts:1047` | `aiAnalyzeShowingFeedback` | session (signed-in user) | **Unchanged for a staff seat of the contact's tenant.** The contact comes from a feedback row the caller just read through RLS. A non-staff seat, or a contact of another tenant, is refused 42501. |
+
+No cron, webhook or service-role path calls it. `scripts/555-create-advanced-ai-systems-schema.sql` is a script, not a caller.
+
+**Code follow-up (not a register row; the function is live, so nothing waits on schema):** `aiAnalyzeShowingFeedback` does not read the rpc's `{ error }`. After this packet a refusal leaves the score unmoved while the analysis is still returned. It should read and relay the refusal (CLAUDE.md §3).
+
+**BEFORE readback** (file lines 41–47; STOP if any differs):
+```sql
+SELECT p.prosecdef, p.proconfig, p.proacl::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+ WHERE n.nspname = 'public' AND p.proname = 'adjust_lead_score';                    -- t | NULL | {=X/postgres,…,anon=X/postgres,authenticated=X/postgres,…}
+SELECT has_function_privilege('anon', 'public.adjust_lead_score(uuid,integer,text)', 'EXECUTE');   -- t
+SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+ WHERE n.nspname = 'public' AND p.proname = 'adjust_lead_score';                    -- 1
+```
+Rows this packet changes: **0**. It replaces a function body and changes grants; it writes no row.
+
+**The change** (one transaction, file lines 49–81):
+1. Lines 51–75: the same signature, return type and arithmetic. An END-USER caller is refused 42501 unless it is a tenant staff seat (`is_tenant_staff_seat()`, LR86: no vendor, no contact) AND the contact is in its tenant (`contacts.brokerage_id = current_user_brokerage_id()`). `search_path` is pinned.
+   - The end user is marked by the JWT role claim (`authenticated` / `anon`). Inside a SECURITY DEFINER function `current_user` is the owner, so the claim decides; PostgREST sets it on every request.
+   - `service_role` and the SQL editor are not end users and pass.
+2. Lines 77–79: revoke EXECUTE from PUBLIC and `anon`; `authenticated` and `service_role` keep it.
+
+**AFTER readback** (file lines 83–94):
+```sql
+SELECT has_function_privilege('anon', 'public.adjust_lead_score(uuid,integer,text)', 'EXECUTE'),
+       has_function_privilege('authenticated', 'public.adjust_lead_score(uuid,integer,text)', 'EXECUTE'),
+       has_function_privilege('service_role', 'public.adjust_lead_score(uuid,integer,text)', 'EXECUTE');      -- f, t, t
+```
+- **Positive:** a test agent of tenant A (`BEGIN; SET LOCAL ROLE authenticated; SET LOCAL request.jwt.claims = '{"sub":"<agent>","role":"authenticated"}'; … ROLLBACK`): `SELECT public.adjust_lead_score('<tenant A contact>', 1)` returns and the score moves by 1.
+- **Positive:** as `service_role`: `SELECT public.adjust_lead_score('<any contact>', 0)` returns.
+- **Negative:** as `anon`: the same call is refused (permission denied, 42501).
+- **Negative:** a test agent of tenant B on tenant A's contact: 42501 "That contact is not in your brokerage."
+- **Negative:** a client-portal (contact) or vendor seat of tenant A: 42501.
+
+**Rollback** (file lines 96–112, exact inverse): restore the LR92 body (quoted in the file), reset `search_path`, and grant EXECUTE back to PUBLIC, `anon`, `authenticated` and `service_role`.
+
+**Code waiting on this packet:** none (no schema added; the function already exists live).
+
+## Packet 21 — m1371: an invitation never seats someone above what its inviter may assign (lane 159B, from the catalog sweep, P0 role)
+
+File: `supabase/migrations/m1371-an-invitation-never-seats-someone-above-what-its-inviter-may-assign.sql` (lane 159B).
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it.
+
+**Apply order:** any time; it depends on no other packet. It composes with m1373 either way.
+
+**What is open today** (LIVE READS LR90 2026-12-07T21:44:03Z, LR93 22:20:25Z):
+1. `user_invitations_tenant_write` (ALL, roles `public`) is, for USING and WITH CHECK alike, `brokerage_id = current_user_brokerage_id() AND current_user_type() IN ('broker','broker_admin','admin','team_lead')`. It does not bound the invited `user_type`.
+2. `user_invitations.user_type` has no CHECK. `authenticated` and `anon` hold `arwdDxtm`. The one trigger touches `updated_at` only. 0 invitations.
+
+**Consequence (P0, a working path today):**
+1. A team lead POSTs a `user_invitations` row with `user_type` `admin` (or `broker`) and `invited_by` = themselves.
+2. `resendInvitationAction` (`app/actions/admin/invitations.ts:143`) admits a team lead and reaches an invitation that seat sent.
+3. `redispatchInvitation` (`lib/kernel/users.ts`) sends the auth invite with the row's `user_type` in its metadata. `handle_new_auth_user` seeds `users.user_type` from it (LR79), and the redispatch writes the same type onto the user row.
+
+So a team lead can mint a tenant admin. The resend door trusts the row; it does not re-check the type against the resender.
+
+**The app door that already bounds it:** `app/actions/admin/invite-user.ts` `inviteUser`.
+- A team lead may assign only `BROKERAGE_ASSIGNABLE_ROLES` (agent, tc, team_lead, compliance_officer, vendor; line 62).
+- Only platform staff may assign `SUPERADMIN_ONLY_ROLES` (superadmin; line 69).
+
+This packet writes that same bound into the policy, so the REST door and the app door agree. The tenant-admin arm stays the policy's own roster (broker, broker_admin, admin); each is in `TENANT_ADMIN_USER_TYPES` (`lib/auth/resolve-user-role.ts`). `broker_owner` is absent from the live policy and is not added, because no code writes this table on a session client.
+
+**Owner question (not changed here):** the app lets a team lead invite a `compliance_officer`, a seat ranked above `team_lead` (`ROLE_AUTHORITY_RANK`, `lib/auth/role-grants.ts:98`). The packet mirrors the app; narrowing it is the owner's ruling.
+
+**Writers and readers in the repository:** every one uses the service client and is not judged by this policy.
+- Writers: `lib/kernel/users.ts` (insert, update, redispatch, reopen), `lib/kernel/sponsor-conversion.ts:994`, `app/actions/admin/invitations.ts:188` (revoke), `app/actions/superadmin/tenant-users.ts:412`, `lib/onboarding/state-machine.ts` (first-login acceptance).
+- Readers: `app/actions/admin/invitations.ts:95`, `app/actions/onboarding/ensure-agent-brokerage.ts:115`, `app/actions/superadmin/tenant-users.ts:104`.
+
+No working path changes; only a seat's REST write is narrowed.
+
+**Code follow-up:** `resendInvitationAction` should re-check the invitation's `user_type` against the resender's tier (the `inviteUser` bound). After this packet no seat can write such a row, but a row written before it, or by a future door, would still be honoured.
+
+**BEFORE readback** (file lines 43–48; STOP if any differs):
+```sql
+SELECT policyname, cmd, qual, with_check FROM pg_policies WHERE schemaname = 'public' AND tablename = 'user_invitations' ORDER BY 1;  -- 2 rows (LR93)
+SELECT count(*) FROM public.user_invitations;                                                                         -- 0
+SELECT count(*) FROM pg_constraint WHERE conrelid = 'public.user_invitations'::regclass AND contype = 'c'
+   AND pg_get_constraintdef(oid) ILIKE '%user_type%';                                                                 -- 0
+```
+Rows this packet changes: **0**. It changes one policy; it writes no row.
+
+**The change** (one transaction, file lines 50–72): `ALTER POLICY user_invitations_tenant_write`.
+- **USING:** a team lead reaches only invitations of a type a team lead may assign; tenant admins reach every invitation of the tenant.
+- **WITH CHECK:** the written row is never `superadmin`. A team lead's row must be of a team-lead type AND name the team lead as `invited_by`, so a forged inviter cannot place the row in someone else's reach.
+
+**AFTER readback** (file lines 74–86):
+```sql
+SELECT qual, with_check FROM pg_policies WHERE schemaname = 'public' AND tablename = 'user_invitations'
+   AND policyname = 'user_invitations_tenant_write';                                   -- both name team_lead with the five types
+```
+- **Positive:** a test team lead of tenant A (`BEGIN; SET LOCAL ROLE authenticated; SET LOCAL request.jwt.claims = …; … ROLLBACK`) inserts a row with `user_type` `agent` and `invited_by` = themselves: 1 row.
+- **Positive:** a test admin of tenant A inserts `user_type` `broker`: 1 row.
+- **Positive:** the app's own invite (`inviteUser` → `lib/kernel/users.ts`, service role) is unchanged.
+- **Negative:** the team lead inserts `user_type` `admin`: "new row violates row-level security policy" (42501).
+- **Negative:** the team lead inserts `agent` with `invited_by` = another user: 42501.
+- **Negative:** the admin inserts `superadmin`: 42501.
+- **Negative:** the team lead updates an `admin` invitation: 0 rows.
+
+**Rollback** (file lines 88–93, exact inverse): restore the LR93 text of `user_invitations_tenant_write`.
+
+**Code waiting on this packet:** none (no schema added).
+
+## Packet — m1400: a compliance correction is appended in jurisdiction and never rewrites a signed original (lane Y6, gate G159-N13)
+
+File: `supabase/migrations/m1400-a-compliance-correction-is-appended-in-jurisdiction-and-never-rewrites-a-signed-original.sql` (wave 159 round Y, lane Y6; owner addendum 2026-12-09 §2D).
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it.
+
+**Apply order:** after m1349 and m1375. It creates no table and no column.
+
+**Why** (file lines 3–27). The code already holds the rule: the deal desk and the deal-work rule admit a compliance officer only on a deal inside the officer's current compliance grant; the deal record door saves the officer's change through the one compliance write (reason, version, audit row) and, once the deal is closed, appends a `transaction_corrected` line to the deal's history; the document door never deletes a signed original or a closed deal's document. A signed-in browser's client does not pass through those doors, so this packet is the database's half.
+
+**BEFORE readback** (file lines 29–37; STOP if a precondition in STEP 0, lines 39–54, refuses): the policies, row security and triggers of `transactions`, `transaction_timeline` and `transaction_documents`; the type of `transaction_documents.signature_status`; the count of `transaction_corrected` lines (0 before the code ships).
+
+**The change** (one transaction, file lines 56–191):
+1. `deal_correction_is_append_only` on `transaction_timeline`: a `transaction_corrected` line refuses UPDATE, and DELETE while its deal exists.
+2. `signed_original_is_kept` on `transaction_documents`: a signed original is never deleted and its file is never swapped; no document of a closed or ended deal is deleted (all while the deal exists — a deal's own purge still cascades).
+3. `compliance_officer_changes_deals_in_jurisdiction` — a RESTRICTIVE UPDATE policy on `transactions`: a `compliance_officer` seat changes a deal only inside its recorded jurisdiction (the `placeInGrant` rule: fewer than two active offices, a tenant grant, its own deal, an office or team its grant or its own office names). It narrows only that seat; it widens nothing.
+
+**AFTER readback** (file lines 193–204, each probe inside `BEGIN … ROLLBACK` on a test tenant):
+- **Positive:** an officer granted office A updates a deal of office A: 1 row. The tenant owner (leadership grant) updates a deal of office B: 1 row (unchanged). The service role deletes an unsigned draft of an open deal: 1 row.
+- **Negative:** the same officer updates a deal of office B: 0 rows. The service role changes a `transaction_corrected` line, deletes a signed document of a live deal, or swaps its `storage_url`: each an error naming the rule.
+
+**Rollback** (file lines 206–216, exact inverse — the packet only adds objects): drop the policy, the two triggers and their four functions.
+
+**Not changed here (owner decisions):** what a compliance officer READS (the reviewer's tenant-wide read, R2A-06 / OI-F2-3) and who approves or signs a CDA (OI-Q-1).
+
+**Code waiting on this packet:** none (no schema added; no code names an object this packet creates).
+
+## Packet — m1401: a platform write to a tenant's seller decisions needs an independently approved grant (lane Y6, gate G159-N25)
+
+File: `supabase/migrations/m1401-a-platform-write-to-a-tenants-seller-decisions-needs-an-independently-approved-grant.sql` (wave 159 round Y, lane Y6; owner addendum 2026-12-09 DG-09).
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it.
+
+**Apply order:** any time after m1400. It creates no table and no column.
+
+**Why** (file lines 3–27). The code already holds the rule: `decideSupportGrant` (`lib/platform/impersonation.ts`) decides the grant — an active full support session in this tenant with a reason and a bounded duration, and either another staff member's standing approval or a bounded break-glass no independent reviewer rejected; the grant doors refuse self-approval; the seller-decision doors write a platform staff member's entry only under that grant, carrying `acted_as` (before and after), tell the audience, and record every refused attempt. This packet is the database's half.
+
+**BEFORE readback** (file lines 29–37; STOP if a precondition in STEP 0, lines 39–51, refuses): the policies and row security of `activities` and `superadmin_audit_log`, the triggers on `superadmin_audit_log`, the count of `support_grant.%` rows (none before the code ships), and the count of seller-decision rows already written by a platform seat outside its own tenant.
+
+**The change** (one transaction, file lines 53–114):
+1. `support_grant_rows_are_honest_history` / `support_grant_rows_are_append_only` on `superadmin_audit_log`: a support-grant row is never changed or deleted; an approval or a review names an existing session and a named platform staff member who is NOT the session's actor; a break-glass is declared only by the session's actor.
+2. Three RESTRICTIVE policies on `activities` for `authenticated`: a `seller.%` row is inserted only into the writer's own tenant, and never updated or deleted. They narrow; they widen nothing.
+
+**AFTER readback** (file lines 116–130, each probe inside `BEGIN … ROLLBACK`):
+- **Positive:** another platform staff member's approval row for a test session: 1 row. The listing's own agent inserts a seller-decision row in their tenant: 1 row (unchanged).
+- **Negative:** the session's own actor approves it: error. An approval with no actor: error. An UPDATE of a support-grant row: error. A platform staff member's browser inserts a seller-decision row into a tenant that is not its own: refused by row security. The agent deletes a seller-decision row: 0 rows.
+
+**Rollback** (file lines 132–140, exact inverse — the packet only adds objects): drop the three policies, the two triggers and their function.
+
+**Code waiting on this packet:** none (no schema added; no code names an object this packet creates).
+
+## Packet — m1402: a website runs the live agent only after its owner proves it (lane Y7A, round Y, G159-N16 / N19)
+
+File: `supabase/migrations/m1402-a-website-runs-the-live-agent-only-after-its-owner-proves-it.sql` (wave 159 round Y, lane Y7A).
+
+**Who runs it:** the owner, in the SQL editor, as postgres. No lane and no integrator applies it. No live read was made by the lane.
+
+**Why** (file lines 10–22). The code already fails closed without it. The live agent runs on a website outside the platform only
+when the widget's tenant has PROVED that exact host and, for an agent's or a team's embed, GRANTED it for live voice. The record is
+`tenant_custom_domains.verification.ownership` / `.grants`, an existing jsonb column. Every website already typed into
+`embed_widgets.allowed_domains` is held to text chat until a new proof. This packet adds the database's half of three of those rules.
+
+**BEFORE readback** (file lines 24–39):
+- B1: RLS is on for both tables.
+- B2: the ownership states stored.
+- B3: rows STEP 1 would reject (must be 0).
+- B4: duplicate ticket ids STEP 2 would reject (must be 0).
+- B5: the legacy inventory, meaning every embed that lists a website.
+
+Rows this packet changes: **0** on `tenant_custom_domains` and `embed_sessions`. It adds one `audit_log` line per B5 row.
+
+**The change** (one transaction, file lines 41–78):
+- **STEP 1:** a CHECK that a `proved` ownership record carries the person who ran the check, a sha-256 of its evidence and a
+  lapse date. Added NOT VALID, then VALIDATE.
+- **STEP 1b:** a CHECK on the ownership state vocabulary.
+- **STEP 2:** a unique index `(embed_widget_id, metadata->>'ticket_jti')` that closes the race between the session route's replay
+  read and its insert.
+- **STEP 3:** the legacy inventory, written as `embed_origins_quarantined` audit lines with `user_id` NULL. No person or scheduler
+  is recorded as having approved anything, and nothing on `embed_widgets` changes.
+
+**AFTER readback** (file lines 80–101):
+- **Positive:** A1 shows both constraints validated.
+- **Positive:** A2 shows the index exists.
+- **Positive:** A3 equals B5's count.
+- **Positive:** A4, a proved row with its person, evidence and lapse date, inserts (rolled back).
+- **Negative:** A5, a row saying `proved` with no person and no evidence, is refused 23514.
+- **Negative:** A6, a second session row with the same ticket id for the same embed, is refused 23505.
+- After applying, the integrator regenerates the CHECK vocabulary cache (CLAUDE.md §3).
+
+**Rollback** (file lines 103–111): drop both constraints and the index; the audit lines are history and stay. The code keeps
+enforcing every rule. Only the STEP 2 race reopens, bounded by the per-IP and per-widget throttles.
+
+**Code waiting on this packet:** none. The code names nothing the packet creates. It reads `23505` generically, and its
+replay read uses the existing `embed_sessions.metadata` column.
+
+**Owner one-liner.** A widget used to run the paid live video agent on any website typed into it. Now a website must be proved
+by its owner (a DNS record or a file) and granted to the agent before that happens. This packet makes the database refuse a proof
+with no evidence, and a credential used twice.
+
+## Packet — m1403: one active row per phone number (lane Y7A, round Y, G159-N26)
+
+File: `supabase/migrations/m1403-one-active-row-per-phone-number.sql` (wave 159 round Y, lane Y7A).
+
+**Who runs it:** the owner, in the SQL editor, as postgres. No lane and no integrator applies it. No live read was made by the lane.
+
+**Why** (file lines 9–15). Every door that adds a number the tenant already holds goes through
+`lib/voice/number-provisioning.ts` `attachOwnedNumber`:
+- GUARD 1 refuses a number that is active anywhere on the platform.
+- GUARD 2 refuses a number that is not in THIS tenant's own carrier account. That includes a port that has not landed.
+- The SID stored is the carrier's. A typed SID that differs is refused.
+
+The code cannot close the race between GUARD 1's read and the insert. This index does.
+
+**BEFORE readback** (file lines 17–29):
+- B1: numbers active more than once (must be 0; STEP 1 refuses otherwise).
+- B2: scoped lines with no owner (must be 0).
+- B3: active lines of a tenant that has left. This is owner review; a carrier release is a provider action, never SQL.
+- B4: RLS is on.
+
+Rows this packet changes: **0**.
+
+**The change** (file lines 31–51):
+- **STEP 1:** a guard block that refuses while B1 has rows.
+- **STEP 2:** `create unique index concurrently … (phone_digits) where is_active and phone_digits is not null`. Run it on its own,
+  outside a transaction.
+- **STEP 3:** a CHECK that a team line names its team and an agent line names its agent. Added NOT VALID, then VALIDATE.
+
+**AFTER readback** (file lines 53–70):
+- **Positive:** A1–A3 show the index exists and is valid, and the constraint is validated.
+- **Positive:** A4, the same number stored INACTIVE beside its active row, is admitted (rolled back).
+- **Negative:** A5, the same number stored ACTIVE a second time, is refused 23505.
+- **Negative:** A6, a team line with no team, is refused 23514.
+- After applying, the integrator regenerates the CHECK vocabulary cache.
+
+**Rollback** (file lines 71–75): drop the index (concurrently) and the constraint. GUARD 1 and GUARD 2 still refuse in code. Only
+the read-then-insert race reopens.
+
+**Code waiting on this packet:** none. `attachOwnedNumber` already reads a `23505` from its insert as "already in use on this
+platform".
+
+**Owner one-liner.** A phone number can be live in one workspace only, and only once the carrier confirms the workspace holds it.
+This packet makes the database refuse a second live copy, even when two requests arrive at the same moment.
+
+## Packet — m1404: an SSO domain routes logins only once its tenant proves it by DNS (lane Y7B)
+
+File: `supabase/migrations/m1404-an-sso-domain-routes-logins-only-once-its-tenant-proves-it-by-dns.sql` (round Y, lane Y7B; owner ruling Q3, addendum DG-03).
+
+**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor. No lane and no integrator applies it. Run m1405 right after it.
+
+**Why** (file header). Ruling Q3: the platform hosts no tenant domain; a tenant proves it controls its own e-mail domain, it does not point that domain at us. Until now the only "proof" was an active custom domain of the same name (R2C-07, lane 159F4), and `UNIQUE(email_domain)` let the first tenant to TYPE a domain hold it forever, unproven. There is no column that records a proof.
+
+**BEFORE readback** (file lines 37–48): `domain_proof` absent; the unique constraints (record `UNIQUE (email_domain)`'s name); the indexes, policies and anon/authenticated grants of the table (record them); the status inventory; no duplicate `email_domain`.
+
+**The change.** (1) `domain_proof jsonb` with a shape CHECK (NULL or an object with `v = 1`): the one-time TXT challenge, its status, the authoritative name servers, the stored evidence of every check, the pinned issuer and audience, the subdomains approved by name, the quarantine record. (2) `UNIQUE(email_domain)` becomes a partial unique index on proven domains (`domain_proof->'primary'->>'status' = 'verified'`): unproven claims coexist, the first proof holds the domain. (3) Trigger `tenant_sso_identity_domain_free`: one workspace per identity domain, primary or approved subdomain (23505). (4) Trigger `tenant_sso_connections_service_only`: anon and authenticated never insert, update or delete a connection, so a browser session cannot forge a proof (42501). The product writes the table only on the service client (2 files).
+
+**AFTER readback** (file lines 49–58).
+- **Positive:** the column exists; the partial index and both triggers exist; `UNIQUE (brokerage_id)` remains; in a rolled-back transaction two unproven claims of one domain by two test brokerages both insert.
+- **Negative:** the second of two proven claims of one domain is refused 23505; a malformed `domain_proof` is refused 23514; a signed-in browser's `PATCH` or `POST` on the table is refused 42501.
+
+**Rollback** (file lines 59–73, exact): drop both triggers, both functions and the partial index; restore `UNIQUE (email_domain)` under its recorded name; drop the CHECK and the column. Every SSO sign-in is then refused again by the code (absent column, fail closed).
+
+**Risk.** None for password, magic-link or OAuth sign-in. Before the packet the code refuses every SSO sign-in and the card says why (`SSO_PROOF_UNAVAILABLE`); after it, SSO works only for domains proven by DNS.
+
+**Code waiting on this packet:**
+
+| file | exported function | read or write | packet-only schema | guard key | assertion id |
+|---|---|---|---|---|---|
+| `lib/platform/tenant-sso.ts` | `readSsoConnections` | read | `tenant_sso_connections.domain_proof` | `test:wave159-y7b` | `Y7B-P1 readSsoConnections relays the absent domain_proof column` |
+| `lib/platform/tenant-sso.ts` | `writeSsoDomainProof` | write | `tenant_sso_connections.domain_proof` | `test:wave159-y7b` | `Y7B-P2 writeSsoDomainProof relays the absent domain_proof column` |
+
+Every other door reaches the column only through these two functions (`app/actions/tenant-sso.ts`, `app/auth/callback/route.ts`); before the packet the read answers "proof unavailable" in words and the write answers `SSO_PROOF_UNAVAILABLE` — nothing is saved and no sign-in is routed.
+
+**Owner one-liner.** Today a workspace can type a company's e-mail domain and, on a project with SAML on, send that company's sign-ins to an identity provider it chose. After this packet a domain signs in only once its owner has published our one-time DNS record — and nobody has to point a website at us.
+
+## Packet — m1405: a legacy SSO connection is quarantined until its domain is proven (lane Y7B)
+
+File: `supabase/migrations/m1405-a-legacy-sso-connection-is-quarantined-until-its-domain-is-proven.sql` (round Y, lane Y7B; addendum DG-05, owner ruling Q5). Data only; needs m1404.
+
+**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor, right after m1404. Two parts, each its own transaction: Part A records the quarantine; Part B (recommended) ends the sessions a quarantined connection admitted.
+
+**Why.** Every existing connection was saved before proof was required; an `active` one routes its domain's sign-ins with no proof. The code already refuses them at `/auth/callback` (fail closed); this packet records it per row, without deleting anything, and issues each a fresh challenge.
+
+**BEFORE readback** (file lines 36–44): m1404 applied (1 row); the status inventory; the rows Part A changes (`domain_proof IS NULL`); the SSO sessions Part B ends, by provider.
+
+**The change.** Part A: each row with no proof gets a `domain_proof` with a fresh 64-hex-character challenge for its own `email_domain` (7-day expiry), and — when it was `active`/`error` or holds a provider — a quarantine record holding what it was (status, provider id, activation time, error); `active`/`error` become `pending` with a plain sentence saying how to re-prove; the provider id is KEPT so the proven connection adopts it and its users keep their sign-in identities. Part B: deletes from `auth.sessions` the sessions of SSO identities whose provider belongs to a quarantined connection.
+
+**How a broker re-proves it.** Settings → Users → SSO / SAML shows "Paused for re-proof" and the record `_vipagents-sso.<domain>` with its value. Publish it at the domain's DNS provider, press Verify: the platform reads it from the domain's authoritative name servers, stores the evidence, adopts the kept provider (or registers a new one for the proven domain only), pins issuer and audience, and sets the row active; the quarantine record keeps its history with `released_at`.
+
+**AFTER readback** (file lines 45–53).
+- **Positive:** no row has a NULL `domain_proof`; the row count is unchanged; every formerly active/error row is `pending`, quarantined, with its provider id kept in both places; tokens are distinct.
+- **Negative:** no row is `active` without a verified proof; after Part B no session remains for a quarantined provider; an SSO sign-in on a quarantined domain lands on `/login?sso=refused`.
+
+**Rollback** (file lines 54–65, exact for Part A): each row restored from its own quarantine record and `domain_proof` set back to NULL; Part B cannot be undone (people sign in again). A rolled-back row is still refused by the code.
+
+**Code waiting on this packet:** none (it adds no schema; the code already treats every unproven row as quarantined).
+
+**Owner one-liner.** Every SSO connection set up before today stops signing people in until its workspace proves it owns the domain; nothing is deleted, and the broker turns it back on from the same settings card.
+
+## Packet — m1415: a reassigned coordinator's assignment is ended, not deleted (lane Y5 follow-up)
+
+File: `supabase/migrations/m1415-a-reassigned-coordinators-assignment-is-ended-not-deleted.sql` (round Y follow-up, lane Y5; gate G159-N12, owner ruling §2C: an assigned TC sees only the deals actually assigned to them). Independent of m1398 / m1399. It was written as m1404 and renumbered by the integrator: m1404 is the SSO packet above.
+
+**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor. One transaction. No lane and no integrator applies it.
+
+**Why.** When a deal's primary coordinator is reassigned, `lib/transactions/tc-pool.ts` `writeCoordinatorAssignment` ends the previous coordinator's `transaction_assignments` row (`ended_at` / `ended_by`, never deleted). Every access reader goes through the one read `lib/auth/agent-work-oversight.ts` `readLiveAssignmentRows`, which ignores an ended row. The admin may instead keep them as a named helper (`is_primary = false`, `ended_at` NULL), and the choice is recorded on the same receipt (`previous_coordinator: access_ended | kept_as_named_helper`).
+
+**The change.** It adds `ended_at timestamptz` and `ended_by uuid` (FK to `users.id`, on delete set null). The backfill marks every existing `is_primary = false` row as ended, because before this column the single writer only ever demoted a primary and never added helpers. LR52 counted 0 assignment rows live.
+
+**BEFORE readback** (file lines 21–24): the two columns are absent (0 rows), and `is_primary = false` rows number 0.
+
+**AFTER readback** (file lines 26–28):
+- **Positive:** the column query returns 2 rows.
+- **Negative:** no `is_primary = false` row has `ended_at` NULL.
+- Then regenerate the schema caches so `transaction_assignments` lists `ended_at` and `ended_by`.
+
+**Rollback** (file lines 30–34, exact): drop both columns. The code keeps working because it fails closed without them.
+
+**Code waiting on this packet:**
+
+| File | Exported function | Read or write | Packet-only schema | Guard key | Assertion id | What the assertion drives |
+|---|---|---|---|---|---|---|
+| `lib/transactions/tc-pool.ts` | `writeCoordinatorAssignment` | write | `transaction_assignments.ended_at` | `test:wave159-y5` | `N12 PACKET-ONLY WRITE (m1415 NOT applied)` | It drives the writer on today's live schema, built with `missingColumns: { transaction_assignments: ["ended_at", "ended_by"] }`, so any statement naming either column is refused 42703. Reassigning D1 succeeds without naming the column: Jake is demoted and kept on file, Gerald is primary, and the live read (`endedAtColumn: false`) admits only Gerald. A named-helper request on the same schema is refused with `helper_needs_migration`, and nothing is written. Verified 2026-12-09 by the integrator: the guard ran 123 passed, 0 failed. |
+| `lib/transactions/tc-pool.ts` | `writeCoordinatorAssignment` | write | `transaction_assignments.ended_by` | `test:wave159-y5` | `N12 PACKET-ONLY WRITE (m1415 NOT applied)` | The same writer and the same assertions. `ended_by` is written only beside `ended_at`, in the same statement. |
+| `lib/transactions/tc-pool.ts` | `endCoordinatorAssignment` | write | `transaction_assignments.ended_at` | `test:wave159-y5` | `N12 PACKET-ONLY END (m1415 NOT applied)` | The Settings unassign writer (review lane RC, C3: unassign ends a row, never deletes it). It runs on today's live schema, built with the same `missingColumns`. Ending Jake's D1 assignment succeeds without naming either column: the row is demoted and kept on file, D1's coordinator column is released, and the live read admits nobody on D1. Ending it again is refused `not_found`. A control on the post-packet schema shows that the same call stamps `ended_at` and `ended_by`. Added 2026-12-11; the chain caught this use after lane RC. |
+| `lib/transactions/tc-pool.ts` | `endCoordinatorAssignment` | write | `transaction_assignments.ended_by` | `test:wave159-y5` | `N12 PACKET-ONLY END (m1415 NOT applied)` | The same writer and the same assertions. `ended_by` is written only beside `ended_at`, in the same statement. |
+
+Until the packet is applied, a non-primary row admits nobody (fail closed), and a named-helper request is refused. Ending a previous primary works either way: it is demoted, and the live read keeps primaries only.
+
+**Owner one-liner.** When you hand a deal to a different coordinator, the old one stops seeing it, unless you choose to keep them on as a named helper. Nothing is deleted, and the history stays.
+
+---
+
+## Packet — m1406: a twin is used only within the grant its owner gave (lane Y8, DG-02, gate G159-N15)
+
+File: `supabase/migrations/m1406-a-twin-is-used-only-within-the-grant-its-owner-gave.sql` (wave 159 round Y, lane Y8; addendum 2026-12-09 §3 DG-02).
+
+**Who runs it:** the owner, in the Supabase SQL editor. No lane and no integrator applies it. **Apply order:** m1406, then m1407.
+
+**Why** (file lines 7–35). `agent_voice_consents` records that a person consented to their cloned voice, for which uses and
+until when. It does not record where the twin may appear (in the app, the client portal, email, text, inbound or outbound
+calls, a named website), to whom (self, own team, known contacts, leads, the public), with which words (reviewed by a person,
+an approved template, written by the AI), the device and network the grant came from, who recorded it and how, a fingerprint
+of the evidence, or which faces it covers. DG-02 needs all of that in one versioned ledger, asked at every render, call and
+playback (`lib/did/speech-route.ts` `checkTwinGrant`). The packet extends the existing table; it does not add a second one.
+
+**BEFORE readback** (file lines 49–65; STOP if any differs): the column query returns 3 rows (`consented_by_user_id` NO,
+`elevenlabs_voice_id` NO, `source` NO; the three new columns absent); 29 columns; the `agent_voice_consents_one_live` index is
+`WHERE (revoked_at IS NULL)`; record the row and live-row counts; the six constraint names return 0 rows.
+
+**The change** (one transaction, file lines 118–197):
+- three columns: `twin_grant jsonb` (the terms, exactly `lib/did/contract.ts` `TwinGrantTerms`), `evidence_sha256 text` (the
+  fingerprint the one writer computes), `likeness_ids text[] NOT NULL DEFAULT '{}'` (the faces it covers, GIN-indexed);
+- `elevenlabs_voice_id`, `consented_by_user_id` and `source` lose NOT NULL — a face-only grant names no voice, and STAFF
+  EVIDENCE IS NOT CONSENT: a row staff record has no consenter and no door, so it is never live;
+- six CHECKs hold that shape in the database: a null consenter exists only on a `staff_recorded_evidence` row; a consent row's
+  grant names the consenter as both the identity and the hand that recorded it; a staff row's recorder is not the person; the
+  terms carry a method, an identity and non-empty channels / audiences / script kinds; the fingerprint is 64 hex; a row names a
+  voice or a face;
+- `agent_voice_consents_one_live` is re-created so an evidence row and a face-only row never collide with the one live consent.
+Nothing is backfilled; every existing row satisfies every new CHECK.
+
+**AFTER readback** (file lines 67–89): 6 column rows (the three NOT NULLs dropped, the three columns present), 32 columns, 6
+constraints, the new index predicate, `agent_voice_consents_likeness_ids` present, row counts unchanged.
+- **Positive:** inside `BEGIN … ROLLBACK`, a face-only grant by its owner inserts 1 row; a staff evidence row (no consenter, no
+  source, recorded by a staff user) inserts 1 row.
+- **Negative:** each refused 23514 — a null consenter with no grant; a consenter on a `staff_recorded_evidence` row; a grant
+  whose identity is not the consenter; a staff row recorded by the person themself; no voice and no face; a malformed
+  fingerprint; terms with no fingerprint or an empty channel list; a consent row with no source.
+
+**Rollback** (file lines 91–116, run after m1407's rollback): refuses itself while any face-only or staff-evidence row exists
+(export them first — consent history is evidence), then drops the indexes, constraints and columns and restores the three NOT
+NULLs and the m1125 index. Destructive: every grant's terms and fingerprint are lost; the consent rows stay.
+
+**Until the owner runs it** (the code fails closed and says so): the grant reader gets 42703 and every surface says the grant
+record "isn't switched on yet"; the writer gets PGRST204 and records nothing (it never retries without the grant, which would
+record a wider consent than the person gave); a person's grant is refused BEFORE their existing consent is withdrawn; a website
+widget in a twin's voice or face is refused; a face with no ledger row is judged by the pre-ledger rules (tenant, ready, its
+agent still active). Voice consents recorded before the ledger keep working within their wording, never on a website
+(`PRE_LEDGER_CONSENT_DECISION`, the owner's switch). A licensed stock voice needs none of this.
+
+**Owner-held beside the SQL:** counsel's grant wording (`TWIN_GRANT_WORDING`, version `twin-grant-2026-12-09.pending`), the
+pre-ledger switch, and the provider-side deletion of a withdrawn voice or face (a human task row is written today).
+
+**Code waiting on this packet:**
+
+| File | Exported function | Read or write | Packet-only schema | Guard key | Assertion id | What the assertion drives |
+|---|---|---|---|---|---|---|
+| `lib/did/voice-consent.ts` | `readTwinGrantTerms` | read | `agent_voice_consents.twin_grant` | `test:wave159-y8` | `REGISTER READ twin_grant` | It drives `readTwinGrantTerms` on a world built with `missingColumns: { agent_voice_consents: ["twin_grant"] }` — today's live schema. The read gets 42703. The assertion requires `ledger: "not_applied"` with no rows and no throw; the Twin Studio record (`readVoiceConsentRecords`) carries `twinGrant.ledger: "not_applied"`; the person's grant (`recordVoiceConsent` with a twin grant) is refused with "isn't switched on yet … your existing consent is unchanged", no row inserted and the existing consent still live; a website widget is refused with "that grant record isn't switched on yet"; and an in-app use of the pre-ledger consent still speaks. |
+| `lib/did/voice-consent.ts` | `readTwinGrantTerms` | read | `agent_voice_consents.evidence_sha256` | `test:wave159-y8` | `REGISTER READ evidence_sha256` | The same drive, with `missingColumns: { agent_voice_consents: ["evidence_sha256"] }`: 42703, the same `not_applied` relay, the same refusal words, the existing consent untouched. |
+| `lib/did/voice-consent.ts` | `readTwinGrantTerms` | read | `agent_voice_consents.likeness_ids` | `test:wave159-y8` | `REGISTER READ likeness_ids` | The same drive, with `missingColumns: { agent_voice_consents: ["likeness_ids"] }`: 42703, the same `not_applied` relay, the same refusal words, the existing consent untouched. |
+| `lib/did/voice-consent.ts` | `writeTwinGrantRow` | write | `agent_voice_consents.twin_grant` | `test:wave159-y8` | `REGISTER WRITE twin_grant` | It drives `writeTwinGrantRow`, and `recordTwinGrantEvidence` which calls it, with a client whose INSERT naming `twin_grant` is refused PGRST204 (simulated: "Could not find the 'twin_grant' column of 'agent_voice_consents' in the schema cache"; the in-memory fake itself answers 42703, which the writer treats the same). The assertion requires `ok: false`, code `twin_grant_not_switched_on`, the words "isn't switched on yet" and "Nothing was recorded", exactly one INSERT attempt (the write was reached, not skipped), and no row added. |
+| `lib/did/voice-consent.ts` | `writeTwinGrantRow` | write | `agent_voice_consents.evidence_sha256` | `test:wave159-y8` | `REGISTER WRITE evidence_sha256` | The same drive, with the INSERT naming `evidence_sha256` refused PGRST204 (simulated): the same code, the same words, one attempt, no row. |
+| `lib/did/voice-consent.ts` | `writeTwinGrantRow` | write | `agent_voice_consents.likeness_ids` | `test:wave159-y8` | `REGISTER WRITE likeness_ids` | The same drive, with the INSERT naming `likeness_ids` refused PGRST204 (simulated): the same code, the same words, one attempt, no row. |
+
+`test:wave159-y8` is not yet a script in `package.json` (an integrator file). Until the integrator adds
+`"test:wave159-y8": "tsx scripts/wave159-y8-guard.ts"`, rule (3) of the register reports these six rows as unproven.
+
+## Packet — m1407: a twin grant is never rewritten, and its evidence is not read tenant-wide (lane Y8, DG-02)
+
+File: `supabase/migrations/m1407-a-twin-grant-is-never-rewritten-and-its-evidence-is-not-read-tenant-wide.sql` (wave 159 round Y, lane Y8).
+
+**Who runs it:** the owner, in the Supabase SQL editor, AFTER m1406. No lane and no integrator applies it.
+
+**Why** (file lines 7–30). (1) Nothing in the database stops a consent row being edited or deleted — a service-role write could
+widen a recorded grant, move it to another person, un-withdraw it or erase it, and the record would show only the result. The
+code never does (every grant is a new row; the old one is stamped withdrawn), but "the code never does" is not evidence. (2)
+The m1125 read policy lets every member of the tenant read every row; after m1406 a row holds the grantor's network address and
+device and staff evidence notes.
+
+**BEFORE readback** (file lines 32–42; STOP if any differs): one policy, `agent_voice_consents_tenant_read` (tenant only); no
+user trigger; record the two privilege checks; `twin_grant` exists (m1406 applied); the three helper functions exist.
+
+**The change** (one transaction, file lines 73–133): a trigger function and two triggers make the table append-only — UPDATE may
+change only the one-time withdrawal stamp (`revoked_at`, `revoked_by_user_id`) and its reach (`revocation_reach`); a withdrawal
+is final; DELETE is refused except the cascade from deleting the tenant or the agent (`pg_trigger_depth() > 1`); TRUNCATE is
+refused. The read policy is re-created: the row's tenant AND (the row's own person — voice owner, consenter or the agent's own
+seat — OR a tenant admin seat, exactly `TENANT_ADMIN_USER_TYPES`). `anon` and `authenticated` lose INSERT, UPDATE, DELETE and
+TRUNCATE.
+
+**AFTER readback** (file lines 44–59): one policy naming the four helpers; both triggers present; both privilege checks false.
+- **Positive:** inside `BEGIN … ROLLBACK`, the withdrawal stamp on a live row (1 row), a `revocation_reach` stamp (1 row), deleting
+  a test tenant (its rows cascade); the row's own agent and a compliance officer of the tenant each read the row.
+- **Negative:** each refused 42501 — changing `allowed_uses`, widening `twin_grant`, un-withdrawing a withdrawn row, deleting a row,
+  truncating the table; another agent of the same tenant reads 0 rows.
+
+**Rollback** (file lines 61–71, exact inverse): drops both triggers and the function, re-creates the m1125 policy, restores the
+grants to the values the BEFORE readback recorded.
+
+**Writers and readers it keeps working** (read 2026-12-09): every write is the service client in `lib/did/voice-consent.ts` —
+inserts (`recordVoiceOnlyConsent`, `writeTwinGrantRow`), the withdrawal stamp (`withdrawRowsById`, `withdrawVoiceConsent`, both
+`.is("revoked_at", null)`), the reach stamp (`revokeClonedVoiceEverywhere`). No code path deletes a row. Every reader is the
+service client; `app/actions/privacy/data-subject-requests.ts:488` reads only.
+
+**Code waiting on this packet:** none (no column added).
+
+---
+
+## Packet — m1408: a legal acceptance receipt is an append-only event (round Y, lane Y9, DG-04, G159-N18)
+
+File: `supabase/migrations/m1408-legal-acceptance-receipts-are-append-only.sql` (round Y, lane Y9). Binding text: addendum 2026-12-09 §3 DG-04 — append-only acceptance events, revisions distinguishable, "the `(email, tos_version)` upsert goes".
+
+**Who runs it** (file lines 6–7): the owner, as `postgres`, in the Supabase SQL editor. No lane and no integrator applies it. It approves no legal text.
+
+**Why** (file lines 9–18). The table's unnamed `UNIQUE (email, tos_version)` (from `scripts/l23-s01-tos-revenue.sql`) let the old upsert overwrite a person's earlier receipt from the signed-in banner, and refuses a second acceptance of the same version. The code already inserts only (`app/actions/public/tos-acceptance.ts` `appendReceipts`) and works before and after this packet: before it, a repeat is refused 23505, the earlier receipt is kept, and an older bare-version terms row is written under its text key (`<version>#<first twelve characters of the fingerprint>`).
+
+**BEFORE readback** (file lines 34–45). STOP if any differs: the primary key, exactly one `UNIQUE (email, tos_version)` and the m1066 `content_sha256` CHECK; no trigger, or only m1353's `platform_tos_acceptances_document_receipt_is_final`; row-level security on; record the receipt counts (all, document receipts, text-keyed terms receipts).
+
+**The change** (one transaction):
+1. Drops every UNIQUE constraint and unique index whose columns are exactly `(email, tos_version)`, found from the catalog (the name was chosen by Postgres). A check refuses the whole packet if a non-primary unique index remains.
+2. Adds the NON-unique lookup index `platform_tos_acceptances_email_version_idx`.
+3. `platform_tos_acceptances_receipt_is_final()` (pinned `search_path`) refuses UPDATE and DELETE on every row and TRUNCATE on the table (23514). It extends m1353, which covered document receipts only; m1353's trigger and function are dropped if present. Running m1353 later re-adds its narrower trigger beside this one, which is harmless.
+No table, column or policy is added.
+
+**AFTER readback** (file lines 47–62), in one transaction that ends in ROLLBACK:
+- **Positive:** two receipts of the same email and version insert (2 rows) — a repeat acceptance is its own event.
+- **Negative:** an UPDATE of either receipt is refused 23514 ("A legal acceptance receipt is final … (UPDATE)"); a DELETE is refused 23514.
+
+**Rollback** (file lines 64–74): only while no `(email, tos_version)` pair repeats (the file's first SELECT must return 0 rows; otherwise STOP — restoring the index would mean deleting acceptance evidence). Drop both triggers, the function and the lookup index; re-add `UNIQUE (email, tos_version)`; re-run m1353 lines 64–81 if it had been applied.
+
+**Then the integrator:** regenerate `scripts/unique-indexes.ts` (its `platform_tos_acceptances` entry loses `email,tos_version`). No CHECK changes.
+
+**Code waiting on this packet:** none (no schema added; the code inserts only and works with the index present or dropped).

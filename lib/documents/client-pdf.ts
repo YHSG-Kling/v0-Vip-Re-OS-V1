@@ -22,6 +22,7 @@
  * unauthenticated URL is never correct for one.
  */
 import { PDFDocument, PDFFont, PDFPage, StandardFonts, rgb, type RGB } from "pdf-lib"
+import { SETTLEMENT_NOT_PROVIDED, sellerProceedsLabel, type EstimatePanel } from "@/lib/offers/net-sheet-calc"
 
 // US Letter
 const PAGE_W = 612
@@ -119,18 +120,36 @@ export function hexToRgb(hex: string | null | undefined, fallback: RGB = rgb(0.1
   return rgb(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255)
 }
 
-/** Greedy word-wrap using real font metrics. Exported for the simulator. */
+/**
+ * Greedy word-wrap using real font metrics. Exported for the simulator.
+ *
+ * No line it returns is wider than maxWidth. A single word that is wider than
+ * the line by itself (a URL, an e-mail address, a file name — common in a
+ * narrow table column) is broken across lines rather than left to run past
+ * the edge.
+ */
 export function wrapText(text: string, font: PDFFont, size: number, maxWidth: number): string[] {
+  const fits = (s: string) => font.widthOfTextAtSize(s, size) <= maxWidth
   const words = text.replace(/\s+/g, " ").trim().split(" ")
   const lines: string[] = []
   let line = ""
   for (const word of words) {
     const candidate = line ? `${line} ${word}` : word
-    if (font.widthOfTextAtSize(candidate, size) <= maxWidth || !line) {
+    if (fits(candidate)) {
       line = candidate
-    } else {
-      lines.push(line)
-      line = word
+      continue
+    }
+    if (line) lines.push(line)
+    line = ""
+    // The word starts a line of its own. If it is too wide even for that, it
+    // is broken by character: each line takes as many as fit, and at least one.
+    for (const piece of fits(word) ? [word] : Array.from(word)) {
+      if (line && !fits(line + piece)) {
+        lines.push(line)
+        line = piece
+      } else {
+        line += piece
+      }
     }
   }
   if (line) lines.push(line)
@@ -197,26 +216,76 @@ function drawBullets(c: Cursor, bullets: string[]): void {
   c.y -= 6
 }
 
-function drawTable(c: Cursor, table: ClientPdfTable): void {
+/** Page geometry the table-wrap guard reads, so it measures against the engine's real margins. */
+export const CLIENT_PDF_LAYOUT = {
+  pageWidth: PAGE_W,
+  pageHeight: PAGE_H,
+  marginX: MARGIN_X,
+  marginTop: MARGIN_TOP,
+  marginBottom: MARGIN_BOTTOM,
+} as const
+
+const CELL_PAD_X = 6
+const CELL_SIZE = 10
+/** A one-line row is 20pt tall; every further wrapped line adds CELL_LINE_H. */
+const ROW_H = 20
+const CELL_LINE_H = 13
+
+/**
+ * The text box of each column of a table: equal columns across the body, with
+ * the cell padding taken off both sides. A cell's text is wrapped to `width`
+ * and drawn between `left` and `right`. Exported for the table-wrap guard.
+ */
+export function clientPdfTableColumns(table: ClientPdfTable): Array<{ left: number; right: number; width: number }> {
   const cols = Math.max(table.header?.length ?? 0, ...table.rows.map((r) => r.length), 2)
   const colW = BODY_W / cols
-  const rowH = 20
+  return Array.from({ length: cols }, (_, i) => ({
+    left: MARGIN_X + colW * i + CELL_PAD_X,
+    right: MARGIN_X + colW * (i + 1) - CELL_PAD_X,
+    width: colW - CELL_PAD_X * 2,
+  }))
+}
+
+function drawTable(c: Cursor, table: ClientPdfTable): void {
+  const cols = clientPdfTableColumns(table)
+  const rowHeight = (lineCount: number) => ROW_H + (lineCount - 1) * CELL_LINE_H
+  // A row keeps 4pt of air above the bottom margin, as a one-line row always did.
+  const fitsBelowCursor = (lineCount: number) => c.y - (rowHeight(lineCount) + 4) >= MARGIN_BOTTOM
+  const fitsOnEmptyPage = (lineCount: number) => rowHeight(lineCount) + 4 <= PAGE_H - MARGIN_TOP - MARGIN_BOTTOM
   const drawRow = (cells: string[], opts: { header?: boolean; bold?: boolean }) => {
-    ensure(c, rowH + 4)
-    if (opts.header) {
-      c.page.drawRectangle({ x: MARGIN_X, y: c.y - 5, width: BODY_W, height: rowH - 2, color: FAINT })
+    const font = opts.header || opts.bold ? c.bold : c.font
+    // Every cell wraps to its own column; the row is as tall as its tallest cell.
+    const wrapped = cols.map((col, i) => wrapText(cells[i] ?? "", font, CELL_SIZE, col.width))
+    const lineCount = Math.max(1, ...wrapped.map((lines) => lines.length))
+    let from = 0
+    while (from < lineCount) {
+      const remaining = lineCount - from
+      let take = remaining
+      if (!fitsBelowCursor(remaining)) {
+        // A row that fits on a page moves to the next one WHOLE. Only a row
+        // taller than a page is split: it fills this page and continues.
+        take = 0
+        if (!fitsOnEmptyPage(remaining)) while (take < remaining - 1 && fitsBelowCursor(take + 1)) take++
+        if (take === 0) {
+          addPage(c)
+          continue
+        }
+      }
+      const h = rowHeight(take)
+      if (opts.header) {
+        // The band runs from 5pt under the last line to 13pt over the first.
+        c.page.drawRectangle({ x: MARGIN_X, y: c.y - (h - ROW_H) - 5, width: BODY_W, height: h - 2, color: FAINT })
+      }
+      cols.forEach((col, i) => {
+        wrapped[i].slice(from, from + take).forEach((line, k) => {
+          // Right-align every column after the first (money columns)
+          const x = i === 0 ? col.left : col.right - font.widthOfTextAtSize(line, CELL_SIZE)
+          c.page.drawText(line, { x, y: c.y - k * CELL_LINE_H, size: CELL_SIZE, font, color: INK })
+        })
+      })
+      c.y -= h
+      from += take
     }
-    for (let i = 0; i < cols; i++) {
-      const cell = cells[i] ?? ""
-      const font = opts.header || opts.bold ? c.bold : c.font
-      // Right-align every column after the first (money columns)
-      const size = 10
-      const x = i === 0
-        ? MARGIN_X + 6
-        : MARGIN_X + colW * (i + 1) - 6 - font.widthOfTextAtSize(cell, size)
-      c.page.drawText(cell, { x, y: c.y, size, font, color: INK })
-    }
-    c.y -= rowH
     c.page.drawRectangle({ x: MARGIN_X, y: c.y + 6, width: BODY_W, height: 0.6, color: FAINT })
   }
   if (table.header) drawRow(table.header, { header: true })
@@ -434,6 +503,9 @@ export interface CmaPdfData {
   narrative?: string | null
   marketingPlanHighlights?: string[]
   netSheetRows?: Array<{ label: string; listPrice: number; proceeds: number }>
+  /** WAVE 158 (158F): the qualifier the proceeds figures must carry ("Estimated proceeds BEFORE … not yet provided"). Absent → the
+   *  column says the proceeds are before payoff, taxes and any input not yet provided — never an unqualified net. */
+  netSheetCaption?: string | null
 }
 
 export function cmaPdfSpec(data: CmaPdfData, brand: ClientPdfBrand, dateLabel: string): ClientPdfSpec {
@@ -455,9 +527,10 @@ export function cmaPdfSpec(data: CmaPdfData, brand: ClientPdfBrand, dateLabel: s
     sections.push({
       heading: "What you'd walk away with",
       table: {
-        header: ["Scenario", "List price", "Est. net proceeds"],
+        header: ["Scenario", "List price", "Est. proceeds before missing inputs"],
         rows: data.netSheetRows.map((r) => [r.label, money(r.listPrice), money(r.proceeds)]),
       },
+      paragraphs: [data.netSheetCaption?.trim() || "Estimated proceeds BEFORE mortgage payoff, property taxes, HOA dues, negotiated credits and any input not yet provided — a partial figure, not your net."],
     })
   }
   if (data.marketingPlanHighlights?.length) {
@@ -479,12 +552,36 @@ export interface NetSheetPdfData {
   scenarios: Array<{
     label: string
     salePrice: number
-    commission: number
-    closingCosts: number
+    /** WAVE 158 (158F follow-up): null = NOT PROVIDED — printed "not provided", never "$0" and never silently dropped. */
+    commission: number | null
+    closingCosts: number | null
     mortgagePayoff?: number | null
     other?: number | null
     netProceeds: number
+    /** The producer's qualifier (lib/offers/net-sheet-calc.ts sellerProceedsLabel). Absent → derived from the null lines. */
+    proceedsLabel?: string | null
   }>
+  /** WAVE 159 (lane 159C): the ONE estimate's printed words (lib/offers/net-sheet-calc.ts estimatePanelRows) — recomputed by the
+   *  caller from the facts, never a client's figures. A missing line prints "Not available" with its badge, never "$0". */
+  estimate?: EstimatePanel | null
+}
+
+/** WAVE 159 (lane 159C): the estimate's sections — every line with its amount, then where each comes from, then the totals and why they are ranges. */
+function estimatePdfSections(p: EstimatePanel): ClientPdfSection[] {
+  return [
+    {
+      heading: p.heading,
+      paragraphs: [`${p.phaseText}. ${p.windowText}.`, `${p.review.label}${p.review.reasons.length ? `: ${p.review.reasons.join("; ")}` : ""}`],
+      table: { header: ["Item", "Estimate"], rows: p.rows.map((r) => [r.label, r.amount]) },
+    },
+    { heading: "Where each estimate comes from", bullets: p.rows.map((r) => `${r.label}: paid by ${r.paidBy.toLowerCase()}; ${r.basis}, ${r.confidence.toLowerCase()}; ${r.source}${r.badge ? ` — ${r.badge}` : ""}`) },
+    { heading: "Estimate totals", paragraphs: [`${p.totalLabel}: ${p.total}`, ...(p.proceedsLabel ? [`${p.proceedsLabel}: ${p.proceeds}`] : []), p.rangeExplanation, p.disclaimer] },
+  ]
+}
+
+/** The core lines a net-sheet PDF scenario lacks (null) — the total is BEFORE them. */
+function netSheetMissing(s: NetSheetPdfData["scenarios"][number]): string[] {
+  return [s.commission == null ? "commission" : null, s.closingCosts == null ? "closing costs" : null, s.mortgagePayoff == null ? "mortgage payoff" : null].filter((x): x is string => !!x)
 }
 
 export function netSheetPdfSpec(data: NetSheetPdfData, brand: ClientPdfBrand, dateLabel: string): ClientPdfSpec {
@@ -493,7 +590,7 @@ export function netSheetPdfSpec(data: NetSheetPdfData, brand: ClientPdfBrand, da
       heading: "Sale scenarios",
       table: {
         header: ["Scenario", "Sale price", "Est. net proceeds"],
-        rows: data.scenarios.map((s) => [s.label, money(s.salePrice), money(s.netProceeds)]),
+        rows: data.scenarios.map((s) => [s.label, money(s.salePrice), `${money(s.netProceeds)}${netSheetMissing(s).length ? ` (before ${netSheetMissing(s).join(", ")})` : ""}`]),
       },
     },
     ...data.scenarios.map((s) => ({
@@ -501,15 +598,16 @@ export function netSheetPdfSpec(data: NetSheetPdfData, brand: ClientPdfBrand, da
       table: {
         rows: [
           ["Sale price", money(s.salePrice)],
-          ["Less: commission", `-${money(s.commission)}`],
-          ["Less: closing costs", `-${money(s.closingCosts)}`],
-          ...(s.mortgagePayoff != null ? [["Less: mortgage payoff", `-${money(s.mortgagePayoff)}`]] : []),
-          ...(s.other ? [["Less: other (liens/HOA/prorations)", `-${money(s.other)}`]] : []),
-          ["Estimated net proceeds", money(s.netProceeds)],
+          ["Less: commission", s.commission != null ? `-${money(s.commission)}` : SETTLEMENT_NOT_PROVIDED],
+          ["Less: closing costs", s.closingCosts != null ? `-${money(s.closingCosts)}` : SETTLEMENT_NOT_PROVIDED],
+          ["Less: mortgage payoff", s.mortgagePayoff != null ? `-${money(s.mortgagePayoff)}` : SETTLEMENT_NOT_PROVIDED],
+          ...(s.other ? [[s.other < 0 ? "Plus: net credits (prorations)" : "Less: other (liens/HOA/prorations/transfer tax)", s.other < 0 ? `+${money(-s.other)}` : `-${money(s.other)}`]] : []),
+          [s.proceedsLabel?.trim() || sellerProceedsLabel(netSheetMissing(s)), money(s.netProceeds)],
         ],
         emphasizeLastRow: true,
       } as ClientPdfTable,
     })),
+    ...(data.estimate ? estimatePdfSections(data.estimate) : []),
   ]
   return {
     title: "Estimated Net Proceeds",

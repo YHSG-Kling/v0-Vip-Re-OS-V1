@@ -35,8 +35,9 @@ import { createServiceClient } from "@/lib/supabase/service"
 
 /** Stable public slug — powers /site/demo-showcase, the live demo website. */
 export const DEMO_TENANT_SLUG = "demo-showcase"
-/** The product's own showcase brokerage (product brand default: "VIP Agents"). */
-export const DEMO_TENANT_NAME = "VIP Agents Showcase Realty"
+/** The product's own showcase brokerage — a fictional TENANT, so it carries a brokerage's name, never the platform's or a real
+ *  subscriber's (159I, OC-27). Used only when the demo tenant is first provisioned (found again by is_demo, never by name). */
+export const DEMO_TENANT_NAME = "Demo Showcase Realty"
 /** RFC-2606 reserved domain — the invite bounces harmlessly; nobody real. */
 export const DEMO_OWNER_EMAIL = "showcase.owner@demo-showcase.example.com"
 // TOMBSTONE (orphan doctrine §1.3) — this name is no longer exported: DEMO_TAG.

@@ -84,12 +84,16 @@ export interface CreateContactParams {
   // (lib/kernel/index.ts), so leaving it invited the next caller to write a row
   // Postgres kills. A lender is vendors.category='lender' /
   // users.user_type='lender', never a contact_type.
-  contact_type?: "buyer" | "seller" | "both" | "vendor"
+  // WAVE 159 (lane 159T, OC-14): the four types. `vendor` stood here — a vendor is never a consumer contact.
+  contact_type?: "buyer" | "seller" | "both" | "lifetime_customer"
   status?: string
   contact_persona?: string
   notes?: string
   preferred_channel?: string
+  /** R2B-07: a SEAT's tick is a staff attestation (captureContact records it; never tcpa_consent). */
   tcpa_consent?: boolean
+  /** users.id of the signed-in seat making this create — named on a staff attestation. */
+  actor_user_id?: string | null
   /** agents.id — NOT users.id */
   agent_id: string
   brokerage_id: string
@@ -110,6 +114,8 @@ export interface CRMContactResult {
    * is the REPORT the ruling asks for — the caller surfaces it, nothing is hidden.
    */
   portalInvite?: { granted: boolean; reason: string; warnings: string[] }
+  /** updateContactRecord: 0 when the update RESOLVED but matched no row (CLAUDE.md §3 — counted, never read as success). */
+  matched?: number
 }
 
 export interface DeduplicateResult {
@@ -122,7 +128,7 @@ export interface DeduplicateResult {
 /* `SuppressionStateParams` was the input type of `applyContactSuppressionState`
  * and went with it (tombstone at COMMAND 14). The live shape is the inline
  * parameter object of `addSuppression`,
- * lib/kernel/compliance/check-suppression.ts:263. */
+ * lib/kernel/compliance/check-suppression.ts:578. */
 
 export interface CRMResult {
   success: boolean
@@ -360,18 +366,33 @@ export async function createOrUpdateContactFromDirectIntake(
         notes:         params.notes ?? null,
         preferred_channel: params.preferred_channel && CAPTURE_CHANNELS.has(params.preferred_channel)
           ? (params.preferred_channel as "phone" | "email" | "sms") : null,
+        // R2B-07: a staff create's consent is the SEAT's attestation — captureContact records it as one (never tcpa_consent) and
+        // routes it through the one staff-attestation seam. No consent wording is supplied here: a seat has none of the person's.
         tcpa_consent:  params.tcpa_consent ?? false,
-        tcpa_consent_source: params.tcpa_consent ? (params.source?.source ?? null) : null,
-        teamId:        params.team_id ?? null,
+        attestedByUserId: params.actor_user_id ?? null,
+        teamId:       params.team_id ?? null,
         source_family: params.source?.source_family ?? null,
         source_channel: params.source?.source_channel ?? null,
         source_subtype: params.source?.source_subtype ?? null,
         campaign_attribution_id: params.source?.campaign_attribution_id ?? null,
         creatorUserId: params.source?.source_agent_id ?? null,   // contacts.source_agent_id (users) — who sourced it
       },
-      { client: supabase, effects: { notify: none as never, welcome: none, portalInvite: none, enrich: async () => {} } },
+      {
+        client: supabase, effects: { notify: none as never, welcome: none, portalInvite: none, enrich: async () => {} },
+        // WAVE 159 (lane 159T, R2B-07 — P0): a STAFF create acts for a signed-in seat, so a dedupe match is merged only onto a
+        // contact that seat may WRITE (the ONE reach primitive). Anything else is refused before the matched row is touched —
+        // "already in the brokerage, on a record you cannot edit" — and nothing of the other contact is returned.
+        mayMerge: async (existingContactId: string) => {
+          const { assertCanActOnContact } = await import("@/lib/auth/contact-access")
+          return (await assertCanActOnContact(existingContactId, { intent: "write" })).ok
+        },
+      },
     )
   } catch (e) {
+    const { CAPTURE_MERGE_WITHHELD } = await import("@/lib/contact-pipeline/contact-capture")
+    if ((e as { code?: string } | null)?.code === CAPTURE_MERGE_WITHHELD) {
+      return { success: false, error: "This person is already in the brokerage, on a record you cannot edit. Nothing was changed." }
+    }
     return { success: false, error: e instanceof Error ? e.message : String(e) }
   }
 
@@ -1120,6 +1141,9 @@ export async function updateContactRecord(params: {
     tcpa_consent: boolean
     preferred_language: string
   }>
+  /** OC-4 (wave 159 resume): a compliance correction's compare-and-set — the row's updated_at the officer edited. A row changed
+   *  since then matches nothing and comes back `matched: 0` (app/actions/contacts.ts updateContact, the compliance branch). */
+  ifUpdatedAt?: string
 }): Promise<CRMContactResult> {
   const supabase = createServiceClient()
   const now = new Date().toISOString()
@@ -1139,6 +1163,19 @@ export async function updateContactRecord(params: {
   // unrecognized value refuses the whole update rather than writing something
   // the m620 CHECK would reject anyway (which would surface as a confusing
   // PGRST error instead of "not a supported language").
+  // WAVE 159 (lane 159T, OC-14): ONE contact-type vocabulary. A writer may set only Buyer / Seller /
+  // Buyer and Seller / Lifetime Customer (or clear it). The live CHECK still admits sphere/vendor/
+  // referral_partner/other until the owner packet narrows it — so the refusal lives HERE, in code, and
+  // works before and after that packet. A persona (investor, military…) belongs in contact_persona.
+  if (params.updates.contact_type !== undefined) {
+    const { isContactTypeChoice } = await import("@/lib/contact-types")
+    const raw = (params.updates.contact_type ?? "").trim()
+    if (raw === "") {
+      updatePayload.contact_type = null
+    } else if (!isContactTypeChoice(raw)) {
+      return { success: false, error: "Contact type must be Buyer, Seller, Buyer and Seller, or Lifetime Customer." }
+    }
+  }
   if (params.updates.preferred_language !== undefined) {
     const { localeToElevenLabsLanguage } = await import("@/lib/video/multilingual-reel")
     const mapped = localeToElevenLabsLanguage(params.updates.preferred_language)
@@ -1159,11 +1196,12 @@ export async function updateContactRecord(params: {
   if (params.userType === "agent" && params.agentId) {
     query = query.eq("agent_id", params.agentId)
   }
+  if (params.ifUpdatedAt) query = query.eq("updated_at", params.ifUpdatedAt)
 
   const { data, error } = await query.select().maybeSingle()
 
   if (error || !data) {
-    return { success: false, error: error?.message ?? "Update failed or contact not found" }
+    return { success: false, error: error?.message ?? "Update failed or contact not found", ...(error ? {} : { matched: 0 }) }
   }
 
   // FIELD PROVENANCE (wave 100, lane 100C — THE ONE writer, enrichment-column-map.ts::stampFieldProvenance):
@@ -1460,7 +1498,7 @@ export async function generateContactFollowupDraft(params: {
 /* ─────────────────────────────────────────────────────────────────────────────
  * TOMBSTONE — `applyContactSuppressionState` was DELETED as a DUPLICATE.
  *
- * SURVIVOR: `addSuppression` at lib/kernel/compliance/check-suppression.ts:263.
+ * SURVIVOR: `addSuppression` at lib/kernel/compliance/check-suppression.ts:578.
  *
  * It is the survivor because it is the one that RUNS. `applyContactSuppressionState`
  * had ZERO callers: `grep -rn applyContactSuppressionState` over app/ lib/

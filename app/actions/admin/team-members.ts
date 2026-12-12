@@ -23,11 +23,40 @@ export interface TeamMemberRow {
   agent_name: string | null
 }
 
-/** List a team's active members (with the agent's display name). Brokerage-scoped. */
+/**
+ * WAVE 159 (lane 159A4, reach audit — 2 rows + §7.2 listTeamMembers). Two defects, one rule:
+ *   · listTeamMembers had NO role gate: any seat of the tenant (an agent, a vendor) read any team's roster with every member's
+ *     split and source of funds — another agent's private terms (CLAUDE.md §5).
+ *   · add/remove admitted every finance admin on every team: an office-1 broker changed an office-2 team's roster and splits.
+ * A team's roster is read and changed by a seat whose reach covers that team — the ONE list scope (lib/auth/agent-work-oversight.ts:
+ * the tenant owner; the broker of the team's office; the team's lead; the compliance officer READS the books, m467) — or by the
+ * team's recorded lead (teams.team_lead_id, the FACT m473 keys on, which also admits a lead typed 'agent'). An added agent must be
+ * in reach too. Fail closed on every refused read.
+ */
+async function teamInReach(svc: ReturnType<typeof createServiceClient>, ctx: { userId: string | null; brokerageId: string; userType: string | null }, teamId: string, mode: "read" | "write"): Promise<{ ok: true; agentInReach: (agentId: string) => boolean } | { ok: false; error: string }> {
+  if (!ctx.userId) return { ok: false, error: "Unauthorized" }
+  const { data: team, error: teamErr } = await svc.from("teams").select("id, location_id").eq("id", teamId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+  if (teamErr) return { ok: false, error: "The team could not be read — this is held until it can." }
+  if (!team) return { ok: false, error: "Team not found in your brokerage" }
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const ls = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+  if (!ls.ok) return { ok: false, error: ls.error }
+  const scope = ls.scope
+  const scopeCovers = (scope.kind === "tenant" || agentWorkInListScope(scope, { teamId, locationId: (team as { location_id: string | null }).location_id ?? null })) && (mode === "read" || scope.canWrite)
+  if (scopeCovers) return { ok: true, agentInReach: (agentId) => scope.kind === "tenant" || scope.agentIds.includes(agentId) }
+  const led = await resolveLedTeamId(svc, ctx.userId)
+  if (!led.ok) return { ok: false, error: led.error }
+  if (led.teamId && led.teamId === teamId) return { ok: true, agentInReach: () => true }
+  return { ok: false, error: "Forbidden — only the team's lead, or a broker who oversees its office, can see or manage its members" }
+}
+
+/** List a team's active members (with the agent's display name). Brokerage-scoped; the team must be in the caller's reach. */
 export async function listTeamMembers(teamId: string): Promise<{ ok: true; rows: TeamMemberRow[] } | { ok: false; error: string }> {
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { ok: false, error: "Unauthorized" }
   const svc = createServiceClient()
+  const reach = await teamInReach(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, teamId, "read")
+  if (!reach.ok) return reach
   const { data: team } = await svc.from("teams").select("id").eq("id", teamId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
   if (!team) return { ok: false, error: "Team not found" }
   const { data: members } = await svc.from("team_members")
@@ -75,6 +104,27 @@ export async function addTeamMember(input: {
     if (!led.teamId || led.teamId !== input.teamId) {
       return { ok: false, error: "Forbidden — only a broker/admin or this team's lead can manage its members" }
     }
+    // WAVE 159 (lane 159F3, R2B-05): seating an agent hands the lead reach over that agent's contacts (team basis of
+    // assertCanActOnContact), so a lead may seat only an agent of the team's own office who is on no other team. Seating an
+    // agent from another office — or poaching one off another team — is the tenant owner's or that agent's broker's call.
+    const { data: ledTeam, error: ledTeamErr } = await svc.from("teams").select("location_id").eq("id", input.teamId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    if (ledTeamErr) return { ok: false, error: "The team could not be read — nobody was seated." }
+    if (!ledTeam) return { ok: false, error: "Team not found in your brokerage" }
+    const { resolveRecordOffice } = await import("@/lib/kernel/resolve-user-office")
+    const agentOffice = await resolveRecordOffice(svc, ctx.brokerageId, { agentId: input.agentId })
+    if (!agentOffice.ok) return { ok: false, error: "The agent's office could not be read — nobody was seated." }
+    const teamLocationId: string | null = (ledTeam as { location_id: string | null }).location_id ?? null
+    if (agentOffice.locationId !== teamLocationId) {
+      return { ok: false, error: "That agent works in another office — the tenant owner or the agent's broker can seat them on this team" }
+    }
+    if (agentOffice.teamId && agentOffice.teamId !== input.teamId) {
+      return { ok: false, error: "That agent is on another team — the tenant owner or the agent's broker can move them" }
+    }
+  } else {
+    // WAVE 159 (lane 159A4): a finance admin manages the teams — and seats the agents — their office reach covers.
+    const reach = await teamInReach(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, input.teamId, "write")
+    if (!reach.ok) return reach
+    if (!reach.agentInReach(input.agentId)) return { ok: false, error: "That agent is outside your oversight — the tenant owner can seat them on this team" }
   }
   // Verify the team + agent both belong to the caller's brokerage (no cross-tenant assignment).
   const [{ data: team }, { data: agent }] = await Promise.all([
@@ -145,6 +195,10 @@ export async function removeTeamMember(memberId: string): Promise<{ ok: true } |
     const led = await resolveLedTeamId(svc, ctx.userId)
     if (!led.ok) return { ok: false, error: led.error }
     if (!led.teamId || led.teamId !== row.team_id) return { ok: false, error: "Forbidden" }
+  } else {
+    // WAVE 159 (lane 159A4): a finance admin manages the teams their office reach covers.
+    const reach = await teamInReach(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, row.team_id as string, "write")
+    if (!reach.ok) return reach
   }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const lr = await ledgerSessionAction<{ ok: true } | { ok: false; error: string }>({ brokerageId: ctx.brokerageId, action: "team.member.remove", actor: { type: "user", userId: ctx.impersonatorUserId ?? ctx.userId }, subject: { type: "team_member", id: memberId }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED", detail: { team_id: row.team_id } }, async () => {

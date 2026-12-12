@@ -54,7 +54,7 @@ const PATHS: TracedPath[] = [
     reader: { file: "app/dashboard/settings/integrations/lead-sources/page.tsx", token: "getTenantConnectionsAction" },
     status: "EXISTING VERIFIED", proof: "SIMULATED", note: "saved + re-read active = 'saved and active', NOT 'connected' (no vendor test on this door); refusals go through presentTenantError; vendor legs AWAITING KEY" },
   { family: "Topic pool (Google / chatter)", persona: "platform cron for a tenant", capability: "public chatter → reworded topic → pool",
-    control: { file: "app/api/cron/content-intel-reddit/route.ts", token: "const r = await intakeTopicIdeas(svc, { brokerageId: s.brokerage_id, ideas, now })" },
+    control: { file: "app/api/cron/content-intel-reddit/route.ts", token: "const r = await intakeTopicIdeas(svc, { brokerageId: rowOwnerBrokerageId(owner), ideas, now })" },
     decision: { file: "lib/content-intel/topic-intake.ts", token: "export function classifyTopicExclusion(" },
     writer: { file: "lib/content-intel/topic-intake.ts", token: "content_topic_bank", table: "content_topic_bank" },
     reader: { file: "lib/content-intel/topic-intelligence.ts", token: "await db.from(\"content_topic_bank\").select(\"id, raw_data, source_url\")" },
@@ -238,6 +238,30 @@ function main(): number {
   const unguarded = pdfPages.filter((f) => unguardedPdfUrlLinks(stripped(f) ?? ""))
   ok(unguarded.length === 0, `B4 every form-library page that links pdf_url guards storage_path (${pdfPages.length} page(s) derived)`, unguarded.join(", "))
   ok(unguardedPdfUrlLinks(`.from("brokerage_form_library").select("id, pdf_url")\n<a href={form.pdf_url as string}>x</a>`), "CONTROL B4: the base required-documents link is flagged")
+
+  // B5 (159X1): the Topic-pool control token was pinned to `brokerageId: s.brokerage_id`; dabc018c8 pinned every
+  // content-intel write to the row's own owner (rowOwnerScope → rowOwnerBrokerageId, a blank tenant refused). The RULE the
+  // control protects, held over every cron that RESOLVES its source row's owner (rowOwnerScope) and files into the ONE
+  // intake: the tenant it hands intakeTopicIdeas is that resolved owner, never the raw `s.brokerage_id` it just vetted.
+  // The integrator then put content-intel-exa and content-intel-rss on the same rule (one rule for every
+  // content_topic_sources cron), so the derived set grew from 2 to 4 — a count that moved because the rule now covers more.
+  // BLIND SPOT (published): lead-scraping never calls rowOwnerScope. Its source rows are scrape MARKETS, not topic
+  // sources, and it runs its tenant-bound sources only under a truthy `market.brokerage_id` (a blank or null market runs none).
+  // That is a different table and a different rule, so it is outside this check.
+  const intakeCrons = walk("app/api/cron").filter((f) => { const s = stripped(f) ?? ""; return /\bintakeTopicIdeas\(/.test(s) && /\browOwnerScope\(/.test(s) })
+  const rawTenant = (src: string): boolean => /intakeTopicIdeas\(\s*\w+\s*,\s*\{[^}]*brokerageId:\s*\w+\.brokerage_id\b/.test(src)
+  const rawCrons = intakeCrons.filter((f) => rawTenant(stripped(f) ?? ""))
+  // Every cron that reads content_topic_sources AND files into the one intake must resolve its owner (derived, not listed).
+  const readsTopicSources = (s: string): boolean => /\bintakeTopicIdeas\(/.test(s) && /\.from\(\s*["']content_topic_sources["']\s*\)/.test(s)
+  const ownerUnresolved = (s: string): boolean => readsTopicSources(s) && !/\browOwnerScope\(/.test(s)
+  const topicSourceCrons = walk("app/api/cron").filter((f) => readsTopicSources(stripped(f) ?? ""))
+  const unresolved = topicSourceCrons.filter((f) => ownerUnresolved(stripped(f) ?? ""))
+  ok(ownerUnresolved(`const { data } = await svc.from("content_topic_sources").select("id, brokerage_id")\nawait intakeTopicIdeas(svc, { brokerageId: s.brokerage_id, ideas })`), "CONTROL B5b: the pre-fix Exa / RSS shape (raw brokerage_id, no owner resolved) is flagged")
+  ok(!ownerUnresolved(`const { data } = await svc.from("content_topic_sources").select("id, brokerage_id")\nowner = rowOwnerScope(s.brokerage_id, "x", REASON)\nawait intakeTopicIdeas(svc, { brokerageId: rowOwnerBrokerageId(owner), ideas })`), "CONTROL B5b: the resolved-owner shape passes")
+  ok(intakeCrons.length >= 4 && rawCrons.length === 0, `B5 no owner-resolving cron hands the topic intake the raw source-row tenant (${intakeCrons.length} cron(s) derived)`, rawCrons.join(", "))
+  ok(topicSourceCrons.length >= 4 && unresolved.length === 0, `B5b every content_topic_sources cron that files into the intake resolves its row's owner first (${topicSourceCrons.length} derived)`, unresolved.join(", "))
+  ok(rawTenant("const r = await intakeTopicIdeas(svc, { brokerageId: s.brokerage_id, ideas, now })"), "CONTROL B5: the pre-dabc018c8 Reddit call is flagged")
+  ok(!rawTenant("const r = await intakeTopicIdeas(svc, { brokerageId: rowOwnerBrokerageId(owner), ideas, now })"), "CONTROL B5: the row-owner call passes")
 
   if (process.argv.includes("--write")) {
     const md = [

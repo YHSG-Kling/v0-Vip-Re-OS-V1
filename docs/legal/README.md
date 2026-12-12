@@ -2,7 +2,7 @@
 
 # Platform legal agreements — draft packet index
 
-Version: 0.1.0-draft (2026-11-09) · Document ID: VIP-LEGAL-INDEX · Wave 151, lane 151A2
+Version: 0.2.0-draft (2026-12-04) · Document ID: VIP-LEGAL-INDEX · Wave 151, lane 151A2; drafts folder added in wave 159, lane 159L
 
 These files are the complete first drafts of the platform's customer-facing legal agreements and the schedules that hang off them. They were written from the code as it stands at commit `b2c93720` (wave 150 closed), so every statement about what the system does, holds, gates or records is a statement about an implementation that exists, cited to the file that implements it. Where the law or the business has not yet decided something, the text carries a marked variable such as `[[GOVERNING_LAW]]` rather than a guess.
 
@@ -18,6 +18,51 @@ None of these documents has been reviewed by counsel. None is approved for publi
 | 4 | `PACKET-4-PRIVACY-NOTICE-DPA-AND-SUBPROCESSORS.md` | The public privacy notice, the data processing addendum / service-provider terms, the subprocessor list (by name, from the code's own registries), AI processing, retention and deletion, incident handling, export. | Packet 1 §9, §12, §13. |
 | 5 | `PACKET-5-ACCEPTABLE-USE-AND-MARKETING-COMPLIANCE.md` | What a subscriber and its users may and may not do with sources, outreach channels, housing advertising, content, listing photos and provider accounts. | Packet 1 §6, §11. |
 | 6 | `PACKET-6-TENANT-OWNED-PROVIDER-CONNECTION-SCHEDULE.md` | The reusable schedule a subscriber completes when it connects its own provider account, with per-provider variations only where the provider's terms or the code require one. | Packet 3 §5, Packet 4 §8. |
+
+## Wave 159 drafts (`drafts/v2026-12-04/`) — HELD for licensed counsel
+
+A second set of drafts fills what the six packets leave out: consumer-facing terms and notices, messaging and email disclosures, AI and likeness consents, display rules, estimate labels, the wire fraud warning, the recruiting notice, copyright takedown and agency and e-sign text. Every file carries "DRAFT — NOT IN FORCE — requires review by licensed counsel" on line 1 and the banner above on line 3, and a `Version:` line (`v2026-12-04-draft`). None is in force; none is read by any code; LEGAL/LICENSING READY remains NOT MET. Each draft names the existing packet or code it extends, so on approval it merges into that survivor rather than standing beside it. The proof is `scripts/wave159-l-guard.ts`.
+
+| ID | File | What it is |
+|---|---|---|
+| W159-00 | `drafts/v2026-12-04/00-README-INDEX-AND-STATUS.md` | Index, inventory of the legal text the product shows today, gaps by audience, status |
+| W159-01 | `drafts/v2026-12-04/01-CLAUSE-MAP.md` | Each clause → product surface → owning manager → whether it exists today |
+| W159-02 | `drafts/v2026-12-04/02-TERMS-OF-SERVICE-PLATFORM-TENANT-RIDER.md` | Rider to Packet 1 |
+| W159-03 | `drafts/v2026-12-04/03-CONSUMER-TERMS-OF-USE.md` | Consumer terms of use |
+| W159-04 | `drafts/v2026-12-04/04-PRIVACY-NOTICE.md` | Consumer and platform privacy notice (supersedes Packet 4 Part A on approval) |
+| W159-05 | `drafts/v2026-12-04/05-COOKIE-NOTICE-AND-PREFERENCES.md` | Cookie notice and preferences |
+| W159-06 | `drafts/v2026-12-04/06-AI-AND-AUTOMATION-DISCLOSURE.md` | AI and automation disclosure; likeness and voice consent |
+| W159-07 | `drafts/v2026-12-04/07-MESSAGING-CONSENT-SMS-AND-VOICE.md` | Text and call consent, AI voice |
+| W159-08 | `drafts/v2026-12-04/08-EMAIL-MARKETING-DISCLOSURES-AND-FOOTERS.md` | Email classification and footers |
+| W159-09 | `drafts/v2026-12-04/09-FAIR-HOUSING-AND-ADVERTISING-STATEMENT.md` | Fair housing and advertising statement |
+| W159-10 | `drafts/v2026-12-04/10-ACCESSIBILITY-STATEMENT.md` | Accessibility statement |
+| W159-11 | `drafts/v2026-12-04/11-DATA-PROCESSING-ADDENDUM-SUPPLEMENT.md` | Supplement to Packet 4 Part B |
+| W159-12 | `drafts/v2026-12-04/12-BROKERAGE-LICENSE-AND-EQUAL-HOUSING-DISPLAY-RULES.md` | Brokerage license and Equal Housing display rules |
+| W159-13 | `drafts/v2026-12-04/13-WIRE-FRAUD-WARNING.md` | Wire fraud warning |
+| W159-14 | `drafts/v2026-12-04/14-ESTIMATE-AVM-AND-CLOSING-COST-DISCLAIMERS.md` | Estimate, home value and closing-cost labels |
+| W159-15 | `drafts/v2026-12-04/15-RECRUITING-PRIVACY-NOTICE.md` | Recruiting privacy notice |
+| W159-16 | `drafts/v2026-12-04/16-DMCA-COPYRIGHT-AND-ACCEPTABLE-USE.md` | Copyright takedown and acceptable use additions |
+| W159-17 | `drafts/v2026-12-04/17-AGENCY-RELATIONSHIP-AND-E-SIGN-DELEGATION.md` | Relationship status and e-sign delegation |
+
+## Subscriber legal document set (`drafts/v2026-12-07/`) — HELD for licensed counsel
+
+The documents a person sees and accepts when signing up for the software, written for a nationwide multi-tenant service with AI managers. VIPAgents.ai is the company; the product name is a setting, so the texts say "the Service". Each file carries the same three header lines and a `Version:` line (`v2026-12-07-draft`), a Document key, a clause map and the block of public text between PUBLIC TEXT markers. No application code reads this folder: the public blocks reach the product only through the generated module `lib/legal/platform-legal-texts.generated.ts` (written by `scripts/generate-platform-legal-texts.ts`). Outside production the sign-up and the legal page run on these drafts, labeled as not binding; in production nothing here is offered or binding until counsel approves the exact words. Release gate G159-R3 remains NOT MET. The publication procedure (before, do, after, rollback) is section 4 of the index. The proof is `scripts/wave159-l-guard.ts`.
+
+| ID | File | What it is |
+|---|---|---|
+| SUB-00 | `drafts/v2026-12-07/00-INDEX-PUBLICATION-STATUS-AND-FLIP-PROCEDURE.md` | Index, publication status, how the words reach the product, the publication procedure, owner decisions |
+| SUB-01 | `drafts/v2026-12-07/01-PLATFORM-TERMS-OF-SERVICE.md` | Platform terms of service |
+| SUB-02 | `drafts/v2026-12-07/02-SUBSCRIPTION-AGREEMENT-AND-AUTO-RENEWAL-TERMS.md` | Subscription agreement with automatic-renewal and cancellation terms |
+| SUB-03 | `drafts/v2026-12-07/03-PLATFORM-PRIVACY-NOTICE.md` | Privacy notice for subscribers and their users (VIPAgents.ai responsible) |
+| SUB-04 | `drafts/v2026-12-07/04-CONSUMER-PRIVACY-NOTICE-TEMPLATE.md` | Consumer privacy notice template a brokerage adopts (the brokerage responsible) |
+| SUB-05 | `drafts/v2026-12-07/05-COOKIE-NOTICE.md` | Cookie notice, including browser privacy signals |
+| SUB-06 | `drafts/v2026-12-07/06-DATA-PROCESSING-ADDENDUM.md` | Data processing addendum (the brokerage controls its clients' data; VIPAgents.ai processes it) |
+| SUB-07 | `drafts/v2026-12-07/07-AI-VOICE-CLONE-AND-LIKENESS-RULES.md` | AI, voice-clone and likeness rules |
+| SUB-08 | `drafts/v2026-12-07/08-ACCEPTABLE-USE-POLICY.md` | Acceptable use policy |
+| SUB-09 | `drafts/v2026-12-07/09-CALLING-AND-TEXTING-CONSENT-TERMS.md` | Calling and texting consent terms, including artificial and AI voice |
+| SUB-10 | `drafts/v2026-12-07/10-FAIR-HOUSING-STATEMENT.md` | Fair housing statement |
+| SUB-11 | `drafts/v2026-12-07/11-PROPERTY-ESTIMATE-NET-SHEET-AND-AVM-DISCLAIMERS.md` | Property estimate, net sheet and automated valuation labels |
+| SUB-12 | `drafts/v2026-12-07/12-ELECTRONIC-RECORDS-AND-SIGNATURE-CONSENT.md` | Electronic records and signature consent |
 
 The owner and attorney delivery packet — cover memorandum, decision table, placeholders, state checklist, risk summary, redline ledger, status, sign-off sheet, publication procedure and the example tenant-facing packet — is `docs/operations/LEGAL-REVIEW-PACKET.md`.
 

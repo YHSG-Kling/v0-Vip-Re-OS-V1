@@ -28,6 +28,7 @@
 // FAIR HOUSING: geography (ZIP / DMA / city) + the CTV channel only — the documented demographicSegmentIds /
 // interest / custom-segment targeting is never sent on a launch.
 
+import { CREDENTIAL_FOUND, type CredentialFound } from "@/lib/connections/connection-truth"
 import "server-only"
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveConnectionResult, type ResolvedConnection } from "@/lib/integrations/connection-manager"
@@ -80,7 +81,7 @@ export const STACKADAPT_DECLARATION: AdProviderDeclaration = Object.freeze<AdPro
 export type StackadaptCredential = Pick<ResolvedConnection, "apiKey" | "accountId" | "config"> & { brokerageId?: string | null }
 
 export type StackadaptCredentialResolution =
-  | { status: "connected"; conn: StackadaptCredential }
+  | { status: CredentialFound; conn: StackadaptCredential }
   | { status: "not_connected"; reason: string }
   | { status: "unreadable"; detail: string; reason: string }
 
@@ -92,9 +93,9 @@ export async function resolveStackadaptCredential(brokerageId: string): Promise<
   if (resolved.status === "unreadable") {
     return { status: "unreadable", detail: resolved.detail, reason: `stackadapt_connection_unreadable — the StackAdapt credential could not be READ (${resolved.detail}); this is not "not connected"` }
   }
-  const conn = resolved.status === "connected" ? resolved.connection : null
+  const conn = resolved.status === CREDENTIAL_FOUND ? resolved.connection : null
   if (!conn || !conn.apiKey) return { status: "not_connected", reason: "stackadapt_not_connected" }
-  return { status: "connected", conn: { ...conn, brokerageId } }
+  return { status: CREDENTIAL_FOUND, conn: { ...conn, brokerageId } }
 }
 
 class StackadaptError extends Error {

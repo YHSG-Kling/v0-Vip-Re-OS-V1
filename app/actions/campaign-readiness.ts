@@ -25,6 +25,7 @@ import { logReadinessEvaluation, batchLogReadinessEvaluations, getReadinessHisto
 import type { ReadinessInput, ReadinessOutput, ExecutionChannel } from "@/lib/campaign-readiness"
 import type { ComplianceVerdict } from "@/lib/compliance-rules/compliance-engine"
 import type { ApprovalDecision } from "@/lib/approval-workflow/approval-engine"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 /**
  * IDENTITY RESOLUTION FOR READINESS LOGGING.
@@ -43,7 +44,7 @@ async function resolveLoggingIdentity(): Promise<
   | { ok: true; brokerageId: string; agentId: string; userId: string }
   | { ok: false; error: string }
 > {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated) return { ok: false, error: "Unauthorized" }
   if (!ctx.brokerageId) return { ok: false, error: "No brokerage associated with your account." }
   if (!ctx.agentId) {

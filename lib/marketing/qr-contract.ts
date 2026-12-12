@@ -659,6 +659,34 @@ export function coarseNetworkPrefix(ip: string | null | undefined): string {
   return "none"
 }
 
+// ─── 6b · how sure a scan is about WHO scanned (wave 159, lane 159E1) ─────────
+//
+// A scan is a DEVICE signal. The confidence that it is a particular person comes ONLY from what the business itself put in
+// the person's hands — never from the network, the browser string or the visitor key, which is why none of those is an input
+// here (the type cannot be handed an IP address):
+//   known_recipient     — a sealed, expiring personal grant (`g`, wave 155) resolved to a Contact / Lead of THIS tenant;
+//   addressed_recipient — a code minted for a 1:1 mailing to one named person — but anyone holding the postcard can scan
+//                         it, so it says "the piece sent to this person", not "this person";
+//   anonymous           — everything else: a generic code (a sign, a flyer, a listing), a forged / expired grant, and EVERY
+//                         scan from a browser whose marketing choice is off or that sends Global Privacy Control.
+// Identity only ever rises later through an identifying action of the person's own (a consented form submission).
+
+/** The identity-confidence levels of a QR scan (event metadata / response metadata only — no column carries it). */
+export const QR_IDENTITY_CONFIDENCE = ["known_recipient", "addressed_recipient", "anonymous"] as const
+export type QrIdentityConfidence = (typeof QR_IDENTITY_CONFIDENCE)[number]
+
+/** PURE — the scan's identity confidence. `recognitionAllowed` is the visitor's marketing choice (GPC honored). */
+export function qrScanIdentityConfidence(input: {
+  grantSubject: { kind: "contact" | "lead"; id: string } | null
+  oneToOneRecipient: boolean
+  recognitionAllowed: boolean
+}): QrIdentityConfidence {
+  if (!input.recognitionAllowed) return "anonymous"
+  if (input.grantSubject && input.grantSubject.id) return "known_recipient"
+  if (input.oneToOneRecipient) return "addressed_recipient"
+  return "anonymous"
+}
+
 // ─── 7 · destination history (wave 152, lane 152C) ────────────────────────────
 
 /** One entry of qr_codes.destination_history (m945). Entries are APPEND-ONLY (m945's trigger refuses a shrink or a

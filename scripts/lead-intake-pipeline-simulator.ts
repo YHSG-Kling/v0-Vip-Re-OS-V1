@@ -318,8 +318,10 @@ check("opposite-missing-baseline.json no longer carries raw_scraped_leads.dedupe
 console.log("\n[Layer 8 · PeopleData identity resolution for handle-only raw leads]")
 
 // 8a — deriveSocialProfileUrl: pure per-platform mapping + negative controls.
-check("reddit handle maps to a reddit.com profile URL",
-  deriveSocialProfileUrl("reddit_intent", "throwaway123") === "https://www.reddit.com/user/throwaway123")
+// Wave 159 round Y (lane Y10 — owner ruling DG-06, superseding the wave-72 Reddit mapping): a Reddit author is NEVER resolved to
+// a person. The positive mapping is proved on the platforms that keep it (Instagram / Facebook / LinkedIn, below).
+check("DG-06: a reddit handle resolves to NO profile URL (no handle→person), for every Reddit source key",
+  deriveSocialProfileUrl("reddit_intent", "throwaway123") === null && deriveSocialProfileUrl("reddit_relocation", "throwaway123") === null)
 check("instagram handle maps to an instagram.com profile URL",
   deriveSocialProfileUrl("instagram_intent", "@jane_realtor") === "https://www.instagram.com/jane_realtor")
 check("facebook handle maps to a facebook.com profile URL",
@@ -327,7 +329,9 @@ check("facebook handle maps to a facebook.com profile URL",
 check("linkedin handle maps to a linkedin.com/in profile URL",
   deriveSocialProfileUrl("linkedin_relocation", "jane-doe") === "https://www.linkedin.com/in/jane-doe")
 check("an already-full profile URL passes through unchanged (never re-wrapped)",
-  deriveSocialProfileUrl("reddit_intent", "https://www.reddit.com/user/already_a_url") === "https://www.reddit.com/user/already_a_url")
+  deriveSocialProfileUrl("instagram_intent", "https://www.instagram.com/already_a_url") === "https://www.instagram.com/already_a_url")
+check("DG-06: a pasted Reddit profile link does not pass through either (not under a Reddit key, not under another key)",
+  deriveSocialProfileUrl("reddit_intent", "https://www.reddit.com/user/already_a_url") === null && deriveSocialProfileUrl("instagram_intent", "https://www.reddit.com/user/already_a_url") === null)
 check("NEGATIVE CONTROL: a source with no handle concept (e.g. a BatchData quicklist) resolves to null — the resolver never invents a URL shape it cannot back",
   deriveSocialProfileUrl("batchdata_motivated", "some_id") === null)
 check("an empty/whitespace handle resolves to null regardless of source",

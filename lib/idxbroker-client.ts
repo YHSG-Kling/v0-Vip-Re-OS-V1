@@ -114,7 +114,7 @@ export class IDXBrokerClient {
   }
 
   /** All egress through the connector-gateway: accesskey header + outputtype=json. */
-  private async request<T = any>(path: string, query?: Record<string, string>): Promise<{ ok: boolean; data: T | null }> {
+  private async request<T = any>(path: string, query?: Record<string, string>): Promise<{ ok: boolean; data: T | null; status: number | null; error: string | null }> {
     const res = await callConnector<T>({
       connector: "idxbroker",
       baseUrl: this.baseUrl,
@@ -124,50 +124,83 @@ export class IDXBrokerClient {
       auth: { style: "header", name: "accesskey", value: this.apiKey },
       headers: { outputtype: "json" },
     })
-    return { ok: res.ok, data: res.data }
+    return { ok: res.ok, data: res.data, status: typeof res.status === "number" ? res.status : null, error: (res as { error?: string | null }).error ?? null }
   }
 
-  async getLeadActivity(email: string) {
-    if (!this.apiKey) throw new Error("IDXBroker API key not configured")
-
+  /**
+   * ONE registered IDX lead's SAVED LISTINGS, as a DISCRIMINATED answer (wave 157, lane 157H).
+   *
+   * TOMBSTONE: this was `getLeadActivity`, which (1) called `GET /leads/activity?leadID=` — an endpoint IDX Broker's API reference
+   * does NOT document (read 2026-11-30 from middleware.idxbroker.com/docs/api/methods/api_data.js, documentation only — the Leads
+   * group lists bulklead, lead, leadtraffic, listcomponents, listmethods, marketreport, note, property, search; no `activity`), so a
+   * live call could only fail; and (2) returned `[]` for an unknown lead, an outage and a thrown fetch alike — which its caller
+   * recorded as "no_idx_activity_found". Reconciled with the documented methods:
+   *   · `GET /leads/lead?email=` (v1.8: "Returns leads with email address matching exactly the given email address
+   *     (case-insensitive)") → the lead's `id`; none → `not_found`; TWO leads on one address → `refused` (a shared address names
+   *     no individual — never the first one);
+   *   · `GET /leads/property/{leadID}` ("Get saved properties for a lead"; documented fields `propertyName` and
+   *     `property: { idxID, listingID }`; dateType `created` / `updated`) → one item per saved listing, timed by its own
+   *     `created` (else `updated`), never by now(); HTTP 204 = no saved listings (a real answer).
+   *   · `leadtraffic` (page views WITH the visitor's IP and referrer) is deliberately NOT read: a view is not explicit interest and
+   *     an IP is never an identity here.
+   * ANY UNRECOGNISED SHAPE is `unavailable` WITH the reason (the caller holds a capped retry) — never silently "no activity".
+   * The documentation gives no example body for the saved-property list; field names beyond `propertyName` / `property` /
+   * `created` / `updated` / `id` are therefore not read (UNVERIFIED LIVE until a tenant's account answers).
+   */
+  async fetchLeadActivity(email: string): Promise<
+    | { status: "ok"; items: Array<{ id: string | null; mlsID: string | null; address: string | null; type: string; timestamp: string | null; metadata: Record<string, unknown> | null }> }
+    | { status: "not_found" }
+    | { status: "unavailable"; error: string }
+    | { status: "refused"; reason: string }
+  > {
+    if (!this.apiKey) return { status: "unavailable", error: "IDXBroker API key not configured" }
+    const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v)
+    /** A documented list answer: an array of objects, an object keyed by id, or one object. Anything else is not a shape we know. */
+    const rowsOf = (data: unknown): Array<Record<string, unknown>> | null =>
+      Array.isArray(data) ? (data.every(isObj) ? (data as Array<Record<string, unknown>>) : null)
+        : isObj(data) ? (!("id" in data) && Object.values(data).length > 0 && Object.values(data).every(isObj) ? (Object.values(data) as Array<Record<string, unknown>>) : [data])
+        : null
     try {
-      // First, find the lead by email
-      const leadResponse = await this.request<any>("/leads/lead", { email })
-
+      const leadResponse = await this.request<unknown>("/leads/lead", { email })
+      if (leadResponse.status === 204) return { status: "not_found" }
       if (!leadResponse.ok) {
-        console.warn("[IDXBroker] Lead not found:", email)
-        return []
+        if (leadResponse.status === 404) return { status: "not_found" }
+        return { status: "unavailable", error: `IDX Broker lead lookup failed (${leadResponse.status ?? "no status"}${leadResponse.error ? `: ${leadResponse.error}` : ""})` }
       }
-
-      const lead = leadResponse.data
-
-      if (!lead || !lead.id) {
-        return []
+      if (leadResponse.data == null || (Array.isArray(leadResponse.data) && leadResponse.data.length === 0)) return { status: "not_found" }
+      const leads = rowsOf(leadResponse.data)
+      if (!leads) return { status: "unavailable", error: "IDX Broker lead lookup answered in an unrecognised shape — held for a retry, not read as \"no activity\"" }
+      const ids = [...new Set(leads.map((l) => l.id).filter((v) => v != null && String(v).trim() !== "").map(String))]
+      if (ids.length === 0) return { status: "unavailable", error: "IDX Broker lead lookup answered without a lead id — unrecognised shape, held for a retry" }
+      if (ids.length > 1) return { status: "refused", reason: `${ids.length} IDX leads share this email — a shared address names no one individual; nothing is read` }
+      const propertyResponse = await this.request<unknown>(`/leads/property/${encodeURIComponent(ids[0])}`)
+      if (propertyResponse.status === 204) return { status: "ok", items: [] }
+      if (!propertyResponse.ok) {
+        return { status: "unavailable", error: `IDX Broker saved-property read failed (${propertyResponse.status ?? "no status"}${propertyResponse.error ? `: ${propertyResponse.error}` : ""})` }
       }
-
-      // Get lead's property activity
-      const activityResponse = await this.request<any[]>("/leads/activity", { leadID: String(lead.id) })
-
-      if (!activityResponse.ok || !activityResponse.data) return []
-
-      const activities = activityResponse.data
-
-      return activities.map((activity: any) => ({
-        mlsID: activity.mlsID,
-        address: activity.address,
-        listPrice: activity.listPrice,
-        bedrooms: activity.bedrooms,
-        bathrooms: activity.bathrooms,
-        sqft: activity.sqft,
-        propType: activity.propType,
-        type: activity.action, // 'viewed', 'saved', 'shared'
-        timeSpent: activity.timeOnPage || 0,
-        timestamp: activity.created,
-        metadata: activity,
-      }))
+      if (propertyResponse.data == null || (Array.isArray(propertyResponse.data) && propertyResponse.data.length === 0)) return { status: "ok", items: [] }
+      const saved = rowsOf(propertyResponse.data)
+      if (!saved || saved.some((p) => p.id == null && !isObj(p.property))) {
+        return { status: "unavailable", error: "IDX Broker saved properties answered in an unrecognised shape (a row with no id and no property) — held for a retry, not read as \"no activity\"" }
+      }
+      return {
+        status: "ok",
+        items: saved.map((p) => {
+          const listing: Record<string, unknown> = isObj(p.property) ? p.property : {}
+          const at = typeof p.created === "string" && p.created ? p.created : typeof p.updated === "string" && p.updated ? p.updated : null
+          return {
+            id: p.id != null ? String(p.id) : null,
+            mlsID: listing.listingID != null ? String(listing.listingID) : null,
+            // `propertyName` is the person's own label for the save (e.g. "Test Property"), not an address — never read as one.
+            address: null,
+            type: "saved",
+            timestamp: at,
+            metadata: { propertyName: typeof p.propertyName === "string" ? p.propertyName : null, idxID: listing.idxID != null ? String(listing.idxID) : null },
+          }
+        }),
+      }
     } catch (error) {
-      console.error("[IDXBroker] Activity fetch error:", error)
-      return []
+      return { status: "unavailable", error: error instanceof Error ? error.message : String(error) }
     }
   }
 

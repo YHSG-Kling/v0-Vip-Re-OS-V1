@@ -2,6 +2,7 @@
 
 import { createServiceClient } from "@/lib/supabase/service"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 import { listLeadMagnets, createLeadMagnet, publishLeadMagnet, getMagnetPerformance, cloneLeadMagnet, defaultFieldsForType, leadMagnetBookRefOf, type LeadMagnetField } from "@/lib/kernel/lead-magnets"
 import { FORM_DECLARABLE_CONTACT_TYPES } from "@/lib/lead-magnets/form-contact-types"
 import { headers } from "next/headers"
@@ -19,6 +20,45 @@ async function withSessionReceipt<T, R>(who: { userId: string; brokerageId: stri
   return ran ? (r as T) : refused((r as { error?: string }).error ?? "The action was not recorded and did not run.")
 }
 const refusedResult = (error: string) => ({ success: false as const, error })
+
+// ─── WHO MAY CHANGE ONE MAGNET (wave 159, lane 159F5 — R2D-07) ───────────────────────────────────────────────────────────────
+// Only saveMagnetLandingContentAction and the promise doors asked; publish, settings, the QR minter and the book / KDP doors
+// checked the TENANT alone, so any seat published another agent's magnet as its approver, re-pointed its redirect, minted a
+// brokerage QR to any address, or advanced, revised, packaged or attested another agent's book. Each now asks the SAME rule
+// saveMagnetLandingContentAction holds: the magnet read in the session tenant, the compliance officer's reach is read-only, and
+// the magnet's owner is asked of the ONE reach rule (lib/auth/agent-work-oversight.ts assertOverseesAgentWork — own magnet, led
+// teams, office scope; a magnet with no agent only a tenant-wide seat). Asked FIRST — before any model, provider or write.
+type MagnetCtx = Awaited<ReturnType<typeof getAgentContext>>
+async function magnetWriteReach(magnetId: string, verb: string): Promise<{ ok: true; ctx: MagnetCtx & { brokerageId: string; userId: string }; magnet: { id: string; agent_id: string | null; slug: string | null } } | { ok: false; error: string }> {
+  const ctx = await getAgentContext()
+  if (!ctx.isAuthenticated || !ctx.brokerageId || !ctx.userId) return { ok: false, error: "Not authenticated" }
+  if (typeof magnetId !== "string" || !magnetId) return { ok: false, error: "Lead magnet not found" }
+  const svc = createServiceClient()
+  const { data, error } = await svc.from("lead_capture_forms").select("id, agent_id, slug").eq("id", magnetId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: `That lead magnet could not be read, so nothing was ${verb}.` }
+  if (!data) return { ok: false, error: "Lead magnet not found in your brokerage" }
+  if (ctx.userType === "compliance_officer") return { ok: false, error: `A compliance officer reviews lead magnets but does not change them — the magnet's agent or their broker can. Nothing was ${verb}.` }
+  const magnet = data as { id: string; agent_id: string | null; slug: string | null }
+  const reach = await assertOverseesAgentWork(svc as never, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { agentId: magnet.agent_id ?? null }, "lead magnet")
+  if (!reach.ok) return { ok: false, error: reach.unreadable ? `We couldn't confirm whose lead magnet this is, so nothing was ${verb}. Try again in a moment.` : `Only the magnet's own agent, their team lead or office broker, or a tenant admin can change it. Nothing was ${verb}.` }
+  return { ok: true, ctx: ctx as MagnetCtx & { brokerageId: string; userId: string }, magnet }
+}
+
+/**
+ * Where a magnet may send a visitor or a printed code (159F5, R2D-07): a public page of THIS app (same origin), or the tenant's
+ * own VERIFIED domain (tenant_custom_domains, active) — nothing else. The QR contract's validator (lib/marketing/qr-contract.ts
+ * validateQrDestination) decides; an "allowed external" host is not accepted here. Before this the redirect after a capture was
+ * any address typed (an open redirect on the tenant's page), and the QR minter took any target URL.
+ */
+async function magnetDestinationVerdict(brokerageId: string, url: string, ownSlug: string | null): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+  const { validateQrDestination } = await import("@/lib/marketing/qr-contract")
+  const { loadQrTenantHosts } = await import("@/lib/marketing/qr-governance")
+  const hosts = await loadQrTenantHosts(createServiceClient() as never, brokerageId)
+  const v = validateQrDestination({ url, appOrigins: [process.env.NEXT_PUBLIC_APP_URL, await requestOrigin()], tenantHosts: hosts.customDomains, ownSlug })
+  if (!v.ok) return { ok: false, error: v.message }
+  if (v.kind !== "in_app" && v.kind !== "tenant_site") return { ok: false, error: "A lead magnet can only send people to a page on this site or to your brokerage's own verified domain (Settings → Custom domains). Nothing was saved." }
+  return { ok: true, url: v.url }
+}
 
 /**
  * ─── TOMBSTONE (wave 14) — the /api/lead-magnets HTTP twins ──────────────────
@@ -74,6 +114,7 @@ const refusedResult = (error: string) => ({ success: false as const, error })
  *  'superadmin' was dead: 0 live rows store that users.user_type. Mirrored by
  *  BROKERAGE_WIDE_ROLES in app/dashboard/marketing/lead-magnets/page.tsx. */
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
+import { assertOverseesAgentWork, resolveAgentWorkListScope } from "@/lib/auth/agent-work-oversight"
 
 /**
  * Scope is resolved HERE, from the session — never from a client-supplied id.
@@ -95,11 +136,20 @@ export async function listLeadMagnetsAction(options?: { scope?: "mine" | "broker
     const bId = ctx.brokerageId
     if (!bId) return { success: false as const, error: "Not authenticated" }
 
-    const wantsBrokerageWide =
-      options?.scope !== "mine" && isAdminOrBroker({ user_type: ctx.role })
-
-    if (wantsBrokerageWide) {
-      return listLeadMagnets({ brokerageId: bId })
+    // WAVE 159 (lane 159A3): "the brokerage-wide list" was any roster seat by NAME — a team lead read every team's magnets,
+    // an office broker every office's. Now the seat's LIST SCOPE (lib/auth/agent-work-oversight.ts
+    // resolveAgentWorkListScope): the tenant for a tenant-wide seat; otherwise only magnets owned by agents it oversees
+    // (lead_capture_forms.agent_id = agents.id). A refused read refuses (fail closed).
+    if (options?.scope !== "mine" && isAdminOrBroker({ user_type: ctx.role })) {
+      const listScope = await resolveAgentWorkListScope(createServiceClient() as never, { userId: ctx.userId, brokerageId: bId, userType: ctx.userType })
+      if (!listScope.ok) return { success: false as const, error: listScope.error }
+      if (listScope.scope.kind === "tenant") return listLeadMagnets({ brokerageId: bId })
+      const all = await listLeadMagnets({ brokerageId: bId })
+      if (!all.success) return all
+      const reach = new Set(listScope.scope.agentIds)
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the row shape is listLeadMagnets' own; only agent_id is read
+      const magnets = (((all as { magnets?: any[] }).magnets ?? []) as any[]).filter((m) => !!m?.agent_id && reach.has(String(m.agent_id)))
+      return { ...all, magnets, count: magnets.length }
     }
     if (!ctx.agentId) {
       return { success: false as const, error: "No agent profile for this user — complete onboarding to use lead magnets." }
@@ -126,9 +176,36 @@ export async function createLeadMagnetAction(input: {
   /** Wave 142 (the Forms Manager merge): who fills a CUSTOM form — buyer / seller / both — so the kernel
    *  stamps the contact type and the welcome / manager handoff fire (FORM_DECLARABLE_CONTACT_TYPES). */
   default_contact_type?: string | null
+  /** WAVE 157 (157B, ruling 2): office staff prepare this lead magnet (and its landing page) FOR one agent (users.id). The
+   *  agent's live grant is checked here; the magnet is the AGENT's (agent_id + created_by_user_id), always a DRAFT — publishing
+   *  stays the agent's (publishLeadMagnetAction) — and it is filed in the studio's delegated queue for approval and history. */
+  for_agent_user_id?: string | null
 }) {
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
+    if (input.for_agent_user_id) {
+      if (!ctx.isAuthenticated || !ctx.brokerageId || !ctx.userId) return { success: false as const, error: "Not authenticated" }
+      const svc = createServiceClient()
+      const { resolveAgentMarketingGrant } = await import("@/lib/kernel/approval-authority")
+      const g = await resolveAgentMarketingGrant(svc as never, { brokerageId: ctx.brokerageId, staffUserId: ctx.userId, principalUserId: input.for_agent_user_id, op: "prepare", kind: "lead_magnet" })
+      if (!g.ok) return { success: false as const, error: `You can't prepare a lead magnet for this agent: ${g.reason}.` }
+      const result = await createLeadMagnet({
+        title: input.name, magnetType: input.magnet_type as Parameters<typeof createLeadMagnet>[0]["magnetType"], brokerageId: ctx.brokerageId,
+        agentId: g.principal.agentId, createdBy: g.principal.userId, description: input.description ?? "", thankYouMessage: input.thank_you_message,
+        tcpaDisclosureText: input.tcpa_text, publishState: "draft", landingContent: input.landing ?? null,
+        settings: {
+          authoring: { by: "human", requested_by: ctx.userId, generated_at: new Date().toISOString(), from_ai_copy: !!input.landing },
+          delegation: { grant_id: g.grant.grantId, preparer_user_id: ctx.userId, principal_user_id: g.principal.userId },
+        },
+      }, { client: svc as never })
+      if (!result.success || !result.magnetId) return result
+      const { prepareDelegatedAsset } = await import("@/lib/marketing/agent-delegated-work")
+      const queued = await prepareDelegatedAsset(svc as never, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType ?? null }, {
+        principalUserId: g.principal.userId, assetType: "template", grantKind: "lead_magnet", assetName: input.name, previewText: input.description ?? null,
+        sourceTable: "lead_capture_forms", sourceId: result.magnetId, tags: ["lead_magnet"],
+      })
+      return { ...result, delegatedAssetId: queued.success ? queued.assetId : null, queueError: queued.success ? null : queued.error }
+    }
     if (!ctx.brokerageId || !ctx.agentId) return { success: false as const, error: "Not authenticated" }
     const magnetType = input.magnet_type as Parameters<typeof createLeadMagnet>[0]["magnetType"]
     const declaredContactType = (FORM_DECLARABLE_CONTACT_TYPES as readonly string[]).includes(String(input.default_contact_type ?? "")) ? String(input.default_contact_type) : null
@@ -362,16 +439,23 @@ export async function saveMagnetLandingContentAction(
     // WAVE 155 (lane 155S3): WHO MAY OVERWRITE A MAGNET'S PUBLIC COPY — the file's own rule (promiseScopeFor, below): the admin
     // roster (isAdminOrBroker) acts brokerage-wide; an agent only on THEIR OWN magnet (lead_capture_forms.agent_id = their
     // agents.id). Before this any seat of the tenant could rewrite any magnet's landing page. A seat with neither is refused.
-    const brokerageWide = isAdminOrBroker({ user_type: ctx.role })
-    if (!brokerageWide && !ctx.agentId) return { success: false as const, error: "Forbidden" }
-    return await withSessionReceipt({ userId: ctx.userId, brokerageId: ctx.brokerageId }, "marketing.lead_magnet_landing.save", { type: "lead_capture_form", id: magnetId }, "LOW_RISK_WRITE", { fields: Object.keys((landing ?? {}) as object) }, async () => {
+    // WAVE 159 (lane 159A3): "the admin roster acts brokerage-wide" was a seat NAME — a team lead rewrote another team's
+    // public landing copy. Now the magnet's owner (read in the session tenant) is asked of the ONE reach rule
+    // (lib/auth/agent-work-oversight.ts assertOverseesAgentWork): own magnet, led teams, office scope; a magnet with no agent
+    // only a tenant-wide seat. The compliance officer's tenant-wide reach is READ-ONLY (Q33), so it never writes here.
     const supabase = createServiceClient()
-    let write = supabase
+    const { data: magnet, error: magnetErr } = await supabase.from("lead_capture_forms").select("id, agent_id").eq("id", magnetId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    if (magnetErr) return { success: false as const, error: "That lead magnet could not be read, so nothing was saved." }
+    if (!magnet) return { success: false as const, error: "Lead magnet not found, or not yours to edit" }
+    if (ctx.userType === "compliance_officer") return { success: false as const, error: "Forbidden — compliance review is read-only" }
+    const reach = await assertOverseesAgentWork(supabase as never, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { agentId: (magnet as { agent_id?: string | null }).agent_id ?? null }, "lead magnet")
+    if (!reach.ok) return { success: false as const, error: `Forbidden — ${reach.error}` }
+    return await withSessionReceipt({ userId: ctx.userId, brokerageId: ctx.brokerageId }, "marketing.lead_magnet_landing.save", { type: "lead_capture_form", id: magnetId }, "LOW_RISK_WRITE", { fields: Object.keys((landing ?? {}) as object) }, async () => {
+    const write = supabase
       .from("lead_capture_forms")
       .update({ landing_content: landing })
       .eq("id", magnetId)
       .eq("brokerage_id", ctx.brokerageId)
-    if (!brokerageWide) write = write.eq("agent_id", ctx.agentId as string)
     // COUNTED (CLAUDE.md §3): an update that matched nothing — another tenant's magnet, another agent's, a wrong id — is a
     // FAILURE for both callers (the draft review and the playbook runner), never a quiet "saved".
     const { data: saved, error } = await write.select("id")
@@ -397,6 +481,9 @@ export async function publishLeadMagnetAction(
     const ctx = await getAgentContext()
     if (!ctx.brokerageId || !ctx.agentId) return { success: false as const, error: "Not authenticated" }
     if (!channels?.length) return { success: false as const, error: "At least one channel required" }
+    // 159F5 (R2D-07): the publisher is recorded as the page's approver — only someone with reach over the magnet's agent may be.
+    const reach = await magnetWriteReach(magnetId, "published")
+    if (!reach.ok) return { success: false as const, error: reach.error }
     const published = await publishLeadMagnet({
       magnetId,
       brokerageId: ctx.brokerageId,
@@ -464,8 +551,9 @@ export async function startBookProjectAction(input: { concept: string; audience:
 /** Run the book's NEXT stage (research → outline → chapters → fact check → edit → layout → ready). The review surface auto-continues until done. */
 export async function advanceBookProjectAction(magnetId: string) {
   try {
-    const ctx = await getAgentContext()
-    if (!ctx.brokerageId) return { success: false as const, error: "Not authenticated" }
+    const reach = await magnetWriteReach(magnetId, "advanced")
+    if (!reach.ok) return { success: false as const, stage: null, error: reach.error }
+    const ctx = reach.ctx
     const { advanceBookProject } = await import("@/lib/lead-magnets/book-creator")
     const r = await advanceBookProject({ brokerageId: ctx.brokerageId, magnetId, actorUserId: ctx.userId, actor: { userType: ctx.role ?? null } })
     if (!r.success) return { success: false as const, stage: r.stage ?? null, error: r.error ?? "The stage did not land." }
@@ -494,8 +582,9 @@ export async function getBookProjectAction(magnetId: string) {
 /** The reviewer's OWN rewrite of a chapter (an escalated one, or any): re-scanned for fair housing, saved, and a finished book goes back to layout for a fresh PDF. */
 export async function reviseBookChapterAction(magnetId: string, chapter: number, body: string) {
   try {
-    const ctx = await getAgentContext()
-    if (!ctx.brokerageId) return { success: false as const, stage: null, error: "Not authenticated" }
+    const reach = await magnetWriteReach(magnetId, "revised")
+    if (!reach.ok) return { success: false as const, stage: null, error: reach.error }
+    const ctx = reach.ctx
     const { reviseBookChapter } = await import("@/lib/lead-magnets/book-creator")
     const r = await reviseBookChapter({ brokerageId: ctx.brokerageId, magnetId, chapter, body, actorUserId: ctx.userId })
     if (!r.success) return { success: false as const, stage: r.stage ?? null, error: r.error ?? "The revision was not saved." }
@@ -553,12 +642,11 @@ export async function getKdpPackageAction(magnetId: string) {
 /** Build (or rebuild) the KDP package of a FINISHED book. Names every blocker it refuses on. */
 export async function buildKdpPackageAction(magnetId: string) {
   try {
-    const ctx = await getAgentContext()
-    if (!ctx.brokerageId || !ctx.userId) return { success: false as const, error: "Not authenticated" }
-    const supabase = createServiceClient()
-    const { data } = await supabase.from("lead_capture_forms").select("slug").eq("id", magnetId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    const reach = await magnetWriteReach(magnetId, "built")
+    if (!reach.ok) return { success: false as const, error: reach.error }
+    const ctx = reach.ctx
     const origin = process.env.NEXT_PUBLIC_APP_URL || (await requestOrigin())
-    const slug = (data as { slug?: string | null } | null)?.slug
+    const slug = reach.magnet.slug
     const { buildKdpPackage } = await import("@/lib/lead-magnets/book-publishing-produce")
     const r = await buildKdpPackage({ brokerageId: ctx.brokerageId, magnetId, actorUserId: ctx.userId, landingUrl: origin && slug ? `${origin}/lm/${slug}` : null })
     if (!r.ok) {
@@ -584,9 +672,11 @@ export async function buildKdpPackageAction(magnetId: string) {
 /** The human's approval of the package: every attestation, by id. The session user is recorded as the approver. */
 export async function approveKdpPackageAction(magnetId: string, attested: string[]) {
   try {
-    const ctx = await getAgentContext()
-    if (!ctx.brokerageId || !ctx.userId) return { success: false as const, error: "Not authenticated" }
     if (!Array.isArray(attested)) return { success: false as const, error: "Attestations required" }
+    // 159F5 (R2D-07): the attester is recorded as the package's approver — only someone with reach over the book's agent may be.
+    const reach = await magnetWriteReach(magnetId, "approved")
+    if (!reach.ok) return { success: false as const, error: reach.error }
+    const ctx = reach.ctx
     const { approveKdpPackage } = await import("@/lib/lead-magnets/book-publishing-produce")
     const r = await approveKdpPackage({ brokerageId: ctx.brokerageId, magnetId, actorUserId: ctx.userId, attested: attested.filter((x) => typeof x === "string") })
     return r.ok ? { success: true as const, kdp: kdpSummaryOf(r.record) } : { success: false as const, error: r.error }
@@ -652,8 +742,9 @@ async function requestOrigin(): Promise<string> {
 export async function updateMagnetSettingsAction(magnetId: string, settings: Record<string, unknown>, isActive?: boolean) {
   try {
     const supabase = createServiceClient()
-    const ctx = await getAgentContext()
-    if (!ctx.brokerageId) return { success: false as const, error: "Not authenticated" }
+    const reach = await magnetWriteReach(magnetId, "changed")
+    if (!reach.ok) return { success: false as const, error: reach.error }
+    const ctx = reach.ctx
     // Map known setting keys to REAL lead_capture_forms columns — there is no `settings` column, so the
     // old `{ settings }` write silently errored (every settings update failed). isActive may arrive as
     // the 3rd arg OR inside the settings bag (the MagnetLibrary toggle passes { isActive }).
@@ -661,7 +752,16 @@ export async function updateMagnetSettingsAction(magnetId: string, settings: Rec
     const updatePayload: Record<string, unknown> = { updated_at: new Date().toISOString() }
     if (typeof s.name === "string") updatePayload.name = s.name
     if (typeof s.thankYouMessage === "string") updatePayload.thank_you_message = s.thankYouMessage
-    if (typeof s.redirectUrl === "string") updatePayload.redirect_url = s.redirectUrl
+    // 159F5 (R2D-07): the page sends a visitor here after they submit — same-origin public pages or the tenant's verified domain
+    // only (an empty value clears it). It used to take any address: an open redirect wearing the brokerage's page.
+    if (typeof s.redirectUrl === "string") {
+      if (!s.redirectUrl.trim()) updatePayload.redirect_url = null
+      else {
+        const dest = await magnetDestinationVerdict(ctx.brokerageId, s.redirectUrl, null)
+        if (!dest.ok) return { success: false as const, error: `The redirect was not saved — ${dest.error}` }
+        updatePayload.redirect_url = dest.url
+      }
+    }
     if (typeof s.tcpaDisclosureText === "string") updatePayload.tcpa_disclosure_text = s.tcpaDisclosureText
     // Merged from the deleted kernel command updateMagnetSettings (lib/kernel/lead-magnets.ts):
     // the capture-form FIELD LIST is a legitimate setting too.
@@ -692,12 +792,15 @@ export async function updateMagnetSettingsAction(magnetId: string, settings: Rec
       const gate = await ensureDeliverableForPublish(supabase as never, { brokerageId: ctx.brokerageId, formId: magnetId, magnetType: row.magnet_type ?? "generic_form", title: row.name ?? row.slug, agentId: row.agent_id, settings: row.settings, actorUserId: ctx.userId ?? null })
       if (!gate.ok) return { success: false as const, error: `Not resumed — the asset this page promises is not ready: ${gate.error}` }
     }
-    const { error } = await supabase
+    const { data: changed, error } = await supabase
       .from("lead_capture_forms")
       .update(updatePayload)
       .eq("id", magnetId)
       .eq("brokerage_id", ctx.brokerageId)
+      .select("id")
     if (error) return { success: false as const, error: error.message }
+    // COUNTED (CLAUDE.md §3, 159F5): an update that matched nothing resolves exactly like one that landed.
+    if (((changed ?? []) as unknown[]).length === 0) return { success: false as const, error: "Lead magnet not found in your brokerage — nothing was changed." }
     // Audit trail (merged from the kernel command): who changed which settings.
     // Best-effort — the settings write above already succeeded.
     const kernelEmit = await import("@/lib/kernel/emit")
@@ -787,20 +890,16 @@ export async function getMagnetPerformanceAction(magnetId: string) {
  */
 export async function generateQRCodeAction(input: { magnetId: string; url: string }) {
   try {
-    const supabase = createServiceClient()
-    const ctx = await getAgentContext()
-    if (!ctx.brokerageId) return { success: false as const, error: "Not authenticated" }
     // Verify the form belongs to this brokerage before creating a QR code for it.
     // GATE-THEN-SERVICE: the minter writes with the service client, so this check is the only gate.
-    const { data: form, error: formError } = await supabase
-      .from("lead_capture_forms")
-      .select("id")
-      .eq("id", input.magnetId)
-      .eq("brokerage_id", ctx.brokerageId)
-      .maybeSingle()
-    if (formError) return { success: false as const, error: formError.message }
-    if (!form) return { success: false as const, error: "Magnet not found" }
+    // 159F5 (R2D-07): the gate is now the magnet's WORK reach (magnetWriteReach — tenant-pinned read, compliance read-only, the
+    // one oversight rule), and the code's target is a same-origin public page or the tenant's verified domain — never any URL.
+    const reach = await magnetWriteReach(input?.magnetId, "minted")
+    if (!reach.ok) return { success: false as const, error: reach.error }
+    const ctx = reach.ctx
     const brokerageId = ctx.brokerageId
+    const dest = await magnetDestinationVerdict(brokerageId, String(input?.url ?? ""), null)
+    if (!dest.ok) return { success: false as const, error: `No QR code was made — ${dest.error}` }
     return await withSessionReceipt({ userId: ctx.userId, brokerageId }, "marketing.lead_magnet_qr.mint", { type: "lead_capture_form", id: input.magnetId }, "LOW_RISK_WRITE", { agent_id: ctx.agentId ?? null }, async () => {
 
     const { generateQRCode } = await import("@/lib/kernel/lead-magnets")
@@ -809,7 +908,7 @@ export async function generateQRCodeAction(input: { magnetId: string; url: strin
       brokerageId,
       agentId: ctx.agentId ?? null,
       label: `Lead Magnet QR: ${input.magnetId}`,
-      targetUrl: input.url,
+      targetUrl: dest.url,
     })
     if (!result.success) return { success: false as const, error: result.error ?? "Failed to generate QR" }
 
@@ -848,11 +947,19 @@ async function promiseScopeFor(promiseId: string): Promise<{ ok: true; brokerage
   const { data, error } = await svc.from("lead_magnet_promises").select("id, form_id").eq("id", promiseId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
   if (error) return { ok: false, error: `promise unreadable: ${error.message}` }
   if (!data) return { ok: false, error: "Not found" }
-  if (isAdminOrBroker({ user_type: ctx.role })) return { ok: true, brokerageId: ctx.brokerageId, userId: ctx.userId }
-  if (!ctx.agentId || !(data as { form_id: string | null }).form_id) return { ok: false, error: "Forbidden" }
-  const { data: form, error: formErr } = await svc.from("lead_capture_forms").select("agent_id").eq("id", (data as { form_id: string }).form_id).eq("brokerage_id", ctx.brokerageId).maybeSingle()
-  if (formErr) return { ok: false, error: `magnet unreadable: ${formErr.message}` }
-  if ((form as { agent_id?: string | null } | null)?.agent_id !== ctx.agentId) return { ok: false, error: "Forbidden" }
+  // WAVE 159 (lane 159A3): the roster acted on EVERY promise of the tenant by seat name. Now the promise's magnet owner is
+  // asked of the ONE reach rule (assertOverseesAgentWork): own magnet, led teams, office scope; a promise with no magnet,
+  // or a magnet with no agent, only a tenant-wide seat. The compliance officer's reach is read-only (Q33): no retry/attest.
+  if (ctx.userType === "compliance_officer") return { ok: false, error: "Forbidden — compliance review is read-only" }
+  const formId = (data as { form_id: string | null }).form_id
+  let ownerAgentId: string | null = null
+  if (formId) {
+    const { data: form, error: formErr } = await svc.from("lead_capture_forms").select("agent_id").eq("id", formId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    if (formErr) return { ok: false, error: `magnet unreadable: ${formErr.message}` }
+    ownerAgentId = (form as { agent_id?: string | null } | null)?.agent_id ?? null
+  }
+  const reach = await assertOverseesAgentWork(svc as never, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { agentId: ownerAgentId }, "lead magnet promise")
+  if (!reach.ok) return { ok: false, error: "Forbidden" }
   return { ok: true, brokerageId: ctx.brokerageId, userId: ctx.userId }
 }
 
@@ -866,9 +973,13 @@ export async function listUndeliveredPromisesAction() {
     const res = await undeliveredPromisesFor(svc, { brokerageId: ctx.brokerageId })
     if (res.error) return { success: false as const, error: res.error }
     let promises = res.promises
-    if (!isAdminOrBroker({ user_type: ctx.role })) {
-      if (!ctx.agentId) return { success: true as const, promises: [] }
-      const { data: mine, error: mineErr } = await svc.from("lead_capture_forms").select("id").eq("brokerage_id", ctx.brokerageId).eq("agent_id", ctx.agentId)
+    // WAVE 159 (lane 159A3): the seat's LIST SCOPE (resolveAgentWorkListScope), not "roster = the brokerage": a tenant-wide
+    // seat sees every promise; any other seat the promises of magnets owned by agents it oversees (own, led teams, office).
+    const listScope = await resolveAgentWorkListScope(svc as never, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+    if (!listScope.ok) return { success: false as const, error: listScope.error }
+    if (listScope.scope.kind !== "tenant") {
+      if (listScope.scope.agentIds.length === 0) return { success: true as const, promises: [] }
+      const { data: mine, error: mineErr } = await svc.from("lead_capture_forms").select("id").eq("brokerage_id", ctx.brokerageId).in("agent_id", listScope.scope.agentIds)
       if (mineErr) return { success: false as const, error: `magnets unreadable: ${mineErr.message}` }
       const own = new Set(((mine ?? []) as Array<{ id: string }>).map((m) => m.id))
       promises = promises.filter((p) => p.formId !== null && own.has(p.formId))

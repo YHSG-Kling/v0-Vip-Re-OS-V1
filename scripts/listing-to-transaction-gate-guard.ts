@@ -126,8 +126,9 @@ async function main() {
     const action = code("app/actions/listing-media.ts")
     const uploadBody = action.slice(action.indexOf("export async function uploadListingMedia"), action.indexOf("export async function approveListingMedia"))
     check("the action routes EVERY photo through the one writer after the session tenant gate (requireCallerTenant first)",
-      /requireCallerTenant\(/.test(uploadBody) && /mediaType === "photo"[\s\S]{0,400}recordOwnerUploadedListingPhoto\(/.test(uploadBody)
-      && uploadBody.indexOf("requireCallerTenant(") < uploadBody.indexOf("recordOwnerUploadedListingPhoto("))
+      // wave 159 (159F6): requireStaffCallerTenant is requireCallerTenant behind the staff-seat floor — the same tenant gate
+      /require(?:Staff)?CallerTenant\(/.test(uploadBody) && /mediaType === "photo"[\s\S]{0,400}recordOwnerUploadedListingPhoto\(/.test(uploadBody)
+      && uploadBody.search(/require(?:Staff)?CallerTenant\(/) < uploadBody.indexOf("recordOwnerUploadedListingPhoto("))
     const directPhotoInsert = /\.from\("listing_media"\)\s*\.insert\(\{[^}]*media_type:\s*"photo"/
     check("no second owner-photo writer in the action (a literal photo insert); POSITIVE CONTROL on a specimen",
       !directPhotoInsert.test(uploadBody) && directPhotoInsert.test(`.from("listing_media").insert({ media_type: "photo", file_url: x })`))

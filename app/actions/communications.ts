@@ -1,5 +1,6 @@
 "use server"
 
+import { requireStaffCaller } from "@/lib/auth/require-caller"
 // =====================================================
 // UNIFIED COMMUNICATIONS SERVICE
 // =====================================================
@@ -9,11 +10,8 @@
 // wired directly since they are GHL-only features with no provider alternative.
 
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
-import {
-  logGHLCall,
-  syncContactToGHL,
-  addGHLContactNote,
-} from "@/services/goHighLevelService"
+// Wave 157 (lane 157O.3): logGHLCall / syncContactToGHL are no longer imported here — the call log's CRM mirror rides
+// lib/crm/sync.ts syncContactCallToCRM on the tenant's own credential.
 import { createClient } from "@/lib/supabase/server"
 import { getAgentContext } from "@/lib/identity"
 import { dispatchSms, dispatchEmail } from "@/lib/providers/dispatch"
@@ -33,6 +31,9 @@ export async function sendSMS(params: {
   templateId?: string
   trackingData?: Record<string, any>
 }) {
+  // wave 159 (159F6 pass 2): the staff-seat floor — a client or vendor seat is refused before any read, write, send or spend
+  const seat = await requireStaffCaller()
+  if (!seat.ok) return { success: false, error: seat.error }
   const supabase = await createClient()
 
   // Look up contact for phone number and brokerage context
@@ -67,6 +68,7 @@ export async function sendSMS(params: {
     brokerageId: contact.brokerage_id,
     agentId: contact.agent_id ?? undefined,
     systemSource: "communications",
+    channelPurpose: "conversation", // D11 (157R.1): a person-composed one-to-one text
     // contactId, NOT leadId. This read the recipient out of `contacts` above and
     // then handed that contacts.id to the leadId slot. dispatchSms picks its
     // lookup table with `params.contactId ? "contacts" : "leads"`, so it went
@@ -118,6 +120,9 @@ export async function sendEmail(params: {
   /** Controls unsubscribe block in assembled email. Default: 'conversation' */
   channelPurpose?: 'conversation' | 'campaign' | 'update' | 'transactional'
 }) {
+  // wave 159 (159F6 pass 2): the staff-seat floor — a client or vendor seat is refused before any read, write, send or spend
+  const seat = await requireStaffCaller()
+  if (!seat.ok) return { success: false, error: seat.error }
   const supabase = await createClient()
 
   const { data: contact } = await supabase
@@ -149,7 +154,10 @@ export async function sendEmail(params: {
   // Pass raw body HTML — do NOT call assembleEmail() here; that would double-assemble.
   const result = await dispatchEmail({
     to: contact.email,
-    from: params.from ?? "",
+    // 159F5 (R2D-P2a): the From is NEVER the caller's. `params.from` reached the platform SendGrid key as the sender, so any
+    // session could send as any address. undefined = the dispatcher resolves the tenant's verified sender (lib/providers/
+    // outbound-sender) and refuses when there is none. The parameter stays in the signature, ignored, so no caller breaks.
+    from: undefined,
     subject: params.subject,
     html: params.html,
     text: params.text,
@@ -214,41 +222,38 @@ export async function logCall(params: {
     return { success: false, error: "Contact not found" }
   }
 
-  // Sync to GHL
-  const ghlSync = await syncContactToGHL({
-    firstName: contact.first_name,
-    lastName: contact.last_name,
-    email: contact.email || undefined,
-    phone: contact.phone || undefined,
+  // THE CALL IS LOGGED HERE FIRST (wave 157, lane 157O.3). It used to be pushed to GoHighLevel on the PLATFORM env credential —
+  // every tenant's call log landed in the product's own GHL location — and logged locally ONLY when that push succeeded, so a
+  // tenant with no GHL could not log a call at all. Now: the local activity is the record of fact; the mirror to the tenant's
+  // OWN CRM runs after it through lib/crm/sync.ts syncContactCallToCRM (the same tenant-credential rule as the note mirror — a
+  // platform-scope connection refused, one push per activity row, a timeout never re-pushed blind).
+  const logged = await supabaseService.logActivity({
+    contact_id: params.contactId,
+    activity_type: `call_${params.direction}`,
+    description: `${params.direction} call - ${params.outcome || "answered"}${params.duration ? ` (${Math.floor(params.duration / 60)}m ${params.duration % 60}s)` : ""}`,
+    metadata: {
+      duration: params.duration,
+      outcome: params.outcome,
+      recording_url: params.recordingUrl,
+    },
   })
+  const activityId = (logged as { id?: string } | null)?.id ?? null
+  if (!activityId) return { success: false, error: "The call could not be logged." }
 
-  const ghlContactId = ghlSync.contactId || params.contactId
-
-  // Log call to GHL
-  const result = await logGHLCall({
-    contactId: ghlContactId,
-    direction: params.direction,
-    duration: params.duration,
-    recordingUrl: params.recordingUrl,
-    notes: params.notes,
-    outcome: params.outcome,
-  })
-
-  // Log locally
-  if (result.success) {
-    await supabaseService.logActivity({
-      contact_id: params.contactId,
-      activity_type: `call_${params.direction}`,
-      description: `${params.direction} call - ${params.outcome || "answered"}${params.duration ? ` (${Math.floor(params.duration / 60)}m ${params.duration % 60}s)` : ""}`,
-      metadata: {
-        ghl_call_id: result.callId,
-        ghl_contact_id: ghlContactId,
-        duration: params.duration,
-        outcome: params.outcome,
-        recording_url: params.recordingUrl,
-      },
+  let crmSync: import("@/lib/crm/sync").CRMNoteSyncResult | null = null
+  try {
+    const { syncContactCallToCRM } = await import("@/lib/crm/sync")
+    crmSync = await syncContactCallToCRM({
+      brokerageId: ctx.brokerageId, actorUserId: ctx.userId, agentId: (contact as { agent_id?: string | null }).agent_id ?? null, activityId,
+      contact: { firstName: contact.first_name ?? null, lastName: contact.last_name ?? null, email: contact.email ?? null, phone: contact.phone ?? null },
+      call: { direction: params.direction, duration: params.duration, recordingUrl: params.recordingUrl, notes: params.notes, outcome: params.outcome },
     })
+  } catch (e) {
+    crmSync = { status: "failed", providerKey: "ghl", reason: `The CRM sync could not run (${(e as Error)?.message ?? "unknown"}); the call is logged here.` }
+  }
+  const result = { success: true, activityId, crmSync, callId: crmSync?.externalNoteId ?? null }
 
+  if (result.success) {
     // ── BEHAVIOURAL EVENT (orphan burn-down, lane O — trackBehavioralEvent WIRED) ──
     // `call_answered` is worth 20 points in the scored vocabulary
     // (lib/lead-scoring/behavioral-events.ts:60) and is one of the four REPLY
@@ -384,63 +389,18 @@ export async function getRecentCommunications(contactId: string, limit = 20) {
   }
 }
 
-// =====================================================
-// ADD NOTE (synced to GHL)
-// =====================================================
-
-export async function addContactNote(params: {
-  contactId: string
-  note: string
-  category?: string
-}) {
-  // SESSION GATE + TENANT ANCHOR (§4, lane N3a 2026-09-01 — added when
-  // getContactById grew its required tenant parameter). This "use server"
-  // export is a public HTTP endpoint and it WRITES a note onto the contact; it
-  // previously called the service-role reader with no gate at all, so anyone
-  // authenticated-or-not could pin notes to any tenant's contact. Same gate
-  // shape as its sibling logCall above.
-  const ctx = await getAgentContext()
-  if (!ctx.isAuthenticated || !ctx.brokerageId) {
-    return { success: false, error: "Not authenticated" }
-  }
-
-  const contact = await supabaseService.getContactById(params.contactId, ctx.brokerageId)
-
-  if (!contact) {
-    return { success: false, error: "Contact not found" }
-  }
-
-  // Sync to GHL
-  const ghlSync = await syncContactToGHL({
-    firstName: contact.first_name,
-    lastName: contact.last_name,
-    email: contact.email || undefined,
-    phone: contact.phone || undefined,
-  })
-
-  const ghlContactId = ghlSync.contactId || params.contactId
-
-  // Add note to GHL
-  const ghlResult = await addGHLContactNote(ghlContactId, params.note)
-
-  // Also save locally. `category` and `ghl_note_id` are dropped here rather than passed:
-  // contact_notes has no column for either, so they were never going to persist. The
-  // external note id still comes back to the caller below.
-  const localResult = await supabaseService.addContactNote({
-    contact_id: params.contactId,
-    note: params.note,
-  })
-
-  if (!localResult) {
-    return { success: false, error: "Note synced externally but could not be saved locally" }
-  }
-
-  return {
-    success: true,
-    noteId: localResult.id,
-    ghlNoteId: ghlResult.noteId,
-  }
-}
+// TOMBSTONE (wave 157, lane 157O.3 — CLAUDE.md §1 case 1, D25 merge-before-retire, W157-39): addContactNote({ contactId, note,
+// category }) lived here — the unused NAMESAKE of the canonical note writer. SURVIVOR: app/actions/contacts.ts:607 addContactNote
+// (the CRM note box app/crm/page.tsx and the voice assistant call it). MERGED ONTO THE SURVIVOR FIRST, every unique capability:
+//   · the external-CRM mirror (syncContactToGHL + addGHLContactNote) → lib/crm/sync.ts:502 syncContactNoteToCRM, called by the
+//     survivor after its insert — now on the TENANT's own GHL credential (this path used the PLATFORM env credential, so a tenant's
+//     note bodies went to the product's own GHL location), never for a private note, with one receipt per note
+//     (contact.note.crm_sync, at most once; a timeout is `unknown`, reconciled before any re-push);
+//   · the contact-in-tenant proof (getContactById(contactId, brokerageId)) → the survivor's tenant-pinned contacts read;
+//   · the external ids it returned (ghlNoteId) → the survivor's `crmSync.externalNoteId` / `externalContactId`.
+// NOT migrated, deliberately: `category` (no column — never persisted) and the service-role local insert
+// (services/supabaseService.ts addContactNote, retired with it — it wrote no author_user_id; the survivor stamps the real actor).
+// Proof: scripts/wave157-o3-guard.ts §W157-39 drives the survivor and fails if the mirror disappears.
 
 // =====================================================
 // SOCIAL MEDIA POSTING (via GHL)
@@ -633,6 +593,24 @@ caller?: { client: { from: (t: string) => any }; actorUserId: string },
   } else if (scope === "team" && !teamId) {
     return { ok: false, error: "Pick a team for a team-scoped announcement" }
   }
+  if (isBrokerAdmin) {
+    // WAVE 159 (lane 159A4): "owners tenant wide, brokers per location". A broker seat of ONE office announced to the whole
+    // tenant or to another office's team. The broker arm now asks the ONE list scope (lib/auth/agent-work-oversight.ts): a
+    // whole-brokerage announcement needs the tenant-wide scope; a team announcement needs that team (or its office) inside
+    // the scope; both need write reach. Before the author read and the fan-out.
+    const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listed = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.role })
+    if (!listed.ok) return { ok: false, error: listed.error }
+    if (!listed.scope.canWrite) return { ok: false, error: "Your seat cannot send announcements." }
+    if (listed.scope.kind !== "tenant") {
+      if (scope === "brokerage") return { ok: false, error: "A whole-brokerage announcement is for seats that oversee every office — pick one of your teams." }
+      const { data: team, error: teamErr } = await svc.from("teams").select("id, location_id").eq("id", teamId).eq("brokerage_id", ctx.brokerageId).is("deleted_at", null).maybeSingle()
+      if (teamErr) return { ok: false, error: "That team could not be read right now." }
+      if (!team || !agentWorkInListScope(listed.scope, { teamId: (team as { id: string }).id, locationId: (team as { location_id: string | null }).location_id ?? null })) {
+        return { ok: false, error: "That team is outside the offices you oversee." }
+      }
+    }
+  }
 
   // ── Author attribution (mirrors the platform-announcement idiom) ──
   const { data: me } = await svc.from("users").select("email, first_name, last_name").eq("id", ctx.userId).maybeSingle()
@@ -655,7 +633,18 @@ caller?: { client: { from: (t: string) => any }; actorUserId: string },
     channel: "in_app",
     is_read: false,
   }))
-  const { error: insertError } = await svc.from("notifications").insert(rows)
+  // D22 (wave 157, lane 157O.2): a roster-wide announcement is PRIVILEGED_HUMAN_CONTROLLED — decided for THIS principal on the action
+  // ledger's approval plane, the principal check re-read at execution, and the fan-out executed carrying the decision (the sink re-checks
+  // tenant and expiry). The AI draft (draftTeamAnnouncementAction) only returns copy to the composer; it never sends.
+  const { runTenantUnderApprovalTier } = await import("@/lib/kernel/approval-tiers")
+  const principalNow = async () => ({ kind: "session_user" as const, userId: ctx.userId, verifiedBy: caller ? "verified caller client + isTenancyPrincipal" : "getAgentContext + isTenancyPrincipal", brokerageId: ctx.brokerageId,
+    principal: await isTenancyPrincipal(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, role: ctx.role }) })
+  const announceReq = { path: "server_action:app/actions/communications.ts#notifyBrokerageAgentsAction", initiator: await principalNow(), scope: { brokerageId: ctx.brokerageId },
+    subject: { type: scope === "team" ? "team" : "brokerage", id: scope === "team" && teamId ? teamId : ctx.brokerageId }, now: new Date() }
+  const governed = await runTenantUnderApprovalTier(announceReq, async () => svc.from("notifications").insert(rows) as unknown as Promise<{ error: { message: string } | null }>,
+    { client: svc, succeeded: (x) => !x.error, summarize: (x) => ({ recipients: rows.length, scope, written: !x.error }), recheck: async () => ({ ...announceReq, initiator: await principalNow(), now: new Date() }) })
+  if (!governed.ok) return { ok: false, error: governed.error }
+  const insertError = governed.result.error
   if (insertError) {
     console.error("[notifyBrokerageAgents] fan-out insert failed:", insertError.message)
     return { ok: false, error: "Announcement was not delivered — the notification write failed" }

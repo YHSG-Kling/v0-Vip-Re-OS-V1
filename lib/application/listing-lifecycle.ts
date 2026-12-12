@@ -136,6 +136,25 @@ async function requireListingStageAdvance(
   if (listingError) return { ok: false, error: `Could not read the listing's stage: ${listingError.message}` }
   if (!listing) return { ok: false, error: "Listing not found in your brokerage" }
 
+  // 3b. REACH over THIS listing (wave 159, lane 159F2 — R2E-05). The role table below says WHICH seats may move a listing's stage,
+  //     never WHOSE listing: agent A advanced agent B's listing, closed B's stage history, ran the stage automations on the
+  //     service client and — at LISTING_CANCELLED — withdrew B's seller's presell; an office broker did it across offices. The ONE
+  //     listing reach decides (lib/auth/agent-work-oversight.ts assertWorksAgentRecord — the listing's agent, their team lead, an
+  //     office broker of its office, the tenant owner, a coordinator on an assigned deal), as a DEAL act: the compliance
+  //     officer's review basis does not move a listing. Asked BEFORE any write. A refused read refuses (fail closed).
+  {
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { assertWorksAgentRecord } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertWorksAgentRecord(
+      createServiceClient(),
+      { userId: actor.id, brokerageId: profile.brokerage_id as string, userType: rawUserType },
+      { kind: "listing", id: listingId, agentId: (listing.agent_id as string | null) ?? null },
+      "listing",
+      { act: "deal" },
+    )
+    if (!reach.ok) return { ok: false, error: reach.error }
+  }
+
   const fromStage = ((listing.lifecycle_stage as string | null)?.trim() || null) as ListingStage | null
   if (!fromStage) {
     // listings.lifecycle_stage is NOT NULL with DEFAULT 'LEAD' live, so an empty
@@ -241,134 +260,108 @@ async function resolveHistoryActorUserId(
   return sameTenant.id as string
 }
 
-export async function scheduleListingAppointmentService(
-  params: {
-    listing_id: string
-    contact_id: string
-    appointment_date: string
-    appointment_time: string
-    notes?: string
-    /** "zoom" → attempt a REAL Zoom meeting on the booking agent's connected
-     *  scope (agent → team → brokerage). Honest in-person default otherwise. */
-    meeting_mode?: "zoom" | "in_person"
-  },
-  agentId: string,
-  brokerageId: string
-) {
-  const supabase = await createClient()
-
-  // The seller listing-presentation appointment is a FIRST-CLASS calendar event
-  // (flows to the agent's daily briefing, calendar view, and Google sync), with the
-  // listing carrying the denormalized time + a FK to the event for the listing card.
-  // (Previously written to phantom listings.appointment_date/_time/notes — silently failed.)
-  const appointmentAt = new Date(`${params.appointment_date}T${params.appointment_time}`).toISOString()
-
-  // ── Zoom branch (additive, round 39) — never blocks the booking ────────────
-  let zoomLocation: string | null = null
-  let zoomMetadata: Record<string, unknown> = {}
-  if (params.meeting_mode === "zoom") {
-    try {
-      const { ensureZoomMeetingForAppointment } = await import("@/lib/connections/zoom")
-      const { connectionScopeForUserType } = await import("@/lib/connections/field-spec")
-      const { createServiceClient } = await import("@/lib/supabase/service")
-      const svc = createServiceClient()
-      // TENANT SCOPE: `svc` is a service-role client and bypasses RLS, so the
-      // booker lookup carries the brokerage explicitly. A refused read used to
-      // fall through to an empty user_type and silently pick the wrong Zoom
-      // host scope.
-      // platform_role rides along (§4): a platform-staff booker resolves to the
-      // platform host scope only through BOTH identity columns.
-      const { data: booker, error: bookerError } = await svc
-        .from("users").select("user_type, platform_role, team_id, brokerage_id")
-        .eq("id", agentId).eq("brokerage_id", brokerageId).maybeSingle()
-      if (bookerError) throw new Error(`booker lookup failed: ${bookerError.message}`)
-      const scope = connectionScopeForUserType(
-        (booker?.user_type as string) ?? "",
-        (booker?.platform_role as string | null) ?? null,
-      ).scope
-      const start = new Date(appointmentAt)
-      const outcome = await ensureZoomMeetingForAppointment(svc, {
-        host: {
-          scope: scope as any,
-          agentUserId: agentId,
-          teamId: (booker?.team_id as string | null) ?? null,
-          brokerageId: (booker?.brokerage_id as string | null) ?? brokerageId,
-        },
-        topic: "Listing Appointment",
-        startAt: start,
-        endAt: new Date(start.getTime() + 60 * 60_000),
-      })
-      if (outcome.created) {
-        zoomLocation = outcome.joinUrl
-        zoomMetadata = {
-          zoom: {
-            meeting_id: outcome.meetingId,
-            join_url: outcome.joinUrl,
-            start_url: outcome.startUrl,
-            host_owner_type: outcome.hostOwnerType,
-            host_owner_id: outcome.hostOwnerId,
-          },
-        }
-      } else {
-        zoomMetadata = { zoom_outcome: { created: false, reason: outcome.reason, detail: outcome.detail } }
-      }
-    } catch (e: any) {
-      zoomMetadata = { zoom_outcome: { created: false, reason: "api_error", detail: e?.message ?? "Zoom lane error" } }
-    }
-  }
-
-  const { data: calEvent, error: calErr } = await supabase
-    .from("calendar_events")
-    .insert({
-      brokerage_id: brokerageId,
-      entity_type: "listing",
-      entity_id: params.listing_id,
-      event_type: "listing_appointment",
-      start_at: appointmentAt,
-      is_system_generated: false,
-      // agent_user_id lets the Zoom transcript lane resolve the agent later.
-      agent_user_id: agentId,
-      ...(zoomLocation ? { location: zoomLocation } : {}),
-      metadata: { contact_id: params.contact_id, agent_id: agentId, notes: params.notes ?? null, ...zoomMetadata },
+/**
+ * The Zoom meeting for a listing appointment on the booker's connected scope (agent → team → brokerage). Never blocks a
+ * booking: a scope with no Zoom (or an API error) returns the honest outcome in `metadata.zoom_outcome` and no location.
+ */
+export async function ensureListingAppointmentZoom(
+  agentUserId: string,
+  brokerageId: string,
+  startAt: Date,
+): Promise<{ location: string | null; metadata: Record<string, unknown> }> {
+  try {
+    const { ensureZoomMeetingForAppointment } = await import("@/lib/connections/zoom")
+    const { connectionScopeForUserType } = await import("@/lib/connections/field-spec")
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const svc = createServiceClient()
+    // TENANT SCOPE: the service client bypasses RLS, so the booker lookup carries the brokerage; platform_role rides along (§4).
+    const { data: booker, error: bookerError } = await svc
+      .from("users").select("user_type, platform_role, team_id, brokerage_id")
+      .eq("id", agentUserId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (bookerError) throw new Error(`booker lookup failed: ${bookerError.message}`)
+    const scope = connectionScopeForUserType((booker?.user_type as string) ?? "", (booker?.platform_role as string | null) ?? null).scope
+    const outcome = await ensureZoomMeetingForAppointment(svc, {
+      host: { scope: scope as any, agentUserId, teamId: (booker?.team_id as string | null) ?? null, brokerageId: (booker?.brokerage_id as string | null) ?? brokerageId },
+      topic: "Listing Appointment",
+      startAt,
+      endAt: new Date(startAt.getTime() + 60 * 60_000),
     })
-    .select("id")
-    .single()
-  if (calErr) throw calErr
-
-  // FOUND 2026-09-09 by scripts/lifecycle-lib-defects-simulator.ts once
-  // d1.both-stage-writers-are-gated DERIVED its writer list from the source instead
-  // of a hand-kept pair: this was a THIRD writer of listings.lifecycle_stage that ran
-  // no gate and pinned no tenant. The booking itself must still land (a seller who
-  // re-books from CMA_GENERATION is not "advancing"), so only the STAGE write is
-  // gated: it moves to APPOINTMENT_SET when the table admits the edge and is left
-  // alone otherwise — never regressed, never invented.
-  const gate = await requireListingStageAdvance(supabase, params.listing_id, "APPOINTMENT_SET")
-  if (!gate.ok) {
-    console.warn(`[scheduleListingAppointmentService] listing ${params.listing_id}: appointment booked, lifecycle_stage left as-is — ${gate.error}`)
+    if (outcome.created) {
+      return { location: outcome.joinUrl, metadata: { zoom: { meeting_id: outcome.meetingId, join_url: outcome.joinUrl, start_url: outcome.startUrl, host_owner_type: outcome.hostOwnerType, host_owner_id: outcome.hostOwnerId } } }
+    }
+    return { location: null, metadata: { zoom_outcome: { created: false, reason: outcome.reason, detail: outcome.detail } } }
+  } catch (e: any) {
+    return { location: null, metadata: { zoom_outcome: { created: false, reason: "api_error", detail: e?.message ?? "Zoom lane error" } } }
   }
+}
+
+/**
+ * THE LISTING SIDE OF A BOOKED LISTING APPOINTMENT (merged from the retired service). The listing carries the denormalized time
+ * and a link to the calendar row (the listing card, the prep chain's lookup, the ROI ledger and the lifecycle award read them).
+ * Only the STAGE write is gated (requireListingStageAdvance): it moves to APPOINTMENT_SET when the table admits the edge and is
+ * left alone otherwise — never regressed, never invented. Tenant-pinned; a zero-row update is a refusal (§3).
+ */
+export async function recordListingAppointmentOnListing(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  input: { listingId: string; brokerageId: string; appointmentAt: string; notes?: string | null; calendarEventId: string },
+): Promise<{ ok: true; stageAdvanced: boolean } | { ok: false; error: string }> {
+  const gate = await requireListingStageAdvance(supabase, input.listingId, "APPOINTMENT_SET")
+  if (!gate.ok) console.warn(`[recordListingAppointmentOnListing] listing ${input.listingId}: appointment booked, lifecycle_stage left as-is — ${gate.error}`)
   const { data, error } = await supabase
     .from("listings")
     .update({
-      appointment_at:       appointmentAt,
-      appointment_notes:    params.notes ?? null,
-      appointment_event_id: calEvent.id,
+      appointment_at:       new Date(input.appointmentAt).toISOString(),
+      appointment_notes:    input.notes ?? null,
+      appointment_event_id: input.calendarEventId,
       ...(gate.ok ? { lifecycle_stage: "APPOINTMENT_SET" } : {}),
       updated_at:           new Date().toISOString(),
     })
-    .eq("id", params.listing_id)
-    .eq("brokerage_id", brokerageId)
-    .select()
-    .single()
-
-  if (error) throw error
-
-  // NOTE: orchestration (the listing-appt-prep chain: CMA → presentation → chapter videos → drip →
-  // pre-listing postcard) is triggered explicitly by the scheduleListingAppointment server action via
-  // triggerChainsForEvent("listing.appointment_set"), which carries the listing's property_data. This
-  // service used to emit a separate logListingAppointmentSet('listing_appointment_scheduled') event
-  // that matched NO chain/handler — removed (drift consolidated onto the single canonical trigger).
-  return { success: true, listing: data, appointmentEventId: calEvent.id }
+    .eq("id", input.listingId)
+    .eq("brokerage_id", input.brokerageId)
+    .select("id")
+  if (error) return { ok: false, error: `The listing was not updated with the appointment: ${error.message}` }
+  if (!data || data.length === 0) return { ok: false, error: "The listing was not updated with the appointment (not found in your brokerage)" }
+  return { ok: true, stageAdvanced: gate.ok }
 }
+
+/**
+ * A RESCHEDULED or CANCELLED listing appointment keeps the listing in step (wave 157, lane 157O.3 — W157-40 negative: "an
+ * appointment changed but the listing / its readers left stale"). Only the listing whose appointment_event_id IS this calendar
+ * row is touched (tenant-pinned): a reschedule moves listings.appointment_at; a cancel clears appointment_at, appointment_notes
+ * and appointment_event_id, so the ROI ledger stops counting it, the prep chain's listing lookup no longer finds a dead row,
+ * and the lifecycle award has no appointment evidence. The lifecycle STAGE is NOT moved back on a cancel: the stage table has
+ * no governed edge out of APPOINTMENT_SET other than the listing's own exit stages, and inventing one would be an ungated stage
+ * writer (§6) — the agent re-books (which keeps the stage) or advances / withdraws the listing through advanceListingStage.
+ * A booking with no listing link is "none" (nothing to keep in step), never a failure.
+ */
+export async function syncListingAppointmentChange(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  input: { brokerageId: string; calendarEventId: string; change: "rescheduled" | "cancelled"; appointmentAt?: string | null },
+): Promise<{ ok: true; listingsUpdated: number } | { ok: false; error: string }> {
+  const patch = input.change === "rescheduled"
+    ? (input.appointmentAt ? { appointment_at: new Date(input.appointmentAt).toISOString(), updated_at: new Date().toISOString() } : null)
+    : { appointment_at: null, appointment_notes: null, appointment_event_id: null, updated_at: new Date().toISOString() }
+  if (!patch) return { ok: false, error: "A rescheduled appointment needs its new time" }
+  const { data, error } = await supabase
+    .from("listings")
+    .update(patch)
+    .eq("appointment_event_id", input.calendarEventId)
+    .eq("brokerage_id", input.brokerageId)
+    .select("id")
+  if (error) return { ok: false, error: `The listing was not kept in step with the ${input.change} appointment: ${error.message}` }
+  return { ok: true, listingsUpdated: Array.isArray(data) ? data.length : 0 }
+}
+
+// TOMBSTONE (wave 157, lane 157O.3 — CLAUDE.md §1 case 1, owner D25 merge-before-retire, W157-40): scheduleListingAppointmentService
+// (listing_id, contact_id, date, time, notes, meeting_mode) lived here, behind the uncalled door app/actions/listing-lifecycle.ts
+// scheduleListingAppointment. SURVIVOR: app/actions/ai-calendar-management.ts:97 createAppointment (the agent calendar and the
+// listing-consultation scheduler). Its unique capabilities were MERGED onto the survivor first, as the three exports below that
+// the survivor calls: the listing-side writes (recordListingAppointmentOnListing — the gated stage → APPOINTMENT_SET,
+// appointment_at / appointment_notes / appointment_event_id, tenant-pinned and counted), the Zoom meeting on the booker's scope
+// (ensureListingAppointmentZoom), and — new, the old service never had it — keeping those listing fields in step when the
+// appointment is RESCHEDULED or CANCELLED (syncListingAppointmentChange). The lead-time decision is the survivor's ONE call to
+// lib/home-value/listing-appointment.ts decideListingAppointmentBooking, judged in the LISTING's market zone (as this service did).
+// Proof: scripts/wave157-o3-guard.ts §40 (parity probe on create / reschedule / cancel).
 
 // markListingSignedService + markListingLiveService were RETIRED — they duplicated the stage spine but
 // fired orphaned underscore events the dotted dispatcher never matched. The UI drives every stage
@@ -573,6 +566,42 @@ export async function advanceListingStageService(
   const now = new Date().toISOString()
   const completedBy = await resolveHistoryActorUserId(supabase, agentId, gate.actorUserId, gate.brokerageId)
 
+  // ── THE RULING'S GATE (owner 2026-09-05) ────────────────────────────────────
+  // Only a GATED target stage pays for a read; isGatedStage is derived from the map
+  // itself, so an ungated advance costs exactly what it did before. `gate.brokerageId`
+  // here is the one this service already authorized against — the tenant is not
+  // re-derived from anything a caller supplied (§4).
+  const statusGate = await resolveListingStatusGate(supabase, toStage, listingId, gate.brokerageId)
+
+  // THE STAGE WRITE FIRST, COUNTED (wave 159, lane 159F2 — R2E-05; CLAUDE.md §3 "a write that matches NOTHING also resolves").
+  // It ran LAST and uncounted: a row-security refusal or a listing that moved on matched zero rows, resolved with no error, and the
+  // advance reported success after closing the listing's open history row and inserting a new one for a stage it never entered.
+  // It is now a compare-and-set on the stage the gate read (a concurrent advance loses, never doubles), pinned to the tenant,
+  // and exactly one row must move before any history is written or any automation runs.
+  const { data: movedRows, error: stageError } = await supabase
+    .from("listings")
+    .update({
+      lifecycle_stage:   toStage,
+      stage_entered_at:  now,
+      // Keep the coarse listings.status in lockstep with the stage machine —
+      // the same rule lib/kernel/lifecycle.ts applies on its path, from the
+      // same shared map, so the two writers cannot disagree about whether a
+      // listing is publicly live. `statusGate` is resolved above, and only when
+      // the target stage is gated.
+      ...(statusForStage(toStage, statusGate) ? { status: statusForStage(toStage, statusGate) } : {}),
+      updated_at:        now,
+    })
+    .eq("id", listingId)
+    .eq("brokerage_id", gate.brokerageId)
+    .eq("lifecycle_stage", gate.fromStage as string)
+    .select("id")
+  if (stageError) {
+    return { success: false, error: `Could not advance the listing's stage: ${stageError.message}` }
+  }
+  if (((movedRows ?? []) as unknown[]).length !== 1) {
+    return { success: false, error: "The listing's stage did not change — it was moved by someone else since you opened it, or you no longer have access to change it. Reload and try again." }
+  }
+
   // Close the currently-open history row. Every write below is error-checked:
   // an unchecked write is how a stage advance reports success while the audit
   // trail it claims to keep was refused. Live proof that this mattered:
@@ -588,9 +617,10 @@ export async function advanceListingStageService(
     .eq("listing_id", listingId)
     .eq("brokerage_id", gate.brokerageId)
     .is("exited_at", null)
-  if (closeError) {
-    return { success: false, error: `Could not close the previous stage record: ${closeError.message}` }
-  }
+  // The stage has already moved (counted above), so a history write that fails is reported beside the success — never dropped,
+  // never turned into a "failed" advance whose automations then do not run for a stage the listing IS in.
+  const historyWarnings: string[] = []
+  if (closeError) historyWarnings.push(`The previous stage record could not be closed: ${closeError.message}`)
 
   // listing_stage_history is a separate table — its own entered_at/exited_at
   // columns are NOT the listings.* columns being deprecated; keep these.
@@ -610,35 +640,10 @@ export async function advanceListingStageService(
     readiness_failed: gate.readinessFailed,
     notes,
   })
-  if (historyError) {
-    return { success: false, error: `Could not record the stage change: ${historyError.message}` }
-  }
-
-  // ── THE RULING'S GATE (owner 2026-09-05) ────────────────────────────────────
-  // Only a GATED target stage pays for a read; isGatedStage is derived from the map
-  // itself, so an ungated advance costs exactly what it did before. `gate.brokerageId`
-  // here is the one this service already authorized against — the tenant is not
-  // re-derived from anything a caller supplied (§4).
-  const statusGate = await resolveListingStatusGate(supabase, toStage, listingId, gate.brokerageId)
-
-  const { error: stageError } = await supabase
-    .from("listings")
-    .update({
-      lifecycle_stage:   toStage,
-      stage_entered_at:  now,
-      // Keep the coarse listings.status in lockstep with the stage machine —
-      // the same rule lib/kernel/lifecycle.ts applies on its path, from the
-      // same shared map, so the two writers cannot disagree about whether a
-      // listing is publicly live. `statusGate` is resolved above, and only when
-      // the target stage is gated.
-      ...(statusForStage(toStage, statusGate) ? { status: statusForStage(toStage, statusGate) } : {}),
-      updated_at:        now,
-    })
-    .eq("id", listingId)
-    .eq("brokerage_id", gate.brokerageId)
-  if (stageError) {
-    return { success: false, error: `Could not advance the listing's stage: ${stageError.message}` }
-  }
+  if (historyError) historyWarnings.push(`The stage change could not be recorded in the listing's history: ${historyError.message}`)
+  if (historyWarnings.length) console.error(`[advanceListingStageService] listing ${listingId} moved to ${toStage}; ${historyWarnings.join(" ")}`)
+  // TOMBSTONE (wave 159, lane 159F2): the uncounted listings stage UPDATE that stood here MOVED above, ahead of the history
+  // writes, as the counted compare-and-set ("THE STAGE WRITE FIRST, COUNTED").
 
   // Stage automations run at the ACTION layer keyed on the CANONICAL stages
   // (app/actions/listing-lifecycle.ts::fireStageAutomations). The old triggerStageActions switch +
@@ -822,7 +827,7 @@ export async function advanceListingStageService(
 
   revalidatePath(`/listings/${listingId}`)
 
-  return { success: true, stage: toStage, fromStage: gate.fromStage }
+  return { success: true, stage: toStage, fromStage: gate.fromStage, ...(historyWarnings.length ? { warning: historyWarnings.join(" ") } : {}) }
 }
 
 // TOMBSTONE (lane 86F, orphan doctrine §1.1) — `scheduleClosingGift(listingId)`
@@ -833,6 +838,9 @@ export async function advanceListingStageService(
 // SURVIVOR: lib/listing-lifecycle/lifecycle-event-tasks.ts::scheduleClosingGiftForListing
 // — the same insert on the service client with the EVENT row's tenant, now also
 // stamping closing_gifts.brokerage_id (a live column this never wrote).
+// UPDATED (wave 157, lane 157X3): that survivor was itself retired (lane 157N, tombstone at
+// lib/listing-lifecycle/lifecycle-event-tasks.ts:156). CURRENT SURVIVOR: lib/gifting/closing-gift-handoff.ts:237
+// onFinalWalkthroughScheduled → lib/gifting/closing-gift-handoff.ts:335 requestPolicyGiftOrder.
 
 /**
  * THE ONE LISTING-TIMELINE READ.
@@ -961,7 +969,9 @@ export async function sendReviewRequestService(requestId: string, platform: stri
 
   const { data: request, error: requestError } = await supabase
     .from("review_requests")
-    .select("*, contact:contacts(*), transaction:listings(*)")
+    // review_requests carries no listing or transaction reference (FKs: agents, brokerages, contacts), so the former
+    // `transaction:listings(*)` embed was refused whole (PGRST200); `request.transaction` below is therefore absent, as the data is.
+    .select("*, contact:contacts(*)")
     .eq("id", requestId)
     .maybeSingle()
 
@@ -989,8 +999,22 @@ export async function sendReviewRequestService(requestId: string, platform: stri
   if (!link.ok) {
     return { success: false, error: `This request has no real ${askable} review link (${link.reason}). Add the link on the Referrals page (Where review requests point), then draft the request again.` }
   }
-  const channel = policy.chooseReviewChannel(request.contact ?? {})
-  if (!channel) return { success: false, error: "This client has no email or text-consented phone on file that can receive a review request." }
+  // Wave 159 (159E1 follow-up 3): the text answer is the evidence-backed one (the ONE reader, phoneConsentEvidenceFor — the decision
+  // the send gate enforces), read in the SESSION's tenant (the wrapper app/actions/listing-lifecycle.ts sendReviewRequest already
+  // refused a request outside it) on the service client after that gate. A record nobody could read is said as such — never "no
+  // text-consented phone".
+  const contactFacts = (request.contact ?? {}) as Record<string, any>
+  const phoneEvidence = contactFacts.tcpa_consent === true && contactFacts.phone
+    ? await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenceFor((await import("@/lib/supabase/service")).createServiceClient() as never, {
+        brokerageId: await callerBrokerageId(supabase), contactId: (request.contact_id ?? contactFacts.id ?? null) as string | null, phone: contactFacts.phone ?? null, promotional: true,
+      })
+    : null
+  const channel = policy.chooseReviewChannel({ ...contactFacts, phone_consent_evidence: phoneEvidence })
+  if (!channel) {
+    return { success: false, error: phoneEvidence?.loaded === false
+      ? "Consent not loaded: this client's text-consent record could not be read just now, so nothing was sent. Try again in a moment."
+      : "This client has no email or text-consented phone on file that can receive a review request." }
+  }
 
   const ask = policy.composeManualReviewAsk({ firstName: request.contact?.first_name, address: request.transaction?.address, url: link.url })
   const violations = policy.screenReviewAskCopy(ask)
@@ -1008,8 +1032,8 @@ export async function sendReviewRequestService(requestId: string, platform: stri
   // Route through the gate (consent/opt-out/DNC/quiet-hours/de-confliction) — no raw send.
   const dispatch = await import("@/lib/providers/dispatch")
   const sent = channel === "email"
-    ? await dispatch.dispatchEmail({ brokerageId, to: request.contact.email, subject: ask.subject, html: ask.body, text: ask.body, contactId: request.contact_id, agentId: request.agent_id ?? undefined, channelPurpose: "update", systemSource: "review_request", humanApproved: true, ledger })
-    : await dispatch.dispatchSms({ brokerageId, to: request.contact.phone, message: ask.body, contactId: request.contact_id, agentId: request.agent_id ?? undefined, systemSource: "review_request", humanApproved: true, ledger })
+    ? await dispatch.dispatchEmail({ brokerageId, to: request.contact.email, subject: ask.subject, html: ask.body, text: ask.body, contactId: request.contact_id, agentId: request.agent_id ?? undefined, channelPurpose: "campaign", campaignPurpose: "review_request", systemSource: "review_request", humanApproved: true, ledger })
+    : await dispatch.dispatchSms({ brokerageId, to: request.contact.phone, message: ask.body, contactId: request.contact_id, agentId: request.agent_id ?? undefined, systemSource: "review_request", channelPurpose: "campaign", campaignPurpose: "review_request", humanApproved: true, ledger }) // W158-11 (owner 2026-12-03): campaign purpose review_request — no counsel
   if (!sent.success) {
     console.error("[listing-lifecycle] review request send refused:", sent.error)
     return { success: false, error: sent.error ?? "The send gate refused this review request." }

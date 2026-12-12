@@ -51,6 +51,7 @@ import { assembleEmail } from "@/lib/kernel/communications/assemble-email"
 import { evaluateOutboundCompliance } from "@/lib/kernel/communication-compliance"
 import { checkSuppression } from "@/lib/kernel/compliance/check-suppression"
 import type { ConsentPurpose } from "@/lib/kernel/compliance/require-contact-consent"
+import { CAMPAIGN_PURPOSE_RULES, campaignPurposeFor, classifyEmailPrimaryPurpose, emailPublisherFor, type CampaignPurpose, type EmailPrimaryPurpose, type EmailPublisher } from "./campaign-purpose"
 import { evaluateDeconflict, type DeconflictChannel } from "@/lib/kernel/deconflict"
 import { DECONFLICT_GATE_KEY } from "@/lib/campaign-sequences/deferral-policy"
 import { createServiceClient } from "@/lib/supabase/service"
@@ -58,7 +59,18 @@ import { resolveUserIdForAgentRecord } from "@/lib/kernel/agent-identity"
 import { needsCassCheck, interpretLobForGate, decideSenderAddress, type MailingGateLead, type SenderAddress } from "@/lib/providers/mailing-cass-gate"
 import { resolveManagerAutonomy, resolveAgentAuthorityLevel, autonomyDecision, managerForDispatch, HUMAN_APPROVED_SYSTEM_SOURCE } from "@/lib/managers/autonomy-gate"
 import { managerPolicyKey } from "@/lib/kernel/tenant-policy"
+import { loadHeldSendExpiryPolicy, heldSendExpiryState, isRepairableHeldSendClosure, walkHeldSendHolds, classifyHeldSends, HELD_SEND_SWEEP_LIMIT, HELD_SEND_EXPIRY_POLICY_KEY, HELD_SEND_EXPIRED_UNREVIEWED } from "@/lib/kernel/held-send-expiry"
 import { contentSafetyBackstop } from "@/lib/providers/content-safety"
+// WAVE 159 (159I): the platform scope of this gate (dispatchPlatformEmail) — the platform's own rules, list and evidence door. Its
+// footer is the ONE assembler's (assembleEmail, publisher 'platform' — 159E2), its purpose the ONE classifier's (above).
+import { evaluateContentSafety } from "@/lib/compliance/content-safety-checks"
+// 159I (OS-coverage P0): the platform list and the platform opt-out are read by THE suppression gate's platform scope
+// (checkSuppression, imported above) — the private isEmailOnSuppressionList / platformOptedOut checks that stood here are gone.
+import { resolvePlatformRoleIdentity, platformStaffCan } from "@/lib/platform/platform-staff-roster"
+// TYPES ONLY (wave 159, integrator): the platform's rules and its evidence door are HANDED IN as PlatformSendPort by the
+// platform-side caller. A value import of this module put the platform staff evidence door on the tenant half of the import
+// graph (test:wave156-l) — this file is reachable from every tenant page.
+import type { PlatformSendPort, PlatformSendKind, PlatformSendReadiness } from "@/lib/platform/platform-marketing-loop"
 import { channelRefusalForRecipient } from "@/lib/ai-isa/lead-channel-policy"
 import type { ManagerKey } from "@/lib/kernel/manager-registry"
 import {
@@ -135,6 +147,12 @@ interface DispatchActorContext {
   managerKey?: ManagerKey
   /** A human approved this send (approval queue). Bypasses the autonomy gate. */
   humanApproved?: boolean
+  /**
+   * WAVE 158 (lane 158I, owner ruling W158-11): WHICH CAMPAIGN PURPOSE this send serves (CAMPAIGN_PURPOSES, below). It refines the
+   * channel purpose `campaign` — it never loosens a gate: the consent purpose the campaign-text gate asks about comes from the
+   * purpose's rule, and the send's ledger row names the purpose so analytics can tell a review ask from a lifetime touch.
+   */
+  campaignPurpose?: CampaignPurpose
   /**
    * WAVE 155 (lane 155R8, D 152 / eval SCOPE-001): who PROPOSED this send when it is not the caller's own deterministic code — a
    * model / inbound proposal states `trustClass` (and any recorded verification). The pure sink rule decides FIRST (dispatchEmail /
@@ -231,7 +249,8 @@ function sendDecisionFacts(params: DispatchActorContext, actor: ActionContext["a
     objective: action, policyConstraints: ["sink rule (D 152): outbound send", "autonomyGate", "checkSuppression", "evaluateOutboundCompliance", "deconflictGate", "contentSafetyBackstop", "vendorBudgetPreflight"],
     rationale: `outbound send at the sink; rests on ${trustClass}`, trustClass, approvalBasis,
   })
-  return { trustClass, approvalBasis, dependencies: [{ type: subject.type, id: subject.id ?? null, version: null }], detail: { ...(params.ledger?.detail ?? {}), governance } }
+  const campaignPurpose = campaignPurposeFor(params)
+  return { trustClass, approvalBasis, dependencies: [{ type: subject.type, id: subject.id ?? null, version: null }], detail: { ...(params.ledger?.detail ?? {}), ...(campaignPurpose ? { campaign_purpose: campaignPurpose } : {}), governance } }
 }
 
 /** The ledger context each in-flight send was claimed with, keyed by its params object (read once by its own settle). */
@@ -245,6 +264,8 @@ function gateNextTrigger(r: DispatchResult): { kind: string; at?: string | null;
   if (loser) return loser
   if (r.providerKey === "compliance_gate" || r.providerKey === "consent_purpose_gate" || r.providerKey === "lead_channel_gate") return { kind: "event", event: "consent_recorded", detail: "a recorded consent / opt-in for this channel" }
   if (r.providerKey === "content_safety_gate" || r.providerKey === "autonomy_gate") return { kind: "human", detail: "a person revises or approves the message" }
+  if (r.providerKey === "marketing_footer_gate") return { kind: "human", detail: "the sender's business name and postal address (and, for a brokerage, its License #) are on file and the recipient has a working unsubscribe link" }
+  if (r.providerKey === "platform_publisher_gate") return { kind: "human", detail: "a member of the platform's staff sends it, to a prospective subscriber rather than a brokerage's contact or lead" }
   return { kind: "re_evaluate", detail: "the next send re-runs every gate on fresh facts" }
 }
 
@@ -295,7 +316,7 @@ export interface SendIntentRecord {
   content_digest: string
   provider_scope: { brokerage_id: string; team_id: string | null; user_id: string | null; send_as_user_id: string | null }
   cycle: string | null
-  key_source: "caller" | "cycle" | "ambient" | "generated"
+  key_source: "caller" | "cycle" | "ambient" | "content" | "generated"
   replay: SendIntentReplay | null
   replay_withheld?: string
 }
@@ -315,6 +336,8 @@ export function sendContentDigest(content: unknown): string {
 export function intentLedgerContext(
   action: string, channel: string, params: DispatchActorContext & Record<string, unknown>, recipientRef: string | null,
   kind: ReplayableSendKind, content: unknown,
+  /** 159E2: a content-addressed key for a COMMERCIAL email with no caller / cycle / ambient key (emailIntent). */
+  contentKey?: string | null,
 ): ActionContext {
   const base = baseLedgerContextFor(action, channel, params, recipientRef)
   const callerKey = base.idempotencyKey?.trim() || null
@@ -322,7 +345,8 @@ export function intentLedgerContext(
     ? ledgerKeyFromCycle({ brokerageId: base.brokerageId, subjectType: base.subject.type, subjectId: base.subject.id, action, cycle: base.cycle })
     : null
   const ambient = !callerKey && !cycleKey ? ambientSendIntentKey(action) : null
-  const key = callerKey ?? cycleKey ?? ambient ?? `intent:${action}:${randomUUID()}`
+  const contentAddressed = !callerKey && !cycleKey && !ambient && contentKey?.trim() ? contentKey.trim() : null
+  const key = callerKey ?? cycleKey ?? ambient ?? contentAddressed ?? `intent:${action}:${randomUUID()}`
   const { ledger, ...rest } = params
   const { idempotencyKey: _dropped, ...ledgerRest } = ledger ?? {}
   void _dropped
@@ -338,7 +362,7 @@ export function intentLedgerContext(
       send_as_user_id: typeof params.sendAsAgentUserId === "string" ? params.sendAsAgentUserId : null,
     },
     cycle: base.cycle ?? null,
-    key_source: callerKey ? "caller" : cycleKey ? "cycle" : ambient ? "ambient" : "generated",
+    key_source: callerKey ? "caller" : cycleKey ? "cycle" : ambient ? "ambient" : contentAddressed ? "content" : "generated",
     replay: fits ? (JSON.parse(replayJson) as SendIntentReplay) : null,
     ...(fits ? {} : { replay_withheld: replayJson ? `envelope ${replayJson.length} bytes > ${SEND_INTENT_REPLAY_MAX_BYTES}` : "envelope not serializable" }),
   }
@@ -346,9 +370,20 @@ export function intentLedgerContext(
 }
 
 /** What each channel's intent digests (the content a person would receive) — and, for mail, who wants the key back. */
-type SendIntentSpec = { kind: ReplayableSendKind; content: unknown; onKey?: (key: string) => void }
-function emailIntent(p: DispatchEmailParams): SendIntentSpec {
-  return { kind: "email", content: { to: p.to, subject: p.subject, html: p.html, text: p.text ?? null, ics: p.icsAttachment?.content ?? null } }
+type SendIntentSpec = { kind: ReplayableSendKind; content: unknown; onKey?: (key: string) => void; contentKey?: string | null; detail?: Record<string, unknown> }
+function emailIntent(p: DispatchEmailParams, purpose?: EmailPrimaryPurpose): SendIntentSpec {
+  const spec: SendIntentSpec = { kind: "email", content: { to: p.to, subject: p.subject, html: p.html, text: p.text ?? null, ics: p.icsAttachment?.content ?? null } }
+  if (!purpose) return spec
+  // 159E2 — A DUPLICATE MARKETING SEND IS RECONCILED, NOT REPEATED. A commercial email that arrives with no caller key, no cycle
+  // and no ambient intent used to get a fresh random key per call, so a double-click, a retried cron tick or two workers on
+  // one batch sent the same newsletter twice. Its key is now its content: tenant + recipient + digest of what they would
+  // receive + the UTC day — the same message to the same person on the same day is ONE ledger claim (the second replays the
+  // first's result: success, the same messageId, no provider call). A different issue, or the next day, is a new key.
+  const contentKey = purpose.commercial
+    ? `email-marketing:${p.brokerageId}:${String(p.to ?? "").trim().toLowerCase()}:${sendContentDigest(spec.content).slice(0, 32)}:${new Date().toISOString().slice(0, 10)}`
+    : null
+  const detail = { email_primary_purpose: { commercial: purpose.commercial, channel_purpose: purpose.channelPurpose, transactional_basis: purpose.transactionalBasis, why: purpose.why } }
+  return { ...spec, contentKey, detail }
 }
 function smsIntent(p: DispatchSmsParams): SendIntentSpec {
   return { kind: "sms", content: { to: p.to, message: p.message } }
@@ -370,7 +405,8 @@ function ledgerContextFor(
   intent?: SendIntentSpec,
 ): ActionContext {
   if (!intent) return baseLedgerContextFor(action, channel, params, recipientRef)
-  const ctx = intentLedgerContext(action, channel, params as DispatchActorContext & Record<string, unknown>, recipientRef, intent.kind, intent.content)
+  const keyed = intentLedgerContext(action, channel, params as DispatchActorContext & Record<string, unknown>, recipientRef, intent.kind, intent.content, intent.contentKey ?? null)
+  const ctx = intent.detail ? { ...keyed, detail: { ...(keyed.detail ?? {}), ...intent.detail } } : keyed
   if (intent.onKey && ctx.idempotencyKey) intent.onKey(ctx.idempotencyKey)
   SEND_LEDGER_CONTEXT.set(params, ctx)
   return ctx
@@ -667,13 +703,37 @@ async function deconflictGate(args: {
 export type ChannelPurpose = 'conversation' | 'campaign' | 'update' | 'transactional'
 
 /** PURE. The caller's explicit purpose, else the systemSource inference the email path always used. */
-export function channelPurposeFor(p: { channelPurpose?: ChannelPurpose; systemSource?: string }): ChannelPurpose {
+export function channelPurposeFor(p: { channelPurpose?: ChannelPurpose; systemSource?: string; campaignPurpose?: CampaignPurpose }): ChannelPurpose {
   return p.channelPurpose ??
-    (p.systemSource?.includes("campaign")        ? "campaign"
+    (campaignPurposeFor({ campaignPurpose: p.campaignPurpose }) ? "campaign"
+    : p.systemSource?.includes("campaign")        ? "campaign"
     : p.systemSource?.includes("nurture")        ? "update"
     : p.systemSource?.includes("transactional")  ? "transactional"
     : "conversation")
 }
+
+/**
+ * PURE. WAVE 157 (lane 157R.1, owner ruling D11 + integrator round 2): the purpose a TEXT is judged under. The caller's stated
+ * purpose, else "campaign" — an UNSTATED purpose is NEVER the permissive one (it needs the consent a promotional send needs; a
+ * signed representation agreement does not stand in for it). The systemSource inference above stays the EMAIL assembler's
+ * (footer / unsubscribe), not a consent decision. Every production SMS caller states its purpose (scripts/wave157-r1-guard.ts
+ * enumerates them); a new caller that forgets is treated as promotional, never as a conversation.
+ */
+export function smsChannelPurpose(p: { channelPurpose?: ChannelPurpose; systemSource?: string; campaignPurpose?: CampaignPurpose }): ChannelPurpose {
+  // WAVE 159 (lane 159I): a TYPED campaign purpose — stated, or named by the system source its rule lists (campaign-purpose.ts) —
+  // is a campaign whatever purpose the caller states beside it. A thank-you note (system source thank_you_note → lifetime touch)
+  // stated `conversation` and so skipped the consent-purpose gate below; a lifetime touch, a review request or a property alert
+  // now always meets the real consent gate its rule names. An untyped send keeps its stated purpose, else campaign (157R.1).
+  if (campaignPurposeFor(p)) return "campaign"
+  return p.channelPurpose ?? "campaign"
+}
+
+// ─── CAMPAIGN PURPOSE — the typed refinement of `campaign` (WAVE 158, lane 158I) ─────────────────────────────────────────────
+// The rule set lives in lib/providers/campaign-purpose.ts (PURE — no server-only import), moved there in the 158I follow-up so
+// the review engine (lib/reputation/review-ask.ts) can consult the ONE reply hold outside the server runtime. Re-exported here, the
+// same objects, for every importer of this gate.
+export { CAMPAIGN_PURPOSES, CAMPAIGN_PURPOSE_RULES, campaignPurposeFor, campaignPurposeReplyHold, readLastInboundReply } from "./campaign-purpose"
+export type { CampaignPurpose, CampaignPurposeRule } from "./campaign-purpose"
 
 // ─── EMAIL ────────────────────────────────────────────────────────────────────
 
@@ -723,21 +783,84 @@ export interface DispatchEmailParams extends DispatchActorContext {
    */
   icsAttachment?: { filename: string; content: string }
   metadata?: Record<string, unknown>
+  /**
+   * WAVE 159 (159E2): this email carries promotional content (an offer, a listing pitch, a "while you're here" block). A
+   * transactional message that sets this — or whose html marks a block with PROMOTIONAL_BLOCK_ATTR (campaign-purpose.ts) — is judged by its PRIMARY
+   * purpose: marketing. It then needs the full marketing footer and honours every opt-out.
+   */
+  promotionalContent?: boolean
+}
+
+// 159E2: the PRIMARY purpose decides the footer (unsubscribe, sender, postal address, advertisement label, License #), the
+// opt-out reach and the duplicate key — classified before anything runs. dispatchEmail runs the ONE channel-purpose inference
+// (channelPurposeFor — the same one dispatchSms uses) and hands it here; the classifier adds only what that inference cannot
+// see (lib/providers/campaign-purpose.ts: the transactional registry, a marked promotional block). No second spelling.
+// A helper, not inline, so dispatchEmail's head stays the forwarder + the action-ledger wrapper (action-ledger-guard and
+// notification-fanout-simulator read that head; inlining this block pushed the wrapper out of their window).
+function emailPrimaryPurposeOf(params: DispatchEmailParams, inferred: ChannelPurpose): EmailPrimaryPurpose {
+  return classifyEmailPrimaryPurpose({
+    channelPurpose: params.channelPurpose, inferred, campaignPurpose: params.campaignPurpose,
+    systemSource: params.systemSource, html: params.html, promotionalContent: params.promotionalContent,
+  })
+}
+
+/**
+ * WAVE 159 (lane 159E2 resume — owner ruling OC-21): THE PUBLISHER'S DOOR. A send whose systemSource is the platform's own
+ * (campaign-purpose.ts PLATFORM_EMAIL_SOURCES) is VIPAgents.ai's email, whichever brokerage carries it as a delivery key. Refused,
+ * failing closed:
+ *   · a platform email to a recipient named as a brokerage's CONTACT or LEAD — the platform mails prospective subscribers, never a
+ *     tenant's people;
+ *   · a platform email from an actor who is not platform staff (users.platform_role, the one roster) — a tenant cannot publish as
+ *     the platform; an unreadable role is a refusal;
+ *   · a platform MARKETING email to an address that unsubscribed from the platform's email (platform_prospects.details.email_opt_out,
+ *     the platform's own opt-out — lib/platform/prospect-capture.ts); an unreadable record is a refusal.
+ * And the converse bypass: platform STAFF sending a marketing email to a bare address under a tenant label is held to the same
+ * platform opt-out — changing the publisher label does not side-step it. A tenant's OWN mail is not bound by the platform's opt-out
+ * (a different sender — the two systems never read each other's people); its own opt-outs bind whoever sends (checkSuppression).
+ */
+async function emailPublisherRefusal(params: DispatchEmailParams, purpose: EmailPrimaryPurpose, publisher: EmailPublisher): Promise<DispatchResult | null> {
+  const refuse = (error: string, providerKey = "platform_publisher_gate"): DispatchResult => ({ success: false, providerKey, error })
+  if (publisher === "platform" && (params.contactId || params.leadId)) return refuse("Not sent: the platform's own email goes to a prospective subscriber, never to a brokerage's contact or lead.")
+  if (publisher === "tenant" && (!purpose.commercial || params.contactId || params.leadId)) return null
+  const svc = createServiceClient()
+  const actorIsStaff = async (): Promise<boolean | null> => {
+    if (!params.userId) return false
+    const { data, error } = await svc.from("users").select("platform_role").eq("id", params.userId).maybeSingle()
+    if (error) { console.error(`[Dispatch] platform role read refused for ${params.userId}: ${error.message}`); return null }
+    const { isPlatformStaffRole } = await import("@/lib/platform/platform-staff-roster")
+    return isPlatformStaffRole((data as { platform_role?: string | null } | null)?.platform_role ?? null)
+  }
+  if (publisher === "platform") {
+    const staff = await actorIsStaff()
+    if (staff === null) return refuse("Not sent: we could not confirm the sender is on the platform's staff. Try again in a moment.")
+    if (!staff) return refuse("Not sent: only the platform's own staff can send the platform's email.")
+    if (!purpose.commercial) return null
+  }
+  const { readProspectEmailOptOut } = await import("@/lib/platform/suppression-list")
+  const optedOut = await readProspectEmailOptOut(svc, params.to)
+  if (optedOut === false) return null
+  if (publisher === "tenant") {
+    const staff = await actorIsStaff()
+    if (staff === false) return null
+    if (staff === null) return refuse("Not sent: we could not confirm who is sending this marketing email. Try again in a moment.")
+  }
+  return optedOut === null
+    ? refuse("Not sent: we could not read whether this person unsubscribed from the platform's email. Try again in a moment.")
+    : refuse("Outbound blocked: this person unsubscribed from the platform's marketing email.", "compliance_gate")
 }
 
 export async function dispatchEmail(params: DispatchEmailParams): Promise<DispatchResult> {
   // 155R8: a stated origin passes the sink rule first; the dispatcher then re-enters with the SAME params (a forwarder — the WHY is the caller's).
   if (params.origin) { const forwarded: DispatchEmailParams = { ...params, origin: null }; return originAtSink(params, "email", () => dispatchEmail(forwarded)) }
-  // The body below runs inside the action ledger (claim → gates + send → settle). Not re-indented on purpose.
-  return withActionLedger(ledgerContextFor("comms.email.send", "email", params, params.to, emailIntent(params)), async () => {
+  const purpose = emailPrimaryPurposeOf(params, channelPurposeFor(params))
+  return withActionLedger(ledgerContextFor("comms.email.send", "email", params, params.to, emailIntent(params, purpose)), async () => {
+  // The body runs inside the action ledger (claim → gates + send → settle). Not re-indented on purpose.
   // ── AUTONOMY GATE: hold an autonomous send from a manager outside its trust boundary ──
   const autonomyHeld = await autonomyGate(params)
   if (autonomyHeld) return autonomyHeld
   // ── COMPLIANCE GATE: Check if contact is eligible for outbound ───────────────
   if (params.contactId || params.leadId) {
-    const supabase = await createServiceClient()
     const recipientId = params.contactId || params.leadId
-    const table = params.contactId ? "contacts" : "leads"
 
     // Final straggler gate (1/2): comprehensive suppression check — contact flags
     // (email_unsubscribed + legacy email_opt_out) AND contact_suppression_list,
@@ -745,9 +868,13 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
     const suppression = await checkSuppression({
       brokerageId: params.brokerageId,
       contactId: params.contactId ?? null,
+      // 159G: a lead-keyed e-mail is judged on the lead's own provenance by the inferred-identity outreach policy.
+      leadId: params.contactId ? null : (params.leadId ?? null),
       email: params.to ?? null,
       phone: null,
       channel: "email",
+      // 159E2: a VERIFIED transactional email is not bound by a MARKETING unsubscribe (CAN-SPAM); every other row still binds.
+      transactionalBasis: purpose.transactionalBasis,
     })
     if (suppression.suppressed) {
       console.warn(`[Dispatch] Email blocked for ${recipientId}: ${suppression.reason}`)
@@ -758,6 +885,9 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
       }
     }
 
+    // Declared at their first use (159E2): the recipient read below is the first thing that needs the client or the table.
+    const supabase = await createServiceClient()
+    const table = params.contactId ? "contacts" : "leads"
     const { data: recipient, error: recipientError } = await supabase
       .from(table)
       .select("*")
@@ -776,6 +906,7 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
           actorType: isAiIsaSystemSource(params.systemSource) && params.humanApproved !== true ? "ai_isa" : "system",
           userId: params.userId,
         },
+        transactionalEmailBasis: purpose.transactionalBasis,
       })
 
       if (!complianceResult.allowed) {
@@ -787,6 +918,19 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
           providerKey: "compliance_gate",
           error: `Outbound blocked: ${complianceResult.primaryReason}`,
         }
+      }
+    }
+
+    // ── WAVE 158 (158J) — A CAMPAIGN EMAIL READS THE RECORD'S WITHDRAWALS ───────────────────────────────────────────────
+    // The ONE promotional-contact decision (require-contact-consent.ts decidePromotionalContact), revocation half: a global
+    // opt-out (`opt_out_channels` 'all'), a withdrawn email consent, or an unreadable record stops a campaign email. Whether an
+    // email campaign also needs an affirmative opt-in is the owner's question (CAN-SPAM is an opt-out regime) — not decided here.
+    if (params.contactId && purpose.channelPurpose === "campaign") {
+      const { readPromotionalContactDecision } = await import("@/lib/kernel/compliance/require-contact-consent")
+      const emailDecision = await readPromotionalContactDecision(supabase, { brokerageId: params.brokerageId, contactId: params.contactId, channel: "email", promotional: false })
+      if (!emailDecision.allowed) {
+        console.warn(`[Dispatch] campaign email blocked for ${recipientId}: ${emailDecision.basis}`)
+        return { success: false, providerKey: "consent_purpose_gate", error: `Outbound blocked: ${emailDecision.reason}` }
       }
     }
 
@@ -804,12 +948,18 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
     // C16 (wave 148, lane 148B): A SEND KEYED ONLY BY THE ADDRESS still reads the ONE suppression list. This gate used to run
     // only when the caller named a contact or a lead, so an email to an address someone had unsubscribed (a list row keyed by
     // email — the STOP / unsubscribe writers key rows by the address too) went out whenever the caller omitted the id.
-    const byAddress = await checkSuppression({ brokerageId: params.brokerageId, contactId: null, email: params.to, phone: null, channel: "email" })
+    const byAddress = await checkSuppression({ brokerageId: params.brokerageId, contactId: null, email: params.to, phone: null, channel: "email", transactionalBasis: purpose.transactionalBasis })
     if (byAddress.suppressed) {
       console.warn(`[Dispatch] Email blocked for ${params.to}: ${byAddress.reason}`)
       return { success: false, providerKey: "compliance_gate", error: `Outbound blocked: ${byAddress.reason}` }
     }
   }
+
+  // ── 159E2 (resume — OC-21): WHOSE email this is, and the platform publisher's door (emailPublisherRefusal) — after every
+  // recipient opt-out above (which binds whoever publishes), before the provider is chosen or the body assembled ──────────────
+  const publisher = emailPublisherFor(params)
+  const publisherRefused = await emailPublisherRefusal(params, purpose, publisher)
+  if (publisherRefused) return publisherRefused
 
   const { providerKey } = await resolveProvider({
     providerType: "email",
@@ -823,11 +973,9 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
   // ── Kernel OS: assemble body → signature → unsubscribe → legal ─────────────
   // Prefer an explicit channelPurpose from the caller; fall back to systemSource inference — ONE inference for every
   // channel (channelPurposeFor, below; wave 148Z moved it out of this body so SMS reads the same vocabulary, §6).
-  const channelPurpose: ChannelPurpose = channelPurposeFor(params)
-
-  // contactId takes precedence over leadId — contacts are promoted leads and
-  // the signature/unsubscribe lookup keys off the contacts table.
-  const recipientId = params.contactId ?? params.leadId ?? null
+  // 159E2: the PRIMARY-purpose verdict (classifyEmailPrimaryPurpose) — the stated purpose unless the content or the kind of send
+  // says it is marketing (a newsletter, a drip, a promo block inside a transaction notice).
+  const channelPurpose: ChannelPurpose = purpose.channelPurpose
 
   // IDENTITY CLASS. assembleEmail looks up `users` by this id to run the
   // signature waterfall (user → team → brokerage). params.agentId is an
@@ -843,21 +991,43 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
       ? await resolveUserIdForAgentRecord(createServiceClient(), params.agentId)
       : null)
 
-  const assembled = await assembleEmail({
+  const built = await assembleEmail({
     bodyHtml:       params.html ?? "",
     bodyText:       params.text,
     userId:         signatureUserId ?? "",
     brokerageId:    params.brokerageId,
-    contactId:      recipientId,
+    // 159E2: the contact and the lead travel separately — a lead's footer carries a signed credential, not its id in a
+    // contacts-shaped slot — and the address is the credential of last resort for an address-only marketing send.
+    contactId:      params.contactId ?? null,
+    leadId:         params.contactId ? null : (params.leadId ?? null),
+    recipientEmail: params.to ?? null,
+    commercial:     purpose.commercial,
+    // 159E2 (follow-up): what a recorded consent must cover to excuse the "Advertisement" label — the campaign purpose's own
+    // consent purpose (CAMPAIGN_PURPOSE_RULES), else the broad real-estate grant.
+    consentPurpose: (() => { const typed = campaignPurposeFor(params); return typed ? CAMPAIGN_PURPOSE_RULES[typed].consentPurpose : "real_estate_services" })(),
     channelPurpose,
-  }).catch(() => ({
+    // 159E2 (resume — OC-21): the platform's own email carries the platform's identity, never the delivery brokerage's.
+    publisher,
+  }).catch((e: unknown) => {
+    console.error(`[Dispatch] email assembly failed (${purpose.commercial ? "marketing send refused" : "raw body sent"}): ${e instanceof Error ? e.message : String(e)}`)
+    return null
+  })
+
+  // ── 159E2 — THE MARKETING FOOTER GATE: a commercial email without a complete, working footer does not go ─────────────────
+  // CAN-SPAM: a working opt-out, the sender's identity, a valid physical postal address, and identification as an advertisement
+  // unless a recorded consent excuses it; the brokerage of record's License # (follow-up); RFC 8058 + the Gmail / Yahoo bulk-
+  // sender rule: a one-click List-Unsubscribe. Enforced HERE, once, for every template — not trusted to each sender. Fails
+  // closed: an assembly that threw, or a footer missing any part, is a refusal that names what is missing in plain English.
+  if (purpose.commercial && (!built || built.footer.missing.length > 0)) {
+    const lacking = built ? built.footer.missing.join("; ") : "the email footer could not be built"
+    console.warn(`[Dispatch] marketing email refused for ${params.to}: ${lacking}`)
+    return { success: false, providerKey: "marketing_footer_gate", error: `Not sent: a marketing email must carry a working unsubscribe link, the sender's name and postal address${publisher === "platform" ? "" : ", and the brokerage's License #"} — missing ${lacking}.` }
+  }
+  const assembled = built ?? {
     html:                 params.html ?? "",
     text:                 params.text ?? "",
-    signatureIncluded:    false,
-    unsubscribeIncluded:  false,
-    disclosuresIncluded:  false,
     headers:              {} as Record<string, string>,
-  }))
+  }
 
   // ── FAIR-HOUSING CONTENT BACKSTOP — re-scan the FINAL assembled content at the chokepoint.
   const fhEmail = await contentSafetyBackstop({
@@ -926,12 +1096,15 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
     const providerRef = result.messageId
     void (async () => {
       const { recordOutcomeClaim } = await import("@/lib/outcomes/reconciliation-ledger")
+      // WAVE 159 (159K2 follow-up 2): a campaign message's claim names its campaign, so the campaign's delivered number is
+      // COUNTED from the provider's confirmations (lib/outcomes/reconciliation.ts emailClaimEntity) — the sender no longer writes it.
+      const { emailClaimEntity } = await import("@/lib/outcomes/reconciliation")
       await recordOutcomeClaim({
         brokerageId: params.brokerageId,
         channel: "email",
         providerRef,
         claimedStatus: "processed",
-        entityType: "email",
+        ...emailClaimEntity(params),
         contactId: params.contactId ?? null,
         leadId: params.leadId ?? null,
         claimedByManager: "campaign_orchestrator",
@@ -976,6 +1149,210 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
   }, dispatchLedgerHooks(EMAIL_SEND_COST_USD, params))
 }
 
+// ─── PLATFORM SCOPE — the platform's OWN B2B email, through this one gate (WAVE 159, lane 159I) ─────────────────────────────
+// 159E2 cross-lane: lib/platform/prospect-followup.ts sent the platform's marketing mail through the RAW sender, outside the
+// footer / unsubscribe enforcement above. This is the platform scope of the same dispatcher — not a second one: it never takes a
+// tenant id (dispatchEmail's withActionLedger needs one, and a tenant is never invented to fit — LAW 5's platform door is
+// superadmin_audit_log), never reads a tenant table, and never uses a tenant credential or a tenant's vendor budget (platform billing
+// stays platform). Its gates, in order, each a refusal in plain English:
+//   0 WHO ASKED (159I, the OS-coverage P0 `provider_egress:dispatchPlatformEmail` — this lane added this function in e4a574871 and
+//     fixes it here, where it lives): a REQUIRED initiator, never inferred. Platform staff whose own users row resolves
+//     (platform-staff-roster.ts resolvePlatformRoleIdentity) to a role holding the 'marketing' capability (platformStaffCan), AND
+//     whose session gate (require-capability.ts requirePlatformCapability('marketing', { requireWrite: true }) — the override layer
+//     lives there) said so for that same user; or ONE of the platform's registered automations (platform-marketing-loop.ts
+//     PLATFORM_SEND_AUTOMATIONS), verified by the cron secret. A tenant seat, an anonymous caller and a model on its own match
+//     neither and are refused. Then the ACCOUNTABLE MANAGER must resolve from the registry (platformAccountableManager — never a
+//     literal written here).
+//   1 the send kind is registered (lib/platform/platform-marketing-loop.ts PLATFORM_SEND_KIND_RULES)
+//   2-4 THE ONE SUPPRESSION GATE, platform scope (check-suppression.ts checkSuppression({ scope: 'platform' }) — the gate every
+//     tenant send asks): the platform list (the same arm as a tenant send's step 2b), the recipient is the platform prospect named
+//     by its own row, and the platform's own unsubscribe (details.email_opt_out, written only by prospect-capture.ts
+//     markProspectEmailOptOut) or do-not-contact. Fails closed. Never a tenant table — the audiences never mix.
+//   5 a recorded opt-in on APPROVED wording, where the kind needs one — or where the person did not ask themselves (found / referred);
+//     asked of the ONE channel rule (platform-marketing-loop.ts platformOutreachChannel, owner OC-21), never re-spelled here
+//   6 READINESS — opt-in wording, privacy notice, postal address, sender, deployment, signing key: a real send is HELD until all hold
+//   7 the platform's footer, by the ONE assembler (assemble-email.ts assembleEmail, publisher 'platform' — 159E2: the company's
+//     legal name and postal address, the Advertisement label, a signed one-click opt-out of kind 'p'), on the purpose the ONE
+//     classifier gives the kind's source (campaign-purpose.ts classifyEmailPrimaryPurpose) — a footer missing a part refuses
+//   8 the content backstop (fair housing, guarantees) on the final text
+//   9 THE DECISION, recorded BEFORE the provider is called (platform_marketing.send_decided): the accountable manager, who asked,
+//     the policy that permitted it, the audience and the cost. A refused record refuses the send — no decision, no send.
+//  10 the send, through the platform's env sender (no brokerage id → never a tenant's credential), then the receipt as evidence.
+// LAW 5's withActionLedger cannot carry this act: agent_action_ledger.brokerage_id is NOT NULL (read live 2026-12-07) and a tenant is
+// never invented to fit. Both rows go to the platform's evidence door (platform-evidence.ts recordPlatformEvidence, superadmin_audit_log).
+
+export interface DispatchPlatformEmailParams {
+  to: string
+  subject: string
+  /** Plain text. The gate escapes it into the html — a composed or model-written body never reaches html raw. */
+  text: string
+  kind: PlatformSendKind
+  /** platform_prospects.id — the platform's own prospect, never a tenant record. */
+  prospectId: string
+  systemSource: string
+  metadata?: Record<string, unknown>
+  /**
+   * The email the caller already assembled through the ONE assembler as the PLATFORM's (assembleEmail, publisher 'platform' — the
+   * follow-up ladder does, to count a refused footer before it dispatches). Re-checked here, never trusted: not the platform's, or a
+   * footer missing anything, is a refusal. Absent → assembled here.
+   */
+  assembled?: { html: string; text: string; headers: Record<string, string>; footer: { publisher: string; missing: string[] } }
+  /** WHO ASKED — required (gate 0). There is no default: a call without one is refused. */
+  initiator: PlatformSendInitiator
+}
+
+/**
+ * Who may cause a platform marketing send (159I). Closed: anything else — a tenant seat, an anonymous caller, a model on its own —
+ * is refused. `platform_staff` carries the session gate's own verdict for that user (requirePlatformCapability('marketing',
+ * { requireWrite: true })), and the dispatcher re-reads the user's row besides; `platform_automation` names a registered automation
+ * whose route verified the cron secret.
+ */
+export type PlatformSendInitiator =
+  | { kind: "platform_staff"; userId: string; capabilityGate: { ok: boolean; userId: string | null; role: string | null; access?: "read" | "write" } }
+  | { kind: "platform_automation"; key: string; verifiedBy: "cron_secret" }
+
+type PlatformSendAuthority =
+  | { ok: true; actorUserId: string | null; actorEmail: string | null; record: Record<string, unknown> }
+  | { ok: false; error: string }
+
+/** Gate 0 — who asked. Fails closed: an unreadable row, an unknown kind or a missing initiator is a refusal. */
+async function platformSendAuthority(initiator: PlatformSendInitiator | undefined, svc: { from: (table: string) => any }, systemSource: string, PLATFORM_SEND_AUTOMATIONS: ReadonlySet<string>): Promise<PlatformSendAuthority> {
+  const who = initiator as { kind?: unknown } | undefined
+  if (!who || typeof who !== "object") return { ok: false, error: "Not sent: nobody with the authority to send the platform's marketing email asked for it." }
+  if (who.kind === "platform_automation") {
+    const a = initiator as Extract<PlatformSendInitiator, { kind: "platform_automation" }>
+    if (a.verifiedBy !== "cron_secret" || !PLATFORM_SEND_AUTOMATIONS.has(a.key)) return { ok: false, error: "Not sent: this automation is not one the platform has registered to send its marketing email." }
+    return { ok: true, actorUserId: null, actorEmail: `system:${systemSource}`, record: { kind: "platform_automation", automation: a.key, verified_by: "cron_secret" } }
+  }
+  if (who.kind === "platform_staff") {
+    const s = initiator as Extract<PlatformSendInitiator, { kind: "platform_staff" }>
+    const userId = String(s.userId ?? "").trim()
+    if (!userId) return { ok: false, error: "Not sent: nobody with the authority to send the platform's marketing email asked for it." }
+    const { data, error } = await svc.from("users").select("id, user_type, platform_role").eq("id", userId).maybeSingle()
+    if (error) return { ok: false, error: "Not sent: the sender's platform permissions could not be read." }
+    const row = data as { user_type?: string | null; platform_role?: string | null } | null
+    const role = row ? resolvePlatformRoleIdentity(row.user_type, row.platform_role) : null
+    if (!role) return { ok: false, error: "Not sent: only platform staff may send the platform's marketing email, and this account is not platform staff." }
+    if (!platformStaffCan(role, "marketing")) return { ok: false, error: "Not sent: this staff role does not hold the platform's marketing permission." }
+    const g = s.capabilityGate
+    if (!g || g.ok !== true || g.userId !== userId || g.role !== role || g.access !== "write") return { ok: false, error: "Not sent: the marketing permission was not confirmed for this person's session." }
+    return { ok: true, actorUserId: userId, actorEmail: null, record: { kind: "platform_staff", user_id: userId, role, capability: "marketing", access: "write" } }
+  }
+  return { ok: false, error: "Not sent: nobody with the authority to send the platform's marketing email asked for it." }
+}
+
+export interface PlatformDispatchDeps {
+  client?: { from: (table: string) => any }
+  /** The provider seam (default: the messaging sender this gate already owns). */
+  send?: typeof messagingSendEmail
+  /** A readiness verdict the caller already resolved this run (the sweep resolves it once). */
+  readiness?: PlatformSendReadiness
+  /**
+   * THE PLATFORM SEND PORT — lib/platform/platform-marketing-loop.ts PLATFORM_SEND_PORT (the platform's send rules, readiness,
+   * accountable manager and its evidence door), handed in by the platform-side caller. Optional in the type, required in effect:
+   * without it dispatchPlatformEmail REFUSES before anything is read (no evidence door → no decision on file → no send).
+   */
+  platform?: PlatformSendPort
+}
+
+export async function dispatchPlatformEmail(params: DispatchPlatformEmailParams, deps: PlatformDispatchDeps = {}): Promise<DispatchResult & { held?: boolean }> {
+  const svc = deps.client ?? createServiceClient()
+  const refuse = (providerKey: string, error: string): DispatchResult => {
+    console.warn(`[Dispatch] platform email refused (${providerKey}) for prospect ${params.prospectId}: ${error}`)
+    return { success: false, providerKey, error }
+  }
+  // The platform's rules and its evidence door come from the caller (PlatformDispatchDeps.platform). None → refused before
+  // anything is read. The local names are the platform module's own, so every gate below reads as it is documented above.
+  const port = deps.platform
+  if (!port || typeof port.recordEvidence !== "function") return refuse("platform_send_port", "Not sent: the platform's send rules and evidence door were not provided, so this send could not be judged or recorded.")
+  const {
+    recordEvidence: recordPlatformEvidence, sendKindRules: PLATFORM_SEND_KIND_RULES, isSendKind: isPlatformSendKind, optInRecorded: platformOptInRecorded,
+    outreachChannel: platformOutreachChannel, bodyHtml: platformBodyHtml, resolveReadiness: resolvePlatformSendReadiness, accountableManager: platformAccountableManager,
+  } = port
+  // 0 — who asked, then who answers for it (both before the audience is read).
+  const authority = await platformSendAuthority(params.initiator, svc, params.systemSource, port.automations)
+  if (!authority.ok) return refuse("platform_send_authority", authority.error)
+  const accountable = platformAccountableManager()
+  if (!accountable) return refuse("platform_send_authority", "Not sent: no manager is accountable for the platform's marketing email.")
+
+  if (!isPlatformSendKind(params.kind)) return refuse("platform_send_kind", "Not sent: this is not a kind of email the platform sends.")
+  const rule = PLATFORM_SEND_KIND_RULES[params.kind]
+  const to = String(params.to ?? "").trim().toLowerCase()
+  if (!to.includes("@")) return refuse("platform_recipient", "Not sent: there is no email address.")
+
+  // 2-4 — THE ONE SUPPRESSION GATE, platform scope: the platform list, the named prospect's own row, its unsubscribe / do-not-contact.
+  const suppression = await checkSuppression({ scope: "platform", platformProspectId: params.prospectId, email: to, channel: "email" }, { client: svc as never })
+  if (suppression.suppressed) {
+    if (suppression.platformArm === "platform_list") return refuse("platform_suppression_gate", "Not sent: this address is on the platform's do-not-contact list.")
+    if (suppression.platformArm === "platform_list_unreadable") return refuse("platform_suppression_gate", "Not sent: the platform's do-not-contact list could not be read, so nothing is sent.")
+    if (suppression.platformArm === "platform_opt_out") return refuse("platform_marketing_opt_out", "Not sent: this person unsubscribed from the platform's marketing email.")
+    if (suppression.platformArm === "platform_do_not_contact") return refuse("platform_marketing_opt_out", "Not sent: this person asked not to be contacted.")
+    if (suppression.platformArm === "platform_unreadable") return refuse("platform_recipient", "Not sent: the prospect's unsubscribe could not be read, so nothing is sent.")
+    return refuse("platform_recipient", "Not sent: the address is not this prospect's.")
+  }
+
+  const { data: row, error: rowErr } = await svc.from("platform_prospects").select("id, email, source, details").eq("id", params.prospectId).maybeSingle()
+  if (rowErr) return refuse("platform_recipient", `Not sent: the prospect could not be read (${rowErr.message}).`)
+  const prospect = row as { id: string; email: string | null; source: string | null; details: Record<string, unknown> | null } | null
+  if (!prospect || String(prospect.email ?? "").trim().toLowerCase() !== to) return refuse("platform_recipient", "Not sent: the address is not this prospect's.")
+  const optIn = platformOptInRecorded(prospect.details)
+  // OC-21: is EMAIL permitted? The one channel rule answers (the suppression gate cleared the list and the opt-out just above).
+  const channel = platformOutreachChannel({ kind: params.kind, details: prospect.details, source: prospect.source, hasEmail: true, suppressed: false, brand: {} })
+  if (channel.channel !== "email") {
+    if (rule.needsRecordedOptIn) return refuse("platform_opt_in_gate", `Not sent: a ${rule.label.toLowerCase()} needs ${rule.basis}, and none is on file.`)
+    return refuse("platform_opt_in_gate", "Not sent: this person did not ask about the platform themselves (they were found or referred), so an automated email needs a recorded opt-in. Platform staff reach them in person.")
+  }
+
+  const readiness = deps.readiness ?? await resolvePlatformSendReadiness(svc)
+  if (!readiness.ready) {
+    return { success: false, held: true, providerKey: "platform_send_held", error: `Held, not sent: ${readiness.summary}` }
+  }
+
+  // 159I merge: the purpose is campaign-purpose.ts's verdict on the kind's source, and the footer is assemble-email.ts's — one each.
+  const purpose = classifyEmailPrimaryPurpose({ systemSource: rule.source })
+  const built = params.assembled ?? await assembleEmail({
+    bodyHtml: platformBodyHtml(params.text), bodyText: params.text, userId: "", brokerageId: "", recipientEmail: to,
+    commercial: purpose.commercial, channelPurpose: purpose.channelPurpose, publisher: "platform",
+  }).catch((e: unknown) => { console.error(`[Dispatch] platform email assembly failed: ${e instanceof Error ? e.message : String(e)}`); return null })
+  if (!built || built.footer.publisher !== "platform") return refuse("marketing_footer_gate", "Not sent: the email could not be assembled as the platform's own.")
+  const lacking = purpose.commercial ? built.footer.missing : []
+  if (lacking.length > 0) return refuse("marketing_footer_gate", `Not sent: a marketing email must carry a working unsubscribe link, the company's name and its postal address — missing ${lacking.join("; ")}.`)
+
+  const flagged = evaluateContentSafety(`${params.subject}\n${params.text}`).filter((v) => v.severity === "high")
+  if (flagged.length > 0) {
+    await recordPlatformEvidence({ actorUserId: authority.actorUserId, actorEmail: authority.actorEmail, action: "platform_marketing.content_blocked", targetType: "platform_prospect", targetId: params.prospectId, details: { kind: params.kind, flags: flagged.map((v) => ({ category: v.category, phrase: v.phrase })) } }, { client: svc })
+    return refuse("content_safety_gate", `Not sent: the wording needs a person's review (${flagged.map((v) => v.category.replace(/_/g, " ")).join(", ")}).`)
+  }
+
+  // 9 — THE DECISION, recorded before the provider is called: who answers for it, who asked, the policy that permitted it, the
+  // audience and the cost. A refused record refuses the send (no decision on file → no send).
+  const decided = await recordPlatformEvidence({
+    actorUserId: authority.actorUserId, actorEmail: authority.actorEmail, action: "platform_marketing.send_decided", targetType: "platform_prospect", targetId: params.prospectId,
+    details: {
+      decision: "allow",
+      accountable_manager: { key: accountable.key, label: accountable.label },
+      initiator: authority.record,
+      policy: {
+        rule: "platform_send_kind_rules", kind: params.kind, kind_label: rule.label, basis: channel.reason, needs_recorded_opt_in: rule.needsRecordedOptIn,
+        opt_in_recorded: optIn, suppression: "clear (checkSuppression, platform scope)", readiness: "ready",
+        purpose: { commercial: purpose.commercial, channel_purpose: purpose.channelPurpose }, footer: "complete", content_safety: "clear",
+      },
+      audience: { scope: "platform", type: "platform_prospect", id: params.prospectId },
+      cost: { estimated_usd: EMAIL_SEND_COST_USD, billed_to: "platform" },
+    },
+  }, { client: svc })
+  if (!decided.ok) return refuse("platform_decision_gate", "Not sent: the decision to send could not be recorded, so nothing was sent.")
+
+  const raw = await (deps.send ?? messagingSendEmail)({ to, subject: params.subject, html: built.html, text: built.text, headers: built.headers })
+  const result: DispatchResult = { success: raw.success, providerKey: raw.provider ?? "sendgrid", messageId: raw.providerMessageId ?? undefined, error: raw.error }
+  if (raw.success) {
+    // THE RECEIPT, on the platform's own evidence door — the provider's message id, the kind, and the platform's cost estimate
+    // (platform billing; nothing is booked to a tenant's vendor ledger or budget).
+    await recordPlatformEvidence({ actorUserId: authority.actorUserId, actorEmail: authority.actorEmail, action: "platform_marketing.email_sent", targetType: "platform_prospect", targetId: params.prospectId, details: { kind: params.kind, subject: params.subject, provider: result.providerKey, provider_message_id: result.messageId ?? null, estimated_cost_usd: EMAIL_SEND_COST_USD, opt_in_recorded: optIn, initiator: authority.record, accountable_manager: accountable.key, ...(params.metadata ?? {}) } }, { client: svc })
+  }
+  return result
+}
+
 // ─── SMS ──────────────────────────────────────────────────────────────────────
 
 export interface DispatchSmsParams extends DispatchActorContext {
@@ -1007,7 +1384,9 @@ export interface DispatchSmsParams extends DispatchActorContext {
  * answerConsentQuestion). purpose_not_covered is the defect this closes (a marketing text to a service-only consent);
  * withdrawn / channel_opt_out are belt-and-braces beside the suppression gate; unreadable fails CLOSED (§4). legacy_record /
  * no_record / channel_not_named DEFER to the TCPA gate above (express written consent on the contact) — a pre-m889 row
- * records no purpose to judge, and the record says nothing it did not record.
+ * records no purpose to judge, and the record says nothing it did not record. Since wave 159 (159E1, R2D-01) the gate's ONE
+ * decision (decidePromotionalContact) refuses that deferral for a promotional send ('no_scope_recorded' — no scope recorded is
+ * no marketing permission) and never weighs a staff attestation as consent ('staff_attestation').
  */
 const CAMPAIGN_SMS_REFUSING_BASES: ReadonlySet<string> = new Set(["purpose_not_covered", "withdrawn", "channel_opt_out", "unreadable"])
 
@@ -1061,7 +1440,7 @@ export async function dispatchSms(params: DispatchSmsParams): Promise<DispatchRe
       const complianceResult = await evaluateOutboundCompliance({
         contact: recipient,
         channel: "sms",
-        content: params.message, channelPurpose: channelPurposeFor(params), // 156N via 156M: a campaign text never rides a representation as consent
+        content: params.message, channelPurpose: smsChannelPurpose(params), // 156N via 156M: a campaign text never rides a representation as consent; 157R.1: unstated → campaign
         actorContext: {
           brokerageId: params.brokerageId,
           // ONE ISA predicate (lib/kernel/action-ledger.ts isAiIsaSystemSource — ghost_recovery and
@@ -1094,10 +1473,12 @@ export async function dispatchSms(params: DispatchSmsParams): Promise<DispatchRe
     // service-delivery box included). A CAMPAIGN text asks more: does a recorded consent naming SMS cover a MARKETING
     // purpose? Answered by the ONE consent-scope reader (consentScopeFor → answerConsentQuestion, the reader the arbiter
     // already uses), never a sibling. A transactional send is outside this gate (recipient-initiated, its own contract).
-    if (params.contactId && params.transactional !== true && channelPurposeFor(params) === "campaign") {
+    if (params.contactId && params.transactional !== true && smsChannelPurpose(params) === "campaign") {
       const { consentScopeFor, answerConsentQuestion } = await import("@/lib/kernel/compliance/require-contact-consent")
       const scope = await consentScopeFor(supabase, { brokerageId: params.brokerageId, contactId: params.contactId })
-      const answer = answerConsentQuestion(scope, { channel: "sms", purpose: params.consentPurpose ?? "real_estate_services" })
+      // WAVE 158 (158I): a stated campaign purpose names the consent purpose it needs (a property alert asks listing_alerts).
+      const purposeRule = campaignPurposeFor(params)
+      const answer = answerConsentQuestion(scope, { channel: "sms", purpose: params.consentPurpose ?? (purposeRule ? CAMPAIGN_PURPOSE_RULES[purposeRule].consentPurpose : "real_estate_services") })
       if (CAMPAIGN_SMS_REFUSING_BASES.has(answer.basis)) {
         console.warn(`[Dispatch] campaign SMS blocked for ${recipientId}: ${answer.basis}`)
         return { success: false, providerKey: "consent_purpose_gate", error: `Outbound blocked: ${answer.reason}` }
@@ -1165,6 +1546,9 @@ export async function dispatchSms(params: DispatchSmsParams): Promise<DispatchRe
     // ISA IS A SYSTEM AI ISA (wave 101C): the TCPA log names the ISA for an unattended ISA SMS.
     systemSource: params.systemSource,
     humanApproved: params.humanApproved === true,
+    // Wave 159 (159E1, G159-14 follow-up): the ONE gate judges the same purpose this dispatcher stated — a campaign text needs a
+    // recorded marketing consent for this number (evidence), never the legacy flag.
+    channelPurpose: params.transactional === true ? null : smsChannelPurpose(params),
   })
 
   const result: DispatchResult = {
@@ -1390,6 +1774,8 @@ export async function dispatchDirectMail(
     const mailSuppression = await checkSuppression({
       brokerageId: params.brokerageId,
       contactId:   params.contactId ?? null,
+      // 159G: a lead-keyed piece is judged on the lead's own provenance by the inferred-identity outreach policy.
+      leadId:      params.contactId ? null : (params.leadId ?? null),
       email:       supEmail,
       phone:       supPhone,
       channel:     "mail",
@@ -1913,6 +2299,7 @@ async function dispatchVideoViaDID({
   // (lib/providers/elevenlabs/client.ts) — one TTS egress, same price.
   const ttsRes = await (await import("@/lib/voice/elevenlabs-tts")).synthesizeSpeech({ // wave 156 (156S): THE paid TTS door
     voiceId: didProfile.elevenlabs_voice_id,
+    voiceUse: "video_narration", // wave 158 (158G): the cloned-voice gate's use
     text: pacedScript,
     modelId: avatarTtsModel,
     voiceSettings: ELEVENLABS_REALISM_VOICE_SETTINGS,
@@ -2188,6 +2575,89 @@ async function threadHeadFact(svc: { from: (t: string) => any }, brokerageId: st
   return { type: "thread_head", id: contactId, version: top?.id ?? "empty" }
 }
 
+// ─── WAVE 159 (lane 159J, gate G159-20 — "ownership transfer / role revocation invalidates a stale action") ───────────────────
+// A PERSISTED send (a held send an approver releases later, or a crash-mid-send intent the recovery net re-dispatches) carries the
+// sender it was written for. Before this, both replay doors re-dispatched that envelope as it was: an agent who LEFT (agents.is_active
+// false — lib/agents/agent-deactivation.ts) or whose Contact was TRANSFERRED to another agent (contacts.agent_id moved) still had the
+// message go out from their own mailbox, days later, to a person who now belongs to someone else (owner ruling OC-6: an agent acts on
+// THEIR Contacts, never another agent's). Every other gate ran again on the replay; this one fact was never re-read.
+// Now both replay doors ask replaySenderStanding first: the sender's seat and the Contact's current owner, read FRESH and
+// tenant-pinned. A stale envelope is never sent — the release closes the hold (superseded) and the recovery net cancels the intent
+// (recovery_cancelled, said in words). An unreadable fact refuses (fail closed). A fresh send is unchanged: its caller resolved the
+// sender from the record a moment ago.
+
+/** The facts a replayed sender is judged on (read by replaySenderStanding; PURE input). */
+export interface ReplaySenderFacts {
+  brokerageId: string
+  /** The agent mailbox the envelope speaks from (sendAsAgentUserId — STRICT: the seat must still stand). */
+  sendAsUserId: string | null
+  /** An SMS line's user (provider_scope.user_id — LENIENT: refused only when that user's agent seat exists and is inactive). */
+  lineUserId?: string | null
+  /** The sender's agents row in THIS tenant (null = no seat here). */
+  senderSeat: { id: string; isActive: boolean | null } | null
+  /** The line user's agents row in this tenant (lenient check). */
+  lineSeat?: { id: string; isActive: boolean | null } | null
+  /** The Contact the send is addressed to: undefined = not a contact send; null = the contact is gone from this tenant. */
+  contact?: { agentId: string | null } | null
+}
+
+/** PURE. Whether a persisted send may still speak for its sender. `stale` is a plain-English reason, or null when it stands.
+ *  Module-private: its one caller is replaySenderStanding below, which scripts/wave159-j-guard.ts drives case by case. */
+function replaySenderVerdict(f: ReplaySenderFacts): { stale: string | null } {
+  if (f.sendAsUserId) {
+    if (!f.senderSeat) return { stale: "the agent it was written to come from no longer has a seat in this brokerage" }
+    if (f.senderSeat.isActive === false) return { stale: "the agent it was written to come from was deactivated" }
+  }
+  if (f.lineUserId && f.lineSeat && f.lineSeat.isActive === false) return { stale: "the agent whose line it was written to go out on was deactivated" }
+  if (f.contact === null) return { stale: "the contact it was addressed to is no longer in this brokerage" }
+  if (f.sendAsUserId && f.senderSeat && f.contact && f.contact.agentId && f.contact.agentId !== f.senderSeat.id) {
+    return { stale: "the contact was transferred to another agent after it was written" }
+  }
+  return { stale: null }
+}
+
+/**
+ * The sender's standing for a REPLAYED send, read fresh and tenant-pinned (agents by user_id + brokerage; the contact by its primary
+ * key + brokerage — contacts.id, never contact_id). `unreadable` = a refused read (the caller fails closed). Never throws.
+ * @proofSeam driven by scripts/wave159-j-guard.ts through releaseApprovedSend and recoverOutcomeUnknownSends.
+ */
+export async function replaySenderStanding(
+  svc: { from: (t: string) => any },
+  a: { brokerageId: string; sendAsUserId: string | null; lineUserId?: string | null; subjectType: string | null; subjectId: string | null },
+): Promise<{ stale: string | null; unreadable: string | null }> {
+  try {
+    const seatOf = async (userId: string): Promise<{ seat: { id: string; isActive: boolean | null } | null; error: string | null }> => {
+      const { data, error } = await svc.from("agents").select("id, is_active").eq("user_id", userId).eq("brokerage_id", a.brokerageId).maybeSingle()
+      if (error) return { seat: null, error: `sender seat read refused: ${error.message}` }
+      const r = data as { id?: string; is_active?: boolean | null } | null
+      return { seat: r?.id ? { id: r.id, isActive: r.is_active ?? null } : null, error: null }
+    }
+    let senderSeat: ReplaySenderFacts["senderSeat"] = null
+    if (a.sendAsUserId) {
+      const s = await seatOf(a.sendAsUserId)
+      if (s.error) return { stale: null, unreadable: s.error }
+      senderSeat = s.seat
+    }
+    let lineSeat: ReplaySenderFacts["lineSeat"] = null
+    if (a.lineUserId && a.lineUserId !== a.sendAsUserId) {
+      const s = await seatOf(a.lineUserId)
+      if (s.error) return { stale: null, unreadable: s.error }
+      lineSeat = s.seat
+    } else if (a.lineUserId) lineSeat = senderSeat
+    let contact: ReplaySenderFacts["contact"] = undefined
+    if (a.subjectType === "contact" && a.subjectId) {
+      const { data, error } = await svc.from("contacts").select("id, agent_id").eq("id", a.subjectId).eq("brokerage_id", a.brokerageId).maybeSingle()
+      if (error) return { stale: null, unreadable: `contact owner read refused: ${error.message}` }
+      const c = data as { id?: string; agent_id?: string | null } | null
+      contact = c?.id ? { agentId: c.agent_id ?? null } : null
+    }
+    const v = replaySenderVerdict({ brokerageId: a.brokerageId, sendAsUserId: a.sendAsUserId, lineUserId: a.lineUserId ?? null, senderSeat, lineSeat, contact })
+    return { stale: v.stale, unreadable: null }
+  } catch (e) {
+    return { stale: null, unreadable: e instanceof Error ? e.message : String(e) }
+  }
+}
+
 /** The approval TTL: a person's approval of a held send is valid for this long, then a fresh decision is needed. */
 export const HELD_SEND_APPROVAL_TTL_MINUTES = 24 * 60
 
@@ -2209,6 +2679,13 @@ export async function approveHeldSend(
   const closed = await heldSendClosure(svc, a.brokerageId, h.id)
   if (closed) return { ok: false, error: `hold_closed: this held send was already ${closed} — it is not sent` }
   const now = a.now ?? new Date()
+  // WAVE 157 (157R.2, D08): a hold past the tenant's review window is never approved into a send — it EXPIRES (durably, here, on
+  // the approver's attempt) and the queue offers the repair path (repairExpiredHeldSend) against the conversation as it stands now.
+  const policy = await loadHeldSendExpiryPolicy(svc, a.brokerageId)
+  if (heldSendExpiryState(h.created_at ?? null, now, policy.days).expired) {
+    const ex = await expireHeldSend(svc, { brokerageId: a.brokerageId, holdId: h.id, now, policyDays: policy.days, trigger: "approval attempt", attemptedByUserId: a.approverUserId })
+    return { ok: false, error: ex.ok ? `hold_expired: this held send passed its ${policy.days}-day review window unreviewed — it was not sent; re-draft it against the current conversation` : `hold_expired: ${ex.error}` }
+  }
   const contactId = h.subject_type === "contact" ? h.subject_id : null
   const head = await threadHeadFact(svc, a.brokerageId, contactId, h.created_at ?? null)
   if (!head) return { ok: false, error: "thread_unreadable: the conversation could not be read — nothing approved (fail closed)" }
@@ -2250,6 +2727,19 @@ export async function releaseApprovedSend(svc: { from: (t: string) => any }, a: 
   const h = hold as { subject_type: string; subject_id: string | null; detail: Record<string, any> | null }
   const env = h.detail?.held_send as { kind: "email" | "sms"; params: Record<string, unknown> } | undefined
   if (!env?.params) return refuse("no_envelope: the hold kept no send to release")
+  // WAVE 159 (159J, G159-20): the envelope speaks for its sender only while that sender still stands — re-read fresh, before any send.
+  const standing = await replaySenderStanding(svc, {
+    brokerageId: a.brokerageId,
+    sendAsUserId: typeof env.params.sendAsAgentUserId === "string" ? env.params.sendAsAgentUserId : null,
+    lineUserId: env.kind === "sms" && typeof env.params.userId === "string" ? env.params.userId : null,
+    subjectType: h.subject_type, subjectId: h.subject_id,
+  })
+  if (standing.unreadable) return refuse(`thread_unreadable: ${standing.unreadable} — not released (fail closed)`)
+  if (standing.stale) {
+    const approverId = (row as { actor_user_id?: string | null }).actor_user_id ?? decision.decider
+    await declineHeldSend(svc, { brokerageId: a.brokerageId, holdId, deciderUserId: approverId, reason: "superseded" })
+    return { success: false, providerKey: "stale_sender_gate", error: `Not sent — ${standing.stale}. It is closed; ask for a new draft from the contact's current agent.` }
+  }
   const head = await threadHeadFact(svc, a.brokerageId, h.subject_type === "contact" ? h.subject_id : null)
   if (!head) return refuse("thread_unreadable: the conversation could not be read — not released (fail closed)")
   const approver = (row as { actor_user_id?: string | null }).actor_user_id ?? decision.decider
@@ -2305,4 +2795,172 @@ export async function declineHeldSend(
     }) },
   }, { client: svc })
   return r.recorded ? { ok: true, declined: reason } : { ok: false, error: `decline_not_recorded: ${r.error ?? "unknown"}` }
+}
+
+// ─── WAVE 157 (lane 157R.2, owner ruling D08 / W157-32) — A HELD SEND NEVER VANISHES AND NEVER AUTO-SENDS ─────────────────────
+// Before: the approval queue read only holds younger than 30 days (lib/kernel/command-center.ts loadHeldSendActions `since`), so an
+// unreviewed hold silently left the queue on day 30 and stayed open forever — never sent, never closed, never seen again.
+// Now:
+//   1. THE POLICY — `held_send_expiry` { days } in brokerage_settings.settings (a registered, versioned tenant policy key,
+//      lib/kernel/tenant-policy.ts). 30 days is the owner's initial default; a tenant value is clamped to [7, 90] (the restriction);
+//      an unreadable setting reads as the default and says so.
+//   2. EXPIRY IS DURABLE — at the policy age the hold is CLOSED by ONE terminal decision row on the SAME key a decline uses
+//      (`<tenant>:held_send_decline:<hold>`, decline_reason `expired_unreviewed`): who (the deterministic rule, actor system), when,
+//      why (policy days, the hold's age, what triggered the check). It is never sent: approveHeldSend refuses a hold past the policy
+//      age and records the expiry itself; the approval-push cron (app/api/cron/approval-push) records it for every tenant.
+//   3. EXPIRED STAYS VISIBLE AND REPAIRABLE — the approval queue lists an expired hold (status `expired`) until a person repairs it
+//      (repairExpiredHeldSend: a NEW hold carrying the envelope — optionally re-drafted — bound to the conversation as it stands
+//      NOW, which then goes through the normal approve → release path and every gate again) or dismisses it
+//      (dismissExpiredHeldSend). Nothing ages out of the approver's view without a recorded act.
+// The window itself (policy key, default, restriction, the pure expiry rule) is lib/kernel/held-send-expiry.ts.
+
+/**
+ * Record ONE hold's expiry — the terminal row on the decline key (so approve / decline / the queue all read it as closed), never a
+ * send. Refused when the hold is not this tenant's held send, is not yet past the policy age, or was already approved (it went out).
+ * Idempotent: a second expiry of the same hold is the 23505 replay and reports `already`.
+ */
+export async function expireHeldSend(
+  svc: { from: (t: string) => any },
+  a: { brokerageId: string; holdId: string; now: Date; policyDays: number; trigger: string; attemptedByUserId?: string | null },
+): Promise<{ ok: true; expired: true; already: boolean } | { ok: false; error: string }> {
+  const { data: hold, error } = await svc.from("agent_action_ledger").select("id, action, status, subject_type, subject_id, detail, created_at").eq("id", a.holdId).eq("brokerage_id", a.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: `hold_read_refused: ${error.message}` }
+  const h = hold as { id: string; action: string; status: string; subject_type: string; subject_id: string | null; detail: Record<string, any> | null; created_at?: string | null } | null
+  if (!h || h.action !== "comms.decision.wait" || !h.detail?.held_send) return { ok: false, error: "hold_not_found: no held send with that id in this tenant" }
+  const st = heldSendExpiryState(h.created_at ?? null, a.now, a.policyDays)
+  if (!st.expired) return { ok: false, error: "not_expired: this held send is still inside its review window" }
+  const closed = await heldSendClosure(svc, a.brokerageId, h.id)
+  if (closed) return closed === HELD_SEND_EXPIRED_UNREVIEWED ? { ok: true, expired: true, already: true } : { ok: false, error: `hold_closed: this held send was already ${closed}` }
+  // Round 2: an approval whose release never went out (a later gate refused, the provider failed) did NOT send — such a hold stays
+  // in the queue and must be able to expire too, or the sweep would count it as remaining forever. Only a RELEASED send is refused.
+  const cls = await classifyHeldSends(svc, a.brokerageId, [h.id])
+  if (!cls.ok) return { ok: false, error: `hold_state_unreadable: ${cls.error}` }
+  if (cls.states.get(h.id)?.released) return { ok: false, error: "already_released: this held send was approved and went out — it is not expired" }
+  const why = `held ${String(h.detail.proposed_action ?? "send")} expired unreviewed after ${a.policyDays} days (policy ${HELD_SEND_EXPIRY_POLICY_KEY}; held ${st.ageDays} days; checked by ${a.trigger}) — never sent`
+  const r = await recordNonAction({
+    brokerageId: a.brokerageId, domain: "comms", decision: "do_nothing", actor: { type: "system", userId: null }, subject: { type: h.subject_type, id: h.subject_id },
+    reasonCode: "NO_ACTION_NEEDED", reasonDetail: why, idempotencyKey: `${a.brokerageId}:held_send_decline:${h.id}`, policyKey: HELD_SEND_EXPIRY_POLICY_KEY,
+    detail: { declines: h.id, decline_reason: HELD_SEND_EXPIRED_UNREVIEWED, expiry: { policy_key: HELD_SEND_EXPIRY_POLICY_KEY, policy_days: a.policyDays, held_at: h.created_at ?? null, expired_at: st.expiresAt, recorded_at: a.now.toISOString(), age_days: st.ageDays, trigger: a.trigger, attempted_by: a.attemptedByUserId ?? null }, governance: governanceRecord({
+      plane: "approval", verdict: "expired", scope: { brokerageId: a.brokerageId }, actor: { type: "system", id: null },
+      entity: { type: h.subject_type, id: h.subject_id, version: null }, objective: String(h.detail.proposed_action ?? "comms.send"),
+      rationale: why, trustClass: "tenant_policy", approvalBasis: "policy_permitted", policyConstraints: [HELD_SEND_EXPIRY_POLICY_KEY],
+      verification: { kind: "deterministic", check: `held_send_expiry: age >= ${a.policyDays} days` },
+      nextTrigger: { kind: "human", detail: "repair (re-draft against the current conversation) or dismiss in the approval queue" },
+    }) },
+  }, { client: svc })
+  if (!r.recorded) return { ok: false, error: `expiry_not_recorded: ${r.error ?? "unknown"}` }
+  return { ok: true, expired: true, already: !r.id }
+}
+
+/**
+ * The sweep (approval-push cron). Round 2 (integrator item 1): walks EVERY held send of the tenant at least the window old (keyset
+ * pages, no time floor), classifies them by their own keys, and expires up to HELD_SEND_SWEEP_LIMIT open ones per run, oldest first.
+ * The rest are COUNTED and returned as `remaining` — the next run carries on; a run that hit its limit never reports done. Never sends.
+ */
+export async function expireAgedHeldSends(svc: { from: (t: string) => any }, a: { brokerageId: string; now: Date; trigger?: string; limit?: number }): Promise<{ expired: number; remaining: number; done: boolean; policyDays: number; scanned: number; errors: string[] }> {
+  const policy = await loadHeldSendExpiryPolicy(svc, a.brokerageId)
+  const cutoff = new Date(a.now.getTime() - policy.days * 86_400_000).toISOString()
+  const due: Array<{ id: string; created_at: string }> = []
+  const errors: string[] = []
+  const walked = await walkHeldSendHolds(svc, a.brokerageId, "id, detail, created_at", async (rows) => {
+    if (rows.length === 0) return
+    const cls = await classifyHeldSends(svc, a.brokerageId, rows.map((r) => r.id))
+    if (!cls.ok) { errors.push(`held-send sweep state read refused: ${cls.error}`); return }
+    for (const r of rows) { const st = cls.states.get(r.id); if (st && st.closure === null && !st.released) due.push({ id: r.id, created_at: String(r.created_at ?? "") }) }
+  }, { createdAtOrBefore: cutoff })
+  if (!walked.ok) errors.push(`held-send sweep read refused: ${walked.error}`)
+  due.sort((x, y) => x.created_at.localeCompare(y.created_at) || x.id.localeCompare(y.id))
+  const limit = Math.max(1, a.limit ?? HELD_SEND_SWEEP_LIMIT)
+  let expired = 0, failed = 0
+  for (const row of due.slice(0, limit)) {
+    const r = await expireHeldSend(svc, { brokerageId: a.brokerageId, holdId: row.id, now: a.now, policyDays: policy.days, trigger: a.trigger ?? "approval-push cron" })
+    if (r.ok) { if (!r.already) expired++ } else if (!/^(hold_closed|already_released)/.test(r.error)) { failed++; errors.push(`${row.id}: ${r.error}`) }
+  }
+  const remaining = Math.max(0, due.length - limit) + failed
+  return { expired, remaining, done: remaining === 0 && errors.length === 0, policyDays: policy.days, scanned: walked.scanned, errors }
+}
+
+/** Has this expired hold been resolved by a person (repaired into a new hold, or dismissed)? */
+async function heldSendResolution(svc: { from: (t: string) => any }, brokerageId: string, holdId: string): Promise<"repaired" | "dismissed" | null> {
+  const { data } = await svc.from("agent_action_ledger").select("idempotency_key").eq("brokerage_id", brokerageId).in("idempotency_key", [`${brokerageId}:held_send_repair:${holdId}`, `${brokerageId}:held_send_dismiss:${holdId}`])
+  const keys = ((data ?? []) as Array<{ idempotency_key?: string | null }>).map((r) => String(r.idempotency_key ?? ""))
+  return keys.some((k) => k.endsWith(`:held_send_repair:${holdId}`)) ? "repaired" : keys.some((k) => k.endsWith(`:held_send_dismiss:${holdId}`)) ? "dismissed" : null
+}
+
+/**
+ * Where ONE hold stands for the approval queue's two doors (approve / decline): its closure (null = open), whether a person already
+ * repaired or dismissed it, and whether it is past its window. Tenant-pinned; reads only.
+ */
+export async function heldSendQueueState(svc: { from: (t: string) => any }, a: { brokerageId: string; holdId: string; now: Date }): Promise<{ found: boolean; closure: string | null; resolution: "repaired" | "dismissed" | null; expiredByPolicy: boolean; policyDays: number }> {
+  const policy = await loadHeldSendExpiryPolicy(svc, a.brokerageId)
+  const { data: hold, error } = await svc.from("agent_action_ledger").select("id, action, detail, created_at").eq("id", a.holdId).eq("brokerage_id", a.brokerageId).maybeSingle()
+  const h = hold as { id: string; action: string; detail: Record<string, any> | null; created_at?: string | null } | null
+  if (error || !h || h.action !== "comms.decision.wait" || !h.detail?.held_send) return { found: false, closure: null, resolution: null, expiredByPolicy: false, policyDays: policy.days }
+  return {
+    found: true, closure: await heldSendClosure(svc, a.brokerageId, h.id), resolution: await heldSendResolution(svc, a.brokerageId, h.id),
+    expiredByPolicy: heldSendExpiryState(h.created_at ?? null, a.now, policy.days).expired, policyDays: policy.days,
+  }
+}
+
+/**
+ * REPAIR an expired hold: a person re-drafts (optionally edits the body) and re-queues it as a NEW hold, bound to the conversation
+ * as it stands NOW (the new hold's own time is the thread head an approval will bind to). It does NOT send: the new hold goes
+ * through approveHeldSend → releaseApprovedSend and every gate of the dispatcher again. Once per expired hold.
+ */
+export async function repairExpiredHeldSend(
+  svc: { from: (t: string) => any },
+  a: { brokerageId: string; holdId: string; userId: string; editedBody?: string | null },
+): Promise<{ ok: true; newHoldId: string } | { ok: false; error: string }> {
+  if (!a.brokerageId || !a.holdId || !a.userId) return { ok: false, error: "repair_incomplete: tenant, hold and person are required" }
+  const { data: hold, error } = await svc.from("agent_action_ledger").select("id, action, subject_type, subject_id, actor_manager_key, system_source, detail").eq("id", a.holdId).eq("brokerage_id", a.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: `hold_read_refused: ${error.message}` }
+  const h = hold as { id: string; action: string; subject_type: string; subject_id: string | null; actor_manager_key?: string | null; system_source?: string | null; detail: Record<string, any> | null } | null
+  if (!h || h.action !== "comms.decision.wait" || !h.detail?.held_send) return { ok: false, error: "hold_not_found: no held send with that id in this tenant" }
+  const closed = await heldSendClosure(svc, a.brokerageId, h.id)
+  if (!closed) return { ok: false, error: "hold_open: this held send has not expired — approve or decline it instead" }
+  if (!isRepairableHeldSendClosure(closed)) return { ok: false, error: `hold_closed: this held send was ${closed} by a person — draft a new message instead` }
+  if (await heldSendResolution(svc, a.brokerageId, h.id)) return { ok: false, error: "already_resolved: this expired message was already repaired or dismissed" }
+  const env = h.detail.held_send as { kind: "email" | "sms"; params: Record<string, unknown> }
+  const body = typeof a.editedBody === "string" && a.editedBody.trim() ? a.editedBody.trim() : null
+  const escaped = body ? body.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>") : ""
+  const params = { ...env.params, ...(body ? (env.kind === "sms" ? { message: body } : { text: body, html: escaped }) : {}) }
+  const r = await recordNonAction({
+    brokerageId: a.brokerageId, domain: "comms", decision: "wait", actor: { type: "user", userId: a.userId }, subject: { type: h.subject_type, id: h.subject_id },
+    reasonCode: "HUMAN_REQUESTED", reasonDetail: `re-drafted the expired held ${String(h.detail.proposed_action ?? "send")} (hold ${h.id}) against the current conversation — awaiting approval`,
+    idempotencyKey: `${a.brokerageId}:held_send_repair:${h.id}`,
+    detail: { ...h.detail, held_send: { kind: env.kind, params: JSON.parse(JSON.stringify(params)) }, repairs: h.id, edited_by_person: !!body, governance: governanceRecord({
+      plane: "approval", verdict: "pending", scope: { brokerageId: a.brokerageId, userId: a.userId }, actor: { type: "user", id: a.userId },
+      entity: { type: h.subject_type, id: h.subject_id, version: null }, objective: String(h.detail.proposed_action ?? "comms.send"),
+      rationale: `an authorized person re-queued an expired held send${body ? " with an edited body" : ""}; it is approved against the conversation as it stands now`,
+      trustClass: body ? "authorized_human" : (h.detail.governance?.trust_class as string | null) ?? null,
+      approver: { required: true }, nextTrigger: { kind: "human", detail: "approve or decline in the approval queue" },
+    }) },
+  }, { client: svc })
+  if (r.id) return { ok: true, newHoldId: r.id }
+  return { ok: false, error: r.recorded ? "already_resolved: this expired message was already repaired" : `repair_not_recorded: ${r.error ?? "unknown"}` }
+}
+
+/** DISMISS an expired hold: a person acknowledges it will not be sent. One terminal row; it leaves the queue with a record. */
+export async function dismissExpiredHeldSend(
+  svc: { from: (t: string) => any },
+  a: { brokerageId: string; holdId: string; userId: string },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { data: hold, error } = await svc.from("agent_action_ledger").select("id, action, subject_type, subject_id, detail").eq("id", a.holdId).eq("brokerage_id", a.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: `hold_read_refused: ${error.message}` }
+  const h = hold as { id: string; action: string; subject_type: string; subject_id: string | null; detail: Record<string, any> | null } | null
+  if (!h || h.action !== "comms.decision.wait" || !h.detail?.held_send) return { ok: false, error: "hold_not_found: no held send with that id in this tenant" }
+  const closed = await heldSendClosure(svc, a.brokerageId, h.id)
+  if (!closed || !isRepairableHeldSendClosure(closed)) return { ok: false, error: closed ? `hold_closed: this held send was already ${closed}` : "hold_open: this held send has not expired — decline it instead" }
+  if (await heldSendResolution(svc, a.brokerageId, h.id)) return { ok: false, error: "already_resolved: this expired message was already repaired or dismissed" }
+  const r = await recordNonAction({
+    brokerageId: a.brokerageId, domain: "comms", decision: "do_nothing", actor: { type: "user", userId: a.userId }, subject: { type: h.subject_type, id: h.subject_id },
+    reasonCode: "HUMAN_REQUESTED", reasonDetail: `dismissed the expired held ${String(h.detail.proposed_action ?? "send")} (hold ${h.id}) — not sent`,
+    idempotencyKey: `${a.brokerageId}:held_send_dismiss:${h.id}`,
+    detail: { resolves: h.id, resolution: "dismissed", governance: governanceRecord({
+      plane: "approval", verdict: "rejected", scope: { brokerageId: a.brokerageId, userId: a.userId }, actor: { type: "user", id: a.userId },
+      entity: { type: h.subject_type, id: h.subject_id, version: null }, objective: String(h.detail.proposed_action ?? "comms.send"),
+      rationale: "an authorized person dismissed the expired held send", trustClass: "authorized_human", approvalBasis: "human_approval", nextTrigger: { kind: "none" },
+    }) },
+  }, { client: svc })
+  return r.recorded ? { ok: true } : { ok: false, error: `dismiss_not_recorded: ${r.error ?? "unknown"}` }
 }

@@ -19,7 +19,7 @@
  */
 import { readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs"
 import { walkTs, rootRuntimeFiles } from "./runtime-roots"
-import { blankComments } from "./strip-comments"
+import { blankComments, blankStrings } from "./strip-comments"
 import { join } from "node:path"
 
 const BASELINE = join(process.cwd(), "scripts/writerless-read-baseline.json")
@@ -134,6 +134,35 @@ function triggerWriterProved(entry: string): boolean {
 /** The text right after a `.from("t")`: is the FIRST call on the chain a write? */
 function isWriteOnFrom(after: string): boolean { return /^\s*\.(insert|upsert|update|delete)\s*\(/.test(after) }
 
+const FROM_CALL = /\.from\(\s*["'`]([a-z_][a-z0-9_]*)["'`]\s*\)/g
+
+/**
+ * Every `.from("t")` in one file that is CODE, with whether it reads and whether it writes.
+ *
+ * A SPECIMEN IN A STRING IS NOT A CALL SITE (integrator, 2026-12-08; CLAUDE.md §2). A proof-ownership entry in
+ * lib/kernel/manager-registry.ts describes the embed census in prose — "the census reads every .from('t')...select(...)
+ * chain" — inside a double-quoted `what:` string. Read with comments blanked but strings intact, that sentence was a live
+ * reader of a table named `t`, and the sweep went red on a NEW writer-less read that no code performs. The match is still
+ * found on the comment-blanked text (the table name IS a string literal and must stay readable), but it is kept only when
+ * its `.from(` token survives `blankStrings` — i.e. the call is code, not quoted text — and the verb and `.select(` windows
+ * are judged on the string-blanked text too, so a quoted ".insert(" or ".select(" beside a real call cannot decide it.
+ * `blankStrings` keeps every offset, the quote delimiters and each `${…}` interpolation (code), so a call inside a template
+ * interpolation is still seen. Controls: SCAN_CONTROLS below.
+ */
+function scanFromCalls(src: string): Array<{ table: string; reads: boolean; writes: boolean }> {
+  const text = blankComments(src)
+  const code = blankStrings(text)
+  const out: Array<{ table: string; reads: boolean; writes: boolean }> = []
+  const re = new RegExp(FROM_CALL.source, "g")
+  let m: RegExpExecArray | null
+  while ((m = re.exec(text))) {
+    if (code.slice(m.index, m.index + 6) !== ".from(") continue
+    const after = code.slice(m.index + m[0].length, m.index + m[0].length + 160)
+    out.push({ table: m[1], writes: isWriteOnFrom(after), reads: /\.select\s*\(/.test(code.slice(m.index, m.index + m[0].length + 160)) })
+  }
+  return out
+}
+
 function main() {
   const files: string[] = [
     ...walkTs(join(process.cwd(), "app")),
@@ -143,9 +172,6 @@ function main() {
 
   const readers = new Map<string, Set<string>>()
   const writers = new Set<string>()
-  // Tolerant windows: a write verb within 120 chars of the from() catches
-  // multiline chains and interleaved option args.
-  const FROM = /\.from\(\s*["'`]([a-z_][a-z0-9_]*)["'`]\s*\)/g
   for (const f of files) {
     // `blankComments`, NOT the raw source, and NOT `stripComments`.
     //
@@ -165,24 +191,22 @@ function main() {
     // shift every subsequent offset, pulling unrelated code into that window and
     // silently reclassifying reads as writes. `blankComments` overwrites comment
     // bodies with spaces, so every offset is preserved (CLAUDE.md §2 names which
-    // helper each case wants; this is the match-index case).
-    const s = blankComments(readFileSync(f, "utf8"))
-    let m: RegExpExecArray | null
-    while ((m = FROM.exec(s))) {
-      const table = m[1]
-      const window = s.slice(m.index, m.index + m[0].length + 160)
-      // A WRITE IS THE VERB ON THIS `.from()` — NOT ANY WRITE VERB NEARBY (wave 155). The verb was looked for anywhere in the
-      // 160-character window, so `.from("title_company_users").select(…).single()` followed by an insert into ANOTHER table on the
-      // next statement counted as a writer of title_company_users. That table has no writer anywhere — app code, trigger or
-      // database function, 0 rows live — and the gate of the whole title portal reads it; the sweep reported it clean until a
-      // lane moved the neighboring insert. supabase-js writes are always `.from(t).insert|upsert|update|delete(`, so the verb
-      // must be the FIRST call on the chain (whitespace and a line break allowed). Measured on the same tree: 718 tables have
-      // a writer by either rule — the bleed credited exactly one table, and it is now visible. Controls: isWriteOnFrom below.
-      if (isWriteOnFrom(s.slice(m.index + m[0].length, m.index + m[0].length + 160))) writers.add(table)
-      if (/\.select\s*\(/.test(window)) {
-        const set = readers.get(table) ?? new Set<string>()
+    // helper each case wants; this is the match-index case). scanFromCalls adds `blankStrings` on top, for the same
+    // position-preserving reason: a specimen quoted in a string is not a call site either.
+    //
+    // A WRITE IS THE VERB ON THIS `.from()` — NOT ANY WRITE VERB NEARBY (wave 155). The verb was looked for anywhere in the
+    // 160-character window, so `.from("title_company_users").select(…).single()` followed by an insert into ANOTHER table on the
+    // next statement counted as a writer of title_company_users. That table has no writer anywhere — app code, trigger or
+    // database function, 0 rows live — and the gate of the whole title portal reads it; the sweep reported it clean until a
+    // lane moved the neighboring insert. supabase-js writes are always `.from(t).insert|upsert|update|delete(`, so the verb
+    // must be the FIRST call on the chain (whitespace and a line break allowed). Measured on the same tree: 718 tables have
+    // a writer by either rule — the bleed credited exactly one table, and it is now visible. Controls: isWriteOnFrom below.
+    for (const c of scanFromCalls(readFileSync(f, "utf8"))) {
+      if (c.writes) writers.add(c.table)
+      if (c.reads) {
+        const set = readers.get(c.table) ?? new Set<string>()
         set.add(f.replace(process.cwd() + "/", ""))
-        readers.set(table, set)
+        readers.set(c.table, set)
       }
     }
   }
@@ -193,6 +217,13 @@ function main() {
     ["…and across a line break", isWriteOnFrom(`\n      .update({ a: 1 })\n      .eq("id", id)`)],
     ["POSITIVE CONTROL: a .select() chain is NOT a writer because the NEXT statement inserts into another table", !isWriteOnFrom(`.select("company_name").eq("id", x).single()\n  const { error } = await supabase.from("client_portal_messages").insert({`)],
     ["a read-back after a write (.insert(…).select()) is still a writer", isWriteOnFrom(`.insert(row).select("id").single()`)],
+    // The string-specimen rule (scanFromCalls). Each specimen line is the shape that went red on 2026-12-08.
+    ["SPECIMEN: a .from('t')…select(…) quoted inside a string is NOT a reader", !scanFromCalls(`const w = { what: "reads every .from('t')...select('...rel(...)...') chain" }`).some((c) => c.table === "t")],
+    ["POSITIVE CONTROL: the same text as CODE is a reader", scanFromCalls(`await db.from('t').select('id')`).some((c) => c.table === "t" && c.reads)],
+    ["a real read whose table is a template literal is still seen", scanFromCalls("await db.from(`deals`).select(`id`)").some((c) => c.table === "deals" && c.reads)],
+    ["a real read inside a template interpolation is still seen", scanFromCalls("const q = `x ${await db.from(\"inner_t\").select(\"id\")}`").some((c) => c.table === "inner_t" && c.reads)],
+    ["a quoted \".insert(\" beside a real read does not make it a writer", scanFromCalls(`await db.from("r_t").select("x") /* */; const s = ".from(\\"r_t\\").insert("`).every((c) => c.table !== "r_t" || !c.writes)],
+    ["a real write is still a writer after the string blanking", scanFromCalls(`await db.from("w_t").insert({ note: "a .select( inside a value" })`).some((c) => c.table === "w_t" && c.writes)],
   ]
   const badControls = controls.filter(([, ok]) => !ok).map(([n]) => n)
   if (badControls.length) { console.error(`✗ writer-rule control(s) failed: ${badControls.join(" | ")}`); process.exit(1) }

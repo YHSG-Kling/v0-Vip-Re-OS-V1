@@ -41,6 +41,15 @@
  *    the compiler (SWC/tsc), so they are not followed — the walker's existing rule, controlled here. A value-syntax import of
  *    a name that is only a type IS followed (SWC may erase it; over-reports, never under-reports).
  *
+ * §F (wave 157, lane 157P) A TENANT ACT'S APPROVAL RUN REACHES NO PLATFORM STAFF MODULE. lib/kernel/approval-tiers.ts (the D22
+ *    table, the pure decision, the TENANT run) and lib/platform/approval-tiers-platform.ts (the platform half and the one door
+ *    helper) are separate modules. The platform staff modules are DERIVED (every lib/platform/ module the platform half reaches,
+ *    the shared roster of capability NAMES excepted); the tenant half reaches none of them, app/crm/page.tsx still reaches the
+ *    tenant run and none of them, and the two tenant doors call runTenantUnderApprovalTier. Driven: the tenant run handed a
+ *    platform path refuses and never runs the act. Positive controls: a synthetic mixed tiers module's dynamic edge to a staff
+ *    gate is followed; on the real tree the platform half and the provider-test route do reach the staff evidence door.
+ *    ABSENT AT BASE (the D22 module is wave 157's).
+ *
  * RED AT BASE (WAVE156L_ROOT=<the tree before this lane>): §A both budget rules, §B the moved-symbol checks (no ledger
  * module), §C (no ledger module to load), §D (the tech-stack client reached lib/supabase/service.ts).
  *
@@ -107,10 +116,14 @@ function exportsOf(root: string, file: string, cache: Map<string, ExportInfo>): 
   if (file.endsWith(".json")) { info.local.add("default"); return info }
   const src = blankComments(fs.readFileSync(file, "utf8"))
   const res = (spec: string) => resolveSpec(root, spec, file)
-  for (const m of src.matchAll(/(?:^|\n)[ \t]*export\s+(?:declare\s+)?(?:default\s+)?(?:async\s+)?(?:abstract\s+)?(function\*?|const|let|var|class|enum|interface|type|namespace)\s+([A-Za-z_$][\w$]*)/g)) info.local.add(m[2])
-  for (const m of src.matchAll(/(?:^|\n)[ \t]*export\s+(?:const|let|var)\s+\{([^}]*)\}\s*=/g)) for (const p of m[1].split(",")) { const n = p.split(":").pop()!.trim(); if (n) info.local.add(n) }
-  if (/(?:^|\n)[ \t]*export\s+default\b/.test(src)) info.local.add("default")
-  for (const m of src.matchAll(/(?:^|\n)[ \t]*export\s+(?:type\s+)?\{([^}]*)\}\s*(from\s*["']([^"']+)["'])?/g)) {
+  // Each pattern starts a line by LOOKING BEHIND at its newline, never by consuming it. A local `export { a }` takes the
+  // whitespace after it (blanked comments included) as it looks for an optional `from`, and that ran through the next line's
+  // newline. The next `export { … } from` then had no line start left to match, and every name it re-exports read as dangling.
+  // lib/assets/screenshot-capture.ts is the case that showed it (round Y, 2026-12-11). Control in §B.
+  for (const m of src.matchAll(/(?:^|(?<=\n))[ \t]*export\s+(?:declare\s+)?(?:default\s+)?(?:async\s+)?(?:abstract\s+)?(function\*?|const|let|var|class|enum|interface|type|namespace)\s+([A-Za-z_$][\w$]*)/g)) info.local.add(m[2])
+  for (const m of src.matchAll(/(?:^|(?<=\n))[ \t]*export\s+(?:const|let|var)\s+\{([^}]*)\}\s*=/g)) for (const p of m[1].split(",")) { const n = p.split(":").pop()!.trim(); if (n) info.local.add(n) }
+  if (/(?:^|(?<=\n))[ \t]*export\s+default\b/.test(src)) info.local.add("default")
+  for (const m of src.matchAll(/(?:^|(?<=\n))[ \t]*export\s+(?:type\s+)?\{([^}]*)\}\s*(from\s*["']([^"']+)["'])?/g)) {
     for (const p of m[1].split(",")) {
       const t = p.trim().replace(/^type\s+/, ""); if (!t) continue
       const [orig, alias] = t.split(/\s+as\s+/).map((s) => s.trim())
@@ -118,8 +131,8 @@ function exportsOf(root: string, file: string, cache: Map<string, ExportInfo>): 
       else info.local.add(alias ?? orig)
     }
   }
-  for (const m of src.matchAll(/(?:^|\n)[ \t]*export\s+\*\s+from\s*["']([^"']+)["']/g)) { const r = res(m[1]); if (r) info.stars.push(r) }
-  for (const m of src.matchAll(/(?:^|\n)[ \t]*export\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from/g)) info.local.add(m[1])
+  for (const m of src.matchAll(/(?:^|(?<=\n))[ \t]*export\s+\*\s+from\s*["']([^"']+)["']/g)) { const r = res(m[1]); if (r) info.stars.push(r) }
+  for (const m of src.matchAll(/(?:^|(?<=\n))[ \t]*export\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from/g)) info.local.add(m[1])
   return info
 }
 function resolveSpec(root: string, spec: string, from: string): string | null {
@@ -260,14 +273,15 @@ async function main() {
   section("§B · every imported name still has an exporter; the moved symbols")
   {
     const dir = fixture({
-      "app/page.tsx": `import { ONE, GONE } from "../lib/barrel"\nimport { DEEP } from "../lib/barrel"\nexport default function P() { return ONE }\n`,
-      "lib/barrel.ts": `export { ONE } from "./one"\nexport * from "./deep"\n`,
-      "lib/one.ts": `export const ONE = 1\n`, "lib/deep.ts": `export * from "./deeper"\n`, "lib/deeper.ts": `export function DEEP() { return 1 }\n`,
+      "app/page.tsx": `import { ONE, GONE } from "../lib/barrel"\nimport { DEEP, NEXT, LOCAL } from "../lib/barrel"\nexport default function P() { return ONE }\n`,
+      "lib/barrel.ts": `export { ONE } from "./one"\nexport * from "./deep"\nexport { LOCAL } // a local re-export, then a comment line\n\n// ── the next block ──\nexport {\n  NEXT,\n} from "./one"\nconst LOCAL = 1\n`,
+      "lib/one.ts": `export const ONE = 1\nexport const NEXT = 2\n`, "lib/deep.ts": `export * from "./deeper"\n`, "lib/deeper.ts": `export function DEEP() { return 1 }\n`,
     })
     try {
       const d = danglingImports(dir, [path.join(dir, "app/page.tsx")])
       check("POSITIVE CONTROL: a planted dangling import (GONE) is found", d.some((x) => /imports GONE from lib\/barrel\.ts/.test(x)), d)
       check("CONTROL: a name exported only through an `export *` chain (DEEP) and a named re-export (ONE) resolve", !d.some((x) => /imports (DEEP|ONE) /.test(x)), d)
+      check("CONTROL: a named re-export block that follows a local `export { … }` and a comment line (NEXT) resolves, and so does the local one (LOCAL)", !d.some((x) => /imports (NEXT|LOCAL) /.test(x)), d)
     } finally { fs.rmSync(dir, { recursive: true, force: true }) }
   }
   const dangling = danglingImports(ROOT, now.union)
@@ -396,6 +410,60 @@ async function main() {
   }
   check("no client graph reaches a `node:` import, \"server-only\", or a builtin with no client resolution (each is a next build failure)", breaking.length === 0, breaking.map(([m, v]) => `${m} :: ${v.bads.map((b) => b.spec).join(",")}`))
   check("no client graph reaches a bare builtin that Next silently replaces with a browser polyfill", polyHits.length === 0, polyHits.map(([m, v]) => `${m} :: ${v.bads.map((b) => b.spec).join(",")}`))
+
+  section("§F (wave 157, lane 157P) · a tenant act's approval run reaches no platform staff module")
+  {
+    // POSITIVE CONTROL: a tenant module importing a MIXED tiers module that dynamically imports a staff gate reaches the gate (the
+    // walker follows dynamic edges); the same tenant module importing the TENANT-only half does not.
+    const dir = fixture({
+      "app/mixed/page.tsx": `import { run } from "../../lib/tiers-mixed"\nexport default function P() { return run }\n`,
+      "app/split/page.tsx": `import { runTenant } from "../../lib/tiers"\nexport default function P() { return runTenant }\n`,
+      "lib/tiers-mixed.ts": `export async function run() { return (await import("./platform/staff-gate")).record() }\n`,
+      "lib/tiers.ts": `export async function runTenant() { return 1 }\n`,
+      "lib/platform/staff-gate.ts": `export function record() { return 1 }\n`,
+    })
+    try {
+      const w = makeWalker(dir)
+      const mixed = [...w.reach(path.join(dir, "app/mixed/page.tsx")).seen].map((p) => rel(dir, p))
+      const split = [...w.reach(path.join(dir, "app/split/page.tsx")).seen].map((p) => rel(dir, p))
+      check("POSITIVE CONTROL: a tenant page through a mixed tiers module reaches the staff gate (dynamic edge); through the tenant-only half it does not",
+        mixed.includes("lib/platform/staff-gate.ts") && !split.includes("lib/platform/staff-gate.ts"), { mixed, split })
+    } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+  }
+  {
+    const w = makeWalker(ROOT)
+    const TIERS = "lib/kernel/approval-tiers.ts", PLATFORM = "lib/platform/approval-tiers-platform.ts"
+    const tiers = tryFile(path.join(ROOT, TIERS)), plat = tryFile(path.join(ROOT, PLATFORM))
+    check(`the tenant half (${TIERS}) and the platform half (${PLATFORM}) both exist`, !!tiers && !!plat, { tiers: !!tiers, plat: !!plat })
+    if (tiers && plat) {
+      // THE PLATFORM STAFF MODULES, derived (never retyped): the platform half itself, the lib/platform/ modules it imports, and the
+      // lib/platform/ modules THOSE import (two hops — the staff evidence door, the capability gate and its override layer). The
+      // roster of capability NAMES is excepted (a vocabulary the tenant table names its authorities with). Not the transitive
+      // closure: through the action ledger the platform half also reaches the shared kernel core, which every page reaches anyway.
+      const hop = (f: string) => w.edges(f).filter((t) => rel(ROOT, t).startsWith("lib/platform/") && !t.endsWith("platform-staff-roster.ts"))
+      const staff = new Set([plat, ...hop(plat), ...hop(plat).flatMap(hop)].map((p) => rel(ROOT, p)))
+      check("POSITIVE CONTROL (real tree): the platform half reaches the platform evidence door and the capability gate (the derived set is not empty)",
+        staff.has("lib/platform/platform-evidence.ts") && staff.has("lib/platform/require-capability.ts"), [...staff])
+      const fromTiers = [...w.reach(tiers).seen].map((p) => rel(ROOT, p)).filter((m) => staff.has(m))
+      check(`the tenant half reaches none of the ${staff.size} platform staff modules`, fromTiers.length === 0, fromTiers)
+      const crm = tryFile(path.join(ROOT, "app/crm/page.tsx"))
+      const crmSeen = crm ? new Set([...w.reach(crm).seen].map((p) => rel(ROOT, p))) : new Set<string>()
+      check("app/crm/page.tsx still reaches the tenant approval run (the door is there) and reaches no platform staff module through it",
+        crmSeen.has(TIERS) && [...staff].every((m) => !crmSeen.has(m)), [...staff].filter((m) => crmSeen.has(m)))
+      const probe = tryFile(path.join(ROOT, "app/api/admin/system/providers/test/route.ts"))
+      check("POSITIVE CONTROL: a platform door (the provider-test route) does reach the platform evidence door through the platform half",
+        !!probe && [...w.reach(probe).seen].some((p) => rel(ROOT, p) === "lib/platform/platform-evidence.ts"))
+      const tenantCallers = ["app/actions/communications.ts", "app/actions/admin/manager-evals.ts"]
+      const wrong = tenantCallers.filter((f) => !/runTenantUnderApprovalTier\(/.test(code(ROOT, f)) || !/import\(\s*["']@\/lib\/kernel\/approval-tiers["']\s*\)/.test(code(ROOT, f)))
+      check("the two tenant doors run their act through runTenantUnderApprovalTier from lib/kernel/approval-tiers.ts (stripped source)", wrong.length === 0, wrong)
+      const T = await import(pathToFileURL(tiers).href)
+      const platformPath = Object.keys(T.D22_APPROVAL_PATHS ?? {}).find((k) => T.D22_APPROVAL_PATHS[k].scope === "platform")
+      let ran = 0
+      const r = platformPath ? await T.runTenantUnderApprovalTier({ path: platformPath, initiator: { kind: "session_user", userId: "u", verifiedBy: "g", capability: null, access: null }, scope: { brokerageId: null }, subject: { type: "x", id: null }, now: new Date() }, async () => { ran++; return 1 }) : null
+      check("DRIVEN, FAIL CLOSED: the tenant run handed a platform path refuses (not_a_tenant_path) and never runs the act",
+        !!platformPath && r?.ok === false && r?.decision?.reason === "not_a_tenant_path" && ran === 0, { platformPath, ok: r?.ok, reason: r?.decision?.reason, ran })
+    }
+  }
 
   console.log(`\n RESULT: ${passed} passed, ${failed} failed`)
   if (failed) { for (const f of fails) console.log(`   ✗ ${f}`); process.exit(1) }

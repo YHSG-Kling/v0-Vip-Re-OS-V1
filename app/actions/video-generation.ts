@@ -4,7 +4,7 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { toLibraryScriptType } from "@/app/types/video-generation"
 import { createServiceClient } from "@/lib/supabase/service"
 import { revalidatePath } from "next/cache"
-import { requireCaller } from "@/lib/auth/require-caller"
+import { requireCaller, requireStaffCaller } from "@/lib/auth/require-caller"
 // TOMBSTONE (dead-import tranche): `callConnector`
 // (lib/agentic-os/connector-gateway.ts) was imported here and never called —
 // this file makes no outbound HTTP of its own. The provider call for its render
@@ -25,6 +25,8 @@ import {
   buildComplianceSystemBlocks,
   precheckBriefForFairHousing,
   postcheckScript,
+  detectFairHousingRedFlags,
+  escalateScriptToHumanReview,
 } from "@/lib/video/script-compliance"
 import type { ScriptType, ApprovalStatus, VideoScript, ScriptVariation, VideoEventType } from "@/app/types/video-generation"
 import { VIDEO_EVENT_TYPES, PERFORMANCE_THRESHOLDS } from "@/app/types/video-generation"
@@ -49,6 +51,11 @@ import { VIDEO_EVENT_TYPES, PERFORMANCE_THRESHOLDS } from "@/app/types/video-gen
 // Until that ruling, this page says "$500 per lead" beside its figure so the
 // reader can see which estimate they are looking at.
 const VIDEO_LEAD_VALUE_ESTIMATE = 500
+
+/** 159F5 (R2D-05): a render HELD by createVideoProject's compliance scan, returned as the hold in words — never thrown as a crash. */
+function renderHeld(created: { error?: string | null; complianceReviewId?: string | null }): { success: false; complianceHold: true; complianceReviewId: string | null; error: string } {
+  return { success: false, complianceHold: true, complianceReviewId: created.complianceReviewId ?? null, error: created.error ?? "Compliance HOLD: this script is held for a human compliance review and was not rendered." }
+}
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 // THE ONE speaking-pace vocabulary (§6). The word counts a duration tier asks
 // for are DERIVED from its declared seconds at WORDS_PER_MINUTE — never a
@@ -195,7 +202,7 @@ export async function saveVideoScript(data: {
   aiGenerated?: boolean
   createdBy?: string  // ignored — derived from session
 }) {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) throw new Error(auth.error)
   const brokerageId = auth.brokerageId
   const createdBy = auth.userId
@@ -353,8 +360,35 @@ export async function updateScriptApprovalStatus(
   if (callerUserError) {
     throw new Error(`Could not verify your role — approval refused (${callerUserError.message})`)
   }
-  if (!isAdminOrBroker({ user_type: (callerUser as { user_type?: string } | null)?.user_type ?? "" })) {
+  const callerType = (callerUser as { user_type?: string } | null)?.user_type ?? ""
+  if (!isAdminOrBroker({ user_type: callerType })) {
     throw new Error("Only brokers and admins can change a script's approval status")
+  }
+
+  // REACH (wave 159, lane 159A4). The roster admitted a team lead and every office broker to approve ANY script of the
+  // tenant — and an approval releases the render (VIDEO_SCRIPT_APPROVED below). The script is judged by its agent
+  // (agent_id → agents), else its author (created_by → users), through the one record rule: a team lead's own team, an
+  // office broker's offices, the compliance reviewer tenant-wide (script review is that seat's documented duty). A script
+  // with neither is tenant work — a tenant-wide seat's. Asked BEFORE the update and the event.
+  const { data: target, error: targetErr } = await supabase
+    .from("video_scripts_library")
+    .select("id, agent_id, created_by")
+    .eq("id", scriptId)
+    .eq("brokerage_id", brokerageId)
+    .maybeSingle()
+  if (targetErr) throw new Error("That script could not be read — approval refused.")
+  if (!target) throw new Error("That script was not found in your brokerage.")
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const owner = (target as { agent_id: string | null }).agent_id
+    ? { agentId: (target as { agent_id: string }).agent_id }
+    : ((target as { created_by: string | null }).created_by ?? { agentId: null })
+  const reach = await assertOverseesAgentWork(supabase, { userId: actorUserId, brokerageId, userType: callerType }, owner, "script")
+  if (!reach.ok) throw new Error(reach.error)
+  // AUTHOR ≠ APPROVER (wave 159, lane 159F5 — R2D-P2g). The comment above said it; nothing enforced it, so a broker who wrote a
+  // script (or whose own agent row it is filed under) approved it and released its render. A self-approval is refused; rejecting
+  // or returning one's own script to draft stays open (it releases nothing).
+  if (approvalStatus === "approved" && ((target as { created_by: string | null }).created_by === actorUserId || reach.basis === "own work")) {
+    throw new Error("You wrote this script, so someone else must approve it — another broker or admin who oversees your work, or the compliance officer.")
   }
 
   const now = new Date().toISOString()
@@ -551,7 +585,7 @@ export async function createScriptVariation(data: {
     throw new Error("Invalid script library ID")
   }
 
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) throw new Error(auth.error)
   const brokerageId = auth.brokerageId
   const createdBy = auth.userId
@@ -656,7 +690,7 @@ export async function recordVideoEngagementEvent(data: {
     throw new Error(`Invalid event type: ${data.eventType}`)
   }
 
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) throw new Error(auth.error)
 
   const supabase = createServiceClient()
@@ -1284,7 +1318,7 @@ export async function generateVideoScript(params: {
 }) {
   // Auth gate — this function burns paid Claude inference under our API
   // key. Previously open: any caller could trigger script generation.
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   // ── THE TIER GATE ──────────────────────────────────────────────────────────
@@ -1330,6 +1364,22 @@ export async function generateVideoScript(params: {
         error: `Key points contain a Fair Housing violation: ${keyPointCheck.reason}`,
       }
     }
+  }
+  // 159F5 (R2D-05): persona, purpose and the contact name are FREE TEXT whenever they are not one of our keys — the prompt below
+  // interpolates `personaDescriptions[personaKey] || personaKey` (and the same for the purpose), and `Contact Name:` verbatim. They
+  // reached the writing prompt with no fair-housing pre-check ("first-time buyers who are not families with kids" as a persona).
+  // Gated on the same terms as the description, BEFORE the model is called.
+  const KNOWN_PURPOSES: readonly string[] = ["welcome", "market_update", "personalized_buyer", "personalized_seller", "holiday_greeting", "thank_you", "listing_preview", "open_house"]
+  const KNOWN_PERSONAS: readonly string[] = ["first_time_buyer", "luxury_buyer", "investor", "downsizer", "relocator", "seller"]
+  const freeText: Array<[string, string | undefined]> = [
+    ["Persona", params.persona && !KNOWN_PERSONAS.includes(params.persona) ? params.persona : undefined],
+    ["Purpose", params.purpose && !KNOWN_PURPOSES.includes(params.purpose) ? params.purpose : undefined],
+    ["Contact name", params.contactName],
+  ]
+  for (const [label, text] of freeText) {
+    if (!text?.trim()) continue
+    const check = await precheckBriefForFairHousing(actor, text, journeyType)
+    if (check.blocked) return { success: false, complianceBlocked: true, error: `${label} contains a Fair Housing violation: ${check.reason}` }
   }
 
   try {
@@ -1423,8 +1473,26 @@ Return ONLY the script text, no formatting or labels.`
 
     const script = response.text.trim()
 
-    // Advisory — the agent sees what slipped through, next to a Regenerate button.
-    const complianceWarnings = [...((await postcheckScript(actor, script, journeyType)) ?? []), ...scanForAiTells(script)]
+    // THE POST-CHECK, AND THE HUMAN WHEN IT FINDS A HARD FLAG (wave 159, lane 159F5 — R2D-05; CLAUDE.md §5). Warnings pass
+    // through beside a Regenerate button, as before. A HARD fair-housing flag used to come back as one more warning line and
+    // nothing else — escalateScriptToHumanReview (lib/video/script-compliance.ts, the survivor of the human lane) had no caller
+    // here — so no person ever saw it. Now the script is filed at approval_status 'pending_review' (the Marketing Approvals
+    // queue), its render is HELD (lib/video/video-render-hold.ts finds that row and refuses the paid render until a person
+    // clears it), and the screen is told so in the FIRST warning line. The HARD flag is detectFairHousingRedFlags — the one
+    // deterministic protected-class finder the post-check itself starts from (no database, cannot be lost to an outage); the
+    // brokerage's own blocking words and an "unknown" verdict ride as warnings here, and the render hold re-evaluates — and
+    // holds — at the paid render.
+    const complianceWarnings: string[] = [...((await postcheckScript(actor, script, journeyType)) ?? []), ...scanForAiTells(script)]
+    const hardFlags = detectFairHousingRedFlags(script, journeyType)
+    if (hardFlags.length > 0) {
+      const escalated = await escalateScriptToHumanReview({
+        actor, script, videoType: purposeKey, title: `Video script — ${purposeKey}`, redFlags: hardFlags, warnings: complianceWarnings.filter((w) => !hardFlags.includes(w)),
+      })
+      const holdMessage = escalated.ok
+        ? "Compliance HOLD: this script has a Fair Housing red flag, so it was sent to a human reviewer (Marketing Approvals). It cannot be made into a video until a reviewer approves it."
+        : `Compliance HOLD: this script has a Fair Housing red flag and cannot be made into a video. It could not be filed for review (${escalated.error ?? "unknown error"}) — edit it and generate a new one.`
+      return { success: true, script, complianceWarnings: [holdMessage, ...complianceWarnings], complianceHold: true, complianceReviewId: escalated.reviewId ?? null }
+    }
 
     return { success: true, script, complianceWarnings }
   } catch (error: any) {
@@ -1470,7 +1538,7 @@ export async function generateVideoFromScript(params: {
   userId?: string  // ignored — derived from session
 }) {
   // Auth gate — the provider call burns paid credits under our key.
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   // ── THE TIER GATE, ON THE PAID RENDER ──────────────────────────────────────
@@ -1579,6 +1647,10 @@ export async function generateVideoFromScript(params: {
     // users(id) today and is scheduled to re-point to agents(id); see
     // scripts/agent-id-repoint-guard.ts), so adding a second writer that passes
     // a users id would have grown a backlog that is only allowed to shrink.
+    // 159F5 (R2D-05): EVERY script reaching this paid render — generated, free text or a library draft — passes the one render
+    // scan inside createVideoProject (evaluateVideoRenderHold: hard fair-housing flags, the brokerage's blocking words, an
+    // unevaluable script; a hold files the human review). A HOLD is not a crash: it used to be thrown as a generic failure and the
+    // screen lost the reason and the review it filed. It is returned below as the hold, in words, with the review id.
     const { createVideoProject } = await import("@/app/actions/video/create-video-project")
     const created = await createVideoProject({
       brokerageId:      auth.brokerageId ?? "",
@@ -1601,6 +1673,7 @@ export async function generateVideoFromScript(params: {
     })
 
     if (!created.success || !created.project) {
+      if (created.complianceHold) return renderHeld(created)
       console.error("[v0] Video project error:", created.error)
       throw new Error(created.error ?? "Failed to create video project")
     }
@@ -1798,14 +1871,21 @@ export async function saveVideoTemplate(data: {
   const auth = await requireCaller()
   if (!auth.ok) throw new Error(auth.error)
 
-  const supabase = createServiceClient()
-
-  const { data: callerUser } = await supabase
-    .from("users").select("user_type").eq("id", auth.userId).maybeSingle()
-  const isAdmin = isAdminOrBroker({ user_type: callerUser?.user_type ?? "" })
-  if (!isAdmin) {
-    throw new Error("Forbidden: only brokerage admins can save video templates (global library)")
+  // CROSS-TENANT WRITE (wave 159, lane 159A4, §7.2). "Brokerage admins only" did NOT prevent the pollution the note above
+  // names: the library is GLOBAL, so a broker or team lead of tenant A published a template into EVERY tenant's picker
+  // (getVideoTemplates reads it for all of them). A write to a cross-tenant library is the PLATFORM's — the platform
+  // 'marketing' capability, write, through the one platform gate (lib/platform/require-capability.ts) — and a tenant seat is
+  // refused in words until tenant-owned templates exist: OWNER SQL PACKET
+  // supabase/migrations/m1351-video-templates-tenant-library.sql (NOT APPLIED) adds the tenant column that makes them possible.
+  const { requirePlatformCapability } = await import("@/lib/platform/require-capability")
+  const platform = await requirePlatformCapability("marketing", { requireWrite: true })
+  if (!platform.ok || !platform.userId) {
+    throw new Error("Video templates are a shared library for every brokerage, so only the platform's marketing team can add one. Brokerage-owned templates are not available yet.")
   }
+
+  const supabase = createServiceClient()
+  // TOMBSTONE (wave 159, 159A4): the `isAdminOrBroker` users read that stood here was the tenant-roster gate the platform
+  // capability above replaced — survivor: requirePlatformCapability("marketing", { requireWrite: true }) a few lines up.
 
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return ledgerSessionAction({ brokerageId: auth.brokerageId, action: "marketing.video_template.save", actor: { type: "user", userId: auth.userId }, subject: { type: "video_template" }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { category: data.category, library: "global" } }, async () => {

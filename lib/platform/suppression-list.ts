@@ -123,7 +123,19 @@ export async function addToSuppressionList(params: {
   }
 
   for (const row of inserts) {
-    const { error: suppressErr } = await supabase.from("platform_suppression_list").insert(row).select().single()
+    let { error: suppressErr } = await supabase.from("platform_suppression_list").insert(row).select().single()
+    // A DO-NOT-CONTACT IS NEVER LOST TO ITS PROVENANCE (wave 158, m1292). source_brokerage_id is a foreign key to brokerages
+    // once m1292 is applied, so the database refuses a pointer to a brokerage that is not on file (23503). The person's opt-out
+    // is the fact that matters: it is recorded again WITHOUT the pointer, and the id that could not be verified is kept in
+    // the note — said, never silently dropped.
+    if (suppressErr && (suppressErr as { code?: string }).code === "23503" && row.source_brokerage_id) {
+      const unverified = String(row.source_brokerage_id)
+      const note = [row.notes, `source brokerage ${unverified} was not on file when this was recorded`].filter(Boolean).join(" · ")
+      console.error(`[suppression-list] source brokerage ${unverified} is not on file — the suppression is recorded without it`)
+      row.source_brokerage_id = null
+      row.notes = note
+      ;({ error: suppressErr } = await supabase.from("platform_suppression_list").insert(row).select().single())
+    }
     // A unique violation means already on the list = success. Anything else is a
     // DNC that did NOT take — never report it as suppressed.
     if (suppressErr && (suppressErr as { code?: string }).code !== "23505") {
@@ -132,6 +144,23 @@ export async function addToSuppressionList(params: {
   }
 
   return { added: true, reason: `suppressed_${params.reason}` }
+}
+
+/**
+ * Has this address opted out of the PLATFORM's own marketing email (platform_prospects.details.email_opt_out — written only by
+ * lib/platform/prospect-capture.ts markProspectEmailOptOut)? true / false, or null when the record could not be read (callers
+ * fail closed). MOVED HERE from lib/platform/prospect-capture.ts (wave 159, integrator): its one reader is THE dispatcher
+ * (lib/providers/dispatch.ts emailPublisherRefusal), which every tenant page reaches, and prospect-capture reaches the platform
+ * staff evidence door — reading an opt-out must not put that door on the tenant half of the graph (test:wave156-l).
+ * The address is normalized as the capture door stores it (trimmed, lower-cased, at most 200 characters).
+ */
+export async function readProspectEmailOptOut(svc: { from: (table: string) => any }, emailRaw: string | null | undefined): Promise<boolean | null> {
+  const whole = normalizeEmail(emailRaw) ?? ""
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(whole)) return false
+  const email = whole.slice(0, 200)
+  const { data, error } = await svc.from("platform_prospects").select("id, details").eq("email", email).maybeSingle()
+  if (error) { console.error("[platform suppression] prospect opt-out read refused:", error.message); return null }
+  return !!(data as { details?: Record<string, unknown> | null } | null)?.details?.email_opt_out
 }
 
 /**

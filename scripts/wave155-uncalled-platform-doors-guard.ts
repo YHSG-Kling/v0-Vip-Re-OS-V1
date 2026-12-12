@@ -46,19 +46,21 @@ const RETIRED: Retired[] = [
   { file: "app/actions/buyer-offer/track-offer-lifecycle.ts", name: "withdrawOffer", survivor: "lib/kernel/offers.ts:626", survivorName: "withdrawOffer", caller: "app/actions/offer-kernel-actions.ts" },
   { file: "app/actions/buyer-offer/track-offer-lifecycle.ts", name: "submitOffer", survivor: "lib/esign-webhooks/finalize-packet.ts:63", survivorName: "finalizeVoiceCockpitPacket", caller: "lib/forms/esign-execution-loop.ts" },
   { file: "app/actions/copilot.ts", name: "completeMilestone", survivor: "app/actions/transaction-milestones.ts:48", survivorName: "completeMilestoneAction", caller: "app/dashboard/transactions/[id]/transaction-detail-client.tsx" },
-  { file: "app/actions/showings.ts", name: "updateShowing", survivor: "app/actions/seller-showings.ts:543", survivorName: "suggestAlternativeTime", caller: "app/components/dashboard/listings/showings/showing-requests-panel.tsx" },
+  { file: "app/actions/showings.ts", name: "updateShowing", survivor: "app/actions/seller-showings.ts:588", survivorName: "suggestAlternativeTime", caller: "app/components/dashboard/listings/showings/showing-requests-panel.tsx" },
   { file: "app/actions/social-media-automation.ts", name: "connectSocialAccount", survivor: "app/api/social/oauth/[platform]/route.ts:122", survivorName: "GET", caller: "app/dashboard/profile/profile-settings-client.tsx", callerNeedle: "/api/social/oauth/" },
   { file: "app/actions/social-publishing.ts", name: "connectSocialAccount", survivor: "app/api/social/oauth/[platform]/route.ts:122", survivorName: "GET", caller: "app/dashboard/profile/profile-settings-client.tsx", callerNeedle: "/api/social/oauth/" },
   { file: "app/actions/social-media-automation.ts", name: "disconnectSocialAccount", survivor: "app/actions/social-publishing.ts:156", survivorName: "disconnectSocialAccount", caller: "app/dashboard/profile/profile-settings-client.tsx" },
   { file: "app/actions/social-publishing.ts", name: "deleteSocialPost", survivor: "app/actions/social-media-automation.ts:1308", survivorName: "deleteSocialPost", caller: "app/dashboard/social/social-dashboard-client.tsx" },
   { file: "app/actions/social-publishing.ts", name: "updateSocialPost", survivor: "app/actions/social-media-automation.ts:1360", survivorName: "updateSocialPost", caller: "app/dashboard/social/components/post-composer-dialog.tsx" },
   { file: "app/actions/open-house-automation.ts", name: "scheduleOpenHouse", survivor: "app/actions/open-house.ts:93", survivorName: "createOpenHouse", caller: "app/dashboard/open-houses/open-houses-client.tsx" },
-  { file: "app/actions/crm.ts", name: "deleteContact", survivor: "app/actions/contacts.ts:507", survivorName: "archiveContact", caller: "app/crm/page.tsx" },
+  { file: "app/actions/crm.ts", name: "deleteContact", survivor: "app/actions/contacts.ts:555", survivorName: "archiveContact", caller: "app/crm/page.tsx" },
   { file: "app/actions/listings.ts", name: "createListing", survivor: "app/actions/listings-kernel.ts:139", survivorName: "createListingWithSellerContact", caller: "app/components/form-wizard/FormWizard.tsx" },
-  { file: "app/actions/orchestrator.ts", name: "emitEvent", survivor: "lib/orchestrator/internal.ts:359", survivorName: "emitEventFromCron", caller: "app/actions/listing-media.ts" },
+  { file: "app/actions/orchestrator.ts", name: "emitEvent", survivor: "lib/orchestrator/internal.ts:372", survivorName: "emitEventFromCron", caller: "app/actions/listing-media.ts" },
   { file: "app/actions/ai-generate.ts", name: "generateAIText", survivor: "lib/ai/generate.ts:64", survivorName: "generateAIText", caller: "app/actions/neighborhood-reports.ts" },
-  { file: "app/actions/ai-generate.ts", name: "generateChatResponse", survivor: "app/api/internal/ai-chat/route.ts:366", survivorName: "POST", caller: "app/components/shared/internal-ai-assistant.tsx", callerNeedle: "/api/internal/ai-chat" },
+  { file: "app/actions/ai-generate.ts", name: "generateChatResponse", survivor: "app/api/internal/ai-chat/route.ts:392", survivorName: "POST", caller: "app/components/shared/internal-ai-assistant.tsx", callerNeedle: "/api/internal/ai-chat" },
   { file: "app/actions/workflows.ts", name: "sendMessage", survivor: "app/actions/ai-communication-hub.ts:54", survivorName: "sendMessage", caller: "app/dashboard/communications/communications-os-client.tsx" },
+  // Wave 157 (lane 157O.3, owner D25 / W157-40): retired onto the appointment survivor after the parity probe read AT PARITY.
+  { file: "app/actions/listing-lifecycle.ts", name: "scheduleListingAppointment", survivor: "app/actions/ai-calendar-management.ts:97", survivorName: "createAppointment", caller: "app/crm/components/listing-consultation-scheduler.tsx" },
 ]
 const exportsFn = (code: string, name: string) => new RegExp(`export\\s+(?:async\\s+)?function\\s+${name}\\b|export\\s+const\\s+${name}\\b`).test(code)
 const modOf = (f: string) => f.replace(/\.(tsx?|jsx?)$/, "").replace(/\/index$/, "")
@@ -328,14 +330,18 @@ async function sectionB() {
     check("POS the tenant's own contact: one score row under the SESSION tenant, and ONE receipt", !x.threw && sc.length === 1 && sc[0].brokerage_id === B1 && receipts(m, "lifetime.engagement_score.calculate").length === 1, { x, sc, r: receipts(m, "lifetime.engagement_score.calculate").length })
   })
 
-  await guarded("scheduleListingAppointment", async () => {
-    section("§B5 · app/actions/listing-lifecycle.ts scheduleListingAppointment — kept, made safe")
-    const ll = await load("app/actions/listing-lifecycle.ts")
-    let m = as(U_AGENT); let x = await drive(() => ll.scheduleListingAppointment({ listing_id: L_X, contact_id: C_A, appointment_date: "2027-03-01", appointment_time: "10:00" }))
+  await guarded("createAppointment (listing)", async () => {
+    // Wave 157 (lane 157O.3): scheduleListingAppointment is RETIRED onto createAppointment — the same three checks, on the survivor.
+    // The date is derived from the run (10 days out — past 157M.1's seven-day lead time), never a calendar literal.
+    section("§B5 · app/actions/ai-calendar-management.ts createAppointment (listing appointment) — the retired listing scheduler's survivor")
+    const cal = await load("app/actions/ai-calendar-management.ts")
+    const start = new Date(Date.now() + 10 * 86_400_000).toISOString(), end = new Date(Date.now() + 10 * 86_400_000 + 3_600_000).toISOString()
+    const book = (listingId: string, contactId: string) => cal.createAppointment({ agentId: AG_A, contactId, listingId, title: "Listing appointment", startTime: start, endTime: end, type: "listing_appointment", brokerageId: B1 })
+    let m = as(U_AGENT); let x = await drive(() => book(L_X, C_A))
     check("NEG another tenant's listing: refused BEFORE any write — no calendar row lands under this tenant", refused(x) && T(m, "calendar_events").length === 0, { x, cal: T(m, "calendar_events").length })
-    m = as(U_AGENT); x = await drive(() => ll.scheduleListingAppointment({ listing_id: L_A, contact_id: C_X, appointment_date: "2027-03-01", appointment_time: "10:00" }))
+    m = as(U_AGENT); x = await drive(() => book(L_A, C_X))
     check("NEG another tenant's contact: refused, no calendar row", refused(x) && T(m, "calendar_events").length === 0, { x, cal: T(m, "calendar_events").length })
-    m = as(U_AGENT); x = await drive(() => ll.scheduleListingAppointment({ listing_id: L_A, contact_id: C_A, appointment_date: "2027-03-01", appointment_time: "10:00" }))
+    m = as(U_AGENT); x = await drive(() => book(L_A, C_A))
     check("POS the tenant's own listing + contact: booked (one calendar row) with ONE receipt", !x.threw && T(m, "calendar_events").length === 1 && receipts(m, "listing.appointment.schedule").length === 1, { x, cal: T(m, "calendar_events").length, r: receipts(m, "listing.appointment.schedule").length })
   })
 
@@ -352,7 +358,11 @@ async function sectionB() {
     const li = await load("app/actions/lead-intelligence.ts")
     let m = as(U_AGENT); let x = await drive(() => li.resolveIdentity("not-a-uuid"))
     check("NEG a malformed signal id is refused, nothing recorded", refused(x) && T(m, "agent_action_ledger").length === 0, x)
+    // WAVE 159 (lane 159F3, R2B-09): a re-match spends on a paid identity match and gives lead reach — the lead desk's act, never
+    // an agent's (CLAUDE.md §5). Re-pointed: the agent is now the NEGATIVE, the broker (on the lead desk) the positive.
     m = as(U_AGENT); x = await drive(() => li.resolveIdentity(SIG1))
+    check("NEG an agent's re-match is refused (leads are the lead desk's), nothing recorded", refused(x) && receipts(m, "lead_intelligence.signal_identity.resolve").length === 0, x)
+    m = as(U_BROKER); x = await drive(() => li.resolveIdentity(SIG1))
     check("POS a staff re-match leaves ONE receipt (session user, session tenant, the signal)", (x.r as any)?.success === true && receipts(m, "lead_intelligence.signal_identity.resolve").length === 1 && receipts(m, "lead_intelligence.signal_identity.resolve")[0].brokerage_id === B1, { x, n: receipts(m, "lead_intelligence.signal_identity.resolve").length })
   })
 

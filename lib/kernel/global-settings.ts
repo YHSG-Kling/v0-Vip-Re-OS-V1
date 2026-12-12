@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { isPlatformSuperadminIdentity } from "@/lib/platform/platform-staff-roster"
 import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
+import { maskStaffSecret } from "@/lib/platform/staff-action-gate"
 
 // ─── TYPES ───────────────────────────────────────────────────────────────────
 
@@ -215,15 +216,67 @@ async function ensureGlobalSettingsRow(
 
 // ─── EXPORTED FUNCTIONS ───────────────────────────────────────────────────────
 
+/**
+ * WAVE 159 (lane 159A0b, §7.2 — "getGlobalSettings returns the SMTP password and the CRM key to roster seats"). The settings
+ * READ handed the whole row — `smtp_password` and `ghl_api_key` included — to every caller, and both server actions that wrap
+ * it (getGlobalSettings and fetchGlobalSettings, both in app/actions/settings/global-settings-actions.ts since wave 159 lane 159P
+ * merged get-global-settings.ts there) are
+ * public HTTP endpoints whose response lands in the browser of any roster seat (a team lead, the compliance officer…) and of
+ * platform staff acting as the tenant. A stored secret is now returned to NO ONE: both fields come back null, and the view says
+ * only whether each is configured. Nothing in app/ or lib/ read either field off this result (the senders read their own
+ * credential stores), so no legitimate path loses a value it used.
+ */
+/**
+ * WAVE 159 (lane 159A4 — owner ruling "secrets are never shown in clear", one masker). EVERY global_settings column that holds a
+ * secret. The redaction runs over the LIVE row (the read is `select("*")`), so it must cover a secret column the row TYPE no
+ * longer declares: the retired CRM key column (third below — m771 drops it, still live until that packet is applied) rode
+ * the spread out to the browser in clear while the two declared fields were nulled. test:wave159-a4 holds this list to the
+ * schema snapshot's secret-shaped columns of the table, so a new secret column cannot be added beside it unredacted.
+ */
+export const GLOBAL_SETTINGS_SECRET_FIELDS = ["smtp_password", "ghl_api_key", "airtable_api_key"] as const
+
+type GlobalSettingsView = GlobalSettingsRow & {
+  smtp_password: null
+  ghl_api_key: null
+  /** Whether a password is stored — "configured: yes/no", never the value. */
+  smtp_password_configured: boolean
+  /** Whether a CRM key is stored — "configured: yes/no", never the value. */
+  ghl_api_key_configured: boolean
+  /** Each secret column in THE masker's configured form (maskStaffSecret, no tail): "••••" when stored, "" when not. */
+  secrets_masked: Record<(typeof GLOBAL_SETTINGS_SECRET_FIELDS)[number], string>
+}
+
+/** The ONE redaction: every stored secret becomes null + the masker's configured form, never a value. */
+function redactGlobalSettingsSecrets(row: GlobalSettingsRow): GlobalSettingsView {
+  const live = row as unknown as Record<string, unknown>
+  const out: Record<string, unknown> = { ...live }
+  const masked = {} as Record<(typeof GLOBAL_SETTINGS_SECRET_FIELDS)[number], string>
+  for (const field of GLOBAL_SETTINGS_SECRET_FIELDS) {
+    const v = live[field]
+    masked[field] = maskStaffSecret(typeof v === "string" ? v : null, { tail: false })
+    if (field in out) out[field] = null
+  }
+  return {
+    ...(out as GlobalSettingsRow),
+    smtp_password: null,
+    ghl_api_key: null,
+    smtp_password_configured: masked.smtp_password !== "",
+    ghl_api_key_configured: masked.ghl_api_key !== "",
+    secrets_masked: masked,
+  }
+}
+
 export async function getGlobalSettings(params: {
   userId: string
   /** Optional ctx-resolved client (acting-context db) for the gate's users-row
    *  read — required for act-as, harmless otherwise. Row I/O stays on the
    *  service client regardless (see ensureGlobalSettingsRow). */
   db?: SupabaseLike
-}): Promise<GlobalSettingsRow> {
+}): Promise<GlobalSettingsView> {
   const { brokerageId } = await requireBrokerAdmin(params.userId, params.db)
-  return ensureGlobalSettingsRow(brokerageId, params.userId)
+  // Fail closed: a seat with no tenant has no settings row to read (and must never seed one under a null brokerage).
+  if (!brokerageId) throw new Error("Forbidden: no brokerage on this seat")
+  return redactGlobalSettingsSecrets(await ensureGlobalSettingsRow(brokerageId, params.userId))
 }
 
 export async function updateGlobalSettings(params: {

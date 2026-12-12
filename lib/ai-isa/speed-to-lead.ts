@@ -192,13 +192,24 @@ export async function runSpeedToLead(
     await logError(supabase, brokerageId, "speed_to_lead_leads_query", leadsError.message)
   }
 
+  // WAVE 159 (lane 159T, OC-59): THE AI ISA MASTER SWITCH, read once per sweep through the one resolver on THIS
+  // sweep's client. OFF (or unreadable — fail closed) means no lead is claimed, arbitrated or dispatched: every
+  // lead in the window is a counted skip, and the reason is filed where the console reads it. Default ON.
+  const { readAiIsaSwitch } = await import("@/lib/ai-isa/resolve-isa-settings")
+  const isaSwitch = await readAiIsaSwitch({ brokerageId }, supabase)
+  const leadsToWork = isaSwitch.on ? (leads ?? []) : []
+  if (!isaSwitch.on && (leads ?? []).length > 0) {
+    skipped += (leads ?? []).length
+    await logError(supabase, brokerageId, `speed_to_lead_${isaSwitch.code}`, isaSwitch.reason)
+  }
+
   // The arbiter + the tenant's follow-up policy are loaded ONCE per sweep, and only when a lead is actually due.
   let arbiterMod: typeof import("@/lib/ai-isa/followup-arbiter") | null = null
   let leadPolicy: import("@/lib/ai-isa/followup-policy").FollowupPolicy | null = null
   const leadBudget = { remaining: 25 } // the sweep's model-decision ceiling (a 50-lead burst never becomes 50 model calls)
 
   let claimedLeadAt: string | null = null
-  for (const lead of leads ?? []) {
+  for (const lead of leadsToWork) {
     try {
       // CONTRACT C2 (ruling 15): re-checked per row — a conversion that landed after the select makes this a CONTACT's
       // journey (its own sweep / engagement), never a lead touch.
@@ -341,6 +352,9 @@ export async function runSpeedToLead(
     try {
       const consent: FirstTouchConsentInput = {
         tcpa_consent:      !!(contact.tcpa_consent),
+        // Wave 159 (159E1, G159-14 follow-up — addendum §J): the evidence-backed answer the ONE TCPA gate enforces; a flagged
+        // contact with no record is planned on email (fail closed). Unflagged rows are refused by the policy without a read.
+        phone_consent_evidence: contact.tcpa_consent ? await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenceFor(supabase as any, { brokerageId, contactId: contact.id }) : null,
         dnc_status:        !!(contact.dnc_status),
         phone_opt_out:     !!(contact.phone_opt_out),
         sms_opt_out:       !!(contact.sms_opt_out),

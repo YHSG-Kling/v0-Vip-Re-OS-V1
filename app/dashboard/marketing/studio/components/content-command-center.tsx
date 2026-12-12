@@ -1,92 +1,221 @@
 "use client"
 
-// THE CONTENT AND CHANNEL COMMAND CENTER (wave 154, lane 154G2 — directive G7, owner ruling R8).
+// THE CONTENT AND CHANNEL COMMAND CENTER (wave 154, lane 154G2 — directive G7, owner ruling R8; redrawn wave 159, lane 159K2).
 // One searchable workspace over every canonical content record the session may see. It reads ONLY through
 // getContentCommandCenter (lib/marketing/campaign-registry.ts) and acts ONLY through the door
 // app/api/marketing/content-command/route.ts, which re-reads the row under the session and calls the EXISTING writer the
-// catalog names. No button here writes anything
-// itself, and a field the records do not carry renders "unknown" — never a default.
+// catalog names. No button here writes anything itself, and a field the records do not carry renders "unknown" — never a default.
+// WAVE 159 (159K2): the delivery LIFECYCLE (draft → awaiting approval → scheduled → sent → delivered, with failed / recovered
+// beside it) comes from the reader (content-catalog.ts catalogLifecycle — states map from real receipts, "queued" never reads
+// delivered); a video PLAYS here or says plainly it is not rendered; a printable PDF OPENS through the document door; the artifact
+// and its channels are labelled apart (R9). The Registry tab's "link to a campaign" lives here now (registerCampaignSource).
 
-import { useCallback, useEffect, useMemo, useState } from "react"
-import { getContentCommandCenter, getMarketingDelegations, grantMarketingDelegation, revokeMarketingDelegation } from "@/lib/marketing/campaign-registry"
-import type { CatalogRow, CatalogStatus, CatalogActionKind } from "@/lib/marketing/content-catalog"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import {
+  getContentCommandCenter, getMarketingDelegations, grantMarketingDelegation, revokeMarketingDelegation,
+  listLinkableCampaigns, registerCampaignSource, getPlatformMarketingSummary, type ContentSourceTable,
+} from "@/lib/marketing/campaign-registry"
+import type { CatalogRow, CatalogActionKind, CatalogLifecycleStage } from "@/lib/marketing/content-catalog"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Loader2, Search, ExternalLink, Lock } from "lucide-react"
+import { SurfaceState } from "@/app/components/shared/role-gate-notice"
+import { Loader2, Search, ExternalLink, Lock, Play, FileText, ArrowRight, RefreshCw, Palette } from "lucide-react"
+import AgentDelegationPanel from "./agent-delegation-panel" // wave 157B: prepare marketing FOR one agent
+import dynamic from "next/dynamic"
+// WAVE 159 (159S, OC-29): THE ONE MOUNT POINT of the first-party Design Studio editor — loaded only when opened.
+const DesignStudioEditor = dynamic(() => import("./design-studio-editor"), { ssr: false, loading: () => <p role="status" className="fixed inset-0 z-50 flex items-center justify-center bg-background text-sm text-muted-foreground">Opening the Design Studio…</p> })
 
-type View = "campaign" | "topic" | "channel" | "artifact" | "recipient" | "creator" | "status" | "result"
+type View = "campaign" | "purpose" | "topic" | "channel" | "artifact" | "recipient" | "creator" | "status" | "result"
 const VIEWS: Array<{ value: View; label: string }> = [
-  { value: "topic", label: "By topic" }, { value: "campaign", label: "By campaign" }, { value: "channel", label: "By channel" },
+  { value: "topic", label: "By topic" }, { value: "campaign", label: "By campaign" }, { value: "purpose", label: "By purpose" }, { value: "channel", label: "By channel" },
   { value: "artifact", label: "By artifact" }, { value: "recipient", label: "By recipient / journey" }, { value: "creator", label: "By creator" },
   { value: "status", label: "By status" }, { value: "result", label: "By result" },
 ]
-const STATUSES: Array<{ value: CatalogStatus; label: string }> = [
-  { value: "unconfigured", label: "Not set up" }, { value: "blocked_by_rights", label: "Blocked by rights" }, { value: "draft", label: "Draft" },
-  { value: "awaiting_approval", label: "Awaiting approval" }, { value: "ready", label: "Ready (not sent)" }, { value: "queued", label: "Queued" },
-  { value: "accepted", label: "Accepted (no receipt)" }, { value: "delivered", label: "Delivered" }, { value: "posted", label: "Posted" },
-  { value: "failed", label: "Failed" }, { value: "rejected", label: "Rejected" }, { value: "cancelled", label: "Cancelled" }, { value: "outcome_unknown", label: "Outcome unknown" },
-]
-const TONE: Partial<Record<CatalogStatus, string>> = {
-  failed: "bg-red-100 text-red-800", blocked_by_rights: "bg-red-100 text-red-800", rejected: "bg-zinc-200 text-zinc-700", cancelled: "bg-zinc-200 text-zinc-700",
-  posted: "bg-emerald-100 text-emerald-800", delivered: "bg-emerald-100 text-emerald-800", accepted: "bg-sky-100 text-sky-800", queued: "bg-sky-100 text-sky-800",
-  ready: "bg-violet-100 text-violet-800", awaiting_approval: "bg-amber-100 text-amber-800", unconfigured: "bg-amber-100 text-amber-800", outcome_unknown: "bg-zinc-100 text-zinc-700",
+type Stage = CatalogLifecycleStage
+/** The seven stages the strip always shows (the rest appear only when something is in them). */
+const MAIN_STAGES: Stage[] = ["draft", "awaiting_approval", "scheduled", "sent", "delivered", "failed", "recovered"]
+/** Every stage has a tone (a Record over the reader's stage type, so a new stage cannot go untoned). */
+const STAGE_TONE: Record<Stage, string> = {
+  draft: "bg-muted text-foreground", awaiting_approval: "bg-warning/10 text-warning", ready: "bg-info/10 text-info", scheduled: "bg-info/10 text-info",
+  in_progress: "bg-info/10 text-info", sent: "bg-info/10 text-info", delivered: "bg-success/10 text-success", recovered: "bg-success/10 text-success",
+  failed: "bg-destructive/10 text-destructive", held: "bg-held/10 text-held", stopped: "bg-muted text-muted-foreground", unknown: "bg-unknown/10 text-unknown",
+}
+const NEXT_STATUS: Record<string, string> = { proposed: "Proposed", open: "Open", scheduled: "Scheduled" }
+const RELATION: Record<string, string> = { made_for: "Made for", sent_to: "Sent to", converted_to_contact: "Became a contact" }
+const SENDS_AS: Record<string, string> = {
+  brokerage: "The brokerage", multi_location: "The brokerage (several offices)", team: "The team", agent: "The agent personally", owner: "The person who made it",
+  admin_only: "The brokerage (admins only)", parent_owner: "Whoever owns the parent record", master: "The brokerage's master copy",
+}
+const MEASURE: Record<string, string> = {
+  click_rate: "click rate", conversions: "conversions", delivered: "delivered", engagement_rate: "engagement rate", engagement_score: "engagement score",
+  leads: "leads", open_rate: "open rate", performance_score: "performance score", pieces_mailed: "pieces mailed", qualified_leads: "qualified leads",
+  recipients: "recipients", revenue: "revenue", roi_percentage: "return on spend (%)", scans: "scans", seo_score: "search score", shares: "shares",
+  submissions: "form submissions", views: "views", reviews_left: "reviews left", homes_matched: "homes matched", homes_sent: "homes sent",
+}
+const ROLE: Record<string, string> = {
+  admin: "Admin", agent: "Agent", broker: "Broker", broker_admin: "Broker admin", broker_owner: "Broker owner", compliance_officer: "Compliance officer",
+  isa: "Inside sales (ISA)", support: "Support", tc: "Transaction coordinator", team_lead: "Team lead",
 }
 /** The ONE action door (app/api/marketing/content-command/route.ts): re-reads the row under the session, refuses what is not
  *  offered, calls the canonical writer, reads back. */
 const CONTENT_COMMAND_DOOR = "/api/marketing/content-command"
 const unknown = (v: unknown): string => (v === null || v === undefined || v === "" ? "unknown" : String(v))
+const measures = (m: Record<string, number> | null): string | null => (m ? Object.entries(m).map(([k, v]) => `${v.toLocaleString("en-US")} ${MEASURE[k] ?? "other measure"}`).join(" · ") : null)
+const day = (iso: string | null): string => {
+  if (!iso) return "unknown"
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? "unknown" : d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
+}
+const money = (n: number | null): string => (n === null ? "not set" : n.toLocaleString("en-US", { style: "currency", currency: "USD" }))
+const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+/** The accessible name of "Approval and next steps" — the table's caption and the phone list's label are this one string. */
+const DECISIONS_CAPTION = "The next decision on each piece, who is responsible for it, and where it stands"
 
-function groupKey(r: CatalogRow, view: View): string {
+function groupKey(r: CatalogRow, view: View, contactNo: Map<string, number>): string {
   switch (view) {
-    case "campaign": return r.campaign ? r.campaign.name ?? r.campaign.id : "No campaign"
-    case "topic": return r.topics.length ? r.topics.map((t) => t.title ?? t.id).join(" · ") : "No topic"
-    case "channel": return r.channels.length ? r.channels.map((c) => c.replace(/_/g, " ")).join(", ") : "No delivery channel"
-    case "artifact": return r.artifact.replace(/_/g, " ")
-    case "recipient": return r.recipientContactId ? `Recipient ${r.recipientContactId.slice(0, 8)}` : "No single recipient"
-    case "creator": return r.creatorUserId ?? r.creatorAgentId ?? "Creator unknown"
-    case "status": return r.statusLabel
+    case "campaign": return r.campaign ? r.campaign.name ?? "Unnamed campaign" : "No campaign"
+    case "purpose": return r.campaignPurposeLabel ?? "No stated purpose"
+    case "topic": return r.topics.length ? r.topics.map((t) => t.title ?? "Untitled topic").join(" · ") : "No topic"
+    case "channel": return r.channelLabels.length ? r.channelLabels.join(", ") : "No delivery channel"
+    case "artifact": return r.artifactLabel
+    case "recipient": return r.recipientContactId ? `One contact (no. ${contactNo.get(r.recipientContactId) ?? "?"} in this list)` : "No single recipient"
+    case "creator": return r.creatorName ?? (r.creatorUserId || r.creatorAgentId ? "A teammate (name not on file)" : "Maker not recorded")
+    case "status": return r.lifecycle.label
     case "result": return r.engagement || r.attributedResults ? "Has measured results" : "No measured result yet"
   }
 }
 
+/** WAVE 158 (158I): the whole chain on one line — topic → asset → channel → receipt → engagement → next trigger — from the fields
+ *  the record carries; a link the record does not carry reads "none" / "unknown", never a default. */
+function chainLine(r: CatalogRow): string {
+  const topic = r.topics.length ? r.topics.map((t) => t.title ?? "untitled topic").join(" · ") : "no topic"
+  const channel = r.channelLabels.length ? r.channelLabels.join(", ") : "no channel"
+  const receipt = r.receipts.length ? `${r.receipts.length} receipt${r.receipts.length === 1 ? "" : "s"}` : "no receipt"
+  const engagement = measures(r.engagement) ?? "engagement unknown"
+  const next = r.nextAction ? `${r.nextAction.actionLabel ?? "a next step"}${r.nextAction.dueAt ? ` (${day(r.nextAction.dueAt)})` : ""}`
+    : r.arbiterChoice?.nextOnRecord ? r.arbiterChoice.next : "no next trigger on record"
+  return `${topic} → ${r.artifactLabel} → ${channel} → ${receipt} → ${engagement} → ${next}`
+}
+
+// The pill WRAPS (follow-up 2): an honest stage reads long ("Handed to the mail provider — delivery not confirmed yet"), and a
+// no-wrap pill set the gallery column's minimum width, which pushed a 390 px phone into sideways scroll.
+function StagePill({ r }: { r: CatalogRow }) {
+  return <span className={`inline-flex max-w-full items-center rounded-2xl px-2.5 py-0.5 text-left text-xs font-semibold ${STAGE_TONE[r.lifecycle.stage]}`}>{r.lifecycle.label}</span>
+}
+
+/** The artifact's preview tile in the gallery: a picture when one exists, otherwise a plain label of what it is and why it cannot play. */
+function MediaTile({ r }: { r: CatalogRow }) {
+  const m = r.media
+  const dark = m.kind === "video"
+  const caption = m.state === "secured" ? "Secured document" : m.kind === "video" ? (m.state === "playable" ? "Video · plays" : m.state === "failed" ? "Video · render failed" : "Video · not rendered yet")
+    : m.kind === "pdf" ? (m.href ? "Printable PDF" : "PDF · not produced yet") : m.kind === "audio" ? (m.state === "playable" ? "Audio · plays" : "Audio · not ready") : r.artifactLabel
+  return (
+    <div className={`relative flex h-28 items-center justify-center overflow-hidden ${dark ? "bg-gradient-to-br from-primary via-primary to-info text-primary-foreground" : m.kind === "pdf" ? "bg-gradient-to-br from-warning/10 to-muted text-foreground" : "bg-gradient-to-br from-info/10 to-muted text-foreground"}`}>
+      {m.poster && m.state !== "secured" ? <img src={m.poster} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover opacity-80" /> : null}
+      <span className={`relative inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-wide ${m.poster ? "bg-background/90 text-foreground" : ""}`}>
+        {m.state === "secured" ? <Lock className="h-3.5 w-3.5" aria-hidden /> : m.kind === "video" && m.state === "playable" ? <Play className="h-3.5 w-3.5" aria-hidden /> : m.kind === "pdf" ? <FileText className="h-3.5 w-3.5" aria-hidden /> : null}
+        {caption}
+      </span>
+    </div>
+  )
+}
+
 export default function ContentCommandCenter() {
   const [rows, setRows] = useState<CatalogRow[]>([])
+  const [stages, setStages] = useState<Array<{ stage: Stage; label: string }>>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [scopeLabel, setScopeLabel] = useState<string | null>(null)
   const [search, setSearch] = useState("")
-  /** the committed query — a search runs on Enter / Refresh, not on every keystroke */
+  /** the committed query — a search runs on Enter / Search, not on every keystroke */
   const [query, setQuery] = useState("")
-  const [status, setStatus] = useState<CatalogStatus | "all">("all")
+  const [stage, setStage] = useState<Stage | "all">("all")
   const [view, setView] = useState<View>("topic")
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  const [designOpen, setDesignOpen] = useState<{ id: string | null } | null>(null)
   const [busy, setBusy] = useState<CatalogActionKind | null>(null)
   const [actionMessage, setActionMessage] = useState<string | null>(null)
   const [qrTarget, setQrTarget] = useState("")
+  // 159K2 (canary 5): the compliance officer's note, recorded with an approve / send on the action ledger
+  const [complianceNote, setComplianceNote] = useState("")
+  type Linkable = Awaited<ReturnType<typeof listLinkableCampaigns>>
+  type Platform = Awaited<ReturnType<typeof getPlatformMarketingSummary>>
+  const [linkable, setLinkable] = useState<Linkable | null>(null)
+  const [platform, setPlatform] = useState<Platform | null>(null)
+  const [linkTo, setLinkTo] = useState("")
+  const [linking, setLinking] = useState(false)
+  const detailHeading = useRef<HTMLHeadingElement>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
-    const res = await getContentCommandCenter({ search: query.trim() || null, status: status === "all" ? null : status })
+    const res = await getContentCommandCenter({ search: query.trim() || null })
     setLoading(false)
+    setStages(res.stages ?? [])
     if (!res.success) { setError(res.error ?? "Your content couldn't be loaded."); setRows([]); return }
     setError(null)
     setRows(res.rows)
     setNotice(res.notice)
     setScopeLabel(res.scopeLabel)
-  }, [query, status])
+  }, [query])
 
   useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    void listLinkableCampaigns().then(setLinkable)
+    void getPlatformMarketingSummary().then(setPlatform)
+  }, [])
 
+  const stageCount = useMemo(() => {
+    const c = new Map<Stage, number>()
+    for (const r of rows) c.set(r.lifecycle.stage, (c.get(r.lifecycle.stage) ?? 0) + 1)
+    return c
+  }, [rows])
+  const shown = useMemo(() => (stage === "all" ? rows : rows.filter((r) => r.lifecycle.stage === stage)), [rows, stage])
+  const contactNo = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const r of shown) if (r.recipientContactId && !m.has(r.recipientContactId)) m.set(r.recipientContactId, m.size + 1)
+    return m
+  }, [shown])
   const groups = useMemo(() => {
     const m = new Map<string, CatalogRow[]>()
-    for (const r of rows) { const k = groupKey(r, view); m.set(k, [...(m.get(k) ?? []), r]) }
+    for (const r of shown) { const k = groupKey(r, view, contactNo); m.set(k, [...(m.get(k) ?? []), r]) }
     return [...m.entries()]
-  }, [rows, view])
+  }, [shown, view, contactNo])
+  const decisions = useMemo(() => shown.filter((r) => r.nextAction).sort((a, b) => Number(b.nextAction!.status === "proposed") - Number(a.nextAction!.status === "proposed")).slice(0, 6), [shown])
+  const flow = useMemo(() => {
+    const isPool = (r: CatalogRow) => r.artifact === "topic" || r.artifact === "idea"
+    const isBrief = (r: CatalogRow) => r.artifact === "script" || r.artifact === "text_draft" || r.artifact === "template"
+    const topics = new Set(shown.flatMap((r) => r.topics.map((t) => t.id)))
+    return [
+      { n: "01", step: "Topic pool", what: "Questions people are asking", count: shown.filter(isPool).length + topics.size, unit: "topics and ideas" },
+      { n: "02", step: "Brief", what: "Scripts and drafts", count: shown.filter(isBrief).length, unit: "briefs" },
+      // OC-28: what is MADE (artifacts) and how it TRAVELS (channels) are two lists — a video is something made, never a channel
+      { n: "03", step: "Content version", what: "Made: flyer, slide deck, booklet, blog, newsletter, avatar video, mail piece, email, QR, social post", count: shown.filter((r) => !isPool(r) && !isBrief(r)).length, unit: "pieces" },
+      { n: "04", step: "Audience and sender", what: "Who it reaches and whose name it carries, approved first", count: shown.filter((r) => r.lifecycle.stage === "awaiting_approval").length, unit: "awaiting approval" },
+      { n: "05", step: "Schedule", what: "Approved and waiting for its time", count: shown.filter((r) => r.lifecycle.stage === "scheduled").length, unit: "scheduled" },
+      { n: "06", step: "Send receipts", what: "Sent by email, text, social, portal, mail or website — with proof it was handed over or delivered", count: shown.filter((r) => r.receipts.length > 0).length, unit: "with a receipt" },
+      { n: "07", step: "Outcome", what: "Opens, views, scans and leads it earned", count: shown.filter((r) => r.engagement || r.attributedResults).length, unit: "with results" },
+    ]
+  }, [shown])
   const selected = rows.find((r) => r.key === selectedKey) ?? null
+  const stripStages = stages.filter((s) => MAIN_STAGES.includes(s.stage) || (stageCount.get(s.stage) ?? 0) > 0)
+
+  function choose(r: CatalogRow) {
+    setSelectedKey(r.key); setActionMessage(null); setQrTarget(r.qrLinks[0]?.targetUrl ?? ""); setLinkTo(""); setComplianceNote("")
+    requestAnimationFrame(() => detailHeading.current?.focus())
+  }
+  // The "Approval and next steps" pieces, rendered once each and placed by both layouts (phone cards and the md+ table).
+  // The step control is a ≥44px touch target in both; it opens the piece through the one `choose` handler.
+  const decisionStep = (r: CatalogRow) => (
+    // visibly a link (a phone has no hover to reveal one)
+    <button type="button" onClick={() => choose(r)} className={`inline-flex min-h-touch items-center text-left font-medium text-primary underline underline-offset-2 ${focusRing}`}>{r.nextAction!.actionLabel ?? "Next step"}</button>
+  )
+  const decisionContext = (r: CatalogRow) => `${r.title} · ${r.artifactLabel} · ${r.channelLabels.join(", ") || "no delivery channel"}`
+  const decisionState = (r: CatalogRow) => (
+    <span className="inline-flex rounded-full bg-warning/10 px-2.5 py-0.5 text-xs font-semibold text-warning">{NEXT_STATUS[r.nextAction!.status] ?? "In progress"}</span>
+  )
 
   async function act(row: CatalogRow, kind: CatalogActionKind) {
     setBusy(kind)
@@ -95,143 +224,383 @@ export default function ContentCommandCenter() {
     try {
       const resp = await fetch(CONTENT_COMMAND_DOOR, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sourceType: row.sourceType, sourceId: row.sourceId, action: kind, targetUrl: kind === "change_qr_destination" ? qrTarget : null }),
+        // expectedVersion: the version this screen showed — a compliance approve / send refuses if the campaign changed since
+        body: JSON.stringify({ sourceType: row.sourceType, sourceId: row.sourceId, action: kind, targetUrl: kind === "change_qr_destination" ? qrTarget : null,
+          expectedVersion: row.version ?? null, reason: kind === "compliance_approve" || kind === "compliance_send" ? complianceNote.trim() || null : null }),
       })
       res = await resp.json()
     } catch {
       res = { success: false, error: "That didn't reach the server. Check your connection and try again." }
     }
     setBusy(null)
-    setActionMessage(res.success ? `Done — the record now reads: ${res.row?.statusLabel ?? "unknown"}.` : res.error ?? "That didn't go through.")
+    setActionMessage(res.success ? `Done. It now reads: ${res.row?.lifecycle?.label ?? res.row?.statusLabel ?? "unknown"}.` : res.error ?? "That didn't go through.")
     if (res.row) setRows((prev) => prev.map((r) => (r.key === res.row!.key ? res.row! : r)))
     else if (res.success) await load()
   }
 
-  return (
-    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_420px]">
-      <Card>
-        <CardHeader>
-          <CardTitle>Content and Channel Command Center</CardTitle>
-          <CardDescription>
-            Every idea, draft, render, post, mail piece and QR destination you can see — where it is going, who owns the next step and what
-            happened after delivery. Showing: {scopeLabel ?? "unknown scope"}.
-          </CardDescription>
-          <div className="flex flex-wrap gap-2 pt-2">
-            <div className="relative min-w-[220px] flex-1">
-              <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
-              <Input className="pl-8" placeholder="Search a topic, title or campaign" value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") setQuery(search) }} />
-            </div>
-            <Select value={status} onValueChange={(v) => setStatus(v as CatalogStatus | "all")}>
-              <SelectTrigger className="w-[190px]"><SelectValue placeholder="Any status" /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">Any status</SelectItem>
-                {STATUSES.map((st) => <SelectItem key={st.value} value={st.value}>{st.label}</SelectItem>)}
-              </SelectContent>
-            </Select>
-            <Select value={view} onValueChange={(v) => setView(v as View)}>
-              <SelectTrigger className="w-[190px]"><SelectValue /></SelectTrigger>
-              <SelectContent>{VIEWS.map((v) => <SelectItem key={v.value} value={v.value}>{v.label}</SelectItem>)}</SelectContent>
-            </Select>
-            <Button variant="outline" onClick={() => { if (query !== search) setQuery(search); else void load() }} disabled={loading}>{loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Refresh"}</Button>
-          </div>
-          {notice && <p className="text-sm text-amber-700 pt-2">{notice}</p>}
-          {error && <p className="text-sm text-red-700 pt-2">{error}</p>}
-        </CardHeader>
-        <CardContent className="space-y-5">
-          {!loading && rows.length === 0 && !error && <p className="text-sm text-muted-foreground">Nothing matches in what you can see.</p>}
-          {groups.map(([label, items]) => (
-            <div key={label} className="space-y-2">
-              <h4 className="text-sm font-semibold">{label} <span className="text-muted-foreground font-normal">({items.length})</span></h4>
-              {items.map((r) => (
-                <button key={r.key} type="button" onClick={() => { setSelectedKey(r.key); setActionMessage(null); setQrTarget(r.qrLinks[0]?.targetUrl ?? "") }}
-                  className={`w-full text-left rounded-lg border p-3 hover:bg-muted ${selectedKey === r.key ? "border-violet-500" : ""}`}>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium truncate">{r.secured && <Lock className="inline h-3 w-3 mr-1" />}{r.title}</span>
-                    <span className={`text-xs rounded px-2 py-0.5 whitespace-nowrap ${TONE[r.status] ?? "bg-zinc-100"}`}>{r.statusLabel}</span>
-                  </div>
-                  <div className="text-xs text-muted-foreground mt-1 flex flex-wrap gap-x-3">
-                    <span>{r.artifactType}</span><span>{r.channels.join(", ") || "channel unknown"}</span>
-                    <span className="font-mono">{r.sourceType}:{r.sourceId.slice(0, 8)}</span>
-                    {r.nextAction && <span>Next: {r.nextAction.action}</span>}
-                  </div>
-                </button>
-              ))}
-            </div>
-          ))}
-        </CardContent>
-      </Card>
+  async function linkToCampaign(row: CatalogRow) {
+    if (!linkTo) { setActionMessage("Choose a campaign first."); return }
+    setLinking(true)
+    const r = await registerCampaignSource({ campaignId: linkTo, sourceTable: row.sourceType as ContentSourceTable, sourceId: row.sourceId, assetName: row.title })
+    setLinking(false)
+    setActionMessage(r.success ? "Linked. It now counts toward that campaign and waits for its approval." : r.error ?? "It wasn't linked.")
+    if (r.success) await load()
+  }
 
-      <Card className="h-fit lg:sticky lg:top-4">
-        <CardHeader>
-          <CardTitle className="text-base">{selected ? selected.title : "Select an item"}</CardTitle>
-          {selected && <CardDescription className="font-mono text-xs">{selected.sourceType} · {selected.sourceId}</CardDescription>}
-        </CardHeader>
-        {selected && (
-          <CardContent className="space-y-4 text-sm">
-            {selected.thumbnailUrl && !selected.secured && <img src={selected.thumbnailUrl} alt="" className="rounded-md max-h-48 object-cover w-full" />}
-            {selected.preview && <p className="text-muted-foreground whitespace-pre-wrap">{selected.preview}</p>}
-            <dl className="grid grid-cols-[130px_1fr] gap-x-3 gap-y-1">
-              <dt className="text-muted-foreground">Status</dt><dd>{selected.statusLabel} <span className="text-xs text-muted-foreground">({unknown(selected.rawStatus)})</span></dd>
-              <dt className="text-muted-foreground">Artifact</dt><dd>{selected.artifact.replace(/_/g, " ")} <span className="text-xs text-muted-foreground">({selected.artifactType}{selected.format ? ` · ${selected.format}` : ""})</span></dd>
-              <dt className="text-muted-foreground">Delivered by</dt><dd>{selected.channels.length ? selected.channels.map((c) => c.replace(/_/g, " ")).join(", ") + (selected.channelVariants.length ? ` (${selected.channelVariants.join(", ")})` : "") : "no delivery channel"}</dd>
-              <dt className="text-muted-foreground">Lead link</dt><dd>{selected.leadLinkVisibility === "restricted" ? "restricted to the lead desk" : selected.leadLink ? `${selected.leadLink.relation.replace(/_/g, " ")} · ${selected.leadLink.leadIds.length} lead${selected.leadLink.leadIds.length === 1 ? "" : "s"} · owner: ${selected.leadLink.communicationOwner === "contact" ? "the contact's agent" : "lead desk"}` : "none"}</dd>
-              <dt className="text-muted-foreground">Contact</dt><dd>{selected.recipientContactId ? "linked" : "none"}</dd>
-              <dt className="text-muted-foreground">Version / expires</dt><dd>{unknown(selected.version)} · {unknown(selected.expiresAt)}</dd>
-              <dt className="text-muted-foreground">Topic</dt><dd>{selected.topics.map((t) => t.title ?? t.id).join(" · ") || "none linked"}</dd>
-              <dt className="text-muted-foreground">Campaign</dt><dd>{selected.campaign ? unknown(selected.campaign.name) : "none"}</dd>
-              <dt className="text-muted-foreground">Audience</dt><dd>{unknown(selected.audience)}</dd>
-              <dt className="text-muted-foreground">Brand voice</dt><dd>{unknown(selected.brandVoice)}</dd>
-              <dt className="text-muted-foreground">Rights</dt><dd>{selected.rightsVerdict ?? (selected.rights ? "recorded" : "unknown")}</dd>
-              <dt className="text-muted-foreground">Origin</dt><dd>{selected.origin ? `${selected.origin.table}:${selected.origin.id.slice(0, 8)}` : "unknown"}</dd>
-              <dt className="text-muted-foreground">Scheduled</dt><dd>{unknown(selected.scheduledAt)}</dd>
-              <dt className="text-muted-foreground">Provider cost</dt><dd>{selected.providerCostVisibility === "restricted" ? "restricted to finance admins" : selected.providerCostUsd === null ? "unknown" : `$${selected.providerCostUsd.toFixed(2)}`}</dd>
-              <dt className="text-muted-foreground">Engagement</dt><dd>{selected.engagement ? Object.entries(selected.engagement).map(([k, v]) => `${k} ${v}`).join(" · ") : "unknown"}</dd>
-              <dt className="text-muted-foreground">Results</dt><dd>{selected.attributedResults ? Object.entries(selected.attributedResults).map(([k, v]) => `${k} ${v}`).join(" · ") : "unknown"}</dd>
-              <dt className="text-muted-foreground">Receipts</dt><dd>{selected.receipts.length ? selected.receipts.map((x) => `${x.kind}${x.ref ? ` ${x.ref}` : ""}`).join(" · ") : "none"}</dd>
-              <dt className="text-muted-foreground">Last decision</dt><dd>{selected.lastDecision ? `${selected.lastDecision.what} → ${unknown(selected.lastDecision.outcome)} (${unknown(selected.lastDecision.by)})` : "none recorded"}</dd>
-            </dl>
-            {selected.nextAction && (
-              <div className="rounded-md border p-3 space-y-1">
-                <div className="font-medium">Next: {selected.nextAction.action} <Badge variant="outline">{selected.nextAction.status}</Badge></div>
-                <div className="text-xs text-muted-foreground">Manager: {unknown(selected.nextAction.manager)} · Trigger: {unknown(selected.nextAction.trigger)} · Due: {unknown(selected.nextAction.dueAt)}</div>
-                {selected.nextAction.why && <div className="text-xs">{selected.nextAction.why}</div>}
-              </div>
-            )}
-            {selected.approvals && (
-              <ul className="text-xs space-y-1">{selected.approvals.map((a) => <li key={a.authority} className={a.ok ? "text-emerald-700" : "text-muted-foreground"}>{a.ok ? "✓ You may decide" : "— Not yours"}: {a.authority.replace(/_/g, " ")} — {a.why}</li>)}</ul>
-            )}
-            {selected.dependencies.length > 0 && (
-              <ul className="space-y-1">{selected.dependencies.map((d) => <li key={`${d.kind}:${d.ref}`} className={d.satisfied ? "text-emerald-700" : "text-red-700"}>{d.satisfied ? "✓" : "✗"} {d.note}</li>)}</ul>
-            )}
-            {selected.qrLinks.length > 0 && (
-              <div className="space-y-1">{selected.qrLinks.map((q) => <div key={q.qrCodeId} className="text-xs">QR /{unknown(q.slug)} → {unknown(q.targetUrl)} · v{unknown(q.version)} · {q.active ? "live" : "not live"} · scans {unknown(q.scans)}</div>)}</div>
-            )}
-            {selected.actions.some((a) => a.kind === "change_qr_destination") && (
-              <Input value={qrTarget} onChange={(e) => setQrTarget(e.target.value)} placeholder="New destination (the printed code stays the same)" />
-            )}
-            <div className="flex flex-wrap gap-2">
-              {selected.actions.map((a) => (
-                <Button key={`${a.kind}:${a.writer}`} size="sm" variant={a.kind === "decline_proposal" || a.kind === "reject" ? "outline" : "default"} disabled={busy !== null} onClick={() => void act(selected, a.kind)}>
-                  {busy === a.kind ? <Loader2 className="h-3 w-3 animate-spin mr-1" /> : null}{a.label}
-                </Button>
-              ))}
+  const canLink = !!selected && !selected.secured && !!linkable?.linkableSources.includes(selected.sourceType as ContentSourceTable)
+  const budget = selected?.campaign ? linkable?.campaigns.find((c) => c.id === selected.campaign!.id) ?? null : null
+
+  return (
+    <div className="space-y-6">
+      <section aria-labelledby="ccc-title" className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-1">
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">One catalog · every format and delivery path</p>
+          <h2 id="ccc-title" className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Content &amp; Channel Command Center</h2>
+          <p className="max-w-2xl text-sm text-muted-foreground">
+            Start from the question your clients are asking, not from a posting schedule. Everything you can see is here — where it is going,
+            who owns the next step, and what happened after it went out.
+          </p>
+          <p className="pt-1 text-xs text-muted-foreground">Showing: <span className="font-medium text-foreground">{scopeLabel ?? "unknown scope"}</span></p>
+        </div>
+        <form className="flex w-full flex-wrap items-center gap-2 sm:w-auto" role="search" onSubmit={(e) => { e.preventDefault(); setQuery(search) }}>
+          <label htmlFor="ccc-search" className="sr-only">Search a topic, title or campaign</label>
+          <div className="relative min-w-0 flex-1 sm:w-64">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+            <Input id="ccc-search" className="min-h-touch pl-8" placeholder="Topic, title or campaign" value={search} onChange={(e) => setSearch(e.target.value)} />
+          </div>
+          <Button onClick={() => { if (query !== search) setQuery(search); else void load() }} type="button" variant="outline" className="min-h-touch" disabled={loading} aria-label={loading ? "Loading" : "Refresh"}>
+            {loading ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden /> : <RefreshCw className="h-4 w-4" aria-hidden />}
+            <span className="ml-1.5">{query !== search ? "Search" : "Refresh"}</span>
+          </Button>
+          <Button type="button" className="min-h-touch" onClick={() => setDesignOpen({ id: null })}>
+            <Palette className="mr-1.5 h-4 w-4" aria-hidden />Design Studio
+          </Button>
+        </form>
+      </section>
+      {designOpen ? <DesignStudioEditor initialDesignId={designOpen.id} onClose={() => { setDesignOpen(null); void load() }} /> : null}
+
+      {platform && platform.visible ? (
+        <section aria-labelledby="ccc-platform" className="rounded-2xl border border-held/30 bg-held/5 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 id="ccc-platform" className="text-sm font-semibold text-foreground">VIPAgents.ai&apos;s own marketing <span className="ml-1 rounded-full bg-held/10 px-2 py-0.5 text-xs font-semibold text-held">Platform staff only</span></h3>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Posts: {platform.drafts ? `${platform.drafts.draft} drafts · ${platform.drafts.approved} approved · ${platform.drafts.posted} posted` : "unknown"} ·
+                Platform campaigns: {platform.campaigns ? `${platform.campaigns.total} (${platform.campaigns.live} live)` : "unknown"}
+              </p>
+              {platform.error ? <p className="mt-1 text-xs text-warning">{platform.error}</p> : null}
             </div>
-            {selected.blocked.length > 0 && <ul className="text-xs text-muted-foreground space-y-1">{selected.blocked.map((b) => <li key={b.kind}>Not available — {b.reason}</li>)}</ul>}
-            {actionMessage && <p className="text-sm">{actionMessage}</p>}
-            {selected.openHref && selected.openHref !== selected.link && (
-              <a href={selected.openHref} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-violet-700 underline text-xs mr-3">
-                Preview {selected.artifact.replace(/_/g, " ")} <ExternalLink className="h-3 w-3" />
-              </a>
-            )}
-            {selected.link && (
-              <a href={selected.link} className="inline-flex items-center gap-1 text-violet-700 underline text-xs">
-                {selected.secured ? "Open in its secured workspace" : "Open where it is edited"} <ExternalLink className="h-3 w-3" />
-              </a>
-            )}
-          </CardContent>
-        )}
-      </Card>
-      <div className="lg:col-span-2"><DelegatedMarketingCard /></div>
+            <a href={platform.href} className={`inline-flex min-h-touch items-center gap-1 rounded-md px-3 text-sm font-medium text-primary underline underline-offset-2 ${focusRing}`}>Open platform growth <ArrowRight className="h-4 w-4" aria-hidden /></a>
+          </div>
+        </section>
+      ) : null}
+
+      {notice ? <p role="status" className="rounded-xl border border-warning/30 bg-warning/5 px-4 py-3 text-sm text-warning">{notice}</p> : null}
+
+      <nav aria-label="Filter by where it stands" className="flex flex-wrap gap-2">
+        <button type="button" aria-pressed={stage === "all"} onClick={() => setStage("all")} className={`inline-flex min-h-touch items-center gap-2 rounded-full border px-3 text-sm font-medium ${stage === "all" ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-foreground hover:bg-muted"} ${focusRing}`}>
+          Everything <span className="tabular-nums opacity-80">{rows.length}</span>
+        </button>
+        {stripStages.map((s) => (
+          <button key={s.stage} type="button" aria-pressed={stage === s.stage} onClick={() => setStage(stage === s.stage ? "all" : s.stage)}
+            className={`inline-flex min-h-touch items-center gap-2 rounded-full border px-3 text-sm font-medium ${stage === s.stage ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-foreground hover:bg-muted"} ${focusRing}`}>
+            {s.label} <span className="tabular-nums opacity-80">{stageCount.get(s.stage) ?? 0}</span>
+          </button>
+        ))}
+      </nav>
+
+      {error ? (
+        <SurfaceState kind="error" title={error} detail="Nothing below is a real reading until it loads. Try again in a moment." next={{ label: "Reload the Command Center", href: "/dashboard/marketing/studio?tab=command" }} />
+      ) : loading && rows.length === 0 ? (
+        <SurfaceState kind="loading" title="Loading your content" />
+      ) : (
+        <>
+          <div className="grid gap-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+            <section aria-labelledby="ccc-flow" className="rounded-2xl border border-border bg-card p-5 shadow-sm">
+              <h3 id="ccc-flow" className="text-lg font-semibold text-foreground">From a client&apos;s question to a useful answer</h3>
+              <p className="mt-1 text-sm text-muted-foreground">Counts come from the records below{stage === "all" ? "" : " (filtered)"} — nothing is estimated.</p>
+              <ol className="mt-4 grid grid-cols-2 gap-3 xl:grid-cols-4">
+                {flow.map((f) => (
+                  <li key={f.n} className="rounded-xl border border-border bg-muted/40 p-3">
+                    <p className="text-xs text-muted-foreground">{f.n}</p>
+                    <p className="text-sm font-semibold text-foreground">{f.step}</p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">{f.what}</p>
+                    <p className="mt-2 text-sm text-foreground"><span className="text-lg font-bold tabular-nums">{f.count}</span> {f.unit}</p>
+                  </li>
+                ))}
+              </ol>
+            </section>
+
+            <section aria-labelledby="ccc-decisions" className="rounded-2xl border border-border bg-card p-5 shadow-sm">
+              <h3 id="ccc-decisions" className="text-lg font-semibold text-foreground">Approval and next steps</h3>
+              {decisions.length === 0 ? (
+                <p className="mt-3 text-sm text-muted-foreground">Nothing here is waiting on a decision.</p>
+              ) : (
+                // Two renderings of ONE list (wave 159, 159K2 follow-up 2): below md each decision is a card, from md up the
+                // same decisions sit in a table inside a horizontal scroll container. Both call the one `choose` handler
+                // through the one `decisionStep` control, and both carry the same accessible name (DECISIONS_CAPTION).
+                <>
+                  <ol aria-label={DECISIONS_CAPTION} className="mt-3 divide-y divide-border md:hidden">
+                    {decisions.map((r) => (
+                      <li key={r.key} className="space-y-1.5 py-3">
+                        {decisionStep(r)}
+                        <p className="text-xs text-muted-foreground">{decisionContext(r)}</p>
+                        <dl className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
+                          <div className="flex items-center gap-1.5"><dt className="text-muted-foreground">Responsible:</dt><dd className="text-foreground">{r.nextAction!.managerLabel ?? "You"}</dd></div>
+                          <div className="flex items-center gap-1.5"><dt className="sr-only">State:</dt><dd>{decisionState(r)}</dd></div>
+                        </dl>
+                      </li>
+                    ))}
+                  </ol>
+                  <div className="mt-3 hidden md:block overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <caption className="sr-only">{DECISIONS_CAPTION}</caption>
+                      <thead>
+                        <tr className="border-b border-border text-xs uppercase tracking-wide text-muted-foreground">
+                          <th scope="col" className="py-2 pr-2 font-semibold">Decision</th>
+                          <th scope="col" className="py-2 pr-2 font-semibold">Responsible</th>
+                          <th scope="col" className="py-2 font-semibold">State</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {decisions.map((r) => (
+                          <tr key={r.key} className="border-b border-border last:border-0 align-top">
+                            <td className="py-2.5 pr-2">
+                              {decisionStep(r)}
+                              <span className="block text-xs text-muted-foreground">{decisionContext(r)}</span>
+                            </td>
+                            {/* each cell's first line sits level with the 44 px step control beside it */}
+                            <td className="py-2.5 pr-2 text-foreground"><span className="inline-flex min-h-touch items-center">{r.nextAction!.managerLabel ?? "You"}</span></td>
+                            <td className="py-2.5"><span className="inline-flex min-h-touch items-center">{decisionState(r)}</span></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+              <p className="mt-4 border-t border-border pt-3 text-xs text-muted-foreground">Results count only from real receipts and outcomes we can attribute. Every step names who owns it and what happens next.</p>
+            </section>
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_420px]">
+            <section aria-labelledby="ccc-artifacts" className="rounded-2xl border border-border bg-card p-5 shadow-sm">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h3 id="ccc-artifacts" className="text-lg font-semibold text-foreground">Artifacts <span className="font-normal text-muted-foreground">(kept apart from channels)</span></h3>
+                  <p className="text-sm text-muted-foreground">What was made, and separately how it reaches people. Choose one to see the whole story.</p>
+                </div>
+                <div className="w-full sm:w-56">
+                  <label htmlFor="ccc-view" className="sr-only">Group by</label>
+                  <Select value={view} onValueChange={(v) => setView(v as View)}>
+                    <SelectTrigger id="ccc-view" className="min-h-touch"><SelectValue /></SelectTrigger>
+                    <SelectContent>{VIEWS.map((v) => <SelectItem key={v.value} value={v.value}>{v.label}</SelectItem>)}</SelectContent>
+                  </Select>
+                </div>
+              </div>
+              {shown.length === 0 ? (
+                <div className="mt-5">
+                  <SurfaceState kind="empty" title={rows.length === 0 ? (query ? "Nothing matches that search in what you can see." : "Nothing has been made yet in what you can see.") : "Nothing is in that stage right now."}
+                    detail={rows.length === 0 ? "New pieces appear here as soon as they are drafted — an idea, a post, a mail piece or a video." : "Choose Everything to see the rest."}
+                    next={{ label: "Start a piece in the studio", href: "/dashboard/marketing/studio?tab=assets" }} />
+                </div>
+              ) : (
+                <div className="mt-5 space-y-6">
+                  {groups.map(([label, items]) => (
+                    <div key={label} className="space-y-3">
+                      <h4 className="text-sm font-semibold text-foreground">{label} <span className="font-normal text-muted-foreground">({items.length})</span></h4>
+                      <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                        {items.map((r) => (
+                          <li key={r.key}>
+                            <button type="button" aria-pressed={selectedKey === r.key} onClick={() => choose(r)}
+                              className={`group flex h-full w-full flex-col overflow-hidden rounded-2xl border bg-card text-left shadow-sm hover:shadow-md motion-safe:transition-shadow ${selectedKey === r.key ? "border-primary ring-2 ring-primary/30" : "border-border"} ${focusRing}`}>
+                              <MediaTile r={r} />
+                              <span className="flex flex-1 flex-col gap-1.5 p-3">
+                                <span className="flex items-start justify-between gap-2">
+                                  <span className="font-semibold text-foreground">{r.secured ? <><Lock className="mr-1 inline h-3 w-3" aria-hidden /><span className="sr-only">Secured: </span></> : null}{r.title}</span>
+                                </span>
+                                <StagePill r={r} />
+                                <span className="text-xs text-muted-foreground"><span className="font-medium text-foreground">Artifact:</span> {r.artifactLabel}</span>
+                                <span className="text-xs text-muted-foreground"><span className="font-medium text-foreground">Channels:</span> {r.channelLabels.join(", ") || "none yet"}</span>
+                                {r.creatorName ? <span className="text-xs text-muted-foreground">By {r.creatorName}</span> : null}
+                              </span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section aria-labelledby="ccc-detail" className="h-fit rounded-2xl border border-border bg-card p-5 shadow-sm lg:sticky lg:top-4">
+              <h3 id="ccc-detail" ref={detailHeading} tabIndex={-1} className="text-lg font-semibold text-foreground focus:outline-none">{selected ? selected.title : "Choose a piece to see its story"}</h3>
+              {!selected ? (
+                <p className="mt-2 text-sm text-muted-foreground">Where it is going, who approved it, whose name it carries, what it cost and what came back.</p>
+              ) : (
+                <div className="mt-3 space-y-4 text-sm">
+                  <div className="space-y-1">
+                    <StagePill r={selected} />
+                    <p className="text-muted-foreground">{selected.lifecycle.evidence}</p>
+                  </div>
+                  {selected.design ? (
+                    <Button type="button" className="min-h-touch" onClick={() => setDesignOpen({ id: selected.sourceId })}>
+                      <Palette className="mr-1.5 h-4 w-4" aria-hidden />Edit design <span className="ml-1 text-xs opacity-80">(revision {selected.design.revision})</span>
+                    </Button>
+                  ) : null}
+
+                  <div className="space-y-2">
+                    {selected.media.kind === "video" && selected.media.href ? (
+                      <>
+                        <video controls preload="none" playsInline poster={selected.media.poster ?? undefined} src={selected.media.href} className="w-full rounded-xl bg-primary" aria-label={`Video: ${selected.title}`} />
+                        <p className="text-xs text-muted-foreground">{selected.media.note} No caption file is attached to this render.</p>
+                      </>
+                    ) : selected.media.kind === "audio" && selected.media.href ? (
+                      <audio controls preload="none" src={selected.media.href} className="w-full" aria-label={`Audio: ${selected.title}`} />
+                    ) : selected.media.kind === "video" || selected.media.kind === "audio" ? (
+                      <p role="note" className={`rounded-xl border p-3 ${selected.media.state === "failed" ? "border-destructive/30 bg-destructive/5 text-destructive" : "border-border bg-muted/50 text-foreground"}`}>{selected.media.note}</p>
+                    ) : null}
+                    {selected.media.kind !== "video" && selected.thumbnailUrl && !selected.secured ? <img src={selected.thumbnailUrl} alt="" className="max-h-48 w-full rounded-xl object-cover" /> : null}
+                    {selected.media.kind === "pdf" && selected.media.href ? (
+                      <a href={selected.media.href} target="_blank" rel="noopener noreferrer" className={`inline-flex min-h-touch items-center gap-2 rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90 ${focusRing}`}>
+                        <FileText className="h-4 w-4" aria-hidden /> Open printable PDF <span className="sr-only">(opens in a new tab)</span>
+                      </a>
+                    ) : selected.media.kind === "pdf" ? <p className="text-xs text-muted-foreground">{selected.media.note}</p> : null}
+                    {selected.media.state === "secured" ? <p className="text-xs text-muted-foreground">{selected.media.note}</p> : null}
+                  </div>
+
+                  <div className="rounded-xl border border-border p-3">
+                    <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Identity, rights and budget</h4>
+                    <dl className="mt-2 grid grid-cols-[120px_1fr] gap-x-3 gap-y-1">
+                      <dt className="text-muted-foreground">Made by</dt><dd>{selected.creatorName ?? "unknown"}</dd>
+                      <dt className="text-muted-foreground">Sends as</dt><dd>{selected.visibility ? SENDS_AS[selected.visibility] ?? "unknown" : "unknown"}</dd>
+                      <dt className="text-muted-foreground">Rights</dt><dd>{selected.rightsVerdict === "ok" ? "Cleared" : selected.rightsVerdict ? "Not cleared — the rights record is incomplete" : selected.rights ? "Recorded, not checked" : "unknown"}</dd>
+                      <dt className="text-muted-foreground">What it cost</dt><dd>{selected.providerCostVisibility === "restricted" ? "Only finance admins see this" : selected.providerCostUsd === null ? "unknown" : money(selected.providerCostUsd)}</dd>
+                      <dt className="text-muted-foreground">Campaign budget</dt><dd>{!selected.campaign ? "No campaign" : budget ? `${money(budget.budgetTotal)} budget · ${money(budget.budgetSpent)} spent` : "unknown"}</dd>
+                    </dl>
+                  </div>
+
+                  <dl className="grid grid-cols-[120px_1fr] gap-x-3 gap-y-1">
+                    <dt className="text-muted-foreground">Artifact</dt><dd>{selected.artifactLabel}</dd>
+                    <dt className="text-muted-foreground">Channels</dt><dd>{selected.channelLabels.join(", ") || "no delivery channel"}</dd>
+                    <dt className="text-muted-foreground">Lead link</dt><dd>{selected.leadLinkVisibility === "restricted" ? "restricted to the lead desk" : selected.leadLink ? `${RELATION[selected.leadLink.relation] ?? "Linked to"} ${selected.leadLink.leadIds.length} lead${selected.leadLink.leadIds.length === 1 ? "" : "s"} · owner: ${selected.leadLink.communicationOwner === "contact" ? "the contact's agent" : "lead desk"}` : "none"}</dd>
+                    <dt className="text-muted-foreground">Contact</dt><dd>{selected.recipientContactId ? "linked" : "none"}</dd>
+                    <dt className="text-muted-foreground">Version</dt><dd>{unknown(selected.version)}{selected.expiresAt ? ` · expires ${day(selected.expiresAt)}` : ""}</dd>
+                    <dt className="text-muted-foreground">Topic</dt><dd>{selected.topics.map((t) => t.title ?? "untitled topic").join(" · ") || "none linked"}</dd>
+                    <dt className="text-muted-foreground">Campaign</dt><dd>{selected.campaign ? selected.campaign.name ?? "Unnamed campaign" : "none"}</dd>
+                    <dt className="text-muted-foreground">Purpose</dt><dd data-testid="ccc-campaign-purpose">{selected.campaignPurposeLabel ?? "not stated"}</dd>
+                    <dt className="text-muted-foreground">Chain</dt><dd data-testid="ccc-chain">{chainLine(selected)}</dd>
+                    <dt className="text-muted-foreground">Audience</dt><dd>{selected.audience && !/^[[{]/.test(selected.audience.trim()) ? selected.audience : selected.audience ? "set on the record" : "unknown"}</dd>
+                    <dt className="text-muted-foreground">Scheduled</dt><dd>{day(selected.scheduledAt)}</dd>
+                    <dt className="text-muted-foreground">Engagement</dt><dd>{measures(selected.engagement) ?? "unknown"}</dd>
+                    <dt className="text-muted-foreground">Results</dt><dd>{measures(selected.attributedResults) ?? "unknown"}</dd>
+                    <dt className="text-muted-foreground">Last decision</dt><dd>{selected.lastDecision ? selected.lastDecision.summary ?? "recorded" : "none recorded"}</dd>
+                  </dl>
+
+                  <div className="space-y-1 rounded-xl border border-border p-3" data-testid="ccc-arbiter-choice">
+                    <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{selected.arbiterChoice?.about === "piece" ? "Decision about this piece" : "Latest decision for this person"}</h4>
+                    {selected.arbiterChoice ? (
+                      <>
+                        <dl className="grid grid-cols-[120px_1fr] gap-x-3 gap-y-1">
+                          <dt className="text-muted-foreground">Decision</dt><dd>{selected.arbiterChoice.verb}{selected.arbiterChoice.made ? ` · ${selected.arbiterChoice.made}` : ""}</dd>
+                          <dt className="text-muted-foreground">Channel</dt><dd>{selected.arbiterChoice.channels.join(", ") || "none"}</dd>
+                          <dt className="text-muted-foreground">When</dt><dd>{selected.arbiterChoice.timing}</dd>
+                          <dt className="text-muted-foreground">Accountable</dt><dd>{selected.arbiterChoice.managerLabel ?? "not recorded"}</dd>
+                          <dt className="text-muted-foreground">Because</dt><dd>{selected.arbiterChoice.because ?? "not recorded"}</dd>
+                          <dt className="text-muted-foreground">Then</dt><dd>{selected.arbiterChoice.next}</dd>
+                          <dt className="text-muted-foreground">Decided by</dt><dd>{selected.arbiterChoice.decidedBy}{selected.arbiterChoice.decidedAt ? `, ${day(selected.arbiterChoice.decidedAt)}` : ""}</dd>
+                        </dl>
+                        {selected.arbiterChoice.heldChannels.length > 0 ? (
+                          <ul className="space-y-0.5 text-xs text-muted-foreground" aria-label="Channels this decision could not use">
+                            {selected.arbiterChoice.heldChannels.map((h) => <li key={h}><span className="font-semibold text-foreground">Not used — </span>{h}</li>)}
+                          </ul>
+                        ) : null}
+                      </>
+                    ) : (
+                      <p className="text-xs text-muted-foreground">No decision about this person is on record, so nothing is promised to follow.</p>
+                    )}
+                  </div>
+                  {selected.nextAction ? (
+                    <div className="space-y-1 rounded-xl border border-border p-3">
+                      <p className="font-medium">Next: {selected.nextAction.actionLabel ?? "a next step"} <span className="ml-1 rounded-full bg-warning/10 px-2 py-0.5 text-xs font-semibold text-warning">{NEXT_STATUS[selected.nextAction.status] ?? "In progress"}</span></p>
+                      <p className="text-xs text-muted-foreground">Responsible: {selected.nextAction.managerLabel ?? "you"} · Due: {day(selected.nextAction.dueAt)}</p>
+                      {selected.nextAction.why ? <p className="text-xs">{selected.nextAction.why}</p> : null}
+                    </div>
+                  ) : null}
+                  {selected.approvals ? (
+                    <ul className="space-y-1 text-xs" aria-label="Who may approve it">
+                      {selected.approvals.map((a) => <li key={a.authority} className={a.ok ? "text-success" : "text-muted-foreground"}><span className="font-semibold">{a.ok ? "You may decide" : "Not yours"}:</span> {a.label} — {a.why}</li>)}
+                    </ul>
+                  ) : null}
+                  {selected.dependencies.length > 0 ? (
+                    <ul className="space-y-1" aria-label="What it depends on">
+                      {selected.dependencies.map((d) => <li key={`${d.kind}:${d.ref}`} className={d.satisfied ? "text-success" : "text-destructive"}><span aria-hidden>{d.satisfied ? "✓ " : "✗ "}</span><span className="sr-only">{d.satisfied ? "Ready: " : "Missing: "}</span>{d.note}</li>)}
+                    </ul>
+                  ) : null}
+                  {selected.qrLinks.length > 0 ? (
+                    <div className="space-y-1">{selected.qrLinks.map((q) => <p key={q.qrCodeId} className="text-xs">QR code /{unknown(q.slug)} → {unknown(q.targetUrl)} · version {unknown(q.version)} · {q.active ? "live" : "not live"} · {q.scans === null ? "scans unknown" : `${q.scans} scan${q.scans === 1 ? "" : "s"}`}</p>)}</div>
+                  ) : null}
+                  {selected.actions.some((a) => a.kind === "change_qr_destination") ? (
+                    <div>
+                      <label htmlFor="ccc-qr" className="text-xs font-medium">New destination (the printed code stays the same)</label>
+                      <Input id="ccc-qr" className="mt-1 min-h-touch" value={qrTarget} onChange={(e) => setQrTarget(e.target.value)} placeholder="https://" />
+                    </div>
+                  ) : null}
+                  {selected.actions.some((a) => a.kind === "compliance_approve" || a.kind === "compliance_send") ? (
+                    <div>
+                      <label htmlFor="ccc-compliance-note" className="text-xs font-medium">Compliance note (kept on the record with your approval or send)</label>
+                      <Input id="ccc-compliance-note" className="mt-1 min-h-touch" value={complianceNote} maxLength={500} onChange={(e) => setComplianceNote(e.target.value)} placeholder="Optional — what you checked" />
+                    </div>
+                  ) : null}
+                  <div className="flex flex-wrap gap-2">
+                    {selected.actions.map((a) => (
+                      <Button key={`${a.kind}:${a.writer}`} size="sm" variant={a.kind === "decline_proposal" || a.kind === "reject" ? "outline" : "default"} disabled={busy !== null} onClick={() => void act(selected, a.kind)} className="min-h-touch">
+                        {busy === a.kind ? <Loader2 className="mr-1 h-3 w-3 motion-safe:animate-spin" aria-hidden /> : null}{a.label}
+                      </Button>
+                    ))}
+                  </div>
+                  {selected.blocked.length > 0 ? <ul className="space-y-1 text-xs text-muted-foreground">{selected.blocked.map((b) => <li key={b.kind}>Not available — {b.reason}</li>)}</ul> : null}
+
+                  {canLink ? (
+                    <div className="space-y-2 rounded-xl border border-border p-3">
+                      <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Link to a campaign</h4>
+                      {linkable && linkable.campaigns.length > 0 ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label htmlFor="ccc-link" className="sr-only">Campaign</label>
+                          <Select value={linkTo} onValueChange={setLinkTo}>
+                            <SelectTrigger id="ccc-link" className="min-h-touch w-full sm:w-56"><SelectValue placeholder="Choose a campaign" /></SelectTrigger>
+                            <SelectContent>{linkable.campaigns.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
+                          </Select>
+                          <Button onClick={() => void linkToCampaign(selected)} size="sm" variant="outline" className="min-h-touch" disabled={linking || !linkTo}>
+                            {linking ? <Loader2 className="mr-1 h-3 w-3 motion-safe:animate-spin" aria-hidden /> : null}Link
+                          </Button>
+                        </div>
+                      ) : <p className="text-xs text-muted-foreground">{linkable?.error ?? "You have no campaign to add it to yet."}</p>}
+                    </div>
+                  ) : null}
+
+                  <p role="status" aria-live="polite" className="text-sm">{actionMessage ?? ""}</p>
+                  <div className="flex flex-wrap gap-3">
+                    {selected.openHref && selected.openHref !== selected.link && selected.openHref !== selected.media.href ? (
+                      <a href={selected.openHref} target="_blank" rel="noopener noreferrer" className={`inline-flex min-h-touch items-center gap-1 text-sm text-primary underline underline-offset-2 ${focusRing}`}>
+                        Preview the {selected.artifactLabel.toLowerCase()} <ExternalLink className="h-3 w-3" aria-hidden /><span className="sr-only">(opens in a new tab)</span>
+                      </a>
+                    ) : null}
+                    {selected.link ? (
+                      <a href={selected.link} className={`inline-flex min-h-touch items-center gap-1 text-sm text-primary underline underline-offset-2 ${focusRing}`}>
+                        {selected.secured ? "Open in its secured workspace" : "Open where it is edited"} <ArrowRight className="h-3 w-3" aria-hidden />
+                      </a>
+                    ) : null}
+                  </div>
+                </div>
+              )}
+            </section>
+          </div>
+        </>
+      )}
+      <DelegatedMarketingCard />
+      <AgentDelegationPanel />
     </div>
   )
 }
@@ -266,34 +635,35 @@ function DelegatedMarketingCard() {
     if (r.success) await refresh()
   }
   const teamName = (id: string | null) => board.teams.find((t) => t.id === id)?.name ?? "a team"
+  const mayWords = (may: string[]) => may.map((m) => (m === "approve" ? "approve" : m === "prepare" ? "prepare" : "other")).join(" and ")
   return (
-    <Card>
+    <Card className="rounded-2xl">
       <CardHeader>
         <CardTitle className="text-base">Delegated office marketing</CardTitle>
         <CardDescription>Let an office prepare (and, if you choose, approve) marketing in the brokerage&apos;s or a team&apos;s name. It sends with that principal&apos;s brand and return address — never its own office&apos;s. An office association alone grants nothing.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
-        <div className="flex flex-wrap gap-2 items-center">
+        <div className="flex flex-wrap items-center gap-2">
           <Select value={person} onValueChange={setPerson}>
-            <SelectTrigger className="w-[220px]"><SelectValue placeholder="Person" /></SelectTrigger>
-            <SelectContent>{board.people.map((p) => <SelectItem key={p.id} value={p.id}>{p.name} · {p.userType.replace(/_/g, " ")}</SelectItem>)}</SelectContent>
+            <SelectTrigger className="min-h-touch w-[220px]" aria-label="Person"><SelectValue placeholder="Person" /></SelectTrigger>
+            <SelectContent>{board.people.map((p) => <SelectItem key={p.id} value={p.id}>{p.name} · {ROLE[p.userType] ?? "Team member"}</SelectItem>)}</SelectContent>
           </Select>
           <Select value={principal} onValueChange={setPrincipal}>
-            <SelectTrigger className="w-[220px]"><SelectValue placeholder="Markets for" /></SelectTrigger>
+            <SelectTrigger className="min-h-touch w-[220px]" aria-label="Markets for"><SelectValue placeholder="Markets for" /></SelectTrigger>
             <SelectContent>
               {board.canGrantBrokerage && <SelectItem value="brokerage">The brokerage</SelectItem>}
               {board.teams.map((t) => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}
             </SelectContent>
           </Select>
-          <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={approve} onChange={(e) => setApprove(e.target.checked)} /> may also approve</label>
-          <Button size="sm" disabled={working} onClick={() => void grant()}>{working ? <Loader2 className="h-3 w-3 animate-spin mr-1" /> : null}Delegate</Button>
+          <label className="flex min-h-touch items-center gap-2 text-xs"><input type="checkbox" checked={approve} onChange={(e) => setApprove(e.target.checked)} /> may also approve</label>
+          <Button size="sm" disabled={working} onClick={() => void grant()} className="min-h-touch">{working ? <Loader2 className="mr-1 h-3 w-3 motion-safe:animate-spin" aria-hidden /> : null}Delegate</Button>
         </div>
-        {message && <p className="text-xs">{message}</p>}
+        {message && <p role="status" className="text-xs">{message}</p>}
         {board.current.length > 0 ? (
           <ul className="space-y-1">{board.current.map((c) => (
             <li key={`${c.userId}:${c.actsFor}:${c.teamId ?? ""}`} className="flex items-center gap-2 text-xs">
-              <span>{c.name} — for {c.actsFor === "brokerage" ? "the brokerage" : teamName(c.teamId)} ({c.may.join(", ")})</span>
-              <Button size="sm" variant="outline" disabled={working} onClick={() => void revoke(c.userId, c.actsFor, c.teamId)}>Remove</Button>
+              <span>{c.name} — for {c.actsFor === "brokerage" ? "the brokerage" : teamName(c.teamId)} (may {mayWords(c.may)})</span>
+              <Button size="sm" variant="outline" disabled={working} onClick={() => void revoke(c.userId, c.actsFor, c.teamId)} className="min-h-touch">Remove</Button>
             </li>
           ))}</ul>
         ) : <p className="text-xs text-muted-foreground">No delegations yet.</p>}

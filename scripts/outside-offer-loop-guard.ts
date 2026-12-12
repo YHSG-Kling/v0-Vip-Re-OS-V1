@@ -76,6 +76,8 @@ const STUBS: Record<string, string> = {
   "./respond-to-counter": "export const respondToCounter = async (p) => { globalThis.__143A.counterResponses.push(p); return { success: true } }",
   "@/lib/inbound-mail/resolve-user-provider": "export const resolveInboundEmailProviderForUser = async () => globalThis.__143A.inboundProvider",
   "@/lib/buyer-offer": "export const syncOfferStatus = async () => ({ success: true }); export const checkCompliancePassed = async () => ({ passed: true })",
+  // Wave 158 (lane 158P): the action imports the defining module, not the barrel — same stub, new specifier.
+  "@/lib/buyer-offer/status-sync": "export const syncOfferStatus = async () => ({ success: true })",
 }
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
@@ -529,7 +531,10 @@ async function sectionsBtoE(L: any, T: any, R: any, M: any) {
   // the ONE reader, live: a chain with an executed original, an executed counter, a pending counter-back
   const TXN = "e0000000-0000-4000-8000-000000000001"
   const ROOT_D = "f0000000-0000-4000-8000-000000000001", C2_D = "f0000000-0000-4000-8000-000000000002", C3_D = "f0000000-0000-4000-8000-000000000003"
-  const dbD = mkDb([], {}, {})
+  // Wave 159 (lane A2): the chain's transaction_id names a REAL deal. recordContractAddendum now asks the deal desk about
+  // that deal for a tenant-admin seat (office-aware reach, app/actions/buyer-offer/record-contract-addendum.ts), and a deal
+  // the desk cannot find is refused — so the fixture carries the deal the contract became, on the same agent.
+  const dbD = mkDb([], { transactions: [{ id: TXN, brokerage_id: BRK, agent_id: AG, buyer_agent_id: null, seller_agent_id: null, deleted_at: null }] }, {})
   dbD.tables.offers.length = 0
   dbD.tables.offers.push(
     { id: ROOT_D, brokerage_id: BRK, agent_id: AG, parent_offer_id: null, offer_type: "standard", current_round: 1, status: "countered", buyer_signed_at: "2026-01-02T00:00:00Z", seller_signed_at: "2026-01-04T00:00:00Z", fully_signed_contract_received_at: "2026-01-05T00:00:00Z", offer_price: 400000, closing_date: "2026-12-01", inspection_period_days: 10, transaction_id: TXN, created_at: "2026-01-01T00:00:00Z" },

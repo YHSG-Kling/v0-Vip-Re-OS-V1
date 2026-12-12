@@ -63,6 +63,15 @@ function check(name: string, ok: boolean, detail?: unknown) {
 }
 const section = (s: string) => console.log(`\n═══ ${s} ═══`)
 const raw = (f: string): string => { const p = join(ROOT, f); return existsSync(p) ? readFileSync(p, "utf8") : "" }
+/** wave 157 (157O.2): the provider-test route's D22 decision re-reads the session's platform capability — a superadmin users row. */
+const PROBE_STAFF = "a0000011-0000-4000-8000-000000000157"
+function asProbeStaff(): void {
+  const g = globalThis as any
+  const t = g.__G.mem.tables as Record<string, any[]>
+  t.users = [...(t.users ?? []).filter((u: any) => u.id !== PROBE_STAFF), { id: PROBE_STAFF, email: "probe@platform.test", user_type: "admin", platform_role: "superadmin" }]
+  t.superadmin_audit_log = t.superadmin_audit_log ?? []
+  g.__G.seat = PROBE_STAFF
+}
 
 const B1 = "b0000001-0000-4000-8000-000000000156", B2 = "b0000002-0000-4000-8000-000000000156", U1 = "a0000001-0000-4000-8000-000000000156"
 const thisMonth = () => new Date().toISOString().slice(0, 7)
@@ -91,7 +100,7 @@ const OVERRIDE: Record<string, string> = {
   "lib/cma/comp-supplement-cache.ts": "export async function getCachedProviderPayload(k){ return globalThis.__G.cache.get(k) ?? null }; export async function setCachedProviderPayload(k, p){ globalThis.__G.cache.set(k, p) }",
   "lib/connections/resolve-scoped.ts": "export async function resolveScopedConnectionResult(){ return { status: 'not_connected' } }",
   "lib/vendor-governance/budget-gate.ts": "export async function checkVendorBudget(){ return { allowed: true, degraded: false } }",
-  "lib/external/rentcast-mcp.ts": "export async function listRentcastMcpTools(){ return { ok: true, tools: [{ name: 'property_lookup', description: 'fixture', inputSchema: { type: 'object', properties: {} } }] } }; export async function callRentcastMcp(name, args){ globalThis.__G.mcp.push({ name, args }); return globalThis.__G.mcpOk ? { ok: true, data: { fixture: true } } : { ok: false, error: 'fixture 500' } }",
+  "lib/external/rentcast-mcp.ts": "export async function listRentcastMcpTools(){ return { ok: true, tools: [{ name: 'execute-request', description: 'fixture', inputSchema: { type: 'object', properties: {} } }] } }; export async function callRentcastMcp(name, args){ globalThis.__G.mcp.push({ name, args }); return globalThis.__G.mcpOk ? { ok: true, data: { fixture: true } } : { ok: false, error: 'fixture 500' } }",
   "lib/identity/get-agent-context.ts": "export async function getAgentContext(){ return { brokerageId: globalThis.__G.brokerageId ?? null, userId: null, agentId: null } }",
   "lib/kernel/api-auth.ts": "export async function requireSuperadminAuth(){ return { ok: true, userId: 'staff' } }",
 }
@@ -129,6 +138,7 @@ async function world(opts: { used?: number; setting?: unknown; refuseLedger?: bo
   G.__G.mem = memSupabase({
     platform_settings: [{ id: true, ...(opts.settingsColumnMissing ? {} : { provider_request_caps: opts.setting ?? null }) }],
     vendor_usage_tracking: ledgerRows(opts.used ?? 0),
+    agent_action_ledger: [], // wave 158: the governed MCP door leaves a receipt
   }, { ...(opts.refuseLedger ? { refuse: { vendor_usage_tracking: "permission denied (fixture)" } } : {}), ...(opts.settingsColumnMissing ? { missingColumns: { platform_settings: ["provider_request_caps"] } } : {}) })
   G.__G.gateway = []; G.__G.usage = []; G.__G.meter = []; G.__G.mcp = []; G.__G.mcpOk = true
   G.__G.gatewayAnswer = () => ({ ok: true, status: 200, data: [{ id: "p1", formattedAddress: "x", bedrooms: 3 }], error: null })
@@ -189,16 +199,26 @@ async function main() {
   await world({ settingsColumnMissing: true })
   const v = await el.reserveRentcastPlatformRequest?.().catch(() => null)
   check("before m1019 is applied (column absent) the plan-included ceiling applies, said in capSource", v?.allowed === true && v?.verdict?.capSource === "plan_included_requests" && v?.verdict?.cap === included, v?.verdict)
-  // The MCP tool door.
+  // The MCP tool door. Wave 158 (lane 158D): the surface is built only while its registry row (rentcast:copilot_adhoc,
+  // lib/agentic-os/connector-registry.ts) derives `activated`; TODAY it is proposed (the adapter speaks MCP 2025-11-25, the
+  // specification is 2026-07-28), so the production surface is {} with zero MCP calls. The three billing rules below are still
+  // proved on the REAL surface, through its proof seam: a fixture row re-checked at the current revision, every call walking
+  // the governed door (lib/ai-isa/property-lookup-rail.ts governProviderToolCall → runPaidEgress → meterVendorSpend).
   const tools = await load("lib/external/rentcast-ai-tools.ts")
+  const registry = await load("lib/agentic-os/connector-registry.ts").catch(() => ({} as any))
+  const rcOp = (registry.PROVIDER_OPERATIONS ?? []).find((o: any) => o.id === "rentcast:copilot_adhoc")
+  const rcProof = rcOp ? { operations: [{ ...rcOp, specRevision: registry.MCP_SPEC_LATEST }] } : undefined
+  await world()
+  const prodReg = await tools.rentCastMcpTools({ brokerageId: B1, userId: U1 })
+  check("wave 158: the production MCP tool surface is EMPTY while its registry row is proposed — zero MCP calls, nothing metered", !!rcOp && Object.keys(prodReg).length === 0 && G.__G.mcp.length === 0 && G.__G.meter.length === 0, { tools: Object.keys(prodReg), mcp: G.__G.mcp.length })
   await world({ used: included })
-  const reg = await tools.rentCastMcpTools({ brokerageId: B1, userId: U1 })
+  const reg = await tools.rentCastMcpTools({ brokerageId: B1, userId: U1 }, rcProof)
   const t = Object.values(reg)[0] as any
   const capped = t ? await t.execute({}, { toolCallId: "x", messages: [] }) : null
   check("the MCP tool door is refused at the ceiling — no MCP call, nothing metered", !!t && capped?.success === false && G.__G.mcp.length === 0 && G.__G.meter.length === 0, { capped, mcp: G.__G.mcp.length, meter: G.__G.meter.length })
   await world()
   G.__G.mcpOk = false
-  const reg2 = await tools.rentCastMcpTools({ brokerageId: B1, userId: U1 })
+  const reg2 = await tools.rentCastMcpTools({ brokerageId: B1, userId: U1 }, rcProof)
   const t2 = Object.values(reg2)[0] as any
   await t2?.execute({}, { toolCallId: "y", messages: [] })
   check("a FAILED MCP call books nothing (RentCast bills successful requests only)", G.__G.mcp.length === 1 && G.__G.meter.length === 0, { mcp: G.__G.mcp.length, meter: G.__G.meter })
@@ -247,9 +267,15 @@ async function main() {
     const fc = plan({ capability: "owner_contact", materialFields: ["email"], freeCount: { available: true, count: null } })
     check("a free count is asked FIRST — no purchase line", fc.stage === "free_count" && fc.buy.length === 0)
     check("a free count of 0 → nothing to buy", plan({ capability: "owner_contact", materialFields: ["email"], freeCount: { available: true, count: 0 } }).stage === "nothing_found")
-    const dormantAll = { versium: { state: "dormant_pending_rights" }, batchdata: { state: "dormant_survivor" }, peopledata: { state: "dormant_survivor" } }
+    // Wave 157 (157K, ratified D04 "keep proven unique capabilities, no dormant failover" + the integrator's ruling): when NO active
+    // provider serves the capability, a dormant SURVIVOR is the unique provider and keeps working while its survivorDoors are
+    // "owner_confirmation_pending" (said on the decision line); with the doors CLOSED, or only dormant-pending-rights providers, it is held.
+    const dormantAll = { versium: { state: "dormant_pending_rights" }, batchdata: { state: "dormant_survivor", survivorDoors: "closed" }, peopledata: { state: "dormant_survivor", survivorDoors: "closed" } }
     const held = plan({ capability: "owner_contact", materialFields: ["email"], activation: dormantAll })
-    check("no licensed provider → HELD with the reason, nothing bought", held.stage === "held" && held.buy.length === 0 && held.reasons.some((r: string) => /license/.test(r)), held)
+    check("no licensed provider (survivors closed) → HELD with the reason, nothing bought", held.stage === "held" && held.buy.length === 0 && held.reasons.some((r: string) => /licen[cs]e/.test(r)), held)
+    const pendingAll = { versium: { state: "dormant_pending_rights" }, batchdata: { state: "dormant_survivor", survivorDoors: "owner_confirmation_pending" }, peopledata: { state: "dormant_survivor", survivorDoors: "owner_confirmation_pending" } }
+    const uniqueSurvivor = plan({ capability: "owner_contact", materialFields: ["email"], activation: pendingAll })
+    check("no ACTIVE provider, survivors pending → the survivor is the unique provider, bought with 'license confirmation pending with the owner' (wave 157)", uniqueSurvivor.stage === "buy" && uniqueSurvivor.reasons.some((r: string) => /license confirmation pending/.test(r)), uniqueSurvivor)
     check("budget unreadable → held (fail closed)", plan({ capability: "owner_contact", materialFields: ["email"], budgetAllowed: null }).stage === "held")
     check("over budget → held", plan({ capability: "owner_contact", materialFields: ["email"], budgetAllowed: false }).stage === "held")
     check("identity insufficient → keep raw evidence, never an asserted person", plan({ capability: "owner_contact", materialFields: ["email"], identitySufficient: false }).stage === "keep_raw_evidence")
@@ -324,6 +350,9 @@ async function main() {
   check("the settings card words 'configured' and 'dormant' honestly (positive: the labels exist in the rendered source)", /Key configured \(not live-verified\)/.test(content) && /Dormant \(not in use\)/.test(content))
   process.env.HOUSECANARY_API_KEY = "fixture"; process.env.HOUSECANARY_API_SECRET = "fixture"
   const route = await load("app/api/admin/system/providers/test/route.ts")
+  // wave 157 (157O.2): the route now records a D22 decision for the staff session, re-reading the caller's platform capability — so the
+  // seat the stubbed superadmin gate admits is a real superadmin users row here (the stub alone no longer stands in for the authority).
+  asProbeStaff()
   const post = async (provider: string) => (await route.POST(new Request("http://x/api", { method: "POST", body: JSON.stringify({ provider }), headers: { "content-type": "application/json" } }) as never)).json()
   G.__G.gateway = []; G.__G.gatewayAnswer = () => ({ ok: false, status: 400, data: null, error: "empty body" })
   const bd = await post("batchdata")
@@ -517,6 +546,7 @@ async function roundTwo(rail: any) {
   check("the provider test route reads apifyToken(), never APIFY_API_KEY", /apifyToken\(\)/.test(rt) && !/APIFY_API_KEY/.test(rt))
   delete process.env.APIFY_API_KEY; process.env.APIFY_API_TOKEN = "fixture"
   G.__G.mem = memSupabase({}); G.__G.gateway = []; G.__G.gatewayAnswer = () => ({ ok: true, status: 200, data: {}, error: null })
+  asProbeStaff()
   const route = await load("app/api/admin/system/providers/test/route.ts")
   const apify = await (await route.POST(new Request("http://x/api", { method: "POST", body: JSON.stringify({ provider: "apify" }), headers: { "content-type": "application/json" } }) as never)).json()
   check("driven: with only APIFY_API_TOKEN set the Apify test runs (not 'not set')", apify.ok === true && (G.__G.gateway as any[]).some((r) => r.connector === "apify"), apify)

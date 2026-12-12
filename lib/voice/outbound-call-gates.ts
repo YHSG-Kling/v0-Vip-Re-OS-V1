@@ -92,6 +92,13 @@ export interface OutboundCallGateContext {
   /** Minutes to price the budget pre-flight against. Default 3 (the figure the
    *  Twilio-native lane has always estimated for an AI ISA call). */
   estimatedMinutes?: number
+  /** Wave 159 (159E1, bridge-call P0): a LIVE HUMAN is the caller — the agent-initiated whisper bridge, where the agent speaks
+   *  to the consumer in their own voice. The consumer is judged by EVERY gate in this stack all the same (suppression, recorded
+   *  opt-out, do-not-call, the lead-stage rule, quiet hours in the CONSUMER's zone); the one difference is the TCPA gate's
+   *  autodialer / artificial-voice rule (prior express written consent), which a person dialling by hand is not subject to —
+   *  and the over-touch counter, which governs AUTOMATED touches and is not a consumer-protection rule for a call a person
+   *  chose to make. Unset (the default) = an AI voice; never set it for anything an AI speaks on. */
+  liveHumanCall?: boolean
 }
 
 export type OutboundCallGateKey =
@@ -245,6 +252,11 @@ async function runTcpaGate(ctx: OutboundCallGateContext): Promise<OutboundCallRe
     systemSource: ctx.systemSource ?? null,
     humanApproved: ctx.humanApproved === true,
     transactional: ctx.transactional ?? false,
+    // WAVE 158 (158J): this stack dials the AI ISA — its voice is an AI (or the agent's cloned) voice, an "artificial voice"
+    // under FCC 24-17. The TCPA gate refuses when the contact's governing voice consent names only a person's call.
+    // Wave 159 (159E1): only a caller that says a live human speaks (the agent's whisper bridge) is judged as a person's call —
+    // do-not-call, recorded opt-out, revocation and quiet hours still apply to it in full (lib/communication/tcpa-gate.ts).
+    ...(ctx.liveHumanCall === true ? { liveHumanCall: true } : { artificialVoice: true }),
   })
   if (gate.allowed) return null
   return {
@@ -262,6 +274,9 @@ async function runTcpaGate(ctx: OutboundCallGateContext): Promise<OutboundCallRe
 // which is what the broker cockpit reads.
 async function runDeconflictGate(ctx: OutboundCallGateContext): Promise<OutboundCallRefusal | null> {
   if (!ctx.contactId && !ctx.leadId && !ctx.toNumber) return null
+  // Wave 159 (159E1): a live human's own call is not an automated touch — the over-touch policy paces what the platform sends,
+  // and re-judging the bridge at answer time would otherwise count the call's own first leg against itself.
+  if (ctx.liveHumanCall === true) return null
   const { evaluateDeconflict } = await import("@/lib/kernel/deconflict")
   const { DECONFLICT_GATE_KEY } = await import("@/lib/campaign-sequences/deferral-policy")
   const decision = await evaluateDeconflict({

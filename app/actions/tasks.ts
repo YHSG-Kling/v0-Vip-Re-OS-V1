@@ -20,6 +20,18 @@ import { resolveWriteContext } from "@/lib/platform/acting-context"
 // which is the exact value the badge-count reader compares against.
 import { resolveRecipientBrokerageId } from "@/lib/notifications/recipient-tenant"
 
+// TASK SOURCES WHOSE `description` COLUMN IS MACHINE STATE, NOT PROSE (Wave 159 round Y review, C1). A `tasks` row normally carries
+// a human's words in `description`. Two sources keep a JSON document there instead, and the code that reads it trusts it:
+//   · "coaching_moment" — lib/kernel/agent-coaching.ts MomentState (mentor grants, completedAt, the recorded mentor, the matched
+//     course), also sealed with an HMAC there;
+//   · "ai_callback"     — lib/ai-isa/callback-task.ts CallbackNote (the dispatch cron's schedule, lead id, attempt count).
+// updateTask below is the one generic writer of that column, so the list lives beside it (module-private: a "use server" file
+// exports only actions). It was lib/kernel/machine-task-sources.ts, merged here so the app reaches one module fewer.
+const MACHINE_STATE_TASK_SOURCES: readonly string[] = ["coaching_moment", "ai_callback"]
+function isMachineStateTaskSource(source: unknown): boolean {
+  return typeof source === "string" && MACHINE_STATE_TASK_SOURCES.includes(source)
+}
+
 /**
  * Get all tasks for a user or filtered by parameters.
  *
@@ -300,12 +312,24 @@ export async function updateTask(params: {
     // steps and a cross-tenant task id cannot even be probed for its assignee.
     const { data: before, error: beforeError } = await supabase
       .from("tasks")
-      .select("id, title, assigned_to_agent_id, created_by_agent_id")
+      .select("id, title, assigned_to_agent_id, created_by_agent_id, source")
       .eq("id", params.taskId)
       .eq("brokerage_id", ctx.brokerageId)
       .maybeSingle()
     if (beforeError) throw beforeError
     if (!before) return { success: false, error: "Task not found in your brokerage" }
+
+    // Wave 159 round Y review (C1): a task whose source keeps machine state in `description` (a coaching moment's mentor
+    // grants and completion, an AI callback's schedule — MACHINE_STATE_TASK_SOURCES above) is not editable here. This
+    // writer let any brokerage seat rewrite that column with no look at the source, so an agent could grant a mentor a client
+    // nobody shared or mark a moment "Completed" with no passed quiz. Title, due date, priority and status stay editable.
+    // Evidence (integrator's read-only catalog query of the live database): public.tasks has policy tasks_tenant_update FOR UPDATE
+    // TO authenticated USING / WITH CHECK (brokerage_id = current_user_brokerage_id()) — every authenticated seat in the tenant may
+    // update ANY task row, so the database does not protect these columns. This refusal is the barrier on this door, and
+    // lib/kernel/agent-coaching.ts seals the moment state with an HMAC so a write that reaches the column some other way is not read.
+    if (params.description !== undefined && isMachineStateTaskSource((before as { source?: string | null }).source)) {
+      return { success: false, error: "This task is kept by the system and its details cannot be edited here." }
+    }
 
     const reassigning =
       params.assignedTo !== undefined && params.assignedTo !== before.assigned_to_agent_id

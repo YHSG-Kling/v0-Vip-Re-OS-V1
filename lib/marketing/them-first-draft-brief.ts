@@ -19,6 +19,8 @@
 
 import type { Persona } from "@/lib/kernel/types"
 import { empathyGuidanceForCrmPersona } from "@/lib/them-first/empathy-library"
+import { detectFairHousingViolations } from "@/lib/compliance-rules/fair-housing-patterns"
+import { EXCLUDED_TOPIC_RULES } from "@/lib/content-intel/local-intel"
 
 export type ThemFirstDraftBrief =
   | {
@@ -125,5 +127,89 @@ export async function readRecipientPersona(
     return { persona: typeof persona === "string" && persona.trim() ? persona.trim() : null, side: t === "seller" ? "seller" : t === "buyer" ? "buyer" : null, readError: null }
   } catch (e) {
     return { persona: null, side: null, readError: (e as Error)?.message ?? String(e) }
+  }
+}
+
+// ── WAVE 159 (lane 159G) — FOUR ORIGINAL "THEM FIRST" TOPIC TREATMENTS, EACH WITH EVIDENCE SLOTS ──────────────────────────
+// Directive: "Original 'them first' treatments … Each output includes real local evidence, practical next step, source
+// provenance and fair-housing review." THEM FIRST here is the same rule as above — the reader's question leads, never the
+// agent — applied to a public topic instead of one recipient, so the basis is always generic-safe (no persona is assumed).
+// A treatment is a STRUCTURE with slots, never a finished claim: a required slot without a sourced fact leaves the treatment
+// NEEDS EVIDENCE (nothing is invented to fill it); a slot naming a person is refused; the composed text runs the ONE fair-housing
+// pattern list (lib/compliance-rules/fair-housing-patterns.ts) and the ONE steering list (lib/content-intel/local-intel.ts
+// EXCLUDED_TOPIC_RULES). Directive §5 / CLAUDE.md §5: warnings pass through; only a HIGH fair-housing match holds the treatment
+// for a person. Sample treatments shown without real evidence are labelled SIMULATED.
+
+export type TreatmentRights = "licensed" | "own_content" | "public_read_reworded" | "public_citation" | "first_party"
+export interface TreatmentEvidence { fact: string; sourceName: string; sourceUrl?: string | null; observedAt: string; rights: TreatmentRights }
+interface TreatmentSlot { key: string; label: string; required: boolean }
+interface TreatmentTemplate { key: string; title: string; publicQuestion: string; audience: string; angle: string; slots: TreatmentSlot[]; nextStep: string; formats: string[]; guardrail: string }
+
+export const THEM_FIRST_TOPIC_TREATMENTS: ReadonlyArray<TreatmentTemplate> = Object.freeze([
+  { key: "roof_permit_selling", title: "What this new roof permit means when selling in {county}", publicQuestion: "I replaced my roof — what does the permit change when I sell?",
+    audience: "homeowners thinking about selling", angle: "Walk a seller through what a closed roof permit proves to a buyer, an inspector and an insurer — and what an open one can delay.",
+    slots: [{ key: "permit_rule", label: "The county's roof permit rule or recent change (with its official source)", required: true }, { key: "inspection_insurance", label: "What inspectors or insurers ask to see (permit close-out, wind mitigation)", required: true }, { key: "local_count", label: "Recent public permit counts for the area", required: false }],
+    nextStep: "Find the permit number and final-inspection date before listing, so it can go in the disclosure packet.", formats: ["Seller pre-listing chapter", "Short video", "Newsletter section"], guardrail: "the permit process only — never a named homeowner, never an address" },
+  { key: "pcs_timeline_listing", title: "Could a PCS timeline change when to list? (general community guidance)", publicQuestion: "When orders arrive, how far ahead should a family plan a home sale?",
+    audience: "military families and anyone with a fixed move date", angle: "General planning guidance for a fixed report date: count back from it using the local market's own pace.",
+    slots: [{ key: "local_market_pace", label: "Local days on market or months of supply (with date and source)", required: true }, { key: "official_relocation_guidance", label: "Official relocation guidance (the installation housing office or Military OneSource) — general, about no one", required: true }],
+    nextStep: "Count back from the report date with today's local days on market, then talk with the installation housing office about timing.", formats: ["Printable local guide", "Avatar explainer video", "Blog answer"], guardrail: "general community guidance — never an inference about a named service member, a unit or anyone's orders" },
+  { key: "local_event_traffic", title: "Which local event could affect weekend parking or open-house traffic?", publicQuestion: "Is anything happening nearby that will make this weekend's open house hard to reach?",
+    audience: "sellers planning an open house and buyers touring", angle: "A verified local event, what it does to parking and traffic, and how to plan the open house around it.",
+    slots: [{ key: "event_fact", label: "The verified event — name, date, place and its official source", required: true }, { key: "parking_notice", label: "The city's parking or road-closure notice", required: false }],
+    nextStep: "Check the event calendar before setting the open-house date; plan signs, parking and the start time around it.", formats: ["Newsletter section", "Social post", "Agent task"], guardrail: "the event and its logistics only — never who attends or lives nearby" },
+  { key: "net_proceeds_difference", title: "Why two similar houses net different proceeds in {county}", publicQuestion: "Two houses sold for about the same price — why did one seller walk away with more?",
+    audience: "homeowners thinking about selling", angle: "The general factors that move a seller's net — payoff, concessions, prorated taxes and county costs — with this county's rules.",
+    slots: [{ key: "county_cost_rule", label: "The county or state transfer-tax / recording-fee rule (with its source)", required: true }, { key: "net_factor", label: "A general factor that changes the net (payoff, concessions, prorated taxes) with its source", required: true }],
+    nextStep: "Ask for an estimated net sheet that uses your own payoff and this county's rules before choosing a list price.", formats: ["Seller pre-listing chapter", "Printable local guide", "Podcast segment"], guardrail: "general factors only — never another seller's figures, never a home's value" },
+] as TreatmentTemplate[])
+
+export interface ComposedThemFirstTreatment {
+  key: string; title: string; publicQuestion: string; audience: string; angle: string
+  evidence: Array<{ slot: string; label: string; fact: string; source: { name: string; url: string | null; observedAt: string; rights: TreatmentRights } }>
+  missing: string[]; nextStep: string; formats: string[]; guardrail: string
+  provenance: string[]
+  fairHousing: { reviewed: true; high: string[]; warnings: string[] }
+  status: "ready_for_draft" | "needs_evidence" | "held_for_review"
+  statusLabel: string
+  basis: "generic_safe"
+  simulated: boolean
+}
+
+const TREATMENT_RIGHTS = new Set<string>(["licensed", "own_content", "public_read_reworded", "public_citation", "first_party"])
+/** A person in a slot: an email, a phone number, a profile link, or a service member by rank and name. */
+const SLOT_PERSON_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|(?:\+?1[\s.-]?)?\(?\b\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b|facebook\.com\/|nextdoor\.com\/profile|linkedin\.com\/in\/|\b(?:Sgt|SSgt|MSgt|Cpl|Lt|Capt|Maj|Col|Gen|PFC|Spc|Pvt|Airman|Seaman|Petty Officer|Ensign)\.?\s+[A-Z][a-z]+/
+
+/**
+ * PURE — compose one treatment from its template and the evidence a caller holds. Never invents a fact: a missing or unsourced
+ * required slot is named in `missing` and the treatment is NEEDS EVIDENCE; a HIGH fair-housing or steering match holds it for a
+ * person; medium / low matches travel with it as warnings. null = no such treatment.
+ */
+export function composeThemFirstTreatment(key: string, input: { county?: string | null; evidence?: Readonly<Record<string, TreatmentEvidence | null | undefined>>; simulated?: boolean }): ComposedThemFirstTreatment | null {
+  const t = THEM_FIRST_TOPIC_TREATMENTS.find((x) => x.key === key)
+  if (!t) return null
+  const missing: string[] = []
+  const county = String(input.county ?? "").trim()
+  if (t.title.includes("{county}") && !county) missing.push("the county name")
+  const title = t.title.replace("{county}", county || "your county")
+  const evidence: ComposedThemFirstTreatment["evidence"] = []
+  for (const slot of t.slots) {
+    const e = input.evidence?.[slot.key]
+    const sourced = !!e && String(e.fact ?? "").trim().length >= 8 && String(e.sourceName ?? "").trim().length >= 2 && Number.isFinite(Date.parse(String(e.observedAt ?? ""))) && TREATMENT_RIGHTS.has(String(e.rights))
+    if (e && sourced && SLOT_PERSON_RE.test(`${e.fact} ${e.sourceUrl ?? ""}`)) { missing.push(`${slot.label} — refused: it names a person`); continue }
+    if (!e || !sourced) { if (slot.required) missing.push(slot.label); continue }
+    evidence.push({ slot: slot.key, label: slot.label, fact: e.fact.trim().slice(0, 400), source: { name: e.sourceName.trim(), url: e.sourceUrl ?? null, observedAt: new Date(Date.parse(e.observedAt)).toISOString(), rights: e.rights } })
+  }
+  const text = [title, t.publicQuestion, t.angle, t.nextStep, ...evidence.map((x) => x.fact)].join("\n")
+  const fh = detectFairHousingViolations(text)
+  const steering = EXCLUDED_TOPIC_RULES.filter((r) => r.pattern.test(text)).map((r) => `steering: ${r.reason}`)
+  const high = [...fh.filter((p) => p.severity === "high").map((p) => p.phrase), ...steering]
+  const warnings = fh.filter((p) => p.severity !== "high").map((p) => `${p.phrase} — ${p.fix}`)
+  const status: ComposedThemFirstTreatment["status"] = high.length ? "held_for_review" : missing.length ? "needs_evidence" : "ready_for_draft"
+  const statusLabel = status === "held_for_review" ? "Held for a person's fair-housing review" : status === "needs_evidence" ? `Needs evidence: ${missing.join("; ")}` : "Ready for an original draft"
+  return {
+    key: t.key, title, publicQuestion: t.publicQuestion, audience: t.audience, angle: t.angle, evidence, missing, nextStep: t.nextStep, formats: [...t.formats], guardrail: t.guardrail,
+    provenance: evidence.map((x) => `${x.source.name}${x.source.url ? ` (${x.source.url})` : ""}, observed ${x.source.observedAt.slice(0, 10)}`),
+    fairHousing: { reviewed: true, high, warnings }, status, statusLabel, basis: "generic_safe", simulated: !!input.simulated,
   }
 }

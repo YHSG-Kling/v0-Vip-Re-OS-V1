@@ -153,8 +153,17 @@ function anonymousSection() {
     /!markerContactId && !embedSessionId/.test(route))
   check("an embedSessionId resolves brokerage/agent via embed_sessions (never fabricates a tenant)",
     /loadEmbedContext/.test(route) && /from\(["']embed_sessions["']\)/.test(route))
-  check("a captured contact_id on the embed_sessions row is picked up automatically (no client resend required)",
-    /resolvedContactId = resolvedContactId \?\? embedCtx\.contactId/.test(route))
+  // Wave 159 round Y (lane Y7A, G159-N16 "a forged public key cannot read client data") REVERSED the rule this check used to hold
+  // ("a captured contact_id on the embed_sessions row is picked up automatically"). That contact was linked by /api/embed/capture
+  // from an email or phone a visitor TYPED on a public page, and adopting it recited that person's deal to whoever typed it. The
+  // embed visitor is now answered as anonymous; the captured id is kept only to tell the agent who escalated. A known client's
+  // own data is served by the authenticated portal door (the contact marker + its server-minted live session). Driven end to end
+  // in scripts/wave159-y7a-guard.ts (the brain checks) and scripts/wave159-f4-guard.ts K1.
+  const adoptsCaptured = (src: string) => /resolvedContactId\s*=\s*(?:resolvedContactId\s*\?\?\s*)?embedCtx\.contactId/.test(src)
+  check("a captured contact_id on the embed_sessions row is NOT adopted as the conversation's contact (kept only for the escalation notice)",
+    /loadEmbedContext/.test(route) && !adoptsCaptured(route) && /embedLinkedContactId\s*=\s*embedCtx\.contactId/.test(route))
+  check("[control] the pre-wave adoption shape is recognised (this check can fail)",
+    adoptsCaptured("resolvedContactId = resolvedContactId ?? embedCtx.contactId") && adoptsCaptured("resolvedContactId = embedCtx.contactId"))
 
   // wave 79 (lane E): the widget builds the marker through the shared builder
   // (lib/did/context-markers.ts::embedSessionMarker) instead of re-spelling it.

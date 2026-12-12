@@ -118,7 +118,17 @@ async function main() {
     if (!b?.id) {
       console.log("  ○ skipped (no live brokerage)")
     } else {
-      const ctx = { userId: "sim", agentId: "sim", brokerageId: (b as any).id, userType: "broker" as const }
+      // A REAL tenant-wide broker/admin seat (wave 159, 159A4): the brokerage tier is now the ONE list scope's, so a made-up
+      // user id is refused (fail closed) and an office broker of a multi-office tenant is narrowed to its offices.
+      const { resolveAgentWorkListScope } = await import("../lib/auth/agent-work-oversight")
+      const { data: seats } = await svc.from("users").select("id, user_type").eq("brokerage_id", (b as any).id).in("user_type", ["broker", "admin"]).order("created_at", { ascending: true }).limit(20)
+      let seat: { id: string; user_type: string } | null = null
+      for (const s of (seats ?? []) as Array<{ id: string; user_type: string }>) {
+        const l = await resolveAgentWorkListScope(svc as never, { userId: s.id, brokerageId: (b as any).id, userType: s.user_type })
+        if (l.ok && l.scope.kind === "tenant") { seat = s; break }
+      }
+      const ctx = { userId: seat?.id ?? "sim", agentId: "sim", brokerageId: (b as any).id, userType: (seat?.user_type ?? "broker") as "broker" }
+      if (!seat) console.log("  ○ no tenant-wide broker/admin seat in the first live brokerage — the brokerage-tier check below is expected to refuse")
       const [a, c] = await Promise.all([
         generateAutonomyImpactReport({ ctx }),
         generateCoachingSignalsReport({ ctx }),

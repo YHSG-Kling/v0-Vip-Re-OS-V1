@@ -98,13 +98,22 @@ export async function POST(req: NextRequest) {
   const service = createServiceClient()
 
   // Get user profile for brokerage_id and agent record
-  const { data: profile } = await service
+  const { data: profile, error: profileErr } = await service
     .from("users")
     .select("id, user_type, brokerage_id, first_name, platform_role")
     .eq("id", user.id)
     .maybeSingle()
 
+  // A refused read is not "no such user" (CLAUDE.md §3) — say it, act on nothing.
+  if (profileErr) return NextResponse.json({ error: "Your profile could not be read right now" }, { status: 503 })
   if (!profile) return NextResponse.json({ error: "User not found" }, { status: 404 })
+  // WAVE 159 (review R2C-18, closed by the integrator): the text door vouches for a sender by the PHONE NUMBER a text came
+  // from, and a sender number can be spoofed. So a text never acts as a platform identity — platform staff, a service account
+  // or the AI ISA (any users.platform_role) — even when that row also holds a staff seat in this tenant. A platform-scope act
+  // (creating a tenant user, every platform capability) needs a signed-in session. Fail closed, before any read or model call.
+  if (actingViaDoor && (profile as { platform_role?: string | null }).platform_role) {
+    return NextResponse.json({ error: "A text command never acts as a platform account. Sign in to do this." }, { status: 403 })
+  }
 
   const brokerageId = profile.brokerage_id
   // pass 11: showings/contacts/transactions.agent_id + tasks.assigned_to_agent_id
@@ -121,6 +130,30 @@ export async function POST(req: NextRequest) {
   }
   const today = new Date().toISOString().slice(0, 10)
   const startOfWeek = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+
+  // ── WHOSE RECORDS MAY THIS SPEAKER TOUCH (WAVE 159, lane 159A3 — audit row POST:61) ─────────────────────────────────────
+  // Most branches below had NO role gate and acted tenant-wide on the service client for ANY agent seat: a contact resolved by
+  // NAME across the whole tenant (runTeamQuery) was optimized, sent an equity report, linked to a task; every agent's flight risk
+  // and every deal's closing risk were spoken to anyone; the bench forecast and the save-play drafts ran tenant-wide for any
+  // roster title. Every such branch now asks the ONE reach rule (lib/auth/agent-work-oversight.ts) — a single named contact
+  // through assertOverseesAgentWork on its agent, a board or a scan through resolveAgentWorkListScope — BEFORE it acts or
+  // speaks. Speaker identity is the session (or the cron-vouched SMS door) resolved above, never the transcript.
+  const speaker = { userId: user.id, brokerageId: brokerageId ?? "", userType: profile.user_type ?? null }
+  const contactInReach = async (contactId: string): Promise<{ ok: true } | { ok: false; spoken: string }> => {
+    if (!brokerageId) return { ok: false, spoken: "I can't confirm that client without a brokerage on your profile." }
+    const { data: c, error: cErr } = await service.from("contacts").select("agent_id").eq("id", contactId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (cErr) return { ok: false, spoken: "I couldn't confirm whose client that is just now — try again in a moment." }
+    if (!c) return { ok: false, spoken: "I couldn't find that client in your brokerage." }
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOverseesAgentWork(service as never, speaker, { agentId: (c as { agent_id: string | null }).agent_id ?? null }, "contact")
+    return reach.ok ? { ok: true } : { ok: false, spoken: "That client belongs to another agent's book, so I won't act on them for you." }
+  }
+  const speakerListScope = async () => {
+    if (!brokerageId) return null
+    const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+    const ls = await resolveAgentWorkListScope(service as never, speaker)
+    return ls.ok ? ls.scope : null
+  }
 
   // ── WHICH INTENT — THE ONE INTENT INTERFACE (C17, wave 148 lane 148D) ─────
   // TOMBSTONE (§1.1, Law 2): the 30-intent classifier prompt that lived here (generateTextRouted,
@@ -156,6 +189,21 @@ export async function POST(req: NextRequest) {
       data: { interpretation },
     }
     return NextResponse.json(handed)
+  }
+  // WAVE 159 (lane 159A0b, §7.1 item 12 — "voice-command intents ignore authority_check"). The interpretation's authority check
+  // (lib/voice-admin/intent-interface.ts checkIntentAuthority: a role that cannot be read fails closed, a client seat is never a
+  // staff command, a feature the seat lacks is refused) was spoken back for a HANDED intent above and then IGNORED for every
+  // intent the brain executes below — a refused check still ran its executor. Now a refused check executes nothing and says why.
+  // (No route at all is not a refusal: that falls through to general_query exactly as before.)
+  if (brainIntent && !interpretation.authority_check.allowed) {
+    const refusedResponse: VoiceCommandResponse = {
+      spokenResponse: interpretation.authority_check.reasons[0] ?? "I can't start that from here.",
+      intent: brainIntent,
+      action: null,
+      callQueue: [],
+      data: { refused: true },
+    }
+    return NextResponse.json(refusedResponse)
   }
   const intent: VoiceIntent = brainIntent ?? "general_query"
 
@@ -310,9 +358,19 @@ export async function POST(req: NextRequest) {
       } else {
         const { dispatchTeamCommand } = await import("@/lib/voice/team-commands")
         const r = await dispatchTeamCommand("team_query", { person_query: personQuery }, { brokerageId, agentUserId: user.id, firstName: profile.first_name }, service)
-        spokenResponse = r.spoken
-        data = r.data ?? {}
-        action = r.data?.contactId ? "team_query_answered" : null
+        // The managers' answer names a contact resolved across the tenant (lib/kernel/team-query.ts — not this lane's file); it
+        // is spoken only when that contact is within the speaker's reach (contactInReach above). Nothing of it leaves otherwise.
+        const resolvedId = typeof r.data?.contactId === "string" ? (r.data.contactId as string) : null
+        const reach = resolvedId ? await contactInReach(resolvedId) : ({ ok: true } as const)
+        if (!reach.ok) {
+          spokenResponse = reach.spoken
+          data = {}
+          action = null
+        } else {
+          spokenResponse = r.spoken
+          data = r.data ?? {}
+          action = r.data?.contactId ? "team_query_answered" : null
+        }
       }
     } else if (intent === "morning_standup") {
       // "Hey team, what should I do today?" — the managers rank the day's top 3 moves
@@ -490,8 +548,11 @@ export async function POST(req: NextRequest) {
       } else {
         const { runTeamQuery } = await import("@/lib/kernel/team-query")
         const tq = await runTeamQuery(brokerageId, personQuery, {}, service)
+        const tourReach = tq.found && tq.contactId ? await contactInReach(tq.contactId) : null
         if (!tq.found || !tq.contactId) {
           spokenResponse = tq.spoken
+        } else if (tourReach && !tourReach.ok) {
+          spokenResponse = tourReach.spoken
         } else {
           const { voiceOptimizeTour } = await import("@/lib/kernel/voice-delegation")
           const r = await voiceOptimizeTour({ brokerageId, agentUserId: user.id, contactId: tq.contactId }, service)
@@ -507,11 +568,23 @@ export async function POST(req: NextRequest) {
       if (!brokerageId) {
         spokenResponse = "I can't read your closings without a brokerage on your profile."
       } else {
-        const { voiceClosingsAtRisk } = await import("@/lib/kernel/voice-delegation")
-        const r = await voiceClosingsAtRisk({ brokerageId }, service)
-        spokenResponse = r.spoken
-        data = { deals: r.deals, scanned: r.scanned, skippedNoChain: r.skippedNoChain }
-        action = r.ok ? "closings_at_risk_scanned" : null
+        // What is scanned AND spoken is the speaker's reach (speakerListScope above): a tenant-wide seat hears every deal, an
+        // office broker or a team lead the deals any side of which is an agent they oversee, an agent their own. The reach is
+        // passed INTO the scan (lib/kernel/voice-delegation.ts voiceClosingsAtRisk agentIds), so a deal outside it is never read.
+        const scope = await speakerListScope()
+        if (!scope || scope.kind === "none" || scope.kind === "lead_desk") {
+          spokenResponse = scope ? "Closing risk is for the agents and brokers on the deals — your seat doesn't oversee any." : "I couldn't confirm which deals you oversee just now — try again in a moment."
+        } else {
+          const { voiceClosingsAtRisk } = await import("@/lib/kernel/voice-delegation")
+          const r = await voiceClosingsAtRisk({
+            brokerageId,
+            agentIds: scope.kind === "tenant" ? null : scope.agentIds,
+            dealIds: scope.kind === "tenant" ? null : scope.assigned?.dealIds ?? [],
+          }, service)
+          spokenResponse = r.spoken
+          data = { deals: r.deals, scanned: r.scanned, skippedNoChain: r.skippedNoChain }
+          action = r.ok ? "closings_at_risk_scanned" : null
+        }
       }
     } else if (intent === "send_equity_report") {
       // "Send the Garcias their anniversary equity report" — resolve the contact → run the
@@ -529,11 +602,14 @@ export async function POST(req: NextRequest) {
       } else {
         const { runTeamQuery } = await import("@/lib/kernel/team-query")
         const tq = await runTeamQuery(brokerageId, personQuery, {}, service)
+        const equityReach = tq.found && tq.contactId ? await contactInReach(tq.contactId) : null
         if (!tq.found || !tq.contactId) {
           spokenResponse = tq.spoken
+        } else if (equityReach && !equityReach.ok) {
+          spokenResponse = equityReach.spoken
         } else {
           const { voiceSendEquityReport } = await import("@/lib/kernel/voice-delegation")
-          const r = await voiceSendEquityReport({ brokerageId, contactId: tq.contactId }, service)
+          const r = await voiceSendEquityReport({ brokerageId, agentUserId: user.id, contactId: tq.contactId }, service)
           spokenResponse = r.spoken
           data = { contactId: tq.contactId, proposed: r.proposed ?? false, skipReason: r.skipReason ?? null }
           action = r.proposed ? "equity_report_queued" : null
@@ -614,10 +690,15 @@ export async function POST(req: NextRequest) {
       // Resolve a named contact (best-effort; an undated, unlinked task is still valid).
       let contactId: string | null = null
       let contactName: string | null = null
+      let linkRefused: string | null = null
       if (personQuery && brokerageId) {
         const { runTeamQuery } = await import("@/lib/kernel/team-query")
         const tq = await runTeamQuery(brokerageId, personQuery, {}, service)
-        if (tq.found && tq.contactId) { contactId = tq.contactId; contactName = personQuery }
+        // A task is linked only to a client within the speaker's reach (contactInReach above) — never another book's.
+        if (tq.found && tq.contactId) {
+          const linkReach = await contactInReach(tq.contactId)
+          if (linkReach.ok) { contactId = tq.contactId; contactName = personQuery } else linkRefused = linkReach.spoken
+        }
       }
 
       // tasks.assigned_to_agent_id FK → agents.id (NOT users.id) — resolve the agent profile.
@@ -626,6 +707,8 @@ export async function POST(req: NextRequest) {
 
       if (!brokerageId) {
         spokenResponse = "I couldn't find your brokerage to file that task under."
+      } else if (linkRefused) {
+        spokenResponse = `${linkRefused} I didn't file the task.`
       } else if (!agentId) {
         spokenResponse = "I can only file tasks for agent accounts — yours isn't linked to an agent profile."
       } else {
@@ -645,12 +728,29 @@ export async function POST(req: NextRequest) {
       if (!brokerageId) {
         spokenResponse = "I can't check retention without a brokerage on your profile."
       } else {
+        // Another agent's flight risk is leadership's business, not a peer's: only a roster seat hears the board, and only the
+        // agents within their reach (speakerListScope above) — an office broker their offices', a team lead their teams'.
+        const scope = isAdminOrBroker({ user_type: profile.user_type ?? "" }) ? await speakerListScope() : null
         const { generateRetentionBoard } = await import("@/lib/intelligence/retention-board")
-        const board = await generateRetentionBoard(brokerageId, service)
-        if (!board || board.scored === 0) {
+        const fullBoard = scope && scope.kind !== "none" && scope.kind !== "lead_desk" ? await generateRetentionBoard(brokerageId, service) : null
+        const inReach = (id: string) => !!scope && (scope.kind === "tenant" || scope.agentIds.includes(id))
+        // A narrower scope counts only the agents it may hear (the board's worst-first card, filtered — never the tenant's totals).
+        const board = fullBoard
+          ? scope?.kind === "tenant"
+            ? fullBoard
+            : (() => {
+                const agents = fullBoard.agents.filter((a) => inReach(a.agentId))
+                return { ...fullBoard, agents, scored: agents.length, atRisk: agents.filter((a) => a.tier === "at_risk" || a.tier === "critical").length }
+              })()
+          : null
+        if (!scope || scope.kind === "none" || scope.kind === "lead_desk") {
+          spokenResponse = isAdminOrBroker({ user_type: profile.user_type ?? "" })
+            ? "I couldn't confirm which agents you oversee just now — try again in a moment."
+            : "Agent retention is for your brokerage's leadership — ask your broker or team lead."
+        } else if (!board || board.scored === 0) {
           spokenResponse = "No retention scores yet — your team's flight risk will show once the radar has run."
         } else if (board.atRisk === 0) {
-          spokenResponse = `Good news — none of your ${board.scored} agents are at flight risk right now.`
+          spokenResponse = `Good news — none of the ${board.scored} agents you oversee are at flight risk right now.`
         } else {
           const worst = board.agents.slice(0, 3).map((a) => `${a.name} at ${a.score}`).join(", ")
           spokenResponse = `${board.atRisk} agent${board.atRisk === 1 ? " is" : "s are"} at flight risk. The most at-risk: ${worst}. Want me to draft their save-plays?`
@@ -659,8 +759,13 @@ export async function POST(req: NextRequest) {
       }
     } else if (intent === "query_vendor_coverage") {
       // "Any vendor coverage gaps?" — the forward-looking bench forecast, spoken.
+      // The forecast reads every live deal of the tenant and files its gaps into the tenant's approval queue — a tenant-wide
+      // seat's run (speakerListScope kind "tenant"), not any agent's.
+      const benchScope = brokerageId ? await speakerListScope() : null
       if (!brokerageId) {
         spokenResponse = "I can't check your bench without a brokerage on your profile."
+      } else if (!benchScope || benchScope.kind !== "tenant" || !benchScope.canWrite) {
+        spokenResponse = benchScope ? "The vendor bench forecast covers the whole brokerage — ask your broker or admin to run it." : "I couldn't confirm your oversight just now — try again in a moment."
       } else {
         const { runVendorCoverageForecast } = await import("@/lib/kernel/vendor-coverage-forecast")
         const r = await runVendorCoverageForecast(service, { brokerageId })
@@ -699,11 +804,14 @@ export async function POST(req: NextRequest) {
       if (!brokerageId) {
         spokenResponse = "I can't draft save-plays without a brokerage on your profile."
       } else {
+        // WAVE 159 (159A3): the drafts cover EVERY at-risk agent of the tenant, so the roster TITLE is not enough — the
+        // speaker's reach must be the whole tenant and a writing one (speakerListScope); a solo tenant's agent runs their shop.
         const isStaff = isAdminOrBroker({ user_type: profile.user_type ?? "" })
-        let allowed = isStaff
+        const sc = isStaff ? await speakerListScope() : null
+        let allowed = !!sc && sc.kind === "tenant" && sc.canWrite
         if (!allowed) {
-          const { data: b } = await service.from("brokerages").select("plan_tier").eq("id", brokerageId).maybeSingle()
-          allowed = (b as { plan_tier?: string } | null)?.plan_tier === "solo_agent"
+          const { data: b, error: bErr } = await service.from("brokerages").select("plan_tier").eq("id", brokerageId).maybeSingle()
+          allowed = !bErr && (b as { plan_tier?: string } | null)?.plan_tier === "solo_agent"
         }
         if (!allowed) {
           spokenResponse = "Only a broker or admin can draft team save-plays — ask yours to run this."

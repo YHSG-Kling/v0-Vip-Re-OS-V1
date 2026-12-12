@@ -66,14 +66,40 @@ export async function authorizeForUser(
 
   const { data: userRow, error: roleError } = await supabase
     .from("users")
-    .select("user_type")
+    .select("user_type, brokerage_id")
     .eq("id", user.id)
     .maybeSingle()
   if (roleError) return { ok: false, error: "Could not verify your role" }
 
-  if (userRow && isAdminOrBroker({ user_type: (userRow.user_type ?? "") as string })) {
-    return { ok: true, callerUserId: user.id }
+  const callerType = String((userRow as { user_type?: string | null } | null)?.user_type ?? "")
+  const callerBrokerageId = (userRow as { brokerage_id?: string | null } | null)?.brokerage_id ?? null
+  if (!userRow || !isAdminOrBroker({ user_type: callerType })) {
+    return { ok: false, error: "Forbidden: must be the user or an admin" }
   }
 
-  return { ok: false, error: "Forbidden: must be the user or an admin" }
+  // WAVE 159 (lane 159A0b, §7.2 — "authorizeForUser admits the roster for any user id in any tenant"). The roster check above
+  // was the whole gate: a team lead, an office broker or the compliance officer of tenant A was admitted to act for ANY
+  // users.id — tenant B's included — and the handlers then logged an automation run as them (the automation_logs trigger
+  // stamps THEIR tenant from user_id), booked onto their calendar or planned their day. Now, for anyone but the user:
+  //   · the request must NAME the user it acts for (a blank target is refused — it is the case a payload must not be trusted on);
+  //   · the caller's own tenant must be known, and the named user must sit IN it (a tenant predicate on the read);
+  //   · the compliance officer acts AS no one: owner ruling OC-4 (wave 159 resume) lets them correct, approve and send within
+  //     their granted scope, but each such write is THEIR OWN recorded, version-checked compliance write
+  //     (lib/auth/agent-work-oversight.ts withComplianceWrite) — never an automation run, a booking or a day plan in another
+  //     seat's name, which is what these doors do;
+  //   · the ONE reach rule decides the rest (lib/auth/agent-work-oversight.ts assertOverseesAgentWork, users.id form): a team
+  //     lead for the agents of the teams they lead, an office broker for their offices, the owner tenant-wide.
+  // Gate first, then the service client (CLAUDE.md §4): the reads below run only after the session and the roster are known.
+  if (!targetUserId) return { ok: false, error: "Forbidden: the request did not name the user it acts for" }
+  if (!callerBrokerageId) return { ok: false, error: "Forbidden: your account is not linked to a brokerage" }
+  if (callerType === "compliance_officer") return { ok: false, error: "Forbidden: a compliance officer corrects, approves and sends in their own name, and does not act as another seat" }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const { data: target, error: targetError } = await svc.from("users").select("id").eq("id", targetUserId).eq("brokerage_id", callerBrokerageId).maybeSingle()
+  if (targetError) return { ok: false, error: "Could not verify that user" }
+  if (!target) return { ok: false, error: "Forbidden: that user is not in your brokerage" }
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertOverseesAgentWork(svc as never, { userId: user.id, brokerageId: callerBrokerageId, userType: callerType }, targetUserId, "user's work")
+  if (!reach.ok) return { ok: false, error: `Forbidden: ${reach.error}` }
+  return { ok: true, callerUserId: user.id }
 }

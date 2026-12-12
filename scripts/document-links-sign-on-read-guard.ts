@@ -230,6 +230,10 @@ const READER_EXCEPTIONS: Array<{ file: string; frag: string; why: string }> = [
   { file: "lib/did/result-url-rehost-sweep.ts", frag: "_url", why: "VENDOR — the sweep re-hosts rows still carrying the provider's own result URL; a docref:// row is already ours" },
   { file: "lib/video/plan-asset-readiness.ts", frag: "video_url", why: "PUBLIC — a stock asset (lib/remotion/stock-pick.ts)" },
   { file: "lib/lead-magnets/promised-deliverables.ts", frag: "blob_url", why: "STORED — the delivery EVIDENCE keeps the grant-free reference; the outgoing body is upgraded by grantDoorLinksInText (same file)" },
+  // Wave 158 (158E, classified by the integrator): the presell touch's RECEIPT (presentation_sections.body.email_delivery.video.url)
+  // records the stored reference lib/video/playable-video.ts resolvePlayableVideo returned for the reel that rode the touch. It is
+  // written to a jsonb receipt column; nothing links to or fetches the value from there.
+  { file: "lib/listing-presentation/section-drip.ts", frag: "reel.videoUrl : null", why: "STORED — the touch RECEIPT keeps the grant-free reference the ONE playable resolver returned; no link or fetch reads it from the receipt" },
   { file: "lib/documents/ocr-pdf.ts", frag: "storageUrl", why: GATEWAY },
   { file: "lib/ads/ctv-campaign.ts", frag: "video_url", why: PUBLIC_RULE },
   { file: "app/components/ai-identity/AIIdentityEditor.tsx", frag: "avatarUrl", why: "PUBLIC — the agent's own avatar (agent-media, a PUBLIC_MEDIA_BUCKETS entry in lib/storage/document-buckets.ts)" },
@@ -240,6 +244,10 @@ const READER_EXCEPTIONS: Array<{ file: string; frag: string; why: string }> = [
   { file: "app/portal/[contactId]/components/seller-mode/agent-update-video-card.tsx", frag: "thumbnailUrl", why: UPSTREAM("app/portal/[contactId]/listing/page.tsx (thumbnailUrl: documentOpenHref(latestUpdate.thumbnail_url))") },
   { file: "app/portal/[contactId]/components/seller-mode/agent-update-video-card.tsx", frag: "latestUpdate.videoUrl", why: UPSTREAM("app/portal/[contactId]/listing/page.tsx (videoUrl: documentOpenHref(latestUpdate.video_url)) — the player url={…} prop, seen since wave 155") },
   { file: "lib/did/index.ts", frag: "videoUrl", why: "VENDOR — D-ID's own result URL, downloaded and re-hosted (never a stored reference)" },
+  // Wave 159 (159V): the MMS media of a text is the RENDITION's thumbnail, never the stored column — readVideoRendition (same
+  // file) mints a private docref:// thumbnail through documentShareUrl for its own contact, and passes a hosted https file
+  // only after an image answered at it. A docref:// value cannot reach this field.
+  { file: "lib/video/playable-video.ts", frag: "r.thumbnailUrl", why: UPSTREAM("lib/video/playable-video.ts readVideoRendition (thumbnailUrl = documentShareUrl(…) for a private thumbnail; a hosted https file only after it answered as an image)") },
 ]
 const rawOf = new Map<string, string>()
 for (const f of files) rawOf.set(f, readFileSync(join(root, f), "utf8"))
@@ -265,8 +273,8 @@ const P_DOC = "lib/documents/client-document-producer.ts:127"
 const MEDIA_SITE_CLASSES: Array<{ file: string; frag: string; cls: MediaClass; at: string }> = [
   { file: "app/actions/commission-policy/agreements.ts", frag: "input.documentUrl", cls: "INPUT", at: "app/dashboard/financials/agreements/agreement-governance-panel.tsx:167" },
   { file: "app/actions/kernel-bridges.ts", frag: "produced.pdfUrl", cls: "UPSTREAM", at: P_DOC },
-  { file: "app/actions/reporting-kernel.ts", frag: "pdfResult.data.pdfUrl", cls: "SHORT", at: "lib/kernel/reporting.ts:1118" },
-  { file: "app/actions/transaction-milestones.ts", frag: "res.pdfUrl", cls: "UPSTREAM", at: "lib/kernel/appraiser-packet.ts:890" },
+  { file: "app/actions/reporting-kernel.ts", frag: "pdfResult.data.pdfUrl", cls: "SHORT", at: "lib/kernel/reporting.ts:1137" },
+  { file: "app/actions/transaction-milestones.ts", frag: "res.pdfUrl", cls: "UPSTREAM", at: "lib/kernel/appraiser-packet.ts:895" },
   { file: "app/actions/vendor-verification.ts", frag: "certificateUrl", cls: "INPUT", at: "app/actions/vendor-verification.ts:176" },
   { file: "app/components/features/education/EducationEditor.tsx", frag: "videoUrl", cls: "VENDOR", at: "app/components/features/education/EducationEditor.tsx:310" },
   // Wave 156 (156H): a calculator's explainer is the https link its author TYPED (validated, stored as given) on a public page.
@@ -304,7 +312,7 @@ const MEDIA_SITE_CLASSES: Array<{ file: string; frag: string; cls: MediaClass; a
   { file: "lib/integrations/providers/formsimplicity-provider.ts", frag: "request.documentUrl", cls: "GATEWAY", at: "lib/integrations/providers/formsimplicity-provider.ts:167" },
   { file: "lib/integrations/providers/skyslope-provider.ts", frag: "request.documentUrl", cls: "GATEWAY", at: "lib/integrations/providers/skyslope-provider.ts:204" },
   { file: "lib/intelligence/partners-meeting.ts", frag: "res.videoUrl", cls: "VENDOR", at: "lib/intelligence/partners-meeting.ts:127" },
-  { file: "lib/kernel/appraiser-packet.ts", frag: "packet.pdfUrl", cls: "UPSTREAM", at: "lib/kernel/appraiser-packet.ts:890" },
+  { file: "lib/kernel/appraiser-packet.ts", frag: "packet.pdfUrl", cls: "UPSTREAM", at: "lib/kernel/appraiser-packet.ts:895" },
   { file: "lib/lead-magnets/book-creator.ts", frag: "r.pdfUrl", cls: "UPSTREAM", at: P_DOC },
   { file: "lib/lead-magnets/promised-deliverables.ts", frag: "input.book.pdfUrl", cls: "STORED", at: "lib/lead-magnets/promised-deliverables.ts:267" },
   { file: "lib/market-reports/producer.ts", frag: "r.pdfUrl", cls: "UPSTREAM", at: P_DOC },
@@ -489,6 +497,9 @@ async function main() {
       },
       partnerLane: async () => ({ ok: true, granted: partnerLaneOpen }),
       clientVisibleDealDocument: isClientVisibleDealDocument,
+      // The roster arm's reach (wave 159, 159A4): this fixture is one office with no teams, so the owner's list scope is the
+      // tenant and nobody else's reaches past their own work. The real resolver behind it is driven in scripts/wave159-a4-guard.ts.
+      staffScope: async () => ({ ok: true, tenantWide: actor?.userType === "broker_owner", holds: () => false }),
     }
     return { db: db.client, rules, actor: async () => actor ? { ok: true as const, actor } : { ok: false as const, reason: "unauthenticated" as const }, sign: (b: string, p: string, t: number) => signDocumentLink(db.client, b, p, t), sealer: SEALER }
   }

@@ -1,6 +1,6 @@
 import { generateAIResponse } from "@/lib/ai"
 import { createClient } from "@/lib/supabase/server"
-import { getAgentContext } from "@/lib/identity/get-agent-context"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 export const maxDuration = 30
 
@@ -10,7 +10,9 @@ export async function POST(req: Request) {
   if (!user) return new Response("Unauthorized", { status: 401 })
 
   // Get actor context for governance
-  const agentCtx = await getAgentContext()
+  const agentCtx = await getStaffAgentContext()
+  // wave 159 (159F6): a brokerage staff tool — a client or vendor seat is refused before the model
+  if (!agentCtx.isAuthenticated || !agentCtx.brokerageId) return new Response("Coaching insights are a brokerage staff tool. Your account is a client or vendor account.", { status: 403 })
   const actorContext = agentCtx
     ? { userId: agentCtx.userId, brokerageId: agentCtx.brokerageId }
     : undefined

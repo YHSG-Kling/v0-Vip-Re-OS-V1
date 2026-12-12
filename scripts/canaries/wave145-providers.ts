@@ -164,11 +164,13 @@ export async function run() {
     const topic = { id: TOPIC, brokerage_id: B1, topic_title: "Mortgage rates eased this month", status: "fresh", expires_at: "2099-01-01T00:00:00Z" }
     const approval = (over: Record<string, unknown> = {}) => ({ id: `ap-${Math.random().toString(36).slice(2, 8)}`, brokerage_id: B1, item_type: "ctv_topic", item_id: TOPIC, status: "approved", reviewed_at: "2026-10-26T12:00:00Z", ...over })
     const world = (approvals: unknown[], campaign?: Record<string, unknown>) => memSupabase({ ai_video_projects: [video], content_topic_bank: [topic], approval_items: approvals as never[], ad_campaigns: campaign ? [campaign] : [], agent_action_ledger: [] }, { uuidIds: true })
-    const stage = (db: ReturnType<typeof world>) => quiet(async () => ctv.mod!.stageCtvCampaign({ brokerageId: B1, agentUserId: U1, topicId: TOPIC, assetId: VID, dailyBudgetCents: 2500, targeting: { zips: ["33602"] }, client: db }) as Promise<{ success: boolean; error?: string }>)
+    // Wave 159 (159F5): housing ads on connected TV may not target by ZIP code (housingTargetingViolations, the same rule as
+    // Meta and Google) — the fixture targets a DMA, the geography a housing CTV campaign may use.
+    const stage = (db: ReturnType<typeof world>) => quiet(async () => ctv.mod!.stageCtvCampaign({ brokerageId: B1, agentUserId: U1, topicId: TOPIC, assetId: VID, dailyBudgetCents: 2500, targeting: { dmas: ["Tampa-St. Petersburg (Sarasota)"] }, client: db }) as Promise<{ success: boolean; error?: string }>)
     const okDb = world([approval()]); const ok = await stage(okDb)
     const cfg = ((okDb.tables.ad_campaigns ?? [])[0]?.targeting_config ?? {}) as Record<string, unknown>
     const noDb = world([]); const no = await stage(noDb)
-    const staged = { id: CAMP, brokerage_id: B1, platform: "vibe_ctv", status: "draft", daily_budget: 25, targeting_config: { play: "ctv", zips: ["33602"], video_project_id: VID, topic_id: TOPIC, creative_video_url: video.video_url } }
+    const staged = { id: CAMP, brokerage_id: B1, platform: "vibe_ctv", status: "draft", daily_budget: 25, targeting_config: { play: "ctv", dmas: ["Tampa-St. Petersburg (Sarasota)"], video_project_id: VID, topic_id: TOPIC, creative_video_url: video.video_url } }
     const revDb = world([approval({ reviewed_at: "2026-10-20T00:00:00Z" }), approval({ status: "rejected", reviewed_at: "2026-10-26T13:00:00Z" })], staged)
     const gate = (await quiet(async () => ctv.mod!.ensureCtvBroadcastReady({ campaignId: CAMP, brokerageId: B1, client: revDb }))) as { ok: boolean; reason?: string }
     const types = ctv.mod.CTV_TOPIC_APPROVAL_ITEM_TYPES as readonly string[]

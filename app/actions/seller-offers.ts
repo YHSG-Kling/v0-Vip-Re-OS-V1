@@ -10,7 +10,6 @@ import { KernelEvent } from "@/lib/kernel/events"
 import { analyzeAndCompareOffers, calcNetToSeller } from "@/lib/offers/offer-analyzer"
 import { isValidUUID } from "@/lib/validations"
 import crypto from "crypto"
-import { getDefaultCommissionStructure } from "@/lib/brokerage"
 import { incrementUsage } from "@/lib/usage"
 import { generateTextRouted as generateText } from "@/lib/ai/models"
 import { ingestOfferLostSignalAction } from "@/app/actions/lead-signal-ingest"
@@ -25,29 +24,54 @@ import { byPriorityDesc } from "@/lib/kernel/priority-rank"
 // accept/reject/counter offers on any listing in the database — these are
 // legally binding state transitions that create transactions.
 async function requireCaller(): Promise<
-  | { ok: true; userId: string; brokerageId: string }
+  | { ok: true; userId: string; brokerageId: string; userType: string }
   | { ok: false; error: string }
 > {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { ok: false, error: "Unauthorized" }
-  const { data: u } = await supabase
-    .from("users").select("brokerage_id").eq("id", user.id).maybeSingle()
-  if (!u?.brokerage_id) return { ok: false, error: "Unauthorized" }
-  return { ok: true, userId: user.id, brokerageId: u.brokerage_id }
+  const { data: u, error: uErr } = await supabase
+    .from("users").select("brokerage_id, user_type").eq("id", user.id).maybeSingle()
+  // WAVE 159 (lane 159A0b): a refused seat read refuses (CLAUDE.md §3), and the seat type rides along for the reach rule.
+  if (uErr || !u?.brokerage_id) return { ok: false, error: "Unauthorized" }
+  return { ok: true, userId: user.id, brokerageId: u.brokerage_id, userType: String((u as { user_type?: string | null }).user_type ?? "") }
 }
 
-// Verify the listing belongs to the caller's brokerage. Returns the
-// listing's stored brokerage_id (== caller's) when allowed, or null.
+type SellerOffersCaller = { userId: string; brokerageId: string; userType: string }
+
+/**
+ * May this caller work THIS listing's offers? (WAVE 159, lane 159A0b, §7.1 item 11.)
+ *
+ * It answered "the listing is in the caller's brokerage" and nothing else — so every agent of the tenant read, accepted,
+ * countered and rejected (legally binding transitions that open a deal) the offers on ANY colleague's listing, generated its
+ * seller portal link and spent the model on its comparison; a contact or vendor seat of the tenant passed too. Now the listing
+ * is read inside the session tenant (a refused read refuses) and the ONE reach rule decides over the listing's agent
+ * (lib/auth/agent-work-oversight.ts assertOverseesAgentWork({ agentId })): the listing's agent, their team lead, an office
+ * broker of the listing's office, the tenant owner, compliance. Every caller below asks it BEFORE any read, model call or write.
+ */
 async function verifyListingInCallerBrokerage(
   listingId: string,
-  brokerageId: string,
+  who: SellerOffersCaller,
+  act: "review" | "deal" = "review",
 ): Promise<boolean> {
-  if (!isValidUUID(listingId)) return false
+  return (await listingOfferReach(listingId, who, act)).ok
+}
+
+/**
+ * The same answer with its words (WAVE 159, lane 159F2 — R2A-06, owner OC-4). `act: "deal"` is the accept / counter / reject of an
+ * offer — a legally binding party act: the compliance officer's tenant-wide REVIEW basis refuses it (assertOverseesAgentWork
+ * { act: "deal" }), in words the offer screen shows. Every other seat is judged exactly as before. Not exported.
+ */
+async function listingOfferReach(listingId: string, who: SellerOffersCaller, act: "review" | "deal"): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!isValidUUID(listingId) || !who?.brokerageId || !who?.userId) return { ok: false, error: "Forbidden" }
   const svc = createServiceClient()
-  const { data } = await svc
-    .from("listings").select("brokerage_id").eq("id", listingId).maybeSingle()
-  return !!data && data.brokerage_id === brokerageId
+  const { data, error } = await svc
+    .from("listings").select("brokerage_id, agent_id").eq("id", listingId).eq("brokerage_id", who.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: "The listing could not be read — nothing was changed." }
+  if (!data || data.brokerage_id !== who.brokerageId) return { ok: false, error: "Forbidden" }
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertOverseesAgentWork(svc, { userId: who.userId, brokerageId: who.brokerageId, userType: who.userType }, { agentId: (data as { agent_id?: string | null }).agent_id ?? null }, "listing", { act })
+  return reach.ok ? { ok: true } : { ok: false, error: reach.error }
 }
 
 // ── LOAD OFFERS FOR LISTING ───────────────────────────────────────────────────
@@ -75,7 +99,7 @@ const OFFER_LIST_COLUMNS =
 export async function getOffersForListing(listingId: string) {
   const auth = await requireCaller()
   if (!auth.ok) return { success: false, error: auth.error, offers: [] }
-  if (!await verifyListingInCallerBrokerage(listingId, auth.brokerageId)) {
+  if (!await verifyListingInCallerBrokerage(listingId, auth)) {
     return { success: false, error: "Forbidden", offers: [] }
   }
 
@@ -148,9 +172,9 @@ export async function acceptOffer(params: {
   const brokerageId = auth.brokerageId
   const agentUserId = auth.userId
 
-  if (!await verifyListingInCallerBrokerage(listingId, brokerageId)) {
-    return { success: false, error: "Forbidden" }
-  }
+  { const dealReach = await listingOfferReach(listingId, auth, "deal"); if (!dealReach.ok) {
+    return { success: false, error: dealReach.error }
+  } }
 
   const supabase = createServiceClient()
 
@@ -466,9 +490,9 @@ export async function sendCounterOffer(params: {
   const brokerageId = auth.brokerageId
   const agentUserId = auth.userId
 
-  if (!await verifyListingInCallerBrokerage(listingId, brokerageId)) {
-    return { success: false, error: "Forbidden" }
-  }
+  { const dealReach = await listingOfferReach(listingId, auth, "deal"); if (!dealReach.ok) {
+    return { success: false, error: dealReach.error }
+  } }
 
   // TOMBSTONE (orphan doctrine §1.1, wave 96 lane 96A): this action's own counter
   // INSERT, parent update and OFFER_COUNTER_SENT emit were a second writer of the
@@ -521,9 +545,9 @@ export async function rejectOffer(params: {
   const brokerageId = auth.brokerageId
   const agentUserId = auth.userId
 
-  if (!await verifyListingInCallerBrokerage(listingId, brokerageId)) {
-    return { success: false, error: "Forbidden" }
-  }
+  { const dealReach = await listingOfferReach(listingId, auth, "deal"); if (!dealReach.ok) {
+    return { success: false, error: dealReach.error }
+  } }
 
   const supabase = createServiceClient()
 
@@ -593,7 +617,7 @@ export async function generateSellerPortalLink(params: {
   // onto their offers' ai_extracted_data blobs.
   const auth = await requireCaller()
   if (!auth.ok) return { success: false, error: auth.error }
-  if (!await verifyListingInCallerBrokerage(listingId, auth.brokerageId)) {
+  if (!await verifyListingInCallerBrokerage(listingId, auth)) {
     return { success: false, error: "Forbidden" }
   }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
@@ -663,14 +687,18 @@ export async function recordSellerView(listingId: string) {
 
   const svc = createServiceClient()
 
-  // Try agent path: caller is in same brokerage as listing
-  const { data: callerRow } = await svc
-    .from("users").select("brokerage_id").eq("id", user.id).maybeSingle()
-  const { data: listingRow } = await svc
+  // Try agent path: the caller reaches the listing's agent inside their own tenant (WAVE 159, lane 159A0b, §7.1 item 11 —
+  // it was "same brokerage as the listing", which stamped seller_viewed_at — the evidence "your seller has seen this offer"
+  // — from any seat of the tenant on any colleague's listing).
+  const { data: callerRow, error: callerErr } = await svc
+    .from("users").select("brokerage_id, user_type").eq("id", user.id).maybeSingle()
+  const { data: listingRow, error: listingErr } = await svc
     .from("listings").select("brokerage_id, seller_contact_id").eq("id", listingId).maybeSingle()
+  if (callerErr || listingErr) return { success: false, error: "The listing could not be read — nothing was recorded." }
   if (!listingRow) return { success: false, error: "Listing not found" }
 
   const isAgentInBrokerage = !!callerRow?.brokerage_id && callerRow.brokerage_id === listingRow.brokerage_id
+    && await verifyListingInCallerBrokerage(listingId, { userId: user.id, brokerageId: callerRow.brokerage_id, userType: String((callerRow as { user_type?: string | null }).user_type ?? "") })
 
   // Try seller-self path
   let isSellerSelf = false
@@ -723,7 +751,7 @@ export async function triggerOfferComparison(params: {
   const brokerageId = auth.brokerageId
   const agentUserId = auth.userId
 
-  if (!await verifyListingInCallerBrokerage(listingId, brokerageId)) {
+  if (!await verifyListingInCallerBrokerage(listingId, auth)) {
     return { success: false, error: "Forbidden" }
   }
 
@@ -753,7 +781,7 @@ export async function triggerOfferComparison(params: {
   // computed at a rate the brokerage may never have charged. The resolver was
   // already here, used by the duplicate comparison action that this one absorbed
   // (see the note below), and is carried across rather than left to die with it.
-  const commissionResult = await resolveCommissionRate(agentUserId)
+  const commissionResult = await resolveCommissionRate(listingId, brokerageId, Number(listing?.list_price ?? 0))
   if ("error" in commissionResult) return { success: false, error: commissionResult.error }
 
   const result = await analyzeAndCompareOffers({
@@ -784,7 +812,7 @@ export async function loadLatestOfferComparison(listingId: string) {
   const auth = await requireCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
-  if (!await verifyListingInCallerBrokerage(listingId, auth.brokerageId)) {
+  if (!await verifyListingInCallerBrokerage(listingId, auth)) {
     return { success: false, error: "Forbidden" }
   }
 
@@ -847,7 +875,7 @@ export async function getTransactionByListingId(listingId: string): Promise<{
 
   const auth = await requireCaller()
   if (!auth.ok) return null
-  if (!await verifyListingInCallerBrokerage(listingId, auth.brokerageId)) return null
+  if (!await verifyListingInCallerBrokerage(listingId, auth)) return null
 
   const supabase = createServiceClient()
   const { data } = await supabase
@@ -885,11 +913,15 @@ export async function getRepairNegotiationItems(transactionId: string): Promise<
   const supabase = createServiceClient()
 
   // Verify transaction belongs to caller's brokerage
-  const { data: tx } = await supabase
+  const { data: tx, error: txErr } = await supabase
     .from("transactions").select("brokerage_id").eq("id", transactionId).maybeSingle()
-  if (!tx || tx.brokerage_id !== auth.brokerageId) {
+  if (txErr || !tx || tx.brokerage_id !== auth.brokerageId) {
     return { success: false, items: [], error: "Forbidden" }
   }
+  // WAVE 159 (lane 159A0b, §7.1 item 11): the ONE deal desk (office-aware), not tenant alone.
+  const { requireDealDesk } = await import("@/lib/transactions/role-guard")
+  const desk = await requireDealDesk(transactionId, { userId: auth.userId, userType: auth.userType, brokerageId: auth.brokerageId })
+  if (!desk.ok) return { success: false, items: [], error: "Forbidden" }
 
   const { data, error } = await supabase
     .from("transaction_repair_negotiations")
@@ -915,9 +947,13 @@ export async function getMlsNumberByAddress(contactId: string, propertyAddress: 
   const supabase = createServiceClient()
 
   // Verify contact is in caller's brokerage
-  const { data: contact } = await supabase
+  const { data: contact, error: contactErr } = await supabase
     .from("contacts").select("brokerage_id").eq("id", contactId).maybeSingle()
-  if (!contact || contact.brokerage_id !== auth.brokerageId) return null
+  if (contactErr || !contact || contact.brokerage_id !== auth.brokerageId) return null
+  // WAVE 159 (lane 159A0b, §7.1 item 11): THE contact gate, not tenant alone — "no all-agents access to all contacts" (Q33).
+  const { assertCanActOnContact } = await import("@/lib/auth/contact-access")
+  const contactGate = await assertCanActOnContact(contactId, { intent: "read" })
+  if (!contactGate.ok) return null
 
   const { data } = await supabase
     .from("property_alert_results")
@@ -937,23 +973,27 @@ function extractScore(text: string): number {
   return match ? parseInt(match[1], 10) : 50
 }
 
-// ── PRIVATE HELPER: resolve commission rate for a user/brokerage ──────────────
-// Shared by analyzeOffer and analyzeMultipleOffers to avoid duplicated logic.
-async function resolveCommissionRate(userId: string): Promise<{
+// ── PRIVATE HELPER: the commission an offer comparison may price with ─────────
+// WAVE 158 (lane 158F, owner ruling "commission rate should only be for an example"). TOMBSTONE: this summed the BROKERAGE's default
+// agent split rates (agentBuyerSideRate + agentListingSideRate from getDefaultCommissionStructure) and priced every seller's net with
+// it — an agent-side split presented as the seller's cost, with no signed agreement behind it. SURVIVOR: the EXECUTED listing agreement
+// on THIS listing (lib/offers/net-sheet-calc.ts signedCommissionFromAgreement); with none, the net is computed BEFORE commission and
+// says so (basis not_provided) — never a default.
+async function resolveCommissionRate(listingId: string | null | undefined, brokerageId: string, referencePrice: number): Promise<{
   brokerageId: string
   totalRate: number
+  basis: "signed_agreement" | "not_provided"
+  label: string
 } | { error: string }> {
-  const supabase = await createClient()
-  const { data: profile } = await supabase
-    .from("users").select("brokerage_id").eq("id", userId).single()
-
-  const brokerageId = profile?.brokerage_id
-  if (!brokerageId) return { error: "User brokerage not found" }
-
-  const commissionStructure = await getDefaultCommissionStructure(brokerageId, userId)
-  const totalRate = commissionStructure.agentBuyerSideRate + commissionStructure.agentListingSideRate
-
-  return { brokerageId, totalRate }
+  const { signedCommissionFromAgreement, EXECUTED_AGREEMENT_COLUMNS, SELLER_COMMISSION_LABEL } = await import("@/lib/offers/net-sheet-calc")
+  if (!listingId) return { brokerageId, totalRate: 0, basis: "not_provided", label: SELLER_COMMISSION_LABEL.notProvided }
+  const svc = createServiceClient()
+  const { data: agreement, error } = await svc.from("listing_agreements").select(EXECUTED_AGREEMENT_COLUMNS).eq("listing_id", listingId).eq("brokerage_id", brokerageId).not("fully_executed_at", "is", null).order("fully_executed_at", { ascending: false }).limit(1).maybeSingle()
+  if (error) return { error: "The listing agreement could not be read, so the net to the seller was not computed." }
+  const signed = signedCommissionFromAgreement(agreement as any, referencePrice)
+  if (!signed) return { brokerageId, totalRate: 0, basis: "not_provided", label: SELLER_COMMISSION_LABEL.notProvided }
+  const rate = signed.flatAmount != null ? (referencePrice > 0 ? signed.flatAmount / referencePrice : 0) : (signed.ratePct as number) / 100
+  return { brokerageId, totalRate: rate, basis: "signed_agreement", label: signed.label }
 }
 
 export async function analyzeOffer(offerId: string, _userId?: string) {
@@ -965,6 +1005,14 @@ export async function analyzeOffer(offerId: string, _userId?: string) {
   const auth = await requireCaller()
   if (!auth.ok) return { success: false, error: auth.error }
   const userId = auth.userId
+  // WAVE 159 (lane 159A0b, §7.1 item 11): reach over the offer's LISTING (its agent — the reach rule) BEFORE the ledger
+  // reservation, the usage meter and the model call. Any seat of the tenant spent the model on any colleague's offer before.
+  {
+    const { data: o, error: oErr } = await createServiceClient().from("offers").select("listing_id").eq("id", offerId).eq("brokerage_id", auth.brokerageId).maybeSingle()
+    if (oErr) return { success: false, error: "The offer could not be read — nothing was analysed." }
+    const offerListingId = (o as { listing_id?: string | null } | null)?.listing_id ?? null
+    if (!o || !offerListingId || !await verifyListingInCallerBrokerage(offerListingId, auth)) return { success: false, error: "Offer not found" }
+  }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "offer.analysis.generate", actor: { type: "user", userId: auth.userId }, subject: { type: "offer", id: offerId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
 
@@ -979,9 +1027,9 @@ export async function analyzeOffer(offerId: string, _userId?: string) {
 
   if (!offer) return { success: false, error: "Offer not found" }
 
-  const commissionResult = await resolveCommissionRate(userId)
+  const commissionResult = await resolveCommissionRate((offer.listing as any)?.id ?? null, auth.brokerageId, Number(offer.offer_price ?? 0))
   if ("error" in commissionResult) return { success: false, error: commissionResult.error }
-  const { brokerageId: usageBrokerageId, totalRate } = commissionResult
+  const { brokerageId: usageBrokerageId, totalRate, basis: commissionBasis } = commissionResult
 
   const netToSeller = calcNetToSeller({
     offer_price:              offer.offer_price,
@@ -1046,7 +1094,7 @@ Down Payment: ${offer.down_payment_percent ?? 0}%
 Financing: ${offer.financing_type ?? "unknown"}
 Contingencies: ${offer.contingencies?.join(", ") || "None"}
 Close Date: ${offer.closing_date ?? "TBD"}
-Net to Seller: $${netToSeller.toLocaleString()}
+${commissionBasis === "signed_agreement" ? `Net to Seller (after the signed commission and the buyer's credit; before payoff, taxes and closing costs): $${netToSeller.toLocaleString()}` : `Proceeds before commission (no signed listing agreement on file), payoff, taxes and closing costs: $${netToSeller.toLocaleString()}`}
 
 Return this exact format:
 
@@ -1116,43 +1164,90 @@ REASONING: [2-3 sentences]`,
 // why it was deleted. The capability is intact at the survivor.
 
 export async function calculateNetSheet(params: {
+  /** The offer this sheet is for — its listing (state, executed agreement) is read under the SESSION's tenant. */
+  offer_id?: string | null
   purchase_price:      number
   earnest_money:       number
-  agent_commission:    number
-  closing_costs:       number
+  /** WAVE 158 (158F): an example commission (a DECIMAL, 0.05 = 5%) the PERSON typed — printed as that example, never as an agreed rate. */
+  agent_commission?:   number
+  /** WAVE 158 (158F): a closing-cost AMOUNT from a dated title / settlement quote. The old `closing_costs` FRACTION (the offer card
+   *  passed a hard-coded 0.02) is gone — no percentage of the price is ever assumed. */
+  closing_costs_quote?: { amount: number; source: string; date: string } | null
   seller_concessions?: number
   loan_payoff?:        number
   property_taxes?:     number
   hoa_dues?:           number
 }) {
-  const {
-    purchase_price,
-    earnest_money,
-    agent_commission,
-    closing_costs,
-    seller_concessions = 0,
-    loan_payoff        = 0,
-    property_taxes     = 0,
-    hoa_dues           = 0,
-  } = params
-
-  const commission_amount    = purchase_price * agent_commission
-  const closing_costs_amount = purchase_price * closing_costs
-  const total_deductions     = commission_amount + closing_costs_amount + seller_concessions + loan_payoff + property_taxes + hoa_dues
-  const net_to_seller        = purchase_price - total_deductions
-
-  return {
-    purchase_price,
-    deductions: {
-      agent_commission:   commission_amount,
-      closing_costs:      closing_costs_amount,
-      seller_concessions,
-      loan_payoff,
-      property_taxes,
-      hoa_dues,
-      total:              total_deductions,
+  // WAVE 158 (lane 158F, owner ruling "commission rate should only be for an example"). TOMBSTONE: this door priced the commission
+  // with the BROKERAGE's default structure ("The brokerage's commission term on file") and the closing costs as purchase_price × the
+  // caller's fraction. SURVIVOR: lib/offers/net-sheet-calc.ts buildSellerNetOptions — the executed agreement on THIS listing, else the
+  // typed example, else not provided; closing costs only from a dated quote or a cited statute; missing lines are not provided, not $0.
+  const { getAgentContext } = await import("@/lib/identity/get-agent-context")
+  const ctx = await getAgentContext()
+  if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false as const, error: "Sign in to prepare a net sheet." }
+  // WAVE 158 (158F, CLAUDE.md §5 "contacts, lenders and vendors see no financials"): this door reads a listing's signed commission
+  // under the session tenant. Only a licensed agent and the tenant roster prepare a seller's net sheet (the same seats as
+  // lib/calculators/artifact.ts computeInternalSellerNet). Fails closed.
+  const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+  const seat = String(ctx.role ?? ctx.userType ?? "").toLowerCase()
+  if (seat !== "agent" && !TENANT_ADMIN_USER_TYPES.has(seat)) return { success: false as const, error: "Your seat cannot prepare a seller's net sheet." }
+  const { buildSellerNetOptions, resolveSellerCommissionTerm, signedCommissionFromAgreement, EXECUTED_AGREEMENT_COLUMNS } = await import("@/lib/offers/net-sheet-calc")
+  const price = Number(params.purchase_price)
+  if (!(Number.isFinite(price) && price > 0)) return { success: false as const, error: "This offer has no price, so there is nothing to calculate." }
+  let state: string | null = null
+  let signed: ReturnType<typeof signedCommissionFromAgreement> = null
+  if (params.offer_id) {
+    if (!isValidUUID(params.offer_id)) return { success: false as const, error: "Invalid offer." }
+    const supabase = await createClient()
+    const { data: offer, error: oErr } = await supabase.from("offers").select("listing_id").eq("id", params.offer_id).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    if (oErr) return { success: false as const, error: "The offer could not be read, so no net sheet was prepared." }
+    const listingId = (offer as { listing_id?: string | null } | null)?.listing_id ?? null
+    if (listingId) {
+      const [{ data: listing, error: lErr }, { data: agreement, error: aErr }] = await Promise.all([
+        supabase.from("listings").select("state").eq("id", listingId).eq("brokerage_id", ctx.brokerageId).maybeSingle(),
+        supabase.from("listing_agreements").select(EXECUTED_AGREEMENT_COLUMNS).eq("listing_id", listingId).eq("brokerage_id", ctx.brokerageId).not("fully_executed_at", "is", null).order("fully_executed_at", { ascending: false }).limit(1).maybeSingle(),
+      ])
+      if (lErr || aErr) return { success: false as const, error: "The listing or its agreement could not be read, so no net sheet was prepared." }
+      state = (listing as { state?: string | null } | null)?.state ?? null
+      signed = signedCommissionFromAgreement(agreement as any, price)
+    }
+  }
+  const commission = resolveSellerCommissionTerm({ signed, enteredPct: typeof params.agent_commission === "number" && Number.isFinite(params.agent_commission) ? params.agent_commission * 100 : null })
+  const typed = (n: number | undefined, name: string) => (typeof n === "number" && Number.isFinite(n) ? { amount: n, source: { kind: "user_entered" as const, name } } : undefined)
+  const q = params.closing_costs_quote
+  const sheet = buildSellerNetOptions({
+    prices: [{ pricePoint: "target", price, source: "the offer price" }],
+    state, commission,
+    known: {
+      ...(q ? { settlementFee: { amount: q.amount, source: { kind: "settlement_input" as const, name: q.source, date: q.date } } } : {}),
+      ...(typeof params.seller_concessions === "number" && params.seller_concessions > 0 ? { sellerCredits: { amount: params.seller_concessions, source: { kind: "document" as const, name: "the closing-cost credit requested in the offer", date: null } } } : {}),
+      ...(typed(params.loan_payoff, "the payoff figure you entered") ? { mortgagePayoff: typed(params.loan_payoff, "the payoff figure you entered")! } : {}),
+      ...(typed(params.property_taxes, "the tax figure you entered") ? { propertyTaxes: typed(params.property_taxes, "the tax figure you entered")! } : {}),
+      ...(typed(params.hoa_dues, "the HOA figure you entered") ? { hoa: typed(params.hoa_dues, "the HOA figure you entered")! } : {}),
     },
-    net_to_seller,
-    earnest_money,
+  })
+  const o = sheet.options[0]
+  const fig = (k: string) => o.lines.find((l) => l.key === k)?.figure
+  const amt = (k: string) => { const f = fig(k); return f && f.status === "provided" ? f.amount : null }
+  const closing = ["transferTax", "ownerTitle", "settlementFee", "recording"].map(amt).filter((x): x is number => x != null)
+  return {
+    success: true as const,
+    purchase_price: price,
+    deductions: {
+      agent_commission:   amt("commission"),
+      closing_costs:      closing.length ? closing.reduce((a, b) => a + b, 0) : null,
+      seller_concessions: amt("sellerCredits") ?? 0,
+      loan_payoff:        amt("mortgagePayoff"),
+      property_taxes:     amt("propertyTaxes"),
+      hoa_dues:           amt("hoa"),
+      total:              o.providedDeductions,
+    },
+    /** Proceeds BEFORE every input not provided — always shown with proceeds_label. */
+    net_to_seller: o.proceedsBeforeMissing,
+    proceeds_label: o.proceedsLabel,
+    earnest_money: params.earnest_money,
+    commission_basis: commission.basis,
+    commission_label: commission.label,
+    sheet,
   }
 }

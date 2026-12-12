@@ -946,8 +946,8 @@ const CHECKS: Check[] = [
         : true,
     neg: {
       file: "vendorsKernel",
-      find: "import { getAgentContext } from \"@/lib/identity\"",
-      replace: "import { createClient } from \"@/lib/supabase/server\"\nimport { getAgentContext } from \"@/lib/identity\"",
+      find: "import { getStaffAgentContext } from \"@/lib/auth/require-caller\"",
+      replace: "import { createClient } from \"@/lib/supabase/server\"\nimport { getStaffAgentContext } from \"@/lib/auth/require-caller\"",
     },
   },
   {

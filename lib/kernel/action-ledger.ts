@@ -27,6 +27,11 @@
  *              A human / reconciler settles it first;
  *   proposed → in flight elsewhere; refused;
  *   failed / skipped → nothing left the building, so the retry re-claims the row (attempts + 1).
+ *   failed LEDGER_FAILURE_LOOP_CAP times → WAVE 158 (lane 158L, T54): the loop STOPS. The same key is the same
+ *              tenant + subject + action + cycle, so a fourth try is the same failure repeated unchanged — the
+ *              claim is refused, the row's outcome is stamped `loop_stopped`, and the OS health supervisor's
+ *              `ledger_loop_stops` detector (lib/kernel/os-health.ts) hands it to a human. A changed input is a
+ *              new key and runs.
  *
  * "wait" and "do_nothing" are actions too (recordNonAction): status 'skipped' with the reason.
  *
@@ -248,9 +253,18 @@ function actionIdempotencyKey(k: {
   return [k.brokerageId, k.subjectType, k.subjectId, k.action, k.cycle].map((s) => String(s).trim()).join(":")
 }
 
-/** A provider that did not answer — the message may or may not have left. Never retried blindly. */
-function isTimeoutLike(message: string | null | undefined): boolean {
-  return !!message && /timed?[\s-]?out|ETIMEDOUT|ESOCKETTIMEDOUT|ECONNRESET|AbortError|aborted|socket hang up|504|gateway timeout/i.test(message)
+/** A provider that did not answer — the message may or may not have left. Never retried blindly. Exported (wave 157, 157O.1) so
+ *  the addendum send reads "unknown" by THIS rule, not a second regex — and the social publisher and the voice dialer, which each
+ *  carried their own shorter copy, read it here too (lib/social/publisher.ts, lib/voice/twilio-outbound.ts).
+ *
+ *  504 IS A STATUS CODE, NOT THREE DIGITS ANYWHERE. The rule used to match a bare `504`, so a plain failure whose message merely
+ *  QUOTES an id — "No suggestion 3f504a12-… is visible to you" — was settled `unknown` (provider timeout) instead of `failed`:
+ *  0.54% of messages carrying one random UUID (22 three-digit windows of 4,096). An `unknown` outcome is reconciled with the
+ *  provider before any retry, so the misreading costs a person a reconciliation that has nothing to reconcile. The digits now
+ *  count only when they stand alone — not inside a longer run of letters or digits ("HTTP 504", "(504)", "status: 504" — never
+ *  "3f504a", "1504" or "5040"). Controls: scripts/action-ledger-guard.ts. */
+export function isTimeoutLike(message: string | null | undefined): boolean {
+  return !!message && /timed?[\s-]?out|ETIMEDOUT|ESOCKETTIMEDOUT|ECONNRESET|AbortError|aborted|socket hang up|(?<![0-9a-z])504(?![0-9a-z])|gateway timeout/i.test(message)
 }
 
 /** Error codes that mean "m687 is not applied yet" — degrade, do not fail. */
@@ -354,6 +368,12 @@ export interface Settlement {
 }
 
 const ENTRY_COLS = "id, status, attempts, outcome, provider, provider_ref, idempotency_key"
+
+/** WAVE 158 (158L, T54): how many times ONE key may fail before the loop stops (aligned with OS_HEALTH_RETRY_CAP in
+ *  lib/kernel/os-health.ts — the supervisor's own bound on re-running one incident). */
+const LEDGER_FAILURE_LOOP_CAP = 3
+/** The outcome a stopped loop's row carries — the ONE spelling the OS health detector `ledger_loop_stops` reads. */
+export const LEDGER_LOOP_STOPPED = "loop_stopped"
 
 function resolveIdempotencyKey(ctx: ActionContext): string | null {
   if (ctx.idempotencyKey && ctx.idempotencyKey.trim()) return ctx.idempotencyKey.trim()
@@ -470,6 +490,23 @@ async function rereadWinner(svc: LedgerClient, key: string): Promise<ClaimResult
   if (entry.status === "executed") return { kind: "replay", entry }
   if (entry.status === "unknown") return { kind: "unknown", entry }
   if (entry.status === "proposed") return { kind: "in_flight", entry }
+  // WAVE 158 (lane 158L, T54 — owner: "stop automatic loops when unchanged failure repeats … notify appropriate human instead
+  // of storming"). A key that has FAILED the cap's number of times is the same action on the same subject in the same cycle
+  // failing again and again — a retry storm, not a recovery. Refuse it, stamp the row `loop_stopped` (a counted update, read
+  // error and matched rows) so the OS health supervisor's `ledger_loop_stops` detector escalates it to a person. A `skipped`
+  // row (a gate held, a budget refused, quiet hours) is NOT capped: nothing failed, and the next try may meet changed facts.
+  if (entry.status === "failed" && (entry.attempts ?? 1) >= LEDGER_FAILURE_LOOP_CAP) {
+    const n = entry.attempts ?? 1
+    if (entry.outcome !== LEDGER_LOOP_STOPPED) {
+      const { data: stamped, error: stampErr } = await svc.from("agent_action_ledger")
+        .update({ outcome: LEDGER_LOOP_STOPPED, updated_at: new Date().toISOString() })
+        .eq("idempotency_key", key).eq("status", "failed").eq("attempts", n)
+        .select("id")
+      if (stampErr) console.error(`[action-ledger] loop stop not stamped on ${key}: ${stampErr.message} — the claim is still refused`)
+      else if (!Array.isArray(stamped) || stamped.length !== 1) console.error(`[action-ledger] loop stop stamp matched ${Array.isArray(stamped) ? stamped.length : 0} rows for ${key} — the claim is still refused`)
+    }
+    return { kind: "refused", error: `${LEDGER_LOOP_STOPPED}: this exact action failed ${n} times unchanged — it is not tried again; the OS health supervisor hands it to a person` }
+  }
   // failed / skipped: nothing left the building — re-claim, guarded on the status+attempts we
   // read so two retries cannot both win. COUNT the rows (an UPDATE matching nothing resolves too).
   const { data: reclaimed, error: upErr } = await svc
@@ -554,7 +591,60 @@ export async function recordNonAction(
   }
 }
 
+/**
+ * WAVE 159 (Dec 11 corrections, OI-Y11-2) — an action that FAILED BEFORE ITS CLAIM (the reaction threw while reading its halt
+ * or loading its module) leaves a `failed` row under the SAME idempotency key its claim would have taken, so the replay sweep
+ * (lib/kernel/kernel-reaction-replay.ts) can find it and re-claim it like any other failed key. A 23505 means the claim DID
+ * happen and withActionLedger already settled it — nothing to add. Only keyed actions are recorded: without a cycle there is no
+ * idempotency, and a replay without idempotency is a duplicate. Never throws.
+ */
+export async function recordFailedAction(
+  ctx: ActionContext, error: string, opts?: { client?: LedgerClient },
+): Promise<{ recorded: boolean; duplicate?: boolean; error?: string }> {
+  const key = resolveIdempotencyKey(ctx)
+  if (!key) return { recorded: false, error: "no idempotency key (no cycle) — not recorded for replay" }
+  try {
+    const svc = opts?.client ?? createServiceClient()
+    const { error: insErr } = await insertLedgerRow(svc, ctx, "failed", key, { outcome: "threw_before_claim", error: error.slice(0, 2000), settled_at: new Date().toISOString() })
+    if (!insErr) return { recorded: true }
+    if (insErr.code === "23505") return { recorded: false, duplicate: true }
+    if (isSchemaAbsent(insErr)) { warnAbsentOnce("failed-action", insErr); return { recorded: false, error: insErr.message } }
+    console.error("[action-ledger] failed action not recorded:", insErr.code, insErr.message)
+    return { recorded: false, error: insErr.message }
+  } catch (e) {
+    return { recorded: false, error: (e as Error).message }
+  }
+}
+
 // ─── the wrapper the chokepoints use ──────────────────────────────────────────
+
+/**
+ * WAVE 158 (integration, T23) — EVIDENCE AN ACT RETURNED lands on its own row THROUGH THE LEDGER. A module that learns something after
+ * its settle (the carrier receipt of a box-kit order) used to update agent_action_ledger itself, which made it a second writer of the
+ * table. It calls this instead. Tenant-pinned (id AND brokerage), counted (an update matching nothing is said), and only top-level
+ * keys the caller names are merged: `governance` is the claim's and is never replaced here, and status / outcome / cost stay the
+ * settle's. Returns the STORED detail, or why nothing was stored. Never throws.
+ */
+export async function attachActionEvidence(
+  p: { id: string; brokerageId: string; evidence: Record<string, unknown> },
+  opts?: { client?: LedgerClient; now?: Date },
+): Promise<{ ok: true; detail: Record<string, unknown> } | { ok: false; error: string }> {
+  try {
+    const svc = opts?.client ?? createServiceClient()
+    const { data: row, error: readErr } = await svc.from("agent_action_ledger").select("id, detail").eq("id", p.id).eq("brokerage_id", p.brokerageId).maybeSingle()
+    if (readErr) return { ok: false, error: `the ledger row could not be read: ${readErr.message}` }
+    if (!row) return { ok: false, error: "no ledger row with that id in this tenant" }
+    const prior = (row.detail && typeof row.detail === "object" ? row.detail : {}) as Record<string, unknown>
+    const { governance: _never, ...evidence } = p.evidence
+    const merged = redactSecretValues({ ...prior, ...evidence }) as Record<string, unknown>
+    const { data: up, error: upErr } = await svc.from("agent_action_ledger").update({ detail: merged, updated_at: (opts?.now ?? new Date()).toISOString() }).eq("id", p.id).eq("brokerage_id", p.brokerageId).select("id, detail")
+    if (upErr) return { ok: false, error: upErr.message }
+    if (!Array.isArray(up) || up.length !== 1) return { ok: false, error: `the evidence update matched ${Array.isArray(up) ? up.length : 0} rows` }
+    return { ok: true, detail: (up[0].detail ?? {}) as Record<string, unknown> }
+  } catch (e) {
+    return { ok: false, error: (e as Error).message }
+  }
+}
 
 export type NonActingClaim = Exclude<ClaimResult, { kind: "claimed" } | { kind: "unledgered" }>
 
@@ -1309,6 +1399,8 @@ export interface ChainLink {
   detail?: Record<string, unknown> | null
   /** 102D — which policy permitted: `policy_key@version` (LAW 5). */
   policyRef?: string | null
+  /** WAVE 159 (lane 159A0): the row's WHY in the actor's own words (reason_detail) — a compliance correction's written reason. */
+  reasonDetail?: string | null
   /** WAVE 153 (153H, directive H3): which of decided / attempted / provider_accepted / completed this row proves. */
   phase?: ActionPhase
   /** WAVE 153 (153H): the governance verb (ALLOW / DENY / REWRITE / HOLD / DELEGATE / RESCHEDULE / ESCALATE / CANCEL) the row reads as. */
@@ -1347,7 +1439,7 @@ export function assembleCausalChain(events: ChainEvent[], actions: ChainAction[]
     ...actions.map((a): ChainLink => ({
       kind: "action", id: a.id, at: a.created_at, name: a.action,
       causationId: a.causation_id ?? null, correlationId: a.correlation_id ?? null,
-      status: a.status, reasonCode: a.reason_code, outcome: a.outcome ?? null,
+      status: a.status, reasonCode: a.reason_code, reasonDetail: a.reason_detail ?? null, outcome: a.outcome ?? null,
       settledAt: a.settled_at ?? null, error: a.error ?? null,
       actor: a.actor_manager_key ?? a.actor_agent_id ?? a.actor_user_id ?? null,
       costUsd: a.cost_usd == null ? null : Number(a.cost_usd), riskClass: a.risk_class ?? null,

@@ -392,8 +392,14 @@ async function main() {
 
   // THE DEAL DESK through these doors (wave 155): the deal-detail gate asks lib/transactions/role-guard.ts decideDealDesk. Before
   // that it carried its own roster — the coordinator was refused and a team lead was admitted on every deal of the brokerage.
-  m = as(U_TC); x = await drive(() => tx.updateTitleEscrow(E1, { escrow_number: "ESC-TC-1" }))
-  check("DEAL DESK updateTitleEscrow POS the coordinator (tc) edits the record — the seat that normally enters title and escrow details", (x.r as any)?.success === true && T(m, "transaction_title_escrow").find((r) => r.id === E1)?.escrow_number === "ESC-TC-1" && receipts(m, "transaction.title_escrow.update").length === 1, x)
+  // WAVE 159 resume (owner ruling OC-5): a coordinator works ONLY the deals assigned to them. REPLACED (not deleted): this positive
+  // drove an UNASSIGNED coordinator admitted tenant-wide; it now drives the coordinator ASSIGNED to TX1 (its transaction_coordinators
+  // row + a transaction_assignments row), and the same coordinator without the assignment is a negative.
+  const assignTc = (mm: MemClient) => { mm.tables.transaction_coordinators = [{ id: u("9", 59), brokerage_id: B1, user_id: U_TC, is_active: true }]; mm.tables.transaction_assignments = [{ id: u("9", 60), brokerage_id: B1, transaction_id: TX1, coordinator_id: u("9", 59) }] }
+  m = as(U_TC); assignTc(m); x = await drive(() => tx.updateTitleEscrow(E1, { escrow_number: "ESC-TC-1" }))
+  check("DEAL DESK updateTitleEscrow POS the coordinator (tc) ASSIGNED to the deal edits the record — the seat that normally enters title and escrow details", (x.r as any)?.success === true && T(m, "transaction_title_escrow").find((r) => r.id === E1)?.escrow_number === "ESC-TC-1" && receipts(m, "transaction.title_escrow.update").length === 1, x)
+  m = as(U_TC); x = await drive(() => tx.updateTitleEscrow(E1, { escrow_number: "ESC-TC-2" }))
+  check("DEAL DESK updateTitleEscrow NEG (OC-5) the coordinator NOT assigned to the deal: refused (not assigned to you), unchanged, no receipt", refused(x) && /not assigned to you/.test(String((x.r as any)?.error ?? "")) && T(m, "transaction_title_escrow").find((r) => r.id === E1)?.escrow_number === undefined && receipts(m, "transaction.title_escrow.update").length === 0, x)
   m = as(U_VENDOR); x = await drive(() => tx.updateTitleEscrow(E1, { escrow_number: "VENDOR" }))
   check("DEAL DESK updateTitleEscrow NEG a vendor seat of the tenant: refused, unchanged, no receipt", refused(x) && T(m, "transaction_title_escrow").find((r) => r.id === E1)?.escrow_number === undefined && receipts(m, "transaction.title_escrow.update").length === 0, x)
   m = as(U_LEAD_NO_TEAM); x = await drive(() => tx.updateTitleEscrow(E1, { escrow_number: "LEAD" }))
@@ -437,25 +443,10 @@ async function main() {
   m = as(U_AGENT); x = await drive(() => tx.updateDeadline(D1, { notes: "Inspection (rescheduled by the parties)" }))
   check("updateDeadline POS the agent on the deal edits the note — written, ONE receipt (LEGAL)", (x.r as any)?.success === true && T(m, "transaction_deadlines").find((r) => r.id === D1)?.notes?.startsWith("Inspection (") && receipts(m, "transaction.deadline.update")[0]?.risk_class === "LEGAL", x)
 
-  // generateCostBreakdown
-  m = as(U_BROKER); x = await drive(() => tx.generateCostBreakdown(TX_X))
-  check("generateCostBreakdown NEG another tenant's deal: refused BEFORE the model (0 calls), nothing written", refused(x) && G.__R28.model === 0 && T(m, "cost_breakdown_tracking").length === 0, { x, model: G.__R28.model })
-  m = as(null); x = await drive(() => tx.generateCostBreakdown(TX1))
-  check("generateCostBreakdown NEG no session: refused before the model (0 calls)", refused(x) && G.__R28.model === 0, { x, model: G.__R28.model })
-  m = as(U_AGENT); G.__R28.modelText = JSON.stringify({ data: { costs: {} } }); x = await drive(() => tx.generateCostBreakdown(TX1))
-  check("generateCostBreakdown NEG the model returned no line: ZERO saved is a refusal, not 'done'", refused(x) && G.__R28.model === 1 && T(m, "cost_breakdown_tracking").length === 0, x)
-  m = as(U_AGENT); G.__R28.modelText = JSON.stringify({ data: { costs: { title_insurance: { amount: 1200 }, escrow_fee: { amount: 650 } } } }); x = await drive(() => tx.generateCostBreakdown(TX1))
-  check("generateCostBreakdown POS the agent on the deal — lines saved under the deal's tenant, ONE receipt, ONE model call", (x.r as any)?.success === true && T(m, "cost_breakdown_tracking").length === 2 && T(m, "cost_breakdown_tracking").every((r) => r.brokerage_id === B1) && receipts(m, "transaction.cost_breakdown.generate").length === 1 && G.__R28.model === 1, { x, rows: T(m, "cost_breakdown_tracking").length })
-
-  // Lane 155R30: the model is handed the deal's RECORDED commission rate, or told it is not on file — never an invented "6%".
-  m = as(U_AGENT); { const t = T(m, "transactions").find((r) => r.id === TX1)!; t.deal_type = "seller"; t.commission_percentage = null }
-  G.__R28.modelText = JSON.stringify({ data: { costs: { title_insurance: { amount: 1200 } } } }); x = await drive(() => tx.generateCostBreakdown(TX1))
-  const promptNoRate = String(G.__R28.prompt)
-  check("generateCostBreakdown PROMPT no rate on file: the model is told the commission is NOT ON FILE and is handed no percentage", G.__R28.model === 1 && /NOT ON FILE/.test(promptNoRate) && percentLiterals(promptNoRate).length === 0 && /\$400000/.test(promptNoRate), { x, promptNoRate: promptNoRate.slice(0, 300) })
-  m = as(U_AGENT); { const t = T(m, "transactions").find((r) => r.id === TX1)!; t.deal_type = "seller"; t.commission_percentage = 2.5 }
-  G.__R28.modelText = JSON.stringify({ data: { costs: { title_insurance: { amount: 1200 } } } }); x = await drive(() => tx.generateCostBreakdown(TX1))
-  const promptRate = String(G.__R28.prompt)
-  check("generateCostBreakdown PROMPT recorded rate: the deal's own 2.5% is the only percentage handed to the model", G.__R28.model === 1 && percentLiterals(promptRate).join(",") === "2.5%" && !/NOT ON FILE/.test(promptRate), { x, promptRate: promptRate.slice(0, 300) })
+  // generateCostBreakdown — RETIRED (wave 157, lane 157O.3, owner D25): the model-authored estimate is gone; its rows'
+  // survivor is the deterministic app/actions/transactions/closing-cost-estimate.ts saveClosingCostEstimateAction (driven, with
+  // its negatives, by scripts/wave157-o3-guard.ts). Held here as the RULE: the file exports no model-authored money door.
+  check("generateCostBreakdown is RETIRED — the file exports no model-authored closing-cost door (survivor: the deterministic estimate)", typeof (tx as any).generateCostBreakdown === "undefined")
 
   // ═══ §5 ═══
   section(`§5 · the UI half — ${PAGE} calls each wired door with its row id and reads success before saying saved (stripped)`)
@@ -493,10 +484,13 @@ async function main() {
     check("removeParticipant asks for confirmation before it is called", /window\.confirm\([\s\S]{0,200}\breturn\b[\s\S]{0,200}removeParticipant\s*\(/.test(pageFn(page, "handleRemoveParticipant")))
   }
   {
-    const costFn = bodyOf(stripComments(raw("lib/application/transactions.ts")), "generateCostBreakdown")
-    check("generateCostBreakdown's prompt (lib/application/transactions.ts) names NO percentage literal — no invented commission rate", costFn.length > 0 && percentLiterals(costFn).length === 0, percentLiterals(costFn))
-    check("generateCostBreakdown reads the deal's recorded rate (commission_percentage) and the live price column (purchase_price), never `contract_price`", /commission_percentage/.test(costFn) && /purchase_price/.test(costFn) && !/contract_price/.test(costFn))
-    check("generateCostBreakdown is NOT wired (it stays a kept door with its owner question)", !namesImportedFrom(page, (spec) => spec === "@/app/actions/transactions").has("generateCostBreakdown"))
+    // Wave 157 (lane 157O.3): the model-authored cost breakdown is retired; no cost prompt remains to judge. The RULE it was held
+    // to stands: the deal page's closing-cost writer computes money deterministically — no model pipeline, no percentage literal.
+    const svcSrc = stripComments(raw("lib/application/transactions.ts"))
+    const estimator = stripComments(raw("app/actions/transactions/closing-cost-estimate.ts"))
+    check("no model-authored closing-cost writer remains in lib/application/transactions.ts (generateCostBreakdown gone from code)", bodyOf(svcSrc, "generateCostBreakdown").length === 0)
+    check("POSITIVE CONTROL: the body finder still sees a planted generateCostBreakdown", bodyOf("export async function generateCostBreakdown(id: string) {\n  return runPipelineSimple(id)\n}\n", "generateCostBreakdown").length > 0)
+    check("the closing-cost writer the deal page calls is deterministic: runCalculator, no model pipeline, no percentage literal", /runCalculator\(\s*"closing_cost_estimate"/.test(estimator) && !/runPipelineSimple|generateText|generateObject/.test(estimator) && percentLiterals(estimator).length === 0)
   }
   // §5 controls — the finders still see the defects they were written for.
   {

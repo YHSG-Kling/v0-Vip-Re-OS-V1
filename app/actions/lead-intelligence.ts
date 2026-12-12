@@ -34,7 +34,6 @@
  * budget unauthenticated or write across tenants.
  */
 
-import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { STANDARD_TIMELINES, type StandardTimeline } from "@/constants/crm-standards"
@@ -43,7 +42,7 @@ import { STANDARD_TIMELINES, type StandardTimeline } from "@/constants/crm-stand
 import { requirePermission } from "@/lib/security/rbac"
 import { isTenantAdminOrPlatformStaff, resolveTenantAdmin } from "@/lib/auth/resolve-user-role"
 import { revalidatePath } from "next/cache"
-import { BatchDataClient, PeopleDataClient } from "@/lib/external"
+import { PeopleDataClient } from "@/lib/external/peopledata-client" // wave 157 (157K): BatchDataClient retired here — the address lookups read RentCast through requestPropertyFacts
 import { IDXBrokerClient } from "@/lib/idxbroker-client"
 // OSINTClient's import went with scrapeSocialMotivatedSellerSignals — it was this
 // file's only consumer. The client itself is alive at lib/osint-client.ts and is
@@ -67,6 +66,7 @@ import { ingestRawSourceBatch } from "@/lib/kernel/scraping"
 import { collectError } from "@/lib/errors/collect-error"
 import type { NormalizedScrapedRecord } from "@/lib/lead-pipeline/raw-record-types"
 import { canonicalLifeEventType, mergeLifeEvents } from "@/lib/enrichment/life-event-vocabulary"
+import { secretsEqual } from "@/lib/security/constant-time" // R2C-14 rest (159X3): the ONE constant-time compare
 
 // Previously every function in this file (except `trackBehavior`, which is
 // a legitimate public visitor-tracking pixel) was unauthenticated. Some
@@ -99,6 +99,44 @@ async function requireCaller(): Promise<
 }
 
 /**
+ * WAVE 159 (lane 159A3) — HOW FAR may this seat read the brokerage's lead intelligence? Two survivors, never a third:
+ *   · `desk` — lib/auth/lead-visibility.ts resolveLeadVisibility: the lead desk's row scope (leads belong to the
+ *     brokerage; the desk is the roster plus the ISA, minus the compliance officer — CLAUDE.md §4/§5).
+ *   · `work` — lib/auth/agent-work-oversight.ts resolveAgentWorkListScope: the agents whose records the seat oversees.
+ * Not exported (a "use server" export is a public endpoint). FAIL CLOSED: any unreadable read is { ok: false }.
+ */
+async function leadIntelReach(
+  svc: ReturnType<typeof createServiceClient>,
+  auth: { userId: string; brokerageId: string },
+): Promise<
+  | {
+      ok: true
+      desk: import("@/lib/auth/lead-visibility").LeadRowScope | null
+      applyDesk: <Q>(query: Q, agentColumn: string) => Q
+      applyWork: <Q>(query: Q, agentColumn: string) => Q
+    }
+  | { ok: false; error: string }
+> {
+  const { data: seat, error: seatErr } = await svc.from("users").select("user_type, platform_role").eq("id", auth.userId).maybeSingle()
+  if (seatErr) return { ok: false, error: "Your seat could not be verified, so nothing was read." }
+  const userType = (seat as { user_type?: string | null } | null)?.user_type ?? null
+  const platformRole = (seat as { platform_role?: string | null } | null)?.platform_role ?? null
+  const { resolveLeadVisibility, applyLeadRowScope } = await import("@/lib/auth/lead-visibility")
+  const lv = await resolveLeadVisibility(svc as never, { userId: auth.userId, brokerageId: auth.brokerageId, userType, platformRole })
+  if (!lv.allowed && lv.status === "unresolved") return { ok: false, error: "The lead desk could not be verified, so nothing was read." }
+  const { resolveAgentWorkListScope, applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const work = await resolveAgentWorkListScope(svc as never, { userId: auth.userId, brokerageId: auth.brokerageId, userType })
+  if (!work.ok) return { ok: false, error: work.error }
+  const desk = lv.allowed ? lv.scope : null
+  return {
+    ok: true,
+    desk,
+    applyDesk: (query, agentColumn) => (desk ? applyLeadRowScope(query, desk, { agent: agentColumn }) : applyAgentWorkListScope(query, work.scope, { agent: agentColumn })),
+    applyWork: (query, agentColumn) => applyAgentWorkListScope(query, work.scope, { agent: agentColumn }),
+  }
+}
+
+/**
  * BUILT (orphan doctrine §1.2, wave 65A) — the kernel-callable variant Wave 65's
  * autonomous intelligence loop needs. The five lead-intelligence scrapers below
  * used to be reachable ONLY through a browser session (requireCaller), which is
@@ -117,16 +155,40 @@ async function requireCallerOrCron(opts: { internalSecret?: string; brokerageId?
   | { ok: false; error: string }
 > {
   const cronSecret = process.env.CRON_SECRET
-  const isTrustedInternal = !!cronSecret && !!opts.internalSecret && opts.internalSecret === cronSecret
+  const isTrustedInternal = !!cronSecret && !!opts.internalSecret && secretsEqual(opts.internalSecret, cronSecret)
   if (isTrustedInternal) {
     if (!isValidUUID(opts.brokerageId)) {
       return { ok: false, error: "A cron-actor call must name the brokerageId it is running for" }
     }
     return { ok: true, userId: null, brokerageId: opts.brokerageId as string, actor: "cron" }
   }
-  const session = await requireCaller()
+  // WAVE 159 (lane 159F3, R2B-09): the SESSION arm spends (ZenRows / Apify / BatchData-RentCast / search scrapes) — the lead desk's
+  // act, not every seat's. See requireLeadDeskCaller.
+  const session = await requireLeadDeskCaller()
   if (!session.ok) return session
   return { ok: true, userId: session.userId, brokerageId: session.brokerageId, actor: "session" }
+}
+
+/**
+ * WAVE 159 (lane 159F3, R2B-09) — WHO MAY SPEND ON LEAD INTELLIGENCE FROM A SESSION. requireCaller admitted any signed-in seat with
+ * a brokerage — an agent, a vendor or a contact seat — to start vendor scrapes and identity matches billed to the tenant (inside its
+ * budget, but at anyone's say-so), and gave them lead reach. Leads belong to the BROKERAGE (CLAUDE.md §5): the seat must be one the
+ * ONE lead rule admits (lib/auth/lead-visibility.ts resolveLeadVisibility — LEAD_DESK_USER_TYPES or a tenant-pinned grant; platform
+ * staff). The cron arm (CRON_SECRET) is unchanged. Fail closed: an unreadable seat refuses, in words, and nothing is spent.
+ */
+async function requireLeadDeskCaller(): Promise<{ ok: true; userId: string; brokerageId: string } | { ok: false; error: string }> {
+  const session = await requireCaller()
+  if (!session.ok) return session
+  const svc = createServiceClient()
+  const { data: seat, error: seatErr } = await svc.from("users").select("user_type, platform_role").eq("id", session.userId).maybeSingle()
+  if (seatErr) return { ok: false, error: "Your seat could not be verified, so nothing was spent." }
+  const s = seat as { user_type?: string | null; platform_role?: string | null } | null
+  const { resolveLeadVisibility } = await import("@/lib/auth/lead-visibility")
+  const lv = await resolveLeadVisibility(svc as never, { userId: session.userId, brokerageId: session.brokerageId, userType: s?.user_type ?? null, platformRole: s?.platform_role ?? null })
+  if (!lv.allowed) {
+    return { ok: false, error: lv.status === "unresolved" ? "The lead desk could not be verified, so nothing was spent." : "Lead intelligence is run by the brokerage's lead desk — nothing was spent." }
+  }
+  return session
 }
 
 /**
@@ -432,6 +494,13 @@ export async function getUnifiedLeadProfiles(filters?: {
 
   try {
     const supabase = createServiceClient()
+    // WAVE 159 (lane 159A3, audit §7.2 "lead-intelligence.ts (many)"): every signed-in seat read EVERY lead profile of the
+    // tenant (with the joined contact's name, email and phone). Now the seat's reach: a seat the lead desk admits reads the
+    // desk's row scope (lib/auth/lead-visibility.ts applyLeadRowScope on assigned_agent_id — an agents.id, see the note on
+    // UnifiedLeadProfileInput); every other seat reads only the profiles assigned to agents it oversees
+    // (lib/auth/agent-work-oversight.ts applyAgentWorkListScope). FAIL CLOSED on any unreadable seat.
+    const reach = await leadIntelReach(supabase, auth)
+    if (!reach.ok) return { success: false, error: reach.error, profiles: [] }
 
     let query = supabase
       .from("unified_lead_profile")
@@ -441,6 +510,9 @@ export async function getUnifiedLeadProfiles(filters?: {
       `)
       .eq("brokerage_id", auth.brokerageId)
       .order("confidence_score", { ascending: false })
+    query = reach.desk
+      ? reach.applyDesk(query, "assigned_agent_id")
+      : reach.applyWork(query, "assigned_agent_id")
 
     if (filters?.contact_id) {
       query = query.eq("contact_id", filters.contact_id)
@@ -474,20 +546,38 @@ export async function getMotivatedSellers(filters?: {
   timeframe?: string
   location?: string
 }) {
-  // batchdata_motivated_sellers_raw is platform-wide (no brokerage_id), but
-  // it's not visitor-trackable data — at minimum require an authenticated
-  // brokerage user.
+  // WAVE 159 (lane 159A3, audit §7.2 "cross-tenant, as reported"). The comment that stood here said this table is
+  // platform-wide with no brokerage_id — it HAS one (scripts/schema-snapshot.ts; lib/kernel/brokerage-transfer.ts moves its
+  // rows with a tenant), and the read carried NO tenant predicate on the service client, so every signed-in user of any
+  // brokerage read every tenant's motivated-seller rows (`select("*")`: names, phones, emails, raw payloads where a writer
+  // filled them). Now: the anonymous platform pool (brokerage_id IS NULL — the public-post writer in
+  // app/actions/scrape-social-media.ts stamps NULL on purpose) for any seat of the tenant, and the tenant's OWN rows only for
+  // a seat the lead desk admits (lib/auth/lead-visibility.ts resolveLeadVisibility — leads belong to the brokerage, agents
+  // see contacts only, CLAUDE.md §5). Never another tenant's row. FAIL CLOSED: an unreadable seat reads nothing.
   const auth = await requireCaller()
   if (!auth.ok) return { success: false, error: auth.error, sellers: [] }
 
   try {
     const supabase = createServiceClient()
+    const { data: seat, error: seatErr } = await supabase
+      .from("users").select("user_type, platform_role").eq("id", auth.userId).maybeSingle()
+    if (seatErr) return { success: false, error: "Your seat could not be verified, so no motivated sellers were read.", sellers: [] }
+    const { resolveLeadVisibility } = await import("@/lib/auth/lead-visibility")
+    const lv = await resolveLeadVisibility(supabase as never, {
+      userId: auth.userId, brokerageId: auth.brokerageId,
+      userType: (seat as { user_type?: string | null } | null)?.user_type ?? null,
+      platformRole: (seat as { platform_role?: string | null } | null)?.platform_role ?? null,
+    })
+    if (!lv.allowed && lv.status === "unresolved") return { success: false, error: "The lead desk could not be verified, so no motivated sellers were read.", sellers: [] }
 
   let query = supabase
     .from("batchdata_motivated_sellers_raw")
     .select("*")
     .gte("motivation_confidence", 0.7)
     .order("motivation_confidence", { ascending: false })
+  query = lv.allowed
+    ? query.or(`brokerage_id.is.null,brokerage_id.eq.${auth.brokerageId}`)
+    : query.is("brokerage_id", null)
 
     if (filters?.min_score) {
       query = query.gte("motivation_confidence", filters.min_score / 100)
@@ -517,6 +607,13 @@ export async function getSocialIntelligence(filters?: {
 
   try {
     const supabase = createServiceClient()
+    // WAVE 159 (lane 159A3): scraped social intent is RAW LEAD material — it belongs to the brokerage and is worked on the
+    // lead desk (CLAUDE.md §5; lib/auth/lead-visibility.ts). A seat the desk does not admit (an agent, a compliance
+    // officer) reads none of it; it used to read the tenant's whole feed. FAIL CLOSED on an unreadable seat.
+    const reach = await leadIntelReach(supabase, auth)
+    if (!reach.ok) return { success: false, error: reach.error, signals: [] }
+    // The feed names no agent or team, so only a desk seat whose scope is the whole brokerage reads it.
+    if (!reach.desk || reach.desk.kind === "team") return { success: true, signals: [] }
 
     let query = supabase
       .from("social_intelligence")
@@ -559,21 +656,29 @@ export async function getIntelligenceDashboardStats() {
   try {
     const supabase = createServiceClient()
 
-    // Get counts for dashboard — scoped to caller's brokerage on tables that have brokerage_id
-    const [{ count: totalLeads }, { count: hotLeads }, { count: readyForOutreach }, { count: motivatedSellers }] =
-      await Promise.all([
-        supabase.from("unified_lead_profile").select("*", { count: "exact", head: true }).eq("brokerage_id", auth.brokerageId),
-        supabase.from("unified_lead_profile").select("*", { count: "exact", head: true }).eq("brokerage_id", auth.brokerageId).eq("temperature", "hot"),
-        supabase
-          .from("unified_lead_profile")
-          .select("*", { count: "exact", head: true })
-          .eq("brokerage_id", auth.brokerageId)
-          .eq("ready_for_outreach", true),
-        supabase
-          .from("batchdata_motivated_sellers_raw")
-          .select("*", { count: "exact", head: true })
-          .gte("motivation_confidence", 0.7),
-      ])
+    // WAVE 159 (lane 159F3, R2B P2 read): the counts were gated on the tenant only (any seat — a vendor, a contact's portal
+    // seat — read the desk's numbers) and the motivated-seller count named NO tenant at all, so it counted every brokerage's raw
+    // prospects. Each count now rides the same reach as the profile list above (leadIntelReach: the lead desk's row scope, else
+    // the agents the seat oversees); the motivated-seller count rides getMotivatedSellers' rule (lane 159A3, above): the anonymous
+    // platform pool for any seat, the tenant's own rows only for the lead desk, never another tenant's. A refused count is a
+    // refusal, never a zero.
+    const reach = await leadIntelReach(supabase, auth)
+    if (!reach.ok) return { success: false, error: reach.error, stats: { totalLeads: 0, hotLeads: 0, readyForOutreach: 0, motivatedSellers: 0 } }
+    const scopedCount = () => {
+      const q = supabase.from("unified_lead_profile").select("*", { count: "exact", head: true }).eq("brokerage_id", auth.brokerageId)
+      return reach.desk ? reach.applyDesk(q, "assigned_agent_id") : reach.applyWork(q, "assigned_agent_id")
+    }
+    const [totalRes, hotRes, readyRes, motivatedRes] = await Promise.all([
+      scopedCount(),
+      scopedCount().eq("temperature", "hot"),
+      scopedCount().eq("ready_for_outreach", true),
+      reach.desk
+        ? supabase.from("batchdata_motivated_sellers_raw").select("*", { count: "exact", head: true }).or(`brokerage_id.is.null,brokerage_id.eq.${auth.brokerageId}`).gte("motivation_confidence", 0.7)
+        : supabase.from("batchdata_motivated_sellers_raw").select("*", { count: "exact", head: true }).is("brokerage_id", null).gte("motivation_confidence", 0.7),
+    ])
+    const countErr = totalRes.error || hotRes.error || readyRes.error || motivatedRes.error
+    if (countErr) return { success: false, error: "The intelligence counts could not be read right now.", stats: { totalLeads: 0, hotLeads: 0, readyForOutreach: 0, motivatedSellers: 0 } }
+    const totalLeads = totalRes.count, hotLeads = hotRes.count, readyForOutreach = readyRes.count, motivatedSellers = motivatedRes.count
 
     return {
       success: true,
@@ -793,7 +898,9 @@ async function fetchNextdoorPageThroughCheckpoint(
  *  ApifyClient/BatchDataClient shims this file calls drop their real per-call cost on
  *  the way out (`.then(r => r.data)`), so budget gating here uses a stated estimate
  *  rather than a fabricated exact figure. */
-const BATCHDATA_LOOKUP_COST_USD = 0.02
+// Wave 157 (157K round 3): the BatchData address lookup this priced is retired from these doors (they read RentCast's record through
+// requestPropertyFacts, which meters its own request). The behaviour run's pre-flight now estimates RentCast's per-request price.
+const RENTCAST_RECORD_ESTIMATE_USD = 0.074
 const APIFY_ACTOR_CALL_COST_USD = 0.5
 
 // MERGED ONTO SURVIVOR (orphan doctrine §1.1, wave 64C): this used to be a stub
@@ -894,55 +1001,28 @@ export async function enrichPropertyIntelligence(
     return { success: false, error: territoryResult.error, territoryRefused: true as const }
   }
 
-  // DARK PROVIDER GATE — never present an unconfigured vendor as a live one.
-  if (!process.env.BATCHDATA_API_KEY) {
-    return {
-      success: false,
-      error: "BATCHDATA_API_KEY is not configured — property enrichment is dark.",
-      dark: true as const,
-    }
-  }
-
-  // BUDGET GATE (existing vendor-governance ceiling).
-  const budget = await checkVendorBudget({ brokerageId: auth.brokerageId, addCost: BATCHDATA_LOOKUP_COST_USD })
-  if (!budget.allowed) {
-    return { success: false, error: `Vendor budget exhausted for this brokerage ($${budget.spent}/$${budget.budget}).`, budgetRefused: true as const }
-  }
-
   try {
     const supabase = createServiceClient()
 
-    // THE ONE BATCHDATA GATE (wave 81 lane B): a lead's property intelligence pull is
-    // ACQUISITION — lib/ai-isa/property-lookup-rail.ts::resolveBatchDataAccess (tier ≠
-    // off AND the platform-staff opt-in). Refused → reported, never an ungated reach.
-    const { resolveBatchDataAccess } = await import("@/lib/ai-isa/property-lookup-rail")
-    const access = await resolveBatchDataAccess({ brokerageId: auth.brokerageId, purpose: "acquisition" })
-    if (!access.allowed) return { success: false, error: `BatchData not reached — ${access.reason}` }
-
-    const batchData = new BatchDataClient()
-    const matches = await batchData.searchByAddress(
-      propertyData.address,
-      propertyData.city,
-      propertyData.state
-    )
-    await meterVendorSpend({
-      vendorName: "batchdata", usageType: "property_intelligence", cost: BATCHDATA_LOOKUP_COST_USD,
-      brokerageId: auth.brokerageId, systemSource: "lead_intelligence",
-      metadata: { territoryId: territoryResult.territory.id, address: propertyData.address },
+    // WAVE 157 (lane 157K round 3, D04 — consolidate through the canonical chooser; D25 — never shrink): an ADDRESS lookup is property
+    // facts, a capability the ACTIVE RentCast serves (its property record, the owner-ordered head of property_facts). It used to be a
+    // BatchData search; the dormant account is never asked for a redundant purpose, so this door GOES TO RentCast through the one
+    // chooser (lib/avm/provider-chain.ts requestPropertyFacts: tenant, budget, the platform ceiling — the shared cache first) and maps
+    // the fields honestly: an estimated value is a separate valuation (not part of the record) and is said, never blank-as-zero. The
+    // dark-vendor and BatchData budget gates that stood here are subsumed by the chooser (RentCast's own eligibility, budget and ceiling).
+    const { requestPropertyFacts } = await import("@/lib/avm/provider-chain")
+    const looked = await requestPropertyFacts({
+      brokerageId: auth.brokerageId, address: [propertyData.address, propertyData.city, propertyData.state, propertyData.zip].filter(Boolean).join(", "),
+      wanted: ["propertyType", "bedrooms", "bathrooms", "squareFeet", "lotSizeSqft", "yearBuilt", "estimatedValue", "lastSalePrice", "lastSaleDate"],
+      systemSource: "lead_intelligence", contactId: isValidUUID(propertyData.contactId) ? propertyData.contactId : null,
     })
-    const match = (matches ?? [])[0] as Record<string, any> | undefined
-
-    if (!match) {
-      return {
-        success: false,
-        error: "No public property record matched that address — nothing was written.",
-      }
+    if (looked.notAvailable) {
+      if (looked.detail) console.info("[lead-intelligence] property facts not looked up:", looked.detail)
+      return { success: false, error: looked.notAvailable }
     }
-
-    const building = (match.building ?? {}) as Record<string, any>
-    const lot = (match.lot ?? {}) as Record<string, any>
-    const valuation = (match.valuation ?? {}) as Record<string, any>
-    const sale = (match.sale ?? match.lastSale ?? {}) as Record<string, any>
+    const f = looked.facts ?? {}
+    const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null)
+    const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v : null)
 
     const row: Record<string, unknown> = {
       brokerage_id: auth.brokerageId, // stamped AT THE INSERT
@@ -951,16 +1031,17 @@ export async function enrichPropertyIntelligence(
       state: propertyData.state,
       zip: propertyData.zip,
       // Property attributes only. Owner identity is deliberately absent.
-      property_type: firstString(building.propertyType, match.propertyType),
-      bedrooms: firstNumber(building.bedroomCount, match.bedrooms),
-      bathrooms: firstNumber(building.bathroomCount, match.bathrooms),
-      square_feet: firstNumber(building.totalBuildingAreaSquareFeet, match.squareFeet),
-      lot_size: firstNumber(lot.lotSizeSquareFeet, match.lotSize),
-      year_built: firstNumber(building.yearBuilt, match.yearBuilt),
-      estimated_value: firstNumber(valuation.estimatedValue, match.estimatedValue),
-      last_sale_price: firstNumber(sale.lastSaleAmount, match.lastSalePrice),
-      last_sale_date: firstString(sale.lastSaleDate, match.lastSaleDate),
-      data_sources: ["batchdata"], // honest: this is where the values came from
+      property_type: str(f.propertyType),
+      bedrooms: num(f.bedrooms),
+      bathrooms: num(f.bathrooms),
+      square_feet: num(f.squareFeet),
+      lot_size: num(f.lotSizeSqft),
+      year_built: num(f.yearBuilt),
+      // Not part of the property record (a separate valuation) — null = unknown, listed in `unavailable`, never 0.
+      estimated_value: null,
+      last_sale_price: num(f.lastSalePrice),
+      last_sale_date: str(f.lastSaleDate),
+      data_sources: ["rentcast"], // honest: this is where the values came from
     }
     // Link the row to the reader's resolving keys when the caller has them,
     // so it is not written into a lane nothing queries.
@@ -1035,7 +1116,8 @@ export async function enrichPropertyIntelligence(
     }
     if (!property) return { success: false, error: "Property intelligence was not saved" }
 
-    return { success: true, property }
+    // The fields the current source cannot serve, each with its plain reason (shown beside the facts, never blank-as-zero).
+    return { success: true, property, unavailable: looked.unavailable }
   } catch (error) {
     console.error("[v0] Error enriching property intelligence:", error)
     return { success: false, error: String(error) }
@@ -1227,60 +1309,52 @@ async function enrichWithPropertyOwnership(
   const supabase = createServiceClient()
 
   try {
-    // THE ONE BATCHDATA GATE (wave 81 lane B): property ownership for a lead is
-    // ACQUISITION — refused (no tenant / tier off / no opt-in) → nothing pulled, said why.
-    const { resolveBatchDataAccess } = await import("@/lib/ai-isa/property-lookup-rail")
-    const access = await resolveBatchDataAccess({ brokerageId, purpose: "acquisition" })
-    if (!access.allowed) {
-      console.info("[lead-intelligence] property-ownership enrichment not reached:", access.reason)
+    // WAVE 157 (lane 157K round 3, D04 / D25): ownership facts for a lead's address are property facts — the ACTIVE RentCast record
+    // serves them (owner occupancy, last sale = the current owner's purchase, the tax bill, the structure). The door goes to RentCast
+    // through the one chooser (requestPropertyFacts). Mortgage balance and equity are NOT on RentCast's record: they are stored as
+    // unavailable with the reason (mortgage_data), and equity / value stay null (unknown) — never estimated, never 0.
+    // TOMBSTONE (§1.3): the name-only branch called BatchDataClient.searchByName, which returned fetchMotivatedSellers({ state }) — the
+    // state's motivated-seller list, not this lead's property — and wrote those strangers' homes as the lead's ownership. A name alone
+    // does not identify a property; the survivor asks only by the lead's own address.
+    if (!lead.address) {
+      console.info("[lead-intelligence] property-ownership enrichment skipped: the lead has no address (a name alone does not identify a property)")
       return
     }
-    const batchData = new BatchDataClient()
-    let properties: Record<string, unknown>[] = []
-
-    if (lead.address) {
-      properties = await batchData.searchByAddress(
-        lead.address as string,
-        lead.city as string,
-        lead.state as string
-      )
-    } else if (lead.first_name && lead.last_name && lead.city) {
-      properties = await batchData.searchByName(
-        lead.first_name as string,
-        lead.last_name as string,
-        lead.city as string,
-        lead.state as string
-      )
+    const { requestPropertyFacts } = await import("@/lib/avm/provider-chain")
+    const looked = await requestPropertyFacts({
+      brokerageId, address: [lead.address, lead.city, lead.state, lead.zip].filter(Boolean).join(", "),
+      wanted: ["bedrooms", "bathrooms", "squareFeet", "yearBuilt", "lotSizeSqft", "lastSaleDate", "annualPropertyTax", "ownerOccupied", "estimatedValue", "mortgageBalance", "equityPercent"],
+      systemSource: "lead_intelligence_ownership",
+    })
+    if (looked.notAvailable || !looked.facts) {
+      console.info("[lead-intelligence] property-ownership enrichment not reached:", looked.detail)
+      return
     }
-
-    for (const property of properties) {
-      const purchaseDate = new Date(property.purchase_date as string)
-      const now = new Date()
-      const ownershipMonths = Math.floor((now.getTime() - purchaseDate.getTime()) / (1000 * 60 * 60 * 24 * 30))
-
-      const { error: ownershipError } = await supabase.from("lead_property_ownership").insert({
-        lead_id: leadId,
-        brokerage_id: brokerageId,
-        property_address: property.address as string,
-        property_details: {
-          bedrooms: property.bedrooms,
-          bathrooms: property.bathrooms,
-          sqft: property.square_feet,
-          year_built: property.year_built,
-          lot_size: property.lot_size,
-        } as Record<string, unknown>,
-        estimated_value: property.estimated_value as number,
-        equity_estimate: ((property.estimated_value as number) - ((property.mortgage_balance as number) || 0)),
-        mortgage_data: property.mortgage,
-        purchase_date: property.purchase_date as string,
-        ownership_length_months: ownershipMonths,
-        property_tax: property.annual_tax as number,
-        is_primary_residence: property.owner_occupied as boolean,
-        motivation_indicators: {} as Record<string, unknown>,
-        data_source: "batchdata",
-      })
-      if (ownershipError) console.error("[v0] lead_property_ownership insert error:", ownershipError)
-    }
+    const f = looked.facts
+    const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null)
+    const purchase = typeof f.lastSaleDate === "string" && Number.isFinite(Date.parse(f.lastSaleDate)) ? f.lastSaleDate : null
+    const ownershipMonths = purchase ? Math.floor((Date.now() - Date.parse(purchase)) / (1000 * 60 * 60 * 24 * 30)) : null
+    const why = (field: string) => looked.unavailable.find((u) => u.field === field)?.reason ?? null
+    const { error: ownershipError } = await supabase.from("lead_property_ownership").insert({
+      lead_id: leadId,
+      brokerage_id: brokerageId,
+      property_address: lead.address as string,
+      property_details: {
+        bedrooms: num(f.bedrooms), bathrooms: num(f.bathrooms), sqft: num(f.squareFeet), year_built: num(f.yearBuilt), lot_size: num(f.lotSizeSqft),
+        purchase_date_basis: purchase ? "the record's last sale date (RentCast)" : "no sale on the record",
+        unavailable: looked.unavailable,
+      } as Record<string, unknown>,
+      estimated_value: null,   // a separate valuation — unknown here (property_details.unavailable says why)
+      equity_estimate: null,   // needs a mortgage balance the current source does not carry — unknown, never value − 0
+      mortgage_data: { available: false, reason: why("mortgageBalance") } as Record<string, unknown>,
+      purchase_date: purchase,
+      ownership_length_months: ownershipMonths,
+      property_tax: num(f.annualPropertyTax),
+      is_primary_residence: typeof f.ownerOccupied === "boolean" ? f.ownerOccupied : null,
+      motivation_indicators: {} as Record<string, unknown>,
+      data_source: "rentcast",
+    })
+    if (ownershipError) console.error("[v0] lead_property_ownership insert error:", ownershipError)
   } catch (error) {
     console.error("[v0] Property ownership enrichment error:", error)
   }
@@ -1417,57 +1491,25 @@ async function syncIDXBrokerActivity(
 
   const email = (lead?.email as string | null | undefined) ?? null
   if (!email) {
-    // getLeadActivity resolves the IDX-side lead BY EMAIL — there is nothing
-    // else to look this contact up by on IDX Broker's side.
+    // fetchLeadActivity resolves the IDX-side lead BY EMAIL — the address the
+    // person registered with on the tenant's IDX site; nothing else identifies them there.
     console.error("[v0] IDX sync skipped: contact has no email to match against IDX Broker")
     return { synced: false, reason: "no_email_on_contact" }
   }
 
-  const activities = await idx.getLeadActivity(email).catch((err) => {
-    console.error("[v0] IDX Broker activity fetch failed:", err)
-    return [] as Awaited<ReturnType<typeof idx.getLeadActivity>>
-  })
-  if (activities.length === 0) {
-    return { synced: false, reason: "no_idx_activity_found" }
-  }
-
-  const supabase = createServiceClient()
-  let inserted = 0
-  for (const activity of activities) {
-    // supabase-js RESOLVES a refused insert (CLAUDE.md §3) — destructured and
-    // read, never swallowed. A PGRST204 here means m627 has not been applied
-    // yet, not that the sync "ran and found nothing".
-    const { error } = await supabase.from("lead_idx_property_interactions").insert({
-      contact_id: contactId,
-      brokerage_id: ownerBrokerageId,
-      // Live column names (scripts/schema-snapshot.ts lead_idx_property_interactions):
-      // mls_number / view_duration_seconds / occurred_at — the lane's first draft
-      // named property_mls_id / time_spent_seconds / interacted_at, which the
-      // table does not have (PGRST204 refuses the WHOLE insert, CLAUDE.md §3).
-      mls_number: activity.mlsID ?? null,
-      property_address: activity.address ?? null,
-      property_details: {
-        listPrice: activity.listPrice, bedrooms: activity.bedrooms,
-        bathrooms: activity.bathrooms, sqft: activity.sqft, propType: activity.propType,
-      },
-      interaction_type: activity.type ?? "viewed",
-      // Wave 97: the two intent flags the decayed-intent reader (lib/lead-intelligence/
-      // behavioral-summary.ts — showing_request / saved_listing signals) keys on. They had a
-      // reader and no writer; the IDX activity type is the only thing that knows them.
-      requested_showing: /showing|tour/i.test(activity.type ?? ""),
-      saved: /save|favorite|favourite/i.test(activity.type ?? ""),
-      view_duration_seconds: activity.timeSpent ?? null,
-      interaction_metadata: activity.metadata ?? null,
-      occurred_at: activity.timestamp ?? new Date().toISOString(),
-    })
-    if (error) {
-      console.error("[v0] lead_idx_property_interactions insert refused:", error.message)
-      return { synced: false, reason: `insert refused: ${error.message}` }
-    }
-    inserted++
-  }
-
-  return { synced: inserted > 0, reason: inserted > 0 ? undefined : "no_rows_inserted" }
+  // WAVE 157 (lane 157H — owner: "wire external activity action"; D19): the activity now walks THE external-activity entry
+  // (lib/intent/external-activity.ts syncConnectedIdxActivity -> trackExternalActivity). What changed, and why:
+  //   - ONLY THE TENANT'S OWN IDX ACCOUNT counts: a platform-key fallback is refused (a person who registered on the
+  //     platform's IDX site identified themselves to nobody here);
+  //   - ONE ROW PER OBSERVED EVENT: each activity carries an evidence digest and is admitted once (this loop re-inserted
+  //     every activity on every enrichment);
+  //   - THE EVENT'S OWN TIME: an activity IDX did not date is research-only, never stamped with now();
+  //   - AN OUTAGE IS A CAPPED PENDING RETRY: it used to read "no_idx_activity_found";
+  //   - EXPLICIT INTEREST (a save, a share, a showing request) reaches the ONE life-change responder for this Contact.
+  const { syncConnectedIdxActivity } = await import("@/lib/intent/external-activity")
+  const r = await syncConnectedIdxActivity(createServiceClient(), { brokerageId: ownerBrokerageId, contactId, email, idx })
+  if (!r.synced) console.error("[v0] IDX activity not recorded:", r.reason)
+  return { synced: r.synced, reason: r.reason }
 }
 
 /**
@@ -1936,7 +1978,7 @@ export async function updateLeadProfile(profileId: string, updates: LeadProfileT
   const auth = await requireCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
-  await requirePermission("edit", "lead_intelligence", profileId)
+  try { await requirePermission("edit", "lead_intelligence", profileId) } catch (e) { return { success: false, error: e instanceof Error ? e.message : "Forbidden" } } // WAVE 159 (159A0b): requirePermission now REFUSES (lib/security/rbac.ts — the contact gate over the profile's contact), before the service client
 
   const supabase = createServiceClient()
   const patch: Record<string, unknown> = {}
@@ -2050,10 +2092,15 @@ export async function getAgentWorkloadStats() {
 
   const supabase = createServiceClient()
 
-  const { data, error } = await supabase
+  // WAVE 159 (lane 159F3, R2B P2 read): every agent's workload was read by any seat of the tenant. Now the same reach as the
+  // profile list (leadIntelReach): the lead desk's row scope, else only the agents the seat oversees. Fail closed.
+  const reach = await leadIntelReach(supabase, auth)
+  if (!reach.ok) return { success: false, error: reach.error, workload: [] as AgentWorkloadRow[] }
+  const workloadQuery = supabase
     .from("unified_lead_profile")
     .select("assigned_agent_id, temperature, ready_for_outreach")
     .eq("brokerage_id", auth.brokerageId)
+  const { data, error } = await (reach.desk ? reach.applyDesk(workloadQuery, "assigned_agent_id") : reach.applyWork(workloadQuery, "assigned_agent_id"))
 
   if (error) {
     console.error("[v0] Error getting agent workload:", error)
@@ -2223,7 +2270,7 @@ export async function createUnifiedLeadProfile(input: { contactId: string; sourc
     return { success: false, error: "A contact id is required" }
   }
 
-  await requirePermission("edit", "lead_intelligence", input.contactId)
+  try { await requirePermission("edit", "lead_intelligence", input.contactId) } catch (e) { return { success: false, error: e instanceof Error ? e.message : "Forbidden" } } // WAVE 159 (159A0b): requirePermission now REFUSES (the contact gate), before the model is called
 
   const supabase = createServiceClient()
   const { generateAIJSON } = await import("./ai-generate")
@@ -2266,6 +2313,22 @@ export async function createUnifiedLeadProfile(input: { contactId: string; sourc
   let profile = existing
 
   if (!profile) {
+    // THE PROFILE'S LINEAGE (wave 159, lane 159U — the writer for unified_lead_profile.lead_id, which lib/security/rbac.ts
+    // decideResourcePermission reads and which m611's FK and the OC3 history carry (`.eq("lead_id", …)`) both key on; no code
+    // wrote it). The lead this contact came from is the one whose `contact_id` is this contact, read inside the SESSION tenant
+    // (never the body). A contact with no originating lead (a contact created directly) leaves it NULL; a refused read refuses.
+    const { data: originLead, error: originLeadError } = await supabase
+      .from("leads")
+      .select("id")
+      .eq("contact_id", contact.id)
+      .eq("brokerage_id", auth.brokerageId)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle()
+    if (originLeadError) {
+      console.error("[lead-intelligence] Originating-lead read error:", originLeadError)
+      return { success: false, error: "The contact's originating lead could not be read — no profile was created." }
+    }
     // DESTRUCTURE THE ERROR. This was `const { data: newProfile } = …` followed
     // by `profile.id` — an RLS/constraint refusal came back as data:null and
     // the next line threw a TypeError instead of reporting the refusal.
@@ -2275,6 +2338,7 @@ export async function createUnifiedLeadProfile(input: { contactId: string; sourc
         brokerage_id: auth.brokerageId,
         contact_id: contact.id,
         lead_source: leadSource,
+        lead_id: (originLead as { id: string } | null)?.id ?? null,
         confidence_score: 0,
         intent_type: "unknown",
         intent_strength: "researching",
@@ -2476,7 +2540,7 @@ async function getAllSignalsForProfile(profileId: string, brokerageId: string, c
     behavioral: behavioral || [],
     property: property || [],
     behaviorSummary,
-    total_count: (behavioral?.length || 0) + (property?.length || 0) + behaviorSummary.externalBehaviorCount
+    total_count: (behavioral?.length || 0) + (property?.length || 0) + behaviorSummary.idxInteractionsCount
       + behaviorSummary.nextdoorActivityCount + behaviorSummary.osintSignalCount,
   }
 }
@@ -2496,8 +2560,8 @@ async function getAllSignalsForProfile(profileId: string, brokerageId: string, c
 // export keeps its contract: a session caller resolves a signal within its own brokerage; actor =
 // the human who ran it (LAW 5).
 export async function resolveIdentity(behavioralSignalId: string) {
-  // Reads contact PII via email match — require auth
-  const auth = await requireCaller()
+  // Reads contact PII via email match — WAVE 159 (lane 159F3, R2B-09): the lead desk only (requireLeadDeskCaller), not any seat.
+  const auth = await requireLeadDeskCaller()
   if (!auth.ok) return { success: false, error: auth.error }
   // WAVE 155 (lane 155R29, orphan doctrine §1 case 3 — no survivor runs a STAFF re-match of a stored signal, so the door is kept
   // and made safe; owner question in the lane notes): a malformed id is refused before any read, and the link it may write
@@ -2533,16 +2597,25 @@ export async function deliverIntelligentValue(leadProfileId: string) {
   if (!auth.ok) return { success: false, error: auth.error }
 
   const supabase = createServiceClient()
-  const { generateAIJSON } = await import("./ai-generate")
 
-  const { data: profile } = await supabase
+  // WAVE 159 (lane 159F3, R2B-09): the profile is read through the SAME reach its list uses (leadIntelReach — the lead desk's row
+  // scope, else only the profiles assigned to agents the seat oversees; a vendor or contact seat reaches none). Was: any profile of
+  // the tenant by id, its lead's e-mail into the prompt and the generated e-mail handed back to whoever asked. Before the model.
+  if (!isValidUUID(leadProfileId)) return { success: false, error: "That lead profile could not be identified." }
+  const reach = await leadIntelReach(supabase, auth)
+  if (!reach.ok) return { success: false, error: reach.error }
+  const scoped = supabase
     .from("unified_lead_profile")
-    .select("*")
+    .select("id, contact_id, contact_email, intent_type, estimated_timeline, assigned_agent_id")
     .eq("id", leadProfileId)
     .eq("brokerage_id", auth.brokerageId)
-    .single()
+  const { data: profile, error: profileErr } = await (reach.desk ? reach.applyDesk(scoped, "assigned_agent_id") : reach.applyWork(scoped, "assigned_agent_id")).maybeSingle()
+  if (profileErr) return { success: false, error: "The lead profile could not be read, so nothing was written." }
+  if (!profile) return { success: false, error: "That lead profile is not one you work." }
 
-  if (!profile || !profile.contact_email) {
+  const { generateAIJSON } = await import("./ai-generate")
+
+  if (!profile.contact_email) {
     return { success: false, error: "No email available" }
   }
 
@@ -2568,32 +2641,13 @@ Timeline: ${profile.estimated_timeline}
       link: `/tools/neighborhood-compare?ref=${profile.id}`,
     }
 
-    // intelligent_outreach_log schema: id, contact_id, outreach_type, channel,
-    // content, result, created_at, brokerage_id. The previous code wrote
-    // `lead_profile_id` (column doesn't exist — insert was silently failing).
-    // Map the unified_lead_profile.id → contacts.id via the contact_email
-    // captured on the profile, falling back to NULL if the profile isn't
-    // linked to a contact yet.
-    const { data: profileRow } = await supabase
-      .from("unified_lead_profile")
-      .select("contact_id")
-      .eq("id", leadProfileId)
-      .maybeSingle()
-    // `result` (owner ruling, wave 66 — see lib/ai-isa/isa-outreach-logger.ts:218 for the
-    // canonical stamp): sent | delivered | failed | replied. This call fires at dispatch
-    // time, before any provider callback could report delivered/failed/replied, so 'sent'
-    // is the only truthful value here — same posture as the canonical ISA writer.
-    await sentinelWrite(supabase, supabase.from("intelligent_outreach_log").insert({
-      brokerage_id: auth.brokerageId,
-      contact_id:   profileRow?.contact_id ?? null,
-      outreach_type: "value_first_email",
-      channel:       "email",
-      content:       JSON.stringify({ subject: (emailData.data as any)?.subject, body: (emailData.data as any)?.emailBody, value_offer: valueOffer }),
-      result:        "sent",
-      created_at:    new Date().toISOString(),
-    }), { table: "intelligent_outreach_log", flow: "intelligent_outreach_log_write", reason: "outreach log of an email already dispatched" })
-
-    return { success: true, email: emailData.data, valueOffer }
+    // TOMBSTONE (wave 159, lane 159F3, R2B-09 — a FALSE RECORD removed): an `intelligent_outreach_log` row with result 'sent'
+    // ("outreach log of an email already dispatched") was written here, but this door only DRAFTS — nothing was ever dispatched,
+    // so every reader of that table (lib/lead-pipeline/lead-intelligence-signals.ts: "WHAT the platform already sent this contact")
+    // counted an e-mail the person never received. A row says 'sent' only after a dispatch that returned an id; the survivor that
+    // writes it is lib/ai-isa/isa-outreach-logger.ts:213 logISAOutreach, called by the AI-ISA send path once the provider answers.
+    // The draft goes back to the lead desk to send; the model call itself leaves its receipt (ai-generate's "ai.json.generate").
+    return { success: true, email: emailData.data, valueOffer, sent: false as const }
   } catch (error) {
     console.error("[v0] Intelligent value delivery error:", error)
     return { success: false, error: String(error) }
@@ -2623,9 +2677,10 @@ Timeline: ${profile.estimated_timeline}
  *
  * SEPARATE, STILL-LIVE RIVAL LANE: app/api/cron/lead-scraping/route.ts +
  * lib/lead-pipeline/scraper-parsers.ts remain the more complete, governed
- * real-estate-site collector. This function is kept per the orphan doctrine
- * (§1) because it writes `external_behavior`, a shape the rival lane does not
- * produce.
+ * real-estate-site collector. This function is kept because it is the territory
+ * phase's listing-discovery lane: property_intelligence rows + the RawData
+ * observations below. WAVE 157 (lane 157H): it no longer writes
+ * `external_behavior` — see the tombstone in the loop.
  *
  * Callable two ways (requireCallerOrCron): a session user, or the autonomous
  * cron actor from app/api/cron/intent-campaign/route.ts's territory-
@@ -2653,19 +2708,17 @@ export async function scrapeExternalBehavior(
   const territory = territoryResult.territory
 
   // BUDGET GATE — 3 Apify actor runs + up to 20 BatchData lookups, estimated.
-  const estimatedCost = APIFY_ACTOR_CALL_COST_USD * 3 + BATCHDATA_LOOKUP_COST_USD * 20
+  const estimatedCost = APIFY_ACTOR_CALL_COST_USD * 3 + RENTCAST_RECORD_ESTIMATE_USD * 20 // wave 157 (157K): per-listing facts now come from RentCast
   const budget = await checkVendorBudget({ brokerageId: auth.brokerageId, addCost: estimatedCost })
   if (!budget.allowed) {
     return { success: false, error: `Vendor budget exhausted for this brokerage ($${budget.spent}/$${budget.budget}).`, budgetRefused: true as const }
   }
 
   const supabase = createServiceClient()
-  const { ApifyClient } = await import("@/lib/apify-client")
-  // Wave 151: read the survivor directly — the 3-line `@/lib/batchdata-client` shim (its only importer was this line) is deleted.
-  const { BatchDataClient } = await import("@/lib/external/batchdata-client")
-
+  // TOMBSTONE (wave 158, lane 158P): the re-export shim lib/apify-client.ts (`export *` of the canonical client) is deleted;
+  // its one importer is this line, now pointed at the survivor lib/external/apify-client.ts:6 (class ApifyClient).
+  const { ApifyClient } = await import("@/lib/external/apify-client")
   const apify = new ApifyClient()
-  const batchData = new BatchDataClient()
 
   try {
     // Scrape Zillow using Apify
@@ -2689,38 +2742,32 @@ export async function scrapeExternalBehavior(
     // inserts below dropped their result, so a refused row read as a tracked property.
     const writeRefusals: string[] = []
 
-    // THE ONE BATCHDATA GATE (wave 81 lane B): enriching scraped behaviour with BatchData
-    // is ACQUISITION — asked ONCE for the batch; refused → the scraped rows are kept
-    // un-enriched (the raw record still lands), never an ungated per-row reach.
-    const { resolveBatchDataAccess } = await import("@/lib/ai-isa/property-lookup-rail")
-    const behaviorAccess = await resolveBatchDataAccess({ brokerageId: auth.brokerageId, purpose: "acquisition" })
-    if (!behaviorAccess.allowed) console.info("[lead-intelligence] external-behavior BatchData enrich not reached:", behaviorAccess.reason)
-
+    // WAVE 157 (lane 157K round 3, D04 / D25): the per-listing enrichment is property facts — served by the ACTIVE RentCast record
+    // through the one chooser (requestPropertyFacts; it meters its own request and the shared cache answers a repeat at $0). Asked
+    // ONLY for the facts the scraped listing itself lacks (marginal value: a complete listing buys nothing).
+    const { requestPropertyFacts } = await import("@/lib/avm/provider-chain")
     for (const property of allProperties.slice(0, 20)) {
-      // Enrich property data with BatchData (gated above)
-      const enrichedData = behaviorAccess.allowed
-        ? await batchData.searchByAddress(property.address || "", targetLocation.city, targetLocation.state)
-        : []
-      if (behaviorAccess.allowed) {
-        await bookSourceSpend({ source: "external_behavior", cost: BATCHDATA_LOOKUP_COST_USD, brokerageId: auth.brokerageId, providerOverride: "batchdata", systemSource: "lead_intelligence", metadata: { territoryId: territory.id, address: property.address, step: "enrich" } })
-      }
-
-      const propertyDetails = enrichedData[0] || {}
-
-      const { error: behaviorErr } = await supabase.from("external_behavior").insert({
-        brokerage_id: auth.brokerageId,
-        source: property.source || "zillow",
-        activity_type: "property_view",
-        property_addresses_viewed: property.address ? [property.address] : [],
-        location: targetLocation.city,
-        detected_interest_level: "researching",
-        // PROVENANCE, NOT DECORATION. This lane calls Apify (scrapeZillow /
-        // scrapeRealtorDotCom / scrapeRedfin), never ZenRows. The column was
-        // hard-coded true, which mislabelled every row's collection vendor —
-        // exactly the field a vendor audit or a subject-access request reads.
-        detected_via_zenrows: false,
-        scraped_at: new Date().toISOString(),
+      const missing = (["propertyType", "bedrooms", "bathrooms", "squareFeet"] as const).filter((k) => {
+        const v = k === "squareFeet" ? property.sqft : (property as Record<string, unknown>)[k]
+        return v === undefined || v === null || v === ""
       })
+      const looked = property.address && missing.length
+        ? await requestPropertyFacts({ brokerageId: auth.brokerageId, address: [property.address, targetLocation.city, targetLocation.state].filter(Boolean).join(", "), wanted: missing, systemSource: "lead_intelligence" })
+        : null
+      if (looked?.notAvailable) console.info("[lead-intelligence] behaviour enrichment facts not looked up:", looked.detail)
+      const propertyDetails = (looked?.facts ?? {}) as Record<string, any>
+
+      // TOMBSTONE (wave 157, lane 157H — CLAUDE.md §1 case 3, the functionality lives elsewhere): an `external_behavior` row
+      // stood here per discovered listing — brokerage, source site, address, city, "property_view", "researching", scraped_at,
+      // keyed on NO person. What it carried, and where each part already lives:
+      //   address / city / state / the listing's attributes → the property_intelligence insert just below (same loop);
+      //   the source site + address + the whole listing payload → the RawData observation pushed below
+      //     (sourceRecordId `${source}:${address}`, rawPayload, ingested by ingestRawSourceBatch → raw_scraped_leads);
+      //   scraped_at → raw_scraped_leads.created_at; "property_view" / "researching" were labels, not observations (nobody viewed).
+      // Readers: none for a row with no contact_id and no behavioral_signal_id — the behavioural reader keys on the Contact
+      // (lib/lead-intelligence/behavioral-summary.ts), the privacy selector on the visitor / contact (lib/privacy/visitor-data-erasure.ts);
+      // brokerage-transfer copies whatever rows exist. Cost: none of its own (the Apify / BatchData spend is booked above).
+      // Parity is proven by scripts/wave157-h-guard.ts §S2 (no external_behavior writer remains; the two survivors stay).
 
       // Store enriched property intelligence
       const { error: intelErr } = await supabase.from("property_intelligence").insert({
@@ -2728,13 +2775,12 @@ export async function scrapeExternalBehavior(
         property_address: property.address,
         city: targetLocation.city,
         state: targetLocation.state,
-        estimated_value: property.price || propertyDetails.estimatedValue,
+        estimated_value: property.price ?? null, // the listing's own price; RentCast's record carries no value estimate
         property_type: property.propertyType || propertyDetails.propertyType,
         bedrooms: property.bedrooms || propertyDetails.bedrooms,
         bathrooms: property.bathrooms || propertyDetails.bathrooms,
         square_feet: property.sqft || propertyDetails.squareFeet,
       })
-      if (behaviorErr) writeRefusals.push(`external_behavior (${property.address ?? "no address"}): ${behaviorErr.message}`)
       if (intelErr) writeRefusals.push(`property_intelligence (${property.address ?? "no address"}): ${intelErr.message}`)
 
       if (property.address) {
@@ -2781,108 +2827,24 @@ export async function scrapeExternalBehavior(
   }
 }
 
-/**
- * Attach one observed off-site activity to an EXISTING tracked visitor.
- *
- * UNCALLED SINCE WAVE 156 (lane 156F) — an owner question, wire or retire.
- * Its wave-65A caller, the intent-campaign territory phase, attached every
- * newly-discovered off-site listing to every visitor whose CITY matched — a
- * "view" nobody observed (tombstone in lib/kernel/intent-campaign.ts). That
- * caller is gone; the door stays, gated (requireCallerOrCron) and pinned to
- * the caller's tenant. A legitimate caller must hold a REAL observation of
- * one known visitor's off-site activity — e.g. a first-party event the
- * visitor's own authenticated portal / app session reports (a listing they
- * saved or shared from a partner site), never an inference by place.
- * A visitor with no matching signal in the caller's tenant is refused.
- *
- *
- * @param data.detectedViaZenrows Which vendor observed this. It is the caller's
- * to state — it used to be hard-coded `true` regardless of who actually
- * collected it, which is a provenance lie in a subject-access-request column.
- */
-export async function trackExternalActivity(
-  data: {
-    visitorId: string
-    source: string
-    behaviorType: string
-    propertyAddress?: string
-    searchCriteria?: Record<string, unknown> | null
-    location: string
-    detectedViaZenrows?: boolean
-  },
-  opts: { internalSecret?: string; brokerageId?: string } = {},
-) {
-  // Behavioral signal write — require auth (session OR the autonomous cron
-  // actor). Visitors don't call this directly; it's called from authenticated
-  // server flows (or the cron phase) that already know a visitor's UUID.
-  const auth = await requireCallerOrCron(opts)
-  if (!auth.ok) return { success: false, error: auth.error }
-
-  const supabase = createServiceClient()
-
-  try {
-    // Resolve the visitor's signal INSIDE the caller's tenant. This is a
-    // service client, so RLS is not in play and the filter has to be explicit;
-    // without it a visitor_id guessed from another tenant would be updated.
-    const { data: signal, error: signalError } = await supabase
-      .from("behavioral_signals")
-      .select("*")
-      .eq("visitor_id", data.visitorId)
-      .eq("brokerage_id", auth.brokerageId)
-      .maybeSingle()
-
-    if (signalError) {
-      console.error("[lead-intelligence] Behavioral signal read error:", signalError)
-      return { success: false, error: signalError.message }
-    }
-    if (!signal) {
-      return { success: false, error: "No behavioral signal found for visitor" }
-    }
-
-    // Log external behavior — stamp brokerage from caller's session
-    const { error: behaviorError } = await supabase.from("external_behavior").insert({
-      behavioral_signal_id: signal.id,
-      brokerage_id: auth.brokerageId,
-      source: data.source,
-      activity_type: data.behaviorType,
-      property_addresses_viewed: data.propertyAddress ? [data.propertyAddress] : [],
-      // COLUMN WITH NO WRITER: external_behavior.search_criteria_json existed
-      // and nothing in the codebase ever filled it, while this function
-      // accepted a `searchCriteria` argument and silently dropped it on the
-      // floor. The caller's criteria are persisted now.
-      search_criteria_json: data.searchCriteria ?? null,
-      location: data.location,
-      detected_interest_level: "active",
-      detected_via_zenrows: data.detectedViaZenrows === true,
-      scraped_at: new Date().toISOString(),
-    })
-
-    if (behaviorError) {
-      console.error("[lead-intelligence] External behavior insert error:", behaviorError)
-      return { success: false, error: behaviorError.message }
-    }
-
-    // Update signal strength based on external activity
-    const { error: bumpError } = await supabase
-      .from("behavioral_signals")
-      .update({
-        intent_confidence_score: Math.min((signal.intent_confidence_score || 0) + 10, 100),
-      })
-      .eq("id", signal.id)
-      .eq("brokerage_id", auth.brokerageId)
-
-    if (bumpError) {
-      console.error("[lead-intelligence] Signal score update error:", bumpError)
-      return { success: false, error: bumpError.message }
-    }
-
-    return { success: true, signalId: signal.id }
-  } catch (error) {
-    console.error("[v0] External activity tracking error:", error)
-    await collectError({ workflowName: "lead_intelligence_external_activity", errorMessage: error instanceof Error ? error.message : String(error), stack: error instanceof Error ? error.stack : undefined, severity: "low", brokerageId: auth.brokerageId, context: { visitorId: data.visitorId } })
-    return { success: false, error: String(error) }
-  }
-}
+// ── MOVED (wave 157, lane 157H — owner: "wire external activity action"; ratified D19 + D25): trackExternalActivity ──────────
+//
+// SURVIVOR: lib/intent/external-activity.ts trackExternalActivity (a library function, NOT a server action). It stood here as
+// an exported member of this "use server" file — a PUBLIC HTTP endpoint — taking a caller-supplied visitorId, source, behaviour
+// type, property address and search criteria (and, through requireCallerOrCron's cron arm, a caller-named brokerageId), and it
+// attached them to a website VISITOR's behavioral_signals row and raised that visitor's intent score by 10. Nothing verified
+// that any such off-site activity was observed; its only caller (the intent-campaign territory phase) fabricated city-match
+// "views" and was removed in wave 156 (tombstone in lib/kernel/intent-campaign.ts). Its unique capabilities and where each went:
+//   - the external_behavior write                -> the survivor's contact-activity row (contact_id-keyed, with an evidence
+//                                                   digest, the event's own time and the provider that observed it);
+//   - the search_criteria_json write             -> the same row (`activity.searchCriteria`);
+//   - the stated collection vendor               -> the row's `source` = the provider that observed it (never asserted);
+//   - the tenant pin on the visitor lookup       -> every survivor read and write pins the VERIFIED tenant; a contact
+//                                                   outside it is refused;
+//   - the +10 behavioral_signals intent bump     -> RETIRED, no survivor: a visitor's score raised by an unobserved event
+//                                                   is the fabrication D19 forbids, and that score has no reader
+//                                                   (behavioral_signals.intent_confidence_score — grep: no reader).
+// Its first production caller is syncIDXBrokerActivity above (the tenant's connected IDX account -> this Contact).
 
 // ============================================
 // MOTIVATED SELLER DETECTION (Public Records + OSINT)

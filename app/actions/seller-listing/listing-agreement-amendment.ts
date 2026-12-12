@@ -73,6 +73,18 @@ export async function recordListingAgreementAmendmentAction(params: ListingAgree
     if (!agentId || (listing as { agent_id?: string | null }).agent_id !== agentId) {
       return { success: false, error: "Only the listing's agent or a brokerage admin can record an amendment to its listing agreement." }
     }
+  } else {
+    // WAVE 159 (lane 159A1, row 74 — owner, 2026-12-03: "owners should be tenant wide and brokers should be per location"; CLAUDE.md
+    // §4 "Teams see only their own board"): "a tenant admin" is a roster, not a reach — a team lead amended another team's seller's
+    // contract, an office broker another office's. The listing's agent (agents.id, off the tenant-pinned row) must be inside the
+    // seat's reach (lib/auth/agent-work-oversight.ts assertOverseesAgentWork; the agent's own listing passes as own work). A blind
+    // read refuses (fail closed); nothing is claimed or written before this answer.
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    // WAVE 159 (lane 159F2 — R2A-06, owner OC-4): recording a SIGNED contract's amendment is a party act on a signed contract
+    // (COMPLIANCE_RESERVED_ACTS "signed_contract_change"), so it is asked as a deal act — the compliance officer's tenant-wide
+    // review basis refuses here in words; the officer corrects the compliance record through withComplianceWrite instead.
+    const reach = await assertOverseesAgentWork(svc as any, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType }, { agentId: (listing as { agent_id?: string | null }).agent_id ?? null }, "listing", { act: "deal" })
+    if (!reach.ok) return { success: false, error: reach.error }
   }
 
   const { recordListingAgreementAmendment } = await import("@/lib/listings/listing-agreement-terms")

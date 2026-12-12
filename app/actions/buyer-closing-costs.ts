@@ -87,9 +87,8 @@ export async function getBuyerClosingCosts(input: {
     svc.from("buyer_financial_profiles")
       .select("is_cash_buyer, down_payment_amount, down_payment_percent, pre_approval_lender")
       .eq("contact_id", input.contactId).maybeSingle(),
-    svc.from("brokerages")
-      .select("state")
-      .eq("id", (tx as any).brokerage_id).maybeSingle(),
+    // WAVE 157 (157R.1, ruling D03): the brokerage's ONE canonical state (account record; settings candidates flagged).
+    import("@/lib/brokerage/get-brokerage-settings").then(async (m) => ({ data: await m.readCanonicalBrokerageState((tx as any).brokerage_id, { client: svc }) })),
   ])
 
   const purchasePrice = Number((tx as any).purchase_price ?? (offer as any)?.offer_price ?? 0)
@@ -100,7 +99,11 @@ export async function getBuyerClosingCosts(input: {
   // ── Resolve the REGION: the property's state, else the brokerage's home
   //    state. Unknown → the estimator falls back to generic industry bands
   //    (and says so) rather than guessing a state. ──
-  const state: string | null = (tx as any).property_state ?? (brokerage as any)?.state ?? null
+  //    D03: the property's state decides; the brokerage fallback is the canonical one, never a silent pick between sources.
+  const { resolveTransactionJurisdiction } = await import("@/lib/brokerage/get-brokerage-settings")
+  const jurisdiction = resolveTransactionJurisdiction({ propertyState: (tx as any).property_state, brokerage: brokerage })
+  if (jurisdiction.flag) console.warn(`[buyer-closing-costs] ${input.transactionId}: ${jurisdiction.flag}`)
+  const state: string | null = jurisdiction.state
 
   // ── Resolve the REAL loan amount + its provenance. NO assumption tier: when no
   //    record carries the terms, loanAmount stays null and the estimator presents
@@ -180,7 +183,8 @@ export async function getBuyerClosingCosts(input: {
     }
   }
 
-  return { success: true, estimate, purchasePrice }
+  // D03: say which state the region came from — the property's, or (labelled) the brokerage's with any disagreement.
+  return { success: true, estimate, purchasePrice, regionBasis: jurisdiction.source === "brokerage_account" ? jurisdiction.flag : null }
   })
 }
 

@@ -5,6 +5,7 @@
 //   Dedup → Merge/Create → Queue Enrichment → Score → Emit events
 
 import { KernelEvent } from '@/lib/kernel/events'
+import { staffConsentAttestation } from '@/lib/contact-pipeline/staff-consent-attestation'
 import { processKernelEvent } from '@/lib/kernel/notification-engine'
 import { createServiceClient } from '@/lib/supabase/service'
 import { calculateFuzzyMatch } from '@/lib/lead-pipeline/fuzzy-matcher'
@@ -12,6 +13,9 @@ import { calculateLeadScore } from '@/lib/lead-governance/multi-factor-scorer'
 import { resolveAgentForContact } from '@/lib/lead-assignment/contact-assignment'
 import { mergeIdentityFields } from '@/lib/data-steward/field-steward'
 import { sentinelWrite } from '@/lib/kernel/write-sentinel'
+import { recruitContactRefusal } from '@/lib/recruiting/stale-recruit-policy'
+// WAVE 159 (lane 159T, OC-14/OC-16): THE ONE contact-type mapping (pure) — four types, persona, tags, never a vendor/recruit.
+import { classifyContactType } from '@/lib/contact-types'
 // PURE — no server-only, no SCHEMA_SNAPSHOT at module scope (see that file's
 // own header note) — safe as a static import into this shared pipeline file.
 import { localeToElevenLabsLanguage } from '@/lib/video/multilingual-reel'
@@ -19,6 +23,7 @@ import type { NormalizedPersonIdentity } from '@/lib/kernel/person-identity'
 import { createHash } from 'node:crypto'
 import {
   canonicalConsentPurposes, channelsNamedInConsentText, consentTextHash, purposesNamedInConsentText, type ConsentChannel, type ConsentPurpose,
+  CONSENT_PHONE_COVERED_KEY, consentPhoneDigits,
 } from '@/lib/kernel/compliance/require-contact-consent'
 // C15 (wave 148): the ONE consent component's pure wording + submission contract — the same module the React component imports.
 import {
@@ -235,6 +240,8 @@ export interface CaptureContactParams {
    * Public doors never set it. It grants no consent, no owner and no status the caller could not already pass.
    */
   staffCreate?: boolean
+  /** WAVE 159 (lane 159T, R2B-07): users.id of the SEAT behind a seat-driven capture — named on a staff attestation's note. */
+  attestedByUserId?: string | null
 }
 
 /**
@@ -259,12 +266,22 @@ export interface CaptureContactEffects {
   /** WAVE 150 (lane 150PU, canary 4): the assigned agent's personal portal welcome video — commissioned LAST, after the portal
    *  invite and the welcome, so nothing the person receives waits on a render (the spine renders asynchronously). */
   welcomeVideo?: (svc: CaptureClient, p: { contactId: string; agentId: string; brokerageId: string; origin?: CaptureContactParams['welcomeOrigin'] }) => Promise<unknown>
-  enrich?: (p: { brokerageId: string; contactId: string; client: CaptureClient }) => Promise<void>
+  enrich?: (p: { brokerageId: string; contactId: string; client: CaptureClient; enqueue?: boolean }) => Promise<void>
 }
 export interface CaptureContactOptions {
   client?: CaptureClient
   effects?: CaptureContactEffects
+  /**
+   * WAVE 159 (lane 159T, R2B-06): the CALLER's write reach over a dedupe match. Omitted = every match merges (the public doors,
+   * whose capture IS the person). A bulk door acting for a SEAT (the import) passes the one reach primitive; a `false` answer
+   * refuses the merge before the matched contact is touched, by throwing an error whose `code` is CAPTURE_MERGE_WITHHELD — the
+   * caller counts it and echoes nothing of the other contact.
+   */
+  mayMerge?: (existingContactId: string) => Promise<boolean>
 }
+
+/** The `code` on the error captureContact throws when `mayMerge` withholds a merge (nothing was written). */
+export const CAPTURE_MERGE_WITHHELD = 'capture_merge_withheld'
 
 export interface CaptureContactResult {
   contactId: string
@@ -405,7 +422,7 @@ export async function captureContact(
   const notify = effects.notify ?? processKernelEvent
   // WAVE 148Z (lane J2's canary): the score step's fan-out rides the SAME `notify` the door was given — it called
   // processKernelEvent directly, which mints its own service client, so an injected-client capture still made two of its own.
-  const enrich = effects.enrich ?? ((p: { brokerageId: string; contactId: string; client: CaptureClient }) => queueContactEnrichmentAndScore({ brokerageId: p.brokerageId, contactId: p.contactId }, { client: p.client, notify }))
+  const enrich = effects.enrich ?? ((p: { brokerageId: string; contactId: string; client: CaptureClient; enqueue?: boolean }) => queueContactEnrichmentAndScore({ brokerageId: p.brokerageId, contactId: p.contactId }, { client: p.client, notify, enqueue: p.enqueue }))
   const welcome = effects.welcome ?? (async (svc: CaptureClient, contact: { id: string; brokerageId: string; contactType: string | null; firstName: string | null; lastName: string | null }, o: { origin?: CaptureContactParams['welcomeOrigin'] }) => {
     const { ensureClientWelcome } = await import('@/lib/kernel/client-welcome')
     return ensureClientWelcome(svc as any, contact, { origin: o.origin ?? null })
@@ -423,6 +440,40 @@ export async function captureContact(
     return r
   })
 
+  // ── WAVE 159 (lane 159T, R2B-07 — P0) — CONSENT IS THE PERSON'S OWN EVIDENCE, OR IT IS A STAFF ATTESTATION ─────────────────
+  // A property of THIS function (the one contact writer), so no caller opts out: tcpa_consent, its date and a phone/SMS preferred
+  // channel are set (on create OR merge) only when the capture carries the person's own evidence — a consent SOURCE and the WORDING
+  // they saw (tcpa_consent_text), from a door acting for the person (never a staff create). The person-facing doors carry it:
+  // captureConsentedContact (the consent ledger's grant text + source), the inbound call / inbound SMS doors (their stated basis).
+  // A seat-supplied `tcpa_consent: true` without it — the staff add dialog's box, an agent-initiated conversion, an uploaded lead row —
+  // was written straight onto the contact (and, on a dedupe MERGE, onto someone else's contact): it is now a STAFF ATTESTATION, routed
+  // through the ONE seam (staff-consent-attestation.ts — lane 159E1's decidePromotionalContact is the only place it is weighed) and
+  // kept as a note on the contact. Seat callers never pass consent wording of their own (pinned by scripts/wave159-t-guard.ts R2B-07).
+  {
+    // A capture acting for a SEAT — a staff create, or any door that brings the caller's own write reach (`mayMerge`, which only
+    // a seat-driven door passes) — never carries the person's evidence, whatever wording it supplies.
+    const personEvidence = params.tcpa_consent === true && !params.staffCreate && !opts.mayMerge
+      && !!String(params.tcpa_consent_source ?? '').trim() && !!String(params.tcpa_consent_text ?? '').trim()
+    if (params.tcpa_consent === true && !personEvidence) {
+      const att = staffConsentAttestation(true, { userId: params.attestedByUserId ?? params.creatorUserId ?? params.agentUserId ?? null, door: String(params.source ?? 'unknown') })
+      params = {
+        ...params,
+        tcpa_consent: false, tcpa_consent_date: null, tcpa_consent_source: null, tcpa_consent_text: null, tcpa_consent_ip: null,
+        // a phone / SMS preference is never adopted on the strength of an attestation (email stays a stated preference)
+        preferred_channel: params.preferred_channel === 'email' ? 'email' : null,
+        notes: [params.notes, att.note].filter(Boolean).join('\n') || null,
+      }
+    }
+  }
+
+  // ── WAVE 159 (lane 159I) — A RECRUIT IS NEVER A CONSUMER CONTACT ─────────
+  // Owner: "recruiting would never be a contact, it would be an agent." This is the ONE contact writer, so the rule lives here:
+  // a capture whose source names recruiting (or whose type is an agent / a recruit) is refused before any read or write — the
+  // person belongs in the recruiting pipeline (`recruits`) and becomes an agent when they join (stale-recruit-policy.ts). The recruit
+  // TYPE spellings are 159T's one map (classifyContactType, below); this rule adds the recruiting SOURCE and the type "agent".
+  const recruitRefusal = recruitContactRefusal({ source: params.source, contactType: params.contact_type ?? null })
+  if (recruitRefusal) throw new Error(`Contact capture refused: ${recruitRefusal}`)
+
   // ── Viability gate ───────────────────────────────────────────────────────
   const hasName = !!(
     (params.first_name ?? '').trim() || (params.last_name ?? '').trim()
@@ -434,6 +485,28 @@ export async function captureContact(
     throw new Error(
       'Contact viability failed: missing name or contact method',
     )
+  }
+
+  // ── WAVE 159 (lane 159T, OC-14 / OC-16) — ONE OF FOUR TYPES; NEVER A VENDOR OR A RECRUIT ──────
+  // Every capture door (forms, landing pages, chat, QR, widget, import, the CRM's own add, a transaction's client) reaches
+  // this chokepoint, so the owner's vocabulary is enforced HERE once: the stored contact_type is one of Buyer / Seller /
+  // Buyer and Seller / Lifetime Customer or NULL ("not set"); a legacy or imported spelling that is really a persona
+  // ("investor", "PCS", "relocation") lands as the persona (fill-if-empty) and the side it implies; a relationship spelling
+  // ("sphere", "referral partner") lands as a TAG. A vendor or an agent-recruiting candidate is REFUSED before any read or
+  // write — a vendor stays in Vendors, a recruit stays with the Recruiting Manager; neither is a consumer Contact.
+  const typing = classifyContactType(params.contact_type ?? null)
+  if (typing.notAConsumerContact) {
+    throw new Error(
+      typing.notAConsumerContact === 'vendor'
+        ? 'A vendor is not a consumer contact — add them under Vendors instead. Nothing was created.'
+        : 'An agent-recruiting candidate is not a consumer contact — the Recruiting Manager keeps them. Nothing was created.',
+    )
+  }
+  const typeTags = typing.tags
+  params = {
+    ...params,
+    contact_type: typing.type,
+    contact_persona: params.contact_persona ?? typing.persona ?? null,
   }
 
   // ── Normalize owner hint (contacts.agent_id is agents.id) ────────────────
@@ -497,6 +570,7 @@ export async function captureContact(
         mailing_state: params.mailing_state ?? null,
         mailing_zip: params.mailing_zip ?? null,
         ...(params.contact_type ? { contact_type: params.contact_type } : {}),
+        ...(typeTags.length ? { tags: typeTags } : {}),
         ...(params.lead_temperature ? { lead_temperature: params.lead_temperature } : {}),
         ...(params.lender_status ? { lender_status: params.lender_status } : {}),
         ...columns.firstTouch, ...columns.situation, ...columns.createOnly,
@@ -576,6 +650,10 @@ export async function captureContact(
 
   // ── MERGE path ───────────────────────────────────────────────────────────
   if (bestId !== null && bestScore >= DEDUP_THRESHOLD) {
+    // R2B-06: a caller without write reach over the match does not merge onto it (fail closed: a reach check that throws withholds).
+    if (opts.mayMerge && !(await opts.mayMerge(bestId).catch(() => false))) {
+      throw Object.assign(new Error('This person is already in the brokerage, on a record you cannot edit — not merged.'), { code: CAPTURE_MERGE_WITHHELD })
+    }
     const existing = candidates.find((x) => x.id === bestId)
 
     // Resolve agent to assign on merge if existing contact has none.
@@ -794,6 +872,7 @@ export async function captureContact(
       mailing_zip: params.mailing_zip ?? null,
       ...(params.notes ? { notes: params.notes } : {}),
       ...(params.contact_type ? { contact_type: params.contact_type } : {}),
+      ...(typeTags.length ? { tags: typeTags } : {}),
       ...(params.lead_temperature ? { lead_temperature: params.lead_temperature } : {}),
       ...(params.lender_status ? { lender_status: params.lender_status } : {}),
       ...columns.firstTouch, ...columns.situation, ...columns.createOnly,
@@ -838,6 +917,8 @@ export async function captureContact(
     brokerageId: params.brokerageId,
     entityType: 'contact',
     entityId: contactId,
+    // R-06 round 3 (law 5): the capture's SOURCE rides the event, so the reactor's enrichment receipt names what initiated it.
+    metadata: { source: params.source ?? null },
   }))
 
   // Warm-capture portal invite. These sources are self-provided / consented (web_form / qr_scan /
@@ -894,7 +975,15 @@ export async function captureContact(
     firstName: params.first_name ?? null, lastName: params.last_name ?? null,
   }, { origin: params.welcomeOrigin }))
 
-  await bestEffortEffect('enrichment queue', () => enrich({ brokerageId: params.brokerageId, contactId, client: supabase }))
+  // TOMBSTONE (wave 159, lane 159T, R-06 round 2): the CREATE path queued enrichment HERE, directly, AND emitted
+  // CONTACT_CAPTURED above, which the reactor enqueues again — two entry points for one "a new contact is enriched". The
+  // direct enqueue is removed from this path (`enqueue: false`: the effect still SCORES). The ONE entry point is the
+  // reactor's contact-create branch: SURVIVOR lib/kernel/event-reactor.ts:407 (`queueContactEnrichment({ … triggerType:
+  // "contact_captured" … })`), reached through the `notify` fan-out above. When the reactor is held (platform halt / tenant
+  // pause) or fails, the contact still exists — every write above landed first — and the nightly net
+  // (contact-enrichment-core.ts listUnenrichedContacts) collects it. The MERGE path (a duplicate submission) emits no
+  // CONTACT_CAPTURED, so its own enqueue stays there: one entry per capture either way.
+  await bestEffortEffect('enrichment queue', () => enrich({ brokerageId: params.brokerageId, contactId, client: supabase, enqueue: false }))
 
   // THE PORTAL WELCOME VIDEO — LAST, and only for a contact with an owning agent (the video is that agent's). The spine
   // drafts and renders out of band; the person already has their portal and their welcome. A refusal (no avatar on file,
@@ -963,6 +1052,12 @@ export interface ConsentGrantInput {
    * channels: the door names the channels those methods are. Otherwise omitted — the channels are what the wording names.
    */
   channels?: readonly ConsentChannel[]
+  /**
+   * WAVE 159 ROUND Y (Y9, addendum §4): what THIS box's row stores beside the door's evidence — which box, its unchecked → checked
+   * event, the business it names and the purpose (C15 consentGrantsFor). Merged into the consent row's evidence, never trusted
+   * over the server's own capture time or tenant.
+   */
+  evidence?: Readonly<Record<string, unknown>>
 }
 
 export interface ConsentedIntakeEvidence {
@@ -1065,6 +1160,35 @@ async function verifyFormOwner(
   return { ok: true }
 }
 
+/** Did THIS request carry Global Privacy Control? (No request — a cron, a script — is "no signal", never a guess.) */
+async function consentedRequestSentGpc(): Promise<boolean> {
+  try {
+    const { headers } = await import('next/headers')
+    const { readGpcSignal } = await import('@/lib/lead-intelligence/visitor-identity-resolver')
+    return readGpcSignal(await headers())
+  } catch {
+    return false
+  }
+}
+
+/** The network address (first x-forwarded-for hop, else x-real-ip) and browser of THIS request, filled into the intake evidence
+ *  only where the door recorded none. No request scope → the params unchanged. */
+async function withRequestClientEvidence(params: ConsentedIntakeParams): Promise<ConsentedIntakeParams> {
+  const ev = params.intake.evidence ?? {}
+  const needIp = typeof ev.ip !== 'string', needUa = typeof ev.user_agent !== 'string'
+  if (!needIp && !needUa) return params
+  try {
+    const { headers } = await import('next/headers')
+    const h = await headers()
+    const ip = (h.get('x-forwarded-for')?.split(',')[0] ?? h.get('x-real-ip') ?? '').trim().slice(0, 64) || null
+    const ua = (h.get('user-agent') ?? '').trim().slice(0, 500) || null
+    if (!(needIp && ip) && !(needUa && ua)) return params
+    return { ...params, intake: { ...params.intake, evidence: { ...ev, ...(needIp && ip ? { ip } : {}), ...(needUa && ua ? { user_agent: ua } : {}), client_evidence_from: 'this request' } } }
+  } catch {
+    return params
+  }
+}
+
 /**
  * THE C8 ENTRY. Every consented public door calls this (the door census is in the lane-147A notes). Never throws on a refusal —
  * it answers with `refused`; a capture failure (no eligible agent, a refused insert) is `capture_failed` with the reason.
@@ -1091,6 +1215,10 @@ export async function captureConsentedContact(
   }
 
   const capturedAt = params.intake.capturedAt ?? new Date().toISOString()
+  // WAVE 159 ROUND Y (lane Y9, addendum §4: each consent stores the network address and browser "where disclosed" — the website
+  // acknowledgment discloses both). A door that passed none of its own gets THIS request's (the browser that sent the form); a door
+  // that passed its own keeps them. Outside a request (a cron, a proof) there are none: null, never a guess.
+  params = await withRequestClientEvidence(params)
   const submissionRef = typeof params.intake.evidence?.submission_ref === 'string' ? (params.intake.evidence.submission_ref as string) : null
   const idempotencyKey = consentedIntakeIdempotencyKey({
     brokerageId: params.brokerageId, identityKey, source: String(params.source), consents: params.consents, submissionRef, capturedAt,
@@ -1142,6 +1270,40 @@ export async function captureConsentedContact(
         source: params.intake.consentSource ?? String(params.source), consents: params.consents, intake: { ...params.intake, capturedAt }, idempotencyKey,
         creatorUserId: params.creatorUserId ?? null,
       })
+      // WAVE 157 (157R.2 round 2, D07): THE PRIVACY EVIDENCE OF THIS CAPTURE, for the CONTACT subject — which approved notice version
+      // was presented with this consent form and what the person consented to. Tenant = this capture's verified tenant; contact = the
+      // one this capture resolved (never a body value). No approved notice → nothing written (no row claims a notice was shown) and
+      // the capture is not blocked; the consent fields above are exactly as before. Best-effort: a miss is a named warning.
+      try {
+        const { recordContactCaptureEvidence } = await import('@/lib/privacy/privacy-notice-evidence')
+        const ev = await recordContactCaptureEvidence(svc, {
+          brokerageId: params.brokerageId, contactId: captured.contactId,
+          givenFamilies: params.consents.filter((g) => g.given).map((g) => g.family), door: `${params.intake.channel} (${String(params.source)})`,
+          ip: typeof params.intake.evidence?.ip === 'string' ? (params.intake.evidence.ip as string) : null,
+          userAgent: typeof params.intake.evidence?.user_agent === 'string' ? (params.intake.evidence.user_agent as string) : null,
+          now: new Date(capturedAt),
+        })
+        done.warnings.push(...ev.warnings)
+      } catch (e) {
+        done.warnings.push(`privacy evidence not recorded: ${e instanceof Error ? e.message : String(e)}`)
+      }
+      // WAVE 159 (lane 159E1): GLOBAL PRIVACY CONTROL ON THE SUBMISSION ITSELF. The browser that sent this form also sent the
+      // signal, so the profile we now know belongs to it carries the opt-out of sale / sharing — the SAME marker a fulfilled
+      // opt-out request records (lib/lead-intelligence/visitor-identity-resolver.ts recordRecognitionOptOut): no ad-audience
+      // upload (lib/ads/audience-eligibility.ts) and no website recognition of this person from now on. The boxes the person
+      // ticked are untouched — the signal is not a withdrawal of a consent to be contacted. The signal is the door's evidence
+      // (`evidence.gpc`) or this request's own `Sec-GPC` header; outside a request there is none. A refused marker write is a
+      // named warning on the result (the capture the person asked for still stands).
+      try {
+        const gpc = params.intake.evidence?.gpc === true || await consentedRequestSentGpc()
+        if (gpc) {
+          const { recordRecognitionOptOut } = await import('@/lib/lead-intelligence/visitor-identity-resolver')
+          const marked = await recordRecognitionOptOut(svc, { brokerageId: params.brokerageId, contactIds: [captured.contactId], leadIds: [] })
+          if (!marked.ok) done.warnings.push(`Global Privacy Control opt-out of sale / sharing NOT recorded: ${marked.error}`)
+        }
+      } catch (e) {
+        done.warnings.push(`Global Privacy Control opt-out of sale / sharing NOT recorded: ${e instanceof Error ? e.message : String(e)}`)
+      }
       return { ...done, ok: true, contactId: captured.contactId, action: captured.action, personId: captured.personId ?? null, idempotencyKey }
     },
     {
@@ -1233,24 +1395,45 @@ export async function resolveConsentBrand(svc: CaptureClient, owner: { agentId?:
  */
 export function consentGrantsFromComponent(
   raw: unknown,
-  ctx: { door: ConsentDoorKey; brandName: string | null | undefined; provided: { email: boolean; phone: boolean; address?: boolean } },
+  ctx: { door: ConsentDoorKey; brandName: string | null | undefined; provided: { email: boolean; phone: boolean; address?: boolean; emailAddress?: string | null } },
 ): { submission: ConsentComponentSubmission | null; grants: ConsentGrantInput[]; wordingHash: string | null; evidence: Record<string, unknown> } {
   const submission = parseConsentSubmission(raw)
   if (!submission) return { submission: null, grants: [], wordingHash: null, evidence: { consent_component: 'absent_or_malformed' } }
   // The door key is the SERVER's (the route knows which door it is); a submission naming another door is evidence only.
-  const wording = consentComponentWording({ door: ctx.door, brandName: ctx.brandName })
+  // The words of the version the page RENDERED (the current one, or an earlier one from a page open across a C15 bump).
+  const wording = consentComponentWording({ door: ctx.door, brandName: ctx.brandName, version: submission.version })
+  // WAVE 159 ROUND Y (Y9, addendum §4: "Never substitute one sender's permission for another's"). The page told the person ONE
+  // business would contact them; the server knows which business owns this form. When they differ (a page rendered for another
+  // brokerage, or the platform's name on a tenant's form, or a tenant's name on another tenant's), the person agreed to hear from
+  // someone else — so NO permission is recorded for this business: every box reads as not given, and the evidence says why. The
+  // request itself still reaches the business (the capture is not refused); only the permissions are.
+  const senderDiffers = submission.rendered_brand !== wording.brandName
+  // The platform's own door is never a tenant's (a platform_inquiry submission arriving at a tenant door is another sender too).
+  const platformOnTenant = submission.door === 'platform_inquiry' && ctx.door !== 'platform_inquiry'
+  const refused = senderDiffers || platformOnTenant
   const grants = consentGrantsFor(submission, wording, ctx.provided).map((g): ConsentGrantInput => ({
-    family: g.family, slot: g.slot, given: g.given, text: g.text, textVersion: g.textVersion,
+    family: g.family, slot: g.slot, given: refused ? false : g.given, text: g.text, textVersion: g.textVersion,
     purposes: canonicalConsentPurposes(g.purposes), channels: g.channels,
+    evidence: {
+      ...(g.evidence ?? {}),
+      business_identity: wording.brandName,
+      purpose: g.slot === 'service_delivery' || g.slot === 'service_updates' ? 'service' : 'marketing',
+      ...(g.family === 'email' && ctx.provided.emailAddress ? { recipient_email: ctx.provided.emailAddress.trim().toLowerCase() } : {}),
+    },
   }))
   const evidence: Record<string, unknown> = {
-    consent_component: CONSENT_COMPONENT_VERSION,
+    consent_component: wording.version,
+    ...(wording.version !== CONSENT_COMPONENT_VERSION ? { consent_component_current: CONSENT_COMPONENT_VERSION } : {}),
+    ...(wording.serviceIsNotice ? { service_line: 'notice' } : {}),
     consent_door: ctx.door,
     service_delivery: submission.service_delivery,
+    ...(wording.boxA !== null ? { box_a_service_updates: submission.service_updates === true } : {}),
     marketing: submission.marketing,
     offered: submission.offered,
+    business_identity: wording.brandName,
     ...(submission.door !== ctx.door ? { submitted_door_mismatch: submission.door } : {}),
-    ...(submission.rendered_brand !== wording.brandName ? { rendered_brand_mismatch: submission.rendered_brand } : {}),
+    ...(senderDiffers ? { rendered_brand_mismatch: submission.rendered_brand } : {}),
+    ...(refused ? { permissions_refused: 'the page named a different business than the one that owns this form — no permission is recorded for either' } : {}),
   }
   return { submission, grants, wordingHash: consentTextHash(consentWordingText(wording)), evidence }
 }
@@ -1311,7 +1494,10 @@ async function completeConsentedIntake(
         // exactly the channels its wording names (calls / texts — and email or mail when the same sentence names them).
         channels: g.channels ? [...g.channels] : g.family === 'email' ? ['email'] : g.family === 'mail' ? ['direct_mail'] : channelsNamedInConsentText(g.text),
         sourceUrl: input.intake.sourceUrl ?? null,
-        evidence: { ...ev, intake_channel: input.intake.channel, form_owner: input.intake.formOwner ?? null, ...(g.slot ? { consent_box: g.slot } : {}), ...(input.creatorUserId ? { creator_user_id: input.creatorUserId } : {}) },
+        // Wave 159 (159E1, OC-22): a phone grant records the number it covers — the TCPA gate matches a send against it.
+        // Wave 159 round Y (Y9): the box's own evidence (its unchecked → checked event, the business it names, the purpose) rides
+        // beside the door's; the door's tenant, IP / user agent and the server's capture time stay the authoritative fields.
+        evidence: { ...(g.evidence ?? {}), ...ev, intake_channel: input.intake.channel, form_owner: input.intake.formOwner ?? null, ...(g.slot ? { consent_box: g.slot } : {}), ...(input.creatorUserId ? { creator_user_id: input.creatorUserId } : {}), ...(g.family === 'phone' ? { [CONSENT_PHONE_COVERED_KEY]: consentPhoneDigits(input.phone) } : {}), ...(g.family === 'email' && input.email ? { recipient_email: input.email.trim().toLowerCase() } : {}) },
         idempotencyKey: input.idempotencyKey ? `${input.idempotencyKey}:${slotKey}` : null,
         personId: input.personId ?? null,
         capturedAt,
@@ -1403,7 +1589,8 @@ async function completeConsentedIntake(
 export async function queueContactEnrichmentAndScore(params: {
   brokerageId: string
   contactId: string
-}, opts: { client?: CaptureClient; notify?: typeof processKernelEvent } = {}): Promise<void> {
+}, opts: { client?: CaptureClient; notify?: typeof processKernelEvent; /** R-06 round 2: false = score only — the caller's
+  *  event (CONTACT_CAPTURED → the reactor) is the one enqueue. Omitted = enqueue here (merge path, lead conversion). */ enqueue?: boolean } = {}): Promise<void> {
   // Wave 148: the capture's own client (the injected-client contract) — the queue row, the score and its echoes ride it.
   const supabase: any = opts.client ?? createServiceClient()
   // Wave 148Z (lane J2 hand-off): the score's fan-out is the door's `notify` effect (C8: "the side effects that mint their OWN
@@ -1420,12 +1607,14 @@ export async function queueContactEnrichmentAndScore(params: {
   // reactor fan-out in one call — the pair of calls here could drift apart.
   //
   // The SCORING half below is this function's own capability and stays.
-  await (await import("@/lib/enrichment/contact-enrichment-core")).queueContactEnrichment({
-    brokerageId: params.brokerageId,
-    contactId: params.contactId,
-    triggerType: 'contact_captured',
-    ...(opts.client ? { supabase: opts.client as never } : {}),
-  })
+  if (opts.enqueue !== false) {
+    await (await import("@/lib/enrichment/contact-enrichment-core")).queueContactEnrichment({
+      brokerageId: params.brokerageId,
+      contactId: params.contactId,
+      triggerType: 'contact_captured',
+      ...(opts.client ? { supabase: opts.client as never } : {}),
+    })
+  }
 
   // Score immediately with available data (re-scored after enrichment completes). Tenant-pinned, and a refused read is SAID
   // (it used to be dropped) — the queue row above already landed, so this is a missing score, never a failed queue.

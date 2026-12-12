@@ -354,10 +354,20 @@ function layer3() {
   }
   {
     const vp = src("app/actions/vendor-payments.ts")
+    // Wave 157 (lane 157O.3): the draft → submitted transition has ONE writer, issueDraftVendorInvoice, which both
+    // issueVendorCharge and submitVendorInvoice call — the count lives there, state-pinned to 'draft'.
+    const helper = (vp.match(/async function issueDraftVendorInvoice\([\s\S]*?\n\}/) ?? [""])[0]
+    // A function's text: from its declaration to the next top-level body end (`\n}\n`), so a multi-line parameter type is not mistaken for the body's end.
+    const fnBody = (name: string) => { const at = vp.indexOf(`export async function ${name}(`); if (at < 0) return ""; const end = vp.indexOf("\n}\n", at); return vp.slice(at, end < 0 ? undefined : end) }
+    check("the ONE draft→submitted writer COUNTS its rows and only moves a DRAFT (issueDraftVendorInvoice)",
+      /status: "submitted" \}\)[\s\S]{0,300}\.eq\("status", "draft"\)[\s\S]{0,80}\.select\("id"\)[\s\S]{0,200}length === 0/.test(helper))
     check("issueVendorCharge COUNTS the draft→submitted transition before telling the\n    vendor an invoice was issued (it emailed a bill that stayed a draft)",
-      /status: "submitted" \}\)[\s\S]{0,300}\.select\("id"\)[\s\S]{0,400}issued[\s\S]{0,80}length === 0/.test(vp))
-    check("submitVendorInvoice counts its rows too",
-      /submitted[\s\S]{0,80}length === 0/.test(vp))
+      /issueDraftVendorInvoice\(/.test(fnBody("issueVendorCharge")) && fnBody("issueVendorCharge").search(/if \(!issued\.ok\)/) >= 0
+      && fnBody("issueVendorCharge").search(/if \(!issued\.ok\)/) < fnBody("issueVendorCharge").search(/notifyVendorOfIssuedCharge\(/))
+    check("submitVendorInvoice counts its rows too (through the same writer)",
+      /issueDraftVendorInvoice\(/.test(fnBody("submitVendorInvoice")) && /if \(!issued\.ok\)/.test(fnBody("submitVendorInvoice")))
+    check("POSITIVE CONTROL: the writer check rejects an uncounted transition",
+      !/status: "submitted" \}\)[\s\S]{0,300}\.eq\("status", "draft"\)[\s\S]{0,80}\.select\("id"\)[\s\S]{0,200}length === 0/.test(`await svc.from("vendor_invoices").update({ status: "submitted" }).eq("id", x).eq("status", "draft")\n  return { ok: true }`))
     check("markInvoicePaid already counted its rows (unchanged — the pattern it set)",
       /updated\?\.length/.test(vp))
   }

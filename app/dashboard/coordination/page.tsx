@@ -10,7 +10,7 @@ import { RoleGateNotice } from "@/app/components/shared/role-gate-notice"
 export const dynamic = "force-dynamic"
 
 export const metadata = {
-  title: "Agent Coordination | VIP RE OS",
+  title: "Agent Coordination", // the root layout appends the configured product name
   description: "Monitor and manage AI agent sessions",
 }
 

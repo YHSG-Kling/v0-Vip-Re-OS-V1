@@ -36,7 +36,9 @@
 //                 than allowing a lane with no proof to look like a proven one.
 //
 // PURE — no I/O — so every provider status mapping and every verdict is unit-tested
-// without a database or a vendor.
+// without a database or a vendor. ONE exception, said here: countCampaignDeliveryEvidence
+// (bottom of the campaign section) reads through a client the CALLER passes — this file
+// still imports nothing and holds no client, so it stays loadable anywhere (159K2 follow-up 3).
 
 /**
  * The lanes an outcome can travel. Matches the dispatchers, not the UI copy.
@@ -162,6 +164,66 @@ export const TRUTH_SOURCES: Record<OutcomeChannel, TruthSource> = {
 /** Does this lane have any way to be proven at all? */
 export function isVerifiable(channel: OutcomeChannel): boolean {
   return TRUTH_SOURCES[channel].source !== null
+}
+
+/**
+ * WAVE 159 (lane 159K2, follow-up 2) — AN E-MAIL CAMPAIGN'S CLAIMS NAME THE CAMPAIGN.
+ *
+ * The campaign sender (lib/marketing/email-campaign-sender.ts) wrote the number of messages the mail provider ACCEPTED into
+ * email_campaigns.delivered_count, and the Command Center read that as "Delivered". A hand-over is not a delivery. The ledger
+ * already tells the two apart per message (a claim opens `pending` at dispatch; only a provider delivery event confirms it), so
+ * the claim for a campaign message now carries the campaign as its entity — and the campaign's delivered number is COUNTED from
+ * its confirmed claims (lib/outcomes/provider-event-fanout.ts rollUpEmailCampaignDelivery), never written by the sender.
+ * PURE. Anything that is not the campaign sender, or a campaign id that is not a uuid (entity_id is a uuid column), keeps the
+ * plain per-message entity it always had.
+ */
+export const EMAIL_CAMPAIGN_CLAIM_ENTITY = "email_campaign" as const
+/** Follow-up 3: a NEWSLETTER's claims name the newsletter too (both newsletter send paths carry metadata.newsletter_campaign_id —
+ *  app/api/cron/publish-newsletters/route.ts and app/actions/ai-newsletter.ts), so its delivery is counted the same way. */
+export const NEWSLETTER_CAMPAIGN_CLAIM_ENTITY = "newsletter_campaign" as const
+/** Every claim entity that names a campaign. newsletter_sends is shared by both kinds (the e-mail campaign sender files its
+ *  broadcast sends there under the e-mail campaign's id), so a reader keyed by campaign id asks both. */
+export const CAMPAIGN_CLAIM_ENTITIES: readonly string[] = [EMAIL_CAMPAIGN_CLAIM_ENTITY, NEWSLETTER_CAMPAIGN_CLAIM_ENTITY]
+const CLAIM_ENTITY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+export function emailClaimEntity(p: { systemSource?: string | null; metadata?: Record<string, unknown> | null }): { entityType: string; entityId: string | null } {
+  const campaignId = p.metadata?.campaign_id
+  if (p.systemSource === "email_campaign" && typeof campaignId === "string" && CLAIM_ENTITY_UUID.test(campaignId)) {
+    return { entityType: EMAIL_CAMPAIGN_CLAIM_ENTITY, entityId: campaignId }
+  }
+  const newsletterId = p.metadata?.newsletter_campaign_id
+  if (p.systemSource === "newsletter" && typeof newsletterId === "string" && CLAIM_ENTITY_UUID.test(newsletterId)) {
+    return { entityType: NEWSLETTER_CAMPAIGN_CLAIM_ENTITY, entityId: newsletterId }
+  }
+  return { entityType: "email", entityId: null }
+}
+
+/** What a reader says when a campaign was handed to the mail provider and no delivery event has arrived. */
+export const DELIVERY_NOT_CONFIRMED_WORDS = "Sent, delivery not yet confirmed"
+
+/**
+ * THE ONE COUNT OF A CAMPAIGN'S DELIVERY EVIDENCE (follow-up 3) — the e-mail campaign roll-up
+ * (lib/outcomes/provider-event-fanout.ts rollUpEmailCampaignDelivery), the newsletter analytics (app/actions/ai-newsletter.ts
+ * getNewsletterAnalytics) and the topic ROI brief (lib/content-intel/topic-intelligence.ts) all count through here, so
+ * "delivered" means one thing everywhere: claims the PROVIDER confirmed (a delivered, open or click event). `handedOver` is every
+ * claim opened for the campaign — what the mail provider accepted, confirmed or not.
+ * Reads through the caller's client, pinned to the caller's tenant (from ITS session — never a parameter a user supplies).
+ * Fail closed: no tenant, no campaign id, a refused read or an unreadable count is a refusal, never a zero.
+ * BLIND SPOT: only a message SendGrid carried opens a claim, so a send through another provider is never confirmed here.
+ */
+export async function countCampaignDeliveryEvidence(
+  db: { from: (table: string) => any },
+  p: { brokerageId: string | null | undefined; campaignId: string | null | undefined },
+): Promise<{ ok: true; confirmed: number; handedOver: number } | { ok: false; refusal: string }> {
+  if (!p.brokerageId) return { ok: false, refusal: "no tenant — delivery confirmations are not read without one" }
+  if (!p.campaignId) return { ok: false, refusal: "no campaign — delivery confirmations are not read without one" }
+  const claims = () => db.from("outcome_reconciliations").select("id", { count: "exact", head: true })
+    .eq("brokerage_id", p.brokerageId).eq("channel", "email").in("entity_type", [...CAMPAIGN_CLAIM_ENTITIES]).eq("entity_id", p.campaignId)
+  const [confirmed, all] = await Promise.all([claims().eq("verdict", "confirmed"), claims()])
+  for (const r of [confirmed, all]) if (r?.error) return { ok: false, refusal: `the delivery confirmations could not be read: ${r.error.message ?? "refused"}` }
+  const counted = (r: { count?: number | null; data?: unknown }): number | null => (typeof r?.count === "number" ? r.count : Array.isArray(r?.data) ? r.data.length : null)
+  const c = counted(confirmed), a = counted(all)
+  if (c === null || a === null) return { ok: false, refusal: "the delivery confirmations returned no count" }
+  return { ok: true, confirmed: c, handedOver: a }
 }
 
 export interface OutcomeClaim {
@@ -336,7 +398,7 @@ const LEDGER_TO_OUTCOME_CHANNEL: Readonly<Record<string, OutcomeChannel>> = Obje
 export const UNKNOWN_MATCH_WINDOW_MIN = 15
 export const UNKNOWN_ABANDON_HOURS = 72
 
-export interface UnknownActionRow { id: string; channel: string | null; subject_type: string; subject_id: string | null; provider_ref: string | null; created_at: string; detail?: Record<string, unknown> | null }
+export interface UnknownActionRow { id: string; channel: string | null; subject_type: string; subject_id: string | null; provider_ref: string | null; created_at: string; detail?: Record<string, unknown> | null; /** wave 157 (157C): the ledger action — a social publish is never abandoned to failed. */ action?: string | null }
 export interface ClaimRow { id: string; channel: string; provider_ref: string | null; contact_id: string | null; lead_id: string | null; claimed_at: string; verdict: ReconciliationVerdict }
 export interface UnknownSettlement { status: "executed" | "failed"; outcome: string; providerRef: string | null; error: string | null }
 
@@ -364,6 +426,10 @@ export function settleUnknownAction(row: UnknownActionRow, claims: readonly Clai
   // or held as a visible exception there, and never abandoned to 'failed' here (owner B10: outcome unknown is neither failed
   // nor delivered, and "a later cycle may act again" is exactly the silent second solicitation the ruling forbids).
   if (isSendRecoveryHeld(row.detail)) return null
+  // WAVE 157 (lane 157C round 2, owner D17 ruling 4): a SOCIAL PUBLISH whose outcome is unknown is never relabelled 'failed' after
+  // the abandon window — that let a person's later reschedule post it a second time. It stays 'unknown' ("check the destination")
+  // until lib/social/coordinated-posting.ts reconciles it against the provider (the publish cron, or the retry door).
+  if (row.action === "marketing.social.publish") return null
   if (Number.isFinite(startedAt) && now.getTime() - startedAt >= UNKNOWN_ABANDON_HOURS * 3_600_000) {
     return { status: "failed", outcome: "reconcile_no_evidence", providerRef: row.provider_ref, error: `no provider record within ${UNKNOWN_ABANDON_HOURS}h proves this left — settled failed; a later cycle may act again` }
   }

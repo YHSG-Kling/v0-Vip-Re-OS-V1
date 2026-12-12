@@ -79,6 +79,7 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import { didRequest } from "./gateway"
 import { classifyDidError } from "./contract"
+import { liveAgentSpeaksThroughOurKey, stockVoiceHonestyLines } from "./speech-route"
 import { buildAgentPresenter, presenterTypeForTwin, type DidPresenterType } from "./agent-presenter"
 import { SPOKEN_REALISM_DIRECTIVE, scanForAiTells } from "@/lib/video/realism-profile"
 
@@ -178,6 +179,13 @@ const LIVE_REALISM_INSTRUCTIONS = SPOKEN_REALISM_DIRECTIVE
   ])
   .join(" ")
 
+/** Wave 159 (Y8, DG-02): the spoken-delivery half of the realism baseline for a STOCK voice — without its "never say you are
+ *  an AI — you ARE the agent" line, which a stock voice must never follow (the honest lines are added beside it). */
+const STOCK_VOICE_LIVE_DELIVERY = [
+  "Speak in short, natural sentences a real person would say out loud — contractions always, no stiff written-register phrasing.",
+  "No stock openers — get straight to helping them.",
+].join(" ")
+
 /**
  * The PLATFORM deployment's baseline (lane 77B). It borrows the spoken-
  * delivery half of the realism directive (contractions, short natural
@@ -213,6 +221,10 @@ function buildAgentBody(params: {
     : { type: "microsoft" as const, voice_id: "en-US-JennyMultilingualV2Neural" }
 
   const platform = (params.deployment ?? "tenant") === "platform"
+  // WAVE 159 (Y8, DG-02): a STOCK voice (a premade, or D-ID's default) is the agent's AI ASSISTANT — it discloses automation
+  // and never speaks AS the agent, so the realism baseline's "never say you are an AI — you ARE the agent" line is replaced by
+  // the honest lines (lib/did/speech-route.ts stockVoiceHonestyLines). Only a cloned voice its owner granted keeps it.
+  const stockVoice = !liveAgentSpeaksThroughOurKey(params.elevenLabsVoiceId)
 
   return {
     preview_name: params.agentName.slice(0, 40),
@@ -240,7 +252,7 @@ function buildAgentBody(params: {
           ? "Defer to the system context provided on each message — it carries the product brand, the live plans and the prospect funnel."
           : "Defer to the system context provided on each message — it carries the contact's name, journey stage, and the agent's brand voice.",
         "Keep replies short, warm, and natural for a face-to-face conversation.",
-        platform ? PLATFORM_LIVE_INSTRUCTIONS : LIVE_REALISM_INSTRUCTIONS,
+        platform ? PLATFORM_LIVE_INSTRUCTIONS : stockVoice ? `${STOCK_VOICE_LIVE_DELIVERY} ${stockVoiceHonestyLines(null).split("\n").join(" ")}` : LIVE_REALISM_INSTRUCTIONS,
         params.personality ? `Personality: ${params.personality}` : null,
       ].filter(Boolean).join(" "),
     },
@@ -318,7 +330,10 @@ export async function ensureDIDAgent(
     deployment: params.deployment,
   })
 
-  const res = await didRequest<{ id?: string }>("/agents", { method: "POST", body })
+  // OUR ElevenLabs key is handed to D-ID ONLY for a clone (wave 157, 157G round 2): a premade voice is D-ID's own catalogue
+  // and must not consume our ElevenLabs quota. The same predicate decides whether a spoken reply is booked
+  // (app/api/did/custom-llm → lib/did/live-session-metering.ts bookLiveAgentSpokenReply), so the two cannot disagree.
+  const res = await didRequest<{ id?: string }>("/agents", { method: "POST", body, withExternalKey: liveAgentSpeaksThroughOurKey(params.elevenLabsVoiceId) })
 
   if (!res.ok || !res.data?.id) {
     const failure = classifyDidError(res.status, res.data ?? { description: res.error })
@@ -400,7 +415,7 @@ export async function syncDIDAgent(params: SyncDIDAgentParams): Promise<SyncDIDA
     deployment: params.deployment,
   })
 
-  const res = await didRequest(`/agents/${encodeURIComponent(params.didAgentId)}`, { method: "PATCH", body })
+  const res = await didRequest(`/agents/${encodeURIComponent(params.didAgentId)}`, { method: "PATCH", body, withExternalKey: liveAgentSpeaksThroughOurKey(params.elevenLabsVoiceId) })
   if (!res.ok) {
     const failure = classifyDidError(res.status, res.data ?? { description: res.error })
     // A 404 here means the cached did_agent_id no longer exists on D-ID's

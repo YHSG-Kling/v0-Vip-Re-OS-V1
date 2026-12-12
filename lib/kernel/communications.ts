@@ -817,6 +817,7 @@ export async function sendInboxReply(
           message: body,
           contactId,
           systemSource: "inbox_reply",
+          channelPurpose: "conversation", // D11 (157R.1): a person's reply in the inbox thread
         })
         dispatched = result.success
         providerKey = result.providerKey

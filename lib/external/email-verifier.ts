@@ -121,7 +121,9 @@ export async function verifyEmailDeep(email: string): Promise<EmailVerificationR
   const t2 = await checkEmailMx(email)
   if (!t2.verified) return t2  // already failed — don't waste PDL budget
   const { validateEmailViaPeopleData } = await import("./peopledata-client")
-  const { data, cost } = await validateEmailViaPeopleData(email)
+  const { data, cost, held } = await validateEmailViaPeopleData(email)
+  // WAVE 157 (157K): a HELD deep check (PeopleData dormant, D04) is reported as what ran — tier 2 (syntax + MX) — never as tier 3.
+  if (!data && held) return { ...t2, tier: 2, cost: t2.cost, reason: `deep validation not run — ${held}` }
   if (!data) return { ...t2, tier: 3, cost: t2.cost + cost, reason: "PDL email-validate returned no data" }
   return {
     ...t2,

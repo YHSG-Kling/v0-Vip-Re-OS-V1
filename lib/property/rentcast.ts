@@ -407,6 +407,8 @@ async function cachedRentcastRead<T>(
   key: string,
   maxAgeDays: number,
   fetcher: () => Promise<{ ok: boolean; data: T | null }>,
+  /** Wave 157 (157K round 3): the tenant the request is attributed to + what it buys — enables the cross-instance claim below. */
+  claim?: { brokerageId: string | null | undefined; purpose: string },
 ): Promise<{ ok: boolean; data: T | null; cacheHit: boolean }> {
   const ttlMs = maxAgeDays * 86_400_000
   const mem = memoryCache.get(key)
@@ -420,12 +422,67 @@ async function cachedRentcastRead<T>(
       return { ok: true, data: hit, cacheHit: true }
     }
   }
-  const { fresh, joined } = await rentcastSingleFlight(key, fetcher)
+  // ACROSS INSTANCES (wave 157, 157K round 3 — ruling 1). The in-process join (rentcastSingleFlight) and the shared cache stay the
+  // fast paths; under them the paid request is CLAIMED once on the action ledger (claimedRentcastFetch), so a second serverless
+  // instance finds the first one's claim or receipt and reads the shared cache instead of buying.
+  const fetch1 = claim?.brokerageId ? () => claimedRentcastFetch<T>(key, maxAgeDays, { brokerageId: claim.brokerageId as string, purpose: claim.purpose }, store, fetcher) : fetcher
+  const { fresh, joined } = await rentcastSingleFlight(key, fetch1)
   if (fresh.ok && fresh.data != null) {
     rememberInMemory(key, fresh.data)
     if (store) void store.setCachedProviderPayload(`rentcast:${key}`, fresh.data, Math.round(RENTCAST_USD_PER_REQUEST * 100)).catch(() => null)
   }
   return { ...fresh, cacheHit: joined }
+}
+
+/**
+ * WAVE 157 (lane 157K round 3) — ONE CHARGED RENTCAST REQUEST ACROSS INSTANCES. The cache is ADDRESS-keyed and shared by every tenant
+ * (a public property fact), so the claim is PLATFORM-scoped: paidLookupKey({ brokerageId: "platform", provider: "rentcast", purpose,
+ * subject: the cache key, windowDays: the cache's own TTL }). The claim SITS ON agent_action_ledger.idempotency_key — UNIQUE across the
+ * whole table (supabase/migrations/m687-action-ledger-and-event-causation.sql:54) — through withActionLedger, the same rail runPaidEgress
+ * composes (lib/vendor-governance/paid-egress.ts:83; the budget step is not repeated: RentCast's own gate already ran). The row is
+ * filed under the FIRST asking tenant (agent_action_ledger.brokerage_id is NOT NULL); a second instance — any tenant — loses the
+ * 23505 race and re-reads the winner (lib/kernel/action-ledger.ts rereadWinner): `in_flight` → it waits briefly for the shared cache;
+ * `replay` → it reads the shared cache; it never buys. The previous window's receipt inside the TTL counts too (the window edge).
+ * A ledger that refuses the claim refuses the purchase (fail closed — a paid call that cannot leave its receipt is not made).
+ */
+async function claimedRentcastFetch<T>(
+  key: string,
+  ttlDays: number,
+  claim: { brokerageId: string; purpose: string },
+  store: typeof import("@/lib/cma/comp-supplement-cache") | null,
+  fetcher: () => Promise<{ ok: boolean; data: T | null }>,
+): Promise<{ ok: boolean; data: T | null }> {
+  const { paidLookupKey, priorWindowReceiptCurrent } = await import("@/lib/ai-isa/property-lookup-rail")
+  const idem = paidLookupKey({ brokerageId: "platform", provider: "rentcast", purpose: claim.purpose, subject: { key }, windowDays: ttlDays })
+  const shared = async (): Promise<{ ok: boolean; data: T | null }> => {
+    const hit = store ? await store.getCachedProviderPayload<T>(`rentcast:${key}`, ttlDays).catch(() => null) : null
+    return hit ? { ok: true, data: hit } : { ok: false, data: null }
+  }
+  if (await priorWindowReceiptCurrent(idem, ttlDays)) return shared()
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  type Out = { kind: "ran"; r: { ok: boolean; data: T | null } } | { kind: "replay" | "in_flight" | "refused"; error?: string }
+  const out = await withActionLedger<Out>(
+    {
+      brokerageId: claim.brokerageId, action: "property.rentcast.read", actor: { type: "system" },
+      subject: { type: "rentcast_read", ref: idem }, idempotencyKey: idem, reasonCode: null, systemSource: "rentcast_read", channel: null,
+      detail: { purpose: claim.purpose, scope: "platform", ttl_days: ttlDays },
+    } as never,
+    async () => ({ kind: "ran", r: await fetcher() }),
+    {
+      settle: (o) => o.kind === "ran" && o.r.ok
+        ? { status: "executed", outcome: "succeeded", provider: "rentcast", costUsd: RENTCAST_USD_PER_REQUEST }
+        : { status: "failed", outcome: "provider_failed", provider: "rentcast", costUsd: 0, error: "RentCast answered no usable record" },
+      replay: (c) => ({ kind: c.kind === "replay" ? "replay" : c.kind === "in_flight" ? "in_flight" : "refused", error: (c as { error?: string }).error }),
+    },
+  )
+  if (out.kind === "ran") return out.r
+  if (out.kind === "refused") { console.error(`[rentcast] the purchase was not claimed (${out.error ?? "ledger refused"}) — not bought`); return { ok: false, data: null } }
+  for (let i = 0; i < (out.kind === "in_flight" ? 10 : 1); i++) {
+    const s = await shared()
+    if (s.ok) return s
+    if (out.kind === "in_flight") await new Promise((r) => setTimeout(r, 100))
+  }
+  return { ok: false, data: null }
 }
 
 // ---------------------------------------------------------------------------
@@ -820,7 +877,7 @@ async function fetchRentcastPropertyRow(
         })
         const first = res.ok && Array.isArray(res.data) && res.data.length > 0 ? res.data[0] : null
         return { ok: first != null, data: first }
-      })
+      }, { brokerageId: params.brokerageId, purpose: "property_record" }) // wave 157 (157K): claimed once across instances
     if (read.ok && read.data) return { row: read.data, outcome: "answered", eligibility }
     return { row: null, outcome: httpOk ? "no_record" : "error", eligibility }
   } catch {
@@ -1144,7 +1201,7 @@ export async function getRentcastAVM(
           metadata: { ok: res.ok, status: res.status },
         })
         return { ok: res.ok, data: res.ok ? res.data : null }
-      })
+      }, { brokerageId: params.brokerageId, purpose: "avm" })
     if (!read.ok) return { ...none, outcome: "error", eligibility }
     const avm = parseAvmValue(read.data)
     return { ...avm, outcome: avm.value != null ? "answered" : "no_record", eligibility, cacheHit: read.cacheHit }
@@ -1187,7 +1244,7 @@ export async function getRentcastMarketStats(
           metadata: { ok: res.ok, status: res.status, zip },
         })
         return { ok: res.ok, data: res.ok ? res.data : null }
-      })
+      }, { brokerageId: params.brokerageId, purpose: "markets" })
     if (!read.ok) return null
     // The alias makes the read explicit: `saleData` is a spec-promised member, so a renamed
     // field in a regenerated spec fails HERE at compile time instead of as a silent null stats.
@@ -1256,7 +1313,7 @@ export async function getRentcastSoldRecords(
           pooledBrokerageIds: params.pooledBrokerageIds ?? null,
         })
         return { ok: res.ok, data: res.ok && Array.isArray(res.data) ? (res.data as RentcastPropertyRecord[]) : null }
-      })
+      }, { brokerageId: params.brokerageId, purpose: "sold_records" })
     if (!read.ok || !read.data) return { success: false, records: [], cacheHit: read.cacheHit, error: "Rentcast returned no sold records (the request failed)" }
     return { success: true, cacheHit: read.cacheHit, records: read.data.map((r) => normalizeRentcastSoldRecord(r)) }
   } catch (err: any) {
@@ -1363,7 +1420,7 @@ export async function getRentcastAvmAndComps(
           metadata: { ok: res.ok, status: res.status },
         })
         return { ok: res.ok, data: res.ok ? res.data : null }
-      })
+      }, { brokerageId: params.brokerageId, purpose: "avm_comps" })
     if (!read.ok) return empty("provider_error", eligibility)
     const data = read.data
     const comparables = data?.comparables
@@ -1435,4 +1492,27 @@ async function rentcastSingleFlight<T>(key: string, fetcher: () => Promise<{ ok:
   const p = fetcher()
   rentcastInflight.set(key, p)
   try { return { fresh: await p, joined: false } } finally { rentcastInflight.delete(key) }
+}
+
+/**
+ * Wave 159 (lane 159H, gate G159-16) — THE RentCast read for a call the GOVERNED DOOR has already admitted: the owner-capped
+ * field pilot (app/actions/superadmin/connector-healing.ts runFieldPilotAction → lib/providers/provider-pilot.ts
+ * runFieldPilotCalls → governProviderToolCall). The door owns the grant, the License, the per-call ceiling, the receipt and the
+ * vendor meter, so this does NOT meter (the door books the reviewed unit price once) and does NOT read the cache (a pilot measures
+ * a FRESH answer, and a cache hit would be booked as a charge for a request never made). What it keeps from this file is what no
+ * RentCast call may skip: the eligibility gate (gateRentcast — the tenant's IDX ruling and the vendor budget), THE platform key
+ * (getApiKey — never a second reader of the environment) and the platform's own hard request cutoff (callRentcastGet above).
+ * Never throws; a refusal is `ok: false` with the gate's own sentence.
+ */
+export async function rentcastGovernedRead(
+  params: RentcastCaller & { path: "/properties" | "/avm/value"; address: string },
+): Promise<{ ok: boolean; data: unknown; error: string | null; unconfigured?: boolean }> {
+  const { apiKey, eligibility } = await gateRentcast(params, "property_data")
+  if (!apiKey) return { ok: false, data: null, error: refusalMessage(eligibility), unconfigured: !eligibility.platformKeyPresent }
+  const address = params.address.trim()
+  if (!address) return { ok: false, data: null, error: "no property address — nothing was sent" }
+  const res = params.path === "/properties"
+    ? await callRentcastGet("/properties", { address }, apiKey)
+    : await callRentcastGet("/avm/value", { address }, apiKey)
+  return { ok: res.ok, data: res.data, error: res.ok ? null : res.error ?? `RentCast answered HTTP ${res.status ?? "nothing"}` }
 }

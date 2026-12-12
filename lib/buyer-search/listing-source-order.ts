@@ -39,6 +39,7 @@
  * BatchData) — never a guess that a tenant owns an IDX feed it cannot prove, and a read failure
  * on the platform column never silently opts a brokerage into a billed capability nobody enabled.
  */
+import { CREDENTIAL_FOUND } from "@/lib/connections/connection-truth"
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveRentcastEligibility } from "@/lib/property/rentcast-eligibility"
 
@@ -121,7 +122,7 @@ export async function resolveActiveListingSources(brokerageId: string): Promise<
   let sources: ActiveListingSource[]
   try {
     const eligibility = await resolveRentcastEligibility({ brokerageId })
-    if (eligibility.idx.status === "connected") {
+    if (eligibility.idx.status === CREDENTIAL_FOUND) {
       sources = ["idx"]
     } else if (eligibility.idx.status === "unreadable") {
       // Cannot prove either way — fail closed to the safe default rather than guess the

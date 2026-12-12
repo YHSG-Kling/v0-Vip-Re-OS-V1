@@ -150,7 +150,8 @@ async function main() {
   check(`all ${HUMANIZE_ASSET_KINDS.length} public asset kinds reach the phase (a door, or a named disposition)`, doorless.length === 0, doorless.join(", "))
   check("the email campaign — the last kind with no door — now records what went out through the SAME door as the newsletter", /recordDoorPublication\([\s\S]{0,200}assetKind:\s*"email_campaign"/.test(code("lib/marketing/email-campaign-sender.ts")))
   const sender = code("lib/marketing/email-campaign-sender.ts")
-  const preIdx = sender.indexOf("await preflightCampaignCopy(svc, campaign, html)")
+  // 159F5: the call now also carries the recorded approver (a 4th argument) — the rule is the ORDER, not the argument list.
+  const preIdx = sender.search(/await preflightCampaignCopy\(svc, campaign, html[,)]/)
   const claimIdx = sender.indexOf('.update({ status: "sending" })')
   check("the campaign passes the ONE final phase's check BEFORE it is claimed and sent (a refusal leaves it untouched)", preIdx > 0 && claimIdx > preIdx && /checkDistributionPublication\(/.test(sender), `preflight@${preIdx} claim@${claimIdx}`)
   check("… and a phase that cannot run refuses the send (fail closed)", /the final copy check could not run/.test(sender))

@@ -88,7 +88,9 @@ function seed(): MemClient {
   const stamp = (source: string) => ({ source, capability: "person.enrich", retrievedAt: "2026-10-01T00:00:00Z", matchConfidence: "0.9", purpose: "enrichment" })
   return memSupabase({
     brokerages: [{ id: B, name: "Alpha Realty" }, { id: B2, name: "Beta Homes" }],
-    users: [],
+    // Wave 159 (159A4): a broker / admin reader's tenant read asks the one list scope, which needs the seat to SIT in the tenant
+    // (a users row). One office here, so each is tenant-wide; u-broker2 sits in the OTHER tenant.
+    users: [{ id: "u-broker", brokerage_id: B, user_type: "broker" }, { id: "u-admin", brokerage_id: B, user_type: "admin" }, { id: "u-broker2", brokerage_id: B2, user_type: "broker" }],
     agents: [{ id: AG1, brokerage_id: B, user_id: "u-agent" }, { id: AG2, brokerage_id: B, user_id: "u-agent2" }, { id: "00000000-0000-4000-8000-00000000a0tl", brokerage_id: B, user_id: "u-tl" }],
     teams: [{ id: TEAM, brokerage_id: B, team_lead_id: "u-tl", name: "North" }],
     contacts: [

@@ -45,6 +45,21 @@ export async function bindPlatformReceptionAction(): Promise<{ ok: true; phoneNu
   if (!appUrl) return { ok: false, error: "NEXT_PUBLIC_APP_URL not set — can't register the webhook URL." }
   const voiceUrl = `${appUrl.replace(/\/$/, "")}/api/voice/twilio/inbound`
 
+  // D22 (wave 157, lane 157O.2): re-pointing the platform's own line is a provider-connection change — PRIVILEGED_HUMAN_CONTROLLED:
+  // this staff member's own session holding 'providers' with WRITE access, re-read at execution (lib/kernel/approval-tiers.ts).
+  const { governPlatformSessionAct } = await import("@/lib/platform/approval-tiers-platform")
+  const governed = await governPlatformSessionAct(
+    "server_action:app/actions/superadmin/platform-reception.ts#bindPlatformReceptionAction", { type: "platform_reception_line", id: null },
+    () => bindLine(accountSid, authToken, phoneNumber, voiceUrl, appUrl),
+    { succeeded: (r) => r.ok, summarize: (r) => (r.ok ? { phoneNumber, voiceUrl } : { error: r.error }) },
+  )
+  if (!governed.ok) return { ok: false, error: governed.error }
+  if (!governed.result.ok) return governed.result
+  await audit(auth.userId, auth.email, "platform_reception.bound", { phoneNumber, voiceUrl })
+  return { ok: true, phoneNumber }
+}
+
+async function bindLine(accountSid: string, authToken: string, phoneNumber: string, voiceUrl: string, appUrl: string): Promise<{ ok: true } | { ok: false; error: string }> {
   const { callConnector } = await import("@/lib/agentic-os/connector-gateway")
   const lookup = await callConnector({
     connector: "twilio",
@@ -72,9 +87,7 @@ export async function bindPlatformReceptionAction(): Promise<{ ok: true; phoneNu
     auth: { style: "basic", username: accountSid, password: authToken },
   })
   if (!bind.ok) return { ok: false, error: `Twilio VoiceUrl update failed (${bind.status ?? "—"}): ${bind.error ?? "unknown"}` }
-
-  await audit(auth.userId, auth.email, "platform_reception.bound", { phoneNumber, voiceUrl })
-  return { ok: true, phoneNumber }
+  return { ok: true }
 }
 
 /** The platform line's recent reception activity — calls + captured prospects. */

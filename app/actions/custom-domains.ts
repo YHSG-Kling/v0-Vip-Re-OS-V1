@@ -42,8 +42,10 @@
 // www is the intended pair). Audited via the tenant audit idiom (audit_log insert,
 // entity_type 'tenant_custom_domain').
 
+import { randomBytes, randomUUID } from "node:crypto"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { revalidatePath } from "next/cache"
+import { checkPublicRateLimit } from "@/lib/security/public-rate-limit"
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveActingContext, resolveWriteContextForTenant } from "@/lib/platform/acting-context"
 import { isCanonicalTier, TIER_LABELS } from "@/lib/kernel/tier-role-matrix"
@@ -66,6 +68,25 @@ import {
   getVercelDomainsConfig,
   reportCustomDomainOutcome,
   ROUTING_UNAVAILABLE_TENANT_NOTE,
+  isEmbedOnlyDomainRow,
+  embedOriginHost,
+  mintDomainOwnershipChallenge,
+  proveDomainOwnership,
+  settleDomainOwnership,
+  readDomainOwnership,
+  readDomainGrants,
+  ownershipIsLive,
+  liveDomainGrant,
+  domainProofRecordName,
+  domainProofFileUrl,
+  domainProofExpectedValue,
+  DOMAIN_PROOF_METHODS,
+  DOMAIN_GRANT_SCOPES,
+  DOMAIN_GRANT_SCOPE_LABELS,
+  DOMAIN_GRANT_MAX_MS,
+  type DomainProofMethod,
+  type DomainGrantScope,
+  type DomainGrant,
   type DnsRecordInstruction,
   type VercelVerificationChallenge,
   type VercelDomainResult,
@@ -73,6 +94,7 @@ import {
   type DnsProbe,
   type CustomDomainStatus,
   type CustomDomainSignal,
+  isEmbedDomainClaimHandle, mintEmbedDomainClaim, readEmbedDomainClaim,
 } from "@/lib/platform/custom-domains"
 
 // TENANT ADMIN GATE — DERIVED from the roster by named subtraction (CLAUDE.md §4:
@@ -85,6 +107,9 @@ import {
 // survivor lib/auth/resolve-user-role.ts BROKERAGE_FINANCE_ADMIN_USER_TYPES.
 const ADMIN_TYPES: ReadonlySet<string> = BROKERAGE_FINANCE_ADMIN_USER_TYPES
 const DOMAIN_CAP = 2
+/** Y7A: websites connected for embeds only (no storefront cost) — bounded so a tenant cannot squat the namespace. */
+const EMBED_DOMAIN_CAP = 25
+const EMBED_ONLY_ROW_ERROR = "This website is connected for website embeds only — manage it in Settings → Website Embeds."
 
 // ── Gating helpers ───────────────────────────────────────────────────────────
 
@@ -365,7 +390,8 @@ export async function getCustomDomainsPanel(): Promise<
       routingNote: routing ? null : ROUTING_UNAVAILABLE_TENANT_NOTE,
       cap: DOMAIN_CAP,
       siteSlug: (brk as any)?.slug ?? null,
-      domains: ((rows ?? []) as any[]).map(rowToView),
+      // Y7A: a host connected only for website embeds is not a storefront domain — it lives in Settings → Website Embeds.
+      domains: ((rows ?? []) as any[]).filter((r) => !isEmbedOnlyDomainRow(r)).map(rowToView),
     },
   }
 }
@@ -390,11 +416,13 @@ export async function addCustomDomainAction(rawDomain: string): Promise<
   const svc = createServiceClient()
   const nowIso = new Date().toISOString()
 
-  // Cap: 2 live rows per brokerage (apex + www is the intended pair).
-  const { count } = await svc.from("tenant_custom_domains")
-    .select("id", { count: "exact", head: true })
+  // Cap: 2 live STOREFRONT rows per brokerage (apex + www is the intended pair). Y7A: a host connected only for website embeds
+  // (verification.site_routing === false) is not a storefront domain and does not count. A refused read refuses.
+  const { data: liveRows, error: capErr } = await svc.from("tenant_custom_domains")
+    .select("id, verification")
     .eq("brokerage_id", gate.brokerageId).neq("status", "removed")
-  if ((count ?? 0) >= DOMAIN_CAP) {
+  if (capErr) return { ok: false, error: "Your domains could not be read right now — nothing was connected. Try again." }
+  if (((liveRows ?? []) as any[]).filter((r) => !isEmbedOnlyDomainRow(r)).length >= DOMAIN_CAP) {
     return { ok: false, error: `Limit reached — up to ${DOMAIN_CAP} custom domains per brokerage (apex + www). Remove one first.` }
   }
 
@@ -404,13 +432,24 @@ export async function addCustomDomainAction(rawDomain: string): Promise<
   if (existing && (existing as any).brokerage_id !== gate.brokerageId) {
     return { ok: false, error: "That domain is already connected to another workspace." }
   }
-  if (existing && (existing as any).status !== "removed") {
+  // Y7A: the tenant's own embed-only row for this host becomes a storefront row — its ownership proof and grants are kept.
+  const upgradeEmbedOnly = !!existing && (existing as any).status !== "removed" && isEmbedOnlyDomainRow(existing as any)
+  if (existing && (existing as any).status !== "removed" && !upgradeEmbedOnly) {
     return { ok: false, error: "That domain is already connected to your workspace." }
   }
 
   // connect_requested_at: the idempotency anchor for THIS connect (a revived row is a new connect).
   let row: any
-  if (existing) {
+  if (upgradeEmbedOnly) {
+    const prior = ((existing as any).verification ?? {}) as Record<string, unknown>
+    const { data, error } = await svc.from("tenant_custom_domains")
+      .update({ verification: stampedVerification({ ...prior, site_routing: true, challenges: [], connect_requested_at: nowIso }, prior), added_by: gate.userId })
+      .eq("id", (existing as any).id).eq("brokerage_id", gate.brokerageId)
+      .filter("verification->>rev", verificationRevOf(prior) === null ? "is" : "eq", verificationRevOf(prior) === null ? null : String(verificationRevOf(prior)))
+      .select(ROW_COLUMNS).single()
+    if (error) return { ok: false, error: "The domain could not be saved — nothing is connected. Try again." }
+    row = data
+  } else if (existing) {
     const { data, error } = await svc.from("tenant_custom_domains")
       .update({
         status: nextCustomDomainStatus("removed", "revive"),
@@ -475,20 +514,20 @@ export async function addCustomDomainAction(rawDomain: string): Promise<
   const nextStatus = nextCustomDomainStatus("pending_dns", s.signal)
   const patch: Record<string, unknown> = {
     status: nextStatus,
-    verification: {
+    verification: stampedVerification({
       ...((row.verification ?? {}) as Record<string, unknown>),
       challenges: s.challenges ?? [],
       registered_with_vercel: routing && s.signal !== "attach_failed",
       error_code: s.errorCode,
       dns: dnsFeedback(probe),
-    },
+    }, row.verification),
     error_detail: s.errorDetail,
     last_checked_at: nowIso,
     ...(nextStatus === "active" ? { verified_at: nowIso } : {}),
   }
-  const { error: patchErr } = await svc.from("tenant_custom_domains")
-    .update(patch).eq("id", rowId).eq("brokerage_id", gate.brokerageId).select("id")
-  if (patchErr) {
+  const { data: patched, error: patchErr } = await onVerificationRev(svc.from("tenant_custom_domains")
+    .update(patch).eq("id", rowId).eq("brokerage_id", gate.brokerageId), row.verification).select("id")
+  if (patchErr || !Array.isArray(patched) || patched.length !== 1) {
     return { ok: false, error: "The domain was saved but its routing result was not — run Check status to finish connecting it." }
   }
 
@@ -542,6 +581,8 @@ export async function checkCustomDomainStatusAction(id: string): Promise<
   if (!existing) return { ok: false, error: "Domain not found" }
   const current = String((existing as any).status) as CustomDomainStatus
   if (current === "removed") return { ok: false, error: "Domain was removed" }
+  // Y7A: an embed-only host is never attached to routing — its check is the ownership check in Website Embeds.
+  if (isEmbedOnlyDomainRow(existing as any)) return { ok: false, error: EMBED_ONLY_ROW_ERROR }
   const domain = String((existing as any).domain)
   const nowIso = new Date().toISOString()
 
@@ -577,20 +618,21 @@ export async function checkCustomDomainStatusAction(id: string): Promise<
   const prior = ((existing as any).verification ?? {}) as Record<string, unknown>
   const patch: Record<string, unknown> = {
     status: nextStatus,
-    verification: {
+    verification: stampedVerification({
       ...prior,
       challenges: s.challenges ?? (Array.isArray(prior.challenges) ? prior.challenges : []),
       registered_with_vercel: s.signal === "check_failed" ? prior.registered_with_vercel === true : (routing || prior.registered_with_vercel === true),
       error_code: s.errorCode,
       dns: dnsFeedback(probe),
-    },
+    }, prior),
     error_detail: s.errorDetail,
     last_checked_at: nowIso,
     ...(nextStatus === "active" ? { verified_at: (existing as any).verified_at ?? nowIso } : {}),
   }
-  const { error: upErr } = await svc.from("tenant_custom_domains")
-    .update(patch).eq("id", id).eq("brokerage_id", gate.brokerageId).select("id")
+  const { data: upRows, error: upErr } = await onVerificationRev(svc.from("tenant_custom_domains")
+    .update(patch).eq("id", id).eq("brokerage_id", gate.brokerageId), prior).select("id")
   if (upErr) return { ok: false, error: "The check ran but its result could not be saved — try again." }
+  if (!Array.isArray(upRows) || upRows.length !== 1) return { ok: false, error: VERIFICATION_CHANGED }
 
   // IMMEDIATE POST-CONDITION: the row is in exactly the state the machine chose.
   const post = await confirmDomainRowPostCondition(svc, gate.brokerageId, id, new Set([nextStatus]))
@@ -628,9 +670,10 @@ export async function removeCustomDomainAction(id: string): Promise<
     .select(ROW_COLUMNS).eq("id", id).eq("brokerage_id", gate.brokerageId).maybeSingle()
   if (readErr) return { ok: false, error: "The domain could not be read right now — try again." }
   if (!existing) return { ok: false, error: "Domain not found" }
+  if (isEmbedOnlyDomainRow(existing as any)) return { ok: false, error: EMBED_ONLY_ROW_ERROR }
   const current = String((existing as any).status) as CustomDomainStatus
   const domain = String((existing as any).domain)
-  const connectKey = String(((existing as any).verification ?? {}).connect_requested_at ?? (existing as any).created_at ?? "")
+  const connectKey =String(((existing as any).verification ?? {}).connect_requested_at ?? (existing as any).created_at ?? "")
 
   // Routing detach is best-effort and ledgered — the row goes to 'removed' either way so
   // the middleware stops serving the host immediately.
@@ -690,5 +733,547 @@ export async function removeCustomDomainAction(id: string): Promise<
     routing_detached: detach.ok,
   })
   revalidatePath("/settings/branding")
+  return { ok: true }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// WEBSITE EMBEDS — VERIFIED WEBSITES, GRANTS, AND THE LEGACY QUARANTINE (wave 159, round Y, lane Y7A — G159-N16/N19/N26)
+//
+// The tenant proves it controls a website it runs ELSEWHERE (the platform hosts no tenant DNS and no tenant site), then grants
+// that website to an agent or a team for named uses. The proof and the grants live on the tenant's tenant_custom_domains row
+// for the host (lib/platform/custom-domains.ts — ONE domain registry); a host connected only for embeds is never attached to
+// routing and never served. Every write: the session tenant (never a parameter), the brokerage-admin class (ADMIN_TYPES — the
+// same class that connects a storefront domain), the entitlement (except revocations, which must always work), a COUNTED
+// update under the tenant predicate, and an audit_log line naming the person.
+//
+// THE LEGACY QUARANTINE (N19). Every website already listed on an embed (embed_widgets.allowed_domains) was typed by someone
+// and never proved. None of them is trusted for the live agent any more (the session route refuses an unproved host); the
+// text chat keeps answering there. getEmbedDomainsPanel derives the remediation queue from those lists: each listed address,
+// its widget, and whether it is live, waiting for a grant, quarantined until verified, or not a secure address. Nothing is
+// deleted and nothing is trusted in bulk — each website comes back one proof at a time.
+// ═════════════════════════════════════════════════════════════════════════════
+
+export interface EmbedDomainGrantView {
+  id: string
+  granteeKind: "agent" | "team"
+  granteeName: string
+  scopeLabels: string[]
+  expiresAt: string
+  active: boolean
+  revokedAt: string | null
+}
+
+export interface EmbedDomainView {
+  id: string
+  domain: string
+  usage: string
+  verified: boolean
+  stateLabel: string
+  method: DomainProofMethod | null
+  instructions: { kind: "dns_txt"; recordName: string; recordValue: string } | { kind: "well_known"; fileUrl: string; fileContent: string } | null
+  provedAt: string | null
+  lapsesAt: string | null
+  lastCheckedAt: string | null
+  grants: EmbedDomainGrantView[]
+}
+
+export interface EmbedOriginInventoryItem {
+  widgetId: string
+  widgetLabel: string
+  address: string
+  status: "live" | "needs_grant" | "quarantined" | "not_secure"
+  statusLabel: string
+}
+
+export interface EmbedDomainsPanel {
+  canManage: boolean
+  domains: EmbedDomainView[]
+  inventory: EmbedOriginInventoryItem[]
+  agents: Array<{ id: string; name: string }>
+  teams: Array<{ id: string; name: string }>
+  scopes: Array<{ key: DomainGrantScope; label: string }>
+}
+
+function ownershipStateLabel(rawOwnership: unknown, now: Date): string {
+  const o = readDomainOwnership(rawOwnership)
+  if (!o) return "Not verified yet — create a verification code"
+  if (o.state === "revoked") return "Verification removed"
+  if (ownershipIsLive(o, now)) return "Verified"
+  if (o.state === "proved") return "Verification lapsed — check it again"
+  if (Date.parse(o.challenge_expires_at) <= now.getTime()) return "Code expired — create a new one"
+  return "Waiting for your record or file"
+}
+
+function embedDomainView(row: any, names: Map<string, string>, now: Date): EmbedDomainView {
+  const v = (row.verification ?? {}) as Record<string, unknown>
+  const o = readDomainOwnership(v.ownership)
+  const host = String(row.domain)
+  const instructions: EmbedDomainView["instructions"] = !o || o.state === "revoked"
+    ? null
+    : o.method === "dns_txt"
+      ? { kind: "dns_txt", recordName: domainProofRecordName(host), recordValue: domainProofExpectedValue(o.token) }
+      : { kind: "well_known", fileUrl: domainProofFileUrl(host), fileContent: domainProofExpectedValue(o.token) }
+  // The ONE grant parser (lib/platform/custom-domains.ts readDomainGrants) — the same one the website door's gate reads through
+  // liveDomainGrant. This view used to map the raw array itself and kept entries the gate drops (an unknown grantee kind shown
+  // as an agent, a grant with no grantor or no end date shown as active), so the screen could call a grant live that the door
+  // never honours. What is listed here is now exactly what the gate can see.
+  const grants = readDomainGrants(v.grants).map((g): EmbedDomainGrantView => {
+    const expires = Date.parse(g.expires_at)
+    return {
+      id: String(g.id ?? ""),
+      granteeKind: g.grantee_kind,
+      granteeName: names.get(`${g.grantee_kind}:${g.grantee_id}`) ?? (g.grantee_kind === "team" ? "A team no longer on the account" : "An agent no longer on the account"),
+      scopeLabels: g.scopes.map((s) => DOMAIN_GRANT_SCOPE_LABELS[s] ?? "Other use"),
+      expiresAt: g.expires_at,
+      active: !g.revoked_at && Number.isFinite(expires) && expires > now.getTime(),
+      revokedAt: g.revoked_at ?? null,
+    }
+  })
+  return {
+    id: String(row.id),
+    domain: host,
+    usage: isEmbedOnlyDomainRow(row) ? "Website embeds only" : "Your website and embeds",
+    verified: ownershipIsLive(v.ownership, now),
+    stateLabel: ownershipStateLabel(v.ownership, now),
+    method: o?.method ?? null,
+    instructions,
+    provedAt: o?.proved_at ?? null,
+    lapsesAt: o?.lapses_at ?? null,
+    lastCheckedAt: row.last_checked_at ?? null,
+    grants,
+  }
+}
+
+/** A bare host from what the admin typed — a full address (https://www.site.com/page) is accepted and reduced to its host. */
+function bareHostFrom(raw: string): string {
+  const t = String(raw ?? "").trim()
+  if (!t.includes("://")) return t.replace(/\/+$/, "")
+  try { return new URL(t).hostname } catch { return t }
+}
+
+async function tenantEmbedDomainRow(svc: any, brokerageId: string, id: string): Promise<{ ok: true; row: any } | { ok: false; error: string }> {
+  const { data, error } = await svc.from("tenant_custom_domains").select(ROW_COLUMNS).eq("id", id).eq("brokerage_id", brokerageId).maybeSingle()
+  if (error) return { ok: false, error: "The website could not be read right now — nothing was changed. Try again." }
+  if (!data || String((data as any).status) === "removed") return { ok: false, error: "That website isn't connected to your account." }
+  return { ok: true, row: data }
+}
+
+/**
+ * Wave 159 round Y review (A4): the `verification` jsonb is read, changed and written back whole by several actions (a proof, a
+ * grant, a revoke, a removal, a storefront check). With no compare-and-set two concurrent writers lose one update, and losing a
+ * REVOKE is the fail-open direction. The table has no updated_at, so the document carries its own `rev`: every write bumps it and
+ * is conditional on the rev that was read (`verification->>rev`; absent on legacy rows reads as null). A miss writes nothing.
+ */
+function verificationRevOf(v: unknown): number | null {
+  const r = v && typeof v === "object" ? (v as Record<string, unknown>).rev : null
+  return typeof r === "number" && Number.isFinite(r) ? r : null
+}
+function stampedVerification(next: Record<string, unknown>, prior: unknown): Record<string, unknown> {
+  return { ...next, rev: (verificationRevOf(prior) ?? 0) + 1 }
+}
+function onVerificationRev<Q extends { filter: (c: string, op: string, v: unknown) => Q }>(q: Q, prior: unknown): Q {
+  const rev = verificationRevOf(prior)
+  return q.filter("verification->>rev", rev === null ? "is" : "eq", rev === null ? null : String(rev))
+}
+const VERIFICATION_CHANGED = "That website changed since you opened it — nothing was saved. Reload and try again."
+
+/**
+ * The COUNTED write of a row (CLAUDE.md §3 — a tenant predicate that matches nothing also resolves). When the patch carries a
+ * `verification`, `expectPrior` (the verification as it was READ) is required: the write is conditional on its rev (A4).
+ */
+async function writeEmbedDomainRow(svc: any, brokerageId: string, id: string, patch: Record<string, unknown>, expectPrior?: unknown): Promise<{ ok: true; row: any } | { ok: false; error: string }> {
+  const cas = patch.verification !== undefined
+  if (cas && expectPrior === undefined) return { ok: false, error: "The change could not be saved — nothing was changed. Try again." }
+  const body = cas ? { ...patch, verification: stampedVerification(patch.verification as Record<string, unknown>, expectPrior) } : patch
+  let q = svc.from("tenant_custom_domains").update(body).eq("id", id).eq("brokerage_id", brokerageId)
+  if (cas) q = onVerificationRev(q, expectPrior)
+  const { data, error } = await q.select(ROW_COLUMNS)
+  if (error) return { ok: false, error: "The change could not be saved — nothing was changed. Try again." }
+  const rows = (data ?? []) as any[]
+  if (rows.length === 0) return { ok: false, error: cas ? VERIFICATION_CHANGED : "That website isn't connected to your account." }
+  return { ok: true, row: rows[0] }
+}
+
+/** Display names for grantees — agents through their user seat (agents.id ≠ users.id), teams by name. */
+async function granteeNames(svc: any, brokerageId: string): Promise<{ names: Map<string, string>; agents: Array<{ id: string; name: string }>; teams: Array<{ id: string; name: string }> }> {
+  const names = new Map<string, string>()
+  const [{ data: agentRows }, { data: teamRows }] = await Promise.all([
+    svc.from("agents").select("id, user_id, is_active").eq("brokerage_id", brokerageId),
+    svc.from("teams").select("id, name, deleted_at").eq("brokerage_id", brokerageId),
+  ])
+  const userIds = ((agentRows ?? []) as any[]).map((a) => a.user_id).filter(Boolean)
+  const { data: userRows } = userIds.length > 0
+    ? await svc.from("users").select("id, first_name, last_name").in("id", userIds)
+    : { data: [] }
+  const userName = new Map<string, string>(((userRows ?? []) as any[]).map((u) => [String(u.id), [u.first_name, u.last_name].filter(Boolean).join(" ").trim()]))
+  const agents: Array<{ id: string; name: string }> = []
+  for (const a of (agentRows ?? []) as any[]) {
+    const name = userName.get(String(a.user_id)) || "Unnamed agent"
+    names.set(`agent:${a.id}`, name)
+    if (a.is_active !== false) agents.push({ id: String(a.id), name })
+  }
+  const teams: Array<{ id: string; name: string }> = []
+  for (const t of (teamRows ?? []) as any[]) {
+    const name = String(t.name ?? "").trim() || "Unnamed team"
+    names.set(`team:${t.id}`, name)
+    if (!t.deleted_at) teams.push({ id: String(t.id), name })
+  }
+  return { names, agents, teams }
+}
+
+// ── READ: verified websites + the legacy remediation queue ───────────────────
+
+export async function getEmbedDomainsPanel(): Promise<{ ok: true; panel: EmbedDomainsPanel } | { ok: false; error: string }> {
+  const ctx = await resolveActingContext()
+  if (!ctx.ok) return { ok: false, error: "Unauthorized" }
+  // Fail closed: a seat with no tenant (platform staff outside an act-as session) has no websites to list.
+  if (!ctx.brokerageId) return { ok: false, error: "Open a brokerage workspace to see its websites." }
+  const svc = createServiceClient()
+  const now = new Date()
+  const [{ data: rows, error: rowsErr }, { data: widgets, error: widgetsErr }] = await Promise.all([
+    svc.from("tenant_custom_domains").select(ROW_COLUMNS).eq("brokerage_id", ctx.brokerageId).neq("status", "removed")
+      .order("created_at", { ascending: true }),
+    svc.from("embed_widgets").select("id, label, allowed_domains, agent_id, team_id").eq("brokerage_id", ctx.brokerageId),
+  ])
+  if (rowsErr || widgetsErr) return { ok: false, error: "Your websites could not be read right now. Try again in a moment." }
+  const canManage = ADMIN_TYPES.has(ctx.userType ?? "")
+  const { names, agents, teams } = await granteeNames(svc, ctx.brokerageId)
+  const domainRows = (rows ?? []) as any[]
+  const byHost = new Map<string, any>(domainRows.map((r) => [String(r.domain), r]))
+
+  const inventory: EmbedOriginInventoryItem[] = []
+  for (const w of (widgets ?? []) as any[]) {
+    for (const entry of (Array.isArray(w.allowed_domains) ? w.allowed_domains : []) as string[]) {
+      const host = embedOriginHost(entry)
+      const base = { widgetId: String(w.id), widgetLabel: String(w.label ?? "Embed"), address: String(entry) }
+      if (!host) {
+        inventory.push({ ...base, status: "not_secure", statusLabel: "Not a secure (https) address — the live agent never runs here; the text chat still does" })
+        continue
+      }
+      const v = (byHost.get(host)?.verification ?? {}) as Record<string, unknown>
+      if (!ownershipIsLive(v.ownership, now)) {
+        inventory.push({ ...base, status: "quarantined", statusLabel: "Text chat only until this website is verified" })
+        continue
+      }
+      const needsGrant = !!(w.agent_id || w.team_id)
+      const granted = !needsGrant || !!(w.team_id
+        ? liveDomainGrant(v.grants, { kind: "team", id: w.team_id }, "voice", now)
+        : liveDomainGrant(v.grants, { kind: "agent", id: w.agent_id }, "voice", now))
+      inventory.push(granted
+        ? { ...base, status: "live", statusLabel: "Verified — live video can run here" }
+        : { ...base, status: "needs_grant", statusLabel: "Verified — approve it for this embed's agent or team to turn on live video" })
+    }
+  }
+
+  return {
+    ok: true,
+    panel: {
+      canManage,
+      domains: domainRows.map((r) => embedDomainView(r, names, now)),
+      inventory,
+      agents: canManage ? agents : [],
+      teams: canManage ? teams : [],
+      scopes: DOMAIN_GRANT_SCOPES.map((key) => ({ key, label: DOMAIN_GRANT_SCOPE_LABELS[key] })),
+    },
+  }
+}
+
+/**
+ * Wave 159 round Y review (A7). Does ANOTHER workspace's row hold this host for real? It does when it is not removed AND either
+ * it is a storefront row (routing-verified, never taken over by an embed proof) or its embed ownership proof is LIVE. An embed-only
+ * row whose proof was never made, lapsed or was revoked — and a removed row — holds nothing, and a workspace that proves control
+ * of the host may take it over.
+ */
+function foreignHoldBlocks(row: any, now: Date): boolean {
+  if (!row || String(row.status) === "removed") return false
+  if (!isEmbedOnlyDomainRow(row)) return true
+  return ownershipIsLive(((row.verification ?? {}) as Record<string, unknown>).ownership, now)
+}
+
+/** The claim path of the check action: prove the host, and only on a PROVED result take the row (or insert one). Never names the holder. */
+async function checkEmbedDomainClaim(svc: any, gate: { brokerageId: string; userId: string }, handle: string): Promise<
+  { ok: true; verified: boolean; message: string; domain: EmbedDomainView } | { ok: false; error: string }
+> {
+  const now = new Date()
+  const claim = readEmbedDomainClaim(handle, gate.brokerageId, now)
+  if (!claim) return { ok: false, error: "This verification code has expired — create a new one." }
+  const claimView = (ownership: unknown) => embedDomainView({ id: handle, domain: claim.host, verification: { site_routing: false, ownership }, last_checked_at: now.toISOString() }, new Map(), now)
+  const result = await proveDomainOwnership(claim.host, claim.challenge, { now })
+  if (!result.proved) return { ok: true, verified: false, message: result.reason, domain: claimView(claim.challenge) }
+  const next = settleDomainOwnership(claim.challenge, result, gate.userId, now)
+  if (!next) return { ok: false, error: "There is no verification code for this website yet — create one first." }
+
+  const { data: held, error: heldErr } = await svc.from("tenant_custom_domains").select(ROW_COLUMNS).eq("domain", claim.host).maybeSingle()
+  if (heldErr) return { ok: false, error: "Your websites could not be read right now — nothing was changed. Try again." }
+  const taken = "That website is already connected to another workspace."
+  const fresh = (): Record<string, unknown> => ({ site_routing: false, challenges: [], ownership: next, ownership_history: [], grants: [] })
+  const checkedAt = now.toISOString()
+
+  // The cap applies to the claimant's own embed-only rows, exactly as on the normal path.
+  const { data: live, error: liveErr } = await svc.from("tenant_custom_domains").select("id, verification").eq("brokerage_id", gate.brokerageId).neq("status", "removed")
+  if (liveErr) return { ok: false, error: "Your websites could not be read right now — nothing was changed. Try again." }
+  if (((live ?? []) as any[]).filter((r) => isEmbedOnlyDomainRow(r)).length >= EMBED_DOMAIN_CAP) {
+    return { ok: false, error: `Limit reached — up to ${EMBED_DOMAIN_CAP} websites for embeds. Remove one you no longer use first.` }
+  }
+
+  let saved: { ok: true; row: any } | { ok: false; error: string }
+  let previousBrokerageId: string | null = null
+  if (!held) {
+    const { data, error } = await svc.from("tenant_custom_domains")
+      .insert({ brokerage_id: gate.brokerageId, domain: claim.host, status: "pending_dns", verification: { ...fresh(), rev: 1 }, added_by: gate.userId, last_checked_at: checkedAt })
+      .select(ROW_COLUMNS).single()
+    saved = error ? { ok: false, error: (error as any).code === "23505" ? taken : "The website could not be saved — nothing was changed. Try again." } : { ok: true, row: data }
+  } else if ((held as any).brokerage_id === gate.brokerageId) {
+    return { ok: false, error: "This website is already on your account — open it in the list and check it there." }
+  } else {
+    // Re-judged on the row as it is NOW: a holder that proved or connected the host meanwhile is not taken from.
+    if (foreignHoldBlocks(held, now)) return { ok: false, error: taken }
+    previousBrokerageId = String((held as any).brokerage_id)
+    // THE TAKEOVER: tenant-pinned (the holder's id + brokerage), conditional on the row not having changed since it was read, COUNTED.
+    const priorV = (held as any).verification
+    const { data, error } = await onVerificationRev(svc.from("tenant_custom_domains")
+      .update({
+        brokerage_id: gate.brokerageId, status: "pending_dns", verification: stampedVerification(fresh(), priorV),
+        error_detail: null, verified_at: null, last_checked_at: checkedAt, added_by: gate.userId,
+      })
+      .eq("id", (held as any).id).eq("brokerage_id", previousBrokerageId).eq("status", String((held as any).status)), priorV).select(ROW_COLUMNS)
+    if (error) saved = { ok: false, error: "The website could not be saved — nothing was changed. Try again." }
+    else if (!Array.isArray(data) || data.length !== 1) saved = { ok: false, error: VERIFICATION_CHANGED }
+    else saved = { ok: true, row: data[0] }
+  }
+  if (!saved.ok) return saved
+  await audit(svc, gate.userId, "embed_domain_verified", String(saved.row.id), {
+    brokerage_id: gate.brokerageId, domain: claim.host, method: next.method, evidence_sha256: result.evidence?.observed_sha256 ?? null, lapses_at: next.lapses_at,
+    // STAFF evidence only — never returned to the claimant.
+    ...(previousBrokerageId ? { taken_over_from_brokerage_id: previousBrokerageId } : {}),
+  })
+  revalidatePath("/dashboard/settings/embeds")
+  const { names } = await granteeNames(svc, gate.brokerageId)
+  return { ok: true, verified: true, message: result.reason, domain: embedDomainView(saved.row, names, now) }
+}
+
+// ── START: a verification code for a website the tenant runs elsewhere ───────
+
+export async function startEmbedDomainVerificationAction(rawDomain: string, method: string): Promise<
+  { ok: true; domain: EmbedDomainView } | { ok: false; error: string }
+> {
+  const gate = await requireBrokerageAdmin()
+  if (!gate.ok) return gate
+  if (!(await tenantMayChangeDomains(gate))) return { ok: false, error: ENTITLEMENT_ERROR }
+  if (!DOMAIN_PROOF_METHODS.includes(method as DomainProofMethod)) {
+    return { ok: false, error: "Choose how you'll verify this website: a DNS record, or a file on the website." }
+  }
+  const validated = validateCustomDomain(bareHostFrom(rawDomain), platformReservedHosts())
+  if (!validated.ok) return { ok: false, error: validated.error }
+  const domain = validated.domain
+  const svc = createServiceClient()
+  const now = new Date()
+  const challenge = mintDomainOwnershipChallenge(method as DomainProofMethod, randomBytes(24).toString("base64url"), now)
+
+  // The host is globally UNIQUE: another workspace's row is never touched or revealed beyond "taken".
+  const { data: existing, error: readErr } = await svc.from("tenant_custom_domains").select(ROW_COLUMNS).eq("domain", domain).maybeSingle()
+  if (readErr) return { ok: false, error: "Your websites could not be read right now — nothing was changed. Try again." }
+  if (existing && (existing as any).brokerage_id !== gate.brokerageId) {
+    // Wave 159 round Y review (A7): ANY foreign row used to block, so an unproved or removed row squatted the host against its
+    // real owner forever. Only a row that holds the host for real blocks (see foreignHoldBlocks). Otherwise the claim is
+    // STATELESS — nothing is written to the holder's row or anywhere else until the claimant proves control (check action).
+    if (foreignHoldBlocks(existing, now)) return { ok: false, error: "That website is already connected to another workspace." }
+    const claim = mintEmbedDomainClaim({ brokerageId: gate.brokerageId, host: domain, method: method as DomainProofMethod, now })
+    if (!claim) return { ok: false, error: "The website could not be set up for verification right now — nothing was changed. Try again." }
+    return { ok: true, domain: embedDomainView({ id: claim.handle, domain, verification: { site_routing: false, ownership: claim.challenge }, last_checked_at: null }, new Map(), now) }
+  }
+  const capCheck = async (): Promise<string | null> => {
+    const { data: live, error } = await svc.from("tenant_custom_domains").select("id, verification").eq("brokerage_id", gate.brokerageId).neq("status", "removed")
+    if (error) return "Your websites could not be read right now — nothing was changed. Try again."
+    return ((live ?? []) as any[]).filter((r) => isEmbedOnlyDomainRow(r)).length >= EMBED_DOMAIN_CAP
+      ? `Limit reached — up to ${EMBED_DOMAIN_CAP} websites for embeds. Remove one you no longer use first.`
+      : null
+  }
+
+  let saved: { ok: true; row: any } | { ok: false; error: string }
+  if (existing && (existing as any).status !== "removed") {
+    const prior = ((existing as any).verification ?? {}) as Record<string, unknown>
+    if (ownershipIsLive(prior.ownership, now)) {
+      return { ok: false, error: "This website is already verified. Use Check again to renew its verification." }
+    }
+    const history = [...(Array.isArray(prior.ownership_history) ? prior.ownership_history : []), ...(prior.ownership ? [prior.ownership] : [])].slice(-10)
+    saved = await writeEmbedDomainRow(svc, gate.brokerageId, String((existing as any).id), { verification: { ...prior, ownership: challenge, ownership_history: history } }, prior)
+  } else if (existing) {
+    const capError = await capCheck()
+    if (capError) return { ok: false, error: capError }
+    const prior = ((existing as any).verification ?? {}) as Record<string, unknown>
+    const history = [...(Array.isArray(prior.ownership_history) ? prior.ownership_history : []), ...(prior.ownership ? [prior.ownership] : [])].slice(-10)
+    saved = await writeEmbedDomainRow(svc, gate.brokerageId, String((existing as any).id), {
+      status: nextCustomDomainStatus("removed", "revive"),
+      verification: { site_routing: false, challenges: [], ownership: challenge, ownership_history: history, grants: Array.isArray(prior.grants) ? prior.grants : [] },
+      error_detail: null, verified_at: null, last_checked_at: null, added_by: gate.userId,
+    }, prior)
+  } else {
+    const capError = await capCheck()
+    if (capError) return { ok: false, error: capError }
+    const { data, error } = await svc.from("tenant_custom_domains")
+      .insert({ brokerage_id: gate.brokerageId, domain, status: "pending_dns", verification: { site_routing: false, challenges: [], ownership: challenge, grants: [] }, added_by: gate.userId })
+      .select(ROW_COLUMNS).single()
+    saved = error
+      ? { ok: false, error: (error as any).code === "23505" ? "That website is already connected to another workspace." : "The website could not be saved — nothing was changed. Try again." }
+      : { ok: true, row: data }
+  }
+  if (!saved.ok) return saved
+
+  await audit(svc, gate.userId, "embed_domain_challenge_created", String(saved.row.id), { brokerage_id: gate.brokerageId, domain, method })
+  revalidatePath("/dashboard/settings/embeds")
+  const { names } = await granteeNames(svc, gate.brokerageId)
+  return { ok: true, domain: embedDomainView(saved.row, names, now) }
+}
+
+// ── CHECK: run the proof (TXT on the exact host, or the file on the exact host) ─
+
+export async function checkEmbedDomainOwnershipAction(id: string): Promise<
+  { ok: true; verified: boolean; message: string; domain: EmbedDomainView } | { ok: false; error: string }
+> {
+  const gate = await requireBrokerageAdmin()
+  if (!gate.ok) return gate
+  if (!(await tenantMayChangeDomains(gate))) return { ok: false, error: ENTITLEMENT_ERROR }
+  // Every check is an outbound DNS or HTTPS lookup the tenant triggers — bounded per tenant (the one public-door limiter).
+  const rate = checkPublicRateLimit("embed-domain-check", gate.brokerageId, { limit: 10, windowMs: 60_000 })
+  if (!rate.allowed) return { ok: false, error: `Too many checks at once — wait ${rate.retryAfterSeconds} seconds and try again.` }
+  const svc = createServiceClient()
+  if (isEmbedDomainClaimHandle(id)) return checkEmbedDomainClaim(svc, gate, id)
+  const found = await tenantEmbedDomainRow(svc, gate.brokerageId, id)
+  if (!found.ok) return found
+  const row = found.row
+  const prior = (row.verification ?? {}) as Record<string, unknown>
+  const now = new Date()
+  const result = await proveDomainOwnership(String(row.domain), prior.ownership, { now })
+  let next = settleDomainOwnership(prior.ownership, result, gate.userId, now)
+  if (!next) return { ok: false, error: "There is no verification code for this website yet — create one first." }
+  // A website that WAS proved and now definitively no longer carries its code loses the proof now, not at its lapse date.
+  if (result.checked && !result.proved && next.state === "proved") {
+    next = { ...next, state: "pending", proved_at: null, proved_by_user_id: null, evidence: null, lapses_at: null, challenge_expires_at: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString() }
+  }
+  const saved = await writeEmbedDomainRow(svc, gate.brokerageId, id, {
+    verification: { ...prior, ownership: next, ownership_last_check: { checked: result.checked, proved: result.proved, reason: result.reason, at: now.toISOString() } },
+    last_checked_at: now.toISOString(),
+  }, prior)
+  if (!saved.ok) return saved
+  if (result.proved) {
+    await audit(svc, gate.userId, "embed_domain_verified", id, {
+      brokerage_id: gate.brokerageId, domain: row.domain, method: next.method, evidence_sha256: result.evidence?.observed_sha256 ?? null, lapses_at: next.lapses_at,
+    })
+  } else if (readDomainOwnership(prior.ownership)?.state === "proved" && next.state !== "proved") {
+    await audit(svc, gate.userId, "embed_domain_proof_withdrawn", id, { brokerage_id: gate.brokerageId, domain: row.domain, reason: result.reason })
+  }
+  revalidatePath("/dashboard/settings/embeds")
+  const { names } = await granteeNames(svc, gate.brokerageId)
+  return { ok: true, verified: result.proved, message: result.reason, domain: embedDomainView(saved.row, names, now) }
+}
+
+// ── GRANT / REVOKE a verified website to an agent or a team ─────────────────
+
+export async function grantEmbedDomainAction(params: {
+  domainId: string
+  granteeKind: string
+  granteeId: string
+  scopes: string[]
+  days?: number
+}): Promise<{ ok: true; domain: EmbedDomainView } | { ok: false; error: string }> {
+  const gate = await requireBrokerageAdmin()
+  if (!gate.ok) return gate
+  if (!(await tenantMayChangeDomains(gate))) return { ok: false, error: ENTITLEMENT_ERROR }
+  const kind = params?.granteeKind === "team" ? "team" : params?.granteeKind === "agent" ? "agent" : null
+  if (!kind || !params?.granteeId) return { ok: false, error: "Choose the agent or team this website is for." }
+  const scopes = Array.from(new Set((Array.isArray(params.scopes) ? params.scopes : []).filter((s): s is DomainGrantScope => DOMAIN_GRANT_SCOPES.includes(s as DomainGrantScope))))
+  if (scopes.length === 0) return { ok: false, error: "Choose at least one use for this website." }
+  const days = Math.min(365, Math.max(1, Math.floor(Number(params.days ?? 365)) || 365))
+
+  const svc = createServiceClient()
+  const found = await tenantEmbedDomainRow(svc, gate.brokerageId, params.domainId)
+  if (!found.ok) return found
+  const prior = (found.row.verification ?? {}) as Record<string, unknown>
+  const now = new Date()
+  if (!ownershipIsLive(prior.ownership, now)) {
+    return { ok: false, error: "Verify this website first — only a website your account has proved it owns can be approved for an agent or a team." }
+  }
+
+  // The grantee must be THIS tenant's: an active agent (agents.id) or a team that is not deleted. A refused read refuses.
+  if (kind === "agent") {
+    const { data: agent, error } = await svc.from("agents").select("id, brokerage_id, is_active").eq("id", params.granteeId).maybeSingle()
+    if (error) return { ok: false, error: "The agent could not be read right now — nothing was changed." }
+    if (!agent || (agent as any).brokerage_id !== gate.brokerageId || (agent as any).is_active === false) {
+      return { ok: false, error: "That agent isn't an active member of your account." }
+    }
+  } else {
+    const { data: team, error } = await svc.from("teams").select("id, brokerage_id, deleted_at").eq("id", params.granteeId).maybeSingle()
+    if (error) return { ok: false, error: "The team could not be read right now — nothing was changed." }
+    if (!team || (team as any).brokerage_id !== gate.brokerageId || (team as any).deleted_at) {
+      return { ok: false, error: "That team isn't part of your account." }
+    }
+  }
+
+  const grant: DomainGrant = {
+    id: randomUUID(),
+    grantee_kind: kind,
+    grantee_id: params.granteeId,
+    scopes,
+    granted_by_user_id: gate.userId,
+    granted_at: now.toISOString(),
+    expires_at: new Date(now.getTime() + Math.min(days * 24 * 60 * 60 * 1000, DOMAIN_GRANT_MAX_MS)).toISOString(),
+    revoked_at: null,
+    revoked_by_user_id: null,
+  }
+  const saved = await writeEmbedDomainRow(svc, gate.brokerageId, params.domainId, {
+    verification: { ...prior, grants: [...(Array.isArray(prior.grants) ? prior.grants : []), grant] },
+  }, prior)
+  if (!saved.ok) return saved
+  await audit(svc, gate.userId, "embed_domain_granted", params.domainId, {
+    brokerage_id: gate.brokerageId, domain: found.row.domain, grant_id: grant.id, grantee_kind: kind, grantee_id: params.granteeId, scopes, expires_at: grant.expires_at,
+  })
+  revalidatePath("/dashboard/settings/embeds")
+  const { names } = await granteeNames(svc, gate.brokerageId)
+  return { ok: true, domain: embedDomainView(saved.row, names, now) }
+}
+
+export async function revokeEmbedDomainGrantAction(domainId: string, grantId: string): Promise<
+  { ok: true; domain: EmbedDomainView } | { ok: false; error: string }
+> {
+  // No entitlement gate: taking access AWAY must work even for a lapsed account (the fail-safe direction).
+  const gate = await requireBrokerageAdmin()
+  if (!gate.ok) return gate
+  const svc = createServiceClient()
+  const found = await tenantEmbedDomainRow(svc, gate.brokerageId, domainId)
+  if (!found.ok) return found
+  const prior = (found.row.verification ?? {}) as Record<string, unknown>
+  const grants = Array.isArray(prior.grants) ? (prior.grants as any[]) : []
+  if (!grants.some((g) => g && g.id === grantId)) return { ok: false, error: "That approval isn't on this website." }
+  const now = new Date()
+  const stamped = grants.map((g) => (g && g.id === grantId && !g.revoked_at ? { ...g, revoked_at: now.toISOString(), revoked_by_user_id: gate.userId } : g))
+  const saved = await writeEmbedDomainRow(svc, gate.brokerageId, domainId, { verification: { ...prior, grants: stamped } }, prior)
+  if (!saved.ok) return saved
+  await audit(svc, gate.userId, "embed_domain_grant_revoked", domainId, { brokerage_id: gate.brokerageId, domain: found.row.domain, grant_id: grantId })
+  revalidatePath("/dashboard/settings/embeds")
+  const { names } = await granteeNames(svc, gate.brokerageId)
+  return { ok: true, domain: embedDomainView(saved.row, names, now) }
+}
+
+/** Stop using a website for embeds: its proof and every grant are revoked (stamped, kept as history). An embed-only row is removed. */
+export async function removeEmbedDomainAction(id: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const gate = await requireBrokerageAdmin()
+  if (!gate.ok) return gate
+  const svc = createServiceClient()
+  const found = await tenantEmbedDomainRow(svc, gate.brokerageId, id)
+  if (!found.ok) return found
+  const prior = (found.row.verification ?? {}) as Record<string, unknown>
+  const nowIso = new Date().toISOString()
+  const ownership = readDomainOwnership(prior.ownership)
+  const grants = (Array.isArray(prior.grants) ? (prior.grants as any[]) : []).map((g) => (g && !g.revoked_at ? { ...g, revoked_at: nowIso, revoked_by_user_id: gate.userId } : g))
+  const embedOnly = isEmbedOnlyDomainRow(found.row)
+  const saved = await writeEmbedDomainRow(svc, gate.brokerageId, id, {
+    ...(embedOnly ? { status: nextCustomDomainStatus(String(found.row.status) as CustomDomainStatus, "remove") } : {}),
+    verification: { ...prior, ownership: ownership ? { ...ownership, state: "revoked", revoked_at: nowIso, revoked_by_user_id: gate.userId } : null, grants },
+    last_checked_at: nowIso,
+  }, prior)
+  if (!saved.ok) return saved
+  await audit(svc, gate.userId, "embed_domain_removed", id, { brokerage_id: gate.brokerageId, domain: found.row.domain, embed_only: embedOnly })
+  revalidatePath("/dashboard/settings/embeds")
   return { ok: true }
 }

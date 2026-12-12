@@ -44,7 +44,7 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import {
   executeAgentDeactivation, moveAgentWork, emptyMovedWork, TRANSACTION_AGENT_ROLE_COLUMNS,
   proposeCoverIntroductions, proposeSuccessorIntroductions, withdrawCoverIntroductions,
-  type MovedWork,
+  type MovedWork, type RevokeAgentLikeness,
 } from "./agent-deactivation"
 
 type Svc = SupabaseClient<any, any, any>
@@ -73,6 +73,9 @@ export interface ReassignAgentBooksInput {
    *  team restructure, a reduced book. Default false: permanent = "the agent
    *  leaves" and runs the deactivation survivor, as 81A shipped it. */
   keepActive?: boolean
+  /** Wave 159 (159M; 159V): forwarded to executeAgentDeactivation on the permanent path that deactivates — the
+   *  likeness-revocation door for the departed agent's cloned voice and live face, bound by the server action (law 3). */
+  revokeLikeness?: RevokeAgentLikeness | null
 }
 
 export interface ReassignAgentBooksResult {
@@ -216,7 +219,7 @@ export async function reassignAgentBooks(svc: Svc, input: ReassignAgentBooksInpu
   if (input.scope === "permanent") {
     const res = await executeAgentDeactivation(svc, {
       brokerageId, agentId: from.agent.id, userId: from.agent.user_id, successorAgentId: to.agent.id,
-      agentBookDisposition: "reassign", actorUserId,
+      agentBookDisposition: "reassign", actorUserId, revokeLikeness: input.revokeLikeness,
     })
     if (!res.ok) return { ...base, error: res.reason ?? "The permanent reassignment was refused." }
     const { data: ledger, error: ledgerErr } = await svc.from("agent_book_transfers").insert({

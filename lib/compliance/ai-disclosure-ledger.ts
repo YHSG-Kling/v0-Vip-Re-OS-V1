@@ -13,7 +13,7 @@
 
 import { createServiceClient } from "@/lib/supabase/service"
 import { MANAGERS, type ManagerKey } from "@/lib/kernel/manager-registry"
-import { canDispatchToContact, type DispatchChannel } from "@/lib/compliance/contact-channel-gate"
+import { canDispatchToContact, CONSENT_NOT_LOADED, type DispatchChannel } from "@/lib/compliance/contact-channel-gate"
 
 export interface AiDisclosureEntry {
   messageId:       string
@@ -33,6 +33,9 @@ export interface AiDisclosureEntry {
   /** Was the recipient suppressible on this channel at report time? (consent snapshot) */
   channelAllowedNow: boolean | null
   suppressionReason: string | null
+  /** Wave 159 (159E1 follow-up 3): the consent could not be read for this row — the screen says "consent not loaded" (then
+   *  channelAllowedNow is null), never "suppressed": nobody checked must not render as checked and refused. */
+  consentNotLoaded: boolean
 }
 
 export interface AiDisclosureLedger {
@@ -84,15 +87,30 @@ export async function generateAiDisclosureLedger(
     proposed_at: string | null; approved_by: string | null; approved_at: string | null; sent_at: string | null
   }>
 
-  // Batch-load recipient names + consent state for the snapshot (one query).
+  // Batch-load recipient names + consent state for the snapshot (one query). Wave 159 (159E1 follow-up 3): pinned to the
+  // ledger's tenant (the caller's SESSION brokerage) — a message pointing at another tenant's contact never reads that contact.
   const contactIds = Array.from(new Set(messages.map((m) => m.recipient_contact_id).filter(Boolean))) as string[]
   const contactMap = new Map<string, any>()
+  let contactsUnread = false
   if (contactIds.length > 0) {
-    const { data: contacts } = await supabase
+    const { data: contacts, error: contactsError } = await supabase
       .from("contacts")
       .select("id, first_name, last_name, tcpa_consent, dnc_status, email_opt_out, email_unsubscribed, sms_opt_out, sms_unsubscribed, phone_opt_out, opt_out_channels")
+      .eq("brokerage_id", params.brokerageId)
       .in("id", contactIds)
+    if (contactsError) contactsUnread = true
     for (const c of (contacts ?? []) as any[]) contactMap.set(c.id, c)
+    // Wave 159 (159E1 follow-up 3): a text or voice-drop row's snapshot reads the evidence-backed answer (the ONE reader,
+    // phoneConsentEvidenceFor — the same decision the send gate enforces), never the flag alone. Only a flagged contact is read:
+    // without the flag the gate refuses before the record matters.
+    const phoneIds = new Set(messages.filter((m) => (m.channel === "sms" || m.channel === "voice_drop") && m.recipient_contact_id).map((m) => m.recipient_contact_id as string))
+    const flagged = [...phoneIds].map((id) => contactMap.get(id)).filter((c) => c && c.tcpa_consent === true)
+    if (flagged.length > 0) {
+      const { phoneConsentEvidenceFor } = await import("@/lib/kernel/compliance/require-contact-consent")
+      await Promise.all(flagged.map(async (c) => {
+        c.phone_consent_evidence = await phoneConsentEvidenceFor(supabase as never, { brokerageId: params.brokerageId, contactId: c.id })
+      }))
+    }
   }
 
   const entries: AiDisclosureEntry[] = messages.map((m) => {
@@ -101,10 +119,16 @@ export async function generateAiDisclosureLedger(
     const name = contact ? [contact.first_name, contact.last_name].filter(Boolean).join(" ").trim() || null : null
     let channelAllowedNow: boolean | null = null
     let suppressionReason: string | null = null
-    if (contact && (m.channel === "email" || m.channel === "sms" || m.channel === "voice_drop")) {
+    let consentNotLoaded = false
+    const direct = m.channel === "email" || m.channel === "sms" || m.channel === "voice_drop"
+    if (direct && m.recipient_contact_id && contactsUnread) {
+      // The recipient's row could not be read at all: say so — never "suppressed".
+      consentNotLoaded = true
+      suppressionReason = CONSENT_NOT_LOADED
+    } else if (contact && direct) {
       const g = canDispatchToContact(contact, m.channel as DispatchChannel)
-      channelAllowedNow = g.allowed
-      suppressionReason = g.allowed ? null : g.reason ?? null
+      if (g.consentNotLoaded) { consentNotLoaded = true; suppressionReason = CONSENT_NOT_LOADED }
+      else { channelAllowedNow = g.allowed; suppressionReason = g.allowed ? null : g.reason ?? null }
     } else if (m.channel === "portal" || m.channel === "portal_push") {
       channelAllowedNow = true
     }
@@ -124,6 +148,7 @@ export async function generateAiDisclosureLedger(
       sentAt: m.sent_at,
       channelAllowedNow,
       suppressionReason,
+      consentNotLoaded,
     }
   })
 

@@ -141,6 +141,8 @@ export const DETECTOR_DOMAIN: Readonly<Record<HealthDetector, PlaybookDomain>> =
   transaction_deadlines: "transactions", payments_sync: "accounting_sync",
   tenant_readiness: "provisioning",
   stalled_completions: "completions",
+  // 158L (T54): a stopped retry loop is a dead loop — the completions domain never re-sends and acts on nothing consequential.
+  ledger_loop_stops: "completions",
 }
 
 /**
@@ -174,6 +176,8 @@ export const DETECTOR_OWNER: Readonly<Record<HealthDetector, { table: string; ma
   // 147G — the Cron Manager (the operational-health coordinator) stewards the completion ledger; each row's own
   // owner_manager stays accountable for its obligation (registry entry needed: TABLE_MANAGER.manager_completions).
   stalled_completions: { table: "manager_completions", manager: "cron_manager" },
+  // 158L (T54): the ledger's steward follows up the person's decision; the stopped action's own manager rides the evidence.
+  ledger_loop_stops: { table: "agent_action_ledger", manager: "compliance_officer" },
 }
 
 /**
@@ -909,7 +913,7 @@ function provisioningExecutors(s: RemediationServices): Partial<Record<PlaybookK
 
 function incidentPrompt(i: HealthIncident, domain: PlaybookDomain, offered: PlaybookKey[]): { system: string; prompt: string } {
   const system =
-    "You are the VIP Agents OS self-healing troubleshooter. Diagnose ONE operational incident from its evidence. " +
+    "You are the platform's self-healing troubleshooter. Diagnose ONE operational incident from its evidence. " +
     "You may only SELECT one playbook from the offered list and fill only its declared parameters. " +
     "Never propose SQL, code, credentials, deletions, refunds or any money movement. Flag touches.* honestly (money, tenantBoundary — including office / brand / lead visibility, security, dataDeletion, authority, entitlement, legalTerms, migration); any one of them hands the incident to a human. " +
     "If the fault is in the platform's own code, say rootCause code_defect — a human change request follows; never attempt a code fix. " +

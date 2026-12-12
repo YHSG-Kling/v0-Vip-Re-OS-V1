@@ -22,13 +22,24 @@ export interface ContactConsentState {
   sms_unsubscribed?:   boolean | null
   phone_opt_out?:      boolean | null
   opt_out_channels?:   string[] | null
+  /** Wave 159 (159E1): the evidence-backed answer (phoneConsentEvidenceFor) a loader attaches — absent → no text / voice. `loaded`
+   *  false (or the answer absent) is "consent not loaded": refused for a send, and said as such on a screen (follow-up 3). */
+  phone_consent_evidence?: { sms?: boolean; voice?: boolean; loaded?: boolean } | null
 }
 
 export interface ChannelGateResult {
   allowed: boolean
   /** Lawsuit-safe, human-readable reason a send was blocked (logged + surfaced). */
   reason?: string
+  /** Wave 159 (159E1 follow-up 3): the refusal is only that nobody loaded the consent record — a SCREEN shows "consent not loaded"
+   *  (a third state), never "not allowed". A send is refused all the same (fail closed). */
+  consentNotLoaded?: boolean
 }
+
+const NO_PHONE_EVIDENCE = "flagged as consenting, but no consent record for this number is on file (what they agreed to, when and where) — the flag alone authorizes nothing; not sent"
+/** The words every screen shows for the third state (follow-up 3): the record was not read, so nothing is claimed about it. */
+export const CONSENT_NOT_LOADED = "consent not loaded — the consent record for this number could not be read, so neither allowed nor refused is claimed; nothing is sent until it is read"
+const notLoaded = (ev: ContactConsentState["phone_consent_evidence"]) => !ev || ev.loaded === false
 
 function optedOutOfChannel(state: ContactConsentState, channel: string): boolean {
   return Array.isArray(state.opt_out_channels) && state.opt_out_channels.includes(channel)
@@ -61,6 +72,11 @@ export function canDispatchToContact(state: ContactConsentState, channel: Dispat
       if (state.sms_unsubscribed) return { allowed: false, reason: "contact replied STOP / unsubscribed from SMS" }
       if (state.sms_opt_out)      return { allowed: false, reason: "contact opted out of SMS" }
       if (optedOutOfChannel(state, "sms")) return { allowed: false, reason: "sms in contact opt_out_channels" }
+      // Wave 159 (159E1, G159-14 follow-up — addendum §J): the flag alone authorizes nothing — the loader attaches the
+      // evidence-backed answer (phoneConsentEvidenceFor); absent → refused (fail closed). Follow-up 3: asked AFTER every
+      // definite refusal above, so "consent not loaded" is only ever said when the unread record is the one open question.
+      if (notLoaded(state.phone_consent_evidence)) return { allowed: false, reason: CONSENT_NOT_LOADED, consentNotLoaded: true }
+      if (state.phone_consent_evidence?.sms !== true) return { allowed: false, reason: NO_PHONE_EVIDENCE }
       return { allowed: true }
     }
 
@@ -71,6 +87,8 @@ export function canDispatchToContact(state: ContactConsentState, channel: Dispat
       if (state.phone_opt_out) return { allowed: false, reason: "contact opted out of phone contact" }
       if (optedOutOfChannel(state, "voice") || optedOutOfChannel(state, "voice_drop"))
         return { allowed: false, reason: "voice in contact opt_out_channels" }
+      if (notLoaded(state.phone_consent_evidence)) return { allowed: false, reason: CONSENT_NOT_LOADED, consentNotLoaded: true }
+      if (state.phone_consent_evidence?.voice !== true) return { allowed: false, reason: NO_PHONE_EVIDENCE }
       return { allowed: true }
     }
 

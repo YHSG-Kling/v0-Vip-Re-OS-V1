@@ -4,7 +4,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { synthesizeSpeechStream, FALLBACK_VOICE_ID } from "@/lib/voice/elevenlabs-tts"
 import { resolveSelfVoice, type ResolvedVoice } from "@/lib/voice/voice-resolver"
 import { resolveVideoIdentity } from "@/lib/video/video-identity"
-import { resolveOpenSimliSession } from "@/lib/did/live-session-metering"
+import { resolveOpenSimliSession, claimSimliSpeechTurn } from "@/lib/did/live-session-metering"
 import { elevenLabsModelForLane, ELEVENLABS_REALISM_VOICE_SETTINGS } from "@/lib/video/realism-profile"
 
 /**
@@ -41,11 +41,12 @@ import { elevenLabsModelForLane, ELEVENLABS_REALISM_VOICE_SETTINGS } from "@/lib
  *     talking to their OWN InternalAIAssistant.
  *
  * POST /api/internal/voice-tts
- *   body: { text: string, format?: "pcm_16000", liveSessionId?: string }
+ *   body: { text: string, format?: "pcm_16000", liveSessionId?: string, speechTurnId?: string }
+ *   (with liveSessionId, `text` must be the reply simli-turn issued under `speechTurnId`: R2C-04, wave 159)
  *   returns: audio/mpeg (default) or audio/pcm stream OR 401/404/409/500 with reason
  */
 export async function POST(req: NextRequest) {
-  let body: { text?: string; format?: string; liveSessionId?: string } = {}
+  let body: { text?: string; format?: string; liveSessionId?: string; speechTurnId?: string } = {}
   try {
     body = await req.json()
   } catch {
@@ -65,6 +66,15 @@ export async function POST(req: NextRequest) {
   const liveSessionId = (body.liveSessionId ?? "").trim() || null
 
   let resolved: ResolvedVoice
+  // Wave 158 (158G): WHO is listening. The signed-in branch is the voice's own owner hearing their own assistant;
+  // the Simli branch is a contact or visitor — no speaker, so the gate judges the clone by its consent alone.
+  let speakerUserId: string | null = null
+  // Wave 159 (159M): THE TENANT OF THE SIMLI LEG'S SPEECH — read off the session row, never the body. It was never passed
+  // to the voice door, so (a) the cloned-voice gate judged every agent's clone against NO tenant and refused it
+  // ("voice_not_yours" — lib/did/speech-route.ts decideCloneEligibility requires the tenant), which is why the backup live
+  // face never spoke in the agent's voice: every turn came back 502; and (b) the characters were booked as platform spend
+  // with no tenant ceiling and no tenant receipt. The signed-in branch now reads the SESSION user's own tenant (159A4).
+  let ttsBrokerageId: string | null = null
   if (liveSessionId) {
     // ── Simli fail-over leg: session-scoped, no Supabase session required ──
     const svc = createServiceClient()
@@ -72,7 +82,17 @@ export async function POST(req: NextRequest) {
     if (!openSession.ok) {
       return NextResponse.json({ error: openSession.error }, { status: openSession.status })
     }
+    // ── ONLY THE BRAIN'S OWN REPLY, ONCE (wave 159, lane 159F4 — R2C-04) ─────────────────────────────────────────────────
+    // This branch needs no Supabase session, and the embed door hands a live session id to any visitor, so a caller-supplied
+    // free text spoke in the agent's CLONED voice. Now the text must be the reply app/api/live-agent/simli-turn produced for
+    // this session's current turn (its sha256, under the turn id it issued), and the turn is claimed (a counted compare-and-set,
+    // exactly one row) BEFORE the voice is resolved or any provider is reached. Anything else is refused: nothing synthesized.
+    const claim = await claimSimliSpeechTurn(svc, openSession.session.id, (body.speechTurnId ?? "").trim() || null, text)
+    if (!claim.ok) {
+      return NextResponse.json({ error: claim.error, code: "speech_turn_refused" }, { status: claim.status })
+    }
     const { agentId, brokerageId } = openSession.session
+    ttsBrokerageId = brokerageId
     if (!agentId) {
       return NextResponse.json({ error: "session has no agent assigned" }, { status: 409 })
     }
@@ -93,16 +113,26 @@ export async function POST(req: NextRequest) {
       ? { voiceId: identity.voiceId, source: "agent_clone" }
       : { voiceId: FALLBACK_VOICE_ID, source: "platform_fallback" }
   } else {
-    // ── Existing signed-in path — BYTE-IDENTICAL to pre-lane-63B behavior ──
+    // ── Existing signed-in path — the pre-lane-63B shape, plus the session user's own tenant (wave 159) ──
     const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
     }
+    // WAVE 159 (159A4, handed over by 159M): the signed-in speech's tenant is the SESSION user's own brokerage — read off their
+    // users row, never a body. It passed `brokerageId: null`, so the cloned-voice gate (which requires the tenant) refused the
+    // agent's OWN assistant clone on every turn — the same defect 159M fixed on the Simli leg — and the characters were booked
+    // with no tenant ceiling. A refused read refuses (no speech on an unknown tenant).
+    const { data: me, error: meErr } = await supabase.from("users").select("brokerage_id").eq("id", user.id).maybeSingle()
+    if (meErr) {
+      return NextResponse.json({ error: "Your account could not be read — no speech was produced." }, { status: 503 })
+    }
+    ttsBrokerageId = (me as { brokerage_id: string | null } | null)?.brokerage_id ?? null
     // Resolve self-voice (honors voice_preference: clone vs generic choice) —
     // the SAME resolver for both formats; a Simli turn speaks in the same
     // cloned voice the browser-TTS path already uses, never a second identity.
     resolved = await resolveSelfVoice(user.id)
+    speakerUserId = user.id
   }
 
   // WAVE 58: model + voice_settings resolved via the ONE selectors (§6) —
@@ -116,6 +146,9 @@ export async function POST(req: NextRequest) {
   const result = await synthesizeSpeechStream({
     text,
     voiceId: resolved.voiceId,
+    // wave 158 (158G): the cloned-voice gate's use + speaker. The Simli leg is the live avatar agent speaking.
+    voiceUse: liveSessionId ? "live_avatar_agent" : "standalone_tts", speakerUserId,
+    brokerageId: ttsBrokerageId,
     modelId: elevenLabsModelForLane("phone_realtime"),
     voiceSettings: ELEVENLABS_REALISM_VOICE_SETTINGS,
     outputFormat,

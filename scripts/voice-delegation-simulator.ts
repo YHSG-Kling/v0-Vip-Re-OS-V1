@@ -177,8 +177,10 @@ async function main() {
     const brokerageId = (agent as any).brokerage_id
     const agentUserId = (agent as any).user_id
 
+    // WAVE 159 (lane 159A0b): the speaker's OWN client — voice delegation now asks the one reach rule over the contact's agent
+    // (lib/kernel/voice-delegation.ts contactForSpeaker), so an unassigned contact is the lead desk's, not this agent's.
     const { data: con } = await svc.from("contacts").insert({
-      brokerage_id: brokerageId, first_name: "Call", last_name: TAG, contact_type: "buyer",
+      brokerage_id: brokerageId, first_name: "Call", last_name: TAG, contact_type: "buyer", agent_id: (agent as any).id,
     }).select("id").single()
     cleanup.push({ table: "contacts", id: (con as any).id })
     const { data: seq } = await svc.from("campaign_sequences").insert({
@@ -213,8 +215,10 @@ async function main() {
 
     // CUT A PROMO: the voice command rides the CANONICAL promo rail (injected
     // dispatcher = the vendor seam; asserts the exact dispatch, spends nothing).
+    // WAVE 159 (lane 159A0b — tool-call row cut_promo): the address is matched only among the listings whose agent the speaker
+    // reaches (lib/kernel/voice-delegation.ts speakerReach), so the fixture is the speaker's OWN listing.
     const { data: lst } = await svc.from("listings").insert({
-      brokerage_id: brokerageId, address: `${TAG} 44 Birch Lane`, status: "active",
+      brokerage_id: brokerageId, address: `${TAG} 44 Birch Lane`, status: "active", agent_id: (agent as any).id,
     }).select("id").single()
     cleanup.push({ table: "listings", id: (lst as any).id })
     const dispatches: any[] = []
@@ -232,7 +236,7 @@ async function main() {
 
     // WITHDRAWN refuses both — the consent chain's promise holds against voice too.
     const { data: gone } = await svc.from("contacts").insert({
-      brokerage_id: brokerageId, first_name: "Gone", last_name: TAG, contact_type: "buyer", nurture_status: "withdrawn",
+      brokerage_id: brokerageId, first_name: "Gone", last_name: TAG, contact_type: "buyer", nurture_status: "withdrawn", agent_id: (agent as any).id,
     }).select("id").single()
     cleanup.push({ table: "contacts", id: (gone as any).id })
     const fGone = await voiceFollowUp({ brokerageId, agentUserId, contactId: (gone as any).id }, svc)

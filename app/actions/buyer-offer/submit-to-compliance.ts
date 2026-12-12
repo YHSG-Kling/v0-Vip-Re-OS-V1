@@ -37,6 +37,7 @@ import { createHash }           from "node:crypto"
 import { createServiceClient } from "@/lib/supabase/service"
 import { requireCallerTenant }  from "@/lib/auth/require-caller"
 import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
+import { toCanonicalRole } from "@/lib/security/types"
 import { isValidUUID }          from "@/lib/validations"
 import { OFFER_EVENT }          from "@/lib/buyer-offer/offer-lifecycle"
 import { emitCompliancePassed } from "@/lib/buyer-offer/compliance-gate"
@@ -62,6 +63,7 @@ import {
   buyerSignatureEstablishedBy,
   buyerSignatureRefusal,
 } from "@/lib/buyer-offer/buyer-signature-evidence"
+import { secretsEqual } from "@/lib/security/constant-time" // R2C-14 rest (159X3): the ONE constant-time compare
 
 export interface SubmitToComplianceParams {
   offerId: string
@@ -114,7 +116,7 @@ export async function submitOfferToCompliance(
   //     a credential; the value must match.
   const caller = await requireCallerTenant()
   const cronSecret = process.env.CRON_SECRET
-  const presentedInternal = !!cronSecret && !!internalSecret && internalSecret === cronSecret
+  const presentedInternal = !!cronSecret && !!internalSecret && secretsEqual(internalSecret, cronSecret)
   if (!caller.ok && !presentedInternal) {
     return { success: false, error: "Unauthorized — submitting to compliance needs a signed-in member of the offer's brokerage" }
   }
@@ -145,6 +147,24 @@ export async function submitOfferToCompliance(
   // The session's tenant must own the offer — a foreign offer id is refused, never processed.
   if (sessionTenant && offer.brokerage_id !== sessionTenant) {
     return { success: false, error: "Forbidden — that offer is not in your brokerage" }
+  }
+  // WAVE 159 (lane A2): a member of the offer's brokerage is not reach over THIS offer — any seat of the tenant (another agent,
+  // a vendor seat) could submit it and open a transaction. A signed-in caller must be the offer's own agent, inside the ONE
+  // oversight rule over that agent (lib/auth/agent-work-oversight.ts — office-aware for a broker, team-bound for a team lead),
+  // or a transaction coordinator on a record ASSIGNED to them. Asked before any further read or write.
+  // OC-5 (owner, wave 159 resume — REVERSED: a coordinator used to skip this gate and submit ANY offer of the tenant): the offer
+  // has no deal yet, so a coordinator is admitted only when the offer's buyer (contacts.tc_user_id) or its listing is explicitly
+  // assigned to them — the ONE assignment resolver decides (lib/auth/agent-work-oversight.ts). Fail closed.
+  if (caller.ok && toCanonicalRole(String(caller.userType ?? "")) === "tc") {
+    const { resolveAssignedWork, assignedWorkIncludes } = await import("@/lib/auth/agent-work-oversight")
+    const mine = await resolveAssignedWork(supabase, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType })
+    if (!mine.ok) return { success: false, error: mine.error }
+    const onMine = assignedWorkIncludes(mine.scope, { kind: "contact", id: (offer.contact_id as string | null) ?? null }) || assignedWorkIncludes(mine.scope, { kind: "listing", id: (offer.listing_id as string | null) ?? null })
+    if (!onMine) return { success: false, error: "This offer is not assigned to you — a coordinator works only the records assigned to them." }
+  } else if (caller.ok) {
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOverseesAgentWork(supabase, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType }, { agentId: (offer.agent_id as string | null) ?? null }, "offer") // 159F2 R2A-06: LEFT on the review basis — this is the compliance CHECKPOINT (it writes compliance_passed_at), and test:wave158-a §J drives the destination's compliance officer running it; whether the checkpoint's deal creation is a party act is OWNER-HELD
+    if (!reach.ok) return { success: false, error: reach.error }
   }
 
   if (offer.transaction_id) {
@@ -744,6 +764,12 @@ export async function submitOfferToCompliance(
           : `Cannot submit to compliance — ${reviewBlockers.filter((l) => l.startsWith("hold:")).map((l) => l.slice(6)).join(" ")}`,
         review: { verdict: d.verdict, evidence_hash: d.evidenceHash, reasons: d.blockingReasons.map((r) => ({ code: r.code, message: r.message, document_id: r.documentId, field: r.field })) },
       }
+    }
+    // wave 157 (157O.2): passed on the DETERMINISTIC auto-pass (every covered term compared and agreeing) — its decision receipt
+    // names the compared terms, the policy version and the evidence hash; no person was asked.
+    if (d.autoPass) {
+      const receipt = await recordRepresentationDecision(supabase as any, d, null, offer.brokerage_id as string)
+      if (!receipt.ok) console.error(`[submit-to-compliance] offer ${offerId}: the auto-pass decision receipt was not written (${receipt.error})`)
     }
   }
 

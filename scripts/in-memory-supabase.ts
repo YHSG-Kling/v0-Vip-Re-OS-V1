@@ -50,11 +50,18 @@ export interface MemOptions {
 
 type Filter = (row: Row) => boolean
 
-/** A column value, honouring PostgREST's JSON text path `col->>key` (lane 87F; plain columns unchanged). */
+/** A column value, honouring PostgREST's JSON text path `col->>key` (lane 87F; plain columns unchanged), and a NESTED one,
+ *  `col->a->b->>key` (wave 159 integrator: the Design Studio save is conditional on `metadata->design->>revision`), walked
+ *  object by object exactly as PostgREST's `->` does; a missing step reads as absent, never as a match. */
 function val(row: Row, col: string): any {
   const i = col.indexOf("->>")
   if (i < 0) return row[col]
-  const obj = row[col.slice(0, i)]
+  const [column, ...steps] = col.slice(0, i).split("->")
+  let obj: unknown = row[column]
+  for (const step of steps) {
+    if (!obj || typeof obj !== "object") return undefined
+    obj = (obj as Row)[step]
+  }
   if (!obj || typeof obj !== "object") return undefined
   const v = (obj as Row)[col.slice(i + 3)]
   return v === undefined || v === null ? v : typeof v === "string" ? v : String(v)
@@ -184,6 +191,13 @@ export function memSupabase(seed: Record<string, Row[]>, opts: MemOptions = {}):
         filters.push((r) => typeof val(r, col) === "string" && re.test(val(r, col)))
         return b
       },
+      // Wave 159 (OI-Y11-2): `.like(col, pattern)` — the case-SENSITIVE sibling of `.ilike()`, same grammar.
+      like(col: string, pattern: string) {
+        filterCols.push(col)
+        const re = new RegExp(`^${pattern.replace(/[.*+?^${}()|[\]]/g, "\\$&").replace(/\\\\([%_])/g, (_m, c) => (c === "%" ? "\\x25" : "\\x5f")).replace(/%/g, ".*").replace(/_/g, ".")}$`)
+        filters.push((r) => typeof val(r, col) === "string" && re.test(val(r, col)))
+        return b
+      },
       in(col: string, vs: string[] | string) { filterCols.push(col); const set = new Set(parseList(vs).map(String)); filters.push((r) => set.has(String(val(r, col)))); return b },
       is(col: string, v: unknown) { filterCols.push(col); filters.push((r) => (v === null ? val(r, col) === null || val(r, col) === undefined : val(r, col) === v)); return b },
       not(col: string, operator: string, v: unknown) {
@@ -217,13 +231,16 @@ export function memSupabase(seed: Record<string, Row[]>, opts: MemOptions = {}):
           // Wave 155 (lane 155R15, the late receipt guard): + `not.is.null` — the plan-feature gate's override read
           // (lib/kernel/0.1-feature-access.ts `user_id.eq.<id>,team_id.not.is.null,brokerage_id.not.is.null`). Only `null`
           // is honoured after `not.is`; anything else still THROWS.
-          const m = /^([\w]+)\.(not\.is|eq|is|gte|lte|in|ilike)\.(.*)$/.exec(t.trim())
+          // Wave 157 (lane 157F): + `neq` — the payout sweeps' residual filter (lib/commission/distribution-correction.ts
+          // RESIDUAL_PAYABLE_FILTER `distribution_type.neq.residual,status.eq.approved`).
+          const m = /^([\w]+)\.(not\.is|neq|eq|is|gte|lte|in|ilike)\.(.*)$/.exec(t.trim())
           if (!m) throw new Error(`memSupabase: unsupported or() term "${t}"`)
           filterCols.push(m[1])
           return m
         })
         filters.push((r) => terms.some(([, col, op, v]) =>
           op === "eq" ? String(val(r, col)) === v
+          : op === "neq" ? String(val(r, col)) !== v
           : op === "not.is" ? (v === "null" ? !(val(r, col) === null || val(r, col) === undefined) : (() => { throw new Error(`memSupabase: unsupported or() not.is.${v}`) })())
           : op === "ilike" ? typeof val(r, col) === "string" && new RegExp(`^${v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/%/g, ".*").replace(/_/g, ".")}$`, "i").test(val(r, col))
           : op === "in" ? new Set(parseList(v)).has(String(val(r, col)))

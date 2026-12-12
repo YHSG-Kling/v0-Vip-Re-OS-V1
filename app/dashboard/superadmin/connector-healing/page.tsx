@@ -19,15 +19,20 @@ import {
   listRecentProposalsAction,
 } from "@/app/actions/superadmin/connector-healing"
 import { getConnectorSpec } from "@/lib/agentic-os/connector-registry"
-import { ProposalActions, RevertProposal, ApplyConfigAlternate } from "./proposal-actions"
-import { CONNECTOR_REGISTRY } from "@/lib/agentic-os/connector-registry"
+import { ProposalActions, RevertProposal, ApplyConfigAlternate, FieldPilotRun } from "./proposal-actions"
+import { CONNECTOR_REGISTRY, PROVIDER_OPERATIONS, MCP_SPEC_LATEST, connectionState } from "@/lib/agentic-os/connector-registry"
+import { loadProviderHealth } from "@/lib/agentic-os/connector-gateway"
 import { HEALING_PROPOSAL_STATUSES, type HealingProposalStatus } from "@/lib/kernel/provider-config-healing"
 // Wave 150 (lane 150HIAB, owner ruling R9 / C39): the provider stack's activation state and field gaps sit beside the healing
 // queue, because activating a provider is the one provider-config change the healer may NEVER make (classifyProviderConfigChange).
 import { PROVIDER_ACTIVATION, PROVIDER_FIELD_SCORECARD, PROVIDER_RECOMMENDATION, PROVIDER_SELECTION_STATUS, activationVerdict, providerFieldMatrix, providerGapMatrix, type ScorecardProvider } from "@/lib/providers/provider-scorecard"
 import { MATCHED_COHORT_DESIGN, projectMonthlyWaterfall } from "@/lib/providers/provider-pilot"
 import { ONLINE_HUNTING_WORKFLOWS, acquisitionDecisionSupport, providerCapabilityMatrix } from "@/lib/providers/provider-capability-matrix"
-import { simulateProviderPilot } from "@/lib/providers/provider-pilot"
+import { simulateProviderPilot, simulateFieldArbitration, FIELD_PILOT_DESIGN, authorizeFieldPilot } from "@/lib/providers/provider-pilot"
+// Wave 158 (158C): the field catalog + arbiter — already on this page's graph through provider-scorecard.ts (no new module).
+import { PROVIDER_FIELD_CATALOG, PROVIDER_PUBLIC_LICENSE, PROVIDER_CONTRACTED_RIGHTS, PROVIDER_FIELD_SAMPLE_PROOF, PROVIDER_HELD_ADD_ONS, LIEN_STATUS_FIELDS, decideFieldProvider, effectiveCostPerUsableRecord, measuredFieldYield, type CatalogField } from "@/lib/ai-isa/property-lookup-rail"
+// Wave 159 (159H): the per-field waterfall, the three mortgage figures and the 2026-12-04 price re-check — the same module.
+import { planFieldWaterfall, OWNER_FIELD_LIST_159, MORTGAGE_FIGURE_RULE, PROVIDER_PRICE_RECHECK, FIELD_QUOTE_CANDIDATES } from "@/lib/ai-isa/property-lookup-rail"
 // Wave 151 (lane 151F): the owner's platform acquisition caps (null = stop before spend), the internal acquisition economics and
 // each provider's TENANT-connectability (route B) sit beside the provider stack — one console for what the platform may spend,
 // what it has spent, and what a tenant may bring of its own.
@@ -46,6 +51,14 @@ export const dynamic = "force-dynamic"
 // LLM-produced or doc-search URLs land in docs_evidence verbatim — sanitize to http/https before
 // rendering as a clickable href so a prompt-injected `javascript:` URL can't fire same-origin code
 // when a superadmin clicks. React does NOT block these schemes natively (warning only).
+/** Wave 158 (lane 158K): the arbiter's outcome codes in words. A hold is not a fault and not a connection — "held — the owner
+ *  has not recorded the License" must never read as an error or as "connected"; "unknown" is never a value. */
+const ARBITER_OUTCOME_WORDS: Record<string, string> = {
+  buy: "bought (one charge)", free_call: "looked up at no charge", reuse_cache: "already on file", first_party: "public record / IDX fact",
+  unknown: "unknown — left blank, no verified source", held_budget: "held — no spending approval recorded", held_license: "held — the owner has not recorded the License",
+  no_provider: "no source offers this field", refused: "refused (tenant or rights check)",
+}
+
 function safeHref(url: unknown): string | null {
   if (typeof url !== "string") return null
   try {
@@ -129,6 +142,43 @@ export default async function ConnectorHealingPage() {
   // nothing is called and nothing is spent. It reports the design's validity and each arm's activation blockers; it can
   // never produce a figure that justifies a purchase.
   const pilot = await simulateProviderPilot(createServiceClient(), { simulate: () => ({ hit: false }), now: new Date() })
+  // Wave 158 (158C): the field-level arbiter as it decides TODAY (public terms + whatever the owner has recorded), the measured
+  // yield the field legs booked on the vendor ledger (metadata.arbitration), and the deterministic 50,000-contact SIMULATION.
+  const { data: arbRows, error: arbErr } = await createServiceClient()
+    .from("vendor_usage_tracking")
+    .select("vendor_name, request_metadata")
+    .gte("created_at", new Date(Date.now() - 90 * 86_400_000).toISOString())
+    .not("request_metadata->arbitration", "is", null)
+    .limit(5000)
+  const fieldYield = arbErr ? null : measuredFieldYield((arbRows ?? []) as Array<{ vendor_name: string | null; request_metadata: Record<string, unknown> | null }>)
+  const arbiterFields: Array<{ field: CatalogField; purpose: "tenant_record_enrichment" | "valuation" }> = [...LIEN_STATUS_FIELDS.map((field) => ({ field, purpose: "tenant_record_enrichment" as const })), { field: "home_value", purpose: "valuation" }, { field: "record_count", purpose: "tenant_record_enrichment" }]
+  const arbiterToday = arbiterFields.map(({ field, purpose }) => decideFieldProvider({ field, purpose, requestTenantId: "platform-preview", measured: fieldYield?.[field] }))
+  const fieldSim = simulateFieldArbitration({ scenarios: [
+    { name: "today (public terms + owner records)" },
+    { name: "if the owner records BatchData SaaS rights + a foreclosure sample proof (SIMULATED)", overrides: { contractedRights: { batchdata: { embeddedSaas: "permitted" } }, sampleProof: { "batchdata:property.search:foreclosure_status": { attempts: 200, usable: 8, provenOn: "simulated", source: "simulated pilot" } } } },
+  ] })
+  // Wave 159 (159H): the owner's field list as a per-field waterfall (own record → tenant feed / servicer → public record → paid
+  // sources by effective cost per usable record), and the bounded pilot's gate — REFUSED until the owner writes a cap, records the
+  // decision, and each vendor's rights and credential are on record. Nothing here calls a provider.
+  const fieldWaterfalls = OWNER_FIELD_LIST_159.map((q) => ({ q, plans: q.fields.map((field) => planFieldWaterfall(field, { purpose: q.purpose, measured: fieldYield?.[field] })) }))
+  const pilotGate = authorizeFieldPilot()
+  // Wave 158 (158D): the provider CONNECTIONS — one row per provider operation (MCP vs REST decided per operation, as data), its
+  // DERIVED state (proposed → verified → activated → suspended) and why, who authorized it, this month's spend on the vendor
+  // ledger against the per-call ceiling, and the gateway's health verdict. An unreadable ledger says so — never "$0".
+  const monthStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)).toISOString()
+  const { data: spendRows, error: spendErr } = await createServiceClient()
+    .from("vendor_usage_tracking")
+    .select("vendor_name, total_cost")
+    .gte("created_at", monthStart)
+    .limit(20000)
+  const spendByVendor = new Map<string, number>()
+  for (const r of (spendRows ?? []) as Array<{ vendor_name: string | null; total_cost: number | string | null }>) {
+    const v = (r.vendor_name ?? "").toLowerCase()
+    spendByVendor.set(v, (spendByVendor.get(v) ?? 0) + (Number(r.total_cost) || 0))
+  }
+  const connectionProviders = [...new Set(PROVIDER_OPERATIONS.map((o) => o.provider))]
+  const connectionHealth = new Map(await Promise.all(connectionProviders.map(async (p) => [p, await loadProviderHealth(p).catch(() => null)] as const)))
+  const connectionRows = PROVIDER_OPERATIONS.map((o) => ({ o, s: connectionState(o) }))
   const configAlternates = Object.values(CONNECTOR_REGISTRY).flatMap((spec) => (spec.alternates ?? []).filter((a) => a.level === "config").map((a) => ({ connector: spec.connector, id: a.id, version: a.version ?? null, reason: a.reason })))
 
   return (
@@ -442,6 +492,184 @@ export default async function ConnectorHealingPage() {
               {pilot.activation.map((a) => <li key={a.provider}>{a.provider}: {a.mayActivate ? "may activate" : `may not activate — ${a.blockers.join("; ")}`}</li>)}
             </ul>
             <p className="text-xs text-muted-foreground">Projection basis: {pilot.projection.basis} — {pilot.projection.monthlyRecords.toLocaleString("en-US")} records a month is arithmetic, never a request size.</p>
+          </CardContent>
+        </Card>
+      </section>
+
+      {/* ── FIELD-LEVEL PROVIDER ARBITER (wave 158, lane 158C) — ranked on capability and cost, per FIELD ─────────── */}
+      <section className="space-y-3">
+        <h2 className="text-lg font-medium">Field-level provider arbiter (capability × License × cost per usable record)</h2>
+        <Card>
+          <CardContent className="space-y-3 p-4 text-sm">
+            <p className="text-xs text-muted-foreground">Each field is decided on its own: the provider whose documentation names the exact field, at a quality that answers the question, under a License that permits the use, at the lowest cost per USABLE record. A dataset-level claim waits for a sample test; an unpublished price is never bought; nothing is manufactured.</p>
+            <table className="w-full text-[11px]">
+              <thead><tr className="text-left text-muted-foreground"><th>Field</th><th>Decision today</th><th>Chosen</th><th>Cost / usable</th><th>Why the others lost</th></tr></thead>
+              <tbody>
+                {arbiterToday.map((d) => (
+                  <tr key={d.field} className="border-t align-top">
+                    <td className="py-1 pr-2">{d.field.replace(/_/g, " ")}<div className="text-muted-foreground">{d.purpose.replace(/_/g, " ")}</div></td>
+                    <td className="py-1 pr-2"><Badge variant={d.outcome === "buy" || d.outcome === "free_call" ? "default" : d.outcome.startsWith("held") ? "secondary" : "outline"} className={d.outcome.startsWith("held") ? "text-held" : d.outcome === "unknown" ? "text-unknown" : undefined}>{ARBITER_OUTCOME_WORDS[d.outcome] ?? d.outcome.replace(/_/g, " ")}</Badge></td>
+                    <td className="py-1 pr-2">{d.chosen ? `${d.chosen.provider} (${d.chosen.provenance} provenance)` : "—"}</td>
+                    <td className="py-1 pr-2">{d.chosen?.effectiveCostPerUsableUsd == null ? "—" : `$${d.chosen.effectiveCostPerUsableUsd} (${d.chosen.costBasis})`}<div className="text-muted-foreground">{d.chosen?.priceVersion ?? ""}</div></td>
+                    <td className="py-1"><ul className="list-disc pl-4">{d.candidates.filter((c) => c.verdict !== "chosen").map((c) => <li key={c.recordId}>{c.provider}: {c.lostBecause}</li>)}</ul>{d.outcome !== "buy" && d.outcome !== "free_call" ? <div className="text-muted-foreground">{d.reasons.join(" · ")}</div> : null}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="text-xs">{arbErr ? `Measured field yield unreadable: ${arbErr.message} — every cost above is the documented price (a lower bound).` : `Measured field yield: ${(arbRows ?? []).length} ledger rows with an arbitration block in 90 days (a yield is used only at ≥ 30 attempts per provider × field; a miss that cost $0 is not on the ledger, so a hit rate read here is an upper bound).`}</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="space-y-2 p-4 text-sm">
+            <h3 className="font-medium">The catalog — one record per provider operation × field ({PROVIDER_FIELD_CATALOG.length} rows, evidence of 2026-12-03)</h3>
+            <table className="w-full text-[11px]">
+              <thead><tr className="text-left text-muted-foreground"><th>Provider · operation</th><th>Field</th><th>Documented as</th><th>Evidence</th><th>Price (version)</th><th>Cost / usable</th><th>Adapter</th></tr></thead>
+              <tbody>
+                {PROVIDER_FIELD_CATALOG.map((r) => { const c = effectiveCostPerUsableRecord(r, { measured: fieldYield?.[r.field]?.[r.provider] ?? null }); return (
+                  <tr key={r.id} className="border-t align-top">
+                    <td className="py-1 pr-2">{r.provider}<div className="font-mono text-muted-foreground">{r.operation}</div></td>
+                    <td className="py-1 pr-2">{r.field.replace(/_/g, " ")}</td>
+                    <td className="py-1 pr-2">{r.documentedFieldName}<div className="text-muted-foreground">{r.quality.replace(/_/g, " ")} · {r.provenance} provenance</div></td>
+                    <td className="py-1 pr-2"><Badge variant={r.evidence.status === "verified" ? "default" : r.evidence.status === "partial" ? "secondary" : "outline"}>{r.evidence.status}</Badge>{r.evidence.status === "partial" && PROVIDER_FIELD_SAMPLE_PROOF[r.id] ? <div>sample-proven</div> : null}</td>
+                    <td className="py-1 pr-2">{r.price.amountUsd === null ? "unknown" : `$${r.price.amountUsd} / ${r.price.unit.replace(/_/g, " ")} × ${r.price.unitsPerRecord} (charged on ${r.price.chargedOn.replace(/_/g, " ")})`}{r.price.addOn ? <div>add-on {r.price.addOn.name}{r.price.addOn.monthlyUsd ? ` $${r.price.addOn.monthlyUsd}/mo` : ""} — {(PROVIDER_HELD_ADD_ONS[r.provider] ?? []).includes(r.price.addOn.name) ? "held" : "not held"}</div> : null}<div className="text-muted-foreground">{r.price.priceVersion}</div></td>
+                    <td className="py-1 pr-2">{c.usd === null ? "unknown" : `$${c.usd}`} <span className="text-muted-foreground">({c.basis})</span></td>
+                    <td className="py-1">{r.adapter} · {r.connection.replace(/_/g, " ")}</td>
+                  </tr>) })}
+              </tbody>
+            </table>
+            <h4 className="text-xs font-medium">License flags (public terms, then what the owner has recorded)</h4>
+            <ul className="list-disc pl-5 text-[11px]">
+              {(["versium", "batchdata", "rentcast", "datafiniti"] as const).map((p) => { const l = { ...PROVIDER_PUBLIC_LICENSE[p], ...(PROVIDER_CONTRACTED_RIGHTS[p] ?? {}) }; return <li key={p}><strong>{p}</strong>: tenant display {l.embeddedSaas} · resale {l.resale} · AI processing {l.aiProcessing} · cross-tenant cache {l.crossTenantCache} · retention after termination {l.retentionAfterTermination}<div className="text-muted-foreground">{l.source}{PROVIDER_CONTRACTED_RIGHTS[p] ? " · owner-recorded rights on file" : ""}</div></li> })}
+            </ul>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="space-y-2 p-4 text-sm">
+            <h3 className="font-medium">50,000-contact simulation — cost per USABLE match (SIMULATED; seed {fieldSim.seed}; network calls {fieldSim.networkCalls})</h3>
+            <p className="text-xs text-muted-foreground">{fieldSim.label}</p>
+            <table className="w-full text-[11px]">
+              <thead><tr className="text-left text-muted-foreground"><th>Scenario</th><th>Decisions</th><th>Provider calls</th><th>Spend</th><th>Usable matches</th><th>Cost / usable match</th></tr></thead>
+              <tbody>
+                {fieldSim.scenarios.map((sc) => (
+                  <tr key={sc.name} className="border-t align-top">
+                    <td className="py-1 pr-2">{sc.name}</td>
+                    <td className="py-1 pr-2">{Object.entries(sc.decisions).map(([k, v]) => `${k.replace(/_/g, " ")} ${v}`).join(" · ")}</td>
+                    <td className="py-1 pr-2">{Object.entries(sc.providerCalls).map(([k, v]) => `${k} ${v}`).join(" · ") || "none"}</td>
+                    <td className="py-1 pr-2">${sc.spendUsd.toFixed(2)}</td>
+                    <td className="py-1 pr-2">{sc.usableMatches.toLocaleString("en-US")}</td>
+                    <td className="py-1">{sc.costPerUsableMatchUsd === null ? "n/a" : `$${sc.costPerUsableMatchUsd.toFixed(4)}`}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <ul className="list-disc pl-5 text-[11px] text-muted-foreground">{fieldSim.blindSpots.map((b) => <li key={b}>{b}</li>)}</ul>
+            <h4 className="text-xs font-medium">Bounded field pilot — {FIELD_PILOT_DESIGN.status}</h4>
+            <p className="text-xs">Dollar cap: <strong>{FIELD_PILOT_DESIGN.dollarCapUsd === null ? "blank — the owner writes it; the pilot cannot start without it" : `$${FIELD_PILOT_DESIGN.dollarCapUsd}`}</strong> · sample {FIELD_PILOT_DESIGN.sample.perProviderPerField} per provider × field</p>
+            <ul className="list-disc pl-5 text-[11px]">{FIELD_PILOT_DESIGN.ownerActionsBefore.map((a) => <li key={a}>{a}</li>)}</ul>
+          </CardContent>
+        </Card>
+        {/* ── Wave 159 (159H): the field waterfall, the three mortgage figures, the price re-check and the pilot gate ── */}
+        <Card>
+          <CardContent className="space-y-2 p-4 text-sm">
+            <h3 className="font-medium">Mortgage figures — three different numbers, never one for another</h3>
+            <ul className="list-disc pl-5 text-[11px]">
+              {Object.values(MORTGAGE_FIGURE_RULE).map((r) => <li key={r.name}><strong>{r.name}</strong>: {r.sources} — {r.never}.</li>)}
+            </ul>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="space-y-2 p-4 text-sm">
+            <h3 className="font-medium">Field waterfall — the cheapest adequate source per field ({OWNER_FIELD_LIST_159.length} questions; {FIELD_QUOTE_CANDIDATES.length} researched sources never integrated, zero calls)</h3>
+            <p className="text-xs text-muted-foreground">Order: a value already on file, then the tenant&apos;s own feed or the servicer, then free public records, then paid sources by effective cost per usable record — (price + fixed + failed lookups) ÷ (match × fill × accuracy × freshness × legally usable). Without a measurement every rate is ASSUMED at 1, so a cost is a lower bound. Every source says whether its price is published (the vendor&apos;s own page), unknown, or no charge (a value on file, or the tenant&apos;s own feed), and whether its coverage is measured (30 or more recorded attempts) or assumed; a measured price comes only from the pilot below. Only the decision in the Today column may spend.</p>
+            <table className="w-full text-[11px]">
+              <thead><tr className="text-left text-muted-foreground"><th>Question · field</th><th>Today</th><th>Cheapest callable</th><th>Cheapest if integrated</th><th>Every source, in order</th></tr></thead>
+              <tbody>
+                {fieldWaterfalls.flatMap(({ q, plans }) => plans.map((w) => (
+                  <tr key={w.field} className="border-t align-top">
+                    <td className="py-1 pr-2">{q.question}<div className="text-muted-foreground">{w.field.replace(/_/g, " ")}{w.figure ? ` — ${w.figure.label}` : ""}</div></td>
+                    <td className="py-1 pr-2">{w.today.outcome.replace(/_/g, " ")}{w.today.provider ? ` (${w.today.provider})` : ""}</td>
+                    <td className="py-1 pr-2">{w.cheapestCallable ? `${w.cheapestCallable.source} — ${w.cheapestCallable.cost.usd === null ? "unknown" : `$${w.cheapestCallable.cost.usd}`}` : "none today"}</td>
+                    <td className="py-1 pr-2">{w.cheapestIfIntegrated ? `${w.cheapestIfIntegrated.source} — $${w.cheapestIfIntegrated.cost.usd} (${w.cheapestIfIntegrated.status.replace(/_/g, " ")})` : "—"}</td>
+                    <td className="py-1"><details><summary>{w.steps.length} sources</summary><ol className="list-decimal pl-4">{w.steps.map((s) => <li key={`${w.field}-${s.rank}`}>{s.source} — <strong>{s.status.replace(/_/g, " ")}</strong> · {s.cost.usd === null ? `cost unknown (${s.cost.unknown.join(", ")})` : `$${s.cost.usd} per usable record (${s.cost.basis})`} · price {s.priceEvidence.toLowerCase()} · coverage {s.coverageEvidence.toLowerCase()}{s.figure ? <div>{s.figure.label}</div> : null}<div className="text-muted-foreground">{s.priceNote} · {s.why}</div></li>)}</ol></details></td>
+                  </tr>
+                )))}
+              </tbody>
+            </table>
+            <h4 className="text-xs font-medium">Prices re-checked 2026-12-04</h4>
+            <ul className="list-disc pl-5 text-[11px]">{PROVIDER_PRICE_RECHECK.map((p) => <li key={p.provider}><strong>{p.provider}</strong> — {p.unchanged === null ? "not readable" : p.unchanged ? "unchanged" : "changed"}: {p.observed}</li>)}</ul>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="space-y-2 p-4 text-sm">
+            <h3 className="font-medium">Provider pilot gate — {pilotGate.authorized ? `authorized up to $${pilotGate.capUsd}` : "REFUSED — nothing runs"}</h3>
+            <ul className="list-disc pl-5 text-[11px]">{pilotGate.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+            <FieldPilotRun authorized={pilotGate.authorized} />
+            <p className="text-xs">Design: {FIELD_PILOT_DESIGN.cohortDesign.matchedRecordsPerProviderCohort.min}–{FIELD_PILOT_DESIGN.cohortDesign.matchedRecordsPerProviderCohort.max} matched records per provider cohort · {FIELD_PILOT_DESIGN.cohortDesign.sameInputSet}</p>
+            <ul className="list-disc pl-5 text-[11px]">{FIELD_PILOT_DESIGN.cohortDesign.strata.map((c) => <li key={c.id}>{c.id.replace(/_/g, " ")}: {c.definition}</li>)}</ul>
+            <p className="text-xs">Ground truth: {FIELD_PILOT_DESIGN.cohortDesign.groundTruth}</p>
+            <h4 className="text-xs font-medium">Measured on</h4>
+            <ul className="list-disc pl-5 text-[11px]">{FIELD_PILOT_DESIGN.successMetrics.map((m) => <li key={m.metric}>{m.metric}: {m.measuredAs}</li>)}</ul>
+            <h4 className="text-xs font-medium">Compared on paper only (no adapter — zero calls)</h4>
+            <ul className="list-disc pl-5 text-[11px]">{FIELD_PILOT_DESIGN.quoteArms.map((q) => <li key={q.candidateId}>{q.vendor}: {q.role} — held until {q.heldUntil}</li>)}</ul>
+            <h4 className="text-xs font-medium">The owner signs</h4>
+            <ul className="list-disc pl-5 text-[11px]">{FIELD_PILOT_DESIGN.ownerSignatures.map((s) => <li key={s}>{s}</li>)}</ul>
+          </CardContent>
+        </Card>
+      </section>
+
+      {/* ── PROVIDER CONNECTIONS (wave 158D) — MCP vs REST per operation, derived state, authorization, spend vs ceiling, health ── */}
+      <section className="space-y-3">
+        <h2 className="text-lg font-medium">Provider connections (MCP vs REST, per operation)</h2>
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm">
+              {connectionRows.filter((r) => r.s.state === "activated").length} activated · {connectionRows.filter((r) => r.s.state === "verified").length} verified ·{" "}
+              {connectionRows.filter((r) => r.s.state === "proposed").length} proposed · {connectionRows.filter((r) => r.s.state === "suspended").length} suspended — MCP specification {MCP_SPEC_LATEST}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2 overflow-x-auto">
+            <p className="text-xs text-muted-foreground">
+              Only an official server can be verified; a community package stays proposed and cannot be activated by code; a tool found
+              by discovery is only a proposal; activation is a recorded human decision. Every model-reachable call runs through the governed
+              call (session tenant grant, ceiling before the call, receipt, an unknown outcome never re-sent). A dormant contract makes zero calls.
+            </p>
+            {spendErr ? <p className="text-xs text-destructive">Vendor ledger unreadable ({spendErr.message}) — spend is not shown, never shown as $0.</p> : null}
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left text-muted-foreground">
+                  <th className="py-1 pr-2">Provider · operation</th>
+                  <th className="py-1 pr-2">Chosen (wired today)</th>
+                  <th className="py-1 pr-2">Effect</th>
+                  <th className="py-1 pr-2">State</th>
+                  <th className="py-1 pr-2">Last verified</th>
+                  <th className="py-1 pr-2">Authorized by</th>
+                  <th className="py-1 pr-2">Spend this month / per-call ceiling</th>
+                  <th className="py-1">Health</th>
+                </tr>
+              </thead>
+              <tbody>
+                {connectionRows.map(({ o, s }) => {
+                  const h = connectionHealth.get(o.provider)
+                  const spent = spendByVendor.get(o.provider)
+                  return (
+                    <tr key={o.id} className="border-t align-top">
+                      <td className="py-1 pr-2"><strong>{o.provider}</strong> · {o.label}<div className="text-[11px] text-muted-foreground">{o.decision.reason}</div></td>
+                      <td className="py-1 pr-2">{o.chosen.replace(/_/g, " ")} ({o.wired ? o.wired.kind.replace(/_/g, " ") : "dormant — zero calls"})</td>
+                      <td className="py-1 pr-2">{o.effect.replace(/_/g, " ")}{o.modelReachable ? " · model-reachable" : ""}</td>
+                      <td className="py-1 pr-2"><Badge variant={s.state === "activated" ? "default" : s.state === "suspended" ? "destructive" : "outline"}>{s.state}</Badge><div className="text-[11px] text-muted-foreground">{s.reason}</div></td>
+                      <td className="py-1 pr-2">{o.retrieved}{o.specRevision ? ` · MCP ${o.specRevision}` : ""}<div className="text-[11px]"><a className="underline" href={o.docsUrl} target="_blank" rel="noreferrer">docs</a></div></td>
+                      <td className="py-1 pr-2">{s.activation ? `${s.activation.decidedBy.replace(/_/g, " ")} · ${s.activation.decidedOn}` : "not authorized"}</td>
+                      <td className="py-1 pr-2">{spendErr ? "unreadable" : `$${(spent ?? 0).toFixed(2)}`} / {o.maxSpendUsdPerCall === null ? "owner-held" : `$${o.maxSpendUsdPerCall}`}</td>
+                      <td className="py-1">{h ? `${h.state}${h.routeAround ? " (routed around)" : ""}` : "unknown"}<div className="text-[11px] text-muted-foreground">{h?.reason ?? "health not read"}</div></td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+            <p className="text-[11px] text-muted-foreground">
+              Spend is this month&apos;s vendor ledger total for the provider (every operation together). A License hold suspends the operation;
+              lifting it is the owner&apos;s recorded decision, never a runtime switch.
+            </p>
           </CardContent>
         </Card>
       </section>

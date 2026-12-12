@@ -61,7 +61,7 @@ import { selectComposition, renderMedia, renderStill } from "@remotion/renderer"
 import path from "node:path"
 import fs from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { DELIVERY_RENDER_OPTIONS } from "@/lib/video/cinema-finish"
+import { DELIVERY_RENDER_OPTIONS } from "@/lib/video/stitch-graph" // wave 159 (159P): the delivery spec's survivor, beside the stitch's own conform/encode
 
 export const dynamic = "force-dynamic"
 export const maxDuration = 300
@@ -183,6 +183,26 @@ export async function POST(req: NextRequest) {
         render_id: row.id, composition_id: row.composition_id,
         missing: missingContent,
         detail: describeMissingContent(row.composition_id, missingContent),
+      }, { status: 200 })
+    }
+
+    // 2d. THE VOICE AT THE DOOR (wave 159, 159V) — a narration staged in an agent's cloned voice is re-asked
+    //     NOW, not trusted from when it was synthesized: consent withdrawn, expired, a use never granted, an
+    //     agent deactivated or moved to another tenant, or a clone belonging to another agent → this render
+    //     does not happen. lib/video/reel-voiceover.ts stagedVoiceoverRefusal is the one rule (the ONE gate,
+    //     lib/did/speech-route.ts gateClonedVoice). A gate that could not RUN fails the row (retried by the
+    //     requeue), never renders on an unanswered question.
+    const { stagedVoiceoverRefusal } = await import("@/lib/video/reel-voiceover")
+    const voiceRefusal = await stagedVoiceoverRefusal(svc, row)
+    if (voiceRefusal) {
+      await recordRenderCompleted({
+        renderId: row.id, compositionId: row.composition_id,
+        status: voiceRefusal.terminal ? "cancelled" : "failed",
+        errorMessage: voiceRefusal.reason,
+      })
+      return NextResponse.json({
+        skipped: voiceRefusal.terminal ? "voice_consent_refused" : "voice_consent_unchecked",
+        render_id: row.id, detail: voiceRefusal.reason,
       }, { status: 200 })
     }
 

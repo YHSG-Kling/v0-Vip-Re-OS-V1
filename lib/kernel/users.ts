@@ -299,13 +299,39 @@ export async function createOrRepairUserDomainRecords(
 
     // ── 2. agents row — AGENT_ROLES + solo/team tenant OWNER ─────────────
     if (requiresAgentRow(userType, tier) && brokerageId) {
-      const { data: existingAgent } = await service
+      const { data: foundAgent } = await service
         .from("agents")
-        .select("id")
+        .select("id, brokerage_id")
         .eq("user_id", userId)
         .maybeSingle()
 
-      if (existingAgent) {
+      // WAVE 157 (lane 157F, round 3 — W157-34: "payment custody rewritten by a tier change / a transfer"). An agents row that
+      // belongs to ANOTHER tenant is never MOVED here: that tenant's commission lines, earnings records and settlement payments
+      // still name it as their payee, and the settlement graph resolves payee → team → route inside THAT tenant. The old row stays
+      // where its history is (unlinked, inactive — exactly as lib/kernel/sponsor-conversion.ts does at a conversion) and the person
+      // gets a NEW agents row in this tenant below. A row with no tenant, or already in this one, is repaired in place as before.
+      let existingAgent = foundAgent as { id: string; brokerage_id?: string | null } | null
+      let keepRefused = false
+      if (existingAgent && existingAgent.brokerage_id && existingAgent.brokerage_id !== brokerageId) {
+        const { data: unlinked, error: unlinkErr } = await service
+          .from("agents")
+          .update({ user_id: null, is_active: false })
+          .eq("id", existingAgent.id)
+          .eq("brokerage_id", existingAgent.brokerage_id)
+          .eq("user_id", userId)
+          .select("id")
+        if (unlinkErr || (unlinked ?? []).length !== 1) {
+          // FAIL CLOSED: neither moved nor duplicated — the refusal is carried on the result.
+          noteRefusal("agents", `the former tenant's agent record could not be kept in place: ${unlinkErr?.message ?? "matched no row"}`)
+          keepRefused = true
+        } else {
+          existingAgent = null
+        }
+      }
+
+      if (keepRefused) {
+        // nothing further for the agents row on this run
+      } else if (existingAgent) {
         agentId = existingAgent.id
         // Ensure brokerage matches (repair case). Awaited and READ: a refused
         // repair left the agent in the old tenant while this run reported a
@@ -986,12 +1012,13 @@ export async function redispatchInvitation(
 
   // DISPATCH — attempted now, result READ (supabase-js resolves a refusal; a throw is read the same way).
   let dispatched = false, alreadyRegistered = false, dispatchError: string | null = null
+  let invitedUserId: string | null = null
   try {
     const { data, error } = await service.auth.admin.inviteUserByEmail(email, {
       data: { first_name: row.first_name ?? "", last_name: row.last_name ?? "", user_type: row.user_type, brokerage_id: p.brokerageId, team_id: row.team_id },
       redirectTo,
     })
-    if (data?.user?.id) dispatched = true
+    if (data?.user?.id) { dispatched = true; invitedUserId = String(data.user.id) }
     else if (error?.message?.toLowerCase().includes("already registered")) alreadyRegistered = true
     else if (error) dispatchError = error.message
   } catch (err: unknown) {
@@ -1013,6 +1040,28 @@ export async function redispatchInvitation(
       tenantFacing: `the invitation email to ${email} could not be sent — try again, or check the address`,
     })
     return { ok: false, dispatched: false, status: "failed", error: `The invitation email could not be sent: ${dispatchError}` }
+  }
+
+  // THE SEAT IS WRITTEN BY THIS DOOR, NOT SEEDED FROM THE INVITE'S METADATA (wave 159, lane 159B — owner packet m1373). When the
+  // first dispatch never created the auth user, THIS re-send creates it, and public.handle_new_auth_user seeds the users row. Until
+  // m1373 that seed copied brokerage_id / user_type out of raw_user_meta_data — which the PUBLIC sign-up endpoint lets anyone choose,
+  // so m1373 stops reading it there. inviteTenantMember already writes the row itself on this client right after its invite; the
+  // re-send now does the same, from the invitation row and the caller's session tenant. It fills ONLY a tenantless, non-platform
+  // row (the trigger's seed), so an account that already belongs to a tenant, or a platform staffer, is never moved; 0 rows is that
+  // case and is not a failure. Before m1373 the seed already carries the tenant, so this matches 0 rows and changes nothing.
+  if (invitedUserId) {
+    const { error: seatErr } = await service.from("users")
+      .update({ user_type: row.user_type, role: row.user_type, brokerage_id: p.brokerageId, team_id: row.team_id, updated_at: now })
+      .eq("id", invitedUserId).is("brokerage_id", null).is("platform_role", null).select("id")
+    if (seatErr) {
+      await reportOp(service, {
+        operation: "invitation", brokerageId: p.brokerageId, ok: false,
+        subjectType: "user_invitation", subjectId: row.id, actorUserId: p.actorUserId, source: "ui",
+        evidence: { email, role: row.user_type, door: "resend", dispatched: true, seat_written: false }, error: `seat write refused: ${seatErr.message}`,
+        tenantFacing: `the invitation to ${email} was sent, but the member's account could not be attached to this workspace`,
+      })
+      return { ok: false, dispatched: true, status: null, error: `Sent, but the member's user row was refused: ${seatErr.message}` }
+    }
   }
 
   const expires = new Date(Date.now() + 7 * 86_400_000).toISOString()

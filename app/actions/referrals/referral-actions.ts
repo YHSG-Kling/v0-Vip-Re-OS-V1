@@ -8,6 +8,7 @@ import { captureContact } from "@/lib/contact-pipeline/contact-capture"
 import { KernelEvent } from "@/lib/kernel/events"
 import { emitKernelEvent } from "@/lib/kernel/emit"
 import { insertReferralRecord } from "@/lib/referrals/referral-record"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 import {
   DEFAULT_REFERRAL_STATUS,
   isReferralStatus,
@@ -172,7 +173,8 @@ export async function createReferral(params: CreateReferralParams): Promise<{ id
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) throw new Error("Unauthorized")
 
-  const { agentId, brokerageId, userId } = await getAgentContext()
+  const { agentId, brokerageId, userId } = await getStaffAgentContext()
+  if (!brokerageId) throw new Error("Referrals are recorded by brokerage staff. Sign in with a staff account.") // wave 159 (159F6): staff seat before the service client
   const db = createServiceClient()
 
   // Step 1: If referred person has email/phone → call captureContact() (Track B)
@@ -289,7 +291,8 @@ export async function updateReferralStatus(
     throw new Error(`"${status}" is not a referral status this system records.`)
   }
 
-  const { agentId, brokerageId, userId } = await getAgentContext()
+  const { agentId, brokerageId, userId } = await getStaffAgentContext()
+  if (!brokerageId) throw new Error("Referrals are recorded by brokerage staff. Sign in with a staff account.") // wave 159 (159F6): staff seat before the service client
   const db = createServiceClient()
 
   // ── MERGED IN (orphan doctrine §1.1, BURN-C 2026-09-04) ────────────────────
@@ -428,7 +431,7 @@ export async function draftReferralThankYou(referralId: string): Promise<{
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { success: false, error: "Unauthorized" }
 
-  const { agentId, brokerageId, userId } = await getAgentContext()
+  const { agentId, brokerageId, userId } = await getStaffAgentContext()
   if (!brokerageId || !agentId) {
     return { success: false, error: "Your account is not linked to an agent profile yet." }
   }
@@ -511,7 +514,8 @@ export async function sendReferralThankYou(referralId: string): Promise<{ succes
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) throw new Error("Unauthorized")
 
-  const { agentId, brokerageId, userId } = await getAgentContext()
+  const { agentId, brokerageId, userId } = await getStaffAgentContext()
+  if (!brokerageId) throw new Error("Referrals are recorded by brokerage staff. Sign in with a staff account.") // wave 159 (159F6): staff seat before the service client
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); const act = async (): ReturnType<typeof sendReferralThankYou> => {
   const db = createServiceClient()
 
@@ -536,7 +540,8 @@ export async function createPartner(params: CreatePartnerParams): Promise<{ id: 
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) throw new Error("Unauthorized")
 
-  const { agentId, brokerageId, userId } = await getAgentContext()
+  const { agentId, brokerageId, userId } = await getStaffAgentContext()
+  if (!brokerageId) throw new Error("Referrals are recorded by brokerage staff. Sign in with a staff account.") // wave 159 (159F6): staff seat before the service client
   const db = createServiceClient()
 
   // VOCABULARY GATE — before anything else, because a value the CHECK refuses
@@ -619,7 +624,8 @@ export async function deletePartner(partnerId: string): Promise<void> {
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) throw new Error("Unauthorized")
 
-  const { agentId, brokerageId, userId } = await getAgentContext()
+  const { agentId, brokerageId, userId } = await getStaffAgentContext()
+  if (!brokerageId) throw new Error("Referrals are recorded by brokerage staff. Sign in with a staff account.") // wave 159 (159F6): staff seat before the service client
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); const act = async (): ReturnType<typeof deletePartner> => {
   const db = createServiceClient()
 

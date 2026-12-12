@@ -12,8 +12,9 @@
  * Blind spot (carried from 149K): root-importer SPECIFIERS only — a transitive npm-vs-pnpm resolution difference under one
  * specifier is not measured; the Vercel project's own settings (machine, Node major) are not repository facts.
  */
-import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, readFileSync, readdirSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { spawnSync } from "node:child_process"
 import { parse as parseYaml } from "yaml"
 
@@ -195,18 +196,18 @@ export function gateVerdict(g: ReleaseGate, r: EvidenceRow | undefined, fresh: (
 
 /** PURE — the freshness rule: the evidence commit certifies THIS tree only when nothing but the ledger itself changed
  *  since (tracked diff to the working tree + untracked files). null = git could not answer → unknown. */
-export const EVIDENCE_EXEMPT = Object.freeze(["docs/operations/ACTIVATION-CHECKLIST.md"])
-export const freshnessOf = (changed: string[] | null): Freshness =>
-  changed === null ? "unknown" : changed.filter((f) => f && !EVIDENCE_EXEMPT.includes(f)).length === 0 ? "fresh" : "stale"
+export const EVIDENCE_EXEMPT: readonly string[] = Object.freeze(["docs/operations/ACTIVATION-CHECKLIST.md"])
+export const freshnessOf = (changed: string[] | null, exempt: readonly string[] = EVIDENCE_EXEMPT): Freshness =>
+  changed === null ? "unknown" : changed.filter((f) => f && !exempt.includes(f)).length === 0 ? "fresh" : "stale"
 
 /** Reads git for one commit: does it exist here, and what changed between it and the working tree. */
-export function gitFreshness(root: string, commit: string): Freshness {
+export function gitFreshness(root: string, commit: string, exempt: readonly string[] = EVIDENCE_EXEMPT): Freshness {
   const git = (...a: string[]) => spawnSync("git", a, { cwd: root, encoding: "utf8" })
   if (git("cat-file", "-e", `${commit}^{commit}`).status !== 0) return "unknown"
   const d = git("diff", "--name-only", commit)
   const u = git("ls-files", "--others", "--exclude-standard")
   if (d.status !== 0 || u.status !== 0) return "unknown"
-  return freshnessOf([...d.stdout.split("\n"), ...u.stdout.split("\n")].map((s) => s.trim()).filter(Boolean))
+  return freshnessOf([...d.stdout.split("\n"), ...u.stdout.split("\n")].map((s) => s.trim()).filter(Boolean), exempt)
 }
 
 /** PURE — the build machine's RAM in MB from the M1 evidence cell (null when not reported). */
@@ -308,12 +309,43 @@ export function censusBlockingGaps(json: string): number | null {
 // (WAVE156-OWNER-ACTION-SHEET.md) carries the release-state table and the §R.6 status line.
 // ═════════════════════════════════════════════════════════════════════════════
 export {
-  RELEASE_STATES, NOT_LIVE_MARKERS, RELEASE_CLAIM, releaseStateVerdict, releaseStateVerdicts, parseReleaseStateTable, releaseClaimAllowed, configurationNote,
-  type ReleaseStateKey, type ReleaseStateRow, type ReleaseStateVerdict, type EvidenceOrigin,
+  RELEASE_STATES, NOT_LIVE_MARKERS, STATIC_EVIDENCE_MARKERS, RELEASE_CLAIM, releaseStateVerdict, releaseStateVerdicts, parseReleaseStateTable, releaseClaimAllowed, configurationNote, codeGreenSha,
+  type ReleaseStateKey, type ReleaseStateRow, type ReleaseStateVerdict, type EvidenceOrigin, type ReleaseStateContext, type ShaFreshness,
 } from "../lib/platform/go-live-readiness"
 import { NOT_LIVE_MARKERS as NOT_LIVE } from "../lib/platform/go-live-readiness"
 
-export const OWNER_ACTION_SHEET = "docs/operations/WAVE156-OWNER-ACTION-SHEET.md"
+/**
+ * WAVE 159 (lane 159O) — THE CURRENT OWNER SHEET IS DERIVED, NOT TYPED. Until this wave the pointer was a string
+ * ("docs/operations/WAVE158-OWNER-ACTION-SHEET.md") that had to be hand-moved every wave: a WAYPOINT (CLAUDE.md §2). The rule
+ * it meant is "the CODE GREEN row that counts is the NEWEST wave's sheet's". So the current sheet is the highest-numbered
+ * `docs/operations/WAVE<n>-OWNER-ACTION-SHEET.md` in the tree these rules belong to (this file's own repository: a red-at-base
+ * run that loads the base tree's rules judges the base tree's sheets). Numbers compare as numbers (WAVE1000 > WAVE999), and a
+ * packet named like a sheet (WAVE155-P0-OWNER-ACTION-PACKET.md) is not a sheet. No sheet at all → "" (every reader then finds
+ * no sheet and fails closed). The previous sheets stay as dated records; their CODE GREEN rows are SUPERSEDED.
+ */
+export const OWNER_SHEET_FILE = /^WAVE(\d+)-OWNER-ACTION-SHEET\.md$/
+/** Every owner sheet under `<root>/docs/operations`, NEWEST FIRST (repository-relative paths). [] when the folder cannot be read. */
+export function ownerSheetsIn(root: string): string[] {
+  let names: string[] = []
+  try { names = readdirSync(join(root, "docs/operations")) } catch { return [] }
+  return names.map((n) => ({ n, w: OWNER_SHEET_FILE.exec(n)?.[1] })).filter((x): x is { n: string; w: string } => !!x.w)
+    .sort((a, b) => Number(b.w) - Number(a.w)).map((x) => `docs/operations/${x.n}`)
+}
+/** A sheet that carries a release-state table (the older sheets before wave 156 carry none, so they have no row to supersede). */
+const RELEASE_TABLE_MARK = "<!-- release-states:start -->"
+export function supersededOwnerSheetsIn(root: string): string[] {
+  return ownerSheetsIn(root).slice(1).filter((f) => { try { return readFileSync(join(root, f), "utf8").includes(RELEASE_TABLE_MARK) } catch { return false } })
+}
+/** The repository these rules belong to (scripts/ is one level below it). */
+const RULES_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..")
+const OWNER_SHEETS: readonly string[] = Object.freeze(ownerSheetsIn(RULES_ROOT))
+/** The CURRENT owner sheet: its R6 / MANUAL-E2E status lines and its release-state table are what the release rules read. */
+export const OWNER_ACTION_SHEET: string = OWNER_SHEETS[0] ?? ""
+export const OWNER_ACTION_SHEET_157 = "docs/operations/WAVE157-OWNER-ACTION-SHEET.md"
+export const OWNER_ACTION_SHEET_156 = "docs/operations/WAVE156-OWNER-ACTION-SHEET.md"
+/** The dated records older waves left — every sheet below the current one that carries a release-state table. Each stays in
+ *  the repository; its CODE GREEN row is SUPERSEDED (see supersededRowHonest). Today: Wave 158, 157 and 156. */
+export const SUPERSEDED_OWNER_SHEETS: readonly string[] = Object.freeze(supersededOwnerSheetsIn(RULES_ROOT))
 export const P0_PACKET_155 = "docs/operations/WAVE155-P0-OWNER-ACTION-PACKET.md"
 
 /** PURE — a packet / sheet status line `- <ID> status: RESOLVED <YYYY-MM-DD> — <read-back>`; HELD / OPEN / undated / no
@@ -334,4 +366,169 @@ export function r6AppliedLive(sheet: string): boolean {
   if (!m) return false
   const line = m[1]
   return /\d{4}-\d{2}-\d{2}/.test(line) && /\bhrvaqgvukzxfskkcrwbt\b/.test(line) && /\b10 rows\b/.test(line) && /\bREFUSED\b/.test(line) && !NOT_LIVE.test(line)
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// WAVE 157 (lane 157L) — THE EXACT PUSHED SHA (W157-30) AND THE OWNER-APPROVED MANUAL E2E (W157-31). Pure rules over the
+// shapes GitHub's REST API returns (`actions/runs`, `actions/runs/{id}/jobs`) plus one tree reader. No network here: the
+// integrator fetches the JSON (read-only GETs) and hands it in; the guard drives the rules with that shape.
+// ═════════════════════════════════════════════════════════════════════════════
+
+/** The files a CODE GREEN row may change after the commit it certifies: the ledger, the CURRENT owner sheet the row is WRITTEN
+ *  in, and the superseded sheets (so their rows can be marked superseded in the same sheet-only commit). Anything else changed
+ *  since → the row certifies an OLDER tree. Wave 158 (lane 158N): the current sheet moved to WAVE158-…. Wave 159 (lane 159O):
+ *  EVERY `WAVE<n>-OWNER-ACTION-SHEET.md` in the tree is exempt (the derived list above), so the integrator's sheet-only commit
+ *  may mark any older sheet's row superseded, and a later wave's new sheet is exempt the moment it exists. Nothing else is. */
+export const CODE_GREEN_EXEMPT: readonly string[] = Object.freeze([...EVIDENCE_EXEMPT, ...OWNER_SHEETS])
+/**
+ * PURE (wave 158, lane 158N) — a SUPERSEDED sheet's CODE GREEN row is honest only when it no longer reads MET and says it is
+ * superseded (or pending). A row left reading MET for a commit that is no longer the head would be an old SHA's green
+ * standing beside the current row; the freshness rule refuses it already, and this rule refuses the WORDS too.
+ */
+export function supersededRowHonest(row: { status: string; evidence: string } | undefined): boolean {
+  return !!row && row.status !== "MET" && /\b(superseded|pending)\b/i.test(row.evidence)
+}
+/** The freshness reader CODE GREEN needs (lib/platform/go-live-readiness.ts ReleaseStateContext.codeShaFresh). */
+export const codeShaFreshness = (root: string) => {
+  const memo = new Map<string, Freshness>()
+  return (sha: string): Freshness => { if (!memo.has(sha)) memo.set(sha, gitFreshness(root, sha, CODE_GREEN_EXEMPT)); return memo.get(sha)! }
+}
+
+export interface GhJob { name: string; status?: string; conclusion: string | null; started_at: string | null; completed_at: string | null }
+export interface GhRun { id: number; name: string; path?: string; event: string; status: string; conclusion: string | null; head_sha: string; head_branch?: string; run_attempt?: number; created_at?: string; jobs?: GhJob[] }
+
+const sameSha = (a: string, b: string): boolean => {
+  const x = (a ?? "").toLowerCase(), y = (b ?? "").toLowerCase()
+  return /^[0-9a-f]{7,40}$/.test(x) && /^[0-9a-f]{7,40}$/.test(y) && (x.length >= y.length ? x.startsWith(y) : y.startsWith(x))
+}
+const jobOf = (r: GhRun, n: string) => (r.jobs ?? []).find((j) => j.name === n)
+const jobOk = (j: GhJob | undefined) => !!j && j.conclusion === "success"
+const jobMinutes = (j: GhJob | undefined): number | null => j?.started_at && j?.completed_at ? Math.round((Date.parse(j.completed_at) - Date.parse(j.started_at)) / 600) / 100 : null
+
+/** The jobs the per-push `guards` and `build` workflows must finish green (names exactly as GitHub prints them). */
+const GUARDS_REQUIRED_JOBS: readonly string[] = Object.freeze(["egress-guards-half (first)", "egress-guards-half (second)", "egress-guards"])
+const BUILD_VERDICT_JOB = "next-build"
+
+export interface ShaCertification { certified: boolean; sha: string; guardsRun: number | null; buildRun: number | null; why: string[] }
+/**
+ * PURE (W157-30) — do CI's runs certify EXACTLY this pushed commit? Both workflows must have a COMPLETED run whose head_sha
+ * IS the pushed SHA; the newest such run of each (highest id) decides; guards needs both halves AND the verdict green, build
+ * needs the `next-build` verdict green. A run on any other SHA is ignored however green it is — an older commit's CI is never
+ * the pushed commit's CI. No run at the SHA = not certified (nobody checked is not checked and fine).
+ */
+export function ciCertifiesSha(pushedSha: string, runs: readonly GhRun[]): ShaCertification {
+  const why: string[] = []
+  const at = runs.filter((r) => sameSha(r.head_sha, pushedSha))
+  const latest = (wf: string) => at.filter((r) => r.name === wf).sort((a, b) => b.id - a.id)[0]
+  const g = latest("guards"), b = latest("build")
+  if (!g) why.push(`no guards run at ${pushedSha.slice(0, 8)}`)
+  else if (g.status !== "completed") why.push(`guards run ${g.id} is ${g.status}`)
+  else for (const n of GUARDS_REQUIRED_JOBS) if (!jobOk(jobOf(g, n))) why.push(`guards run ${g.id}: ${n} ${jobOf(g, n)?.conclusion ?? "absent"}`)
+  if (!b) why.push(`no build run at ${pushedSha.slice(0, 8)}`)
+  else if (b.status !== "completed") why.push(`build run ${b.id} is ${b.status}`)
+  else if (!jobOk(jobOf(b, BUILD_VERDICT_JOB))) why.push(`build run ${b.id}: ${BUILD_VERDICT_JOB} ${jobOf(b, BUILD_VERDICT_JOB)?.conclusion ?? "absent"}`)
+  return { certified: why.length === 0, sha: pushedSha, guardsRun: g?.id ?? null, buildRun: b?.id ?? null, why }
+}
+
+/**
+ * PURE (W157-30) — may anyone report "<claimedSha> is the latest green"? Only when the claim names the PUSHED commit, CI
+ * certifies that commit, and no e2e run on that commit failed. An older SHA's green, or a failing E2E, is refused by name.
+ */
+export function latestGreenClaim(input: { claimedSha: string; pushedSha: string; runs: readonly GhRun[] }): { allowed: boolean; why: string[] } {
+  const why: string[] = []
+  if (!sameSha(input.claimedSha, input.pushedSha)) why.push(`the claim names ${String(input.claimedSha).slice(0, 8)}, but the pushed head is ${input.pushedSha.slice(0, 8)} — an older SHA's CI is not the latest green`)
+  const cert = ciCertifiesSha(input.pushedSha, input.runs)
+  if (!cert.certified) why.push(...cert.why)
+  for (const r of input.runs.filter((x) => x.name === "e2e" && sameSha(x.head_sha, input.pushedSha) && x.status === "completed" && x.conclusion !== "success")) why.push(`e2e run ${r.id} at ${input.pushedSha.slice(0, 8)} concluded ${r.conclusion}`)
+  return { allowed: why.length === 0, why }
+}
+
+export interface E2ERequiredJobs { flows: string; halves: string[]; verdict: string | null; all: string[] }
+/**
+ * The jobs the manual E2E must show, DERIVED from .github/workflows/e2e.yml (never typed here): every job except the UI
+ * smoke, a matrix job expanded to the names GitHub prints (`name` with `${{ matrix.shard }}` filled in). Today: the flows
+ * job, the two credentialed halves and the verdict. A job the workflow adds tomorrow is required tomorrow.
+ */
+export function e2eRequiredJobs(workflowYaml: string): E2ERequiredJobs {
+  const wf = parseYaml(workflowYaml) as { jobs?: Record<string, { name?: string; needs?: string | string[]; strategy?: { matrix?: { shard?: string[] } } }> }
+  const all: string[] = [], halves: string[] = []
+  let flows = "", verdict: string | null = null
+  for (const [id, j] of Object.entries(wf.jobs ?? {})) {
+    if (id === "ui-smoke") continue
+    const shards = j.strategy?.matrix?.shard
+    if (shards?.length) for (const s of shards) { const n = (j.name ?? id).replace(/\$\{\{\s*matrix\.shard\s*\}\}/g, s); halves.push(n); all.push(n) }
+    else { const n = j.name ?? id; all.push(n); if (!j.needs) flows = n; else verdict = n }
+  }
+  return { flows, halves, verdict, all }
+}
+
+export type ManualE2EState = "NOT RUN" | "PENDING" | "RAN ON ANOTHER COMMIT" | "RAN AN OLDER WORKFLOW" | "FAILED" | "HALVES OVERLAPPED" | "PASSED"
+export interface ManualE2EVerdict { state: ManualE2EState; runId: number | null; event: string | null; headSha: string | null; durations: Record<string, number | null>; why: string }
+/**
+ * PURE (W157-31) — did the owner-approved MANUAL E2E actually run, and pass? Only a `workflow_dispatch` run of e2e.yml counts
+ * (a nightly `schedule` run is not the approved manual run); the newest one decides. PENDING (queued / in progress / waiting)
+ * is never "ran". A run missing a required job ran an OLDER workflow. The credentialed halves share ONE live database, so the
+ * run passes only when the flows finished before the first half started and each half started after the previous one
+ * finished — overlap is its own failure, whatever the conclusions say. `forSha`, when given, must be the run's head.
+ */
+export function manualE2EVerdict(runs: readonly GhRun[], required: E2ERequiredJobs, forSha?: string): ManualE2EVerdict {
+  const r = runs.filter((x) => x.event === "workflow_dispatch" && (x.path ? /(^|\/)e2e\.ya?ml$/.test(x.path) : x.name === "e2e")).sort((a, b) => b.id - a.id)[0]
+  const base = { runId: r?.id ?? null, event: r?.event ?? null, headSha: r?.head_sha ?? null, durations: {} as Record<string, number | null> }
+  if (!r) return { ...base, state: "NOT RUN", why: `no workflow_dispatch run of e2e.yml among ${runs.length} runs (a schedule run is not the manual run)` }
+  for (const n of required.all) base.durations[n] = jobMinutes(jobOf(r, n))
+  if (r.status !== "completed") return { ...base, state: "PENDING", why: `run ${r.id} is ${r.status} — a pending run is not a run` }
+  if (forSha && !sameSha(r.head_sha, forSha)) return { ...base, state: "RAN ON ANOTHER COMMIT", why: `run ${r.id} ran ${r.head_sha.slice(0, 8)}, not ${forSha.slice(0, 8)}` }
+  const missing = required.all.filter((n) => !jobOf(r, n))
+  if (missing.length) return { ...base, state: "RAN AN OLDER WORKFLOW", why: `run ${r.id} has no ${missing.join(", ")} — it is not the flows → half → half → verdict workflow` }
+  const bad = required.all.filter((n) => !jobOk(jobOf(r, n)))
+  if (bad.length || r.conclusion !== "success") return { ...base, state: "FAILED", why: `run ${r.id}: ${bad.map((n) => `${n} ${jobOf(r, n)?.conclusion}`).join(", ") || `concluded ${r.conclusion}`}` }
+  const flows = jobOf(r, required.flows)
+  const halves = required.halves.map((n) => jobOf(r, n)!).sort((a, b) => Date.parse(a.started_at ?? "") - Date.parse(b.started_at ?? ""))
+  const order = [flows, ...halves].filter(Boolean) as GhJob[]
+  for (let i = 1; i < order.length; i++) {
+    const prevEnd = Date.parse(order[i - 1].completed_at ?? ""), start = Date.parse(order[i].started_at ?? "")
+    if (!(Number.isFinite(prevEnd) && Number.isFinite(start) && start >= prevEnd)) return { ...base, state: "HALVES OVERLAPPED", why: `${order[i].name} started ${order[i].started_at} before ${order[i - 1].name} finished ${order[i - 1].completed_at} — two credentialed jobs in one live database` }
+  }
+  return { ...base, state: "PASSED", why: `run ${r.id} (${r.event}) at ${r.head_sha.slice(0, 8)}: ${required.all.join(", ")} all success, one at a time` }
+}
+
+/**
+ * PURE (W157-31) — the owner sheet's `- MANUAL-E2E status:` line lifts the MANUAL-E2E blocker only when it reads
+ * `PASSED <YYYY-MM-DD> — run <id> workflow_dispatch head <sha> … halves did not overlap`: the dated real run id, the manual
+ * event, the commit, and the no-overlap fact. NOT RUN / PENDING / a schedule run / a simulated or local line never lift it.
+ */
+export function manualE2ERecorded(sheet: string): boolean {
+  const m = /^- MANUAL-E2E status:\s*PASSED\b([^\n]*)$/m.exec(sheet)
+  if (!m) return false
+  const line = m[1]
+  return /\d{4}-\d{2}-\d{2}/.test(line) && /\brun \d{9,}\b/.test(line) && /\bworkflow_dispatch\b/.test(line) && !/\bschedule\b/.test(line)
+    && /\bhead [0-9a-f]{7,40}\b/.test(line) && /\b(?:did not overlap|no overlap)\b/i.test(line) && !NOT_LIVE.test(line) && !/\b(?:pending|queued|in_progress|not run)\b/i.test(line)
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+/**
+ * THE UNDATED-LIVE-CLAIM FINDER (published; wave 158, lane 158N — moved here VERBATIM by wave 159, lane 159O, so every owner
+ * sheet is judged by ONE finder: scripts/wave158-n-guard.ts C1 and scripts/wave159-o-guard.ts both call it). A sentence claims a live state when it says applied live / is applied / are
+ * applied / connected / is live / went live / verified. It is honest when it carries an ISO date or a negation (not, never,
+ * no, only, until, unless, without, held, pending, refused, NOT MET, cannot, whether, after, once, when, if, a <date>
+ * placeholder); a question (a first table cell ending in '?') is not a claim, and a release-state NAME is not a claim. A sentence that pairs a simulated /
+ * in-memory / stubbed / mocked / fixture / canary result with "connected" or "live" is flagged even when dated — a
+ * simulation never renders as connected. Wrapped markdown lines are joined before splitting.
+ * BLIND SPOTS: a claim spread over two sentences; a negation that does not govern the claim ("not only … but connected").
+ */
+const LIVE_CLAIM = /\b(applied live|is applied|are applied|was applied|were applied|now applied|connected|is live|are live|went live|verified)\b/i
+const CLAIM_NEGATION = /\b(not|never|no|only|until|unless|without|held|pending|refus\w*|REFUSED|cannot|can't|whether|nothing|nobody|none|after|once|when|if)\b|<date>|<YYYY-MM-DD>/i
+/** The five release-state NAMES contain "VERIFIED" / "GREEN"; a name is not a claim. */
+const CLAIM_STATE_NAMES = /\b(CODE GREEN|SECURITY READBACK GREEN|LEGAL\/LICENSING READY|PREVIEW LIVE VERIFIED|PUBLIC RELEASE AUTHORIZED)\b/g
+const CLAIM_SIMULATION = /\b(simulat\w*|in-memory|stub\w*|mock\w*|fixtures?|canar(?:y|ies))\b/i
+export function undatedLiveClaims(text: string): string[] {
+  const joined = text.replace(/\n {2,}(?=\S)/g, " ")
+  const out: string[] = []
+  for (const sentence of joined.split(/(?<=[.!?;])\s+|\n/)) {
+    const s = sentence.replace(CLAIM_STATE_NAMES, "")
+    if (!LIVE_CLAIM.test(s) || /\?\s*(\|.*)?$/.test(s.split("|").slice(0, 2).join("|").trim())) continue
+    if (CLAIM_SIMULATION.test(s) && /\b(connected|is live|are live|went live)\b/i.test(s) && !/\bnever\b/i.test(s)) { out.push(`simulation as connected: ${s.trim().slice(0, 140)}`); continue }
+    if (!/\b\d{4}-\d{2}-\d{2}\b/.test(s) && !CLAIM_NEGATION.test(s)) out.push(s.trim().slice(0, 140))
+  }
+  return out
 }

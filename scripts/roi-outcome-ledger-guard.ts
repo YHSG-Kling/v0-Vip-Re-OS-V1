@@ -32,6 +32,7 @@ import { join } from "node:path"
 import { createRequire } from "node:module"
 import { stripComments } from "./strip-comments"
 import { memSupabase, type Row } from "./in-memory-supabase"
+import { mentionsFigure, figureFinderControl } from "./figure-absence"
 
 const _require = createRequire(import.meta.url)
 try { const so = _require.resolve("server-only"); _require.cache[so] = { id: so, filename: so, loaded: true, exports: {} } as any } catch { /* not installed */ }
@@ -327,7 +328,7 @@ async function main() {
       // WAVE 153 (lane 153B, owner ruling 5 — "commission amounts should be showed to the agent and team lead"; supersedes the
       // wave-152 rule that hid every commission dollar from an agent): the agent sees THEIR OWN amounts.
       check("OWNER RULING 5: an agent sees their OWN commission — earned $12,000 on T1, paid to them $8,400 (money tier 'own')", l.scope.moneyVisible && l.scope.moneyTier === "own" && l.revenue?.earnedCents === 1_200_000 && l.revenue?.disbursedCents === 840_000 && l.attribution?.sourcedEarnedCents === 1_200_000, `tier=${l.scope.moneyTier} earned=${l.revenue?.earnedCents}`)
-      check("…but never the business's net (the brokerage waterfall is not part of an agent's view)", l.revenue?.netBrokerageCents === null && !JSON.stringify(l).includes("360000"))
+      check("…but never the business's net (the brokerage waterfall is not part of an agent's view)", l.revenue?.netBrokerageCents === null && !mentionsFigure(JSON.stringify(l), "360000"))
       check("…and the note says plainly whose amounts these are (own share, no payer named)", /your own commission amounts/i.test(l.scope.moneyNote ?? "") && /other agents' payouts are not part of this view/i.test(l.scope.moneyNote ?? "") && !/brokerage pays/i.test(l.scope.moneyNote ?? ""))
       check("the agent sees only their own campaigns (not agent two's mailer)", l.campaigns.every((c) => c.agentUserId === U_AG1) && !l.campaigns.some((c) => c.campaignId === C_AG2))
       check("the agent's closings are their own (T1), not agent two's (T4)", l.results.dealsClosed === 1 && !l.journeys.some((j) => j.transactionId === T4))
@@ -366,7 +367,8 @@ async function main() {
     }))
     const ag1 = await ledgerOf(shared, U_AG1)
     const j1 = ag1.ok ? JSON.stringify(ag1.ledger) : ""
-    check("PEER PRIVACY: on a shared deal agent one sees their own $12,000 — not the $17,000 deal total and not agent two's $5,000 / $3,500", ag1.ok && ag1.ledger.revenue?.earnedCents === 1_200_000 && !j1.includes("500000") && !j1.includes("350000") && !j1.includes(PEER_ROW), `earned=${ag1.ok ? ag1.ledger.revenue?.earnedCents : "refused"}`)
+    check("PEER PRIVACY: on a shared deal agent one sees their own $12,000 — not the $17,000 deal total and not agent two's $5,000 / $3,500", ag1.ok && ag1.ledger.revenue?.earnedCents === 1_200_000 && !mentionsFigure(j1, "500000") && !mentionsFigure(j1, "350000") && !j1.includes(PEER_ROW), `earned=${ag1.ok ? ag1.ledger.revenue?.earnedCents : "refused"}`)
+    check("CONTROL (figure finder): it sees a figure that is in the data, and not the same digits inside a run-minted id or timestamp — where a plain substring search is fooled", figureFinderControl())
     const ag2 = await ledgerOf(shared, U_AG2)
     check("…and agent two, on the same deal, sees only their own $5,000 (T1) + their own T4 deal (no ledger row: finalized $6,000, wholly theirs)", ag2.ok && ag2.ledger.revenue?.earnedCents === 1_100_000 && !(ag2.ok ? JSON.stringify(ag2.ledger) : "").includes(AC1), `earned=${ag2.ok ? ag2.ledger.revenue?.earnedCents : "refused"}`)
     const lead = await ledgerOf(shared, U_LEAD)

@@ -83,19 +83,31 @@ export interface EngageContactResult {
   error?: string
 }
 
-/** Not exported (a "use server" export is an endpoint): network-invoked → session tenant must match. */
+/** Not exported (a "use server" export is an endpoint): network-invoked → session tenant must match.
+ *
+ *  WAVE 159 (lane 159F3, R2C-09 — PROVEN, not a hypothesis). The old test treated "no `next-action` header" as a trusted direct
+ *  call. Next 16 runs a server action WITHOUT that header too: a multipart/form-data POST is a no-JS ("MPA") action, and
+ *  node_modules/next/dist/server/app-render/action-handler.js decodes it with decodeAction(formData), whose bound arguments
+ *  ($ACTION_REF_ / $ACTION_n:) the caller writes — so a forged form named any brokerageId and was trusted. The decision now derives
+ *  from the SESSION first: whenever a session exists, the claimed tenant must be the session's (requireCallerTenant), whatever the
+ *  headers say. Only a call with NO session may keep its brokerageId, and only when nothing marks it network-invoked (neither the
+ *  `next-action` header nor a multipart body) — the stale-contact cron, a webhook, initiateAIISAContactEngagement's gated path.
+ *  No request scope at all (headers() throws) is a direct server-side call. Every other refusal fails closed (§4). */
 async function refuseForeignNetworkTenant(brokerageId: string): Promise<string | null> {
-  let networkInvoked = false
+  let requestHeaders: Headers | null = null
   try {
     const { headers } = await import('next/headers')
-    networkInvoked = Boolean((await headers()).get('next-action'))
+    requestHeaders = (await headers()) as unknown as Headers
   } catch {
-    networkInvoked = false // no request scope → a direct server-side call
+    return null // no request scope → a direct server-side call
   }
-  if (!networkInvoked) return null
+  const contentType: string = (requestHeaders.get('content-type') ?? '').toLowerCase()
+  const networkInvoked: boolean = Boolean(requestHeaders.get('next-action')) || contentType.startsWith('multipart/form-data')
   const { requireCallerTenant } = await import('@/lib/auth/require-caller')
   const caller = await requireCallerTenant(brokerageId)
-  return caller.ok ? null : caller.error
+  if (caller.ok) return null
+  if (caller.reason === 'unauthenticated' && !networkInvoked) return null // no session, not an action POST → trusted server-side
+  return caller.error
 }
 
 export async function engageContact(
@@ -103,11 +115,23 @@ export async function engageContact(
 ): Promise<EngageContactResult> {
   const { contactId, brokerageId, reason, forceChannel, actorId } = params
   // Tenant from the SESSION (CLAUDE.md §4): this is a "use server" export, so it is reachable as a
-  // network endpoint. Invoked over the network it must belong to the caller's own brokerage; a
-  // direct server-side call (the stale-contact cron, initiateAIISAContactEngagement's already-gated
-  // path) carries no `next-action` header and keeps its trusted brokerageId. Fail closed.
+  // network endpoint. With a session, the brokerageId must be the session's; with no session it is
+  // kept only for a call nothing marks network-invoked (see refuseForeignNetworkTenant). Fail closed.
   const tenantRefusal = await refuseForeignNetworkTenant(brokerageId)
   if (tenantRefusal) return { success: false, reason: tenantRefusal }
+
+  // THE TENANT'S AI ISA SWITCH (wave 159 resume, lane 159A0b — owner ruling OC-15, GATES G159-04: "off means no new outbound by
+  // AI ISA"; owner canary 59). The lead-side first touch (initiate-engagement.ts) and the planned lead touches already obey it;
+  // this contact-side engine — the stale-contact cron, speed-to-lead's contact path, the follow-up arbiter, an agent turning the
+  // ISA on for a contact — did not, so a tenant that switched its AI ISA OFF still had contacts re-engaged by it. THE ONE
+  // DOOR the lead side reads (lib/ai-isa/resolve-isa-settings.ts readAiIsaSwitch, lane 159T), at the brokerage tier. OFF
+  // refuses before any contact read, model, compliance or provider call; an unreadable policy refuses too (CLAUDE.md §4 —
+  // "nobody checked" is not "on").
+  {
+    const { readAiIsaSwitch } = await import('@/lib/ai-isa/resolve-isa-settings')
+    const isaSwitch = await readAiIsaSwitch({ brokerageId })
+    if (!isaSwitch.on) return { success: false, reason: `stop:${isaSwitch.code}`, error: isaSwitch.reason }
+  }
   const supabase = createServiceClient()
 
   try {
@@ -147,6 +171,9 @@ export async function engageContact(
     if (!contact) {
       return { success: false, reason: 'contact_not_found' }
     }
+    // Wave 159 (159E1, G159-14 follow-up — addendum §J): every channel choice below reads the EVIDENCE-BACKED answer (the
+    // decision the ONE TCPA gate enforces), never the tcpa_consent flag alone. Fails closed: no record → email.
+    contact = { ...contact, phone_consent_evidence: await (await import('@/lib/kernel/compliance/require-contact-consent')).phoneConsentEvidenceFor(supabase as any, { brokerageId, contactId: (contact as any).id ?? contactId, phone: (contact as any).phone ?? null }) } as ContactRow
 
     // ── 2. Hard stops ─────────────────────────────────────────────────────
     if (contact.dnc_status) {
@@ -421,7 +448,7 @@ export async function engageContact(
     }
 
     // Consent guard for phone/SMS
-    if (CONSENT_REQUIRED_CHANNELS.has(channel) && !contact.tcpa_consent) {
+    if (CONSENT_REQUIRED_CHANNELS.has(channel) && (!contact.tcpa_consent || (contact as any).phone_consent_evidence?.[channel === 'sms' ? 'sms' : 'voice'] !== true)) {
       // Fall back to email rather than block entirely
       return await dispatchContactChannel('email', contact, brokerageId, reason, actorId, supabase, preloadedVoice)
     }
@@ -753,7 +780,7 @@ async function dispatchContactChannel(
 
   // ── SMS ──────────────────────────────────────────────────────────────────
   if (channel === 'sms') {
-    if (!contact.phone || !contact.tcpa_consent || contact.sms_opt_out) {
+    if (!contact.phone || !contact.tcpa_consent || contact.phone_consent_evidence?.sms !== true || contact.sms_opt_out) {
       return await dispatchContactChannel('email', contact, brokerageId, reason, actorId, supabase, preloadedVoice)
     }
 
@@ -825,6 +852,7 @@ async function dispatchContactChannel(
       // Wave 100A: the ISA's SMS named no source, so the ledger credited the ASSIGNED AGENT (actor
       // 'agent') with an AI ISA send. Same source as this function's email lane; not gate-arming.
       systemSource: 'ai_isa_contact',
+      channelPurpose: 'campaign', // D11 (157R.1): AI ISA outreach the person did not start (PENDING COUNSEL)
       metadata: { source: 'ai_isa_contact', reason },
     })
 
@@ -943,7 +971,7 @@ async function dispatchContactChannel(
   //    dangerous thing to believe once the vendor was gone: it named a safeguard that no
   //    longer existed for the one channel where consent is a federal matter.) ──
   if (channel === 'phone') {
-    if (!contact.phone || !contact.tcpa_consent || contact.phone_opt_out || contact.call_stop_flag) {
+    if (!contact.phone || !contact.tcpa_consent || contact.phone_consent_evidence?.voice !== true || contact.phone_opt_out || contact.call_stop_flag) {
       return (await tryVoiceDrop(contact, brokerageId, reason, supabase))
         ?? await dispatchContactChannel('email', contact, brokerageId, reason, actorId, supabase, preloadedVoice)
     }
@@ -1040,7 +1068,7 @@ async function tryVoiceDrop(
   reason: ISAEngagementReason,
   supabase: ReturnType<typeof createServiceClient>,
 ): Promise<EngageContactResult | null> {
-  if (!contact.phone || !contact.tcpa_consent || contact.phone_opt_out || contact.call_stop_flag) return null
+  if (!contact.phone || !contact.tcpa_consent || contact.phone_consent_evidence?.voice !== true || contact.phone_opt_out || contact.call_stop_flag) return null
   try {
     const { data: preset } = await supabase.from('voicedrop_presets')
       .select('id').eq('brokerage_id', brokerageId).eq('is_active', true)
@@ -1168,6 +1196,16 @@ export async function toggleContactAIISA(params: {
 
   const supabase = createServiceClient()
   const { contactId, enabled } = params
+
+  // WAVE 159 (lane 159A3, §7.2 toggleContactAIISA): the tenant predicate below was the ONLY boundary, so any seat of the
+  // tenant — a plain agent included — could pause or re-arm automated outreach on ANOTHER agent's client, or on a team or
+  // office it does not oversee. The one contact gate (lib/auth/contact-access.ts assertCanActOnContact, WRITE intent: the
+  // contact's own agent, its team lead, an office admin in scope, the tenant's coordinators and compliance reviewer;
+  // read_only impersonation refused) now runs BEFORE the write. Its refusal is returned verbatim; nothing is written.
+  const { assertCanActOnContact } = await import('@/lib/auth/contact-access')
+  const gate = await assertCanActOnContact(contactId, { intent: 'write' })
+  if (!gate.ok) return { success: false, error: gate.error }
+  if (gate.contact.brokerage_id !== brokerageId) return { success: false, error: 'Contact not found in your brokerage' }
 
   // .select('id') so a no-op update is distinguishable from a successful one:
   // without it, targeting a contact in ANOTHER brokerage matches zero rows and

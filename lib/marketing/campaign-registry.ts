@@ -21,7 +21,8 @@
 
 import { createClient } from "@/lib/supabase/server"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
-import type { CatalogFilters, CatalogRow } from "@/lib/marketing/content-catalog"
+import type { CatalogFilters, CatalogLifecycleStage, CatalogRow } from "@/lib/marketing/content-catalog"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
 
@@ -220,9 +221,25 @@ export async function registerCampaignSource(params: {
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return ledgerSessionAction({ brokerageId: brokerageId ?? "", action: "marketing.campaign_source.register", actor: { type: "user", userId: userId }, subject: { type: "marketing_campaign", id: params.campaignId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { source_table: params.sourceTable, source_id: params.sourceId } }, async () => {
   const supabase = await createClient()
+  if (!userId || !brokerageId) return { success: false, error: "Sign in to link content to a campaign." }
+  const config = SOURCE_CONFIGS[params.sourceTable]
+  if (!config) return { success: false, error: "That kind of content cannot be linked to a campaign." }
+
+  // WAVE 159 (159K2): the CAMPAIGN must be one this seat can see in the campaign list — its own, or a brokerage-wide one
+  // (the same rule as app/actions/marketing-studio.ts getCampaigns and listLinkableCampaigns below). Before this, any campaign
+  // id in the tenant was accepted, so a piece could be attached to another agent's private campaign.
+  const { data: campaign, error: campaignError } = await supabase
+    .from("marketing_campaigns")
+    .select("id, agent_user_id, visibility_scope")
+    .eq("id", params.campaignId)
+    .eq("brokerage_id", brokerageId)
+    .maybeSingle()
+  if (campaignError) return { success: false, error: "The campaign could not be checked, so nothing was linked. Try again." }
+  if (!campaign || !campaignVisibleTo(campaign as { agent_user_id: string | null; visibility_scope: string | null }, userId)) {
+    return { success: false, error: "That campaign is not one you can add to." }
+  }
 
   // Fetch source item to get metadata
-  const config = SOURCE_CONFIGS[params.sourceTable]
   const { data: sourceItem, error: fetchError } = await supabase
     .from(params.sourceTable)
     .select(`id, ${config.titleColumn}, ${config.thumbnailColumn ?? "null as thumbnail"}, ${config.previewColumn ?? "null as preview"}`)
@@ -353,6 +370,68 @@ export async function getCampaignSources(campaignId: string): Promise<{
 // (CATALOG_ACTION_WRITERS). The read export is a public endpoint (§4): the tenant, the seat and the scope come from the
 // SESSION only; the service client is used after that gate, and every catalog query is brokerage-filtered.
 
+/** The campaign list rule (app/actions/marketing-studio.ts getCampaigns): a seat sees its own campaigns and brokerage-wide
+ *  ones. Platform-scope campaigns are never a tenant seat's (getPlatformMarketingSummary is the platform staff's view). */
+function campaignVisibleTo(c: { agent_user_id: string | null; visibility_scope: string | null }, userId: string): boolean {
+  return c.visibility_scope !== "platform" && (c.agent_user_id === userId || c.visibility_scope === "brokerage")
+}
+
+/** WAVE 159 (159K2): the campaigns this seat may link a piece to, with the budget each one records (merged from the old
+ *  Registry tab, which linked through registerCampaignSource from the studio's campaign list). Tenant from the session. */
+export async function listLinkableCampaigns(): Promise<{
+  success: boolean; error?: string
+  campaigns: Array<{ id: string; name: string; status: string | null; budgetTotal: number | null; budgetSpent: number | null }>
+  /** the kinds of record registerCampaignSource can link (SOURCE_CONFIGS — the one list) */
+  linkableSources: ContentSourceTable[]
+}> {
+  const linkableSources = Object.keys(SOURCE_CONFIGS) as ContentSourceTable[]
+  const ctx = await getAgentContext()
+  if (!ctx.isAuthenticated || !ctx.userId || !ctx.brokerageId) return { success: false, error: "Sign in to see your campaigns.", campaigns: [], linkableSources }
+  const supabase = await createClient()
+  const { data, error } = await supabase
+    .from("marketing_campaigns")
+    .select("id, campaign_name, status, agent_user_id, visibility_scope, budget_total, budget_spent")
+    .eq("brokerage_id", ctx.brokerageId)
+    .or(`agent_user_id.eq.${ctx.userId},visibility_scope.eq.brokerage`)
+    .order("created_at", { ascending: false })
+    .limit(100)
+  if (error) return { success: false, error: "Your campaigns couldn't be loaded right now.", campaigns: [], linkableSources }
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : null)
+  return {
+    success: true, linkableSources,
+    campaigns: ((data ?? []) as Array<Record<string, any>>)
+      .filter((c) => campaignVisibleTo(c as { agent_user_id: string | null; visibility_scope: string | null }, ctx.userId!))
+      .map((c) => ({ id: String(c.id), name: String(c.campaign_name ?? "Untitled campaign"), status: c.status ?? null, budgetTotal: num(c.budget_total), budgetSpent: num(c.budget_spent) })),
+  }
+}
+
+/** WAVE 159 (159K2, with 159I): the PLATFORM's own marketing (VIPAgents.ai's posts and platform-scope campaigns) inside the one
+ *  Command Center — visible ONLY to platform staff who hold the marketing capability (lib/auth/platform-guard.ts, the canonical
+ *  gate); every other seat gets { visible: false } and no platform row is read. Counts only — the work itself happens on the
+ *  platform growth page. Platform data never carries a tenant id, so it can never appear in a tenant's catalog. */
+export async function getPlatformMarketingSummary(): Promise<
+  | { visible: false }
+  | { visible: true; href: string; error: string | null; drafts: { draft: number; approved: number; posted: number } | null; campaigns: { total: number; live: number } | null }
+> {
+  const { requirePlatformCapability } = await import("@/lib/auth/platform-guard")
+  const gate = await requirePlatformCapability("marketing")
+  if (!gate.ok) return { visible: false }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const href = "/dashboard/superadmin/growth"
+  const [d, c] = await Promise.all([
+    svc.from("platform_social_drafts").select("status").neq("status", "discarded").limit(1000),
+    svc.from("marketing_campaigns").select("status").eq("visibility_scope", "platform").limit(1000),
+  ])
+  const drafts = d.error ? null : ((d.data ?? []) as Array<{ status: string | null }>).reduce((acc, r) => {
+    if (r.status === "draft" || r.status === "approved" || r.status === "posted") acc[r.status]++
+    return acc
+  }, { draft: 0, approved: 0, posted: 0 })
+  const campaigns = c.error ? null : { total: (c.data ?? []).length, live: ((c.data ?? []) as Array<{ status: string | null }>).filter((r) => r.status === "live").length }
+  const error = d.error || c.error ? "Part of the platform's marketing could not be read just now, so its count is missing below — not zero." : null
+  return { visible: true, href, error, drafts, campaigns }
+}
+
 async function sessionCatalogViewer() {
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.userId || !ctx.brokerageId) return null
@@ -365,10 +444,13 @@ async function sessionCatalogViewer() {
 /** The unified, scoped read. Filters are view choices only — they can narrow what the session may see, never widen it. */
 export async function getContentCommandCenter(filters?: Omit<CatalogFilters, "perSourceLimit">): Promise<{
   success: boolean; rows: CatalogRow[]; scopeLabel: string | null; notice: string | null; perSourceLimit: number | null; error?: string
+  /** WAVE 159 (159K2): the delivery lifecycle in order, with the words a person reads — the ONE vocabulary (content-catalog). */
+  stages: Array<{ stage: CatalogLifecycleStage; label: string }>
 }> {
+  const { readContentCatalog, CATALOG_LIFECYCLE_STAGES, CATALOG_LIFECYCLE_LABEL } = await import("@/lib/marketing/content-catalog")
+  const stages = CATALOG_LIFECYCLE_STAGES.map((stage) => ({ stage, label: CATALOG_LIFECYCLE_LABEL[stage] }))
   const session = await sessionCatalogViewer()
-  if (!session) return { success: false, rows: [], scopeLabel: null, notice: null, perSourceLimit: null, error: "Sign in to see your content." }
-  const { readContentCatalog } = await import("@/lib/marketing/content-catalog")
+  if (!session) return { success: false, rows: [], scopeLabel: null, notice: null, perSourceLimit: null, error: "Sign in to see your content.", stages }
   const read = await readContentCatalog(session.db, session.viewer, { ...(filters ?? {}) })
   let notice: string | null = session.viewer.refusal
   if (read.unreadable.length) {
@@ -378,7 +460,7 @@ export async function getContentCommandCenter(filters?: Omit<CatalogFilters, "pe
       raw: read.unreadable.map((u) => `${u.table}: ${u.error}`).join("; "), context: "content-command-center",
     }).sentence
   }
-  return { success: true, rows: read.rows, scopeLabel: read.scopeLabel, notice, perSourceLimit: read.perSourceLimit }
+  return { success: true, rows: read.rows, scopeLabel: read.scopeLabel, notice, perSourceLimit: read.perSourceLimit, stages }
 }
 
 // ─── DELEGATED OFFICE MARKETING (wave 155, lane 155D — owner R7: "if the office is sending marketing for the brokerage
@@ -391,7 +473,7 @@ export async function getContentCommandCenter(filters?: Omit<CatalogFilters, "pe
 // clears the key; revoking the membership (revoked_at) ends it too. Every grant / revoke is on the action ledger.
 
 async function delegationDoor(input: { memberUserId: string; actsFor: "brokerage" | "team"; teamId?: string | null }) {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   const userId = ctx.userId, brokerageId = ctx.brokerageId
   if (!ctx.isAuthenticated || !userId || !brokerageId) return { ok: false as const, error: "Your workspace couldn't be confirmed. Sign in again." }
   if (!input.memberUserId) return { ok: false as const, error: "Choose the person who will market for this principal." }
@@ -414,8 +496,24 @@ async function delegationDoor(input: { memberUserId: string; actsFor: "brokerage
   return { ok: true as const, svc, userId, brokerageId, teamId, membership: m }
 }
 
-export async function grantMarketingDelegation(input: { memberUserId: string; actsFor: "brokerage" | "team"; teamId?: string | null; may?: Array<"prepare" | "approve"> }) {
-  const door = await delegationDoor(input)
+/** WAVE 157 (157B): the session actor for an AGENT grant (the kernel re-checks authority over the agent itself). */
+async function agentGrantActor() {
+  const ctx = await getStaffAgentContext()
+  if (!ctx.isAuthenticated || !ctx.userId || !ctx.brokerageId) return null
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  return { svc: createServiceClient() as never, actor: { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType ?? null } }
+}
+
+export async function grantMarketingDelegation(input: { memberUserId: string; actsFor: "brokerage" | "team" | "agent"; teamId?: string | null; may?: Array<"prepare" | "approve">; principalUserId?: string; ops?: string[]; kinds?: string[]; effectiveFrom?: string | null; expiresAt?: string | null; connectedAccountIds?: string[] }) {
+  // WAVE 157 (157B): DELEGATED AUTHORING FOR ONE AGENT rides this same door (lib/marketing/agent-delegated-work.ts
+  // grantAgentDelegation — the grant is written on the staff member's membership, beside the brokerage / team delegation).
+  if (input.actsFor === "agent") {
+    const s = await agentGrantActor()
+    if (!s) return { success: false, error: "Your workspace couldn't be confirmed. Sign in again." }
+    const { grantAgentDelegation } = await import("@/lib/marketing/agent-delegated-work")
+    return grantAgentDelegation(s.svc, s.actor, { staffUserId: input.memberUserId, principalUserId: input.principalUserId ?? "", ops: input.ops, kinds: input.kinds, effectiveFrom: input.effectiveFrom ?? null, expiresAt: input.expiresAt ?? null, connectedAccountIds: input.connectedAccountIds })
+  }
+  const door = await delegationDoor({ memberUserId: input.memberUserId, actsFor: input.actsFor, teamId: input.teamId })
   if (!door.ok) return { success: false, error: door.error }
   const { MARKETING_DELEGATION_KEY, MARKETING_DELEGATION_ACTIONS } = await import("@/lib/kernel/approval-authority")
   const may = [...new Set((input.may?.length ? input.may : ["prepare", "approve"]).filter((x) => (MARKETING_DELEGATION_ACTIONS as readonly string[]).includes(x)))]
@@ -447,8 +545,15 @@ export async function grantMarketingDelegation(input: { memberUserId: string; ac
   return r.n === 1 ? { success: true, membershipId: membership.id, may } : { success: false, error: r.error ?? "The grant was not saved." }
 }
 
-export async function revokeMarketingDelegation(input: { memberUserId: string; actsFor: "brokerage" | "team"; teamId?: string | null }) {
-  const door = await delegationDoor(input)
+export async function revokeMarketingDelegation(input: { memberUserId: string; actsFor: "brokerage" | "team" | "agent"; teamId?: string | null; grantId?: string; reason?: string | null }) {
+  if (input.actsFor === "agent") {
+    const s = await agentGrantActor()
+    if (!s) return { success: false, error: "Your workspace couldn't be confirmed. Sign in again." }
+    if (!input.grantId) return { success: false, error: "Choose the grant to revoke." }
+    const { revokeAgentDelegation } = await import("@/lib/marketing/agent-delegated-work")
+    return revokeAgentDelegation(s.svc, s.actor, { staffUserId: input.memberUserId, grantId: input.grantId, reason: input.reason ?? null })
+  }
+  const door = await delegationDoor({ memberUserId: input.memberUserId, actsFor: input.actsFor, teamId: input.teamId })
   if (!door.ok) return { success: false, error: door.error }
   const { MARKETING_DELEGATION_KEY } = await import("@/lib/kernel/approval-authority")
   const { svc, userId, brokerageId, membership } = door
@@ -515,6 +620,78 @@ export async function getMarketingDelegations(): Promise<{
     people: ((people.data ?? []) as Array<{ id: string; user_type: string | null }>).map((p) => ({ id: p.id, name: name.get(p.id) ?? "Unnamed seat", userType: p.user_type ?? "unknown" })),
     current,
   }
+}
+
+/** WAVE 157 (157B): the AGENT delegation board — which agents this seat may grant for (itself when it is an active agent;
+ *  otherwise the agents its C34 hierarchy covers), the workspace's staff seats, the agent grants in force or on record for
+ *  those agents (revoked ones kept as evidence), the tenant's delegated review policy, and — when there is no staff seat to
+ *  grant — the REAL plan seat constraint from the one seat gate (D06). */
+export async function getAgentMarketingDelegations(): Promise<{
+  success: boolean; error?: string
+  principals: Array<{ userId: string; name: string }>; staff: Array<{ userId: string; name: string; userType: string }>
+  grants: Array<{ grantId: string; staffUserId: string; staffName: string; principalUserId: string; principalName: string; ops: string[]; kinds: string[]; effectiveFrom: string | null; expiresAt: string | null; revokedAt: string | null; revokeReason: string | null; scope: string; grantedBy: string | null; confirmedByAgent: boolean; publishAccountIds: string[] }>
+  /** The VIEWER's OWN active connected accounts — what they may name on a grant that lets staff queue posts in their name (D16:
+   *  only the agent adds publish, and staff publish only to an account the grant names). Never anyone else's accounts. */
+  myPublishAccounts: Array<{ id: string; platform: string; name: string }>
+  seatConstraint: { staffSeat: { allowed: boolean; message: string }; producerSeat: { allowed: boolean; message: string } } | null
+  delegatedReview: string[]; canSetReview: boolean
+}> {
+  const empty = { principals: [], staff: [], grants: [], myPublishAccounts: [], seatConstraint: null, delegatedReview: [], canSetReview: false }
+  const s = await agentGrantActor()
+  if (!s) return { success: false, ...empty, error: "Sign in to manage delegated marketing." }
+  const svc = s.svc as any, B = s.actor.brokerageId, me = s.actor.userId
+  const { resolveViewerHierarchy } = await import("@/lib/kernel/resolve-user-office")
+  const h = await resolveViewerHierarchy(svc, { userId: me, brokerageId: B })
+  if (!h.ok) return { success: false, ...empty, error: `Your access could not be checked (${h.error}).` }
+  const { WORKSPACE_STAFF_ROLES } = await import("@/lib/kernel/tier-role-matrix")
+  const [agents, users, mem, tm, mine] = await Promise.all([
+    svc.from("agents").select("id, user_id, is_active").eq("brokerage_id", B).not("user_id", "is", null),
+    svc.from("users").select("id, first_name, last_name, user_type, status, deleted_at, location_id").eq("brokerage_id", B).limit(500),
+    svc.from("organization_members").select("id, user_id, scope_kind, location_id, team_id, permissions").eq("brokerage_id", B).is("revoked_at", null),
+    svc.from("team_members").select("agent_id, team_id").eq("brokerage_id", B).eq("is_active", true),
+    svc.from("social_media_accounts").select("id, platform, account_name").eq("brokerage_id", B).eq("user_id", me).eq("is_active", true),
+  ])
+  const err = agents.error ?? users.error ?? mem.error ?? tm.error ?? mine.error
+  if (err) return { success: false, ...empty, error: `The delegation board could not be read (${err.message}).` }
+  const userRows = (users.data ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null; user_type: string | null; status: string | null; deleted_at: string | null; location_id: string | null }>
+  const byId = new Map(userRows.map((u) => [u.id, u]))
+  const nm = (id: string) => { const u = byId.get(id); return [u?.first_name, u?.last_name].filter(Boolean).join(" ") || "Unnamed seat" }
+  const active = (u: (typeof userRows)[number] | undefined) => !!u && !u.deleted_at && (u.status == null || u.status === "active")
+  const teamsOf = new Map<string, string[]>()
+  for (const r of (tm.data ?? []) as Array<{ agent_id: string; team_id: string }>) teamsOf.set(r.agent_id, [...(teamsOf.get(r.agent_id) ?? []), r.team_id])
+  const principals = ((agents.data ?? []) as Array<{ id: string; user_id: string; is_active: boolean | null }>)
+    .filter((a) => a.is_active !== false && active(byId.get(a.user_id)))
+    .filter((a) => a.user_id === me || h.scope.aggregate || (!!byId.get(a.user_id)?.location_id && h.scope.locationIds.includes(byId.get(a.user_id)!.location_id!)) || (teamsOf.get(a.id) ?? []).some((t) => h.scope.teamIds.includes(t)))
+    .map((a) => ({ userId: a.user_id, name: nm(a.user_id) }))
+  const pset = new Set(principals.map((p) => p.userId))
+  const staff = userRows.filter((u) => active(u) && !!u.user_type && (WORKSPACE_STAFF_ROLES as readonly string[]).includes(u.user_type)).map((u) => ({ userId: u.id, name: nm(u.id), userType: u.user_type! }))
+  const { parseAgentMarketingGrants } = await import("@/lib/kernel/approval-authority")
+  const grants = ((mem.data ?? []) as any[]).flatMap(parseAgentMarketingGrants).filter((g) => pset.has(g.principalUserId)).map((g) => ({
+    grantId: g.grantId, staffUserId: g.staffUserId, staffName: nm(g.staffUserId), principalUserId: g.principalUserId, principalName: nm(g.principalUserId),
+    ops: g.ops, kinds: g.kinds, effectiveFrom: g.effectiveFrom, expiresAt: g.expiresAt, revokedAt: g.revokedAt, revokeReason: g.revokeReason, scope: g.scopeKind, grantedBy: g.grantedBy, confirmedByAgent: !!g.confirmedByPrincipalAt || g.grantedBy === g.principalUserId,
+    publishAccountIds: g.connectedAccountIds ?? [],
+  }))
+  const myPublishAccounts = ((mine.data ?? []) as Array<{ id: string; platform: string | null; account_name: string | null }>).map((a) => ({ id: a.id, platform: a.platform ?? "", name: a.account_name ?? "Unnamed account" }))
+  const { readDelegatedReviewPolicy, delegationSeatConstraint } = await import("@/lib/marketing/agent-delegated-work")
+  const policy = await readDelegatedReviewPolicy(svc, B)
+  const otherStaff = staff.filter((x) => x.userId !== me)
+  return { success: true, principals, staff: otherStaff, grants, myPublishAccounts, seatConstraint: otherStaff.length ? null : await delegationSeatConstraint(svc, B), delegatedReview: policy.require, canSetReview: h.scope.aggregate }
+}
+
+/** WAVE 157 (157B): the AGENT confirms a grant their team lead / broker issued, so it no longer rests on that grantor. */
+export async function confirmAgentMarketingDelegation(input: { staffUserId: string; grantId: string }) {
+  const s = await agentGrantActor()
+  if (!s) return { success: false, error: "Sign in to confirm a grant." }
+  const { confirmAgentDelegation } = await import("@/lib/marketing/agent-delegated-work")
+  return confirmAgentDelegation(s.svc, s.actor, input)
+}
+
+/** WAVE 157 (157B, D20): the review a delegated, personally attributed piece needs on top of the agent's own approval. */
+export async function setDelegatedMarketingReview(require: string[]) {
+  const s = await agentGrantActor()
+  if (!s) return { success: false, error: "Sign in to change the review policy." }
+  const { setDelegatedReviewPolicy } = await import("@/lib/marketing/agent-delegated-work")
+  return setDelegatedReviewPolicy(s.svc, s.actor, Array.isArray(require) ? require : [])
 }
 
 // The ACTION door is NOT here: app/api/marketing/content-command/route.ts (POST) — the writers' graphs would otherwise land

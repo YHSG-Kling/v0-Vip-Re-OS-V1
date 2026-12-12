@@ -33,6 +33,7 @@
  *      who asked, when, and what was requested.
  */
 
+import { requireStaffCaller } from "@/lib/auth/require-caller"
 import { createClient } from "@/lib/supabase/server"
 import { requireAuth } from "@/lib/kernel/api-auth"
 import { dispatchEmail, dispatchSms } from "@/lib/providers/dispatch"
@@ -47,6 +48,9 @@ export async function requestLenderStatusUpdateAction(input: {
   const supabase = await createClient()
   const auth = await requireAuth(supabase)
   if (!auth.ok) return { success: false as const, error: "unauthenticated" }
+  // wave 159 (159F6): the staff-seat floor — a client or vendor seat is refused before any read, write or send
+  const seat = await requireStaffCaller()
+  if (!seat.ok) return { success: false as const, error: seat.reason === "forbidden_seat" ? "forbidden_seat" : "unauthenticated" }
 
   if (!input.items?.length) return { success: false as const, error: "no_items" }
 
@@ -127,6 +131,7 @@ export async function requestLenderStatusUpdateAction(input: {
         brokerageId: txn.brokerage_id,
         userId: auth.userId,
         systemSource: "lender_status_request",
+        channelPurpose: "transactional", // D11 (157R.1)
         // The loan officer is a working party on a deal they are assigned to —
         // a request for their own file's status, not marketing.
         transactional: true,

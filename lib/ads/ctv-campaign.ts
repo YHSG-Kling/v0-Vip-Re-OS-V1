@@ -58,6 +58,8 @@ import { VIDEO_FINISHED_STATUSES } from "@/lib/video/video-status"
 import { classifyPublicVideo } from "@/lib/video/public-video"
 import { tvSpotOf, TV_SPOT_SPEC } from "@/lib/video/tv-spot"
 import { TV_AD_CAMPAIGN_PLATFORMS } from "@/lib/integrations/ad-campaign-vocabulary"
+import { housingTargetingViolations } from "@/lib/ads/connectors/ad-payload"
+import { approvalFingerprint, requirePublishApprover } from "@/lib/kernel/approval-authority"
 
 // ─── THE TV CONNECTIONS (wave 146, lane 146E — owner ruling 8, 2026-10-29) ─────────────────────────────────
 // "groundtruth (https://api-docs.groundtruth.com/) and stackadapt are 2 tv connections." They are ADAPTERS on this
@@ -345,8 +347,13 @@ export async function stageCtvCampaign(input: StageCtvCampaignInput): Promise<St
   const dmas = normalizeList(targeting.dmas)
   const cities = normalizeList(targeting.cities)
   const zips = normalizeList(targeting.zips)
-  if (dmas.length + cities.length + zips.length === 0) {
-    return { success: false, error: "Targeting requires at least one DMA, city, or ZIP" }
+  // 159F5 (R2D-06): THE ONE HOUSING RULE the Meta and Google builders already answer to — no ZIP (a redlining / steering proxy),
+  // and no age or gender (CtvTargeting carries neither field; the rule would refuse them if it ever did). Refused in words before
+  // any read or write.
+  const housing = housingTargetingViolations("ctv", { zips })
+  if (housing.length > 0) return { success: false, error: housing.join("; ") }
+  if (dmas.length + cities.length === 0) {
+    return { success: false, error: "Targeting requires at least one DMA or city" }
   }
   if (!videoProjectId && !listingId) {
     return { success: false, error: "Pick a video (videoProjectId) or a listing to source one from" }
@@ -632,14 +639,24 @@ export async function ensureCtvBroadcastReady(input: {
   if (!input.campaignId || !input.brokerageId) return { ok: false, reason: "campaign and tenant required" }
   const svc = input.client ?? createServiceClient()
   const { data: c, error } = await svc
-    .from("ad_campaigns").select("id, platform, targeting_config")
+    .from("ad_campaigns").select("id, platform, daily_budget, lifetime_budget, targeting_config")
     .eq("id", input.campaignId).eq("brokerage_id", input.brokerageId).maybeSingle()
   if (error) return { ok: false, reason: `campaign read refused: ${error.message}` }
-  const campaign = c as { id: string; platform: string; targeting_config: Record<string, unknown> | null } | null
+  const campaign = c as CtvVersionRow | null
   if (!campaign) return { ok: false, reason: "campaign not found in this brokerage" }
   // Every TV connection rides THIS gate (wave 146, ruling 8): vibe_ctv, groundtruth, stackadapt — nothing else.
   if (!isCtvTvPlatform(campaign.platform)) return { ok: false, reason: `campaign platform is '${campaign.platform}', not a TV connection (${CTV_TV_PLATFORMS.join(", ")})` }
   const cfg = campaign.targeting_config ?? {}
+  // THE ONE HOUSING RULE AT THE AUTHORITATIVE WRITE (wave 159 integrator — R2D-06 residual): 159F5 refuses a ZIP when a spot is
+  // STAGED, but a draft staged before that kept its `zips`, and lib/providers/vibe.ts sends them on as zip_codes. Every TV launch
+  // door runs this gate before any provider is asked, so a legacy row is refused here — never broadcast, and never silently
+  // stripped (DG-07): the person makes a corrected city/region VERSION of it (forkCtvCampaignToCompliantGeography, below).
+  const zipProblem = ctvZipTargetingProblem(cfg)
+  if (zipProblem) return { ok: false, reason: zipProblem }
+  // DG-07 (wave 159, lane Y10): a corrected VERSION broadcasts only on its OWN approval of THIS revision — the earlier
+  // spot's approval never carries over, and an edit after approval (budget, geography, creative, topic, provider) re-opens it.
+  const version = await ctvVersionApproval(svc, input.brokerageId, campaign)
+  if (!version.ok) return { ok: false, reason: version.reason }
   // Contract C5: a TOPIC spot re-reads its approval at the authoritative write — an approval revoked (or a topic
   // rejected) after staging never broadcasts. Both launch doors run this gate.
   const topicId = typeof cfg.topic_id === "string" && cfg.topic_id ? cfg.topic_id : null
@@ -765,23 +782,24 @@ export async function stageCtvCampaignForVideo(input: {
   const video = v as { id: string; listing_id: string | null; agent_id: string | null } | null
   if (!video) return { ok: false, reason: "video not found in this brokerage" }
 
-  // Geography: the listing's ZIP + city, else the brokerage's city. Never a
-  // demographic (Fair Housing) — the same rule the manual lane enforces.
+  // Geography: the listing's CITY, else the brokerage's city. Never a demographic and never a ZIP (Fair Housing — 159F5, R2D-06:
+  // the one housing rule, lib/ads/connectors/ad-payload.ts housingTargetingViolations, refuses a ZIP on every channel; this path
+  // used to target the listing's ZIP and would now be refused at the stage).
   const targeting: CtvTargeting = {}
   let agentRecordId: string | null = video.agent_id
   if (video.listing_id) {
-    const { data: l } = await svc.from("listings").select("city, zip, agent_id").eq("id", video.listing_id).maybeSingle()
-    const listing = l as { city: string | null; zip: string | null; agent_id: string | null } | null
-    if (listing?.zip) targeting.zips = [listing.zip]
+    const { data: l, error: lError } = await svc.from("listings").select("city, agent_id").eq("id", video.listing_id).eq("brokerage_id", input.brokerageId).maybeSingle()
+    if (lError) return { ok: false, reason: `listing read refused: ${lError.message}` }
+    const listing = l as { city: string | null; agent_id: string | null } | null
     if (listing?.city) targeting.cities = [listing.city]
     agentRecordId = agentRecordId ?? listing?.agent_id ?? null
   }
-  if (!targeting.zips?.length && !targeting.cities?.length) {
+  if (!targeting.cities?.length) {
     const { data: b } = await svc.from("brokerages").select("city").eq("id", input.brokerageId).maybeSingle()
     const city = (b as { city: string | null } | null)?.city
     if (city) targeting.cities = [city]
   }
-  if (!targeting.zips?.length && !targeting.cities?.length) return { ok: false, reason: "no geography: the listing has no ZIP/city and the brokerage has no city" }
+  if (!targeting.cities?.length) return { ok: false, reason: "no geography: the listing has no city and the brokerage has no city" }
 
   // agents.id and users.id are DISJOINT (§3) — cross via the resolver.
   let agentUserId: string | null = null
@@ -802,4 +820,315 @@ export async function stageCtvCampaignForVideo(input: {
   })
   if (!staged.success || !staged.package) return { ok: false, reason: staged.error ?? "stage failed" }
   return { ok: true, campaignId: staged.package.campaignId }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// THE LEGACY ZIP SPOT → A CORRECTED, SEPARATELY APPROVED VERSION (wave 159, lane Y10 — DG-07, gate G159-N21)
+//
+// Owner ruling DG-07: "Reject any housing-ad draft still carrying ZIP targeting before broadcast. Offer duplicate → compliant
+// city/region/broader-audience draft → new rule check → new authorized approval, and preserve the old version. Do not silently
+// strip ZIPs on an already-approved campaign. Revalidate at staging, edit, schedule and dispatch."
+//
+//   staging   stageCtvCampaign refuses a ZIP (159F5) — unchanged;
+//   edit      a TV spot's geography changes ONLY by forking a new version (forkCtvCampaignToCompliantGeography): the input
+//             carries DMAs / cities, the SAME housing rule runs on the new version, and the original row is not written at all
+//             (it keeps its ZIPs and stays refused — never stripped in place);
+//   approval  approveCtvCampaignVersion: a PERSON the C5 answer permits (requirePublishApprover, asset kind tv_spot) approves
+//             THIS revision (ctvCampaignRevision — the fields that change where it runs, what it spends, what it shows and on
+//             which provider); the decision is an approval_items row (item type CTV_VERSION_APPROVAL_ITEM_TYPE) naming the
+//             revision. No session, no approver: a scheduler, the Ads Manager executor or a model never approves a version;
+//   schedule  lib/ads/ad-manager.ts proposeAdLaunches asks ctvLaunchPolicyCheck before it proposes a TV launch;
+//   dispatch  ensureCtvBroadcastReady (every provider door) and app/actions/ctv-ads.ts markCtvCampaignLaunchedAction (the
+//             human "launched it by hand" door) refuse a ZIP row and a version without its own current approval.
+// The approval is RE-READ at the authoritative write: the latest decision on this version must be an approval of the CURRENT
+// revision by a person who may still approve it — an approval of an earlier revision, of the original spot, or by someone who
+// has since lost the authority is refused, by name. Built on the survivors: housingTargetingViolations (the one housing rule),
+// approvalFingerprint + requirePublishApprover (lib/kernel/approval-authority.ts), approval_items, withActionLedger.
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+/** approval_items.item_type for "a person approved THIS version of a TV spot" (one vocabulary, §6). */
+export const CTV_VERSION_APPROVAL_ITEM_TYPE = "ctv_campaign_version" as const
+
+type CtvVersionRow = {
+  id: string
+  platform: string
+  daily_budget?: number | string | null
+  lifetime_budget?: number | string | null
+  targeting_config: Record<string, unknown> | null
+}
+
+function stringList(v: unknown): string[] {
+  return Array.isArray(v) ? v.map((x) => String(x ?? "").trim()).filter(Boolean) : []
+}
+
+/**
+ * PURE. The revision of a TV spot version: the fields whose change makes it a different decision — where it runs (DMAs,
+ * cities, ZIPs), what it spends (daily / lifetime budget, the CPM bid), what it shows (the video, the topic, the listing) and
+ * on which provider. The creative URL is NOT in it: the broadcast gate itself repoints that at the TV master of the SAME video.
+ * @proofSeam scripts/wave159-y10-guard.ts computes the expected approved revision with it; ctvVersionApproval, forkCtvCampaignToCompliantGeography and approveCtvCampaignVersion in this file are its only product callers.
+ */
+export function ctvCampaignRevision(row: Pick<CtvVersionRow, "platform" | "daily_budget" | "lifetime_budget" | "targeting_config">): string {
+  const cfg = row.targeting_config ?? {}
+  const num = (v: unknown) => (v == null || v === "" ? null : Number(v))
+  return approvalFingerprint({
+    platform: row.platform ?? null,
+    daily_budget: num(row.daily_budget),
+    lifetime_budget: num(row.lifetime_budget),
+    bid_cpm_usd: num(cfg.bid_cpm_usd),
+    dmas: stringList(cfg.dmas).sort(),
+    cities: stringList(cfg.cities).sort(),
+    zips: stringList(cfg.zips).sort(),
+    video_project_id: cfg.video_project_id ?? null,
+    topic_id: cfg.topic_id ?? null,
+    listing_id: cfg.listing_id ?? null,
+  })
+}
+
+/** PURE. The housing rule on a staged row's geography, in words — or null when it passes. */
+function ctvZipTargetingProblem(cfg: Record<string, unknown>): string | null {
+  const housing = housingTargetingViolations("ctv", { zips: stringList(cfg.zips) })
+  if (housing.length === 0) return null
+  return `${housing.join("; ")} — this spot was staged before the rule. It is kept as it is (nothing is removed from it); make a city or region version of it and approve that version to broadcast`
+}
+
+type VersionApprovalRow = { id: string; status: string | null; reviewed_by: string | null; reviewed_at: string | null; submitted_at: string | null; review_notes: string | null }
+
+/**
+ * Is this row a forked VERSION, and if so is it approved AS IT IS NOW? A row that is not a fork answers ok (its own gates
+ * decide it, unchanged). FAIL CLOSED: an unreadable approval is a refusal.
+ */
+async function ctvVersionApproval(
+  svc: { from: (t: string) => any }, brokerageId: string, row: CtvVersionRow,
+): Promise<{ ok: true; approvalItemId: string | null; revision: string } | { ok: false; reason: string }> {
+  const cfg = row.targeting_config ?? {}
+  const revision = ctvCampaignRevision(row)
+  const forkedFrom = typeof cfg.forked_from_campaign_id === "string" && cfg.forked_from_campaign_id ? cfg.forked_from_campaign_id : null
+  if (!forkedFrom) return { ok: true, approvalItemId: null, revision }
+  const { data, error } = await svc
+    .from("approval_items").select("id, status, reviewed_by, reviewed_at, submitted_at, review_notes")
+    .eq("brokerage_id", brokerageId).eq("item_id", row.id).eq("item_type", CTV_VERSION_APPROVAL_ITEM_TYPE).limit(50)
+  if (error) return { ok: false, reason: `this version's approval could not be read (${error.message ?? "refused"}) — it is not broadcast until it can be` }
+  const at = (r: VersionApprovalRow) => Date.parse(r.reviewed_at ?? r.submitted_at ?? "") || 0
+  const decided = ((data ?? []) as VersionApprovalRow[]).filter((r) => r.status === "approved" || r.status === "rejected").sort((a, b) => at(b) - at(a))
+  const latest = decided[0]
+  if (!latest) return { ok: false, reason: "this city/region version has not been approved yet — the earlier spot's approval does not carry over; a person who approves this spot must approve this version" }
+  if (latest.status !== "approved") return { ok: false, reason: "the latest decision on this version is a rejection" }
+  let approvedRevision: unknown = null
+  try { approvedRevision = (JSON.parse(String(latest.review_notes ?? "null")) as { revision?: unknown } | null)?.revision ?? null } catch { approvedRevision = null }
+  if (approvedRevision !== revision) {
+    return { ok: false, reason: "this version changed after it was approved (its geography, budget, bid, video, topic or provider) — the change needs a new approval" }
+  }
+  if (!latest.reviewed_by) return { ok: false, reason: "the approval names no person — a scheduler, the Ads Manager or a model never approves a TV spot" }
+  const who = await requirePublishApprover({ brokerageId, assetKind: "tv_spot", assetTable: "ad_campaigns", assetId: row.id, approverUserId: latest.reviewed_by, client: svc })
+  if (!who.ok) return { ok: false, reason: `the person who approved this version can no longer approve it (${who.reason}) — it needs a new approval` }
+  return { ok: true, approvalItemId: latest.id, revision }
+}
+
+/**
+ * The launch policy of a staged TV row WITHOUT the creative checks: the housing rule on its geography, and — for a forked
+ * version — its own approval of the current revision. The schedule door (proposeAdLaunches) and the human mark-as-launched
+ * door call this; ensureCtvBroadcastReady runs the same two checks inline before the creative ones.
+ */
+export async function ctvLaunchPolicyCheck(input: {
+  campaignId: string
+  brokerageId: string
+  client?: ReturnType<typeof createServiceClient>
+}): Promise<{ ok: true; revision: string; versionApprovalItemId: string | null } | { ok: false; reason: string }> {
+  if (!input.campaignId || !input.brokerageId) return { ok: false, reason: "campaign and tenant required" }
+  const svc = input.client ?? createServiceClient()
+  const { data, error } = await svc
+    .from("ad_campaigns").select("id, platform, daily_budget, lifetime_budget, targeting_config")
+    .eq("id", input.campaignId).eq("brokerage_id", input.brokerageId).maybeSingle()
+  if (error) return { ok: false, reason: `campaign read refused: ${error.message}` }
+  const row = data as CtvVersionRow | null
+  if (!row) return { ok: false, reason: "campaign not found in this brokerage" }
+  if (!isCtvTvPlatform(row.platform)) return { ok: false, reason: `campaign platform is '${row.platform}', not a TV connection` }
+  const zipProblem = ctvZipTargetingProblem(row.targeting_config ?? {})
+  if (zipProblem) return { ok: false, reason: zipProblem }
+  const version = await ctvVersionApproval(svc, input.brokerageId, row)
+  if (!version.ok) return { ok: false, reason: version.reason }
+  return { ok: true, revision: version.revision, versionApprovalItemId: version.approvalItemId }
+}
+
+/** The staged keys a new version carries over: the creative, the topic and its approval provenance, the bid. NOTHING about a
+ *  launch, a provider id, a provider state or an approval of the earlier spot is carried (an allow-list, not a strip-list). */
+const CTV_FORK_CARRIED_KEYS = [
+  "play", "bid_cpm_usd", "creative_video_url", "creative_source", "tv_spot_spec_version", "creative_duration", "video_project_id",
+  "listing_id", "topic_id", "topic_title", "topic_approval_item_id", "topic_approved_at",
+] as const
+
+export type ForkCtvResult =
+  | { ok: true; campaignId: string; forkedFromCampaignId: string; version: number; revision: string; approvers: string }
+  | { ok: false; reason: string }
+
+/**
+ * DG-07 "duplicate → compliant city/region draft → new rule check": make a NEW draft of a legacy ZIP-targeted TV spot, with the
+ * geography the person gives (DMAs / cities — never a ZIP), and leave the original exactly as it is. The new draft needs its
+ * own approval (approveCtvCampaignVersion) before any launch door will broadcast it. Tenant and person come from the caller's
+ * verified session; the original is read tenant-pinned.
+ */
+export async function forkCtvCampaignToCompliantGeography(input: {
+  campaignId: string
+  brokerageId: string
+  actorUserId: string
+  targeting: { dmas?: string[]; cities?: string[] }
+  campaignName?: string
+  client?: ReturnType<typeof createServiceClient>
+  now?: Date
+}): Promise<ForkCtvResult> {
+  if (!input.campaignId || !input.brokerageId || !input.actorUserId) return { ok: false, reason: "the spot, the brokerage and the person making the new version are all required" }
+  const dmas = stringList(input.targeting?.dmas)
+  const cities = stringList(input.targeting?.cities)
+  // THE NEW RULE CHECK, on the new version's own geography, before anything is read or written. A ZIP passed anyway (an untyped
+  // caller) is REFUSED, never dropped: nothing about the targeting changes without the person seeing it.
+  const passedZips = stringList((input.targeting as { zips?: unknown } | undefined)?.zips)
+  const housing = housingTargetingViolations("ctv", { zips: passedZips })
+  if (housing.length > 0) return { ok: false, reason: `the new version still targets ZIP codes: ${housing.join("; ")}` }
+  if (dmas.length + cities.length === 0) return { ok: false, reason: "the new version needs at least one region (DMA) or city — a TV spot never falls back to running everywhere" }
+
+  const svc = input.client ?? createServiceClient()
+  const { data, error } = await svc
+    .from("ad_campaigns")
+    .select("id, brokerage_id, agent_user_id, team_id, visibility_scope, campaign_name, platform, objective, status, daily_budget, lifetime_budget, start_date, end_date, marketing_campaign_id, targeting_config")
+    .eq("id", input.campaignId).eq("brokerage_id", input.brokerageId).maybeSingle()
+  if (error) return { ok: false, reason: `the spot could not be read (${error.message}) — nothing was made` }
+  const orig = data as (CtvVersionRow & { agent_user_id: string | null; team_id: string | null; visibility_scope: string | null; campaign_name: string | null; objective: string | null; status: string | null; start_date: string | null; end_date: string | null; marketing_campaign_id: string | null }) | null
+  if (!orig) return { ok: false, reason: "the spot is not in this brokerage" }
+  if (!isCtvTvPlatform(orig.platform)) return { ok: false, reason: "only a streaming-TV spot is corrected this way" }
+  const cfg = orig.targeting_config ?? {}
+  const oldZips = stringList(cfg.zips)
+  if (oldZips.length === 0) return { ok: false, reason: "this spot does not target ZIP codes — there is nothing to correct" }
+
+  // One open corrected version per spot: a second request names the first instead of stacking drafts.
+  const { data: prior, error: priorErr } = await svc
+    .from("ad_campaigns").select("id, status")
+    .eq("brokerage_id", input.brokerageId).contains("targeting_config", { forked_from_campaign_id: orig.id }).limit(5)
+  if (priorErr) return { ok: false, reason: `earlier versions could not be checked (${priorErr.message}) — nothing was made` }
+  const open = ((prior ?? []) as Array<{ id: string; status: string | null }>).find((r) => r.status === "draft")
+  if (open) return { ok: false, reason: "a city/region version of this spot is already a draft — approve or change that one" }
+
+  const carried: Record<string, unknown> = {}
+  for (const k of CTV_FORK_CARRIED_KEYS) if (k in cfg) carried[k] = cfg[k]
+  const priorVersion = Number(cfg.version ?? 1)
+  const version = (Number.isFinite(priorVersion) && priorVersion >= 1 ? Math.floor(priorVersion) : 1) + 1
+  const nowIso = (input.now ?? new Date()).toISOString()
+  const newConfig: Record<string, unknown> = {
+    ...carried,
+    dmas, cities, zips: [],
+    version,
+    forked_from_campaign_id: orig.id,
+    fork: {
+      reason: "zip_targeting_not_allowed_for_housing_ads",
+      replaced_zip_count: oldZips.length,
+      forked_by: input.actorUserId,
+      forked_at: nowIso,
+      rule_check: { rule: "housing_targeting", channel: "ctv", passed: true, checked_at: nowIso },
+    },
+  }
+  const newRow = {
+    brokerage_id: input.brokerageId,
+    agent_user_id: orig.agent_user_id,
+    team_id: orig.team_id,
+    visibility_scope: orig.visibility_scope,
+    created_by: input.actorUserId,
+    campaign_name: (input.campaignName ?? "").trim() || `${(orig.campaign_name ?? "Streaming TV spot").trim()} — city/region version ${version}`,
+    platform: orig.platform,
+    objective: orig.objective ?? "awareness",
+    status: "draft",
+    daily_budget: orig.daily_budget ?? null,
+    lifetime_budget: orig.lifetime_budget ?? null,
+    start_date: orig.start_date ?? null,
+    end_date: orig.end_date ?? null,
+    marketing_campaign_id: orig.marketing_campaign_id ?? null,
+    targeting_config: newConfig,
+  }
+  const revision = ctvCampaignRevision({ platform: orig.platform, daily_budget: newRow.daily_budget, lifetime_budget: newRow.lifetime_budget, targeting_config: newConfig })
+
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  const made = await withActionLedger<{ id: string | null; error: string | null }>(
+    {
+      brokerageId: input.brokerageId, action: "ads.ctv.version_fork", actor: { type: "user", userId: input.actorUserId },
+      subject: { type: "ad_campaign", id: orig.id }, reasonCode: "HUMAN_REQUESTED", systemSource: "ctv_lane", riskClass: "LOW_RISK_WRITE",
+      reasonDetail: `a city/region version of a TV spot that targeted ${oldZips.length} ZIP code(s); the original is kept unchanged`,
+      cycle: `ctv_version_fork:${orig.id}:${revision}`,
+      detail: { forked_from_campaign_id: orig.id, version, revision, dmas, cities, replaced_zip_count: oldZips.length, rule_check: "housing_targeting passed" },
+    },
+    async () => {
+      const { data: ins, error: insErr } = await svc.from("ad_campaigns").insert(newRow).select("id").maybeSingle()
+      if (insErr) return { id: null, error: insErr.message as string }
+      return { id: ((ins as { id?: string } | null)?.id ?? null), error: ins ? null : "no row returned" }
+    },
+    {
+      settle: (r) => (r.id ? { status: "executed", outcome: "ctv_version_forked", providerRef: r.id } : { status: "failed", outcome: "ctv_version_not_written", error: r.error }),
+      replay: (claim) => ({ id: null, error: claim.kind === "refused" ? `the new version could not be recorded on the action ledger (${claim.error}) — nothing was made` : "this exact version was already made" }),
+    },
+    { client: svc as never },
+  )
+  if (!made.id) return { ok: false, reason: made.error ?? "the new version was not saved" }
+  return {
+    ok: true, campaignId: made.id, forkedFromCampaignId: orig.id, version, revision,
+    approvers: "the spot's owner, their team lead or a brokerage admin approves it (the brokerage alone when its policy says so)",
+  }
+}
+
+/**
+ * DG-07 "new authorized approval": a PERSON approves THIS revision of a corrected TV spot version. The rule check runs again
+ * here (a version edited back onto ZIPs is refused), the C5 answer decides whether this person may approve (requirePublishApprover,
+ * asset kind tv_spot), and the decision is an approval_items row naming the revision — the record the broadcast gate re-reads.
+ */
+export async function approveCtvCampaignVersion(input: {
+  campaignId: string
+  brokerageId: string
+  approverUserId: string
+  client?: ReturnType<typeof createServiceClient>
+  now?: Date
+}): Promise<{ ok: true; approvalItemId: string; revision: string } | { ok: false; reason: string }> {
+  if (!input.campaignId || !input.brokerageId) return { ok: false, reason: "the spot and the brokerage are required" }
+  if (!input.approverUserId) return { ok: false, reason: "an approval is a person's act — no scheduler, executor or model approves a TV spot" }
+  const svc = input.client ?? createServiceClient()
+  const { data, error } = await svc
+    .from("ad_campaigns").select("id, platform, status, daily_budget, lifetime_budget, targeting_config")
+    .eq("id", input.campaignId).eq("brokerage_id", input.brokerageId).maybeSingle()
+  if (error) return { ok: false, reason: `the spot could not be read (${error.message})` }
+  const row = data as (CtvVersionRow & { status: string | null }) | null
+  if (!row) return { ok: false, reason: "the spot is not in this brokerage" }
+  if (!isCtvTvPlatform(row.platform)) return { ok: false, reason: "only a streaming-TV spot is approved here" }
+  const cfg = row.targeting_config ?? {}
+  if (!(typeof cfg.forked_from_campaign_id === "string" && cfg.forked_from_campaign_id)) return { ok: false, reason: "this spot is not a corrected version — it is approved where it was staged" }
+  if (row.status !== "draft") return { ok: false, reason: `this version is '${row.status}' — only a draft is approved` }
+  const zipProblem = ctvZipTargetingProblem(cfg)
+  if (zipProblem) return { ok: false, reason: zipProblem }
+  if (stringList(cfg.dmas).length + stringList(cfg.cities).length === 0) return { ok: false, reason: "this version names no region or city" }
+  const who = await requirePublishApprover({ brokerageId: input.brokerageId, assetKind: "tv_spot", assetTable: "ad_campaigns", assetId: row.id, approverUserId: input.approverUserId, client: svc })
+  if (!who.ok) return { ok: false, reason: who.reason }
+  const revision = ctvCampaignRevision(row)
+  const nowIso = (input.now ?? new Date()).toISOString()
+
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  const done = await withActionLedger<{ id: string | null; error: string | null }>(
+    {
+      brokerageId: input.brokerageId, action: "ads.ctv.version_approve", actor: { type: "user", userId: input.approverUserId },
+      subject: { type: "ad_campaign", id: row.id }, reasonCode: "HUMAN_REQUESTED", systemSource: "ctv_lane", riskClass: "LOW_RISK_WRITE",
+      reasonDetail: `approved TV spot version ${String(cfg.version ?? "")} at revision ${revision} (${who.decision.tier.replace(/_/g, " ")})`,
+      approvalBasis: who.decision.basis,
+      cycle: `ctv_version_approve:${row.id}:${revision}:${input.approverUserId}`,
+      detail: { campaign_id: row.id, forked_from_campaign_id: cfg.forked_from_campaign_id, revision, tier: who.decision.tier, basis: who.decision.basis, policy_ref: who.decision.policyRef },
+    },
+    async () => {
+      const { data: ins, error: insErr } = await svc.from("approval_items").insert({
+        brokerage_id: input.brokerageId, agent_id: null, item_type: CTV_VERSION_APPROVAL_ITEM_TYPE, item_id: row.id, status: "approved",
+        submitted_at: nowIso, reviewed_at: nowIso, reviewed_by: input.approverUserId,
+        review_notes: JSON.stringify({ revision, tier: who.decision.tier, basis: who.decision.basis, policy_ref: who.decision.policyRef, rule_check: "housing_targeting passed", forked_from_campaign_id: cfg.forked_from_campaign_id }),
+      }).select("id").maybeSingle()
+      if (insErr) return { id: null, error: insErr.message as string }
+      return { id: ((ins as { id?: string } | null)?.id ?? null), error: ins ? null : "no row returned" }
+    },
+    {
+      settle: (r) => (r.id ? { status: "executed", outcome: "ctv_version_approved", providerRef: r.id } : { status: "failed", outcome: "ctv_version_approval_not_written", error: r.error }),
+      replay: (claim) => ({ id: null, error: claim.kind === "refused" ? `the approval could not be recorded on the action ledger (${claim.error}) — nothing was approved` : "this version was already approved at this revision" }),
+    },
+    { client: svc as never },
+  )
+  if (!done.id) return { ok: false, reason: done.error ?? "the approval was not saved" }
+  return { ok: true, approvalItemId: done.id, revision }
 }

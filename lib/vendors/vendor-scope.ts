@@ -227,3 +227,164 @@ export async function resolveVendorActorScope(
   })
   return { scope, teamId, ledTeamId, membershipTeamId }
 }
+
+// ─── THE SPONSORING OFFICE (wave 159 resume, lane 159A1 — owner ruling OC-10, canaries 32/33) ─────────────────────────────
+// "Vendor earnings are visible at the sponsoring office; owner/finance see the tenant aggregate; the vendor sees only their own;
+// an unrelated office sees nothing." The sponsor is vendors.sponsor_location_id (m1365, OWNER SQL PACKET — NOT APPLIED), written
+// by recordVendorSponsorOffice below (the inviter's office, first sponsor wins). LIVE READ 2026-12-07:
+// no vendor table carries an office/location/sponsor column today, so until m1365 is applied `recorded` is false and every
+// reader FAILS CLOSED: sponsor unknown → only a tenant-wide books seat (the owner of record, a tenant grant, finance — or every
+// books seat of a tenant with fewer than two offices) sees the earnings. Tenant-pinned; a refused read refuses.
+
+export type VendorSponsorRead =
+  | { ok: true; recorded: boolean; byVendor: Map<string, string | null> }
+  | { ok: false; error: string }
+
+/** The sponsoring office of each of the tenant's vendors (or of the named ones). `recorded: false` = m1365 not applied. */
+export async function readVendorSponsorOffices(svc: ServiceClient, brokerageId: string, vendorIds?: readonly string[]): Promise<VendorSponsorRead> {
+  if (!brokerageId) return { ok: false, error: "The vendor's brokerage could not be confirmed." }
+  // Both reads name their columns LITERALLY so test:schema-drift checks them against the snapshot (the first is drift until m1365
+  // is applied and the snapshot regenerated — the guard is meant to see it, not be stepped around).
+  const named = vendorIds && vendorIds.length > 0 ? [...vendorIds] : null
+  const sponsored = (svc as any).from("vendors").select("id, sponsor_location_id").eq("brokerage_id", brokerageId)
+  const { data, error } = await (named ? sponsored.in("id", named) : sponsored)
+  if (error) {
+    const code = String((error as { code?: string }).code ?? "")
+    if ((code === "42703" || code === "PGRST204") && /sponsor_location_id/.test(String((error as { message?: string }).message ?? ""))) {
+      const ids = (svc as any).from("vendors").select("id").eq("brokerage_id", brokerageId)
+      const { data: plain, error: plainErr } = await (named ? ids.in("id", named) : ids)
+      if (plainErr) return { ok: false, error: "The tenant's vendors could not be read." }
+      return { ok: true, recorded: false, byVendor: new Map(((plain ?? []) as Array<{ id: string }>).map((v): [string, string | null] => [v.id, null])) }
+    }
+    return { ok: false, error: "The vendors' sponsoring offices could not be read." }
+  }
+  return { ok: true, recorded: true, byVendor: new Map(((data ?? []) as Array<{ id: string; sponsor_location_id: string | null }>).map((v): [string, string | null] => [v.id, v.sponsor_location_id ?? null])) }
+}
+
+export type VendorSponsorWrite =
+  | { ok: true; outcome: "recorded"; locationId: string }
+  | { ok: true; outcome: "already_sponsored" | "inviter_has_no_office"; locationId: null }
+  | { ok: true; outcome: "not_recorded_yet"; locationId: null; note: string }
+  | { ok: false; error: string }
+
+/** THE WRITER of the sponsoring office — the reader's other half, in the same module. The inviter's office becomes the vendor's
+ *  sponsor: the inviting (else owning) team's office, else the inviter's own office pin (lib/kernel/resolve-user-office.ts
+ *  resolveRecordOffice), inside the vendor's OWN tenant. The first sponsor wins (`.is("sponsor_location_id", null)`), and the
+ *  update is selected and counted, so "already sponsored" is told apart from "written". Until the owner applies m1365 the column
+ *  is absent and PostgREST refuses the whole update (PGRST204; 42703 from a read) — that answer is returned as `not_recorded_yet`
+ *  in words, never swallowed and never fatal to the caller. Called by app/actions/vendor-invite.ts on every invitation and
+ *  acceptance. */
+export async function recordVendorSponsorOffice(
+  svc: ServiceClient,
+  args: { vendorId: string; invitedByUserId: string; invitedByTeamId: string | null },
+): Promise<VendorSponsorWrite> {
+  const { data: v, error: vErr } = await svc.from("vendors").select("brokerage_id").eq("id", args.vendorId).maybeSingle()
+  if (vErr) return { ok: false, error: "The vendor could not be read, so its sponsoring office was not recorded." }
+  const brokerageId = (v as { brokerage_id?: string | null } | null)?.brokerage_id ?? null
+  if (!brokerageId) return { ok: false, error: "The vendor's brokerage could not be confirmed, so its sponsoring office was not recorded." }
+  const { data: inviterAgent, error: agentErr } = await svc.from("agents").select("id").eq("user_id", args.invitedByUserId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (agentErr) return { ok: false, error: "The inviter could not be read, so the vendor's sponsoring office was not recorded." }
+  const { resolveRecordOffice } = await import("@/lib/kernel/resolve-user-office")
+  let office = await resolveRecordOffice(svc, brokerageId, { teamId: args.invitedByTeamId, agentId: (inviterAgent as { id?: string } | null)?.id ?? null })
+  if (office.ok && !office.locationId) {
+    const { data: u, error: uErr } = await svc.from("users").select("location_id").eq("id", args.invitedByUserId).eq("brokerage_id", brokerageId).maybeSingle()
+    office = uErr ? { ok: false, error: uErr.message } : { ok: true, locationId: (u as { location_id?: string | null } | null)?.location_id ?? null, teamId: office.teamId }
+  }
+  if (!office.ok) return { ok: false, error: `The inviter's office could not be read (${office.error}), so the vendor's sponsoring office was not recorded.` }
+  if (!office.locationId) return { ok: true, outcome: "inviter_has_no_office", locationId: null }
+  const { data: written, error } = await (svc as any).from("vendors").update({ sponsor_location_id: office.locationId })
+    .eq("id", args.vendorId).eq("brokerage_id", brokerageId).is("sponsor_location_id", null).select("id")
+  if (error) {
+    const code = String((error as { code?: string }).code ?? "")
+    if ((code === "PGRST204" || code === "42703") && /sponsor_location_id/.test(String((error as { message?: string }).message ?? ""))) {
+      return { ok: true, outcome: "not_recorded_yet", locationId: null, note: "The vendor's sponsoring office is not recorded yet in this workspace — owner action pending (m1365). Only the tenant owner and finance see this vendor's earnings until it is." }
+    }
+    return { ok: false, error: "The vendor's sponsoring office could not be written." }
+  }
+  return ((written ?? []) as unknown[]).length > 0 ? { ok: true, outcome: "recorded", locationId: office.locationId } : { ok: true, outcome: "already_sponsored", locationId: null }
+}
+
+// ─── WHO MAY SET A VENDOR'S CONTACT ACCESS LEVEL (wave 159, lane 159A1 — review finding R2E-06) ──────────────────────────────
+// The gate was the tenant-admin roster alone, with no reach: a team lead, an office broker or a compliance officer could open the
+// WHOLE tenant's contacts (name, e-mail, phone) to an outside vendor. OWNER RULE: "tenant-wide vendor access is a tenant-owner-
+// of-record act (and the tenant finance/commerce tier only if your existing sponsoring-office rule already says so); an office
+// broker may set a vendor's access only for the office that sponsors the vendor and never to a tenant-wide level; a team lead for
+// their team only; a compliance officer never." No second resolver — this composes the ones already here:
+//   · TENANT-WIDE (the paid bench-wide level): the sponsoring-office rule asked of the tenant's own account — lib/auth/
+//     agent-work-oversight.ts assertOfficeBillingReach with `locationId: null`, which admits a books seat (never a team lead, m472)
+//     only with the TENANT record scope (the owner of record, a tenant leadership grant, or a tenant with fewer than two active
+//     offices — the rule getVendorEarningsSummary already applies). An office broker of a multi-office tenant is refused.
+//   · ONE VENDOR'S ACCESS, NOT TENANT-WIDE (closing door 2): the same rule asked of the vendor's SPONSORING office
+//     (readVendorSponsorOffices — an unrecorded sponsor is the tenant account's, so an office broker is refused until it is).
+//   · A TEAM LEAD: the vendor their own team brought or owns (vendors.invited_by_team_id / team_id = the team resolveVendorActorScope
+//     says they lead); never tenant-wide.
+//   · A COMPLIANCE OFFICER: never — setting a vendor's reach is neither a compliance correction nor a campaign act.
+// Fail closed: every refused read refuses, in words.
+
+export type VendorAccessLevelReach =
+  | { ok: true; basis: string; scope: "tenant" | "sponsoring_office" | "team" }
+  | { ok: false; error: string; unreadable?: true }
+
+export async function assertVendorAccessLevelReach(
+  svc: ServiceClient,
+  viewer: { userId: string; brokerageId: string; userType: string | null | undefined },
+  req: { vendorId: string; tenantWide: boolean },
+): Promise<VendorAccessLevelReach> {
+  if (!viewer.userId || !viewer.brokerageId || !req.vendorId) return { ok: false, error: "Your seat or the vendor could not be confirmed." }
+  const { toCanonicalRole } = await import("@/lib/security/types")
+  const seat = String(viewer.userType ?? "").toLowerCase()
+  const role = toCanonicalRole(seat)
+  if (role === "compliance_officer") {
+    return { ok: false, error: "A compliance officer does not set a vendor's contact access — the tenant owner, finance, or the vendor's sponsoring office or team does." }
+  }
+  if (role === "team_lead") {
+    if (req.tenantWide) return { ok: false, error: "A team lead sets contact access only for their own team's vendors — never bench-wide across the brokerage. Ask the tenant owner or finance." }
+    const actor = await resolveVendorActorScope(svc, { userId: viewer.userId, userType: "team_lead", brokerageId: viewer.brokerageId })
+    if (!actor.ledTeamId) return { ok: false, error: "Your team could not be confirmed, so this vendor's access was not changed." }
+    const { data: v, error } = await svc.from("vendors").select("invited_by_team_id, team_id").eq("id", req.vendorId).eq("brokerage_id", viewer.brokerageId).maybeSingle()
+    if (error) return { ok: false, error: "The vendor's team could not be read — nothing was changed.", unreadable: true }
+    const row = v as { invited_by_team_id?: string | null; team_id?: string | null } | null
+    if (row && (row.invited_by_team_id === actor.ledTeamId || row.team_id === actor.ledTeamId)) return { ok: true, basis: "team lead — a vendor their team brought or owns", scope: "team" }
+    return { ok: false, error: "This vendor is not your team's — its access is set by the office that sponsors it, the tenant owner or finance." }
+  }
+  let sponsorOffice: string | null = null
+  if (!req.tenantWide) {
+    const sponsor = await readVendorSponsorOffices(svc, viewer.brokerageId, [req.vendorId])
+    if (!sponsor.ok) return { ok: false, error: `${sponsor.error} Nothing was changed.`, unreadable: true }
+    sponsorOffice = sponsor.byVendor.get(req.vendorId) ?? null
+  }
+  const { assertOfficeBillingReach } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertOfficeBillingReach(svc, { userId: viewer.userId, brokerageId: viewer.brokerageId, userType: seat }, { locationId: sponsorOffice, act: "read" })
+  if (!reach.ok) {
+    if ("unreadable" in reach && reach.unreadable) return { ok: false, error: `${reach.error} Nothing was changed.`, unreadable: true }
+    if (req.tenantWide) return { ok: false, error: "Bench-wide contact access opens every client in the brokerage to an outside vendor — only the tenant owner or finance sets it. An office broker sets access only for a vendor their office sponsors." }
+    return { ok: false, error: sponsorOffice
+      ? "This vendor is sponsored by an office outside your assignment — its access is set by that office's broker, the tenant owner or finance."
+      : "This vendor's sponsoring office is not recorded — its access is set by the tenant owner or finance only." }
+  }
+  return { ok: true, basis: reach.basis, scope: reach.tenantWide ? "tenant" : "sponsoring_office" }
+}
+
+/**
+ * THE SPONSORING OFFICE'S REACH OVER ONE VENDOR'S MONEY (lane 159A1's OC-10 rule — "vendor earnings to be visible per office that
+ * sponsors the vendor" — lifted HERE, beside its reader, by lane 159F1 so every door that touches a vendor's money asks ONE
+ * question: the earnings view and the payout (app/actions/vendor-payments.ts, finding R2A-04) and the staff-entered invoice
+ * (app/actions/multi-persona.ts submitVendorInvoice, finding R3-01)). The vendor's sponsor (readVendorSponsorOffices) judged by
+ * the office-billing rule (lib/auth/agent-work-oversight.ts assertOfficeBillingReach, act "read"): a tenant-wide books seat
+ * reaches every vendor; an office broker only a vendor their office sponsors; an unrecorded sponsor (m1365 not applied, or no
+ * inviter office) is the tenant account's — owner / finance only; a team lead is not a books seat and reaches none.
+ * Fail closed: a refused read refuses (`unreadable` names which read). `sponsorOffice` lets a caller word its own refusal.
+ */
+export async function assertVendorSponsorReach(
+  svc: ServiceClient,
+  viewer: { userId: string; brokerageId: string; userType: string | null | undefined },
+  vendorId: string,
+): Promise<{ ok: true; tenantWide: boolean } | { ok: false; error: string; unreadable: "sponsor" | "office" | null; sponsorOffice: string | null }> {
+  const sponsor = await readVendorSponsorOffices(svc, viewer.brokerageId, [vendorId])
+  if (!sponsor.ok) return { ok: false, error: sponsor.error, unreadable: "sponsor", sponsorOffice: null }
+  const sponsorOffice = sponsor.byVendor.get(vendorId) ?? null
+  const { assertOfficeBillingReach } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertOfficeBillingReach(svc as never, viewer, { locationId: sponsorOffice, act: "read" })
+  if (reach.ok) return { ok: true, tenantWide: reach.tenantWide }
+  return { ok: false, error: reach.error, unreadable: "unreadable" in reach && reach.unreadable === true ? "office" : null, sponsorOffice }
+}

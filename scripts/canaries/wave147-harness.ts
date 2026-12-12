@@ -100,9 +100,21 @@ passThrough("@/lib/events/lifecycle-event-core", "lib/events/lifecycle-event-cor
   "export async function recordLifecycleEvent(svc, b, i, ...r) { const w = W(); if (w && w.recordLifecycle) { w.lifecycle.push({ brokerageId: b, input: i }); return { ok: true, event: { id: 'evt-' + w.lifecycle.length }, deduped: false } } return __real.recordLifecycleEvent(svc, b, i, ...r) }")
 passThrough("@/lib/identity", "lib/identity/index.ts",
   "export async function getAgentContext(...a) { const w = W(); if (w && w.session) return { ...w.session }; return __real.getAgentContext(...a) }")
+// Wave 159 (159F6) moved 272 doors onto the STAFF-seat gates (requireStaffCaller*, lib/auth/require-caller.ts). Inside the real
+// module they call the real requireCaller — a module-internal binding this stub cannot reach — so a canary caller fell through
+// to the cookie client and threw. The staff gates answer from the canary caller too, and KEEP the staff-seat floor: a caller
+// whose seat is not staff (the same two predicates the real floor composes) is refused exactly as the real gate refuses it.
+const STAFF_PREDICATES = `import { isCrmContactStaff as __staffType } from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/auth/crm-contact-staff.ts")).href)}\n` +
+  `import { isPlatformStaffIdentity as __platformStaff } from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/auth/resolve-user-role.ts")).href)}\n` +
+  "const __staffSeat = (c) => __staffType(c.userType) || __platformStaff(c.userType, c.platformRole)\n" +
+  "const __seatRefusal = { ok: false, reason: 'forbidden_seat', error: 'This is a brokerage staff action. Your account is a client or vendor account.' }\n"
 passThrough("@/lib/auth/require-caller", "lib/auth/require-caller.ts",
+  STAFF_PREDICATES +
   "export async function requireCaller(...a) { const w = W(); if (w && w.caller) return { ok: true, ...w.caller }; return __real.requireCaller(...a) }\n" +
-  "export async function requireCallerWithAgent(...a) { const w = W(); if (w && w.caller) return { ok: true, ...w.caller }; return __real.requireCallerWithAgent(...a) }")
+  "export async function requireCallerWithAgent(...a) { const w = W(); if (w && w.caller) return { ok: true, ...w.caller }; return __real.requireCallerWithAgent(...a) }\n" +
+  "export async function requireStaffCaller(...a) { const w = W(); if (w && w.caller) return __staffSeat(w.caller) ? { ok: true, ...w.caller } : __seatRefusal; return __real.requireStaffCaller(...a) }\n" +
+  "export async function requireStaffCallerWithAgent(...a) { const w = W(); if (w && w.caller) return __staffSeat(w.caller) ? { ok: true, ...w.caller } : __seatRefusal; return __real.requireStaffCallerWithAgent(...a) }\n" +
+  "export async function requireStaffCallerTenant(claimed, ...a) { const w = W(); if (w && w.caller) { if (!__staffSeat(w.caller)) return __seatRefusal; if (claimed && claimed !== w.caller.brokerageId) return { ok: false, reason: 'tenant_mismatch', error: 'Forbidden: that brokerage is not yours.' }; return { ok: true, ...w.caller } } return __real.requireStaffCallerTenant(claimed, ...a) }")
 passThrough("@/lib/platform/acting-context", "lib/platform/acting-context.ts",
   "export async function resolveWriteContextForTenant(...a) { const w = W(); if (w && w.caller) return { ok: true, ...w.caller }; return __real.resolveWriteContextForTenant(...a) }\n" +
   "export async function resolveActingContext(...a) { const w = W(); if (w && w.caller) return { ok: true, ...w.caller }; return __real.resolveActingContext(...a) }")

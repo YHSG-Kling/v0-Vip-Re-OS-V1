@@ -238,7 +238,7 @@ export function personalDataProblem(text: string | null | undefined): string | n
 /** Brief keys that would carry a person or the source's own wording — stripped before storage, counted. */
 const STRIP_KEYS = /^(?:author\w*|user\w*|profile\w*|member\w*|commenter\w*|comments?|top_?comments|email\w*|phone\w*|contact\w*|name|full_?name|handle|avatar\w*|text|post_?text|source_?text|caption|body|quote\w*|selftext|summary|ad_?copy|ad_?headline|snippet|html)$/i
 /** raw_data keys this intake owns — a caller's brief may not overwrite them. */
-const RESERVED_KEYS = new Set(["intake", "dedup_key", "evidence", "popularity_evidence_type", "provenance", "independent_observations", "creative_brief", "source_removals"])
+const RESERVED_KEYS = new Set(["intake", "dedup_key", "evidence", "popularity_evidence_type", "provenance", "independent_observations", "creative_brief", "source_removals", "pool_card"])
 const CREATIVE_BRIEF_FIELDS = [
   "consumer_question", "topic_concept", "hook_pattern", "format_pattern", "emotional_need", "market_relevance", "proof_needed",
   "localization_opportunity", "suggested_original_formats", "source_observed_at", "popularity_evidence_type", "source_rights", "expires_at", "exclusion_reason",
@@ -256,6 +256,8 @@ const KIND_WINDOWS: Readonly<Record<string, { expiresDays: number; maxSourceAgeD
   apify_social: { expiresDays: 14, maxSourceAgeDays: 90 },
   manual_link: { expiresDays: 30, maxSourceAgeDays: 365 },
   own_observation: { expiresDays: 30, maxSourceAgeDays: 365 },
+  // wave 157 (157K): a measured own winner is refreshed while the idea is still warm — the baseline window is 28 days.
+  own_content_winner: { expiresDays: 14, maxSourceAgeDays: 45 },
   // wave 154 (154G1) — the producers routed onto the intake keep the TTL they already wrote (cited at each caller).
   news_article: { expiresDays: 21, maxSourceAgeDays: 120 },          // content-intel-rss (21 d)
   web_research: { expiresDays: 14, maxSourceAgeDays: 120 },          // content-intel-exa (14 d)
@@ -279,15 +281,18 @@ const DEFAULT_WINDOW = { expiresDays: 21, maxSourceAgeDays: 365 }
  * start a Refurbish (local facts, look-alike briefs, citations, manual notes, internal theme intelligence).
  * "competitor_watch" still needs the trigger's own watchlist authorization — the mapping grants nothing.
  */
-const REFURBISH_TRIGGER_BY_TOPIC_SOURCE: Readonly<Record<string, "google_trend" | "public_chatter" | "competitor_watch" | "own_underperformer" | "first_party_question">> = Object.freeze({
+const REFURBISH_TRIGGER_BY_TOPIC_SOURCE: Readonly<Record<string, "google_trend" | "public_chatter" | "competitor_watch" | "own_underperformer" | "first_party_question" | "own_winner">> = Object.freeze({
   google_trends: "google_trend", search_demand_search_console: "google_trend", search_demand_first_party: "google_trend", search_demand_keyword_intel: "google_trend",
   community_post: "public_chatter", facebook_group_question: "public_chatter", reddit_thread: "public_chatter", apify_social: "public_chatter", brand_listening: "public_chatter",
   meta_ad_creative: "competitor_watch", competitor_ad: "competitor_watch", competitor_post: "competitor_watch", refurbish_competitor_post: "competitor_watch",
   own_content_outcome: "own_underperformer",
+  // WAVE 157 (lane 157K, ratified D05): a MEASURED winner of the tenant's own content (lib/repurpose/refurbish-run.ts
+  // produceOwnContentWinnerTopics) starts an ORIGINAL refresh — the verdict re-checks the measurement (refurbishTriggerVerdict).
+  own_content_winner: "own_winner",
   // A repeated first-party question (the website / portal question loop) starts content from the tenant's OWN evidence (wave 155, lane 155K).
   website_question: "first_party_question",
 })
-export function refurbishTriggerKindForTopicSource(kind: string | null | undefined): "google_trend" | "public_chatter" | "competitor_watch" | "own_underperformer" | "first_party_question" | null {
+export function refurbishTriggerKindForTopicSource(kind: string | null | undefined): "google_trend" | "public_chatter" | "competitor_watch" | "own_underperformer" | "first_party_question" | "own_winner" | null {
   return kind && Object.prototype.hasOwnProperty.call(REFURBISH_TRIGGER_BY_TOPIC_SOURCE, kind) ? REFURBISH_TRIGGER_BY_TOPIC_SOURCE[kind] : null
 }
 function topicWindowFor(kind: string): { expiresDays: number; maxSourceAgeDays: number } { return KIND_WINDOWS[kind] ?? DEFAULT_WINDOW }
@@ -356,8 +361,9 @@ const INSTRUCTION_RE = /\b(?:ignore (?:all |any |your |the )?(?:previous |prior 
 /** A POPULARITY claim (not a market fact: "premiums are rising" is a fact to verify, "everyone is asking" is popularity). */
 const POPULARITY_CLAIM_RE = /\b(?:trending|going viral|viral|everyone(?:'s| is) (?:asking|talking)|hot(?:test)? topic|rising trend|(?:interest|searches|search interest|search demand|questions|buzz|chatter|popularity|attention)\s+(?:is |are |has |have )?(?:been )?(?:rising|surging|spiking|soaring|exploding|growing fast|up \d+%?))/i
 const BREAKING_RE = /\b(?:breaking(?: news)?|just in|just announced|happening now|developing story)\b/i
-/** How old a source may be and still be called breaking (a policy line: two days). */
-const BREAKING_MAX_AGE_MS = 2 * DAY_MS
+/** How old a source may be and still be called breaking (a policy line: two days). Exported (wave 157, 157H) so the external-activity
+ *  freshness label (lib/intent/external-activity.ts) reads the SAME line — one policy, never a second number. */
+export const BREAKING_MAX_AGE_MS = 2 * DAY_MS
 
 /** PURE — the H2 screen beyond the R9 gate: null = passes, else the refusal. */
 function trendIntegrityProblem(idea: TopicIdea, title: string, nowMs: number): TopicIntakeRefusal | null {
@@ -468,6 +474,111 @@ function strongest(entries: ProvenanceEntry[]): ProvenanceEntry["evidence"] {
   return best
 }
 
+// ── WAVE 159 (lane 159G) — THE POOL CARD (derived, PURE) ─────────────────────────────────────────────────────────────────
+// Directive: "Topic pool stores angle, actual public-interest question, geography, audience, freshness, source and rights,
+// competing saturation, evidence, trend score with uncertainty, proposed unique value, and a family of original formats."
+// Every field is DERIVED from what this intake already holds (the idea, its creative brief, the provenance) — nothing is
+// estimated. raw_data.pool_card is written on every insert AND every merge (so a merged observation moves saturation, the
+// trend's observation count and its uncertainty), and a caller's brief may never write it (RESERVED_KEYS).
+// Standards applied (community-manager:analyze-sentiment; searchfit-seo:keyword-clustering): weight by VOLUME, never vehemence —
+// one loud observation is n = 1 and carries the widest band; a sample is directional — the band is a stated POLICY width, never
+// called a statistical interval; one cluster = one topic — the dedup key already merges the same question + place into one row.
+
+/** Competitor kinds — what "competing saturation" counts (pieces on this subject this pool has seen from a competitor). */
+const COMPETING_KINDS = new Set(["meta_ad_creative", "competitor_ad", "competitor_post", "refurbish_competitor_post"])
+/** The policy half-width of a 0–100 trend score at ONE observation; it narrows with √n distinct observations. A product
+ *  choice, published as such — never a confidence interval. Unknown evidence carries no score and no band. */
+export const TOPIC_TREND_POLICY_WIDTH: Readonly<Record<"measured" | "proxy", number>> = Object.freeze({ measured: 15, proxy: 30 })
+
+/** Plain-English label for each pool source kind (a person never reads a kind key). */
+const POOL_SOURCE_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  website_question: "Questions asked on your own website or portal", search_demand_first_party: "What your own visitors searched for",
+  own_content_winner: "Your own content that outperformed", own_content_outcome: "Your own content that underperformed", own_observation: "A note your team saved",
+  topic_intelligence: "Your own messages, inquiries and market figures", local_fact: "A verified local event or notice", news_article: "A credited local news headline",
+  local_permit_trend: "Public permit counts for the area", local_relocation_question: "A public relocation question (reworded)",
+  google_trends: "Google search interest (aggregate)", search_demand_search_console: "Your site's Google search queries (aggregate)", search_demand_keyword_intel: "Keyword research",
+  community_post: "A public community post (reworded)", facebook_group_question: "A public Facebook group question (reworded)", reddit_thread: "A public Reddit discussion (reworded)",
+  meta_ad_creative: "A competitor ad concept (idea only)", competitor_ad: "A competitor ad concept (idea only)", competitor_post: "A competitor post theme (idea only)",
+  refurbish_competitor_post: "A competitor post theme (idea only)", web_research: "Public web research (cited)", manual_link: "A link your team saved", apify_social: "A public social post (reworded)",
+})
+const RIGHTS_LABELS: Readonly<Record<TopicRights, string>> = Object.freeze({
+  licensed: "Licensed source", own_content: "Your own content", public_read_reworded: "Public page — idea reworded, never copied",
+  public_citation: "Public source — credit and link it", first_party: "Your own records (counts only)", unknown: "Rights unknown — not stored",
+})
+const FORMAT_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  local_guide: "Printable local guide", faq: "FAQ answer", short_video: "Short video", newsletter_section: "Newsletter section", blog_answer: "Blog answer",
+  seller_chapter: "Seller pre-listing chapter", avatar_explainer: "Avatar explainer video", podcast_segment: "Podcast segment", social_post: "Social post", agent_task: "Agent task",
+})
+const formatLabel = (k: unknown): string | null => { const s = String(k ?? "").trim(); if (!s) return null; return FORMAT_LABELS[s] ?? s.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()) }
+
+/** PURE — who the topic is for, from the pool's own categories (never inferred from a person). */
+function audienceOf(categories: readonly string[]): string {
+  const c = new Set(categories)
+  const who: string[] = []
+  if (c.has("seller_advice")) who.push("homeowners thinking about selling")
+  if (c.has("buyer_advice")) who.push("buyers")
+  if (c.has("neighborhood") || c.has("relocation")) who.push("people moving to the area")
+  if (c.has("finance") && !who.length) who.push("buyers and owners weighing the money side")
+  if (c.has("market_education") && !who.length) who.push("homeowners and buyers watching the local market")
+  return who.length ? who.join(", ") : "anyone in the area"
+}
+
+/** PURE — the format family: the source's suggestion when it gave one, else by category. Labels, never keys. */
+function formatFamilyOf(brief: Record<string, unknown>, categories: readonly string[]): string[] {
+  const s = Array.isArray(brief.suggested_original_formats) ? (brief.suggested_original_formats as unknown[]).map(formatLabel).filter((x): x is string => !!x) : []
+  if (s.length) return [...new Set(s)].slice(0, 5)
+  const c = new Set(categories)
+  const keys = c.has("seller_advice") ? ["seller_chapter", "short_video", "newsletter_section"]
+    : c.has("neighborhood") || c.has("relocation") ? ["local_guide", "newsletter_section", "short_video"]
+    : c.has("market_education") || c.has("local_market") ? ["newsletter_section", "short_video", "blog_answer"]
+    : c.has("buyer_advice") ? ["faq", "short_video", "blog_answer"]
+    : ["blog_answer", "short_video", "newsletter_section"]
+  return keys.map((k) => FORMAT_LABELS[k])
+}
+
+interface TopicPoolCard {
+  version: 1
+  angle: string | null
+  public_question: string | null
+  geography: { label: string | null; specificity: "zip" | "city" | "state" | "label" | "none" }
+  audience: string
+  freshness: { observed_at: string; first_seen: string; expires_at: string; independent_observations: number }
+  source: { kind: string; label: string; rights: TopicRights; rights_label: string }
+  saturation: { competing_pieces_seen: number; level: "none seen" | "some" | "crowded"; basis: string }
+  evidence: { kind: TopicEvidenceKind; metric: string | null; value: number | null; unit: string | null }
+  trend: { score: number | null; uncertainty: number | null; observations: number; basis: string }
+  unique_value: string
+  formats: string[]
+}
+
+/** PURE — the card for one prepared idea against the row's provenance (one entry on insert; the merged list on a merge). */
+function topicPoolCard(p: Prepared, brief: Record<string, unknown>, prov: readonly ProvenanceEntry[], best: ProvenanceEntry["evidence"], firstSeen: string | null, categories: readonly string[]): TopicPoolCard {
+  const n = Math.max(1, prov.length)
+  const g = geoRelevanceOf(p.idea.geo)
+  const place = g ? (g.label ?? g.cities[0] ?? g.zip_codes[0] ?? g.states[0] ?? null) : null
+  const competing = prov.filter((x) => COMPETING_KINDS.has(x.source_kind)).length
+  const scored = best.kind !== "unknown" && best.value !== null && best.unit === "score_0_100"
+  const width = scored ? Math.round((TOPIC_TREND_POLICY_WIDTH[best.kind as "measured" | "proxy"] / Math.sqrt(n)) * 10) / 10 : null
+  const question = typeof brief.consumer_question === "string" && brief.consumer_question.trim() ? brief.consumer_question.trim() : null
+  const proof = typeof brief.proof_needed === "string" && brief.proof_needed.trim() ? brief.proof_needed.trim() : "verified local facts with their source and date"
+  return {
+    version: 1,
+    angle: p.idea.angle ? String(p.idea.angle).slice(0, 600) : null,
+    public_question: question,
+    geography: { label: place, specificity: localSpecificityOf(p.idea.geo) },
+    audience: audienceOf(categories),
+    freshness: { observed_at: p.observedAt, first_seen: firstSeen ?? p.observedAt, expires_at: p.expiresAt, independent_observations: n },
+    source: { kind: p.idea.sourceKind, label: POOL_SOURCE_LABELS[p.idea.sourceKind] ?? "Another source", rights: p.idea.rights, rights_label: RIGHTS_LABELS[p.idea.rights] ?? RIGHTS_LABELS.unknown },
+    saturation: { competing_pieces_seen: competing, level: competing === 0 ? "none seen" : competing < 3 ? "some" : "crowded", basis: "competitor pieces on this subject that this pool has observed — not a market-wide count" },
+    evidence: { ...best },
+    trend: scored
+      ? { score: Math.max(0, Math.min(100, Math.round(best.value as number))), uncertainty: width, observations: n, basis: `${best.kind === "measured" ? "measured" : "proxy"} 0–100 figure; ± ${TOPIC_TREND_POLICY_WIDTH[best.kind as "measured" | "proxy"]}/√${n} distinct observations — a stated policy width, not a statistical interval` }
+      : { score: null, uncertainty: null, observations: n, basis: "no 0–100 trend figure on record — unknown, never invented" },
+    unique_value: `Answer "${(question ?? p.idea.title).slice(0, 200)}" ${place ? `for ${place}` : "for anyone in the area"} with ${proof} — an original piece in the subscriber's own voice, never the source's words.`,
+    formats: formatFamilyOf(brief, categories),
+  }
+}
+
 /**
  * THE ONE TYPED PRODUCER into content_topic_bank. Never throws; every refusal is returned.
  */
@@ -550,16 +661,20 @@ export async function intakeTopicIdeas(db: Db, args: { brokerageId: string | nul
         const best = strongest(prov)
         const keepStatus = prior.status === "used" || prior.status === "rejected"
         const expires = new Date(Math.max(Date.parse(prior.expires_at ?? "") || 0, Date.parse(p.expiresAt))).toISOString()
+        const mergedCategories = [...new Set([...(prior.categories ?? []), ...(p.idea.categories ?? [])])]
+        const mergedBrief = { ...(prior.raw_data?.creative_brief ?? {}), ...Object.fromEntries(Object.entries(creativeBrief(p)).filter(([, v]) => v !== null)), expires_at: expires, popularity_evidence_type: best.kind }
+        const firstSeen = (prior.raw_data?.intake?.freshness?.first_seen ?? prior.raw_data?.intake?.first_observed_at ?? null) as string | null
         const patch: Record<string, unknown> = {
-          categories: [...new Set([...(prior.categories ?? []), ...(p.idea.categories ?? [])])],
+          categories: mergedCategories,
           expires_at: expires, scraped_at: now.toISOString(),
           status: keepStatus ? prior.status : "fresh",
           raw_data: {
             ...(prior.raw_data ?? {}), ...p.extra,
             dedup_key: p.dedupKey, provenance: prov, independent_observations: prov.length,
             evidence: best, popularity_evidence_type: best.kind,
-            intake: { ...(prior.raw_data?.intake ?? {}), version: 1, last_observed_at: p.observedAt, freshness: freshnessOf(p, now.toISOString(), prov.length, (prior.raw_data?.intake?.freshness?.first_seen ?? prior.raw_data?.intake?.first_observed_at ?? null) as string | null, best.kind) },
-            creative_brief: { ...(prior.raw_data?.creative_brief ?? {}), ...Object.fromEntries(Object.entries(creativeBrief(p)).filter(([, v]) => v !== null)), expires_at: expires, popularity_evidence_type: best.kind },
+            intake: { ...(prior.raw_data?.intake ?? {}), version: 1, last_observed_at: p.observedAt, freshness: freshnessOf(p, now.toISOString(), prov.length, firstSeen, best.kind) },
+            creative_brief: mergedBrief,
+            pool_card: topicPoolCard({ ...p, expiresAt: expires }, mergedBrief, prov, best, firstSeen, mergedCategories),
           },
         }
         const score = columnScore(best)
@@ -583,6 +698,7 @@ export async function intakeTopicIdeas(db: Db, args: { brokerageId: string | nul
         sourceId = s.id
       }
       const score = columnScore(ev)
+      const brief = creativeBrief(p)
       const { data: ins, error: insErr } = await db.from("content_topic_bank").insert({
         source_id: sourceId, brokerage_id: brokerageId, topic_title: p.idea.title,
         value_angle: p.idea.angle ? String(p.idea.angle).slice(0, 600) : null, source_url: p.idea.sourceUrl ?? null,
@@ -592,7 +708,8 @@ export async function intakeTopicIdeas(db: Db, args: { brokerageId: string | nul
         raw_data: {
           ...p.extra, dedup_key: p.dedupKey, provenance: [entry], independent_observations: 1, evidence: ev, popularity_evidence_type: ev.kind,
           intake: { version: 1, source_kind: p.idea.sourceKind, rights: p.idea.rights, first_observed_at: p.observedAt, last_observed_at: p.observedAt, refurbish_trigger_kind: refurbishTriggerKindForTopicSource(p.idea.sourceKind), freshness: freshnessOf(p, now.toISOString(), 1, null, ev.kind) },
-          creative_brief: creativeBrief(p),
+          creative_brief: brief,
+          pool_card: topicPoolCard(p, brief, [entry], ev, null, p.idea.categories ?? []),
         },
       }).select("id")
       const row = ((ins ?? []) as Array<{ id: string }>)[0]
@@ -615,15 +732,33 @@ export async function intakeTopicIdeas(db: Db, args: { brokerageId: string | nul
  * (deleted) or 'stale' (superseded) — except a 'used' topic, whose status stays (it already shipped) and is flagged.
  * Counted (`.select("id")`), tenant-pinned, idempotent (a second call finds nothing left to remove).
  */
-export async function reevaluateRemovedTopicSource(db: Db, args: { brokerageId: string; sourceUrl: string; disposition: "deleted" | "superseded"; now?: Date }): Promise<{ ok: boolean; reevaluated: number; retired: number; kept: number; error: string | null }> {
+export async function reevaluateRemovedTopicSource(db: Db, args: { brokerageId: string | null; platform?: boolean; sourceUrl: string; disposition: "deleted" | "superseded"; now?: Date }): Promise<{ ok: boolean; reevaluated: number; retired: number; kept: number; error: string | null }> {
   const now = args.now ?? new Date()
-  if (!args.brokerageId) return { ok: false, reevaluated: 0, retired: 0, kept: 0, error: "no tenant" }
-  const { data, error } = await db.from("content_topic_bank").select("id, status, raw_data")
-    .eq("brokerage_id", args.brokerageId).contains("raw_data", { provenance: [{ urls: [args.sourceUrl] }] })
-  if (error) return { ok: false, reevaluated: 0, retired: 0, kept: 0, error: `read refused: ${error.message ?? "unknown"}` }
+  // WAVE 159 ROUND Y (lane Y10 — DG-06: a deleted Reddit thread is deleted at the provenance / derived-content level for EVERY
+  // owner): the platform's OWN pool (brokerage_id IS NULL) is re-evaluated too, but only when the caller names it explicitly
+  // (`platform: true`) — a blank tenant still refuses, it never falls through to the platform's rows.
+  // The owner is resolved ONCE, before any query: the platform pool only on an explicit `platform: true` with no tenant, else
+  // the named tenant; neither → refused. (Integrator, wave 159 round Y: the earlier form refused with `!args.brokerageId && …`
+  // one line above the tenant predicate, which test:conditional-tenant-predicate's lexical window read as a conditional
+  // predicate. The scoping was already unconditional; this form states it without the false match.)
+  const platform = args.platform === true && args.brokerageId === null
+  const tenantId: string | null = platform ? null : args.brokerageId || null
+  if (!platform && !tenantId) return { ok: false, reevaluated: 0, retired: 0, kept: 0, error: "no tenant" }
+  const owned = (q: any) => (platform ? q.is("brokerage_id", null) : q.eq("brokerage_id", tenantId))
+  // Rows citing the URL in their provenance (jsonb containment) and rows whose own source link IS the URL — one list.
+  type Cited = { id: string; status: string; raw_data: Record<string, any> | null; source_url?: string | null }
+  const rows = new Map<string, Cited>()
+  for (const q of [
+    owned(db.from("content_topic_bank").select("id, status, raw_data, source_url")).contains("raw_data", { provenance: [{ urls: [args.sourceUrl] }] }),
+    owned(db.from("content_topic_bank").select("id, status, raw_data, source_url")).eq("source_url", args.sourceUrl),
+  ]) {
+    const { data, error } = await q
+    if (error) return { ok: false, reevaluated: 0, retired: 0, kept: 0, error: `read refused: ${error.message ?? "unknown"}` }
+    for (const r of (data ?? []) as Cited[]) rows.set(String(r.id), r)
+  }
   let reevaluated = 0, retired = 0, kept = 0
   const errs: string[] = []
-  for (const r of (data ?? []) as Array<{ id: string; status: string; raw_data: Record<string, any> | null }>) {
+  for (const r of rows.values()) {
     const prov: ProvenanceEntry[] = Array.isArray(r.raw_data?.provenance) ? r.raw_data!.provenance : []
     // The removed URL leaves each observation; an observation with no URL left (it was seen only there) leaves the topic.
     let touched = false
@@ -639,10 +774,12 @@ export async function reevaluateRemovedTopicSource(db: Db, args: { brokerageId: 
     const best = strongest(left)
     const patch = {
       status,
+      // The row's own source link leaves with the observation (Y10, DG-06 — the provenance is deleted, not only retired).
+      ...(r.source_url === args.sourceUrl ? { source_url: left[0]?.urls?.[0] ?? null } : {}),
       raw_data: { ...(r.raw_data ?? {}), provenance: left, independent_observations: left.length, evidence: best, popularity_evidence_type: best.kind,
         source_removals: [...(Array.isArray(r.raw_data?.source_removals) ? r.raw_data!.source_removals : []), { source_url: args.sourceUrl, disposition: args.disposition, at: now.toISOString() }] },
     }
-    const { data: upd, error: updErr } = await db.from("content_topic_bank").update(patch).eq("id", r.id).eq("brokerage_id", args.brokerageId).select("id")
+    const { data: upd, error: updErr } = await owned(db.from("content_topic_bank").update(patch).eq("id", r.id)).select("id")
     if (updErr || (upd ?? []).length !== 1) { errs.push(`${r.id}: ${updErr?.message ?? "matched no row"}`); continue }
     reevaluated++
     if (left.length === 0 && r.status !== "used") retired++

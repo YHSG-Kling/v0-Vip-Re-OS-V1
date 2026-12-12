@@ -92,7 +92,7 @@ export async function deleteDocument(documentId: string) {
     // Get document to check tenancy and delete blob
     const { data: doc, error: docErr } = await supabase
       .from("transaction_documents")
-      .select("storage_url, brokerage_id")
+      .select("storage_url, brokerage_id, transaction_id, status, signature_status")
       .eq("id", documentId)
       .single()
     if (docErr) {
@@ -100,6 +100,38 @@ export async function deleteDocument(documentId: string) {
     }
     if (((doc as any)?.brokerage_id ?? null) !== ctx.brokerageId) {
       return { success: false, error: "Forbidden" }
+    }
+    // WAVE 159 ROUND Y (lane Y6, G159-N13 — addendum §2D: "never … rewrite an executed contract or the signed original"; "post-closing
+    // changes … append-only correction/addendum records"). At 697aa7fc this door deleted ANY document of the tenant — a signed original,
+    // and every file of a closed deal — row and bytes, with no trace but the receipt. Now a SIGNED document (its provider says signed —
+    // signature_status.is_signed, the e-sign sync's shape in lib/transactions/sync-from-provider.ts — or its status is signed) is never
+    // deleted, and no document of a CLOSED or ended deal is: the record is corrected by adding to it (an addendum, a corrected copy, a
+    // correction entry), never by removing what was there. The deal is read in the session's tenant; an unreadable deal refuses (§4).
+    // And the tenant alone never decided WHO may delete a deal's document: an agent or a broker of another office removed it. The
+    // deal desk (lib/transactions/role-guard.ts requireDealDesk, act "deal") now decides, for the document's own deal, before any
+    // storage removal or delete — the same office-aware rule every other deal door asks (test:deal-desk §H drives it).
+    if (isSignedOriginal(doc as Record<string, unknown>)) {
+      return { success: false, error: "This document is signed, so it is part of the deal's record and is never deleted. Add a corrected copy or an addendum instead." }
+    }
+    const docDealId = ((doc as any)?.transaction_id ?? null) as string | null
+    const desk = docDealId ? await (await import("@/lib/transactions/role-guard")).requireDealDesk(docDealId, undefined, { act: "deal" }) : null
+    if (desk && !desk.ok) return { success: false, error: desk.error }
+    if (desk && desk.ok) {
+      const { createServiceClient } = await import("@/lib/supabase/service")
+      const { data: deal, error: dealErr } = await createServiceClient()
+        .from("transactions")
+        .select("status, stage")
+        .eq("id", desk.transactionId)
+        .eq("brokerage_id", desk.brokerageId)
+        .maybeSingle()
+      if (dealErr || !deal) {
+        return { success: false, error: "The deal this document belongs to could not be read, so nothing was deleted. Try again in a moment." }
+      }
+      const dealStatus = String((deal as any).status ?? "").trim().toLowerCase()
+      const dealStage = String((deal as any).stage ?? "").trim().toUpperCase()
+      if (["closed", "funded", "lost", "archived"].includes(dealStatus) || ["CLOSED", "LOST"].includes(dealStage)) {
+        return { success: false, error: "This deal is closed, so its documents are kept as they are. Add a corrected copy or an addendum instead of deleting this one." }
+      }
     }
 
     // DELETE THE OBJECT, NOT A BLOB. `del(url)` was a Vercel Blob call against a
@@ -154,6 +186,16 @@ export async function deleteDocument(documentId: string) {
   } catch (error) {
     return handleError(error, "deleteDocument")
   }
+}
+
+/** A signed original (wave 159 round Y, lane Y6): the e-sign sync's `{ is_signed: true }`, a bare "signed"/"executed"/"completed"
+ *  signature state, or a document whose own status says signed. Not exported (a "use server" export is an endpoint). */
+function isSignedOriginal(doc: Record<string, unknown> | null | undefined): boolean {
+  if (!doc) return false
+  const sig = doc.signature_status as unknown
+  if (sig && typeof sig === "object" && (sig as { is_signed?: unknown }).is_signed === true) return true
+  if (typeof sig === "string" && ["signed", "executed", "completed", "fully_signed"].includes(sig.trim().toLowerCase())) return true
+  return ["signed", "executed", "fully_signed"].includes(String(doc.status ?? "").trim().toLowerCase())
 }
 
 export async function analyzeDocument(documentId: string) {
@@ -542,7 +584,7 @@ async function processDocumentWithAI(documentId: string, fileUrl: string, fileTy
     // Get document to get brokerage_id
     const { data: docRecord } = await supabase
       .from("client_documents")
-      .select("id, brokerage_id, contact_id")
+      .select("id, brokerage_id, contact_id, transaction_id, listing_id")
       .eq("id", documentId)
       .maybeSingle()
 
@@ -634,15 +676,27 @@ Use simple language, avoid jargon, and be reassuring.`,
     let signatureScan: any = null
     if (CONTRACT_TYPES.includes(classification.document_type)) {
       try {
-        // Resolve state from brokerage
+        // WAVE 157 (157R.1, ruling D03): the PROPERTY's state decides which state's signature rules apply to a contract — the
+        // deal's property_state, else the listing's state (both tenant-pinned), else the brokerage's ONE canonical state
+        // (labelled by the flag). This used to read brokerages.state alone, so an out-of-state deal was scanned against the
+        // office's state. The variable keeps its name for the rows below; it now holds the DOCUMENT's jurisdiction.
         let brokerageState: string | null = null
         if (docRecord?.brokerage_id) {
-          const { data: brokerage } = await supabase
-            .from("brokerages")
-            .select("state")
-            .eq("id", docRecord.brokerage_id)
-            .maybeSingle()
-          brokerageState = brokerage?.state ?? null
+          let propertyState: unknown = null
+          if (docRecord.transaction_id) {
+            const { data: tx, error: txErr } = await supabase.from("transactions").select("property_state").eq("id", docRecord.transaction_id).eq("brokerage_id", docRecord.brokerage_id).maybeSingle()
+            if (txErr) console.error(`[documents] the deal's property state could not be read: ${txErr.message}`)
+            propertyState = (tx as { property_state?: unknown } | null)?.property_state ?? null
+          }
+          if (!propertyState && docRecord.listing_id) {
+            const { data: li, error: liErr } = await supabase.from("listings").select("state").eq("id", docRecord.listing_id).eq("brokerage_id", docRecord.brokerage_id).maybeSingle()
+            if (liErr) console.error(`[documents] the listing's state could not be read: ${liErr.message}`)
+            propertyState = (li as { state?: unknown } | null)?.state ?? null
+          }
+          const { readCanonicalBrokerageState, resolveTransactionJurisdiction } = await import("@/lib/brokerage/get-brokerage-settings")
+          const j = resolveTransactionJurisdiction({ propertyState, brokerage: await readCanonicalBrokerageState(docRecord.brokerage_id, { client: supabase }) })
+          if (j.flag) console.warn(`[documents] ${documentId}: ${j.flag}`)
+          brokerageState = j.state
         }
 
         // Pull state requirements

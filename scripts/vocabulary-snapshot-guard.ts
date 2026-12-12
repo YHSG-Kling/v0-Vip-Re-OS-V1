@@ -81,6 +81,16 @@
  * so a deliberately retired vocabulary is not owed to the snapshot — and a drop
  * that is written but not applied is reported in the other direction.
  *
+ * BASELINED 2026-12-08, cause 2 (wave 159, integrator) — two OWNER SQL PACKETS, each WRITTEN and NOT APPLIED, each listed in
+ * docs/operations/WAVE159-OWNER-SQL-PACKETS.md with its own regenerate-the-cache step:
+ *   · marketing_assets.approval_status — m1372 (Packet 9, lane 159S) adds 'draft', the column's own DEFAULT, which the live CHECK
+ *     refuses today. The FILE is right; the live CHECK (and the snapshot) hold pending / approved / rejected.
+ *   · platform_contract_templates.contract_type — m1353 (Packet 7, lane 159L) gives the ten subscriber legal documents their own
+ *     approval types; the owner runs it only after counsel approves the documents' words.
+ * Both retire by APPLYING: once the owner runs a packet, the integrator regenerates scripts/check-vocabularies.ts and the entry
+ * dissolves (the guard then reports it reconciled and it is removed by hand, as above). Entered by hand, not by
+ * UPDATE_VOCAB_SNAPSHOT_BASELINE=1.
+ *
  * DO NOT re-run UPDATE_VOCAB_SNAPSHOT_BASELINE=1 to absorb a cause-2 entry
  * without recording it here. A baseline that cannot tell "we accepted this" from
  * "we have not done this yet" is a list of things nobody will ever look at again.

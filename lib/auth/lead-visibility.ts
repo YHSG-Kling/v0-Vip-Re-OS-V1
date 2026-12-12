@@ -539,6 +539,34 @@ export function leadRowInScope(
 }
 
 /**
+ * ONE LEAD BY ID, judged by the same rule (wave 159 resume, lane 159A0b). A gate that holds a lead's ID rather than its row
+ * (a lead profile's lead in lib/security/rbac.ts; a client message addressed to a lead in app/actions/command-center.ts)
+ * reads the lead HERE, inside the caller's SESSION tenant, and hands it to leadRowInScope, so the read and the row test live
+ * beside the roster that admits the seat and a door cannot re-spell either. The three refusals stay distinct so each door
+ * words its own: `unreadable` (the read was refused; never "not found"), `not_found` (no such lead in this tenant), and
+ * `out_of_scope` (in the tenant, outside this seat's rows: a team lead on another team's lead, or on the pool).
+ */
+export async function leadIdInScope(
+  supabase: AnySupabase,
+  scope: LeadRowScope,
+  brokerageId: string,
+  leadId: string,
+): Promise<{ ok: true } | { ok: false; status: "unreadable" | "not_found" | "out_of_scope" }> {
+  if (!brokerageId || !leadId) return { ok: false, status: "not_found" }
+  const { data, error } = await supabase
+    .from("leads")
+    .select("id, brokerage_id, agent_id")
+    .eq("id", leadId)
+    .eq("brokerage_id", brokerageId)
+    .maybeSingle()
+  if (error) return { ok: false, status: "unreadable" }
+  if (!data) return { ok: false, status: "not_found" }
+  return leadRowInScope(scope, data as { brokerage_id?: string | null; agent_id?: string | null })
+    ? { ok: true }
+    : { ok: false, status: "out_of_scope" }
+}
+
+/**
  * For tables that carry `lead_id` but NOT `agent_id` — the deduplication log is
  * the live one. A team scope cannot be expressed on such a table directly, so
  * the in-scope lead ids are resolved first and the caller filters on those.
@@ -630,9 +658,13 @@ export async function leadDeskRecipientUserIds(
       for (const t of (teams ?? []) as Array<{ team_lead_id: string | null }>) if (t.team_lead_id) out.add(t.team_lead_id)
     }
   }
+  // Ordered (wave 159, lane 159A4, §7.2): limit(n) over an UNORDERED list paged an arbitrary n seats, a different n from one
+  // run to the next. The lead desk is brokerage-wide by ruling (leads belong to the BROKERAGE), so there is no office to
+  // narrow to here — only a stable cut: the longest-standing seats first.
   const { data, error } = await svc.from("users").select("id")
     .eq("brokerage_id", brokerageId)
     .in("user_type", [...HUMAN_BROKERAGE_WIDE_LEAD_USER_TYPES])
+    .order("created_at", { ascending: true })
     .limit(opts.limit ?? 10)
   if (error) {
     console.warn("[lead-visibility] lead-desk recipients unreadable:", error.message)

@@ -126,6 +126,13 @@ export interface IngestTruthResult {
    * on whose touch this was, and this hands that authority to the caller.
    */
   brokerageId?: string
+  /**
+   * WAVE 159 (159K2 follow-up 2): the claim's own entity, returned on a recorded verdict so the webhook can roll the provider's
+   * word up onto the thing that was sent — an e-mail campaign's delivered number is counted from its confirmed claims
+   * (lib/outcomes/provider-event-fanout.ts rollUpEmailCampaignDelivery). Read from the ledger row, never from the payload.
+   */
+  entityType?: string | null
+  entityId?: string | null
   reason?: string
 }
 
@@ -277,7 +284,7 @@ export async function ingestProviderTruth(input: {
       }
     }
 
-    return { ok: true, verdict: result.verdict, escalated, brokerageId: row.brokerage_id }
+    return { ok: true, verdict: result.verdict, escalated, brokerageId: row.brokerage_id, entityType: row.entity_type, entityId: row.entity_id }
   } catch (e) {
     return { ok: false, verdict: null, escalated: false, reason: e instanceof Error ? e.message : String(e) }
   }
@@ -378,7 +385,7 @@ export async function settleUnknownActions(
     const svc = client ?? createServiceClient()
     const now = opts.now ?? new Date()
     const { data: rows, error } = await svc.from("agent_action_ledger")
-      .select("id, channel, subject_type, subject_id, provider_ref, created_at, detail")
+      .select("id, channel, subject_type, subject_id, provider_ref, created_at, detail, action")
       .eq("brokerage_id", brokerageId).eq("status", "unknown")
       .order("created_at", { ascending: true }).limit(opts.limit ?? 100)
     if (error) {
@@ -717,6 +724,18 @@ export function lobListVerdict(res: { ok: boolean; status: number | null; data: 
  *  `unreadable` (→ backoff, never a send). Tenant-pinned. */
 async function liveRecoveryRelevance(svc: RecoverySvc, brokerageId: string, row: RecoveryLedgerRow): Promise<{ cancel: string | null; unreadable: string | null }> {
   const intent = intentOf(row)
+  // WAVE 159 (159J, G159-20): a re-send speaks for its sender only while that sender still stands — an agent who left, or whose
+  // Contact moved to another agent, is never re-sent for (the ONE rule: lib/providers/dispatch.ts replaySenderStanding).
+  const scope = intent?.provider_scope ?? {}
+  if (scope.send_as_user_id || (row.channel === "sms" && scope.user_id)) {
+    const { replaySenderStanding } = await import("@/lib/providers/dispatch")
+    const standing = await replaySenderStanding(svc as never, {
+      brokerageId, sendAsUserId: scope.send_as_user_id ?? null, lineUserId: row.channel === "sms" ? scope.user_id ?? null : null,
+      subjectType: row.subject_type, subjectId: row.subject_id,
+    })
+    if (standing.unreadable) return { cancel: null, unreadable: `sender standing: ${standing.unreadable}` }
+    if (standing.stale) return { cancel: `${standing.stale} — not re-sent for a sender who no longer stands behind it`, unreadable: null }
+  }
   if (row.subject_type === "contact" && row.subject_id) {
     const { data, error } = await svc.from("messages").select("id").eq("brokerage_id", brokerageId).eq("contact_id", row.subject_id)
       .eq("direction", "inbound").gt("created_at", row.created_at).limit(1)
@@ -793,5 +812,38 @@ export async function acceptIntentFromProviderEvent(input: {
     return { ok: true, brokerageId: row.brokerage_id, moved: didMove, reason: didMove ? "the provider's event settled the intent" : "settled concurrently" }
   } catch (e) {
     return { ok: false, brokerageId: null, moved: false, reason: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+// ─── SETTLE ONE UNKNOWN ACTION FROM EVIDENCE (wave 157, lane 157C round 3) ─────────────────────────────────────────────────
+// The ONE settler of an `unknown` (or reaper-relabelled) ledger row from evidence of what happened, for every domain: the
+// social publish reconciler (lib/social/coordinated-posting.ts — the provider's own feed says found / absent) and a person's
+// attestation of a held post ("it is live" / "it is not there") both call THIS, so agent_action_ledger keeps exactly two
+// writers (lib/kernel/action-ledger.ts and this file). Guarded on (id, tenant, the status the caller read) and COUNTED: an
+// update matching nothing resolves too (CLAUDE.md §3), so `settled: false` means someone settled it first — not ours.
+const EVIDENCE_OUTCOMES = {
+  reconciled_provider_found: "executed", reconciled_absent: "failed",
+  attested_live_by_person: "executed", attested_absent_by_person: "failed",
+} as const
+export type EvidenceOutcome = keyof typeof EVIDENCE_OUTCOMES
+
+export async function settleUnknownActionFromEvidence(
+  client: { from: (table: string) => any } | null,
+  a: { brokerageId: string; ledgerId: string; fromStatus: string; outcome: EvidenceOutcome; providerRef?: string | null; error?: string | null; detail?: Record<string, unknown> | null; now?: Date },
+): Promise<{ ok: true; settled: boolean } | { ok: false; error: string }> {
+  const status = EVIDENCE_OUTCOMES[a.outcome]
+  if (!status) return { ok: false, error: `unknown evidence outcome ${String(a.outcome)}` }
+  if (a.fromStatus !== "unknown" && a.fromStatus !== "failed") return { ok: false, error: `a ${a.fromStatus} row is not settled from evidence` }
+  try {
+    const svc = client ?? createServiceClient()
+    const stamp = (a.now ?? new Date()).toISOString()
+    const { data, error } = await svc.from("agent_action_ledger")
+      .update({ status, outcome: a.outcome, ...(status === "executed" ? { provider_ref: a.providerRef ?? null } : {}), error: a.error ?? null, ...(a.detail ? { detail: a.detail } : {}), settled_at: stamp, updated_at: stamp })
+      .eq("id", a.ledgerId).eq("brokerage_id", a.brokerageId).eq("status", a.fromStatus)
+      .select("id")
+    if (error) return { ok: false, error: error.message }
+    return { ok: true, settled: Array.isArray(data) && data.length === 1 }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }
 }

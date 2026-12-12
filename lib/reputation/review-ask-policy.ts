@@ -183,6 +183,8 @@ export interface ReviewAskContactFacts {
   phone?: string | null
   preferred_channel?: string | null
   tcpa_consent?: boolean | null
+  /** Wave 159 (159E1): the evidence-backed answer (phoneConsentEvidenceFor) — absent → no SMS ask (fail closed). */
+  phone_consent_evidence?: { sms?: boolean; voice?: boolean } | null
   email_opt_out?: boolean | null
   email_unsubscribed?: boolean | null
   sms_opt_out?: boolean | null
@@ -200,7 +202,7 @@ export function chooseReviewChannel(contact: ReviewAskContactFacts): ReviewAskCh
   const dnc = contact.dnc_status === true || (typeof contact.dnc_status === "string" && contact.dnc_status !== "" && contact.dnc_status !== "clear" && contact.dnc_status !== "not_listed")
   const emailUsable = !!contact.email && contact.email.includes("@") && contact.email_opt_out !== true && contact.email_unsubscribed !== true
   const smsUsable = !!contact.phone && contact.phone.replace(/\D/g, "").length >= 10 && contact.tcpa_consent === true
-    && contact.sms_opt_out !== true && contact.sms_unsubscribed !== true && !dnc
+    && contact.phone_consent_evidence?.sms === true && contact.sms_opt_out !== true && contact.sms_unsubscribed !== true && !dnc
   if (contact.preferred_channel === "sms" && smsUsable) return "sms"
   if (emailUsable) return "email"
   if (smsUsable) return "sms"

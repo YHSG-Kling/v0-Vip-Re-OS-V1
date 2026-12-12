@@ -44,7 +44,8 @@ export interface SteerMyDayInput {
 export interface SteerMyDay {
   /** the unified work-first queue — leads AND contacts, cooling-or-worse, most-at-risk leading. */
   workFirst: WorkItem[]
-  planned: { total: number; willSend: number; blocked: number }
+  /** notLoaded (wave 159, 159E1 follow-up 3): planned touches whose consent could not be read — not "held by the gates". */
+  planned: { total: number; willSend: number; blocked: number; notLoaded: number }
   headline: string
 }
 
@@ -81,12 +82,14 @@ export function assembleSteerMyDay(input: SteerMyDayInput): SteerMyDay {
   } else {
     headlineParts.push("no one slipping — you're on top of it")
   }
-  if (p.willSend > 0 || p.blocked > 0) {
-    headlineParts.push(`your team plans ${p.willSend} send${p.willSend === 1 ? "" : "s"} today${p.blocked > 0 ? ` (${p.blocked} held by the gates)` : ""}`)
+  const notLoaded = p.notLoaded ?? 0
+  if (p.willSend > 0 || p.blocked > 0 || notLoaded > 0) {
+    const held = [p.blocked > 0 ? `${p.blocked} held by the gates` : null, notLoaded > 0 ? `${notLoaded} consent not loaded` : null].filter(Boolean).join(", ")
+    headlineParts.push(`your team plans ${p.willSend} send${p.willSend === 1 ? "" : "s"} today${held ? ` (${held})` : ""}`)
   }
   return {
     workFirst,
-    planned: { total: p.total, willSend: p.willSend, blocked: p.blocked },
+    planned: { total: p.total, willSend: p.willSend, blocked: p.blocked, notLoaded },
     headline: headlineParts.join(" · "),
   }
 }

@@ -1,5 +1,6 @@
 "use server"
 
+import { handleError } from "@/lib/errors"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { emitKernelEvent } from "@/lib/kernel/emit"
 import { isValidUUID } from "@/lib/validations"
@@ -10,7 +11,7 @@ import { launchAIISACampaignService, queueAIISACallService, retryFailedCallsServ
 
 
 import { createServiceClient } from "@/lib/supabase/service"
-import { requireCaller } from "@/lib/auth/require-caller"
+import { requireCaller, requireStaffCaller } from "@/lib/auth/require-caller"
 import { dispatchEmail, dispatchVideo, dispatchDirectMail } from "@/lib/providers/dispatch"
 // TOMBSTONE: `evaluateOutbound` from "@/lib/kernel/compliance" was imported here
 // and never called. The compliance gate this file actually uses is the local
@@ -55,10 +56,13 @@ async function runAiIsaComplianceCheck(params: {
   contactId: string
   // 'investor' left this union with m593 — it is a PERSONA now (owner ruling),
   // and a caller describing an investor passes contactType 'buyer' with the
-  // situation on contact_persona. 'lender' predates the live CHECK and is kept
-  // only because this is an INPUT shape; the compliance contact object below
-  // narrows to what the gate admits.
-  contactType?: "buyer" | "seller" | "both" | "vendor" | "lender"
+  // situation on contact_persona. WAVE 159 (integrator, owner ruling "contact types
+  // were only buyer, seller, buyer and seller, Lifetime customer … a lead is a lead,
+  // vendor is a vendor"; m1361): the input is the four contact types the compliance
+  // gate admits. 'vendor' and 'lender' left it — a vendor is a vendor and a lender is
+  // a VENDOR CATEGORY (CLAUDE.md §4), neither is a Contact the ISA reaches. Every
+  // caller in this file passes 'buyer'.
+  contactType?: "buyer" | "seller" | "both" | "lifetime_customer"
   status?: string
   dncStatus?: boolean
   tcpaConsent?: boolean
@@ -323,7 +327,7 @@ export async function createISACampaign(params: {
   /** The per-entity touch cap this campaign enforces. See MAX_TOUCHES below. */
   maxTouches?: number
 }): Promise<{ success: boolean; campaignId?: string; error?: string }> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   // Validate against the canonical outreach-channel taxonomy — an ISA campaign is
@@ -390,7 +394,7 @@ export async function toggleCampaignStatus(
   campaignId: string,
   currentStatus: "active" | "paused" | "draft" | "completed"
 ): Promise<{ success: boolean; error?: string }> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   if (!isValidUUID(campaignId)) return { success: false, error: "Invalid campaign ID" }
@@ -454,7 +458,7 @@ export async function toggleCampaignStatus(
 export async function completeISACampaign(
   campaignId: string
 ): Promise<{ success: boolean; error?: string }> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   if (!isValidUUID(campaignId)) return { success: false, error: "Invalid campaign ID" }
@@ -555,7 +559,7 @@ export async function updateISACampaign(params: {
     targetSegment?: Record<string, unknown>
   }
 }): Promise<{ success: boolean; campaign?: ISACampaignRow; error?: string }> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   if (!isValidUUID(params.campaignId)) return { success: false, error: "Invalid campaign ID" }
@@ -703,7 +707,7 @@ export async function sendCampaignTestTouch(params: {
   testRecipientEmail: string
   testRecipientName: string
 }): Promise<{ success: boolean; error?: string }> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   // Verify campaign belongs to caller's brokerage
@@ -746,7 +750,7 @@ export async function sendCampaignTestTouch(params: {
       systemSource: "ai_isa",
       leadId:      params.campaignId,
     })
-    return { success: result.success, error: result.error }
+    return { success: result.success, error: result.error ? handleError(result.error, "ai-isa.dispatch").error : result.error }
   }
 
   if (params.channel === "video") {
@@ -760,7 +764,7 @@ export async function sendCampaignTestTouch(params: {
       systemSource:   "ai_isa",
       leadId:         params.campaignId,
     })
-    return { success: result.success, error: result.error }
+    return { success: result.success, error: result.error ? handleError(result.error, "ai-isa.dispatch").error : result.error }
   }
 
   if (params.channel === "direct_mail") {
@@ -783,7 +787,7 @@ export async function sendCampaignTestTouch(params: {
       systemSource:   "ai_isa",
       leadId:         params.campaignId,
     })
-    return { success: result.success, error: result.error }
+    return { success: result.success, error: result.error ? handleError(result.error, "ai-isa.dispatch").error : result.error }
   }
 
   return { success: false, error: "Unsupported channel for test touch" }
@@ -1090,7 +1094,7 @@ export async function triggerGhostRecovery(params: {
   campaignId: string
   brokerageId?: string  // ignored — derived from session
 }): Promise<{ success: boolean; error?: string }> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   // Step 1: Verify contact + campaign belong to caller's brokerage
@@ -1152,7 +1156,7 @@ export async function triggerGhostRecovery(params: {
     contactId:      params.contactId,
   })
 
-  if (!dispatchResult.success) return { success: false, error: dispatchResult.error }
+  if (!dispatchResult.success) return { success: false, error: handleError(dispatchResult.error ?? "The message was not sent", "ai-isa.dispatch").error }
 
   // Step 4: Insert engagement tracking row
   await sentinelWrite(service, service.from("ai_isa_engagement_tracking").insert({
@@ -1173,7 +1177,7 @@ export async function skipGhostContact(params: {
   campaignId: string
   brokerageId?: string  // ignored — derived from session
 }): Promise<{ success: boolean; error?: string }> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   const service = createServiceClient()
@@ -1209,7 +1213,7 @@ export async function retryGhostContact(params: {
   contactId: string
   channel: "email" | "sms" | "phone"
 }): Promise<{ success: boolean; error?: string }> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   const service = createServiceClient()
@@ -1259,7 +1263,7 @@ export async function retryGhostContact(params: {
       // contactId, NOT leadId — see the note on the first ghost-recovery send.
       contactId:      params.contactId,
     })
-    if (!result.success) return { success: false, error: result.error }
+    if (!result.success) return { success: false, error: handleError(result.error ?? "The message was not sent", "ai-isa.dispatch").error }
   }
 
   // Log engagement event
@@ -1279,7 +1283,7 @@ export async function suppressGhostContact(params: {
   brokerageId?: string  // ignored — derived from session
   contactId: string
 }): Promise<{ success: boolean; error?: string }> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   const service = createServiceClient()

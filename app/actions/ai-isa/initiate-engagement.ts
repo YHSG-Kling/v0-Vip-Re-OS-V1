@@ -44,11 +44,64 @@ import { dispatchEmail, dispatchSms } from '@/lib/providers/dispatch'
 import { hasReachablePhone } from '@/lib/communication/phone-reachability'
 import { loadBrandVoicePrompt } from '@/lib/ai-isa/brand-voice-prompt'
 import type { MessageType, Persona } from '@/lib/kernel/types'
+import { secretsEqual } from '@/lib/security/constant-time' // R2C-14 rest (159X3): the ONE constant-time compare
 
 // Channels that require a phone number and respect call_stop_flag
 const PHONE_CHANNELS = new Set(['phone', 'sms'])
 // Channels logged to the social table pending agent action if no API
 const SOCIAL_CHANNELS = new Set(['facebook', 'instagram', 'linkedin', 'twitter'])
+
+/**
+ * WAVE 159 (lane 159F3, R2C-05) — THE SEAT GATE in front of both AI-ISA lead doors (the first touch and its status panel). The doors
+ * asked only for "a session with a brokerage", so a contact seat, a vendor seat or an agent read lead PII (email, mailing address,
+ * enrichment profile) and started AI-ISA outbound — including paid direct mail — for ANY lead of the tenant. Leads belong to the
+ * BROKERAGE (CLAUDE.md §5): a lead row is the lead desk's (lib/auth/lead-visibility.ts resolveLeadVisibility — LEAD_DESK_USER_TYPES
+ * and their row scope, leadRowInScope); a CONVERTED lead is a contact, so the person's reach is the contact gate's
+ * (lib/auth/contact-access.ts assertCanActOnContact — the contact's agent, their team lead, their office's broker, the owner, an
+ * assigned coordinator). Asked on a minimal identity read (id, tenant, agent, contact — no PII) pinned to the SESSION tenant,
+ * BEFORE the lead's columns are read and before any consent, compliance, model or provider step; those gates still run after it,
+ * unchanged. A write refuses a read-only act-as grant, non-acting platform staff and the compliance officer (who reviews, never
+ * starts outreach). Fail closed: a refused read refuses, in words. Not exported (a "use server" export is a public endpoint).
+ */
+async function leadSeatGate(
+  supabase: ReturnType<typeof createServiceClient>,
+  ctx: { userId?: string | null; brokerageId?: string | null; userType?: string | null; isImpersonating?: boolean; impersonationMode?: string | null },
+  leadId: string,
+  intent: 'read' | 'write',
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!ctx.userId || !ctx.brokerageId) return { ok: false, error: 'Unauthorized' }
+  if (intent === 'write' && ctx.isImpersonating && ctx.impersonationMode !== 'full') {
+    return { ok: false, error: 'A read-only support session cannot start outreach to a lead.' }
+  }
+  const { data: idRow, error: idError } = await supabase
+    .from('leads')
+    .select('id, brokerage_id, agent_id, contact_id')
+    .eq('id', leadId)
+    .eq('brokerage_id', ctx.brokerageId)
+    .maybeSingle()
+  if (idError) return { ok: false, error: 'The lead could not be read, so nothing was done.' }
+  const row = idRow as { id: string; brokerage_id: string | null; agent_id: string | null; contact_id: string | null } | null
+  if (!row) return { ok: false, error: 'Lead not found' }
+  if (row.contact_id) {
+    const { assertCanActOnContact } = await import('@/lib/auth/contact-access')
+    const access = await assertCanActOnContact(row.contact_id, { intent })
+    if (!access.ok) return { ok: false, error: `${access.error} — this lead is now a contact, worked by its agent or their broker.` }
+    if (intent === 'write' && (access.basis === 'compliance_review' || access.basis === 'platform_staff_read')) {
+      return { ok: false, error: 'A compliance officer reviews contacts; the contact’s agent or their broker starts outreach.' }
+    }
+    return { ok: true }
+  }
+  const { resolveLeadVisibility, leadRowInScope } = await import('@/lib/auth/lead-visibility')
+  const lv = await resolveLeadVisibility(supabase as never, { userId: ctx.userId, userType: ctx.userType ?? null, brokerageId: ctx.brokerageId })
+  if (!lv.allowed) {
+    return { ok: false, error: lv.status === 'unresolved' ? 'The lead desk could not be verified, so nothing was done.' : 'Leads are worked by the brokerage’s lead desk — agents work their contacts.' }
+  }
+  if (intent === 'write' && lv.via === 'platform_staff' && !ctx.isImpersonating) {
+    return { ok: false, error: 'Platform staff can start outreach to a tenant lead only while acting as the tenant with full access.' }
+  }
+  if (!leadRowInScope(lv.scope, row)) return { ok: false, error: 'This lead is outside your lead desk — it is worked by another team.' }
+  return { ok: true }
+}
 
 export async function initiateAIISAEngagement(
   leadId: string,
@@ -80,9 +133,14 @@ export async function initiateAIISAEngagement(
     const ctx = await getAgentContext()
     const hasSession = ctx.isAuthenticated && !!ctx.brokerageId
     const cronSecret = process.env.CRON_SECRET
-    const isTrustedInternal = !hasSession && !!cronSecret && !!opts?.internalSecret && opts.internalSecret === cronSecret
+    const isTrustedInternal = !hasSession && !!cronSecret && !!opts?.internalSecret && secretsEqual(opts.internalSecret, cronSecret)
     if (!hasSession && !isTrustedInternal) {
       return { success: false, reason: 'Unauthorized' }
+    }
+    // WAVE 159 (lane 159F3, R2C-05): the seat gate (leadSeatGate above) — before the lead's columns are read.
+    if (hasSession) {
+      const seat = await leadSeatGate(supabase, ctx, leadId, 'write')
+      if (!seat.ok) return { success: false, reason: seat.error, error: seat.error }
     }
 
     // ── Fetch lead with channel fields ──────────────────────────────────────
@@ -171,6 +229,19 @@ export async function initiateAIISAEngagement(
     // brokerage-less leads; this is the belt-and-suspenders refusal for direct callers.
     if (!lead.brokerage_id) {
       return { success: false, reason: 'stop:parked_awaiting_distribution' }
+    }
+
+    // ── AI ISA MASTER SWITCH (wave 159, lane 159T, OC-59) ───────────────────
+    // The tenant's EXISTING setting (ai_isa_settings.is_active), read through the one resolver. Default ON;
+    // OFF means no new AI-ISA outbound from this door — for the cron AND for a console force-send, because
+    // either one is the AI ISA speaking. Unreadable fails closed. Read BEFORE any draft, claim or dispatch.
+    // (Lane 159A0b had added the same check through resolveLeadSettingsResolution; merged onto this one door.)
+    {
+      const { readAiIsaSwitch } = await import('@/lib/ai-isa/resolve-isa-settings')
+      const isaSwitch = await readAiIsaSwitch({ brokerageId: lead.brokerage_id as string }, supabase)
+      if (!isaSwitch.on) {
+        return { success: false, reason: `stop:${isaSwitch.code}`, error: isaSwitch.reason }
+      }
     }
 
     // ── Contact-level stops ─────────────────────────────────────────────────
@@ -696,6 +767,7 @@ async function dispatchToChannel(
       // Wave 100A: name the AI ISA as the sender (the ledger's system actor + NURTURE_TOUCH); the
       // recipient is the contact, and ai_isa_contact does not arm the autonomy gate (unchanged policy).
       systemSource: 'ai_isa_contact',
+      channelPurpose: 'campaign', // D11 (157R.1): AI ISA outreach the person did not start (PENDING COUNSEL)
       metadata: { leadId, source: 'ai_isa', channel: 'sms' },
     })
 
@@ -846,6 +918,10 @@ export async function getAIISAEngagementStatus(leadId: string) {
   }
 
   const supabase = createServiceClient()
+
+  // WAVE 159 (lane 159F3, R2C-05): the seat gate (leadSeatGate) — the lead desk, or reach over the converted lead's contact.
+  const seat = await leadSeatGate(supabase, ctx, leadId, 'read')
+  if (!seat.ok) return { success: false as const, error: seat.error }
 
   // TENANT FIRST. The service client bypasses RLS, so the brokerage predicate is
   // this function's only tenancy — and it is checked before anything else is read.

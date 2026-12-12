@@ -39,6 +39,7 @@ import { resolveViewerHierarchy, type HierarchyScope } from "@/lib/kernel/resolv
 import { resolveLeadVisibility, applyLeadRowScope, resolveTeamLeadContactScope, teamContactOrFilter, type TeamContactScope } from "@/lib/auth/lead-visibility"
 import { isCrmContactStaff } from "@/lib/auth/crm-contact-staff"
 import { isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
+import { resolveAssignedWork, assignedSeatOf, type AssignedWorkScope } from "@/lib/auth/agent-work-oversight"
 
 type Client = SupabaseClient<any, any, any>
 
@@ -81,11 +82,14 @@ function inClauses(parts: Array<[string, string[]]>): string[] {
   return parts.filter(([, ids]) => ids.length > 0).map(([col, ids]) => `${col}.in.(${ids.join(",")})`)
 }
 
-/** PURE. The tenant-wide transaction readers, as the live policy spells them: can_read_brokerage_books() (the finance roster
- *  + compliance_officer) OR is_tc_role(). Derived from the ONE roster, never retyped. */
+/** PURE. The tenant-wide transaction readers: can_read_brokerage_books() (the finance roster + compliance_officer). Derived from
+ *  the ONE roster, never retyped. WAVE 159 resume (lane 159A3, OC-5): the coordinator (is_tc_role()) left this list — the live
+ *  policy still lets it read every deal, but this search shows a coordinator only its ASSIGNED work (lib/auth/agent-work-oversight.ts assignedSeatOf). */
 function readsBrokerageTransactions(userType: string): boolean {
-  return isBrokerageFinanceAdmin({ user_type: userType }) || userType === "compliance_officer" || userType === "tc"
+  return isBrokerageFinanceAdmin({ user_type: userType }) || userType === "compliance_officer"
 }
+
+
 
 /**
  * The search, scoped. `client` MUST be the caller's session client; `viewer` MUST come from the session.
@@ -106,6 +110,22 @@ export async function searchScopedRecords(client: Client, viewer: RecordSearchVi
   if (ownErr) return { ok: false, error: `Search could not read your agent profile (${ownErr.message}).` }
   const own = (ownRows ?? []) as Array<{ id: string; location_id: string | null }>
   const ownAgentIds = own.map((a) => a.id)
+
+  // WAVE 159 resume (lane 159A3, owner ruling OC-5: "a transaction coordinator and a HUMAN ISA read and work the Contacts
+  // explicitly assigned to them, and nothing adjacent"). Before this a coordinator searched every contact of a single-office
+  // tenant (the CRM-staff rule) and every deal of the tenant (is_tc_role) — flagged by lane 159A0 at this file. Their contacts,
+  // listings and deals now come ONLY from resolveAssignedWork (contacts.tc_user_id; the deals named by transactions.coordinator_id
+  // or a transaction_assignments row of THEIR coordinator rows, and those deals' listings; the human ISA's contacts.isa_user_id is
+  // OWNER SQL m1350, NOT APPLIED — refused in words until it is). A refused assignment read empties those three kinds and SAYS
+  // why (fail closed per kind); the lead desk below keeps its own rule (the ISA works the brokerage's leads there).
+  const assignedSeat = assignedSeatOf(viewer.userType) !== null
+  let assigned: AssignedWorkScope | null = null
+  let assignedRefusal: string | null = null
+  if (assignedSeat) {
+    const a = await resolveAssignedWork(client as never, { userId: viewer.userId, brokerageId: viewer.brokerageId, userType: viewer.userType })
+    if (a.ok) assigned = a.scope
+    else assignedRefusal = a.error
+  }
 
   // THE TEAM LEAD (wave 151, L4): a team_lead seat — or any seat the hierarchy knows leads a team — reads contacts and
   // transactions through the ONE team roster, unless a TENANT LEADERSHIP GRANT (an explicit C34 grant, not the seat) widened
@@ -133,12 +153,14 @@ export async function searchScopedRecords(client: Client, viewer: RecordSearchVi
 
   // ── CONTACTS: a team lead their team's (or the tenant, as its principal); tenant for an aggregate view (or back-office
   //    contact staff on a single-office tenant, the contact-access rule), otherwise the viewer's offices / teams / own assignments. ──
-  const contactsTenantWide = teamScope ? teamTenantWide : (scope.aggregate || (!multi && isCrmContactStaff(t) && t !== "agent"))
-  const contactScope = teamScope && !teamTenantWide
+  const contactsTenantWide = assignedSeat ? false : teamScope ? teamTenantWide : (scope.aggregate || (!multi && isCrmContactStaff(t) && t !== "agent"))
+  const contactScope = assignedSeat
+    ? inClauses([["id", assigned?.contactIds ?? []]])
+    : teamScope && !teamTenantWide
     ? [teamContactOrFilter(teamScope) ?? ""]
     : contactsTenantWide ? [] : inClauses([["location_id", scope.locationIds], ["team_id", scope.teamIds], ["agent_id", ownAgentIds]])
   let contacts: RecordHit[] = []
-  let contactsReach = teamScope
+  let contactsReach = assignedSeat ? "contacts assigned to you" : teamScope
     ? (teamTenantWide ? "your whole workspace (you lead this team's workspace)" : teamScope.kind === "none" ? "no team is anchored to your account" : "your team(s)' contacts and your own")
     : contactsTenantWide ? "your whole workspace" : scope.kind === "offices" ? "your office(s)" : scope.kind === "teams" ? "your team(s) and your own" : "contacts assigned to you"
   if (contactsTenantWide || contactScope.filter(Boolean).length > 0) {
@@ -151,15 +173,16 @@ export async function searchScopedRecords(client: Client, viewer: RecordSearchVi
       id: String(c.id), label: [c.first_name, c.last_name].filter(Boolean).join(" ") || c.email || "Unnamed contact",
       detail: [c.email, c.city].filter(Boolean).join(" · ") || null, href: `/crm/contacts/${c.id}`,
     }))
-  } else contactsReach = "no contacts are assigned to you yet"
+  } else contactsReach = assignedRefusal ?? "no contacts are assigned to you yet"
 
   // ── LISTINGS: the tenant's inventory on a single-office tenant; on a multi-location tenant the viewer's office(s) — their
   //    scope's offices, else the office their own agent profile sits in — plus their teams and their own listings. ──
   const listingOffices = [...new Set([...scope.locationIds, ...own.map((a) => a.location_id).filter((x): x is string => !!x)])]
-  const listingsTenantWide = scope.aggregate || !multi
-  const listingScope = listingsTenantWide ? [] : inClauses([["location_id", listingOffices], ["team_id", scope.teamIds], ["agent_id", ownAgentIds]])
+  const listingsTenantWide = assignedSeat ? false : (scope.aggregate || !multi)
+  const listingScope = assignedSeat ? inClauses([["id", assigned?.listingIds ?? []]])
+    : listingsTenantWide ? [] : inClauses([["location_id", listingOffices], ["team_id", scope.teamIds], ["agent_id", ownAgentIds]])
   let listings: RecordHit[] = []
-  let listingsReach = listingsTenantWide ? "your workspace's listings" : "your office's listings"
+  let listingsReach = assignedSeat ? "listings of the deals assigned to you" : listingsTenantWide ? "your workspace's listings" : "your office's listings"
   if (listingsTenantWide || listingScope.length > 0) {
     let lq = client.from("listings").select("id, address, city, state, status, mls_number").eq("brokerage_id", viewer.brokerageId).is("deleted_at", null)
       .or(`address.ilike.%${q}%,city.ilike.%${q}%,zip.ilike.%${q}%,mls_number.ilike.%${q}%`)
@@ -170,15 +193,17 @@ export async function searchScopedRecords(client: Client, viewer: RecordSearchVi
       id: String(l.id), label: l.address || l.mls_number || "Listing", detail: [l.city, l.state, l.status].filter(Boolean).join(" · ") || null,
       href: `/dashboard/listings/${l.id}`,
     }))
-  } else listingsReach = "no listings in your scope yet"
+  } else listingsReach = assignedRefusal ?? (assignedSeat ? "no listings are assigned to you yet" : "no listings in your scope yet")
 
-  // ── TRANSACTIONS (wave 151): the books readers and the TC tenant-wide (narrowed to the office scope on a multi-location
-  //    tenant); a team lead the deals of their team's agents; everyone else their OWN deals on any of the three agent columns. ──
-  const txTenantWide = teamScope ? teamTenantWide : (readsBrokerageTransactions(t) && (!multi || scope.aggregate))
+  // ── TRANSACTIONS (wave 151): the books readers tenant-wide (narrowed to the office scope on a multi-location tenant); a
+  //    coordinator its ASSIGNED deals only (wave 159 resume, OC-5 — it was tenant-wide here); a team lead the deals of their
+  //    team's agents; everyone else their OWN deals on any of the three agent columns. ──
+  const txTenantWide = assignedSeat ? false : teamScope ? teamTenantWide : (readsBrokerageTransactions(t) && (!multi || scope.aggregate))
   const txAgentIds = teamScope?.kind === "team" ? scopeAgentIds : readsBrokerageTransactions(t) && multi && !scope.aggregate ? scopeAgentIds : ownAgentIds
-  const txScope = txTenantWide ? [] : inClauses([["agent_id", txAgentIds], ["seller_agent_id", txAgentIds], ["buyer_agent_id", txAgentIds]])
+  const txScope = assignedSeat ? inClauses([["id", assigned?.dealIds ?? []]])
+    : txTenantWide ? [] : inClauses([["agent_id", txAgentIds], ["seller_agent_id", txAgentIds], ["buyer_agent_id", txAgentIds]])
   let transactions: RecordHit[] = []
-  let transactionsReach = teamScope
+  let transactionsReach = assignedSeat ? "deals assigned to you" : teamScope
     ? (teamTenantWide ? "your whole workspace's deals" : teamScope.kind === "none" ? "no team is anchored to your account" : "your team(s)' deals and your own")
     : txTenantWide ? "your workspace's deals" : readsBrokerageTransactions(t) ? "your office's deals" : "deals you are the agent on"
   if (txTenantWide || txScope.length > 0) {
@@ -191,7 +216,7 @@ export async function searchScopedRecords(client: Client, viewer: RecordSearchVi
       id: String(x.id), label: x.property_address || x.deal_name || x.client_name || "Transaction",
       detail: [x.client_name, x.property_city, x.stage ?? x.status].filter(Boolean).join(" · ") || null, href: `/dashboard/transactions/${x.id}`,
     }))
-  } else transactionsReach = "no deals are assigned to you yet"
+  } else transactionsReach = assignedRefusal ?? "no deals are assigned to you yet"
 
   // ── LEADS: the lead desk reads through its ONE rule (narrowed to the office / team scope on a multi-location tenant); every
   //    other seat sees only leads ASSIGNED to its own agents rows — never the raw tenant pool. ──

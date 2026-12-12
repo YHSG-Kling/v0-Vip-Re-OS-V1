@@ -205,6 +205,7 @@ const F = {
   journeyChecklist: "app/portal/[contactId]/journey/journey-checklist.tsx",
   teamPage: "app/portal/[contactId]/team/page.tsx",
   coordinatorPage: "app/dashboard/coordinator/page.tsx",
+  tcPool: "lib/transactions/tc-pool.ts",
 } as const
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -446,21 +447,28 @@ const CHECKS: Check[] = [
   // ── multi-persona: coordinator split-brain ──────────────────────────────────
   {
     id: "mp-assign-writes-both",
-    name: "assignTransactionCoordinator writes BOTH assignment models (column AND the junction the TC dashboard reads)",
+    // WAVE 159 round Y (lane Y5): the writes moved into THE one writer, lib/transactions/tc-pool.ts writeCoordinatorAssignment,
+    // which both assignment doors (this action and Settings → Team → TC) now call after their seat gate. The rule is unchanged —
+    // one assignment writes the column AND the junction — so it is judged on the writer, and the action must still call it.
+    name: "assignTransactionCoordinator writes BOTH assignment models (column AND the junction the TC dashboard reads) through the one writer",
     run: () => {
-      const body = functionBody(src1(F.multiPersona), "assignTransactionCoordinator")
-      const stmts = supabaseStatements(body)
+      const action = functionBody(src1(F.multiPersona), "assignTransactionCoordinator")
+      const stmts = supabaseStatements(functionBody(src1(F.tcPool), "writeCoordinatorAssignment"))
       return (
+        /\bwriteCoordinatorAssignment\(/.test(action) &&
         stmts.some((s) => s.table === "transactions" && /\.update\([^)]*coordinator_id/.test(s.chain)) &&
         stmts.some((s) => s.table === "transaction_assignments" && /\.upsert\(/.test(s.chain))
       )
     },
     breaks: {
-      file: F.multiPersona,
+      file: F.tcPool,
+      // The upsert spreads its row object, and the re-assignment clear is a guarded spread inside it. That keeps the packet-only
+      // columns in the statement's own text, where the packet register reads them. The mutation still renames the junction the one
+      // writer upserts.
       find: `    .from("transaction_assignments")
-    .upsert(`,
+    .upsert({ ...row,`,
       replace: `    .from("transaction_assignments_disabled")
-    .upsert(`,
+    .upsert({ ...row,`,
     },
   },
   {
@@ -472,8 +480,9 @@ const CHECKS: Check[] = [
     },
     breaks: {
       file: F.multiPersona,
-      find: `  if (junctionError) throw junctionError`,
-      replace: `  if (junctionError) return { success: false, error: junctionError.message }`,
+      // WAVE 159 Y5: the action now throws the one writer's refusal (txnError); the junction write lives in the writer.
+      find: `    if (txnError) throw txnError`,
+      replace: `    if (txnError) return { success: false, error: txnError.message }`,
     },
   },
   {

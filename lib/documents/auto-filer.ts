@@ -69,9 +69,12 @@ export async function autoFileDocument(
     // NET-SHEET SURPRISE GUARD: a final settlement statement / Closing Disclosure just
     // landed — reconcile the seller's actual net against what we promised at offer time and
     // arm the Deal Coordinator on a material gap. Best-effort; never blocks filing.
+    // WAVE 158 (158F, W157 §9 #16): the inline ["final_settlement_statement", "closing_disclosure"] stood here and missed
+    // `final_closing_disclosure`. SURVIVOR: lib/transactions/cda-closing-policy.ts FINAL_STATEMENT_DOC_TYPES (read lazily).
+    const { FINAL_STATEMENT_DOC_TYPES } = await import("@/lib/transactions/cda-closing-policy")
     if (
       doc.transaction_id &&
-      ["final_settlement_statement", "closing_disclosure"].includes(bestMatch.doc_type)
+      (FINAL_STATEMENT_DOC_TYPES as readonly string[]).includes(bestMatch.doc_type)
     ) {
       try {
         const { runNetSheetSurpriseGuard } = await import("@/lib/net-sheet/net-sheet-guard-runner")

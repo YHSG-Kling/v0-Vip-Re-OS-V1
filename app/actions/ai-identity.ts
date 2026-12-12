@@ -1,5 +1,6 @@
 "use server"
 
+import { requireStaffCaller } from "@/lib/auth/require-caller"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { revalidatePath } from "next/cache"
@@ -172,18 +173,53 @@ export async function saveAIIdentityProfile(
   if (input.scopeType === "brokerage" && input.scopeId !== auth.brokerageId) {
     return { success: false, error: "Forbidden" }
   }
+  let teamOffice: string | null = null
+  let ownAgent = false
   if (input.scopeType === "team") {
     const svc = createServiceClient()
-    const { data: team } = await svc.from("teams").select("brokerage_id").eq("id", input.scopeId).maybeSingle()
+    const { data: team, error: teamErr } = await svc.from("teams").select("brokerage_id, location_id").eq("id", input.scopeId).maybeSingle()
+    if (teamErr) return { success: false, error: "That team could not be read just now." }
     if (!team || team.brokerage_id !== auth.brokerageId) {
       return { success: false, error: "Forbidden" }
     }
+    teamOffice = (team as { location_id?: string | null }).location_id ?? null
   }
   if (input.scopeType === "agent") {
     const svc = createServiceClient()
-    const { data: agent } = await svc.from("agents").select("brokerage_id").eq("id", input.scopeId).maybeSingle()
+    const { data: agent, error: agentErr } = await svc.from("agents").select("brokerage_id, user_id").eq("id", input.scopeId).maybeSingle()
+    if (agentErr) return { success: false, error: "That agent could not be read just now." }
     if (!agent || agent.brokerage_id !== auth.brokerageId) {
       return { success: false, error: "Forbidden" }
+    }
+    ownAgent = (agent as { user_id?: string | null }).user_id === auth.userId
+  }
+
+  // WAVE 159 (lane 159A4 — the sibling of app/dashboard/settings/widget/actions.ts saveAIIdentity, the same root cause): THE
+  // ROSTER IS A ROLE, NOT A REACH — and here not even the roster was asked. SAVE_ROLES admits `agent`, so any agent of the
+  // tenant could rewrite the BROKERAGE's assistant (and switch on the AI receptionist, which binds the tenant's phone numbers),
+  // any team's, or any other agent's; a team lead any team's. The agent's own seat still sets their own assistant. Every other
+  // save needs a tenant-admin roster seat (lib/auth/resolve-user-role.ts isAdminOrBroker) whose ONE list scope
+  // (lib/auth/agent-work-oversight.ts) can WRITE and reaches the scope: the brokerage → the whole tenant; a team → that team
+  // (or its office); an agent → that agent. Asked before the upsert and before any phone binding. Unreadable → refused.
+  if (!ownAgent) {
+    const { isAdminOrBroker } = await import("@/lib/auth/resolve-user-role")
+    if (!isAdminOrBroker({ user_type: auth.userType })) {
+      return { success: false, error: input.scopeType === "agent" ? "You can only set your own assistant." : "Only a brokerage admin or the team's lead can set this assistant." }
+    }
+    const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listed = await resolveAgentWorkListScope(createServiceClient(), { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType })
+    if (!listed.ok) return { success: false, error: listed.error }
+    const scope = listed.scope
+    if (!scope.canWrite) return { success: false, error: "Your seat can review assistants but cannot change them." }
+    const tenantWide = scope.kind === "tenant"
+    if (input.scopeType === "brokerage" && !tenantWide) {
+      return { success: false, error: "Only an admin who oversees the whole brokerage can set the brokerage's assistant." }
+    }
+    if (input.scopeType === "team" && !tenantWide && !agentWorkInListScope(scope, { teamId: input.scopeId, locationId: teamOffice })) {
+      return { success: false, error: "That team is outside the teams or offices you oversee." }
+    }
+    if (input.scopeType === "agent" && !tenantWide && !agentWorkInListScope(scope, { agentId: input.scopeId })) {
+      return { success: false, error: "That agent is outside the teams or offices you oversee." }
     }
   }
 
@@ -264,6 +300,9 @@ export async function generateIdentityPreview(input: {
   formalityLevel: string
 }): Promise<{ success: boolean; preview?: string; error?: string }> {
   // Auth gate — preview burns paid AI inference
+  // wave 159 (159F6 pass 2): the staff-seat floor — a client or vendor seat is refused before any read, write, send or spend
+  const seat = await requireStaffCaller()
+  if (!seat.ok) return { success: false, error: seat.error }
   const auth = await requireCaller()
   if (!auth.ok) return { success: false, error: auth.error }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
@@ -271,12 +310,17 @@ export async function generateIdentityPreview(input: {
 
   try {
     const { generateTextRouted } = await import("@/lib/ai/models")
-    const prompt = `Generate a short (2-3 sentence) greeting from ${input.assistantName}, a ${input.personaLabel} for a real estate brokerage. Tone: ${input.tone}. Formality style: ${input.formalityLevel.replace("_", "-")}. Write only the greeting text, nothing else.`
+    // WAVE 159 (lane 159F3, R2C-06): each field is cut to one short line before it reaches the prompt, and the session tenant and
+    // user ride the call so affordAI runs the fair-use check and ai_tool_usage books the cost row (§5) — it was unmetered.
+    const field = (v: unknown, max: number): string => String(v ?? "").replace(/[\r\n\t]+/g, " ").trim().slice(0, max)
+    const prompt = `Generate a short (2-3 sentence) greeting from ${field(input.assistantName, 80)}, a ${field(input.personaLabel, 80)} for a real estate brokerage. Tone: ${field(input.tone, 40)}. Formality style: ${field(input.formalityLevel, 40).replace("_", "-")}. Write only the greeting text, nothing else.`
 
     const { text } = await generateTextRouted({
       feature: "ai_isa_response",
       prompt,
-      maxTokens: 400
+      maxTokens: 400,
+      brokerageId: auth.brokerageId,
+      userId: auth.userId,
     })
 
     return { success: true, preview: text }
@@ -292,15 +336,21 @@ export async function generateIdentityPreview(input: {
 export async function generateAssistantFaceOptionsAction(): Promise<
   { success: true; options: Array<{ key: string; imageUrl: string }> } | { success: false; error: string }
 > {
+  // wave 159 (159F6 pass 2): the staff-seat floor — a client or vendor seat is refused before any read, write, send or spend
+  const seat = await requireStaffCaller()
+  if (!seat.ok) return { success: false, error: seat.error }
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { success: false, error: "Unauthenticated" }
   try {
-    // Wave 139 (139C): the gallery's image spend books under the SESSION tenant (requireCaller), or —
-    // for a signed-in seat with no brokerage — under the user alone (ai_tool_usage admits a user row).
+    // Wave 139 (139C): the gallery's image spend books under the SESSION tenant (requireCaller).
+    // WAVE 159 (lane 159F3, R2C-19): a signed-in seat with NO brokerage used to spend under the user alone — a row no tenant's
+    // fair-use check or invoice sees. The assistant's face is a brokerage asset, so a caller with no tenant is refused before
+    // any image is generated.
     const auth = await requireCaller()
+    if (!auth.ok) return { success: false, error: "The assistant's face is generated for a brokerage — sign in to a brokerage seat; no image was generated." }
     const { generateAssistantFaceOptions } = await import("@/lib/video/assistant-faces")
-    const options = await generateAssistantFaceOptions(3, { brokerageId: auth.ok ? auth.brokerageId : null, userId: user.id })
+    const options = await generateAssistantFaceOptions(3, { brokerageId: auth.brokerageId, userId: auth.userId })
     if (options.length === 0) return { success: false, error: "Image generation unavailable — add a photo URL instead" }
     return { success: true, options }
   } catch (e) {
@@ -314,6 +364,9 @@ export async function generateAssistantFaceOptionsAction(): Promise<
 export async function previewAssistantVoiceAction(voiceId: string): Promise<
   { success: true; audioDataUrl: string } | { success: false; error: string }
 > {
+  // wave 159 (159F6 pass 2): the staff-seat floor — a client or vendor seat is refused before any read, write, send or spend
+  const seat = await requireStaffCaller()
+  if (!seat.ok) return { success: false, error: seat.error }
   const auth = await requireCaller()
   if (!auth.ok) return { success: false, error: auth.error }
   if (!voiceId || voiceId.length > 64) return { success: false, error: "Invalid voice" }
@@ -328,6 +381,8 @@ export async function previewAssistantVoiceAction(voiceId: string): Promise<
     const tts = await synthesizeSpeech({
       text: "Hi, this is your AI assistant. I answer your calls, brief your mornings, and present your numbers.",
       voiceId, modelId: elevenLabsModelForLane("voice_preview"), brokerageId: auth.brokerageId,
+      // Wave 158 (158G): a PREVIEW — a clone is heard only by its own owner, under a live consent (the cloned-voice gate).
+      voiceUse: "self_preview", speakerUserId: auth.userId,
     })
     if (!tts.success || !tts.audioBuffer) return { success: false, error: tts.error ?? "Synthesis failed" }
     return { success: true, audioDataUrl: `data:audio/mpeg;base64,${tts.audioBuffer.toString("base64")}` }

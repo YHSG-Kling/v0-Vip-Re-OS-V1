@@ -22,6 +22,7 @@ import { FinancialMeaningCard } from "@/app/components/shared/FinancialMeaningCa
 import { BuyerFinancialUploadCard } from "@/app/components/portal/BuyerFinancialUploadCard"
 import { BuyerPulseCard } from "@/app/components/portal/BuyerPulseCard"
 import { BuyerBrokerAgreementSignCard } from "@/app/components/portal/BuyerBrokerAgreementSignCard"
+import { BuyerAgreementCancelRequestCard } from "@/app/components/portal/BuyerAgreementCancelRequestCard"
 import { Badge } from "@/app/components/ui/badge"
 import { Button } from "@/app/components/ui/button"
 import { Card, CardContent } from "@/app/components/ui/card"
@@ -38,6 +39,8 @@ import {
 import { RecentUpdatesFeed } from "./components/RecentUpdatesFeed"
 import { ClientActionCard } from "./components/ClientActionCard"
 import { isBuyerStage, type BuyerStage } from "@/lib/contacts/buyer-stage"
+// WAVE 159 (159K3, COPY-AUDIT.tsv): stored keys are shown through THE one label map (app/components/layout/plain-label.ts), never as written.
+import { plainLabel, STAGE_LABEL, STATUS_LABEL } from "@/app/components/layout/plain-label"
 
 interface BuyerHomeProps {
   contactId: string
@@ -256,7 +259,7 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
   // closed), and the click-through path is the one most buyers take.
   const { data: unsignedAgreement, error: unsignedAgreementError } = await supabase
     .from("buyer_broker_agreements")
-    .select("id, agreement_type, commission_percentage, commission_flat_amount, commission_payer, expiration_date")
+    .select("id, brokerage_id, agent_id, agreement_type, commission_percentage, commission_flat_amount, commission_payer, expiration_date")
     .eq("buyer_contact_id", contactId)
     .in("status", ["draft", "pending_signature"])
     .order("created_at", { ascending: false })
@@ -264,6 +267,29 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
     .maybeSingle()
   if (unsignedAgreementError) {
     console.error("[buyer-home] unsigned BBA lookup failed:", unsignedAgreementError.message)
+  }
+  // WAVE 159 resume (lane 159A1 — OC-13, canary 23): the agreement the buyer reads names the licensed OFFICE responsible for it
+  // (the agent's office), not the parent company. The buyer's own RLS read above is the gate; the office is then read with the
+  // service client inside the agreement's own tenant (lib/brokerage/compliance-identity.ts agreementResponsibleOffice).
+  let agreementBrokerageLine: string | null = null
+  if (unsignedAgreement?.brokerage_id) {
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { agreementResponsibleOffice } = await import("@/lib/brokerage/compliance-identity")
+    const office = await agreementResponsibleOffice(createServiceClient(), { table: "buyer_broker_agreements", id: unsignedAgreement.id as string, brokerageId: unsignedAgreement.brokerage_id as string, agentId: (unsignedAgreement.agent_id as string | null) ?? null })
+    if (office.ok) agreementBrokerageLine = office.line
+    else console.error("[buyer-home] the agreement's responsible office could not be confirmed:", office.error)
+  }
+  // WAVE 157 (157R.1, D10 round 2): the buyer's ACTIVE agreement — the buyer (a party) may ask to cancel it from here.
+  const { data: activeAgreement, error: activeAgreementError } = await supabase
+    .from("buyer_broker_agreements")
+    .select("id")
+    .eq("buyer_contact_id", contactId)
+    .eq("status", "active")
+    .order("signed_at", { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (activeAgreementError) {
+    console.error("[buyer-home] active BBA lookup failed:", activeAgreementError.message)
   }
 
   // Post-1043: completion is on learning_assignments (status='completed').
@@ -524,7 +550,7 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
               milestones.filter((m: any) => m.status === 'pending').slice(0, 2).map((m: any) => (
                 <div key={m.id} className="flex items-center gap-2 text-sm py-1">
                   <Clock className="h-3 w-3 text-muted-foreground shrink-0" />
-                  <span className="text-foreground">{m.milestone_name?.replace(/_/g, ' ')}</span>
+                  <span className="text-foreground">{plainLabel(STAGE_LABEL, m.milestone_name)}</span>
                 </div>
               ))
             ) : (
@@ -543,7 +569,7 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
             authored learning_modules whose gated_until_milestone matches
             the contact's current milestone (or any earlier one). Locked
             previews show what unlocks next. Hides on empty. */}
-        <MilestoneEducationPanel contactId={contactId} />
+        <MilestoneEducationPanel contactId={contactId} view="buyer" />
         <EducationTutorCard contactId={contactId} />
 
         {/* What This Means — persona-aware */}
@@ -613,7 +639,13 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
             }
             expirationDate={unsignedAgreement.expiration_date ?? null}
             agentName={primaryAgent?.full_name ?? null}
+            brokerageLine={agreementBrokerageLine}
           />
+        )}
+
+        {/* WAVE 157 (D10): the buyer's request to cancel their signed agreement — recorded, routed, never a one-click void. */}
+        {activeAgreement && (
+          <BuyerAgreementCancelRequestCard contactId={contactId} agreementId={activeAgreement.id} agentName={primaryAgent?.full_name ?? null} />
         )}
 
         {/* Immediate needs */}
@@ -642,7 +674,7 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
                   <div>
                     <p className="text-sm font-medium">Offer Needs Attention</p>
                     <p className="text-xs text-muted-foreground">{offer.listing?.address || offer.listing?.property_address}</p>
-                    <Badge variant="secondary" className="text-xs mt-1">{offer.status}</Badge>
+                    <Badge variant="secondary" className="text-xs mt-1">{plainLabel(STATUS_LABEL, offer.status)}</Badge>
                   </div>
                   <Link href={`/portal/${contactId}/my-offer`}>
                     <Button size="sm" className="text-xs bg-amber-600 hover:bg-amber-700 text-white">View Offer</Button>

@@ -17,6 +17,10 @@ import { canonicalProvider } from "@/lib/integrations/connection-manager"
 import { encryptSecret } from "@/lib/security/secret-crypto"
 import { publicCredentialSelect, CREDENTIAL_STORES } from "@/lib/security/credential-projection"
 import { CONFIG_SECRET_KEYS } from "@/lib/connections/credential-secret"
+// THE masker (wave 159, lane 159A4): a config secret reaches the browser only in its configured form.
+import { maskStaffSecret, isSecretFieldName } from "@/lib/platform/staff-action-gate"
+// Used only AFTER getBrokerageId has admitted a tenant credential admin (gate first — getIdxBrokerCredentialView).
+import { createServiceClient } from "@/lib/supabase/service"
 
 /**
  * A brokerage credential AS THE BROWSER MAY SEE IT (wave 140, lane 140P). The secret columns
@@ -25,8 +29,9 @@ import { CONFIG_SECRET_KEYS } from "@/lib/connections/credential-secret"
  * settings page in a browser that has no key and never needs the value. Each secret is
  * projected to a `*_configured` boolean, answered by the database (a NOT NULL filter), so the
  * ciphertext never even reaches the server process for this read. `config` is the row's
- * jsonb minus CONFIG_SECRET_KEYS (the Twilio auth_token / api_secret / client_secret that
- * some connectors keep inside it — lane 140H item 2).
+ * jsonb with every secret entry masked to "••••" (CONFIG_SECRET_KEYS — the Twilio auth_token /
+ * api_secret / client_secret some connectors keep inside it, lane 140H item 2 — and any key whose
+ * name is a secret; redactConfigSecrets below).
  */
 export type PlatformCredential = {
   id: string
@@ -50,12 +55,22 @@ export type PlatformCredential = {
   updated_at: string
 }
 
-/** PURE. The jsonb config with every CONFIG_SECRET_KEYS entry removed (the browser projection). */
+/**
+ * PURE. The jsonb config as a browser may see it. Every CONFIG_SECRET_KEYS entry — and, since wave 159 (lane 159A4), every entry
+ * whose NAME is a secret (lib/platform/staff-action-gate.ts isSecretFieldName) — is shown in THE masker's configured form
+ * (maskStaffSecret, no tail: "••••" when stored), never the value. The name rule closes a real hole: the OAuth door
+ * (app/api/integrations/oauth/[provider]/route.ts) copies the PLATFORM's Google Ads developer token from the environment into
+ * a tenant row's config as `developer_token`, and this projection used to hand it to the tenant's browser — and to staff acting
+ * as the tenant — in clear. Nothing on the page reads config back into a save, so the mask is never written over a secret.
+ */
 function redactConfigSecrets(config: unknown): Record<string, unknown> {
   if (!config || typeof config !== "object" || Array.isArray(config)) return {}
   const out: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(config as Record<string, unknown>)) {
-    if ((CONFIG_SECRET_KEYS as readonly string[]).includes(k)) continue
+    if ((CONFIG_SECRET_KEYS as readonly string[]).includes(k) || isSecretFieldName(k)) {
+      out[k] = maskStaffSecret(typeof v === "string" ? v : v == null ? null : JSON.stringify(v), { tail: false })
+      continue
+    }
     out[k] = v
   }
   return out
@@ -199,6 +214,65 @@ export async function getProviderOverrides(): Promise<ProviderOverride[]> {
   return (data ?? []) as ProviderOverride[]
 }
 
+/**
+ * The IDX Broker connection AS ITS SETTINGS PAGE MAY SEE IT (wave 159, lane 159A4 — SM-2). The page used to read this row from
+ * the BROWSER (row security admits a tenant staff seat) and put the stored `config.partner_key` into an input in clear. It now
+ * asks this door, and no stored key leaves it: the API key is a presence bit answered by the database, and the partner key is
+ * THE masker's form (maskStaffSecret: `••••` + its last four). The page shows that as a placeholder; a NEW key typed there
+ * replaces the stored one through upsertPlatformCredential, and an empty box keeps it.
+ */
+export type IdxBrokerCredentialView = {
+  id: string
+  account_name: string | null
+  is_active: boolean
+  last_synced_at: string | null
+  /** A stored (sealed) API key exists — never the value, never its ciphertext. */
+  api_key_configured: boolean
+  /** The stored partner key in THE masker's form, or "" when none is stored. */
+  partner_key_masked: string
+}
+
+/** The provider key the IDX page saves under (lib/connections/scope.ts CONNECTOR_PROVIDERS.listing). */
+const IDX_PLATFORM = "idxbroker"
+
+export async function getIdxBrokerCredentialView(): Promise<{ ok: true; view: IdxBrokerCredentialView | null } | { ok: false; error: string }> {
+  const acting = await resolveActingContext()
+  if (!acting.ok) return { ok: false, error: acting.error ?? "Not authenticated" }
+  const supabase = acting.db
+  let brokerageId: string
+  try {
+    ({ brokerageId } = await getBrokerageId(supabase))
+  } catch (e) {
+    return { ok: false, error: (e as Error)?.message ?? "Your seat could not be checked." }
+  }
+
+  // Gate first, then the service client (CLAUDE.md §4): the seat above is a credential admin of THIS brokerage, and both reads
+  // are pinned to its owner key. The service client also keeps this door working once owner packet m1369 takes the secret
+  // columns' SELECT away from signed-in roles — the presence read filters on api_key.
+  const svc = createServiceClient()
+  const [{ data, error }, { data: keyedRows, error: keyedError }] = await Promise.all([
+    svc.from("platform_credentials").select(publicCredentialSelect("id, brokerage_id, owner_type, owner_id, agent_user_id, platform, scope, api_url, token_expires_at, account_id, account_name, is_active, last_synced_at, last_tested_at, test_status, sync_error, config, created_at, updated_at", CREDENTIAL_STORES.platform_credentials))
+      .eq("owner_type", "brokerage").eq("owner_id", brokerageId).eq("platform", IDX_PLATFORM).maybeSingle(),
+    svc.from("platform_credentials").select("id").eq("owner_type", "brokerage").eq("owner_id", brokerageId).eq("platform", IDX_PLATFORM).not("api_key", "is", null),
+  ])
+  if (error) return { ok: false, error: `The IDX Broker connection could not be read: ${error.message}` }
+  if (keyedError) return { ok: false, error: `The IDX Broker connection could not be read: ${keyedError.message}` }
+  if (!data) return { ok: true, view: null }
+  const row = data as unknown as Record<string, unknown> // the select string is built by publicCredentialSelect, which the typed client cannot parse
+  const config = (row.config && typeof row.config === "object" && !Array.isArray(row.config) ? row.config : {}) as Record<string, unknown>
+  return {
+    ok: true,
+    view: {
+      id: row.id as string,
+      account_name: (row.account_name as string | null) ?? null,
+      is_active: row.is_active === true,
+      last_synced_at: (row.last_synced_at as string | null) ?? null,
+      api_key_configured: ((keyedRows ?? []) as Array<{ id: string }>).some((k) => k.id === row.id),
+      partner_key_masked: maskStaffSecret(typeof config.partner_key === "string" ? config.partner_key : null),
+    },
+  }
+}
+
 /** Tenant-side provider overrides this action refuses outright, regardless of
  *  what the caller submits. Wave 69 owner ruling (verbatim): "rentcast is
  *  platform provided but idx is for tenant connected... the setting page
@@ -318,6 +392,15 @@ export async function upsertPlatformCredential(params: {
   // three CHECKs, reads the key as absent, and reports this comment as a lie. It
   // is not. A concurrent OAuth callback racing this read-then-write cannot
   // duplicate the credential — the second writer gets 23505, not a second row.
+  const { data: existingCred } = await supabase
+    .from("platform_credentials")
+    .select("id, config").eq("owner_type", "brokerage").eq("owner_id", brokerageId).eq("platform", params.platform).maybeSingle()
+  // CONFIG IS KEPT (wave 159, lane 159A4): an omitted `config` leaves the stored one alone, and a given one is merged onto it
+  // key by key. The IDX page no longer holds the stored partner key — it shows only the mask (getIdxBrokerCredentialView) — so
+  // it sends `config` only when a NEW key is typed, and the generic integrations form never sends one. Both used to write
+  // `config: {}` over the stored row on every save, which would now erase a partner key nobody retyped.
+  const storedConfig = (existingCred?.config && typeof existingCred.config === "object" && !Array.isArray(existingCred.config) ? existingCred.config : {}) as Record<string, unknown>
+  const config = params.config === undefined ? (existingCred ? undefined : {}) : { ...storedConfig, ...params.config }
   const credRow = {
     brokerage_id:  brokerageId,
     owner_type:    "brokerage",
@@ -330,13 +413,10 @@ export async function upsertPlatformCredential(params: {
     api_url:       params.api_url ?? null,
     account_id:    params.account_id ?? null,
     account_name:  params.account_name ?? null,
-    config:        params.config ?? {},
+    ...(config === undefined ? {} : { config }),
     is_active:     true,
     updated_at:    new Date().toISOString(),
   }
-  const { data: existingCred } = await supabase
-    .from("platform_credentials")
-    .select("id").eq("owner_type", "brokerage").eq("owner_id", brokerageId).eq("platform", params.platform).maybeSingle()
   const { error } = existingCred
     ? await supabase.from("platform_credentials").update(credRow).eq("id", existingCred.id)
     : await supabase.from("platform_credentials").insert(credRow)

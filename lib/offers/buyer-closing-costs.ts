@@ -29,13 +29,17 @@
 import {
   getRegionalConventions,
   regionalLabel,
-  buyerShareFactor,
   taxEscrowMonths,
   lenderTitleConvention,
   type RegionalConventions,
 } from "./regional-closing-costs"
+// WAVE 159 (lane 159C, G159-06 "the same engine"): the owner's title, settlement, recording and transfer charges, the buyer's
+// mortgage / note taxes and the prepaid interest below are THE ONE ENGINE's buyer share (lib/offers/net-sheet-calc.ts
+// estimateClosingCosts) — the cited state / county / city rule where one exists, the regional convention (labelled) where none does.
+import { estimateClosingCosts, estimateDateToday, estimateDisclaimer, estimateSourceText, type ClosingCostEstimate, type EstimatedCostLine, type EstimateLineKey } from "./net-sheet-calc"
 
-export type BuyerCostLineSource = "lender_fact" | "regional_estimate" | "industry_band" | "ai_refined"
+/** cited_rule (wave 159, G159-06): a statute / county / city row THE ONE ENGINE priced, with its citation and read date. */
+export type BuyerCostLineSource = "lender_fact" | "cited_rule" | "regional_estimate" | "industry_band" | "ai_refined"
 
 export interface BuyerCostInput {
   purchasePrice: number
@@ -56,7 +60,17 @@ export interface BuyerCostInput {
   /** the property's state ("CA" / "California"); falls back to the brokerage's
    *  state at the caller. Unknown → generic industry bands, no regional labels. */
   state?: string | null
+  /** WAVE 159 (G159-06): the county and city as the property record names them — a county / city rule applies only when known. */
+  county?: string | null
+  municipality?: string | null
+  /** "single_family" | "condo" | … — decides a surtax that exempts a property type. */
+  propertyType?: string | null
+  /** YYYY-MM-DD the estimate is made on (the rule in force, the closing window, the table's freshness); absent → today. */
+  asOf?: string | null
 }
+
+/** The engine's transfer-type levies the buyer may owe — summed with the recording line into "Recording & transfer charges". */
+const BUYER_TRANSFER_KEYS: readonly EstimateLineKey[] = ["recording", "transferTax", "transferSurtax", "localTransferTax", "localTransferSurtax", "stateTechnologyFee"]
 
 export interface BuyerCostLine {
   label: string
@@ -129,23 +143,47 @@ export function estimateBuyerClosingCosts(i: BuyerCostInput): BuyerClosingEstima
     ...(regionalNote && regLabel ? { sourceLabel: regLabel } : {}),
   })
 
+  // THE ONE ENGINE, run once for this deal's buyer side (wave 159, lane 159C, G159-06).
+  const engine: ClosingCostEstimate = estimateClosingCosts({
+    price, state: conv?.state ?? null, county: i.county ?? null, municipality: i.municipality ?? null, propertyType: i.propertyType ?? null,
+    asOf: i.asOf ?? estimateDateToday(),
+    buyerFinancing: !loanKnown ? null : loan > 0 ? { kind: "loans", loans: [{ amount: loan, ratePct: rate }] } : { kind: "cash" },
+  })
+  const engineLines = (keys: readonly EstimateLineKey[]): EstimatedCostLine[] => engine.lines.filter((l) => keys.includes(l.key) && l.sides.includes("buyer"))
+  const provenance = (l: EstimatedCostLine): Pick<BuyerCostLine, "source" | "sourceLabel"> =>
+    l.tier !== "regional_default" && !!l.source?.citation ? { source: "cited_rule", sourceLabel: estimateSourceText(l.source) } : { source: "regional_estimate", sourceLabel: regLabel ?? undefined }
+  const engineNote = (l: EstimatedCostLine) => `${l.payer === "seller" ? `customarily SELLER-paid in ${conv?.stateName ?? "this state"} — your contract controls. ` : ""}${l.badge ? `${l.badge}. ` : ""}${l.note}${l.rangeWhy ? ` Why a range: ${l.rangeWhy}.` : ""}`
+
   const lines: BuyerCostLine[] = []
   if (financed && loanKnown) {
     // Lender charges come from the lender's Loan Estimate — the "0.5%–1% of the loan", "$500–$800" and "$100–$250" bands were not.
     lines.push(pendingLine("Lender fees (origination + underwriting)"))
     lines.push(pendingLine("Appraisal"))
     lines.push(pendingLine("Credit, flood cert & tax service"))
+    // TOMBSTONE (wave 159, lane 159C, G159-06): the lender's policy was priced here as a percent of the loan (lenderTitleConvention).
+    // SURVIVOR: lib/offers/net-sheet-calc.ts estimateClosingCosts' lenderTitle line, which does NOT estimate the lender's
+    // (simultaneous-issue) policy — the title company prices it with the owner's policy — so the line is pending its quote, with the
+    // state's convention as words, never a figure.
     if (conv) {
       const lt = lenderTitleConvention(conv)
-      lines.push({ label: "Lender's title insurance", low: r(loan * (lt.pctOfLoanLow / 100)), high: r(Math.max(loan * (lt.pctOfLoanHigh / 100), 100)), note: lt.note, source: "regional_estimate", sourceLabel: regLabel! })
+      const eng = engineLines(["lenderTitle"])[0]
+      lines.push({ label: "Lender's title insurance", low: 0, high: 0, pending: true, note: `pending — ${eng?.badge ?? "Lender's policy quote needed"}. In ${conv.stateName}: ${lt.note} (~${lt.pctOfLoanLow}%–${lt.pctOfLoanHigh}% of the loan — ${regLabel})`, sourceLabel: regLabel! })
     } else {
       lines.push(pendingLine("Lender's title insurance"))
     }
-    if (rate != null) {
-      const daily = (loan * (rate / 100)) / 365
-      lines.push({ label: "Prepaid interest (~15 days)", low: r(daily * 15), high: r(daily * 15), note: `at your lender's ${rate}% rate on file`, source: "lender_fact", sourceLabel: lenderFactLabel })
+    // TOMBSTONE (wave 159, lane 159C, G159-06): prepaid interest was a flat "~15 days" at the rate here. SURVIVOR: the engine's
+    // prepaidInterest line — the closing date to the end of that month, at every day of the closing window (a range until the date is set).
+    const pi = engineLines(["prepaidInterest"])[0]
+    if (rate != null && pi && pi.buyer) {
+      lines.push({ label: "Prepaid interest (closing date to month end)", low: pi.buyer.low, high: pi.buyer.high, note: `at your lender's ${rate}% rate on file — ${pi.note}${pi.rangeWhy ? ` Why a range: ${pi.rangeWhy}.` : ""}`, source: "lender_fact", sourceLabel: lenderFactLabel })
     } else {
-      lines.push(pendingLine("Prepaid interest (~15 days)"))
+      lines.push(pendingLine("Prepaid interest (closing date to month end)"))
+    }
+    // The buyer's note / mortgage taxes (Florida's documentary stamps and intangible tax, …): the engine's cited rows, by loan.
+    for (const l of engineLines(["noteStamps", "intangibleTax"])) {
+      lines.push(l.buyer
+        ? { label: l.label, low: l.buyer.low, high: l.buyer.high, note: engineNote(l), ...provenance(l) }
+        : { label: l.label, low: 0, high: 0, pending: true, note: `pending — ${engineNote(l)}`, sourceLabel: provenance(l).sourceLabel })
     }
     lines.push(escrowDepositLine(annualTax, annualIns, conv, regLabel))
   } else if (financed && !loanKnown) {
@@ -162,40 +200,43 @@ export function estimateBuyerClosingCosts(i: BuyerCostInput): BuyerClosingEstima
     } else {
       lines.push(pendingLine("Lender's title insurance"))
     }
-    lines.push(pendingLine("Prepaid interest (~15 days)"))
+    lines.push(pendingLine("Prepaid interest (closing date to month end)"))
     lines.push(escrowDepositLine(annualTax, annualIns, conv, regLabel))
   }
 
-  // ── The lines estimable BEFORE a lender exists — regional when the state is known ──
+  // ── The lines estimable BEFORE a lender exists — THE ONE ENGINE's buyer share when the state is known ──
+  // TOMBSTONE (wave 159, lane 159C, G159-06): owner's title (the convention's percent band × buyerShareFactor), the settlement fee
+  // (the band) and "Recording & transfer charges" (the recording band + the convention's transferTaxPct × share) were priced here,
+  // rounded to $10 — a second closing-cost calculator blind to every cited state / county / city rule. SURVIVOR:
+  // lib/offers/net-sheet-calc.ts:1218 estimateClosingCosts; each figure is the engine line's buyer share, to the cent.
   if (conv) {
-    const share = buyerShareFactor(conv.ownerTitlePayer)
-    lines.push({
-      label: "Owner's title insurance",
-      low: r(price * (conv.ownerTitleLowPct / 100) * share.low),
-      high: r(price * (conv.ownerTitleHighPct / 100) * share.high),
-      note: conv.ownerTitlePayer === "seller"
-        ? `customarily SELLER-paid in ${conv.stateName} — your contract controls. ${conv.titleNote}`
-        : conv.titleNote,
-      source: "regional_estimate",
-      sourceLabel: regLabel!,
-    })
-    lines.push({
-      label: conv.settlementModel === "attorney" ? "Settlement / closing attorney fee" : "Settlement / escrow fee",
-      low: conv.settlementFeeLow,
-      high: conv.settlementFeeHigh,
-      note: conv.attorneyClosing ? `${conv.stateName} is an attorney-closing state` : undefined,
-      source: "regional_estimate",
-      sourceLabel: regLabel!,
-    })
-    const tShare = buyerShareFactor(conv.transferTaxPayer)
-    lines.push({
-      label: "Recording & transfer charges",
-      low: r(conv.recordingFeeLow + price * (conv.transferTaxPct / 100) * tShare.low),
-      high: r(conv.recordingFeeHigh + price * (conv.transferTaxPct / 100) * tShare.high),
-      note: conv.transferTaxNote,
-      source: "regional_estimate",
-      sourceLabel: regLabel!,
-    })
+    for (const l of engineLines(["ownerTitle", "settlementFee"])) {
+      const label = l.key === "ownerTitle" ? "Owner's title insurance" : conv.settlementModel === "attorney" ? "Settlement / closing attorney fee" : "Settlement / escrow fee"
+      const words = `${l.key === "settlementFee" && conv.attorneyClosing ? `${conv.stateName} is an attorney-closing state. ` : ""}${engineNote(l)}`
+      lines.push(l.buyer
+        ? { label, low: l.buyer.low, high: l.buyer.high, note: words, ...provenance(l) }
+        : { label, low: 0, high: 0, pending: true, note: `pending — ${words}`, sourceLabel: provenance(l).sourceLabel })
+    }
+    // Recording and every transfer-type levy the buyer may owe: the priced parts summed into one line (each part named in its note);
+    // a part the engine cannot price is its OWN pending line with the engine's badge, and the summed line says it is BEFORE it — never
+    // a sum that silently leaves a levy out.
+    const parts = engineLines(BUYER_TRANSFER_KEYS)
+    const priced = parts.filter((l) => l.buyer != null)
+    const unpriced = parts.filter((l) => l.buyer == null)
+    const cited = priced.find((l) => l.tier !== "regional_default" && !!l.source?.citation)
+    const money = (n: number) => `$${n.toLocaleString("en-US")}`
+    const partWords = priced.map((l) => `${l.label}: ${l.buyer!.low === l.buyer!.high ? money(l.buyer!.base) : `${money(l.buyer!.low)}–${money(l.buyer!.high)}`}`).join("; ")
+    const beforeWords = unpriced.length ? ` — BEFORE ${unpriced.map((l) => l.label).join(" and ")} (pending below)` : ""
+    lines.push(priced.length === 0
+      ? { label: "Recording & transfer charges", low: 0, high: 0, pending: true, note: `pending — the recording and transfer charges are not available here. ${conv.transferTaxNote}`, sourceLabel: regLabel! }
+      : {
+          label: "Recording & transfer charges",
+          low: priced.reduce((s, l) => s + l.buyer!.low, 0),
+          high: priced.reduce((s, l) => s + l.buyer!.high, 0),
+          note: `${partWords}${beforeWords}. ${conv.transferTaxNote}`,
+          ...(cited ? { source: "cited_rule" as const, sourceLabel: `${estimateSourceText(cited.source)}${priced.some((l) => l.tier === "regional_default") ? `; ${regLabel}` : ""}` } : { source: "regional_estimate" as const, sourceLabel: regLabel! }),
+        })
+    for (const l of unpriced) lines.push({ label: l.label, low: 0, high: 0, pending: true, note: `pending — ${engineNote(l)}`, sourceLabel: provenance(l).sourceLabel })
   } else {
     // No state → no reviewed convention: these are PENDING (the generic 0.3%–0.5% / $500–$1,200 / $150–$400 bands were unsourced).
     const ask = "pending — enter the property's state (for the reviewed regional convention) or a quote; no generic band is assumed"
@@ -210,8 +251,11 @@ export function estimateBuyerClosingCosts(i: BuyerCostInput): BuyerClosingEstima
   const totalLow = lines.reduce((s, l) => s + (l.pending ? 0 : l.low), 0)
   const totalHigh = lines.reduce((s, l) => s + (l.pending ? 0 : l.high), 0)
   const credit = Math.max(0, i.sellerCredit)
+  // WAVE 159 (lane 159C): the estimate sentence is the buyer one from THE ONE estimate disclaimer set
+  // (lib/offers/net-sheet-calc.ts estimateDisclaimer("buyerClosingCosts"), draft-marked). The former spelling here
+  // ("Planning estimates only — … are the binding documents …") was a duplicate of it (CLAUDE.md §6).
   const baseDisclaimer =
-    "Planning estimates only — every line is a range, not a quote. Your lender's Loan Estimate and the final Closing Disclosure are the binding documents, and your agent will walk you through both."
+    `Every line is a range, not a quote. ${estimateDisclaimer("buyerClosingCosts", { sourceName: "the figures and conventions labeled on each line" }).display}`
   const regionalDisclaimer = conv
     ? ` Labeled lines are estimated from ${conv.stateName} closing conventions — your lender's Loan Estimate is the authority.`
     : ""

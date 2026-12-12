@@ -113,7 +113,7 @@ export function IncomeForecastCard({ data, brokerageId, agentUserId }: Props) {
       <CardContent className="space-y-3">
         {/* Headline — 90-day total with confidence range */}
         <div>
-          <p className="text-[11px] text-muted-foreground uppercase tracking-wide">90-day forecast (pipeline + sphere referrals)</p>
+          <p className="text-[11px] text-muted-foreground uppercase tracking-wide">90-day forecast ({data.totalIncludesSphere ? "pipeline + sphere referrals" : "pipeline only"})</p>
           <div className="flex items-baseline gap-3 mt-0.5">
             <p className="text-3xl font-bold text-sky-900 tabular-nums">{formatUsd(data.totalForecast90)}</p>
             {trend && data.weighted90Delta != null && (
@@ -146,10 +146,17 @@ export function IncomeForecastCard({ data, brokerageId, agentUserId }: Props) {
           </div>
         </div>
 
-        {/* Sphere contribution callout */}
-        {data.sphereReferralExpected > 0 && (
+        {/* Sphere contribution callout — the figure is shown only WITH its basis (the agent's own recorded commissions,
+            "based on your N closed deals"); the action leaves it out of the headline when it has none. */}
+        {data.sphereReferralExpected > 0 && data.sphereBasisNote && (
           <p className="text-[11px] text-sky-900 bg-sky-50 rounded-md px-2 py-1.5 border border-sky-100">
-            <strong>+{formatUsd(data.sphereReferralExpected)}</strong> in expected sphere referrals over 90d (from your Lifetime Customer NPV scores).
+            <strong>+{formatUsd(data.sphereReferralExpected)}</strong> · {data.sphereBasisNote}
+          </p>
+        )}
+        {/* What the sphere term LEAVES OUT — contacts with no referral value are counted and said, never priced. */}
+        {data.sphereNote && (
+          <p className="text-[11px] text-amber-800 bg-amber-50 rounded-md px-2 py-1.5 border border-amber-100">
+            {data.sphereNote}
           </p>
         )}
 

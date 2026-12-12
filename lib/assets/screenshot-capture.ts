@@ -86,6 +86,7 @@
 
 import { createHash } from "node:crypto"
 import { isIP } from "node:net"
+import { isPublicHostName, isPublicIpAddress } from "@/lib/net/public-address"
 import type { ProductDemoTopic } from "@/lib/platform/product-demo"
 import {
   SCREENSHOT_KINDS, SCREENSHOT_USES, SCREENSHOT_USES_RULE_VERSION,
@@ -93,6 +94,7 @@ import {
   type ScreenshotKind, type ScreenshotSubject, type ScreenshotUse,
 } from "@/lib/assets/screenshot-uses"
 import { classifyPublicPage } from "@/lib/marketing/estimate-sources"
+export { isPublicIpAddress } // the one public-address test lives in lib/net/public-address.ts; re-exported for this module's callers
 
 // ── THE ONE USE RULE (wave 84B) — re-exported unchanged from its pure home ──
 // lib/assets/screenshot-uses.ts (client-safe: the tenant card, the demo-room
@@ -460,42 +462,11 @@ export async function fetchRobotsPinned(origin: string, pin: HostPinner, transpo
 /** Chromium flags for a public-network capture: the browser resolves NOTHING itself. */
 export const PINNED_BROWSER_ARGS = ["--host-resolver-rules=MAP * ~NOTFOUND"] as const
 
-/** Names that never resolve to the public internet. */
-const NON_PUBLIC_NAME_SUFFIXES = ["localhost", "local", "internal", "intranet", "lan", "home", "corp", "localdomain", "home.arpa", "arpa", "test", "invalid", "example"] as const
-
-/** PURE: is this IP literal a PUBLIC unicast address? Loopback, private
- *  (RFC 1918 / ULA), link-local (cloud metadata 169.254.169.254), CGNAT,
- *  unspecified, multicast, reserved, documentation and benchmark ranges are
- *  not; an IPv4-mapped IPv6 address is judged as its IPv4. */
-export function isPublicIpAddress(ip: string): boolean {
-  const v = isIP(ip)
-  if (v === 4) {
-    const [a, b, c] = ip.split(".").map(Number)
-    if (a === 0 || a === 10 || a === 127 || a >= 224) return false
-    if (a === 100 && b >= 64 && b <= 127) return false
-    if (a === 169 && b === 254) return false
-    if (a === 172 && b >= 16 && b <= 31) return false
-    if (a === 192 && b === 168) return false
-    if (a === 192 && b === 0 && (c === 0 || c === 2)) return false
-    if (a === 198 && (b === 18 || b === 19)) return false
-    if (a === 198 && b === 51 && c === 100) return false
-    if (a === 203 && b === 0 && c === 113) return false
-    return true
-  }
-  if (v === 6) {
-    const s = ip.toLowerCase().replace(/^\[|\]$/g, "")
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(s)
-    if (mapped) return isPublicIpAddress(mapped[1])
-    if (s === "::" || s === "::1") return false
-    const first = parseInt(s.split(":")[0] || "0", 16)
-    if ((first & 0xfe00) === 0xfc00) return false // fc00::/7 unique-local
-    if ((first & 0xffc0) === 0xfe80) return false // fe80::/10 link-local
-    if ((first & 0xff00) === 0xff00) return false // ff00::/8 multicast
-    if (s.startsWith("2001:db8:") || s.startsWith("64:ff9b:") || s.startsWith("100::")) return false
-    return true
-  }
-  return false
-}
+// TOMBSTONE (wave 159, round Y, lane Y7B): isPublicIpAddress MOVED to lib/net/public-address.ts:50 and the non-public
+// name list (NON_PUBLIC_NAME_SUFFIXES, now behind isPublicHostName) to lib/net/public-address.ts:95 and :99 — a
+// dependency-free leaf, so lib/platform/tenant-sso.ts's authoritative-DNS resolver asks the same questions without importing
+// this pipeline. isPublicIpAddress is imported and re-exported at the top of this file (line 97), so every caller of
+// `@/lib/assets/screenshot-capture` resolves it unchanged.
 
 /** PURE: why a browser REQUEST to this URL must be refused, or null when it may
  *  proceed. data:/blob:/about: stay in the page; any other non-web scheme, a
@@ -507,7 +478,7 @@ export function requestHostRefusal(url: string): string | null {
   if (u.protocol !== "https:" && u.protocol !== "http:") return `the ${u.protocol} scheme is not a public web address`
   const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "")
   if (isIP(h)) return isPublicIpAddress(h) ? null : `${h} is not a public address`
-  if (!h.includes(".") || NON_PUBLIC_NAME_SUFFIXES.some((s) => h === s || h.endsWith(`.${s}`))) return `${h} is not a public host name`
+  if (!isPublicHostName(h)) return `${h} is not a public host name`
   return null
 }
 

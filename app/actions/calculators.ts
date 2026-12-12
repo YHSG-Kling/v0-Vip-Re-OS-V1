@@ -135,7 +135,13 @@ async function calcSessionActor(): Promise<{ ok: true; userId: string; brokerage
 
 export async function calculateSellerNet(data: {
   homeValue: number
-  mortgageBalance: number
+  /** WAVE 159 (lane 159C, acceptance 61): the payoff from the LENDER'S PAYOFF STATEMENT. null / undefined / blank = NOT PROVIDED
+   *  ("Payoff statement needed"; every total is BEFORE it) — never 0. Only a typed 0 means no mortgage. */
+  mortgagePayoff?: number | string | null
+  /** A RECORDED or estimated mortgage balance. TOMBSTONE: this field used to be priced AS the payoff (`mortgagePayoff:
+   *  data.mortgageBalance`, and its callers sent a blank as 0 — "fully paid off"). SURVIVOR: lib/offers/net-sheet-calc.ts
+   *  payoffFigureFromInput for the payoff; the balance is returned LABELLED (recordedBalanceLabel) and never priced. */
+  mortgageBalance?: number | null
   location: string
   state: string
   hoaFees?: number
@@ -149,6 +155,14 @@ export async function calculateSellerNet(data: {
   transferTaxAmount?: number
   /** Buyer-broker compensation the seller agrees to pay, as a percent — optional, never assumed. */
   buyerBrokerCompPct?: number; /** 156H round 3 — merged from the retired computeInternalSellerNetAction: the rest of the engine's net-sheet inputs + estimate marks. */ buyerBrokerCompAmount?: number; otherLiens?: number; sellerConcessions?: number; proratedPropertyTax?: number; estimateKeys?: string[]
+  /** WAVE 157 (157R.1, ruling D02): the listing commission as a SCENARIO input — used ONLY when the brokerage has no commission
+   *  term on file, and then labelled a scenario (never a default). A term on file always wins. */
+  listingCommissionPct?: number; listingCommissionAmount?: number
+  /** WAVE 157 (D02): the deal an explicitly ASSIGNED staff seat (a TC) prepares the sheet for — its assignment is re-read, never trusted. */
+  transactionId?: string
+  /** WAVE 159 (lane 159C): "estimate" prices the closing costs from the county / state rule ladder (the one estimate producer);
+   *  blank keeps the quote rules. The place is one of the rule table's own (lib/calculators/rate-sources.ts ESTIMATE_PLACES). */
+  closingCostBasis?: "quote" | "estimate"; place?: string; propertyType?: string; closingWindowStart?: string; closingWindowEnd?: string; annualPropertyTax?: number
 }) {
   const actor = await calcSessionActor()
   if (!actor.ok) return { success: false as const, error: actor.error }
@@ -164,29 +178,53 @@ export async function calculateSellerNet(data: {
   // 12-month appreciation for a seller. TOMBSTONE — all of it removed; SURVIVOR: lib/calculators/engine.ts runCalculator
   // ("seller_net_sheet") reached through lib/calculators/artifact.ts computeInternalSellerNet, which prices the listing
   // commission from the brokerage's agreed structure for an authorized seat and refuses to guess any other figure.
-  const { computeInternalSellerNet, agreedCommissionFromStructure } = await import("@/lib/calculators/artifact"); const { getDefaultCommissionStructure } = await import("@/lib/brokerage/get-default-commission-structure") // the door names the reader of the terms it prices with
+  // WAVE 158 (lane 158F, owner ruling "commission rate should only be for an example"). TOMBSTONE: this door passed
+  // agreedCommissionOnFile(b, getDefaultCommissionStructure), the BROKERAGE's default structure, as the seller's agreed commission.
+  // SURVIVOR: lib/calculators/agreed-commission.ts signedCommissionForDeal, the EXECUTED listing agreement on the deal named by
+  // transactionId, read under the SESSION tenant. No deal, or no executed agreement: nothing is on file, and an entered figure is
+  // labelled an example.
+  const { computeInternalSellerNet } = await import("@/lib/calculators/artifact"); const { signedCommissionForDeal } = await import("@/lib/calculators/agreed-commission") // the door names the reader of the terms it prices with
+  const dealId = typeof data.transactionId === "string" && data.transactionId.trim() ? data.transactionId.trim() : null
   const { getAgentContext } = await import("@/lib/identity/get-agent-context")
   const ctx = await getAgentContext()
   const extra = (data.stagingCost ?? 0) + (data.movingCost ?? 0)
+  const { payoffFigureFromInput, recordedBalanceLabel } = await import("@/lib/offers/net-sheet-calc")
+  const payoffTyped = payoffFigureFromInput(data.mortgagePayoff)
+  const payoffBlank = data.mortgagePayoff == null || (typeof data.mortgagePayoff === "string" && data.mortgagePayoff.trim() === "")
+  if (!payoffBlank && payoffTyped == null) return { success: false as const, error: "Mortgage payoff must be a dollar amount from the lender's payoff statement — or leave it blank (payoff statement needed)." }
+  const balance = typeof data.mortgageBalance === "number" && Number.isFinite(data.mortgageBalance) && data.mortgageBalance >= 0 ? data.mortgageBalance : null
   const r = await computeInternalSellerNet({
     inputs: {
-      salePrice: data.homeValue, mortgagePayoff: data.mortgageBalance, titleEscrowFees: data.titleEscrowFees,
+      salePrice: data.homeValue, mortgagePayoff: payoffTyped ?? undefined, titleEscrowFees: data.titleEscrowFees,
       includeTransferTax: "yes", transferTaxAmount: data.transferTaxAmount, buyerBrokerCompPct: data.buyerBrokerCompPct,
       hoaAtClosing: data.hoaFees, repairCredits: data.repairsConcessions, otherCosts: extra > 0 ? extra : undefined, buyerBrokerCompAmount: data.buyerBrokerCompAmount, otherLiens: data.otherLiens, sellerConcessions: data.sellerConcessions, proratedPropertyTax: data.proratedPropertyTax,
+      listingCommissionPct: data.listingCommissionPct, listingCommissionAmount: data.listingCommissionAmount,
+      closingCostBasis: data.closingCostBasis, place: data.place, propertyType: data.propertyType, closingWindowStart: data.closingWindowStart, closingWindowEnd: data.closingWindowEnd, annualPropertyTax: data.annualPropertyTax,
     }, estimateKeys: Array.isArray(data.estimateKeys) ? data.estimateKeys.map(String).slice(0, 40) : [],
     jurisdiction: data.state ? `US-${String(data.state).trim().toUpperCase()}` : null,
-  }, { userId: actor.userId, brokerageId: tenant.brokerageId, userType: ctx.role }, { loadAgreedCommission: async (b: string) => agreedCommissionFromStructure(await getDefaultCommissionStructure(b)) })
+    transactionId: typeof data.transactionId === "string" ? data.transactionId : null,
+  }, { userId: actor.userId, brokerageId: tenant.brokerageId, userType: ctx.role }, { loadAgreedCommission: (b: string) => signedCommissionForDeal(b, dealId, Number(data.homeValue ?? 0)) })
   if (!r.success) return { success: false as const, error: r.error }
   const o = r.outcome
   if (!o.ok) return { success: false as const, error: [...o.missing.map((m) => m.message), ...o.refused.map((x) => `${x.label}: ${x.reason}`)].join("; "), missing: o.missing }
-  const payoff = Number(o.lines.find((l) => l.key === "mortgagePayoff")?.amount ?? 0)
+  // WAVE 158 (158F follow-up): a payoff nobody provided is NOT zero — it is null here and the total carries the producer's label.
+  const payoffLine = o.lines.find((l) => l.key === "mortgagePayoff")
+  const payoff = payoffLine ? Number(payoffLine.amount) : null
   const cost_breakdown = Object.fromEntries(o.lines.filter((l) => l.key !== "mortgagePayoff" && l.amount !== 0).map((l) => [l.label, l.amount]))
   const net = Number(o.outputs.estimatedNet ?? 0)
   return {
     success: true as const,
     home_value: data.homeValue,
     mortgage_payoff: payoff,
-    total_costs: Math.round((Number(o.outputs.totalDeductions ?? 0) - payoff) * 100) / 100,
+    /** null when a payoff statement figure was entered; else the badge the sheet prints beside the payoff. */
+    payoff_badge: payoff == null ? "Payoff statement needed" : null,
+    /** A recorded / estimated balance, LABELLED — never the payoff (acceptance 61). */
+    recorded_mortgage_balance: balance == null ? null : { amount: balance, label: recordedBalanceLabel(balance) },
+    proceeds_label: o.headline.label,
+    not_provided: typeof o.outputs.notProvided === "string" && o.outputs.notProvided ? o.outputs.notProvided.split(", ") : [],
+    total_costs: o.estimate ? Number(o.outputs.closingCostsBase ?? 0) : Math.round((Number(o.outputs.totalDeductions ?? 0) - (payoff ?? 0)) * 100) / 100,
+    /** WAVE 159 (159C): estimate mode only — the one estimate producer's result (render with estimatePanelRows(estimate, "seller")). */
+    estimate: o.estimate ?? null,
     cost_breakdown,
     net_proceeds: net,
     scenarios: [{ timeframe: "Sell now", net_proceeds: net, estimated_home_value: data.homeValue }],
@@ -594,7 +632,7 @@ Determine if this is a good investment:
 
 // TOMBSTONE (wave 156, lane 156H, round 2) — `estimateMovingCosts` stood here: an invented dollar table per home size (movers
 // $800–$4,000, boxes, truck, $150 storage, $200 utilities, $300 cleaning, $500 contingency) × an invented 1.5 "distance multiplier",
-// shown to a client as their moving costs. SURVIVOR: lib/calculators/engine.ts:705 runCalculator("relocation_budget", …) — the
+// shown to a client as their moving costs. SURVIVOR: lib/calculators/engine.ts:905 runCalculator("relocation_budget", …) — the
 // person's own quotes, "Enter a value" when none is given — run in the browser by its one caller,
 // app/portal/[contactId]/resources/portal-financial-tools.tsx, which still saves the result through saveCalculatorResult below.
 
@@ -1243,7 +1281,7 @@ export async function calculatePropertyPayment(input: {
 // 2.5% closing costs, 1% maintenance and $250 utilities nobody entered) and `calculateRentVsBuy` (3% appreciation, 3% rent
 // growth, 1.25% tax, 1% maintenance, $150 insurance, 2.5% closing, a 7% "opportunity" return and a 25% tax bracket, plus the
 // caller-named brokerage's commission split as the selling cost) stood here. SURVIVOR: runCalculatorTool at app/actions/calculators.ts:1256, which runs
-// lib/calculators/engine.ts:549 / :575 runCalculator for "affordability_range" / "buy_vs_rent" (and every other public calculator) on the
+// lib/calculators/engine.ts:715 / :741 runCalculator for "affordability_range" / "buy_vs_rent" (and every other public calculator) on the
 // person's OWN figures and keeps the anonymous usage row + the signed-in receipt these two filed. Callers moved:
 // app/dashboard/calculators/calculators-client.tsx, app/dashboard/ai-tools/ai-tools-client.tsx; the AI tools hub's affordability
 // tool runs the engine directly (app/actions/ai-tools-hub.ts runAffordabilityTool).
@@ -1267,6 +1305,8 @@ export async function runCalculatorTool(data: {
     audience: "public",
     jurisdiction: data.jurisdiction ?? null,
     estimateKeys: Array.isArray(data.estimateKeys) ? data.estimateKeys.map(String).slice(0, 40) : [],
+    // WAVE 159 (lane 159C): the estimate date is read HERE, at the edge — the engine reads no clock.
+    asOf: new Date().toISOString().slice(0, 10),
   })
   if (outcome.ok) {
     const usageSeat = await usageSeatOrNull()

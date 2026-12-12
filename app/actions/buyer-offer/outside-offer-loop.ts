@@ -25,6 +25,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { isValidUUID } from "@/lib/validations"
 import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import { resolveAgentIdInBrokerage } from "@/lib/kernel/agent-identity"
+import { assertOverseesAgentWork, resolveAgentWorkListScope, applyAgentWorkListScope } from "@/lib/auth/agent-work-oversight"
 import { OUTSIDE_LISTING_AGENT_EMAIL_KEY, OUTSIDE_LISTING_AGENT_NAME_KEY, OUTBOUND_WATCH_ARMED_AT_KEY } from "@/lib/inbound-mail/offer-detect"
 import { isAtOrPastAllSigned } from "@/lib/esign/packet-states"
 import { normalizeMessageId } from "@/lib/inbound-mail/message-meta"
@@ -57,6 +58,11 @@ async function authorize(svc: Svc, caller: Caller, offerId: string): Promise<{ o
   if (!TENANT_ADMIN_USER_TYPES.has(String(caller.userType ?? "").toLowerCase())) {
     const agentId = await resolveAgentIdInBrokerage(svc as any, caller.userId, caller.brokerageId)
     if (!agentId || loaded.chain.root.agent_id !== agentId) return { ok: false, error: "Only the offer's agent or a brokerage admin can act on this offer." }
+  } else {
+    // Wave 159 lane A2: a roster seat is not tenant-wide reach. The office-aware oversight rule (one rule for every deal
+    // record): a broker acts on offers of the offices they oversee, a team lead on their team's, the owner tenant-wide.
+    const reach = await assertOverseesAgentWork(svc, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType }, { agentId: loaded.chain.root.agent_id ?? null }, "offer", { act: "deal" }) // 159F2 R2A-06: send, counter-back, reply and respond are party acts — compliance reviews, never acts
+    if (!reach.ok) return { ok: false, error: reach.error }
   }
   return { ok: true, chain: loaded.chain }
 }
@@ -180,7 +186,7 @@ export async function sendOutsideOffer(params: {
     const { OFFER_EVENT } = await import("@/lib/buyer-offer/offer-lifecycle")
     const { error: actErr } = await svc.from("activities").insert({ brokerage_id: caller.brokerageId, agent_id: chain.root.agent_id, contact_id: chain.root.contact_id, activity_type: OFFER_EVENT.SENT_TO_LISTING, title: kind === "counter_back" ? "Counter-offer sent to the listing agent" : "Offer sent to the listing agent", description: `Emailed to ${recipient} (verified: ${verifiedBy})`, metadata: { offer_id: row.id, message_id: messageId ?? null }, status: "completed", entity_type: "offer", entity_id: row.id })
     if (actErr) warnings.push(`the offer's lifecycle event was not written: ${actErr.message}`)
-    else { const { syncOfferStatus } = await import("@/lib/buyer-offer"); await syncOfferStatus(row.id, caller.brokerageId).catch(() => undefined) }
+    else { const { syncOfferStatus } = await import("@/lib/buyer-offer/status-sync"); await syncOfferStatus(row.id, caller.brokerageId).catch(() => undefined) }
   } catch (err) {
     warnings.push(`evidence step failed: ${(err as Error)?.message ?? err}`)
   }
@@ -390,6 +396,11 @@ export async function listOutsideOffers(): Promise<{ success: boolean; error?: s
     const agentId = await resolveAgentIdInBrokerage(svc as any, caller.userId, caller.brokerageId)
     if (!agentId) return { success: true, threads: [] }
     q = q.eq("agent_id", agentId)
+  } else {
+    // Wave 159 lane A2: the roster's list is the oversight list scope (offices / teams / tenant), never the whole tenant by seat.
+    const listScope = await resolveAgentWorkListScope(svc, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType })
+    if (!listScope.ok) return { success: false, error: listScope.error, threads: [] }
+    q = applyAgentWorkListScope(q, listScope.scope, { agent: "agent_id" })
   }
   const { data: roots, error } = await q.order("created_at", { ascending: false }).limit(25)
   if (error) return { success: false, error: `Could not read your outside offers: ${error.message}`, threads: [] }

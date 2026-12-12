@@ -47,7 +47,7 @@
 import "server-only"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { createServiceClient } from "@/lib/supabase/service"
-import { PeopleDataClient } from "@/lib/external"
+import { PeopleDataClient } from "@/lib/external/peopledata-client"
 import {
   buildPeopleDataProfile,
   carryForwardHouseholdFinancials,
@@ -65,9 +65,10 @@ import { mergeLifeEvents } from "@/lib/enrichment/life-event-vocabulary"
 import { validateEmail, validatePhone } from "@/lib/contact-validation"
 import { trackVendorUsageService } from "@/lib/vendor-governance/track-vendor-usage"
 import { isContactInLiveDeal, contactsInLiveDeals } from "./deal-suppression"
-import { hasUsableIdentifier, contactPointsToBuy } from "./identifier-guard"
+import { hasUsableIdentifier, contactPointsToBuy, readEnrichmentPurchaseHistory, enrichmentRepurchaseRefusal } from "./identifier-guard"
 // Wave 142 (lane 142D): the inline drain dispatch — pure, the drain itself is imported lazily inside it.
 import { dispatchInlineEnrichmentDrain, type InlineEnrichmentDrain, type InlineDrainDispatch } from "./inline-drain"
+import { collectError } from "@/lib/errors/collect-error"
 
 export { hasUsableIdentifier, contactPointsToBuy }
 
@@ -80,6 +81,8 @@ const osint = new OSINTClient()
 const ESTIMATED_ENRICHMENT_COST_USD = 0.16
 /** The life-change check is OSINT-only — no PeopleData record. */
 const ESTIMATED_LIFE_CHECK_COST_USD = 0.06
+/** WAVE 159 (159T, R-06 round 3): the ledger action of the DIRECT door's paid pass (one receipt per pass, reserve → settle). */
+const DIRECT_ENRICH_ACTION = "enrichment.contact.direct_enrich"
 /** OSINT fans out to social (3 platforms) + public records + court + property. */
 const OSINT_REQUESTS_PER_SEARCH = 6
 
@@ -162,7 +165,7 @@ export interface EnrichmentOutcome {
   success: boolean
   enriched: boolean
   /** Set when the contact was skipped rather than enriched. */
-  skipped?: "already_enriched" | "live_deal" | "budget" | "not_found" | "no_identifier"
+  skipped?: "already_enriched" | "already_queued" | "live_deal" | "budget" | "not_found" | "no_identifier" | "in_flight"
   error?: string
 }
 
@@ -218,6 +221,8 @@ export async function queueContactEnrichment(params: {
   enrichmentType?: string
   /** Skip if the contact was enriched within this many days. */
   freshnessDays?: number
+  /** WAVE 159 (R-06): the users.id of the seat that asked, for `manual_request` ONLY — see queueLeadEnrichment. */
+  requestedByUserId?: string | null
   supabase?: SupabaseClient<any, any, any>
   /**
    * Wave 142 (lane 142D): the INLINE drain for the row just written (lib/enrichment/inline-drain.ts) —
@@ -227,7 +232,7 @@ export async function queueContactEnrichment(params: {
   inlineDrain?: InlineEnrichmentDrain | false
 }): Promise<{
   queued: boolean
-  reason?: "already_queued" | "recently_enriched" | "live_deal" | "not_found" | "no_identifier" | "backlog" | "error"
+  reason?: "already_queued" | "already_enriched" | "recently_enriched" | "live_deal" | "not_found" | "no_identifier" | "backlog" | "error"
   error?: string
   /** Wave 142: whether the just-written row was handed to the inline drain, and why / why not. */
   drain?: InlineDrainDispatch
@@ -277,19 +282,20 @@ export async function queueContactEnrichment(params: {
     return { queued: false, reason: "live_deal", error: verdict.error }
   }
 
-  const { data: existing, error: existingError } = await supabase
-    .from("lead_enrichment_queue")
-    .select("id")
-    .eq("brokerage_id", brokerageId)
-    .eq("contact_id", contactId)
-    .in("status", ["pending", "processing"])
-    .limit(1)
-    .maybeSingle()
-
-  // A refused read must not be mistaken for "nothing pending" — that inversion
-  // is what turns an idempotency guard into a double-charge.
-  if (existingError) return { queued: false, reason: "error", error: existingError.message }
-  if (existing?.id) return { queued: false, reason: "already_queued" }
+  // WAVE 159 (lane 159T, OC-18/19, R-06) — ENRICHED ONCE, on COST evidence. ONE history read answers both "already
+  // in flight" and "already BOUGHT" (identifier-guard.ts readEnrichmentPurchaseHistory / enrichmentRepurchaseRefusal,
+  // the same rule queueLeadEnrichment applies). A creation trigger (a form, a landing page, a chat, an integration,
+  // an import, a promotion) never re-buys a person whose history holds a CHARGED row — whatever its status, so a
+  // paid no-match left `pending`/`failed` by the drain counts — or a completed one; any other automatic trigger is
+  // refused inside ENRICHMENT_REPURCHASE_WINDOW_DAYS; only a named manual_request may re-buy. A refused read fails
+  // CLOSED (§3).
+  const history = await readEnrichmentPurchaseHistory(supabase, {
+    brokerageId, column: "contact_id", subjectId: contactId, enrichmentType: params.enrichmentType ?? "skip_trace",
+  })
+  const refusal = enrichmentRepurchaseRefusal(history, {
+    triggerType: params.triggerType, requestedByUserId: params.requestedByUserId,
+  })
+  if (refusal) return { queued: false, reason: refusal.reason, error: refusal.error }
 
   // ── BACKLOG CAP — the bound on a list/bulk import ──────────────────────────
   // Counted over `contact_id`-bearing rows only, so a 5,000-row import cannot be
@@ -518,6 +524,8 @@ export async function enrichContactRecord(params: {
   brokerageId: string
   trigger?: EnrichmentTrigger
   forceRefresh?: boolean
+  /** WAVE 159 (159T, R-06 round 3): the users.id of the seat that asked (the session door passes it) — WHO initiated, on the receipt. */
+  requestedByUserId?: string | null
   supabase?: SupabaseClient<any, any, any>
 }): Promise<EnrichmentOutcome> {
   const { contactId, brokerageId } = params
@@ -526,6 +534,8 @@ export async function enrichContactRecord(params: {
   }
 
   const supabase = params.supabase ?? createServiceClient()
+  // R-06 round 3: what the paid pass has spent so far — read by the catch below, which a throw inside the pass reaches.
+  const spend = { reserved: false, charged: 0 }
 
   try {
     const { data: contact, error: readError } = await supabase
@@ -542,6 +552,20 @@ export async function enrichContactRecord(params: {
 
     if (contact.enriched_at && !params.forceRefresh) {
       return { success: true, enriched: false, skipped: "already_enriched" }
+    }
+
+    // WAVE 159 (lane 159T, R-06 round 2) — THE SAME "ALREADY BOUGHT" RULE ON THE DIRECT DOOR. The nightly net
+    // (app/api/cron/contact-enrichment/route.ts → here, trigger "auto") selects every contact with `enriched_at` NULL — which a
+    // CHARGED no-match from the drain, or a charge-then-throw, leaves NULL — and bought it again every night. The one history
+    // reader (identifier-guard.ts: the queue rows' cost, reservations included, and the paid-egress receipts) now answers
+    // first: a live queue row is the drain's to finish, a purchase inside the window is not re-bought. Only forceRefresh (the
+    // session door admits it for tenant admins only) skips this. A history that cannot be read refuses (fail closed).
+    if (!params.forceRefresh) {
+      const history = await readEnrichmentPurchaseHistory(supabase, { brokerageId, column: "contact_id", subjectId: contactId, enrichmentType: "skip_trace" })
+      // The direct door names no requester, so even a "manual" trigger here is judged as automatic.
+      const refusal = enrichmentRepurchaseRefusal(history, { triggerType: params.trigger === "manual" ? "manual_request" : (params.trigger ?? "auto") })
+      if (refusal?.reason === "error") return { success: false, enriched: false, error: refusal.error }
+      if (refusal) return { success: true, enriched: false, skipped: refusal.reason }
     }
 
     // Nothing for a provider to match on — refuse before spending. See
@@ -562,6 +586,38 @@ export async function enrichContactRecord(params: {
       return { success: true, enriched: false, skipped: gate.skipped, error: gate.error }
     }
 
+    // ── WAVE 159 (lane 159T, R-06 round 3) — RESERVE BEFORE THE FIRST PAID CALL, SETTLE AFTER (law 5) ─────────────────
+    // This door does not go through the queue, so the drain's reservation on the queue row never covered it: a provider that
+    // charged and then a throw left NO evidence, and the next pass (the nightly sweep sees `enriched_at` still NULL) bought the
+    // person again. The evidence now rides the SURVIVOR receipt rail — the action ledger (lib/kernel/action-ledger.ts
+    // withActionLedger), never a second spend ledger: the CLAIM, written before any paid call, is the reservation (status
+    // `proposed`, detail.vendor + reserved_usd, subject = this contact); each paid leg's charge is attached to that receipt as
+    // the provider answers (detail.charged_usd); the settle records the real total as cost_usd. A throw is settled
+    // failed/`threw` with the charges kept, and the catch below raises a high-severity exception. readEnrichmentPurchaseHistory
+    // (identifier-guard.ts) reads every one of those states as SPENT until an operator proves otherwise. The idempotency key is
+    // tenant + contact + action + trigger + UTC day: a replayed request finds the receipt and buys nothing. A ledger that
+    // refuses the claim refuses the purchase (a paid call that cannot leave its receipt is not made).
+    const { withActionLedger, attachActionEvidence } = await import("@/lib/kernel/action-ledger")
+    const trigger = params.trigger ?? "auto"
+    const receiptKey = [brokerageId, "contact", contactId, DIRECT_ENRICH_ACTION, `${trigger}:${new Date().toISOString().slice(0, 10)}`].join(":")
+    let receiptId: string | null = null
+    const charges: Array<{ leg: string; usd: number }> = []
+    const recordCharge = async (usd: number, leg: string): Promise<void> => {
+      if (!(Number.isFinite(usd) && usd > 0)) return
+      spend.charged = Math.round((spend.charged + usd) * 100) / 100
+      charges.push({ leg, usd })
+      if (!receiptId) return
+      const r = await attachActionEvidence({ id: receiptId, brokerageId, evidence: { charge: "recorded", charged_usd: spend.charged, charges } }, { client: supabase })
+      if (!r.ok) console.error(`[enrichment] charge evidence for ${contactId} not attached (${r.error}) — the reservation still stands as spend`)
+    }
+
+    const paidPass = async (): Promise<EnrichmentOutcome> => {
+    spend.reserved = true
+    {
+      const { data: claimRow, error: claimErr } = await supabase.from("agent_action_ledger").select("id").eq("brokerage_id", brokerageId).eq("idempotency_key", receiptKey).maybeSingle()
+      if (claimErr || !claimRow) console.error(`[enrichment] reservation receipt for ${contactId} not re-read (${claimErr?.message ?? "no row"}) — charges ride the settle only`)
+      else receiptId = (claimRow as { id: string }).id
+    }
     let enrichmentData: Record<string, any> = {}
 
     // 1. Validate email (free — provider-side validation, no vendor ledger entry)
@@ -638,6 +694,7 @@ export async function enrichContactRecord(params: {
         metadata: { lane: "contact_enrichment", trigger: params.trigger ?? "auto", matched: Boolean(personData) },
         attribution: { contactId },
       })
+      await recordCharge(personData ? PEOPLEDATA_MATCH_COST_USD : PEOPLEDATA_NO_MATCH_COST_USD, "peopledata") // R-06 round 3: as the provider answers
     }
 
     // TOMBSTONE (CLAUDE.md §1.1, lane 85C): the inline PeopleData → contacts column literal that
@@ -687,6 +744,7 @@ export async function enrichContactRecord(params: {
         lane: "contact_enrichment",
         attribution: { contactId },
       })
+      await recordCharge(credit.cost, "versium_household") // R-06 round 3
       if (credit.filled.length > 0 || profile) profile = credit.profile
       if (credit.filled.length > 0) paidRungProvider = "versium"
     }
@@ -709,6 +767,9 @@ export async function enrichContactRecord(params: {
       contactId,
       metadata: { lane: "contact_enrichment", trigger: params.trigger ?? "auto" },
     })
+    // R-06 round 3: the scrape fan is billed per request whatever it found (booked just above at its unit count); its estimate
+    // is the one figure this door holds for it (6 requests @ $0.01 — the same number the life-change pre-flight uses).
+    await recordCharge(ESTIMATED_LIFE_CHECK_COST_USD, "zenrows")
 
     // C20 (wave 148, lane 148F): the OSINT pass used to REPLACE contacts.life_events with whatever this one search found (and with
     // [] when it found nothing, or when OSINT did not run) — the person's life-event history, chronology and all, erased on every
@@ -887,8 +948,49 @@ export async function enrichContactRecord(params: {
     }
 
     return { success: true, enriched: true }
+    }
+
+    return await withActionLedger<EnrichmentOutcome>({
+      brokerageId,
+      action: DIRECT_ENRICH_ACTION,
+      actor: params.requestedByUserId ? { type: "user", userId: params.requestedByUserId } : { type: "system" },
+      subject: { type: "contact", id: contactId },
+      idempotencyKey: receiptKey,
+      riskClass: "FINANCIAL",
+      systemSource: "contact_enrichment",
+      policyKey: "resource_allocation",
+      detail: { vendor: "peopledata", legs: ["peopledata", "versium_household", "zenrows"], charge: "reserved", reserved_usd: ESTIMATED_ENRICHMENT_COST_USD, trigger, force_refresh: params.forceRefresh === true, requested_by: params.requestedByUserId ?? null },
+    }, paidPass, {
+      settle: (r) => r.success
+        ? { status: "executed", outcome: r.enriched ? "enriched" : "not_enriched", provider: "peopledata", costUsd: spend.charged }
+        : { status: "failed", outcome: "save_refused", provider: "peopledata", costUsd: spend.charged, error: r.error ?? null },
+      replay: (claim) => claim.kind === "refused"
+        ? { success: false, enriched: false, error: `no paid call without its receipt — ${claim.error}` }
+        : claim.kind === "in_flight" ? { success: true, enriched: false, skipped: "in_flight" }
+        : { success: true, enriched: false, skipped: "already_enriched" },
+    }, { client: supabase })
   } catch (error) {
     console.error("[enrichment] enrichContactRecord error:", error)
+    // R-06 round 3 — a throw AFTER the paid pass reserved or charged is spend with no finished result: the receipt keeps the
+    // reservation / charges (settled failed/threw by withActionLedger) and an operator sees it here — never silence.
+    if (spend.reserved || spend.charged > 0) {
+      const note = spend.charged > 0
+        ? `Charged $${spend.charged.toFixed(2)} then failed — counted as SPENT, not re-bought automatically.`
+        : `Charge reserved ($${ESTIMATED_ENRICHMENT_COST_USD.toFixed(2)}) and not settled — counted as SPENT until an operator proves otherwise.`
+      // Wave 159 (159X1): through the ONE automation_errors writer (lib/errors/collect-error.ts collectError), never a
+      // hand-rolled insert — it writes the same row (status 'open', the brokerage, the context) plus the stack trace and
+      // the resolution-log entry the error console reads. It never throws; a null id is its refusal, logged here.
+      const errorId: string | null = await collectError({
+        client: supabase,
+        workflowName: "contact_enrichment",
+        errorMessage: `${note} ${String(error).slice(0, 300)}`,
+        stack: error instanceof Error ? error.stack : undefined,
+        severity: "high",
+        brokerageId: brokerageId ?? undefined,
+        context: { entityType: "contact", entityId: contactId, reason: spend.charged > 0 ? "charged_then_threw" : "unsettled_charge_reservation", charged_usd: spend.charged, reserved_usd: ESTIMATED_ENRICHMENT_COST_USD, action: DIRECT_ENRICH_ACTION },
+      })
+      if (!errorId) console.error(`[enrichment] SPENT exception for ${contactId} was not recorded — the error collector refused it`)
+    }
     return { success: false, enriched: false, error: String(error) }
   }
 }

@@ -140,6 +140,8 @@ function PortalLoginContent() {
                 'Send Secure Link'
               )}
             </Button>
+            {/* WAVE 158 (158J): the notice at collection. */}
+            <p className="text-xs text-muted-foreground text-center"><a href="/privacy/request#notice" className="underline underline-offset-2" data-privacy-notice-link="portal_login">Privacy notice and requests</a></p>
           </form>
 
           <p className="mt-4 text-center text-xs text-muted-foreground">

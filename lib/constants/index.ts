@@ -147,12 +147,12 @@ export type LeadTemperature = (typeof LEAD_TEMPERATURES)[number]
 // so the merge LOSES NOTHING (§1.1 — merge onto the survivor before deleting).
 //
 // "manual" IS LOAD-BEARING AND WAS MISSING FROM ALL THREE. It is what the
-// product's own kernel writes by default — lib/kernel/crm.ts:396
+// product's own kernel writes by default — lib/kernel/crm.ts:456
 // `params.source_label ?? "manual"`, reached from app/actions/contacts.ts
 // createContact. Wiring the old 10-value list as-is would have started REFUSING
 // the default value the product writes on every manually-added contact.
 export const LEAD_SOURCES = [
-  "manual",          // kernel default — lib/kernel/crm.ts:396. Do not remove.
+  "manual",          // kernel default — lib/kernel/crm.ts:456. Do not remove.
   "website",
   "referral",
   "open_house",

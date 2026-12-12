@@ -13,6 +13,8 @@ import { ContentSourceForm, SaveTopicObservationForm } from "./content-source-fo
 import { ToggleButton, DeleteSourceButton } from "./toggle-button"
 import { EventsAndCirclesPanel } from "./events-and-circles-panel"
 import { getIntelligenceBriefAction } from "./topic-actions"
+import { TOPIC_DISCOVERY_LADDER, DISCOVERY_STATUS_LABELS } from "@/lib/content-intel/topic-themes"
+import { THEM_FIRST_TOPIC_TREATMENTS, composeThemFirstTreatment } from "@/lib/marketing/them-first-draft-brief"
 
 export const dynamic = "force-dynamic"
 export const runtime = "nodejs"
@@ -52,6 +54,10 @@ export default async function ContentIntelPage() {
       {/* Wave 155 (155H, directive H4): today's intelligence brief per active territory. */}
       <IntelligenceBriefSection brief={brief} />
 
+      {/* Wave 159 (159G): where topic ideas come from, with each source's rights and status, and the four sample treatments. */}
+      <DiscoveryLadderSection />
+      <ThemFirstTreatmentsSection />
+
       {/* Wave 154 (154G3): local events (G8) and circle methods (G9) — app/actions/events-and-circles.ts. */}
       <EventsAndCirclesPanel />
 
@@ -88,6 +94,79 @@ export default async function ContentIntelPage() {
         <SourceTable sources={platform} editable={false} />
       </section>
     </div>
+  )
+}
+
+/** Wave 159 (159G): the discovery ladder — every source, what it may be used for, and whether it runs today (plain English). */
+function DiscoveryLadderSection() {
+  const running = TOPIC_DISCOVERY_LADDER.filter((r) => r.status === "live").length
+  return (
+    <section>
+      <h2 className="text-lg font-semibold mb-1">Where topic ideas come from</h2>
+      <p className="text-xs text-gray-500 mb-3">
+        {running} of {TOPIC_DISCOVERY_LADDER.length} sources run today. Nextdoor and Facebook groups are never collected without a recorded
+        authorization — when one is held, the next lawful source below keeps your topic pool full. Public posts are ideas only: reworded, never
+        copied, never a lead.
+      </p>
+      <div className="overflow-x-auto border rounded-lg">
+        <table className="w-full text-sm">
+          <thead className="bg-gray-50 text-left">
+            <tr>
+              <th className="px-3 py-2 font-semibold">Source</th>
+              <th className="px-3 py-2 font-semibold">How it is used</th>
+              <th className="px-3 py-2 font-semibold">Terms checked</th>
+              <th className="px-3 py-2 font-semibold">Freshness</th>
+              <th className="px-3 py-2 font-semibold">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {TOPIC_DISCOVERY_LADDER.map((r) => {
+              const next = r.next ? TOPIC_DISCOVERY_LADDER.find((x) => x.key === r.next) : null
+              return (
+                <tr key={r.key} className="border-t align-top">
+                  <td className="px-3 py-2 font-medium">{r.label}</td>
+                  <td className="px-3 py-2 text-gray-600">{r.usage}</td>
+                  <td className="px-3 py-2 text-gray-600">{r.terms.read.startsWith("NOT REACHED") ? `Could not be read (${r.terms.read.slice(12)})` : `Read ${r.terms.read}`}</td>
+                  <td className="px-3 py-2 text-gray-600">{r.latency}</td>
+                  <td className="px-3 py-2">
+                    {DISCOVERY_STATUS_LABELS[r.status]}
+                    <span className="block text-xs text-gray-500">{r.statusReason}{next ? ` Instead: ${next.label}.` : ""}</span>
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
+}
+
+/** Wave 159 (159G): the four original "them first" treatments — each needs real, sourced local evidence before a draft. */
+function ThemFirstTreatmentsSection() {
+  return (
+    <section>
+      <h2 className="text-lg font-semibold mb-1">Sample treatments (SIMULATED until evidence is attached)</h2>
+      <p className="text-xs text-gray-500 mb-3">
+        Original pieces that lead with the reader&apos;s question. Each one is drafted only after every required fact has a named source and date;
+        nothing is filled in for you. Every treatment runs the fair-housing review before a draft.
+      </p>
+      <ul className="space-y-3 text-sm">
+        {THEM_FIRST_TOPIC_TREATMENTS.map((t) => {
+          const c = composeThemFirstTreatment(t.key, { simulated: true })
+          if (!c) return null
+          return (
+            <li key={t.key} className="border rounded-lg p-3">
+              <p className="font-medium">{c.title}</p>
+              <p className="text-gray-600">The reader asks: {c.publicQuestion}</p>
+              <p className="text-gray-600">Practical next step: {c.nextStep}</p>
+              <p className="text-gray-600">Formats: {c.formats.join(", ")} · Guardrail: {c.guardrail}</p>
+              <p className="text-xs text-gray-500 mt-1">SIMULATED · {c.statusLabel}</p>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
   )
 }
 
@@ -130,6 +209,14 @@ function IntelligenceBriefSection({ brief }: { brief: BriefResult }) {
                     {e.evidence.value !== null ? ` (${e.evidence.metric ?? "value"} ${e.evidence.value})` : ""} · next:{" "}
                     {e.route.route.replace(/_/g, " ")} — {e.route.why}
                   </span>
+                  {e.route.destination ? (
+                    <>
+                      {" "}
+                      <a href={e.route.destination.href} className="text-blue-600 underline">
+                        {e.route.destination.label}
+                      </a>
+                    </>
+                  ) : null}
                 </li>
               ))}
             </ul>
@@ -140,10 +227,17 @@ function IntelligenceBriefSection({ brief }: { brief: BriefResult }) {
         <p className="text-xs text-gray-600 mt-2">
           Last {b.cost.windowDays} days: intelligence spend {b.cost.spendUsd === null ? "unknown" : `$${b.cost.spendUsd}`} ({b.cost.spendBasis});{" "}
           {b.cost.topicLinkedAssets} topic-linked asset(s); cost per asset{" "}
-          {b.cost.costPerTopicLinkedAsset === null ? "unknown" : `$${b.cost.costPerTopicLinkedAsset}`}. Cost per assisted conversation and per
-          qualified contact: unknown ({b.cost.unknownBecause}).
+          {b.cost.costPerTopicLinkedAsset === null ? "unknown" : `$${b.cost.costPerTopicLinkedAsset}`} (drafts included — not delivery). Cost per
+          DELIVERED asset: {b.cost.costPerDeliveredAsset === null ? "unknown" : `$${b.cost.costPerDeliveredAsset}`} ({b.cost.deliveryBasis}).
+          {b.cost.bySource.length > 0 ? ` Charged calls by source: ${b.cost.bySource.map((s) => `${s.vendor} ${s.chargedCalls} ($${s.spendUsd})`).join(", ")}.` : ""}{" "}
+          Cost per assisted conversation and per qualified contact: unknown ({b.cost.unknownBecause}).
         </p>
       )}
+      {b.campaignBundlesHref ? (
+        <p className="text-xs text-gray-600 mt-1">
+          An approved piece can ride a multi-channel send: <a href={b.campaignBundlesHref} className="text-blue-600 underline">campaign bundles</a>.
+        </p>
+      ) : null}
     </section>
   )
 }

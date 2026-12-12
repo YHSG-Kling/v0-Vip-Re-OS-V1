@@ -35,6 +35,56 @@ async function requireBrokerageAdmin(): Promise<
   return { ok: true, userId: user.id, brokerageId: data.brokerage_id, userType: data.user_type }
 }
 
+/**
+ * WAVE 159 (lane 159A4, reach audit — 3 rows): the roster gate is a list of user types, not a reach. A team lead listed every
+ * invitation of the tenant (other teams', broker and admin seats', with invitee emails) and resent or revoked them by id. An
+ * invitation is in a seat's reach when that seat sent it, or it seats the invitee on a team the seat oversees (its lead; the
+ * broker of the team's office); the tenant owner reaches every one. The ONE list scope (lib/auth/agent-work-oversight.ts).
+ */
+async function invitationReach(svc: ReturnType<typeof createServiceClient>, auth: { userId: string; brokerageId: string; userType: string }) {
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const ls = await resolveAgentWorkListScope(svc, auth)
+  if (!ls.ok) return { ok: false as const, error: ls.error }
+  const { data: teams, error } = await svc.from("teams").select("id, location_id").eq("brokerage_id", auth.brokerageId)
+  if (error) return { ok: false as const, error: "Your brokerage's teams could not be read — invitations are held until they can." }
+  const office = new Map(((teams ?? []) as Array<{ id: string; location_id: string | null }>).map((t) => [t.id, t.location_id ?? null]))
+  const scope = ls.scope
+  const allows = (inv: { invited_by?: string | null; team_id?: string | null }, mode: "read" | "write"): boolean => {
+    if (mode === "write" && !scope.canWrite) return false
+    if (scope.kind === "tenant") return true
+    if (inv.invited_by && inv.invited_by === auth.userId) return true
+    return !!inv.team_id && agentWorkInListScope(scope, { teamId: inv.team_id, locationId: office.get(inv.team_id) ?? null })
+  }
+  return { ok: true as const, allows }
+}
+async function requireInvitationInReach(svc: ReturnType<typeof createServiceClient>, auth: { userId: string; brokerageId: string; userType: string }, invitationId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const reach = await invitationReach(svc, auth)
+  if (!reach.ok) return reach
+  const { data: inv, error } = await svc.from("user_invitations").select("invited_by, team_id").eq("id", invitationId).eq("brokerage_id", auth.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: "The invitation could not be read — nothing was changed" }
+  if (!inv) return { ok: false, error: "Invitation not found in your workspace" }
+  return reach.allows(inv as { invited_by: string | null; team_id: string | null }, "write") ? { ok: true } : { ok: false, error: "This invitation belongs to a team outside your oversight" }
+}
+
+/** The create door's role rule over a stored invitation: its user_type, asked of this caller. A read that is refused refuses. */
+async function resendRoleRefusal(svc: ReturnType<typeof createServiceClient>, auth: { userId: string; brokerageId: string; userType: string }, invitationId: string): Promise<string | null> {
+  const { data: inv, error } = await svc.from("user_invitations").select("user_type").eq("id", invitationId).eq("brokerage_id", auth.brokerageId).maybeSingle()
+  if (error) return "The invitation could not be read — nothing was sent"
+  if (!inv) return "Invitation not found in your workspace"
+  const { data: me, error: meErr } = await svc.from("users").select("platform_role").eq("id", auth.userId).maybeSingle()
+  if (meErr) return "Your seat could not be read — nothing was sent"
+  const [{ inviteRoleRefusal }, { isTenantCommerceAdmin }, { isPlatformSuperadminIdentity }] = await Promise.all([
+    import("@/lib/kernel/tier-role-matrix"), import("@/lib/auth/resolve-user-role"), import("@/lib/platform/platform-staff-roster"),
+  ])
+  const refused = inviteRoleRefusal({
+    callerType: auth.userType,
+    callerIsCommerceAdmin: isTenantCommerceAdmin({ user_type: auth.userType }),
+    callerIsPlatformSuperadmin: isPlatformSuperadminIdentity(auth.userType, (me as { platform_role?: string | null } | null)?.platform_role ?? null),
+    requestedRole: String((inv as { user_type?: string | null }).user_type ?? ""),
+  })
+  return refused ? `${refused} — this invitation can be re-sent by a workspace admin who may invite that role.` : null
+}
+
 export interface InvitationRow {
   id:               string
   email:            string
@@ -57,12 +107,14 @@ export async function listPendingInvitationsAction(): Promise<
   const auth = await requireBrokerageAdmin()
   if (!auth.ok) return auth
   const svc = createServiceClient()
+  const reach = await invitationReach(svc, auth)
+  if (!reach.ok) return reach
 
   const { data, error } = await svc
     .from("user_invitations")
     .select(`
       id, email, first_name, last_name, user_type, status,
-      created_at, accepted_at, expires_at,
+      created_at, accepted_at, expires_at, invited_by, team_id,
       invited_by_user:users!user_invitations_invited_by_fkey ( first_name, last_name )
     `)
     .eq("brokerage_id", auth.brokerageId)
@@ -72,7 +124,7 @@ export async function listPendingInvitationsAction(): Promise<
   if (error) return { ok: false, error: error.message }
 
   const now = Date.now()
-  const rows: InvitationRow[] = (data ?? []).map((r: any) => {
+  const rows: InvitationRow[] = (data ?? []).filter((r: any) => reach.allows(r, "read")).map((r: any) => {
     const expiresMs = new Date(r.expires_at).getTime()
     const invitedBy = Array.isArray(r.invited_by_user) ? r.invited_by_user[0] : r.invited_by_user
     return {
@@ -113,6 +165,14 @@ export async function resendInvitationAction(
   const auth = await requireBrokerageAdmin()
   if (!auth.ok) return auth
   const svc = createServiceClient()
+  const inReach = await requireInvitationInReach(svc, auth, invitationId)
+  if (!inReach.ok) return inReach
+  // 159B / 159X3: THE SAME ROLE RULE THE CREATE DOOR RUNS (lib/kernel/tier-role-matrix.ts inviteRoleRefusal) — a resend re-seats
+  // the invitee, so who may invite that role is asked again, on the invitation's stored type, before anything is dispatched.
+  {
+    const refused = await resendRoleRefusal(svc, auth, invitationId)
+    if (refused) return { ok: false, error: refused }
+  }
   const r = await redispatchInvitation(svc, { invitationId, brokerageId: auth.brokerageId, actorUserId: auth.userId })
   if (!r.ok) return { ok: false, error: r.error, dispatched: r.dispatched }
   // Audit on the tenant activity rail — same shape inviteUser writes
@@ -140,6 +200,8 @@ export async function revokeInvitationAction(
 ): Promise<{ ok: boolean; error?: string }> {
   const auth = await requireBrokerageAdmin()
   if (!auth.ok) return auth
+  const inReach = await requireInvitationInReach(createServiceClient(), auth, invitationId)
+  if (!inReach.ok) return inReach
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const lr = await ledgerSessionAction<{ ok: boolean; error?: string }>({ brokerageId: auth.brokerageId, action: "tenant.invitation.revoke", actor: { type: "user", userId: auth.userId }, subject: { type: "user_invitation", id: invitationId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
   const svc = createServiceClient()

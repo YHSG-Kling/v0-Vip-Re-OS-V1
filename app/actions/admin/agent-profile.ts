@@ -38,6 +38,14 @@ async function requireAdmin(targetUserId?: string): Promise<
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId || !ctx.userId) return { ok: false, error: "Unauthorized" }
   if (isBrokerageFinanceAdmin({ user_type: ctx.userType })) {
+    // WAVE 159 (lane 159A4, reach audit — 2 rows; Q33 "owner tenant-wide, broker per location"): the finance roster is a list of
+    // user types, not a reach — an office-1 broker changed an office-2 agent's split, cap and office. The target agent must be in
+    // the caller's reach (the ONE rule, lib/auth/agent-work-oversight.ts) before any service read or write.
+    if (targetUserId) {
+      const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+      const reach = await assertOverseesAgentWork(createServiceClient(), { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, targetUserId, "agent's profile")
+      if (!reach.ok) return { ok: false, error: reach.error }
+    }
     return { ok: true, brokerageId: ctx.brokerageId, userType: ctx.userType, userId: ctx.userId }
   }
   if (targetUserId) {
@@ -334,6 +342,25 @@ export async function updateAgentProfileAction(
       .maybeSingle()
     if (teamErr) return { ok: false, error: `Could not verify the team: ${teamErr.message}` }
     if (!team) return { ok: false, error: "Team not found for this brokerage" }
+  }
+  // WAVE 159 (lane 159A4): the DESTINATION must be in reach too — an office broker moves an agent only onto a team or into an
+  // office their scope covers (the tenant owner anywhere). The ONE list scope.
+  if (input.teamId || input.locationId) {
+    const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+    const ls = await resolveAgentWorkListScope(svc, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType })
+    if (!ls.ok) return { ok: false, error: ls.error }
+    if (ls.scope.kind !== "tenant") {
+      if (input.locationId && !agentWorkInListScope(ls.scope, { brokerageId: auth.brokerageId, locationId: input.locationId })) {
+        return { ok: false, error: "That office is outside your assignment — the tenant owner can move an agent there" }
+      }
+      if (input.teamId) {
+        const { data: destTeam, error: destErr } = await svc.from("teams").select("location_id").eq("id", input.teamId).eq("brokerage_id", auth.brokerageId).maybeSingle()
+        if (destErr) return { ok: false, error: `Could not verify the team: ${destErr.message}` }
+        if (!agentWorkInListScope(ls.scope, { teamId: input.teamId, locationId: (destTeam as { location_id?: string | null } | null)?.location_id ?? null })) {
+          return { ok: false, error: "That team is outside your oversight — the tenant owner can move an agent onto it" }
+        }
+      }
+    }
   }
 
   // Resolve the agent row, pinned to the caller's brokerage.

@@ -28,7 +28,7 @@
 // Pure rules first (module-private — proved through the I/O functions by scripts/commission-term-change-guard.ts); the I/O half
 // takes the service client and the SESSION actor (lib/agreements/session-actor.ts) and READS every { error } (§3).
 
-import { BROKERAGE_FINANCE_ADMIN_USER_TYPES, TENANT_ADMIN_USER_TYPES, isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
+import { BROKERAGE_FINANCE_ADMIN_USER_TYPES, TENANT_ADMIN_USER_TYPES, isBrokerageFinanceAdmin, booksReachUserType } from "@/lib/auth/resolve-user-role"
 import type { AgreementActor } from "@/lib/agreements/agent-agreements"
 import type { ActionContext } from "@/lib/kernel/action-ledger"
 import { calendarDay } from "@/lib/agreements/agent-agreements"
@@ -116,6 +116,26 @@ function termChangeAuthority(
   if (attached.teamLeadUserIds.includes(actor.userId)) return { ok: true, role: "team_lead", appliesDirectly: false }
   if (attached.coordinatorUserIds.includes(actor.userId)) return { ok: true, role: "transaction_coordinator", appliesDirectly: false }
   return { ok: false, error: "not_attached: only someone attached to this listing, offer or deal — or a finance administrator — can change its commission" }
+}
+
+/**
+ * WAVE 159 (lane 159A1 — reach audit §7.2, report Q33 "owners tenant wide, brokers per location"): termChangeAuthority admits a
+ * finance seat on ANY anchor of the tenant — the roster says WHO keeps books, not WHOSE. A finance seat acts on a listing, offer
+ * or deal only when one of its agents is inside the seat's reach (lane 159A0's rule, lib/auth/agent-work-oversight.ts, the seat
+ * judged through booksReachUserType); an anchor with no agent is the whole tenant's (tenant-wide seats only). A refused read
+ * refuses. A deal whose agents sit in two offices is reachable from either office (the deal desk's own reading).
+ */
+async function financeSeatReachesAnchor(db: Db, actor: AgreementActor, agentIds: readonly string[]): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const viewer = { userId: actor.userId, brokerageId: actor.brokerageId, userType: booksReachUserType(actor) }
+  let last = "This commission belongs to an agent outside your reach."
+  for (const agentId of agentIds.length ? agentIds : [null]) {
+    const r = await assertOverseesAgentWork(db as never, viewer, { agentId }, "commission")
+    if (r.ok) return { ok: true }
+    if (r.unreadable) return { ok: false, error: r.error }
+    last = r.error
+  }
+  return { ok: false, error: `forbidden: ${last}` }
 }
 
 /**
@@ -262,9 +282,11 @@ async function readAttachment(db: Db, brokerageId: string, facts: DealFacts): Pr
   }
   let coordinatorUserIds: string[] = []
   if (facts.coordinatorIds.length) {
-    const { data, error } = await db.from("transaction_coordinators").select("id, user_id, is_active").eq("brokerage_id", brokerageId).in("id", facts.coordinatorIds)
-    if (error) return { ok: false, error: `coordinator_read_refused: ${error.message}` }
-    coordinatorUserIds = ((data ?? []) as Array<{ user_id?: string | null; is_active?: boolean | null }>).filter((r) => r.is_active !== false).map((r) => r.user_id).filter((x): x is string => !!x)
+    // the ONE coordinator crossing (lib/auth/agent-work-oversight.ts): tenant-pinned, ACTIVE rows only
+    const { resolveUserIdsForCoordinatorRecords } = await import("@/lib/auth/agent-work-oversight")
+    const coordinators = await resolveUserIdsForCoordinatorRecords(db, brokerageId, facts.coordinatorIds)
+    if (!coordinators.ok) return { ok: false, error: `coordinator_read_refused: ${coordinators.error}` }
+    coordinatorUserIds = [...new Set(coordinators.userIdByCoordinatorId.values())]
   }
   return { ok: true, teamLeadUserIds, coordinatorUserIds, agentUserIds }
 }
@@ -479,6 +501,10 @@ export async function loadCommissionTermsForChange(db: Db, actor: AgreementActor
   if (!att.ok) return att
   const who = termChangeAuthority(actor, { agentIds: d.facts.agentIds, ...att })
   if (!who.ok) return who
+  if (who.role === "finance_admin") {
+    const reach = await financeSeatReachesAnchor(db, actor, d.facts.agentIds)
+    if (!reach.ok) return reach
+  }
   const gov = await readGovernance(db, actor.brokerageId, d.facts)
   if (!gov.ok) return gov
   const { data: brk, error: brkErr } = await db.from("brokerages").select("*").eq("id", actor.brokerageId).maybeSingle()
@@ -539,6 +565,10 @@ export async function requestCommissionTermChange(db: Db, actor: AgreementActor,
   if (!att.ok) return att
   const who = termChangeAuthority(actor, { agentIds: facts.agentIds, ...att })
   if (!who.ok) return who
+  if (who.role === "finance_admin") {
+    const reach = await financeSeatReachesAnchor(db, actor, facts.agentIds)
+    if (!reach.ok) return reach
+  }
 
   const key = `commission_term_change:${actor.brokerageId}:${String(input.idempotencyKey).trim()}`
   // A retried submission replays BEFORE the deal's current state is judged (the first submit may already have moved it).
@@ -655,6 +685,10 @@ export async function decideCommissionTermChange(db: Db, actor: AgreementActor, 
   const d = await resolveDeal(db, actor.brokerageId, before.anchor.kind === "transaction" ? { transactionId: before.anchor.id } : before.anchor.kind === "offer" ? { offerId: before.anchor.id } : { listingId: before.anchor.id })
   if (!d.ok) return d
   const facts = d.facts
+  {
+    const reach = await financeSeatReachesAnchor(db, actor, facts.agentIds)
+    if (!reach.ok) return reach
+  }
   if (input.decision === "approved") {
     if (facts.kind !== before.anchor.kind || facts.id !== before.anchor.id) return { ok: false, error: `moved: this ${before.anchor.kind} became a deal since the change was requested — deny it and submit it again on the deal` }
     if (facts.frozen) return { ok: false, error: `frozen: ${facts.frozen} Deny this request to clear it.` }
@@ -719,5 +753,20 @@ export async function listPendingCommissionTermChanges(db: Db, actor: AgreementA
   if (!isBrokerageFinanceAdmin({ user_type: actor.userType, is_tenant_principal: actor.isTenantPrincipal })) return { ok: false, error: "forbidden: the commission change queue belongs to the finance administrators" }
   const { data, error } = await db.from("commission_adjustments").select("*").eq("brokerage_id", actor.brokerageId).eq("adjustment_type", TERM_CHANGE).eq("approval_status", "requested").order("created_at", { ascending: true })
   if (error) return { ok: false, error: m902Missing(error.message) ? `m902 (commission term change record) is not applied: ${error.message}` : `term_change_read_refused: ${error.message}` }
-  return { ok: true, records: ((data ?? []) as Array<Record<string, unknown>>).filter((r) => r.is_active !== false).map(toRecord) }
+  const live = ((data ?? []) as Array<Record<string, unknown>>).filter((r) => r.is_active !== false).map(toRecord)
+  // WAVE 159 (lane 159A1, Q33): the queue lists the changes on anchors inside the seat's reach — every one for a tenant-wide seat,
+  // an office broker their offices' (each anchor's agents read; a refused read refuses the queue, never a partial one).
+  const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const scope = await resolveAgentWorkListScope(db as never, { userId: actor.userId, brokerageId: actor.brokerageId, userType: booksReachUserType(actor) })
+  if (!scope.ok) return { ok: false, error: scope.error }
+  if (scope.scope.kind === "tenant") return { ok: true, records: live }
+  const records: TermChangeRecord[] = []
+  for (const rec of live) {
+    const d = await resolveDeal(db, actor.brokerageId, rec.anchor.kind === "transaction" ? { transactionId: rec.anchor.id } : rec.anchor.kind === "offer" ? { offerId: rec.anchor.id } : { listingId: rec.anchor.id })
+    if (!d.ok) return d
+    const reach = await financeSeatReachesAnchor(db, actor, d.facts.agentIds)
+    if (reach.ok) records.push(rec)
+    else if (!/^forbidden: /.test(reach.error)) return reach
+  }
+  return { ok: true, records }
 }

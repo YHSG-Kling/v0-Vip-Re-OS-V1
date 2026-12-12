@@ -38,6 +38,7 @@
 import { customer360For, CUSTOMER_360_SOURCES } from "@/lib/enrichment/customer-360"
 import { canonicalPartyFor } from "@/lib/contact-promotion/lead-domain-boundary"
 import { isLifetimeRelationshipType } from "@/lib/contact-types"
+import { classifySitePage, type SitePageKind } from "@/lib/lead-intelligence/visitor-identity-kinds"
 
 type Svc = { from: (t: string) => any }
 type Family = "search" | "portal"
@@ -46,17 +47,18 @@ type Party = { type: "contact" | "lead"; id: string }
 const DAY_MS = 86_400_000
 
 /** The family → the responder's existing spelling (LIFE_CHANGE_SIGNAL_KINDS) and the ledger WHY (m693 vocabulary). */
-const FAMILY_SIGNAL: Readonly<Record<Family, { signalType: string; reasonCode: "BUYER_PROPERTY_MATCH" | "NURTURE_TOUCH" }>> = Object.freeze({
+type FamilySignal = { signalType: string; reasonCode: "BUYER_PROPERTY_MATCH" | "NURTURE_TOUCH" | "SELLER_FOLLOWUP_INTENT_INCREASE" }
+const FAMILY_SIGNAL: Readonly<Record<Family, FamilySignal>> = Object.freeze({
   search: { signalType: "search_portal_activity", reasonCode: "BUYER_PROPERTY_MATCH" },
   portal: { signalType: "portal_activity_resumed", reasonCode: "NURTURE_TOUCH" },
 })
 
 /** Where each family's rows live: table · party key · the time column the cursor reads (scripts/schema-snapshot.ts columns). */
-const FAMILY_TABLES: Readonly<Record<Family, ReadonlyArray<{ table: string; ts: string; keys: ReadonlyArray<"contact_id" | "lead_id">; extra?: string }>>> = Object.freeze({
+const FAMILY_TABLES: Readonly<Record<Family, ReadonlyArray<{ table: string; ts: string; keys: ReadonlyArray<"contact_id" | "lead_id">; extra?: string; page?: string }>>> = Object.freeze({
   search: [
     { table: "saved_properties", ts: "saved_at", keys: ["contact_id"], extra: "dismissed" },
     { table: "property_views", ts: "last_viewed_at", keys: ["contact_id"] },
-    { table: "website_visitors", ts: "last_seen_at", keys: ["contact_id", "lead_id"] },
+    { table: "website_visitors", ts: "last_seen_at", keys: ["contact_id", "lead_id"], page: "page_url" },
   ],
   portal: [
     { table: "client_portal_activity", ts: "created_at", keys: ["contact_id"] },
@@ -110,11 +112,11 @@ export async function watchFirstPartyIntent(
   const maxRoutes = opts.maxRoutes ?? 25
   try {
     // ── 1. what happened since the cursor, per family ──
-    type Hit = { family: Family; key: "contact_id" | "lead_id"; id: string; at: string; table: string }
+    type Hit = { family: Family; key: "contact_id" | "lead_id"; id: string; at: string; table: string; page: { kind: SitePageKind; place: string | null } | null }
     const hits: Hit[] = []
     for (const family of ["search", "portal"] as const) {
       for (const src of FAMILY_TABLES[family]) {
-        const cols = [src.ts, ...src.keys, ...(src.extra ? [src.extra] : [])].join(", ")
+        const cols = [src.ts, ...src.keys, ...(src.extra ? [src.extra] : []), ...(src.page ? [src.page] : [])].join(", ")
         const { data, error } = await svc.from(src.table).select(cols).eq("brokerage_id", brokerageId).gte(src.ts, since).limit(limit)
         if (error) { out.errors.push(`${src.table} read refused: ${error.message}`); continue }
         for (const r of (data ?? []) as Array<Record<string, any>>) {
@@ -122,7 +124,8 @@ export async function watchFirstPartyIntent(
           const key = src.keys.find((k) => typeof r[k] === "string" && r[k]) // contact first: a visitor tied to a contact is the contact
           if (!key || typeof r[src.ts] !== "string") continue
           out.scanned[family]++
-          hits.push({ family, key, id: String(r[key]), at: r[src.ts], table: src.table })
+          // WAVE 157 (157I): WHAT the identified visit was about — the page KIND (never the URL, never a query string).
+          hits.push({ family, key, id: String(r[key]), at: r[src.ts], table: src.table, page: src.page ? classifySitePage(r[src.page]) : null })
         }
       }
     }
@@ -155,13 +158,14 @@ export async function watchFirstPartyIntent(
       if (p?.type === "contact" && !contactType.has(p.id)) return null
       return p
     }
-    type Cand = { family: Family; party: Party; latestAt: string; tables: Set<string>; lifetime: boolean }
+    type Cand = { family: Family; party: Party; latestAt: string; tables: Set<string>; lifetime: boolean; page: { kind: SitePageKind; place: string | null; at: string } | null }
     const cands = new Map<string, Cand>()
     for (const h of hits) {
       const party = partyOf(h)
       if (!party) { out.outOfDomain++; continue }
       const k = `${h.family}:${party.type}:${party.id}`
-      const c = cands.get(k) ?? { family: h.family, party, latestAt: h.at, tables: new Set<string>(), lifetime: party.type === "contact" && isLifetimeRelationshipType(contactType.get(party.id) ?? null) }
+      const c = cands.get(k) ?? { family: h.family, party, latestAt: h.at, tables: new Set<string>(), lifetime: party.type === "contact" && isLifetimeRelationshipType(contactType.get(party.id) ?? null), page: null }
+      if (h.page && (!c.page || h.at > c.page.at)) c.page = { ...h.page, at: h.at }
       c.latestAt = newer(c.latestAt, h.at) ?? c.latestAt
       c.tables.add(h.table)
       cands.set(k, c)
@@ -209,6 +213,17 @@ export async function watchFirstPartyIntent(
       }
     }
 
+    // ── 3b. THEIR OWN SAVED PREFERENCES (wave 157, 157I — owner ruling 5: "connect a returning visitor to their own saved
+    //     preferences, then let the arbiter choose"). The Contact's active saved-search alerts (property_alerts — the shopping
+    //     agent's own match rail reads them), one tenant-pinned read; a refused read is a blind spot, never a guess.
+    const savedSearch = new Map<string, { id: string; name: string | null }>()
+    const searchContacts = [...new Set([...cands.values()].filter((c) => c.family === "search" && c.party.type === "contact").map((c) => c.party.id))]
+    if (searchContacts.length > 0) {
+      const { data, error } = await svc.from("property_alerts").select("id, alert_name, contact_id, created_at").eq("brokerage_id", brokerageId).eq("is_active", true).in("contact_id", searchContacts).limit(limit)
+      if (error) out.errors.push(`property_alerts read refused: ${error.message} — the decision runs without the saved search`)
+      for (const r of (error ? [] : (data ?? [])) as Array<Record<string, any>>) if (!savedSearch.has(String(r.contact_id))) savedSearch.set(String(r.contact_id), { id: String(r.id), name: r.alert_name ?? null })
+    }
+
     // ── 4. route each start / resumption: ONE durable event → the party's Customer 360 → the ONE responder ──
     const ledger = deps.ledger ?? (await import("@/lib/kernel/action-ledger")).withActionLedger
     const respond = deps.respond ?? (await import("@/lib/ai-isa/followup-arbiter")).respondToLifeChangeSignal
@@ -223,7 +238,16 @@ export async function watchFirstPartyIntent(
       if (routedThisTick >= maxRoutes) { out.capped++; continue }
       routedThisTick++
       const change: "resumed" | "started" = older ? "resumed" : "started"
-      const sig = FAMILY_SIGNAL[c.family]
+      // WHAT THEY LOOKED AT decides the signal (wave 157, 157I): an identified return visit to the home-value / selling pages is
+      // the responder's existing `home_sale_interest` (kind home_sale → the arbiter's market update), everything else in the search
+      // family stays `search_portal_activity` (kind buying → matching homes on their saved search). No new spelling (§6).
+      const sig: FamilySignal = c.family === "search" && c.page?.kind === "home_value"
+        ? { signalType: "home_sale_interest", reasonCode: "SELLER_FOLLOWUP_INTENT_INCREASE" }
+        : FAMILY_SIGNAL[c.family]
+      const focus = c.family === "search" ? {
+        page_kind: c.page?.kind ?? null, place: c.page?.place ?? null,
+        saved_search: c.party.type === "contact" ? savedSearch.get(c.party.id) ?? null : null,
+      } : null
       const day = c.latestAt.slice(0, 10)
       // THE INTENT CONTEXT, reassessed on the canonical record (C6) — consent + intent only; a refused read refuses the route.
       const view = await customer360For(svc, brokerageId, c.party, { now, slices: ["consent", "intent"] })
@@ -242,12 +266,12 @@ export async function watchFirstPartyIntent(
             subject: { type: v.party.type, id: v.party.id }, idempotencyKey: `first_party:${brokerageId}:${v.party.type}:${v.party.id}:${sig.signalType}:${day}`,
             reasonCode: sig.reasonCode, reasonDetail: `${c.family} engagement ${change} after ≥ ${daysFor(c)} quiet days (${[...c.tables].join(", ")}) → ${sig.signalType}`.slice(0, 500),
             systemSource: "first_party_intent_watcher",
-            detail: { family: c.family, change, signal_type: sig.signalType, latest_at: c.latestAt, tables: [...c.tables], dormancy_days: daysFor(c), freshness: { mode: "realtime_write", cadence: CUSTOMER_360_SOURCES[c.family].cadence }, customer_360: context, door: "first_party_sweep" },
+            detail: { family: c.family, change, signal_type: sig.signalType, latest_at: c.latestAt, ...(focus ? { focus } : {}), tables: [...c.tables], dormancy_days: daysFor(c), freshness: { mode: "realtime_write", cadence: CUSTOMER_360_SOURCES[c.family].cadence }, customer_360: context, door: "first_party_sweep" },
           },
           async () => {
             const r = await respond(svc as never, {
               brokerageId, subject: { type: v.party.type, id: v.party.id }, signalType: sig.signalType, source: `first_party:${c.family}`, now,
-              detail: { change, tables: [...c.tables], latest_at: c.latestAt, customer_360: context },
+              detail: { change, tables: [...c.tables], latest_at: c.latestAt, customer_360: context, ...(focus ? { focus } : {}) },
             })
             if (r.action === "refused") out.errors.push(`${v.party.type} ${v.party.id}: responder refused (${r.reason})`)
             return (result = r.action === "refused" ? "refused" : "routed")

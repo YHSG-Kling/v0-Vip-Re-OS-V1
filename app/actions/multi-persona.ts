@@ -7,7 +7,7 @@ import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { requireBrokerageAdmin, type BrokerageAdminContext } from "@/lib/auth/require-brokerage-admin"
 import { revalidatePath } from "next/cache"
-import { getDefaultCommissionStructure } from "@/lib/brokerage"
+import { getDefaultCommissionStructure } from "@/lib/brokerage/get-default-commission-structure"
 import { TRANSACTION_STATUSES_IN_ESCROW, TRANSACTION_STATUSES_TERMINAL, closeConfidence } from "@/lib/transactions/transaction-status"
 import {
   MILESTONE_OPEN_STATUSES,
@@ -30,12 +30,13 @@ async function requireCaller(): Promise<
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { ok: false, error: "Unauthorized" }
-  const { data: u } = await supabase
+  const { data: u, error: uErr } = await supabase
     .from("users")
     .select("brokerage_id, user_type")
     .eq("id", user.id)
     .maybeSingle()
-  if (!u?.brokerage_id) return { ok: false, error: "Unauthorized" }
+  // WAVE 159 (lane 159A0b): a refused seat read refuses (read the error — CLAUDE.md §3).
+  if (uErr || !u?.brokerage_id) return { ok: false, error: "Unauthorized" }
   return { ok: true, userId: user.id, brokerageId: u.brokerage_id, userType: u.user_type ?? "agent" }
 }
 
@@ -142,69 +143,52 @@ export async function getBrokerageDashboard(_brokerageId?: string) {
  * return value, which is only safe because failure arrives as an exception;
  * scripts/discarded-outcome-guard.ts:194 asserts exactly that. Every new failure
  * path below therefore throws too.
+ *
+ * WAVE 159 round Y (lane Y5, G159-N12) — THE SEAT GATE AND ONE WRITER. This export
+ * ran requireCaller() and nothing else: any seat of the tenant — a coordinator
+ * included — could hand any deal to any coordinator, so one coordinator could take
+ * another's unassigned deal by naming themselves. Now the SESSION seat must be an
+ * assigner (lib/transactions/tc-pool.ts authorizeTcAssigner: the tenant admin
+ * roster AND a writable tenant / office / team scope) whose scope holds the deal's
+ * agent (dealInAssignerReach). The writes moved — TOMBSTONE: the coordinator check,
+ * the coordinator_id update, the demotion and the junction upsert that lived here
+ * are lib/transactions/tc-pool.ts writeCoordinatorAssignment, the ONE writer the
+ * Settings → Team → TC action calls too. They ran on the session client, where
+ * public.transactions has no admin UPDATE policy (LR18), so an admin's update
+ * matched zero rows uncounted; the writer runs on the service client after this
+ * gate and counts every row. `reason` is the person's override note, recorded on
+ * the receipt ("no reason given" when blank).
  */
 export async function assignTransactionCoordinator(data: {
   transactionId: string
   coordinatorId: string
+  reason?: string | null
+  /** The admin keeps the previous primary coordinator on the deal as a NAMED helper; otherwise their access ENDS (recorded on the receipt). */
+  keepPreviousAsHelper?: boolean
 }) {
   const auth = await requireCaller()
   if (!auth.ok) throw new Error(auth.error)
-  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-  return await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "transaction.coordinator.assign", actor: { type: "user", userId: auth.userId }, subject: { type: "transaction", id: data.transactionId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { coordinator_id: data.coordinatorId } }, async () => {
-
-  const supabase = await createClient()
-
-  // The coordinator must be one of OURS. Without this a caller could hand any
-  // transaction to a coordinator id belonging to another brokerage.
-  const { data: coordinator, error: coordError } = await supabase
-    .from("transaction_coordinators")
-    .select("id, brokerage_id")
-    .eq("id", data.coordinatorId)
-    .eq("brokerage_id", auth.brokerageId)
-    .maybeSingle()
-  if (coordError) throw coordError
-  if (!coordinator) throw new Error("Coordinator not found in your brokerage")
-
-  // Update transaction with coordinator
-  const { error: txnError } = await supabase
+  const svc = createServiceClient()
+  const { authorizeTcAssigner, dealInAssignerReach, writeCoordinatorAssignment, overrideReason } = await import("@/lib/transactions/tc-pool")
+  const assigner = await authorizeTcAssigner(svc, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType })
+  if (!assigner.ok) throw new Error(assigner.error)
+  const { data: deal, error: dealError } = await svc
     .from("transactions")
-    .update({ coordinator_id: data.coordinatorId })
+    .select("id, agent_id, buyer_agent_id, seller_agent_id")
     .eq("id", data.transactionId)
     .eq("brokerage_id", auth.brokerageId)
-
-  if (txnError) throw txnError
-
-  // Demote any other coordinator on this deal — one primary, many possible helpers.
-  const { error: demoteError } = await supabase
-    .from("transaction_assignments")
-    .update({ is_primary: false })
-    .eq("transaction_id", data.transactionId)
-    .eq("brokerage_id", auth.brokerageId)
-    .neq("coordinator_id", data.coordinatorId)
-  if (demoteError) throw demoteError
-
-  // THE ROW THE COORDINATOR DASHBOARD READS.
-  const { error: junctionError } = await supabase
-    .from("transaction_assignments")
-    .upsert(
-      {
-        transaction_id: data.transactionId,
-        coordinator_id: data.coordinatorId,
-        brokerage_id: auth.brokerageId,
-        assigned_by: auth.userId, // users-class: transaction_assignments.assigned_by is a users id
-        is_primary: true,
-      },
-      { onConflict: "transaction_id,coordinator_id" }
-    )
-  if (junctionError) throw junctionError
-
-  // active_transactions_count does not exist on transaction_coordinators.
-  // max_active_deals is the cap — no counter column to update.
-
-  revalidatePath("/dashboard/transactions")
-  revalidatePath("/dashboard/coordinator")
-  revalidatePath("/dashboard/settings/team/tc")
-  return { success: true }
+    .maybeSingle()
+  if (dealError) throw dealError
+  if (!deal || !(await dealInAssignerReach(assigner.scope, deal))) throw new Error("That deal is not one you assign coordinators for")
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  return await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "transaction.coordinator.assign", actor: { type: "user", userId: auth.userId }, subject: { type: "transaction", id: data.transactionId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { coordinator_id: data.coordinatorId, override_reason: overrideReason(data.reason), previous_coordinator: data.keepPreviousAsHelper === true ? "kept_as_named_helper" : "access_ended" } }, async () => {
+    const written = await writeCoordinatorAssignment(svc, { brokerageId: auth.brokerageId, transactionId: data.transactionId, coordinatorId: data.coordinatorId, assignedByUserId: auth.userId, enforceCapacity: true, keepPreviousAsHelper: data.keepPreviousAsHelper === true })
+    const txnError = written.ok ? null : new Error(written.error)
+    if (txnError) throw txnError
+    revalidatePath("/dashboard/transactions")
+    revalidatePath("/dashboard/coordinator")
+    revalidatePath("/dashboard/settings/team/tc")
+    return { success: true }
   })
 }
 
@@ -270,34 +254,38 @@ export async function assignLenderToTransaction(data: {
 }): Promise<{ success: boolean; error?: string }> {
   const auth = await requireCaller()
   if (!auth.ok) return { success: false, error: auth.error }
+  // WAVE 159 (lane 159A0b, candidate row assignLenderToTransaction :264). The inline seat list admitted every agent, coordinator
+  // and team lead (and every office's broker) on ANY deal of the tenant — an agent attached a lender to a colleague's deal. The
+  // ONE deal desk now decides (lib/transactions/role-guard.ts requireDealDesk — the deal's agents, their team lead, the
+  // coordinator, compliance, and an office broker of the deal's office; vendor / contact / isa refused), BEFORE the ledger
+  // reservation and every write. The seat and tenant are the session's.
+  const { requireDealDesk } = await import("@/lib/transactions/role-guard")
+  const desk = await requireDealDesk(data?.transactionId, { userId: auth.userId, userType: auth.userType, brokerageId: auth.brokerageId })
+  if (!desk.ok) return { success: false, error: desk.code === "invalid_transaction" ? "Transaction not found in your brokerage" : "Only this deal's agents, their team lead, its coordinator or its office's broker can assign a lender" }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "transaction.lender.assign", actor: { type: "user", userId: auth.userId }, subject: { type: "transaction", id: data.transactionId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { vendor_id: data.vendorId ?? data.lenderUserId ?? data.lenderId ?? null } }, async () => {
-  // SCOPE LADDER (kept inline — admits tc/agent/team_lead): 'superadmin' removed
-  // — dead as users.user_type (0 live rows); broker_owner added — storable seat
-  // that owns the brokerage. Mirrored by assign-lender-panel.tsx.
-  if (!["broker", "broker_owner", "broker_admin", "admin", "tc", "agent", "team_lead"].includes(auth.userType)) {
-    return { success: false, error: "Your role cannot assign a lender" }
-  }
   const vendorId = data.vendorId ?? data.lenderUserId ?? data.lenderId
   if (!vendorId) return { success: false, error: "vendorId required" }
 
   const svc = createServiceClient()
 
   // The transaction (scoped to the caller's brokerage) is the source of truth for brokerage_id.
-  const { data: txn } = await svc
+  const { data: txn, error: txnErr } = await svc
     .from("transactions")
     .select("id, brokerage_id")
-    .eq("id", data.transactionId)
+    .eq("id", desk.transactionId)
     .eq("brokerage_id", auth.brokerageId)
     .maybeSingle()
+  if (txnErr) return { success: false, error: "The deal could not be read — try again in a moment." }
   if (!txn) return { success: false, error: "Transaction not found in your brokerage" }
 
   // The lender must be a LENDER-category vendor in the same brokerage.
-  const { data: vendor } = await svc
+  const { data: vendor, error: vendorErr } = await svc
     .from("vendors")
     .select("id, name, category, brokerage_id")
     .eq("id", vendorId)
     .maybeSingle()
+  if (vendorErr) return { success: false, error: "The lender could not be read — try again in a moment." }
   const { isLenderVendorCategory, linkLenderVendorToTransaction } = await import("@/lib/kernel/lender-linkage")
   if (!vendor || !isLenderVendorCategory(vendor.category)) {
     return { success: false, error: "Selected vendor is not a lender" }
@@ -1035,21 +1023,37 @@ export async function calculateAgentBilling(data: {
   billingPeriodStart: string
   billingPeriodEnd: string
 }) {
+  // WAVE 159 (lane 159A0b, §7.1 item 4). This export had NO session check: any caller named an `agentId` and a `brokerageId` and
+  // read that agent's split, cap and fee structure from ANY tenant (getDefaultCommissionStructure runs on the service client
+  // with the body's tenant) plus their closed-deal commission. The tenant is now the SESSION's (a body tenant that disagrees is
+  // refused, never used), and the viewer must reach the agent's work — the agent themself, their team lead, an office broker
+  // of their office, the tenant owner, or compliance (§5: commission is shown to the agent and their team lead, never to
+  // another agent). All of it BEFORE the structure read.
+  const auth = await requireCaller()
+  if (!auth.ok) throw new Error("Unauthorized")
+  if (!decideClaimedTenant({ actingBrokerageId: auth.brokerageId, claimedBrokerageId: data?.brokerageId }).ok) throw new Error("Not authorized for that brokerage")
+  if (!data?.agentId) throw new Error("[multi-persona] agentId required to resolve commission structure")
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertOverseesAgentWork(createServiceClient(), { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }, { agentId: data.agentId }, "billing")
+  if (!reach.ok) throw new Error(reach.error)
+  const brokerageId = auth.brokerageId
   const supabase = await createClient()
 
   // Closed transactions in billing period — use close_date (not actual_closing_date)
-  const { data: transactions } = await supabase
+  const { data: transactions, error: txErr } = await supabase
     .from("transactions")
     .select("*")
     .eq("agent_id", data.agentId)
+    .eq("brokerage_id", brokerageId)
     .eq("status", "closed")
     .gte("close_date", data.billingPeriodStart)
     .lte("close_date", data.billingPeriodEnd)
+  if (txErr) throw new Error("The closed deals could not be read — try again in a moment.")
 
   let brokerageSplit: number
-  if (data.agentId && data.brokerageId) {
+  if (data.agentId && brokerageId) {
     const structure = await getDefaultCommissionStructure(
-      data.brokerageId,
+      brokerageId,
       data.agentId
     )
     brokerageSplit = 1 - structure.splitDecimal
@@ -1083,7 +1087,7 @@ export async function calculateAgentBilling(data: {
   // Return the calculated values for the caller to use
   return {
     agentId: data.agentId,
-    brokerageId: data.brokerageId,
+    brokerageId,
     billingPeriodStart: data.billingPeriodStart,
     billingPeriodEnd: data.billingPeriodEnd,
     grossCommission,
@@ -1220,6 +1224,16 @@ export async function saveClientJourneyPreferences(data: {
   if (!data.contactId) return { success: false, error: "contactId required" }
   const access = await requireContactAccess(data.contactId)
   if (!access.ok) return { success: false, error: access.error }
+  // WAVE 159 (lane 159A0b, candidate row saveClientJourneyPreferences :1214). requireContactAccess's STAFF branch is tenant +
+  // user type only — every agent of the brokerage wrote any client's preferences ("no all-agents access to all contacts", Q33).
+  // Staff now ask THE contact gate (lib/auth/contact-access.ts assertCanActOnContact, write intent: the contact's agent, their
+  // team lead, an office broker of the contact's office, the coordinator / compliance per its roster) BEFORE the ledger
+  // reservation and the write. The contact themself keeps their own path.
+  if (!access.isContactSelf) {
+    const { assertCanActOnContact } = await import("@/lib/auth/contact-access")
+    const staff = await assertCanActOnContact(data.contactId, { intent: "write" })
+    if (!staff.ok) return { success: false, error: staff.error }
+  }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const saved = await ledgerSessionAction({ brokerageId: access.brokerageId, action: "portal.journey_preferences.save", actor: { type: "user", userId: access.userId }, subject: { type: "contact", id: data.contactId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { caller_is_contact: access.isContactSelf } }, async (): Promise<{ success: true; mustHaveFeatures: string[] } | { success: false; error: string }> => {
 
@@ -1352,7 +1366,8 @@ export async function forecastBrokerageRevenue(
   const pipelineGCI =
     pipeline?.reduce((sum, t) => {
       const commission =
-        (t.purchase_price || 0) * ((t.commission_percentage || 3) / 100)
+        // WAVE 157 (157R.1, D02): no assumed 3% — a deal with no commission % on file contributes nothing to the forecast.
+        t.commission_percentage == null ? 0 : (t.purchase_price || 0) * (Number(t.commission_percentage) / 100)
       const probability =
         closeConfidence(t.status)
       return sum + commission * probability
@@ -2036,23 +2051,61 @@ export async function submitVendorInvoice(params: {
       return { success: false, error: "Booking not found" }
     }
 
-    if (booking.brokerage_id !== auth.brokerageId) {
-      // Not the booking's brokerage — the only other legitimate submitter is the
-      // vendor being invoiced for.
-      // EXISTENCE, not identity: "does this caller hold ANY grant linking them to
-      // the booking's vendor?" (user_id, vendor_id) is not a unique key — the
-      // table is UNIQUE on (user_id, role) — so a caller holding two grants
-      // against the same vendor produced two rows, `.maybeSingle()` errored, and
-      // this money gate returned Forbidden to the vendor it was written to admit.
-      // Counting rows answers the question the gate is actually asking.
-      const { data: ras, error: raErr } = await supabase
-        .from("user_role_assignments")
-        .select("id")
-        .eq("user_id", auth.userId)
-        .eq("vendor_id", booking.vendor_id)
-      if (raErr || (ras?.length ?? 0) === 0) return { success: false, error: "Forbidden" }
+    // ── WHO MAY SUBMIT (wave 159, lane 159F1 — finding R3-01) ─────────────────────────────────────────────────────────────
+    // Before: the only check was "same tenant as the booking", and the vendor grant was asked only when the tenants DIFFERED — so
+    // any same-tenant seat (an agent, an ISA, a compliance officer, a contact seat, or ANOTHER vendor's seat, since vendor and
+    // contact users carry the tenant's brokerage_id) inserted a brokerage-billed 'submitted' invoice for any amount and rewrote the
+    // booking's cost. Now exactly two submitters, decided BEFORE either write:
+    //   (a) THE VENDOR THE BOOKING NAMES — a seat holding a grant on booking.vendor_id (lib/kernel/portal-auth.ts
+    //       requireVendorActor, the ONE vendor linkage). EXISTENCE, not identity: "does this caller hold ANY grant linking them to
+    //       the booking's vendor?" (user_id, vendor_id) is not a unique key — the table is UNIQUE on (user_id, role) — so a caller
+    //       holding two grants against the same vendor must still be admitted; the resolver counts rows rather than .maybeSingle().
+    //       Whatever the tenant: the vendor bills the brokerage that booked it.
+    //   (b) BROKERAGE STAFF ON THE VENDOR'S BEHALF — a seat of the booking's own tenant on the commerce tier
+    //       (TENANT_COMMERCE_ADMIN_USER_TYPES, via isTenantCommerceAdmin) whose reach holds the vendor's SPONSORING office (lane
+    //       159A1's rule, lib/vendors/vendor-scope.ts assertVendorSponsorReach). The row is then marked as STAFF-ENTERED (who, when)
+    //       and is never stored as the vendor's own submission ('draft', not 'submitted').
+    // Everyone else is refused in words, and neither write happens.
+    let submitter: { kind: "vendor" } | { kind: "staff"; reachBasis: string } | null = null
+    try {
+      const { requireVendorActor } = await import("@/lib/kernel/portal-auth")
+      await requireVendorActor(booking.vendor_id)
+      submitter = { kind: "vendor" }
+    } catch {
+      submitter = null // not this booking's vendor (or the grant could not be verified) — fail closed for this arm
     }
+    if (!submitter && booking.brokerage_id === auth.brokerageId) {
+      const { isTenantCommerceAdmin } = await import("@/lib/auth/resolve-user-role")
+      if (isTenantCommerceAdmin({ user_type: auth.userType })) {
+        const { assertVendorSponsorReach } = await import("@/lib/vendors/vendor-scope")
+        const reach = await assertVendorSponsorReach(supabase, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }, booking.vendor_id)
+        if (!reach.ok) {
+          return { success: false, error: reach.unreadable ? `${reach.error} Nothing was invoiced.` : reach.sponsorOffice
+            ? "This vendor is sponsored by an office outside your assignment — its invoices are entered by the vendor, that office's broker, or the tenant owner or finance."
+            : "This vendor's sponsoring office is not recorded — its invoices are entered by the vendor or by the tenant owner or finance." }
+        }
+        submitter = { kind: "staff", reachBasis: reach.tenantWide ? "tenant-wide books seat" : "the vendor's sponsoring office" }
+      }
+    }
+    if (!submitter) {
+      return { success: false, error: "Only the vendor this booking is with, or the brokerage's owner, finance or the vendor's sponsoring office broker, can submit its invoice." }
+    }
+    const staffEntry = submitter.kind === "staff" ? { entered_by_user_id: auth.userId, entered_at: new Date().toISOString() } : null
 
+    const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+    let invoiceId: string | null = null
+    let refusal: string | null = null
+    await withActionLedger<{ ok: boolean }>(
+      {
+        brokerageId: booking.brokerage_id,
+        action: submitter.kind === "staff" ? "vendor.invoice.enter_for_vendor" : "vendor.invoice.submit",
+        actor: { type: "user", userId: auth.userId },
+        subject: { type: "vendor_booking", id: params.bookingId },
+        reasonCode: "HUMAN_REQUESTED",
+        riskClass: "FINANCIAL",
+        detail: { submitter: submitter.kind, vendor_id: booking.vendor_id, ...(submitter.kind === "staff" ? { reach: submitter.reachBasis, ...staffEntry } : {}) },
+      },
+      async () => {
     const { data: invoice, error } = await supabase
       .from("vendor_invoices")
       .insert({
@@ -2064,24 +2117,48 @@ export async function submitVendorInvoice(params: {
         invoice_number: params.invoiceNumber,
         invoice_date: params.invoiceDate,
         due_date: params.dueDate,
-        line_items: [{ description: "Services rendered", quantity: 1, unitPrice: params.amount, amount: params.amount }],
+        line_items: [{ description: "Services rendered", quantity: 1, unitPrice: params.amount, amount: params.amount, ...(staffEntry ? { entered_by_staff: staffEntry } : {}) }],
         subtotal: params.amount,
         total_amount: params.amount,
-        status: "submitted",
-        notes: params.notes ?? null,
+        // A staff entry is the brokerage's record of the vendor's bill, never the vendor's own submission (lane 159F1, R3-01).
+        status: staffEntry ? "draft" : "submitted",
+        notes: staffEntry
+          ? `[Entered by brokerage staff on the vendor's behalf (user ${staffEntry.entered_by_user_id}, ${staffEntry.entered_at}) — not submitted by the vendor.]${params.notes ? ` ${params.notes}` : ""}`
+          : (params.notes ?? null),
       })
       .select("id")
       .single()
 
-    if (error) throw error
+    if (error || !invoice) { refusal = `The invoice could not be recorded: ${error?.message ?? "no row came back"}`; return { ok: false } }
+    invoiceId = (invoice as { id: string }).id
+    return { ok: true }
+      },
+      { settle: (x) => (x.ok ? { status: "executed", outcome: "invoice_recorded" } : { status: "failed", outcome: "refused", error: refusal }),
+        // The ledger did not run the insert: say WHY (a refused, in-flight, replayed or unknown claim), never a bare "not recorded".
+        replay: (claim) => {
+          refusal = claim.kind === "refused" ? `The invoice was not recorded: ${claim.error}`
+            : claim.kind === "in_flight" ? "This invoice is already being recorded — check the booking in a moment before submitting again."
+            : claim.kind === "replay" ? "This invoice was already submitted for this booking."
+            : "An earlier submission of this invoice has no known outcome — check the booking before submitting again."
+          return { ok: false }
+        } },
+      { client: supabase as never },
+    )
+    if (!invoiceId) return { success: false, error: refusal ?? "The invoice was not recorded." }
 
-    // Also update the booking cost for backwards-compatible UIs
-    await sentinelWrite(supabase, supabase
+    // Also update the booking cost for backwards-compatible UIs. Pinned to the booking's tenant and COUNTED (CLAUDE.md §3): a mirror
+    // that matched nothing is reported beside the landed invoice, never swallowed.
+    const { data: mirrored, error: mirrorErr } = await supabase
       .from("vendor_bookings")
       .update({ cost: params.amount })
-      .eq("id", params.bookingId), { table: "vendor_bookings", flow: "vendor_booking_cost_mirror", brokerageId: booking.brokerage_id, reason: "booking.cost mirrors the landed vendor_invoices row for older UIs; the invoice is the record" })
+      .eq("id", params.bookingId)
+      .eq("brokerage_id", booking.brokerage_id)
+      .select("id")
+    if (mirrorErr || (mirrored ?? []).length !== 1) {
+      return { success: true, invoiceId, error: `The invoice was recorded, but the booking's cost was not updated${mirrorErr ? ` (${mirrorErr.message})` : " (the booking no longer matched)"}.` }
+    }
 
-    return { success: true, invoiceId: invoice.id }
+    return { success: true, invoiceId }
   } catch (error) {
     console.error("[Multi-persona] Submit invoice error:", error)
     return { success: false, error: String(error) }

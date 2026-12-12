@@ -25,6 +25,8 @@
 import { generateAIResponse } from "@/lib/ai/models"
 import { runComplianceGate } from "@/lib/kernel/marketing/real-estate-compliance-gate"
 import { createClient } from "@/lib/supabase/server"
+import { recruitCampaignRefusal } from "@/lib/recruiting/stale-recruit-policy"
+import { resolveMarketingCampaignType } from "@/lib/kernel/marketing"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import {
   incrementFeatureUsage,
@@ -53,6 +55,7 @@ import {
 // tenant's verified hosts + the allow-list, no loop, no personal data), the session creator, a tenant check on the
 // campaign, an idempotency key and ledger evidence (marketing.qr.mint) — instead of the raw registry writer.
 import { mintGovernedQr, type QrActor } from "@/lib/marketing/qr-governance"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
 
@@ -106,7 +109,10 @@ export interface CampaignAudienceParams {
 
 export interface CreateCampaignParams extends CampaignAudienceParams {
   campaignName: string
-  campaignType: "listing" | "brand" | "recruitment" | "event" | "seasonal"
+  // WAVE 159 (159I): "recruitment" left this vocabulary — recruiting is not a customer marketing campaign (createCampaign refuses it).
+  // 159K2 follow-up 2: one of the live CHECK's words (lib/kernel/marketing.ts MARKETING_CAMPAIGN_TYPES, derived from the generated
+  // vocabulary cache) — createCampaign asks resolveMarketingCampaignType before the session and the insert.
+  campaignType: string
   listingId?: string
   targetAudience?: Record<string, unknown>
   budgetTotal?: number
@@ -178,6 +184,12 @@ export interface CreateAssetParams {
    *  (resolveActingSender), never the platform's or another office's. */
   actsFor?: "brokerage" | "team"
   teamId?: string
+  /** WAVE 157 (157B, D16/D20): prepare this piece FOR one agent (a users.id) — the session seat needs a LIVE delegated grant
+   *  for that agent (lib/kernel/approval-authority.ts resolveAgentMarketingGrant); the piece is the agent's, in the agent's
+   *  voice, and carries the preparer, grant and version (lib/marketing/agent-delegated-work.ts prepareDelegatedAsset). */
+  forAgentUserId?: string
+  listingId?: string
+  contactId?: string
 }
 
 export interface CreateCalendarEventParams {
@@ -223,6 +235,13 @@ async function assertMarketingStudioAccess(userId: string): Promise<{ allowed: b
 // ─── CAMPAIGN ACTIONS ─────────────────────────────────────────────────────────
 
 export async function createCampaign(params: CreateCampaignParams) {
+  // WAVE 159 (159I): the word "recruit" never makes a customer sales campaign — its audience is the consumer contact book.
+  const recruitRefusal = recruitCampaignRefusal(params.campaignType)
+  if (recruitRefusal) return { success: false, error: recruitRefusal }
+  // ONE VOCABULARY (CLAUDE.md §6, 159K2 follow-up 2): a type the live CHECK refuses is refused HERE, in words with the list,
+  // before the session is asked and before the insert — the database used to refuse it whole with a constraint message.
+  const type = resolveMarketingCampaignType(params.campaignType)
+  if (!type.ok) return { success: false, error: type.error }
   try {
     const { userId, agentId, brokerageId } = await getAgentContext()
     const access = await assertMarketingStudioAccess(userId)
@@ -241,7 +260,7 @@ export async function createCampaign(params: CreateCampaignParams) {
         agent_user_id: userId,
         created_by: userId,
         campaign_name: params.campaignName,
-        campaign_type: params.campaignType,
+        campaign_type: type.campaignType,
         listing_id: params.listingId ?? null,
         target_audience: params.targetAudience ?? {},
         ...audienceColumns(params, "insert"),
@@ -259,13 +278,15 @@ export async function createCampaign(params: CreateCampaignParams) {
       console.error("[v0] Error creating campaign:", error)
       return { success: false, error: error.message }
     }
+    // A resolved insert with no row back is a refusal (CLAUDE.md §3) — never a created campaign.
+    if (!campaign) return { success: false, error: "Campaign not created — the database returned no row for it." }
 
     // Emit kernel event
     await processKernelEvent({
       event: KernelEvent.MARKETING_CAMPAIGN_CREATED,
       brokerageId: brokerageId!,
       entityType: "marketing_campaign",
-      entityId: campaign!.id,
+      entityId: campaign.id,
     }).catch((err) => console.error("[MarketingStudio] Kernel event failed:", err))
 
     await incrementFeatureUsage(userId, "marketing_studio")
@@ -514,10 +535,50 @@ export async function transitionCampaignStatus(
 
 export async function createAsset(params: CreateAssetParams) {
   try {
-    const { userId, agentId, brokerageId, userType: ctxUserType } = await getAgentContext()
+    const { userId, agentId, brokerageId, userType: ctxUserType } = await getStaffAgentContext()
     const access = await assertMarketingStudioAccess(userId)
     if (!access.allowed) {
       return { success: false, error: access.reason ?? "Access to Marketing Studio denied" }
+    }
+
+    // WAVE 157 (157B): PREPARED FOR ONE AGENT — the grant is checked server-side at this write; the service client is used
+    // only AFTER that gate (the row belongs to the agent, not to the session seat).
+    if (params.forAgentUserId) {
+      if (!brokerageId || !userId) return { success: false, error: "Your workspace couldn't be confirmed. Sign in again." }
+      if (params.actsFor || (params.visibilityScope && params.visibilityScope !== "agent")) return { success: false, error: "A piece prepared for one agent speaks for that agent only — not for a team or the brokerage." }
+      const { createServiceClient } = await import("@/lib/supabase/service")
+      const svc = createServiceClient()
+      const { prepareDelegatedAsset } = await import("@/lib/marketing/agent-delegated-work")
+      // QR ART FOR THE AGENT (ruling 6 — QR ownership): the grant first, then the ONE governed mint files the code to THE AGENT
+      // (actor.agentId = the agent: qr_codes.agent_id, so scans attribute to the agent); the preparer is the minting seat on the
+      // record (created_by_user_id) and the mint's own scope rule still decides whether this seat may file to that agent.
+      let qrAssetUrl: string | null = null, qrId: string | null = null
+      if (params.assetType === "qr") {
+        const target = (params.qrTargetUrl ?? "").trim()
+        if (!target) return { success: false, error: "A QR asset needs the page it should open. Paste the destination link, then create it again." }
+        const { resolveAgentMarketingGrant } = await import("@/lib/kernel/approval-authority")
+        const g = await resolveAgentMarketingGrant(svc as never, { brokerageId, staffUserId: userId, principalUserId: params.forAgentUserId, op: "prepare", kind: "qr" })
+        if (!g.ok) return { success: false, error: `You can't prepare a QR code for this agent: ${g.reason}.` }
+        const label = params.assetName.trim().replace(/\s+/g, " ").slice(0, 120)
+        const minted = await mintStudioQr({
+          idempotencyKey: `studio_asset.${studioKeyDigest(`${g.principal.agentId}|${label.toLowerCase()}`)}`,
+          label, targetUrl: target, destinationType: "other", purpose: "general",
+          marketingCampaignId: params.campaignId ?? null, channel: "marketing_studio", source: "studio_asset",
+        }, { brokerageId, userId, agentId: g.principal.agentId, userType: ctxUserType })
+        if (!minted.ok) return { success: false, error: minted.message }
+        qrAssetUrl = minted.imageDataUrl; qrId = minted.id
+      }
+      const r = await prepareDelegatedAsset(svc as never, { userId, brokerageId, userType: ctxUserType ?? null }, {
+        principalUserId: params.forAgentUserId, assetType: params.assetType, assetName: params.assetName, previewText: params.previewText ?? null,
+        assetUrl: qrAssetUrl ?? params.assetUrl ?? null, thumbnailUrl: params.thumbnailUrl ?? null, campaignId: params.campaignId ?? null,
+        listingId: params.listingId ?? null, contactId: params.contactId ?? null, tags: params.tags ?? [],
+        ...(qrId ? { sourceTable: "qr_codes", sourceId: qrId } : {}),
+      })
+      if (r.success && qrId) {
+        const { error: linkError } = await svc.from("marketing_asset_qr_links").insert({ brokerage_id: brokerageId, marketing_asset_id: r.assetId, qr_code_id: qrId, placement_type: "flyer" })
+        if (linkError) console.error("[MarketingStudio] delegated QR registered but the asset link was refused:", linkError.message)
+      }
+      return r.success ? { success: true, asset: { id: r.assetId }, qrCodeId: qrId } : { success: false, error: r.error }
     }
 
     const supabase = await createClient()
@@ -666,12 +727,23 @@ export async function getAssets(filters?: {
 }
 
 export async function approveAsset(assetId: string) {
-  const { userId, brokerageId, userType } = await getAgentContext()
+  const { userId, brokerageId, userType } = await getStaffAgentContext()
   const access = await assertMarketingStudioAccess(userId)
   if (!access.allowed) {
     return { success: false, error: access.reason ?? "Access to Marketing Studio denied" }
   }
   if (!brokerageId || !userId) return { success: false, error: "No workspace on your session; nothing was approved." }
+
+  // WAVE 157 (157B, D20): a piece PREPARED FOR AN AGENT is approved through the delegated rule — the agent's own
+  // authorization plus the tenant's configured review, never by its preparer, only at the submitted version. The same
+  // brand + real-estate (fair-housing) gates below run first, after the approver is decided.
+  const delegated = await delegatedAssetOf(brokerageId, assetId)
+  if (!delegated.ok) return { success: false, error: delegated.error }
+  if (delegated.delegated) {
+    const { approveDelegatedAsset } = await import("@/lib/marketing/agent-delegated-work")
+    const r = await approveDelegatedAsset(delegated.svc as never, { userId, brokerageId, userType: userType ?? null }, assetId, new Date(), () => approvalContentGates(assetId, brokerageId, userId))
+    return r.success ? { success: true, approved: r.approved, missingReviews: r.missing } : { success: false, error: r.error, violations: r.violations }
+  }
 
   // WHO MAY APPROVE (wave 155, lane 155D — owner R7): the ONE marketing rule (lib/kernel/approval-authority.ts
   // decideMarketingApproval) — owner, team lead, assigned compliance / TC, an in-scope admin, a delegated office. At
@@ -682,49 +754,8 @@ export async function approveAsset(assetId: string) {
 
   const supabase = await createClient()
 
-  // Run brand compliance check before approval
-  const complianceResult = await checkBrandCompliance({
-    contentType: "listing_media",
-    contentId: assetId,
-    brokerageId: brokerageId ?? "",
-  })
-
-  if (!complianceResult.passed) {
-    return {
-      success: false,
-      error: `Brand compliance failed: ${complianceResult.violations.join(", ")}`,
-      violations: complianceResult.violations,
-    }
-  }
-
-  // Also run real-estate compliance gate for ad/social assets
-  const { data: asset } = await supabase
-    .from("marketing_assets")
-    .select("asset_type, preview_text")
-    .eq("id", assetId)
-    .eq("brokerage_id", brokerageId)
-    .maybeSingle()
-
-  if (asset?.preview_text) {
-    const contentType =
-      asset.asset_type === "ad" ? "ad" : "social_post"
-    const reGate = await runComplianceGate({
-      content: asset.preview_text,
-      brokerageId,
-      authorUserId: userId,
-      contentType,
-    })
-    if (!reGate.passed) {
-      const blockers = reGate.violations
-        .filter((v) => v.severity === "blocker")
-        .map((v) => v.detail)
-      return {
-        success: false,
-        error: `Real-estate compliance failed: ${blockers.join("; ")}`,
-        violations: blockers,
-      }
-    }
-  }
+  const gates = await approvalContentGates(assetId, brokerageId, userId)
+  if (!gates.ok) return { success: false, error: gates.error, violations: gates.violations }
 
   // COUNTED (CLAUDE.md §3): an update that matches nothing resolves exactly like one that
   // worked, so a wrong-tenant or already-gone asset would report "approved". .select() the
@@ -734,14 +765,21 @@ export async function approveAsset(assetId: string) {
   const row = authority.row as Record<string, unknown>
   const priorMeta = row.metadata && typeof row.metadata === "object" && !Array.isArray(row.metadata) ? (row.metadata as Record<string, unknown>) : {}
   const nowIso = new Date().toISOString()
+  // THE ONE WRITE LOCK ON A DESIGN ROW (lib/design-studio/design-store.ts designWriteLock — integrator, 2026-12-08): this
+  // writes back the metadata it READ, so on a Design Studio row an autosave that landed after that read would be undone (the
+  // document and its revision rolled back). The update matches only while the design's write seq is still the one read; a
+  // row with no design matches as before and its metadata is written byte-identical.
+  const { designWriteLock, DESIGN_WRITE_LOCK } = await import("@/lib/design-studio/design-store")
+  const lock = designWriteLock(priorMeta, { ...priorMeta, approval: { fingerprint: marketingAssetFingerprint(row), scope_key: marketingScopeKey(authority.scope), approved_by: userId, approved_at: nowIso, authority: "content_brand", basis: authority.decision.basis } })
   const { data: approved, error } = await supabase
     .from("marketing_assets")
     .update({
       approval_status: "approved",
-      metadata: { ...priorMeta, approval: { fingerprint: marketingAssetFingerprint(row), scope_key: marketingScopeKey(authority.scope), approved_by: userId, approved_at: nowIso, authority: "content_brand", basis: authority.decision.basis } },
+      metadata: lock.metadata,
       updated_at: nowIso,
     })
     .eq("id", assetId)
+    .filter(DESIGN_WRITE_LOCK, lock.op, lock.value)
     .eq("brokerage_id", brokerageId)
     .select("id")
 
@@ -750,10 +788,39 @@ export async function approveAsset(assetId: string) {
     return { success: false, error: error.message }
   }
   if (!approved || approved.length === 0) {
-    return { success: false, error: "That asset is not in your brokerage (or no longer exists); nothing was approved." }
+    return { success: false, error: "That asset is not in your brokerage, no longer exists, or changed while you were approving it; nothing was approved. Reload it and look again." }
   }
 
   return { success: true }
+}
+
+/** The approval's content gates (brand compliance + the real-estate / fair-housing gate) — ONE body for the owner path and
+ *  the delegated path. Module-private (a "use server" file's exports are public endpoints, §4). */
+async function approvalContentGates(assetId: string, brokerageId: string, userId: string): Promise<{ ok: true } | { ok: false; error: string; violations: string[] }> {
+  const complianceResult = await checkBrandCompliance({ contentType: "listing_media", contentId: assetId, brokerageId })
+  if (!complianceResult.passed) return { ok: false, error: `Brand compliance failed: ${complianceResult.violations.join(", ")}`, violations: complianceResult.violations }
+  const supabase = await createClient()
+  const { data: asset } = await supabase.from("marketing_assets").select("asset_type, preview_text").eq("id", assetId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (asset?.preview_text) {
+    const contentType = asset.asset_type === "ad" ? "ad" : "social_post"
+    const reGate = await runComplianceGate({ content: asset.preview_text, brokerageId, authorUserId: userId, contentType })
+    if (!reGate.passed) {
+      const blockers = reGate.violations.filter((v) => v.severity === "blocker").map((v) => v.detail)
+      return { ok: false, error: `Real-estate compliance failed: ${blockers.join("; ")}`, violations: blockers }
+    }
+  }
+  return { ok: true }
+}
+
+/** WAVE 157 (157B): is this tenant asset a piece prepared FOR an agent? Tenant-pinned read on the service client (the
+ *  session gate already ran); a refused read refuses (never "not delegated"). Module-private. */
+async function delegatedAssetOf(brokerageId: string, assetId: string): Promise<{ ok: true; delegated: boolean; svc: unknown } | { ok: false; error: string }> {
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const { data, error } = await svc.from("marketing_assets").select("metadata").eq("id", assetId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (error) return { ok: false, error: `That piece could not be read (${error.message}); nothing was changed.` }
+  const { readDelegation } = await import("@/lib/marketing/agent-delegated-work")
+  return { ok: true, delegated: !!readDelegation((data as { metadata?: unknown } | null)?.metadata), svc }
 }
 
 export async function rejectAsset(assetId: string, reason?: string) {
@@ -765,6 +832,16 @@ export async function rejectAsset(assetId: string, reason?: string) {
 
   if (!brokerageId) {
     return { success: false, error: "No brokerage on your session; nothing was rejected." }
+  }
+  // WAVE 157 (157B): a delegated piece is rejected WITH a reason the preparer sees, never by its preparer.
+  if (userId) {
+    const delegated = await delegatedAssetOf(brokerageId, assetId)
+    if (!delegated.ok) return { success: false, error: delegated.error }
+    if (delegated.delegated) {
+      const { reviewDelegatedAsset } = await import("@/lib/marketing/agent-delegated-work")
+      const r = await reviewDelegatedAsset(delegated.svc as never, { userId, brokerageId, userType: userType ?? null }, assetId, { decision: "reject", reason: reason ?? "" })
+      return r.success ? { success: true } : { success: false, error: r.error }
+    }
   }
   // the same authority decides a rejection (a rejection is an approval decision — wave 155, lane 155D)
   const { requireMarketingApprover } = await import("@/lib/kernel/approval-authority")
@@ -801,12 +878,17 @@ export async function rejectAsset(assetId: string, reason?: string) {
       ? (current.metadata as Record<string, unknown>)
       : {}
   const nowIso = new Date().toISOString()
-  const merged = {
+  // THE ONE WRITE LOCK ON A DESIGN ROW (designWriteLock, lib/design-studio/design-store.ts): the merge below writes back the
+  // metadata read above, so it matches only while a Design Studio row's write seq is still the one read — an autosave that
+  // landed in between is never undone. A row with no design matches as before, its metadata merged exactly as before.
+  const { designWriteLock, DESIGN_WRITE_LOCK } = await import("@/lib/design-studio/design-store")
+  const lock = designWriteLock(existing, {
     ...existing,
     rejection_reason: reason ?? "Not specified",
     rejected_by: userId ?? null,
     rejected_at: nowIso,
-  }
+  })
+  const merged = lock.metadata
 
   // COUNTED (CLAUDE.md §3): zero rows back is a refusal, not a success.
   const { data: rejected, error } = await supabase
@@ -817,6 +899,7 @@ export async function rejectAsset(assetId: string, reason?: string) {
       updated_at: nowIso,
     })
     .eq("id", assetId)
+    .filter(DESIGN_WRITE_LOCK, lock.op, lock.value)
     .eq("brokerage_id", brokerageId)
     .select("id")
 
@@ -825,11 +908,156 @@ export async function rejectAsset(assetId: string, reason?: string) {
     return { success: false, error: error.message }
   }
   if (!rejected || rejected.length === 0) {
-    return { success: false, error: "That asset is not in your brokerage (or no longer exists); nothing was rejected." }
+    return { success: false, error: "That asset is not in your brokerage, no longer exists, or changed while you were rejecting it; nothing was rejected. Reload it and look again." }
   }
 
   return { success: true }
   })
+}
+
+// ─── PREPARED FOR ONE AGENT (wave 157, lane 157B — D16 / D20) ─────────────────
+// The doors of the delegated path (lib/marketing/agent-delegated-work.ts). Each one: session → studio feature gate → the
+// verified actor (tenant from the session, never a body) → the service client only AFTER that gate; the grant itself is
+// re-checked inside every call (resolveAgentMarketingGrant), so a revoked / expired / out-of-scope grant refuses here too.
+
+async function delegatedDoor(): Promise<{ ok: true; svc: never; actor: { userId: string; brokerageId: string; userType: string | null } } | { ok: false; error: string }> {
+  const { userId, brokerageId, userType } = await getStaffAgentContext()
+  if (!userId || !brokerageId) return { ok: false, error: "Your workspace couldn't be confirmed. Sign in again." }
+  const access = await assertMarketingStudioAccess(userId)
+  if (!access.allowed) return { ok: false, error: access.reason ?? "Access to Marketing Studio denied" }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  return { ok: true, svc: createServiceClient() as never, actor: { userId, brokerageId, userType: userType ?? null } }
+}
+
+export async function getDelegatedMarketingWork(filters?: { agentUserId?: string | null; kind?: string | null; state?: string | null; listingId?: string | null; campaignId?: string | null; q?: string | null }) {
+  const door = await delegatedDoor()
+  if (!door.ok) return { success: false as const, error: door.error }
+  const { listDelegatedWork } = await import("@/lib/marketing/agent-delegated-work")
+  return listDelegatedWork(door.svc, door.actor, new Date(), filters ?? {})
+}
+
+/** The agent's separate `send` authorization, on the existing newsletter rail (wave 157B). */
+export async function queueDelegatedNewsletterSendAction(assetId: string, input: { sendAt: string }) {
+  const door = await delegatedDoor()
+  if (!door.ok) return { success: false as const, error: door.error }
+  const { queueDelegatedNewsletterSend } = await import("@/lib/marketing/agent-delegated-work")
+  return queueDelegatedNewsletterSend(door.svc, door.actor, assetId, input)
+}
+
+export async function editDelegatedMarketingAsset(assetId: string, patch: { assetName?: string; previewText?: string | null; assetUrl?: string | null; thumbnailUrl?: string | null }) {
+  const door = await delegatedDoor()
+  if (!door.ok) return { success: false as const, error: door.error }
+  const { editDelegatedAsset } = await import("@/lib/marketing/agent-delegated-work")
+  return editDelegatedAsset(door.svc, door.actor, assetId, patch)
+}
+
+export async function submitDelegatedMarketingAsset(assetId: string) {
+  const door = await delegatedDoor()
+  if (!door.ok) return { success: false as const, error: door.error }
+  const { submitDelegatedAsset } = await import("@/lib/marketing/agent-delegated-work")
+  return submitDelegatedAsset(door.svc, door.actor, assetId)
+}
+
+export async function requestDelegatedMarketingEdits(assetId: string, reason: string) {
+  const door = await delegatedDoor()
+  if (!door.ok) return { success: false as const, error: door.error }
+  const { reviewDelegatedAsset } = await import("@/lib/marketing/agent-delegated-work")
+  return reviewDelegatedAsset(door.svc, door.actor, assetId, { decision: "request_edits", reason })
+}
+
+export async function scheduleDelegatedMarketingPost(assetId: string, input: { platform: string; scheduledFor: string; socialAccountId?: string | null }) {
+  const door = await delegatedDoor()
+  if (!door.ok) return { success: false as const, error: door.error }
+  const { scheduleDelegatedSocialPost } = await import("@/lib/marketing/agent-delegated-work")
+  return scheduleDelegatedSocialPost(door.svc, door.actor, assetId, input)
+}
+
+// ─── DESIGN STUDIO (wave 159, lane 159S — OC-29, G159-11) ─────────────────────
+// The editor's doors (lib/design-studio/design-store.ts). Each one: session → studio feature gate → the verified actor (tenant
+// from the session, never a body) → the service client only AFTER that gate. A design is a marketing_assets row, so its
+// approval is the EXISTING approveAsset door above — there is no second approver here.
+
+async function designDoor(): Promise<{ ok: true; deps: import("@/lib/design-studio/design-store").DesignDeps; actor: import("@/lib/design-studio/design-store").DesignActor } | { ok: false; error: string }> {
+  const { userId, brokerageId, userType, agentId } = await getAgentContext()
+  if (!userId || !brokerageId) return { ok: false, error: "Your workspace couldn't be confirmed. Sign in again." }
+  const access = await assertMarketingStudioAccess(userId)
+  if (!access.allowed) return { ok: false, error: access.reason ?? "Access to Marketing Studio denied" }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  return { ok: true, deps: { client: createServiceClient() as never }, actor: { userId, brokerageId, userType: userType ?? null, agentId: agentId ?? null } }
+}
+
+export async function loadDesignStudioAction() {
+  const door = await designDoor()
+  if (!door.ok) return { ok: false as const, error: door.error }
+  const { loadDesignStudio } = await import("@/lib/design-studio/design-store")
+  return loadDesignStudio(door.actor, door.deps)
+}
+
+export async function createDesignAction(templateId: string) {
+  const door = await designDoor()
+  if (!door.ok) return { ok: false as const, error: door.error }
+  const { createDesign } = await import("@/lib/design-studio/design-store")
+  return createDesign(door.actor, { templateId }, door.deps)
+}
+
+export async function readDesignAction(designId: string) {
+  const door = await designDoor()
+  if (!door.ok) return { ok: false as const, error: door.error }
+  const { readDesign } = await import("@/lib/design-studio/design-store")
+  return readDesign(door.actor, designId, door.deps)
+}
+
+export async function saveDesignAction(designId: string, doc: unknown, baseRevision: number) {
+  const door = await designDoor()
+  if (!door.ok) return { ok: false as const, error: door.error }
+  const { saveDesign } = await import("@/lib/design-studio/design-store")
+  return saveDesign(door.actor, { id: designId, doc, baseRevision }, door.deps)
+}
+
+export async function saveDesignVersionAction(designId: string, name: string) {
+  const door = await designDoor()
+  if (!door.ok) return { ok: false as const, error: door.error }
+  const { saveDesignVersion } = await import("@/lib/design-studio/design-store")
+  return saveDesignVersion(door.actor, { id: designId, name }, door.deps)
+}
+
+export async function readDesignVersionAction(designId: string, n: number) {
+  const door = await designDoor()
+  if (!door.ok) return { ok: false as const, error: door.error }
+  const { readDesignVersion } = await import("@/lib/design-studio/design-store")
+  return readDesignVersion(door.actor, { id: designId, n }, door.deps)
+}
+
+export async function requestDesignApprovalAction(designId: string, note?: string) {
+  const door = await designDoor()
+  if (!door.ok) return { ok: false as const, error: door.error }
+  const { requestDesignApproval } = await import("@/lib/design-studio/design-store")
+  return requestDesignApproval(door.actor, { id: designId, note }, door.deps)
+}
+
+export async function saveDesignAsTemplateAction(designId: string, name: string) {
+  const door = await designDoor()
+  if (!door.ok) return { ok: false as const, error: door.error }
+  const { saveDesignAsTemplate } = await import("@/lib/design-studio/design-store")
+  return saveDesignAsTemplate(door.actor, { id: designId, name }, door.deps)
+}
+
+export async function placeDesignQrAction(designId: string, pageIndex: number, layerId: string, destinationUrl: string) {
+  const door = await designDoor()
+  if (!door.ok) return { ok: false as const, error: door.error }
+  const { placeDesignQr } = await import("@/lib/design-studio/design-store")
+  return placeDesignQr(door.actor, { id: designId, pageIndex, layerId, destinationUrl }, door.deps)
+}
+
+/** Export the SAVED design. Bytes come back as base64 for an immediate download; the stored copy is recorded on the row. */
+export async function exportDesignAction(designId: string, format: "pdf" | "png", expectRevision: number, pageIndex?: number) {
+  const door = await designDoor()
+  if (!door.ok) return { ok: false as const, error: door.error }
+  const { exportDesign } = await import("@/lib/design-studio/design-store")
+  const r = await exportDesign(door.actor, { id: designId, format, expectRevision, pageIndex }, door.deps)
+  if (!r.ok) return r
+  const { bytes, ...rest } = r
+  return { ...rest, base64: Buffer.from(bytes).toString("base64") }
 }
 
 // ─── QR LINKING (delegated to qr-asset-linker) ────────────────────────────────
@@ -1089,7 +1317,7 @@ export async function generateCampaignContent(params: {
   prompt: string
   persona?: Persona
 }) {
-  const { userId, agentId, brokerageId } = await getAgentContext()
+  const { userId, agentId, brokerageId } = await getStaffAgentContext()
   const access = await assertMarketingStudioAccess(userId)
   if (!access.allowed) {
     return { success: false, error: access.reason ?? "Access to Marketing Studio denied" }

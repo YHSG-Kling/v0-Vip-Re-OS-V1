@@ -9,6 +9,7 @@ import { getBrandVoiceProfile } from "@/app/actions/ai-content-generation"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { guardComingSoonCreativeText, resolveComingSoonCreativeAddress } from "@/lib/marketing/listing-public-address"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 /**
  * AI social + email teaser for a Coming Soon listing.
@@ -32,7 +33,7 @@ export async function generateComingSoonContent(params: {
   const { agentId, listingId } = params
 
   // Tenant for the AI cost ledger — SESSION, never `params.agentId` (§4).
-  const spendActor = await getAgentContext()
+  const spendActor = await getStaffAgentContext()
   if (!spendActor.brokerageId) return { success: false, error: "Not signed in to a brokerage" }
   return ledgered(spendActor, { action: "marketing.coming_soon_content.generate", subject: { type: "listing", id: listingId || null }, riskClass: "LOW_RISK_WRITE" }, async () => {
   if (!listingId) return { success: false, error: "listingId is required" }

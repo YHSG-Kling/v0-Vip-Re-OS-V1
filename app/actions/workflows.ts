@@ -2,9 +2,11 @@
 
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
-import { assertRowBrokerageOwnership as assertOwnership } from "@/lib/auth/require-caller"
+import { assertRowBrokerageOwnership as assertOwnership, getStaffAgentContext } from "@/lib/auth/require-caller"
 import { getAgentContext } from "@/lib/identity"
 import { SEQUENCE_TYPES } from "@/lib/campaigns/sequence-constants"
+// executeAITool's "generate-plan" handler — the function lives in the copilot's actions since wave 158 (lane 158P).
+import { generateCopilotPlan } from "./copilot"
 import {
   buildComplianceSystemBlocks,
   precheckBriefForFairHousing,
@@ -89,7 +91,7 @@ export async function executeAITool(toolName: string, inputData: any, context: a
         if (channel !== "email" && channel !== "sms" && channel !== "in_app") return { success: false, error: "Unknown channel" }
         let conversationId = typeof input?.conversationId === "string" ? input.conversationId : ""
         if (!conversationId) {
-          const ctx = await getAgentContext()
+          const ctx = await getStaffAgentContext()
           if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false, error: "Not authenticated" }
           const own = await assertOwnership("contacts", contactId, ctx.brokerageId)
           if (!own.ok) return { success: false, error: own.error }
@@ -149,7 +151,7 @@ export async function executeAITool(toolName: string, inputData: any, context: a
         if (typeof input?.campaignId !== "string" || !input.campaignId) {
           return { success: false, error: "No direct-mail campaign id" }
         }
-        const ctx = await getAgentContext()
+        const ctx = await getStaffAgentContext()
         if (!ctx.isAuthenticated || !ctx.brokerageId || !ctx.userId) {
           return { success: false, error: "Not authenticated" }
         }
@@ -189,107 +191,8 @@ export async function executeAITool(toolName: string, inputData: any, context: a
 // compliance-first ruling keeps it maintained, and its violations land in the
 // canonical compliance ledger rather than this twin's activities rows.
 
-/**
- * Generate a 7-day copilot plan for a contact.
- */
-export async function generateCopilotPlan(
-  contactId: string,
-  _agentId?: string // ignored — derived from session
-): Promise<{ success: boolean; plan?: any; error?: string }> {
-  try {
-    const supabase = await createClient()
-    const ctx = await getAgentContext()
-
-    if (!ctx.isAuthenticated) return { success: false, error: "Not authenticated" }
-    if (!ctx.brokerageId) return { success: false, error: "No brokerage context" }
-    const brokerageId = ctx.brokerageId
-    const agentId = ctx.agentId
-
-    // Verify contact ownership
-    const own = await assertOwnership("contacts", contactId, brokerageId)
-    if (!own.ok) return { success: false, error: own.error }
-
-    // Get contact info
-    const { data: contact } = await supabase
-      .from("contacts")
-      .select("first_name, last_name, contact_type, buyer_stage, status, last_contacted_at")
-      .eq("id", contactId)
-      .maybeSingle()
-
-    if (!contact) return { success: false, error: "Contact not found" }
-
-    // Generate plan via AI — use resolveModel so the Vercel AI Gateway handles routing.
-    // Never import provider SDKs directly; they require separate API keys.
-    const { generateObject } = await import("@/lib/ai/generate")
-    const { resolveModel } = await import("@/lib/ai/resolve-model")
-    const { z } = await import("zod")
-
-    const { object: plan } = await generateObject({
-      model: resolveModel("openai/gpt-4o-mini"),
-      schema: z.object({
-        plan_name: z.string(),
-        next_action: z.string(),
-        next_action_date: z.string(),
-        steps: z.array(
-          z.object({
-            day: z.number(),
-            action: z.string(),
-            channel: z.enum(["email", "sms", "call", "task", "portal"]),
-          })
-        ),
-      }),
-      prompt: `Create a 7-day follow-up plan for a contact.
-
-Contact: ${contact.first_name} ${contact.last_name}
-Type: ${contact.contact_type ?? "unknown"}
-Stage: ${contact.buyer_stage ?? contact.status ?? "new"}
-Last contacted: ${contact.last_contacted_at ? new Date(contact.last_contacted_at).toLocaleDateString() : "never"}
-
-Generate a specific 7-day plan with daily actions.`,
-    })
-
-    // Archive existing plan
-    const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-    return await ledgerSessionAction<{ success: boolean; plan?: any; error?: string }>({ brokerageId, action: "crm.copilot_plan.generate", actor: { type: "user", userId: ctx.impersonatorUserId ?? ctx.userId, agentId }, subject: { type: "contact", id: contactId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { steps: plan.steps.length } }, async () => {
-    // WAVE 155 (lane 155S3 — CLAUDE.md §3): the NEW plan is written FIRST and its error is READ. This used to supersede the
-    // active plan, then insert, log a refused insert and return success:true — so a refused insert left the contact with NO
-    // active plan while the agent was told a new one was ready. A refused insert is now a failure and the old plan stands.
-    const { data: newPlan, error: planInsErr } = await supabase
-      .from("copilot_plans")
-      .insert({
-        contact_id: contactId,
-        agent_id: agentId,
-        brokerage_id: brokerageId,
-        plan_name: plan.plan_name,
-        next_action: plan.next_action,
-        next_action_date: plan.next_action_date,
-        status: "active",
-        plan_data: plan.steps,
-      })
-      .select()
-      .single()
-    if (planInsErr || !newPlan) {
-      console.error(`[workflows] copilot plan NOT saved: ${planInsErr?.message ?? "no row returned"}`)
-      return { success: false, error: `The plan was not saved: ${planInsErr?.message ?? "no row returned"}` }
-    }
-
-    // Archive the plan(s) the new one replaces — tenant-scoped, never the row just written.
-    const { error: planArchiveErr } = await supabase
-      .from("copilot_plans")
-      .update({ status: "superseded", updated_at: new Date().toISOString() })
-      .eq("contact_id", contactId)
-      .eq("brokerage_id", brokerageId)
-      .eq("status", "active")
-      .neq("id", (newPlan as { id: string }).id)
-    if (planArchiveErr) console.error(`[workflows] prior copilot plan NOT superseded: ${planArchiveErr.message}`)
-
-    return { success: true, plan: newPlan }
-    })
-  } catch (error: any) {
-    console.error("[generateCopilotPlan] Error:", error)
-    return { success: false, error: error?.message ?? "Failed to generate plan" }
-  }
-}
+// TOMBSTONE (wave 158, lane 158P): generateCopilotPlan MOVED VERBATIM to app/actions/copilot.ts:1209 — the copilot's
+// contact actions live there. Here it pulled this file's whole AI-tool dispatcher into the CRM page's import graph.
 
 /**
  * Start a smart drip on one contact — RESTORED (owner ruling, lane F1
@@ -333,7 +236,7 @@ export async function startSmartDrip(
   error?: string
 }> {
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
 
     if (!ctx.isAuthenticated) return { success: false, error: "Not authenticated" }
     if (!ctx.brokerageId) return { success: false, error: "No brokerage context" }
@@ -723,7 +626,7 @@ export async function generateScriptContent(
   error?: string
 }> {
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
 
     if (!ctx.isAuthenticated) return { success: false, error: "Not authenticated" }
     if (!ctx.brokerageId) return { success: false, error: "No brokerage context" }
@@ -890,7 +793,7 @@ export async function retryFailedWorkflow(
 ): Promise<{ success: boolean; retryId?: string; error?: string }> {
   try {
     const supabase = await createClient()
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
 
     if (!ctx.isAuthenticated) return { success: false, error: "Not authenticated" }
     if (!ctx.brokerageId) return { success: false, error: "No brokerage context" }

@@ -20,7 +20,7 @@ import type { Event } from "@/lib/orchestrator"
 import { orchestrateEvent } from "@/lib/orchestrator/internal"
 
 // TOMBSTONE (wave 155, lane 155R29; CLAUDE.md §1 case 2 — the functionality lives elsewhere): emitEvent DELETED. Survivor:
-// lib/orchestrator/internal.ts:359 emitEventFromCron — the server-side insert-AND-dispatch every real emitter uses
+// lib/orchestrator/internal.ts:372 emitEventFromCron — the server-side insert-AND-dispatch every real emitter uses
 // (app/actions/listing-media.ts:165 import, :167 call; the cron and render pipelines), tenant from its trusted caller. Nothing
 // imported this door. As a "use server" export it let any signed-in seat — a portal client included — write ANY event_type under
 // its tenant and, with processImmediately, run the orchestrator's handlers on a payload it chose; and it answered success: true

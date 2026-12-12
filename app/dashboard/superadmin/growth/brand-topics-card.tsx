@@ -11,6 +11,8 @@ import { Badge } from '@/components/ui/badge'
 import { Loader2, Palette, Radar, Save, X } from 'lucide-react'
 import { useToast } from '@/hooks/use-toast'
 import { setProductBrandAction, addTopicAction, dismissTopicAction, listTopicsAction, harvestCompetitorTopicsAction } from '@/app/actions/superadmin/platform-brand'
+// WAVE 159 (159I merge, OC-27): the company's ONE spelling (the consent kernel's) — the legal name falls back to it on the platform's email.
+import { PLATFORM_CONTROLLER_NAME } from '@/lib/kernel/compliance/consent-component'
 
 // Lane 77B — the platform's OWN live agent is part of the brand kit (its face
 // and voice): a D-ID presenter id, an optional ElevenLabs voice, a name, the
@@ -18,7 +20,9 @@ import { setProductBrandAction, addTopicAction, dismissTopicAction, listTopicsAc
 // Never a tenant's twin. didAgentId is server-written (cache) — read-only here.
 interface LiveAgent { presenterId: string | null; voiceId: string | null; name: string; greeting: string; personality: string | null; demoClipUrl: string | null; didAgentId: string | null }
 // logoUrl (wave 144): the platform's own logo file — a platform book's cover carries it (fetched only from platform storage).
-interface Brand { name: string; tagline: string; primaryColor: string; accentColor: string; logoUrl?: string | null; ctaUrl: string; liveAgent: LiveAgent }
+// legalName / postalAddress (wave 159, 159E2 — OC-21): the platform's OWN sender identity on its email to prospective
+// subscribers; a platform marketing email with no postal address on file is refused (lib/kernel/communications/assemble-email.ts).
+interface Brand { name: string; tagline: string; primaryColor: string; accentColor: string; logoUrl?: string | null; ctaUrl: string; liveAgent: LiveAgent; legalName?: string | null; postalAddress?: string | null }
 interface Topic { id: string; source: string; topic: string; url: string | null; status: string }
 
 export function BrandTopicsCard({ initialBrand, initialTopics }: { initialBrand: Brand; initialTopics: Topic[] }) {
@@ -57,6 +61,10 @@ export function BrandTopicsCard({ initialBrand, initialTopics }: { initialBrand:
           </div>
           <div><Label className="text-xs">Tagline</Label><Input className="h-8 text-xs" value={brand.tagline} onChange={(e) => setBrand({ ...brand, tagline: e.target.value })} /></div>
           <div><Label className="text-xs">Logo URL (https, a file in the platform&rsquo;s own storage — platform books carry it)</Label><Input className="h-8 text-xs" value={brand.logoUrl ?? ''} onChange={(e) => setBrand({ ...brand, logoUrl: e.target.value || null })} /></div>
+          <div className="grid grid-cols-2 gap-2">
+            <div><Label className="text-xs">Legal business name on the platform&rsquo;s emails</Label><Input className="h-8 text-xs" placeholder={`${PLATFORM_CONTROLLER_NAME} when empty`} value={brand.legalName ?? ''} onChange={(e) => setBrand({ ...brand, legalName: e.target.value || null })} /></div>
+            <div><Label className="text-xs">Mailing address on the platform&rsquo;s marketing emails (street, city, state, ZIP)</Label><Input className="h-8 text-xs" value={brand.postalAddress ?? ''} onChange={(e) => setBrand({ ...brand, postalAddress: e.target.value || null })} /></div>
+          </div>
           <div className="flex items-center gap-3">
             <div className="flex items-center gap-1.5"><Label className="text-xs">Primary</Label><input type="color" value={brand.primaryColor} onChange={(e) => setBrand({ ...brand, primaryColor: e.target.value })} /></div>
             <div className="flex items-center gap-1.5"><Label className="text-xs">Accent</Label><input type="color" value={brand.accentColor} onChange={(e) => setBrand({ ...brand, accentColor: e.target.value })} /></div>

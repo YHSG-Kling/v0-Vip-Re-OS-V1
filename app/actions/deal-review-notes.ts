@@ -19,6 +19,7 @@
 import { revalidatePath } from "next/cache"
 import { createServiceClient } from "@/lib/supabase/service"
 import { requireCallerTenant } from "@/lib/auth/require-caller"
+import { toCanonicalRole } from "@/lib/security/types"
 import { presentTenantMessage } from "@/lib/errors"
 
 type Result<T = Record<string, never>> = ({ success: true } & T) | { success: false; error: string }
@@ -32,9 +33,22 @@ function refuse(what: string, saved = false): { success: false; error: string } 
 /** The stage-aware access of the session user on a listing or a transaction (the same rule for both). */
 async function entityAccess(svc: Svc, auth: { userId: string; brokerageId: string; userType: string | null }, entityType: "transaction" | "listing", entityId: string) {
   const { loadDealWorkAccess, resolveDealWork } = await import("@/lib/auth/deal-work-ownership")
+  // OC-5 (owner, wave 159 resume): a coordinator "assists" only on a record explicitly ASSIGNED to them. The deal-work resolver
+  // gives every `tc` seat the assisting role on every record of the tenant; the ONE assignment resolver
+  // (lib/auth/agent-work-oversight.ts assertAssignedWork) narrows it here — unassigned reads as no access, unreadable refuses.
+  const narrowCoordinator = async <A extends { role: string }>(access: A, kind: "deal" | "listing"): Promise<{ ok: true; access: A | ReturnType<typeof resolveDealWork> } | { ok: false }> => {
+    if (access.role !== "assisting_tc" || toCanonicalRole(String(auth.userType ?? "")) !== "tc") return { ok: true, access }
+    const { assertAssignedWork } = await import("@/lib/auth/agent-work-oversight")
+    const assigned = await assertAssignedWork(svc, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }, { kind, id: entityId })
+    if (assigned.ok) return { ok: true, access }
+    if (assigned.unreadable) return { ok: false }
+    return { ok: true, access: resolveDealWork({ sameTenant: false, userType: auth.userType, grantedRoles: [], isOwningAgent: false, isAssignedTc: false, isTeamLeadOfDealAgent: false, dealStatus: null, dealStage: null }) }
+  }
   if (entityType === "transaction") {
     const r = await loadDealWorkAccess(svc, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType, transactionId: entityId })
-    return r.ok ? { ok: true as const, access: r.access, agentId: r.deal.agentId } : { ok: false as const }
+    if (!r.ok) return { ok: false as const }
+    const n = await narrowCoordinator(r.access, "deal")
+    return n.ok ? { ok: true as const, access: n.access, agentId: r.deal.agentId } : { ok: false as const }
   }
   const { data: listing, error } = await svc.from("listings").select("id, agent_id, status, lifecycle_stage").eq("id", entityId).eq("brokerage_id", auth.brokerageId).maybeSingle()
   if (error) return { ok: false as const }
@@ -46,14 +60,39 @@ async function entityAccess(svc: Svc, auth: { userId: string; brokerageId: strin
   const l = (listing ?? null) as { agent_id: string | null; status: string | null; lifecycle_stage: string | null } | null
   const { isListingLive } = await import("@/lib/enrichment/deal-vocabulary")
   const myAgentId = ((meAgent.data ?? null) as { id?: string } | null)?.id ?? null
+  // WAVE 159 (lane A2): the transaction branch above is office-aware (loadDealWorkAccess); this listing branch judged a roster
+  // seat by the tenant alone. A roster seat that is not the listing's agent must also be inside the ONE oversight rule over the
+  // listing's agent (lib/auth/agent-work-oversight.ts — office-aware for a broker, team-bound for a team lead). Out of reach reads
+  // as no access; an unreadable scope refuses (fail closed).
+  let inReach = true
+  if (l && !(myAgentId && l.agent_id === myAgentId)) {
+    const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+    if (TENANT_ADMIN_USER_TYPES.has(String(auth.userType ?? "").toLowerCase())) {
+      const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+      const reach = await assertOverseesAgentWork(svc, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }, { agentId: l.agent_id ?? null }, "listing")
+      if (!reach.ok && reach.unreadable) return { ok: false as const }
+      inReach = reach.ok
+      // WAVE 159 ROUND Y (lane Y6, G159-N13 — addendum §2D "refuse cross-location access"): the compliance officer's reach above
+      // is the tenant-wide REVIEWER basis. Working a listing here is judged by their CURRENT compliance grant, through the ONE
+      // placement rule of a compliance write (complianceGrantReach — the listing placed by its agent's office; a listing with no
+      // agent is a tenant-level record). The transaction branch asks the same rule through loadDealWorkAccess. Fail closed.
+      if (reach.ok && reach.complianceReview) {
+        const { complianceGrantReach } = await import("@/lib/auth/agent-work-oversight")
+        const placed = await complianceGrantReach(svc, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }, l.agent_id ? { kind: "agent_work", owner: { agentId: l.agent_id } } : { kind: "tenant" })
+        if (!placed.ok && placed.code === "unreadable") return { ok: false as const }
+        inReach = placed.ok
+      }
+    }
+  }
   const access = resolveDealWork({
-    sameTenant: !!l, userType: auth.userType,
+    sameTenant: !!l && inReach, userType: auth.userType,
     grantedRoles: ((grants.data ?? []) as Array<{ role: string | null; brokerage_id: string | null }>).filter((g) => g.brokerage_id === auth.brokerageId && g.role).map((g) => String(g.role)),
     isOwningAgent: !!l && !!myAgentId && l.agent_id === myAgentId, isAssignedTc: false, isTeamLeadOfDealAgent: false,
     // a live listing reads as an active engagement; a closed / withdrawn one as finished (lib/enrichment/deal-vocabulary.ts)
     dealStatus: l && isListingLive(l) ? "active" : "closed", dealStage: null,
   })
-  return { ok: true as const, access, agentId: l?.agent_id ?? null }
+  const n = await narrowCoordinator(access, "listing")
+  return n.ok ? { ok: true as const, access: n.access, agentId: l?.agent_id ?? null } : { ok: false as const }
 }
 
 /** Record a compliance REVIEW NOTE or a FLAG on a listing or a transaction. */

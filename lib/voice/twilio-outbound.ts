@@ -22,7 +22,7 @@
 
 import { withAiCallDisclosures } from "@/lib/communication/call-disclosures"
 import type { ManagerKey } from "@/lib/kernel/manager-registry"
-import { withActionLedger, isAiIsaSystemSource, type ActionReasonCode, type LedgerClient } from "@/lib/kernel/action-ledger"
+import { withActionLedger, isAiIsaSystemSource, isTimeoutLike, type ActionReasonCode, type LedgerClient } from "@/lib/kernel/action-ledger"
 
 export interface OutboundCallBrief {
   engine: "twilio"
@@ -195,7 +195,8 @@ export function ledgerVoiceDial(
       ? { status: "executed", outcome: "dialed", provider: "twilio", providerRef: r.callSid, costUsd: VOICE_DIAL_COST_USD }
       : r.blocked
         ? { status: "skipped", outcome: r.blockReason ?? "gate", error: r.error }
-        : { status: /timed?[\s-]?out|ETIMEDOUT|ECONNRESET|504/i.test(r.error) ? "unknown" : "failed", outcome: "dial_failed", provider: "twilio", error: r.error },
+        // "Did the provider answer?" is the ledger's ONE rule (isTimeoutLike) — an inline copy stood here and matched a bare `504`.
+        : { status: isTimeoutLike(r.error) ? "unknown" : "failed", outcome: "dial_failed", provider: "twilio", error: r.error },
     replay: (claim) => claim.kind === "replay"
       ? { ok: true, callSid: claim.entry.provider_ref ?? "", voiceCallId: null, fromNumber: "" }
       : { ok: false, blocked: true, blockReason: "action_ledger_gate", error: claim.kind === "unknown" ? "An earlier dial's outcome is unknown — not redialed; reconcile it first" : claim.kind === "in_flight" ? "An identical dial is already in flight" : claim.error },
@@ -334,6 +335,199 @@ async function placeOutboundAiCallUnledgered(svc: any, params: PlaceOutboundPara
   }
 
   return { ok: true, callSid: res.data.sid, voiceCallId: (row as any)?.id ?? null, fromNumber: fromRow.phone_number }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// THE AGENT-INITIATED WHISPER BRIDGE (wave 159, 159E1 — bridge-call P0 and review R-04). The platform rings the AGENT, whispers who
+// they are about to speak to, then dials the CONSUMER into the call. It used to be app/actions/voice-call-bridge.ts reading
+// `users.phone` (a column the user writes on their own row) and calling lib/providers/messaging placeCall with that number as the
+// only party — so the ONE TCPA gate judged the AGENT's number with no contact, no tenant: the consumer's do-not-call, their
+// "don't call again" (contact_suppression_list), a recorded opt-out and the lead-stage rule were never read; quiet hours ran on the
+// agent's area code; the TwiML leg <Dial>ed whatever `contactPhone` its URL carried; the call rode the platform's master account;
+// and a user who set their own phone to a stranger's number had the platform ring that stranger with a voice naming the contact.
+// Now, in this order, NOTHING dialled before every step passes:
+//   1. the target is read in the SESSION tenant (a contact by its primary key; a lead is refused by the ONE lead-stage rule —
+//      leads belong to the brokerage, an agent works contacts);
+//   2. the caller must REACH the contact (lib/auth/agent-work-oversight.ts assertWorksAgentRecord — an agent their own, a team
+//      lead their team's, an office admin the office's, a coordinator / ISA only what is assigned to them); a compliance officer
+//      oversees and never calls;
+//   3. the agent leg may ring only a number the platform has VERIFIED is the user's own line for calls (verifiedVoiceLineFor);
+//   4. the CONSUMER is judged by the ONE gate stack (lib/voice/outbound-call-gates.ts, liveHumanCall): suppression list and flags,
+//      do-not-call, recorded opt-out and revocation, the lead-stage rule, quiet hours in the CONSUMER's zone;
+//   5. the tenant's own Twilio connection (lib/voice/twilio-tenancy.ts, the route every other voice door takes) and the tenant's own
+//      number as caller ID — or a refusal in words;
+//   6. the call row is written BEFORE the dial (no row → no call), the answer URL carries only a short-lived signed token (lib/voice/
+//      whisper-bridge-status.ts), and the consumer is judged again when the agent answers.
+// Every attempt — refused or placed — is one action-ledger row (ledgerVoiceDial) naming who asked, which contact, which policy.
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+/** Who asked — always the SESSION's seat (app/actions/voice-call-bridge.ts reads it from getAgentContext; never a body). */
+export interface WhisperBridgeViewer { userId: string; brokerageId: string; userType: string | null; agentId: string | null }
+
+/** The agent line the platform verified for calls, or a refusal in words. */
+type VerifiedLine = { ok: true; number: string } | { ok: false; error: string; blockReason: string }
+
+/**
+ * THE VERIFIED-LINE QUESTION. No store records that a staff member proved a number is their own for calls: the candidates are all
+ * self-written under the live row security (users.phone and agents.phone_mobile / phone_office by the person themselves,
+ * ai_identity_profiles.ai_call_forward_number by any tenant member) and user_profiles.phone_verified has no writer — read live
+ * 2026-12-07 (159E1). So, per review R-04, the bridge REFUSES here in words rather than ring a number nobody verified, and the
+ * missing capability (a verified-for-calls staff line: a one-time code to the number, or Twilio caller-ID verification) is an
+ * OWNER item. When that store exists, this is the one function that reads it.
+ */
+async function verifiedVoiceLineFor(_svc: any, _viewer: WhisperBridgeViewer): Promise<VerifiedLine> {
+  return {
+    ok: false,
+    blockReason: "agent_line_unverified",
+    error: "Verify your phone for calling first — the platform only rings a number it has confirmed is yours, and no phone has been verified for calling on your account yet. Nothing was dialled.",
+  }
+}
+
+/** The voice chokepoint's own result shape (a ledger replay answers in it too). */
+export type WhisperBridgeResult = PlaceOutboundResult
+
+/**
+ * Place the agent-initiated whisper bridge — see the block comment above for the order. `deps` exists only for the proof
+ * (scripts/wave159-e1-guard.ts drives the path past step 3 with a stand-in verified line, because no verified store exists yet);
+ * the ONE product caller (the server action) passes nothing and so always meets verifiedVoiceLineFor, and the guard holds every
+ * product call site to two arguments.
+ */
+export async function placeWhisperBridgeCall(
+  svc: any,
+  input: { viewer: WhisperBridgeViewer; targetId: string; context: string },
+  deps: { verifiedAgentLine?: (svc: any, viewer: WhisperBridgeViewer) => Promise<VerifiedLine> } = {},
+): Promise<WhisperBridgeResult> {
+  const { viewer } = input
+  const refuse = (error: string, blockReason: string): WhisperBridgeResult => ({ ok: false, error, blocked: true, blockReason })
+  const { WHISPER_BRIDGE_SYSTEM_SOURCE } = await import("@/lib/voice/whisper-bridge-status")
+
+  // 1. THE TARGET, in the session tenant. A contact first (by primary key); else a lead of this tenant.
+  const { data: contactRow, error: contactErr } = await svc.from("contacts")
+    .select("id, agent_id, first_name, last_name, phone, deleted_at")
+    .eq("id", input.targetId).eq("brokerage_id", viewer.brokerageId).maybeSingle()
+  type TargetLeadRow = { id: string; phone: string | null; contact_id: string | null }
+  // A named type, not `typeof leadRow`: the initial null narrows `typeof leadRow` to null at the assignment, which made the row `never`.
+  let leadRow: TargetLeadRow | null = null
+  let readError: string | null = contactErr?.message ?? null
+  if (!contactErr && !contactRow) {
+    const { data, error } = await svc.from("leads").select("id, phone, contact_id")
+      .eq("id", input.targetId).eq("brokerage_id", viewer.brokerageId).maybeSingle()
+    readError = error?.message ?? null
+    leadRow = (data as TargetLeadRow | null) ?? null
+  }
+  const contact = (contactRow as { id: string; agent_id: string | null; first_name: string | null; last_name: string | null; phone: string | null; deleted_at: string | null } | null) ?? null
+
+  const params: PlaceOutboundParams = {
+    toNumber: contact?.phone ?? leadRow?.phone ?? "",
+    contactId: contact?.id ?? null,
+    leadId: contact ? null : leadRow?.id ?? null,
+    brokerageId: viewer.brokerageId,
+    agentUserId: viewer.userId,
+    initiatedBy: viewer.userId,
+    objective: "Agent-initiated whisper bridge: ring the agent's verified line, brief them, then connect the contact.",
+    systemSource: WHISPER_BRIDGE_SYSTEM_SOURCE,
+    ledger: { reasonCode: "HUMAN_REQUESTED", reasonDetail: `whisper bridge requested by the signed-in user (${String(viewer.userType ?? "seat unknown")})` },
+  }
+
+  return ledgerVoiceDial(params, async (): Promise<WhisperBridgeResult> => {
+    if (readError) return refuse(`The contact could not be read (${readError}) — nothing was dialled.`, "target_unreadable")
+    if (!contact && !leadRow) return refuse("That contact is not in your brokerage — nothing was dialled.", "target_not_in_tenant")
+
+    // A LEAD is never bridged: the ONE lead-stage rule, through the ONE stack (leads belong to the brokerage; owner ruling).
+    if (!contact && leadRow) {
+      const { runOutboundCallGates } = await import("@/lib/voice/outbound-call-gates")
+      const refusal = await runOutboundCallGates({
+        brokerageId: viewer.brokerageId, toNumber: leadRow.phone ?? "", contactId: null, leadId: leadRow.id,
+        initiatedBy: viewer.userId, transactional: false, systemSource: WHISPER_BRIDGE_SYSTEM_SOURCE, liveHumanCall: true,
+      })
+      return refusal ? { ...refusal, blocked: true } : refuse("A lead is never called from this button — leads belong to the brokerage; an agent calls contacts. Nothing was dialled.", "lead_stage")
+    }
+    const c = contact!
+    if (c.deleted_at) return refuse("That contact has been deleted — nothing was dialled.", "target_not_in_tenant")
+
+    // 2. REACH. A compliance officer oversees the work and never places it.
+    if (viewer.userType === "compliance_officer") {
+      return refuse("A compliance officer reviews calls and does not place them — nothing was dialled.", "seat_may_not_call")
+    }
+    const { assertWorksAgentRecord } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertWorksAgentRecord(svc, { userId: viewer.userId, brokerageId: viewer.brokerageId, userType: viewer.userType }, { kind: "contact", id: c.id, agentId: c.agent_id }, "contact")
+    if (!reach.ok) return refuse(`${reach.error} Nothing was dialled.`, reach.unreadable ? "reach_unreadable" : "not_your_contact")
+    if (!c.phone) return refuse("This contact has no phone number on record — nothing was dialled.", "no_contact_phone")
+
+    // 3. THE AGENT LEG rings only a verified line of the session user's own.
+    const line = await (deps.verifiedAgentLine ?? verifiedVoiceLineFor)(svc, viewer)
+    if (!line.ok) return refuse(line.error, line.blockReason)
+    const { consentPhoneDigits } = await import("@/lib/kernel/compliance/require-contact-consent")
+    const agentDigits = consentPhoneDigits(line.number)
+    if (!agentDigits) return refuse("Your verified phone number is not a dialable number — nothing was dialled.", "agent_line_unverified")
+    if (agentDigits === consentPhoneDigits(c.phone)) return refuse("Your verified phone is the contact's own number — nothing was dialled.", "agent_line_is_contact")
+
+    // 4. THE CONSUMER, judged by the ONE stack before any leg is placed.
+    const { runOutboundCallGates } = await import("@/lib/voice/outbound-call-gates")
+    const refusal = await runOutboundCallGates({
+      brokerageId: viewer.brokerageId, toNumber: c.phone, contactId: c.id, leadId: null,
+      initiatedBy: viewer.userId, transactional: false, systemSource: WHISPER_BRIDGE_SYSTEM_SOURCE, liveHumanCall: true,
+    })
+    if (refusal) return { ...refusal, blocked: true }
+
+    // 5. THE TENANT's caller ID and connection — the route every voice door takes. No tenant number → no call.
+    const { data: numbers, error: numErr } = await svc.from("tenant_phone_numbers").select("phone_number, agent_user_id")
+      .eq("brokerage_id", viewer.brokerageId).eq("is_active", true)
+    if (numErr) return refuse(`Your brokerage's phone numbers could not be read (${numErr.message}) — nothing was dialled.`, "tenant_number_unreadable")
+    const list = (numbers ?? []) as Array<{ phone_number: string | null; agent_user_id: string | null }>
+    const from = (list.find((n) => n.agent_user_id === viewer.userId) ?? list.find((n) => !n.agent_user_id) ?? list[0])?.phone_number ?? null
+    if (!from) return refuse("Your brokerage has no active phone number to call from — a call never goes out under the platform's number. Nothing was dialled.", "no_tenant_number")
+    const { resolveTenantTwilioCreds } = await import("@/lib/voice/twilio-tenancy")
+    const creds = await resolveTenantTwilioCreds(svc, viewer.brokerageId)
+    if (!creds) return refuse("Calling is not connected for your brokerage — nothing was dialled.", "tenant_telephony_unconfigured")
+    const base = (process.env.NEXT_PUBLIC_APP_URL ?? "").replace(/\/$/, "")
+    if (!base) return refuse("The app address is not configured, so the call cannot be connected — nothing was dialled.", "app_url_missing")
+
+    // 6. THE ROW FIRST, then the token, then the one leg.
+    const whisper = `This is ${[c.first_name, c.last_name].filter(Boolean).join(" ") || "your contact"}, ${String(input.context ?? "").replace(/\s+/g, " ").trim().slice(0, 200)}. Connecting now.`
+    const { data: vc, error: vcErr } = await svc.from("voice_calls").insert({
+      brokerage_id: viewer.brokerageId, agent_id: viewer.agentId ?? null, contact_id: c.id, direction: "outbound", call_type: "agent_call",
+      status: "initiated", phone_from: from, phone_to: c.phone, started_at: new Date().toISOString(),
+      // Reached only past the consumer's gate stack at step 4 — `true` records a check that RAN on this call.
+      compliance_passed: true, compliance_flags: [],
+    }).select("id").single()
+    const voiceCallId = (vc as { id?: string } | null)?.id ?? null
+    if (vcErr || !voiceCallId) return refuse(`The call record could not be written (${vcErr?.message ?? "no id"}) — nothing was dialled.`, "call_row_refused")
+    const markFailed = async () => {
+      const { error } = await svc.from("voice_calls").update({ status: "failed" }).eq("id", voiceCallId).eq("brokerage_id", viewer.brokerageId)
+      if (error) console.error("[whisper-bridge] the failed bridge could not be stamped on voice_calls:", error.message)
+    }
+    const { error: wErr } = await svc.from("call_whisper_logs").insert({ voice_call_id: voiceCallId, whisper_text: whisper })
+    if (wErr) { await markFailed(); return refuse(`The briefing could not be stored (${wErr.message}) — nothing was dialled.`, "whisper_row_refused") }
+    const { signWhisperBridgeToken } = await import("@/lib/voice/whisper-bridge-status")
+    const token = await signWhisperBridgeToken({ b: viewer.brokerageId, vc: voiceCallId, c: c.id, u: viewer.userId, a: agentDigits })
+    if (!token) { await markFailed(); return refuse("Call signing is not configured, so the call cannot be connected safely — nothing was dialled.", "signing_key_missing") }
+
+    const { placeCall } = await import("@/lib/providers/twilio/client")
+    const res = await placeCall(creds, {
+      to: line.number,
+      from,
+      url: `${base}/api/twiml/whisper-bridge?step=answer&token=${encodeURIComponent(token)}`,
+      method: "POST",
+      timeout: 25,
+      statusCallback: `${base}/api/twiml/whisper-bridge?step=status&b=${encodeURIComponent(viewer.brokerageId)}`,
+      statusCallbackMethod: "POST",
+    })
+    if (!res.ok || !res.data?.sid) {
+      await markFailed()
+      return { ok: false, error: `The call could not be placed (${res.status ?? "—"}): ${res.error ?? "unknown"}` }
+    }
+    const { error: sidErr } = await svc.from("voice_calls").update({ vendor_call_id: res.data.sid }).eq("id", voiceCallId).eq("brokerage_id", viewer.brokerageId)
+    if (sidErr) console.error("[whisper-bridge] the call sid was not stamped (the answer step stamps it):", sidErr.message)
+    const { error: actErr } = await svc.from("activities").insert({
+      agent_user_id: viewer.userId, agent_id: viewer.agentId ?? null, brokerage_id: viewer.brokerageId, contact_id: c.id,
+      activity_type: "whisper_bridge_initiated", entity_type: "contact", entity_id: c.id,
+      description: `Whisper bridge call placed: ${String(input.context ?? "").slice(0, 200)}`,
+      metadata: { call_sid: res.data.sid, voice_call_id: voiceCallId },
+    })
+    if (actErr) console.error("[whisper-bridge] whisper_bridge_initiated activity REJECTED — the call was placed (the ledger row records it):", actErr.message)
+    return { ok: true, callSid: res.data.sid, voiceCallId, fromNumber: from }
+  })
 }
 
 /**

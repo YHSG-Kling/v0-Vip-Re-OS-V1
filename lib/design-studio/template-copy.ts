@@ -1,0 +1,256 @@
+/**
+ * lib/design-studio/template-copy.ts — WAVE 159 round Y (lane Y2; owner message 2026-12-09 point 3; supports gate G159-N01).
+ *
+ * THE ONE COPY the printed templates share. The seller box (lib/listing-presentation/box-kit-pieces.ts) and the Design Studio
+ * gallery (lib/design-studio/design-document.ts TEMPLATE_DEFS) explain the same things — how a home is priced, prepared, marketed
+ * and sold; how a buyer is represented and financed — so they read the words from here instead of keeping two spellings that
+ * drift (CLAUDE.md §6: one vocabulary per function).
+ *
+ * ORIGINAL WORDS. The owner's handbooks (seller education, buyer education, buyer consultation worksheet) set the ORDER of the
+ * sections; every sentence here is written for this product, in plain English, addressed to the reader ("you"). No tenant's name,
+ * colour, slogan or person; no price, rate or dollar figure; no date. Fair-housing safe: a section describes homes, money, steps
+ * and the law — never who lives somewhere. Where a step depends on the state, the copy says so instead of stating one state's rule.
+ *
+ * PURE DATA: no imports, no I/O. A card is a title and one or two sentences; every section has exactly three cards, so a page in
+ * any template lays out the same way.
+ */
+
+export interface TemplateCard { readonly title: string; readonly text: string }
+export interface TemplateSection {
+  /** Code key only — never printed. */
+  readonly key: string
+  readonly eyebrow: string
+  readonly heading: string
+  readonly sub: string
+  readonly cards: readonly [TemplateCard, TemplateCard, TemplateCard]
+}
+
+const sec = (key: string, eyebrow: string, heading: string, sub: string, a: [string, string], b: [string, string], c: [string, string]): TemplateSection =>
+  Object.freeze({ key, eyebrow, heading, sub, cards: Object.freeze([{ title: a[0], text: a[1] }, { title: b[0], text: b[1] }, { title: c[0], text: c[1] }]) as unknown as readonly [TemplateCard, TemplateCard, TemplateCard] })
+
+// ─── SELLER: the order of the seller handbook and the pre-listing presentation ──────────────────────────────────────────────
+
+export const SELLER_SECTIONS: readonly TemplateSection[] = Object.freeze([
+  sec("seller_goals", "Getting started", "Start with what you want from the sale", "Timing, money and convenience pull in different directions. Naming them first makes every later choice easier.",
+    ["Your timing", "When you need to be out, and whether your next home must be secured first."],
+    ["Your financial priorities", "What you need the sale to cover, and how much certainty matters to you compared with the top price."],
+    ["Your convenience", "How many showings, repairs and moves you are willing to take on to reach that outcome."]),
+  sec("approach", "Our approach", "What makes this plan different", "Three commitments that hold from the first meeting to the closing table.",
+    ["Research first", "The price conversation starts from recorded sales, the homes competing with yours and what you told us about the home."],
+    ["Marketing made for this home", "Photos, words and video are prepared for your home specifically, and you see them before anyone else does."],
+    ["People stay accountable", "Software helps us prepare. A licensed person reviews every piece of work and answers for it."]),
+  sec("value_vs_appraisal", "Pricing", "Market value is not an appraisal", "Three different numbers people mean when they ask what a home is worth.",
+    ["Market value", "What a ready buyer is likely to pay now, shown by recent sales of similar homes and the homes competing with yours."],
+    ["An appraisal", "A licensed appraiser's opinion, usually ordered by the buyer's lender after a contract is signed."],
+    ["An online estimate", "A computer model built from public records. It cannot see your updates, your view or your floor plan, so it can miss in either direction."]),
+  sec("cma_method", "Pricing", "How a comparative market analysis is built", "The method, so you can check the work.",
+    ["Your home first", "Size, age, condition and updates, confirmed with you rather than copied from a record."],
+    ["The right comparisons", "Recent nearby sales of similar homes, plus the homes a buyer will tour alongside yours."],
+    ["Adjustments you can see", "Differences such as a garage, a pool or a newer roof are adjusted line by line, and each one is shown to you."]),
+  sec("pricing_strategies", "Pricing", "Three ways to enter the market", "Each has a trade-off. The choice is made together, with the evidence in front of us.",
+    ["Competitive entry", "Priced to draw the most buyers in the first weeks. It can bring several offers and leaves less room above the asking price."],
+    ["Market-aligned", "Priced where the evidence points. It draws steady interest and gives buyers few reasons to wait."],
+    ["Premium positioning", "Priced above the evidence for a home with something rare. It can take longer and may need a planned adjustment."]),
+  sec("photo_ready", "Preparation", "Rooms that photograph well", "Buyers meet your home online first.",
+    ["Simplify", "Clear counters, floors and shelves so each room shows its size."],
+    ["Refresh", "Clean the windows, replace dim or mismatched bulbs and fix anything a buyer would notice in a photo."],
+    ["Protect", "Put away mail, medicine, jewelry and anything with your name or account numbers on it."]),
+  sec("repairs", "Preparation", "Repairs worth making", "Spend where a buyer or an inspector will look.",
+    ["Safety first", "Loose railings, electrical problems and active leaks are worth fixing before anyone visits."],
+    ["Visible condition", "Sticking doors, dripping taps and worn caulk cost little to fix and change how cared-for a home feels."],
+    ["Keep the records", "Receipts, permits and warranties answer a buyer's questions before they are asked."]),
+  sec("staging", "Preparation", "Staging, simply", "Help a buyer picture the home as their own.",
+    ["Flow", "Arrange furniture so each room has a clear path and an obvious purpose."],
+    ["Light", "Open the blinds, turn on the lamps and let the best windows lead."],
+    ["The way in", "Trim, sweep and tidy the entry. It is the first photo and the first step inside."]),
+  sec("launch_plan", "Marketing", "Your launch plan", "Three phases, each one approved by you before it starts.",
+    ["Before launch", "Photos, the description and showing instructions are prepared and shown to you."],
+    ["Launch week", "The listing goes live everywhere at once, so every buyer sees the same home on the same day."],
+    ["Follow-through", "Showing activity and feedback are reviewed with you, and the plan changes if the market says so."]),
+  sec("storytelling", "Marketing", "Telling the home's story", "Accurate pictures and words, prepared for this home.",
+    ["Photography", "Professional photographs taken when the home is ready and the light is good."],
+    ["Video and tours", "A short video or a walk-through where it suits the home."],
+    ["Honest images", "Any virtual staging or edited image is labeled as such, so no buyer is surprised at the door."]),
+  sec("reach", "Marketing", "Reaching buyers and their agents", "Each channel reaches a different group of buyers. No channel guarantees a sale.",
+    ["The shared listing service", "The multiple listing service (MLS) that buyers' agents search every day."],
+    ["Online", "Listing websites and the social channels connected to your agent's account, with your approval."],
+    ["Direct outreach", "Neighbors, local agents and past clients who may know someone looking for a home like yours."]),
+  sec("communication", "Communication", "How you stay informed", "You choose the schedule and the channel.",
+    ["Updates", "A regular summary of activity, sent the way you prefer."],
+    ["Feedback", "What buyers and their agents said after showings, passed on as soon as it arrives."],
+    ["Decisions", "When a choice is yours, you get the options and their trade-offs in writing."]),
+  sec("showing_safety", "Showings", "Safe, simple showings", "Your home and your belongings stay protected.",
+    ["On your terms", "Each showing is requested and confirmed within the notice and hours you set."],
+    ["Valuables", "Lock away valuables, prescriptions and personal papers before the first showing."],
+    ["Afterward", "Lights, doors and locks are checked, and feedback is requested from the buyer's agent."]),
+  sec("offers", "Negotiation", "Evaluating offers", "The best offer is not always the highest number.",
+    ["Financial terms", "Price, deposit, credits and who pays which costs."],
+    ["Risk and timing", "Financing, contingencies and the closing date: what could delay or end the sale."],
+    ["What you keep", "What each offer would leave you after costs, compared side by side."]),
+  sec("under_contract", "Under contract", "From contract to closing", "The usual steps after you accept an offer.",
+    ["Inspections", "The buyer's inspector visits, and any repair requests are negotiated with you."],
+    ["Appraisal and financing", "The lender's appraiser values the home, and the loan moves to final approval."],
+    ["Title and settlement", "The title or settlement company confirms ownership, prepares the closing papers and handles the funds."]),
+  sec("local_rules", "Local considerations", "Rules that depend on where you live", "Your state and county set some steps. Each one is confirmed for your home.",
+    ["Insurance", "A buyer's insurer may ask about the roof, storm protection or past claims."],
+    ["Flood zone", "Flood-zone status and flood insurance can change a buyer's monthly cost."],
+    ["Association and permits", "Association approvals, and permits for past work, are gathered early so they do not hold up closing."]),
+  sec("compensation", "Compensation", "Brokerage fees are negotiable", "Fees are not set by law. They are agreed in writing between you and the brokerage.",
+    ["Listing services", "What the brokerage does for you, and its fee, are written into the listing agreement before work begins."],
+    ["Buyer-side requests", "A buyer may ask you to contribute to their agent's fee. Whether to agree is your decision, offer by offer."],
+    ["Written terms", "Every fee, and who pays it, is in writing before you sign."]),
+  sec("proceeds", "Your proceeds", "How your estimated proceeds are worked out", "An estimate until the settlement statement is final.",
+    ["The loan payoff", "Your lender's payoff includes interest to the closing day, so it differs from the balance on your monthly statement."],
+    ["Costs and credits", "Closing costs, any repair credits and prorated taxes come off the sale price."],
+    ["Confirmed at settlement", "The title or settlement company confirms the final figures before you sign."]),
+  sec("moving", "Moving", "Moving out and handing over", "Possession, keys and the last walk-through.",
+    ["Possession", "The contract says when the buyer gets the keys. Plan your move to that date, not the day after."],
+    ["Utilities and services", "Schedule final readings and cancel services for the day after closing."],
+    ["What to leave", "Keys, openers, codes and manuals for anything that stays with the home."]),
+])
+
+/** The six preparation steps of the "Prep your home to sell" tri-fold (the reference tri-fold's checklist panel, in original words). */
+export const PREP_STEPS: readonly TemplateCard[] = Object.freeze([
+  { title: "Clear the clutter", text: "Pack what you will not need for a few months." },
+  { title: "Deep clean", text: "Kitchens, baths, windows and floors." },
+  { title: "First impression", text: "Entry, lawn, front door and lighting." },
+  { title: "Small repairs", text: "Leaks, sticking doors, chipped paint." },
+  { title: "Photo-ready", text: "Open blinds, clear counters, lights on." },
+  { title: "Showing-ready", text: "A plan for pets, valuables and keys." },
+])
+
+/** The order the pre-listing presentation prints its explanatory pages in (the reference presentation's chapters). */
+export const PRESENTATION_SECTION_KEYS = ["approach", "value_vs_appraisal", "cma_method", "pricing_strategies", "photo_ready", "repairs", "staging", "launch_plan", "storytelling", "reach", "communication", "showing_safety", "offers", "under_contract", "local_rules", "compensation", "proceeds"] as const
+
+// ─── BUYER: the order of the buyer handbook and the buyer consultation worksheet ─────────────────────────────────────────────
+
+export const BUYER_SECTIONS: readonly TemplateSection[] = Object.freeze([
+  sec("representation", "Getting started", "Who represents you", "Before you tour, know who is working for you and on what terms.",
+    ["Your own agent", "An agent who represents you owes you advice, negotiation and confidentiality."],
+    ["A written agreement", "In most markets an agent now needs a written agreement with you before touring. It names the services, the term and how your agent is paid."],
+    ["Compensation is negotiable", "Your agent's fee is agreed with you in writing. A seller may offer to pay some or all of it, and that is part of each negotiation."]),
+  sec("priorities", "Your search", "What matters most to you", "A clear list makes every tour faster and every decision easier.",
+    ["Must-haves", "The few things you cannot do without, such as bedrooms, a commute or a single-level layout."],
+    ["Nice-to-haves", "Features you would trade for price, location or condition."],
+    ["Your timeline", "When you need to move, and what has to happen first, such as a lease ending or a sale."]),
+  sec("budget", "Money", "A budget you are comfortable with", "Start from the monthly cost of owning, not the price you are approved for.",
+    ["The full monthly cost", "Loan payment, property taxes, insurance, any association dues and a cushion for repairs."],
+    ["Cash you will need", "Down payment, closing costs, deposits and moving costs, with money left over afterward."],
+    ["Your comfort, not the maximum", "A lender may approve more than you want to spend. The comfortable number is the one that matters."]),
+  sec("preapproval", "Money", "Prequalified or preapproved", "Sellers take a preapproval more seriously, because a lender has checked your documents.",
+    ["Prequalification", "A quick estimate from what you tell a lender. Useful for planning, but it carries little weight with a seller."],
+    ["Preapproval", "A lender reviews your income, assets and credit and states how much it is prepared to lend."],
+    ["Documents to gather", "Recent pay stubs, tax returns, bank statements and photo identification."]),
+  sec("loan_choices", "Money", "Loan choices to ask a lender about", "Your lender explains which programs fit you. These are the questions to ask.",
+    ["Conventional loans", "Common for buyers with steady income and credit. Down payment and insurance rules vary."],
+    ["Government-backed loans", "FHA, VA and USDA programs have their own eligibility rules, property standards and costs."],
+    ["Fixed or adjustable", "A fixed rate keeps the payment steady. An adjustable rate can change, so ask how and when."]),
+  sec("search_strategy", "Your search", "Searching with a plan", "See the right homes quickly, and know the market before you need to act.",
+    ["Saved searches", "New listings that match your list reach you as soon as they are published."],
+    ["Know the market", "Recent sales and days on market show how quickly homes like yours are moving."],
+    ["Choosing a location", "Location is your choice. You get facts such as commute times, prices and amenities, never opinions about who lives where."]),
+  sec("touring", "Touring", "Touring homes well", "Use each visit to answer the questions a listing cannot.",
+    ["Look past the staging", "Notice the layout, the light, the storage and the noise, not the furniture."],
+    ["Check the big systems", "Note the age of the roof, heating, cooling and water heater, and ask for records."],
+    ["Compare while it is fresh", "Write down what you liked and what worried you before the next home."]),
+  sec("home_types", "Touring", "New construction, resale and associations", "Each type of home has its own paperwork and questions.",
+    ["New construction", "The builder's agent represents the builder. Bring your own agent to the first visit, and read the builder's contract and warranty."],
+    ["Resale homes", "Ask for disclosures and records, and budget for updates the home may need."],
+    ["Condos and associations", "Review the rules, the budget, the reserves and any planned special assessments before you commit."]),
+  sec("insurance", "Protection", "Insurance and storm risk", "Get insurance quotes early. Cost and availability can change the math on a home.",
+    ["Homeowner's insurance", "Your lender will require it. The roof, wind protection and claims history affect the price."],
+    ["Flood insurance", "A flood zone can require flood insurance, and homes outside one can still flood."],
+    ["Ask before you offer", "A quote during your search avoids surprises during the contract period."]),
+  sec("offers", "Offers", "Making a strong offer", "Price is one term among several. Strength comes from the whole package.",
+    ["Price from evidence", "Recent comparable sales and the home's condition set a sensible range."],
+    ["Terms that matter", "Deposit, financing, inspection period and closing date can make an offer stronger without raising the price."],
+    ["Multiple offers", "When several buyers compete, clean terms and a clear deadline count as much as the number."]),
+  sec("contingencies", "Under contract", "Deposits, contingencies and deadlines", "The contract's dates protect you only if they are met.",
+    ["Earnest money", "A deposit shows the seller you are serious. When it is refundable depends on the contract."],
+    ["Contingencies", "Inspection, financing and appraisal contingencies let you renegotiate or cancel within set periods."],
+    ["Deadlines", "Each period has an end date. Missing one can cost you a protection or your deposit."]),
+  sec("inspections", "Under contract", "Inspections and repair requests", "Find out what you are buying while you can still act on it.",
+    ["General inspection", "A licensed inspector reviews the structure, roof, systems and visible defects."],
+    ["Specialty inspections", "Wood-destroying insects, sewer lines, pools, mold or wind protection, as the home requires."],
+    ["Repair requests", "Ask for repairs, a credit or a price change, focusing on safety and major systems."]),
+  sec("appraisal_title", "Under contract", "Appraisal, title and final approval", "The lender and the title company finish their checks.",
+    ["Appraisal", "The lender's appraiser confirms the home supports the loan amount."],
+    ["Title and survey", "The title company checks ownership, liens and easements, and a survey can show boundaries."],
+    ["Final loan approval", "Avoid new debt, job changes and large deposits you cannot document until closing."]),
+  sec("closing_costs", "Closing", "Closing costs and wire safety", "Know the numbers before closing day, and protect the money that moves.",
+    ["Closing costs", "Lender fees, title charges, prepaid taxes and insurance are listed on your loan estimate."],
+    ["Closing disclosure", "Your final figures arrive at least three business days before closing. Compare them with your loan estimate."],
+    ["Wire fraud", "Before sending money, call the title company at a number you already know. Never trust wiring instructions sent by email alone."]),
+  sec("closing_day", "Closing", "Walk-through and closing day", "Confirm the home is as agreed, then sign.",
+    ["Final walk-through", "Check that agreed repairs are done and that everything conveying is still there."],
+    ["Closing day", "Bring photo identification and any funds by the method the title company confirms."],
+    ["Keys and possession", "The contract says when the keys are yours."]),
+  sec("after_closing", "After closing", "Your first months as an owner", "A few steps protect your home and your taxes.",
+    ["Property tax exemptions", "Many states offer an exemption for a primary home, with a filing deadline. Check your county's rules."],
+    ["Change the locks", "Rekey the doors and reset the garage and alarm codes."],
+    ["A maintenance plan", "Note filter changes, gutter cleaning and the age of each major system."]),
+])
+
+/** Planning worksheet rows (the buyer consultation worksheet's last slides) — write-in lines, never prefilled. */
+export const BUYER_PLANNING_ROWS = Object.freeze(["Areas you want to search", "Most comfortable monthly payment", "Must-have features", "Ideal move date", "Financing status and lender"])
+/** Property comparison rows (Home A / B / C). */
+export const BUYER_COMPARISON_ROWS = Object.freeze(["Address", "Price and monthly cost", "Condition and age of systems", "Commute and daily errands", "What you liked", "What worried you"])
+
+// ─── THE AGENT AND TEAM (box insert, presentation insert and gallery brochure) ─────────────────────────────────────────────
+
+export const AGENT_TEAM = Object.freeze({
+  meetSub: "One licensed person accountable for your sale, from the first conversation to the closing table.",
+  decisions: { title: "How decisions are made", text: "Price, terms and anything shown to the public are decided by people, with you. Nothing is published or sent in your name without your approval." },
+  tools: { title: "Tools that save you time", text: "Research and first drafts are prepared with software, and every word that reaches you or a buyer is read and approved by a person first." },
+  roles: Object.freeze([
+    { title: "Advice, pricing and negotiation", text: "Led by your agent personally, who presents every offer to you." },
+    { title: "Paperwork and deadlines", text: "Contract dates, documents and reminders are tracked in one place, so nothing waits on a phone call." },
+    { title: "Photography and presentation", text: "Photos, video and the written description are prepared for your home and shown to you before they go public." },
+    { title: "Local professionals", text: "Inspectors, photographers, movers and title companies are your choice. You can ask for names to consider; you are never required to use one." },
+  ] as TemplateCard[]),
+  promises: Object.freeze(["Updates on the schedule you choose", "Showing feedback passed on when buyers' agents share it", "Every offer presented to you, with its terms side by side", "Written terms before you sign anything"]),
+})
+
+// ─── THE NEWSLETTER (an original layout; its SECTIONS are the platform's one section model) ──────────────────────────────────
+//
+// Which sections print, and in what order, is NOT decided here: it is lib/kernel/newsletter/section-types.ts
+// NEWSLETTER_SECTION_TYPES (the canonical taxonomy every newsletter generator writes), read by the gallery template. This holds
+// only the WORDS a reader sees in a section's slot before the agent fills it. The market figures' labels are the market twin's
+// own (lib/market-reports/market-twin.ts), carried by the studio's data fields — never typed here.
+
+export const NEWSLETTER_COPY = Object.freeze({
+  mastheadLine: "Home and market notes",
+  contentsTitle: "In this issue",
+  snapshotSub: "Figures come from the market reading named under them, with its date. A figure with no source is left blank.",
+  /** What a reader sees above a section, where the section model's own label is a working name (it is otherwise the label). */
+  readerLabels: Object.freeze({ agent_intro: "A note from your agent", tips: "Real estate, explained", cta: "Your next step" } as Record<string, string>),
+  /** What each slot asks the agent for, before it is filled. A section model key with no line here shows its own description. */
+  slots: Object.freeze({
+    agent_intro: "Your opening note: two or three sentences on what this issue covers and why it matters to the people reading it.",
+    new_listings: "Each new listing from its record: the address, the price and one fact. A home that is no longer active comes out before sending.",
+    local_news: "One local news item in your own words, with its public source named.",
+    neighborhood_spotlight: "One neighborhood's parks, shops, roads or new building, from public sources. Describe places, never the people who live there.",
+    mortgage_rates: "A current rate from a named lender source, with its date. A rate shown here is not an offer of credit; a licensed loan officer quotes terms.",
+    testimonial: "A past client's own words, quoted with their written permission, and their name only if they agree to it.",
+    community_eats: "A local café or restaurant you like, with its street and hours from its own listing.",
+  } as Record<string, string>),
+  // REAL-ESTATE EDUCATION, not home maintenance (owner, 2026-12-11: "the objects are seasonal maintenance so these sections don't
+  // correlate to what the newsletter was supposed to be"). An agent's newsletter teaches how buying, selling and the market work.
+  tips: Object.freeze([
+    { title: "Know your number", text: "A home's value is a range, not one figure. Ask for a review that shows the recent sales behind it." },
+    { title: "Pre-approved, not pre-qualified", text: "A pre-approval means a lender has checked the paperwork. Sellers weigh it when offers compete." },
+    { title: "Read the days on market", text: "When homes sell quickly, buyers move fast. When they sit, there is room to talk about price and terms." },
+    { title: "Price to recent sales", text: "A new listing draws its most attention early. A price set from recent sales nearby brings the strongest offers." },
+    { title: "Inspect before you list", text: "A pre-listing inspection finds surprises early, while there is still time to fix them or disclose them." },
+    { title: "Plan both moves", text: "Selling and buying at once? Line up the timing, the financing and a backup plan before the sign goes up." },
+  ] as TemplateCard[]),
+  eventsSub: "Listed from each organizer's own public notice. Check times with the organizer before you go.",
+  eventLine: "Event name · day and time · place",
+  eventSource: "From the organizer's public notice",
+  cta: "Thinking about a move, or curious what your home could sell for? Ask for a review of your options. There is no obligation.",
+  ctaQr: "Scan to ask for your review",
+  /** The email edition carries the one-click unsubscribe link (lib/kernel/communications/assemble-email.ts); the printed edition
+   *  names it and the reply that works without it. */
+  unsubscribe: "You are receiving this because you asked to hear from us. To stop, use the unsubscribe link at the foot of the email edition, or reply with the word unsubscribe, and you will be removed.",
+  postalPrefix: "Mailing address: ",
+})

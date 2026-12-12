@@ -65,7 +65,6 @@ export function CdaReviewPanel() {
   // Send-to-title recipient. The closing agent is a person at a title company /
   // escrow / closing attorney, not a stored platform user, so it is captured here.
   const [titleEmail, setTitleEmail] = useState("")
-  const [titleName, setTitleName] = useState("")
 
   useEffect(() => { void reload() }, [])
 
@@ -84,7 +83,7 @@ export function CdaReviewPanel() {
 
   function closeDialog() {
     setActiveId(null); setMode(null); setReason("")
-    setTitleEmail(""); setTitleName("")
+    setTitleEmail("")
   }
 
   function handleApprove(cdaId: string) {
@@ -158,13 +157,14 @@ export function CdaReviewPanel() {
       const email = titleEmail.trim()
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast.error("Enter a valid closing-agent email"); return }
       startTransition(async () => {
+        // The typed address is a CONFIRMATION (wave 159, R2A-01): the server sends to the closing agent's e-mail RECORDED on the
+        // deal and refuses, in words, an address that does not match it.
         const res = await sendCdaToTitleAction({
           cdaId: activeId,
           recipientEmail: email,
-          recipientName: titleName.trim() || undefined,
           method: "email",
         })
-        if (res.success) { toast.success(`CDA delivered to ${email}`); closeDialog(); void reload() }
+        if (res.success) { toast.success(`CDA delivered to ${"recipient" in res && res.recipient ? res.recipient : email}`); closeDialog(); void reload() }
         else toast.error("error" in res ? res.error : "Send failed")
       })
       return
@@ -293,21 +293,17 @@ export function CdaReviewPanel() {
                   This is the disbursement authorization. The closing agent uses it to split funds at
                   closing, so it has to reach them — approving and signing it is not delivery.
                 </p>
+                <p className="text-sm text-muted-foreground">
+                  It goes only to the closing agent&apos;s email recorded on the deal&apos;s Title &amp; Escrow details. Type that
+                  address to confirm it. If the closer has changed, update the deal&apos;s Title &amp; Escrow record first.
+                </p>
                 <div className="space-y-1">
-                  <Label className="text-xs font-semibold">Closing agent email *</Label>
+                  <Label className="text-xs font-semibold">Confirm the closing agent email on record *</Label>
                   <Input
                     type="email"
                     value={titleEmail}
                     onChange={e => setTitleEmail(e.target.value)}
                     placeholder="closer@titlecompany.com"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs font-semibold">Name (optional)</Label>
-                  <Input
-                    value={titleName}
-                    onChange={e => setTitleName(e.target.value)}
-                    placeholder="Sarah Lee, First American Title"
                   />
                 </div>
               </>

@@ -32,9 +32,10 @@
 
 import "server-only"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
-import { latestByContact } from "./current"
+import { SPHERE_UNREADABLE_NOTE, basisDealsOf, latestByContact, npvBasisSignal, sphereBasisNote, sphereLeftOutNote, storedNpvValue } from "./current"
 import { createServiceClient } from "@/lib/supabase/service"
 import { WEALTH_ACTIVE_STATUSES } from "@/lib/wealth-advisor/recommendation-status"
+import { dealCommissionFigure, impactFigure, loadOwnCommissionHistory, type CommissionFigure } from "@/lib/finance/commission-leak-policy"
 
 // ─── Tunables (in one place so the model can be refined per brokerage) ────
 
@@ -47,9 +48,14 @@ const WEIGHTS = {
   recency:     0.10,   // freshness of last interaction
 } as const
 
-/** Average GCI per referral, used to multiply expected referral counts.
- *  Replaced per brokerage when historical referral GCI data is robust. */
-const FALLBACK_AVG_REFERRAL_GCI = 8500
+// TOMBSTONE (wave 159, lane 159C follow-up 4 — owner ruling: a figure nobody entered is no figure). An assumed
+// "average GCI per referral" of $8,500 used to price every contact's 5-year value here whenever the caller passed none
+// (no caller ever did), and from there the agent's sphere forecast and income gap. Survivor: the ONE impact ladder,
+// lib/finance/commission-leak-policy.ts — loadOwnCommissionHistory (the agent's own closed deals in this tenant) read
+// through impactFigure. With fewer than OWN_HISTORY_MIN_DEALS recorded commissions there is NO dollar figure: the row
+// stores npv_dollars 0 (the column DEFAULT) with a "not estimated" basis signal, and every reader says so in words.
+// SURVIVOR: loadOwnCommissionHistory at lib/finance/commission-leak-policy.ts:136, read through impactFigure at
+// lib/finance/commission-leak-policy.ts:127 (scripts/wave159-c-guard.ts derives both lines from that file's source).
 
 /** Projection horizon in years for the NPV $ figure */
 const HORIZON_YEARS = 5
@@ -81,6 +87,9 @@ export interface NpvSignal {
   label:   string
   weight:  number
   dollars?: number
+  /** Only on the one signal that records where the dollar figure came from (see ./current npvBasisSignal). */
+  basis?:  "own_history" | "not_estimated"
+  deals?:  number
 }
 
 export interface NpvScoreResult {
@@ -88,7 +97,8 @@ export interface NpvScoreResult {
   brokerageId:             string
   agentId:                 string | null
   npvScore:                number
-  npvDollars:              number
+  /** Null = not estimated (the agent has fewer than OWN_HISTORY_MIN_DEALS closed deals with a commission recorded). */
+  npvDollars:              number | null
   tier:                    NpvTier
   components: {
     transactionHistory:    number
@@ -110,11 +120,10 @@ export interface NpvScoreResult {
 export async function scoreContactNpv(input: {
   contactId:   string
   brokerageId: string
-  /** Average referral GCI specific to this agent/brokerage when available */
-  avgReferralGci?: number
+  /** One history read per agent across a run (the rollup cron passes one map per brokerage). */
+  historyCache?: Map<string, Promise<CommissionFigure | null>>
 }): Promise<NpvScoreResult> {
   const supabase = createServiceClient()
-  const avgRefGci = input.avgReferralGci ?? FALLBACK_AVG_REFERRAL_GCI
 
   // ── Load contact + related signal rows in parallel ───────────────────────
   const [contactRes, sphereRes, referralsRes, touchpointsRes, txnsRes, wealthRes] = await Promise.all([
@@ -139,7 +148,7 @@ export async function scoreContactNpv(input: {
       .eq("brokerage_id", input.brokerageId)
       .gte("sent_date", new Date(Date.now() - 365 * 86_400_000).toISOString().slice(0, 10)),
     supabase.from("transactions")
-      .select("id, purchase_price, commission_amount, estimated_commission, status, close_date")
+      .select("id, purchase_price, commission_amount, estimated_commission, commission_percentage, status, close_date")
       .eq("contact_id", input.contactId)
       .eq("brokerage_id", input.brokerageId),
     supabase.from("wealth_advisor_recommendations")
@@ -160,7 +169,7 @@ export async function scoreContactNpv(input: {
   const sphere = sphereRes.data as { score: number | null; last_interaction: string | null; touchpoints_count: number | null; referrals_given: number | null } | null
   const referrals = (referralsRes.data ?? []) as Array<{ id: string; status: string; commission_amount: number | null; commission_potential: number | null; value_estimate: number | null }>
   const touchpoints = (touchpointsRes.data ?? []) as Array<{ id: string; status: string; sent_date: string | null }>
-  const closedTxns = ((txnsRes.data ?? []) as Array<{ id: string; commission_amount: number | null; estimated_commission: number | null; status: string }>)
+  const closedTxns = ((txnsRes.data ?? []) as Array<{ id: string; purchase_price: number | null; commission_amount: number | null; estimated_commission: number | null; commission_percentage: number | null; status: string }>)
     .filter((t) => t.status === "closed")
   const wealthRecs = (wealthRes.data ?? []) as Array<{ id: string; opportunity_type: string | null; monthly_savings_estimate: number | null; one_time_proceeds_estimate: number | null }>
 
@@ -168,8 +177,13 @@ export async function scoreContactNpv(input: {
 
   // ── Component 1: Transaction history ───────────────────────────────────
   const closedCount = closedTxns.length
+  // The ladder's own-deal rungs (recorded → entered estimate → entered rate × price): commission_amount is DEFAULT 0, so
+  // `amount ?? estimate` never reached an entered estimate behind a 0. A deal with nothing entered adds nothing.
   const totalHistoricGci = closedTxns.reduce(
-    (s, t) => s + Number(t.commission_amount ?? t.estimated_commission ?? 0),
+    (s, t) => s + (dealCommissionFigure({
+      commission_amount: t.commission_amount, estimated_commission: t.estimated_commission,
+      commission_percent: t.commission_percentage, price: t.purchase_price,
+    })?.amount ?? 0),
     0,
   )
   const transactionHistory =
@@ -253,13 +267,25 @@ export async function scoreContactNpv(input: {
                      "dormant"
 
   // ── 5-year dollar NPV ──────────────────────────────────────────────────
-  // Expected referrals/year × avg referral GCI × horizon × engagement adjust
+  // Expected referrals/year × the agent's OWN middle recorded commission × horizon × engagement adjust. A referral has
+  // no deal record of its own, so only the ladder's history rung can price it; without it there is no figure.
+  const ownerAgentIdForHistory = (contact.agent_id as string | null) ?? null
+  let history: CommissionFigure | null = null
+  if (ownerAgentIdForHistory) {
+    const cache = input.historyCache
+    const pending = cache?.get(ownerAgentIdForHistory)
+      ?? loadOwnCommissionHistory(supabase, { agentId: ownerAgentIdForHistory, brokerageId: input.brokerageId })
+    if (cache && !cache.has(ownerAgentIdForHistory)) cache.set(ownerAgentIdForHistory, pending)
+    history = await pending
+  }
+  const referralValue = impactFigure(null, history)
   const annualRate = ANNUAL_REFERRAL_RATE[tier]
   const engagementAdjust = engagement / 100   // 0..1
   const recencyAdjust    = recency / 100      // 0..1
-  const npvDollars = Math.round(
-    annualRate * avgRefGci * HORIZON_YEARS * Math.max(engagementAdjust * 0.6 + recencyAdjust * 0.4, 0.2),
-  )
+  const npvDollars: number | null = referralValue
+    ? Math.round(annualRate * referralValue.amount * HORIZON_YEARS * Math.max(engagementAdjust * 0.6 + recencyAdjust * 0.4, 0.2))
+    : null
+  signals.push(npvBasisSignal(referralValue))
 
   // ── Recommended action + cadence + next touchpoint date ───────────────
   const cadenceDays = CADENCE_DAYS[tier]
@@ -327,7 +353,8 @@ export async function scoreContactNpv(input: {
     brokerage_id:               result.brokerageId,
     agent_id:                   result.agentId,
     npv_score:                  result.npvScore,
-    npv_dollars:                result.npvDollars,
+    // NOT NULL DEFAULT 0: 0 is "not estimated", and the basis signal in `signals` says which (storedNpvValue).
+    npv_dollars:                result.npvDollars ?? 0,
     tier:                       result.tier,
     transaction_history_score:  result.components.transactionHistory,
     referral_history_score:     result.components.referralHistory,
@@ -359,44 +386,92 @@ function formatUsd(n: number): string {
 
 // ─── Brokerage-wide rollup helper ─────────────────────────────────────────
 
+/** What the sphere adds to a forecast, and what it leaves out. */
+export interface SphereReferralProjection {
+  /** Dollars over the horizon from contacts whose value carries a basis — never an assumed amount. */
+  dollars:  number
+  /** Current contacts that carry a figure. */
+  counted:  number
+  /** Current contacts with NO figure (no commission history, or a row priced before the rule): not in `dollars`. */
+  leftOut:  number
+  /** The sentence the forecast says about `leftOut` (sphereLeftOutNote), or null when nothing was left out. When the
+   *  ledger could not be read it is SPHERE_UNREADABLE_NOTE: `dollars` 0 is then not a measurement. */
+  note:     string | null
+  /** What `dollars` is based on, in one sentence (sphereBasisNote: "… based on your N closed deals"), or null when
+   *  nothing is counted. Every surface that shows the sphere dollars says this beside them. */
+  basisNote: string | null
+  /** The deal counts on the counted contacts' own-history basis signals — what basisNote is built from, so a caller that
+   *  states a STORED sphere figure can say the same basis beside it (sphereBasisNote). */
+  basisDeals: number[]
+  /** True when the ledger read was REFUSED (supabase-js resolves a refusal): nothing was counted or left out. */
+  unreadable: boolean
+}
+
 /**
  * Sphere referral expected value over the next N days for an agent.
  * Used by the Income Forecast snapshot to add a sphere-contribution figure
- * on top of pipeline-only projections.
+ * on top of pipeline-only projections — only from contacts whose value has a basis (storedNpvValue); the rest are
+ * COUNTED and said, never priced.
+ *
+ * `db`: the caller's client. A reader acting for a signed-in person passes its own (RLS) client so the read is
+ * theirs; the cron and the gap analyzer pass none (service). Either way agent AND tenant pin the read.
  */
 export async function projectAgentSphereReferralValue(input: {
   agentId:     string
   brokerageId: string
   horizonDays?: number
-}): Promise<number> {
-  const supabase = createServiceClient()
+  db?:         { from(table: string): any }
+}): Promise<SphereReferralProjection> {
+  const supabase = input.db ?? createServiceClient()
   const horizonDays = input.horizonDays ?? 90
 
   // Latest NPV row per contact for this agent. Bound the lookup to recent
   // computations to avoid loading old/duplicate rows.
   const since = new Date(Date.now() - 30 * 86_400_000).toISOString()
-  const { data: rows } = await supabase
+  const { data: rows, error } = await supabase
     .from("lifetime_customer_npv_scores")
-    .select("contact_id, npv_dollars, tier, computed_at")
+    .select("contact_id, agent_id, brokerage_id, npv_dollars, signals, tier, computed_at")
     .eq("agent_id", input.agentId)
     .eq("brokerage_id", input.brokerageId)
     .gte("computed_at", since)
     .order("computed_at", { ascending: false })
     .limit(5000)
+  // A REFUSED read resolves (CLAUDE.md §3) — it is not "no lifetime customers". Nothing is counted and the sentence
+  // says the scores could not be read, so the forecast never reads a refusal as a measured $0.
+  if (error || !Array.isArray(rows)) {
+    return { dollars: 0, counted: 0, leftOut: 0, note: SPHERE_UNREADABLE_NOTE, basisNote: null, basisDeals: [], unreadable: true }
+  }
 
   // One shared newest-per-contact rule (./current) — this ledger is append-only,
   // and the income engine's copy of this logic was the one that got it wrong.
+  // The rows are RE-CHECKED against the agent and tenant after the read (as loadOwnCommissionHistory does), so a
+  // client that widened the read can never let another agent's or tenant's contact into this agent's slice.
   const current = latestByContact(
-    (rows ?? []) as Array<{ contact_id: string; npv_dollars: number; tier: NpvTier; computed_at?: string }>,
+    (rows as Array<{ contact_id: string; agent_id: string | null; brokerage_id: string | null; npv_dollars: number; signals: unknown; tier: NpvTier; computed_at?: string }>)
+      .filter((r) => r.agent_id === input.agentId && r.brokerage_id === input.brokerageId),
   )
 
   // Pro-rate the 5-year NPV $ to the requested horizon and apply the tier's
   // annual referral rate as the conversion probability per year.
   const fraction = horizonDays / 365
   let expected = 0
-  for (const { npv_dollars, tier } of current) {
-    const annualRate = ANNUAL_REFERRAL_RATE[tier]
-    expected += (Number(npv_dollars) / HORIZON_YEARS) * fraction * Math.min(annualRate, 1.0)
+  let counted = 0
+  let leftOut = 0
+  const deals: number[] = []
+  for (const { npv_dollars, signals, tier } of current) {
+    const value = storedNpvValue(npv_dollars, signals).dollars
+    if (value == null) { leftOut += 1; continue }
+    counted += 1
+    const n = basisDealsOf(signals)
+    if (n != null) deals.push(n)
+    const annualRate = ANNUAL_REFERRAL_RATE[tier] ?? 0
+    expected += (value / HORIZON_YEARS) * fraction * Math.min(annualRate, 1.0)
   }
-  return Math.round(expected)
+  const dollars = Math.round(expected)
+  return {
+    dollars, counted, leftOut, note: sphereLeftOutNote(leftOut),
+    basisNote: sphereBasisNote({ dollars, counted, horizonDays, deals }),
+    basisDeals: deals,
+    unreadable: false,
+  }
 }
