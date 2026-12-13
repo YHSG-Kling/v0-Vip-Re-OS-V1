@@ -75,6 +75,9 @@ import {
   reconfirmCdaAgainstStatementAction,
 } from "@/app/actions/cda-portal"
 import { preliminaryReviewOf } from "@/lib/transactions/cda-closing-policy"
+// WAVE 159 round Z (lane ZD3, integrator request from ZA2): a refused CDA step is told in words with what to do next — never the
+// door's code. The words live beside the verdicts that refuse; this screen decides nothing.
+import { cdaRefusalText, explainCdaRefusal, type CdaStep } from "@/lib/transactions/cda-signing-policy"
 import { CdaTemplateFieldsCard } from "./cda-template-fields-card"
 // agents.id → users.id. transactions.agent_id is an agents FK;
 // notifications.user_id is a users FK. Resolve, never substitute.
@@ -179,6 +182,16 @@ interface CDAWorkflowClientProps {
     created_at: string
     performed_by: string | null
   }>
+}
+
+/**
+ * The gate box's lines for a refused step: what happened, the door's own blockers when they are sentences (the final compliance
+ * check writes them in words; a database message among them is replaced by the step's words), then the next step.
+ */
+function cdaRefusalLines(step: CdaStep, error: unknown, blockers?: readonly string[] | null): string[] {
+  const copy = explainCdaRefusal(step, error)
+  const named = (blockers ?? []).map((b) => explainCdaRefusal(step, b).message).filter((m) => m !== copy.message)
+  return [copy.message, ...Array.from(new Set(named)), ...(copy.next ? [`Next step: ${copy.next}`] : [])]
 }
 
 export function CDAWorkflowClient({
@@ -341,7 +354,7 @@ export function CDAWorkflowClient({
         reason:      `cda_${kind}_upload`,
       })
       if (!stored.ok) {
-        setArtifactError(`Upload failed: ${stored.error}`)
+        setArtifactError(cdaRefusalText(explainCdaRefusal("upload", stored.error)))
         return
       }
       const res = await recordCdaClosingArtifactAction({
@@ -358,7 +371,7 @@ export function CDAWorkflowClient({
           reason:     `cda_${kind}_record_refused`,
           detail:     ("error" in res && res.error) || "the CDA artifact record was refused",
         })
-        setArtifactError(("error" in res && res.error) || "Could not record the document.")
+        setArtifactError(cdaRefusalText(explainCdaRefusal("upload", "error" in res ? res.error : undefined)))
         return
       }
       router.refresh()
@@ -378,7 +391,7 @@ export function CDAWorkflowClient({
       const res = await closeCdaAction({ cdaId: cda.id })
       setClosingCda(false)
       if (!res?.success) {
-        setArtifactError(("error" in res && res.error) || "Could not close the CDA.")
+        setArtifactError(cdaRefusalText(explainCdaRefusal("close", "error" in res ? res.error : undefined)))
         return
       }
       router.refresh()
@@ -395,7 +408,7 @@ export function CDAWorkflowClient({
       })
       setPayoutSaving(false)
       if (!res?.success) {
-        setPayoutError(("error" in res && res.error) || "Could not save your payout preference.")
+        setPayoutError(cdaRefusalText(explainCdaRefusal("payout", "error" in res ? res.error : undefined)))
         return
       }
       router.refresh()
@@ -435,7 +448,7 @@ export function CDAWorkflowClient({
     setReviewError(null); setReviewBusy(true)
     try {
       const res = await confirmPreliminaryCdReviewAction({ cdaId: cda.id })
-      if (!res.success) { setReviewError(res.error ?? "Could not record the review."); return }
+      if (!res.success) { setReviewError(cdaRefusalText(explainCdaRefusal("preliminary_review", res.error))); return }
       router.refresh()
     } finally { setReviewBusy(false) }
   }
@@ -452,7 +465,7 @@ export function CDAWorkflowClient({
           : [],
         message: corrNote.trim() || undefined,
       })
-      if (!res.success) { setReviewError(res.error ?? "Could not send the correction request."); return }
+      if (!res.success) { setReviewError(cdaRefusalText(explainCdaRefusal("correction", res.error))); return }
       setCorrectionOpen(false); setCorrStatement(""); setCorrExpected(""); setCorrNote("")
       router.refresh()
     } finally { setReviewBusy(false) }
@@ -467,11 +480,11 @@ export function CDAWorkflowClient({
       const path = `transactions/${transaction.id}/cda-signed-external/${Date.now()}_${file.name}`
       const { putAndSign, removeOrRecordOrphan } = await import("@/lib/storage/put-and-sign")
       const stored = await putAndSign(supabase, { bucket: "transaction-documents", path, body: file, contentType: file.type || undefined, reason: "cda_signed_external_upload" })
-      if (!stored.ok) { setExternalSignedError(`Upload failed: ${stored.error}`); return }
+      if (!stored.ok) { setExternalSignedError(cdaRefusalText(explainCdaRefusal("upload", stored.error))); return }
       const res = await returnExternallySignedCdaAction({ cdaId: cda.id, fileName: file.name, fileUrl: stored.ref })
       if (!res.success) {
         await removeOrRecordOrphan(supabase, { bucket: "transaction-documents", objectPath: stored.path, reason: "cda_signed_external_refused", detail: res.error ?? "the signed CDA return was refused" })
-        setExternalSignedError(res.error ?? "Could not record the signed CDA.")
+        setExternalSignedError(cdaRefusalText(explainCdaRefusal("signed_return", res.error)))
         return
       }
       router.refresh()
@@ -501,7 +514,7 @@ export function CDAWorkflowClient({
         reason:      "preliminary_cd_upload",
       })
       if (!stored.ok) {
-        setPrelimError(`Upload failed: ${stored.error}`)
+        setPrelimError(cdaRefusalText(explainCdaRefusal("upload", stored.error)))
         return
       }
       const res = await uploadPreliminaryCdAction({
@@ -518,7 +531,7 @@ export function CDAWorkflowClient({
           reason:     "preliminary_cd_record_refused",
           detail:     res?.error ?? "the preliminary CD record was refused",
         })
-        setPrelimError(res?.error ?? "Could not record the preliminary CD.")
+        setPrelimError(cdaRefusalText(explainCdaRefusal("upload", res?.error)))
         return
       }
       router.refresh()
@@ -541,7 +554,7 @@ export function CDAWorkflowClient({
           commissionBreakdown: {},
         })
         if (!res?.success) {
-          setGateError([res?.error ?? "Could not open the CDA for drafting."])
+          setGateError(cdaRefusalLines("draft", res?.error))
           return
         }
         setShowGenerateDialog(false)
@@ -563,11 +576,7 @@ export function CDAWorkflowClient({
           // Full document compliance runs BEFORE the CDA can be accepted. When it
           // refuses, name what is missing rather than showing a bare failure.
           const blockers = (res as { blockers?: string[] })?.blockers
-          setGateError(
-            blockers?.length
-              ? blockers
-              : [res?.error ?? "Submission was blocked by the final compliance check."],
-          )
+          setGateError(cdaRefusalLines("submit", res?.error, blockers))
           return
         }
         setShowSubmitDialog(false)
@@ -586,7 +595,7 @@ export function CDAWorkflowClient({
       try {
         const res = await approveCdaAction({ cdaId: cda.id })
         if (!res?.success) {
-          setGateError([res?.error ?? "Approval was not allowed."])
+          setGateError(cdaRefusalLines("approve", res?.error))
           return
         }
         setShowApproveDialog(false)
@@ -669,7 +678,7 @@ export function CDAWorkflowClient({
                   setReconfirmBusy(true); setReconfirmError(null)
                   const r = await reconfirmCdaAgainstStatementAction({ transactionId: transaction.id, documentId: statementHoldDocumentId })
                   setReconfirmBusy(false)
-                  if (!r.success) { setReconfirmError((r.error ?? "The CDA could not be re-confirmed.").replace(/^[a-z_]+:\s*/, "")); return }
+                  if (!r.success) { setReconfirmError(cdaRefusalText(explainCdaRefusal("reconfirm", r.error))); return }
                   router.refresh()
                 }}>{reconfirmBusy ? "Re-confirming…" : "I compared them — re-confirm this CDA"}</Button>
               ) : (

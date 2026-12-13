@@ -232,3 +232,168 @@ export function verifyCdaReleaseEvidence(input: { rows: ReadonlyArray<CdaEvidenc
   if (!sig.ok) return sig
   return { ok: true, approvedBy: appr.approvedBy, signedBy: sig.signedBy, signatureRowId: sig.signatureRowId, signedPayees: sig.signedPayees }
 }
+
+// ─── THE REFUSAL, IN WORDS (wave 159 round Z, lane ZD3 — integrator request from lane ZA2) ─────────────────────────────────────
+// The CDA doors (app/actions/cda-portal.ts) refuse with codes — "forbidden", "not_found", "cannot_approve_from_status:submitted" —
+// and the two CDA review screens (app/dashboard/compliance/components/os/cda-review-panel.tsx and
+// app/dashboard/transactions/[id]/cda/cda-workflow-client.tsx) put that code in front of a person. This maps every refusal a CDA
+// door returns onto what happened and what to do next. It decides NOTHING: the doors refuse and this only says so, so the approval
+// logic is untouched. A refusal the door already wrote as a sentence is kept (several are, e.g. CDA_RELEASE_ROSTER_REFUSAL); a
+// database's own message, a record id or a code this table does not know is never shown — the step's own words are. PURE, no
+// imports, so a client screen can use it.
+
+/** Which screen step was refused — chooses the words when the code itself is unknown. Never rendered. */
+export type CdaStep =
+  | "approve" | "sign" | "send" | "send_back" | "override" | "signature_check" | "draft" | "submit"
+  | "preliminary_review" | "correction" | "upload" | "close" | "payout" | "reconfirm" | "signed_return"
+
+export interface CdaRefusalCopy {
+  /** What happened, in plain words. */
+  message: string
+  /** What the person can do next; null when the refusal's own sentence already says it, or nothing is left to do. */
+  next: string | null
+}
+
+const CDA_STEP_WORDS: Record<CdaStep, { did: string; next: string }> = {
+  approve:            { did: "The CDA was not approved",                     next: "Refresh the page to see where this CDA is now, then try again." },
+  sign:               { did: "The CDA was not signed",                       next: "Refresh the page to see where this CDA is now, then try again." },
+  send:               { did: "Nothing was sent to the closing agent",        next: "Refresh the page to see where this CDA is now, then try again." },
+  send_back:          { did: "The CDA was not sent back to the agent",       next: "Refresh the page to see where this CDA is now, then try again." },
+  override:           { did: "The manual override was not recorded",         next: "Refresh the page, then try the override again." },
+  signature_check:    { did: "The signature check did not run",              next: "Try the signature check again shortly." },
+  draft:              { did: "The CDA could not be opened for drafting",     next: "Refresh the page, then try again." },
+  submit:             { did: "The CDA was not submitted",                    next: "Refresh the page, then submit again." },
+  preliminary_review: { did: "The statement review was not recorded",        next: "Refresh the page, then record the review again." },
+  correction:         { did: "The correction request was not sent",          next: "Refresh the page, then send the correction again." },
+  upload:             { did: "The document was not recorded",                next: "Upload the document again." },
+  close:              { did: "The CDA was not closed",                       next: "Refresh the page, then try again." },
+  payout:             { did: "Your payout preference was not saved",         next: "Try saving it again." },
+  reconfirm:          { did: "The CDA was not re-confirmed",                 next: "Refresh the page, then re-confirm it again." },
+  signed_return:      { did: "The signed CDA was not recorded",              next: "Upload the signed CDA again." },
+}
+
+/** CHECK vocabulary of closing_disclosure_agreement.status, in words (scripts/check-vocabularies.ts). */
+const CDA_STATUS_WORDS: Record<string, string> = {
+  approved: "already approved",
+  awaiting_preliminary_cd: "waiting for the preliminary closing statement",
+  cancelled: "cancelled",
+  changes_requested: "back with the agent for changes",
+  drafting: "still being drafted",
+  pending: "not submitted yet",
+  rejected: "rejected",
+  submitted: "submitted and waiting for compliance",
+}
+
+const SUPPORT = "Try again shortly; if it keeps happening, contact platform support."
+
+/** Every refusal code a CDA door returns, in words. `detail: true` keeps a tail the door wrote as a sentence (never an id). */
+const CDA_REFUSAL_WORDS: Record<string, { message: string; next: string | null; detail?: true }> = {
+  unauthenticated: { message: "Your session has ended, so nothing was done.", next: "Sign in again, then retry." },
+  no_tenant: { message: "Your account is not linked to a brokerage, so nothing was done.", next: "Sign in with your brokerage account." },
+  not_on_deal_desk: { message: "Only the deal's team, its coordinator, compliance and the broker can act on this CDA, and this deal is not one you work.", next: "Ask the deal's broker or compliance officer to do this step." },
+  forbidden: { message: "Your role cannot do this step on a CDA.", next: "Ask a compliance officer, a broker or an admin to do it.", detail: true },
+  forbidden_broker_only: { message: "Only a broker or a broker admin can sign the CDA.", next: "Ask the brokerage's broker to sign it." },
+  forbidden_release_roster: { message: "Only the brokerage's compliance officer, a broker or an admin can release a disbursement authorization to the closing agent.", next: "Ask one of them to send it." },
+  not_found: { message: "This CDA could not be found in your brokerage — it may have been replaced.", next: "Refresh the page." },
+  transaction_not_found: { message: "This deal could not be found in your brokerage.", next: "Open the deal again from your transactions list." },
+  invalid_transaction: { message: "This deal could not be found in your brokerage.", next: "Open the deal again from your transactions list." },
+  handled_via_external_form_platform: { message: "This brokerage signs CDAs on its outside forms platform, so this step is not done here.", next: "Complete it on the forms platform, then upload the signed CDA on this deal." },
+  brokerage_on_platform_use_in_app_broker_signature: { message: "This brokerage signs CDAs here in the app, so an outside signed copy is not accepted.", next: "Have the broker sign it from the review queue." },
+  agent_signoff_required: { message: "The agent has not signed off on this CDA yet, so it cannot be approved.", next: "Ask the deal's agent to review and sign off, then approve it." },
+  signature_check_failed_use_manual_override: { message: "Required signatures are missing on this deal's documents.", next: "Collect the missing signatures, or use Manual Override with a written reason if you still need to approve." },
+  contract_check_failed_use_manual_override: { message: "The CDA split does not match the agent's brokerage contract.", next: "Send it back for changes, or use Manual Override with a written reason if the difference is intentional." },
+  preliminary_statement_correction_pending: { message: "A correction to the preliminary closing statement is still open, so its figures cannot be approved yet.", next: "Review the corrected statement from title, then approve." },
+  closing_file_not_ready: { message: "The closing file is not ready.", next: "Clear what the closing file lists, then try again.", detail: true },
+  final_compliance_failed: { message: "The final compliance check found open items on this deal.", next: "Fix the items listed, then submit again." },
+  attestation_not_asked: { message: "The closing question could not be added to this deal's checklist, so nothing was submitted.", next: SUPPORT },
+  attestation_not_upgraded: { message: "The closing question could not be made a required item on this deal's checklist, so nothing was submitted.", next: SUPPORT },
+  attestation_missing: { message: "The closing question could not be found on this deal, so the answer was not saved.", next: "Refresh the page and answer again; if it keeps happening, contact platform support." },
+  closing_attestation_required: { message: "The closing question has not been answered: is any executed change (an amendment, an addendum, a fee change) unrecorded?", next: "Answer the closing question on this page, then submit again." },
+  broker_signature_required: { message: "The broker has not signed this CDA yet, so it cannot go to the closing agent.", next: "Ask the broker to sign it, then send it." },
+  already_signed: { message: "The broker has already signed this CDA.", next: "Refresh the page — it is ready to send to the closing agent." },
+  already_delivered: { message: "This CDA has already been delivered to the closing agent.", next: "Refresh the page to see the delivery." },
+  cda_already_approved: { message: "This CDA is already approved, so it can no longer be edited.", next: "If a figure is wrong, ask compliance to send it back for changes." },
+  cda_already_authorized: { message: "A disbursement authorization has already been released on this deal, so how it closes cannot change.", next: "Ask compliance or the broker if something has to change." },
+  only_assigned_agent_can_draft: { message: "Only the deal's assigned agent can draft its CDA.", next: "Ask the assigned agent to draft it." },
+  only_assigned_agent_can_submit: { message: "Only the deal's assigned agent can submit its CDA.", next: "Ask the assigned agent to submit it." },
+  deal_closes_without_cda: { message: "This deal closes without a CDA.", next: "Use the payout preference on this page instead.", detail: true },
+  deal_uses_cda: { message: "This deal closes with a CDA, so a payout preference is not used.", next: "Draft and submit the CDA instead.", detail: true },
+  deal_completed: { message: "This deal is already completed, so how it closes cannot change.", next: "Ask compliance if something has to change." },
+  mode_invalid: { message: "That closing choice is not one this deal accepts.", next: "Refresh the page and choose again." },
+  already_in_mode: { message: "The deal is already set to close that way.", next: null },
+  reason_required: { message: "A reason is required.", next: "Write what has to change, then send it." },
+  reason_required_min_10_chars: { message: "The override reason must be at least 10 characters.", next: "Write a fuller reason, then try again." },
+  description_required: { message: "The unrecorded change was not described.", next: "Add a short description, then answer again." },
+  answer_invalid: { message: "That answer is not one of the choices.", next: "Choose an answer, then save it again." },
+  no_preliminary_statement_on_file: { message: "No preliminary closing statement is on file for this deal.", next: "Upload the preliminary statement from title first." },
+  no_discrepancy_documented: { message: "No discrepancy was described, so no correction was sent.", next: "List what is wrong on the statement, then send the correction." },
+  document_not_on_this_deal: { message: "That document is not on this deal.", next: "Choose a document from this deal's file." },
+  signed_document_required: { message: "No signed CDA was attached.", next: "Attach the signed CDA, then upload it again." },
+  no_signed_cda_pdf: { message: "There is no signed CDA document to send.", next: "Have the broker sign it so the signed document exists, then send it." },
+  cda_partner_payee_unnamed: { message: "An outside payee on this CDA has no name on file, so the closing agent could not be told who to pay. Nothing was sent.", next: "Add the referral partner's name on the deal, then send it again." },
+  transaction_has_no_agent: { message: "This deal has no agent assigned.", next: "Assign the deal's agent, then try again." },
+  agent_user_not_found: { message: "The deal's agent has no sign-in on file, so they could not be told.", next: "Check the agent's account, then try again." },
+  statement_hold_unverified: { message: "The statement hold could not be confirmed, so nothing was attached.", next: SUPPORT, detail: true },
+  delivery_failed: { message: "The CDA could not be delivered to the closing agent.", next: "Check the closing agent's address on the deal, then send it again; if it keeps happening, contact platform support." },
+  delivery_not_recorded: { message: "The CDA may have been delivered, but the delivery could not be recorded.", next: "Do not send it again yet — refresh the page; if it still shows as not sent, contact platform support." },
+}
+
+const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i
+/** A database's or a provider's own message — accurate, and not something a person can act on. */
+const TECHNICAL_RE = /PGRST\d|violates|row-level security|permission denied|duplicate key|does not exist|null value in column|syntax error|JWT|ECONN|fetch failed|\bundefined\b|\bnull\b|matched no row|no row/i
+
+function humanTail(tail: string): string | null {
+  const t = tail.trim()
+  if (!t || !/\s/.test(t) || UUID_RE.test(t) || TECHNICAL_RE.test(t) || /\b[a-z]+_[a-z_]+\b/.test(t)) return null
+  return /[.!?]$/.test(t) ? t : `${t}.`
+}
+
+/** PURE — the words a person reads for a CDA door's refusal. Never returns the code, an id or a database message. */
+export function explainCdaRefusal(step: CdaStep, error: unknown): CdaRefusalCopy {
+  const words = CDA_STEP_WORDS[step]
+  const raw = typeof error === "string" ? error.trim() : ""
+  const unknown: CdaRefusalCopy = { message: `${words.did}.`, next: words.next }
+  if (!raw) return unknown
+  const coded = /^([a-z][a-z0-9_]*)(?::\s*([\s\S]*))?$/.exec(raw)
+  if (!coded) {
+    // Already a sentence: the door's own words are kept — they start with a capital — unless they are a database's message, carry a
+    // record id or a snake_case name.
+    if (!/^[A-Z"“]/.test(raw) || TECHNICAL_RE.test(raw) || UUID_RE.test(raw) || /\b[a-z]+_[a-z0-9_]+\b/.test(raw)) return { message: `${words.did}: the record could not be saved or read.`, next: SUPPORT }
+    return { message: raw, next: null }
+  }
+  const [, code, tail = ""] = coded
+  const status = /^cannot_[a-z_]+_from_status$/.test(code) ? tail.trim() : null
+  if (status !== null) {
+    const where = CDA_STATUS_WORDS[status]
+    return { message: where ? `${words.did}: this CDA is ${where}.` : `${words.did}: this step does not apply to the CDA as it stands now.`, next: "Refresh the page to see where it is now." }
+  }
+  const known = CDA_REFUSAL_WORDS[code]
+  if (known) {
+    const kept = known.detail ? humanTail(tail) : null
+    return { message: kept ? `${known.message} ${kept}` : known.message, next: known.next }
+  }
+  if (/_read_refused$|_unreadable$|_unavailable$/.test(code)) return { message: `${words.did}: part of the record this step depends on could not be read.`, next: SUPPORT }
+  if (/_not_recorded$|_failed$|_refused$/.test(code)) return { message: `${words.did}: the change could not be saved.`, next: SUPPORT }
+  return { message: `${words.did}. The reason given is not one this screen can explain.`, next: `${words.next} If it keeps happening, contact platform support.` }
+}
+
+/** The copy as one line, for a screen that shows a single string. */
+export function cdaRefusalText(copy: CdaRefusalCopy): string {
+  return copy.next ? `${copy.message} Next step: ${copy.next}` : copy.message
+}
+
+/**
+ * PURE — one missing-document line of the signature check (app/actions/cda-portal.ts runSignatureCheckForCdaAction writes
+ * missing_docs as { document_type, reason } with the stored status inside the reason, e.g. `Status="pending_signature" — …`), in
+ * words for the review screen. Display only: the check and its verdict are unchanged.
+ */
+export function cdaMissingDocWords(d: { document_type?: unknown; reason?: unknown }): string {
+  const plain = (v: unknown) => String(v ?? "").replace(/_/g, " ").trim()
+  const type = plain(d.document_type) || "A document"
+  const reason = String(d.reason ?? "")
+    .replace(/^(?:Document )?status="([^"]*)"\s*/i, (_m, st: string) => `it is ${plain(st) || "in no status"} `)
+    .replace(/not finalized \+ signed/, "not finalized and signed")
+    .replace(/\b[a-z]+(?:_[a-z0-9]+)+\b/g, (w) => w.replace(/_/g, " "))
+    .trim()
+  return `${type.charAt(0).toUpperCase()}${type.slice(1)}: ${reason || "not signed off"}`
+}

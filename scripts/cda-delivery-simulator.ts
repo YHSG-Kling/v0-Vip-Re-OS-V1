@@ -77,8 +77,10 @@ console.log("\n── a signed CDA stays visible until it is DELIVERED ──")
     /recipientEmail: email/.test(panel) && /setTitleEmail/.test(panel) && !/recipientName:/.test(panel))
   check("…validated before dispatch, since this is where the money instruction goes",
     /Enter a valid closing-agent email/.test(panel))
+  // The RULE, not a waypoint (CLAUDE.md §2): the failure branch reports — in words since wave 159 round Z (lane ZD3), where the
+  // door's code used to be toasted raw — through a helper that itself raises the error toast.
   check("a failed send is reported, not swallowed",
-    /toast\.error\("error" in res \? res\.error : "Send failed"\)/.test(panel))
+    /else\s+toastCdaRefusal\(\s*"send"\s*,\s*res\s*\)/.test(panel) && /function toastCdaRefusal\([^)]*\)\s*\{[\s\S]*?toast\.error\(/.test(panel))
 }
 
 console.log("\n── the server gate behind it is unchanged and still real ──")

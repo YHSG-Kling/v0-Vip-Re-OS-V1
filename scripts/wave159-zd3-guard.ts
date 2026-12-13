@@ -24,6 +24,9 @@
  *         criterion is saved by the journey task (app/actions/journey-tasks.ts completeTask).
  *   S6    CLAUDE.md §6: the two getBuyerCoaching exports are one function in two layers — under app/ only the session door
  *         (app/actions/buyer-coaching.ts) reaches the engine, and the coaching page goes through the door.
+ *   CDA   (integrator request from lane ZA2) the two CDA review screens never show a refusal CODE: every code a CDA door returns
+ *         is told in words with a next step (lib/transactions/cda-signing-policy.ts explainCdaRefusal), a database message or a
+ *         record id is never shown, a door's own sentence is kept, and the words decide nothing (the doors do not read them).
  *
  * Stubbed (counted, never a product edit): server-only; next/cache; next/headers; lib/supabase/server + service (the in-memory
  * client, the session user is the fixture's seat); lib/ai/models + lib/ai/generate (counted — every proof expects ZERO model
@@ -50,9 +53,9 @@ const ROOT = process.env.W159ZD3_ROOT ? resolve(process.env.W159ZD3_ROOT) : proc
 let passed = 0, failed = 0
 const fails: string[] = []
 /** A NEGATIVE proves nothing where the door it judges does not exist (it would pass by absence): held red until the doors exist. */
-const DOORS: Record<string, boolean> = { Z21: false, RA11: false, RA14: false, P7: false, P11: false }
+const DOORS: Record<string, boolean> = { Z21: false, RA11: false, RA14: false, P7: false, P11: false, CDA: false }
 function check(name: string, ok: boolean, detail?: unknown) {
-  const gate = /^(Z21|RA11|RA14|P7|P11) NEGATIVE/.exec(name)?.[1]
+  const gate = /^(Z21|RA11|RA14|P7|P11|CDA) NEGATIVE/.exec(name)?.[1]
   if (gate && !DOORS[gate]) { detail = `HELD: the ${gate} doors do not exist at this tree, so this absence is not evidence (${ok ? "it would have passed by absence" : "it also fails on its own reading"})`; ok = false }
   if (ok) { passed++; console.log(`  ✓ ${name}`) } else { failed++; fails.push(name); console.log(`  ✗ ${name}${detail === undefined ? "" : ` — ${String(typeof detail === "string" ? detail : JSON.stringify(detail)).slice(0, 420)}`}`) }
 }
@@ -246,11 +249,13 @@ async function main() {
   const MS = await load("app/actions/onboarding/mentor-session.ts")
   const PC = await load("lib/portal/persona-config.ts")
   const WQ = await load("lib/customer-intelligence/website-question-topics.ts")
+  const SP = await load("lib/transactions/cda-signing-policy.ts")
   DOORS.Z21 = hasFn(AC, "coachingHelpLadder") && hasFn(AC, "revokeMentorClientContext") && hasFn(MS, "revokeClientShareAction") && hasFn(AC, "peerContextFor")
   DOORS.RA11 = hasFn(WQ, "draftFaqArticle")
   DOORS.RA14 = hasFn(AC, "peerContextFor") && hasFn(WQ, "draftFaqArticle") && hasFn(AC, "coachingHelpLadder")
   DOORS.P7 = /function inboxThreadOutcome\(/.test(stripComments(raw("app/actions/ai-communication-hub.ts")))
   DOORS.P11 = hasFn(PC, "planPersonaRecommendations") && hasFn(PC, "statedInvestorCriteriaFromForm")
+  DOORS.CDA = hasFn(SP, "explainCdaRefusal") && hasFn(SP, "cdaMissingDocWords")
   console.log(`  doors present: ${Object.entries(DOORS).map(([g, v]) => `${g}=${v ? "yes" : "no"}`).join(" ")}`)
 
   await z21Weekly(AC)
@@ -262,6 +267,7 @@ async function main() {
   await p7()
   await p11(PC)
   await s6()
+  await cdaWords(SP)
 
   section("STUBS AND SIDE EFFECTS")
   check("no model call was made by any door in this proof (every number came from a row)", G.__ZD3.model === 0, G.__ZD3.model)
@@ -289,6 +295,7 @@ async function main() {
     "The inbox outcome reads up to 500 obligations for the threads on screen; a thread with more history shows its worst open one among those.",
     "A FAQ draft is drafted, never answered: whether a person writes a good answer is not measurable here.",
     "Renders are read from source (the chip, the explanation, the moment card); no browser drove these screens in this guard.",
+    "CDA: the refusal codes are DERIVED from the doors' comment-stripped source (an `error:` literal that is a code); a code built at run time from a variable (e.g. a provider's reason passed through) is judged only by the unknown-code rule. The two screens' toasts and gate lines are judged from stripped source; the sibling cards on the CDA page (closing verification, concessions, fees, referral, readiness) call other doors and are not in this gate.",
   ]) console.log(`  · ${b}`)
   if (failed > 0) process.exit(1)
 }
@@ -678,6 +685,70 @@ async function s6() {
   sit(U.ivy)
   const asContact = (await drive(() => fn(BC, "getBuyerCoaching")({ contactId: C.sam }))).r as any
   check("S6 the door refuses a contact seat (the agent's playbook is not the buyer's)", asContact?.success === false, asContact)
+}
+
+// ── CDA · the review screens tell a refusal in words (integrator request from lane ZA2) ─────────────────────────────────
+/** The shapes that put a door's refusal straight in front of a person: a toast or an error setter fed `x.error`. */
+function rawRefusalRenders(stripped: string): string[] {
+  const direct = /(toast\.(?:error|warning)|set[A-Z]\w*(?:Error|Notice|Message))\(\s*\[?\s*\(?\s*(?:"error"\s+in\s+\w+\s*(?:&&|\?)\s*)?\w+\??\.error\b/g
+  const templated = /set[A-Z]\w*(?:Error|Notice|Message)\(\s*`[^`]*\$\{\s*\w+\??\.error\s*\}/g
+  return [...stripped.matchAll(direct), ...stripped.matchAll(templated)].map((m) => m[0])
+}
+async function cdaWords(SP: any) {
+  const explain = (step: string, e: unknown) => (hasFn(SP, "explainCdaRefusal") ? SP.explainCdaRefusal(step, e) : { message: String(e ?? ""), next: null })
+  const said = (c: { message: string; next: string | null }) => `${c.message} ${c.next ?? ""}`
+  section("CDA POSITIVE · every refusal a CDA door returns is told in words, with what to do next")
+  const DOOR_FILES = ["app/actions/cda-portal.ts", "app/actions/cda-portal-list.ts", "lib/transactions/role-guard.ts", "lib/commission/closing-verification.ts",
+    ...readdirSync(join(ROOT, "lib/transactions")).filter((f) => /^cda-.*\.ts$/.test(f)).map((f) => `lib/transactions/${f}`)]
+  const codes = new Set<string>()
+  for (const f of DOOR_FILES) {
+    if (!existsSync(join(ROOT, f))) continue
+    for (const m of stripComments(raw(f)).matchAll(/error:\s*["`]([a-z][a-z0-9_]*)(?=[:"`])/g)) codes.add(m[1])
+  }
+  check("CDA positive control: the code finder still recognises the codes it was written for (forbidden, agent_signoff_required, cannot_approve_from_status)", codes.has("forbidden") && codes.has("agent_signoff_required") && codes.has("cannot_approve_from_status"), [...codes].slice(0, 8))
+  const unknownWords = explain("approve", "zz_no_such_refusal_code").message
+  const ID = "1b4e28ba-2fa1-11d2-883f-0016d3cca427"
+  const spoken = [...codes].sort().map((c) => {
+    const input = /^cannot_[a-z_]+_from_status$/.test(c) ? `${c}:submitted` : `${c}: refused_detail ${ID}`
+    return { c, copy: explain("approve", input) }
+  })
+  const leaks = spoken.filter(({ c, copy }) => said(copy).includes(c) || ENUM_OR_UUID.test(said(copy)) || said(copy).includes(ID)).map(({ c, copy }) => `${c} → ${said(copy)}`)
+  check(`CDA POSITIVE none of the ${codes.size} refusal codes derived from the CDA doors reaches a person as a code, an id or a snake_case word`, codes.size > 0 && leaks.length === 0, leaks.slice(0, 4))
+  const unexplained = spoken.filter(({ copy }) => copy.message === unknownWords || !copy.next && !/already set/.test(copy.message)).map(({ c }) => c)
+  check(`CDA POSITIVE each of the ${codes.size} derived codes has its own words and a next step (none falls to the unknown-code sentence)`, codes.size > 0 && unexplained.length === 0, unexplained.slice(0, 8))
+  const forb = explain("approve", "forbidden")
+  check("CDA POSITIVE 'forbidden' on approval reads as the role it takes and who to ask", /Your role cannot do this step on a CDA\./.test(forb.message) && /compliance officer, a broker or an admin/.test(forb.next ?? ""), forb)
+  const st = explain("approve", "cannot_approve_from_status:changes_requested")
+  check("CDA POSITIVE a status refusal names where the CDA is, in words ('back with the agent for changes'), and says to refresh", /back with the agent for changes/.test(st.message) && /Refresh/.test(st.next ?? ""), st)
+  const file = explain("approve", "closing_file_not_ready: 2 required documents not yet provided — all disclosures and brokerage docs must be on file.")
+  check("CDA POSITIVE the closing file's own blocker sentences are kept after the words", /^The closing file is not ready\. 2 required documents not yet provided/.test(file.message), file)
+  const door = "Only the brokerage's compliance officer, a broker or an admin can release a disbursement authorization to the closing agent — the deal's agent, coordinator and team lead cannot. Ask one of them to send it."
+  check("CDA POSITIVE a refusal the door already wrote as a sentence is kept word for word", explain("send", door).message === door, explain("send", door))
+  const md = hasFn(SP, "cdaMissingDocWords") ? SP.cdaMissingDocWords({ document_type: "purchase_agreement", reason: 'Status="pending_signature" — not finalized + signed' }) : ""
+  check("CDA POSITIVE a missing-document line of the signature check reads in words ('Purchase agreement: it is pending signature — not finalized and signed')", md === "Purchase agreement: it is pending signature — not finalized and signed", md)
+
+  section("CDA NEGATIVE · no code, no id, no database message — and the words decide nothing")
+  const unk = explain("sign", "zz_unheard_of_refusal")
+  check("CDA NEGATIVE an unknown code is never shown: the step's own words and a support next step", !said(unk).includes("zz_unheard_of_refusal") && /^The CDA was not signed\./.test(unk.message) && /platform support/.test(unk.next ?? ""), unk)
+  const payee = explain("send", `cda_partner_payee_unnamed:${ID},${ID}`)
+  check("CDA NEGATIVE an outside-payee refusal carrying partner ids shows no id", !said(payee).includes(ID) && /no name on file/.test(payee.message), payee)
+  const db = explain("approve", "new row violates row-level security policy for table \"closing_disclosure_agreement\"")
+  check("CDA NEGATIVE a database's own message is replaced by the step's words", !/violates|row-level|closing_disclosure_agreement/.test(said(db)) && /^The CDA was not approved/.test(db.message), db)
+  const lower = explain("signature_check", "no CDA row of this deal matched")
+  check("CDA NEGATIVE a lower-case technical line (not a door's sentence) is not shown as-is", lower.message !== "no CDA row of this deal matched" && /^The signature check did not run/.test(lower.message), lower)
+  const none = explain("override", undefined)
+  check("CDA NEGATIVE a refusal with no reason at all still says what did not happen and what to do", /^The manual override was not recorded\./.test(none.message) && !!none.next, none)
+  const SCREENS = ["app/dashboard/compliance/components/os/cda-review-panel.tsx", "app/dashboard/transactions/[id]/cda/cda-workflow-client.tsx"]
+  check("CDA positive control: the raw-render finder flags the shapes it was written for (a toast fed res.error, a setter fed res?.error, a templated stored.error)",
+    rawRefusalRenders(`toast.error("error" in res ? res.error : "x")`).length === 1 && rawRefusalRenders(`setGateError([res?.error ?? "x"])`).length === 1 && rawRefusalRenders("setPrelimError(`Upload failed: ${stored.error}`)").length === 1 && rawRefusalRenders(`toast.error(copy.message)`).length === 0)
+  for (const f of SCREENS) {
+    const src = stripComments(raw(f))
+    const rawShown = rawRefusalRenders(src)
+    check(`CDA NEGATIVE ${f.split("/").slice(-1)[0]} puts no door refusal in front of a person unmapped, and reads the words from the policy module`, rawShown.length === 0 && /from\s*["']@\/lib\/transactions\/cda-signing-policy["']/.test(src) && /explainCdaRefusal\(/.test(src), rawShown.slice(0, 3))
+  }
+  const doorSrc = stripComments(raw("app/actions/cda-portal.ts"))
+  check("CDA NEGATIVE the words decide nothing: no CDA door reads them, and the approval verdict is unchanged (an unsigned-off CDA is still refused)",
+    !/explainCdaRefusal|cdaRefusalText/.test(doorSrc) && hasFn(SP, "canApproveCda") && SP.canApproveCda({ status: "submitted", agentSignedOff: false, role: "broker" }).error === "agent_signoff_required" && SP.canApproveCda({ status: "submitted", agentSignedOff: true, role: "agent" }).error === "forbidden")
 }
 
 main().catch((e) => { console.error(e); console.log(`\n${passed} passed, ${failed + 1} failed\nWAVE159_ZD3_FAIL\nBLIND SPOTS\n  · the guard itself threw before it finished; nothing after the throw was judged`); process.exit(1) })

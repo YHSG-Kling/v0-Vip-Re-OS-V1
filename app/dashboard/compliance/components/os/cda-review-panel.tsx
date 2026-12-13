@@ -50,7 +50,18 @@ import {
   runSignatureCheckForCdaAction,
 } from "@/app/actions/cda-portal"
 import { listCdasForComplianceReviewAction, type CdaReviewItem } from "@/app/actions/cda-portal-list"
+import { cdaMissingDocWords, explainCdaRefusal, type CdaStep } from "@/lib/transactions/cda-signing-policy"
 import { toast } from "sonner"
+
+/**
+ * WAVE 159 round Z (lane ZD3, integrator request from ZA2): a refused step is told in words with what to do next — never the
+ * door's code ("forbidden", "not_found", "cannot_approve_from_status:…"). The words live beside the verdicts that refuse
+ * (lib/transactions/cda-signing-policy.ts explainCdaRefusal); this screen decides nothing about approval.
+ */
+function toastCdaRefusal(step: CdaStep, res: unknown) {
+  const copy = explainCdaRefusal(step, res && typeof res === "object" && "error" in res ? (res as { error?: unknown }).error : undefined)
+  toast.error(copy.message, copy.next ? { description: copy.next } : undefined)
+}
 
 type Mode = "request_changes" | "manual_override" | "send_to_title" | null
 
@@ -93,13 +104,7 @@ export function CdaReviewPanel() {
         toast.success("CDA approved")
         void reload()
       } else {
-        if ("error" in res && res.error === "signature_check_failed_use_manual_override") {
-          toast.error("Required signatures missing — use Manual Override with a reason if you still need to approve")
-        } else if ("error" in res && res.error === "contract_check_failed_use_manual_override") {
-          toast.error("CDA split doesn't match the agent's brokerage contract — use Manual Override with a reason if it's intentional")
-        } else {
-          toast.error("error" in res ? res.error : "Approval failed")
-        }
+        toastCdaRefusal("approve", res)
       }
     })
   }
@@ -117,7 +122,7 @@ export function CdaReviewPanel() {
     startTransition(async () => {
       const res = await runSignatureCheckForCdaAction({ cdaId })
       if (!res.success) {
-        toast.error("error" in res ? res.error : "The signature check could not be run")
+        toastCdaRefusal("signature_check", res)
         return
       }
       if (res.passed) {
@@ -144,9 +149,7 @@ export function CdaReviewPanel() {
         )
         void reload()
       } else {
-        toast.error("error" in res && res.error === "forbidden_broker_only"
-          ? "Only the broker (or a broker/admin) can sign the CDA"
-          : ("error" in res ? res.error : "Signing failed"))
+        toastCdaRefusal("sign", res)
       }
     })
   }
@@ -165,7 +168,7 @@ export function CdaReviewPanel() {
           method: "email",
         })
         if (res.success) { toast.success(`CDA delivered to ${"recipient" in res && res.recipient ? res.recipient : email}`); closeDialog(); void reload() }
-        else toast.error("error" in res ? res.error : "Send failed")
+        else toastCdaRefusal("send", res)
       })
       return
     }
@@ -174,7 +177,7 @@ export function CdaReviewPanel() {
       startTransition(async () => {
         const res = await requestCdaChangesAction({ cdaId: activeId, reason: reason.trim() })
         if (res.success) { toast.success("Sent back to agent"); closeDialog(); void reload() }
-        else toast.error("error" in res ? res.error : "Action failed")
+        else toastCdaRefusal("send_back", res)
       })
     } else if (mode === "manual_override") {
       if (reason.trim().length < 10) { toast.error("Manual override reason must be ≥ 10 characters"); return }
@@ -184,10 +187,14 @@ export function CdaReviewPanel() {
           // After override is recorded, run approval — gate is now satisfied
           const ok = await approveCdaAction({ cdaId: activeId })
           if (ok.success) toast.success("Manual override + approval complete")
-          else toast.error("Override recorded; approval still failed")
+          else {
+            // The override is on the record; the approval's own refusal is said, in words, after it.
+            const copy = explainCdaRefusal("approve", "error" in ok ? ok.error : undefined)
+            toast.error(`Override recorded, but the CDA was not approved. ${copy.message}`, copy.next ? { description: copy.next } : undefined)
+          }
           closeDialog()
           void reload()
-        } else toast.error("error" in res ? res.error : "Override failed")
+        } else toastCdaRefusal("override", res)
       })
     }
   }
@@ -400,7 +407,7 @@ function CdaRow({ item, pending, compact, onApprove, onOpenDialog, onBrokerSign,
         {sigFailed && item.missingDocs && item.missingDocs.length > 0 && !compact && (
           <div className="mt-2 text-xs text-amber-700 space-y-0.5">
             {item.missingDocs.slice(0, 3).map((d, i) => (
-              <div key={i}>• {d.document_type}: {d.reason}</div>
+              <div key={i}>• {cdaMissingDocWords(d)}</div>
             ))}
             {item.missingDocs.length > 3 && (
               <div className="text-muted-foreground">+{item.missingDocs.length - 3} more</div>
