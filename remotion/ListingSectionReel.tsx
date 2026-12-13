@@ -113,7 +113,7 @@ export const ListingSectionReel: React.FC<ListingSectionReelProps> = (props) => 
           accentColor={props.brand.accentColor}
           bandBottom={stack.captionBandBottom}
           // The caption layer never renders over the closing section (isOutroSection above), so only "title" is a card here.
-          bandRight={deck ? deckColumnWidth(width, kind === "title") : stack.presenterRight}
+          bandRight={deck ? deckColumnWidth(width, kind === "title", height) : stack.presenterRight}
         />
       )}
     </AbsoluteFill>
