@@ -543,6 +543,9 @@ export async function captureContact(
       ownerAgentId: ownerAgentHint,
       teamId: teamHint,
       source: params.source,
+      // Wave 159 ZL — the client's own needs reach the assignment (ZIP → territory, then the them-first pick). Never a locale.
+      propertyZipCode: params.zip_code ?? null, timeline: params.timeline ?? null,
+      contactType: params.contact_type ?? null, propertyType: params.property_type ?? null,
       client: supabase,
     })
     if (!assignment.agentId) {
@@ -665,6 +668,9 @@ export async function captureContact(
         ownerAgentId: ownerAgentHint,
         teamId: teamHint,
         source: params.source,
+        // Wave 159 ZL — the client's own needs reach the assignment (ZIP → territory, then the them-first pick). Never a locale.
+        propertyZipCode: params.zip_code ?? null, timeline: params.timeline ?? null,
+        contactType: params.contact_type ?? null, propertyType: params.property_type ?? null,
         client: supabase,
       })
       mergeAgentId = assignment.agentId
@@ -841,6 +847,9 @@ export async function captureContact(
       ownerAgentId: ownerAgentHint,
       teamId: teamHint,
       source: params.source,
+      // Wave 159 ZL — the client's own needs reach the assignment (ZIP → territory, then the them-first pick). Never a locale.
+      propertyZipCode: params.zip_code ?? null, timeline: params.timeline ?? null,
+      contactType: params.contact_type ?? null, propertyType: params.property_type ?? null,
       client: supabase,
     })
     if (!createAssignment.agentId) {

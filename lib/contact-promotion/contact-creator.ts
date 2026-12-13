@@ -19,6 +19,7 @@ import { resolveLeadAcquisitionCost } from './acquisition-cost'
 import { ENUM_VOCABULARIES, normalizeEnumValue } from '@/lib/data-steward/value-normalizer'
 import { canonicalContactType, isStorableContactType, writableContactType } from "@/lib/contact-types"
 import { normalizeContactPersona } from "@/lib/campaigns/contact-sources"
+import { pickUserOffice } from "@/lib/kernel/resolve-user-office"
 // NOTE: `queueContactEnrichment` is imported DYNAMICALLY at its call site below,
 // not statically at module scope. lib/enrichment/contact-enrichment-core.ts is
 // `server-only` (it holds the service client and the paid PeopleData/OSINT
@@ -120,6 +121,20 @@ export async function createContactFromLead(
   data: ContactCreationData
 ): Promise<{ contactId?: string; error?: string }> {
 
+  // Z10 (wave 159, round Z, lane ZL) — A LEAD BELONGS TO ITS BROKERAGE. The contact is stamped `brokerage_id: data.brokerageId`,
+  // and nothing checked that the lead being converted is THAT brokerage's: a caller holding tenant A's lead row and tenant B's id
+  // promoted A's person into B's book — cross-tenant promotion with no transfer. The only lawful way a lead crosses tenants is the
+  // platform's distribution (lib/platform/distribution-engine.ts distributePlatformLead stamps leads.brokerage_id first), so a
+  // lead with no brokerage yet (a platform lead still parked) or another brokerage's is REFUSED here, before anything is written.
+  const leadTenant = (data.lead as { brokerage_id?: string | null } | null)?.brokerage_id ?? null
+  if (!data.brokerageId || leadTenant !== data.brokerageId) {
+    return {
+      error: leadTenant
+        ? "This lead belongs to another brokerage — it cannot become a contact here without a transfer."
+        : "This lead has not been placed with a brokerage yet — it cannot become a contact until it is distributed.",
+    }
+  }
+
   try {
     // LEAD-COST TRACKING (owner ruling, wave 65: "...where they came from for
     // lead cost tracking"). Resolved BEFORE the insert so the TENANT-paid figure
@@ -159,13 +174,24 @@ export async function createContactFromLead(
     {
       const { data: agentRow, error: agentRowError } = await supabase
         .from("agents")
-        .select("location_id, team_id")
+        .select("location_id, team_id, user_id")
         .eq("id", data.agentId)
         .maybeSingle()
       // Read, not swallowed (CLAUDE.md §3): a refused read leaves the scope null as before, but it is SAID — a converted
       // contact invisible to its office's scoped views must leave a trace.
       if (agentRowError) console.error(`[createContactFromLead] agent scope read refused for agent ${data.agentId} — location/team left null: ${agentRowError.message}`)
-      agentLocationId = agentRow?.location_id ?? null
+      // Z11 OFFICE TRANSFER (wave 159, round Z, lane ZL): the office a NEW contact is stamped with is the office its agent works
+      // out of NOW — the person's office first, then the agent row's (the one precedence, pickUserOffice in
+      // lib/kernel/resolve-user-office.ts). An office move pins users.location_id (lib/kernel/tenant-creation.ts placeSeat), so
+      // reading only agents.location_id stamped every contact converted after a move with the OLD office.
+      let userLocationId: string | null = null
+      if (agentRow?.user_id) {
+        const { data: u, error: uErr } = await supabase
+          .from("users").select("location_id").eq("id", agentRow.user_id).eq("brokerage_id", data.brokerageId).maybeSingle()
+        if (uErr) console.error(`[createContactFromLead] agent's office read refused for agent ${data.agentId} — using the agent row's office: ${uErr.message}`)
+        userLocationId = (u as { location_id?: string | null } | null)?.location_id ?? null
+      }
+      agentLocationId = pickUserOffice(userLocationId, agentRow?.location_id ?? null).locationId
       agentTeamId = agentRow?.team_id ?? null
     }
 

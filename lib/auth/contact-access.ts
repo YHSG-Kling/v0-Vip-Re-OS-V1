@@ -207,7 +207,16 @@ export async function assertCanActOnContact(
     const gate = await resolveRecordGateScope(svc as never, { userId: ctx.userId, brokerageId: ctx.brokerageId })
     if (!gate.ok) return { ok: false, error: "Your office assignment could not be read — access to this contact is held until it can." }
     if (gate.scope.kind === "tenant") return { ok: true, userId: ctx.userId, actorUserId, contact: c, basis: "office" }
-    const office = await resolveRecordOffice(svc as never, ctx.brokerageId, { locationId: c.location_id ?? null, teamId: c.team_id ?? null, agentId: c.agent_id })
+    // Z11 OFFICE TRANSFER (wave 159, round Z, lane ZL): an ASSIGNED contact belongs to the office its agent works out of NOW —
+    // the rule the list scope already applies (lib/auth/agent-work-oversight.ts judges a row by its owner agent's current office).
+    // The stamp on the row (contacts.location_id, written at conversion) is history, not reach: read first, it kept the OLD
+    // office's broker on every contact of an agent who had moved, while the new office's broker could not open them. The stamp
+    // still decides an UNASSIGNED contact, and an assigned one whose agent has no office on record.
+    const byAgent = c.agent_id ? await resolveRecordOffice(svc as never, ctx.brokerageId, { agentId: c.agent_id }) : null
+    if (byAgent && !byAgent.ok) return { ok: false, error: "This contact's office could not be read — access is held until it can." }
+    const office = byAgent && byAgent.ok && (byAgent.locationId || byAgent.teamId)
+      ? byAgent
+      : await resolveRecordOffice(svc as never, ctx.brokerageId, { locationId: c.location_id ?? null, teamId: c.team_id ?? null, agentId: c.agent_id })
     if (!office.ok) return { ok: false, error: "This contact's office could not be read — access is held until it can." }
     const ownWork = !!ctx.agentId && c.agent_id === ctx.agentId
     if (recordInScope(gate.scope, { locationId: office.locationId, teamId: office.teamId, ownWork })) return { ok: true, userId: ctx.userId, actorUserId, contact: c, basis: "office" }

@@ -363,6 +363,19 @@ export async function handleLeadReadyForAssignment(params: {
   })
 }
 
+/**
+ * RA04 (wave 159, round Z, lane ZL) — the lead's claim was lost to a concurrent run: another assignment set leads.agent_id
+ * between this run's read and its write. Thrown BEFORE the assignment row, the SLA stamps and the contact are written, so the
+ * losing run leaves no second assignment and no second contact. `code` is what callers test (tier-routing autoAssignLead).
+ */
+export class LeadClaimLostError extends Error {
+  readonly code = "LEAD_CLAIM_LOST" as const
+  constructor(leadId: string) {
+    super(`handleLeadAssigned: lead ${leadId} was assigned by another run first — nothing written`)
+    this.name = "LeadClaimLostError"
+  }
+}
+
 // ─── HANDLER 6: handleLeadAssigned ───────────────────────────────────────────
 // AUTO-CREATES contact on assignment.
 // tcpa_consent = TRUE only for 'web_form' and 'qr_scan' sources.
@@ -379,14 +392,20 @@ export async function handleLeadAssigned(params: {
 
   await assertValidTransition('consented', 'assigned', leadId)
 
+  // Z10/Z11 (wave 159, round Z, lane ZL): the receiving agent must be an ACTIVE agent of THIS brokerage. The read was bare
+  // (`.eq('id', agentId)`), so a caller holding another tenant's agents.id — or a departed agent's — converted this tenant's
+  // lead into a contact owned by them. Pinned and active-filtered; nothing below runs for an agent who fails it.
   const { data: agentRow, error: agentError } = await supabase
     .from('agents')
     .select('user_id')
     .eq('id', agentId)
-    .single()
+    .eq('brokerage_id', brokerageId)
+    .eq('is_active', true)
+    .maybeSingle()
 
-  if (agentError || !agentRow) {
-    throw new Error(`handleLeadAssigned: agent not found: ${agentId}`)
+  if (agentError) throw new Error(`handleLeadAssigned: agent read refused: ${agentError.message}`)
+  if (!agentRow) {
+    throw new Error(`handleLeadAssigned: agent ${agentId} is not an active agent of this brokerage — nothing assigned`)
   }
   const agentUserId: string = agentRow.user_id
 
@@ -397,6 +416,7 @@ export async function handleLeadAssigned(params: {
     .from('leads')
     .select('*')
     .eq('id', leadId)
+    .eq('brokerage_id', brokerageId) // Z10: a lead belongs to ITS brokerage — another tenant's lead id reads as absent
     .single()
 
   if (leadError || !leadData) {
@@ -413,7 +433,13 @@ export async function handleLeadAssigned(params: {
   // makes the normal one — reached an agent with the column still null, and the
   // lead-lineage console (app/dashboard/admin/lead-lineage) rendered "Handed at: —"
   // for exactly the assignments it exists to audit.
-  const { error: assignLeadErr } = await supabase
+  //
+  // RA04 (wave 159, round Z, lane ZL) — THE CLAIM IS A COMPARE-AND-SET. Every caller checks `lead.agent_id` is null before it
+  // calls, but that read and this write were two steps: two concurrent runs both saw null, both wrote, and BOTH went on to
+  // write an assignment row and convert the lead — two contacts for one person. The write now only lands on a lead that is
+  // still unowned in this brokerage, and is counted: zero rows means another run won, and this one stops HERE, before the log,
+  // the SLA stamps or the contact (LeadClaimLostError).
+  const { data: claimed, error: assignLeadErr } = await supabase
     .from('leads')
     .update({
       lifecycle_state: 'assigned',
@@ -423,7 +449,11 @@ export async function handleLeadAssigned(params: {
       updated_at: new Date().toISOString(),
     })
     .eq('id', leadId)
+    .eq('brokerage_id', brokerageId)
+    .is('agent_id', null)
+    .select('id')
   if (assignLeadErr) throw new Error(`handleLeadAssigned: lead assignment write refused: ${assignLeadErr.message}`)
+  if (!Array.isArray(claimed) || claimed.length === 0) throw new LeadClaimLostError(leadId)
 
   await sentinelWrite(supabase, supabase.from('assignment_log').insert({
     lead_id: leadId,

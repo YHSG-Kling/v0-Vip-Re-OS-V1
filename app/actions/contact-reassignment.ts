@@ -50,6 +50,13 @@ export interface ReassignCaller {
   actorUserId: string
 }
 
+/** Wave 159 ZL — pin a contact UPDATE to the owner the caller read (null owner → still unowned). Module-private (not exported:
+ *  in a "use server" file every export is a public endpoint). */
+function stillOwnedBy<Q>(q: Q, ownerAgentId: string | null): Q {
+  const b = q as unknown as { eq: (c: string, v: string) => Q; is: (c: string, v: null) => Q }
+  return ownerAgentId ? b.eq("agent_id", ownerAgentId) : b.is("agent_id", null)
+}
+
 async function requireReassignAuthority(caller?: ReassignCaller): Promise<
   { ok: true; brokerageId: string; actorUserId: string; role: string } | { ok: false; error: string }
 > {
@@ -147,6 +154,9 @@ export interface ReassignContactResult {
 export async function reassignContactAction(input: {
   contactId: string
   toAgentId: string
+  /** Wave 159 ZL (Z11 manual override) — the one-line reason the person gives for overriding the assignment. Kept on the
+   *  audit row; when blank the row says "no reason given" (never silently empty). */
+  reason?: string | null
 }, caller?: ReassignCaller): Promise<ReassignContactResult> {
   const empty: ReassignContactResult = {
     ok: false, contactMoved: false, leadsMoved: 0, dealRolesMoved: 0,
@@ -212,11 +222,13 @@ export async function reassignContactAction(input: {
   // failure is the caller's call, and here it is: this is the ONE move the other
   // five steps are bookkeeping for.
   {
-    const { error, count } = await svc
+    // Wave 159 ZL (RA04 / Z11) — the move is a compare-and-set on the owner this person READ: if another move (or the
+    // automatic assignment) changed the owner in between, zero rows match and nothing is overwritten on a stale picture.
+    const { error, count } = await stillOwnedBy(svc
       .from("contacts")
       .update({ agent_id: input.toAgentId, updated_at: nowIso }, { count: "exact" })
       .eq("id", input.contactId)
-      .eq("brokerage_id", auth.brokerageId)
+      .eq("brokerage_id", auth.brokerageId), fromAgentId)
     if (error) return { ...empty, error: `Contact move failed: ${error.message}` }
     if (!count) {
       return { ...empty, error: "That contact was not found in your brokerage — nothing was changed." }
@@ -301,6 +313,8 @@ export async function reassignContactAction(input: {
         from_agent: fromAgentId,
         to_agent: input.toAgentId,
         by: auth.actorUserId,
+        // Z11 manual override — audited with its reason (route-lead standard: a missing reason is logged as such).
+        override_reason: (typeof input.reason === "string" && input.reason.trim()) ? input.reason.trim().slice(0, 500) : "no reason given",
         leads_moved: result.leadsMoved,
         deal_roles_moved: result.dealRolesMoved,
         open_tasks_moved: result.openTasksMoved,
