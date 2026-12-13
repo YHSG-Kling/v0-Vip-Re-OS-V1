@@ -148,6 +148,43 @@ export interface CoachingBrief {
   /** The focus leak and its value — recorded with the brief so next cycle can measure whether it moved. */
   focusKey?: CoachingLeakKey | null
   focusValue?: number | null
+  /** WAVE 159 round Z phase 2 (lane ZD3): HOW the focus is worked this cycle (recorded with the brief, so the next cycle knows
+   *  which approach stalled or moved), and — when the focus stalled — the next approach and the record it was picked from. */
+  focusPlay?: CoachingPlay
+  nextPlan?: NextCoachingPlan | null
+  /** Every leak metric that has a sample today, recorded with the brief so a later cycle can measure ANY approach, not only one
+   *  that stayed the top leak (without it only stalls would ever be measurable, and the record would learn only failures). */
+  snapshot?: Partial<Record<CoachingLeakKey, number>>
+}
+
+/**
+ * WAVE 159 round Z phase 2 (lane ZD3): the ways a focus can be worked. `standard` is the focus line itself; `self_alt` a different
+ * routine the agent runs alone; `mentor` the same work with their ASSIGNED mentor; `course` an Academy course with a quiz. One
+ * vocabulary, recorded on the brief's rationale (`via:<play>`), never rendered to a person.
+ */
+export const COACHING_PLAYS = ["standard", "self_alt", "mentor", "course"] as const
+export type CoachingPlay = (typeof COACHING_PLAYS)[number]
+/** Who carried an approach — what the agent's record is scored on (a routine alone, a mentor, a course). */
+export type CoachingPlayKind = "self" | "mentor" | "course"
+
+/** One measured approach from THIS agent's own record: what carried it, on which leak, and what the numbers did. */
+export interface CoachingTrial {
+  kinds: CoachingPlayKind[]
+  leak: CoachingLeakKey | null
+  verdict: "improved" | "unchanged" | "worse"
+  /** Person-facing: the agent's own numbers and where they came from. */
+  line: string
+}
+
+/** The next approach for a focus that stalled, and the record it was picked from. */
+export interface NextCoachingPlan {
+  play: CoachingPlay
+  /** learned: an approach that moved THIS agent's numbers before · untried: the record shows what did not work, this is new ·
+   *  standard: no record to learn from (said so) · ask: everything on the record stalled or nothing else is available. */
+  basis: "learned" | "untried" | "standard" | "ask"
+  label: string
+  text: string
+  evidence: string[]
 }
 
 /** The leaks the brief can raise — one key per measured signal (person-facing labels live in LEAK_LABEL). */
@@ -185,7 +222,10 @@ export interface PriorFocusOutcome {
  */
 export interface CoachingContext {
   peers?: Partial<Record<CoachingLeakKey, { median: number; cohort: number; scope: "office" | "brokerage" }>>
-  priorFocus?: { key: CoachingLeakKey; value: number; week: string } | null
+  priorFocus?: { key: CoachingLeakKey; value: number; week: string; play?: CoachingPlay } | null
+  /** WAVE 159 round Z phase 2 (lane ZD3): read only when last cycle's focus did not move — THIS agent's measured record (earlier
+   *  briefs and coaching moments), whether that record could be read at all, and the help that actually exists for them now. */
+  learning?: { trials: CoachingTrial[]; historyRead: boolean; mentorName: string | null; courseTitle: string | null } | null
 }
 
 const pct = (n: number) => `${Math.round(n * 100)}%`
@@ -209,19 +249,105 @@ const LEAK_METRIC: Record<CoachingLeakKey, { worse: "higher" | "lower"; toleranc
   fatigued_book: { worse: "higher", tolerance: 1 }, deal_health: { worse: "lower", tolerance: 5 }, education: { worse: "lower", tolerance: 5 },
   competency_gap: { worse: "lower", tolerance: 5 },
 }
-/** The SECOND approach, used when the same focus did not move last cycle (a different lever, never "try harder"). */
-const ALTERNATE_APPROACH: Record<CoachingLeakKey, string> = {
-  no_shows: "switch from reminders to a two-way confirmation: ask each client to reply to confirm, and rebook anyone who does not.",
-  tour_offer: "stop adding tours for a week and review your last three with your mentor: the next step you asked each buyer for.",
-  cold_book: "do not work the whole list. Pick the five warmest cold contacts and give each one personal, useful touch.",
-  fatigued_book: "pause every automated cadence on these contacts for two weeks and replace it with one personal call each.",
-  deal_health: "walk your at-risk deals line by line with your transaction coordinator instead of alone.",
-  education: "put one fixed hour on your calendar for the next module instead of fitting it between appointments.",
-  competency_gap: "practise this skill live with your mentor (a role-play) instead of another module.",
+// TOMBSTONE (§1.1, wave 159 round Z phase 2, lane ZD3): ALTERNATE_APPROACH — one fixed second approach per leak, whatever this
+// agent's record said — lived here. Its sentences survive as the `self_alt` / `mentor` plays of SWITCH_PLAYS below (in the same
+// default order), and the choice between them is learnedNextPlan's, from THIS agent's measured record. The mentor sentences now
+// name the ASSIGNED mentor and are offered only when one exists (the fixed table told agents with no mentor to see "your mentor").
+/** The approaches a stalled focus can switch to, per leak, in the default order used when the agent's record decides nothing. */
+const SWITCH_PLAYS: Record<CoachingLeakKey, { order: Array<Exclude<CoachingPlay, "standard">>; self_alt: string; mentor?: (name: string) => string; course?: (title: string) => string; courseTerms?: string[] }> = {
+  no_shows: { order: ["self_alt", "mentor", "course"],
+    self_alt: "switch from reminders to a two-way confirmation: ask each client to reply to confirm, and rebook anyone who does not.",
+    mentor: (n) => `walk your last three no-shows with ${n}, your mentor: what was confirmed, when, and how.`,
+    course: (t) => `take "${t}" in the Academy and pass its quiz before your next booking.`, courseTerms: ["no-show", "no show", "confirmation", "appointment"] },
+  tour_offer: { order: ["mentor", "self_alt", "course"],
+    self_alt: "stop adding tours for a week and write down, for your last three, the next step you asked each buyer for.",
+    mentor: (n) => `stop adding tours for a week and review your last three with ${n}, your mentor: the next step you asked each buyer for.`,
+    course: (t) => `take "${t}" in the Academy and pass its quiz before your next tour.`, courseTerms: ["conversion", "offer", "tour", "buyer"] },
+  cold_book: { order: ["self_alt", "mentor", "course"],
+    self_alt: "do not work the whole list. Pick the five warmest cold contacts and give each one a personal, useful touch.",
+    mentor: (n) => `pick your five warmest cold contacts and plan each touch with ${n}, your mentor, before you make it.`,
+    course: (t) => `take "${t}" in the Academy and pass its quiz, then use it on your five warmest cold contacts.`, courseTerms: ["follow up", "follow-up", "re-engage", "nurture", "cold"] },
+  fatigued_book: { order: ["self_alt", "mentor", "course"],
+    self_alt: "pause every automated cadence on these contacts for two weeks and replace it with one personal call each.",
+    mentor: (n) => `go through your fatigued contacts with ${n}, your mentor, and agree one personal next touch for each.`,
+    course: (t) => `take "${t}" in the Academy and pass its quiz before your next touch.`, courseTerms: ["fatigue", "cadence", "re-engage"] },
+  deal_health: { order: ["self_alt", "mentor", "course"],
+    self_alt: "walk your at-risk deals line by line with your transaction coordinator instead of alone.",
+    mentor: (n) => `walk your at-risk deals line by line with ${n}, your mentor, instead of alone.`,
+    course: (t) => `take "${t}" in the Academy and pass its quiz, then sweep your deals with it.`, courseTerms: ["deadline", "contingency", "closing"] },
+  education: { order: ["self_alt", "mentor"],
+    self_alt: "put one fixed hour on your calendar for the next module instead of fitting it between appointments.",
+    mentor: (n) => `agree a ten-minute weekly check on your training with ${n}, your mentor.` },
+  competency_gap: { order: ["mentor", "self_alt"],
+    self_alt: "practise this skill on your next three real conversations and write down after each one what you would change.",
+    mentor: (n) => `practise this skill live with ${n}, your mentor (a role-play), instead of another module.` },
+}
+/** Who carries a play on a leak: the focus line itself is a course for training and competency leaks, a routine otherwise. */
+function playKind(leak: CoachingLeakKey, play: CoachingPlay): CoachingPlayKind {
+  if (play === "mentor") return "mentor"
+  if (play === "course") return "course"
+  if (play === "standard" && (leak === "education" || leak === "competency_gap")) return "course"
+  return "self"
+}
+const PLAY_KIND_WORDS: Record<CoachingPlayKind, string> = { self: "Working on it on your own", mentor: "Time with your mentor", course: "An Academy course" }
+const PLAY_KIND_MID: Record<CoachingPlayKind, string> = { self: "working on it on your own", mentor: "time with your mentor", course: "an Academy course" }
+// TOMBSTONE (orphan doctrine §1.3): an exported leakCourseTerms accessor stood here and nothing called it. The course words
+// are read where the Academy is searched, learningFor (this file, `const terms = SWITCH_PLAYS[leak].courseTerms`).
+
+/**
+ * PURE. The next approach for a focus that did not move, picked from THIS agent's measured record (wave 159 round Z phase 2, lane
+ * ZD3). Each approach that is AVAILABLE to them now (a mentor play only with an assigned mentor, a course play only with a course
+ * that teaches it and that they have not passed) and is not the one that just stalled is scored on their record: every measured
+ * approach carried the same way (alone, with a mentor, by a course) counts +1 when the numbers moved and -1 when they did not,
+ * twice that on the same leak. The best-scoring approach that has moved their numbers wins ("learned"); with a record but nothing
+ * that worked, an approach they have not tried wins ("untried"); with no record, the default order decides and SAYS so
+ * ("standard"); a record that could not be read is never "no record". Never an invented resource.
+ */
+function learnedNextPlan(leak: CoachingLeakKey, stalled: CoachingPlay, learning: CoachingContext["learning"]): NextCoachingPlan {
+  const spec = SWITCH_PLAYS[leak]
+  const mentorName = learning?.mentorName ?? null, courseTitle = learning?.courseTitle ?? null
+  const textOf = (p: CoachingPlay): string | null =>
+    p === "self_alt" ? spec.self_alt : p === "mentor" ? (mentorName && spec.mentor ? spec.mentor(mentorName) : null) : p === "course" ? (courseTitle && spec.course ? spec.course(courseTitle) : null) : null
+  const candidates = spec.order.filter((p) => p !== stalled && textOf(p) !== null)
+  const trials = learning?.historyRead ? learning.trials : []
+  if (candidates.length === 0) {
+    return { play: stalled, basis: "ask", label: "Nothing else is available to you for this yet (no assigned mentor and no course that teaches it), so ask your broker what would help.", text: "ask your broker for a mentor or a course for this, and keep the current routine until then.", evidence: trials.slice(0, 3).map((t) => t.line) }
+  }
+  if (trials.length === 0) {
+    const label = learning?.historyRead === false
+      ? "Standard next step: your coaching record could not be read this time, so this is the usual second approach, not one picked for you."
+      : "Standard next step: there is no record yet of what has moved your own numbers, so this is the usual second approach, not one picked for you."
+    return { play: candidates[0], basis: "standard", label, text: textOf(candidates[0]) as string, evidence: [] }
+  }
+  const scored = candidates.map((p, i) => {
+    const kind = playKind(leak, p)
+    let score = 0, wins = 0, tried = 0
+    for (const t of trials) {
+      if (!t.kinds.includes(kind)) continue
+      const w = t.leak === leak ? 2 : 1
+      tried++
+      if (t.verdict === "improved") { score += w; wins++ } else score -= w
+    }
+    return { p, i, kind, score, wins, tried }
+  })
+  scored.sort((a, b) => b.score - a.score || a.i - b.i)
+  const best = scored[0]
+  const linesOf = (kind: CoachingPlayKind, verdicts: CoachingTrial["verdict"][]) => trials.filter((t) => t.kinds.includes(kind) && verdicts.includes(t.verdict)).map((t) => t.line)
+  const others = scored.slice(1).flatMap((s) => linesOf(s.kind, ["unchanged", "worse"]))
+  if (best.wins > 0 && best.score > 0) {
+    return { play: best.p, basis: "learned", label: `Picked from your own record: ${PLAY_KIND_MID[best.kind]} has moved your numbers before.`, text: textOf(best.p) as string,
+      evidence: [...linesOf(best.kind, ["improved"]).slice(0, 2), ...linesOf(best.kind, ["unchanged", "worse"]).slice(0, 1), ...others.slice(0, 2)] }
+  }
+  if (best.tried === 0) {
+    return { play: best.p, basis: "untried", label: `Picked from your own record: what you have tried has not moved your numbers, and ${PLAY_KIND_MID[best.kind]} is something you have not tried yet.`, text: textOf(best.p) as string,
+      evidence: trials.filter((t) => t.verdict !== "improved").slice(0, 3).map((t) => t.line) }
+  }
+  return { play: best.p, basis: "ask", label: "Every approach on your record has stalled, so this is the least-stalled one, and it is worth asking your broker what else would help.", text: textOf(best.p) as string,
+    evidence: trials.slice(0, 3).map((t) => t.line) }
 }
 
 /** PURE. The value of a leak metric in a stats row, or null when it has no sample (the same gates the brief uses). */
-export function leakMetricValue(stats: AgentCoachingStats, key: CoachingLeakKey): number | null {
+function leakMetricValue(stats: AgentCoachingStats, key: CoachingLeakKey): number | null {
   switch (key) {
     case "no_shows": return stats.appointments >= MIN_SAMPLE ? stats.noShows / stats.appointments : null
     case "tour_offer": return stats.tours >= MIN_SAMPLE ? stats.offers / stats.tours : null
@@ -236,7 +362,7 @@ export function leakMetricValue(stats: AgentCoachingStats, key: CoachingLeakKey)
 const fmtLeak = (key: CoachingLeakKey, v: number) => (key === "no_shows" || key === "tour_offer" ? pct(v) : key === "deal_health" || key === "competency_gap" ? `${v}/100` : key === "education" ? `${v}%` : String(v))
 
 /** PURE. Did a metric move the better way, the worse way, or not at all (within its tolerance)? */
-export function leakVerdict(key: CoachingLeakKey, before: number, after: number | null): PriorFocusOutcome["verdict"] {
+function leakVerdict(key: CoachingLeakKey, before: number, after: number | null): PriorFocusOutcome["verdict"] {
   if (after === null) return "not_measurable"
   const { worse, tolerance } = LEAK_METRIC[key]
   const better = worse === "higher" ? before - after : after - before
@@ -247,7 +373,7 @@ export function leakVerdict(key: CoachingLeakKey, before: number, after: number 
  * PURE. The peer medians for one agent: the agent's own OFFICE (agents.location_id) when PEER_MIN_COHORT other agents there
  * carry the metric, else the BROKERAGE's other agents, else nothing. The agent's own value is never in its cohort.
  */
-export function peerContextFor(stats: AgentCoachingStats, all: readonly AgentCoachingStats[]): NonNullable<CoachingContext["peers"]> {
+function peerContextFor(stats: AgentCoachingStats, all: readonly AgentCoachingStats[]): NonNullable<CoachingContext["peers"]> {
   const out: NonNullable<CoachingContext["peers"]> = {}
   const others = all.filter((s) => s.agentId !== stats.agentId)
   const office = stats.officeId ? others.filter((s) => s.officeId === stats.officeId) : []
@@ -434,12 +560,17 @@ export function composeCoachingBrief(stats: AgentCoachingStats, ctx: CoachingCon
   let focusThisWeek: string
   let approach: "standard" | "switched" = "standard"
   let whyThisFocus: string | null = null
+  let focusPlay: CoachingPlay = "standard"
+  let nextPlan: NextCoachingPlan | null = null
   if (ranked.length > 0) {
     const top = ranked[0]
     const stuck = priorOutcome && priorOutcome.key === top.key && (priorOutcome.verdict === "unchanged" || priorOutcome.verdict === "worse")
     if (stuck && priorOutcome) {
       approach = "switched"
-      focusThisWeek = `${top.label} was last focus too and did not move (${fmtLeak(top.key, priorOutcome.before)} then, ${fmtLeak(top.key, top.value)} now), so change the approach: ${ALTERNATE_APPROACH[top.key]}`
+      // The next approach is picked from THIS agent's measured record (learnedNextPlan), never one fixed sentence per leak.
+      nextPlan = learnedNextPlan(top.key, ctx.priorFocus?.play ?? "standard", ctx.learning)
+      focusPlay = nextPlan.play
+      focusThisWeek = `${top.label} was last focus too and did not move (${fmtLeak(top.key, priorOutcome.before)} then, ${fmtLeak(top.key, top.value)} now), so change the approach: ${nextPlan.text}`
     } else {
       focusThisWeek = top.focus
     }
@@ -454,7 +585,9 @@ export function composeCoachingBrief(stats: AgentCoachingStats, ctx: CoachingCon
     focusThisWeek = `You're putting up activity with no red flags — keep the volume up and the numbers will follow.`
   }
 
-  return { strengths, leaks, focusThisWeek, notEnoughData: false, ranked, whyThisFocus, priorOutcome, approach, focusKey: ranked[0]?.key ?? null, focusValue: ranked[0]?.value ?? null }
+  const snapshot: Partial<Record<CoachingLeakKey, number>> = {}
+  for (const k of COACHING_LEAK_KEYS) { const v = leakMetricValue(stats, k); if (v !== null && Number.isFinite(v)) snapshot[k] = v }
+  return { strengths, leaks, focusThisWeek, notEnoughData: false, ranked, whyThisFocus, priorOutcome, approach, focusKey: ranked[0]?.key ?? null, focusValue: ranked[0]?.value ?? null, focusPlay, nextPlan, snapshot }
 }
 
 /** PURE. Render the brief into the manager-facing message {subject, body}. */
@@ -480,6 +613,7 @@ function renderCoachingMessage(stats: AgentCoachingStats, brief: CoachingBrief):
   const top = brief.ranked?.[0]
   if (top) for (const e of top.evidence) lines.push(`  · ${e}`)
   if (brief.priorOutcome && brief.priorOutcome.verdict !== "improved") lines.push(`Last focus (${brief.priorOutcome.label.toLowerCase()}, week ${brief.priorOutcome.week}): ${brief.priorOutcome.verdict.replace("_", " ")}.`)
+  if (brief.nextPlan) { lines.push(`Next approach: ${brief.nextPlan.label}`); for (const e of brief.nextPlan.evidence) lines.push(`  · ${e}`) }
   // WAVE 89 (lane 89C) — the broker's read of the AGENT's fatigue (the retention radar's signals) beside
   // the coaching of the agent's book. This section exists ONLY in the manager-facing message.
   const rs = stats.retentionSupport
@@ -523,6 +657,9 @@ export interface WeeklyCoachingReport {
   /** WAVE 159 round Z (lane ZD3): why the top recommendation beat the runner-up, and the evidence behind it. */
   why_this_focus?: string | null
   focus_evidence?: string[]
+  /** Phase 2: when last cycle's focus did not move — how the next approach was picked (from the agent's own record, or the labelled
+   *  standard step when there is none) and the record behind it. null when the focus did not stall. */
+  next_plan?: { basis: NextCoachingPlan["basis"]; label: string; evidence: string[] } | null
 }
 
 /** PURE + deterministic. A 0-100 coaching score from the brief — never a fabricated number:
@@ -565,6 +702,7 @@ function briefToWeeklyReport(stats: AgentCoachingStats, brief: CoachingBrief): W
     deal_focus: brief.focusThisWeek,
     why_this_focus: brief.whyThisFocus ?? null,
     focus_evidence: brief.ranked?.[0]?.evidence ?? [],
+    next_plan: brief.nextPlan ? { basis: brief.nextPlan.basis, label: brief.nextPlan.label, evidence: brief.nextPlan.evidence } : null,
   }
 }
 
@@ -573,26 +711,110 @@ function briefToWeeklyReport(stats: AgentCoachingStats, brief: CoachingBrief): W
 // week tag it already carries for idempotency (no new table). Reading it back is how the loop measures whether the focus
 // moved — and a refused read is "no prior on record", never "it did not move".
 const FOCUS_TOKEN = /focus:([a-z_]+)=(-?\d+(?:\.\d+)?)/
+// Phase 2: the brief also records HOW its focus is worked (`via:<play>`) and every leak metric with a sample (`m:<leak>=<v>,…`),
+// so a later cycle can measure each approach on this agent's own numbers. An older brief without them reads as the standard
+// play and is measured only where the next brief recorded the same leak.
+const PLAY_TOKEN = / via:([a-z_]+)/
+const SNAPSHOT_TOKEN = / m:((?:[a-z_]+=-?\d+(?:\.\d+)?,?)+)/
+const round3 = (n: number) => Math.round(n * 1000) / 1000
 function focusToken(brief: CoachingBrief): string {
-  return brief.focusKey && brief.focusValue != null ? ` — focus:${brief.focusKey}=${Math.round(brief.focusValue * 1000) / 1000}` : ""
+  const snap = Object.entries(brief.snapshot ?? {}).map(([k, v]) => `${k}=${round3(v as number)}`).join(",")
+  const focus = brief.focusKey && brief.focusValue != null ? ` — focus:${brief.focusKey}=${round3(brief.focusValue)} — via:${brief.focusPlay ?? "standard"}` : ""
+  return `${focus}${snap ? ` — m:${snap}` : ""}`
 }
-async function priorFocusFor(supabase: Svc, brokerageId: string, agentId: string, weekTag: string): Promise<CoachingContext["priorFocus"]> {
+type RecordedBrief = { week: string; focus: { key: CoachingLeakKey; value: number } | null; play: CoachingPlay; snapshot: Partial<Record<CoachingLeakKey, number>> }
+function parseRecordedBrief(text: string): RecordedBrief | null {
+  const week = text.match(/^AGENT COACHING (\S+)/)?.[1]
+  if (!week) return null
+  const f = text.match(FOCUS_TOKEN)
+  const focus = f && (COACHING_LEAK_KEYS as readonly string[]).includes(f[1]) && Number.isFinite(Number(f[2])) ? { key: f[1] as CoachingLeakKey, value: Number(f[2]) } : null
+  const pl = text.match(PLAY_TOKEN)?.[1]
+  const play = pl && (COACHING_PLAYS as readonly string[]).includes(pl) ? (pl as CoachingPlay) : "standard"
+  const snapshot: Partial<Record<CoachingLeakKey, number>> = {}
+  for (const pair of (text.match(SNAPSHOT_TOKEN)?.[1] ?? "").split(",")) {
+    const [k, v] = pair.split("=")
+    if (k && (COACHING_LEAK_KEYS as readonly string[]).includes(k) && Number.isFinite(Number(v))) snapshot[k as CoachingLeakKey] = Number(v)
+  }
+  return { week, focus, play, snapshot }
+}
+/**
+ * THIS agent's recorded briefs, newest first: last cycle's focus (the latest EARLIER brief's), and every earlier approach that a
+ * later brief measured. `read: false` = the record could not be read — never "no record" and never "it did not move".
+ */
+async function coachingHistoryFor(supabase: Svc, brokerageId: string, agentId: string, weekTag: string): Promise<{ prior: CoachingContext["priorFocus"]; trials: CoachingTrial[]; read: boolean }> {
   const { data, error } = await supabase.from("agent_client_messages").select("rationale, created_at")
     .eq("brokerage_id", brokerageId).eq("agent_kind", "recruiting_manager").eq("entity_type", "agent").eq("entity_id", agentId)
-    .ilike("rationale", "AGENT COACHING %").order("created_at", { ascending: false }).limit(5)
-  if (error) { console.error(`[agent-coaching] prior focus for agent ${agentId} could not be read (${error.message}) — composed without it`); return null }
+    .ilike("rationale", "AGENT COACHING %").order("created_at", { ascending: false }).limit(12)
+  if (error) { console.error(`[agent-coaching] coaching record for agent ${agentId} could not be read (${error.message}) — composed without it`); return { prior: null, trials: [], read: false } }
+  const briefs: RecordedBrief[] = []
   for (const r of (data ?? []) as Array<{ rationale: string | null }>) {
-    const text = String(r.rationale ?? "")
-    const week = text.match(/^AGENT COACHING (\S+)/)?.[1]
-    if (!week || week === weekTag) continue // this week's own brief is not last cycle's
-    const f = text.match(FOCUS_TOKEN)
-    if (f && (COACHING_LEAK_KEYS as readonly string[]).includes(f[1]) && Number.isFinite(Number(f[2]))) return { key: f[1] as CoachingLeakKey, value: Number(f[2]), week }
-    return null // the latest earlier brief recorded no focus leak
+    const b = parseRecordedBrief(String(r.rationale ?? ""))
+    if (!b || b.week === weekTag || briefs.some((x) => x.week === b.week)) continue // this week's own brief is not last cycle's; one per week
+    briefs.push(b)
   }
-  return null
+  const latest = briefs[0]
+  const prior = latest?.focus ? { ...latest.focus, week: latest.week, play: latest.play } : null
+  const trials: CoachingTrial[] = []
+  for (let i = briefs.length - 1; i >= 1; i--) {
+    const older = briefs[i], newer = briefs[i - 1]
+    if (!older.focus) continue
+    const k = older.focus.key
+    const after = newer.snapshot[k] ?? (newer.focus?.key === k ? newer.focus.value : null)
+    const verdict = leakVerdict(k, older.focus.value, after ?? null)
+    if (after == null || verdict === "not_measurable") continue
+    const kind = playKind(k, older.play)
+    trials.push({ kinds: [kind], leak: k, verdict, line: `${PLAY_KIND_WORDS[kind]} on ${LEAK_LABEL[k].toLowerCase()}: ${fmtLeak(k, older.focus.value)} at your week ${older.week} brief, ${fmtLeak(k, after)} at week ${newer.week} (${verdict}).` })
+  }
+  return { prior, trials, read: true }
 }
-async function contextFor(supabase: Svc, brokerageId: string, stats: AgentCoachingStats, all: readonly AgentCoachingStats[], weekTag: string): Promise<CoachingContext> {
-  return { peers: peerContextFor(stats, all), priorFocus: await priorFocusFor(supabase, brokerageId, stats.agentId, weekTag) }
+/** Which brief leak a coaching moment's outcome metric measures (the detector counts have no leak of their own). */
+const METRIC_LEAK: Record<string, CoachingLeakKey> = { tour_offer_rate: "tour_offer", noshow_rate: "no_shows", stale_contacts: "cold_book", fatigued_contacts: "fatigued_book", avg_health: "deal_health", education_pct: "education" }
+/**
+ * The rest of THIS agent's record and the help that exists for them now — read only when last cycle's focus did not move:
+ * their coaching moments whose outcome was MEASURED (each was completed by passing a course's quiz, and carried a mentor check-in
+ * when one was made), their assigned mentor, and a course for the leak they have not passed. A refused moment read marks the
+ * whole record unread (a partial record is not the agent's record).
+ */
+async function learningFor(supabase: Svc, brokerageId: string, agentId: string, leak: CoachingLeakKey, history: { trials: CoachingTrial[]; read: boolean }, now: Date): Promise<NonNullable<CoachingContext["learning"]>> {
+  const trials = [...history.trials]
+  let historyRead = history.read
+  const { data: mrows, error: mErr } = await supabase.from("tasks").select("id, description, created_at")
+    .eq("brokerage_id", brokerageId).eq("source", MOMENT_SOURCE).eq("assigned_to_agent_id", agentId).order("created_at", { ascending: false }).limit(50)
+  if (mErr) { console.error(`[agent-coaching] coaching moments for agent ${agentId} could not be read (${mErr.message}) — the record is treated as unread`); historyRead = false }
+  for (const row of (mrows ?? []) as Array<{ id: string; description: string | null }>) {
+    const m = decodeMoment(row.description, row.id)
+    const o = m?.outcome
+    if (!m || !o || !m.completedAt || !o.metric || o.before == null || o.after == null || (o.verdict !== "improved" && o.verdict !== "unchanged" && o.verdict !== "worse")) continue
+    const om = OUTCOME_METRICS[o.metric]
+    if (!om) continue
+    const kinds: CoachingPlayKind[] = m.mentorTaskId ? ["course", "mentor"] : ["course"]
+    trials.push({ kinds, leak: METRIC_LEAK[o.metric] ?? null, verdict: o.verdict,
+      line: `An Academy course${m.mentorTaskId ? " with a mentor check-in" : ""} on ${MOMENT_SPECS[m.kind].label.toLowerCase()}: ${om.label.toLowerCase()} ${om.format(o.before)} before, ${om.format(o.after)} after (${o.verdict}).` })
+  }
+  const mentor = await assignedMentor(supabase, brokerageId, agentId, now)
+  let courseTitle: string | null = null
+  const terms = SWITCH_PLAYS[leak].courseTerms
+  if (terms && terms.length > 0) {
+    const { data: ag, error: agErr } = await supabase.from("agents").select("user_id").eq("id", agentId).eq("brokerage_id", brokerageId).maybeSingle()
+    const userId = (ag as { user_id: string | null } | null)?.user_id ?? null
+    if (agErr) console.error(`[agent-coaching] agent ${agentId} could not be read (${agErr.message}) — no course offered`)
+    else if (userId) {
+      const c = await matchCourseByTerms(supabase, brokerageId, userId, agentId, `leak:${leak}`, terms)
+      if (c && !(await moduleCompletion(supabase, userId, c.id)).completed) courseTitle = c.title // a course already passed is not new help
+    }
+  }
+  return { trials, historyRead, mentorName: mentor?.name ?? null, courseTitle }
+}
+async function contextFor(supabase: Svc, brokerageId: string, stats: AgentCoachingStats, all: readonly AgentCoachingStats[], weekTag: string, now: Date): Promise<CoachingContext> {
+  const history = await coachingHistoryFor(supabase, brokerageId, stats.agentId, weekTag)
+  const ctx: CoachingContext = { peers: peerContextFor(stats, all), priorFocus: history.prior }
+  const pf = history.prior
+  // The record is read only for a focus that did not move (the only brief that switches approach).
+  if (pf) {
+    const verdict = leakVerdict(pf.key, pf.value, leakMetricValue(stats, pf.key))
+    if (verdict === "unchanged" || verdict === "worse") ctx.learning = await learningFor(supabase, brokerageId, stats.agentId, pf.key, history, now)
+  }
+  return ctx
 }
 
 /** Resolve the brokerage for an agent id (the dashboard's getLatestWeeklyReport only has the
@@ -618,7 +840,7 @@ export async function getAgentWeeklyReport(
   const statsList = await buildCoachingStats(brokerageId, { now }, supabase)
   const stats = statsList.find((s) => s.agentId === agentId)
   if (!stats) return null
-  const brief = composeCoachingBrief(stats, await contextFor(supabase, brokerageId, stats, statsList, isoWeekTag(now)))
+  const brief = composeCoachingBrief(stats, await contextFor(supabase, brokerageId, stats, statsList, isoWeekTag(now), now))
   return {
     ...briefToWeeklyReport(stats, brief),
     id: `${agentId}:${isoWeekTag(now)}`,
@@ -837,7 +1059,7 @@ export async function runAgentCoaching(
         .ilike("rationale", `AGENT COACHING ${weekTag}%agent:${stats.agentId}%`).limit(1).maybeSingle()
       if (already) continue
 
-      const brief = composeCoachingBrief(stats, await contextFor(supabase, brokerageId, stats, statsList, weekTag))
+      const brief = composeCoachingBrief(stats, await contextFor(supabase, brokerageId, stats, statsList, weekTag, now))
       const { subject, body } = renderCoachingMessage(stats, brief)
 
       const res = await proposeClientMessage({
@@ -890,7 +1112,7 @@ export async function runAgentCoachingForAgent(
   const stats = statsList.find((s) => s.agentId === agentId)
   if (!stats) return null
 
-  const brief = composeCoachingBrief(stats, await contextFor(supabase, brokerageId, stats, statsList, weekTag))
+  const brief = composeCoachingBrief(stats, await contextFor(supabase, brokerageId, stats, statsList, weekTag, now))
 
   // Idempotency — one coaching brief per agent per ISO week (mirrors runAgentCoaching's key).
   const { data: already, error: alreadyErr } = await supabase.from("agent_client_messages").select("id")
@@ -913,7 +1135,7 @@ export async function runAgentCoachingForAgent(
         actor: opts.actorUserId ? { type: "user", userId: opts.actorUserId } : { type: "system", userId: null },
         subject: { type: "agent", id: agentId }, reasonCode: opts.actorUserId ? "HUMAN_REQUESTED" : null,
         riskClass: "LOW_RISK_WRITE", systemSource: "agent_coaching",
-        detail: { week: weekTag, strengths: brief.strengths.length, leaks: brief.leaks.length, not_enough_data: !!brief.notEnoughData, gated: true, focus: brief.focusKey ?? null, focus_value: brief.focusValue ?? null, approach: brief.approach ?? "standard", prior_outcome: brief.priorOutcome?.verdict ?? null },
+        detail: { week: weekTag, strengths: brief.strengths.length, leaks: brief.leaks.length, not_enough_data: !!brief.notEnoughData, gated: true, focus: brief.focusKey ?? null, focus_value: brief.focusValue ?? null, approach: brief.approach ?? "standard", play: brief.focusPlay ?? "standard", plan_basis: brief.nextPlan?.basis ?? null, prior_outcome: brief.priorOutcome?.verdict ?? null },
       },
       () => proposeClientMessage({
         brokerageId, agentKind: "recruiting_manager", entityType: "agent", entityId: agentId,
@@ -1113,7 +1335,7 @@ export interface MomentPlan {
  * passed; else a proven, editable template; else it ASKS what would help — it never fills the gap with an invented resource.
  * A course the agent already passed is never the lead (the same course twice is not new help).
  */
-export function coachingHelpLadder(h: { kindLabel: string; mentorName: string | null; course: { title: string; alreadyCompleted: boolean } | null; templateName: string | null }): { lead: MomentPlan["lead"]; leadReason: string; ask: string | null } {
+function coachingHelpLadder(h: { kindLabel: string; mentorName: string | null; course: { title: string; alreadyCompleted: boolean } | null; templateName: string | null }): { lead: MomentPlan["lead"]; leadReason: string; ask: string | null } {
   const courseOpen = h.course && !h.course.alreadyCompleted ? h.course : null
   if (h.mentorName) return { lead: "mentor", leadReason: `${h.mentorName} is your assigned mentor, so a conversation with them comes first${courseOpen ? `; "${courseOpen.title}" backs it up` : h.templateName ? `; "${h.templateName}" backs it up` : ""}.`, ask: null }
   if (courseOpen) return { lead: "course", leadReason: `No mentor is assigned to you, so the course "${courseOpen.title}" leads.`, ask: null }
@@ -1154,13 +1376,15 @@ async function assignedMentor(svc: Svc, brokerageId: string, menteeAgentId: stri
 
 /** An existing, published, QUIZ-BEARING course in the agent's tenant/platform and TEAM scope whose tags name the moment. */
 async function matchCourse(svc: Svc, brokerageId: string, userId: string, agentId: string, kind: TeachableMomentKind): Promise<{ id: string; title: string; passingScore: number; questions: number } | null> {
-  const spec = MOMENT_SPECS[kind]
+  return matchCourseByTerms(svc, brokerageId, userId, agentId, `moment:${kind}`, MOMENT_SPECS[kind].terms)
+}
+/** The one course matcher, by an exact gap tag (worth 10) and its words (1 each) — a moment's (matchCourse) or a stalled leak's. */
+async function matchCourseByTerms(svc: Svc, brokerageId: string, userId: string, agentId: string, gapTag: string, terms: readonly string[]): Promise<{ id: string; title: string; passingScore: number; questions: number } | null> {
   const { data, error } = await svc.from("learning_modules").select("id, brokerage_id, team_id, title, summary, gap_tags, stage_tags, audience_roles, status, quiz_questions, display_priority").eq("status", "published").or(`brokerage_id.eq.${brokerageId},brokerage_id.is.null`).limit(300)
   if (error) { console.error(`[agent-coaching] course catalog read refused — no course offered: ${error.message}`); return null }
   const { parseQuizQuestions, resolveCoursePassingScore } = await import("@/lib/academy/quiz")
   const { resolveUserTeam, rowInTeamScope } = await import("@/lib/kernel/resolve-user-team")
   const team = await resolveUserTeam(svc as never, userId, agentId)
-  const gapTag = `moment:${kind}`
   let best: { id: string; title: string; passingScore: number; questions: number; score: number } | null = null
   for (const m of (data ?? []) as Array<{ id: string; team_id: string | null; title: string | null; summary: string | null; gap_tags: string[] | null; stage_tags: string[] | null; audience_roles: string[] | null; quiz_questions: unknown; display_priority: number | null }>) {
     if (!rowInTeamScope(m.team_id, team.teamId)) continue
@@ -1169,7 +1393,7 @@ async function matchCourse(svc: Svc, brokerageId: string, userId: string, agentI
     const qs = parseQuizQuestions(m.quiz_questions)
     if (qs.length === 0) continue // no quiz = no completion criterion = not a course we can promise
     const hay = `${m.title ?? ""} ${m.summary ?? ""} ${(m.gap_tags ?? []).join(" ")} ${(m.stage_tags ?? []).join(" ")}`.toLowerCase()
-    const score = ((m.gap_tags ?? []).includes(gapTag) ? 10 : 0) + spec.terms.filter((t) => hay.includes(t)).length
+    const score = ((m.gap_tags ?? []).includes(gapTag) ? 10 : 0) + terms.filter((t) => hay.includes(t)).length
     if (score <= 0) continue
     if (!best || score > best.score || (score === best.score && m.id < best.id)) best = { id: m.id, title: m.title ?? "Course", passingScore: resolveCoursePassingScore(m as never), questions: qs.length, score }
   }

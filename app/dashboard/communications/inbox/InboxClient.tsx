@@ -50,7 +50,9 @@ type Conversation = {
   lead_id?: string
   lead_name?: string
   /** Wave 159 round Z (ZD3, P7): whether this thread was answered, and the owning manager's explanation (getConversations). */
-  outcome?: { status: string; label: string; owner: string | null; explanation: string; evidence: string[] }
+  outcome?: { status: string; label: string; owner: string | null; explanation: string; evidence: string[] } | null
+  /** Wave 159 round Z (ZD3 phase 2): a LEAD thread's next action as the arbiter PROPOSES it — words only; nothing is sent by it. */
+  proposal?: { action: string; why: string[]; when: string; notChosen: Array<{ option: string; why: string }> } | null
 }
 
 /** The outcome box's left edge, in the same tones as the list's outcome chip (ConversationList OUTCOME_TONE). */
@@ -107,6 +109,8 @@ interface InboxClientProps {
   assistantName: string
   /** Optional: show AI Reply Coach panel. Defaults to true. */
   showReplyCoach?: boolean
+  /** Wave 159 round Z (ZD3 phase 2): why this seat's lead threads could not be shown (an empty lead lane was NOT checked). */
+  leadLaneNotice?: string | null
 }
 
 export default function InboxClient({
@@ -118,6 +122,7 @@ export default function InboxClient({
   role,
   assistantName,
   showReplyCoach = true,
+  leadLaneNotice = null,
 }: InboxClientProps) {
   const [conversations, setConversations] = useState<Conversation[]>(initialConversations)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -493,6 +498,11 @@ export default function InboxClient({
         md:flex md:w-[300px] lg:w-[340px] shrink-0
         ${mobileView === "list" ? "flex w-full" : "hidden"}
       `}>
+        {leadLaneNotice && (
+          <p className="mx-3 mt-2 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
+            Lead threads are not shown: {leadLaneNotice}
+          </p>
+        )}
         <ConversationList
           conversations={conversations}
           selectedId={selectedId}
@@ -557,14 +567,29 @@ export default function InboxClient({
               </Button>
             </div>
 
-            {/* WAVE 159 round Z (ZD3, P7): the thread's verified outcome and why — read from the obligation the inbound path opened. */}
-            {!isLeadThread && selectedConvo.outcome && (
+            {/* WAVE 159 round Z (ZD3, P7): the thread's verified outcome and why — read from the obligation the inbound path opened.
+                Phase 2: a LEAD thread carries one too (the same rule, over the obligation the lead door opens). */}
+            {selectedConvo.outcome && (
               <div className={`mx-4 mt-2 rounded-md border border-border border-l-4 bg-muted/30 p-2 text-xs space-y-1 ${OUTCOME_ACCENT[selectedConvo.outcome.status] ?? "border-l-border"}`}>
                 <p className="text-foreground"><span className="font-medium">{selectedConvo.outcome.label}</span>{selectedConvo.outcome.owner ? ` · ${selectedConvo.outcome.owner}` : ""}</p>
                 <p className="text-muted-foreground">{selectedConvo.outcome.explanation}</p>
                 {selectedConvo.outcome.evidence.length > 0 && (
                   <ul className="list-disc pl-4 text-muted-foreground">{selectedConvo.outcome.evidence.map((e) => <li key={e}>{e}</li>)}</ul>
                 )}
+              </div>
+            )}
+            {/* Phase 2: the arbiter's PROPOSED next action for a lead thread — a proposal a person acts on; the inbox sends nothing. */}
+            {isLeadThread && selectedConvo.proposal && (
+              <div className="mx-4 mt-2 rounded-md border border-dashed border-border bg-background p-2 text-xs space-y-1">
+                <p className="text-foreground"><span className="text-muted-foreground">Proposed next action:</span> <span className="font-medium">{selectedConvo.proposal.action}</span></p>
+                <p className="text-muted-foreground">Why: {selectedConvo.proposal.why.join("; ")}. When: {selectedConvo.proposal.when}.</p>
+                {selectedConvo.proposal.notChosen.length > 0 && (
+                  <details className="text-muted-foreground">
+                    <summary className="cursor-pointer">Not proposed ({selectedConvo.proposal.notChosen.length})</summary>
+                    <ul className="list-disc pl-4">{selectedConvo.proposal.notChosen.map((n) => <li key={n.option}>{n.option}: {n.why}</li>)}</ul>
+                  </details>
+                )}
+                <p className="text-muted-foreground italic">Nothing is sent until a person acts on it.</p>
               </div>
             )}
 

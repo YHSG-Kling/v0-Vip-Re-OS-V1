@@ -365,3 +365,35 @@ export function rentSourceCaption(est: ProviderRentEstimate): string {
     est.sampleSize === 1 ? "" : "s"
   }${est.rangeLow != null && est.rangeHigh != null ? ` (range $${est.rangeLow.toLocaleString()}–$${est.rangeHigh.toLocaleString()}/mo)` : ""}. Asking rents, not an appraisal or a guarantee of income.`
 }
+
+/**
+ * THE STANDING OPERATING-COST ASSUMPTION a cap rate over a provider rent is taken net of — ONE spelling (CLAUDE.md §6): the
+ * portal's investment snapshot (app/actions/smart-insights.ts generateInvestmentInsights) and the investor's recommendation
+ * list (capRateFromProviderRent below) both read it. It is an ASSUMPTION, never this home's actual costs, and every surface
+ * that shows a cap rate built on it says so.
+ */
+export const STANDING_OPERATING_EXPENSE_RATIO = 0.45
+
+/**
+ * PURE (wave 159 round Z, lane ZD3 phase 2 — gate PF). A cap rate for ONE home, ONLY from a provider-sourced rent: the
+ * median asking rent this module measured, twelve months of it, less the standing operating-cost assumption, over the home's
+ * list price. An unavailable rent or a missing price is HELD with the reason in words — never 0, never a substitute, and no
+ * rent is estimated. `basis` is the sentence a surface shows beside the figure (the sample, the rent, the assumption).
+ */
+export function capRateFromProviderRent(est: ProviderRentEstimate, listPrice: number | null | undefined):
+  { percent: number; monthlyRent: number; sampleSize: number; basis: string } | { held: string } {
+  if (!est.available || est.monthlyRent == null || !(est.monthlyRent > 0)) {
+    // The reader's notes are written to follow a colon or "because" (some open lower-case); here each is its own sentence.
+    const note = (est.unavailableNote ?? "no rental comparables were available").trim()
+    return { held: `Cap rate held. ${note.charAt(0).toUpperCase()}${note.slice(1)}` }
+  }
+  const price = typeof listPrice === "number" && Number.isFinite(listPrice) && listPrice > 0 ? listPrice : null
+  if (price === null) return { held: "Cap rate held. This listing carries no list price, so there is nothing to divide the income by." }
+  const annualRent = est.monthlyRent * 12
+  const noi = annualRent - Math.round(annualRent * STANDING_OPERATING_EXPENSE_RATIO)
+  const percent = Number(((noi / price) * 100).toFixed(2))
+  return {
+    percent, monthlyRent: est.monthlyRent, sampleSize: est.sampleSize,
+    basis: `the median asking rent of ${est.sampleSize} comparable rental listing${est.sampleSize === 1 ? "" : "s"} nearby ($${est.monthlyRent.toLocaleString("en-US")} a month), less the standing ${Math.round(STANDING_OPERATING_EXPENSE_RATIO * 100)}% operating-cost assumption — an assumption, not this home's actual costs`,
+  }
+}

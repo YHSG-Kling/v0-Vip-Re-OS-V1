@@ -45,7 +45,7 @@ import {
 // The inputs were already here — app/portal/[contactId]/properties/page.tsx has
 // been computing `customFields` off contacts.metadata and passing it in beside
 // `personaConfig` for exactly this. Only the render site was missing.
-import { getPersonaWidgets, formatWidgetValue, getInvestorCriteria, INVESTOR_CRITERIA_ASKS } from "@/lib/portal/persona-config"
+import { getPersonaWidgets, formatWidgetValue, getInvestorCriteria, investorCriteriaAsks } from "@/lib/portal/persona-config"
 
 interface PersonaPropertiesDashboardProps {
   contact: any
@@ -87,7 +87,7 @@ interface PersonaPropertiesDashboardProps {
   }>
   /** The persona's order for recommendedProperties and its ONE next step (lib/portal/persona-config.ts
    *  planPersonaRecommendations — wave 159 round Z, lane ZD3, P11). null when there were no recommendations. */
-  recommendationPlan?: { lens: string; orderedBy: string; nextStep: { label: string; why: string; href: string | null }; asks: string[] } | null
+  recommendationPlan?: { lens: string; goal?: string | null; personalized?: boolean; orderedBy: string; nextStep: { label: string; why: string; href: string | null }; asks: string[]; capRateNote?: string | null } | null
   portalView?: string
   buyerSmartSearches?: Array<{
     id: string
@@ -836,12 +836,97 @@ export default function PersonaPropertiesDashboard({
   // "investor_cash_flow" (lib/calculators/engine.ts). A card shows no investment figure it cannot source.
   const calculateInvestmentMetrics = (_property: unknown): { estimatedRent: number; capRate: string; cashOnCash: string; monthlyCashFlow: number; meetsTarget: boolean } | null => null
 
+  // The "Picked for you" block — ONE rendering for every layout that shows recommendations (the Saved tab and, for an
+  // investor, the Deal Flow tab). The order is the persona's rule (planPersonaRecommendations), not a model's choice.
+  const renderPickedForYou = () => recommendedProperties.length === 0 ? null : (
+      <section className="mb-2">
+        <div className="flex items-center gap-2 mb-4">
+          <Sparkles className="h-5 w-5 text-primary" />
+          <h2 className="text-base font-semibold">Picked for you</h2>
+          {/* Only when something she STATED shaped the order (gate PF): a newest-first list is not personalized. */}
+          {recommendationPlan?.personalized && <Badge className="bg-primary/10 text-primary text-xs border-0">Personalized</Badge>}
+        </div>
+        {recommendationPlan && (
+          <div className="mb-4 rounded-lg border border-border bg-muted/40 p-3 text-sm">
+            <p className="text-muted-foreground">{recommendationPlan.orderedBy}</p>
+            <p className="mt-2 font-medium">
+              Your next step:{" "}
+              {recommendationPlan.nextStep.href
+                ? <Link href={recommendationPlan.nextStep.href} className="text-primary underline">{recommendationPlan.nextStep.label}</Link>
+                : recommendationPlan.nextStep.label}
+            </p>
+            <p className="text-xs text-muted-foreground">{recommendationPlan.nextStep.why}</p>
+            {/* Gate PF (ZD3 phase 2): what the order could not use because it was never stated is ASKED, and how
+                the cap rates were sourced (or why they are held) is said once, above the cards. */}
+            {/* The investor's criteria card above already lists her unstated criteria with the link to answer them. */}
+          {recommendationPlan.asks.length > 0 && persona !== "investor" && (
+              <div className="mt-2">
+                <p className="text-xs font-medium">To rank these for you, we need to know:</p>
+                <ul className="list-disc pl-5 text-xs text-muted-foreground">
+                  {recommendationPlan.asks.map((a) => <li key={a}>{a}</li>)}
+                </ul>
+              </div>
+            )}
+            {recommendationPlan.capRateNote && <p className="mt-2 text-xs text-muted-foreground">{recommendationPlan.capRateNote}</p>}
+          </div>
+        )}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {recommendedProperties.map((prop: any, i: number) => (
+            <div key={prop.id} className="rounded-xl border border-border overflow-hidden hover:shadow-md transition-shadow bg-card">
+              <div className="aspect-[4/3] bg-muted relative">
+                {prop.primary_image_url ? (
+                  <img src={prop.primary_image_url} alt={prop.address ?? "Property"} className="w-full h-full object-cover" />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center">
+                    <Home className="h-10 w-10 text-muted-foreground" />
+                  </div>
+                )}
+                <div className="absolute top-2 left-2">
+                  {/* The rank comes from the persona's ordering rule above, so the badge names the rank, not a model. */}
+                  <Badge className="bg-primary text-primary-foreground text-xs">{i === 0 ? "Top pick" : `Pick ${i + 1}`}</Badge>
+                </div>
+              </div>
+              <div className="p-4">
+                <p className="font-semibold truncate">{prop.address}</p>
+                <p className="text-xl font-bold text-primary">
+                  ${prop.list_price?.toLocaleString()}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {prop.bedrooms}bd &middot; {prop.bathrooms}ba
+                  {prop.sqft ? ` · ${prop.sqft.toLocaleString()} sqft` : ""}
+                </p>
+                {prop.cap_rate?.status === "sourced" && (
+                  <p className="text-xs mt-2"><span className="font-semibold">Cap rate {prop.cap_rate.percent}%</span> <span className="text-muted-foreground">from {prop.cap_rate.basis}</span></p>
+                )}
+                {/* A held reason differs home by home only when rental income is the stated goal (each home's rent
+                    lookup has its own outcome); otherwise the one note above the cards says why none is shown. */}
+                {prop.cap_rate?.status === "held" && recommendationPlan?.lens === "investor_income" && (
+                  <p className="text-xs mt-2 text-muted-foreground">{prop.cap_rate.reason}</p>
+                )}
+                {prop.match_reason && (
+                  <p className="text-xs text-primary mt-2 font-medium border-l-2 border-primary/40 pl-2">
+                    {prop.match_reason}
+                  </p>
+                )}
+                <div className="flex gap-2 mt-3">
+                  <Button size="sm" className="flex-1 text-xs" asChild>
+                    <Link href={`/portal/${contactId}/properties/${prop.id}`}>View</Link>
+                  </Button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+  )
+
   // Get persona-specific quick search suggestions
   const getSearchSuggestions = () => {
     switch (persona) {
       case "investor":
         return [
-          "Investment property with 7% cap rate",
+          // An example query, never a goal chosen for her: her OWN stated target, or no figure at all (gate PF).
+          targetCapRate !== null ? `Investment property with ${targetCapRate}% cap rate` : "Investment property with positive cash flow",
           "Multi-family under $800k with positive cash flow",
           "Fixer-upper in appreciating area",
           "Properties with motivated sellers"
@@ -1538,13 +1623,13 @@ export default function PersonaPropertiesDashboard({
                     <div>
                       <h3 className="font-semibold">Investment Criteria</h3>
                       <p className="text-sm text-muted-foreground">
-                        Strategy: {investmentStrategy ?? "not stated"} | Target Cap Rate: {targetCapRate !== null ? `${targetCapRate}%` : "not stated"} | Portfolio: {portfolioSize !== null ? `${portfolioSize} properties` : "not stated"}
+                        Strategy: {investmentStrategy ?? "not stated"} | Target Cap Rate: {targetCapRate !== null ? `${targetCapRate}%` : "not stated"} | Portfolio: {portfolioSize !== null ? `${portfolioSize} ${portfolioSize === 1 ? "property" : "properties"}` : "not stated"}
                       </p>
                       {investorMissing.length > 0 && (
                         <div className="mt-2 text-xs text-muted-foreground">
                           <p>We will not assume these for you:</p>
                           <ul className="list-disc pl-4">
-                            {investorMissing.map((m) => (<li key={m}>{INVESTOR_CRITERIA_ASKS[m]}</li>))}
+                            {investorCriteriaAsks(investorMissing).map((q) => (<li key={q}>{q}</li>))}
                           </ul>
                           <Link href={investorAskHref} className="text-green-700 underline font-medium">Tell us your criteria</Link>
                         </div>
@@ -1579,6 +1664,8 @@ export default function PersonaPropertiesDashboard({
                 {investorAlert && editingAlertId === investorAlert.id && renderAlertCriteriaEditor()}
               </CardContent>
             </Card>
+
+            {renderPickedForYou()}
 
             {/* Deal Flow Cards */}
             <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -1942,68 +2029,10 @@ export default function PersonaPropertiesDashboard({
         {tabConfig.tabs.includes("saved") && (
           <TabsContent value="saved" className="space-y-6">
 
-            {/* Picked for you — shown above saved list when recommendations exist. The order is the persona's rule
-                (planPersonaRecommendations), not a model's choice, so the heading no longer says "AI" (wave 159 round Z, ZD3). */}
-            {recommendedProperties.length > 0 && (
-              <section className="mb-2">
-                <div className="flex items-center gap-2 mb-4">
-                  <Sparkles className="h-5 w-5 text-primary" />
-                  <h2 className="text-base font-semibold">Picked for you</h2>
-                  <Badge className="bg-primary/10 text-primary text-xs border-0">Personalized</Badge>
-                </div>
-                {recommendationPlan && (
-                  <div className="mb-4 rounded-lg border border-border bg-muted/40 p-3 text-sm">
-                    <p className="text-muted-foreground">{recommendationPlan.orderedBy}</p>
-                    <p className="mt-2 font-medium">
-                      Your next step:{" "}
-                      {recommendationPlan.nextStep.href
-                        ? <Link href={recommendationPlan.nextStep.href} className="text-primary underline">{recommendationPlan.nextStep.label}</Link>
-                        : recommendationPlan.nextStep.label}
-                    </p>
-                    <p className="text-xs text-muted-foreground">{recommendationPlan.nextStep.why}</p>
-                  </div>
-                )}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {recommendedProperties.map((prop: any, i: number) => (
-                    <div key={prop.id} className="rounded-xl border border-border overflow-hidden hover:shadow-md transition-shadow bg-card">
-                      <div className="aspect-[4/3] bg-muted relative">
-                        {prop.primary_image_url ? (
-                          <img src={prop.primary_image_url} alt={prop.address ?? "Property"} className="w-full h-full object-cover" />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center">
-                            <Home className="h-10 w-10 text-muted-foreground" />
-                          </div>
-                        )}
-                        <div className="absolute top-2 left-2">
-                          {/* The rank comes from the persona's ordering rule above, so the badge names the rank, not a model. */}
-                          <Badge className="bg-primary text-primary-foreground text-xs">{i === 0 ? "Top pick" : `Pick ${i + 1}`}</Badge>
-                        </div>
-                      </div>
-                      <div className="p-4">
-                        <p className="font-semibold truncate">{prop.address}</p>
-                        <p className="text-xl font-bold text-primary">
-                          ${prop.list_price?.toLocaleString()}
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                          {prop.bedrooms}bd &middot; {prop.bathrooms}ba
-                          {prop.sqft ? ` · ${prop.sqft.toLocaleString()} sqft` : ""}
-                        </p>
-                        {prop.match_reason && (
-                          <p className="text-xs text-primary mt-2 font-medium border-l-2 border-primary/40 pl-2">
-                            {prop.match_reason}
-                          </p>
-                        )}
-                        <div className="flex gap-2 mt-3">
-                          <Button size="sm" className="flex-1 text-xs" asChild>
-                            <Link href={`/portal/${contactId}/properties/${prop.id}`}>View</Link>
-                          </Button>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            )}
+            {/* Picked for you — the persona's order (planPersonaRecommendations), rendered by renderPickedForYou (defined above) so the
+                investor's Deal Flow tab shows the same block (gate PF: before it, an investor's layout had no Saved tab and the
+                investor's ranking reached no screen at all). */}
+            {renderPickedForYou()}
 
             {/* ── TOMBSTONE (orphan-route sweep, lane G) ─────────────────────
                 `/properties/saved` — app/properties/saved/{page,saved-content}.tsx

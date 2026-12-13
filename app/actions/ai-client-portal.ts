@@ -53,8 +53,15 @@ export async function getRecommendedProperties(params: {
       return { success: true, properties: [], plan: null }
     }
 
-    const { loadBuyerCriteria } = await import("@/lib/buyer-search/buyer-criteria")
+    const { loadBuyerCriteria, provenanceOf } = await import("@/lib/buyer-search/buyer-criteria")
     const criteria = await loadBuyerCriteria(supabase as unknown as Parameters<typeof loadBuyerCriteria>[0], params.contactId)
+    // PHASE 2 (lane ZD3, item 4 — gate PF): only STATED constraints filter and order. The contact's own budget columns are
+    // what the client told the brokerage; a criterion from property_preferences counts only when its provenance says the
+    // buyer SAID it (provenanceOf). An inferred value used to filter the pool here too — while the plan told the buyer "your
+    // budget is not on file, so nothing was filtered by it". An inference is not a statement, so it no longer constrains.
+    const said = (f: Parameters<typeof provenanceOf>[1]) => !!criteria && provenanceOf(criteria, f) === "said"
+    const statedMinBeds = said("minBeds") ? criteria?.minBeds ?? null : null
+    const statedMinBaths = said("minBaths") ? criteria?.minBaths ?? null : null
 
     // Build query based on preferences
     let query = supabase
@@ -67,16 +74,16 @@ export async function getRecommendedProperties(params: {
       // The pool the persona ranks: wider than what is shown, so the order is a choice, not the newest few re-sorted.
       .limit(Math.min(40, (params.limit || 10) * 4))
 
-    const minPrice = contact.budget_min ?? criteria?.minPrice ?? null
-    const maxPrice = contact.budget_max ?? criteria?.maxPrice ?? null
+    const minPrice = contact.budget_min ?? (said("minPrice") ? criteria?.minPrice ?? null : null)
+    const maxPrice = contact.budget_max ?? (said("maxPrice") ? criteria?.maxPrice ?? null : null)
     if (minPrice) {
       query = query.gte("list_price", minPrice)
     }
     if (maxPrice) {
       query = query.lte("list_price", maxPrice)
     }
-    if (criteria?.minBeds) {
-      query = query.gte("bedrooms", criteria.minBeds)
+    if (statedMinBeds) {
+      query = query.gte("bedrooms", statedMinBeds)
     }
 
     const { data: listings, error } = await query
@@ -94,14 +101,88 @@ export async function getRecommendedProperties(params: {
       ? (() => { try { return JSON.parse(contact.metadata || "{}") } catch { return {} } })()
       : (contact.metadata ?? {})
     const { planPersonaRecommendations } = await import("@/lib/portal/persona-config")
-    const plan = planPersonaRecommendations({ persona: contact.contact_persona, listings: pool, customFields: metadata, budgetMax: maxPrice, contactId: params.contactId })
+    const planArgs = { persona: contact.contact_persona, listings: pool, customFields: metadata, budgetMax: maxPrice, statedMinBeds, statedMinBaths, contactId: params.contactId }
+    let plan = planPersonaRecommendations(planArgs)
+    const shown = params.limit || 10
+    // A CAP RATE ONLY FROM A SOURCED RENT (gate PF): when the investor's STATED goal is rental income, the homes about to be
+    // shown get a rent from the one rent reader (lib/property/rent-estimate.ts — eligibility and the tenant's vendor budget
+    // are decided there, before any spend), and the order is decided again with those figures. Any other goal, or none,
+    // spends nothing and shows no cap rate.
+    if (plan.wantsCapRates) {
+      const shownIds = plan.ranked.slice(0, shown).map((r) => r.id)
+      // LAW 5 (CLAUDE.md §1: consequential actions leave evidence) — the rent lookups are PAID provider requests, so the spend
+      // leaves one action-ledger receipt naming who asked (the gate's session user), for whom (the contact), under which tenant
+      // (the GATE's) and how many lookups it could make. A refused receipt means no lookup ran: every shown home is HELD and
+      // says so — never a figure made without the record.
+      const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+      let ran = false
+      const sourced = await ledgerSessionAction({
+        brokerageId: access.brokerageId, action: "portal.investor_cap_rate.source", actor: { type: "user", userId: access.userId },
+        subject: { type: "contact", id: params.contactId }, riskClass: "READ", reasonCode: "HUMAN_REQUESTED",
+        detail: { homes_shown: shownIds.length, max_rent_lookups: RENT_LOOKUPS_PER_VIEW, goal: plan.goal ?? null },
+      }, async () => { ran = true; return sourceCapRatesForShownHomes(pool, shownIds, access.brokerageId, params.contactId) })
+      const capRates: Record<string, import("@/lib/portal/persona-config").CapRateFigure> = ran
+        ? sourced as Record<string, import("@/lib/portal/persona-config").CapRateFigure>
+        : Object.fromEntries(shownIds.map((id) => [id, { status: "held" as const, reason: "Cap rate held. The rent lookups could not be recorded, so none was made. Nothing was estimated in its place." }]))
+      plan = planPersonaRecommendations({ ...planArgs, capRates })
+    }
     const byId = new Map(pool.map((l: any) => [l.id, l]))
-    const properties = plan.ranked.slice(0, params.limit || 10).map((r) => ({ ...byId.get(r.id), match_reason: r.reasons.join(" · ") || null }))
-    return { success: true, properties, plan: { lens: plan.lens, orderedBy: plan.orderedBy, nextStep: plan.nextStep, asks: plan.asks } }
+    const properties = plan.ranked.slice(0, shown).map((r) => ({ ...byId.get(r.id), match_reason: r.reasons.join(" · ") || null, cap_rate: r.capRate }))
+    return { success: true, properties, plan: { lens: plan.lens, goal: plan.goal, personalized: plan.personalized, orderedBy: plan.orderedBy, nextStep: plan.nextStep, asks: plan.asks, capRateNote: plan.capRateNote } }
   } catch (error) {
     console.error("[getRecommendedProperties] Error:", error)
     return { success: false, error: "Failed to fetch recommended properties", properties: [], plan: null }
   }
+}
+
+/** At most this many rent lookups (each a paid provider request) are made for one view of the list. */
+const RENT_LOOKUPS_PER_VIEW = 3
+
+/**
+ * NOT EXPORTED (a "use server" export is a public endpoint; this spends, so it is reachable only through the gated door
+ * above, with the GATE's tenant). One rent lookup per comparable-rental query — the same area, bedrooms and property type
+ * share one median, so they share one paid request — up to RENT_LOOKUPS_PER_VIEW; a shown home past the limit is HELD and
+ * says so. The rent reader never throws by contract; a throw anyway is held, never a figure.
+ */
+async function sourceCapRatesForShownHomes(
+  pool: Array<Record<string, any>>, shownIds: string[], brokerageId: string, contactId: string,
+): Promise<Record<string, import("@/lib/portal/persona-config").CapRateFigure>> {
+  const { estimateMonthlyRentFromComps, capRateFromProviderRent } = await import("@/lib/property/rent-estimate")
+  const byId = new Map(pool.map((l) => [String(l.id), l]))
+  const groups = new Map<string, string[]>()
+  for (const id of shownIds) {
+    const l = byId.get(id)
+    if (!l) continue
+    const key = [l.zip ?? "", l.city ?? "", l.state ?? "", l.bedrooms ?? "", l.property_type ?? ""].join("|")
+    groups.set(key, [...(groups.get(key) ?? []), id])
+  }
+  const out: Record<string, import("@/lib/portal/persona-config").CapRateFigure> = {}
+  let lookups = 0
+  for (const members of groups.values()) {
+    if (lookups >= RENT_LOOKUPS_PER_VIEW) {
+      for (const id of members) out[id] = { status: "held", reason: `Cap rate held. At most ${RENT_LOOKUPS_PER_VIEW} rent lookups are made for one view (each is a paid request), and this home was not among them. Open the home for its own investment snapshot.` }
+      continue
+    }
+    lookups++
+    const first = byId.get(members[0])!
+    let est: Awaited<ReturnType<typeof estimateMonthlyRentFromComps>> | null = null
+    try {
+      est = await estimateMonthlyRentFromComps({
+        brokerageId, contactId, city: first.city ?? null, state: first.state ?? null, zip: first.zip ?? null,
+        bedrooms: first.bedrooms ?? null, bathroomsMin: null, propertyType: first.property_type ?? null,
+        // The buyer-portal investment lane (the snapshot's own lane) — never buyer_search.
+        systemSource: "portal_investment_snapshot",
+      })
+    } catch (e) {
+      console.error("[getRecommendedProperties] rent lookup threw:", (e as Error)?.message ?? e)
+    }
+    for (const id of members) {
+      if (!est) { out[id] = { status: "held", reason: "Cap rate held. The rent lookup failed, so no rent could be read. Nothing was estimated in its place." }; continue }
+      const f = capRateFromProviderRent(est, byId.get(id)?.list_price ?? null)
+      out[id] = "held" in f ? { status: "held", reason: f.held } : { status: "sourced", ...f, label: est.label }
+    }
+  }
+  return out
 }
 
 // Mark education resource as completed

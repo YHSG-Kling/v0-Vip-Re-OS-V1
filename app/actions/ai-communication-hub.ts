@@ -334,7 +334,8 @@ export async function getConversations(params: {
     // (its RLS is has_brokerage_access). Each thread carries ONE outcome and the owning manager's explanation; a refused read
     // marks every thread "not checked" — never "answered".
     const ids = mapped.map((c: any) => String(c.id))
-    let completionRows: InboxCompletionRow[] | null = null
+    const { inboxThreadOutcome, humanWords } = await import("@/lib/kernel/completion-tracking")
+    let completionRows: import("@/lib/kernel/completion-tracking").InboxCompletionRow[] | null = null
     let completionError: string | null = null
     if (ids.length > 0) {
       const { data: rows, error: cErr } = await supabase
@@ -346,7 +347,7 @@ export async function getConversations(params: {
         .order("created_at", { ascending: false })
         .limit(500)
       if (cErr) completionError = cErr.message
-      else completionRows = (rows ?? []) as InboxCompletionRow[]
+      else completionRows = (rows ?? []) as import("@/lib/kernel/completion-tracking").InboxCompletionRow[]
     }
     const { MANAGERS } = await import("@/lib/kernel/manager-registry")
     const ownerLabel = (k: string | null) => (k && (MANAGERS as Record<string, { label: string } | undefined>)[k]?.label) || (k ? humanWords(k) : "the owning manager")
@@ -370,98 +371,11 @@ export async function getConversations(params: {
   }
 }
 
-// ── P7 helpers (NOT exported — a "use server" export is a public endpoint; these are this file's own) ─────────────────────────
-
-interface InboxCompletionRow {
-  id: string
-  subject_type: string | null
-  subject_id: string | null
-  status: string
-  stage: string | null
-  due_at: string | null
-  detection: string | null
-  owner_manager: string | null
-  what: string | null
-  evidence: Array<{ kind?: string; at?: string; source?: string; outcome?: string | null; detail?: { reason?: string } | null }> | null
-  context: { conversation_id?: string | null } | null
-  closed_at: string | null
-  created_at: string
-  attempts: number | null
-}
-
-/** The one outcome a thread shows. `verified` is earned only by a CLOSED obligation (it closes on evidence) and nothing still owed. */
-type InboxThreadOutcomeStatus = "verified" | "open" | "overdue" | "withdrawn" | "untracked" | "unknown" | "no_inbound"
-interface InboxThreadOutcome { status: InboxThreadOutcomeStatus; label: string; owner: string | null; explanation: string; evidence: string[] }
-
-/** A stored key read as words ("reply_sent" → "reply sent") — a person never sees an enum spelling. */
-function humanWords(v: unknown): string {
-  return String(v ?? "").replace(/[_.:]+/g, " ").replace(/\s+/g, " ").trim()
-}
-const whenText = (v: string | null | undefined) => (v ? `${v.slice(0, 16).replace("T", " ")} UTC` : "an unrecorded time")
-const OPEN_STAGE_LABEL: Record<string, string> = {
-  awaiting_decision: "Awaiting an answer",
-  awaiting_delivery: "Sent — waiting for delivery confirmation",
-  awaiting_human: "Handed to a person",
-  awaiting_resolution: "Awaiting resolution",
-}
-
-/**
- * PURE — the thread's outcome from its inbound obligations. The WORST unresolved one wins (an overdue message under a newer
- * answered one is still overdue); verified only when every obligation on the thread is closed or withdrawn and one is closed.
- */
-function inboxThreadOutcome(a: { conversationId: string; hasInbound: boolean; rows: InboxCompletionRow[] | null; readError: string | null; ownerLabel: (k: string | null) => string; now: Date }): InboxThreadOutcome {
-  if (a.readError !== null || a.rows === null) {
-    return { status: "unknown", label: "Not checked", owner: null, explanation: `Whether this thread was answered could not be checked (${a.readError ?? "not read"}), so it is not shown as answered.`, evidence: [] }
-  }
-  if (a.rows.length === 0) {
-    return a.hasInbound
-      ? { status: "untracked", label: "Not tracked", owner: null, explanation: "A message came in on this thread, but no response obligation was recorded for it, so whether it was answered is not known here.", evidence: [] }
-      : { status: "no_inbound", label: "Nothing owed", owner: null, explanation: "No message has come in on this thread, so no answer is owed.", evidence: [] }
-  }
-  const nowMs = a.now.getTime()
-  const isOpen = (r: InboxCompletionRow) => r.status === "open" || r.status === "stalled" || r.status === "escalated"
-  const isOverdue = (r: InboxCompletionRow) => r.status === "stalled" || r.status === "escalated" || (r.status === "open" && !!r.due_at && Date.parse(r.due_at) < nowMs)
-  const stillOwed = a.rows.filter(isOpen).length
-  const more = (n: number) => (n > 1 ? ` ${n - 1} more message${n - 1 === 1 ? " is" : "s are"} still owed an answer on this thread.` : "")
-  const evidenceOf = (r: InboxCompletionRow) => (Array.isArray(r.evidence) ? r.evidence : []).slice(-4).map((e) => {
-    const where = String(e.source ?? "").startsWith("agent_action_ledger") ? "recorded in the action ledger" : e.source ? "recorded by the provider check" : "recorded"
-    return `${humanWords(e.kind) || "evidence"}${e.outcome ? ` — ${humanWords(e.outcome)}` : ""} (${where}, ${whenText(e.at)})`
-  })
-  const overdue = a.rows.find(isOverdue)
-  if (overdue) {
-    const owner = a.ownerLabel(overdue.owner_manager)
-    const tried = (overdue.attempts ?? 0) > 0 ? ` ${owner} already tried ${overdue.attempts} time${overdue.attempts === 1 ? "" : "s"}.` : ""
-    const detected = humanWords(overdue.detection)
-    const why = detected ? `${detected.charAt(0).toUpperCase()}${detected.slice(1)}: ` : ""
-    return {
-      status: "overdue", label: overdue.status === "escalated" ? "Overdue — a person was asked" : "Overdue", owner,
-      explanation: `${why}"${overdue.what ?? "Answer this message"}" was due ${whenText(overdue.due_at)}.${tried}${more(stillOwed)}`.trim(),
-      evidence: evidenceOf(overdue),
-    }
-  }
-  const open = a.rows.find(isOpen)
-  if (open) {
-    const owner = a.ownerLabel(open.owner_manager)
-    return {
-      status: "open", label: OPEN_STAGE_LABEL[open.stage ?? ""] ?? "Awaiting an answer", owner,
-      explanation: `${owner} owes "${open.what ?? "an answer"}" by ${whenText(open.due_at)}.${more(stillOwed)}`, evidence: evidenceOf(open),
-    }
-  }
-  const closed = a.rows.find((r) => r.status === "closed")
-  if (closed) {
-    const owner = a.ownerLabel(closed.owner_manager)
-    const ev = Array.isArray(closed.evidence) ? closed.evidence : []
-    const decision = [...ev].reverse().find((e) => e.kind === "decision")
-    const last = ev[ev.length - 1]
-    const reason = decision?.detail?.reason ? ` Why: ${String(decision.detail.reason).slice(0, 240)}` : ""
-    return {
-      status: "verified", label: "Answered — verified", owner,
-      explanation: `${owner} closed this on ${humanWords(last?.kind) || "its evidence"}${last?.outcome ? ` (${humanWords(last.outcome)})` : ""} at ${whenText(closed.closed_at)}.${reason}`,
-      evidence: evidenceOf(closed),
-    }
-  }
-  return { status: "withdrawn", label: "Closed without an answer", owner: a.ownerLabel(a.rows[0].owner_manager), explanation: "The obligation on this thread was withdrawn, so no answer is owed on it.", evidence: [] }
-}
+// ── P7 helpers MOVED (lane ZD3 phase 2) — TOMBSTONE ───────────────────────────────────────────────────────────────────────────
+// inboxThreadOutcome, its row and outcome types, humanWords, whenText and OPEN_STAGE_LABEL left this file for
+// lib/kernel/completion-tracking.ts (§9 "THE THREAD OUTCOME", function inboxThreadOutcome): the lead threads of the one inbox
+// (lib/kernel/communications.ts loadUniversalInbox) are judged by the same rule, and a "use server" file cannot export a plain
+// function. getConversations above reads it through a lazy import (no new static edge on this file).
 
 // Get all messages in a conversation thread
 export async function getMessageThread(conversationId: string) {

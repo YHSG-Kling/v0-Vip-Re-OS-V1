@@ -395,6 +395,8 @@ export async function forceComplianceOverrideAndSend(
 export async function getLeadInboxThreads(params: { limit?: number } = {}): Promise<{
   success: boolean
   threads?: InboxThread[]
+  /** Wave 159 round Z (ZD3 phase 2): why this seat's lead threads could not be shown — an empty lane with this set was NOT checked. */
+  leadLaneBlocked?: string | null
   error?: string
 }> {
   try {
@@ -408,7 +410,7 @@ export async function getLeadInboxThreads(params: { limit?: number } = {}): Prom
     if (!result.success || !result.data) {
       return { success: false, error: result.error ?? "Failed to load lead lane" }
     }
-    return { success: true, threads: result.data.threads.filter((t) => t.party === "lead") }
+    return { success: true, threads: result.data.threads.filter((t) => t.party === "lead"), leadLaneBlocked: result.data.leadLaneBlocked ?? null }
   } catch (err) {
     return { success: false, error: err instanceof Error ? err.message : "Failed to load lead lane" }
   }
@@ -432,6 +434,8 @@ export async function getLeadThreadMessages(params: { leadId: string }): Promise
     if (!result.success || !result.data) {
       return { success: false, error: result.error ?? "Failed to load lead conversation" }
     }
+    // Wave 159 round Z (ZD3 phase 2): a lead outside this seat's visibility returns no rows — and a check that could not run says so.
+    if (result.data.leadLaneBlocked) return { success: false, error: `This lead conversation cannot be shown: ${result.data.leadLaneBlocked}` }
     // Thread view reads oldest-first (kernel returns newest-first).
     return { success: true, messages: [...result.data.messages].reverse() }
   } catch (err) {

@@ -27,6 +27,9 @@ import { evaluateOutbound } from "./compliance"
 import { checkSuppression } from "./compliance/check-suppression"
 import { contactIntentOf } from "@/lib/contact-types"
 import { createClient as createServerClient } from "@/lib/supabase/server"
+import { resolveLeadVisibility, applyLeadRowScope, type LeadRowScope } from "@/lib/auth/lead-visibility"
+import { evaluateAssignmentEligibility } from "@/lib/lead-assignment/rule-matcher"
+import type { InboxThreadOutcome } from "./completion-tracking"
 import type {
   EvaluateOutboundParams,
   ComplianceResult,
@@ -171,7 +174,7 @@ export interface InboxMessageRow {
   read: boolean
   /** WHEN it was read, where the source table records it (vendor_messages.read_at). Undefined = lane does not track it. */
   read_at?: string | null
-  source_table: "messages" | "client_portal_messages" | "voice_calls" | "chat_messages" | "vendor_messages" | "isa_outreach_log" | "ai_isa_activities"
+  source_table: "messages" | "client_portal_messages" | "voice_calls" | "chat_messages" | "vendor_messages" | "isa_outreach_log" | "ai_isa_activities" | "lead_conversation_history"
   sentiment?: string | null
   summary?: string | null
   vendor_id?: string | null
@@ -196,6 +199,12 @@ export interface InboxThread {
   channel: string
   party?: "contact" | "lead"
   lead_id?: string | null
+  /** WAVE 159 round Z (ZD3 phase 2): a LEAD thread's verified outcome — the same rule as a contact thread
+   *  (lib/kernel/completion-tracking.ts inboxThreadOutcome), read from the obligation the lead door opens. Lead threads only. */
+  outcome?: InboxThreadOutcome | null
+  /** The arbiter's PROPOSED next action for a lead thread (lib/ai-isa/followup-arbiter.ts proposeLeadThreadNextAction) — words
+   *  only; nothing is sent or scheduled by it. Lead threads only. */
+  proposal?: { action: string; why: string[]; when: string; notChosen: Array<{ option: string; why: string }> } | null
 }
 
 /**
@@ -223,6 +232,9 @@ export interface UniversalInboxResult {
   messages: InboxMessageRow[]
   threads: InboxThread[]
   totalUnread: number
+  /** Set when this seat's lead threads could not be shown (the visibility check could not run, or the lead read was refused).
+   *  An empty lead lane with this set is "not checked", never "no leads" (CLAUDE.md §4, fail closed). */
+  leadLaneBlocked?: string | null
 }
 
 /**
@@ -486,24 +498,37 @@ export async function loadUniversalInbox(
     const fetchLeadLane =
       !contactId &&
       (!!input.leadId || channel === "all" || channel === "ai" || channel === "email" || channel === "voice")
-    const leadMap = new Map<string, { name: string; state: string | null }>()
+    const leadMap = new Map<string, { name: string; state: string | null; row: LeadLaneRow }>()
+    let leadLaneBlocked: string | null = null
     if (fetchLeadLane) {
-      // Lead scope mirrors contact scoping: agents see their own leads;
-      // broker/admin/solo principals see the brokerage. Converted leads
-      // (contact_id set) live on their contact thread — excluded.
-      let leadQ = supabase
-        .from("leads")
-        .select("id, first_name, last_name, lifecycle_state")
-        .eq("brokerage_id", actorContext.brokerageId)
-        .is("contact_id", null)
-      if (input.leadId) leadQ = leadQ.eq("id", input.leadId)
-      else if (agentId) leadQ = leadQ.eq("agent_id", agentId)
-      const { data: leadRows } = await leadQ.limit(500)
-      for (const l of leadRows ?? []) {
-        leadMap.set(l.id, {
-          name: `${l.first_name ?? ""} ${l.last_name ?? ""}`.trim() || "New lead",
-          state: l.lifecycle_state ?? null,
-        })
+      // WAVE 159 round Z (ZD3 phase 2) — WHO SEES A LEAD THREAD (CLAUDE.md §5: leads belong to the BROKERAGE; an agent sees a lead
+      // only once it was qualified or showed positive intent). MEASURED AT BASE 7a93ed824: an agent saw every lead whose agent_id
+      // was theirs, whatever its state, and a single-lead read (getLeadThreadMessages({ leadId })) skipped the agent scope
+      // entirely, so any lead id in the tenant opened its thread. Now: the lead desk (lib/auth/lead-visibility.ts — the one
+      // roster and its row scope; a team lead sees their team's rows) sees its scope; any other seat sees ONLY leads held by its
+      // own agent seat that pass THE assignment gate (lib/lead-assignment/rule-matcher.ts evaluateAssignmentEligibility); a seat
+      // with neither sees none; and a check that cannot run shows none and SAYS so (leadLaneBlocked). Converted leads (contact_id
+      // set) live on their contact thread — excluded.
+      const reach = await leadThreadReach(supabase, actorContext, agentId)
+      if (!reach.ok) leadLaneBlocked = reach.reason
+      else if (reach.kind !== "none") {
+        let leadQ = supabase
+          .from("leads")
+          .select("id, first_name, last_name, lifecycle_state, lead_stage, agent_id, email, email_opt_out, direct_mail_opt_out, dnc_status, ai_outreach_paused, mailing_address_verified")
+          .eq("brokerage_id", actorContext.brokerageId)
+          .is("contact_id", null)
+        leadQ = reach.kind === "desk" ? applyLeadRowScope(leadQ, reach.scope) : leadQ.eq("agent_id", reach.agentId)
+        if (input.leadId) leadQ = leadQ.eq("id", input.leadId)
+        const { data: leadRows, error: leadErr } = await leadQ.limit(500)
+        if (leadErr) leadLaneBlocked = `the lead list could not be read (${leadErr.message})`
+        for (const l of (leadRows ?? []) as LeadLaneRow[]) {
+          if (reach.kind === "agent" && !evaluateAssignmentEligibility(l.lead_stage, l.lifecycle_state).ok) continue
+          leadMap.set(l.id, {
+            name: `${l.first_name ?? ""} ${l.last_name ?? ""}`.trim() || "New lead",
+            state: l.lifecycle_state ?? null,
+            row: l,
+          })
+        }
       }
       const leadIds = [...leadMap.keys()]
       if (leadIds.length > 0) {
@@ -590,6 +615,41 @@ export async function loadUniversalInbox(
             })
           }
         }
+        // WAVE 159 round Z (ZD3 phase 2): the lead's OWN texts, emails and calls as THE lead door recorded them
+        // (lib/lead-intent/inbound-lead-intent.ts recordInboundLeadMessage → lead_conversation_history, direction inbound). The
+        // lane read only the email lane's echo (ai_isa_activities 'replied'), so a lead's text reply never reached the one inbox
+        // and its thread could not say whether that text was answered. A row the email echo already shows (same lead, channel and
+        // minute) is not listed twice.
+        if (channel === "all" || channel === "ai" || channel === "email" || channel === "voice" || channel === "sms" || !!input.leadId) {
+          const { data: heard } = await supabase
+            .from("lead_conversation_history")
+            .select("id, lead_id, channel, message_content, occurred_at, created_at")
+            .eq("brokerage_id", actorContext.brokerageId)
+            .in("lead_id", leadIds)
+            .eq("direction", "inbound")
+            .order("created_at", { ascending: false })
+            .limit(limit)
+          const echoed = new Set(results.filter((m) => m.source_table === "ai_isa_activities").map((m) => `${m.lead_id}|${m.channel}|${String(m.created_at).slice(0, 16)}`))
+          for (const h of heard ?? []) {
+            const at = h.occurred_at ?? h.created_at
+            const ch = h.channel ?? "email"
+            if (channel !== "all" && channel !== "ai" && !input.leadId && ch !== channel) continue
+            if (echoed.has(`${h.lead_id}|${ch}|${String(at).slice(0, 16)}`)) continue
+            results.push({
+              id: h.id,
+              contact_id: "",
+              contact_name: leadMap.get(h.lead_id)?.name ?? "New lead",
+              channel: ch,
+              direction: "inbound",
+              body: String(h.message_content ?? "").slice(0, 500) || "The lead wrote in",
+              created_at: at,
+              read: true,
+              source_table: "lead_conversation_history",
+              party: "lead",
+              lead_id: h.lead_id,
+            })
+          }
+        }
       }
     }
 
@@ -624,9 +684,13 @@ export async function loadUniversalInbox(
       (a, b) => new Date(b.last_message_at).getTime() - new Date(a.last_message_at).getTime()
     )
 
+    // ── 9. LEAD THREADS: their verified outcome and the arbiter's PROPOSED next action (wave 159 round Z, ZD3 phase 2) ──
+    const leadThreads = threads.filter((t) => t.party === "lead" && t.lead_id && leadMap.has(t.lead_id))
+    if (leadThreads.length > 0) await attachLeadThreadOutcomes(supabase, actorContext.brokerageId, leadThreads, results, leadMap)
+
     const totalUnread = sorted.filter((m) => !m.read).length
 
-    return { success: true, data: { messages: sorted, threads, totalUnread } }
+    return { success: true, data: { messages: sorted, threads, totalUnread, leadLaneBlocked } }
   } catch (err) {
     return {
       success: false,
@@ -890,4 +954,115 @@ function inferJourneyType(contact: KernelContact): JourneyType {
   if (intent === "seller") return "seller"
   if (intent === "both")   return "dual"
   return "buyer"
+}
+
+// ── LEAD THREADS (wave 159 round Z, lane ZD3 phase 2) ───────────────────────────────────────────────────────────────────────
+
+/** The leads columns the lead lane reads (live names — scripts/schema-snapshot.ts). */
+interface LeadLaneRow {
+  id: string
+  first_name: string | null
+  last_name: string | null
+  lifecycle_state: string | null
+  lead_stage: string | null
+  agent_id: string | null
+  email: string | null
+  email_opt_out: boolean | null
+  direct_mail_opt_out: boolean | null
+  dnc_status: boolean | null
+  ai_outreach_paused: boolean | null
+  mailing_address_verified: boolean | null
+}
+
+type LeadThreadReach =
+  | { ok: true; kind: "desk"; scope: LeadRowScope }
+  | { ok: true; kind: "agent"; agentId: string }
+  | { ok: true; kind: "none" }
+  | { ok: false; reason: string }
+
+/**
+ * Which lead threads THIS seat may see. The seat's user_type and platform_role are read for the SESSION user (actorContext comes
+ * from the session — app/actions/inbox.ts resolveActorContext); actorContext.role alone cannot answer, because buildActorContext
+ * folds broker_owner / broker_admin into "agent". Desk → its row scope; an agent seat → its own leads (gated per row by the
+ * caller); neither → none; a check that cannot run → refused with the reason (fail closed).
+ */
+async function leadThreadReach(supabase: { from: (t: string) => any }, actorContext: ActorContext, agentId: string | null): Promise<LeadThreadReach> {
+  if (!actorContext.userId || !actorContext.brokerageId) return { ok: false, reason: "no signed-in seat and tenant to check lead visibility against" }
+  const { data: me, error } = await supabase.from("users").select("user_type, platform_role").eq("id", actorContext.userId).maybeSingle()
+  if (error) return { ok: false, reason: "your seat could not be verified" }
+  const vis = await resolveLeadVisibility(supabase as never, {
+    userId: actorContext.userId,
+    userType: (me as { user_type?: string | null } | null)?.user_type ?? null,
+    platformRole: (me as { platform_role?: string | null } | null)?.platform_role ?? null,
+    brokerageId: actorContext.brokerageId,
+  })
+  if (vis.allowed) return { ok: true, kind: "desk", scope: vis.scope }
+  if (vis.status === "unresolved") return { ok: false, reason: `lead visibility could not be checked (${vis.reason})` }
+  return agentId ? { ok: true, kind: "agent", agentId } : { ok: true, kind: "none" }
+}
+
+/** The assignment gate's verdict in words a person reads (its own `reason` carries column spellings). */
+function handoffWords(l: LeadLaneRow): { eligible: boolean; why: string } {
+  const e = evaluateAssignmentEligibility(l.lead_stage, l.lifecycle_state)
+  if (!e.ok) return { eligible: false, why: "the AI ISA has not qualified this lead and the lead has not shown positive intent" }
+  return { eligible: true, why: e.via === "qualified" ? "the AI ISA qualified this lead" : "the lead gave a positive signal" }
+}
+
+/**
+ * Each LEAD thread's outcome — THE rule a contact thread uses (lib/kernel/completion-tracking.ts inboxThreadOutcome) over the
+ * obligations the lead door opens (lib/communications/inbound-record.ts: manager_completions, kind inbound_response, subject
+ * lead) — and the arbiter's proposal (proposeLeadThreadNextAction: a proposal, never an act). Read through the caller's client in
+ * the session tenant; a refused read marks every lead thread "not checked" and proposes nothing on it.
+ */
+async function attachLeadThreadOutcomes(
+  supabase: { from: (t: string) => any },
+  brokerageId: string,
+  leadThreads: InboxThread[],
+  messages: InboxMessageRow[],
+  leadMap: Map<string, { name: string; state: string | null; row: LeadLaneRow }>,
+): Promise<void> {
+  const [{ inboxThreadOutcome, humanWords }, { MANAGERS }, { proposeLeadThreadNextAction }, { LEGAL_SEND_WINDOW }] = await Promise.all([
+    import("./completion-tracking"), import("./manager-registry"), import("@/lib/ai-isa/followup-arbiter"), import("@/lib/ai-isa/followup-policy"),
+  ])
+  const ids = leadThreads.map((t) => String(t.lead_id))
+  const { data: rows, error } = await supabase
+    .from("manager_completions")
+    .select("id, subject_type, subject_id, status, stage, due_at, detection, owner_manager, what, evidence, context, closed_at, created_at, attempts")
+    .eq("brokerage_id", brokerageId)
+    .eq("kind", "inbound_response")
+    .eq("subject_type", "lead")
+    .in("subject_id", ids)
+    .order("created_at", { ascending: false })
+    .limit(500)
+  const ownerLabel = (k: string | null) => (k && (MANAGERS as Record<string, { label: string } | undefined>)[k]?.label) || (k ? humanWords(k) : "the owning manager")
+  const now = new Date()
+  for (const t of leadThreads) {
+    const leadId = String(t.lead_id)
+    const inbound = messages.filter((m) => m.party === "lead" && m.lead_id === leadId && m.direction === "inbound")
+    const outcome = inboxThreadOutcome({
+      conversationId: `lead:${leadId}`, hasInbound: inbound.length > 0, readError: error ? error.message : null,
+      rows: error ? null : ((rows ?? []) as Array<{ subject_id: string | null }>).filter((r) => r.subject_id === leadId) as never,
+      ownerLabel, now,
+    })
+    t.outcome = outcome
+    const l = leadMap.get(leadId)?.row
+    if (!l) { t.proposal = null; continue }
+    const open = ((rows ?? []) as Array<{ subject_id: string | null; status: string; stage: string | null }>).find((r) => r.subject_id === leadId && (r.status === "open" || r.status === "stalled" || r.status === "escalated"))
+    const last = [...inbound].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0] ?? null
+    const p = proposeLeadThreadNextAction({
+      brokerageId,
+      lead: {
+        id: leadId, hasEmail: !!(l.email ?? "").trim(), mailingVerified: l.mailing_address_verified === true,
+        emailOptOut: l.email_opt_out === true, directMailOptOut: l.direct_mail_opt_out === true, dnc: l.dnc_status === true,
+        outreachPaused: l.ai_outreach_paused === true, assigned: !!l.agent_id,
+      },
+      handoff: handoffWords(l),
+      outcome: { status: outcome.status, label: outcome.label, stage: open?.stage ?? null },
+      inboundAts: inbound.map((m) => m.created_at),
+      lastInbound: last ? { at: last.created_at, channel: String(last.channel) } : null,
+      sendWindow: LEGAL_SEND_WINDOW,
+      now,
+    })
+    t.proposal = { action: p.action, why: p.why, when: p.when, notChosen: p.notChosen }
+  }
 }

@@ -18,6 +18,7 @@ async function withReceipt<T, R>(rc: { brokerageId: string | null; userId: strin
 import {
   estimateMonthlyRentFromComps,
   rentSourceCaption,
+  STANDING_OPERATING_EXPENSE_RATIO,
   type ProviderRentEstimate,
 } from "@/lib/property/rent-estimate"
 
@@ -333,7 +334,7 @@ async function generateInvestmentInsights(
   const estimatedMonthlyRent = rentSource.monthlyRent
 
   const assumptions = {
-    operatingExpenseRatio: 0.45,
+    operatingExpenseRatio: STANDING_OPERATING_EXPENSE_RATIO, // ONE spelling (lib/property/rent-estimate.ts) — the recommendation list reads it too
     downPaymentPct: 0.25,
     mortgageRatePct: 7,
     mortgageTermYears: 30,

@@ -27,12 +27,35 @@
  *   CDA   (integrator request from lane ZA2) the two CDA review screens never show a refusal CODE: every code a CDA door returns
  *         is told in words with a next step (lib/transactions/cda-signing-policy.ts explainCdaRefusal), a database message or a
  *         record id is never shown, a door's own sentence is kept, and the words decide nothing (the doors do not read them).
+ *   CL    (phase 2, item 1) a stalled focus learns from THIS agent's own measured record: two agents with the same stalled leak and
+ *         the same help on offer get different next plans, each citing its evidence; no record → the standard step, LABELLED;
+ *         an unread record is "could not be read", never "no record" (agent-coaching.ts learnedNextPlan / coachingHistoryFor).
+ *   FQ    (phase 2, item 2) a published FAQ answer is MEASURED: repeat askers on its topic in the 30 days after against the 30
+ *         days before; keep / revise / retire with the sample shown, "no claim" under the floor, "not measurable yet" when too
+ *         recent; revise and retire open a repair task for a person and never take the answer down (website-question-topics.ts
+ *         faqAnswerVerdict / measureFaqAnswers / reviewFaqAnswerOnQuestion).
+ *   LT    (phase 2, item 3) lead threads in the one inbox: a lead's message opens its obligation, settled by what the lead door
+ *         decided (lib/communications/inbound-record.ts openLeadObligation); the lead desk sees its scope and an agent only a
+ *         lead that reached her through the qualified / positive-intent gate (lib/kernel/communications.ts leadThreadReach);
+ *         every thread carries the contact threads' verified outcome (lib/kernel/completion-tracking.ts inboxThreadOutcome) and
+ *         a PROPOSED next action from the arbiter's contract (lib/ai-isa/followup-arbiter.ts proposeLeadThreadNextAction) —
+ *         the inbox acts on nothing.
+ *   PF    (phase 2, item 4) persona portal fit: results are ordered by the persona's STATED goal and constraints, with a question
+ *         when one is unknown and never a default goal; a cap rate comes only from a sourced rent figure and is otherwise HELD
+ *         with the reason (lib/portal/persona-config.ts planPersonaRecommendations; the rent comes from the one rent reader,
+ *         lib/property/rent-estimate.ts estimateMonthlyRentFromComps, and the arithmetic is capRateFromProviderRent).
+ *
+ * Doors that are module-internal helpers (learnedNextPlan, faqAnswerVerdict, measureFaqAnswers, peerContextFor,
+ * coachingHelpLadder, draftFaqArticle) are not exported — so they add no orphan export — and are detected from the
+ * comment-stripped source (`declares`, with its own positive control). Every assertion drives the public entry points.
  *
  * Stubbed (counted, never a product edit): server-only; next/cache; next/headers; lib/supabase/server + service (the in-memory
  * client, the session user is the fixture's seat); lib/ai/models + lib/ai/generate (counted — every proof expects ZERO model
  * calls); lib/providers/dispatch (counted — zero sends); lib/education/skill-freshness-radar loadAgentCompetency (no gaps: the
  * competency model is another lane's proof, and an empty evidence set would otherwise rank a gap for everyone);
- * lib/portal/journey-milestone-events emitJourneyCompletionEvents (recorded, not run). The database function
+ * lib/portal/journey-milestone-events emitJourneyCompletionEvents (recorded, not run); lib/property/rentcast
+ * searchRentcastRentalListings (counted, answered from fixture rental listings — no provider call); the RentCast eligibility
+ * resolver (the real one by default, which finds no platform key, so the rent lane is DARK; a fixture opens it). The database function
  * award_agent_points_once is a fixture shim on the in-memory client (one row per agent / reason / reference). fetch throws.
  * Fixed clock T0 = 2026-12-02T12:00Z for every door that takes one; the doors that read the wall clock (the inbox reader, the
  * mentor-share actions) are given fixtures that do not depend on it (due times in 2001 and 2099). No write inside the repo tree.
@@ -53,9 +76,9 @@ const ROOT = process.env.W159ZD3_ROOT ? resolve(process.env.W159ZD3_ROOT) : proc
 let passed = 0, failed = 0
 const fails: string[] = []
 /** A NEGATIVE proves nothing where the door it judges does not exist (it would pass by absence): held red until the doors exist. */
-const DOORS: Record<string, boolean> = { Z21: false, RA11: false, RA14: false, P7: false, P11: false, CDA: false }
+const DOORS: Record<string, boolean> = { Z21: false, RA11: false, RA14: false, P7: false, P11: false, CDA: false, CL: false, FQ: false, LT: false, PF: false }
 function check(name: string, ok: boolean, detail?: unknown) {
-  const gate = /^(Z21|RA11|RA14|P7|P11|CDA) NEGATIVE/.exec(name)?.[1]
+  const gate = /^(Z21|RA11|RA14|P7|P11|CDA|CL|FQ|LT|PF) NEGATIVE/.exec(name)?.[1]
   if (gate && !DOORS[gate]) { detail = `HELD: the ${gate} doors do not exist at this tree, so this absence is not evidence (${ok ? "it would have passed by absence" : "it also fails on its own reading"})`; ok = false }
   if (ok) { passed++; console.log(`  ✓ ${name}`) } else { failed++; fails.push(name); console.log(`  ✗ ${name}${detail === undefined ? "" : ` — ${String(typeof detail === "string" ? detail : JSON.stringify(detail)).slice(0, 420)}`}`) }
 }
@@ -126,7 +149,8 @@ function world(opts: WorldOpts = {}): MemClient {
     for (let i = 0; i < book.stale; i++) contacts.push({ id: u("4", ++k), contact_id: u("5", k), brokerage_id: brokerage, agent_id: agentId, first_name: "Cold", last_name: `Contact ${i}`, nurture_status: "active", last_contacted_at: "2026-05-01T00:00:00.000Z", deleted_at: null, tags: [`stale_of:${name}`] })
   }
   const showings = opts.showingsOpen ? [1, 2].map((n) => ({ id: u("8", n), brokerage_id: B1, agent_id: AG.ann, status: "scheduled", scheduled_at: "2026-11-01T15:00:00.000Z", completed_at: null, feedback: null, rating: null, buyer_interest_level: null })) : []
-  const listing = (n: number, price: number, sqft: number, hoa: number, built: number, golive: string, brokerage = B1) => ({ id: u("9", n), brokerage_id: brokerage, status: "active", address: `${n} Fixture Way`, city: "Fixture Bay", state: "FL", zip_code: "32583", list_price: price, sqft, hoa_dues: hoa, year_built: built, bedrooms: 3, go_live_date: golive, created_at: `2026-11-${String(10 + n).padStart(2, "0")}T00:00:00.000Z` })
+  // `zip` is the live listings column (scripts/schema-snapshot.ts); beds / baths vary so the rent lookups group (gate PF).
+  const listing = (n: number, price: number, sqft: number, hoa: number, built: number, golive: string, brokerage = B1, beds = 3, baths = 2) => ({ id: u("9", n), brokerage_id: brokerage, status: "active", address: `${n} Fixture Way`, city: "Fixture Bay", state: "FL", zip: "32583", property_type: "Single Family", list_price: price, sqft, hoa_dues: hoa, year_built: built, bedrooms: beds, bathrooms: baths, go_live_date: golive, created_at: `2026-11-${String(10 + n).padStart(2, "0")}T00:00:00.000Z` })
   return memSupabase({
     brokerages: [{ id: B1, name: "Fixture Realty", plan_tier: "brokerage", billing_metadata: opts.ownerOfRecord === false ? {} : { provisioning: { owner_user_id: U.bo } } }, { id: B2, name: "Other Realty", plan_tier: "brokerage" }, { id: B3, name: "Solo Fixture", plan_tier: "solo_agent" }, { id: B4, name: "New Fixture", plan_tier: "brokerage" }],
     users: [
@@ -150,8 +174,8 @@ function world(opts: WorldOpts = {}): MemClient {
       ...contacts,
     ],
     listings: [
-      listing(1, 300000, 2000, 0, 1975, "2026-10-03"), listing(2, 350000, 1400, 250, 2019, "2026-11-22"), listing(3, 280000, 1600, 50, 1990, "2026-11-12"), listing(4, 450000, 3000, 0, 2005, "2026-11-27"),
-      listing(5, 100000, 2000, 0, 1960, "2026-10-01", B2),
+      listing(1, 300000, 2000, 0, 1975, "2026-10-03"), listing(2, 350000, 1400, 250, 2019, "2026-11-22", B1, 2, 1), listing(3, 280000, 1600, 50, 1990, "2026-11-12"), listing(4, 450000, 3000, 0, 2005, "2026-11-27", B1, 4, 3),
+      listing(5, 100000, 2000, 0, 1960, "2026-10-01", B2), listing(6, 260000, 1300, 300, 1985, "2026-11-05", B1, 5, 1),
     ],
     tours, offers, calendar_events: cal, transactions: [], buyer_fatigue_scores: [], agent_retention_scores: [],
     learning_modules: opts.courses === false ? [] : [
@@ -176,6 +200,7 @@ function world(opts: WorldOpts = {}): MemClient {
 const G = globalThis as any
 G.__ZD3 = {
   mem: null as MemClient | null, seat: null as string | null, model: 0, mail: 0, net: 0, journeyEvents: 0, foreign: new Set<string>(),
+  rentals: {} as Record<string, number[]>, rentEligibility: null as Row | null, rentCalls: [] as Row[],
   sess: () => Object.assign(G.__ZD3.mem, {
     auth: { getUser: async () => ({ data: { user: G.__ZD3.seat ? { id: G.__ZD3.seat, email: `${G.__ZD3.seat.slice(0, 8)}@example.test`, user_metadata: {} } : null }, error: null }) },
     rpc: async (name: string, args: Row) => {
@@ -204,7 +229,12 @@ const BY_URL: Record<string, string> = {
   "lib/providers/dispatch.ts": "export async function dispatchEmail(){ globalThis.__ZD3.mail++; return { ok: true, sent: true, success: true } }; export async function dispatchSms(){ globalThis.__ZD3.mail++; return { ok: true, sent: true, success: true } }",
   "lib/education/skill-freshness-radar.ts": "export async function loadAgentCompetency(){ return { gaps: [] } }",
   "lib/portal/journey-milestone-events.ts": "export async function emitJourneyCompletionEvents(){ globalThis.__ZD3.journeyEvents++; return { emitted: [], errors: [] } }",
+  // Gate PF: the PROVIDER edge of the one rent reader (lib/property/rent-estimate.ts) — counted, fed by the fixture's rental
+  // rows, never a network call. The reader's own median / floor / reasons run for real above it.
+  "lib/property/rentcast.ts": "export async function searchRentcastRentalListings(p){ const z = globalThis.__ZD3; const f = (p && p.filters) || {}; z.rentCalls.push({ zip: f.zipCode ?? null, beds: f.bedroomsMin ?? null, systemSource: p && p.systemSource || null, brokerageId: p && p.brokerageId || null, contactId: p && p.contactId || null }); const rents = z.rentals[String(f.zipCode) + '|' + String(f.bedroomsMin)] || []; return { success: true, listings: rents.map((r, i) => ({ externalId: 'comp-' + i, address: i + ' Comp Street', city: null, state: null, zip: null, price: r, bedrooms: f.bedroomsMin ?? null, bathrooms: null, squareFeet: null, yearBuilt: null, propertyType: null, daysOnMarket: null, status: 'Active', photoUrl: null, mlsNumber: null, mlsName: null, source: 'rentcast' })) } }",
 }
+/** Gate PF: the eligibility gate runs FOR REAL (no platform key in this proof → the lane is dark) unless a fixture opens it. */
+const ELIGIBILITY_URL = "lib/property/rentcast-eligibility.ts"
 const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
@@ -219,6 +249,7 @@ registerHooks({
     // The tree under test must be the tree that LOADS: an "@/" import resolves through the tsconfig of the working directory,
     // so a run pointed at another tree from this one would test this tree's modules under that tree's name. Counted, and judged.
     if (path.startsWith("file:") && !path.includes("/node_modules/") && /\/(app|lib|components|hooks)\//.test(path) && !path.startsWith(ROOT_URL)) G.__ZD3.foreign.add(path)
+    if (path === realUrl(ELIGIBILITY_URL)) return { url: `data:text/javascript,${encodeURIComponent(`import * as __real from ${JSON.stringify(realUrl(ELIGIBILITY_URL))}; export * from ${JSON.stringify(realUrl(ELIGIBILITY_URL))}; export async function resolveRentcastEligibility(a){ const f = globalThis.__ZD3.rentEligibility; return f ? f : __real.resolveRentcastEligibility(a) }`)}`, shortCircuit: true }
     const key = Object.keys(BY_URL).find((k) => path === realUrl(k))
     if (!key) return r
     return { url: `data:text/javascript,${encodeURIComponent(`export * from ${JSON.stringify(realUrl(key))}; ${BY_URL[key]}`)}`, shortCircuit: true }
@@ -232,6 +263,7 @@ process.env.SECRETS_ENCRYPTION_KEY = "zd3-guard-test-key-not-a-secret-0123456789
 const load = async (p: string): Promise<any> => { try { return await import(pathToFileURL(join(ROOT, p)).href) } catch (e) { console.log(`    (could not load ${p}: ${(e as Error).message.slice(0, 160)})`); return {} } }
 function fresh(seat: string | null, opts: WorldOpts = {}): MemClient {
   G.__ZD3.mem = world(opts); G.__ZD3.seat = seat; G.__ZD3.model = 0; G.__ZD3.mail = 0; G.__ZD3.net = 0; G.__ZD3.journeyEvents = 0
+  G.__ZD3.rentals = {}; G.__ZD3.rentEligibility = null; G.__ZD3.rentCalls = []
   return G.__ZD3.sess() as MemClient
 }
 const sit = (seat: string | null) => { G.__ZD3.seat = seat }
@@ -239,33 +271,49 @@ const rows = (t: string): Row[] => (G.__ZD3.mem.tables[t] ?? []) as Row[]
 const svc = () => G.__ZD3.sess() as MemClient
 const fn = (mod: any, name: string): ((...a: any[]) => Promise<any>) => (typeof mod?.[name] === "function" ? mod[name] : async () => { throw new Error(`${name} does not exist at this tree`) })
 const hasFn = (mod: any, name: string) => typeof mod?.[name] === "function"
+/** A door that is a module-internal helper (not exported, so it adds no orphan export): present when the comment-stripped
+ *  source DECLARES it. Only a door detector — every assertion drives the public entry points. */
+const declares = (file: string, name: string) => new RegExp(`(^|[^A-Za-z0-9_$.])function\\s+${name}\\s*[(<]`).test(stripComments(raw(file)))
 /** A person never reads a stored key: snake_case words or a uuid in rendered text is a leak. */
 const ENUM_OR_UUID = /\b[a-z]+_[a-z_]+\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 async function main() {
   console.log(`wave159-zd3 guard — tree under test: ${ROOT}`)
-  const AC = await load("lib/kernel/agent-coaching.ts")
+  const ACF = "lib/kernel/agent-coaching.ts", WQF = "lib/customer-intelligence/website-question-topics.ts"
+  const AC = await load(ACF)
   const MS = await load("app/actions/onboarding/mentor-session.ts")
   const PC = await load("lib/portal/persona-config.ts")
   const WQ = await load("lib/customer-intelligence/website-question-topics.ts")
   const SP = await load("lib/transactions/cda-signing-policy.ts")
-  DOORS.Z21 = hasFn(AC, "coachingHelpLadder") && hasFn(AC, "revokeMentorClientContext") && hasFn(MS, "revokeClientShareAction") && hasFn(AC, "peerContextFor")
-  DOORS.RA11 = hasFn(WQ, "draftFaqArticle")
-  DOORS.RA14 = hasFn(AC, "peerContextFor") && hasFn(WQ, "draftFaqArticle") && hasFn(AC, "coachingHelpLadder")
-  DOORS.P7 = /function inboxThreadOutcome\(/.test(stripComments(raw("app/actions/ai-communication-hub.ts")))
+  DOORS.Z21 = declares(ACF, "coachingHelpLadder") && hasFn(AC, "revokeMentorClientContext") && hasFn(MS, "revokeClientShareAction") && declares(ACF, "peerContextFor")
+  DOORS.RA11 = declares(WQF, "draftFaqArticle")
+  DOORS.RA14 = declares(ACF, "peerContextFor") && declares(WQF, "draftFaqArticle") && declares(ACF, "coachingHelpLadder")
+  // P7's rule moved to the obligation module in phase 2 (one rule for contact AND lead threads); either home is the door.
+  DOORS.P7 = /function inboxThreadOutcome\(/.test(stripComments(raw("app/actions/ai-communication-hub.ts")) + stripComments(raw("lib/kernel/completion-tracking.ts")))
   DOORS.P11 = hasFn(PC, "planPersonaRecommendations") && hasFn(PC, "statedInvestorCriteriaFromForm")
   DOORS.CDA = hasFn(SP, "explainCdaRefusal") && hasFn(SP, "cdaMissingDocWords")
+  DOORS.CL = declares(ACF, "learnedNextPlan")
+  DOORS.FQ = declares(WQF, "faqAnswerVerdict") && declares(WQF, "measureFaqAnswers")
+  const ARB = await load("lib/ai-isa/followup-arbiter.ts"), CTK = await load("lib/kernel/completion-tracking.ts")
+  DOORS.LT = hasFn(ARB, "proposeLeadThreadNextAction") && hasFn(CTK, "inboxThreadOutcome")
+  const RE = await load("lib/property/rent-estimate.ts")
+  DOORS.PF = hasFn(PC, "planPersonaRecommendations") && hasFn(RE, "capRateFromProviderRent")
   console.log(`  doors present: ${Object.entries(DOORS).map(([g, v]) => `${g}=${v ? "yes" : "no"}`).join(" ")}`)
+  check("door detector positive control: a declared function is seen, a name only in a comment or a longer name is not", declares(ACF, "runAgentCoachingForAgent") && !declares(ACF, "zd3NoSuchDoor") && !declares(ACF, "learnedNextPla") && !new RegExp(`function\\s+zd3Commented\\s*\\(`).test(stripComments("// function zd3Commented() {}\nconst x = 1")))
 
   await z21Weekly(AC)
   await z21Ladder(AC)
   await z21Revoke(AC, MS)
   await z21Outcome(AC)
+  await clLearns(AC)
   await ra11(WQ)
+  await fqMeasures(WQ)
   await ra14(AC, WQ)
   await p7()
+  await ltLeads(ARB)
   await p11(PC)
+  await pfFit(PC, RE)
   await s6()
   await cdaWords(SP)
 
@@ -291,7 +339,7 @@ async function main() {
     "Some NEGATIVES state invariants that were already true before this lane (tenant isolation, the asker floor): at a tree without this lane's doors they are HELD red — the detail line says which would have passed by absence.",
     "The mentor-share actions and the inbox reader take no clock: the share is granted and read on the wall clock alike, and the obligations' due times are 2001 and 2099, so neither outcome depends on the day this runs.",
     "The platform funnel's signup → seats → billing → first login is lane ZL's (subscriber_journeys); RA14 here drives only this lane's journeys per shape.",
-    "Lead threads (leads are not contacts) carry no inbox outcome: their obligation is the AI ISA's outreach log, not manager_completions.",
+    "Lead threads: the lead door is stubbed (it records exactly as recordInboundLeadMessage does and returns the verdict given) — its classifier and opt-out writer are other lanes' proofs. The proposal never calls the model: an inbox read is not a decision budget.",
     "The inbox outcome reads up to 500 obligations for the threads on screen; a thread with more history shows its worst open one among those.",
     "A FAQ draft is drafted, never answered: whether a person writes a good answer is not measurable here.",
     "Renders are read from source (the chip, the explanation, the moment card); no browser drove these screens in this guard.",
@@ -359,9 +407,15 @@ async function z21Ladder(AC: any) {
   const bea = await planFor(U.bea, {})
   check("Z21 NEGATIVE Bea has no mentor relationship: the mentor never leads her plan (no mentor is borrowed from Ann)", !!bea.plan && bea.plan.lead !== "mentor" && bea.plan.mentor === null, bea.plan && { lead: bea.plan.lead, mentor: bea.plan.mentor })
   check("Z21 NEGATIVE another tenant's course and template (rated higher) are never offered", full.plan?.course?.moduleId !== COURSE_OTHER_TENANT && full.plan?.template?.id !== TPL_OTHER_TENANT && noMentor.plan?.course?.moduleId !== COURSE_OTHER_TENANT)
-  const ladder = (h: any) => { try { return AC.coachingHelpLadder(h) } catch { return null } }
-  const passed = ladder({ kindLabel: "Price objection", mentorName: null, course: { title: "Answering a price objection", alreadyCompleted: true }, templateName: null })
-  check("Z21 NEGATIVE a course the agent already passed is never the lead (the same course twice is not new help)", passed?.lead === "ask" && /already passed/.test(passed?.leadReason ?? ""), passed)
+  // Driven through the door (route, then list), not by calling the ladder helper: Ann has no mentor and no template here,
+  // and her record says she already PASSED the one course that teaches this. The course must not lead, and the reason says so.
+  fresh(null, { mentor: false, templates: false })
+  rows("learning_assignments").push({ id: u("9", 951), brokerage_id: B1, module_id: COURSE, agent_user_id: U.ann, status: "completed", completed_at: "2026-11-01T00:00:00.000Z", quiz_score: 95 })
+  await drive(() => route(svc(), { brokerageId: B1, agentUserId: U.ann, kind: "pricing_objection", now: T0 }))
+  const passed = ((await drive(() => list(svc(), { brokerageId: B1, userId: U.ann }))).r as any[] | undefined)?.[0]
+  check("Z21 NEGATIVE a course the agent already passed is never the lead (the same course twice is not new help)", !!passed && passed.lead === "ask" && /already passed/.test(passed.leadReason ?? ""), passed && { lead: passed.lead, reason: passed.leadReason, course: passed.course })
+  const notPassed = await planFor(U.ann, { mentor: false, templates: false })
+  check("Z21 positive control: the same world WITHOUT her pass leads with that course (so the pass is what moved it)", notPassed.plan?.lead === "course" && notPassed.plan?.course?.moduleId === COURSE, notPassed.plan && { lead: notPassed.plan.lead, course: notPassed.plan.course?.moduleId })
 }
 
 // ── Z21 · the revoke door on a mentor share ─────────────────────────────────────────────────────────────────────────
@@ -428,6 +482,9 @@ async function z21Outcome(AC: any) {
   const ok = await journey(false)
   check("Z21 POSITIVE the weekly run raised a delayed-showing moment with its baseline (two showings past their time)", !!ok.m && (ok.m.evidence ?? []).some((e: string) => /Showings past their time with no feedback was 2 when this was raised/.test(e)), ok.m && ok.m.evidence)
   check("Z21 POSITIVE 15 days after the passing quiz, the same detector re-counts: 2 before, 0 after (improved)", /Showings past their time with no feedback: 2 before, 0 after \(improved\)/.test(ok.final?.outcome ?? ""), ok.final?.outcome)
+  // Phase 2: that measured moment is now on the record a stalled focus learns from (Ann's cold book stalled since week 49).
+  const fed = (await drive(() => fn(AC, "getAgentWeeklyReport")(AG.ann, { now: at(18) }, svc()))).r as any
+  check("CL POSITIVE a measured coaching moment is on the record a stalled focus learns from (a course with a mentor check-in, improved)", (fed?.next_plan?.evidence ?? []).some((e: string) => /^An Academy course with a mentor check-in on showing requests that wait too long: showings past their time with no feedback 2 before, 0 after \(improved\)/.test(e)) && fed?.next_plan?.basis === "learned", fed?.next_plan ?? fed?.top_recommendation)
   const blind = await journey(true)
   check("Z21 NEGATIVE a refused showings read at measurement time is 'not enough data' — never 'improved'", !!blind.final && /not enough data to compare yet/.test(blind.final.outcome ?? "") && !/improved/.test(blind.final.outcome ?? ""), blind.final?.outcome)
   check("Z21 POSITIVE the metrics a moment can be measured on reach beyond tour-to-offer (no-shows, cold book, the three detectors)", Array.isArray(AC.MOMENT_OUTCOME_METRICS) && ["noshow_rate", "stale_contacts", "open_delayed_showing", "open_missed_document", "open_expired_consent"].every((k) => AC.MOMENT_OUTCOME_METRICS.includes(k)), AC.MOMENT_OUTCOME_METRICS)
@@ -437,6 +494,164 @@ function refusing(m: MemClient, table: string): MemClient {
   const refusal = { data: null, error: { message: "permission denied (fixture)", code: "42501" } }
   const chain: any = new Proxy(function () {}, { get: (_t, k) => (k === "then" ? (res: (v: unknown) => unknown) => res(refusal) : k === "maybeSingle" || k === "single" ? async () => refusal : () => chain), apply: () => chain })
   return new Proxy(m as any, { get: (t, k) => (k === "from" ? (tb: string) => (tb === table ? chain : t.from(tb)) : t[k]) })
+}
+
+// ── CL · coaching LEARNS from this agent's own outcomes (phase 2): a stalled focus switches to what moved THEIR numbers ──
+const COURSE_COLD = u("d", 5)
+/** A brief as the door records it (lib/kernel/agent-coaching.ts focusToken): week tag, focus, the approach (`via:`) and every
+ *  measured leak (`m:`). The round-trip check below proves the door writes exactly this and reads its own writing back. */
+let briefSeq = 0
+function recordedBrief(agentId: string, brokerage: string, week: string, createdAt: string, focus: string, play: string, snap: string): Row {
+  return { id: u("5", 7000 + ++briefSeq), brokerage_id: brokerage, agent_kind: "recruiting_manager", entity_type: "agent", entity_id: agentId, audience: "agent", status: "pending_approval", subject: "Coaching brief", body: "Weekly coaching brief.", channel: "portal",
+    rationale: `AGENT COACHING ${week} — agent:${agentId} — strengths 0, leaks 2; gated manager-facing coaching brief. — focus:${focus} — via:${play} — m:${snap}`, created_at: createdAt }
+}
+/** Ann's record: a course on no-shows did NOT move them; time with her mentor DID move tour to offer; last week's cold book stalled. */
+const annRecord = (b = B1) => [
+  recordedBrief(AG.ann, b, "2026-W46", "2026-11-11T09:00:00.000Z", "no_shows=0.4", "course", "no_shows=0.4,tour_offer=0.05,cold_book=12"),
+  recordedBrief(AG.ann, b, "2026-W47", "2026-11-18T09:00:00.000Z", "tour_offer=0.05", "mentor", "no_shows=0.4,tour_offer=0.05,cold_book=12"),
+  recordedBrief(AG.ann, b, "2026-W48", "2026-11-25T09:00:00.000Z", "cold_book=12", "standard", "no_shows=0.4,tour_offer=0.3,cold_book=12"),
+]
+/** Bea's record is the mirror: time with her mentor did NOT move no-shows; a course DID move tour to offer; the same stall. */
+const beaRecord = () => [
+  recordedBrief(AG.bea, B1, "2026-W46", "2026-11-11T09:00:00.000Z", "no_shows=0.4", "mentor", "no_shows=0.4,tour_offer=0.05,cold_book=9"),
+  recordedBrief(AG.bea, B1, "2026-W47", "2026-11-18T09:00:00.000Z", "tour_offer=0.05", "course", "no_shows=0.4,tour_offer=0.05,cold_book=9"),
+  recordedBrief(AG.bea, B1, "2026-W48", "2026-11-25T09:00:00.000Z", "cold_book=9", "standard", "no_shows=0.4,tour_offer=0.3,cold_book=9"),
+]
+/** The same help for both: Mina mentors Ann AND Bea, a cold-book course with a quiz exists, and Bea's tours convert (cold book is her top leak too). */
+function sameHelpForBoth(opts: { beaPassedCourse?: boolean } = {}) {
+  rows("agent_mentor_relationships").push({ id: u("9", 901), brokerage_id: B1, mentor_agent_id: AG.mina, mentee_agent_id: AG.bea, status: "active", end_date: null })
+  rows("learning_modules").push({ id: COURSE_COLD, brokerage_id: B1, team_id: null, title: "Re-engaging a cold contact", summary: "Follow-up that brings a cold contact back.", body: CLEAN_BODY, status: "published", gap_tags: ["leak:cold_book"], stage_tags: [], audience_roles: ["agent"], quiz_questions: QUIZ, authored_by: U.bo, required: false, display_priority: 5, view_count: 0 })
+  for (let i = 0; i < 3; i++) rows("offers").push({ id: u("2", 9100 + i), agent_id: AG.bea, brokerage_id: B1, created_at: "2026-11-20T15:00:00.000Z" })
+  if (opts.beaPassedCourse) rows("learning_assignments").push({ id: u("9", 950), brokerage_id: B1, module_id: COURSE_COLD, agent_user_id: U.bea, status: "completed", completed_at: "2026-11-01T00:00:00.000Z", quiz_score: 100 })
+}
+async function clLearns(AC: any) {
+  const report = fn(AC, "getAgentWeeklyReport"), runOne = fn(AC, "runAgentCoachingForAgent")
+  section("CL POSITIVE · two agents, the SAME stalled leak and the same help on offer, different records → different next plans")
+  fresh(null)
+  sameHelpForBoth()
+  rows("agent_client_messages").push(...annRecord(), ...beaRecord())
+  const a = (await drive(() => report(AG.ann, { now: T0 }, svc()))).r as any
+  const b = (await drive(() => report(AG.bea, { now: T0 }, svc()))).r as any
+  DUMP.weeklyLearnedAnn = a; DUMP.weeklyLearnedBea = b
+  check("CL POSITIVE both agents' cold book stalled, so both briefs change approach (the same starting point)", /^Cold book was last focus too and did not move/.test(a?.top_recommendation ?? "") && /^Cold book was last focus too and did not move/.test(b?.top_recommendation ?? ""), { a: a?.top_recommendation, b: b?.top_recommendation })
+  check("CL POSITIVE Ann's next approach is time with her mentor, because her own record shows the mentor moved her numbers", /with Mina Fixture, your mentor/.test(a?.top_recommendation ?? "") && a?.next_plan?.basis === "learned" && /time with your mentor has moved your numbers before/.test(a?.next_plan?.label ?? ""), { top: a?.top_recommendation, plan: a?.next_plan })
+  check("CL POSITIVE Ann's plan cites her record: tour to offer 5% → 30% with her mentor, and the course that did not move her no-shows", (a?.next_plan?.evidence ?? []).some((e: string) => /^Time with your mentor on tour to offer: 5% at your week 2026-W47 brief, 30% at week 2026-W48 \(improved\)/.test(e)) && (a?.next_plan?.evidence ?? []).some((e: string) => /^An Academy course on no-shows: 40% .*\(unchanged\)/.test(e)), a?.next_plan?.evidence)
+  check("CL POSITIVE Bea's next approach is the cold-book course, because HER record shows a course moved her numbers", /"Re-engaging a cold contact"/.test(b?.top_recommendation ?? "") && b?.next_plan?.basis === "learned" && /an Academy course has moved your numbers before/.test(b?.next_plan?.label ?? ""), { top: b?.top_recommendation, plan: b?.next_plan })
+  check("CL POSITIVE Bea's plan cites her record: the course that moved tour to offer, and the mentor time that did not move no-shows", (b?.next_plan?.evidence ?? []).some((e: string) => /^An Academy course on tour to offer: 5% .*30% .*\(improved\)/.test(e)) && (b?.next_plan?.evidence ?? []).some((e: string) => /^Time with your mentor on no-shows: .*\(unchanged\)/.test(e)), b?.next_plan?.evidence)
+  // The two briefs' COUNTS differ (12 vs 9 cold contacts), so comparing the whole sentence would pass on the fixed table too (it did
+  // at base). The contrast is the APPROACH: both plans learned, their labels differ, and the sentences differ with every digit blanked.
+  const noDigits = (t: unknown) => String(t ?? "").replace(/\d+/g, "#")
+  check("CL POSITIVE the two next plans differ (the fixed table gave both the same sentence for the same leak)", a?.next_plan?.basis === "learned" && b?.next_plan?.basis === "learned" && a.next_plan.label !== b.next_plan.label && noDigits(a?.top_recommendation) !== noDigits(b?.top_recommendation), { a: a?.next_plan?.label ?? a?.top_recommendation, b: b?.next_plan?.label ?? b?.top_recommendation })
+  check("CL POSITIVE the plan and its evidence never show a stored key (no snake_case, no record id)", [a?.top_recommendation, a?.next_plan?.label, ...(a?.next_plan?.evidence ?? []), b?.top_recommendation, b?.next_plan?.label, ...(b?.next_plan?.evidence ?? [])].every((t: unknown) => typeof t === "string" && !ENUM_OR_UUID.test(t)), { a: a?.next_plan, b: b?.next_plan })
+
+  section("CL POSITIVE · with no record, the standard next step is LABELLED as such")
+  fresh(null)
+  rows("agent_client_messages").push(annRecord()[2])
+  const none = (await drive(() => report(AG.ann, { now: T0 }, svc()))).r as any
+  DUMP.weeklyStandardAnn = none
+  check("CL POSITIVE no record but last week's stall: the usual second approach, and the label says it was NOT picked for her", none?.next_plan?.basis === "standard" && /there is no record yet of what has moved your own numbers/.test(none?.next_plan?.label ?? "") && /not one picked for you/.test(none?.next_plan?.label ?? "") && /five warmest cold contacts/.test(none?.top_recommendation ?? ""), none?.next_plan ?? none)
+
+  section("CL POSITIVE · the door writes the record it learns from (round trip through runAgentCoachingForAgent)")
+  fresh(null)
+  rows("agent_client_messages").push(annRecord()[2])
+  await drive(() => runOne(AG.ann, B1, { now: T0 }, svc()))
+  const written = rows("agent_client_messages").find((m) => m.entity_id === AG.ann && /^AGENT COACHING 2026-W49/.test(String(m.rationale ?? "")))
+  check("CL POSITIVE this week's brief records its approach and every measured leak beside the focus", /focus:cold_book=12 — via:self_alt — m:[a-z_=0-9.,]*cold_book=12/.test(String(written?.rationale ?? "")), written?.rationale)
+  const next = (await drive(() => report(AG.ann, { now: at(7) }, svc()))).r as any
+  check("CL POSITIVE a week later, still stalled: the routine she ran alone is on her record as 'did not move', and she is offered what she has NOT tried", next?.next_plan?.basis === "untried" && (next?.next_plan?.evidence ?? []).some((e: string) => /^Working on it on your own on cold book: 12 at your week 2026-W48 brief, 12 at week 2026-W49 \(unchanged\)/.test(e)) && !/five warmest cold contacts\. *$/.test(next?.top_recommendation ?? "") && /Mina Fixture/.test(next?.top_recommendation ?? ""), next?.next_plan ?? next)
+
+  section("CL NEGATIVE · no invented help, no borrowed record, and an unread record is never 'no record'")
+  fresh(null, { mentor: false })
+  rows("agent_client_messages").push(...annRecord())
+  const noMentor = (await drive(() => report(AG.ann, { now: T0 }, svc()))).r as any
+  check("CL NEGATIVE Ann's record favours a mentor, but none is assigned: the plan never sends her to 'your mentor'", !!noMentor?.next_plan && noMentor.next_plan.basis !== "learned" && !/your mentor/.test(noMentor?.top_recommendation ?? "") && noMentor?.next_plan?.play !== "mentor", noMentor?.next_plan ?? noMentor)
+  fresh(null)
+  sameHelpForBoth({ beaPassedCourse: true })
+  rows("agent_client_messages").push(...beaRecord())
+  const passed = (await drive(() => report(AG.bea, { now: T0 }, svc()))).r as any
+  check("CL NEGATIVE Bea already passed the cold-book course: it is never offered again, even though courses work for her", !!passed?.next_plan && !/Re-engaging a cold contact/.test(passed?.top_recommendation ?? "") && passed?.next_plan?.play !== "course", passed?.next_plan ?? passed)
+  fresh(null)
+  rows("agent_client_messages").push(annRecord()[2], ...annRecord(B2).slice(0, 2).map((r) => ({ ...r, created_at: String(r.created_at).replace("T09", "T10") })))
+  const borrowed = (await drive(() => report(AG.ann, { now: T0 }, svc()))).r as any
+  check("CL NEGATIVE another tenant's rows under her agent id are not her record: still the labelled standard step", borrowed?.next_plan?.basis === "standard" && (borrowed?.next_plan?.evidence ?? []).length === 0, borrowed?.next_plan ?? borrowed)
+  fresh(null, { refuse: { tasks: "permission denied (fixture)" } })
+  rows("agent_client_messages").push(...annRecord())
+  const unread = (await drive(() => report(AG.ann, { now: T0 }, svc()))).r as any
+  check("CL NEGATIVE a refused read of her coaching moments: the record is 'could not be read', never 'no record' and never 'picked from your record'", unread?.next_plan?.basis === "standard" && /could not be read this time/.test(unread?.next_plan?.label ?? "") && !/no record yet/.test(unread?.next_plan?.label ?? ""), unread?.next_plan ?? unread)
+  check("CL positive control: the same world without the refusal DOES learn from that record (so the refusal, not the fixture, made it standard)", a?.next_plan?.basis === "learned")
+}
+
+// ── FQ · the FAQ loop MEASURES (phase 2): a published answer is judged by repeat questions before vs after it went out ──────
+const FAQ_PUB = new Date(T0.getTime() - 40 * DAY)
+function faqArticle(id: string, topic: string, title: string, publishedAt: Date, opts: { approvedBy?: string | null; status?: string; brokerage?: string } = {}): Row {
+  return { id, brokerage_id: opts.brokerage ?? B1, team_id: null, title, summary: "A question your customers asked.", body: CLEAN_BODY, status: opts.status ?? "published", gap_tags: [`faq:${topic}`, "source:customer_questions"], stage_tags: [], audience_roles: ["customer"], channels: ["portal"], quiz_questions: [], authored_by: null, approved_by: opts.approvedBy === undefined ? U.bo : opts.approvedBy, published_at: publishedAt.toISOString(), required: false, display_priority: 0, view_count: 0 }
+}
+/** Distinct signed-in askers of one question: `before` in the 30 days before publication, `after` in the 30 days after. */
+function askedAround(q: string, before: number, after: number, pub = FAQ_PUB, seed = 0) {
+  return [
+    ...Array.from({ length: before }, (_, i) => ({ askerKey: `c:${u("4", 8000 + seed + i)}`, content: q, createdAt: new Date(pub.getTime() - (2 + i) * DAY).toISOString(), channel: "portal" as const })),
+    ...Array.from({ length: after }, (_, i) => ({ askerKey: `c:${u("4", 8500 + seed + i)}`, content: q, createdAt: new Date(pub.getTime() + (2 + i) * DAY).toISOString(), channel: "portal" as const })),
+  ]
+}
+/** A reader that honours the door's window ({since, until}) over one tenant's fixture questions; `refuse` makes it refuse. */
+function windowReader(byTenant: Record<string, Array<{ askerKey: string; content: string; createdAt: string; channel: "portal" | "website" }>>, refuse = false) {
+  return async (_db: unknown, a: { brokerageId: string; since: string; until?: string }) => refuse ? { error: "permission denied (fixture)" } : ({ rows: (byTenant[a.brokerageId] ?? []).filter((r) => r.createdAt >= a.since && (!a.until || r.createdAt < a.until)) })
+}
+async function fqMeasures(WQ: any) {
+  const consider = fn(WQ, "considerCustomerQuestion"), loop = fn(WQ, "readQuestionLoopMetrics")
+  const CC_Q = "What closing costs should a buyer expect?"
+  const FAQ_ID = u("d", 30)
+  const intake = async () => ({ ok: true, inserted: 0, merged: 1, excluded: [] })
+  const repairs = () => rows("tasks").filter((t) => t.source === "knowledge_repair")
+  const run = async (before: number, after: number, extra: Array<{ askerKey: string; content: string; createdAt: string; channel: "portal" | "website" }> = [], opts: { approvedBy?: string | null; refuse?: boolean; status?: string; pub?: Date } = {}) => {
+    fresh(null)
+    rows("learning_modules").push(faqArticle(FAQ_ID, "closing_costs", "What closing costs should I expect, and which ones are usually the buyer's or the seller's?", opts.pub ?? FAQ_PUB, { approvedBy: opts.approvedBy, status: opts.status }))
+    const qs = [...askedAround(CC_Q, before, after, opts.pub ?? FAQ_PUB), ...extra]
+    const r = (await drive(() => consider(svc(), { brokerageId: B1, text: CC_Q, now: T0 }, { readQuestions: windowReader({ [B1]: qs }, opts.refuse), intake }))).r as any
+    return { r, f: r?.faqAnswer ?? null, tasks: repairs(), article: rows("learning_modules").find((m) => m.id === FAQ_ID) }
+  }
+  section("FQ POSITIVE · the same published answer, different repeat counts after it went out → keep / revise / retire, each with its sample")
+  const keep = await run(6, 1)
+  check("FQ POSITIVE repeat questions fell from 6 to 1: KEEP, said with the sample", keep.f?.verdict === "keep" && /^Keep: 6 different customers asked in the 30 days before it was published, 1 in the 30 days after\. Repeat questions fell by 83%/.test(keep.f?.explanation ?? ""), keep.f ?? keep.r)
+  check("FQ POSITIVE a kept answer opens nothing (no repair task, the answer stays as it is)", keep.tasks.length === 0 && keep.f?.action?.kind === "none" && keep.article?.status === "published", { tasks: keep.tasks.length, action: keep.f?.action })
+  const revise = await run(6, 5)
+  check("FQ POSITIVE repeat questions barely moved (6 → 5): REVISE, said with the sample", revise.f?.verdict === "revise" && /^Revise: 6 different customers .* 5 in the 30 days after\. Repeat questions did not fall by half/.test(revise.f?.explanation ?? ""), revise.f ?? revise.r)
+  const rt = revise.tasks[0]
+  check("FQ POSITIVE a revise verdict opens ONE knowledge-repair task for the person who approved the answer, carrying the verdict and its sample", revise.tasks.length === 1 && rt?.assigned_to_agent_id === AG.bo && /was measured: Revise: 6 different customers/.test(String(rt?.description ?? "")) && (rt?.tags ?? []).includes("kb_repair:closing_costs") && revise.f?.action?.kind === "repair_task", rt ?? revise.f)
+  check("FQ POSITIVE the open repair holds the theme: the same question is now 'held for repair', not re-published as a topic", revise.r?.status === "held_for_repair" || ((await drive(() => consider(svc(), { brokerageId: B1, text: CC_Q, now: T0 }, { readQuestions: windowReader({ [B1]: askedAround(CC_Q, 6, 5) }), intake }))).r as any)?.status === "held_for_repair", revise.r?.status)
+  const retire = await run(6, 10)
+  check("FQ POSITIVE repeat questions ROSE (6 → 10): RETIRE, said with the sample", retire.f?.verdict === "retire" && /^Retire: 6 different customers .* 10 in the 30 days after\. Repeat questions rose after it was published/.test(retire.f?.explanation ?? ""), retire.f ?? retire.r)
+  check("FQ POSITIVE retire routes to a person (repair task) — the reviewed answer is NOT taken down by the measurement itself", retire.tasks.length === 1 && /was measured: Retire/.test(String(retire.tasks[0]?.description ?? "")) && retire.article?.status === "published", { tasks: retire.tasks.length, status: retire.article?.status })
+  const small = await run(3, 0)
+  check("FQ POSITIVE three askers before is too small a sample: 'No claim', with the sample and the floor, and nothing opened", small.f?.verdict === "no_claim" && /^No claim: 3 different customers .* 0 in the 30 days after\. At least 5 before are needed/.test(small.f?.explanation ?? "") && small.tasks.length === 0, small.f ?? small.r)
+  const early = await run(6, 1, [], { pub: new Date(T0.getTime() - 10 * DAY) })
+  check("FQ POSITIVE an answer published 10 days ago is 'not measurable yet', with the date the comparison is ready", early.f?.verdict === "too_early" && /^Not measurable yet: published 10 days ago; the 30-day comparison is ready on 2026-12-22/.test(early.f?.explanation ?? "") && early.tasks.length === 0, early.f)
+
+  section("FQ POSITIVE · the results reader shows every published answer's verdict (a kept answer needs no new question to be seen)")
+  fresh(null)
+  rows("learning_modules").push(faqArticle(FAQ_ID, "closing_costs", "What closing costs should I expect?", FAQ_PUB), faqArticle(u("d", 31), "inspection", "What does a home inspection cover?", FAQ_PUB))
+  const m = (await drive(() => loop(svc(), { brokerageId: B1, now: T0 }, { readQuestions: windowReader({ [B1]: [...askedAround(CC_Q, 6, 1), ...askedAround("What does a home inspection cover?", 5, 5, FAQ_PUB, 100)] }) }))).r as any
+  DUMP.questionLoop = m
+  const byTitle = (t: string) => (m?.faqAnswers ?? []).find((f: any) => f.title === t)
+  check("FQ POSITIVE the reader lists both published answers with their own verdicts (keep 6 → 1, revise 5 → 5)", byTitle("What closing costs should I expect?")?.verdict === "keep" && byTitle("What does a home inspection cover?")?.verdict === "revise", m?.faqAnswers)
+  // An ABSENCE (nothing written), so a NEGATIVE held while the FQ doors are absent; it also requires the reader to have produced its
+  // verdicts (a reader that never ran writes nothing too). Positive control: the revise case below opens a task the same log sees.
+  check("FQ NEGATIVE the reader writes nothing (a results page never opens a task)", (m?.faqAnswers ?? []).length === 2 && rows("tasks").length === 0 && G.__ZD3.mem.writes.filter((w: any) => w.op !== "select").length === 0, G.__ZD3.mem.writes.filter((w: any) => w.op !== "select").map((w: any) => w.table))
+
+  section("FQ NEGATIVE · private questions, other tenants, drafts and refusals never move a verdict")
+  const priv = await run(6, 1, Array.from({ length: 6 }, (_, i) => ({ askerKey: `c:${u("4", 8900 + i)}`, content: "What will my closing costs be on my $412,000 purchase at 12 Oak St?", createdAt: new Date(FAQ_PUB.getTime() + (3 + i) * DAY).toISOString(), channel: "portal" as const })))
+  check("FQ NEGATIVE six questions about one person's own closing costs after publication are not counted: still keep, 1 after", priv.f?.verdict === "keep" && priv.f?.after === 1, priv.f)
+  fresh(null)
+  rows("learning_modules").push(faqArticle(FAQ_ID, "closing_costs", "What closing costs should I expect?", FAQ_PUB))
+  const other = (await drive(() => consider(svc(), { brokerageId: B1, text: CC_Q, now: T0 }, { readQuestions: windowReader({ [B1]: askedAround(CC_Q, 6, 1), [B2]: askedAround(CC_Q, 0, 20, FAQ_PUB, 300) }), intake }))).r as any
+  check("FQ NEGATIVE another tenant's twenty askers after publication do not count against this tenant's answer", other?.faqAnswer?.verdict === "keep" && other?.faqAnswer?.after === 1, other?.faqAnswer)
+  const draft = await run(6, 10, [], { status: "draft" })
+  check("FQ NEGATIVE an unpublished draft is never measured (no verdict, no task)", draft.f === null && draft.tasks.length === 0, draft.f)
+  const refused = await run(6, 10, [], { refuse: true })
+  check("FQ NEGATIVE a refused question read gives NO verdict and opens nothing (never zero askers, never 'keep')", refused.f === null && refused.tasks.length === 0, refused.f ?? refused.r)
+  const unowned = await run(6, 10, [], { approvedBy: U.xan })
+  check("FQ NEGATIVE a retire verdict whose approver has no agent seat here is said ('not routed'), never filed to a stranger", unowned.f?.verdict === "retire" && unowned.f?.action?.kind === "not_routed" && /nobody with an agent seat/.test(unowned.f?.action?.reason ?? "") && unowned.tasks.length === 0, unowned.f?.action)
+  check("FQ positive control: the revise case above DID open a task (so 'nothing opened' in these negatives is a reading, not a blind write log)", revise.tasks.length === 1)
 }
 
 // ── RA11 · a recurring portal question → a knowledge-article draft → review → Academy → quiz → award ──────────────────
@@ -611,6 +826,106 @@ async function p7() {
   check("P7 POSITIVE the list renders the outcome chip (label, explanation on hover) and the thread header renders the explanation and evidence", /convo\.outcome\.label/.test(list) && /title=\{convo\.outcome\.explanation\}/.test(list) && /selectedConvo\.outcome\.explanation/.test(inbox) && /selectedConvo\.outcome\.evidence/.test(inbox))
 }
 
+// ── LT · lead threads in the one inbox: the brokerage's visibility, the verified outcome, a PROPOSED next action ───────────────
+async function ltLeads(ARB: any) {
+  const IN = await load("app/actions/inbox.ts")
+  const IR = await load("lib/communications/inbound-record.ts")
+  const threadsOf = fn(IN, "getLeadInboxThreads"), messagesOf = fn(IN, "getLeadThreadMessages"), process_ = fn(IR, "processInboundCommunication")
+  const LD = { q: u("5", 901), raw: u("5", 902), pool: u("5", 903), held: u("5", 904), stop: u("5", 905), team2: u("5", 906), other: u("5", 907) }
+  const lead = (id: string, b: string, agent: string | null, lifecycle: string, stage: string | null, first: string, extra: Row = {}) => ({ id, brokerage_id: b, agent_id: agent, contact_id: null, lifecycle_state: lifecycle, lead_stage: stage, first_name: first, last_name: "Lead", email: `${first.toLowerCase()}@example.test`, email_opt_out: false, direct_mail_opt_out: false, dnc_status: false, ai_outreach_paused: false, mailing_address_verified: false, ...extra })
+  const seedLeads = (m: MemClient) => {
+    m.tables.leads = [
+      lead(LD.q, B1, AG.ann, "isa_qualifying", "qualified", "Quinn"),            // qualified, held by Ann's seat
+      lead(LD.raw, B1, AG.ann, "raw", "new", "Rory"),                            // NOT qualified, yet carries Ann's seat (an import)
+      lead(LD.pool, B1, null, "consented", "new", "Poppy"),                       // positive intent, nobody holds it yet
+      lead(LD.held, B1, null, "raw", "new", "Hal"),
+      lead(LD.stop, B1, null, "raw", "new", "Sid"),
+      lead(LD.team2, B1, AG.bea, "assigned", "qualified", "Tara"),               // Team Two's agent holds it
+      lead(LD.other, B2, AG.yui, "assigned", "qualified", "Otto"),               // another tenant
+    ]
+    m.tables.lead_conversation_history = []; m.tables.isa_outreach_log = []; m.tables.ai_isa_activities = []; m.tables.voice_calls = []; m.tables.manager_completions = []
+    m.tables.user_role_assignments = []
+  }
+  // THE lead door is stubbed (its own classifier is another lane's proof; the real one would spend a model call on "nurtured"):
+  // it RECORDS exactly as recordInboundLeadMessage does (lead_conversation_history, direction inbound) and returns the verdict given.
+  const door = (verdict: { outcome: string; reason?: string; contactId?: string }) => async (p: any) => {
+    if (verdict.outcome !== "duplicate" && !(verdict.outcome === "skipped" && verdict.reason === "empty_body")) {
+      rows("lead_conversation_history").push({ id: u("6", 900 + rows("lead_conversation_history").length), lead_id: p.leadId, brokerage_id: p.brokerageId, channel: p.channel, direction: "inbound", message_content: p.body, metadata: { provider_ref: p.providerRef }, occurred_at: p.occurredAt, created_at: p.occurredAt })
+    }
+    return verdict
+  }
+  // The inbox reader judges "overdue" on the wall clock, so every due time here is in 2099 (received and decided then): no
+  // outcome below depends on the day this runs.
+  const LATER = new Date("2099-01-01T12:00:00.000Z")
+  const proof = { schedule: async () => ({ scheduled: false, reason: "proof — the timer is not under test" }), now: () => LATER }
+  const inbound = (b: string, leadId: string, ref: string, body: string, verdict: { outcome: string; reason?: string }, at = "2099-01-01T11:00:00.000Z") =>
+    drive(() => process_({ brokerageId: b, party: { kind: "lead", id: leadId }, channel: "sms", provider: "twilio", providerRef: ref, body, receivedAt: at }, { client: svc(), leadDoor: door(verdict), completions: proof }))
+  const leadRows = () => rows("manager_completions").filter((r) => r.subject_type === "lead")
+
+  section("LT POSITIVE · a lead's message opens its obligation, settled by what the lead door decided")
+  seedLeads(fresh(U.bo))
+  const nurt = (await inbound(B1, LD.q, "SMq1", "maybe, what are prices like near the park?", { outcome: "nurtured", reason: "none" })).r as any
+  const held = (await inbound(B1, LD.held, "SMh1", "stop maybe", { outcome: "held_for_review", reason: "possible_opt_out_sms" })).r as any
+  const stop = (await inbound(B1, LD.stop, "SMs1", "STOP", { outcome: "opted_out", reason: "channel_opt_out" })).r as any
+  await inbound(B1, LD.pool, "SMp1", "yes please call me about the listing", { outcome: "nurtured", reason: "none" })
+  const byLead = (id: string) => leadRows().find((r) => r.subject_id === id)
+  check("LT POSITIVE an ambiguous lead text opens ONE obligation owned by the AI ISA, still owed an answer (open, awaiting the decision)", nurt?.completion?.status === "open" && byLead(LD.q)?.stage === "awaiting_decision" && byLead(LD.q)?.owner_manager === "ai_isa" && byLead(LD.q)?.kind === "inbound_response" && (byLead(LD.q)?.evidence ?? []).length === 0, { completion: nurt?.completion, row: byLead(LD.q) })
+  check("LT POSITIVE a message held for review waits on a person; an opt-out is closed on the door's decision, with its reason", held?.completion?.stage === "awaiting_human" && byLead(LD.held)?.status === "open" && stop?.completion?.status === "closed" && (byLead(LD.stop)?.evidence ?? []).some((e: Row) => e.kind === "decision" && e.outcome === "opted_out" && /asked to stop/.test(e.detail?.reason ?? "")), { held: held?.completion, stop: byLead(LD.stop) })
+  const again = (await inbound(B1, LD.q, "SMq1", "maybe, what are prices like near the park?", { outcome: "duplicate", reason: "provider_ref_already_recorded" })).r as any
+  const retry = (await inbound(B1, LD.q, "SMq1", "maybe, what are prices like near the park?", { outcome: "nurtured" })).r as any
+  check("LT NEGATIVE a retried message opens no second obligation (the duplicate opens none; the same provider reference is the same obligation)", leadRows().filter((r) => r.subject_id === LD.q).length === 1 && again?.completion === null && retry?.completion?.id === byLead(LD.q)?.id, { n: leadRows().filter((r) => r.subject_id === LD.q).length, again: again?.completion })
+  const empty = (await inbound(B1, LD.held, "SMe1", "", { outcome: "skipped", reason: "empty_body" })).r as any
+  check("LT NEGATIVE nothing recorded → no obligation (an empty message)", empty?.completion === null && leadRows().length === 4, leadRows().length)
+  check("LT NEGATIVE the obligation carries ids and channel keys only — never the lead's words", leadRows().length > 0 && !leadRows().some((r) => JSON.stringify(r).includes("prices like near the park")), leadRows().map((r) => r.context))
+  check("LT positive control: the body finder sees the words where they are (the recorded message holds them)", rows("lead_conversation_history").some((r) => JSON.stringify(r).includes("prices like near the park")))
+
+  section("LT · who sees a lead thread: the lead desk sees its scope; an agent only a lead that reached them through the gate")
+  const titles = (r: any) => (r?.threads ?? []).map((t: any) => t.contact_name).sort().join(",")
+  sit(U.bo)
+  const desk = (await drive(() => threadsOf({ limit: 50 }))).r as any
+  sit(U.ann)
+  const ann = (await drive(() => threadsOf({ limit: 50 }))).r as any
+  sit(U.bea)
+  const bea = (await drive(() => threadsOf({ limit: 50 }))).r as any
+  sit(U.xan)
+  const xan = (await drive(() => threadsOf({ limit: 50 }))).r as any
+  DUMP.leadInbox = desk?.threads
+  check("LT POSITIVE contrast: the broker (lead desk) sees every lead thread with a message in the brokerage", desk?.success === true && titles(desk) === "Hal Lead,Poppy Lead,Quinn Lead,Sid Lead", { desk: titles(desk), err: desk?.error })
+  check("LT POSITIVE contrast: the agent sees ONLY the qualified lead her seat holds", ann?.success === true && titles(ann) === "Quinn Lead", { ann: titles(ann), err: ann?.error })
+  check("LT NEGATIVE an agent never sees a lead her seat holds that was not qualified and showed no positive intent, nor the brokerage's pool", !(ann?.threads ?? []).some((t: any) => [LD.raw, LD.pool, LD.held, LD.stop].includes(t.lead_id)), titles(ann))
+  rows("lead_conversation_history").push({ id: u("6", 990), lead_id: LD.raw, brokerage_id: B1, channel: "sms", direction: "inbound", message_content: "who is this", metadata: {}, occurred_at: "2026-12-01T16:00:00.000Z", created_at: "2026-12-01T16:00:00.000Z" })
+  sit(U.ann)
+  const annRaw = (await drive(() => messagesOf({ leadId: LD.raw }))).r as any
+  sit(U.bo)
+  const boRaw = (await drive(() => messagesOf({ leadId: LD.raw }))).r as any
+  check("LT NEGATIVE opening a lead by its id does not skip the scope: the agent reads nothing of the unqualified lead's thread (the broker does)", (annRaw?.messages ?? []).length === 0 && (boRaw?.messages ?? []).some((m: any) => m.body === "who is this"), { ann: (annRaw?.messages ?? []).length, bo: (boRaw?.messages ?? []).length })
+  check("LT NEGATIVE another agent and another tenant's broker see none of these lead threads", (bea?.threads ?? []).every((t: any) => t.lead_id !== LD.q) && (xan?.threads ?? []).length === 0, { bea: titles(bea), xan: titles(xan) })
+
+  section("LT POSITIVE · every lead thread carries its verified outcome (the contact threads' rule) and a PROPOSED next action")
+  const th = (id: string) => (desk?.threads ?? []).find((t: any) => t.lead_id === id)
+  check("LT POSITIVE an ambiguous text nobody answered reads 'Awaiting an answer' and says the AI ISA owes it", th(LD.q)?.outcome?.status === "open" && th(LD.q)?.outcome?.label === "Awaiting an answer" && /AI ISA owes/.test(th(LD.q)?.outcome?.explanation ?? ""), th(LD.q)?.outcome)
+  check("LT POSITIVE a held message reads 'Handed to a person'; an opt-out reads answered on the door's decision, with why", th(LD.held)?.outcome?.label === "Handed to a person" && th(LD.stop)?.outcome?.status === "verified" && /asked to stop/.test(th(LD.stop)?.outcome?.explanation ?? "") && (th(LD.stop)?.outcome?.evidence ?? []).some((e: string) => /recorded with the lead's message/.test(e)), { held: th(LD.held)?.outcome, stop: th(LD.stop)?.outcome })
+  check("LT POSITIVE proposals differ by the lead's own facts: a held lead is proposed a reply by email (texts and calls refused, with why); a lead who showed positive intent is proposed the brokerage's assignment", th(LD.q)?.proposal?.action === "Reply by email" && (th(LD.q)?.proposal?.notChosen ?? []).some((n: any) => n.option === "Reply by text message" && /not consented to texts or calls/.test(n.why)) && (th(LD.q)?.proposal?.notChosen ?? []).some((n: any) => /agent/.test(n.option) && /already holds/.test(n.why)) && th(LD.pool)?.proposal?.action === "Hand to an agent through the brokerage's assignment", { q: th(LD.q)?.proposal, pool: th(LD.pool)?.proposal?.action })
+  check("LT POSITIVE a thread with a person proposes that person decides; a settled thread proposes waiting", th(LD.held)?.proposal?.action === "A person on the lead desk reviews this thread" && /^Wait/.test(th(LD.stop)?.proposal?.action ?? ""), { held: th(LD.held)?.proposal?.action, stop: th(LD.stop)?.proposal?.action })
+  check("LT NEGATIVE the inbox ACTS on nothing: reading the threads sent nothing, called no model and wrote no row", G.__ZD3.mail === 0 && G.__ZD3.model === 0 && G.__ZD3.net === 0 && leadRows().length === 4 && rows("orchestrator_tasks").length === 0 && rows("agent_action_ledger").length === 0, { mail: G.__ZD3.mail, model: G.__ZD3.model, rows: leadRows().length })
+  const shown = (desk?.threads ?? []).flatMap((t: any) => [t.outcome?.label, t.outcome?.explanation, ...(t.outcome?.evidence ?? []), t.proposal?.action, ...(t.proposal?.why ?? []), t.proposal?.when, ...(t.proposal?.notChosen ?? []).flatMap((n: any) => [n.option, n.why])]).filter(Boolean)
+  check("LT NEGATIVE no lead-thread text a person reads carries a stored key or an id", shown.length > 10 && !shown.some((x: string) => ENUM_OR_UUID.test(x)), shown.filter((x: string) => ENUM_OR_UUID.test(x)))
+  const pure = (status: string) => (() => { try { return ARB.proposeLeadThreadNextAction({ brokerageId: B1, lead: { id: LD.q, hasEmail: false, mailingVerified: false, emailOptOut: false, directMailOptOut: false, dnc: false, outreachPaused: false, assigned: true }, handoff: { eligible: false, why: "not yet" }, outcome: { status, label: "x" }, inboundAts: [], lastInbound: null, sendWindow: { startHour: 8, endHour: 21 }, now: T0 }) } catch { return null } })()
+  check("LT NEGATIVE with no lawful channel the proposal is a person, never a text or a call; an unchecked thread proposes nothing", pure("open")?.action === "A person on the lead desk reviews this thread" && pure("unknown")?.action === "Nothing proposed" && pure("open")?.decidedBy === "deterministic", { open: pure("open")?.action, unknown: pure("unknown")?.action })
+
+  section("LT NEGATIVE · fail closed")
+  seedLeads(fresh(U.bo, { refuse: { manager_completions: "permission denied (fixture)" } }))
+  rows("lead_conversation_history").push({ id: u("6", 991), lead_id: LD.held, brokerage_id: B1, channel: "sms", direction: "inbound", message_content: "hello", metadata: {}, occurred_at: "2026-12-01T16:00:00.000Z", created_at: "2026-12-01T16:00:00.000Z" })
+  const blind = (await drive(() => threadsOf({ limit: 50 }))).r as any
+  check("LT NEGATIVE a refused obligation read marks the lead thread 'Not checked' and proposes nothing on it", (blind?.threads ?? []).length === 1 && blind.threads[0].outcome?.status === "unknown" && blind.threads[0].proposal?.action === "Nothing proposed", blind?.threads?.[0])
+  seedLeads(fresh(U.bo, { refuse: { users: "permission denied (fixture)" } }))
+  rows("lead_conversation_history").push({ id: u("6", 992), lead_id: LD.held, brokerage_id: B1, channel: "sms", direction: "inbound", message_content: "hello", metadata: {}, occurred_at: "2026-12-01T16:00:00.000Z", created_at: "2026-12-01T16:00:00.000Z" })
+  const unver = (await drive(() => threadsOf({ limit: 50 }))).r as any
+  check("LT NEGATIVE when the seat cannot be verified no lead thread is shown, and the lane SAYS it was not checked", (unver?.threads ?? []).length === 0 && /could not be verified|could not be checked/.test(unver?.leadLaneBlocked ?? ""), { n: (unver?.threads ?? []).length, blocked: unver?.leadLaneBlocked, err: unver?.error })
+  const pageSrc = stripComments(raw("app/dashboard/communications/inbox/InboxClient.tsx"))
+  check("LT POSITIVE the thread header renders a lead thread's outcome and the proposal (marked as a proposal); the list shows the blocked-lane notice", !/!isLeadThread && selectedConvo\.outcome/.test(pageSrc) && /selectedConvo\.proposal\.action/.test(pageSrc) && /Nothing is sent until a person acts on it/.test(pageSrc) && /leadLaneNotice/.test(pageSrc))
+}
+
 // ── P11 · persona results and the investor's stated criteria ────────────────────────────────────────────────────────
 async function p11(PC: any) {
   const ACP = await load("app/actions/ai-client-portal.ts")
@@ -626,8 +941,14 @@ async function p11(PC: any) {
   const ftb = (await drive(() => recommend({ contactId: C.finn, limit: 6 }))).r as any
   const ids = (r: any) => (r?.properties ?? []).map((p: any) => p.id).join(",")
   DUMP.investor = inv; DUMP.firstTimeBuyer = ftb
-  check("P11 POSITIVE the investor's homes are ordered by price per square foot, the first-time buyer's by budget and HOA (different order)", inv?.plan?.lens === "investor_value" && ftb?.plan?.lens === "first_home_fit" && ids(inv) !== ids(ftb) && ids(inv).length > 0 && ids(ftb).length > 0, { inv: ids(inv), ftb: ids(ftb) })
-  check("P11 POSITIVE their next steps differ: the investor is asked her target cap rate, the first-time buyer is sent to tour the top home", /target cap rate/i.test(inv?.plan?.nextStep?.label ?? "") && /tour/i.test(ftb?.plan?.nextStep?.label ?? ""), { inv: inv?.plan?.nextStep, ftb: ftb?.plan?.nextStep })
+  // PHASE 2 (gate PF) RE-RULED these two phase-1 checks: phase 1 ranked the investor who stated NOTHING by price per square
+  // foot — a goal chosen for her. The owner's rule is "ranked by the STATED goals; ask when unknown; never a default goal",
+  // so the unstated investor now gets NO goal's order (newest first, said) and is asked her strategy first. The investor /
+  // first-time-buyer contrast is kept, with a STATED investor, in pfFit below.
+  const newest = (r: any) => ids(r) === [...(r?.properties ?? [])].sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at))).map((p: any) => p.id).join(",")
+  check("PF POSITIVE the investor who stated no strategy is NOT ranked for a goal: newest first, and the plan says why", inv?.plan?.lens === "awaiting_goal" && inv?.plan?.goal === null && newest(inv) && ids(inv).split(",").length === 5 && /have not told us your strategy/.test(inv?.plan?.orderedBy ?? ""), { lens: inv?.plan?.lens, ids: ids(inv), o: inv?.plan?.orderedBy })
+  check("PF POSITIVE her next step is to state her strategy, and it is the first thing asked (the cap rate and portfolio after it)", inv?.plan?.nextStep?.label === "Tell us your investment strategy" && (inv?.plan?.asks ?? [])[0] === PC.INVESTOR_CRITERIA_ASKS?.investmentStrategy && (inv?.plan?.asks ?? []).length === 3 && /tour/i.test(ftb?.plan?.nextStep?.label ?? ""), { inv: inv?.plan?.nextStep, asks: inv?.plan?.asks, ftb: ftb?.plan?.nextStep })
+  check("PF NEGATIVE an unstated investor costs nothing: no rent lookup was made for her and no home carries a cap rate figure", G.__ZD3.rentCalls.length === 0 && (inv?.properties ?? []).length > 0 && (inv?.properties ?? []).every((p: any) => p.cap_rate?.status === "held" && p.cap_rate?.percent === undefined), { calls: G.__ZD3.rentCalls.length, caps: (inv?.properties ?? []).map((p: any) => p.cap_rate) })
   const invText = JSON.stringify({ p: (inv?.properties ?? []).map((p: any) => p.match_reason), s: inv?.plan?.nextStep, o: inv?.plan?.orderedBy })
   check("P11 NEGATIVE nothing shown to the unstated investor asserts a cap rate figure or a strategy she never gave", !/\d+(\.\d+)?%/.test(invText) && !/Buy and Hold/.test(invText) && (inv?.plan?.asks ?? []).includes(PC.INVESTOR_CRITERIA_ASKS?.targetCapRate), invText)
   check("P11 NEGATIVE another tenant's listing never reaches either client", !(inv?.properties ?? []).concat(ftb?.properties ?? []).some((p: any) => p.id === u("9", 5)))
@@ -648,6 +969,97 @@ async function p11(PC: any) {
   fresh(U.finn)
   const notHers = (await drive(() => complete({ contactId: C.ivy, taskId: "criteria", taskName: "Investment criteria", taskType: "investment_criteria", formData: { target_cap_rate: "9" } }))).r as any
   check("P11 NEGATIVE another client cannot write her criteria (the contact gate refuses)", notHers?.success === false && Object.keys(rows("contacts").find((c) => c.id === C.ivy)?.metadata ?? {}).length === 0, notHers)
+}
+
+// ── PF · persona portal fit: the STATED goal orders, a stated constraint partitions, a cap rate only from a sourced rent ──
+async function pfFit(PC: any, RE: any) {
+  const ACP = await load("app/actions/ai-client-portal.ts")
+  const recommend = fn(ACP, "getRecommendedProperties")
+  const L = (n: number) => u("9", n)
+  const idsOf = (r: any) => (r?.properties ?? []).map((p: any) => p.id)
+  const asInvestor = async (meta: Row, opts: { rents?: boolean } = {}) => {
+    fresh(U.ivy)
+    const c = rows("contacts").find((x) => x.id === C.ivy)!
+    c.metadata = meta
+    if (opts.rents) {
+      G.__ZD3.rentEligibility = { eligible: true, reason: "eligible" }
+      // 3 beds: three asking rents (median $2,100); 2 beds: two ($1,900 / $2,000 → $1,950); 4 beds: ONE (too few for a median).
+      G.__ZD3.rentals = { "32583|3": [2000, 2100, 2200], "32583|2": [1900, 2000], "32583|4": [3000] }
+    }
+    return (await drive(() => recommend({ contactId: C.ivy, limit: 6 }))).r as any
+  }
+
+  section("PF POSITIVE · the same homes, three STATED strategies → three orders, each naming the goal it serves")
+  const hold = await asInvestor({ investment_strategy: "Buy and Hold", target_cap_rate: 4.8, portfolio_size: 1 }, { rents: true })
+  const holdCalls = [...G.__ZD3.rentCalls]
+  DUMP.pfHold = hold
+  const flip = await asInvestor({ investment_strategy: "Fix and Flip", target_cap_rate: 4.8, portfolio_size: 1 }, { rents: true })
+  const flipCalls = G.__ZD3.rentCalls.length
+  DUMP.pfFlip = flip
+  const whole = await asInvestor({ investment_strategy: "Wholesale", portfolio_size: 1 }, { rents: true })
+  const wholeCalls = G.__ZD3.rentCalls.length
+  check("PF POSITIVE Buy and Hold (target 4.8%): the home that clears the target first, then the homes that cannot be checked, then the ones below it", hold?.plan?.lens === "investor_income" && idsOf(hold).join(",") === [L(3), L(4), L(6), L(1), L(2)].join(",") && /^Ordered for your stated strategy, Buy and Hold \(rental income\): homes that clear your 4\.8% target first/.test(hold?.plan?.orderedBy ?? ""), { ids: idsOf(hold), o: hold?.plan?.orderedBy })
+  check("PF POSITIVE Fix and Flip: lowest price per square foot first, then the oldest construction (a different order)", flip?.plan?.lens === "investor_value_add" && idsOf(flip).join(",") === [L(1), L(4), L(3), L(6), L(2)].join(",") && /Fix and Flip \(buying below value and adding value\)/.test(flip?.plan?.orderedBy ?? ""), { ids: idsOf(flip), o: flip?.plan?.orderedBy })
+  check("PF POSITIVE Wholesale: the longest time on the market first (a third order, read from each listing's go-live date)", whole?.plan?.lens === "investor_wholesale" && idsOf(whole).join(",") === [L(1), L(6), L(3), L(2), L(4)].join(",") && idsOf(whole).join(",") !== idsOf(flip).join(",") && idsOf(whole).join(",") !== idsOf(hold).join(","), { ids: idsOf(whole) })
+
+  section("PF POSITIVE · a cap rate only from a SOURCED rent, through the one rent reader, labelled, with its arithmetic shown")
+  const byId = (r: any, n: number) => (r?.properties ?? []).find((p: any) => p.id === L(n))
+  const expected = (median: number, price: number) => Number((((median * 12 - Math.round(median * 12 * 0.45)) / price) * 100).toFixed(2))
+  check("PF POSITIVE the 3-bedroom homes share ONE lookup: 4.95% at $280,000 and 4.62% at $300,000, from the $2,100 median of 3 asking rents less the standing 45% operating-cost assumption", byId(hold, 3)?.cap_rate?.status === "sourced" && byId(hold, 3).cap_rate.percent === expected(2100, 280000) && byId(hold, 1)?.cap_rate?.percent === expected(2100, 300000) && /median asking rent of 3 comparable rental listings nearby \(\$2,100 a month\), less the standing 45% operating-cost assumption/.test(byId(hold, 3).cap_rate.basis ?? "") && byId(hold, 3).cap_rate.label === RE.PROVIDER_RENT_LABEL, { l3: byId(hold, 3)?.cap_rate, l1: byId(hold, 1)?.cap_rate?.percent, want: [expected(2100, 280000), expected(2100, 300000)] })
+  check("PF POSITIVE the stated target is a constraint each home is checked against, in words", /Clears your 4\.8% target/.test(byId(hold, 3)?.match_reason ?? "") && /Below your 4\.8% target/.test(byId(hold, 1)?.match_reason ?? "") && /cannot be checked without a sourced rent/.test(byId(hold, 4)?.match_reason ?? ""), { l3: byId(hold, 3)?.match_reason, l1: byId(hold, 1)?.match_reason, l4: byId(hold, 4)?.match_reason })
+  check("PF POSITIVE a rent the reader will not stand behind is HELD with the reader's own reason (one asking rent is not a market)", byId(hold, 4)?.cap_rate?.status === "held" && /^Cap rate held\. Only 1 comparable rental listing was published/.test(byId(hold, 4).cap_rate.reason ?? ""), byId(hold, 4)?.cap_rate)
+  check("PF POSITIVE spend is bounded: 3 lookups for 4 rent queries — the fourth home is HELD and says it was not looked up, never estimated", holdCalls.length === 3 && byId(hold, 6)?.cap_rate?.status === "held" && /At most 3 rent lookups are made for one view/.test(byId(hold, 6).cap_rate.reason ?? ""), { calls: holdCalls.length, l6: byId(hold, 6)?.cap_rate })
+  check("PF POSITIVE every lookup is the tenant's, on the portal's investment lane, attributed to this client (and there were lookups: an empty list proves nothing)", holdCalls.length > 0 && holdCalls.every((c) => c.brokerageId === B1 && c.systemSource === "portal_investment_snapshot" && c.contactId === C.ivy), holdCalls)
+  check("PF POSITIVE the plan says how its cap rates were sourced, with the provider label a rent must carry", /^3 of these homes have a cap rate from a sourced rent\./.test(hold?.plan?.capRateNote ?? "") && (hold?.plan?.capRateNote ?? "").includes(RE.PROVIDER_RENT_LABEL ?? "∅"), hold?.plan?.capRateNote)
+
+  section("PF NEGATIVE · no invented rent, no spend where the goal is not income, no inferred constraint")
+  const dark = await asInvestor({ investment_strategy: "Buy and Hold", target_cap_rate: 4.8, portfolio_size: 1 })
+  const darkCalls = G.__ZD3.rentCalls.length
+  DUMP.pfDark = dark
+  const readerSays = await (async () => { try { return await RE.estimateMonthlyRentFromComps({ brokerageId: B1, city: "Fixture Bay", state: "FL", zip: "32583", bedrooms: 3, systemSource: "portal_investment_snapshot" }) } catch { return null } })()
+  const note = String(readerSays?.unavailableNote ?? "∅")
+  check("PF NEGATIVE with the rent lane dark (no platform key here) every cap rate is HELD with the reader's own sentence; nothing is sourced, no provider is asked", (dark?.properties ?? []).length === 5 && (dark?.properties ?? []).filter((p: any) => p.id !== L(6)).every((p: any) => p.cap_rate?.status === "held" && (p.cap_rate.reason ?? "").includes(note.slice(1, 60))) && darkCalls === 0 && readerSays?.available === false && /^No home here has a sourced rent yet/.test(dark?.plan?.capRateNote ?? ""), { calls: darkCalls, note: note.slice(0, 120), caps: (dark?.properties ?? []).map((p: any) => p.cap_rate?.reason?.slice(0, 80)) })
+  check("PF positive control: the same world with the lane open DOES source a cap rate (so the dark lane, not the fixture, held them)", byId(hold, 3)?.cap_rate?.status === "sourced")
+  check("PF NEGATIVE a Fix and Flip and a Wholesale ask no rent and show no cap rate figure (today's rent is not their measure)", flipCalls === 0 && wholeCalls === 0 && [...(flip?.properties ?? []), ...(whole?.properties ?? [])].every((p: any) => p.cap_rate?.status === "held" && p.cap_rate?.percent === undefined) && /^Cap rate not looked up: a Fix and Flip/.test(byId(flip, 1)?.cap_rate?.reason ?? ""), { flipCalls, wholeCalls })
+  const odd = await asInvestor({ investment_strategy: "Timeshare" }, { rents: true })
+  check("PF NEGATIVE a strategy outside the list is not ranked for (no guessed goal): newest first, it is named back, and the strategy is asked", odd?.plan?.lens === "awaiting_goal" && /You told us "Timeshare", which is not one of the strategies we rank for/.test(odd?.plan?.orderedBy ?? "") && (odd?.plan?.asks ?? [])[0] === PC.INVESTOR_CRITERIA_ASKS?.investmentStrategy && G.__ZD3.rentCalls.length === 0, { o: odd?.plan?.orderedBy, asks: odd?.plan?.asks })
+
+  const unstated = await asInvestor({}, { rents: true })
+  check("PF NEGATIVE with the rent lane OPEN, an investor who stated no strategy still costs nothing: no lookup, no figure", G.__ZD3.rentCalls.length === 0 && (unstated?.properties ?? []).every((p: any) => p.cap_rate?.percent === undefined), G.__ZD3.rentCalls.length)
+
+  section("PF · the first-time buyer: a STATED minimum partitions; an inferred one does not; no budget → asked, nothing assumed")
+  const ftbWith = async (prefs: Row | null, budget: number | null) => {
+    fresh(U.finn)
+    const c = rows("contacts").find((x) => x.id === C.finn)!
+    c.budget_max = budget
+    if (prefs) rows("property_preferences").push({ id: u("8", 700), contact_id: C.finn, brokerage_id: B1, ...prefs })
+    return (await drive(() => recommend({ contactId: C.finn, limit: 6 }))).r as any
+  }
+  const saidBaths = await ftbWith({ inferred_baths_min: 2, criteria_provenance: { minBaths: { source: "said", value: 2, evidence: "at least two bathrooms", channel: "portal", at: "2026-11-30T00:00:00.000Z", reason: null } } }, 400000)
+  DUMP.pfFtbSaid = saidBaths
+  const inferredBaths = await ftbWith({ inferred_baths_min: 2 }, 400000)
+  check("PF POSITIVE a minimum the buyer SAID (two bathrooms) puts the homes that meet it first, and says why the others fall", idsOf(saidBaths).join(",") === [L(3), L(1), L(6), L(2)].join(",") && /^\$120,000 under your \$400,000 budget · 2 bathrooms \(you asked for at least 2\)/.test(byId(saidBaths, 3)?.match_reason ?? "") && /Only 1 bathroom \(you asked for at least 2\)/.test(byId(saidBaths, 6)?.match_reason ?? "") && /\(your budget, your minimum bathrooms\)/.test(saidBaths?.plan?.orderedBy ?? ""), { ids: idsOf(saidBaths), r3: byId(saidBaths, 3)?.match_reason, o: saidBaths?.plan?.orderedBy })
+  check("PF NEGATIVE the same minimum only INFERRED does not constrain: newest first within the budget, and no bathroom claim", idsOf(inferredBaths).join(",") === [L(6), L(3), L(2), L(1)].join(",") && !(inferredBaths?.properties ?? []).some((p: any) => /bathrooms/.test(p.match_reason ?? "")), { ids: idsOf(inferredBaths) })
+  const inferredBudget = await ftbWith({ inferred_max_price: 300000 }, null)
+  DUMP.pfFtbNoBudget = inferredBudget
+  check("PF NEGATIVE an inferred budget never filters: a buyer who stated none sees every active home, newest first, and is ASKED her budget (in Search, where what she says is saved)", idsOf(inferredBudget).join(",") === [L(6), L(4), L(3), L(2), L(1)].join(",") && inferredBudget?.plan?.nextStep?.label === "Tell us your budget" && inferredBudget?.plan?.nextStep?.href === `/portal/${C.finn}/search` && (inferredBudget?.plan?.asks ?? []).length === 1 && /have not told us your budget/.test(inferredBudget?.plan?.orderedBy ?? ""), { ids: idsOf(inferredBudget), next: inferredBudget?.plan?.nextStep })
+  check("PF positive control: the inferred value IS on her record (so the reader saw it and declined it, not missed it)", rows("property_preferences").some((r) => r.contact_id === C.finn && r.inferred_max_price === 300000))
+  check("PF POSITIVE the stated investor and the first-time buyer in one ZIP get different homes in a different order and different next steps", idsOf(hold).join(",") !== idsOf(saidBaths).join(",") && hold?.plan?.lens !== saidBaths?.plan?.lens && hold?.plan?.nextStep?.label !== saidBaths?.plan?.nextStep?.label, { hold: idsOf(hold), ftb: idsOf(saidBaths) })
+
+  check("PF NEGATIVE a list nothing stated shaped is never labelled personalized (the unstated investor, the buyer with no stated budget, an unknown strategy); a stated one is", unstated?.plan?.personalized === false && odd?.plan?.personalized === false && inferredBudget?.plan?.personalized === false && hold?.plan?.personalized === true && saidBaths?.plan?.personalized === true && flip?.plan?.personalized === true, { unstated: unstated?.plan?.personalized, odd: odd?.plan?.personalized, nob: inferredBudget?.plan?.personalized, hold: hold?.plan?.personalized, ftb: saidBaths?.plan?.personalized })
+  section("PF NEGATIVE · what a person reads")
+  const said = [hold, flip, whole, dark, odd, saidBaths, inferredBudget].flatMap((r: any) => [r?.plan?.orderedBy, r?.plan?.capRateNote, r?.plan?.goal, r?.plan?.nextStep?.label, r?.plan?.nextStep?.why, ...(r?.plan?.asks ?? []), ...(r?.properties ?? []).flatMap((p: any) => [p.match_reason, p.cap_rate?.reason, p.cap_rate?.basis])]).filter((x): x is string => typeof x === "string" && x.length > 0)
+  check("PF NEGATIVE no plan text, reason, held reason or basis carries a stored key or an id", said.length > 40 && !said.some((t) => ENUM_OR_UUID.test(t)), said.filter((t) => ENUM_OR_UUID.test(t)).slice(0, 4))
+  const dash = stripComments(raw("app/components/portal/PersonaPropertiesDashboard.tsx"))
+  check("PF POSITIVE the picked-for-you block renders the asks, the cap-rate note and each home's cap rate (sourced with its basis, or held with its reason)", /recommendationPlan\.asks\.map/.test(dash) && /recommendationPlan\.capRateNote/.test(dash) && /prop\.cap_rate\?\.status === "sourced"/.test(dash) && /prop\.cap_rate\.basis/.test(dash) && /prop\.cap_rate\.reason/.test(dash))
+  // The investor layout has no Saved tab: before phase 2 the block lived only there, so the investor's ranking reached no
+  // screen. The block must be called INSIDE the investor's Deal Flow tab (between its TabsContent and the next one).
+  const deals = dash.indexOf('<TabsContent value="deals"'), nextTab = dash.indexOf("<TabsContent", deals + 1), call = dash.indexOf("renderPickedForYou()", deals)
+  check("PF POSITIVE the investor's Deal Flow tab renders the picked-for-you block (her layout has no Saved tab)", deals > 0 && call > deals && call < nextTab, { deals, call, nextTab })
+  // One order for one set of questions: the criteria card above the block and the plan's asks both come from the one
+  // helper, strategy first (before this the card asked the cap rate first while the plan asked the strategy first).
+  const allMissing = ["targetCapRate", "investmentStrategy", "portfolioSize"]
+  check("PF POSITIVE the criteria card and the plan ask in ONE order, strategy first: both read investorCriteriaAsks", hasFn(PC, "investorCriteriaAsks") && /investorCriteriaAsks\(investorMissing\)/.test(dash) && JSON.stringify(PC.investorCriteriaAsks?.(allMissing)) === JSON.stringify(unstated?.plan?.asks) && PC.investorCriteriaAsks?.(allMissing)?.[0] === PC.INVESTOR_CRITERIA_ASKS?.investmentStrategy, { helper: hasFn(PC, "investorCriteriaAsks") ? PC.investorCriteriaAsks(allMissing) : null, plan: unstated?.plan?.asks })
 }
 
 // ── S6 · the getBuyerCoaching pair: one function, two layers, one path ──────────────────────────────────────────────
