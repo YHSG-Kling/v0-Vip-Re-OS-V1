@@ -190,12 +190,27 @@ export const DESIGN_FIELDS = {
   "market.active_listings": "Active listings", "market.new_listings_30d": "New listings (30 days)",
   "market.median_asking_price": "Median asking price (homes listed for sale)", "market.avg_days_on_market": "Average days on market (listings)",
   "market.source": "Market source and date",
+  // Round Z (lane ZT2): the two paragraphs a piece used to ask the agent to type — the listing's public description (the
+  // listing record's public remarks, the words already approved for the MLS) and the agent's own bio (the agents row). Each
+  // prints a HELD line composed only from facts on file when the record is empty (DESIGN_HELD_FIELDS), never a placeholder.
+  "listing.description": "Listing description", "agent.bio": "Agent bio",
+  // The open-house DATE the listing desk set (listings.open_house_event_date) — a sign never prints a day nobody scheduled.
+  "listing.open_house": "Open-house date",
+  // The RECENT SALES of the bound listing's own analysis (cma_reports.listing_id → cma_comparables): only sales that carry a sale
+  // price, a sale date AND a recorded source (DesignCmaFacts). Each column prints one line per sale; with none, the columns print
+  // blank and the source line says why — no sale is ever typed into a slide.
+  "cma.addresses": "Recent sales: addresses", "cma.sold_dates": "Recent sales: sale dates", "cma.sale_prices": "Recent sales: sale prices",
+  "cma.rooms": "Recent sales: beds and baths", "cma.source": "Recent sales: source",
 } as const
 export type DesignFieldKey = keyof typeof DESIGN_FIELDS
 const isDesignFieldKey = (v: unknown): v is DesignFieldKey => typeof v === "string" && Object.prototype.hasOwnProperty.call(DESIGN_FIELDS, v)
 /** Fields a SOURCED reading fills. With no source they print BLANK and the export goes on (a figure is never invented, and an
  *  empty market reading is not a reason to stop a newsletter); every other field with no value refuses the export. */
-export const DESIGN_SOURCED_FIELDS: ReadonlySet<DesignFieldKey> = new Set(["market.active_listings", "market.new_listings_30d", "market.median_asking_price", "market.avg_days_on_market", "market.source"])
+export const DESIGN_SOURCED_FIELDS: ReadonlySet<DesignFieldKey> = new Set(["market.active_listings", "market.new_listings_30d", "market.median_asking_price", "market.avg_days_on_market", "market.source", "cma.addresses", "cma.sold_dates", "cma.sale_prices", "cma.rooms"])
+/** Paragraph fields (round Z, lane ZT2). With no words on the record they print a HELD line built only from facts on file (the
+ *  beds, baths and size; the agent's name, brand and telephone) — an empty description never stops a flyer, and nothing is
+ *  invented. With words, the paragraph is cut to the whole sentences its box holds (it never runs past the box). */
+export const DESIGN_HELD_FIELDS: ReadonlySet<DesignFieldKey> = new Set(["listing.description", "agent.bio", "listing.open_house", "cma.source"])
 
 /** A market reading for the snapshot (lib/market-reports/market-twin.ts loadMarketTwin, mapped by the store): one ZIP, its
  *  source and as-of date, and the figures the reading carried, already formatted. A figure the reading lacks is absent. */
@@ -209,6 +224,15 @@ export interface DesignMarketFacts {
 export interface DesignBoundFacts {
   issue?: { id: string; label: string } | null
   market?: DesignMarketFacts | null
+  cma?: DesignCmaFacts | null
+}
+/** The bound listing's newest analysis, as its recent-sales table prints it (lane ZT2; read by the store at export): its date, the
+ *  attribution line of every source represented, and at most five SOLD comparables — each with a sale price, a sale date and a
+ *  recorded source, formatted. A comparable missing any of the three is not here. */
+export interface DesignCmaFacts {
+  asOf: string
+  attribution: string
+  comps: Array<{ address: string; sold: string; price: string; rooms: string }>
 }
 
 /** The tenant's brand kit as the studio reads it (lib/branding/resolve-brand-context.ts resolveBrandContext, mapped). */
@@ -232,10 +256,16 @@ export interface DesignBrand {
   /** The sender's MAILABLE postal address (street, city, state and a 5-digit ZIP) from the brokerages row — the same columns and
    *  the same rule the email footer uses (assemble-email.ts senderIdentityFrom). Absent or null = not on file. */
   postalAddress?: string | null
+  /** The agent's own bio (agents.bio for the design's owner, read by the store at render). Absent or null = none on file. */
+  agentBio?: string | null
 }
 
 /** A listing's facts for binding (read under the session's listing scope). `zip` places the market snapshot. */
-export interface DesignListingFacts { id: string; address: string | null; city: string | null; state: string | null; price: number | null; beds: number | null; baths: number | null; sqft: number | null; zip?: string | null }
+export interface DesignListingFacts { id: string; address: string | null; city: string | null; state: string | null; price: number | null; beds: number | null; baths: number | null; sqft: number | null; zip?: string | null
+  /** The listing record's public remarks (listings.public_remarks) — the words already written for the public. Absent = none. */
+  description?: string | null
+  /** The open-house date the listing desk set (listings.open_house_event_date, YYYY-MM-DD). Absent = none scheduled. */
+  openHouse?: string | null }
 
 // ─── Layers ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -256,9 +286,21 @@ interface LayerBase { id: string; name: string; x: number; y: number; w: number;
  *  EXACTLY the layer's `text` (the save refuses a mismatch), so every reader of `text` — the fair-housing gate, the preview, the
  *  approval's content gate — reads the same words a person sees. */
 export interface TextRun { text: string; bold?: boolean; italic?: boolean; size?: number; color?: DesignColor; tracking?: number }
+/**
+ * THE TWO PRINT FACES (round Z, lane ZT2). Absent `face` = the TEXT face, Inter — every layer drawn before ZT2 keeps it byte for
+ * byte. `face: "display"` = the DISPLAY face, Newsreader (SIL OFL 1.1, public/fonts/newsreader — the licence beside it): the
+ * editorial serif the galleries set their headlines in. Both are measured here on their own advance widths, embedded in the PDF
+ * (lib/documents/artifact-pdf.ts), loaded by the editor (@font-face) and, in an export PNG, drawn as the font's own outlines so
+ * the raster never depends on what the server's font configuration happens to hold.
+ */
+export const DESIGN_FACES = ["text", "display"] as const
+export type DesignFace = "display"
+export const FACE_LABEL: Record<(typeof DESIGN_FACES)[number], string> = { text: "Inter (text)", display: "Newsreader (display serif)" }
 /** `italic` is the print face slanted (12°) the same way on every surface; `tracking` is extra space after each letter in 1/1000 em. */
-interface TextLayer extends LayerBase { kind: "text"; text: string; fontSize: number; bold?: boolean; italic?: boolean; tracking?: number; color: DesignColor; align?: "left" | "center" | "right"; lineHeight?: number; caps?: boolean; runs?: TextRun[] }
-interface FieldLayer extends LayerBase { kind: "field"; field: DesignFieldKey; prefix?: string; fontSize: number; bold?: boolean; italic?: boolean; tracking?: number; color: DesignColor; align?: "left" | "center" | "right" }
+interface TextLayer extends LayerBase { kind: "text"; text: string; fontSize: number; bold?: boolean; italic?: boolean; tracking?: number; color: DesignColor; align?: "left" | "center" | "right"; lineHeight?: number; caps?: boolean; runs?: TextRun[]; face?: DesignFace }
+/** `lineHeight` (ZT2) lets a field that holds a paragraph — the listing's description, the agent's bio — breathe like body copy;
+ *  absent, a field keeps the 1.2 it always had. */
+interface FieldLayer extends LayerBase { kind: "field"; field: DesignFieldKey; prefix?: string; fontSize: number; bold?: boolean; italic?: boolean; tracking?: number; color: DesignColor; align?: "left" | "center" | "right"; face?: DesignFace; lineHeight?: number }
 /** Rights as the SERVER stamped them from the media record (the client never supplies them). */
 export interface DesignImageRights { basis: string; holder: string; credit?: string | null; licenseRef?: string | null; source: "marketing_assets" | "listing_media" | "brand_kit" }
 export interface ImageLayer extends LayerBase {
@@ -323,6 +365,18 @@ export const DESIGN_LIMITS = { pages: 24, layersPerPage: 120, textChars: 2000, t
 export const PRINT_FACE_ASCII_ADVANCE: readonly number[] = [281, 288, 466, 633, 642, 982, 644, 300, 365, 365, 501, 662, 288, 460, 288, 360, 631, 407, 610, 618, 646, 593, 620, 566, 619, 620, 288, 302, 662, 662, 662, 511, 966, 690, 654, 730, 722, 601, 590, 746, 743, 269, 571, 672, 565, 903, 753, 765, 639, 765, 644, 642, 646, 744, 690, 985, 682, 679, 629, 365, 360, 365, 471, 456, 323, 562, 612, 571, 612, 583, 370, 613, 591, 242, 242, 549, 242, 876, 591, 600, 612, 612, 376, 528, 327, 591, 562, 818, 546, 562, 552, 426, 333, 426, 662]
 const HIGH_ADVANCE: Record<string, number> = { "’": 261, "‘": 261, "“": 440, "”": 440, "–": 500, "—": 1000, "•": 563, "·": 288, "©": 914, "®": 666, "€": 667, "é": 583, "…": 864, "×": 662, "½": 900 }
 const PRINT_FACE_ASCENT = 0.969
+/** Newsreader (public/fonts/newsreader, the DISPLAY face) advance widths for U+0020..U+007E, in 1/1000 em — read from the font
+ *  file through lib/documents/artifact-pdf.ts readTrueTypeFace; scripts/wave159-zt2-guard.ts re-reads them and holds them equal. */
+export const DISPLAY_FACE_ASCII_ADVANCE: readonly number[] = [229, 270, 354, 567, 567, 781, 717, 199, 285, 285, 435, 512, 239, 354, 230, 401, 567, 567, 567, 567, 567, 567, 567, 567, 567, 567, 253, 269, 512, 512, 512, 441, 891, 711, 644, 705, 763, 640, 592, 751, 800, 339, 446, 730, 603, 979, 771, 777, 609, 777, 645, 555, 670, 768, 692, 967, 719, 684, 634, 329, 401, 330, 512, 410, 500, 460, 546, 437, 556, 462, 345, 496, 561, 280, 247, 541, 269, 832, 573, 526, 564, 545, 394, 384, 342, 537, 527, 743, 507, 524, 431, 322, 252, 322, 512]
+/** @proofSeam the display face's advances past ASCII (the punctuation a headline uses); scripts/wave159-zt2-guard.ts holds each to the file. */
+export const DISPLAY_HIGH_ADVANCE: Readonly<Record<string, number>> = { "’": 237, "‘": 236, "“": 411, "”": 412, "–": 521, "—": 686, "•": 413, "·": 247, "©": 819, "®": 549, "€": 567, "é": 462, "…": 641, "×": 512, "½": 788 }
+/** The display face's hhea ascent and descent (1470 / 530 of 2000 units): its baseline sits 0.735 em below the box top. */
+export const DISPLAY_FACE_ASCENT = 0.735
+const DISPLAY_FACE_DESCENT = 0.265
+const faceAscent = (face?: DesignFace | null) => (face === "display" ? DISPLAY_FACE_ASCENT : PRINT_FACE_ASCENT)
+const faceDescent = (face?: DesignFace | null) => (face === "display" ? DISPLAY_FACE_DESCENT : PRINT_FACE_DESCENT)
+/** The SVG font stack each face is drawn with (the editor loads both files by these family names). */
+export const faceFamily = (face?: DesignFace | null) => (face === "display" ? "Newsreader, Georgia, serif" : "Inter, sans-serif")
 /** The WinAnsi repertoire the embedded print font encodes (artifact-pdf printableText keeps exactly this). */
 const CP1252_HIGH = [0x20ac, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0x017d, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0x017e, 0x0178]
 const printable = (cp: number) => (cp >= 32 && cp <= 126) || (cp >= 160 && cp <= 255) || CP1252_HIGH.includes(cp)
@@ -337,18 +391,21 @@ function printableDesignText(s: string): string {
   }
   return out
 }
-export function advance1000(ch: string): number {
+export function advance1000(ch: string, face?: DesignFace | null): number {
   const cp = ch.codePointAt(0) ?? 32
+  if (face === "display") return cp >= 32 && cp <= 126 ? DISPLAY_FACE_ASCII_ADVANCE[cp - 32] : DISPLAY_HIGH_ADVANCE[ch] ?? 520
   if (cp >= 32 && cp <= 126) return PRINT_FACE_ASCII_ADVANCE[cp - 32]
   return HIGH_ADVANCE[ch] ?? 600
 }
-function textWidth(s: string, size: number): number {
+/** PURE — a string's width in page units on a face (absent = the text face). */
+export function textWidth(s: string, size: number, face?: DesignFace | null): number {
   let u = 0
-  for (const ch of s) u += advance1000(ch)
+  for (const ch of s) u += advance1000(ch, face)
   return (u * size) / 1000
 }
-/** PURE — THE line breaker (greedy on words; an explicit newline breaks; a word wider than the box is broken by characters). */
-export function layoutText(text: string, size: number, width: number): string[] {
+/** PURE — THE line breaker (greedy on words; an explicit newline breaks; a word wider than the box is broken by characters),
+ *  measured on the layer's face (absent = the text face, exactly as before ZT2). */
+export function layoutText(text: string, size: number, width: number, face?: DesignFace | null): string[] {
   const out: string[] = []
   for (const para of printableDesignText(text).split("\n")) {
     const words = para.split(/ +/).filter((w) => w.length > 0)
@@ -356,12 +413,12 @@ export function layoutText(text: string, size: number, width: number): string[] 
     let cur = ""
     for (const word of words) {
       const cand = cur ? `${cur} ${word}` : word
-      if (textWidth(cand, size) <= width) { cur = cand; continue }
+      if (textWidth(cand, size, face) <= width) { cur = cand; continue }
       if (cur) out.push(cur)
-      if (textWidth(word, size) <= width) { cur = word; continue }
+      if (textWidth(word, size, face) <= width) { cur = word; continue }
       let piece = ""
       for (const ch of word) {
-        if (textWidth(piece + ch, size) > width && piece) { out.push(piece); piece = ch } else piece += ch
+        if (textWidth(piece + ch, size, face) > width && piece) { out.push(piece); piece = ch } else piece += ch
       }
       cur = piece
     }
@@ -372,12 +429,12 @@ export function layoutText(text: string, size: number, width: number): string[] 
 const lineAdvance = (size: number, lh = 1.25) => size * lh
 
 /** A layout line with its own x (alignment is resolved here once, for every surface). */
-interface PlacedLine { text: string; x: number; baseline: number; size: number; bold: boolean }
-export function placeLines(lines: string[], box: { x: number; y: number; w: number }, size: number, align: "left" | "center" | "right" = "left", lh = 1.25, bold = false): PlacedLine[] {
+interface PlacedLine { text: string; x: number; baseline: number; size: number; bold: boolean; face?: DesignFace }
+export function placeLines(lines: string[], box: { x: number; y: number; w: number }, size: number, align: "left" | "center" | "right" = "left", lh = 1.25, bold = false, face?: DesignFace | null): PlacedLine[] {
   return lines.map((t, i) => {
-    const tw = textWidth(t, size)
+    const tw = textWidth(t, size, face)
     const x = align === "center" ? box.x + (box.w - tw) / 2 : align === "right" ? box.x + box.w - tw : box.x
-    return { text: t, x, baseline: box.y + size * PRINT_FACE_ASCENT + i * lineAdvance(size, lh), size, bold }
+    return { text: t, x, baseline: box.y + size * faceAscent(face) + i * lineAdvance(size, lh), size, bold, ...(face === "display" ? { face } : {}) }
   })
 }
 
@@ -395,7 +452,7 @@ type StyledChar = RichStyle & { ch: string }
 /** One styled stretch of a laid-out line (absolute page x; `width` includes its letters' tracking). */
 export interface RichSegment extends RichStyle { text: string; x: number; width: number }
 export interface RichLine { segments: RichSegment[]; baseline: number; size: number; width: number; text: string }
-type RichSource = Pick<TextLayer, "text" | "fontSize" | "color" | "x" | "y" | "w"> & { runs?: TextRun[]; bold?: boolean; italic?: boolean; tracking?: number; caps?: boolean; align?: "left" | "center" | "right"; lineHeight?: number }
+type RichSource = Pick<TextLayer, "text" | "fontSize" | "color" | "x" | "y" | "w"> & { runs?: TextRun[]; bold?: boolean; italic?: boolean; tracking?: number; caps?: boolean; align?: "left" | "center" | "right"; lineHeight?: number; face?: DesignFace }
 const clampTracking = (t: unknown) => (typeof t === "number" && Number.isFinite(t) ? Math.max(-200, Math.min(1000, t)) : 0)
 /** PURE — does this text or field layer need the rich path (runs, italic or tracking)? */
 export function isRichText(l: DesignLayer): boolean {
@@ -416,7 +473,7 @@ function styledChars(l: RichSource): StyledChar[] {
   }
   return out
 }
-const charW = (c: StyledChar) => ((advance1000(c.ch) + c.tracking) * c.size) / 1000
+const charW = (c: StyledChar, face?: DesignFace | null) => ((advance1000(c.ch, face) + c.tracking) * c.size) / 1000
 const sameStyle = (a: RichStyle, b: RichStyle) => a.bold === b.bold && a.italic === b.italic && a.size === b.size && a.color === b.color && a.tracking === b.tracking
 /** PURE — THE rich line breaker and placer. Uniform styles give layoutText's lines; baselines step by each line's own size. */
 export function layoutRichText(l: RichSource): RichLine[] {
@@ -427,7 +484,7 @@ export function layoutRichText(l: RichSource): RichLine[] {
   for (const c of chars) { if (c.ch === "\n") { breaks.push(c); paras.push([]) } else paras[paras.length - 1].push(c) }
   const lines: Array<{ chars: StyledChar[]; empty: RichStyle | null }> = []
   const base: RichStyle = { bold: !!l.bold, italic: !!l.italic, size: l.fontSize, color: l.color, tracking: clampTracking(l.tracking) }
-  const width = (cs: StyledChar[]) => cs.reduce((s, c) => s + charW(c), 0)
+  const width = (cs: StyledChar[]) => cs.reduce((s, c) => s + charW(c, l.face), 0)
   paras.forEach((para, pi) => {
     // words, each with the space that follows it (that space's style joins the next word on the same line)
     const words: Array<{ cs: StyledChar[]; sep: StyledChar | null }> = []
@@ -465,11 +522,11 @@ export function layoutRichText(l: RichSource): RichLine[] {
     const segments: RichSegment[] = []
     for (const c of ln.chars) {
       const last = segments[segments.length - 1]
-      const w = charW(c)
+      const w = charW(c, l.face)
       if (last && sameStyle(last, c)) { last.text += c.ch; last.width += w } else segments.push({ text: c.ch, x, width: w, bold: c.bold, italic: c.italic, size: c.size, color: c.color, tracking: c.tracking })
       x += w
     }
-    out.push({ segments, baseline: top + size * PRINT_FACE_ASCENT, size, width: lineW, text: ln.chars.map((c) => c.ch).join("") })
+    out.push({ segments, baseline: top + size * faceAscent(l.face), size, width: lineW, text: ln.chars.map((c) => c.ch).join("") })
     top += size * lh
   }
   return out
@@ -484,13 +541,13 @@ function textExtent(l: TextLayer): { lastBaseline: number; lastSize: number; lin
     const last = lines[lines.length - 1]
     return { lastBaseline: last.baseline - l.y, lastSize: last.size, lines: lines.length }
   }
-  const lines = layoutText(l.caps ? l.text.toUpperCase() : l.text, l.fontSize, l.w)
-  return { lastBaseline: lines.length ? l.fontSize * PRINT_FACE_ASCENT + (lines.length - 1) * lineAdvance(l.fontSize, l.lineHeight ?? 1.25) : 0, lastSize: l.fontSize, lines: lines.length }
+  const lines = layoutText(l.caps ? l.text.toUpperCase() : l.text, l.fontSize, l.w, l.face)
+  return { lastBaseline: lines.length ? l.fontSize * faceAscent(l.face) + (lines.length - 1) * lineAdvance(l.fontSize, l.lineHeight ?? 1.25) : 0, lastSize: l.fontSize, lines: lines.length }
 }
 /** PURE — the height a text layer's words need at its width (top of the box to the last line's descender). */
 function textNeededHeight(l: TextLayer): number {
   const e = textExtent(l)
-  return e.lines ? e.lastBaseline + e.lastSize * PRINT_FACE_DESCENT : 0
+  return e.lines ? e.lastBaseline + e.lastSize * faceDescent(l.face) : 0
 }
 /**
  * PURE — TEXT FIT: does the box hold its words? A LINE that sits below the box's bottom edge does not fit (the words have wrapped
@@ -606,6 +663,11 @@ export function resolveField(field: DesignFieldKey, brand: DesignBrand, listing:
     case "market.avg_days_on_market": return v(m?.figures.avg_days_on_market)
     // The source line exists only when the reading carried at least one figure — a source under four blanks would vouch for nothing.
     case "market.source": return m && Object.values(m.figures).some((x) => v(x)) && v(m.source) && v(m.asOf) ? `Source: ${m.source}, ZIP ${m.zip}, as of ${m.asOf}.` : null
+    case "cma.addresses": return cmaColumn(facts, (c) => c.address)
+    case "cma.sold_dates": return cmaColumn(facts, (c) => c.sold)
+    case "cma.sale_prices": return cmaColumn(facts, (c) => c.price)
+    case "cma.rooms": return cmaColumn(facts, (c) => c.rooms)
+    case "cma.source": { const c = facts?.cma, a = v(c?.attribution); return c && c.comps.length && v(c.asOf) ? `${a ? `${a}${/[.!?]$/.test(a) ? "" : "."} ` : ""}Recorded sale prices from the analysis of ${c.asOf}, each with its date and source.` : null }
     case "agent.name": return v(brand.agentName)
     case "agent.phone": return v(brand.phone)
     case "agent.license": return v(brand.licenseLine)
@@ -619,7 +681,70 @@ export function resolveField(field: DesignFieldKey, brand: DesignBrand, listing:
     case "listing.beds": return listing && listing.beds != null ? `${listing.beds} bed${listing.beds === 1 ? "" : "s"}` : null
     case "listing.baths": return listing && listing.baths != null ? `${listing.baths} bath${listing.baths === 1 ? "" : "s"}` : null
     case "listing.sqft": return listing && listing.sqft != null && listing.sqft > 0 ? `${Math.round(listing.sqft).toLocaleString("en-US")} sq ft` : null
+    case "listing.description": return listing ? v(listing.description?.replace(/\s+/g, " ")) : null
+    case "agent.bio": return v(brand.agentBio?.replace(/\s+/g, " "))
+    case "listing.open_house": return listing && listing.openHouse && /^\d{4}-\d{2}-\d{2}$/.test(listing.openHouse) ? new Date(`${listing.openHouse}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" }) : null
   }
+}
+/** One recent-sales column, a line per sale (null with no sourced sale — the column prints blank). */
+const cmaColumn = (facts: DesignBoundFacts | null, pick: (c: DesignCmaFacts["comps"][number]) => string): string | null => {
+  const rows = facts?.cma?.comps ?? []
+  return rows.length ? rows.map((c) => pick(c).replace(/\s+/g, " ").trim() || "—").join("\n") : null
+}
+const SMALL = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+const countWord = (n: number) => (Number.isInteger(n) && n >= 0 && n < 10 ? SMALL[n] : String(n))
+/** PURE — the HELD line of a paragraph field: words built only from facts on file, said plainly; null when the field is not
+ *  held, or a listing field has no listing bound (that export refuses — bind the listing first). */
+export function heldFieldText(field: DesignFieldKey, brand: DesignBrand, listing: DesignListingFacts | null): string | null {
+  const v = (x: unknown) => (typeof x === "string" && x.trim() ? x.trim() : null)
+  const agent = v(brand.agentName), phone = v(brand.phone), who = v(brand.displayName) ?? v(brand.brokerageName)
+  if (field === "listing.description") {
+    if (!listing) return null
+    const parts: string[] = []
+    if (listing.beds != null && listing.beds > 0) parts.push(`${countWord(listing.beds)} bedroom${listing.beds === 1 ? "" : "s"}`)
+    if (listing.baths != null && listing.baths > 0) parts.push(`${countWord(listing.baths)} bath${listing.baths === 1 ? "" : "s"}`)
+    if (listing.sqft != null && listing.sqft > 0) parts.push(`${Math.round(listing.sqft).toLocaleString("en-US")} square feet`)
+    const place = v([listing.city, listing.state].filter(Boolean).join(", "))
+    const facts = parts.length ? `${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0]}${place ? ` in ${place}` : ""}.` : ""
+    const ask = `Ask ${agent ?? "us"} for the full description, the disclosures and a private showing.`
+    return `${facts ? facts.charAt(0).toUpperCase() + facts.slice(1) + " " : ""}${ask}`
+  }
+  // no sourced sale on file: the table says so instead of standing empty without a word
+  if (field === "cma.source") return "No recent sale with a recorded price, date and source is on file for this listing's analysis, so none is shown here."
+  // no date on the listing: an invitation that claims no day and no hour
+  if (field === "listing.open_house") return listing ? "Come in and look around" : null
+  if (field === "agent.bio") {
+    if (!agent) return null
+    return `${agent}${who ? ` works with ${who}` : " is your agent"}.${phone ? ` Call or text ${phone} to talk through your plans.` : ""}`
+  }
+  return null
+}
+/**
+ * PURE — WHAT A FIELD PRINTS, the one reading every surface uses (editor, PNG, PDF, the print check): the record's value with the
+ * layer's prefix; for a paragraph field with nothing on the record, its HELD line; and a paragraph cut to the whole sentences
+ * its box holds (a sentence that cannot fit alone is cut at a word, with an ellipsis). null = nothing to print.
+ */
+export function fieldShown(l: Pick<FieldLayer, "field" | "prefix" | "fontSize" | "w" | "h" | "face" | "lineHeight">, brand: DesignBrand, listing: DesignListingFacts | null, facts: DesignBoundFacts | null = null): { text: string; held: boolean; cut: boolean } | null {
+  const value = resolveField(l.field, brand, listing, facts)
+  const held = !value && DESIGN_HELD_FIELDS.has(l.field) ? heldFieldText(l.field, brand, listing) : null
+  const raw = value ?? held
+  if (!raw) return null
+  const text = `${l.prefix ?? ""}${raw}`
+  if (!DESIGN_HELD_FIELDS.has(l.field)) return { text, held: false, cut: false }
+  const fs = l.fontSize, lh = l.lineHeight ?? 1.2
+  const fits = (s: string) => {
+    const n = layoutText(s, fs, l.w, l.face).length
+    return fs * faceAscent(l.face) + (n - 1) * fs * lh <= l.h + 0.01 && n * fs * lh - (lh - 1) * fs <= l.h + 0.5
+  }
+  if (fits(text)) return { text, held: !value, cut: false }
+  const sentences = text.match(/[^.!?]+[.!?]+["”’)]*\s*|[^.!?]+$/g) ?? [text]
+  let out = ""
+  for (const sn of sentences) { const cand = (out + sn).trim(); if (fits(cand)) out = cand + " "; else break }
+  if (out.trim()) return { text: out.trim(), held: !value, cut: true }
+  const words = text.split(/\s+/)
+  let w = ""
+  for (const wd of words) { const cand = w ? `${w} ${wd}` : wd; if (fits(`${cand}…`)) w = cand; else break }
+  return w ? { text: `${w.replace(/[,;:]$/, "")}…`, held: !value, cut: true } : null
 }
 
 /** PURE — the imprint's words: the brokerage of record (and the brand name it trades as), the License # lines, the fair-housing
@@ -870,16 +995,26 @@ interface SvgContext {
   /** "editor" draws placeholders for an unchosen photo, an unplaced QR and an unbound field; "export" never reaches them
    *  (the store refuses first). */
   mode: "editor" | "export"
+  /** THE DISPLAY FACE AS OUTLINES (ZT2): given, every display-face line is drawn as the font's own glyph outlines at the same
+   *  advances the layout measured (an absolute path; null = draw it as text). The PNG export passes the embedded font's outliner
+   *  (lib/documents/artifact-pdf.ts trueTypeOutliner), so the raster equals the PDF on any server; the editor draws text. */
+  outline?: ((text: string, size: number, x: number, baseline: number, tracking?: number) => string | null) | null
 }
 
 /** `alpha` (round Z) is the layer's opacity, set on the fill and the outline separately — exactly how the PDF composites them. */
-function textSvg(lines: PlacedLine[], color: string, alpha = 1): string {
+function textSvg(lines: PlacedLine[], color: string, alpha = 1, outline: SvgContext["outline"] = null): string {
   const a = alpha < 1 ? ` fill-opacity="${num(alpha)}"` : ""
-  return lines.map((ln) => ln.text ? `<text x="${num(ln.x)}" y="${num(ln.baseline)}" font-family="Inter, sans-serif" font-size="${num(ln.size)}" fill="${color}"${a}${ln.bold ? ` stroke="${color}" stroke-width="${num(Math.max(0.25, ln.size * 0.035))}" stroke-linejoin="round"${alpha < 1 ? ` stroke-opacity="${num(alpha)}"` : ""}` : ""} xml:space="preserve">${esc(ln.text)}</text>` : "").join("")
+  return lines.map((ln) => {
+    if (!ln.text) return ""
+    const bold = ln.bold ? ` stroke="${color}" stroke-width="${num(Math.max(0.25, ln.size * 0.035))}" stroke-linejoin="round"${alpha < 1 ? ` stroke-opacity="${num(alpha)}"` : ""}` : ""
+    const d = ln.face === "display" && outline ? outline(ln.text, ln.size, ln.x, ln.baseline) : null
+    if (d) return `<path data-face="display" d="${d}" fill="${color}"${a}${bold}/>`
+    return `<text x="${num(ln.x)}" y="${num(ln.baseline)}" font-family="${faceFamily(ln.face)}" font-size="${num(ln.size)}" fill="${color}"${a}${bold} xml:space="preserve">${esc(ln.text)}</text>`
+  }).join("")
 }
 /** Rich lines as SVG: one <text> per styled segment at its measured x — italic is the same slant about the baseline the PDF uses,
  *  letter-spacing is the run's tracking in page units (the PDF's character spacing). */
-function richTextSvg(lines: RichLine[], resolve: (c: DesignColor) => string, alpha = 1): string {
+function richTextSvg(lines: RichLine[], resolve: (c: DesignColor) => string, alpha = 1, face: DesignFace | null = null, outline: SvgContext["outline"] = null): string {
   const skew = num(-ITALIC_SLANT_DEG)
   return lines.map((ln) => ln.segments.map((sg) => {
     if (!sg.text.trim()) return ""
@@ -887,7 +1022,9 @@ function richTextSvg(lines: RichLine[], resolve: (c: DesignColor) => string, alp
     const tr = sg.tracking ? ` letter-spacing="${num((sg.tracking * sg.size) / 1000)}"` : ""
     const it = sg.italic ? ` transform="translate(${num(sg.x)} ${num(ln.baseline)}) skewX(${skew}) translate(${num(-sg.x)} ${num(-ln.baseline)})"` : ""
     const bold = sg.bold ? ` stroke="${color}" stroke-width="${num(Math.max(0.25, sg.size * 0.035))}" stroke-linejoin="round"${alpha < 1 ? ` stroke-opacity="${num(alpha)}"` : ""}` : ""
-    return `<text x="${num(sg.x)}" y="${num(ln.baseline)}" font-family="Inter, sans-serif" font-size="${num(sg.size)}" fill="${color}"${alpha < 1 ? ` fill-opacity="${num(alpha)}"` : ""}${bold}${tr}${it} xml:space="preserve">${esc(sg.text)}</text>`
+    const d = face === "display" && outline ? outline(sg.text, sg.size, sg.x, ln.baseline, sg.tracking) : null
+    if (d) return `<path data-face="display" d="${d}" fill="${color}"${alpha < 1 ? ` fill-opacity="${num(alpha)}"` : ""}${bold}${it}/>`
+    return `<text x="${num(sg.x)}" y="${num(ln.baseline)}" font-family="${faceFamily(face)}" font-size="${num(sg.size)}" fill="${color}"${alpha < 1 ? ` fill-opacity="${num(alpha)}"` : ""}${bold}${tr}${it} xml:space="preserve">${esc(sg.text)}</text>`
   }).join("")).join("")
 }
 /** SVG <defs> for a gradient fill (userSpaceOnUse, page coordinates — the PDF shading uses the same numbers). */
@@ -929,15 +1066,16 @@ function layerBodySvg(l: DesignLayer, ctx: SvgContext): string {
   const alpha = layerAlpha(l)
   switch (l.kind) {
     case "text": {
-      if (isRichText(l)) return richTextSvg(layoutRichText(l), (c) => col(c) ?? "#12223a", alpha)
+      if (isRichText(l)) return richTextSvg(layoutRichText(l), (c) => col(c) ?? "#12223a", alpha, l.face ?? null, ctx.outline)
       const t = l.caps ? l.text.toUpperCase() : l.text
-      return textSvg(placeLines(layoutText(t, l.fontSize, l.w), l, l.fontSize, l.align, l.lineHeight ?? 1.25, !!l.bold), col(l.color) ?? "#12223a", alpha)
+      return textSvg(placeLines(layoutText(t, l.fontSize, l.w, l.face), l, l.fontSize, l.align, l.lineHeight ?? 1.25, !!l.bold, l.face), col(l.color) ?? "#12223a", alpha, ctx.outline)
     }
     case "field": {
-      const v = resolveField(l.field, ctx.brand, ctx.listing, ctx.facts ?? null)
-      const shown = v ? `${l.prefix ?? ""}${v}` : ctx.mode === "editor" ? `[${DESIGN_FIELDS[l.field]}]` : ""
-      if (isRichText(l)) return richTextSvg(layoutRichText({ ...l, text: shown, lineHeight: 1.2, color: v ? l.color : "#9aa3b2" }), (c) => col(c) ?? "#12223a", alpha)
-      return textSvg(placeLines(layoutText(shown, l.fontSize, l.w), l, l.fontSize, l.align, 1.2, !!l.bold), v ? col(l.color) ?? "#12223a" : "#9aa3b2", alpha)
+      const f = fieldShown(l, ctx.brand, ctx.listing, ctx.facts ?? null)
+      const shown = f ? f.text : ctx.mode === "editor" ? `[${DESIGN_FIELDS[l.field]}]` : ""
+      const lh = l.lineHeight ?? 1.2
+      if (isRichText(l)) return richTextSvg(layoutRichText({ ...l, text: shown, lineHeight: lh, color: f ? l.color : "#9aa3b2" }), (c) => col(c) ?? "#12223a", alpha, l.face ?? null, ctx.outline)
+      return textSvg(placeLines(layoutText(shown, l.fontSize, l.w, l.face), l, l.fontSize, l.align, lh, !!l.bold, l.face), f ? col(l.color) ?? "#12223a" : "#9aa3b2", alpha, ctx.outline)
     }
     case "shape": {
       const fill = col(l.fill), stroke = col(l.stroke ?? null)
@@ -1042,6 +1180,9 @@ const MIN_IMPRINT_PT = 6
 const MIN_IMPRINT_PX = 14
 /** Round Z: a text or field layer's slant and letter spacing. */
 function textStyleErrors(l: TextLayer | FieldLayer, name: string, errors: string[]): void {
+  // ZT2: one of the two embedded faces — the display serif or (absent) the text face; nothing the PDF does not carry
+  if (l.face != null && l.face !== "display") errors.push(`${name}: the typeface is the text face or the display serif — the studio prints no other.`)
+  if (l.kind === "field" && l.lineHeight != null && !(typeof l.lineHeight === "number" && l.lineHeight >= 0.8 && l.lineHeight <= 3)) errors.push(`${name}: the line spacing is out of range.`)
   if (l.italic != null && typeof l.italic !== "boolean") errors.push(`${name}: italic is on or off.`)
   if (l.tracking != null && !(typeof l.tracking === "number" && l.tracking >= -200 && l.tracking <= 1000)) errors.push(`${name}: letter spacing is out of range.`)
 }
@@ -1309,6 +1450,21 @@ function contrastRatio(a: string, b: string): number {
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
 }
 const blend = (top: string, under: string, a: number) => `#${rgbOf(top).map((c, i) => Math.round((c * a + rgbOf(under)[i] * (1 - a)) * 255).toString(16).padStart(2, "0")).join("")}`
+/** PURE — a gradient's colour and opacity at a page point (linear: projected on the axis; radial: the distance over the reach;
+ *  padded flat past the ends, as both renderers extend it). */
+function gradientAt(g: ReturnType<typeof gradientGeometry>, px: number, py: number): { color: string; opacity: number } {
+  let t: number
+  if (g.type === "linear") { const vx = g.x2 - g.x1, vy = g.y2 - g.y1, L2 = vx * vx + vy * vy; t = L2 > 0 ? ((px - g.x1) * vx + (py - g.y1) * vy) / L2 : 0 }
+  else t = g.r > 0 ? Math.hypot(px - g.cx, py - g.cy) / g.r : 0
+  t = Math.max(0, Math.min(1, t))
+  const st = g.stops
+  if (!st.length) return { color: "#000000", opacity: 0 }
+  if (t <= st[0].at) return { color: st[0].color, opacity: st[0].opacity }
+  if (t >= st[st.length - 1].at) return { color: st[st.length - 1].color, opacity: st[st.length - 1].opacity }
+  const i = st.findIndex((x) => x.at >= t)
+  const a = st[i - 1], b = st[i], f = b.at > a.at ? (t - a.at) / (b.at - a.at) : 0
+  return { color: blend(b.color, a.color, f), opacity: a.opacity + (b.opacity - a.opacity) * f }
+}
 /** The curved band's filled top edge at local x (the same cubic shapePath draws), for the "what is under this word" read. */
 function bandTopAt(w: number, h: number, lx: number): number {
   const bx = (t: number) => 3 * (1 - t) ** 2 * t * 0.28 * w + 3 * (1 - t) * t ** 2 * 0.62 * w + t ** 3 * w
@@ -1333,10 +1489,14 @@ function colourUnder(page: DesignPage, li: number, px: number, py: number, brand
       const o = page.layers[j]
       if (!o || o.hidden || !finite(o)) continue
       if (o.kind === "image" && o.role === "photo" && px >= o.x && px <= o.x + o.w && py >= o.y && py <= o.y + o.h) return null
-      if (o.kind !== "shape" || o.shape === "icon" || !o.fill || !shapeCovers(o, px, py)) continue
-      const c = resolveColor(o.fill, brand)
+      // ZT2: a GRADIENT (a photo scrim) is read at the point — its colour and opacity there, on the same axis and stops the
+      // renderers draw — so words on the solid end of a scrim are judged against that colour, and words where it is still clear
+      // enough to show the photo read as "on a photo".
+      const grad = o.kind === "shape" && o.gradient && Array.isArray(o.gradient.stops) && o.gradient.stops.length >= 2 ? gradientAt(gradientGeometry(o.gradient, o, brand), px, py) : null
+      if (o.kind !== "shape" || o.shape === "icon" || (!o.fill && !grad) || !shapeCovers(o, px, py)) continue
+      const c = grad ? grad.color : resolveColor(o.fill, brand)
       if (!c) continue
-      const a = Math.max(0, Math.min(1, o.opacity ?? 1))
+      const a = Math.max(0, Math.min(1, (o.opacity ?? 1) * (grad ? grad.opacity : 1)))
       if (a >= 0.999) return c
       if (a <= 0.001) continue
       const below = at(j)
@@ -1446,35 +1606,38 @@ function printQaFindings(doc: DesignDocument, brand: DesignBrand | null, opts: Q
           else if (ppi < PRINT_PPI_WARN) add("warning", "content", "low_ppi", pi, l, `${name}: the photo prints at ${Math.round(ppi)} ppi — acceptable, but ${PRINT_PPI_WARN}+ looks sharper.`)
         }
       }
-      if (l.kind === "field" && brand && isDesignFieldKey(l.field) && !DESIGN_SOURCED_FIELDS.has(l.field) && !resolveField(l.field, brand, opts.listing ?? null, opts.facts ?? null) && !(l.field.startsWith("listing.") && !opts.listing) && l.field !== "issue.label" && l.field !== "brokerage.postal_address") {
+      if (l.kind === "field" && brand && isDesignFieldKey(l.field) && !DESIGN_SOURCED_FIELDS.has(l.field) && !fieldShown(l, brand, opts.listing ?? null, opts.facts ?? null) && !(l.field.startsWith("listing.") && !opts.listing) && l.field !== "issue.label" && l.field !== "brokerage.postal_address") {
         add("blocker", "content", "field_empty", pi, l, `${name}: your ${l.field.startsWith("listing.") ? "listing" : "brand kit"} has no ${DESIGN_FIELDS[l.field].toLowerCase()} — add it (or remove the layer); nothing is printed in its place.`)
       }
       // ── words that run past their box (they are never clipped — they would print over what is below) ──
       if ((l.kind === "text" || l.kind === "field") && Number(l.fontSize) > 0) {
-        const value = l.kind === "text" ? (l.caps ? l.text.toUpperCase() : l.text) : brand ? (() => { const v = resolveField(l.field, brand, opts.listing ?? null, opts.facts ?? null); return v ? `${l.prefix ?? ""}${v}` : null })() : null
+        const value = l.kind === "text" ? (l.caps ? l.text.toUpperCase() : l.text) : brand ? fieldShown(l, brand, opts.listing ?? null, opts.facts ?? null)?.text ?? null : null
+        // ZT2: every measurement below is on the layer's OWN face (the display serif is narrower than the text face)
+        const face = l.face ?? null
         if (!(typeof value === "string" && value.trim()) && l.kind === "field" && isDesignFieldKey(l.field)) {
           // an unbound field still takes room: judge its collisions on its label set at its size (the editor's placeholder)
-          const lines0 = layoutText(DESIGN_FIELDS[l.field], l.fontSize, l.w), placed0 = placeLines(lines0, l, l.fontSize, l.align ?? "left", 1.2)
-          const ix = Math.min(...placed0.map((x) => x.x)), iw = Math.max(1, ...placed0.map((x) => x.x + textWidth(x.text, l.fontSize))) - ix
-          inks.push({ li, l, box: { x: ix, y: l.y, w: iw, h: lines0.length * lineAdvance(l.fontSize, 1.2) - 0.2 * l.fontSize } })
+          const lh0 = l.lineHeight ?? 1.2
+          const lines0 = layoutText(DESIGN_FIELDS[l.field], l.fontSize, l.w, face), placed0 = placeLines(lines0, l, l.fontSize, l.align ?? "left", lh0, false, face)
+          const ix = Math.min(...placed0.map((x) => x.x)), iw = Math.max(1, ...placed0.map((x) => x.x + textWidth(x.text, l.fontSize, face))) - ix
+          inks.push({ li, l, box: { x: ix, y: l.y, w: iw, h: lines0.length * lineAdvance(l.fontSize, lh0) - 0.2 * l.fontSize } })
         }
         if (typeof value === "string" && value.trim()) {
-          const lh = l.kind === "text" ? l.lineHeight ?? 1.25 : 1.2
-          const lines = layoutText(value, l.fontSize, l.w)
+          const lh = l.kind === "text" ? l.lineHeight ?? 1.25 : l.lineHeight ?? 1.2
+          const lines = layoutText(value, l.fontSize, l.w, face)
           const need = lines.length * lineAdvance(l.fontSize, lh) - (lh - 1) * l.fontSize
           {
-            const placed0 = placeLines(lines, l, l.fontSize, l.align ?? "left", lh)
-            const ix = Math.min(...placed0.map((x) => x.x)), iw = Math.max(1, ...placed0.map((x) => x.x + textWidth(x.text, l.fontSize))) - ix
+            const placed0 = placeLines(lines, l, l.fontSize, l.align ?? "left", lh, false, face)
+            const ix = Math.min(...placed0.map((x) => x.x)), iw = Math.max(1, ...placed0.map((x) => x.x + textWidth(x.text, l.fontSize, face))) - ix
             inks.push({ li, l, box: { x: ix, y: l.y, w: iw, h: need } })
           }
           if (need > l.h + 0.5) add("warning", "layout", "text_overflow", pi, l, `${name}: the words need ${Math.ceil(need)}${size.unit} of height and the box is ${Math.round(l.h)}${size.unit} — they run past it (nothing is cut; they would print over what is below). Shorten them or make the box taller.`)
-          const broken = value.split(/\s+/).find((w) => w && textWidth(w, l.fontSize) > l.w + 0.5)
+          const broken = value.split(/\s+/).find((w) => w && textWidth(w, l.fontSize, face) > l.w + 0.5)
           if (broken) add("warning", "layout", "word_broken", pi, l, `${name}: "${broken.slice(0, 24)}" is wider than its box and breaks mid-word. Widen the box or shorten the word.`)
           // ── contrast against what is printed under the words ──
           if (brand) {
             const color = resolveColor(l.color, brand) ?? "#12223a"
-            const placed = placeLines(lines, l, l.fontSize, l.align ?? "left", lh)
-            const inkW = Math.max(1, ...placed.map((x) => textWidth(x.text, l.fontSize)))
+            const placed = placeLines(lines, l, l.fontSize, l.align ?? "left", lh, false, face)
+            const inkW = Math.max(1, ...placed.map((x) => textWidth(x.text, l.fontSize, face)))
             const x0 = Math.min(...placed.map((x) => x.x)), top = l.y, bottom = l.y + Math.min(l.h, need)
             const pts: Array<[number, number]> = [[x0 + 2, top + l.fontSize * 0.5], [x0 + inkW / 2, (top + bottom) / 2], [Math.min(x0 + inkW, l.x + l.w) - 2, bottom - l.fontSize * 0.4]]
             const under = pts.map(([x, y]) => colourUnder(p, li, x, y, brand))
@@ -2229,7 +2392,8 @@ const logo = (x: number, y: number, w: number, h: number): ImageLayer => ({ kind
 const qr = (x: number, y: number, s: number): QrLayer => ({ kind: "qr", id: nid("q"), name: "QR code", x, y, w: s, h: s, destinationUrl: null, scanUrl: null, qrCodeId: null, slug: null })
 const imprint = (type: DesignArtifactType, x: number, y: number, w: number, h: number, fontSize: number, color: DesignColor = "ink"): ImprintLayer => ({ kind: "imprint", id: nid("m"), name: "Compliance imprint", locked: true, disclaimers: requiredDisclaimers(type), x, y, w, h, fontSize, color })
 const page = (name: string, layers: L[], background: DesignColor = "white"): DesignPage => ({ id: nid("pg"), name, background, layers })
-const eyebrow = (text: string, x: number, y: number, w: number, size: number, color: DesignColor = "brand:accent") => txt("Section label", text, x, y, w, size * 1.4, size, { bold: true, caps: true, color })
+// ZT2: a section label is small words, so it takes the PRIMARY (the accent is the tenant's choice and often reads under 4.5:1 on paper)
+const eyebrow = (text: string, x: number, y: number, w: number, size: number, color: DesignColor = "brand:primary") => txt("Section label", text, x, y, w, size * 1.4, size, { bold: true, caps: true, color })
 /** Icon rows: an icon in a ring, a bold title and one line of plain explanation — the owner's references' clearest device. */
 function iconRows(items: Array<[DesignIcon, string, string]>, x: number, y: number, w: number, rowH: number, s: number): L[] {
   return items.flatMap(([icon, title, body], i) => {
@@ -2245,17 +2409,21 @@ function iconRows(items: Array<[DesignIcon, string, string]>, x: number, y: numb
 function contactBlock(x: number, y: number, w: number, fs: number, onDark = false): L[] {
   const c: DesignColor = onDark ? "white" : "ink"
   return [
-    fld("Agent name", "agent.name", x, y, w, fs * 1.6, fs * 1.35, { bold: true, color: onDark ? "white" : "brand:primary" }),
+    fld("Agent name", "agent.name", x, y, w, fs * 1.6, fs * 1.35, { ...SERIF, color: onDark ? "white" : "brand:primary" }),
     fld("Brand name", "brand.display_name", x, y + fs * 1.9, w, fs * 1.3, fs * 0.8, { color: onDark ? "white" : "muted" }),
     ico("phone", x, y + fs * 3.4, fs * 1.2, onDark ? "white" : "brand:accent"), fld("Phone", "agent.phone", x + fs * 1.7, y + fs * 3.5, w - fs * 1.7, fs * 1.3, fs, { color: c }),
     ico("globe", x, y + fs * 5.0, fs * 1.2, onDark ? "white" : "brand:accent"), fld("Website", "brand.website", x + fs * 1.7, y + fs * 5.1, w - fs * 1.7, fs * 1.3, fs, { color: c }),
   ]
 }
-const card = (title: string, body: string, x: number, y: number, w: number, h: number, fs: number): L[] => [
-  shp(`Card rule: ${title}`, "rect", x, y, Math.max(3, fs * 0.28), h, "brand:accent"),
-  txt(`Card title: ${title}`, title, x + fs * 1.1, y, w - fs * 1.1, fs * 1.6, fs * 1.15, { bold: true, color: "brand:primary" }),
-  txt(`Card text: ${title}`, body, x + fs * 1.1, y + fs * 1.75, w - fs * 1.1, h - fs * 1.75, fs * 0.9, { color: "ink", lineHeight: 1.35 }),
-]
+/** ZT2: the title takes the lines its words need at its width (a long title wrapped onto the words beneath it), the words follow it. */
+const card = (title: string, body: string, x: number, y: number, w: number, h: number, fs: number): L[] => {
+  const extra = (Math.max(1, layoutText(title, fs * 1.15, w - fs * 1.1).length) - 1) * fs * 1.15 * 1.25
+  return [
+    shp(`Card rule: ${title}`, "rect", x, y, Math.max(3, fs * 0.28), h, "brand:accent"),
+    txt(`Card title: ${title}`, title, x + fs * 1.1, y, w - fs * 1.1, fs * 1.6 + extra, fs * 1.15, { bold: true, color: "brand:primary" }),
+    txt(`Card text: ${title}`, body, x + fs * 1.1, y + fs * 1.75 + extra, w - fs * 1.1, h - fs * 1.75 - extra, fs * 0.9, { color: "ink", lineHeight: 1.35 }),
+  ]
+}
 const doc0 = (t: DesignTemplate, pages: DesignPage[]): DesignDocument => ({ schema: DESIGN_SCHEMA, artifactType: t.artifactType, size: t.size, title: t.label, pages, bindings: { listingId: null }, template: { id: t.id, origin: "first-party", author: t.author, label: t.label } })
 /** Print imprint across the bottom inside the safe area. */
 const pImprint = (type: DesignArtifactType, sz: DesignSize, fs = 6.5, color: DesignColor = "ink") => imprint(type, sz.safe, sz.height - sz.safe - fs * 1.3 * 4, sz.width - 2 * sz.safe, fs * 1.3 * 4, fs, color)
@@ -2271,10 +2439,10 @@ const copyOf = (k: string, from: readonly TemplateSection[] = SELLER_SECTIONS): 
 function teachPage(t: DesignTemplate, z: DesignSize, s: TemplateSection, n: number | null = null): DesignPage {
   return page(s.heading, [
     shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"),
-    ...(n != null ? [txt("Chapter number", String(n).padStart(2, "0"), 506, 34, 70, 40, 30, { bold: true, color: "brand:accent", align: "right" })] : []),
+    ...(n != null ? [txt("Chapter number", String(n).padStart(2, "0"), 506, 34, 70, 40, 30, { bold: true, color: "brand:primary", align: "right" })] : []),
     eyebrow(s.eyebrow, 36, 44, 440, 10),
-    txt("Heading", s.heading, 36, 62, 460, 64, 26, { bold: true, color: "brand:primary", lineHeight: 1.15 }),
-    txt("Subheading", s.sub, 36, 132, 540, 40, 13, { color: "brand:accent", lineHeight: 1.35 }),
+    txt("Heading", s.heading, 36, 62, 460, 64, 26, { ...SERIF, color: "brand:primary", lineHeight: 1.15 }),
+    txt("Subheading", s.sub, 36, 132, 540, 40, 13, { color: "muted", lineHeight: 1.35 }),
     ...s.cards.flatMap((c, i) => card(c.title, c.text, 36, 196 + i * 150, 540, 120, 13)),
     pImprint(t.artifactType, z),
   ])
@@ -2290,9 +2458,9 @@ function writeIns(labels: readonly string[], x: number, y: number, w: number, st
 function slidePage(t: DesignTemplate, s: TemplateSection, n: number): DesignPage {
   return page(s.heading, [
     shp("Chapter panel", "rect", 1080, 0, 200, 720, "brand:primary"),
-    txt("Chapter number", String(n).padStart(2, "0"), 1100, 60, 160, 110, 96, { bold: true, color: "brand:accent", align: "center" }),
+    txt("Chapter number", String(n).padStart(2, "0"), 1100, 60, 160, 110, 96, { bold: true, color: "brand:secondary", align: "center" }),
     eyebrow(s.eyebrow, 72, 56, 960, 18),
-    txt("Heading", s.heading, 72, 84, 960, 60, 40, { bold: true, color: "brand:primary" }),
+    txt("Heading", s.heading, 72, 84, 960, 60, 40, { ...SERIF, color: "brand:primary" }),
     txt("Subheading", s.sub, 72, 150, 960, 56, 20, { color: "muted", lineHeight: 1.3 }),
     ...s.cards.flatMap((c, i) => {
       const x = 72 + i * 330
@@ -2313,7 +2481,7 @@ function contentsPage(t: DesignTemplate, z: DesignSize, sections: readonly Templ
   const col = (items: string[], start: number) => items.map((h, i) => `${String(start + i).padStart(2, "0")}   ${h}`).join("\n")
   return page("Contents", [
     shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Inside this guide", 36, 44, 400, 10),
-    txt("Heading", "Contents", 36, 62, 540, 40, 28, { bold: true, color: "brand:primary" }),
+    txt("Heading", "Contents", 36, 62, 540, 40, 28, { ...SERIF, color: "brand:primary" }),
     txt("Contents left", col(rows.slice(0, half), 1), 36, 120, 262, 560, 10.5, { lineHeight: 2 }),
     txt("Contents right", col(rows.slice(half), half + 1), 314, 120, 262, 560, 10.5, { lineHeight: 2 }),
     pImprint(t.artifactType, z),
@@ -2325,7 +2493,7 @@ function agentTeamFront(t: DesignTemplate, z: DesignSize): DesignPage {
     shp("Header", "rect", 0, 0, 612, 300, "brand:primary"), shp("Header curve", "band", 0, 250, 612, 90, "brand:primary"),
     photo("Agent photo", 400, 54, 176, 176, { mask: "circle" }),
     eyebrow("Meet your agent", 36, 60, 330, 11, "white"),
-    fld("Agent", "agent.name", 36, 84, 340, 44, 30, { bold: true, color: "white" }),
+    fld("Agent", "agent.name", 36, 84, 340, 44, 30, { ...SERIF, color: "white" }),
     fld("License", "agent.license", 36, 136, 340, 18, 11, { color: "white" }),
     fld("Brokerage", "brokerage.name", 36, 158, 340, 18, 11, { color: "white" }),
     txt("Promise", AGENT_TEAM.meetSub, 36, 192, 340, 50, 12, { color: "white", lineHeight: 1.35 }),
@@ -2338,28 +2506,37 @@ function agentTeamFront(t: DesignTemplate, z: DesignSize): DesignPage {
 function agentTeamBack(t: DesignTemplate, z: DesignSize): DesignPage {
   return page("The team", [
     shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("The team behind your sale", 36, 44, 400, 10),
-    txt("Heading", "Who does what", 36, 62, 540, 40, 28, { bold: true, color: "brand:primary" }),
+    txt("Heading", "Who does what", 36, 62, 540, 40, 28, { ...SERIF, color: "brand:primary" }),
     ...AGENT_TEAM.roles.flatMap((r, i) => card(r.title, r.text, 36 + (i % 2) * 280, 120 + Math.floor(i / 2) * 150, 260, 130, 12)),
     eyebrow("What you can expect", 36, 432, 400, 10),
-    ...AGENT_TEAM.promises.flatMap((x, i) => [ico("check", 36, 452 + i * 30, 18), txt(`Promise ${i + 1}`, x, 62, 454 + i * 30, 300, 20, 12)]),
+    ...AGENT_TEAM.promises.flatMap((x, i) => [ico("check", 36, 452 + i * 40, 18), txt(`Promise ${i + 1}`, x, 62, 454 + i * 40, 300, 32, 12)]),
     ...contactBlock(380, 452, 196, 10), qr(440, 560, 96),
     txt("QR caption", "Scan to reach your agent", 400, 660, 176, 24, 9, { align: "center", color: "muted" }),
     pImprint(t.artifactType, z),
   ])
 }
 
-// ── ROUND Z (lane ZT; owner directive 2026-12-12 §2B–§2C) — THE PREMIUM FAMILIES' GRAMMAR ─────────────────────────────────────
-//    One system for every rebuilt template: the brand PRIMARY is the architecture (fields, bands, headings), the SECONDARY is the
-//    ribbon of light over a curved band, the ACCENT draws rules, rings and large numerals (never small words — its contrast is the
-//    tenant's to choose). One face, a strict scale, boxes sized to their words (`fit`), so nothing runs past its box on any brand.
-const tHeight = (s: string, fs: number, w: number, lh = 1.25) => layoutText(s, fs, w).length * fs * lh
-/** A text layer whose box is exactly the lines its words need at its width (plus a hair) — and the y below it. */
+// ── ROUND Z (lane ZT; owner directive 2026-12-12 §2B–§2C) — THE PREMIUM FAMILIES' GRAMMAR, re-cut by lane ZT2 (owner, 2026-12-13:
+//    "the template design … is very plain especially the trifold … the design studio cant be basic"). ONE system: an editorial
+//    SERIF carries the voice (the display face, regular weight — never bold, never all caps), Inter carries the facts and the small
+//    tracked-caps labels. The brand PRIMARY is the architecture (fields, scrims, headings), the SECONDARY lights labels and short
+//    rules on a dark field, the ACCENT draws rules, rings and large numerals (never small words — its contrast is the tenant's to
+//    choose). Each family has its OWN composition (named on its block below) instead of one shared wave and logo tag; every box is
+//    sized to its words on its own face (`fit`), so nothing runs past its box on any brand.
+/** Typed as the two keys text AND field layers share, so it spreads into either (a Partial<TextLayer> would carry kind "text"). */
+const SERIF: { face: DesignFace; bold: boolean } = { face: "display", bold: false }
+/** Section labels are tracked caps (1/1000 em) — a name, never a sentence. */
+const TRACK = 140
+/** The height `s` needs at `fs` in a `w` box: the plain line breaker, or the styled one when the letters are tracked (wider). */
+const tHeight = (s: string, fs: number, w: number, lh = 1.25, face: DesignFace | null = null, tracking = 0) =>
+  (tracking ? layoutRichText({ text: s, fontSize: fs, color: "ink", x: 0, y: 0, w, tracking, ...(face ? { face } : {}) }).length : layoutText(s, fs, w, face).length) * fs * lh
+/** A text layer whose box is exactly the lines its words need at its width on its face (plus a hair) — and the y below it. */
 function fit(name: string, text: string, x: number, y: number, w: number, fs: number, o: Partial<TextLayer> = {}): [TextLayer, number] {
   const lh = o.lineHeight ?? 1.25
-  const h = Math.ceil(tHeight(o.caps ? text.toUpperCase() : text, fs, w, lh) + fs * 0.25)
+  const h = Math.ceil(tHeight(o.caps ? text.toUpperCase() : text, fs, w, lh, o.face ?? null, o.tracking ?? 0) + fs * 0.25)
   return [txt(name, text, x, y, w, h, fs, { ...o, lineHeight: lh }), y + h]
 }
-/** A column composer: section label, heading, words and rules stacked from a top, each sized to its words. */
+/** A column composer: section label, serif heading, words, paragraph fields and rules stacked from a top, each sized to its words. */
 function column(x: number, y: number, w: number) {
   const layers: L[] = []
   let cy = y
@@ -2367,24 +2544,26 @@ function column(x: number, y: number, w: number) {
     layers,
     get y() { return cy },
     gap(d: number) { cy += d; return api },
-    label(text: string, fs: number, color: DesignColor = "brand:primary") { const [l, b] = fit("Section label", text, x, cy, w, fs, { bold: true, caps: true, color, lineHeight: 1.2 }); layers.push(l); cy = b; return api },
+    label(text: string, fs: number, color: DesignColor = "brand:primary") { const [l, b] = fit("Section label", text, x, cy, w, fs, { bold: true, caps: true, tracking: TRACK, color, lineHeight: 1.2 }); layers.push(l); cy = b; return api },
+    serif(name: string, text: string, fs: number, o: Partial<TextLayer> = {}) { const [l, b] = fit(name, text, x, cy, w, fs, { ...SERIF, color: "brand:primary", lineHeight: 1.08, ...o }); layers.push(l); cy = b; return api },
     text(name: string, text: string, fs: number, o: Partial<TextLayer> = {}) { const [l, b] = fit(name, text, x, cy, w, fs, o); layers.push(l); cy = b; return api },
     rule(len = 32, color: DesignColor = "brand:accent", th = 2) { layers.push(shp("Accent rule", "rect", x, cy, len, th, color)); cy += th; return api },
-    field(name: string, f: DesignFieldKey, fs: number, lines: number, o: Partial<FieldLayer> = {}) { const h = Math.ceil(fs * 1.2 * lines + fs * 0.25); layers.push(fld(name, f, x, cy, w, h, fs, o)); cy += h; return api },
+    /** A bound field `lines` lines tall at its line height (a paragraph field is cut to the whole sentences that box holds). */
+    field(name: string, f: DesignFieldKey, fs: number, lines: number, o: Partial<FieldLayer> = {}) { const lh = o.lineHeight ?? 1.2; const h = Math.ceil(fs * lh * lines + fs * 0.25); layers.push(fld(name, f, x, cy, w, h, fs, o)); cy += h; return api },
     push(...ls: L[]) { layers.push(...ls); return api },
   }
   return api
 }
-/** Ringed rows: a ring (a numeral or a line icon inside), a bold title and plain words beside it; rows `rowH` apart when given. */
+/** Ringed rows: a ring (a serif numeral or a line icon inside), a bold title and plain words beside it; rows `rowH` apart when given. */
 function ringRows(items: readonly TemplateCard[], x: number, y: number, w: number, o: { ring: number; titleFs: number; bodyFs: number; gap: number; onDark?: boolean; icons?: readonly DesignIcon[]; rowH?: number }): { layers: L[]; bottom: number } {
   const layers: L[] = []
   let cy = y
   const tx = x + o.ring + o.ring * 0.42, tw = w - (tx - x)
   items.forEach((it, i) => {
     const top = cy
-    layers.push(shp(`Ring ${i + 1}`, "ellipse", x, top, o.ring, o.ring, null, { stroke: o.onDark ? "brand:secondary" : "brand:accent", strokeWidth: 1.4 }))
+    layers.push(shp(`Ring ${i + 1}`, "ellipse", x, top, o.ring, o.ring, null, { stroke: o.onDark ? "brand:secondary" : "brand:accent", strokeWidth: 1.2 }))
     if (o.icons?.[i]) layers.push(ico(o.icons[i], x + o.ring * 0.22, top + o.ring * 0.22, o.ring * 0.56, o.onDark ? "white" : "brand:primary"))
-    else { const n = o.ring * 0.42; layers.push(txt(`Numeral ${i + 1}`, String(i + 1), x, top + (o.ring - n * 1.2) / 2, o.ring, n * 1.25, n, { bold: true, align: "center", color: o.onDark ? "white" : "brand:primary" })) }
+    else { const n = o.ring * 0.5; layers.push(txt(`Numeral ${i + 1}`, String(i + 1), x, top + o.ring / 2 - n * 0.42, o.ring, Math.ceil(n * 1.1), n, { ...SERIF, align: "center", color: o.onDark ? "white" : "brand:primary" })) }
     const [tl, tb] = fit(`Step ${i + 1}: ${it.title}`, it.title, tx, top + Math.max(0, (o.ring - o.titleFs * 1.25) / 2 - o.titleFs * 0.15), tw, o.titleFs, { bold: true, color: o.onDark ? "white" : "brand:primary", lineHeight: 1.15 })
     const [bl, bb] = fit(`Step ${i + 1} words`, it.text, tx, tb + 2, tw, o.bodyFs, { color: o.onDark ? "white" : "ink", lineHeight: 1.38 })
     layers.push(tl, bl)
@@ -2392,13 +2571,13 @@ function ringRows(items: readonly TemplateCard[], x: number, y: number, w: numbe
   })
   return { layers, bottom: cy }
 }
-/** The agent's lines: name, brand, and the telephone and website on line icons. */
+/** The agent's lines: the name in the serif, the brand, and the telephone and website on line icons. */
 function contactRows(x: number, y: number, w: number, fs: number, onDark = false): { layers: L[]; bottom: number } {
   const layers: L[] = [
-    fld("Agent name", "agent.name", x, y, w, Math.ceil(fs * 1.3 * 1.2 + 3), fs * 1.3, { bold: true, color: onDark ? "white" : "brand:primary" }),
-    fld("Brand name", "brand.display_name", x, y + fs * 1.85, w, Math.ceil(fs * 0.85 * 1.2 * 2 + 2), fs * 0.85, { color: onDark ? "white" : "muted" }),
+    fld("Agent name", "agent.name", x, y, w, Math.ceil(fs * 1.45 * 1.2 + 2), fs * 1.45, { ...SERIF, color: onDark ? "white" : "brand:primary" }),
+    fld("Brand name", "brand.display_name", x, y + fs * 1.95, w, Math.ceil(fs * 0.85 * 1.2 * 2 + 2), fs * 0.85, { color: onDark ? "white" : "muted" }),
   ]
-  const reach = reachRows(x, y + fs * 1.85 + fs * 0.85 * 2.4 + fs * 0.6, w, fs, onDark)
+  const reach = reachRows(x, y + fs * 1.95 + fs * 0.85 * 2.4 + fs * 0.6, w, fs, onDark)
   return { layers: [...layers, ...reach.layers], bottom: reach.bottom }
 }
 /** The ways to reach the agent alone — the telephone and the website on line icons (beside a card that already names them). */
@@ -2411,78 +2590,83 @@ function reachRows(x: number, y: number, w: number, fs: number, onDark = false):
   }
   return { layers, bottom: cy }
 }
-/** The identity card for a cover: a card (white on a field, a tint of the primary on paper), the agent's portrait, a small label,
- *  the agent's name and the brand. */
+/** The identity card: a card (white on a field or a photo, a tint of the primary on paper), the agent's portrait, a small label,
+ *  the agent's name in the serif and the brand. */
 function agentCard(x: number, y: number, w: number, h: number, fs: number, label: string, onPaper = false): L[] {
   const pd = Math.round(h * 0.16), ph = h - 2 * pd, tx = x + pd + ph + pd * 0.9, tw = w - (tx - x) - pd * 0.6
   return [
     onPaper ? shp("Identity card", "rect", x, y, w, h, "brand:primary", { radius: Math.round(h * 0.09), opacity: 0.07 }) : shp("Identity card", "rect", x, y, w, h, "white", { radius: Math.round(h * 0.09) }),
     photo("Agent portrait", x + pd, y + pd, ph, ph, { mask: "circle", focusY: 0.35 }),
-    txt("Card label", label, tx, y + pd, tw, Math.ceil(fs * 0.62 * 1.25 + 1), Math.max(7, fs * 0.62), { bold: true, caps: true, color: "muted" }),
-    fld("Card agent", "agent.name", tx, y + pd + fs * 0.95, tw, Math.ceil(fs * 1.2 + 3), fs, { bold: true, color: "brand:primary" }),
-    fld("Card brand", "brand.display_name", tx, y + pd + fs * 2.3, tw, Math.ceil(fs * 0.7 * 1.2 * 2 + 2), Math.max(7, fs * 0.7), { color: "muted" }),
+    txt("Card label", label, tx, y + pd, tw, Math.ceil(fs * 0.62 * 1.25 + 1), Math.max(7, fs * 0.62), { bold: true, caps: true, tracking: TRACK, color: "muted" }),
+    fld("Card agent", "agent.name", tx, y + pd + fs * 0.95, tw, Math.ceil(fs * 1.25 * 1.2 + 2), fs * 1.25, { ...SERIF, color: "brand:primary" }),
+    fld("Card brand", "brand.display_name", tx, y + pd + fs * 2.45, tw, Math.ceil(fs * 0.7 * 1.2 * 2 + 2), Math.max(7, fs * 0.7), { color: "muted" }),
   ]
 }
-/** A white tag hanging from the top trim that carries the brand kit's logo (a logo never sits on a photo or a dark field). */
-const logoTag = (x: number, w: number, h: number, pad: number): L[] => [shp("Logo tag", "rect", x, 0, w, h, "white", { radius: Math.round(pad * 0.8) }), logo(x + pad, pad * 1.6, w - 2 * pad, h - pad * 2.6)]
-/** The curved band with a ribbon of the secondary colour riding above it (`flip`: hanging from the top, the ribbon below). A white
- *  `fill` CUTS a field above it into a curve instead. */
-const wave = (x: number, y: number, w: number, h: number, ribbon: number, flip = false, fill: DesignColor = "brand:primary"): L[] => [
-  shp("Wave ribbon", "band", x, flip ? y + ribbon : y - ribbon, w, h, "brand:secondary", { flip }),
-  shp("Wave", "band", x, y, w, h, fill, { flip }),
-]
-/** The listing's facts on one line of line icons (beds, baths, size), in the given colour. */
-function factLine(x: number, y: number, w: number, fs: number, color: DesignColor = "ink", iconColor: DesignColor = "brand:accent"): L[] {
-  const cw = w / 3, ic = fs * 1.5
+// TOMBSTONE (lane ZT2): `logoTag` (a white tag hanging from the trim carrying the logo) and `wave` (a curved band under a ribbon of
+// the secondary) were the ONE motif every round-Z family shared — the owner's "very plain". Each family now has its own signature
+// (the blocks below); the logo sits on paper or a white plate in each piece, and the curved band remains a shape kind any design can
+// add (SHAPE_KINDS "band"). No caller remains.
+/** A photo SCRIM: the brand primary rising from clear to solid along `angle` (90° = top to bottom, 180° = right to left). It is
+ *  solid (≥ 0.93) from `solidAt` of its run, and words sit only there — so they are judged against the brand colour, never "on a
+ *  photo", and read on any picture. */
+const scrim = (x: number, y: number, w: number, h: number, angle = 90, solidAt = 0.66): ShapeLayer => shp("Photo scrim", "rect", x, y, w, h, null, {
+  gradient: { type: "linear", angle, stops: [{ at: 0, color: "brand:primary", opacity: 0 }, { at: solidAt * 0.55, color: "brand:primary", opacity: 0.5 }, { at: solidAt, color: "brand:primary", opacity: 0.93 }, { at: 1, color: "brand:primary", opacity: 1 }] },
+})
+/** The listing's facts as an editorial strip — beds, baths and size from the record, divided by hairlines (no icons). */
+function factStrip(x: number, y: number, w: number, fs: number, color: DesignColor = "ink", o: Partial<FieldLayer> = {}, rule: DesignColor = "brand:accent"): L[] {
+  const cw = w / 3
   return (["listing.beds", "listing.baths", "listing.sqft"] as const).flatMap((f, i) => [
-    ico((["home", "sparkle", "box"] as const)[i], x + i * cw, y, ic, iconColor),
-    fld(DESIGN_FIELDS[f], f, x + i * cw + ic + fs * 0.5, y + (ic - fs * 1.2) / 2, cw - ic - fs * 0.9, Math.ceil(fs * 1.2 + 2), fs, { color }),
+    ...(i ? [shp(`Fact rule ${i}`, "rect", x + i * cw, y + fs / 16, 1, fs, rule, { opacity: 0.7 })] : []),
+    fld(DESIGN_FIELDS[f], f, x + i * cw + (i ? fs * 0.8 : 0), y, cw - fs * 1.2, Math.ceil(fs * 1.2 + 2), fs, { color, ...o }),
   ])
 }
 
-/** THE PREP TRI-FOLD (box kit piece prep_your_home_brochure) on the printer's real roll-fold sheet: each panel carries its §2C role. */
+/** THE PREP TRI-FOLD (box kit piece prep_your_home_brochure) on the printer's real roll-fold sheet: each panel carries its §2C role.
+ *  ZT2: the cover is a full-bleed photograph under the brand scrim with the promise set in the serif; the logo moves to the back. */
 function prepTrifoldPages(t: DesignTemplate): DesignPage[] {
   const C = PREP_TRIFOLD_COPY
   const [outside, inside] = trifoldSides()
   const [flap, back, cover] = outside.panels, [left, middle, right] = inside.panels
   const P = 22
-  // ── OUTSIDE: flap (five steps) · back (a person, a code, the imprint) · front cover (promise, hero, the agent, the brand) ──
+  // ── OUTSIDE: flap (five steps) · back (a person, a code, the imprint) · front cover (promise, hero, the agent) ──
   const fx = flap.x + P, fw = flap.w - 2 * P
-  const fc = column(fx, 42, fw).label(C.flapEyebrow, 8, "white").gap(7).text("Flap heading", C.flapTitle, 19, { bold: true, color: "white", lineHeight: 1.1 }).gap(12).rule(28, "brand:secondary").gap(22)
-  const steps = ringRows(C.flapSteps, fx, fc.y, fw, { ring: 26, titleFs: 10.5, bodyFs: 8.5, gap: 0, onDark: true, rowH: 74 })
-  const closer = column(fx, 520, fw).push(shp("Closer rule", "rect", fx, 520, fw, 0.8, "white", { opacity: 0.5 })).gap(10).text("Flap closer", C.flapCloser, 8.5, { color: "white", lineHeight: 1.4 })
+  const fc = column(fx, 40, fw).label(C.flapEyebrow, 7.5, "brand:secondary").gap(8).serif("Flap heading", C.flapTitle, 23, { color: "white", lineHeight: 1.06 }).gap(12).rule(28, "brand:secondary").gap(20)
+  const steps = ringRows(C.flapSteps, fx, fc.y, fw, { ring: 26, titleFs: 10.5, bodyFs: 8.5, gap: 0, onDark: true, rowH: 72 })
+  const closer = column(fx, 524, fw).push(shp("Closer rule", "rect", fx, 524, fw, 0.8, "white", { opacity: 0.5 })).gap(10).text("Flap closer", C.flapCloser, 8.5, { color: "white", lineHeight: 1.4 })
   const bx = back.x + P, bw = back.w - 2 * P
-  const bc = column(bx, 104, bw).label(C.backEyebrow, 8).gap(7).text("Back heading", C.backTitle, 17, { bold: true, color: "brand:primary", lineHeight: 1.12 }).gap(9).text("Back words", C.backBody, 9, { lineHeight: 1.42 }).gap(14).rule()
+  const bc = column(bx, 112, bw).label(C.backEyebrow, 7.5).gap(8).serif("Back heading", C.backTitle, 21, { lineHeight: 1.06 }).gap(10).text("Back words", C.backBody, 9, { lineHeight: 1.45 }).gap(14).rule()
   const contact = contactRows(bx, bc.y + 16, bw, 10)
   const qy = 510 - 30 - 88
   const cx = cover.x, cw = cover.w, ix = cx + P, iw = cw - 2 * P
-  const cc = column(ix, 352, iw).label(C.coverEyebrow, 8, "white").gap(7).text("Cover title", C.coverTitle, 25, { bold: true, color: "white", lineHeight: 1.06 }).gap(11).rule(28, "brand:secondary").gap(11).text("Cover promise", C.coverDeck, 9.5, { color: "white", lineHeight: 1.36 })
+  const cc = column(ix, 300, iw).label(C.coverEyebrow, 7.5, "brand:secondary").gap(9).serif("Cover title", C.coverTitle, 31, { color: "white", lineHeight: 1.02 }).gap(12).rule(28, "brand:secondary").gap(12).text("Cover promise", C.coverDeck, 9.5, { color: "white", lineHeight: 1.4 })
   const outsidePage = page("Outside", [
     shp("Flap field", "rect", flap.x, 0, flap.w, 612, "brand:primary"),
     ...fc.layers, ...steps.layers, ...closer.layers,
-    logo(bx, 36, 132, 46),
+    logo(bx, 40, 132, 46),
     ...bc.layers, ...contact.layers,
     qr(bx, qy, 88),
     ...column(bx + 100, qy + 8, bw - 100).text("QR caption", C.backQr, 9.5, { bold: true, color: "brand:primary", lineHeight: 1.25 }).gap(5).text("QR note", "Opens on any phone camera. No app to install.", 8, { color: "muted", lineHeight: 1.35 }).layers,
     shp("Imprint rule", "rect", bx, 510, bw, 0.6, "muted", { opacity: 0.5 }),
-    photo("Cover photo", cx, 0, cw, 318, { focusY: 0.6 }),
-    ...wave(cx, 270, cw, 76, 10),
-    shp("Cover field", "rect", cx, 338, cw, 274, "brand:primary"),
-    ...logoTag(ix, 108, 62, 10),
+    // the photograph stops where the scrim turns solid (470 pt): the same picture, and a 3:2 listing photo 1,600 px tall still
+    // prints at 245 ppi on the 7.5 in panel instead of 213
+    photo("Cover photo", cx, 0, cw, 470, { focusY: 0.42 }),
+    shp("Cover field", "rect", cx, 460, cw, 152, "brand:primary"),
+    // the scrim runs 10 pt past the photograph's edge, so that edge sits under the solid colour (no hairline seam on screen)
+    scrim(cx, 120, cw, 360, 90, 0.5),
     ...cc.layers,
     ...agentCard(ix, 500, iw, 84, 12, C.presentedBy),
     imprint(t.artifactType, bx, 520, bw, 70, 6.5),
   ])
   // ── INSIDE (read opened flat): preparation · how a price is set · the launch plan and the code ──
   const lx = left.x + P, lw = left.w - 2 * P
-  const lc = column(lx, 196, lw).label(C.prepEyebrow, 8).gap(7).text("Prep heading", C.prepTitle, 17, { bold: true, color: "brand:primary", lineHeight: 1.12 }).gap(10).rule().gap(18)
+  const lc = column(lx, 196, lw).label(C.prepEyebrow, 7.5).gap(8).serif("Prep heading", C.prepTitle, 21, { lineHeight: 1.06 }).gap(11).rule().gap(18)
   const rooms = ringRows(C.prepRooms, lx, lc.y, lw, { ring: 28, titleFs: 10.5, bodyFs: 8.5, gap: 12, icons: ["sparkle", "check", "home", "tools"] })
   const mx = middle.x + P, mw = middle.w - 2 * P
-  const mc = column(mx, 42, mw).label(C.marketEyebrow, 8).gap(7).text("Market heading", C.marketTitle, 17, { bold: true, color: "brand:primary", lineHeight: 1.12 }).gap(9).text("Market lead", C.marketLead, 9, { lineHeight: 1.42 }).gap(18)
+  const mc = column(mx, 40, mw).label(C.marketEyebrow, 7.5).gap(8).serif("Market heading", C.marketTitle, 21, { lineHeight: 1.06 }).gap(10).text("Market lead", C.marketLead, 9, { lineHeight: 1.45 }).gap(18)
   const numbers: L[] = []
   let ny = mc.y
   C.marketNumbers.forEach((n, i) => {
-    numbers.push(txt(`Figure ${i + 1}`, String(i + 1).padStart(2, "0"), mx, ny - 3, 40, 30, 24, { bold: true, color: "brand:accent" }))
+    numbers.push(txt(`Figure ${i + 1}`, String(i + 1).padStart(2, "0"), mx, ny - 4, 40, 34, 28, { ...SERIF, color: "brand:accent" }))
     const [a, ab] = fit(`Number ${i + 1}`, n.title, mx + 44, ny, mw - 44, 11, { bold: true, color: "brand:primary", lineHeight: 1.15 })
     const [b, bb] = fit(`Number ${i + 1} words`, n.text, mx + 44, ab + 2, mw - 44, 8.5, { lineHeight: 1.4 })
     numbers.push(a, b)
@@ -2494,7 +2678,7 @@ function prepTrifoldPages(t: DesignTemplate): DesignPage[] {
   const noteY = Math.max(ny + 4, panelFoot - noteH - 24)
   const [note] = fit("Market note", C.marketNote, mx + 12, noteY + 12, mw - 24, 8.5, { lineHeight: 1.42 })
   const rx = right.x + P, rw = right.w - 2 * P
-  const rc = column(rx, 42, rw).label(C.planEyebrow, 8).gap(7).text("Plan heading", C.planTitle, 17, { bold: true, color: "brand:primary", lineHeight: 1.12 }).gap(10).rule().gap(18)
+  const rc = column(rx, 40, rw).label(C.planEyebrow, 7.5).gap(8).serif("Plan heading", C.planTitle, 21, { lineHeight: 1.06 }).gap(11).rule().gap(18)
   const plan: L[] = []
   let py = rc.y
   const dots: number[] = []
@@ -2508,7 +2692,6 @@ function prepTrifoldPages(t: DesignTemplate): DesignPage[] {
   const timeline: L[] = [shp("Timeline", "rect", rx + 4.4, dots[0] + 6, 1.2, dots[dots.length - 1] - dots[0], "brand:accent", { opacity: 0.45 }), ...dots.map((d, i) => shp(`Timeline dot ${i + 1}`, "ellipse", rx, d + 1.5, 10, 10, "brand:accent"))]
   const qrTop = Math.max(py + 6, panelFoot - 108)
   const insidePage = page("Inside", [
-    shp("Top rule", "rect", 0, 0, 792, 6, "brand:primary"),
     photo("Room photo", left.x, 0, left.w, 172, { focusY: 0.55 }),
     ...lc.layers, ...rooms.layers,
     ...mc.layers, ...numbers,
@@ -2522,346 +2705,366 @@ function prepTrifoldPages(t: DesignTemplate): DesignPage[] {
   return [outsidePage, insidePage]
 }
 
-/** THE LISTING TRI-FOLD (artifact type brochure) on the same real sheet: facts from the listing record, words that frame them. */
+/** THE LISTING TRI-FOLD (artifact type brochure) on the same real sheet: facts and the description from the listing record, words
+ *  that frame them. ZT2: a photographic cover under the scrim, the facts set large in the serif on the flap, the record's own
+ *  description inside (a held line from its facts when the record has none) — no instruction to the agent is printed anywhere. */
 function listingTrifoldPages(t: DesignTemplate): DesignPage[] {
   const C = LISTING_TRIFOLD_COPY
   const [outside, inside] = trifoldSides()
   const [flap, back, cover] = outside.panels, [left, middle, right] = inside.panels
   const P = 22
   const fx = flap.x + P, fw = flap.w - 2 * P
-  const fc = column(fx, 196, fw).label(C.flapEyebrow, 8).gap(7).text("Flap heading", C.flapTitle, 17, { bold: true, color: "brand:primary", lineHeight: 1.12 }).gap(10).rule().gap(18)
-  const hl = ringRows(C.highlights, fx, fc.y, fw, { ring: 28, titleFs: 10.5, bodyFs: 8.5, gap: 14, icons: ["home", "sparkle", "tools"] })
+  const fc = column(fx, 202, fw).label(C.flapEyebrow, 7.5).gap(8).serif("Flap heading", C.flapTitle, 21, { lineHeight: 1.06 }).gap(11).rule().gap(16)
+  const facts: L[] = []
+  let fy = fc.y
+  ;(["listing.beds", "listing.baths", "listing.sqft"] as const).forEach((f, i) => {
+    facts.push(fld(DESIGN_FIELDS[f], f, fx, fy, fw, 32, 26, { ...SERIF, color: "brand:primary", lineHeight: 1.05 }))
+    fy += 42
+    if (i < 2) { facts.push(shp(`Fact rule ${i + 1}`, "rect", fx, fy, fw, 0.6, "muted", { opacity: 0.6 })); fy += 14 }
+  })
+  // the price is anchored to the panel's foot, so the flap reads top to bottom whatever the facts' length
+  const flapFoot = column(fx, 506, fw).label("Offered at", 7.5).gap(6).field("Flap price", "listing.price", 22, 1, { ...SERIF, color: "brand:primary" }).gap(2).field("Flap city", "listing.city_state", 9, 1, { color: "muted" })
   const bx = back.x + P, bw = back.w - 2 * P
-  const bc = column(bx, 104, bw).label(C.backEyebrow, 8).gap(7).text("Back heading", C.backTitle, 17, { bold: true, color: "brand:primary", lineHeight: 1.12 }).gap(9).text("Back words", C.backBody, 9, { lineHeight: 1.42 }).gap(14).rule()
+  const bc = column(bx, 112, bw).label(C.backEyebrow, 7.5).gap(8).serif("Back heading", C.backTitle, 21, { lineHeight: 1.06 }).gap(10).text("Back words", C.backBody, 9, { lineHeight: 1.45 }).gap(14).rule()
   const contact = contactRows(bx, bc.y + 16, bw, 10)
   const qy = 496 - 30 - 88
   const cx = cover.x, cw = cover.w, ix = cx + P, iw = cw - 2 * P
+  // the address takes two lines when it needs them; the rule, the price and the town are anchored to the cover's foot beneath it
+  const cvr = column(ix, 372, iw).label(C.coverEyebrow, 7.5, "brand:secondary").gap(9).field("Address", "listing.address", 27, 2, { ...SERIF, color: "white", lineHeight: 1.04 })
+  const cvrFoot = column(ix, 476, iw).rule(28, "brand:secondary").gap(12).field("Price", "listing.price", 22, 1, { ...SERIF, color: "white" }).gap(4).field("City", "listing.city_state", 10, 1, { color: "white" })
   const outsidePage = page("Outside", [
-    photo("Flap photo", flap.x, 0, flap.w, 176, { focusY: 0.5 }),
-    shp("Flap rule", "rect", flap.x, 176, flap.w, 4, "brand:secondary"),
-    ...fc.layers, ...hl.layers,
-    ...factLine(fx, 540, fw, 8.5, "ink"),
-    logo(bx, 36, 132, 46),
+    photo("Flap photo", flap.x, 0, flap.w, 180, { focusY: 0.5 }),
+    shp("Flap rule", "rect", flap.x, 180, flap.w, 4, "brand:secondary"),
+    ...fc.layers, ...facts, ...flapFoot.layers,
+    logo(bx, 40, 132, 46),
     ...bc.layers, ...contact.layers,
     qr(bx, qy, 88),
     ...column(bx + 100, qy + 8, bw - 100).text("QR caption", C.backQr, 9.5, { bold: true, color: "brand:primary", lineHeight: 1.25 }).layers,
     shp("Imprint rule", "rect", bx, 496, bw, 0.6, "muted", { opacity: 0.5 }),
-    photo("Cover photo", cx, 0, cw, 404, { focusY: 0.55 }),
-    ...wave(cx, 356, cw, 72, 10),
-    shp("Cover field", "rect", cx, 424, cw, 188, "brand:primary"),
-    ...logoTag(ix, 108, 62, 10),
-    txt("Cover label", C.coverEyebrow, ix, 444, iw, 11, 8, { bold: true, caps: true, color: "white" }),
-    fld("City", "listing.city_state", ix, 460, iw, 14, 9.5, { color: "white" }),
-    fld("Address", "listing.address", ix, 478, iw, 46, 17, { bold: true, color: "white" }),
-    shp("Price rule", "rect", ix, 536, 28, 2, "brand:secondary"),
-    fld("Price", "listing.price", ix, 548, iw, 24, 18, { bold: true, color: "white" }),
+    photo("Cover photo", cx, 0, cw, 470, { focusY: 0.45 }),
+    shp("Cover field", "rect", cx, 460, cw, 152, "brand:primary"),
+    scrim(cx, 190, cw, 290, 90, 0.62),
+    ...cvr.layers, ...cvrFoot.layers,
     imprint(t.artifactType, bx, 506, bw, 84, 6.5),
   ])
   const lx = left.x + P, lw = left.w - 2 * P
-  const lc = column(lx, 212, lw).label(C.homeEyebrow, 8).gap(7).text("Home heading", C.homeTitle, 17, { bold: true, color: "brand:primary", lineHeight: 1.12 }).gap(10).rule().gap(14).text("Home words", C.homeBody, 9, { lineHeight: 1.45 })
+  const lc = column(lx, 210, lw).label(C.homeEyebrow, 7.5).gap(8).serif("Home heading", C.homeTitle, 21, { lineHeight: 1.06 }).gap(11).rule().gap(14).field("Description", "listing.description", 9, 16, { lineHeight: 1.45 })
   const mx = middle.x + P, mw = middle.w - 2 * P
   const rx = right.x + P, rw = right.w - 2 * P
-  const rc = column(rx, 42, rw).label(C.areaEyebrow, 8).gap(7).text("Area heading", C.areaTitle, 17, { bold: true, color: "brand:primary", lineHeight: 1.12 }).gap(10).rule().gap(14).text("Area words", C.areaBody, 9, { lineHeight: 1.45 })
-  const places = ringRows([{ title: "Parks and open space", text: "Name it, and how far: minutes on foot or by car." }, { title: "Shops and daily needs", text: "The closest grocery, pharmacy and coffee." }, { title: "Getting around", text: "The main routes and transit, with drive times." }], rx, rc.y + 18, rw, { ring: 26, titleFs: 10, bodyFs: 8.5, gap: 12, icons: ["pin", "tag", "key"] })
-  const insidePage = page("Inside", [
-    shp("Top rule", "rect", 0, 0, 792, 6, "brand:primary"),
+  const rc = column(rx, 40, rw).label(C.areaEyebrow, 7.5).gap(8).serif("Area heading", C.areaTitle, 21, { lineHeight: 1.06 }).gap(11).rule().gap(14).text("Area words", C.areaBody, 9, { lineHeight: 1.45 })
+  const places = ringRows(C.areaAsks, rx, rc.y + 16, rw, { ring: 26, titleFs: 10, bodyFs: 8.5, gap: 12, icons: ["pin", "tag", "key"] })
+  const inside2 = page("Inside", [
     photo("Inside photo 1", left.x, 0, left.w, 190, { focusY: 0.55 }),
     ...lc.layers,
-    shp("Facts rule", "rect", lx, 508, lw, 0.6, "muted", { opacity: 0.5 }),
-    ...factLine(lx, 520, lw, 8.5, "ink"),
-    fld("Price again", "listing.price", lx, 550, lw, 22, 16, { bold: true, color: "brand:primary" }),
-    txt("Gallery label", C.galleryEyebrow, mx, 42, mw, 10, 8, { bold: true, caps: true, color: "brand:primary" }),
-    photo("Inside photo 2", middle.x + P, 62, mw, 236), photo("Inside photo 3", middle.x + P, 306, mw, 236),
-    txt("Gallery note", "Photos: replace each with the room a visitor will remember.", mx, 552, mw, 24, 8, { color: "muted", lineHeight: 1.3 }),
+    shp("Facts rule", "rect", lx, 528, lw, 0.6, "muted", { opacity: 0.5 }),
+    ...factStrip(lx, 540, lw, 9, "ink", {}, "muted"),
+    txt("Gallery label", C.galleryEyebrow, mx, 40, mw, 11, 7.5, { bold: true, caps: true, tracking: TRACK, color: "brand:primary" }),
+    photo("Inside photo 2", mx, 60, mw, 240, { mask: "rounded", maskRadius: 6 }), photo("Inside photo 3", mx, 308, mw, 220, { mask: "rounded", maskRadius: 6 }),
+    fld("Gallery address", "listing.address", mx, 540, mw, 16, 12, { ...SERIF, color: "brand:primary" }),
+    fld("Gallery city", "listing.city_state", mx, 558, mw, 13, 8.5, { color: "muted" }),
     ...rc.layers, ...places.layers,
-    photo("Neighborhood photo", rx, Math.max(places.bottom + 6, 356), rw, 496 - 12 - Math.max(places.bottom + 6, 356)),
+    photo("Neighborhood photo", rx, Math.max(places.bottom + 6, 356), rw, 496 - 12 - Math.max(places.bottom + 6, 356), { mask: "rounded", maskRadius: 6 }),
     imprint(t.artifactType, rx, 506, rw, 84, 6.5),
   ])
-  return [outsidePage, insidePage]
+  return [outsidePage, inside2]
 }
 
-// ── THE SIX PREMIUM FAMILIES (round Z, lane ZT). Each is one system across its pieces — the same wave, logo tag, label/heading
-//    scale and colour roles — and each piece is fully editable layers. Words: template-copy FAMILY_COPY; facts: bound fields. ──
+// ── THE SIX PREMIUM FAMILIES (round Z, lane ZT; re-cut by lane ZT2). Each family is one composition across its pieces and every
+//    piece is fully editable layers. Words: template-copy FAMILY_COPY; facts and paragraphs: bound fields.
+//    1 SIGNATURE LISTING — full-bleed photograph under a brand scrim, the address in the serif.
+//    2 MARKET PULSE — a Swiss module grid; the figure is the hero, set large on a hairline grid.
+//    3 NEIGHBOR MAIL — an editorial letter: a masthead, a salutation in the serif, the agent's own bio.
+//    4 GUIDE LIBRARY — the arch: an arch-framed photograph under a keyline, chapters opened by serif numerals.
+//    5 PRESENTATION — large serif numerals (01 · 02 · 03) on hairlines; one idea a slide.
+//    6 STREET SIGNAGE — one or two words at street scale in the serif, the facts in heavy Inter beneath.
 
 /** 1 · SIGNATURE LISTING — the feature flyer (letter). */
 function signatureFlyer(t: DesignTemplate, z: DesignSize): DesignPage[] {
   const F = FAMILY_COPY.signature, X = 36, W = z.width - 2 * X
   const im = pImprint(t.artifactType, z)
-  const desc = column(X, 598, 262).label("About the home", 8).gap(8).text("Description", F.description, 10.5, { lineHeight: 1.45 })
+  const desc = column(X, 620, 262).label("The home", 7.5).gap(8).field("Description", "listing.description", 9.5, 6, { lineHeight: 1.45 })
+  const agent = column(326, 620, 150).label("Your agent", 7.5).gap(8)
+  const contact = contactRows(326, agent.y, 150, 9.5)
+  const [cap] = fit("QR caption", "Scan for photos and showing times", 492, 698, 84, 7.5, { color: "muted", align: "center", lineHeight: 1.3 })
   return [page("Front", [
-    photo("Hero photo", 0, 0, 612, 450, { focusY: 0.55 }),
-    ...logoTag(z.width - X - 126, 126, 68, 11),
-    ...wave(0, 386, 612, 104, 12),
-    shp("Listing field", "rect", 0, 482, 612, 78, "brand:primary"),
-    txt("Section label", F.eyebrow, X, 450, 300, 12, 8.5, { bold: true, caps: true, color: "white" }),
-    fld("Address", "listing.address", X, 466, 360, 31, 24, { bold: true, color: "white" }),
-    fld("City", "listing.city_state", X, 502, 360, 16, 11, { color: "white" }),
-    fld("Price", "listing.price", 400, 462, 176, 34, 26, { bold: true, color: "white", align: "right" }),
-    shp("Facts rule", "rect", X, 528, W, 0.6, "white", { opacity: 0.35 }),
-    ...factLine(X, 536, 330, 9.5, "white", "brand:secondary"),
+    // the photograph stops where the scrim turns solid (470 pt) — the address sits on the brand field either way, and the hero
+    // keeps 240+ ppi from a 1,600 px tall listing photo
+    photo("Hero photo", 0, 0, 612, 470, { focusY: 0.5 }),
+    // the brand's mark on a white plate hung from the trim (it runs into the bleed so no sliver of photo shows above it)
+    shp("Logo plate", "rect", 444, -9, 132, 84, "white"), logo(456, 18, 108, 44),
+    shp("Hero field", "rect", 0, 460, 612, 96, "brand:primary"),
+    scrim(0, 220, 612, 260, 90, 0.84),
+    txt("Section label", F.eyebrow, X, 450, 300, 11, 8, { bold: true, caps: true, tracking: TRACK, color: "brand:secondary" }),
+    fld("Address", "listing.address", X, 468, 372, 38, 32, { ...SERIF, color: "white", lineHeight: 1.04 }),
+    fld("City", "listing.city_state", X, 512, 372, 15, 11, { color: "white" }),
+    fld("Price", "listing.price", 392, 472, 184, 32, 26, { ...SERIF, color: "white", align: "right" }),
+    shp("Price rule", "rect", 548, 512, 28, 2, "brand:secondary"),
+    ...factStrip(X, 574, W, 15, "brand:primary", { ...SERIF }),
+    shp("Band rule", "rect", X, 604, W, 0.6, "muted", { opacity: 0.5 }),
     ...desc.layers,
-    shp("Divider", "rule", 318, 600, 2, 60, "brand:accent"),
-    ...contactRows(342, 598, 140, 10).layers,
-    qr(504, 598, 72),
-    txt("QR caption", "Scan for photos and showing times", 496, 676, 88, 30, 7.5, { color: "muted", align: "center", lineHeight: 1.3 }),
-    shp("Imprint rule", "rect", z.safe, im.y - 8, z.width - 2 * z.safe, 0.6, "muted", { opacity: 0.5 }),
+    shp("Divider", "rule", 305, 624, 2, 60, "brand:accent"),
+    ...agent.layers, ...contact.layers,
+    qr(498, 620, 72), cap,
     im,
   ])]
 }
-/** 1 · SIGNATURE LISTING — a three-slide square carousel: cover, details, the visit. */
+/** 1 · SIGNATURE LISTING — a three-slide square carousel: cover, the home, the visit. */
 function signatureCarousel(t: DesignTemplate): DesignPage[] {
   const F = FAMILY_COPY.signature, X = 72, W = 936
-  const im = (color: DesignColor) => imprint(t.artifactType, X, 920, W, 90, 16, color)
+  const im = (color: DesignColor) => imprint(t.artifactType, X, 936, W, 80, 16, color)
+  const home = column(X, 612, W).label("The home", 24, "brand:primary").gap(14).field("Address", "listing.address", 54, 1, { ...SERIF, color: "brand:primary", lineHeight: 1.05 }).gap(18).field("Description", "listing.description", 28, 4, { lineHeight: 1.4 })
   return [
     page("Cover", [
-      photo("Photo", 0, 0, 1080, 1080, { focusY: 0.5 }),
-      ...logoTag(X, 230, 124, 20),
-      ...wave(0, 640, 1080, 200, 20),
-      shp("Brand field", "rect", 0, 820, 1080, 260, "brand:primary"),
-      txt("Section label", F.eyebrow, X, 726, 600, 40, 30, { bold: true, caps: true, color: "white" }),
-      fld("Address", "listing.address", X, 768, 640, 70, 56, { bold: true, color: "white" }),
-      fld("Price", "listing.price", 700, 774, 308, 62, 50, { bold: true, color: "white", align: "right" }),
-      fld("City", "listing.city_state", X, 846, 900, 40, 30, { color: "white" }),
+      photo("Photo", 0, 0, 1080, 1080, { focusY: 0.45 }),
+      scrim(0, 404, 1080, 676, 90, 0.5),
+      txt("Section label", F.eyebrow, X, 746, 600, 34, 24, { bold: true, caps: true, tracking: TRACK, color: "brand:secondary" }),
+      fld("Address", "listing.address", X, 786, W, 84, 74, { ...SERIF, color: "white", lineHeight: 1.04 }),
+      fld("City", "listing.city_state", X, 876, 560, 40, 30, { color: "white" }),
+      fld("Price", "listing.price", 640, 866, 368, 56, 46, { ...SERIF, color: "white", align: "right" }),
       im("white"),
     ]),
-    page("Details", [
-      photo("Living photo", 0, 0, 1080, 520, { focusY: 0.55 }),
-      shp("Ribbon", "rect", 0, 520, 1080, 12, "brand:secondary"),
-      ...column(X, 576, W).label(F.carouselTitles[1], 26).gap(14).text("Heading", F.carouselNotes[1], 50, { bold: true, color: "brand:primary", lineHeight: 1.1 }).layers,
-      shp("Facts panel", "rect", X, 784, W, 100, "brand:primary", { opacity: 0.07, radius: 22 }),
-      ...factLine(X + 36, 811, W - 72, 30, "ink"),
+    page("The home", [
+      photo("Living photo", 0, 0, 1080, 560, { focusY: 0.55 }),
+      shp("Ribbon", "rect", 0, 560, 1080, 10, "brand:secondary"),
+      ...home.layers,
       im("ink"),
     ]),
     page("Visit", [
-      shp("Field", "rect", 0, 0, 1080, 1080, "brand:primary"),
-      shp("Ribbon", "rect", 0, 0, 1080, 14, "brand:secondary"),
-      ...column(X, 140, W).label(LISTING_TRIFOLD_COPY.backEyebrow, 26, "white").gap(16).text("Heading", F.cta, 76, { bold: true, color: "white", lineHeight: 1.05 }).layers,
-      shp("Card", "rect", X, 440, W, 330, "white", { radius: 28 }),
-      photo("Agent portrait", X + 40, 480, 250, 250, { mask: "circle", focusY: 0.35 }),
-      ...contactRows(X + 330, 500, W - 370, 28).layers,
+      ...column(X, 120, W).label(LISTING_TRIFOLD_COPY.backEyebrow, 24, "brand:secondary").gap(20).serif("Heading", F.cta, 96, { color: "white", lineHeight: 1.02 }).gap(26).rule(96, "brand:secondary", 5).layers,
+      shp("Card", "rect", X, 500, W, 360, "white", { radius: 28 }),
+      photo("Agent portrait", X + 44, 548, 264, 264, { mask: "circle", focusY: 0.35 }),
+      ...contactRows(X + 352, 572, W - 400, 28).layers,
       im("white"),
     ], "brand:primary"),
   ]
 }
-/** 1 · SIGNATURE LISTING — the story or reel cover. */
+/** 1 · SIGNATURE LISTING — the story or reel cover (the lower 15% is left to the platform's own controls). */
 function signatureStory(t: DesignTemplate): DesignPage[] {
   const F = FAMILY_COPY.signature, X = 96, W = 888
+  const c = column(X, 1060, W).label(F.storyKicker, 34, "brand:secondary").gap(20).serif("Title", F.storyTitle, 136, { color: "white", lineHeight: 1.0 }).gap(24).rule(96, "brand:secondary", 6).gap(24)
+    .field("Address", "listing.address", 50, 1, { bold: true, color: "white" }).gap(6).field("Agent", "agent.name", 38, 1, { color: "white" })
   return [page("Cover", [
-    photo("Photo", 0, 0, 1080, 1260, { focusY: 0.5 }),
-    ...logoTag(X, 260, 150, 24),
-    ...wave(0, 1100, 1080, 240, 26),
-    shp("Lower field", "rect", 0, 1320, 1080, 600, "brand:primary"),
-    txt("Section label", F.storyKicker, X, 1290, W, 46, 34, { bold: true, caps: true, color: "white" }),
-    txt("Title", F.storyTitle, X, 1340, W, 118, 108, { bold: true, color: "white", lineHeight: 1.05 }),
-    shp("Accent rule", "rect", X, 1480, 90, 6, "brand:secondary"),
-    fld("Address", "listing.address", X, 1510, W, 56, 46, { bold: true, color: "white" }),
-    fld("Agent", "agent.name", X, 1580, W, 46, 36, { color: "white" }),
-    imprint(t.artifactType, X, 1680, W, 140, 20, "white"),
+    photo("Photo", 0, 0, 1080, 1920, { focusY: 0.4 }),
+    scrim(0, 200, 1080, 1720, 90, 0.5),
+    ...c.layers,
+    imprint(t.artifactType, X, 1508, W, 104, 20, "white"),
   ])]
 }
 /** 1 · SIGNATURE LISTING — the video thumbnail (legible at the size a list shows it). */
 function signatureThumb(t: DesignTemplate): DesignPage[] {
   const F = FAMILY_COPY.signature
+  const c = column(64, 140, 520).label(F.eyebrow, 20, "brand:secondary").gap(16).serif("Title", F.thumbTitle, 104, { color: "white", lineHeight: 0.98 }).gap(20).rule(72, "brand:secondary", 5).gap(18)
+    .field("Area", "listing.city_state", 34, 1, { color: "white" })
   return [page("Thumbnail", [
-    photo("Photo", 480, 0, 800, 720, { focusX: 0.45 }),
-    shp("Title field", "rect", 0, 0, 560, 720, "brand:primary"),
-    shp("Ribbon", "rect", 560, 0, 14, 720, "brand:secondary"),
-    ...logoTag(64, 230, 116, 20),
-    txt("Title", F.thumbTitle, 64, 196, 460, 280, 86, { bold: true, color: "white", lineHeight: 1.04 }),
-    fld("Area", "listing.city_state", 64, 500, 460, 44, 34, { color: "white" }),
-    imprint(t.artifactType, 64, 584, 460, 88, 14, "white"),
+    photo("Photo", 0, 0, 1280, 720, { focusX: 0.62 }),
+    scrim(0, 0, 1280, 720, 180, 0.5),
+    ...c.layers,
+    imprint(t.artifactType, 64, 584, 520, 88, 14, "white"),
   ])]
 }
 /** 1 · SIGNATURE LISTING — the property fact sheet (letter). */
 function signatureSheet(t: DesignTemplate, z: DesignSize): DesignPage[] {
   const X = 36, W = 540
   const im = pImprint(t.artifactType, z)
-  const contact = contactRows(372, 556, 204, 10)
-  const feats = ["The layout and how the rooms connect", "Recent updates, with their years", "Outdoor space and parking", "What conveys with the sale"]
+  const about = column(X, 452, 300).label("The home", 7.5).gap(8).field("Description", "listing.description", 10, 9, { lineHeight: 1.5 })
+  const contact = contactRows(372, 528, 204, 10)
+  const [cap] = fit("QR caption", "Scan for photos and showing times", 456, contact.bottom + 24, 120, 8, { color: "muted", lineHeight: 1.3 })
   return [page("Sheet", [
-    shp("Header", "rect", 0, 0, 612, 118, "brand:primary"),
-    shp("Header ribbon", "rect", 0, 118, 612, 5, "brand:secondary"),
-    txt("Section label", "Property fact sheet", X, 30, 360, 12, 8.5, { bold: true, caps: true, color: "white" }),
-    fld("Address", "listing.address", X, 46, 380, 30, 23, { bold: true, color: "white" }),
-    fld("City", "listing.city_state", X, 82, 380, 16, 11, { color: "white" }),
-    ...logoTag(452, 124, 80, 12).map((l) => (l.kind === "shape" ? { ...l, y: 0, h: 92 } : { ...l, y: 18, h: 56 })),
-    photo("Photo", X, 146, W, 280, { focusY: 0.55 }),
-    shp("Fact panel", "rect", X, 442, W, 72, "brand:primary", { opacity: 0.07, radius: 10 }),
-    fld("Price", "listing.price", X + 18, 466, 150, 26, 20, { bold: true, color: "brand:primary" }),
-    shp("Fact divider", "rect", X + 178, 456, 0.8, 44, "muted", { opacity: 0.5 }),
-    ...factLine(X + 196, 468, W - 214, 11, "ink"),
-    ...column(X, 540, 300).label("Features", 8).gap(10).layers,
-    ...feats.flatMap((f, i) => [ico("check", X, 564 + i * 30, 15), txt(`Feature ${i + 1}`, f, X + 24, 565 + i * 30, 276, 16, 10.5)]),
+    photo("Photo", 0, 0, 612, 330, { focusY: 0.55 }),
+    scrim(0, 110, 612, 220, 90, 0.5),
+    txt("Section label", "Property fact sheet", X, 224, 360, 11, 8, { bold: true, caps: true, tracking: TRACK, color: "brand:secondary" }),
+    fld("Address", "listing.address", X, 242, 420, 36, 30, { ...SERIF, color: "white", lineHeight: 1.04 }),
+    fld("City", "listing.city_state", X, 284, 420, 15, 11, { color: "white" }),
+    fld("Price", "listing.price", X, 354, 170, 32, 26, { ...SERIF, color: "brand:primary" }),
+    shp("Fact divider", "rect", X + 186, 356, 0.6, 30, "muted", { opacity: 0.6 }),
+    ...factStrip(X + 206, 362, W - 206, 14, "brand:primary", { ...SERIF }),
+    shp("Band rule", "rect", X, 408, W, 1.2, "brand:primary"),
+    shp("Band rule thin", "rect", X, 412, W, 0.5, "brand:primary"),
+    ...about.layers,
+    // two details under the words, on one baseline with the code panel
+    photo("Detail photo 1", X, 622, 146, 98, { mask: "rounded", maskRadius: 4, focusY: 0.55 }), photo("Detail photo 2", X + 154, 622, 146, 98, { mask: "rounded", maskRadius: 4, focusY: 0.55 }),
+    logo(372, 452, 150, 52),
     ...contact.layers,
-    qr(372, contact.bottom + 8, 72),
-    txt("QR caption", "Scan for photos and showing times", 452, contact.bottom + 22, 124, 40, 8.5, { color: "muted", lineHeight: 1.3 }),
+    qr(372, contact.bottom + 16, 72), cap,
     im,
   ])]
 }
 
-/** 2 · MARKET PULSE — the market reading infographic (portrait post): four SOURCED figures, their labels and the source line. */
+/** 2 · MARKET PULSE — the market reading infographic (portrait post): four SOURCED figures on a Swiss grid, the first module
+ *  inverted on the brand field for the rhythm, and the source line of the reading. */
 function marketInfographic(t: DesignTemplate): DesignPage[] {
   const M = FAMILY_COPY.market, X = 64, W = 952
-  const tiles = NL_MARKET_TILES.flatMap((f, i) => {
-    const x = X + (i % 2) * 488, y = 470 + Math.floor(i / 2) * 300
+  const head = column(X, 72, W).label(M.eyebrow, 22, "brand:primary").gap(18).serif("Title", M.title, 92, { lineHeight: 1.0 }).gap(14).field("Area", "listing.city_state", 30, 1, { prefix: "Around ", color: "ink" })
+  const top = head.y + 30
+  const mods = NL_MARKET_TILES.flatMap((f, i) => {
+    const x = X + (i % 2) * 488, y = top + 18 + Math.floor(i / 2) * 330, dark = i === 0
     return [
-      shp(`Tile ${i + 1}`, "rect", x, y, 464, 276, "brand:primary", { opacity: 0.07, radius: 24 }),
-      shp(`Tile rule ${i + 1}`, "rect", x + 36, y + 36, 56, 6, "brand:accent"),
-      fld(`Figure: ${DESIGN_FIELDS[f]}`, f, x + 36, y + 66, 392, 92, 76, { bold: true, color: "brand:primary" }),
-      txt(`Label: ${DESIGN_FIELDS[f]}`, DESIGN_FIELDS[f], x + 36, y + 170, 392, 76, 26, { lineHeight: 1.3 }),
+      dark ? shp(`Module ${i + 1}`, "rect", x, y, 464, 306, "brand:primary") : shp(`Module rule ${i + 1}`, "rect", x, y, 464, 3, "brand:primary"),
+      txt(`Index ${i + 1}`, String(i + 1).padStart(2, "0"), x + (dark ? 32 : 0), y + 28, 80, 30, 22, { bold: true, tracking: TRACK, color: dark ? "brand:secondary" : "brand:primary" }),
+      fld(`Figure: ${DESIGN_FIELDS[f]}`, f, x + (dark ? 32 : 0), y + 76, dark ? 400 : 440, 100, 86, { bold: true, color: dark ? "white" : "brand:primary", lineHeight: 1.0 }),
+      txt(`Label: ${DESIGN_FIELDS[f]}`, DESIGN_FIELDS[f], x + (dark ? 32 : 0), y + 196, dark ? 400 : 440, 72, 26, { color: dark ? "white" : "ink", lineHeight: 1.3 }),
     ]
   })
+  const foot = top + 18 + 2 * 330 + 4
   return [page("Infographic", [
-    shp("Header", "rect", 0, 0, 1080, 360, "brand:primary"),
-    ...wave(0, 330, 1080, 120, 16, false, "white"),
-    txt("Section label", M.eyebrow, X, 76, W, 40, 30, { bold: true, caps: true, color: "white" }),
-    txt("Title", M.title, X, 118, W, 84, 74, { bold: true, color: "white" }),
-    fld("Area", "listing.city_state", X, 214, W, 44, 34, { prefix: "Around ", color: "white" }),
-    ...tiles,
-    fld("Market source", "market.source", X, 1072, W, 30, 22, { color: "muted" }),
-    txt("Method", M.deck, X, 1106, W, 60, 22, { color: "muted", lineHeight: 1.3 }),
-    logo(X, 1178, 200, 70),
-    imprint(t.artifactType, 300, 1178, 716, 120, 16),
+    ...head.layers,
+    shp("Grid rule", "rect", X, top, W, 6, "brand:primary"),
+    ...mods,
+    shp("Foot rule", "rect", X, foot, W, 1, "muted", { opacity: 0.6 }),
+    fld("Market source", "market.source", X, foot + 16, W, 30, 22, { color: "muted" }),
+    txt("Method", M.deck, X, foot + 50, W, 60, 22, { color: "muted", lineHeight: 1.3 }),
+    logo(X, 1184, 200, 70),
+    imprint(t.artifactType, 300, 1176, 716, 110, 16),
   ])]
 }
-/** 2 · MARKET PULSE — the market analysis slides (CMA): the title, a sales table to fill in from the analysis, and how to read it. */
+/** 2 · MARKET PULSE — the market analysis slides (CMA): the title, the recent sales read from the listing's own analysis (only
+ *  sales that carry a price, a date and a recorded source — none are typed in, and an empty table says so), and how to read it. */
 function marketSlides(t: DesignTemplate): DesignPage[] {
   const M = FAMILY_COPY.market
   const im = (c: DesignColor = "ink") => imprint(t.artifactType, 48, 624, 1184, 84, 14, c)
-  const cols = ["Address", "Sold", "Price", "Beds / baths", "Source"], cx = [72, 520, 700, 880, 1040]
+  const cols: Array<[string, DesignFieldKey, number, number, "left" | "right"]> = [["Address", "cma.addresses", 72, 470, "left"], ["Sold", "cma.sold_dates", 566, 210, "left"], ["Sale price", "cma.sale_prices", 790, 190, "right"], ["Beds / baths", "cma.rooms", 1016, 192, "left"]]
+  const ROW = 46, FS = 19, T0 = 254
+  const tLead = (ROW - FS) / FS + 1
   return [
     page("Title", [
-      photo("Photo", 640, 0, 640, 720, { focusY: 0.5 }),
-      shp("Field", "rect", 0, 0, 640, 720, "brand:primary"),
-      shp("Ribbon", "rect", 640, 0, 12, 720, "brand:secondary"),
-      ...logoTag(72, 220, 110, 18),
-      txt("Section label", "Market analysis", 72, 196, 520, 26, 20, { bold: true, caps: true, color: "white" }),
-      fld("Address", "listing.address", 72, 230, 520, 128, 52, { bold: true, color: "white" }),
-      fld("Prepared by", "agent.name", 72, 380, 520, 36, 26, { prefix: "Prepared by ", color: "white" }),
-      imprint(t.artifactType, 48, 560, 560, 144, 14, "white"),
-    ], "brand:primary"),
+      photo("Photo", 700, 0, 580, 720, { focusY: 0.5 }),
+      shp("Band", "rect", 684, 0, 16, 720, "brand:primary"),
+      ...column(72, 150, 560).label(M.cmaTitleEyebrow, 18, "brand:primary").gap(18).field("Address", "listing.address", 62, 2, { ...SERIF, color: "brand:primary", lineHeight: 1.02 }).gap(18).rule(72, "brand:accent", 4).gap(18).field("Prepared by", "agent.name", 24, 1, { prefix: "Prepared by ", color: "muted" }).layers,
+      logo(72, 470, 200, 72),
+      imprint(t.artifactType, 48, 560, 600, 144, 14),
+    ]),
     page("Recent sales", [
-      ...column(72, 56, 1100).label("Recent nearby sales", 18).gap(10).text("Heading", "Sales like yours", 44, { bold: true, color: "brand:primary" }).layers,
-      shp("Table head", "rect", 72, 186, 1136, 44, "brand:primary", { radius: 6 }),
-      ...cols.map((c, i) => txt(`Column ${c}`, c, cx[i] + 14, 198, 160, 22, 17, { bold: true, color: "white" })),
-      ...[0, 1, 2, 3, 4].flatMap((i) => [...(i % 2 ? [shp(`Row tint ${i + 1}`, "rect", 72, 230 + i * 66, 1136, 66, "brand:primary", { opacity: 0.05 })] : []), shp(`Row line ${i + 1}`, "rect", 72, 296 + i * 66, 1136, 1, "muted", { opacity: 0.5 })]),
-      txt("Table note", M.cmaTableNote, 72, 572, 1136, 24, 16, { color: "muted" }),
+      ...column(72, 52, 1100).label(M.cmaSalesEyebrow, 18, "brand:primary").gap(12).serif("Heading", M.cmaSalesTitle, 50).layers,
+      shp("Table head", "rect", 72, 196, 1136, 44, "brand:primary"),
+      ...cols.map(([c, , x, w, align]) => txt(`Column ${c}`, c, x + (align === "right" ? 0 : 14), 208, w - 14, 22, 15, { bold: true, caps: true, tracking: TRACK, color: "white", align })),
+      ...[0, 1, 2, 3, 4].map((i) => shp(`Row line ${i + 1}`, "rect", 72, T0 + i * ROW + (ROW + FS) / 2 - 2, 1136, 1, "muted", { opacity: 0.5 })),
+      ...cols.map(([c, f, x, w, align]) => fld(`Sales: ${c}`, f, x + (align === "right" ? 0 : 14), T0, w - 14, Math.ceil(FS * tLead * 5 + 2), FS, { lineHeight: tLead, color: f === "cma.sale_prices" ? "brand:primary" : "ink", bold: f === "cma.sale_prices", align })),
+      fld("Sales source", "cma.source", 72, 500, 1136, 52, 16, { color: "muted", lineHeight: 1.35 }),
       im(),
     ]),
     page("How to read it", [
-      ...column(72, 56, 1100).label(M.cmaEyebrow, 18).gap(10).text("Heading", "A range to discuss together", 44, { bold: true, color: "brand:primary" }).layers,
+      ...column(72, 52, 1100).label(M.cmaEyebrow, 18, "brand:primary").gap(12).serif("Heading", M.cmaReadTitle, 50).layers,
+      // the family's Swiss module grid (the infographic's): three modules on one baseline, the first inverted on the brand field
       ...M.cmaMethod.flatMap((c, i) => {
-        const x = 72 + i * 384
-        return [shp(`Card ${i + 1}`, "rect", x, 200, 352, 360, "brand:primary", { opacity: 0.06, radius: 16 }),
-          txt(`Number ${i + 1}`, `0${i + 1}`, x + 28, 228, 120, 60, 48, { bold: true, color: "brand:accent" }), shp(`Rule ${i + 1}`, "rect", x + 28, 298, 296, 2, "brand:primary"),
-          ...column(x + 28, 316, 296).text(`Card title ${i + 1}`, c.title, 26, { bold: true, color: "brand:primary", lineHeight: 1.15 }).gap(10).text(`Card text ${i + 1}`, c.text, 20, { lineHeight: 1.4 }).layers]
+        const x = 72 + i * 384, dark = i === 0, ix = x + 28, iw = 296
+        return [dark ? shp(`Module ${i + 1}`, "rect", x, 190, 352, 384, "brand:primary") : shp(`Module ${i + 1} rule`, "rect", x, 190, 352, 4, "brand:primary"),
+          ...(dark ? [] : [shp(`Module ${i + 1} keyline`, "rect", x, 573, 352, 1, "muted", { opacity: 0.5 })]),
+          ...column(ix, 222, iw).text(`Index ${i + 1}`, `0${i + 1}`, 22, { bold: true, color: dark ? "brand:secondary" : "brand:primary", lineHeight: 1.1 }).gap(56)
+            .text(`Card title ${i + 1}`, c.title, 28, { bold: true, color: dark ? "white" : "brand:primary", lineHeight: 1.12 }).gap(14)
+            .text(`Card text ${i + 1}`, c.text, 19, { color: dark ? "white" : "ink", lineHeight: 1.42 }).layers]
       }),
       im(),
     ]),
   ]
 }
-/** 2 · MARKET PULSE — the email header. */
+/** 2 · MARKET PULSE — the email header: the logo on a white plate, the brand and the section line on the brand field. */
 function marketEmailHeader(t: DesignTemplate): DesignPage[] {
   return [page("Header", [
-    shp("Band", "rect", 0, 0, 600, 200, "brand:primary"),
-    shp("Ribbon", "rect", 0, 90, 600, 3, "brand:secondary"),
-    ...logoTag(20, 120, 74, 12),
-    fld("Brand", "brand.display_name", 160, 20, 420, 28, 22, { bold: true, color: "white" }),
-    txt("Section label", FAMILY_COPY.market.emailLine, 160, 54, 420, 20, 14, { bold: true, caps: true, color: "white" }),
-    imprint(t.artifactType, 20, 102, 560, 90, 14, "white"),
+    // the masthead field (section line, brand in the serif) framed by a corner of the secondary colour, with the logo plate and a
+    // quiet legal strip forming one white L around it: 14 px is the smallest type a phone reads (the save gate's floor), and set
+    // in muted ink on white across the full width the compliance line stays legible without competing with the brand
+    shp("Plate", "rect", 0, 0, 140, 110, "white"),
+    logo(16, 25, 108, 60),
+    shp("Legal strip", "rect", 0, 110, 600, 90, "white"),
+    shp("Rule", "rect", 140, 0, 4, 110, "brand:secondary"),
+    shp("Base rule", "rect", 140, 106, 460, 4, "brand:secondary"),
+    txt("Section label", FAMILY_COPY.market.emailLine, 164, 16, 420, 18, 14, { bold: true, caps: true, tracking: TRACK, color: "brand:secondary" }),
+    fld("Brand", "brand.display_name", 164, 38, 420, 40, 32, { ...SERIF, color: "white", lineHeight: 1.08 }),
+    imprint(t.artifactType, 16, 122, 568, 68, 14, "muted"),
   ], "brand:primary")]
 }
 
-/** 3 · NEIGHBOR MAIL — the neighbor postcard (6 × 9 in). */
+/** 3 · NEIGHBOR MAIL — the neighbor postcard (6 × 9 in): a masthead and a letter. */
 function mailNeighbor(t: DesignTemplate): DesignPage[] {
   const M = FAMILY_COPY.mail
-  const note = column(30, 30, 280).label("From your local agent", 8).gap(8).text("Message", M.neighborBody, 10.5, { lineHeight: 1.45 }).gap(12).rule(28)
-  const contact = contactRows(30, note.y + 18, 280, 10)
+  const front = column(30, 92, 214).label(M.neighborKicker, 7.5, "brand:primary").gap(10).serif("Headline", M.neighborFront, 34, { lineHeight: 1.02 }).gap(14).rule(28).gap(14)
+    .field("From", "agent.name", 13, 1, { ...SERIF, prefix: "From ", color: "brand:primary" })
+  const letter = column(30, 30, 282).serif("Salutation", M.salutation, 20).gap(10).field("Agent bio", "agent.bio", 9.5, 4, { lineHeight: 1.45 }).gap(8).text("Offer", M.neighborBody, 9.5, { lineHeight: 1.45 }).gap(10).field("Signature", "agent.name", 15, 1, { ...SERIF, color: "brand:primary" })
   return [
     page("Front", [
-      photo("Street photo", 0, 0, 648, 300, { focusY: 0.55 }),
-      ...logoTag(30, 118, 62, 10),
-      ...wave(0, 246, 648, 84, 10),
-      shp("Field", "rect", 0, 322, 648, 110, "brand:primary"),
-      txt("Headline", M.neighborFront, 30, 296, 588, 34, 27, { bold: true, color: "white" }),
-      imprint(t.artifactType, 30, 352, 588, 56, 6.5, "white"),
+      shp("Masthead rule", "rect", 30, 30, 214, 1.5, "brand:primary"), shp("Masthead rule thin", "rect", 30, 34, 214, 0.5, "brand:primary"),
+      fld("Masthead", "brand.display_name", 30, 44, 214, 26, 17, { ...SERIF, color: "brand:primary" }),
+      ...front.layers,
+      photo("Street photo", 270, 0, 378, 432, { focusY: 0.55 }),
+      imprint(t.artifactType, 30, 330, 214, 80, 6.5),
     ]),
     page("Back", [
-      ...note.layers,
-      ...contact.layers,
-      qr(30, 252, 72),
-      txt("QR caption", "Scan to see what nearby homes are selling for, with sources.", 114, 264, 196, 40, 8.5, { color: "muted", lineHeight: 1.3 }),
+      ...letter.layers,
+      ...reachRows(30, letter.y + 8, 282, 9.5).layers,
+      qr(30, 312, 72),
+      txt("QR caption", M.neighborQr, 114, 322, 196, 40, 8.5, { color: "muted", lineHeight: 1.3 }),
       shp("Mailing panel", "rect", 342, 24, 282, 300, null, { stroke: "muted", strokeWidth: 0.8, radius: 6 }),
       txt("Mailing note", M.mailing, 356, 36, 254, 14, 7.5, { color: "muted" }),
-      imprint(t.artifactType, 30, 362, 588, 46, 6.5),
+      imprint(t.artifactType, 342, 340, 282, 72, 6.5),
     ]),
   ]
 }
-/** 3 · NEIGHBOR MAIL — the just-listed postcard (box kit piece). */
+/** 3 · NEIGHBOR MAIL — the just-listed postcard (box kit piece): the photo with a paper masthead card, and the letter. */
 function mailJustListed(t: DesignTemplate): DesignPage[] {
   const M = FAMILY_COPY.mail
-  const contact = contactRows(30, 112, 280, 10)
+  // the masthead card sits in the sky corner (never over the house); the imprint runs on a paper footer under the photograph
+  const card = column(42, 42, 232).label(FAMILY_COPY.signature.eyebrow, 7.5, "brand:primary").gap(8).field("Address", "listing.address", 24, 1, { ...SERIF, color: "brand:primary", lineHeight: 1.04 }).gap(3).field("City", "listing.city_state", 10, 1, { color: "muted" })
+  const back = column(30, 30, 282).field("Price", "listing.price", 24, 1, { ...SERIF, color: "brand:primary" }).gap(8)
+  const contact = contactRows(30, back.y + 40, 282, 9.5)
   return [
     page("Front", [
-      photo("Photo", 0, 0, 648, 432, { focusY: 0.5 }),
-      ...logoTag(30, 118, 62, 10),
-      shp("Card", "rect", 0, 222, 420, 210, "brand:primary"),
-      shp("Card ribbon", "rect", 420, 222, 8, 210, "brand:secondary"),
-      txt("Section label", FAMILY_COPY.signature.eyebrow, 30, 244, 360, 13, 9, { bold: true, caps: true, color: "white" }),
-      fld("Address", "listing.address", 30, 262, 360, 30, 23, { bold: true, color: "white" }),
-      fld("City", "listing.city_state", 30, 296, 360, 15, 10.5, { color: "white" }),
-      imprint(t.artifactType, 30, 330, 360, 80, 6.2, "white"),
+      photo("Photo", 0, 0, 648, 360, { focusY: 0.3 }),
+      shp("Card", "rect", 24, 24, 268, card.y - 24 + 16, "white"),
+      shp("Card rule", "rect", 24, 24, 268, 4, "brand:primary"),
+      ...card.layers,
+      imprint(t.artifactType, 30, 372, 588, 40, 6.2),
     ]),
     page("Back", [
-      fld("Price", "listing.price", 30, 30, 280, 30, 23, { bold: true, color: "brand:primary" }),
-      ...factLine(30, 70, 280, 9, "ink"),
-      shp("Rule", "rect", 30, 96, 280, 0.6, "muted", { opacity: 0.5 }),
+      ...back.layers,
+      ...factStrip(30, back.y, 282, 10, "ink", {}, "muted"),
+      shp("Rule", "rect", 30, back.y + 24, 282, 0.6, "muted", { opacity: 0.5 }),
       ...contact.layers,
-      txt("Neighbor note", M.justListedNote, 30, contact.bottom + 6, 280, 40, 9.5, { lineHeight: 1.4 }),
-      qr(30, 262, 72), txt("QR caption", "Scan for every photo and the showing times", 112, 272, 190, 36, 8.5, { color: "muted", lineHeight: 1.3 }),
+      txt("Neighbor note", M.justListedNote, 30, contact.bottom + 6, 282, 40, 9.5, { lineHeight: 1.4 }),
+      qr(30, 270, 72), txt("QR caption", "Scan for every photo and the showing times", 112, 280, 190, 36, 8.5, { color: "muted", lineHeight: 1.3 }),
       shp("Mailing panel", "rect", 342, 24, 282, 300, null, { stroke: "muted", strokeWidth: 0.8, radius: 6 }),
       txt("Mailing note", M.mailing, 356, 36, 254, 14, 7.5, { color: "muted" }),
-      imprint(t.artifactType, 30, 348, 588, 62, 6.5),
+      imprint(t.artifactType, 30, 352, 588, 58, 6.5),
     ]),
   ]
 }
 
-/** 4 · GUIDE LIBRARY — the booklet (5.5 × 8.5 in): cover, a chapter, two more and the back. */
+/** 4 · GUIDE LIBRARY — the booklet (5.5 × 8.5 in): an arch-framed cover, a chapter, two more and the back. */
 function guideBooklet(t: DesignTemplate, z: DesignSize): DesignPage[] {
   const G = FAMILY_COPY.guide, X = 30, W = 336
   const im = (c: DesignColor = "ink") => imprint(t.artifactType, X, 560, W, 32, 6, c)
   const ch = (n: number) => G.chapters[n]
+  const cov = column(X, 362, W).label(G.bookKicker, 7.5, "brand:secondary").gap(9).serif("Title", G.bookTitle, 27, { color: "white", lineHeight: 1.04, align: "center" }).gap(12)
   return [
     page("Cover", [
-      photo("Cover photo", 0, 0, 396, 330, { focusY: 0.55 }),
-      ...logoTag(X, 104, 58, 9),
-      ...wave(0, 280, 396, 80, 10),
-      shp("Cover field", "rect", 0, 352, 396, 260, "brand:primary"),
-      ...column(X, 372, W).label("A short guide", 8, "white").gap(7).text("Title", G.bookTitle, 24, { bold: true, color: "white", lineHeight: 1.08 }).gap(10).rule(28, "brand:secondary").gap(10).text("Subtitle", G.bookDeck, 10.5, { color: "white", lineHeight: 1.38 }).layers,
-      fld("Agent", "agent.name", X, 528, W, 16, 11, { bold: true, color: "white" }),
+      shp("Arch keyline", "arch", 86, 34, 224, 302, null, { stroke: "brand:secondary", strokeWidth: 1 }),
+      photo("Cover photo", 98, 46, 200, 290, { mask: "arch", focusY: 0.5 }),
+      ...cov.layers.map((l): L => (l.kind === "text" && l.name === "Section label" ? { ...l, align: "center" } : l)),
+      shp("Accent rule", "rect", 184, cov.y, 28, 2, "brand:secondary"),
+      ...column(X, cov.y + 14, W).text("Subtitle", G.bookDeck, 10, { color: "white", lineHeight: 1.4, align: "center" }).layers,
+      fld("Agent", "agent.name", X, 526, W, 18, 12, { ...SERIF, color: "white", align: "center" }),
       im("white"),
-    ]),
+    ], "brand:primary"),
     page("Chapter one", [
-      txt("Chapter number", "01", X, 40, 120, 64, 56, { bold: true, color: "brand:accent" }),
-      ...column(X, 118, W).label("Chapter one", 8).gap(7).text("Chapter title", ch(0).title, 22, { bold: true, color: "brand:primary", lineHeight: 1.1 }).gap(12).rule().gap(14).text("Body", ch(0).text, 11, { lineHeight: 1.55 }).gap(18)
-        .text("Pull line", G.pullLine, 14, { bold: true, color: "brand:primary", lineHeight: 1.3 }).layers,
-      photo("Chapter photo", X, 330, W, 200, { focusY: 0.5 }),
+      txt("Chapter number", "01", X, 34, 140, 72, 68, { ...SERIF, color: "brand:accent", lineHeight: 1.0 }),
+      ...column(X, 118, W).label("Chapter one", 7.5).gap(8).serif("Chapter title", ch(0).title, 24, { lineHeight: 1.06 }).gap(12).rule().gap(14).text("Body", ch(0).text, 10.5, { lineHeight: 1.55 }).gap(16)
+        .serif("Pull line", G.pullLine, 15, { lineHeight: 1.25 }).layers,
+      photo("Chapter photo", X, 344, W, 196, { mask: "rounded", maskRadius: 8, focusY: 0.5 }),
       im(),
     ]),
     page("Chapters two and three", [
       ...[1, 2].flatMap((n, i) => {
-        const y = 40 + i * 168
-        return [txt(`Chapter number ${n + 1}`, `0${n + 1}`, X, y, 80, 44, 36, { bold: true, color: "brand:accent" }),
-          ...column(X, y + 50, W).text(`Chapter title ${n + 1}`, ch(n).title, 17, { bold: true, color: "brand:primary", lineHeight: 1.12 }).gap(8).text(`Body ${n + 1}`, ch(n).text, 10.5, { lineHeight: 1.5 }).layers]
+        const y = 36 + i * 168
+        return [txt(`Chapter number ${n + 1}`, `0${n + 1}`, X, y, 90, 48, 44, { ...SERIF, color: "brand:accent", lineHeight: 1.0 }),
+          ...column(X, y + 54, W).serif(`Chapter title ${n + 1}`, ch(n).title, 19, { lineHeight: 1.08 }).gap(8).text(`Body ${n + 1}`, ch(n).text, 10.5, { lineHeight: 1.5 }).layers]
       }),
-      shp("Notes panel", "rect", X, 380, W, 160, "brand:primary", { opacity: 0.06, radius: 8 }),
-      txt("Notes label", G.notesLabel, X + 16, 394, W - 32, 12, 8, { bold: true, caps: true, color: "brand:primary" }),
-      ...[0, 1, 2, 3].map((i) => shp(`Notes line ${i + 1}`, "rule", X + 16, 434 + i * 26, W - 32, 0.8, "muted")),
+      shp("Notes panel", "rect", X, 384, W, 156, "brand:primary", { opacity: 0.06, radius: 8 }),
+      txt("Notes label", G.notesLabel, X + 16, 398, W - 32, 12, 7.5, { bold: true, caps: true, tracking: TRACK, color: "brand:primary" }),
+      ...[0, 1, 2, 3].map((i) => shp(`Notes line ${i + 1}`, "rule", X + 16, 436 + i * 26, W - 32, 0.8, "muted")),
       im(),
     ]),
     page("Back", [
-      ...column(X, 60, W).label("Your next step", 8, "white").gap(8).text("Back title", "Questions at any step?\nAsk a person.", 22, { bold: true, color: "white", lineHeight: 1.12 }).layers,
-      ...contactRows(X, 170, W, 12, true).layers,
+      ...column(X, 60, W).label("Your next step", 7.5, "brand:secondary").gap(9).serif("Back title", G.backTitle, 26, { color: "white", lineHeight: 1.06 }).layers,
+      ...contactRows(X, 176, W, 12, true).layers,
       shp("Code card", "rect", X, 320, 132, 132, "white", { radius: 10 }),
       qr(X + 10, 330, 112),
       txt("QR caption", "Scan for the full guide online", X + 150, 360, 186, 40, 11, { bold: true, color: "white", lineHeight: 1.3 }),
@@ -2869,39 +3072,42 @@ function guideBooklet(t: DesignTemplate, z: DesignSize): DesignPage[] {
     ], "brand:primary"),
   ]
 }
-/** 4 · GUIDE LIBRARY — the checklist lead magnet (letter). */
+/** 4 · GUIDE LIBRARY — the checklist lead magnet (letter): the arch-framed cover, the checklist and the next step. */
 function guideMagnet(t: DesignTemplate, z: DesignSize): DesignPage[] {
   const G = FAMILY_COPY.guide, X = 36, W = 540
   const im = () => pImprint(t.artifactType, z)
-  const inside = ringRows(G.magnetInside, X, 512, W, { ring: 30, titleFs: 11.5, bodyFs: 9.5, gap: 10, icons: ["check", "tag", "phone"] })
+  const cov = column(X, 120, 288).label(G.magnetKicker, 8).gap(12).serif("Title", G.magnetTitle, 38, { lineHeight: 1.02 }).gap(16).rule(36).gap(16).text("Subtitle", G.magnetDeck, 14, { color: "muted", lineHeight: 1.4 })
+  const inside = ringRows(G.magnetInside, X, 492, W, { ring: 30, titleFs: 11.5, bodyFs: 9.5, gap: 10, icons: ["check", "tag", "phone"] })
   return [
     page("Cover", [
-      shp("Cover field", "rect", 0, 0, 612, 470, "brand:primary"),
-      ...wave(0, 404, 612, 96, 12, false, "white"),
-      ...logoTag(X, 132, 72, 12),
-      ...column(X, 150, W).label("Free guide", 10, "white").gap(10).text("Title", G.magnetTitle, 40, { bold: true, color: "white", lineHeight: 1.05 }).gap(14).rule(36, "brand:secondary").gap(14).text("Subtitle", G.magnetDeck, 15, { color: "white", lineHeight: 1.35 }).layers,
+      shp("Top bar", "rect", 0, 0, 612, 8, "brand:primary"),
+      logo(X, 40, 132, 46),
+      ...cov.layers,
+      shp("Arch keyline", "arch", 336, 52, 240, 390, null, { stroke: "brand:accent", strokeWidth: 1 }),
+      photo("Cover photo", 350, 66, 212, 376, { mask: "arch", focusY: 0.5 }),
+      shp("Inside rule", "rect", X, 470, W, 0.6, "muted", { opacity: 0.6 }),
       ...inside.layers,
       ...agentCard(X, Math.max(inside.bottom + 10, 640), 300, 76, 12, "Your guide from", true),
       im(),
     ]),
     page("Checklist", [
-      shp("Top bar", "rect", 0, 0, 612, 10, "brand:primary"),
-      ...column(X, 46, W).label("Step by step", 9).gap(8).text("Heading", "Work through these in order", 28, { bold: true, color: "brand:primary" }).gap(12).rule().layers,
+      shp("Top bar", "rect", 0, 0, 612, 8, "brand:primary"),
+      ...column(X, 46, W).label("Step by step", 8, "brand:primary").gap(10).serif("Heading", "Work through these in order", 32).gap(14).rule().layers,
       ...G.checklist.flatMap((c, i) => {
-        const y = 150 + i * 104
-        return [txt(`Number ${i + 1}`, `0${i + 1}`, X, y, 60, 40, 32, { bold: true, color: "brand:accent" }),
-          shp(`Box ${i + 1}`, "rect", 548, y + 6, 26, 26, null, { stroke: "brand:primary", strokeWidth: 1.4, radius: 4 }),
-          txt(`Step ${i + 1}`, c, X + 70, y + 6, 420, 60, 15, { bold: true, color: "brand:primary", lineHeight: 1.3 }),
+        const y = 156 + i * 104
+        return [txt(`Number ${i + 1}`, `0${i + 1}`, X, y - 4, 64, 46, 40, { ...SERIF, color: "brand:accent", lineHeight: 1.0 }),
+          shp(`Box ${i + 1}`, "rect", 548, y + 6, 26, 26, null, { stroke: "brand:primary", strokeWidth: 1.2, radius: 4 }),
+          txt(`Step ${i + 1}`, c, X + 74, y + 6, 420, 60, 15, { bold: true, color: "brand:primary", lineHeight: 1.3 }),
           shp(`Line ${i + 1}`, "rect", X, y + 84, W, 0.8, "muted", { opacity: 0.4 })]
       }),
       im(),
     ]),
     page("Next step", [
-      shp("Top bar", "rect", 0, 0, 612, 10, "brand:primary"),
-      ...column(X, 46, W).label("Your next step", 9).gap(8).text("Heading", "Talk it through with a person", 28, { bold: true, color: "brand:primary" }).gap(12).rule().layers,
+      shp("Top bar", "rect", 0, 0, 612, 8, "brand:primary"),
+      ...column(X, 46, W).label("Your next step", 8, "brand:primary").gap(10).serif("Heading", "Talk it through with a person", 32).gap(14).rule().layers,
       ...agentCard(X, 150, W, 120, 16, "Your agent", true),
       ...reachRows(X, 304, 320, 14).layers,
-      ...ringRows(G.nextSteps, X, 392, 320, { ring: 30, titleFs: 12, bodyFs: 10, gap: 18, icons: ["phone", "calendar", "check"] }).layers,
+      ...ringRows(G.nextSteps, X, 392, 320, { ring: 30, titleFs: 12, bodyFs: 10, gap: 18 }).layers,
       shp("Code panel", "rect", 390, 296, 186, 216, "brand:primary", { opacity: 0.07, radius: 12 }),
       qr(408, 314, 150),
       txt("QR caption", "Scan to book a time", 400, 474, 166, 20, 11, { bold: true, color: "brand:primary", align: "center" }),
@@ -2916,60 +3122,62 @@ function presentationDeck(t: DesignTemplate): DesignPage[] {
   const im = (c: DesignColor = "ink") => imprint(t.artifactType, 48, 644, 1184, 60, 14, c)
   return [
     page("Title", [
-      photo("Photo", 600, 0, 680, 720, { focusY: 0.5 }),
-      shp("Field", "rect", 0, 0, 600, 720, "brand:primary"),
-      shp("Ribbon", "rect", 600, 0, 12, 720, "brand:secondary"),
-      ...logoTag(64, 220, 110, 18),
-      ...column(64, 196, 480).label("Presentation", 18, "white").gap(12).text("Title", D2.title, 54, { bold: true, color: "white", lineHeight: 1.06 }).gap(18).rule(60, "brand:secondary", 4).layers,
-      fld("Presenter", "agent.name", 64, 520, 480, 34, 26, { color: "white" }),
-      imprint(t.artifactType, 48, 600, 528, 104, 14, "white"),
+      photo("Photo", 640, 0, 640, 720, { focusY: 0.5 }),
+      shp("Ribbon", "rect", 640, 0, 10, 720, "brand:secondary"),
+      txt("Spine label", "Presentation", 470, 344, 260, 24, 16, { bold: true, caps: true, tracking: TRACK, color: "brand:secondary", rotation: 270 }),
+      ...column(72, 150, 500).serif("Title", D2.title, 64, { color: "white", lineHeight: 1.02 }).gap(26).rule(72, "brand:secondary", 4).gap(22)
+        .field("Presenter", "agent.name", 26, 1, { color: "white" }).layers,
+      imprint(t.artifactType, 48, 600, 560, 104, 14, "white"),
     ], "brand:primary"),
     page("Agenda", [
-      ...column(72, 64, 1100).label("Today", 18).gap(10).text("Heading", "What we will cover", 48, { bold: true, color: "brand:primary" }).layers,
+      ...column(72, 60, 1100).label("Today", 18, "brand:primary").gap(12).serif("Heading", D2.agendaTitle, 54).layers,
       ...D2.agenda.flatMap((c, i) => {
         const x = 72 + i * 384
-        return [shp(`Card ${i + 1}`, "rect", x, 220, 352, 340, "brand:primary", { opacity: 0.06, radius: 16 }),
-          txt(`Number ${i + 1}`, `0${i + 1}`, x + 28, 252, 120, 70, 60, { bold: true, color: "brand:accent" }), shp(`Rule ${i + 1}`, "rect", x + 28, 334, 296, 2, "brand:primary"),
-          ...column(x + 28, 352, 296).text(`Card title ${i + 1}`, c.title, 28, { bold: true, color: "brand:primary", lineHeight: 1.15 }).gap(10).text(`Card text ${i + 1}`, c.text, 21, { lineHeight: 1.4 }).layers]
+        return [txt(`Number ${i + 1}`, `0${i + 1}`, x, 200, 200, 128, 120, { ...SERIF, color: "brand:accent", lineHeight: 1.0 }), shp(`Rule ${i + 1}`, "rect", x, 344, 336, 1.5, "brand:primary"),
+          ...column(x, 364, 336).serif(`Card title ${i + 1}`, c.title, 32, { lineHeight: 1.1 }).gap(12).text(`Card text ${i + 1}`, c.text, 21, { lineHeight: 1.42 }).layers]
       }),
       im(),
     ]),
     page("One idea", [
-      photo("Photo", 0, 0, 620, 720, { focusY: 0.5 }),
-      ...column(690, 150, 520).label("One idea", 18).gap(12).text("Point", D2.point, 50, { bold: true, color: "brand:primary", lineHeight: 1.08 }).gap(20).rule(60, "brand:accent", 4).gap(20).text("Support", D2.support, 26, { color: "muted", lineHeight: 1.35 }).layers,
-      imprint(t.artifactType, 690, 600, 542, 104, 14),
+      photo("Photo", 0, 0, 600, 720, { focusY: 0.5 }),
+      ...column(680, 140, 528).label("One idea", 18, "brand:primary").gap(16).serif("Point", D2.point, 58, { lineHeight: 1.04 }).gap(24).rule(72, "brand:accent", 4).gap(24).text("Support", D2.support, 25, { color: "muted", lineHeight: 1.4 }).layers,
+      imprint(t.artifactType, 680, 600, 552, 104, 14),
     ]),
     page("Close", [
-      shp("Field", "rect", 0, 0, 1280, 720, "brand:primary"),
-      shp("Ribbon", "rect", 0, 0, 1280, 12, "brand:secondary"),
-      txt("Heading", D2.close, 72, 96, 700, 90, 76, { bold: true, color: "white" }),
-      ...contactRows(72, 230, 640, 26, true).layers,
-      shp("Code card", "rect", 900, 140, 260, 260, "white", { radius: 20 }),
-      qr(920, 160, 220),
-      txt("QR caption", "Scan to keep these slides", 880, 414, 300, 30, 20, { color: "white", align: "center" }),
+      ...column(72, 96, 720).serif("Heading", D2.close, 104, { color: "white", lineHeight: 1.0 }).gap(24).rule(72, "brand:secondary", 4).layers,
+      ...contactRows(72, 300, 640, 26, true).layers,
+      shp("Code card", "rect", 900, 96, 280, 400, "white", { radius: 20 }),
+      logo(940, 124, 200, 70),
+      qr(930, 220, 220),
+      txt("QR caption", "Scan to keep these slides", 880, 512, 320, 30, 20, { color: "white", align: "center" }),
       im("white"),
     ], "brand:primary"),
   ]
 }
 /** 5 · PRESENTATION — the buyer consultation slides (buyer content only; no seller pricing). */
 function presentationBuyer(t: DesignTemplate): DesignPage[] {
+  const B = FAMILY_COPY.deck
   const im = () => imprint(t.artifactType, 48, 644, 1184, 60, 14)
   return [
     page("Welcome", [
-      photo("Photo", 680, 0, 600, 720, { focusY: 0.5 }),
-      shp("Ribbon", "rect", 668, 0, 12, 720, "brand:secondary"),
-      ...column(72, 140, 540).label("Buyer consultation", 18).gap(12).text("Title", "Finding the right home, step by step", 50, { bold: true, color: "brand:primary", lineHeight: 1.08 }).gap(18).rule(60, "brand:accent", 4).layers,
-      ...agentCard(72, 384, 540, 140, 24, "Your agent", true),
-      imprint(t.artifactType, 48, 600, 600, 104, 14),
+      photo("Photo", 700, 0, 580, 720, { focusY: 0.5 }),
+      shp("Ribbon", "rect", 690, 0, 10, 720, "brand:secondary"),
+      ...column(72, 110, 560).label("Buyer consultation", 18, "brand:primary").gap(16).serif("Title", B.buyerTitle, 56, { lineHeight: 1.04 }).gap(22).rule(72, "brand:accent", 4).layers,
+      ...agentCard(72, 400, 560, 140, 24, "Your agent", true),
+      imprint(t.artifactType, 48, 600, 620, 104, 14),
     ]),
     page("How it works", [
-      ...column(72, 64, 1100).label("How the search works", 18).gap(10).text("Heading", "Three things we settle first", 48, { bold: true, color: "brand:primary" }).layers,
-      ...ringRows([{ title: "Where", text: "The areas you are open to, and why." }, { title: "Budget", text: "Set with the lender you choose — never by us." }, { title: "Timing", text: "When you need to move, and what could change it." }], 72, 210, 1100, { ring: 88, titleFs: 30, bodyFs: 22, gap: 36, icons: ["pin", "tag", "calendar"] }).layers,
+      ...column(72, 60, 1100).label("How the search works", 18, "brand:primary").gap(12).serif("Heading", B.buyerSettleTitle, 54).layers,
+      ...B.buyerSettle.flatMap((c, i) => {
+        const x = 72 + i * 384
+        return [txt(`Number ${i + 1}`, `0${i + 1}`, x, 200, 200, 128, 120, { ...SERIF, color: "brand:accent", lineHeight: 1.0 }), shp(`Rule ${i + 1}`, "rect", x, 344, 336, 1.5, "brand:primary"),
+          ...column(x, 364, 336).serif(`Card title ${i + 1}`, c.title, 32, { lineHeight: 1.1 }).gap(12).text(`Card text ${i + 1}`, c.text, 21, { lineHeight: 1.42 }).layers]
+      }),
       im(),
     ]),
     page("Have ready", [
-      ...column(72, 64, 640).label("Have these ready", 18).gap(10).text("Heading", "Bring these to the first tour", 48, { bold: true, color: "brand:primary" }).layers,
-      ...ringRows([{ title: "A pre-approval letter", text: "From the lender you choose." }, { title: "Your must-haves list", text: "What you cannot do without, and what you can." }], 72, 230, 640, { ring: 88, titleFs: 30, bodyFs: 22, gap: 40, icons: ["mail", "check"] }).layers,
+      ...column(72, 60, 640).label("Have these ready", 18, "brand:primary").gap(12).serif("Heading", B.buyerReadyTitle, 54).layers,
+      ...ringRows(B.buyerReady, 72, 240, 640, { ring: 88, titleFs: 30, bodyFs: 22, gap: 40, icons: ["mail", "check"] }).layers,
       shp("Contact panel", "rect", 780, 200, 428, 360, "brand:primary", { opacity: 0.07, radius: 20 }),
       ...contactRows(816, 236, 360, 22).layers,
       im(),
@@ -2977,20 +3185,22 @@ function presentationBuyer(t: DesignTemplate): DesignPage[] {
   ]
 }
 
-/** 6 · STREET SIGNAGE — the open-house sign (18 × 24 in): read from the curb. */
+/** 6 · STREET SIGNAGE — the open-house sign (18 × 24 in): read from the curb. The day is the listing's own open-house date; with
+ *  none set, an invitation that names no day and no hour. */
 function signageOpenHouse(t: DesignTemplate): DesignPage[] {
   const G = FAMILY_COPY.signage
   return [page("Sign", [
-    shp("Field", "rect", 0, 0, 1296, 820, "brand:primary"),
-    ...wave(0, 720, 1296, 200, 24, false, "white"),
-    ...logoTag(80, 420, 200, 32),
-    txt("Headline", G.openHouse, 80, 270, 1136, 440, 210, { bold: true, caps: true, color: "white", lineHeight: 1.02 }),
-    txt("When", G.when, 80, 950, 1136, 160, 140, { bold: true, color: "brand:primary" }),
-    ico("pin", 80, 1160, 110, "brand:accent"),
-    fld("Address", "listing.address", 220, 1164, 996, 104, 88, { bold: true }),
-    fld("Agent", "agent.name", 220, 1290, 996, 72, 58, { color: "muted" }),
-    shp("Imprint rule", "rect", 80, 1440, 1136, 2, "muted", { opacity: 0.5 }),
-    imprint(t.artifactType, 80, 1470, 1136, 200, 22),
+    shp("Field", "rect", 0, 0, 1296, 1000, "brand:primary"),
+    shp("Logo plate", "rect", 80, 80, 400, 170, "white", { radius: 14 }),
+    logo(100, 100, 360, 130),
+    txt("Headline", G.openHouse, 80, 300, 1136, 640, 312, { ...SERIF, color: "white", lineHeight: 0.96 }),
+    shp("Accent rule", "rect", 0, 1000, 1296, 18, "brand:secondary"),
+    fld("When", "listing.open_house", 80, 1070, 1136, 116, 92, { ...SERIF, color: "brand:primary", lineHeight: 1.04 }),
+    ico("pin", 80, 1222, 92, "brand:accent"),
+    fld("Address", "listing.address", 200, 1222, 1016, 96, 80, { bold: true }),
+    fld("Agent", "agent.name", 200, 1330, 1016, 72, 58, { color: "muted" }),
+    shp("Imprint rule", "rect", 80, 1450, 1136, 2, "muted", { opacity: 0.5 }),
+    imprint(t.artifactType, 80, 1476, 1136, 196, 22),
   ])]
 }
 /** 6 · STREET SIGNAGE — the just-listed yard sign (24 × 18 in, box kit piece). */
@@ -2999,13 +3209,13 @@ function signageJustListed(t: DesignTemplate): DesignPage[] {
   return [page("Sign", [
     shp("Field", "rect", 0, 0, 1060, 1296, "brand:primary"),
     shp("Ribbon", "rect", 1060, 0, 22, 1296, "brand:secondary"),
-    txt("Headline", G.justListed, 90, 120, 900, 420, 200, { bold: true, caps: true, color: "white", lineHeight: 1.02 }),
-    shp("Accent rule", "rect", 90, 580, 160, 10, "brand:secondary"),
-    fld("Phone", "agent.phone", 90, 640, 940, 130, 110, { bold: true, color: "white" }),
-    fld("Agent", "agent.name", 90, 800, 940, 80, 64, { color: "white" }),
+    txt("Headline", G.justListed, 90, 96, 920, 500, 250, { ...SERIF, color: "white", lineHeight: 0.96 }),
+    shp("Accent rule", "rect", 90, 618, 160, 10, "brand:secondary"),
+    fld("Phone", "agent.phone", 90, 670, 940, 130, 110, { bold: true, color: "white" }),
+    fld("Agent", "agent.name", 90, 816, 940, 80, 64, { color: "white" }),
     logo(1160, 90, 480, 200),
     qr(1200, 400, 400),
-    txt("QR caption", G.scan, 1150, 820, 500, 120, 44, { bold: true, color: "brand:primary", align: "center", lineHeight: 1.2 }),
+    txt("QR caption", G.scan, 1150, 830, 500, 130, 52, { ...SERIF, color: "brand:primary", align: "center", lineHeight: 1.1 }),
     imprint(t.artifactType, 90, 1010, 940, 200, 22, "white"),
   ])]
 }
@@ -3035,7 +3245,7 @@ function newsletterPages(t: DesignTemplate, z: DesignSize): DesignPage[] {
   const tH = (s: string, size: number, w: number, lh = 1.25) => layoutText(s, size, w).length * lineAdvance(size, lh)
   const slotOf = (d: NewsletterSectionTypeDef) => NEWSLETTER_COPY.slots[d.key] ?? d.description
   const panel = (d: NewsletterSectionTypeDef, x: number, y: number, w: number, h: number, fill: DesignColor = "paper") => shp(`Panel: ${nlLabel(d)}`, "rect", x, y, w, h, fill, { radius: 8 })
-  const head = (d: NewsletterSectionTypeDef, x: number, y: number, w: number, color: DesignColor = "brand:accent") => eyebrow(nlLabel(d), x + P, y + P, w - 2 * P, 9, color)
+  const head = (d: NewsletterSectionTypeDef, x: number, y: number, w: number, color: DesignColor = "brand:primary") => eyebrow(nlLabel(d), x + P, y + P, w - 2 * P, 9, color)
   const slotTxt = (d: NewsletterSectionTypeDef, x: number, y: number, w: number, h: number, size = SLOT) => txt(`Slot: ${nlLabel(d)}`, slotOf(d), x, y, w, Math.max(size * 1.4, h), size, { lineHeight: SLH })
 
   const generic = (d: NewsletterSectionTypeDef, size = SLOT): NlBlock => ({
@@ -3045,9 +3255,13 @@ function newsletterPages(t: DesignTemplate, z: DesignSize): DesignPage[] {
   const BUILD: Record<string, (d: NewsletterSectionTypeDef) => NlBlock> = {
     agent_intro: (d) => {
       const PH = 64, tw = (w: number) => w - 2 * P - PH - 16
-      return { half: false, grow: 1, minH: (w) => HEAD + Math.max(PH, tH(slotOf(d), SLOT, tw(w), SLH) + 24) + P,
+      // sized for a bio of three lines beside the photograph — the height the opening note had, so the issue keeps its pages; a
+      // longer bio is cut to the whole sentences its box holds (fieldShown), and the box grows with the page's leftover height
+      return { half: false, grow: 1, minH: (w) => HEAD + Math.max(PH, SLOT * SLH * 3 + 18) + P,
         build: (x, y, w, h) => [panel(d, x, y, w, h), head(d, x, y, w), photo("Agent photo", x + P, y + HEAD, PH, PH, { mask: "circle" }),
-          slotTxt(d, x + P + PH + 16, y + HEAD, tw(w), h - HEAD - P - 24), fld("Signature", "agent.name", x + P + PH + 16, y + h - P - 18, tw(w), 16, 11, { bold: true, color: "brand:primary" })] }
+          // ZT2: the agent's own bio (agents row; a held line from the name, brand and telephone when empty) in place of a line
+          // asking the agent to type an opening note; the signature is the agent's name in the serif
+          fld("Agent bio", "agent.bio", x + P + PH + 16, y + HEAD, tw(w), Math.max(SLOT * 1.4, h - HEAD - P - 18), SLOT, { lineHeight: SLH }), fld("Signature", "agent.name", x + P + PH + 16, y + h - P - 16, tw(w), 16, 12, { ...SERIF, color: "brand:primary" })] }
     },
     market_update: (d) => {
       const TILE_H = 92, GAP = 10
@@ -3103,7 +3317,7 @@ function newsletterPages(t: DesignTemplate, z: DesignSize): DesignPage[] {
       const cw = (w: number) => (w - 2 * P - (COLS - 1) * CG) / COLS
       const rowsOf = (w: number) => {
         const rs: Array<{ items: typeof NEWSLETTER_COPY.tips; h: number }> = []
-        for (let i = 0; i < NEWSLETTER_COPY.tips.length; i += COLS) { const items = NEWSLETTER_COPY.tips.slice(i, i + COLS); rs.push({ items, h: Math.max(...items.map((c) => FS * 1.75 + tH(c.text, FS * 0.9, cw(w) - FS * 1.1, 1.35))) + 4 }) }
+        for (let i = 0; i < NEWSLETTER_COPY.tips.length; i += COLS) { const items = NEWSLETTER_COPY.tips.slice(i, i + COLS); rs.push({ items, h: Math.max(...items.map((c) => FS * 1.75 + (Math.max(1, layoutText(c.title, FS * 1.15, cw(w) - FS * 1.1).length) - 1) * FS * 1.15 * 1.25 + tH(c.text, FS * 0.9, cw(w) - FS * 1.1, 1.35))) + 4 }) }
         return rs
       }
       return { half: false, grow: 0, minH: (w) => HEAD + rowsOf(w).reduce((a, r) => a + r.h + 12, -12) + P,
@@ -3162,7 +3376,7 @@ function newsletterPages(t: DesignTemplate, z: DesignSize): DesignPage[] {
     const weight = rs.reduce((a, r) => a + r.grow, 0)
     const layers: L[] = pi === 0
       ? [shp("Masthead", "rect", 0, 0, z.width, 122, "brand:primary"), shp("Masthead rule", "rect", 0, 122, z.width, 4, "brand:accent"), logo(X, 26, 110, 60),
-          fld("Brand", "brand.display_name", 164, 20, z.width - 164 - X, 28, 22, { bold: true, color: "white" }), txt("Masthead line", NEWSLETTER_COPY.mastheadLine, 164, 50, 250, 16, 11, { color: "white" }),
+          fld("Brand", "brand.display_name", 164, 20, z.width - 164 - X, 28, 22, { ...SERIF, color: "white" }), txt("Masthead line", NEWSLETTER_COPY.mastheadLine, 164, 50, 250, 16, 11, { color: "white" }),
           fld("Issue", "issue.label", 164, 68, z.width - 164 - X, 16, 10, { bold: true, color: "white" }),
           txt("In this issue", `${NEWSLETTER_COPY.contentsTitle}: ${secs.map(nlLabel).join(" · ")}`, 164, 88, z.width - 164 - X, 30, 8, { color: "white" })]
       : [shp("Top bar", "rect", 0, 0, z.width, 10, "brand:primary"), fld("Running head", "brand.display_name", X, 20, 300, 14, 9, { bold: true, color: "brand:primary" }),
@@ -3187,54 +3401,64 @@ function newsletterPages(t: DesignTemplate, z: DesignSize): DesignPage[] {
 }
 
 const TEMPLATE_DEFS: Array<Omit<DesignTemplate, "build" | "origin" | "author"> & { author?: typeof DESIGN_TEMPLATE_AUTHOR_Y2 | typeof DESIGN_TEMPLATE_AUTHOR_ZT; pages: (t: DesignTemplate, z: DesignSize) => DesignPage[] }> = [
-  { id: "fp-flyer-feature", artifactType: "flyer", label: "Feature flyer", description: "Signature Listing family. A full-width photo under a curved brand band with a ribbon of your secondary colour, your logo on a hanging tag, the address, city and price from the listing, the facts on line icons, a description, your contact lines and a QR.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_ZT,
+  { id: "fp-flyer-feature", artifactType: "flyer", label: "Feature flyer", description: "Signature Listing family. A full-bleed photograph under a brand scrim with the address and price set in the editorial serif, the beds, baths and size as a serif strip, the listing's own description, your contact lines and a QR.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_ZT,
     pages: (t, z) => signatureFlyer(t, z) },
-  { id: "fp-newsletter-two-column", artifactType: "newsletter", label: "Two-column newsletter", description: "A masthead band, two columns of local notes, a photo with caption, and a back page with your contact block and a QR to subscribe.", size: "letter",
+  { id: "fp-newsletter-two-column", artifactType: "newsletter", label: "Two-column newsletter", description: "A masthead band with your brand in the serif, the market reading's four figures with its source line (blank, with the reason, when there is no reading), your own bio, a feature photo, and a back page with your contact block and a QR to subscribe.", size: "letter",
     pages: (t, z) => [
       page("Front", [
         shp("Masthead", "rect", 0, 0, 612, 120, "brand:primary"), logo(36, 28, 110, 64),
-        fld("Brand name", "brand.display_name", 170, 34, 400, 30, 22, { bold: true, color: "white" }),
+        fld("Brand name", "brand.display_name", 170, 32, 400, 32, 26, { ...SERIF, color: "white" }),
         txt("Issue", "Local notes · this month", 170, 70, 400, 20, 12, { color: "white" }),
-        eyebrow("This month", 36, 146, 260, 10), txt("Lead story", "What changed on your street", 36, 164, 540, 34, 24, { bold: true, color: "brand:primary" }),
-        txt("Column 1", "Start with the one number your readers care about this month and where it came from. Then explain what it means for someone thinking about moving in the next year.", 36, 212, 258, 300, 11, { lineHeight: 1.45 }),
-        txt("Column 2", "Add a second note: a new park, a road project, a school calendar date or a community event — something a neighbour would forward.", 318, 212, 258, 150, 11, { lineHeight: 1.45 }),
-        photo("Feature photo", 318, 370, 258, 170), txt("Caption", "Caption: where and when this was taken.", 318, 546, 258, 30, 9, { color: "muted" }),
+        eyebrow("This month", 36, 146, 260, 10), txt("Lead story", "Your market, and a word from your agent", 36, 164, 540, 34, 26, { ...SERIF, color: "brand:primary" }),
+        // ZT2: the two columns used to print instructions to the agent ("Start with the one number…", "Add a second note…"). They
+        // now carry the SOURCED market reading (blank, with the source line saying why, when there is none) and the agent's own bio
+        // (a held line from the agent's name, brand and telephone when the agents row has none) — nothing for the agent to overwrite.
+        eyebrow("The numbers", 36, 212, 258, 9),
+        ...(["market.median_asking_price", "market.active_listings", "market.new_listings_30d", "market.avg_days_on_market"] as const).flatMap((f, i) => [
+          shp(`Figure rule ${i + 1}`, "rect", 36, 232 + i * 56, 258, 0.6, "muted", { opacity: 0.6 }),
+          fld(`Figure ${i + 1}`, f, 36, 238 + i * 56, 258, 28, 22, { bold: true, color: "brand:primary" }),
+          txt(`Figure ${i + 1} label`, DESIGN_FIELDS[f], 36, 266 + i * 56, 258, 14, 9, { color: "muted" }),
+        ]),
+        fld("Market source", "market.source", 36, 462, 258, 52, 8.5, { color: "muted", lineHeight: 1.35 }),
+        eyebrow("From your agent", 318, 212, 258, 9),
+        fld("Agent bio", "agent.bio", 318, 232, 258, 128, 11, { lineHeight: 1.45 }),
+        photo("Feature photo", 318, 370, 258, 170),
         pImprint(t.artifactType, z),
       ]),
       page("Back", [
         shp("Top band", "band", 0, 0, 612, 140, "brand:primary", { flip: true }),
-        eyebrow("Stay in touch", 36, 170, 300, 10), txt("Heading", "Questions about your home's value or a move?", 36, 190, 540, 60, 22, { bold: true, color: "brand:primary" }),
+        eyebrow("Stay in touch", 36, 170, 300, 10), txt("Heading", "Questions about your home's value or a move?", 36, 190, 540, 60, 22, { ...SERIF, color: "brand:primary" }),
         ...contactBlock(36, 270, 300, 12), qr(440, 270, 120), txt("QR caption", "Scan to get next month's notes", 420, 396, 160, 30, 10, { align: "center", color: "muted" }),
         pImprint(t.artifactType, z),
       ]),
     ] },
-  { id: "fp-social-square-listing", artifactType: "social_post", label: "Square listing carousel", description: "Signature Listing family. Three square slides: the cover (photo, curved band, the address, price and city from the listing), the details (a room photo and the facts) and the visit (your portrait, your contact lines and the call to action).", size: "square_1080", author: DESIGN_TEMPLATE_AUTHOR_ZT,
+  { id: "fp-social-square-listing", artifactType: "social_post", label: "Square listing carousel", description: "Signature Listing family. Three square slides: the cover (the photograph under a brand scrim, the address and price in the serif), the home (a room photo and the listing's own description) and the visit (your card, your contact lines and the call to action).", size: "square_1080", author: DESIGN_TEMPLATE_AUTHOR_ZT,
     pages: (t) => signatureCarousel(t) },
-  { id: "fp-story-cover-arch", artifactType: "story_cover", label: "Story cover with brand band", description: "Signature Listing family. A tall photo over the curved band and ribbon, your logo on a hanging tag, a short title, the address from the listing and your name — sized for stories and reel covers.", size: "story_1080x1920", author: DESIGN_TEMPLATE_AUTHOR_ZT,
+  { id: "fp-story-cover-arch", artifactType: "story_cover", label: "Story cover with photo scrim", description: "Signature Listing family. A tall photograph under a brand scrim, a short serif title, the address from the listing and your name, with the bottom of the frame left clear for the app's controls — sized for stories and reel covers.", size: "story_1080x1920", author: DESIGN_TEMPLATE_AUTHOR_ZT,
     pages: (t) => signatureStory(t) },
-  { id: "fp-brochure-trifold-listing", artifactType: "brochure", label: "Tri-fold listing brochure", description: "A letter roll-fold on the printer's real sheet (3.625 in tuck panel, mirrored sides). Outside: a hero cover with the address and price from the listing, a back panel with your contact block, a QR and the imprint, and a flap of three highlights. Inside: the home, a photo gallery and the area.", size: "trifold_letter", author: DESIGN_TEMPLATE_AUTHOR_ZT,
+  { id: "fp-brochure-trifold-listing", artifactType: "brochure", label: "Tri-fold listing brochure", description: "A letter roll-fold on the printer's real sheet (3.625 in tuck panel, mirrored sides). Outside: a photographic cover under the brand scrim with the address and price in the serif, a back panel with your contact block, a QR and the imprint, and a flap with the facts set large. Inside: the listing's own description, a photo gallery and the area.", size: "trifold_letter", author: DESIGN_TEMPLATE_AUTHOR_ZT,
     pages: (t) => listingTrifoldPages(t) },
-  { id: "fp-deck-clean", artifactType: "slide_deck", label: "Clean slide deck", description: "Presentation family. A title slide with your logo tag, an agenda of three numbered parts, a photo-and-point slide and a closing slide with your contact lines and a QR.", size: "slide_16x9", author: DESIGN_TEMPLATE_AUTHOR_ZT,
+  { id: "fp-deck-clean", artifactType: "slide_deck", label: "Editorial slide deck", description: "Presentation family. A title slide on the brand field with a turned spine label beside the photograph, an agenda opened by large serif numerals, one idea a slide, and a close with your contact lines and a QR on a white card.", size: "slide_16x9", author: DESIGN_TEMPLATE_AUTHOR_ZT,
     pages: (t) => presentationDeck(t) },
-  { id: "fp-book-booklet", artifactType: "book", label: "Booklet", description: "Guide Library family. A 5.5×8.5 in booklet: a cover with the curved band, a chapter opener with a pull line, two more chapters and a back page with your contact lines and a QR.", size: "half_letter", author: DESIGN_TEMPLATE_AUTHOR_ZT,
+  { id: "fp-book-booklet", artifactType: "book", label: "Booklet", description: "Guide Library family. A 5.5×8.5 in booklet: an arch-framed cover photograph under a keyline, a chapter opener with a serif numeral and a pull line, two more chapters with a notes panel, and a back page with your contact lines and a QR.", size: "half_letter", author: DESIGN_TEMPLATE_AUTHOR_ZT,
     pages: (t, z) => guideBooklet(t, z) },
-  { id: "fp-postcard-neighbor", artifactType: "postcard", label: "Neighbor postcard", description: "Neighbor Mail family. Front: a street photo under the curved band, your logo tag and one message. Back: your note, your contact lines, a QR and a clear mailing panel.", size: "postcard_6x9", author: DESIGN_TEMPLATE_AUTHOR_ZT,
+  { id: "fp-postcard-neighbor", artifactType: "postcard", label: "Neighbor postcard", description: "Neighbor Mail family. Front: an editorial masthead with your brand, one serif headline and your name beside a street photo. Back: a salutation, your own bio, a no-obligation offer, your signature, your contact lines, a QR and a clear mailing panel.", size: "postcard_6x9", author: DESIGN_TEMPLATE_AUTHOR_ZT,
     pages: (t) => mailNeighbor(t) },
-  { id: "fp-property-sheet", artifactType: "property_sheet", label: "Property fact sheet", description: "Signature Listing family. A header with the address and your logo tag, the photo, the price and facts from the listing, a features checklist, your contact lines and a QR.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_ZT,
+  { id: "fp-property-sheet", artifactType: "property_sheet", label: "Property fact sheet", description: "Signature Listing family. The photograph under a brand scrim with the address in the serif, the price and facts on one ruled line, the listing's own description with two detail photos, your logo, contact lines and a QR.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_ZT,
     pages: (t, z) => signatureSheet(t, z) },
-  { id: "fp-thumb-bold", artifactType: "thumbnail", label: "Bold video thumbnail", description: "Signature Listing family. A brand field with your logo tag, a large title and the area from the listing beside the photo — legible at the size a video list shows it.", size: "thumb_1280x720", author: DESIGN_TEMPLATE_AUTHOR_ZT,
+  { id: "fp-thumb-bold", artifactType: "thumbnail", label: "Bold video thumbnail", description: "Signature Listing family. A large serif title and the area from the listing on a brand scrim drawn across the photograph — legible at the size a video list shows it.", size: "thumb_1280x720", author: DESIGN_TEMPLATE_AUTHOR_ZT,
     pages: (t) => signatureThumb(t) },
-  { id: "fp-lead-magnet-guide", artifactType: "lead_magnet", label: "Checklist guide", description: "Guide Library family. A cover with what is inside and who it is from, a five-step checklist with boxes to tick, and a next-step page with your card, contact lines and a QR.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_ZT,
+  { id: "fp-lead-magnet-guide", artifactType: "lead_magnet", label: "Checklist guide", description: "Guide Library family. An arch-framed cover photograph beside the title with what is inside and who it is from, a five-step checklist with boxes to tick, and a next-step page with your card, contact lines and a QR.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_ZT,
     pages: (t, z) => guideMagnet(t, z) },
-  { id: "fp-open-house-sign", artifactType: "open_house_sign", label: "Open-house sign", description: "Street Signage family. An 18×24 in sign: a large OPEN HOUSE headline on the brand field with your logo tag, the day and time, the address from the listing and your name — readable from the curb.", size: "sign_18x24", author: DESIGN_TEMPLATE_AUTHOR_ZT,
+  { id: "fp-open-house-sign", artifactType: "open_house_sign", label: "Open-house sign", description: "Street Signage family. An 18×24 in sign: OPEN HOUSE in the serif at street scale on the brand field with your logo on a white plate, the open-house date from the listing (an invitation when none is set), the address and your name — readable from the curb.", size: "sign_18x24", author: DESIGN_TEMPLATE_AUTHOR_ZT,
     pages: (t) => signageOpenHouse(t) },
-  { id: "fp-cma-slides", artifactType: "cma_slides", label: "Market analysis slides", description: "Market Pulse family. A title slide, a recent-sales table to fill in from the analysis (it prints no figure of its own) and how to read it — the CMA disclaimer rides the imprint of every slide.", size: "slide_16x9", author: DESIGN_TEMPLATE_AUTHOR_ZT,
+  { id: "fp-cma-slides", artifactType: "cma_slides", label: "Market analysis slides", description: "Market Pulse family. A title slide, a recent-sales table read from the analysis's sourced sales (each with its date, price and source; it stays blank, with a plain note, when none is on file) and how to read it on the family's module grid — the CMA disclaimer rides the imprint of every slide.", size: "slide_16x9", author: DESIGN_TEMPLATE_AUTHOR_ZT,
     pages: (t) => marketSlides(t) },
-  { id: "fp-buyer-consult", artifactType: "buyer_presentation", label: "Buyer consultation slides", description: "Presentation family. Welcome with your card, how the search works and what to have ready — buyer content only, no seller pricing.", size: "slide_16x9", author: DESIGN_TEMPLATE_AUTHOR_ZT,
+  { id: "fp-buyer-consult", artifactType: "buyer_presentation", label: "Buyer consultation slides", description: "Presentation family. Welcome with your card, how the search works opened by large serif numerals, and what to have ready — buyer content only, no seller pricing.", size: "slide_16x9", author: DESIGN_TEMPLATE_AUTHOR_ZT,
     pages: (t) => presentationBuyer(t) },
-  { id: "fp-infographic-glance", artifactType: "infographic", label: "At-a-glance infographic", description: "Market Pulse family. Four figures bound to the market reading (active and new listings, median asking price, days on market), each with its label, and the source line of the reading — a figure with no source stays blank.", size: "portrait_1080x1350", author: DESIGN_TEMPLATE_AUTHOR_ZT,
+  { id: "fp-infographic-glance", artifactType: "infographic", label: "At-a-glance infographic", description: "Market Pulse family. Four figures bound to the market reading (active and new listings, median asking price, days on market) on a Swiss module grid, the first inverted on the brand field, and the source line of the reading — a figure with no source stays blank.", size: "portrait_1080x1350", author: DESIGN_TEMPLATE_AUTHOR_ZT,
     pages: (t) => marketInfographic(t) },
-  { id: "fp-email-header", artifactType: "email_header", label: "Email header", description: "Market Pulse family. A brand band with your logo tag, your brand name and the section line for the top of an email; the imprint sits on the band.", size: "email_header_600x200", author: DESIGN_TEMPLATE_AUTHOR_ZT,
+  { id: "fp-email-header", artifactType: "email_header", label: "Email header", description: "Market Pulse family. Your logo on a white plate, the section line and your brand name in the serif on the brand field for the top of an email; the imprint sits beneath a hairline.", size: "email_header_600x200", author: DESIGN_TEMPLATE_AUTHOR_ZT,
     pages: (t) => marketEmailHeader(t) },
   // ── THE SELLER BOX KIT (OC-30) — seven pieces, each with a QR to the seller's digital kit ────────────────────────────────
   { id: "fp-box-pre-listing-presentation", artifactType: "pre_listing_presentation", label: "Pre-listing presentation", description: "Cover, welcome, meet your agent, the process, then pricing, preparation, marketing, showings, offers, closing and money explained one page at a time, a plan to fill in together and the QR to the digital kit.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_Y2,
@@ -3242,12 +3466,12 @@ const TEMPLATE_DEFS: Array<Omit<DesignTemplate, "build" | "origin" | "author"> &
       const im = () => pImprint(t.artifactType, z)
       const chapters = PRESENTATION_SECTION_KEYS.map((k, i) => teachPage(t, z, copyOf(k), i + 1))
       return [
-        page("Cover", [logo(206, 60, 200, 80), txt("Title", "Your pre-listing plan", 36, 200, 540, 60, 40, { bold: true, color: "brand:primary" }), txt("Subtitle", "Built around your goals and your home", 36, 262, 540, 30, 16, { color: "brand:accent" }), photo("Agent or home photo", 166, 320, 280, 280, { mask: "circle" }), shp("Footer band", "rect", 0, 630, 612, 70, "brand:primary"), fld("Agent", "agent.name", 36, 650, 300, 30, 18, { color: "white" }), im()]),
-        page("Welcome", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Welcome", 36, 48, 300, 10), txt("Heading", "We start with you", 36, 66, 540, 44, 30, { color: "brand:primary" }), txt("Subheading", "A plan, not a pitch.", 36, 116, 540, 24, 13, { color: "brand:accent" }), ...card("Your goals", "Timing, price expectations and what success means to you — in your words.", 36, 170, 540, 110, 12), ...card("Your options", "The choices in front of you and their trade-offs, before anything is signed.", 36, 300, 540, 110, 12), ...card("Your next step", "A short questionnaire so our meeting is about your home, not general talk.", 36, 430, 540, 110, 12), im()]),
+        page("Cover", [logo(206, 60, 200, 80), txt("Title", "Your pre-listing plan", 36, 200, 540, 60, 40, { ...SERIF, color: "brand:primary" }), txt("Subtitle", "Built around your goals and your home", 36, 262, 540, 30, 16, { color: "muted" }), photo("Agent or home photo", 166, 320, 280, 280, { mask: "circle" }), shp("Footer band", "rect", 0, 630, 612, 70, "brand:primary"), fld("Agent", "agent.name", 36, 650, 300, 30, 18, { color: "white" }), im()]),
+        page("Welcome", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Welcome", 36, 48, 300, 10), txt("Heading", "We start with you", 36, 66, 540, 44, 30, { color: "brand:primary" }), txt("Subheading", "A plan, not a pitch.", 36, 116, 540, 24, 13, { color: "muted" }), ...card("Your goals", "Timing, price expectations and what success means to you — in your words.", 36, 170, 540, 110, 12), ...card("Your options", "The choices in front of you and their trade-offs, before anything is signed.", 36, 300, 540, 110, 12), ...card("Your next step", "A short questionnaire so our meeting is about your home, not general talk.", 36, 430, 540, 110, 12), im()]),
         agentTeamFront(t, z),
         page("Process", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("How it works", 36, 48, 300, 10), txt("Heading", "From today to the closing table", 36, 66, 540, 44, 28, { color: "brand:primary" }), ...iconRows([["home", "Understand the home", "Its story, its updates, what a buyer will ask."], ["tag", "Price it with evidence", "Recent nearby sales and today's competition."], ["camera", "Prepare and present", "Repairs, staging and photography."], ["calendar", "Market and show", "Launch, showings and feedback."], ["key", "Negotiate and close", "Offers, inspections and the hand-over."]], 36, 130, 540, 96, 50), im()]),
         ...chapters,
-        page("Your plan", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Consultation", 36, 48, 300, 10), txt("Heading", "Your plan, filled in together", 36, 66, 540, 44, 28, { color: "brand:primary" }), txt("Subheading", "We complete this page at our meeting. Nothing on it is decided before then.", 36, 116, 540, 24, 13, { color: "brand:accent" }), ...writeIns(["Target date to list", "Price range we agree on", "Work to finish before photos", "Next actions, and who does each", "Questions to answer before you decide"], 36, 170, 540, 100), im()]),
+        page("Your plan", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Consultation", 36, 48, 300, 10), txt("Heading", "Your plan, filled in together", 36, 66, 540, 44, 28, { color: "brand:primary" }), txt("Subheading", "We complete this page at our meeting. Nothing on it is decided before then.", 36, 116, 540, 24, 13, { color: "muted" }), ...writeIns(["Target date to list", "Price range we agree on", "Work to finish before photos", "Next actions, and who does each", "Questions to answer before you decide"], 36, 170, 540, 100), im()]),
         page("Next step", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Your next step", 36, 48, 300, 10), txt("Heading", "See your plan online", 36, 66, 540, 44, 28, { color: "brand:primary" }), txt("Body", "Scan the code to open the same plan as this box, with each short video and its words.", 36, 120, 300, 90, 13, { lineHeight: 1.45 }), qr(400, 110, 150), ...contactBlock(36, 260, 340, 13), im()]),
       ]
     } },
@@ -3256,43 +3480,45 @@ const TEMPLATE_DEFS: Array<Omit<DesignTemplate, "build" | "origin" | "author"> &
       const im = () => pImprint(t.artifactType, z)
       const q = (label: string, y: number): L[] => [txt(`Question: ${label}`, label, 36, y, 540, 22, 13, { bold: true, color: "brand:primary" }), shp(`Line 1: ${label}`, "rule", 36, y + 46, 540, 0.8, "muted"), shp(`Line 2: ${label}`, "rule", 36, y + 76, 540, 0.8, "muted")]
       return [
-        page("Cover", [shp("Band", "band", 0, 0, 612, 240, "brand:primary", { flip: true }), logo(36, 40, 150, 60), txt("Title", "Getting to know your home and your goals", 36, 290, 540, 100, 34, { bold: true, color: "brand:primary" }), txt("Prepared for", "Prepared for: ", 36, 410, 540, 26, 14), fld("Agent", "agent.name", 36, 460, 400, 26, 16, { color: "brand:accent" }), txt("QR caption", "Prefer to answer online? Scan the code. Your answers update your plan.", 36, 590, 400, 44, 13, { color: "muted", lineHeight: 1.3 }), qr(468, 560, 108), im()]),
+        page("Cover", [shp("Band", "band", 0, 0, 612, 240, "brand:primary", { flip: true }), logo(36, 40, 150, 60), txt("Title", "Getting to know your home and your goals", 36, 290, 540, 100, 34, { ...SERIF, color: "brand:primary" }), txt("Prepared for", "Prepared for: ", 36, 410, 540, 26, 14), fld("Agent", "agent.name", 36, 460, 400, 26, 16, { color: "brand:primary" }), txt("QR caption", "Prefer to answer online? Scan the code. Your answers update your plan.", 36, 590, 400, 44, 13, { color: "muted", lineHeight: 1.3 }), qr(468, 560, 108), im()]),
         page("Your goals", [eyebrow("Your goals", 36, 40, 300, 10), ...q("What would make this sale a success for you?", 70), ...q("When would you ideally like to move?", 170), ...q("Have you found your next home?", 270), ...q("What concerns you most about selling?", 370), im()]),
         page("Your home", [eyebrow("Your home", 36, 40, 300, 10), ...q("What do you love most about the home?", 70), ...q("What has been updated, and roughly when?", 170), ...q("Is there anything a buyer should know?", 270), ...q("Pets, access or association rules to plan around?", 370), im()]),
         page("Systems", [eyebrow("Systems and condition", 36, 40, 300, 10), ...q("Roof: about what year, and is there a receipt?", 70), ...q("Heating and air, water heater: about what year?", 170), ...q("Known repairs, leaks or past water damage?", 270), ...q("Permits for past work?", 370), txt("Note", "This does not replace the disclosures your state requires.", 36, 480, 540, 20, 10, { color: "muted" }), im()]),
         page("Ownership", [eyebrow("Ownership and association", 36, 40, 300, 10), ...q("Everyone named on the deed", 70), ...q("Association name, contact and approval rules", 170), ...q("Leases, liens or equipment contracts (such as solar)", 270), ...q("Flood zone and insurance claims, if you know them", 370), im()]),
-        page("Money", [eyebrow("Your financial picture", 36, 40, 300, 10), txt("Note", "Estimates only. Please do not write account numbers here.", 36, 56, 540, 20, 11, { color: "brand:accent" }), ...q("Lender for each loan on the home", 90), ...q("What do you need the sale to cover?", 190), ...q("Credits or repairs you would consider offering", 290), ...q("Your timing for the move", 390), im()]),
+        page("Money", [eyebrow("Your financial picture", 36, 40, 300, 10), txt("Note", "Estimates only. Please do not write account numbers here.", 36, 56, 540, 20, 11, { color: "brand:primary" }), ...q("Lender for each loan on the home", 90), ...q("What do you need the sale to cover?", 190), ...q("Credits or repairs you would consider offering", 290), ...q("Your timing for the move", 390), im()]),
         page("Stays and marketing", [eyebrow("What stays, and how it is shown", 36, 40, 300, 10), ...q("Appliances and fixtures that stay", 70), ...q("Items you plan to take with you", 170), ...q("Rooms or items to keep out of photos", 270), ...q("Open houses: yes, no or ask me first", 370), im()]),
       ]
     } },
   { id: "fp-box-lid", artifactType: "vip_pre_listing_experience_lid", label: "Pre-listing box lid", description: "The box lid: your logo, a large title, who it is prepared for, the address and a QR to the digital kit.", size: "box_lid_12x9",
-    pages: (t, z) => [page("Lid", [shp("Corner", "ellipse", 640, -160, 360, 360, "brand:secondary", { opacity: 0.45 }), shp("Top band", "rect", 0, 0, 864, 24, "brand:primary"), logo(332, 50, 200, 90), txt("Title", "Your home. Your next chapter.", 60, 190, 744, 70, 52, { color: "brand:primary" }), eyebrow("Your pre-listing experience", 60, 276, 744, 18), shp("Rule", "rule", 60, 330, 744, 2, "brand:accent"), txt("Prepared for", "Prepared for: ", 60, 350, 560, 34, 22), fld("Address", "listing.address", 60, 392, 560, 34, 22), qr(684, 360, 120), fld("Agent", "agent.name", 60, 470, 500, 26, 16, { color: "muted" }), imprint(t.artifactType, 60, 540, 744, 60, 9)])] },
+    pages: (t, z) => [page("Lid", [shp("Corner", "ellipse", 640, -160, 360, 360, "brand:secondary", { opacity: 0.45 }), shp("Top band", "rect", 0, 0, 864, 24, "brand:primary"), logo(332, 50, 200, 90), txt("Title", "Your home. Your next chapter.", 60, 190, 744, 70, 50, { ...SERIF, color: "brand:primary" }), eyebrow("Your pre-listing experience", 60, 276, 744, 18), shp("Rule", "rule", 60, 330, 744, 2, "brand:accent"), txt("Prepared for", "Prepared for: ", 60, 350, 560, 34, 22), fld("Address", "listing.address", 60, 392, 560, 34, 22), qr(684, 360, 120), fld("Agent", "agent.name", 60, 470, 500, 26, 16, { color: "muted" }), imprint(t.artifactType, 60, 540, 744, 60, 9)])] },
   { id: "fp-box-home-description", artifactType: "home_description_brochure", label: "Home description brochure", description: "An eight-page booklet that tells the home's story: cover photo, the rooms, the facts from the listing, the updates, inside and outside, the area and a notes page.", size: "half_letter", author: DESIGN_TEMPLATE_AUTHOR_Y2,
     pages: (t, z) => {
       const im = () => pImprint(t.artifactType, z, 6)
       return [
-        page("Cover", [photo("Cover photo", 0, 0, 396, 380), shp("Band", "band", 0, 320, 396, 100, "brand:primary"), fld("Address", "listing.address", 30, 430, 336, 50, 20, { bold: true, color: "brand:primary" }), fld("City", "listing.city_state", 30, 484, 336, 20, 11, { color: "muted" }), logo(30, 516, 110, 30), im()]),
-        page("The rooms", [eyebrow("The rooms", 30, 36, 300, 9), txt("Heading", "How the home lives", 30, 52, 336, 34, 20, { bold: true, color: "brand:primary" }), photo("Room photo", 30, 96, 336, 190), txt("Body", "Walk the reader through the main rooms in the order a visitor sees them.", 30, 296, 336, 200, 11, { lineHeight: 1.5 }), im()]),
-        page("Updates", [eyebrow("Updates", 30, 36, 300, 9), txt("Heading", "What has been done", 30, 52, 336, 34, 20, { bold: true, color: "brand:primary" }), ...iconRows([["tools", "Update", "What and when, as the seller recorded it."], ["tools", "Update", "What and when, as the seller recorded it."], ["tools", "Update", "What and when, as the seller recorded it."]], 30, 100, 336, 84, 40), im()]),
-        page("Highlights", [eyebrow("Property highlights", 30, 36, 300, 9), txt("Heading", "The facts", 30, 52, 336, 34, 20, { bold: true, color: "brand:primary" }), ico("tag", 30, 104, 22), fld("Price", "listing.price", 62, 106, 300, 20, 14, { bold: true }), ico("home", 30, 140, 22), fld("Beds", "listing.beds", 62, 142, 300, 20, 13), ico("star", 30, 176, 22), fld("Baths", "listing.baths", 62, 178, 300, 20, 13), ico("box", 30, 212, 22), fld("Square feet", "listing.sqft", 62, 214, 300, 20, 13), photo("Feature photo", 30, 260, 336, 220), im()]),
-        page("Inside", [eyebrow("Inside the home", 30, 36, 300, 9), txt("Heading", "Room by room", 30, 52, 336, 34, 20, { bold: true, color: "brand:primary" }), ...writeIns(["Kitchen and dining", "Primary bedroom and bath", "Other bedrooms and bathrooms", "Flooring and recent updates"], 30, 100, 336, 96, 11), im()]),
-        page("Outside", [eyebrow("Outdoor living", 30, 36, 300, 9), txt("Heading", "Beyond the back door", 30, 52, 336, 34, 20, { bold: true, color: "brand:primary" }), ...writeIns(["Lot and landscaping", "Porch, patio or pool", "Parking and storage", "Other improvements"], 30, 100, 336, 96, 11), im()]),
-        page("The area", [eyebrow("The area", 30, 36, 300, 9), txt("Heading", "Around the home", 30, 52, 336, 34, 20, { bold: true, color: "brand:primary" }), txt("Body", "Parks, shops and routes nearby, with distances a buyer can check.", 30, 96, 336, 200, 11, { lineHeight: 1.5 }), qr(138, 330, 120), im()]),
-        page("Notes", [eyebrow("Your notes", 30, 36, 300, 9), txt("Heading", "For your walk-through", 30, 52, 336, 34, 20, { bold: true, color: "brand:primary" }), ...writeIns(["Favorite features", "Questions about the property", "Information to request"], 30, 100, 336, 110, 11), ...contactBlock(30, 440, 336, 9), im()]),
+        page("Cover", [photo("Cover photo", 0, 0, 396, 380), shp("Band", "band", 0, 320, 396, 100, "brand:primary"), fld("Address", "listing.address", 30, 430, 336, 50, 20, { ...SERIF, color: "brand:primary" }), fld("City", "listing.city_state", 30, 484, 336, 20, 11, { color: "muted" }), logo(30, 516, 110, 30), im()]),
+        page("The rooms", [eyebrow("The rooms", 30, 36, 300, 9), txt("Heading", "How the home lives", 30, 52, 336, 34, 20, { ...SERIF, color: "brand:primary" }), photo("Room photo", 30, 96, 336, 190), fld("Description", "listing.description", 30, 296, 336, 200, 11, { lineHeight: 1.5 }), im()]),
+        // ZT2: the rooms page printed a line asking the agent to "walk the reader through the main rooms"; it now binds the
+        // listing's own description (a held line composed only from the facts on file when the listing has none)
+        page("Updates", [eyebrow("Updates", 30, 36, 300, 9), txt("Heading", "What has been done", 30, 52, 336, 34, 20, { ...SERIF, color: "brand:primary" }), ...iconRows([["tools", "Update", "What and when, as the seller recorded it."], ["tools", "Update", "What and when, as the seller recorded it."], ["tools", "Update", "What and when, as the seller recorded it."]], 30, 100, 336, 84, 40), im()]),
+        page("Highlights", [eyebrow("Property highlights", 30, 36, 300, 9), txt("Heading", "The facts", 30, 52, 336, 34, 20, { ...SERIF, color: "brand:primary" }), ico("tag", 30, 104, 22), fld("Price", "listing.price", 62, 106, 300, 20, 14, { bold: true }), ico("home", 30, 140, 22), fld("Beds", "listing.beds", 62, 142, 300, 20, 13), ico("star", 30, 176, 22), fld("Baths", "listing.baths", 62, 178, 300, 20, 13), ico("box", 30, 212, 22), fld("Square feet", "listing.sqft", 62, 214, 300, 20, 13), photo("Feature photo", 30, 260, 336, 220), im()]),
+        page("Inside", [eyebrow("Inside the home", 30, 36, 300, 9), txt("Heading", "Room by room", 30, 52, 336, 34, 20, { ...SERIF, color: "brand:primary" }), ...writeIns(["Kitchen and dining", "Primary bedroom and bath", "Other bedrooms and bathrooms", "Flooring and recent updates"], 30, 100, 336, 96, 11), im()]),
+        page("Outside", [eyebrow("Outdoor living", 30, 36, 300, 9), txt("Heading", "Beyond the back door", 30, 52, 336, 34, 20, { ...SERIF, color: "brand:primary" }), ...writeIns(["Lot and landscaping", "Porch, patio or pool", "Parking and storage", "Other improvements"], 30, 100, 336, 96, 11), im()]),
+        page("The area", [eyebrow("The area", 30, 36, 300, 9), txt("Heading", "Around the home", 30, 52, 336, 34, 20, { ...SERIF, color: "brand:primary" }), txt("Body", "Parks, shops and routes nearby, with distances a buyer can check.", 30, 96, 336, 200, 11, { lineHeight: 1.5 }), qr(138, 330, 120), im()]),
+        page("Notes", [eyebrow("Your notes", 30, 36, 300, 9), txt("Heading", "For your walk-through", 30, 52, 336, 34, 20, { ...SERIF, color: "brand:primary" }), ...writeIns(["Favorite features", "Questions about the property", "Information to request"], 30, 100, 336, 110, 11), ...contactBlock(30, 440, 336, 9), im()]),
       ]
     } },
-  { id: "fp-box-prep-trifold", artifactType: "prep_your_home_brochure", label: "Prep your home to sell", description: "A letter roll-fold on the printer's real sheet (3.625 in tuck panel, mirrored sides). Outside: a cover with one promise, a hero photo, you and your brand; a back panel with your contact block, a QR and the imprint; a flap of five steps. Inside: room-by-room preparation, how a price is set (no figure is printed), and the launch plan with a QR to the digital plan.", size: "trifold_letter", author: DESIGN_TEMPLATE_AUTHOR_ZT,
+  { id: "fp-box-prep-trifold", artifactType: "prep_your_home_brochure", label: "Prep your home to sell", description: "A letter roll-fold on the printer's real sheet (3.625 in tuck panel, mirrored sides). Outside: a photographic cover under the brand scrim with one promise in the serif and your identity card; a back panel with your logo, contact block, a QR and the imprint; a flap of five ringed steps on the brand field. Inside: room-by-room preparation, how a price is set (no figure is printed), and the launch plan with a QR to the digital plan.", size: "trifold_letter", author: DESIGN_TEMPLATE_AUTHOR_ZT,
     pages: (t) => prepTrifoldPages(t) },
-  { id: "fp-box-just-listed-postcard", artifactType: "just_listed_postcard", label: "Just listed postcard", description: "Neighbor Mail family. Front: the photo, your logo tag and a brand card with JUST LISTED, the address and city. Back: the price and facts from the listing, your contact lines, a note for neighbors, a QR and a clear mailing panel.", size: "postcard_6x9", author: DESIGN_TEMPLATE_AUTHOR_ZT,
+  { id: "fp-box-just-listed-postcard", artifactType: "just_listed_postcard", label: "Just listed postcard", description: "Neighbor Mail family. Front: the photograph with a masthead card (JUST LISTED, the address in the serif, the city) in its sky corner and the imprint on a paper footer. Back: the price and facts from the listing, your contact lines, a note for neighbors, a QR and a clear mailing panel.", size: "postcard_6x9", author: DESIGN_TEMPLATE_AUTHOR_ZT,
     pages: (t) => mailJustListed(t) },
-  { id: "fp-box-just-listed-sign", artifactType: "just_listed_sign", label: "Just listed sign", description: "Street Signage family. A 24×18 in yard sign: JUST LISTED, your telephone and name on the brand field, your logo and a large QR to the listing.", size: "sign_24x18", author: DESIGN_TEMPLATE_AUTHOR_ZT,
+  { id: "fp-box-just-listed-sign", artifactType: "just_listed_sign", label: "Just listed sign", description: "Street Signage family. A 24×18 in yard sign: JUST LISTED in the serif at street scale, your telephone and name on the brand field, your logo and a large QR to the listing on paper.", size: "sign_24x18", author: DESIGN_TEMPLATE_AUTHOR_ZT,
     pages: (t) => signageJustListed(t) },
   // ── ROUND Y (lane Y2; owner 2026-12-09 point 3) — the box inserts, the guides, the buyer's digital worksheet, the newsletter ──
   { id: "fp-box-welcome-note", artifactType: "welcome_note", label: "Welcome note", description: "A one-page letter for the top of the box: your logo, a note from you, what is inside and what happens at the meeting, your contact details and a QR to the digital kit.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_Y2,
     pages: (t, z) => [page("Note", [
       shp("Side rule", "rect", 0, 0, 14, 792, "brand:primary"), logo(36, 40, 160, 60),
       eyebrow("Welcome", 36, 128, 300, 11),
-      fld("Heading", "agent.name", 36, 148, 540, 40, 28, { prefix: "A note from ", bold: true, color: "brand:primary" }),
+      fld("Heading", "agent.name", 36, 148, 540, 40, 28, { prefix: "A note from ", ...SERIF, color: "brand:primary" }),
       shp("Rule", "rule", 36, 196, 80, 2.5, "brand:accent"),
       txt("Letter", "Thank you for asking me to help you plan the sale of your home. Selling a home is a personal decision, and this plan starts from what you have told me so far.\n\nInside you will find your pre-listing presentation, a short questionnaire about the home, an introduction to who will work with you and a guide to preparing for photos. Read them when it suits you, and answer the questions only as far as you are comfortable.\n\nWhen we meet, we will go through your timing, the home itself, how buyers will find it and what selling could mean for you financially. Nothing is decided until you decide it.\n\nWith thanks,", 36, 220, 540, 300, 12.5, { lineHeight: 1.5 }),
       fld("Signature", "agent.name", 36, 540, 300, 30, 20, { bold: true, color: "brand:primary" }),
@@ -3304,21 +3530,19 @@ const TEMPLATE_DEFS: Array<Omit<DesignTemplate, "build" | "origin" | "author"> &
     ])] },
   { id: "fp-agent-team-brochure", artifactType: "agent_team_brochure", label: "Agent and team brochure", description: "Two pages for the box or the presentation folder: you, your License # and brokerage, how decisions are made, who does what, and what a client can expect — with a QR.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_Y2,
     pages: (t, z) => [agentTeamFront(t, z), agentTeamBack(t, z)] },
-  { id: "fp-property-showcase", artifactType: "property_showcase", label: "Property showcase", description: "A one-page showcase: the address and price from the listing, a large photo, beds, baths and square feet, three highlights a buyer can verify, a short description, your contact block and a QR.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_Y2,
+  { id: "fp-property-showcase", artifactType: "property_showcase", label: "Property showcase", description: "A one-page showcase: the address and price from the listing in the serif, a large photo, beds, baths and square feet, the listing's own description (a held line from its facts when the record has none), your contact block and a QR.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_Y2,
     pages: (t, z) => [page("Showcase", [
-      eyebrow("Property showcase", 36, 32, 300, 10), txt("Kicker", "Just listed", 36, 48, 300, 40, 30, { bold: true, color: "brand:primary" }),
-      fld("Address", "listing.address", 36, 92, 380, 26, 18, { bold: true }), fld("City", "listing.city_state", 36, 120, 380, 18, 11, { color: "muted" }),
-      fld("Price", "listing.price", 376, 96, 200, 30, 22, { bold: true, color: "brand:primary", align: "right" }),
+      eyebrow("Property showcase", 36, 32, 300, 10), txt("Kicker", "Just listed", 36, 48, 300, 40, 32, { ...SERIF, color: "brand:primary" }),
+      fld("Address", "listing.address", 36, 92, 380, 26, 18, { ...SERIF }), fld("City", "listing.city_state", 36, 120, 380, 18, 11, { color: "muted" }),
+      fld("Price", "listing.price", 376, 96, 200, 30, 24, { ...SERIF, color: "brand:primary", align: "right" }),
       photo("Lead photo", 36, 150, 540, 300),
       shp("Fact bar", "rect", 36, 462, 540, 44, "paper"),
       ico("home", 52, 473, 22), fld("Beds", "listing.beds", 80, 476, 120, 18, 12),
       ico("star", 230, 473, 22), fld("Baths", "listing.baths", 258, 476, 120, 18, 12),
       ico("tag", 400, 473, 22), fld("Square feet", "listing.sqft", 428, 476, 140, 18, 12),
-      eyebrow("Three highlights", 36, 522, 300, 10),
-      txt("Highlight 1", "A feature a buyer can see and verify, such as an updated kitchen, with its year.", 36, 540, 330, 30, 10.5, { lineHeight: 1.35 }),
-      txt("Highlight 2", "A second feature, such as the lot, the layout or the light, in plain words.", 36, 574, 330, 30, 10.5, { lineHeight: 1.35 }),
-      txt("Highlight 3", "A third feature, such as storage, parking or outdoor space.", 36, 608, 330, 30, 10.5, { lineHeight: 1.35 }),
-      txt("Description", "Describe the home in two sentences a buyer can check against the photos and the facts above.", 36, 646, 330, 40, 10.5, { color: "muted", lineHeight: 1.35 }),
+      // ZT2: the record's own description in place of four lines of instructions to the agent (a held line from its facts when empty)
+      eyebrow("The home", 36, 522, 300, 10),
+      fld("Description", "listing.description", 36, 540, 330, 154, 10.5, { lineHeight: 1.45 }),
       ...contactBlock(390, 530, 186, 9), qr(476, 610, 90),
       pImprint(t.artifactType, z),
     ])] },
@@ -3327,15 +3551,15 @@ const TEMPLATE_DEFS: Array<Omit<DesignTemplate, "build" | "origin" | "author"> &
       const im = () => pImprint(t.artifactType, z)
       return [
         page("Cover", [shp("Cover field", "rect", 0, 0, 612, 470, "brand:primary"), logo(36, 36, 150, 60), eyebrow("Seller guide", 36, 186, 400, 12, "white"),
-          txt("Title", "Selling your home, step by step", 36, 210, 540, 110, 40, { bold: true, color: "white", lineHeight: 1.1 }),
+          txt("Title", "Selling your home, step by step", 36, 210, 540, 110, 40, { ...SERIF, color: "white", lineHeight: 1.1 }),
           shp("Cover band", "band", 0, 410, 612, 120, "brand:accent"),
           txt("Subtitle", "What happens, in what order, and what you decide at each step.", 36, 548, 540, 40, 15, { color: "muted" }),
-          fld("Agent", "agent.name", 36, 620, 360, 26, 16, { bold: true, color: "brand:primary" }), fld("Brand", "brand.display_name", 36, 648, 360, 18, 11, { color: "muted" }), im()]),
+          fld("Agent", "agent.name", 36, 620, 360, 26, 16, { ...SERIF, color: "brand:primary" }), fld("Brand", "brand.display_name", 36, 648, 360, 18, 11, { color: "muted" }), im()]),
         contentsPage(t, z, SELLER_SECTIONS, ["Your prep checklist", "Your goals worksheet"]),
         ...SELLER_SECTIONS.map((sec, i) => teachPage(t, z, sec, i + 1)),
-        page("Prep checklist", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Worksheet", 36, 44, 300, 10), txt("Heading", "Your prep checklist", 36, 62, 540, 40, 28, { bold: true, color: "brand:primary" }),
+        page("Prep checklist", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Worksheet", 36, 44, 300, 10), txt("Heading", "Your prep checklist", 36, 62, 540, 40, 28, { ...SERIF, color: "brand:primary" }),
           ...PREP_STEPS.flatMap((x, i) => [shp(`Box ${i + 1}`, "rect", 36, 130 + i * 84, 18, 18, null, { stroke: "brand:primary", strokeWidth: 1.2 }), txt(`Step ${i + 1}`, x.title, 66, 128 + i * 84, 500, 22, 14, { bold: true, color: "brand:primary" }), txt(`Detail ${i + 1}`, x.text, 66, 152 + i * 84, 500, 20, 11, { color: "muted" })]), im()]),
-        page("Goals worksheet", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Worksheet", 36, 44, 300, 10), txt("Heading", "Your goals worksheet", 36, 62, 540, 40, 28, { bold: true, color: "brand:primary" }),
+        page("Goals worksheet", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Worksheet", 36, 44, 300, 10), txt("Heading", "Your goals worksheet", 36, 62, 540, 40, 28, { ...SERIF, color: "brand:primary" }),
           ...writeIns(["When do you need to move?", "Is your next home secured?", "What must the sale cover?", "What would make this sale a success?", "What worries you most?", "Questions for your agent"], 36, 120, 540, 96), im()]),
         page("Back", [shp("Back field", "rect", 0, 0, 612, 300, "brand:primary"), txt("Back title", "Questions at any step? Ask a person.", 36, 110, 540, 80, 30, { bold: true, color: "white" }), ...contactBlock(36, 340, 330, 13), qr(420, 340, 150), fld("License", "agent.license", 36, 470, 330, 18, 10, { color: "muted" }), logo(36, 560, 160, 60), im()]),
       ]
@@ -3346,16 +3570,16 @@ const TEMPLATE_DEFS: Array<Omit<DesignTemplate, "build" | "origin" | "author"> &
       const cols = ["Home A", "Home B", "Home C"]
       return [
         page("Cover", [photo("Cover photo", 0, 0, 612, 420), shp("Cover band", "band", 0, 360, 612, 130, "brand:primary"), eyebrow("Buyer guide", 36, 400, 400, 12, "white"),
-          txt("Title", "Buying a home, with a plan", 36, 500, 540, 90, 38, { bold: true, color: "brand:primary", lineHeight: 1.1 }),
+          txt("Title", "Buying a home, with a plan", 36, 500, 540, 90, 38, { ...SERIF, color: "brand:primary", lineHeight: 1.1 }),
           txt("Subtitle", "Representation, money, the search, the offer and closing, one step at a time.", 36, 596, 540, 40, 14, { color: "muted" }),
-          fld("Agent", "agent.name", 36, 650, 300, 24, 15, { bold: true, color: "brand:primary" }), logo(430, 640, 146, 54), im()]),
+          fld("Agent", "agent.name", 36, 650, 300, 24, 15, { ...SERIF, color: "brand:primary" }), logo(430, 640, 146, 54), im()]),
         contentsPage(t, z, BUYER_SECTIONS, ["Your home search worksheet", "Your budget worksheet", "Tour and compare"]),
         ...BUYER_SECTIONS.map((sec, i) => teachPage(t, z, sec, i + 1)),
-        page("Search worksheet", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Worksheet", 36, 44, 300, 10), txt("Heading", "Your home search worksheet", 36, 62, 540, 40, 28, { bold: true, color: "brand:primary" }), ...writeIns(BUYER_PLANNING_ROWS, 36, 120, 540, 110), im()]),
-        page("Budget worksheet", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Worksheet", 36, 44, 300, 10), txt("Heading", "Your budget worksheet", 36, 62, 540, 40, 28, { bold: true, color: "brand:primary" }),
-          txt("Note", "Fill this in with your lender. Your own comfort, not the approval amount, sets the number.", 36, 104, 540, 20, 11, { color: "brand:accent" }),
+        page("Search worksheet", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Worksheet", 36, 44, 300, 10), txt("Heading", "Your home search worksheet", 36, 62, 540, 40, 28, { ...SERIF, color: "brand:primary" }), ...writeIns(BUYER_PLANNING_ROWS, 36, 120, 540, 110), im()]),
+        page("Budget worksheet", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Worksheet", 36, 44, 300, 10), txt("Heading", "Your budget worksheet", 36, 62, 540, 40, 28, { ...SERIF, color: "brand:primary" }),
+          txt("Note", "Fill this in with your lender. Your own comfort, not the approval amount, sets the number.", 36, 104, 540, 20, 11, { color: "brand:primary" }),
           ...writeIns(["Monthly payment you are comfortable with", "Property taxes, insurance and dues each month", "Cash for the down payment and closing costs", "Cash to keep in reserve after closing", "Lender and loan program"], 36, 140, 540, 104), im()]),
-        page("Tour and compare", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Worksheet", 36, 44, 300, 10), txt("Heading", "Tour and compare", 36, 62, 540, 40, 28, { bold: true, color: "brand:primary" }),
+        page("Tour and compare", [shp("Top bar", "rect", 0, 0, 612, 12, "brand:primary"), eyebrow("Worksheet", 36, 44, 300, 10), txt("Heading", "Tour and compare", 36, 62, 540, 40, 28, { ...SERIF, color: "brand:primary" }),
           ...cols.map((c, i) => txt(`Column ${c}`, c, 216 + i * 120, 120, 110, 20, 13, { bold: true, color: "brand:primary" })),
           ...BUYER_COMPARISON_ROWS.flatMap((r, i) => [txt(`Row ${i + 1}`, r, 36, 160 + i * 88, 170, 40, 11, { bold: true }), shp(`Row line ${i + 1}`, "rule", 36, 230 + i * 88, 540, 0.8, "muted")]),
           ...[0, 1, 2].map((i) => shp(`Column line ${i + 1}`, "rule", 208 + i * 120, 120, 0.8, 640, "muted")), im()]),
@@ -3367,17 +3591,17 @@ const TEMPLATE_DEFS: Array<Omit<DesignTemplate, "build" | "origin" | "author"> &
       const im = () => imprint(t.artifactType, 48, 640, 1000, 64, 14)
       return [
         page("Title", [shp("Right field", "rect", 720, 0, 560, 720, "brand:primary"), photo("Agent photo", 860, 150, 280, 280, { mask: "circle" }), logo(880, 520, 240, 80),
-          eyebrow("Buyer consultation", 72, 150, 600, 20), txt("Title", "Your home search, planned together", 72, 186, 600, 200, 52, { bold: true, color: "brand:primary", lineHeight: 1.1 }),
+          eyebrow("Buyer consultation", 72, 150, 600, 20), txt("Title", "Your home search, planned together", 72, 186, 600, 200, 52, { ...SERIF, color: "brand:primary", lineHeight: 1.1 }),
           shp("Rule", "rule", 72, 410, 120, 3, "brand:accent"), fld("Agent", "agent.name", 72, 436, 600, 40, 26), fld("License", "agent.license", 72, 480, 600, 24, 16, { color: "muted" }),
           imprint(t.artifactType, 48, 612, 640, 96, 14)]),
-        page("Roadmap", [eyebrow("The roadmap", 72, 56, 800, 18), txt("Heading", "Five steps from today to the keys", 72, 84, 1100, 60, 40, { bold: true, color: "brand:primary" }),
+        page("Roadmap", [eyebrow("The roadmap", 72, 56, 800, 18), txt("Heading", "Five steps from today to the keys", 72, 84, 1100, 60, 40, { ...SERIF, color: "brand:primary" }),
           ...iconRows([["check", "Plan", "Your priorities, timing and representation, in writing."], ["tag", "Finance", "A budget you are comfortable with and a preapproval."], ["pin", "Search", "Saved searches, tours and an honest comparison."], ["mail", "Offer", "Price and terms built from evidence."], ["key", "Close", "Inspections, appraisal, title and the keys."]], 72, 160, 1100, 92, 64), im()]),
         ...BUYER_SECTIONS.map((sec, i) => slidePage(t, sec, i + 1)),
-        page("Planning worksheet", [eyebrow("Planning worksheet", 72, 56, 800, 18), txt("Heading", "Your plan, in your words", 72, 84, 1100, 60, 40, { bold: true, color: "brand:primary" }), ...writeIns(BUYER_PLANNING_ROWS, 72, 170, 1136, 90, 22), im()]),
-        page("Property comparison", [eyebrow("Property comparison", 72, 56, 800, 18), txt("Heading", "Comparing the homes you toured", 72, 84, 1100, 60, 40, { bold: true, color: "brand:primary" }),
+        page("Planning worksheet", [eyebrow("Planning worksheet", 72, 56, 800, 18), txt("Heading", "Your plan, in your words", 72, 84, 1100, 60, 40, { ...SERIF, color: "brand:primary" }), ...writeIns(BUYER_PLANNING_ROWS, 72, 170, 1136, 90, 22), im()]),
+        page("Property comparison", [eyebrow("Property comparison", 72, 56, 800, 18), txt("Heading", "Comparing the homes you toured", 72, 84, 1100, 60, 40, { ...SERIF, color: "brand:primary" }),
           ...["Home A", "Home B", "Home C"].map((c, i) => txt(`Column ${c}`, c, 432 + i * 260, 160, 240, 30, 22, { bold: true, color: "brand:primary" })),
           ...BUYER_COMPARISON_ROWS.flatMap((r, i) => [txt(`Row ${i + 1}`, r, 72, 204 + i * 70, 340, 30, 18, { bold: true }), shp(`Row line ${i + 1}`, "rule", 72, 240 + i * 70, 1136, 1, "muted")]), im()]),
-        page("Next step", [eyebrow("Your next step", 72, 56, 800, 18), txt("Heading", "Start your saved search today", 72, 84, 1100, 60, 40, { bold: true, color: "brand:primary" }), ...contactBlock(72, 200, 600, 22), qr(900, 180, 260), txt("QR caption", "Scan to start your search", 860, 450, 340, 30, 18, { align: "center", color: "muted" }), im()]),
+        page("Next step", [eyebrow("Your next step", 72, 56, 800, 18), txt("Heading", "Start your saved search today", 72, 84, 1100, 60, 40, { ...SERIF, color: "brand:primary" }), ...contactBlock(72, 200, 600, 22), qr(900, 180, 260), txt("QR caption", "Scan to start your search", 860, 450, 340, 30, 18, { align: "center", color: "muted" }), im()]),
       ]
     } },
   { id: "fp-newsletter-market-letter", artifactType: "market_newsletter", label: "Market newsletter", description: "An original newsletter built from the platform's newsletter sections, in their order: a note from you, a market update read from the market reading (its source and date printed, a figure it lacks left blank), new listings, a featured listing bound to its record, local news and events, a neighborhood spotlight, mortgage rates, home tips, a client's words, a local favorite and a call to action, then your agent block and the compliance footer with the unsubscribe line and your office mailing address. The issue line comes from the issue's send record.", size: "letter", author: DESIGN_TEMPLATE_AUTHOR_Y2,

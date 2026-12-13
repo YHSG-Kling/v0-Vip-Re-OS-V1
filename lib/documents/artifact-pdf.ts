@@ -173,19 +173,34 @@ export interface Kit {
   accent: RGB
   /** The embedded face (null = none — layout then measures on Helvetica and the file says fontsEmbedded:false). */
   face: TtfFace | null
+  /** THE DISPLAY FACE (round Z, lane ZT2 — the Design Studio's editorial serif): a second encoder whose dictionary is replaced by
+   *  the display font's TrueType program at the end, exactly as the print face's is. Absent = the document sets no display line. */
+  display?: { font: PDFFont; face: TtfFace } | null
 }
 
 export async function makeKit(doc: PDFDocument, primaryColor: string | null | undefined, fontBytes: Uint8Array | null | undefined): Promise<Kit> {
   return { geometry: [], doc, font: await doc.embedFont(StandardFonts.Helvetica), accent: hexToRgb(primaryColor), face: fontBytes ? readTrueTypeFace(fontBytes) : null }
 }
+/** Give the kit the DISPLAY face (ZT2): a second WinAnsi encoder (a different standard font, so pdf-lib keeps it a separate
+ *  dictionary) that finish() replaces with the display font's own program. false (and no change) when the bytes are not a usable
+ *  TrueType face — the caller then refuses rather than print a headline in a face nobody measured. */
+export async function addDisplayFace(k: Kit, bytes: Uint8Array | null | undefined): Promise<boolean> {
+  const face = bytes ? readTrueTypeFace(bytes) : null
+  if (!face) return false
+  k.display = { font: await k.doc.embedFont(StandardFonts.TimesRoman), face }
+  return true
+}
 
-/** Draw one line of text; `bold` = the same face filled AND outlined (the embedded face has one weight). */
-export function text(k: Kit, page: PDFPage, s: string, x: number, y: number, size: number, opts: { bold?: boolean; color?: RGB } = {}): void {
+/** Draw one line of text; `bold` = the same face filled AND outlined (the embedded face has one weight); `face: "display"` sets it
+ *  in the kit's display face (addDisplayFace) — never silently in the text face: without one it throws. */
+export function text(k: Kit, page: PDFPage, s: string, x: number, y: number, size: number, opts: { bold?: boolean; color?: RGB; face?: "display" | null } = {}): void {
   const t = printableText(s)
   if (!t) return
   const color = opts.color ?? INK
+  if (opts.face === "display" && !k.display) throw new ArtifactRenderRefused("The display face is not loaded, so a headline set in it cannot print as measured.")
+  const font = opts.face === "display" ? k.display!.font : k.font
   if (opts.bold) page.pushOperators(pushGraphicsState(), setTextRenderingMode(TextRenderingMode.FillAndOutline), setLineWidth(Math.max(0.25, size * 0.035)), setStrokingColor(color))
-  page.drawText(t, { x, y, size, font: k.font, color })
+  page.drawText(t, { x, y, size, font, color })
   if (opts.bold) page.pushOperators(popGraphicsState())
 }
 
@@ -386,9 +401,14 @@ export function readTrueTypeFace(b: Uint8Array): TtfFace | null {
  * changes nothing) when there is no usable face.
  */
 async function embedPrintFont(k: Kit): Promise<boolean> {
-  const facts = k.face
-  if (!facts) return false
+  if (!k.face && !k.display) return false
   await k.doc.flush()
+  if (k.display) embedFaceInto(k, k.display.font, k.display.face, "Newsreader-Regular", 34)
+  return k.face ? embedFaceInto(k, k.font, k.face, "Inter-Regular", 32) : false
+}
+/** Replace one encoder's dictionary with a TrueType face's program (/Widths = the face's own advances). Flags 32 = nonsymbolic;
+ *  34 = nonsymbolic + serif (the display face). */
+function embedFaceInto(k: Kit, encoder: PDFFont, facts: TtfFace, name: string, flags: number): boolean {
   const ctx = k.doc.context
   const widths: number[] = []
   for (let code = 32; code <= 255; code++) {
@@ -399,15 +419,15 @@ async function embedPrintFont(k: Kit): Promise<boolean> {
   const fontFile = ctx.flateStream(fontBytes, { Length1: fontBytes.length })
   const fontFileRef = ctx.register(fontFile)
   const descriptor = ctx.obj({
-    Type: "FontDescriptor", FontName: "Inter-Regular", Flags: 32, FontBBox: facts.bbox, ItalicAngle: facts.italicAngle,
+    Type: "FontDescriptor", FontName: name, Flags: flags, FontBBox: facts.bbox, ItalicAngle: facts.italicAngle,
     Ascent: facts.ascent, Descent: facts.descent, CapHeight: facts.capHeight, StemV: 80, FontFile2: fontFileRef,
   })
   const descriptorRef = ctx.register(descriptor)
   const dict = ctx.obj({
-    Type: "Font", Subtype: "TrueType", BaseFont: "Inter-Regular", FirstChar: 32, LastChar: 255, Widths: widths,
+    Type: "Font", Subtype: "TrueType", BaseFont: name, FirstChar: 32, LastChar: 255, Widths: widths,
     Encoding: "WinAnsiEncoding", FontDescriptor: descriptorRef,
   })
-  ctx.assign(k.font.ref, dict)
+  ctx.assign(encoder.ref, dict)
   return true
 }
 
@@ -435,6 +455,143 @@ export async function loadPrintFont(root: string = process.cwd()): Promise<Uint8
     const { woff2ToTtf } = await import("./woff2-to-ttf")
     const ttf = woff2ToTtf(new Uint8Array(readFileSync(p)))
     return ttf && readTrueTypeFace(ttf) ? ttf : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * THE DISPLAY FONT FILE (round Z, lane ZT2) — Newsreader, the Design Studio's editorial serif for headlines: SIL Open Font
+ * License 1.1 (Copyright 2020 The Newsreader Project Authors), the licence text beside it. Committed to the repository (no
+ * network at build or render), read from the repository root like PRINT_FONT_PATH, and shipped to the studio's function by the
+ * same next.config.ts outputFileTracingIncludes entry. scripts/wave159-zt2-guard.ts holds the file, its licence, its metrics
+ * and the tracing entry together. @proofSeam
+ */
+export const DISPLAY_FONT_PATH = "public/fonts/newsreader/newsreader-latin-wght-normal.woff2"
+/** @proofSeam the licence that ships beside DISPLAY_FONT_PATH (scripts/wave159-zt2-guard.ts reads the SIL OFL text at this path). */
+export const DISPLAY_FONT_LICENSE_PATH = "public/fonts/newsreader/OFL.txt"
+/** The display font as embeddable TrueType, or null when the file is missing or does not decode (the studio then refuses to
+ *  print a display-face line rather than set it in a face it did not measure). */
+export async function loadDisplayFont(root: string = process.cwd()): Promise<Uint8Array | null> {
+  try {
+    const { readFileSync, existsSync } = await import("node:fs")
+    const { join } = await import("node:path")
+    const p = join(root, DISPLAY_FONT_PATH)
+    if (!existsSync(p)) return null
+    const { woff2ToTtf } = await import("./woff2-to-ttf")
+    const ttf = woff2ToTtf(new Uint8Array(readFileSync(p)))
+    return ttf && readTrueTypeFace(ttf) ? ttf : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * PURE — a TrueType face's glyph OUTLINES as SVG path data (ZT2): the export PNG draws a display-face line with these, so the
+ * raster carries the very glyphs the PDF embeds, at the very advances the layout measured — whatever fonts the server's
+ * rasteriser has installed. Reads loca/glyf (simple and composite glyphs, quadratic contours) through the face's (3,1) cmap.
+ * Returns null when the bytes are not a glyf-outlined TrueType font. Kerning is not applied (the layout and the PDF apply none).
+ */
+export function trueTypeOutliner(b: Uint8Array): ((text: string, size: number, x: number, baseline: number, tracking?: number) => string) | null {
+  const face = readTrueTypeFace(b)
+  if (!face) return null
+  try {
+    const dv = new DataView(b.buffer, b.byteOffset, b.byteLength)
+    const tables: Record<string, number> = {}
+    for (let i = 0; i < dv.getUint16(4); i++) { const o = 12 + i * 16; tables[String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3])] = dv.getUint32(o + 8) }
+    const { head, loca, glyf, maxp, cmap } = tables
+    if (head == null || loca == null || glyf == null || maxp == null || cmap == null) return null
+    const longLoca = dv.getInt16(head + 50) === 1, numGlyphs = dv.getUint16(maxp + 4), upm = face.unitsPerEm
+    const locaAt = (g: number) => (longLoca ? dv.getUint32(loca + g * 4) : dv.getUint16(loca + g * 2) * 2)
+    let sub = -1
+    for (let i = 0; i < dv.getUint16(cmap + 2); i++) { const rec = cmap + 4 + i * 8; if (dv.getUint16(rec) === 3 && dv.getUint16(rec + 2) === 1) { sub = cmap + dv.getUint32(rec + 4); break } }
+    if (sub < 0 || dv.getUint16(sub) !== 4) return null
+    const segX2 = dv.getUint16(sub + 6), ends = sub + 14, starts = ends + segX2 + 2, deltas = starts + segX2, ranges = deltas + segX2
+    const glyphOf = (cp: number): number => {
+      for (let i = 0; i < segX2 / 2; i++) {
+        if (cp > dv.getUint16(ends + i * 2)) continue
+        const start = dv.getUint16(starts + i * 2)
+        if (cp < start) return 0
+        const delta = dv.getInt16(deltas + i * 2), ro = dv.getUint16(ranges + i * 2)
+        if (ro === 0) return (cp + delta) & 0xffff
+        const g = dv.getUint16(ranges + i * 2 + ro + (cp - start) * 2)
+        return g === 0 ? 0 : (g + delta) & 0xffff
+      }
+      return 0
+    }
+    type Pt = { x: number; y: number; on: boolean }
+    const cache = new Map<number, Pt[][]>()
+    const contoursOf = (g: number, depth = 0): Pt[][] => {
+      const hit = cache.get(g)
+      if (hit) return hit
+      const out: Pt[][] = []
+      if (g < numGlyphs && depth < 8) {
+        const off = glyf + locaAt(g), len = locaAt(g + 1) - locaAt(g)
+        if (len > 0) {
+          const n = dv.getInt16(off)
+          if (n >= 0) {
+            const endPts: number[] = []
+            for (let i = 0; i < n; i++) endPts.push(dv.getUint16(off + 10 + i * 2))
+            const count = n ? endPts[n - 1] + 1 : 0
+            let p = off + 10 + n * 2
+            p += 2 + dv.getUint16(p)
+            const flags: number[] = []
+            while (flags.length < count) { const f = b[p++]; flags.push(f); if (f & 8) { let r = b[p++]; while (r-- > 0) flags.push(f) } }
+            const xs: number[] = [], ys: number[] = []
+            let v = 0
+            for (const f of flags) { if (f & 2) { const d = b[p++]; v += f & 16 ? d : -d } else if (!(f & 16)) { v += dv.getInt16(p); p += 2 } xs.push(v) }
+            v = 0
+            for (const f of flags) { if (f & 4) { const d = b[p++]; v += f & 32 ? d : -d } else if (!(f & 32)) { v += dv.getInt16(p); p += 2 } ys.push(v) }
+            let s0 = 0
+            for (const e of endPts) { const c: Pt[] = []; for (let i = s0; i <= e; i++) c.push({ x: xs[i], y: ys[i], on: !!(flags[i] & 1) }); out.push(c); s0 = e + 1 }
+          } else {
+            let p = off + 10, more = true
+            while (more) {
+              const fl = dv.getUint16(p), gi = dv.getUint16(p + 2)
+              p += 4
+              let dx = 0, dy = 0
+              if (fl & 1) { if (fl & 2) { dx = dv.getInt16(p); dy = dv.getInt16(p + 2) } p += 4 } else { if (fl & 2) { dx = dv.getInt8(p); dy = dv.getInt8(p + 1) } p += 2 }
+              let a = 1, bb = 0, c = 0, d = 1
+              const f2 = (o: number) => dv.getInt16(o) / 16384
+              if (fl & 8) { a = d = f2(p); p += 2 } else if (fl & 0x40) { a = f2(p); d = f2(p + 2); p += 4 } else if (fl & 0x80) { a = f2(p); bb = f2(p + 2); c = f2(p + 4); d = f2(p + 6); p += 8 }
+              for (const ct of contoursOf(gi, depth + 1)) out.push(ct.map((q) => ({ x: a * q.x + c * q.y + dx, y: bb * q.x + d * q.y + dy, on: q.on })))
+              more = !!(fl & 0x20)
+            }
+          }
+        }
+      }
+      cache.set(g, out)
+      return out
+    }
+    const r2 = (n: number) => String(Math.round(n * 100) / 100)
+    return (text, size, x, baseline, tracking = 0) => {
+      const s = size / upm
+      const X = (u: number, ox: number) => r2(ox + u * s), Y = (u: number) => r2(baseline - u * s)
+      let pen = x, d = ""
+      for (const ch of printableText(text)) {
+        const cp = ch.codePointAt(0) ?? 32
+        for (const c of contoursOf(glyphOf(cp))) {
+          if (c.length < 2) continue
+          const pts = c
+          const n = pts.length
+          const startIdx = pts.findIndex((q) => q.on)
+          const start = startIdx >= 0 ? pts[startIdx] : { x: (pts[0].x + pts[n - 1].x) / 2, y: (pts[0].y + pts[n - 1].y) / 2, on: true }
+          const from = startIdx >= 0 ? startIdx : -1
+          d += `M${X(start.x, pen)} ${Y(start.y)}`
+          let ctrl: Pt | null = null
+          for (let k = 1; k <= n; k++) {
+            const q = pts[(from + k + n) % n]
+            if (q.on) { d += ctrl ? `Q${X(ctrl.x, pen)} ${Y(ctrl.y)} ${X(q.x, pen)} ${Y(q.y)}` : `L${X(q.x, pen)} ${Y(q.y)}`; ctrl = null }
+            else if (ctrl) { const mx = (ctrl.x + q.x) / 2, my = (ctrl.y + q.y) / 2; d += `Q${X(ctrl.x, pen)} ${Y(ctrl.y)} ${X(mx, pen)} ${Y(my)}`; ctrl = q }
+            else ctrl = q
+          }
+          if (startIdx < 0 || ctrl) { const end = ctrl ?? start; if (ctrl) d += `Q${X(end.x, pen)} ${Y(end.y)} ${X(start.x, pen)} ${Y(start.y)}` }
+          d += "Z"
+        }
+        pen += ((face.advance1000(cp) + tracking) * size) / 1000
+      }
+      return d
+    }
   } catch {
     return null
   }
