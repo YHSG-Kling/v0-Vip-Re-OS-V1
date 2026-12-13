@@ -525,16 +525,24 @@ interface OpenCommissionException {
   label: string
   findings: string[]
   payoutsFrozen: boolean
-  /** The resolution task's due date (YYYY-MM-DD) and id — the person's work item. */
+  /** The resolution task's due date (YYYY-MM-DD) and id — the person's work item. With no open task (its write was refused at the
+   *  close, or a person closed it without resolving the exception) the deadline is the exception's own and the task is null. */
   deadline: string | null
-  taskId: string
+  taskId: string | null
   attestable: boolean
   /** The deal's APPROVED documents — the only evidence the attestation form offers (empty unless attestable). */
   documents: Array<{ id: string; label: string }>
 }
 
-/** READ-ONLY: the tenant's open CLOSED — PAYOUT REVIEW exceptions, from their open resolution tasks, each re-judged now (a task
- *  whose deal no longer judges as an exception is left for the reaper to resolve and is not listed). Never an amount.
+/** READ-ONLY: the tenant's open CLOSED — PAYOUT REVIEW exceptions, from their open resolution tasks AND from the exception
+ *  record itself, each re-judged now (a deal that no longer judges as an exception is left for the reaper to resolve and is not
+ *  listed). Never an amount.
+ *  WAVE 159 · ROUND Z · LANE ZA2 (punch list P6 / Z20 / RA12 — the 159Y3 F7 blind spot): the queue used to be read from open TASKS
+ *  only, so a deal whose exception was raised at the close but whose task was not saved, or whose task a person closed without
+ *  resolving the exception, was missing from the panel until the reaper's next sweep re-opened a task. The exception's own record —
+ *  the newest `finance.commission_exception.raise` / `.resolve` row of each deal on the action ledger, raise = open — now lists it
+ *  on the SAME request as the close, with the exception's deadline and no task. A ledger that cannot be read refuses the whole
+ *  queue (a list missing deals is never shown as the list).
  *  `admit` is the caller's BOOKS REACH, asked of each deal's agent (agents.id) BEFORE anything else about that deal is read — its
  *  findings and its approved documents are the books of whoever keeps that agent's books (an office broker their offices, the
  *  tenant owner every office: lib/kernel/financial.ts resolveBooksListScope). It is required: a caller that has not resolved a
@@ -544,9 +552,21 @@ export async function listOpenCommissionExceptions(svc: Svc, brokerageId: string
     .eq("brokerage_id", brokerageId).eq("category", COMMISSION_EXCEPTION_TASK_CATEGORY).in("status", ["pending", "in_progress"])
     .order("created_at", { ascending: true }).limit(100)
   if (taskErr) return { ok: false, error: "The payout review queue could not be read." }
-  const byDeal = new Map<string, { id: string; due_date: string | null }>()
+  const byDeal = new Map<string, { id: string | null; due_date: string | null }>()
   for (const t of (taskRows ?? []) as Array<{ id: string; transaction_id: string | null; due_date: string | null }>) {
     if (t.transaction_id && !byDeal.has(t.transaction_id)) byDeal.set(t.transaction_id, { id: t.id, due_date: t.due_date })
+  }
+  // The exception record (P6): newest first, the first raise / resolve row seen per deal decides — a raise is an open exception.
+  const { data: recordRows, error: recordErr } = await svc.from("agent_action_ledger").select("subject_id, action, status, detail, created_at")
+    .eq("brokerage_id", brokerageId).in("action", [COMMISSION_EXCEPTION_RAISE_ACTION, COMMISSION_EXCEPTION_RESOLVE_ACTION]).eq("status", "executed")
+    .order("created_at", { ascending: false }).limit(500)
+  if (recordErr) return { ok: false, error: "The payout review queue could not be read." }
+  const decided = new Set<string>()
+  for (const r of (recordRows ?? []) as Array<{ subject_id: string | null; action: string; detail: { deadline?: unknown } | null }>) {
+    if (!r.subject_id || decided.has(r.subject_id)) continue
+    decided.add(r.subject_id)
+    if (r.action !== COMMISSION_EXCEPTION_RAISE_ACTION || byDeal.has(r.subject_id)) continue
+    byDeal.set(r.subject_id, { id: null, due_date: typeof r.detail?.deadline === "string" ? r.detail.deadline : null })
   }
   const exceptions: OpenCommissionException[] = []
   for (const [transactionId, task] of byDeal.entries()) {

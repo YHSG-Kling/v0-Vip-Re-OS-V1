@@ -395,8 +395,10 @@ export async function persistContactConsent(params: PersistConsentParams): Promi
 
 // ─── THE CONSENT-SCOPE ANSWER (wave 147, lane 147A — creative latitude of the C8 brief) ───────────────────────────────────
 //
-// "May I text this person about equity?" answered from the RECORD ALONE: the newest consent row per channel decides (an opt-out
-// row, or a channel opt-out flag on the contact, withdraws), and the purposes on that row must COVER the question's purpose.
+// "May I text this person about equity?" answered from the RECORD ALONE: newest first, a withdrawal of the channel (an opt-out row,
+// or a channel opt-out flag on the contact) ends it; the newest door consent naming the channel decides, and its purposes must COVER
+// the question's purpose — except that a consent-component BOX answers only its own question, so a newer box that does not cover
+// it never shadows an older grant that does (wave 159 round Z, lane ZA2, P4).
 // ADVISORY: the arbiter reads it to choose among PERMITTED options; the dispatch gate still decides what is permitted.
 
 export type ConsentAnswerBasis = 'consent_record' | 'withdrawn' | 'channel_opt_out' | 'purpose_not_covered' | 'channel_not_named' | 'legacy_record' | 'no_record' | 'unreadable'
@@ -456,10 +458,29 @@ const LEGACY_TYPE_CHANNELS: Readonly<Record<string, readonly ConsentChannel[]>> 
   sms_stop: ['sms'], email_unsubscribe: ['email'], phone_opt_out: ['voice'], mail_opt_out: ['direct_mail'],
 }
 
-/** PURE. The answer to (channel, purpose) over a read scope. */
+/** PURE. The C15 box a consent row answers (`evidence.consent_box`, written by captureConsentedContact), or null for a door's one consent. */
+function consentBoxOf(r: ConsentScopeRow): string | null {
+  const box = r.evidence && typeof r.evidence === 'object' ? (r.evidence as Record<string, unknown>).consent_box : null
+  return typeof box === 'string' && box.trim() ? box.trim() : null
+}
+
+/**
+ * PURE. The answer to (channel, purpose) over a read scope.
+ *
+ * WAVE 159 · ROUND Z · LANE ZA2 (punch list P4 — the 159Y9 report, risk 1): a C15 BOX row (the consent component writes one per box
+ * and records which in `evidence.consent_box`) answers only ITS OWN question — Box A (service updates), the reply notice, Box B
+ * (marketing texts / calls), marketing e-mail, direct mail. A box whose purposes do not cover the question is a different question,
+ * not a "no" (C8: an unticked box is not a withdrawal), so the walk goes on to OLDER rows and an older grant that covers the question
+ * still answers yes: a later Box-A-only submission no longer shadows an earlier Box B. The newer answer to the SAME box still
+ * decides over an older answer to it. A door's ONE consent (a row with no box) stays the person's whole answer at that moment:
+ * the newest decides, as it always did (147A — a later narrow grant narrows). Only a WITHDRAWAL of the channel, or a channel
+ * opt-out on the contact, ends the search for every purpose. "Purpose not covered" names the NEWEST uncovered grant.
+ */
 export function answerConsentQuestion(scope: ConsentScope, question: { channel: ConsentChannel; purpose: ConsentPurpose }): ConsentAnswer {
   if (scope.error) return { allowed: false, basis: 'unreadable', consentEventId: null, reason: `the consent record could not be read (${scope.error}) — ask a human; never assume` }
   if (scope.optedOut.includes(question.channel)) return { allowed: false, basis: 'channel_opt_out', consentEventId: null, reason: `the contact opted out of ${question.channel}` }
+  let uncovered: ConsentAnswer | null = null
+  const answeredBoxes = new Set<string>()
   for (const r of scope.rows) {
     const channels = canonicalConsentChannels(r.channels ?? [])
     const legacy = channels.length === 0 && canonicalConsentPurposes(r.purposes ?? []).length === 0
@@ -473,13 +494,23 @@ export function answerConsentQuestion(scope: ConsentScope, question: { channel: 
     }
     if (!speaksFor.includes(question.channel)) continue
     if (legacy) {
+      // A newer scoped grant that did not cover the question keeps the answer (it is the newer record of what was agreed).
+      if (uncovered) return uncovered
       return { allowed: false, basis: 'legacy_record', consentEventId: r.id, reason: `a ${r.consent_type} consent is on file but predates purpose recording — it says nothing about ${question.purpose}; the TCPA gate still governs the send, a human decides the purpose` }
     }
+    const box = consentBoxOf(r)
+    // An older answer to a box the person has since answered again is not read: the newer answer to the SAME box decides.
+    if (box && answeredBoxes.has(box)) continue
     const covered = canonicalConsentPurposes(r.purposes ?? []).some((p) => CONSENT_PURPOSE_COVERS[p].includes(question.purpose))
-    return covered
-      ? { allowed: true, basis: 'consent_record', consentEventId: r.id, reason: `consent ${r.id} names ${question.channel} and covers ${question.purpose}` }
-      : { allowed: false, basis: 'purpose_not_covered', consentEventId: r.id, reason: `consent ${r.id} names ${question.channel} but its purposes (${(r.purposes ?? []).join(', ') || 'none'}) do not cover ${question.purpose}` }
+    if (covered) return { allowed: true, basis: 'consent_record', consentEventId: r.id, reason: `consent ${r.id} names ${question.channel} and covers ${question.purpose}` }
+    const notCovered: ConsentAnswer = { allowed: false, basis: 'purpose_not_covered', consentEventId: r.id, reason: `consent ${r.id} names ${question.channel} but its purposes (${(r.purposes ?? []).join(', ') || 'none'}) do not cover ${question.purpose}` }
+    // A door's ONE consent (no box) is the person's whole answer at that moment — the newest decides (the 147A rule).
+    if (!box) return uncovered ?? notCovered
+    // A BOX answers only its own question (P4): remember the NEWEST uncovered grant and keep walking to older rows.
+    answeredBoxes.add(box)
+    if (!uncovered) uncovered = notCovered
   }
+  if (uncovered) return uncovered
   return scope.rows.length === 0
     ? { allowed: false, basis: 'no_record', consentEventId: null, reason: 'no consent is on record for this contact' }
     : { allowed: false, basis: 'channel_not_named', consentEventId: null, reason: `no consent on record names ${question.channel}` }
