@@ -115,7 +115,7 @@ Wave 143, lane 143J. Live census read-only on 2026-10-23 (project hrvaqgvukzxfsk
 | seller_education | R25 | CERTIFIED | 3 |
 | cma_presentation | R01 | CERTIFIED | 1 |
 | listing_lifecycle | R01 | CERTIFIED | 0 |
-| listing_media | R01 | CERTIFIED | 30 |
+| listing_media | R01 | CERTIFIED | 31 |
 | prelisting_repairs | R01 | CERTIFIED | 0 |
 | ad_creator | R14 | NOT CONFIGURED | 4 |
 | ads_audiences | R14 | NOT CONFIGURED | 2 |
