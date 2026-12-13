@@ -2570,3 +2570,72 @@ No table, column or policy is added.
 **Then the integrator:** regenerate `scripts/unique-indexes.ts` (its `platform_tos_acceptances` entry loses `email,tos_version`). No CHECK changes.
 
 **Code waiting on this packet:** none (no schema added; the code inserts only and works with the index present or dropped).
+
+---
+
+## Packet — m1470: a real person on camera is filmed only with a recorded release (round Z, lane ZV, Z17 / RA06)
+
+File: `supabase/migrations/m1470-a-real-person-on-camera-is-filmed-only-with-a-recorded-release.sql` (wave 159 round Z, lane ZV; owner request 2026-12-13: professional video posts and ads, with an on-camera release signed digitally on the spot and a guardian's consent for a minor). Independent of every other packet.
+
+**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor. One transaction. No lane and no integrator applies it. **Also owner-held, separately:** counsel reviews the release wording (`lib/video/video-staging.ts` `ON_CAMERA_RELEASE_TEXT`, version `2026-12-v1`) before the first real signature. This packet does not approve that text.
+
+**Why** (file lines 13–19). A client giving a testimonial, or a local answering an interview question, is a real person on camera who is not the agent. The code checks for a recorded release before any render (`lib/video/video-render-hold.ts` `evaluateVideoRenderHold`), any post (`lib/video/video-staging.ts` staging rights check) and any paid ad (`lib/ads/launch-assembler.ts` `assembleAdFromCampaign`, `lib/ads/ad-creative-engine.ts` `packageVideoAdCreative`). Before this packet the only "consent" was a `video_metadata.testimonial_consent.verified` flag that nothing wrote and any editor of the project row could set. It is now a tombstone naming the survivor.
+
+**Evaluated first** (file lines 21–26). `contact_consent_events` is the permission-to-contact ledger. `lib/kernel/compliance/check-suppression.ts` counts any consented row on a contact as the person's own consent to be messaged, so a media release written there would become permission to text that person. `agent_voice_consents` and `agent_did_consents` cover the agent's own likeness only. No survivor records a third party's release, so the missing half is built. The packet is additive only.
+
+**The change** (file lines 28–38, SQL lines 102–181): one table, `public.on_camera_releases`, with 21 columns: who, the uses agreed (organic, paid or both), the release text version and SHA-256, how and when it was signed, a minor's guardian and their signature, who recorded it, and a withdrawal stamp. CHECKs: at least one use; an adult signs in their own name; a minor's release carries the guardian's name and signature; the fingerprint is 64 hex characters; a withdrawal is stamped whole; `signature_method` is one of `typed_name`, `drawn` or `e_sign_provider`. Row-level security: tenant staff read their own brokerage's rows, and only the service role writes. anon and authenticated lose INSERT, UPDATE, DELETE and TRUNCATE. The function `on_camera_release_is_final()` (pinned `search_path`) refuses DELETE and TRUNCATE, and allows one UPDATE only: the withdrawal stamp, changing nothing else.
+
+**BEFORE readback** (file lines 40–47): the table and function are absent; the four referenced tables and the two helper functions exist.
+
+**AFTER readback** (file lines 49–90):
+- **Positive:** 21 columns, row security on, 2 policies; authenticated cannot insert, anon cannot read. In a rolled-back transaction an adult's release inserts, and a withdrawal stamps once.
+- **Negative:** a minor with no guardian signature is refused (23514). Changing who signed is refused (23514). A delete is refused (23514). A second withdrawal is refused (23514).
+- Then the integrator regenerates the schema caches (snapshot, foreign-key map, live tables, vocabulary — `signature_method` is a CHECK) and removes the rows below.
+
+**Rollback** (file lines 92–100): only while no real release is signed. A release is evidence, so export every row first if any exist. The rollback drops both triggers, the function and the table. The code keeps holding.
+
+**Code waiting on this packet:**
+
+| File | Exported function | Read or write | Packet-only schema | Guard key | Assertion id | What the assertion drives |
+|---|---|---|---|---|---|---|
+| `lib/video/video-staging.ts` | `verifyOnCameraReleases` | read | `on_camera_releases` | `test:wave159-zv` | `Z17 PACKET-ONLY READ (m1470 NOT applied)` | It drives the check on today's live schema, built with `missingTables: ["on_camera_releases"]`, so the read is refused 42P01. The verdict is `not_switched_on` with the words "not switched on yet (owner packet m1470 is not applied)". It never reads as `verified`. The same schema through the real render door (`evaluateVideoRenderHold`, a testimonial project that lists its subject) holds the render with that sentence. |
+| `lib/video/video-staging.ts` | `recordOnCameraRelease` | write | `on_camera_releases` | `test:wave159-zv` | `Z17 PACKET-ONLY WRITE (m1470 NOT applied)` | The same schema: recording a valid adult release returns `ok: false` with "not switched on yet (owner packet m1470 is not applied)". No row is written anywhere. A control on the post-packet schema records it, with one row read back carrying the text version and a 64-hex fingerprint. |
+| `lib/video/video-staging.ts` | `revokeOnCameraRelease` | write | `on_camera_releases` | `test:wave159-zv` | `Z17 PACKET-ONLY REVOKE (m1470 NOT applied)` | The same schema: a withdrawal returns `ok: false` with the not-switched-on sentence. A control on the post-packet schema stamps the withdrawal once, a second withdrawal matches no row and is refused in words, and the next check of that person holds. |
+| `lib/video/video-staging.ts` | `attachOnCameraReleaseToVideo` | read | `on_camera_releases` | `test:wave159-zv` | `Z17 PACKET-ONLY ATTACH (m1470 NOT applied)` | The same schema: naming a release on a video returns `ok: false` with the not-switched-on sentence, and the video's metadata is unchanged. On the post-packet schema the Video Staging screen's door (`recordOnCameraReleaseAction`) records the release in the session's brokerage, names it on the video, and the render door then raises no on-camera hold. |
+
+Until the packet is applied, nothing with a real person on camera other than the agent is rendered, posted or advertised. Every check says why.
+
+**Owner one-liner.** Before a client or a local appears in one of your videos, they sign a short release on the spot — on your phone or tablet — choosing posts, ads or both, and a parent signs for a minor. Without it, the video waits.
+
+---
+
+## Packet — m1471: a video ad's hook and hold are counted, not guessed (round Z, lane ZV, RA08)
+
+File: `supabase/migrations/m1471-a-video-ads-hook-and-hold-are-counted-not-guessed.sql` (wave 159 round Z, lane ZV; owner request 2026-12-13: video creative is judged by hook rate, hold rate and link CTR). Independent of every other packet, m1470 included.
+
+**Who runs it:** the owner, as `postgres`, in the Supabase SQL editor. One transaction. No lane and no integrator applies it.
+
+**Why** (file lines 10–19). A video ad is judged by three counts the ad platforms report on each reading: 3-second plays (the hook), complete views (the hold) and clicks on the link itself (link CTR). `ad_performance` stores impressions, clicks, leads and spend only, so a hook rate cannot be computed and link CTR can only be inferred from all clicks. The reader (`lib/video/format-learning.ts` `loadVideoAdOutcomes` → `scoreVideoAdOutcomes` → `recommendNextVideoAd`, used by `lib/ads/creative-fatigue-runner.ts` `proposeFatigueRefreshCreative`) already asks for the counts. While they are absent it reads without them and labels hook and hold "not measured" and link CTR "inferred from all clicks". It never invents a number.
+
+**The change** (file lines 21–23, SQL lines 48–59): three nullable integer columns on `ad_performance` — `video_plays_3s`, `video_thruplays` and `link_clicks` — with one CHECK that none is negative. NULL means "not reported", never zero. No backfill, and no policy change.
+
+**BEFORE readback** (file lines 25–28): the three columns are absent (0 rows); record the row count.
+
+**AFTER readback** (file lines 30–38):
+- **Positive:** the column query returns 3 integer, nullable rows, and the row count is unchanged.
+- **Negative:** no row carries a value yet, and a negative count is refused (23514).
+- Then the integrator regenerates the schema snapshot and removes the rows below.
+
+**Rollback** (file lines 40–45, exact): drop the three columns. The reader labels the rates "not measured" again.
+
+**Code waiting on this packet:**
+
+| File | Exported function | Read or write | Packet-only schema | Guard key | Assertion id | What the assertion drives |
+|---|---|---|---|---|---|---|
+| `lib/video/format-learning.ts` | `loadVideoAdOutcomes` | read | `ad_performance.video_plays_3s` | `test:wave159-zv` | `RA08 PACKET-ONLY READ (m1471 NOT applied)` | It drives the reader on today's live schema, built with `missingColumns: { ad_performance: ["video_plays_3s", "video_thruplays", "link_clicks"] }`, so the first read is refused 42703. The reader re-reads without the three columns. Every outcome comes back with hook rate and hold rate `not_measured` and link CTR `inferred`, and the note names owner packet m1471. The tenant's next-creative choice is still made from the counts it does have. |
+| `lib/video/format-learning.ts` | `loadVideoAdOutcomes` | read | `ad_performance.video_thruplays` | `test:wave159-zv` | `RA08 PACKET-ONLY READ (m1471 NOT applied)` | The same reader, the same statement and the same assertions. |
+| `lib/video/format-learning.ts` | `loadVideoAdOutcomes` | read | `ad_performance.link_clicks` | `test:wave159-zv` | `RA08 PACKET-ONLY READ (m1471 NOT applied)` | The same reader, the same statement and the same assertions. |
+
+One more use, which the finder counts as unresolved (the row is built in `toAdPerformanceRow` and inserted through a variable): `lib/ads/ad-performance-ingest.ts` `insertAdPerformanceReading` writes the three counts when a provider reports them. On today's schema the write is refused PGRST204 and the reading is re-written without them; the caller is told `videoCountsDropped`. The reading is never lost. The guard drives this path too, under `RA08 PACKET-ONLY WRITE (m1471 NOT applied)`.
+
+**Owner one-liner.** Once this runs, every video ad shows how many people watched the first three seconds, how many watched to the end, and how many clicked your link. Before it, those numbers are marked "not measured" and are never made up.

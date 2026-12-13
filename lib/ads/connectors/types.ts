@@ -75,6 +75,11 @@ export interface ProviderPerformanceRow {
   ctr:         number          // 0..1
   costPerLead: number | null   // null when leads === 0
   revenue:     number
+  /** VIDEO counts (wave 159, lane ZV) — present only when the platform reported them; absent is NOT zero. Feed hook rate
+   *  (3-second plays ÷ impressions), hold rate (thruplays ÷ 3-second plays) and link CTR (link clicks ÷ impressions). */
+  videoPlays3s?:   number | null
+  videoThruplays?: number | null
+  linkClicks?:     number | null
 }
 
 export interface PublishResult { ok: boolean; externalCampaignId?: string; error?: string }

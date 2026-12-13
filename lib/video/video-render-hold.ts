@@ -87,6 +87,7 @@ import {
   type ScriptComplianceState,
 } from "@/lib/video/script-compliance"
 import { isSellerAuthored } from "@/lib/video/memory-video-gate"
+import { onCameraSubjectsOf, verifyOnCameraReleases } from "@/lib/video/video-staging"
 
 /** Every hold reason carries this, so a caller can grep one prefix, not four. */
 export const VIDEO_HOLD_PREFIX = "Compliance HOLD:"
@@ -302,6 +303,20 @@ export async function evaluateVideoRenderHold(params: {
         return {
           hold: true, state: "red_flag", redFlags: [reason], warnings: [], humanVerdict: "none",
           reasons: [`${VIDEO_HOLD_PREFIX} ${reason}`],
+        }
+      }
+      // 0b. A REAL PERSON ON CAMERA IS RENDERED ONLY WITH A RECORDED RELEASE (wave 159, lane ZV). A testimonial, or any
+      //     project that lists a third party in video_metadata.on_camera_subjects, needs that person's on-camera release
+      //     (lib/video/video-staging.ts verifyOnCameraReleases) BEFORE a frame is rendered — not only before it is posted.
+      //     No release, a withdrawn one, one signed to an older text, a minor without a guardian's signature, or the release
+      //     table not switched on yet → HOLD. A person approving the SCRIPT does not stand in for the subject's own consent,
+      //     so this returns before the human-verdict lookup, exactly as the memory-video rule does.
+      const onCamera = row ? onCameraSubjectsOf({ video_type: row.video_type ?? null, video_metadata: (row.video_metadata ?? null) as Record<string, unknown> | null }) : { required: false, subjects: [] }
+      if (onCamera.required) {
+        const release = await verifyOnCameraReleases(params.supabase, { brokerageId: params.actor.brokerageId, subjects: onCamera.subjects, use: "render" })
+        if (!release.ok) {
+          const reason = `on-camera release: ${release.reasons.join("; ")}`
+          return { hold: true, state: "red_flag", redFlags: [reason], warnings: [], humanVerdict: "none", reasons: [`${VIDEO_HOLD_PREFIX} ${reason}`] }
         }
       }
     }

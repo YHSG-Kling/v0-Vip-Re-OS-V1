@@ -26,7 +26,41 @@ export interface AdCreativeSpec {
   callToAction?:  string | null
   mediaAssetUrl?: string | null     // image/video from the Asset Manager
   destinationUrl?: string | null    // landing page (not needed if leadFormId)
+  /** A VIDEO AD's placement package (wave 159, lane ZV) — present when the creative was packaged from a beat sheet. */
+  videoAd?:       VideoAdPackageSpec | null
 }
+
+/**
+ * The paid package of one video ad (lib/ads/ad-creative-engine.ts packageVideoAdCreative writes it on the creative's marketing
+ * asset; lib/ads/launch-assembler.ts reads it back). Every placement must be rendered, carry its own thumbnail and show the
+ * brokerage and the Equal Housing Opportunity line; a real person on camera must have a release that covers PAID use; a
+ * partnership / whitelisted ad must have the partner's permission on record. METADATA ONLY — nothing here calls an ad account.
+ */
+export interface VideoAdPackageSpec {
+  format: string
+  placements: Array<{ ratio: string; mediaUrl: string | null; thumbnailUrl: string | null; brokerageIdentified: boolean; disclosureShown: boolean }>
+  partnership: { mode: "none" | "partnership" | "whitelisted"; ready: boolean; reason?: string | null }
+  onCameraRelease: { required: boolean; coversPaid: boolean; reason?: string | null }
+}
+
+/**
+ * PURE. THE partnership / whitelisting readiness rule — a person's permission on record, never an ad-account call. One rule for
+ * both writers of the decision: lib/ads/ad-creative-engine.ts packageVideoAdCreative (when the package is filed) and
+ * lib/ads/launch-assembler.ts (re-judged from the stored handle and date at launch; a stored `ready` is never trusted).
+ * validateAdReadiness below refuses a package this marks not ready.
+ */
+export function partnershipReadiness(p: { mode?: string | null; partnerHandle?: string | null; permissionRecordedAt?: string | null } | null | undefined): { mode: "none" | "partnership" | "whitelisted"; ready: boolean; reason: string | null; partner_handle: string | null; permission_recorded_at: string | null; live_account_call: false } {
+  const mode = p?.mode === "partnership" || p?.mode === "whitelisted" ? p.mode : "none"
+  const handle = String(p?.partnerHandle ?? "").trim() || null
+  const at = String(p?.permissionRecordedAt ?? "").trim() || null
+  if (mode === "none") return { mode, ready: true, reason: null, partner_handle: null, permission_recorded_at: null, live_account_call: false }
+  if (!handle) return { mode, ready: false, reason: "no partner account is named", partner_handle: null, permission_recorded_at: at, live_account_call: false }
+  if (!at || Number.isNaN(Date.parse(at))) return { mode, ready: false, reason: "the partner's permission to run ads from their account is not on record", partner_handle: handle, permission_recorded_at: null, live_account_call: false }
+  return { mode, ready: true, reason: null, partner_handle: handle, permission_recorded_at: at, live_account_call: false }
+}
+
+/** The four ratios a packaged video ad carries (lib/remotion/composition-geometry.ts AD_PLACEMENTS). */
+const VIDEO_AD_REQUIRED_RATIOS = ["9:16", "4:5", "1:1", "16:9"] as const
 
 export interface AdTargetingSpec {
   locations: Array<{ city?: string; state?: string; zip?: string; radiusMiles?: number }>
@@ -141,6 +175,26 @@ export function validateAdReadiness(input: AdBuildInput): ValidationResult {
   for (const interest of input.targeting.interests ?? []) {
     const why = protectedClassReasonFor(interest) ?? audienceProxyReasonFor(interest)
     if (why) violations.push(`HOUSING ads cannot target the interest "${interest}" — ${why}`)
+  }
+
+  // ── WAVE 159 (lane ZV): A VIDEO AD'S PACKAGE — every placement rendered, thumbnailed and identified; the release covers paid
+  // use; a partnership ad has its permission on record. The audience rules above apply to it unchanged (same door).
+  const pkg = input.creative.videoAd
+  if (pkg) {
+    for (const ratio of VIDEO_AD_REQUIRED_RATIOS) {
+      const p = pkg.placements.find((x) => x.ratio === ratio)
+      if (!p) { missing.push(`creative.videoAd.placement ${ratio}`); continue }
+      if (!p.mediaUrl?.trim()) missing.push(`creative.videoAd.placement ${ratio} render`)
+      if (!p.thumbnailUrl?.trim()) missing.push(`creative.videoAd.placement ${ratio} thumbnail`)
+      if (!p.brokerageIdentified) violations.push(`the ${ratio} placement does not identify the brokerage — every ad does`)
+      if (!p.disclosureShown) violations.push(`the ${ratio} placement does not show the Equal Housing Opportunity line — every housing ad does`)
+    }
+    if (pkg.onCameraRelease.required && !pkg.onCameraRelease.coversPaid) {
+      violations.push(`a real person appears in this ad without a recorded on-camera release that covers paid advertising${pkg.onCameraRelease.reason ? ` — ${pkg.onCameraRelease.reason}` : ""}`)
+    }
+    if (pkg.partnership.mode !== "none" && !pkg.partnership.ready) {
+      violations.push(`this ${pkg.partnership.mode === "whitelisted" ? "whitelisted" : "partnership"} ad is not ready — ${pkg.partnership.reason ?? "the partner's permission is not on record"}`)
+    }
   }
 
   if (isMeta) {

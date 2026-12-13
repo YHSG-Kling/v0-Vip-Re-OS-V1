@@ -318,6 +318,10 @@ const MEDIA_SITE_CLASSES: Array<{ file: string; frag: string; cls: MediaClass; a
   { file: "lib/market-reports/producer.ts", frag: "r.pdfUrl", cls: "UPSTREAM", at: P_DOC },
   { file: "lib/offers/offer-extractor.ts", frag: "pdfUrl", cls: "GATEWAY", at: "lib/offers/offer-extractor.ts:65" },
   { file: "lib/providers/vibe.ts", frag: "videoUrl", cls: "VENDOR", at: "lib/providers/vibe.ts:207" },
+  // Wave 159 (lane ZV): the TYPE of one paid video ad's placement — its rendered ratio file and that ratio's thumbnail. An ad
+  // placement is a composition render addressed to no contact (the package carries no contact), so it is public media by the
+  // host rule; validateAdReadiness (same file) only checks that both are present before an ad can run.
+  { file: "lib/ads/connectors/ad-payload.ts", frag: "thumbnailUrl: string | null", cls: "PUBLIC", at: "lib/remotion/media-host.ts:63" },
 ]
 const sharedCamel = new RegExp(`\\b(${SHARED_COLUMNS.map(camel).join("|")})\\b`)
 type MediaSite = { file: string; kind: string; expr: string }

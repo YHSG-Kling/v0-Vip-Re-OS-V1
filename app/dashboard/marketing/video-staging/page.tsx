@@ -8,6 +8,8 @@
  */
 import { listStagedVideosAction } from "./actions"
 import { VideoStagingClient } from "./staging-client"
+import { ON_CAMERA_RELEASE_TEXT, ON_CAMERA_RELEASE_TEXT_VERSION } from "@/lib/video/video-staging"
+import { VIDEO_AD_FORMATS, VIDEO_AD_FORMAT_SPECS } from "@/lib/video/script-structure"
 
 export const dynamic = "force-dynamic"
 
@@ -21,5 +23,8 @@ export default async function VideoStagingPage() {
       </div>
     )
   }
-  return <VideoStagingClient videos={result.videos} userId={result.userId} />
+  // The release text in force is shown IN FULL before a person on camera signs (lane ZV); its version travels with the signature.
+  // The seven video-ad formats and the person's own ad campaigns feed the paid-ad package (lane ZV) — one vocabulary, read here.
+  const adFormats = VIDEO_AD_FORMATS.map((f) => { const s = VIDEO_AD_FORMAT_SPECS[f]; return { format: f, label: s.label, compositionId: s.compositionId, proofKind: s.proofKinds[0], beats: s.beats } })
+  return <VideoStagingClient videos={result.videos} userId={result.userId} release={{ text: ON_CAMERA_RELEASE_TEXT, version: ON_CAMERA_RELEASE_TEXT_VERSION }} adFormats={adFormats} adCampaigns={result.adCampaigns} adCampaignsNote={result.adCampaignsNote} />
 }

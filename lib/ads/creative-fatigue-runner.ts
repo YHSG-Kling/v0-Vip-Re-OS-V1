@@ -9,6 +9,7 @@ import "server-only"
 import { createServiceClient } from "@/lib/supabase/service"
 import { computeEngagementDecay, type CtrPoint, type EngagementDecay } from "./ad-engagement-decay"
 import { generatePersonaCopy, type CopyGenerator } from "@/lib/kernel/ai-copy"
+import type { NextVideoAdChoice } from "@/lib/video/format-learning"
 
 type Svc = ReturnType<typeof createServiceClient>
 
@@ -125,7 +126,20 @@ interface FatigueRefreshResult { proposed: boolean; creativeId?: string; reason?
 /** Pure deterministic fallback when the AI gateway is unavailable — seller-safe and
  *  Fair-Housing-clean, deliberately a different angle than any prior creative. */
 // Module-private since 2026-09-08 — no importer outside this file (category B tranche 3).
-function fallbackRefreshCreative(campaignName: string | null): GeneratedFatigueCreative {
+function fallbackRefreshCreative(campaignName: string | null, next?: NextVideoAdChoice | null): GeneratedFatigueCreative {
+  if (next) {
+    // THE LEARNED ROTATION (wave 159, lane ZV): the refresh is the format + hook angle THIS brokerage's own ads say to make
+    // next (lib/video/format-learning.ts recommendNextVideoAd), never the tired one — so two brokerages with different results
+    // get different refreshes instead of the same stock line.
+    const copy = REFRESH_COPY[next.format] ?? REFRESH_COPY.market_update
+    return {
+      variationName: `Next: ${copy.label} · ${next.hookAngle.replace("_", " ")} hook (${next.basis === "learned" ? "learned" : "testing"})`.slice(0, 80),
+      headline: copy.headline[next.hookAngle],
+      primaryText: copy.primaryText,
+      description: copy.label.slice(0, 60),
+      callToAction: "LEARN_MORE",
+    }
+  }
   return {
     variationName: `Fresh angle — ${campaignName ?? "campaign"} refresh`,
     headline: "New Listings Just Hit the Market",
@@ -135,11 +149,30 @@ function fallbackRefreshCreative(campaignName: string | null): GeneratedFatigueC
   }
 }
 
+type RefreshAngle = NextVideoAdChoice["hookAngle"]
+/** Deterministic, claim-free copy per format × angle (no figure, no result, no testimonial is invented). */
+const REFRESH_COPY: Record<string, { label: string; primaryText: string; headline: Record<RefreshAngle, string> }> = {
+  market_update: { label: "Market update", primaryText: "One local number that changed, what it means for a decision this season, and where it came from.",
+    headline: { value: "The Number That Changed Here", curiosity: "What Changed In Our Market?", social_proof: "What The Closed Sales Show", urgency: "This Month's Market, Explained" } },
+  client_testimonial: { label: "Client testimonial", primaryText: "A recent client, in their own recorded words, on what the move was actually like.",
+    headline: { value: "What The Move Was Really Like", curiosity: "Would They Do It Again?", social_proof: "In Our Client's Own Words", urgency: "A Move That Just Closed" } },
+  neighborhood_spotlight: { label: "Neighborhood spotlight", primaryText: "The places worth knowing in the area, and the housing numbers with their source.",
+    headline: { value: "Places Worth Knowing Here", curiosity: "What's Actually Nearby?", social_proof: "What The Local Numbers Show", urgency: "This Season In The Area" } },
+  myth_or_tip: { label: "Myth or tip explainer", primaryText: "One common real-estate myth, what actually happens, and where the rule comes from.",
+    headline: { value: "One Rule Worth Knowing", curiosity: "Is This Real-Estate Myth True?", social_proof: "What The Contract Actually Says", urgency: "Know This Before You List" } },
+  just_sold: { label: "Just sold proof", primaryText: "A home that just closed — the facts from the closed record, and a calm next step.",
+    headline: { value: "Just Sold — The Facts", curiosity: "How This One Went", social_proof: "Another One Closed", urgency: "Just Closed This Week" } },
+  listing_tour: { label: "Listing tour", primaryText: "A walk through one home — three rooms, one detail each, facts from the listing.",
+    headline: { value: "Three Rooms, One Detail Each", curiosity: "What's Behind This Door?", social_proof: "The Details Buyers Check First", urgency: "New On The Market" } },
+  local_voices: { label: "Local voices interview", primaryText: "A local, in their own recorded words, on one thing about the area.",
+    headline: { value: "Ask A Local", curiosity: "What Would You Tell A Newcomer?", social_proof: "In A Neighbor's Own Words", urgency: "A Local's Take This Week" } },
+}
+
 /** Pure: the prompt asking for a NEW angle that avoids the fatigued creative's hook. */
 // Module-private since 2026-09-08 — no importer outside this file (category B tranche 3).
 function buildFatigueRefreshPrompt(
   campaignName: string | null, brokerageName: string,
-  priorHeadline: string | null, priorPrimaryText: string | null, decay: EngagementDecay,
+  priorHeadline: string | null, priorPrimaryText: string | null, decay: EngagementDecay, next?: NextVideoAdChoice | null,
 ): string {
   return [
     `You are a senior real-estate ad copywriter for the brokerage "${brokerageName}".`,
@@ -147,6 +180,7 @@ function buildFatigueRefreshPrompt(
     priorHeadline ? `The fatigued headline (for contrast only — do NOT reuse it): "${priorHeadline}"` : "",
     priorPrimaryText ? `The fatigued body (for contrast only — do NOT reuse it): "${priorPrimaryText.slice(0, 300)}"` : "",
     `Write ONE fresh ad creative with a DIFFERENT hook/angle than the fatigued one, aimed at the same audience.`,
+    next ? `Make it a ${next.format.replace(/_/g, " ")} with a ${next.hookAngle.replace("_", " ")} hook — ${next.why}.` : "",
     `HARD RULES: Fair Housing compliant (no language about protected classes or who "should" live somewhere); no fabricated claims/prices; concise.`,
     `Return STRICT JSON only: {"variationName":string,"headline":string<=40 chars,"primaryText":string<=125 chars,"description":string<=30 chars,"callToAction":one of LEARN_MORE|SIGN_UP|CONTACT_US|GET_OFFER}`,
   ].filter(Boolean).join("\n")
@@ -163,24 +197,49 @@ async function proposeFatigueRefreshCreative(
   brokerageId: string, adCampaignId: string, campaignName: string | null, decay: EngagementDecay, client?: Svc,
 ): Promise<FatigueRefreshResult> {
   const svc = client ?? createServiceClient()
-  const { data: dupe } = await svc.from("ad_creative_variations").select("id")
-    .eq("ad_campaign_id", adCampaignId).eq("generated_from", "fatigue_refresh")
+  // Every read's refusal is READ (CLAUDE.md §3): an unread dupe-check error used to read as "no refresh staged yet".
+  const { data: dupe, error: dupeErr } = await svc.from("ad_creative_variations").select("id")
+    .eq("ad_campaign_id", adCampaignId).eq("brokerage_id", brokerageId).eq("generated_from", "fatigue_refresh")
     .in("approval_status", ["draft", "pending_review"]).limit(1).maybeSingle()
+  if (dupeErr) return { proposed: false, reason: `open refreshes unreadable: ${dupeErr.message}` }
   if (dupe) return { proposed: false, reason: "a refresh is already staged for this campaign" }
 
-  const { data: prior } = await svc.from("ad_creative_variations")
-    .select("headline, primary_text").eq("ad_campaign_id", adCampaignId).eq("approval_status", "approved")
+  const { data: prior, error: priorErr } = await svc.from("ad_creative_variations")
+    .select("headline, primary_text, source_marketing_asset_id").eq("ad_campaign_id", adCampaignId).eq("brokerage_id", brokerageId).eq("approval_status", "approved")
     .order("created_at", { ascending: false }).limit(1).maybeSingle()
-  const priorRow = prior as { headline: string | null; primary_text: string | null } | null
+  if (priorErr) return { proposed: false, reason: `the running creative is unreadable: ${priorErr.message}` }
+  const priorRow = prior as { headline: string | null; primary_text: string | null; source_marketing_asset_id?: string | null } | null
 
-  const { data: brk } = await svc.from("brokerages").select("name").eq("id", brokerageId).maybeSingle()
+  const { data: brk, error: brkErr } = await svc.from("brokerages").select("name").eq("id", brokerageId).maybeSingle()
+  if (brkErr) return { proposed: false, reason: `brokerage unreadable: ${brkErr.message}` }
   const brokerageName = (brk as { name?: string } | null)?.name ?? "Your Brokerage"
 
-  let creative: GeneratedFatigueCreative = fallbackRefreshCreative(campaignName)
+  // THE LEARNED NEXT CREATIVE (wave 159, lane ZV). The tired creative's own format + hook angle (its marketing asset's
+  // metadata.video_ad) are excluded; the rest is this tenant's first-party results. A learning read that fails leaves `next`
+  // null — the refresh still stages, on the generic angle, and says why.
+  let next: NextVideoAdChoice | null = null
+  let learningNote: string | null = null
+  try {
+    const { loadVideoAdOutcomes, scoreVideoAdOutcomes, recommendNextVideoAd, hookAngleOfText } = await import("@/lib/video/format-learning")
+    let tired: { format: string | null; hookAngle: string | null } | null = null
+    if (priorRow?.source_marketing_asset_id) {
+      const { data: a, error: aErr } = await svc.from("marketing_assets").select("metadata").eq("id", priorRow.source_marketing_asset_id).eq("brokerage_id", brokerageId).maybeSingle()
+      if (!aErr) {
+        const v = ((a as { metadata?: Record<string, any> | null } | null)?.metadata ?? {}).video_ad as Record<string, any> | undefined
+        if (v && typeof v.format === "string") tired = { format: v.format, hookAngle: typeof v.hook_angle === "string" ? v.hook_angle : hookAngleOfText(String(v.hook ?? "")) }
+      }
+    }
+    const outcomes = await loadVideoAdOutcomes(svc, brokerageId)
+    if (outcomes.ok) next = recommendNextVideoAd(scoreVideoAdOutcomes(outcomes.rows), { tired })
+    else learningNote = outcomes.error ?? "video-ad outcomes unreadable"
+  } catch (e) { learningNote = (e as Error).message }
+  if (learningNote) console.error("[creative-fatigue-runner] learned rotation unavailable:", learningNote)
+
+  let creative: GeneratedFatigueCreative = fallbackRefreshCreative(campaignName, next)
   try {
     const { generateAIText } = await import("@/lib/ai/generate")
     const { text } = await generateAIText(
-      buildFatigueRefreshPrompt(campaignName, brokerageName, priorRow?.headline ?? null, priorRow?.primary_text ?? null, decay),
+      buildFatigueRefreshPrompt(campaignName, brokerageName, priorRow?.headline ?? null, priorRow?.primary_text ?? null, decay, next),
       { feature: "ad_creative_fatigue_refresh", temperature: 0.7, maxTokens: 400 },
     )
     const parsed = JSON.parse((text.match(/\{[\s\S]*\}/)?.[0]) ?? "{}")
