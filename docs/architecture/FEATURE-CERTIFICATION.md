@@ -87,7 +87,7 @@ Wave 143, lane 143J. Live census read-only on 2026-10-23 (project hrvaqgvukzxfsk
 | ai_campaign_automation | R19 | CERTIFIED | 0 |
 | ai_compliance_checking | R22 | CERTIFIED | 0 |
 | ai_conversation_analysis | R07 | CERTIFIED | 0 |
-| ai_isa | R07 | CERTIFIED | 124 |
+| ai_isa | R07 | CERTIFIED | 125 |
 | ai_lead_prediction | R07 | CERTIFIED | 0 |
 | ai_video_generation | R15 | NOT CONFIGURED | 1 |
 | agent_dashboard | R20 | CERTIFIED | 3 |
@@ -115,14 +115,14 @@ Wave 143, lane 143J. Live census read-only on 2026-10-23 (project hrvaqgvukzxfsk
 | seller_education | R25 | CERTIFIED | 3 |
 | cma_presentation | R01 | CERTIFIED | 1 |
 | listing_lifecycle | R01 | CERTIFIED | 0 |
-| listing_media | R01 | CERTIFIED | 30 |
+| listing_media | R01 | CERTIFIED | 31 |
 | prelisting_repairs | R01 | CERTIFIED | 0 |
 | ad_creator | R14 | NOT CONFIGURED | 4 |
 | ads_audiences | R14 | NOT CONFIGURED | 2 |
 | ads_campaigns | R14 | NOT CONFIGURED | 1 |
 | competitor_monitor | R14 | NOT CONFIGURED | 1 |
 | content_performance_predictor | R14 | NOT CONFIGURED | 1 |
-| direct_mail | R12 | NOT CONFIGURED | 133 |
+| direct_mail | R12 | NOT CONFIGURED | 134 |
 | email_campaigns | R11 | NOT CONFIGURED | 14 |
 | listing_marketing_tiers | R01 | CERTIFIED | 2 |
 | marketing_studio | R19 | CERTIFIED | 3 |

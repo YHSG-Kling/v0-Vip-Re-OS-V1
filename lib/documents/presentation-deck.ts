@@ -427,7 +427,52 @@ export async function sellerCostCategoriesFor(state: string | null | undefined, 
 }
 
 export type StaffMeetingAppendixRow = { label: string; listPrice: number | null; closingCosts: number | null; commission: number | null; commissionBasis: string | null; proceeds: number | null }
-export type StaffMeetingAppendix = { low: number | null; mid: number | null; high: number | null; rows: StaffMeetingAppendixRow[] }
+export type StaffMeetingAppendix = { low: number | null; mid: number | null; high: number | null; rows: StaffMeetingAppendixRow[]; provenance: { heading: string; lines: string[] } }
+
+/**
+ * THE PROVENANCE BLOCK of a presentation's net sheet (wave 159, ZD2 — P5): version, assumptions, dates and variable fees, in words,
+ * from the ONE estimate engine (lib/offers/net-sheet-calc.ts netSheetProvenance). The row's own stored 159C estimate is used when it
+ * carries one; otherwise the engine is CALLED for that row's price (as the box kit does). The target option's row speaks for the
+ * sheet (all three share the window, the jurisdiction and the rules). Agent / staff surfaces only — printed beside the figures.
+ */
+export async function netSheetProvenanceFor(row: { net_sheet: unknown; state: string | null; built_at: string | null; created_at: string | null; property_data?: unknown }): Promise<{ heading: string; lines: string[] }> {
+  const { estimateClosingCosts, netSheetProvenance, netSheetProvenanceLines } = await import("@/lib/offers/net-sheet-calc")
+  const rows = Array.isArray(row.net_sheet) ? (row.net_sheet as Array<Record<string, any>>) : []
+  const r = rows.find((x) => String(x?.pricePoint) === "target") ?? rows[0] ?? null
+  const builtAt = row.built_at ?? row.created_at ?? null
+  if (!r) { const p = netSheetProvenance({ estimate: null, builtAt, payoffOnFile: false, prorationsOnFile: false }); return { heading: p.heading, lines: ["No net sheet is stored on this presentation yet.", ...netSheetProvenanceLines(p).slice(0, 1)] } }
+  const stored = r.option?.estimate
+  const asOf = String(builtAt ?? "").slice(0, 10)
+  const county = typeof (row.property_data as { county?: unknown } | null | undefined)?.county === "string" ? String((row.property_data as { county: string }).county) : null
+  const price = num(r.listPrice)
+  const est = stored && Array.isArray(stored.lines) ? stored : price && price > 0 && /^\d{4}-\d{2}-\d{2}$/.test(asOf) ? estimateClosingCosts({ price, state: row.state ?? null, county, asOf, commission: { basis: "not_provided", label: "not on file", refusal: null } }) : null
+  const p = netSheetProvenance({
+    estimate: est, builtAt, commissionLabel: commissionBasisOf(r) ?? (commissionOf(r) == null ? null : "an entered example"),
+    payoffOnFile: num(r.mortgagePayoff ?? r.mortgage_payoff) != null, prorationsOnFile: num(r.prorations ?? r.taxProration ?? r.tax_proration) != null,
+    rowVersion: typeof r.version === "string" ? r.version : typeof r.proceedsLabel === "string" ? "158F" : "legacy row",
+  })
+  return { heading: p.heading, lines: netSheetProvenanceLines(p) }
+}
+
+/**
+ * THE QR-SERVED PLAN PAGE'S FIGURE SCREEN (wave 159, ZD2 — P5). The page names no financial column (prelisting-seller-landing
+ * guard); this reads THIS seller's figures tenant-pinned and answers only WHICH of the page's pieces carry one — never a figure.
+ * Each piece is everything the page would show for it (its note, narrative, bullets and the clip's transcript). A refused read
+ * answers `ok: false` and the page FAILS CLOSED (it serves the hold notice, not an unscreened plan).
+ */
+export async function screenSellerPlanPieces(svc: Db, a: { brokerageId: string; presentationId: string; pieces: Array<{ key: string; texts: Array<string | null | undefined> }> }): Promise<{ ok: true; withheld: Map<string, string[]> } | { ok: false; reason: string }> {
+  const { data, error } = await svc.from("listing_presentations").select("cma_low_value, cma_mid_value, cma_high_value, net_sheet").eq("id", a.presentationId).eq("brokerage_id", a.brokerageId).maybeSingle()
+  if (error) return { ok: false, reason: `the plan's figures could not be read to screen it (${error.message})` }
+  if (!data) return { ok: false, reason: "the plan was not found at this tenant" }
+  const { sellerPrivateFiguresOf, findSellerPrivateFigures } = await import("@/lib/cma/customer-facing-guard")
+  const figures = sellerPrivateFiguresOf(data as Parameters<typeof sellerPrivateFiguresOf>[0])
+  const withheld = new Map<string, string[]>()
+  for (const p of a.pieces) {
+    const hits = [...new Set(p.texts.flatMap((t) => findSellerPrivateFigures(t, figures)))]
+    if (hits.length) withheld.set(p.key, hits)
+  }
+  return { ok: true, withheld }
+}
 /**
  * STAFF ONLY (owner addendum §1E: the seller's figures belong "only in the agent's private, actual meeting presentation, on
  * access-controlled agent/broker/compliance surfaces"). The listing's value range and net-sheet rows — the agent_meeting copy's
@@ -442,12 +487,14 @@ export async function readStaffMeetingAppendix(svc: Db, a: { brokerageId: string
   if (meErr || !me) return null
   const who = await authorizeArtifactActor(svc as never, { brokerageId: a.brokerageId, actorUserId: a.viewerUserId, actorUserType: (me as { user_type?: string | null }).user_type ?? null, principalUserId: a.principalUserId, contactId: a.contactId, purpose: "approve", kind: "presentation" })
   if (!who.ok) return null
-  const { data: f, error } = await svc.from("listing_presentations").select("cma_low_value, cma_mid_value, cma_high_value, net_sheet").eq("id", a.presentationId).eq("brokerage_id", a.brokerageId).maybeSingle()
+  const { data: f, error } = await svc.from("listing_presentations").select("cma_low_value, cma_mid_value, cma_high_value, net_sheet, state, property_data, built_at, created_at").eq("id", a.presentationId).eq("brokerage_id", a.brokerageId).maybeSingle()
   if (error || !f) return null
   const rows = Array.isArray(f.net_sheet) ? (f.net_sheet as Array<Record<string, unknown>>) : []
   return {
     low: num(f.cma_low_value), mid: num(f.cma_mid_value), high: num(f.cma_high_value),
     rows: rows.map((r) => ({ label: LABEL[String(r.pricePoint)] ?? String(r.pricePoint ?? "Scenario"), listPrice: num(r.listPrice), closingCosts: num(r.estimatedClosingCosts), commission: commissionOf(r), commissionBasis: commissionBasisOf(r), proceeds: num(r.estimatedSellerProceeds) })),
+    // WAVE 159 (ZD2 — P5): the figures never print without their account — version, assumptions, dates, variable fees.
+    provenance: await netSheetProvenanceFor(f as { net_sheet: unknown; state: string | null; built_at: string | null; created_at: string | null; property_data?: unknown }),
   }
 }
 
@@ -536,6 +583,12 @@ export async function produceListingPresentationDeck(
     const audience: DeckAudience = input.audience === "seller_distribution" ? "seller_distribution" : "agent_meeting"
     const costs = audience === "seller_distribution" ? await sellerCostCategories(row) : { stateName: null, labels: [] }
     const full = deckForAudience(mapped.input.slides, audience, { brand, localMarket: input.kit?.localMarket ?? null, closingCostCategories: costs.labels, stateName: costs.stateName })
+    // WAVE 159 (ZD2 — P5): the AGENT's meeting copy prints the net-sheet figures; the provenance block (version, assumptions, dates,
+    // variable fees) follows them on the next page. The seller copy has no figure slide, so it gets none.
+    if (audience === "agent_meeting") {
+      const at = full.slides.findIndex((x) => x.layout === "net-sheet")
+      if (at >= 0) { const pv = await netSheetProvenanceFor(row as unknown as { net_sheet: unknown; state: string | null; built_at: string | null; created_at: string | null; property_data?: unknown }); full.slides.splice(at + 1, 0, { layout: "content", title: pv.heading, bullets: pv.lines.slice(0, 14) }) }
+    }
     const deckInput: PresentationArtifactInput = { ...mapped.input, slides: full.slides }
     const font = deps.font !== undefined ? deps.font : await loadPrintFont()
     const r = await produceArtifact({

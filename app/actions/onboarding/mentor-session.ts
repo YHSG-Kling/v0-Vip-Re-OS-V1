@@ -372,6 +372,24 @@ export async function shareClientWithMentorAction(
   return "ok" in r ? r : { ok: false, error: r.error ?? "Not run" }
 }
 
+/**
+ * WAVE 159 round Z (lane ZD3, punch list P14) — the REVOKE door for a mentor share. A 14-day grant used to have no way to end
+ * early: the agent who opened the look could not close it. Only the agent who owns the moment can end it (the rule lives in
+ * revokeMentorClientContext); an already-ended share answers "already ended", not a fresh receipt of nothing.
+ */
+export async function revokeClientShareAction(
+  momentId: string,
+  contactId: string,
+): Promise<{ ok: true; revokedAt: string | null; alreadyEnded: boolean } | { ok: false; error: string }> {
+  const caller = await requireCaller()
+  if (!caller.ok) return { ok: false, error: caller.error }
+  const { revokeMentorClientContext } = await import("@/lib/kernel/agent-coaching")
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const r = await ledgerSessionAction({ brokerageId: caller.brokerageId, action: "coaching.mentor_client_context.revoke", actor: { type: "user", userId: caller.userId }, subject: { type: "contact", id: contactId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { moment_id: momentId } },
+    () => revokeMentorClientContext(createServiceClient(), { brokerageId: caller.brokerageId, userId: caller.userId, momentId, contactId }))
+  return "ok" in r ? r : { ok: false, error: r.error ?? "Not run" }
+}
+
 /** The MENTOR reads the redacted card of a client the agent shared. No grant, no card. */
 export async function readSharedClientCardAction(
   momentId: string,

@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache"
 // The journey's task / stage / whole-journey events (lane 86F2): decided and
 // emitted through the service core with the tenant requireContactAccess verified.
 import { emitJourneyCompletionEvents } from "@/lib/portal/journey-milestone-events"
+import { statedInvestorCriteriaFromForm, INVESTOR_STRATEGY_OPTIONS } from "@/lib/portal/persona-config"
 
 // ─────────────────────────────────────────────────────────────────────────────
 // THE CLIENT-PORTAL JOURNEY TASK RAIL.
@@ -147,6 +148,23 @@ export async function completeTask(data: {
     if (docError) {
       console.error("[journey-tasks] client_documents insert failed:", docError.message)
       return { success: false, error: `Task recorded, but the document failed to attach: ${docError.message}` }
+    }
+  }
+
+  // THE INVESTOR'S STATED CRITERIA (wave 159 round Z, lane ZD3 — P11). The investment-criteria form asks the target cap rate
+  // and strategy, and the portal's investor strip, deal analyzer and recommendation order read them from contacts.metadata
+  // (lib/portal/persona-config.ts getInvestorCriteria) — but the answers only rode this activity row, so a stated target never
+  // reached the reader and the portal kept asking (before this wave it showed an invented 7%). Only values that pass the
+  // reader's own rule are merged (statedInvestorCriteriaFromForm); the tenant comes from requireContactAccess, the write is
+  // tenant-pinned and COUNTED (a write that matched nothing is not success, CLAUDE.md §3).
+  if (data.taskType === "investment_criteria" && data.formData) {
+    const stated = statedInvestorCriteriaFromForm(data.formData)
+    if (Object.keys(stated).length > 0) {
+      const { data: row, error: readErr } = await svc.from("contacts").select("metadata").eq("id", data.contactId).eq("brokerage_id", anchor.brokerageId).maybeSingle()
+      if (readErr || !row) return { success: false, error: `Task recorded, but your criteria were not saved: ${readErr?.message ?? "contact not found"}` }
+      const prior = row.metadata && typeof row.metadata === "object" && !Array.isArray(row.metadata) ? (row.metadata as Record<string, unknown>) : {}
+      const { data: saved, error: saveErr } = await svc.from("contacts").update({ metadata: { ...prior, ...stated } }).eq("id", data.contactId).eq("brokerage_id", anchor.brokerageId).select("id")
+      if (saveErr || !saved || saved.length === 0) return { success: false, error: `Task recorded, but your criteria were not saved: ${saveErr?.message ?? "no row matched"}` }
     }
   }
 
@@ -482,7 +500,8 @@ export async function getTaskFormFields(taskType: string): Promise<{
         description: "Define your investment criteria and goals",
         fields: [
           { name: "target_cap_rate", label: "Target Cap Rate (%)", type: "number", required: true },
-          { name: "investment_strategy", label: "Strategy", type: "select", required: true, options: ["Buy and Hold", "Fix and Flip", "BRRRR", "Wholesale", "House Hacking"] },
+          // ONE strategy list (CLAUDE.md §6) — the reader validates against the same constant.
+          { name: "investment_strategy", label: "Strategy", type: "select", required: true, options: [...INVESTOR_STRATEGY_OPTIONS] },
           { name: "max_purchase_price", label: "Max Purchase Price", type: "number", required: true },
           { name: "target_cash_flow", label: "Target Monthly Cash Flow", type: "number", required: false },
           { name: "property_types", label: "Property Types", type: "multiselect", required: true, options: ["Single Family", "Duplex", "Triplex", "Quadplex", "Multi-Family (5+)", "Commercial"] },

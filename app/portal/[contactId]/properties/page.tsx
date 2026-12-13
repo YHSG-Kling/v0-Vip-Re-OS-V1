@@ -217,6 +217,8 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
     ? await getRecommendedProperties({ contactId, limit: 6 }).catch(() => ({ success: false, properties: [] }))
     : { success: false, properties: [] }
   const recommendedProperties = recommendedResult.properties ?? []
+  // The persona's order and its ONE next step (lib/portal/persona-config.ts planPersonaRecommendations, wave 159 ZD3 P11).
+  const recommendationPlan = ("plan" in recommendedResult ? recommendedResult.plan : null) ?? null
 
   // Buyer's cached AI property matches (property_matches upserts). Resolved via
   // the unified property-facts resolver so external-MLS matches surface too.
@@ -258,6 +260,7 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
       contactId={contactId}
       comingSoonListings={comingSoonAlertResults || []}
       recommendedProperties={recommendedProperties}
+      recommendationPlan={recommendationPlan}
       portalView={portalLayouts.primary}
       buyerSmartSearches={buyerSmartSearches}
       buyerInferredPrefs={buyerInferredPrefs}

@@ -370,12 +370,12 @@ check("NEGATIVE CONTROL …and does NOT fire on a migration merely being mention
 // 46 → 48 (round Y, lane Y8, addendum DG-02): m1406-a-twin-is-used-only-within-the-grant-its-owner-gave.sql and
 // m1407-a-twin-grant-is-never-rewritten-and-its-evidence-is-not-read-tenant-wide.sql. 46 + 2 = 48, every file named.
 // 48 → 49 (round Y, lane Y9, addendum DG-04): m1408-legal-acceptance-receipts-are-append-only.sql. 48 + 1 = 49, every file named.
-// 49 → 51 (round Z, lane ZV — professional video posts and ads; owner SQL packets, NOT APPLIED; the OWNER runs them): the tree
-// at 85d2117bc holds 49. m1470-a-real-person-on-camera-is-filmed-only-with-a-recorded-release.sql (on_camera_releases — the
-// versioned on-camera release, guardian for a minor, append-only once signed) and
-// m1471-a-video-ads-hook-and-hold-are-counted-not-guessed.sql (ad_performance video_plays_3s / video_thruplays / link_clicks).
-// 49 + 2 = 51, every file named. Sibling round-Z lanes bump this line for their own packets — the integrator sums them.
-const NOT_APPLIED_BASELINE = 51 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
+// 49 → 50 (round Z, lane ZA2, team-transfer reach): m1465-a-team-lead-reads-a-contact-by-the-team-its-agent-is-on-now.sql. 49 + 1 = 50, every file named.
+// 50 → 52 (round Z, lane ZV — professional video posts and ads; owner SQL packets, NOT APPLIED; the OWNER runs them):
+// m1470-a-real-person-on-camera-is-filmed-only-with-a-recorded-release.sql (on_camera_releases — the versioned on-camera
+// release, guardian for a minor, append-only once signed) and m1471-a-video-ads-hook-and-hold-are-counted-not-guessed.sql
+// (ad_performance video_plays_3s / video_thruplays / link_clicks). 50 + 2 = 52, every file named.
+const NOT_APPLIED_BASELINE = 52 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
 // 1 → 2 (wave 141, lane 141B — immediate operations): m779-user-invitations-failed-dispatch-status.sql,
 // WRITTEN NOT APPLIED — user_invitations.status admits 'failed' (an invite whose email could not be dispatched
 // in the creating request is shown to the admin as FAILED with a Resend, owner ruling 2026-10-14). Deliberate

@@ -40,7 +40,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { isPlatformStaffRole } from "@/lib/platform/platform-staff-roster"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { READ_ONLY_ACTING_ERROR } from "@/lib/platform/acting-context"
-import { resolveTeamLeadContactScope } from "@/lib/auth/lead-visibility"
+import { resolveTeamLeadContactScope, teamContactInScope } from "@/lib/auth/lead-visibility"
 import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import { resolveRecordGateScope, resolveRecordOffice, recordInScope } from "@/lib/kernel/resolve-user-office"
 import { assertAssignedWork, assignedSeatOf } from "@/lib/auth/agent-work-oversight"
@@ -78,7 +78,9 @@ export const COMPLIANCE_ACT_REFUSAL = "A compliance officer changes a contact th
 // contacts — owner ruling L4: a team lead sees the Contacts of the TEAMS THEY LEAD (teams.team_lead_id), and the whole
 // tenant's only when the team IS the tenant (resolveTeamLeadContactScope's principal rule). Here they read every Contact in
 // the brokerage, another team's included. They are now judged by that one scope, below, before this roster.
-const TEAM_LEAD_USER_TYPES = new Set(["team_lead", "team_leader"])
+// Exported (wave 159, round Z, lane ZA2) so the contact LIST (app/actions/contacts.ts getContacts / getContactById) judges
+// the same seats by the same scope as this gate, never a third spelling of the set.
+export const TEAM_LEAD_USER_TYPES: ReadonlySet<string> = new Set(["team_lead", "team_leader"])
 // WAVE 158 (lane 158A — W157 §9 #10, owner 2026-12-03 "owners should be tenant wide and brokers should be per location"):
 // broker / broker_owner LEFT this list and admin / broker_admin, which it never held (so they were refused outright), are
 // admitted — all four through the roster below, judged by the ONE office scope. The roster is TENANT_ADMIN_USER_TYPES by
@@ -184,17 +186,18 @@ export async function assertCanActOnContact(
 
   // Team lead — the Contacts of the teams they lead, in their own tenant (owner ruling L4; wave 157, lane 157L). The ONE
   // scope lib/auth/lead-visibility.ts resolveTeamLeadContactScope derives (teams.team_lead_id from the SESSION identity,
-  // both membership sources, the lead's own agents row; brokerage-wide only when their team IS the tenant). A roster that
-  // cannot be read refuses (fail closed, CLAUDE.md §4).
+  // the led teams' agents by the precedence rule, the lead's own agents row; brokerage-wide only when their team IS the
+  // tenant). A roster that cannot be read refuses (fail closed, CLAUDE.md §4).
   if (ctx.userType && TEAM_LEAD_USER_TYPES.has(ctx.userType)) {
     if (!ctx.brokerageId || ctx.brokerageId !== c.brokerage_id) return { ok: false, error: "Forbidden" }
     const res = await resolveTeamLeadContactScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId })
     if (!res.ok) return { ok: false, error: "Your team could not be read — access to this contact is held until it can." }
-    const scope = res.scope
-    if (scope.kind === "brokerage") return { ok: true, userId: ctx.userId, actorUserId, contact: c, basis: "team" }
-    if (scope.kind === "team" && ((!!c.team_id && scope.teamIds.includes(c.team_id)) || (!!c.agent_id && scope.agentIds.includes(c.agent_id)))) {
-      return { ok: true, userId: ctx.userId, actorUserId, contact: c, basis: "team" }
-    }
+    // TEAM TRANSFER (wave 159, round Z, lane ZA2 — ZL's CROSS-LANE 6, the team twin of the Z11 office transfer below): an
+    // ASSIGNED contact belongs to the team its agent works on NOW, by the precedence rule (a stale roster row the agent's own
+    // record contradicts does not count). The stamp on the row (contacts.team_id, written at conversion) is history, not reach;
+    // it decides only an UNASSIGNED contact, or one whose agent is on no team at all. ONE rule — lib/auth/lead-visibility.ts
+    // teamContactInScope — which the contact list and the contact search apply too (teamContactOrFilter).
+    if (teamContactInScope(res.scope, { agentId: c.agent_id, teamId: c.team_id })) return { ok: true, userId: ctx.userId, actorUserId, contact: c, basis: "team" }
     return { ok: false, error: "Forbidden — this contact is worked by another team" }
   }
 

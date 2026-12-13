@@ -66,7 +66,7 @@ import {
 
 import {
   KNOWN_DEADLINE_KINDS, buildMovingMoment, movementHoldoutArm, readinessPlays, statedTimelineWindow,
-  type KnownDeadlineKind, type MovingMoment, type MovingMomentFacts, type ReadinessPlays,
+  type KnownDeadlineKind, type MeasuredPlayHistory, type MovingMoment, type MovingMomentFacts, type ReadinessPlay, type ReadinessPlays,
 } from "@/lib/intent/moving-moments"
 import {
   OPPORTUNITY_COMBINATION_BRIEF, OPPORTUNITY_INTENT, opportunityKindsForTopic, opportunityMenu, opportunityTag, readOpportunities, stageAtLeast,
@@ -1171,6 +1171,31 @@ const STAMP_BASIS: Readonly<Record<string, "person_stated" | "staff_entered">> =
 const MEMORY_BARRIER_KEY: Readonly<Record<string, KnownBarrierKey>> = Object.freeze({ must_sell_first: "must_sell_first", financing: "financing_not_ready", lease: "lease_term", cost: "other_stated", timing: "timing_uncertain" })
 type KnownBarrierKey = NonNullable<MovingMomentFacts["barriers"]>[number]["key"]
 
+/** The outcomes that count as an earlier play LANDING with the person (first-party, reconciled or marked by a person). */
+const PLAY_LANDED_OUTCOMES: ReadonlySet<string> = new Set(["engaged", "appointment", "listed", "purchased", "moved"])
+/**
+ * WAVE 159 (ZD2, RA03 learning): THIS person's measured outcomes of the plays earlier rows recommended — the movement ledger's own
+ * closed rows (movement_signals.outcome; the play is the row's moment.recommended.play), tenant- and contact-pinned. A refused read
+ * returns the error, never an empty history (an empty history would read as "nothing measured" and look checked).
+ */
+export async function readMeasuredPlayHistory(svc: Svc, brokerageId: string, contactId: string): Promise<{ ok: true; history: MeasuredPlayHistory; closed: number } | { ok: false; error: string }> {
+  const { data, error } = await svc.from("movement_signals").select("id, outcome, moment").eq("brokerage_id", brokerageId).eq("contact_id", contactId).not("outcome", "is", null).limit(200)
+  if (error) return { ok: false, error: error.message }
+  const history: MeasuredPlayHistory = {}
+  let closed = 0
+  for (const r of (data ?? []) as Array<{ outcome: string | null; moment: { recommended?: { play?: string } | null } | null }>) {
+    const play = r.moment?.recommended?.play
+    if (!play || !["invite", "explain", "match", "clarify"].includes(play) || !r.outcome) continue
+    const t = history[play as ReadinessPlay] ?? { landed: 0, unanswered: 0 }
+    if (PLAY_LANDED_OUTCOMES.has(r.outcome)) t.landed++
+    else if (r.outcome === "no_change") t.unanswered++
+    else continue
+    history[play as ReadinessPlay] = t
+    closed++
+  }
+  return { ok: true, history, closed }
+}
+
 async function loadMomentFacts(svc: Svc, brokerageId: string, contactId: string, rows: readonly MovementRow[], sinceIso: string, now: Date): Promise<MovingMomentFacts> {
   const unread: string[] = []
   // 151E: the evidence window is the forecaster's staleness window too (the tenant's own life-event window — nothing invented here);
@@ -1179,7 +1204,7 @@ async function loadMomentFacts(svc: Svc, brokerageId: string, contactId: string,
   const sides = new Set(rows.filter((r) => r.subject_type !== "territory").map((r) => r.side).filter((s): s is MovementSide => s === "buyer" || s === "seller"))
   const facts: MovingMomentFacts = { subjectIsPerson: true, knownDeadlines: [], negative: [], unread, staleAfterDays: windowDays, cohort: { side: sides.size === 1 ? [...sides][0] : "any", territory: null } }
   const memoryNegatives: Array<NonNullable<MovingMomentFacts["negative"]>[number]> = []
-  const { data: c, error: cErr } = await svc.from("contacts").select("id, timeline, equity_estimate, home_owner_status, enrichment_profile, updated_at, zip_code, metadata").eq("id", contactId).eq("brokerage_id", brokerageId).maybeSingle()
+  const { data: c, error: cErr } = await svc.from("contacts").select("id, timeline, equity_estimate, home_owner_status, contact_persona, enrichment_profile, updated_at, zip_code, metadata").eq("id", contactId).eq("brokerage_id", brokerageId).maybeSingle()
   if (cErr) unread.push(`contact facts unread (${cErr.message})`)
   else if (!c) return { subjectIsPerson: false, unread: ["contact not in this brokerage"] }
   else {
@@ -1193,6 +1218,14 @@ async function loadMomentFacts(svc: Svc, brokerageId: string, contactId: string,
     const eq = row.equity_estimate === null || row.equity_estimate === undefined ? NaN : Number(row.equity_estimate)
     facts.equity = Number.isFinite(eq) ? (eq > 0 ? "positive" : "none") : "unknown"
     facts.tenure = row.home_owner_status === "renter" ? "renter" : row.home_owner_status === "owner" ? "owner" : null
+    // WAVE 159 (ZD2, RA03): the person's SITUATION (contacts.contact_persona) with WHO recorded it — shapes the kind of help, never
+    // whether to reach out (consent and the evidence decide that).
+    const personaValue = (c as { contact_persona?: string | null }).contact_persona
+    if (typeof personaValue === "string" && personaValue && personaValue !== "other") {
+      const fpp = row.enrichment_profile && typeof row.enrichment_profile === "object" ? (row.enrichment_profile as Record<string, unknown>).field_provenance : null
+      const sp = fpp && typeof fpp === "object" ? ((fpp as Record<string, unknown>).contact_persona as Record<string, unknown> | undefined) : undefined
+      facts.persona = { value: personaValue, basis: sp && typeof sp.source === "string" ? STAMP_BASIS[sp.source] ?? "unstamped" : "unstamped" }
+    }
     facts.cohort = { side: facts.cohort?.side ?? "any", territory: row.zip_code ? String(row.zip_code).slice(0, 5) : null }
     // 151E (rule 7): what the person SAID, remembered on the ONE memory ledger (lib/kernel/conversation-memory.ts — first-person
     // statements only; current, unexpired facts). A chosen path "stay put" is a PERSON-STATED negative that outranks enrichment; a
@@ -1266,6 +1299,8 @@ const momentSummary = (m: MovingMoment, plays: ReadinessPlays | null) => ({
   negative: m.negative_evidence.map((n) => n.key), outreach: m.outreach_permission, segments: m.segments,
   vendor_scores: m.vendor_scores.map((v) => ({ provider: v.provider, field: v.field, unit: v.unit })), probability: m.probability, unread: m.unread,
   plays: plays ? plays.options.filter((p) => p.status !== "not_eligible").map((p) => p.play) : [],
+  // WAVE 159 (ZD2, RA03): the one play the context points to, its artifact, cadence and them-first why (no brief words stored).
+  recommended: plays?.recommended ? { play: plays.recommended.play, artifact: plays.recommended.artifact, cadence: plays.recommended.cadence, handoff: plays.recommended.handoff, why: plays.recommended.why.slice(0, 8), fell_back_from: plays.recommended.fellBackFrom, evidence: plays.recommended.evidence ?? null } : null,
   dimensions: Object.fromEntries(Object.values(m.dimensions).map((d) => [d.dimension, { level: d.level, evidence_class: d.evidenceClass, basis: d.basis, why: d.why.slice(0, 200), source_timestamps: d.sourceTimestamps.slice(0, 10), evidence_ids: d.evidenceIds.slice(0, 20) }])),
   forecast: {
     state: m.forecast.state, verdict: m.forecast.verdict, evidence_classes: m.forecast.evidenceClasses, opposing: m.forecast.opposing.slice(0, 10),
@@ -1288,7 +1323,10 @@ async function momentFor(
   const moment = buildMovingMoment(a.opportunity, a.rows.map(observationOf), facts, { now: a.now })
   const { loadExperimentPolicy } = await import("@/lib/kernel/experiments")
   const holdout = movementHoldoutArm(a.brokerageId, person, await loadExperimentPolicy(svc, a.brokerageId))
-  const plays = readinessPlays(moment, null, a.opportunity, { holdout: holdout?.arm === "holdout" })
+  // RA03 LEARNING: the person's measured outcomes of earlier plays (a lead with no contact has none on the ledger — inferred).
+  const measured = a.cls.contactId ? await readMeasuredPlayHistory(svc, a.brokerageId, a.cls.contactId) : null
+  if (measured && !measured.ok) moment.unread.push(`measured play outcomes unread (${measured.error}) — the play is inferred`)
+  const plays = readinessPlays(moment, null, a.opportunity, { holdout: holdout?.arm === "holdout", persona: facts.persona ?? null, measured: measured?.ok ? measured.history : null })
   return { moment, plays, holdout }
 }
 
@@ -1575,7 +1613,11 @@ export async function movementSignalsForArbiter(
     // (never re-drawn here). Calibration is not read per arbitration — the moment publishes no probability on this path.
     const facts = await loadMomentFacts(svc, a.brokerageId, a.contactId, ev.rows, since, a.now)
     const moment = buildMovingMoment(reading, ev.rows.map(observationOf), facts, { now: a.now })
-    const plays = readinessPlays(moment, menu, reading, { holdout: stampedHoldout(ev.rows) })
+    // RA03 LEARNING (wave 159, ZD2): this person's measured outcomes of earlier plays come first; an unreadable ledger is said, and
+    // the choice is then labelled inferred.
+    const measured = await readMeasuredPlayHistory(svc, a.brokerageId, a.contactId)
+    if (!measured.ok) blind.push(`measured play outcomes unread (${measured.error}) — the play is inferred`)
+    const plays = readinessPlays(moment, menu, reading, { holdout: stampedHoldout(ev.rows), persona: facts.persona ?? null, measured: measured.ok ? measured.history : null })
     if (moment.unread.length) blind.push(`moment: ${moment.unread.join("; ")}`)
     return { signals, helpers: signals.length > 0 ? allowed.helpers : [], explanation: combo.explanation, blindSpot: blind.length ? `movement: ${blind.join("; ")}` : null, opportunity: { reading, menu, moment, plays } }
   } catch (e) {

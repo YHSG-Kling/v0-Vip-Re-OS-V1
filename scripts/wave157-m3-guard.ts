@@ -448,9 +448,15 @@ async function main() {
   check("rule 4 — the agent is told ONCE per reply (a second tick does not repeat the notice)", T("notifications").filter((n) => n.type === "prelisting_presell_held_for_agent").length - nB7 === 1, T("notifications").filter((n) => n.type === "prelisting_presell_held_for_agent").map((n) => n.title))
   const rs = await drive(() => drip.replanOutstandingSections(P7, iso(240), svc(), { now: t7 }))
   check("rule 4 — a reschedule does not slip a held part back onto the plan behind the agent's back", sec(P7, "market").status === "pending" && sec(P7, "market").body?.delivery_decision?.state === "held_seller_replied", rs.r ?? rs.threw)
+  // DERIVED, not pinned (CLAUDE.md §2 — wave 159 ZD2): WHICH parts are held, and how many, depends on the chapter order — now chosen
+  // from the seller's situation (section-drip sellerChapterOrder), so the part after the introduction is no longer always "market".
+  // The rule, asserted for EVERY held part: each resumes (by the agent, the hold kept only as history), and the first of them leads
+  // the re-planned chapter (scheduled); the others ride in that chapter. Counted here, before the resume.
+  const heldRows7 = secs(P7).filter((s) => s.body?.delivery_decision?.state === "held_seller_replied").sort((a, b) => a.section_order - b.section_order)
+  const held7 = heldRows7.map((s) => s.section_key)
   const res7 = await drive(() => drip.resumePresellForAgent(svc(), { brokerageId: B1, presentationId: P7, actorUserId: U_AGENT, now: t7 }))
   check("rule 4 (positive) — the AGENT resumes: the held part goes back on the plan (scheduled, the hold kept as history), placed by the one re-planner",
-    res7.r?.ok === true && res7.r?.resumed === 1 && sec(P7, "market").status === "scheduled" && sec(P7, "market").body?.resumed?.by === U_AGENT && !sec(P7, "market").body?.delivery_decision, res7.r ?? res7.threw)
+    res7.r?.ok === true && held7.length >= 1 && held7.includes("market") && res7.r?.resumed === held7.length && sec(P7, held7[0]).status === "scheduled" && held7.every((k) => sec(P7, k).body?.resumed?.by === U_AGENT && !sec(P7, k).body?.delivery_decision), { r: res7.r ?? res7.threw, held: held7 })
   const x7 = await drive(() => drip.resumePresellForAgent(svc(), { brokerageId: B2, presentationId: P7, actorUserId: U_AGENT, now: t7 }))
   check("rule 4 (negative) — another tenant cannot resume this seller's programme", x7.r?.ok === false && /not in your brokerage/.test(String(x7.r?.error)), x7.r)
   // The agent TAKES OVER: a person's own outbound message in the live window.

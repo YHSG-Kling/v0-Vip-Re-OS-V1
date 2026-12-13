@@ -31,6 +31,7 @@ const GRANT_VOCABULARY: TwinGrantVocabulary = {
   purposes: Object.entries(DG02_PURPOSES).map(([key, p]) => ({ key, label: p.label, uses: [...p.uses], channels: [...p.channels] })),
 }
 import { LiveFaceBackupCard } from "./live-face-backup-card"
+import { liveAgentSpeaksThroughOurKey, voiceSourceRows } from "@/lib/did/speech-route"
 import { getLiveFaceProviderSettingAction } from "@/app/actions/settings/brokerage-column-settings"
 import { Skeleton } from "@/app/components/ui/skeleton"
 
@@ -94,6 +95,23 @@ export default async function TwinStudioPage() {
           grantVocabulary={GRANT_VOCABULARY}
         />
       </Suspense>
+
+      {/* WAVE 159 (lane ZD2 — gate Z15): WHERE THE VOICE COMES FROM, per path, for this agent's state. Each path leaves its own
+          receipt and bills the voice once at most (lib/did/speech-route.ts speechReceiptPlan) — said here in plain words, with
+          no vendor name. "Your own voice" only when a twin's clone has a LIVE recorded consent. */}
+      <section className="mt-10 rounded-lg border p-4" aria-labelledby="voice-source-heading">
+        <h2 id="voice-source-heading" className="text-sm font-medium">Where your twin&apos;s voice comes from</h2>
+        <ul className="mt-3 grid gap-2">
+          {voiceSourceRows({
+            ownVoice: data.twins.some((t) => liveAgentSpeaksThroughOurKey(t.voiceId) && t.voiceConsent === "live"),
+            backupFaceOn: (data.liveFace?.order?.length ?? 0) > 1,
+          }).map((r) => (
+            <li key={r.key} className="text-sm">
+              <span className="font-medium">{r.title}:</span> <span className="text-muted-foreground">{r.label}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
 
       {data.liveFace && <LiveFaceBackupCard initial={data.liveFace} />}
       {data.liveFaceError && (

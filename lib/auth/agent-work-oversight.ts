@@ -14,8 +14,8 @@
 // lib/auth/contact-access.ts assertCanActOnContact:
 //   · the work's own agent                → always (own work);
 //   · a team lead                         → the agents of the teams they LEAD (lib/auth/lead-visibility.ts
-//                                           resolveTeamLeadContactScope: teams.team_lead_id from the SESSION identity, both
-//                                           membership sources; the whole tenant only when their team IS the tenant);
+//                                           resolveTeamLeadContactScope: teams.team_lead_id from the SESSION identity, each
+//                                           agent's team by the precedence rule; the whole tenant only when their team IS the tenant);
 //   · broker / broker admin / owner / admin → their office scope (lib/kernel/resolve-user-office.ts resolveRecordGateScope:
 //                                           a tenant leadership grant, or a tenant with fewer than two active offices, is
 //                                           tenant-wide; otherwise the offices and teams a recorded grant names);
@@ -142,7 +142,10 @@ export async function assertOverseesAgentWork(
     const res = await resolveTeamLeadContactScope(svc, { userId: viewer.userId, brokerageId: viewer.brokerageId })
     if (!res.ok) return blind(`Your team could not be read — access to this ${what} is held until it can.`)
     if (res.scope.kind === "brokerage") return { ok: true, basis: "team lead whose team is the tenant" }
-    if (res.scope.kind === "team" && ownerFacts && ((!!ownerFacts.agentId && res.scope.agentIds.includes(ownerFacts.agentId)) || (!!ownerFacts.teamId && res.scope.teamIds.includes(ownerFacts.teamId)))) {
+    // An owner with an agents row is judged by the roster alone — the led teams' agents NOW by the precedence rule (wave 159,
+    // round Z, lane ZA2: agents.team_id beside it was a second answer, which a transfer or a stale roster row can contradict).
+    // A person with no agents row has no roster entry; their own users.team_id places them.
+    if (res.scope.kind === "team" && ownerFacts && (ownerFacts.agentId ? res.scope.agentIds.includes(ownerFacts.agentId) : (!!ownerFacts.teamId && res.scope.teamIds.includes(ownerFacts.teamId)))) {
       return { ok: true, basis: "leads the agent's team" }
     }
     return { ok: false, error: `This ${what} belongs to an agent on another team.` }
@@ -183,8 +186,8 @@ export async function assertOverseesAgentWork(
 //   · office admin                → lib/kernel/resolve-user-office.ts resolveRecordGateScope: a tenant leadership grant (the
 //     (roster minus team_lead and   tenant owner) or a tenant with fewer than two active offices is tenant-wide; otherwise the
 //      compliance_officer)          offices / teams a recorded grant names — "owners tenant wide, brokers per location".
-//   · team lead                   → lib/auth/lead-visibility.ts resolveTeamLeadContactScope: the teams they LEAD (both
-//                                   membership sources); the tenant only when their team IS the tenant; their own work when
+//   · team lead                   → lib/auth/lead-visibility.ts resolveTeamLeadContactScope: the teams they LEAD (each
+//                                   agent's team by the precedence rule); the tenant only when their team IS the tenant; their own work when
 //                                   they lead none.
 //   · agent                       → their own work.
 //   · coordinator (tc), human ISA → kind "assigned" (OC-5, wave 159 resume — owner 2026-12-07: "only the Contacts, Listings and
@@ -663,14 +666,16 @@ export async function resolveAgentWorkListScope(
     if (!res.ok) return { ok: false, error: "Your team could not be read — this list is held until it can." }
     if (res.scope.kind === "brokerage") return tenantWide(true, ["team lead whose team is the tenant"])
     if (res.scope.kind === "none") return ownWork(["team lead who leads no team — own work"])
+    // The roster alone for anyone with an agents row (the precedence rule — ZA2, as assertOverseesAgentWork above); a person
+    // with no agents row by their own users.team_id.
     const ledAgents = new Set(res.scope.agentIds), ledTeams = new Set(res.scope.teamIds)
     return {
       ok: true,
       scope: build("teams", true, ["leads " + res.scope.teamIds.length + " team(s)"], [], res.scope.teamIds,
-        (a) => ledAgents.has(a.id) || (!!a.team_id && ledTeams.has(a.team_id)),
+        (a) => ledAgents.has(a.id),
         (u) => {
-          const a = firstAgentOf.get(u), t = a?.team_id ?? person.get(u)?.team_id ?? null
-          return (!!a && ledAgents.has(a.id)) || (!!t && ledTeams.has(t))
+          const a = firstAgentOf.get(u), t = person.get(u)?.team_id ?? null
+          return a ? ledAgents.has(a.id) : (!!t && ledTeams.has(t))
         }),
     }
   }

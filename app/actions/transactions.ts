@@ -545,7 +545,9 @@ export async function closeTransaction(params: {
   brokerageId: string
   agentId: string
   reason?: string
-}): Promise<{ success: boolean; error?: string }> {
+}): Promise<{ success: boolean; error?: string; data?: { commission: { label: string; findings: string[]; frozen: boolean; listedForFinanceReview: boolean; message: string } | null } }> {
+  // WAVE 159 · ROUND Z · LANE ZA2 (P6 / Z20 / RA12, the Y3 cross-lane item): the declared result now carries what the close already
+  // returned — the commission verdict in words and the close-result message (never an amount) — so the close button can say it.
   if (!isValidUUID(params.transactionId)) return { success: false, error: "Invalid transaction ID" }
   // brokerageId / agentId are IGNORED on input — the session supplies both (see requireTransactionActor).
   const gate = await requireTransactionActor(params.transactionId)

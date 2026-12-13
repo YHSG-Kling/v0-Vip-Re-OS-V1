@@ -687,10 +687,8 @@ async function main() {
   console.log(`\n  · providers: ${G.__ZV.fetches} network attempts (every one refused), ${G.__ZV.signals} manager signals, ${G.__ZV.completions} completions — all counted stubs, nothing sent, posted or spent`)
   check("no door attempted a network request (no ad account, no post, no D-ID / ElevenLabs / Simli)", G.__ZV.fetches === 0, G.__ZV.fetches)
 
-  console.log(`\n${passed} passed, ${failed} failed`)
-  if (failed) console.log("FAILED:\n  - " + fails.join("\n  - "))
-  console.log(failed === 0 ? "WAVE159_ZV_PASS" : "WAVE159_ZV_FAIL")
-  console.log(`BLIND SPOTS (published):
+  // The blind spots print BEFORE the totals so the verdict is the last line (the lane contract; GUARD_EXIT-style readers read it).
+  console.log(`\nBLIND SPOTS (published):
   · In memory, not the live database: on_camera_releases (m1470) and the ad_performance video columns (m1471) are NOT APPLIED. m1470's
     finality trigger, CHECKs and RLS run only in the owner's packet readback; memSupabase enforces no CHECK, no RLS, no trigger.
   · The render door is judged for the on-camera rule only; its other gates (Fair Housing scan, prohibited phrases, human verdict) are
@@ -701,6 +699,9 @@ async function main() {
     refusal). The weekly per-agent video-post cadence is NOT built (honest shortfall — see the lane report).
   · The fatigue contrast pair uses the deterministic refresh (the model stub returns nothing usable); a model-written refresh is judged
     only by the prompt it is given.`)
+  console.log(`\n${passed} passed, ${failed} failed`)
+  if (failed) console.log("FAILED:\n  - " + fails.join("\n  - "))
+  console.log(failed === 0 ? "WAVE159_ZV_PASS" : "WAVE159_ZV_FAIL")
   process.exit(failed === 0 ? 0 : 1)
 }
 main().catch((e) => { console.error(e); console.log(`\n${passed} passed, ${failed + 1} failed\nWAVE159_ZV_FAIL`); process.exit(1) })

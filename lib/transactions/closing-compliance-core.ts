@@ -614,7 +614,7 @@ export function findingToLogRow(f: TermFinding): LogRowSpec {
 // nobody verified, and the next run would re-open it anyway. A person may OVERRIDE it: WAIVE, with the override authority and a
 // written reason (the same floor every override holds — OVERRIDE_REASON_MIN_CHARS), ledgered by the door. A waiver of any other
 // BLOCKING row is an override too. A batch never carries a computed or a blocking row. PURE: the door hands in whether the actor
-// holds the override authority.
+// holds the override authority, and (wave 159 round Z, lane ZA2) whether the actor is an agent on the deal.
 
 const COMPUTED_CHECK_PREFIXES = [CLOSING_TERM_CHECK_PREFIX, CLOSING_DOC_CHECK_PREFIX, CLOSING_PARTICIPANT_CHECK_PREFIX] as const
 // WAVE 153 (lane 153C, integrator): settled from the receipt ledger / the lender insurance checkpoint — cleared by evidence, never by a person
@@ -630,13 +630,27 @@ export function decideComplianceCheckChange(input: {
   reason?: string | null
   /** A batch request (several rows at once). */
   batch?: boolean
-}): { ok: true; override: boolean } | { ok: false; reason: string } {
+  /**
+   * WAVE 159 · ROUND Z · LANE ZA2 (punch list P3): the actor is an AGENT ON THIS DEAL (one of its agents.id values — the door
+   * derives it from the SESSION's agent rows against role-guard.ts agentsOnDeal, never a body field). Absent reads as false: a
+   * caller that has not asked is judged by the rules it always was, and the door that clears a blocking row always asks.
+   */
+  actorIsDealAgent?: boolean
+}): { ok: true; override: boolean } | { ok: false; reason: string; code?: "deal_agent_self_clear" } {
   const computed = isComputedCheck(input.checkType)
   if (input.batch && (computed || input.isBlocking)) {
     return { ok: false, reason: computed ? "a check the closing comparison computes is never approved in a batch — it clears when the documents agree, or one authorized person waives it with a reason" : "a blocking check is reviewed one at a time, never in a batch" }
   }
   if (computed && input.toStatus === "pass") {
     return { ok: false, reason: "this check clears only when the compared documents agree — upload the corrected statement, the executed amendment or the confirmed reading and it re-checks; an authorized reviewer may instead WAIVE it with a written reason" }
+  }
+  // WAVE 159 · ROUND Z · LANE ZA2 (P3 — the self-approval shape the zero-commission attestation refuses, N09): a row that HOLDS
+  // THE CLOSING (any blocking row, and every override of a computed one) is never cleared by the deal's own agent — not by an
+  // agent, and not by a broker or team lead who is also an agent on this deal. Their earnings ride the close; the clearing is
+  // another person's review (the compliance officer, or a broker who is not on the deal). Marking it failed, or back to review,
+  // stays open to them — that only holds the closing.
+  if (input.actorIsDealAgent === true && (input.isBlocking || computed) && (input.toStatus === "pass" || input.toStatus === "waived")) {
+    return { ok: false, code: "deal_agent_self_clear", reason: "you are an agent on this deal, so you cannot clear its blocking compliance check yourself — the compliance officer or a broker who is not on the deal reviews it" }
   }
   if (input.toStatus === "waived" && (computed || input.isBlocking)) {
     if (!input.actorMayOverride) return { ok: false, reason: "only a broker, a brokerage admin or the compliance officer may override a blocking compliance check" }

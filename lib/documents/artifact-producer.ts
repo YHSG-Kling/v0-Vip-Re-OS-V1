@@ -621,6 +621,8 @@ export interface ArtifactListing {
   toc: ArtifactRecord["toc"]; source: ArtifactRecord["source"]; openRef: string; rightsRefused: string[]
   /** The structure this version prints (reorder / remove → a new version): every item that can print, and the printed order. */
   items: Array<{ key: number; label: string }>; order: number[]; preparedFor: { grantId: string; preparerUserId: string } | null
+  /** The contact the file is addressed to (a private client file), or null — what the channel-variant preview asks for. */
+  contactId: string | null
 }
 
 /** Tenant-pinned; a seat outside the admin roster sees only artifacts that speak for them (agent_id = their agents.id). */
@@ -649,7 +651,143 @@ export async function listArtifacts(svc: Db, scope: { brokerageId: string; agent
         deliveries: (rec.deliveries ?? []).length + ext.length, qr: rec.qr, toc: rec.toc ?? [], source: rec.source, openRef: String(r.blob_url ?? ""), rightsRefused: rec.rights?.refused ?? [],
         items: Array.isArray(rec.detail?.items) ? (rec.detail.items as Array<{ key: number; label: string }>) : [], order: Array.isArray(rec.detail?.slide_order) ? (rec.detail.slide_order as number[]) : Array.isArray(rec.detail?.layout) ? (rec.detail.layout as number[]) : [],
         preparedFor: rec.delegation ? { grantId: rec.delegation.grant_id, preparerUserId: rec.delegation.preparer_user_id } : null,
+        contactId: typeof r.contact_id === "string" && r.contact_id ? r.contact_id : null,
       }
+    }),
+  }
+}
+
+// ─── Channel variants of ONE approved artifact (wave 159, ZD2 — Z17, non-video) ──────────────────────────────────────────
+// Email, text message, the recipient's portal and direct mail each carry THE SAME approved file — never a re-render — so the
+// layout a person approved is the layout every channel shows (email and portal link to it with its first-page preview when one
+// exists; a text message links to it; direct mail prints it). Each variant is sent only on a channel the recipient permits, only
+// with a link that opens through the document door, and only with the legal lines that channel must carry; a variant that cannot
+// carry one of those is REFUSED with its reason (fail closed), never sent without it. Video placements are lane ZV's.
+
+export const ARTIFACT_VARIANT_CHANNELS = ["email", "sms", "portal", "direct_mail"] as const
+export type ArtifactVariantChannel = (typeof ARTIFACT_VARIANT_CHANNELS)[number]
+export interface ArtifactVariantContext {
+  /** The door link minted for THIS recipient (a share grant on the document door), or null when none could be minted. */
+  link: string | null
+  /** A first-page preview served through the door, or null (no preview on file — nothing is embedded rather than a broken image). */
+  thumbnail: string | null
+  /** What the recipient's own record permits, per channel, with the reason (consent ledger + opt-outs + a mailing address). */
+  permission: Record<ArtifactVariantChannel, { allowed: boolean; reason: string }>
+  legal: { brokerageName: string; licenseLine: string | null; postalAddress: string | null }
+  recipientFirstName: string | null
+}
+export interface ArtifactChannelVariant {
+  channel: ArtifactVariantChannel
+  send: boolean
+  refused: string | null
+  /** The ONE approved file every variant carries (same bytes → same layout). */
+  layout: { sha256: string; version: number; pageCount: number; pageSize: string }
+  subject: string | null
+  text: string
+  link: string | null
+  thumbnail: string | null
+  /** The legal lines this channel must carry — each one present, verbatim, in `text`. */
+  legal: string[]
+}
+
+const isDoorLink = (u: string | null): boolean => {
+  if (!u) return false
+  try { const x = new URL(u); return x.protocol === "https:" && x.pathname === "/api/documents/open" && !!x.searchParams.get("ref") } catch { return false }
+}
+
+/** PURE — the four channel variants of one artifact, each with its permission, its link, its legal lines and its reason. */
+export function planArtifactChannelVariants(rec: ArtifactRecord, ctx: ArtifactVariantContext): ArtifactChannelVariant[] {
+  const st = artifactStateOf(rec)
+  const released = (st.state === "approved" || st.state === "delivered") && !st.superseded
+  const layout = { sha256: rec.sha256, version: rec.version, pageCount: rec.page_count, pageSize: rec.page_size?.name ?? "" }
+  const linkOk = isDoorLink(ctx.link)
+  const thumb = isDoorLink(ctx.thumbnail) ? ctx.thumbnail : null
+  const hi = ctx.recipientFirstName ? `${ctx.recipientFirstName}, ` : ""
+  const title = rec.title.replace(/\s+/g, " ").trim()
+  const license = ctx.legal.licenseLine ? `${ctx.legal.brokerageName} · ${ctx.legal.licenseLine}` : null
+  const EHO = "Equal Housing Opportunity"
+  return ARTIFACT_VARIANT_CHANNELS.map((channel): ArtifactChannelVariant => {
+    const legal: string[] = channel === "email" ? [license, EHO, ctx.legal.postalAddress, "To stop these emails, reply STOP or use the unsubscribe link."].filter((x): x is string => !!x)
+      : channel === "sms" ? [ctx.legal.brokerageName, "Reply STOP to opt out."]
+      : channel === "portal" ? [license, EHO].filter((x): x is string => !!x)
+      : [license, EHO, ctx.legal.postalAddress ? `Return to: ${ctx.legal.postalAddress}` : null].filter((x): x is string => !!x)
+    const refuse = (why: string): ArtifactChannelVariant => ({ channel, send: false, refused: why, layout, subject: null, text: "", link: null, thumbnail: null, legal })
+    if (!released) return refuse(`not released — ${st.reason}`)
+    const perm = ctx.permission[channel]
+    if (!perm?.allowed) return refuse(`the recipient has not permitted ${channel === "sms" ? "text messages" : channel === "direct_mail" ? "mail" : channel} (${perm?.reason ?? "no record"})`)
+    if (channel !== "direct_mail" && !linkOk) return refuse("no working door link for this recipient — nothing is sent with a broken link")
+    if (channel === "sms" && rec.privacy_class === "private_client" && !ctx.recipientFirstName) return refuse("a private file goes by text only to a named recipient")
+    if (!license && channel !== "sms") return refuse("the brokerage's license line is not on file — a required legal line cannot be printed")
+    if ((channel === "email" || channel === "direct_mail") && !ctx.legal.postalAddress) return refuse("the brokerage's postal address is not on file — required on marketing email and on mail")
+    const body = channel === "email"
+      ? [`${hi}here is ${title} — the same version we reviewed together.`, thumb ? "A preview of the first page is below; the link opens the full document." : "The link opens the full document.", ctx.link!, "", ...legal]
+      : channel === "sms"
+        ? [`${hi}${title}: ${ctx.link}`, ...legal]
+        : channel === "portal"
+          ? [title, `${rec.page_count} ${rec.page_count === 1 ? "page" : "pages"} — the version on file.`, ctx.link!, ...legal]
+          : [`${title} — printed exactly as approved (${rec.page_count} ${rec.page_count === 1 ? "page" : "pages"}, ${layout.pageSize}).`, rec.qr?.scan_url ? `Scan to open it online: ${rec.qr.scan_url}` : "", ...legal].filter(Boolean)
+    const text = body.join("\n")
+    // The WORDS of a text (everything but the door link) fit one segment, so the legal line is never cut off. The sealed door link is
+    // carried whole — a link shortener is not built here (said in the proof's blind spots).
+    if (channel === "sms" && text.replace(ctx.link ?? "", "").length > 160) return refuse("the words of the text message would run past one segment — the legal line could be cut off")
+    return { channel, send: true, refused: null, layout, subject: channel === "email" ? title : null, text, link: channel === "direct_mail" ? (rec.qr?.scan_url ?? null) : ctx.link, thumbnail: channel === "email" || channel === "portal" ? thumb : null, legal }
+  })
+}
+
+/**
+ * The door (wave 159, ZD2 — Z17): ONE approved artifact → its channel variants for ONE contact, everything read tenant-pinned and
+ * every refusal read. The link is a share grant on the document door for this contact (never a raw storage URL); permission is the
+ * consent ledger plus the contact's opt-outs and mailing address; the legal lines come from the brokerage row. An unreadable
+ * document, contact or brokerage returns { ok: false } — nothing is planned on a guess. A PERSON asking (`actor`) needs the
+ * SEPARATE send authority over the agent the file speaks for (authorizeArtifactActor, purpose "send") before any link is minted.
+ */
+export async function artifactChannelVariantsFor(
+  svc: Db,
+  a: { brokerageId: string; documentId: string; contactId: string; origin: string; sealer: import("@/lib/storage/signed-doc-url").ShareGrantSealer | null; purpose?: "client_presentation" | "lead_magnet" | "market_report" | "book"; now?: Date; actor?: { userId: string; userType: string | null } | null; authorize?: ArtifactAuthorizer },
+): Promise<{ ok: true; variants: ArtifactChannelVariant[] } | { ok: false; reason: string }> {
+  const { data: doc, error: dErr } = await svc.from("generated_documents").select("id, brokerage_id, contact_id, metadata").eq("id", a.documentId).eq("brokerage_id", a.brokerageId).maybeSingle()
+  if (dErr) return { ok: false, reason: `the document could not be read (${dErr.message})` }
+  const rec = ((doc as { metadata?: { artifact?: ArtifactRecord } } | null)?.metadata?.artifact ?? null) as ArtifactRecord | null
+  if (!doc || !rec) return { ok: false, reason: "no artifact with that id in this workspace" }
+  if (a.actor) {
+    const who = await (a.authorize ?? authorizeArtifactActor)(svc, { brokerageId: a.brokerageId, actorUserId: a.actor.userId, actorUserType: a.actor.userType, principalUserId: rec.principal_user_id, contactId: a.contactId, purpose: "send", kind: ARTIFACT_GRANT_KIND[rec.kind] ?? "presentation", now: a.now })
+    if (!who.ok) return { ok: false, reason: who.reason }
+  }
+  const { data: c, error: cErr } = await svc.from("contacts").select("id, first_name, mailing_address, mailing_city, mailing_state, mailing_zip").eq("id", a.contactId).eq("brokerage_id", a.brokerageId).maybeSingle()
+  if (cErr) return { ok: false, reason: `the recipient could not be read (${cErr.message})` }
+  if (!c) return { ok: false, reason: "the recipient is not in this workspace" }
+  const { data: b, error: bErr } = await svc.from("brokerages").select("name, license_number, license_state, address, city, state, zip").eq("id", a.brokerageId).maybeSingle()
+  if (bErr || !b) return { ok: false, reason: `the brokerage's legal lines could not be read (${bErr?.message ?? "no row"})` }
+  const contact = c as { first_name: string | null; mailing_address: string | null; mailing_city: string | null; mailing_state: string | null; mailing_zip: string | null }
+  const brk = b as { name: string | null; license_number: string | null; license_state: string | null; address: string | null; city: string | null; state: string | null; zip: string | null }
+  const { consentScopeFor, answerConsentQuestion } = await import("@/lib/kernel/compliance/require-contact-consent")
+  const scope = await consentScopeFor(svc as never, { brokerageId: a.brokerageId, contactId: a.contactId })
+  const ask = (channel: "email" | "sms") => { const r = answerConsentQuestion(scope, { channel, purpose: "requested_information" }); return { allowed: r.allowed, reason: r.reason.replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "on file") } }
+  const mailable = !!(contact.mailing_address && contact.mailing_city && contact.mailing_state && contact.mailing_zip)
+  const permission: ArtifactVariantContext["permission"] = {
+    email: ask("email"), sms: ask("sms"),
+    portal: (doc as { contact_id?: string | null }).contact_id === a.contactId || rec.privacy_class === "public_marketing" ? { allowed: true, reason: "their own portal" } : { allowed: false, reason: "the file is addressed to another contact" },
+    direct_mail: scope.error ? { allowed: false, reason: `the consent record could not be read (${scope.error})` } : scope.optedOut.includes("direct_mail") ? { allowed: false, reason: "the contact opted out of mail" } : mailable ? { allowed: true, reason: "a complete mailing address and no mail opt-out" } : { allowed: false, reason: "no complete mailing address on file" },
+  }
+  let link: string | null = null
+  if (a.sealer && rec.storage?.ref) {
+    const { mintDocumentShareGrant, documentShareUrl } = await import("@/lib/storage/signed-doc-url")
+    const g = mintDocumentShareGrant(a.sealer, { ref: rec.storage.ref, purpose: a.purpose ?? "client_presentation", brokerageId: a.brokerageId, rowId: a.documentId, contactId: a.contactId, now: a.now })
+    link = g.ok ? documentShareUrl(rec.storage.ref, g.grant, a.origin) : null
+  }
+  const thumbRef = typeof rec.detail?.thumbnail_ref === "string" ? (rec.detail.thumbnail_ref as string) : null
+  let thumbnail: string | null = null
+  if (thumbRef && a.sealer) {
+    const { mintDocumentShareGrant, documentShareUrl } = await import("@/lib/storage/signed-doc-url")
+    const g = mintDocumentShareGrant(a.sealer, { ref: thumbRef, purpose: a.purpose ?? "client_presentation", brokerageId: a.brokerageId, rowId: a.documentId, contactId: a.contactId, now: a.now })
+    thumbnail = g.ok ? documentShareUrl(thumbRef, g.grant, a.origin) : null
+  }
+  const postal = [brk.address, [brk.city, brk.state].filter(Boolean).join(", "), brk.zip].filter((x) => x && String(x).trim()).join(" ")
+  return {
+    ok: true,
+    variants: planArtifactChannelVariants(rec, {
+      link, thumbnail, permission, recipientFirstName: contact.first_name ?? null,
+      legal: { brokerageName: brk.name ?? "Your brokerage", licenseLine: brk.license_number ? `License #${brk.license_number}${brk.license_state ? ` (${brk.license_state})` : ""}` : null, postalAddress: brk.address && brk.zip ? postal : null },
     }),
   }
 }

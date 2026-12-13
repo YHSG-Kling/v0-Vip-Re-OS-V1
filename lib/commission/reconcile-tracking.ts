@@ -96,7 +96,15 @@ export async function finalizeCommissionAtClose(
     try {
       const r = await reconcileClosedDealCommission(svc as never, { brokerageId: params.brokerageId, transactionId: params.transactionId, trigger: "close" })
       for (const p of r.problems) console.error(`[reconcile-tracking] commission reconciliation at close of ${params.transactionId}: ${p}`)
-      return { state: r.verdict.state, label: r.verdict.label, findings: r.verdict.findings.map((x) => x.sentence), frozen: r.verdict.freeze, exceptionId: r.exceptionId, taskId: r.taskId, receiptId: r.receiptId }
+      const findings = r.verdict.findings.map((x) => x.sentence)
+      // WAVE 159 · ROUND Z · LANE ZA2 (P6 / Z20 / RA12): an exception is in finance's payout review on THIS request when its record
+      // landed — the raise on the action ledger, or its task (listOpenCommissionExceptions reads both). The close says which.
+      const listed = r.verdict.verdict === "exception" && !!(r.exceptionId || r.taskId)
+      return {
+        state: r.verdict.state, label: r.verdict.label, findings, frozen: r.verdict.freeze, exceptionId: r.exceptionId, taskId: r.taskId, receiptId: r.receiptId,
+        listedForFinanceReview: listed,
+        message: closeCommissionMessage({ exception: r.verdict.verdict === "exception", label: r.verdict.label, findings, frozen: r.verdict.freeze, listed }),
+      }
     } catch (e) {
       console.error(`[reconcile-tracking] the commission reconciliation at close of ${params.transactionId} was not recorded: ${e instanceof Error ? e.message : String(e)}`)
       return null
@@ -163,6 +171,25 @@ interface CloseReconciliation {
   exceptionId: string | null
   taskId: string | null
   receiptId: string | null
+  /** Wave 159 round Z, lane ZA2: the exception is in finance's payout review on this same request (its record or its task landed). */
+  listedForFinanceReview: boolean
+  /** Wave 159 round Z, lane ZA2: the close-result message a person reads — the verdict, its findings, where it went. Never an amount. */
+  message: string
+}
+
+/**
+ * PURE (wave 159 · round Z · lane ZA2, punch list P6 / Z20 / RA12 — the Y3 cross-lane item "the close-result toast"): the sentence the
+ * close returns about its commission. An exception names its findings, says whether it is in finance's payout review NOW (or that
+ * the entry could not be recorded and who to tell), that payouts are held, and that no commission amount was filled in. It never
+ * carries a figure: the findings are the reconciler's own words, which name no amount.
+ */
+function closeCommissionMessage(i: { exception: boolean; label: string; findings: string[]; frozen: boolean; listed: boolean }): string {
+  if (!i.exception) return `Transaction closed — ${i.label}.`
+  const held = i.frozen ? " Every payout on this deal is held until finance resolves it." : ""
+  const where = i.listed
+    ? " It is listed in finance's payout review now."
+    : " Its payout review entry could not be recorded — tell the brokerage's finance admin."
+  return `Transaction closed — ${i.label}. ${i.findings.join(" ")}${where}${held} No commission amount was filled in.`.replace(/\s+/g, " ").trim()
 }
 
 /**

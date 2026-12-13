@@ -188,3 +188,152 @@ export function defaultOrderFor(type: string | null | undefined): number {
 // live survivors in this file (normalizeSectionType is wired via assemble.ts and
 // template-blueprint.ts, and the template builder reads each def's .label off
 // ALL_SECTION_TYPES directly).
+
+// ═════════════════════════════════════════════════════════════════════════════
+// WAVE 159 (round Z, lane ZN — gates Z07 / Z08 / Z17): THE EDITORIAL RECORD a stored issue carries.
+//
+// The PRODUCER is lib/kernel/newsletter/section-planner.ts (chooseIssueThesis, marketPulseFrom, the event / listing / Q&A
+// cards — all from verified rows, stamped server-side by the creator; a browser's copy never supplies one). The CONSUMER is
+// lib/kernel/newsletter/assemble.ts (the editorial layout). The shapes live HERE, beside the taxonomy both already import, so
+// the assembler takes on no new module edge. Every figure is a structured value with its window and source — the layout
+// renders figures from THIS record, never from model prose.
+// ═════════════════════════════════════════════════════════════════════════════
+
+export const EDITORIAL_RECORD_FORMAT = "newsletter_editorial_v1" as const
+
+export type EditorialThesisKey =
+  | "supply_shift" | "pricing_questions" | "reading_pending" | "buying_power" | "equity_without_a_number"
+  | "sequence_sell_buy" | "first_home_path" | "community_question" | "investor_numbers" | "approved_educational"
+
+export interface PulseFigure {
+  key: "median_sale_price" | "sold_30d" | "active" | "new_30d" | "dom" | "moi" | "price_12m" | "list_to_sale"
+  label: string
+  /** The figure as a reader sees it ("$615,000", "4.6", "+2.1%"). */
+  value: string
+  raw: number
+  /** The TRUE window the source measured it over ("30 days to 2026-12-10", "snapshot on 2026-12-10"). */
+  window: string
+}
+
+export interface MarketPulseRecord {
+  rowId: string
+  area: string
+  /** A reader-facing source name (never a vendor key). */
+  source: string
+  /** market_data.data_date — the day the reading describes. */
+  asOf: string
+  /** market_data.updated_at — when the row was last written; null when unrecorded. */
+  updatedAt: string | null
+  figures: PulseFigure[]
+  /** A market-type label ONLY when supply was measured; null otherwise (said in uncertainty). */
+  stance: { label: string; basis: string } | null
+  uncertainty: string[]
+}
+
+export interface HeldModuleRecord {
+  module: string
+  /** Reader-facing name of the module ("Market pulse", "Local event"). */
+  label: string
+  /** Machine reason (stale:72d, thin:1, no_source, …) — never shown to a person. */
+  reason: string
+  /** The sentence the held band shows. */
+  sentence: string
+}
+
+export interface EventCardRecord {
+  topicId: string
+  title: string
+  /** YYYY-MM-DD — an exact date, never a season. */
+  date: string
+  endDate: string | null
+  place: string
+  sourceName: string
+  sourceUrl: string
+  confidence: number
+}
+
+export interface SpotlightRecord {
+  listingId: string
+  address: string
+  cityLine: string
+  price: string
+  specs: string
+  /** "Listed by <brokerage>" — the brokerage's representation, stated. */
+  representation: string
+  /** Only a photo with recorded rights (an attested owner upload, or a vendor delivery with its booking). */
+  photo: { url: string; alt: string; credit: string } | null
+  photoHeld: string | null
+}
+
+export interface QaCardRecord {
+  topicId: string
+  /** first_party = this tenant's own customers' recurring question (de-identified); public = public conversation counted by
+   *  label (not this tenant's customers); guide = a sourced public resource. Labelled DISTINCTLY to the reader. */
+  source: "first_party" | "public" | "guide"
+  label: string
+  question: string
+  sourceUrl: string | null
+}
+
+export interface IssueEditorialRecord {
+  format: typeof EDITORIAL_RECORD_FORMAT
+  edition: "agent" | "brokerage"
+  thesis: {
+    key: EditorialThesisKey
+    title: string
+    angle: string
+    cta: { label: string; outcome: string }
+    /** Persona variants of the lead (a recipient's persona picks theirs; everyone else reads the primary). */
+    variants: Array<{ persona: string; key: EditorialThesisKey; title: string; angle: string; cta?: { label: string; outcome: string } }>
+  }
+  pulse: MarketPulseRecord | null
+  held: HeldModuleRecord[]
+  event: EventCardRecord | null
+  spotlight: SpotlightRecord | null
+  qa: QaCardRecord | null
+}
+
+/** The frame the layout signs the issue with — the CAMPAIGN's tenant brand (resolved by the sender, tenant-pinned). */
+export interface NewsletterBrandFrame {
+  tenantId: string
+  brandName: string
+  brokerageName: string | null
+  officeName: string | null
+  agentName: string | null
+  licenseLine: string | null
+  brokerageLicenseLine: string | null
+  phone: string | null
+  /** The brokerage's real business address (the commercial-email postal address). */
+  postalAddress: string | null
+  primaryColor: string | null
+  accentColor: string | null
+  logoUrl: string | null
+  fairHousingShort: string | null
+  /** The public origin the listing link and the reply page use. */
+  origin: string | null
+}
+
+/** PURE — WCAG relative-luminance contrast between two #rrggbb colours (1..21); null when either is not a hex colour.
+ *  Shared by the layout (which picks the masthead's ink) and the editorial review (which scores accessibility). */
+export function contrastRatio(a: string | null | undefined, b: string | null | undefined): number | null {
+  const lum = (h: string | null | undefined) => {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(h ?? "").trim())
+    if (!m) return null
+    const ch = [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+    return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2]
+  }
+  const x = lum(a), y = lum(b)
+  if (x === null || y === null) return null
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
+}
+
+/** The neutral the layout uses when a tenant has recorded no brand colour — deliberately NOT a platform token. */
+export const NEUTRAL_MASTHEAD = "#2b2f33"
+
+/** PURE — the masthead's background (the tenant's primary colour, or the neutral) and the ink with the higher contrast. */
+export function mastheadPalette(primary: string | null | undefined): { bg: string; ink: string; contrast: number } {
+  const bg = /^#[0-9a-f]{6}$/i.test(String(primary ?? "").trim()) ? String(primary).trim() : NEUTRAL_MASTHEAD
+  const light = "#ffffff", dark = "#16191c"
+  const cl = contrastRatio(bg, light) ?? 1, cd = contrastRatio(bg, dark) ?? 1
+  return cl >= cd ? { bg, ink: light, contrast: cl } : { bg, ink: dark, contrast: cd }
+}

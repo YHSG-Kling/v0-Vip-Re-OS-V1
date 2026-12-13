@@ -90,7 +90,9 @@ function ExceptionQueueCard() {
                   <span className="ml-2 text-xs text-muted-foreground">{x.label}{x.payoutsFrozen ? " · payouts held" : ""}</span>
                 </p>
                 <span className="text-xs text-muted-foreground">
-                  Resolve by {day(x.deadline)} · <Link href={`/dashboard/transactions/${x.transactionId}?tab=tasks`} className="underline">open the task</Link>
+                  Resolve by {day(x.deadline)} · {x.taskId
+                    ? <Link href={`/dashboard/transactions/${x.transactionId}?tab=tasks`} className="underline">open the task</Link>
+                    : <Link href={`/dashboard/transactions/${x.transactionId}`} className="underline">open the deal</Link>}
                 </span>
               </div>
               <ul className="list-disc space-y-1 pl-5 text-muted-foreground">

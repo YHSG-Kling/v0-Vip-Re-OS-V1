@@ -542,7 +542,28 @@ export interface SellerPrepPlan { basis: "seller_upgrades" | "no_upgrades" | "no
  *   · not answered yet     → the one question that most changes the plan, asked again — nothing assumed.
  * No price, no value, no "adds $X": every item cites the answer it rests on. `now` is the caller's clock (system-age math).
  */
-export function sellerPrepRecommendations(facts: Pick<SellerIntakeFacts, "answers" | "upgrades" | "upgradesBasis">, opts: { now?: Date } = {}): SellerPrepPlan {
+export type SellerWorryTheme = "showings" | "timing" | "price" | "condition"
+const WORRY_THEMES: ReadonlyArray<[SellerWorryTheme, RegExp]> = [
+  ["showings", /\b(showings?|show(?:ing)? the (?:house|home)|strangers?|privacy|dogs?|cats?|pets?|open houses?|lockbox|keep(?:ing)? (?:it|the house|the home) (?:clean|tidy))\b/i],
+  ["timing", /\b(timing|time ?line|when to (?:sell|move|list)|mov(?:e|ing)|closing date|next (?:home|house|place)|buy(?:ing)? first|sell(?:ing)? first|overlap|two mortgages|temporary housing|relocat\w*)\b/i],
+  ["price", /\b(price|pricing|priced|value|worth|money|equity|under ?pric\w*|low ?ball\w*|appraisal|net|proceeds|break even)\b/i],
+  ["condition", /\b(repairs?|condition|inspection|inspector|roof|foundation|old (?:house|home)|outdated|dated|fix(?:es|ing)?|leaks?|mold|termites?)\b/i],
+]
+/**
+ * PURE (wave 159, ZD2 — RA09): the THEMES in the seller's own stated worry, in the order they appear. The words are never echoed —
+ * a theme drives what we suggest and which chapter comes first (section-drip sellerChapterOrder), so the seller's phrasing (which
+ * may carry a figure) never has to be quoted to be honoured.
+ */
+export function sellerWorryThemes(text: string | null | undefined): SellerWorryTheme[] {
+  const t = typeof text === "string" ? text : ""
+  if (t.trim().length < 3) return []
+  return WORRY_THEMES.map(([k, re]) => [k, t.search(re)] as const).filter(([, at]) => at >= 0).sort((x, y) => x[1] - y[1]).map(([k]) => k)
+}
+
+/** What the property record says that changes the prep (the deck's title slide propertyFacts, or the kit's record). */
+export interface SellerPrepProperty { yearBuilt?: number | null }
+
+export function sellerPrepRecommendations(facts: Pick<SellerIntakeFacts, "answers" | "upgrades" | "upgradesBasis">, opts: { now?: Date; property?: SellerPrepProperty | null } = {}): SellerPrepPlan {
   const a = facts.answers ?? {}
   const year = (opts.now ?? new Date()).getUTCFullYear()
   const items: SellerPrepItem[] = []
@@ -568,6 +589,23 @@ export function sellerPrepRecommendations(facts: Pick<SellerIntakeFacts, "answer
     items.push({ title: "Tell us about any updates you've made", why: "It's the one answer that changes your plan the most: what we highlight, and what we suggest before listing.", basis: "not answered yet" })
     if (a.repairs_needed) items.push({ title: "Decide together: fix or disclose", why: `You mentioned: ${String(a.repairs_needed.value)}.`, basis: "your repairs answer" })
   }
+  // WAVE 159 (ZD2 — RA09 / P16): the PROPERTY's facts and the seller's stated WORRY change the list — not one fixed prep list for
+  // every seller. One item per source (the kit's gate counts a basis once): the home's age from the property record, and the
+  // first theme of their biggest worry, said back as a theme (their words are never quoted, so a figure in them cannot travel).
+  const built = opts.property?.yearBuilt
+  if (typeof built === "number" && Number.isInteger(built) && built > 1700 && built <= year && year - built >= 30) {
+    items.push(built < 1978
+      ? { title: `Your home was built in ${built} — a pre-listing inspection, and the lead-based paint disclosure`, why: "A home of that age is where a buyer's inspector looks hardest, and homes built before 1978 carry a required lead-based paint disclosure. Knowing first lets you fix, disclose or plan on your terms.", basis: `the property record: built ${built}` }
+      : { title: `Your home was built in ${built} — consider a pre-listing inspection`, why: "A home of that age is where a buyer's inspector looks hardest. Knowing first lets you fix, disclose or plan on your terms.", basis: `the property record: built ${built}` })
+  }
+  const worryTheme = sellerWorryThemes(typeof a.biggest_worry?.value === "string" ? a.biggest_worry.value : null)[0]
+  const WORRY_ITEM: Record<SellerWorryTheme, Omit<SellerPrepItem, "basis">> = {
+    showings: { title: "Showings on your terms", why: "You told us showings are a worry. Before the first one we agree the windows, the notice you need, and a plan for pets and valuables." },
+    timing: { title: "Your move and the sale, lined up", why: "You told us the timing worries you. We work the listing date back from where you need to be, and talk through your options if the next home is not secured." },
+    price: { title: "How the price is set — together, in person", why: "You told us the price worries you. We walk through the recorded sales with you at the meeting; no number is set without you." },
+    condition: { title: "Know what a buyer's inspector will notice", why: "You told us the home's condition worries you. We walk it with you and decide together what to fix and what to disclose." },
+  }
+  if (worryTheme) items.push({ ...WORRY_ITEM[worryTheme], basis: "your biggest worry" })
   return { basis: facts.upgradesBasis, items }
 }
 

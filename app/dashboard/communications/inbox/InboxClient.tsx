@@ -49,6 +49,16 @@ type Conversation = {
   party?: "lead"
   lead_id?: string
   lead_name?: string
+  /** Wave 159 round Z (ZD3, P7): whether this thread was answered, and the owning manager's explanation (getConversations). */
+  outcome?: { status: string; label: string; owner: string | null; explanation: string; evidence: string[] }
+}
+
+/** The outcome box's left edge, in the same tones as the list's outcome chip (ConversationList OUTCOME_TONE). */
+const OUTCOME_ACCENT: Record<string, string> = {
+  verified: "border-l-emerald-500",
+  open: "border-l-sky-500",
+  overdue: "border-l-red-500",
+  unknown: "border-l-amber-500",
 }
 
 const PLATFORM_NICE: Record<string, string> = {
@@ -546,6 +556,17 @@ export default function InboxClient({
                 Analyze
               </Button>
             </div>
+
+            {/* WAVE 159 round Z (ZD3, P7): the thread's verified outcome and why — read from the obligation the inbound path opened. */}
+            {!isLeadThread && selectedConvo.outcome && (
+              <div className={`mx-4 mt-2 rounded-md border border-border border-l-4 bg-muted/30 p-2 text-xs space-y-1 ${OUTCOME_ACCENT[selectedConvo.outcome.status] ?? "border-l-border"}`}>
+                <p className="text-foreground"><span className="font-medium">{selectedConvo.outcome.label}</span>{selectedConvo.outcome.owner ? ` · ${selectedConvo.outcome.owner}` : ""}</p>
+                <p className="text-muted-foreground">{selectedConvo.outcome.explanation}</p>
+                {selectedConvo.outcome.evidence.length > 0 && (
+                  <ul className="list-disc pl-4 text-muted-foreground">{selectedConvo.outcome.evidence.map((e) => <li key={e}>{e}</li>)}</ul>
+                )}
+              </div>
+            )}
 
             <MessageThread
               messages={messages}

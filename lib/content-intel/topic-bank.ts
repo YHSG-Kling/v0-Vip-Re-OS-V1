@@ -20,7 +20,7 @@
  */
 import "server-only"
 import { createServiceClient } from "@/lib/supabase/service"
-import { refurbishTriggerKindForTopicSource } from "./topic-intake"
+import { refurbishTriggerKindForTopicSource, topicServesConsumerPool } from "./topic-intake"
 
 export interface TopicCandidate {
   id:               string
@@ -133,7 +133,7 @@ export async function pickTopics(args: {
   const limit = Math.min(args.limit ?? 6, 25)
 
   let q = svc.from("content_topic_bank")
-    .select("id, brokerage_id, topic_title, value_angle, source_url, categories, engagement_score, performance_score, topic_posted_at, scraped_at, geo_relevance, raw_data")
+    .select("id, brokerage_id, topic_title, value_angle, source_url, categories, engagement_score, performance_score, topic_posted_at, scraped_at, geo_relevance, raw_data, status, expires_at")
     .eq("status", "fresh")
     .gt("expires_at", new Date().toISOString())
     .or(`brokerage_id.is.null,brokerage_id.eq.${args.brokerageId}`)
@@ -176,6 +176,14 @@ export async function pickTopics(args: {
     if (!ad || typeof ad !== "object") return true
     return !!args.agentId && ad.for_agent_id === args.agentId
   })
+
+  // ── THE PURPOSE GATE + THE TREND BAR (wave 159 round Z, lane ZD1 — PUNCHLIST P12 "check every pool consumer") ──
+  // Every consumer writer reaches the pool through THIS picker, so the rule lives here once: the row must pass the ideation gate
+  // (topic-intake.ts decideTopicUse — tenancy, deleted / superseded / expired, a Reddit thread's recorded agreement and retention,
+  // personal details, rights) and a TREND must be actionable (a 2-thread competitor key such as "for sale by owner" stays
+  // exploratory competitor intelligence and is never a writer's theme).
+  const pickedAt = new Date()
+  rows = rows.filter((r) => topicServesConsumerPool(r as never, { tenantId: args.brokerageId, now: pickedAt, categoriesAny: args.categoriesAny ?? null }).ok)
 
   // ── THE OFFICE CLAIM (m357) ────────────────────────────────────────────
   // Owner's rule: an agent in the same office cannot write an article from a

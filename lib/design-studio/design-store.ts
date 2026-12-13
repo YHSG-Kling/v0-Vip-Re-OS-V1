@@ -40,11 +40,11 @@
 import {
   DESIGN_SCHEMA, DESIGN_SIZES, DESIGN_ARTIFACT_TYPES, DESIGN_TEMPLATES, ICON_PATHS, PRINT_PPI_REFUSE, PRINT_PPI_WARN, designTemplateById, validateDesignStructure,
   designWords, designDigest, resolveField, imageRect, effectivePpi, shapePath, imprintLines, ehoMarkPath, placeLines, layoutText, resolveColor, pageSvg, bleedExtend,
-  DESIGN_SOURCED_FIELDS, sellerQrProblems,
+  DESIGN_SOURCED_FIELDS, sellerQrProblems, fieldShown, DESIGN_HELD_FIELDS,
   // round Z (lane ZS): the professional editor's model, drawn in the PDF exactly as pageSvg draws it
   isRichText, layoutRichText, layerAlpha, maskOutline, gradientGeometry, dashPattern, normAngle, ITALIC_SLANT_DEG, IMAGE_MASKS, DESIGN_BLEND_MODES,
   type DesignDocument, type DesignBrand, type DesignListingFacts, type DesignImageRights, type ImageLayer, type DesignLayer, type DesignArtifactType,
-  type DesignBoundFacts, type DesignMarketFacts, type DesignFieldKey,
+  type DesignBoundFacts, type DesignMarketFacts, type DesignCmaFacts, type DesignFieldKey,
 } from "./design-document"
 
 type Db = { from: (t: string) => any; storage?: any }
@@ -62,6 +62,8 @@ export interface DesignDeps {
   mintQr?: (args: Record<string, unknown>, svc: Db) => Promise<{ status: string; qrCodeId?: string; slug?: string; scanUrl?: string; reason?: string }>
   /** The print font bytes (default: loadPrintFont — the repository's Inter). */
   font?: Uint8Array | null
+  /** The DISPLAY font bytes (ZT2; default: loadDisplayFont — the repository's Newsreader). null = treated as missing. */
+  displayFont?: Uint8Array | null
   /** The seat's listing scope (default: resolveAgentWorkListScope). */
   listingScope?: (svc: Db, actor: DesignActor) => Promise<{ ok: true; apply: <Q>(q: Q) => Q } | { ok: false; error: string }>
   /** Oversight of another agent's work (default: assertOverseesAgentWork). */
@@ -253,11 +255,46 @@ async function listDesignMedia(actor: DesignActor, deps: DesignDeps, brokerageNa
 async function listDesignListings(actor: DesignActor, deps: DesignDeps): Promise<{ ok: true; items: DesignListingFacts[] } | Fail> {
   const scope = await (deps.listingScope ?? defaultListingScope)(deps.client, actor)
   if (!scope.ok) return { ok: false, error: scope.error }
-  const r = await scope.apply(deps.client.from("listings").select("id, address, city, state, zip, list_price, bedrooms, bathrooms, sqft").eq("brokerage_id", actor.brokerageId).is("deleted_at", null)).limit(200)
+  const r = await scope.apply(deps.client.from("listings").select("id, address, city, state, zip, list_price, bedrooms, bathrooms, sqft, public_remarks, open_house_event_date").eq("brokerage_id", actor.brokerageId).is("deleted_at", null)).limit(200)
   if (r.error) return { ok: false, error: `Your listings could not be read (${r.error.message}).` }
   return { ok: true, items: ((r.data ?? []) as Row[]).map(listingFacts) }
 }
-const listingFacts = (r: Row): DesignListingFacts => ({ id: String(r.id), address: r.address ?? null, city: r.city ?? null, state: r.state ?? null, price: r.list_price == null ? null : Number(r.list_price), beds: r.bedrooms == null ? null : Number(r.bedrooms), baths: r.bathrooms == null ? null : Number(r.bathrooms), sqft: r.sqft == null ? null : Number(r.sqft), zip: r.zip == null ? null : String(r.zip) })
+const listingFacts = (r: Row): DesignListingFacts => ({ id: String(r.id), address: r.address ?? null, city: r.city ?? null, state: r.state ?? null, price: r.list_price == null ? null : Number(r.list_price), beds: r.bedrooms == null ? null : Number(r.bedrooms), baths: r.bathrooms == null ? null : Number(r.bathrooms), sqft: r.sqft == null ? null : Number(r.sqft), zip: r.zip == null ? null : String(r.zip), description: typeof r.public_remarks === "string" && r.public_remarks.trim() ? r.public_remarks : null, openHouse: typeof r.open_house_event_date === "string" && /^\d{4}-\d{2}-\d{2}/.test(r.open_house_event_date) ? r.open_house_event_date.slice(0, 10) : null })
+/** ZT2 — the design owner's own bio (agents.bio), tenant-pinned. A refused read is RETURNED (the export door fails closed on it);
+ *  no row or an empty bio is null, and the piece prints its held line. */
+async function agentBioOf(svc: Db, brokerageId: string, ownerUserId: string): Promise<{ ok: true; bio: string | null } | { ok: false; error: string }> {
+  const { data, error } = await svc.from("agents").select("bio").eq("brokerage_id", brokerageId).eq("user_id", ownerUserId).limit(1)
+  if (error) return { ok: false, error: error.message }
+  const bio = ((data ?? []) as Row[])[0]?.bio
+  return { ok: true, bio: typeof bio === "string" && bio.trim() ? bio : null }
+}
+/** ZT2 — the RECENT SALES of the bound listing's newest analysis (cma_reports by listing_id, tenant-pinned → its cma_comparables):
+ *  only sold comparables carrying a sale price, a sale date AND a recorded source (the same rule the source line then vouches for),
+ *  newest first, at most five — and the attribution line of every source represented (lib/listings/attribution.ts, the one wording
+ *  every listing and comp display uses). A refused read is RETURNED (the export fails closed on it); no analysis or no sourced sale is
+ *  null, and the slide prints its held line. Nothing is computed, adjusted or typed in here. */
+async function cmaFactsOf(svc: Db, brokerageId: string, listingId: string): Promise<{ ok: true; cma: DesignCmaFacts | null } | { ok: false; error: string }> {
+  const rep = await svc.from("cma_reports").select("id, created_at").eq("brokerage_id", brokerageId).eq("listing_id", listingId).order("created_at", { ascending: false }).limit(1)
+  if (rep.error) return { ok: false, error: rep.error.message }
+  const report = ((rep.data ?? []) as Row[])[0]
+  if (!report?.id) return { ok: true, cma: null }
+  const c = await svc.from("cma_comparables").select("address, sale_price, sale_date, bedrooms, bathrooms, source_provider").eq("cma_id", report.id).limit(40)
+  if (c.error) return { ok: false, error: c.error.message }
+  const day = (d: string) => new Date(`${d.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })
+  const rows = ((c.data ?? []) as Row[])
+    .filter((r) => typeof r.address === "string" && r.address.trim() && Number(r.sale_price) > 0 && typeof r.sale_date === "string" && /^\d{4}-\d{2}-\d{2}/.test(r.sale_date) && typeof r.source_provider === "string" && r.source_provider.trim() && r.source_provider !== "none")
+    .sort((a, b) => String(b.sale_date).localeCompare(String(a.sale_date)))
+    .slice(0, 5)
+  if (!rows.length) return { ok: true, cma: null }
+  const { listingAttributionLine } = await import("@/lib/listings/attribution")
+  const rooms = (r: Row) => (r.bedrooms == null && r.bathrooms == null ? "—" : `${r.bedrooms ?? "—"} bd / ${r.bathrooms ?? "—"} ba`)
+  const addr = (a: string) => { const t = a.replace(/\s+/g, " ").trim(); return t.length > 40 ? `${t.slice(0, 39).trimEnd()}…` : t }
+  return { ok: true, cma: {
+    asOf: typeof report.created_at === "string" && /^\d{4}-\d{2}-\d{2}/.test(report.created_at) ? day(report.created_at) : "an undated report",
+    attribution: [...new Set(rows.map((r) => listingAttributionLine(r.source_provider as never)).filter((x) => x.length > 0))].join(" · "),
+    comps: rows.map((r) => ({ address: addr(String(r.address)), sold: day(String(r.sale_date)), price: `$${Math.round(Number(r.sale_price)).toLocaleString("en-US")}`, rooms: rooms(r) })),
+  } }
+}
 
 /** The newsletter issues a design may name (newsletter_campaigns — the issue and its send record): this tenant's, and only the
  *  brokerage's own issues or the seat's own. The label is the record's: its name, and the month it sends when one is set. */
@@ -307,7 +344,11 @@ function approvalOf(row: Row, approvalReopened: (row: Row) => boolean): DesignSu
 export async function loadDesignStudio(actor: DesignActor, deps: DesignDeps) {
   if (!actor.userId || !actor.brokerageId) return { ok: false as const, error: "Sign in to use the Design Studio." }
   const svc = deps.client
-  const brand = await (deps.brand ?? defaultBrand)(actor, actor.userId)
+  const brand0 = await (deps.brand ?? defaultBrand)(actor, actor.userId)
+  // ZT2: the editor previews the agent's own bio where a piece binds it (an unreadable bio previews the held line; the export
+  // door re-reads it and refuses on a refusal)
+  const bioRead = await agentBioOf(svc, actor.brokerageId, actor.userId)
+  const brand: DesignBrand = { ...brand0, agentBio: bioRead.ok ? bioRead.bio : null }
   const { marketingApprovalReopened } = await import("@/lib/kernel/approval-authority")
   const mine = await svc.from("marketing_assets").select(ASSET_COLUMNS).eq("brokerage_id", actor.brokerageId).eq("agent_user_id", actor.userId).order("updated_at", { ascending: false }).limit(200)
   if (mine.error) return { ok: false as const, error: `Your designs could not be read (${mine.error.message}).` }
@@ -428,6 +469,18 @@ export async function readDesign(actor: DesignActor, id: string, deps: DesignDep
   const needsIssue = ((d.doc as DesignDocument)?.pages ?? []).some((p) => p.layers.some((l) => l.kind === "field" && l.field === "issue.label"))
   const issues = needsIssue ? await listDesignIssues(actor, deps) : { ok: true as const, items: [] as DesignIssue[] }
   if (!issues.ok) return issues
+  // ZT2: the bound listing's market reading and recent sales, read the way the export reads them, so the editor's canvas and its
+  // print check measure the words that will print. A PREVIEW only: an unreadable reading previews blank (the export door re-reads
+  // and refuses on a refusal); each is keyed to the listing it was read for, so a re-bound piece never previews another's figures.
+  const bound = new Set(((d.doc as DesignDocument)?.pages ?? []).flatMap((p) => p.layers.flatMap((l) => (l.kind === "field" ? [l.field] : []))))
+  const boundListing = listings.items.find((l) => l.id === (d.doc as DesignDocument)?.bindings?.listingId) ?? null
+  let preview: { listingId: string; market: DesignMarketFacts | null; cma: DesignCmaFacts | null } | null = null
+  if (boundListing && [...bound].some((f) => f.startsWith("market.") || f.startsWith("cma."))) {
+    const zip = boundListing.zip && /^\d{5}$/.test(boundListing.zip) ? boundListing.zip : null
+    const twin = zip && [...bound].some((f) => f.startsWith("market.")) ? await (deps.marketTwin ?? defaultMarketTwin)(deps.client, { brokerageId: actor.brokerageId, zip }).catch(() => null) : null
+    const sales = [...bound].some((f) => f.startsWith("cma.")) ? await cmaFactsOf(deps.client, actor.brokerageId, boundListing.id) : null
+    preview = { listingId: boundListing.id, market: zip ? marketFactsFrom(twin?.zips?.find((z) => String(z.zip) === zip)) : null, cma: sales?.ok ? sales.cma : null }
+  }
   const { marketingApprovalReopened } = await import("@/lib/kernel/approval-authority")
   return {
     ok: true as const, id, doc: d.doc as DesignDocument, revision: Number(d.revision ?? 0), savedAt: d.saved_at ?? null,
@@ -437,7 +490,7 @@ export async function readDesign(actor: DesignActor, id: string, deps: DesignDep
     lastMerge: d.last_merge ? { mode: String(d.last_merge.mode) === "keep_mine" ? "keep_mine" as const : "merge" as const, revision: Number(d.last_merge.revision ?? 0), theirsRevision: Number(d.last_merge.theirs_revision ?? 0), conflicts: Number(d.last_merge.conflicts ?? 0), at: String(d.last_merge.at ?? ""), byYou: d.last_merge.by === actor.userId } : null,
     exports: ((d.exports ?? []) as Row[]).map((x) => ({ format: String(x.format), revision: Number(x.revision), sha256: String(x.sha256), at: String(x.at), byteSize: Number(x.byte_size) })),
     approval: approvalOf(o.row, (x) => marketingApprovalReopened(x, actor.brokerageId).reopened), approvalRequest: d.approval_request ?? null,
-    brand, media: media.items, listings: listings.items, issues: issues.items,
+    brand, media: media.items, listings: listings.items, issues: issues.items, preview,
   }
 }
 
@@ -764,7 +817,9 @@ export async function placeDesignQr(actor: DesignActor, input: { id: string; pag
 // ─── export ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 interface ResolvedImage { bytes: Uint8Array; kind: "png" | "jpg"; width: number; height: number }
-interface DesignRenderContext { brand: DesignBrand; listing: DesignListingFacts | null; facts?: DesignBoundFacts | null; images: Record<string, ResolvedImage>; font?: Uint8Array | null; createdAt?: Date | null }
+interface DesignRenderContext { brand: DesignBrand; listing: DesignListingFacts | null; facts?: DesignBoundFacts | null; images: Record<string, ResolvedImage>; font?: Uint8Array | null; displayFont?: Uint8Array | null; createdAt?: Date | null }
+/** ZT2 — does any visible text or field on the design set a line in the display face? */
+const usesDisplayFace = (doc: DesignDocument) => doc.pages.some((p) => p.layers.some((l) => (l.kind === "text" || l.kind === "field") && !l.hidden && l.face === "display"))
 
 /** Image bytes → a PNG or JPEG the PDF and SVG can carry, with its pixel size (sharp re-encodes anything else to PNG). */
 async function normaliseImage(bytes: Uint8Array): Promise<ResolvedImage | null> {
@@ -825,8 +880,21 @@ async function prepareExport(actor: DesignActor, row: Row, deps: DesignDeps, for
     facts.market = marketFactsFrom(twin?.zips?.find((z) => String(z.zip) === listing!.zip))
   }
   if ([...bound].some((f) => f.startsWith("market.")) && !Object.values(facts.market?.figures ?? {}).some(Boolean)) warnings.push("No market reading is on file for this listing's ZIP, so the market figures print blank. A figure is never filled in without its source.")
+  // ZT2: the recent sales of the bound listing's own analysis — read only when a slide prints them; a refused read refuses the export
+  if ([...bound].some((f) => f.startsWith("cma.")) && listing) {
+    const cm = await cmaFactsOf(deps.client, actor.brokerageId, listing.id)
+    if (!cm.ok) return { ok: false, error: `The recent sales could not be read (${cm.error}). Nothing is produced until they can be.` }
+    facts.cma = cm.cma
+    if (!cm.cma) warnings.push("No recent sale with a recorded price, date and source is on file for this listing's analysis, so the sales table prints empty and says so.")
+  }
+  if (bound.has("agent.bio")) {
+    const bio = await agentBioOf(deps.client, actor.brokerageId, String(row.agent_user_id))
+    if (!bio.ok) return { ok: false, error: `Your bio could not be read (${bio.error}). Nothing is produced until it can be.` }
+    brand = { ...brand, agentBio: bio.bio }
+  }
   for (const { l, pi } of layers) {
-    if (l.kind === "field" && !l.hidden && !DESIGN_SOURCED_FIELDS.has(l.field) && !resolveField(l.field, brand, listing, facts)) {
+    // a paragraph field (DESIGN_HELD_FIELDS) prints its record's words or its held line — it refuses only when neither exists
+    if (l.kind === "field" && !l.hidden && !DESIGN_SOURCED_FIELDS.has(l.field) && !(DESIGN_HELD_FIELDS.has(l.field) ? fieldShown(l, brand, listing, facts) : resolveField(l.field, brand, listing, facts))) {
       const why = l.field === "brokerage.postal_address" ? "add your office mailing address (street, city, state and ZIP) in your brokerage settings. A newsletter is never printed or emailed without it"
         : l.field === "issue.label" ? "choose the newsletter issue this design is for. The issue line comes from that issue's send record"
         : l.field.startsWith("listing.") && !listing ? "bind the design to a listing first" : "the record has no value for this field"
@@ -865,14 +933,14 @@ async function prepareExport(actor: DesignActor, row: Row, deps: DesignDeps, for
     images[l.id] = img
   }
   if (errors.length) return { ok: false, error: errors[0], errors }
-  return { ok: true, doc: st.doc, ctx: { brand, listing, facts, images, font: deps.font }, warnings }
+  return { ok: true, doc: st.doc, ctx: { brand, listing, facts, images, font: deps.font, displayFont: deps.displayFont }, warnings }
 }
 
 /** PURE-ish (pdf-lib, no I/O) — THE PDF of a design, drawn on the artifact-pdf kit: every page with the print bleed (trim and
  *  bleed boxes set), every layer in z-order, text on the shared line breaker, the imprint with its fair-housing mark. */
 async function renderDesignPdf(doc: DesignDocument, ctx: DesignRenderContext) {
   const { PDFDocument, rgb, pushGraphicsState, popGraphicsState, rectangle, clip, clipEvenOdd, endPath, moveTo, lineTo, appendBezierCurve, closePath, concatTransformationMatrix, setGraphicsState, setCharacterSpacing, PDFName, PDFDict, PDFOperator, PDFOperatorNames, LineCapStyle } = await import("pdf-lib")
-  const { makeKit, text, drawQr, finish, loadPrintFont, imageRightsProblem, ArtifactRenderRefused } = await import("@/lib/documents/artifact-pdf")
+  const { makeKit, text, drawQr, finish, loadPrintFont, imageRightsProblem, ArtifactRenderRefused, addDisplayFace, loadDisplayFont } = await import("@/lib/documents/artifact-pdf")
   const { hexToRgb } = await import("@/lib/documents/client-pdf")
   const size = DESIGN_SIZES[doc.size]
   const b = size.print ? size.bleed : 0
@@ -880,6 +948,8 @@ async function renderDesignPdf(doc: DesignDocument, ctx: DesignRenderContext) {
   const pdf = await PDFDocument.create()
   const font = ctx.font !== undefined ? ctx.font : await loadPrintFont()
   const k = await makeKit(pdf, ctx.brand.primary, font)
+  // ZT2: a design that sets a line in the display face carries that face's own program, or it is not produced at all
+  if (usesDisplayFace(doc) && !(await addDisplayFace(k, ctx.displayFont !== undefined ? ctx.displayFont : await loadDisplayFont()))) throw new ArtifactRenderRefused("The display typeface file could not be read, so this design's headlines cannot print as they were measured.")
   const col = (c: string | null) => (c ? hexToRgb(c) : undefined)
   const credits: string[] = []
   const embedded = new Map<string, any>()
@@ -968,10 +1038,11 @@ async function renderDesignPdf(doc: DesignDocument, ctx: DesignRenderContext) {
       }
       switch (l.kind) {
         case "text": case "field": {
-          const s = l.kind === "text" ? (l.caps ? l.text.toUpperCase() : l.text) : `${l.prefix ?? ""}${resolveField(l.field, ctx.brand, ctx.listing, ctx.facts ?? null) ?? ""}`
+          const s = l.kind === "text" ? (l.caps ? l.text.toUpperCase() : l.text) : fieldShown(l, ctx.brand, ctx.listing, ctx.facts ?? null)?.text ?? ""
+          const face = l.face === "display" ? "display" as const : null
           if (isRichText(l)) {
             // styled runs: each segment at its measured x — italic is the same 12° slant about the baseline, tracking the character spacing
-            const lines = layoutRichText(l.kind === "text" ? l : { ...l, text: s, lineHeight: 1.2 })
+            const lines = layoutRichText(l.kind === "text" ? l : { ...l, text: s, lineHeight: l.lineHeight ?? 1.2 })
             const tan = Math.tan((ITALIC_SLANT_DEG * Math.PI) / 180)
             for (const ln of lines) for (const sg of ln.segments) {
               if (!sg.text.trim()) continue
@@ -982,14 +1053,14 @@ async function renderDesignPdf(doc: DesignDocument, ctx: DesignRenderContext) {
                 if (sg.italic) page.pushOperators(concatTransformationMatrix(1, 0, tan, 1, -tan * Y(ln.baseline), 0))
                 if (sg.tracking) page.pushOperators(setCharacterSpacing((sg.tracking * sg.size) / 1000))
               }
-              text(k, page, sg.text, X(sg.x), Y(ln.baseline), sg.size, { bold: sg.bold, color })
+              text(k, page, sg.text, X(sg.x), Y(ln.baseline), sg.size, { bold: sg.bold, color, face })
               if (styled) page.pushOperators(popGraphicsState())
             }
             break
           }
-          const lines = placeLines(layoutText(s, l.fontSize, l.w), l, l.fontSize, l.align, l.kind === "text" ? l.lineHeight ?? 1.25 : 1.2, !!l.bold)
+          const lines = placeLines(layoutText(s, l.fontSize, l.w, face), l, l.fontSize, l.align, l.kind === "text" ? l.lineHeight ?? 1.25 : l.lineHeight ?? 1.2, !!l.bold, face)
           const color = col(resolveColor(l.color, ctx.brand)) ?? rgb(0, 0, 0)
-          for (const ln of lines) if (ln.text) text(k, page, ln.text, X(ln.x), Y(ln.baseline), ln.size, { bold: ln.bold, color })
+          for (const ln of lines) if (ln.text) text(k, page, ln.text, X(ln.x), Y(ln.baseline), ln.size, { bold: ln.bold, color, face })
           break
         }
         case "shape": {
@@ -1087,7 +1158,15 @@ export async function renderDesignPng(doc: DesignDocument, pageIndex: number, ct
   const pixelWidth = size.print ? Math.round((size.width / 72) * 150) : size.width
   const images: Record<string, { href: string; width: number; height: number }> = {}
   for (const [id, img] of Object.entries(ctx.images)) images[id] = { href: `data:image/${img.kind === "png" ? "png" : "jpeg"};base64,${Buffer.from(img.bytes).toString("base64")}`, width: img.width, height: img.height }
-  const svg = pageSvg(doc, pageIndex, { brand: ctx.brand, listing: ctx.listing, facts: ctx.facts ?? null, images, mode: "export" }, { pixelWidth })
+  // ZT2: display-face lines are drawn as the embedded font's own outlines (the raster never depends on the server's fonts)
+  let outline: ((text: string, size: number, x: number, baseline: number, tracking?: number) => string | null) | null = null
+  if (usesDisplayFace(doc)) {
+    const { loadDisplayFont, trueTypeOutliner, ArtifactRenderRefused } = await import("@/lib/documents/artifact-pdf")
+    const bytes = ctx.displayFont !== undefined ? ctx.displayFont : await loadDisplayFont()
+    outline = bytes ? trueTypeOutliner(bytes) : null
+    if (!outline) throw new ArtifactRenderRefused("The display typeface file could not be read, so this design's headlines cannot be drawn as they were measured.")
+  }
+  const svg = pageSvg(doc, pageIndex, { brand: ctx.brand, listing: ctx.listing, facts: ctx.facts ?? null, images, mode: "export", outline }, { pixelWidth })
   const sharp = (await import("sharp")).default
   const out = await sharp(Buffer.from(svg)).png().toBuffer({ resolveWithObject: true })
   const { createHash } = await import("node:crypto")

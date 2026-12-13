@@ -85,7 +85,10 @@ async function main() {
   const fpq = ri.refurbishTriggerVerdict({ kind: "first_party_question" as never })
   check("K3.3 RED AT BASE: a first-party question STARTS a refurbish (tenant_owned) — at d2d6468c the verdict had no such kind and said no", fpq.start === true && fpq.rights === "tenant_owned", JSON.stringify(fpq))
   const topic = (id: string, kind: string, extra: Row = {}) => ({ id, brokerage_id: T2, topic_title: "What closing costs should I expect?", expires_at: iso(10 * DAY), status: "fresh", scraped_at: iso(-DAY), raw_data: { intake: { source_kind: kind }, provenance: [{ source_kind: kind, rights: "first_party" }], popularity_evidence_type: "measured", ...extra } })
-  const k3db = fakeDb({ content_topic_bank: [topic("q1", "website_question"), { ...topic("r1", "reddit_thread"), raw_data: { intake: { source_kind: "reddit_thread" }, provenance: [{ source_kind: "reddit_thread", rights: "idea_only" }], popularity_evidence_type: "measured" } }], agent_action_ledger: [] })
+  // Wave 159 round Z (lane ZD1): the Reddit topic is filed the way the licensed cron files one — the agreement it rode on
+  // (raw_data.data_license) and the pool's rights word (public_read_reworded; "idea_only" is Refurbish's mode word, not a rights class).
+  // An unlicensed or unknown-rights Reddit row is now refused by the purpose gate (decideTopicUse) before the territory rule is reached.
+  const k3db = fakeDb({ content_topic_bank: [topic("q1", "website_question"), { ...topic("r1", "reddit_thread"), raw_data: { intake: { source_kind: "reddit_thread", first_observed_at: iso(-DAY) }, provenance: [{ source_kind: "reddit_thread", rights: "public_read_reworded" }], data_license: { license_id: "lic-k3", retention_days: 30 }, popularity_evidence_type: "measured" } }], agent_action_ledger: [] })
   let executed = 0
   const seams = { record: async () => ({ recorded: true }), connectedPlatforms: async () => ["linkedin"], execute: async () => { executed++; return { started: true, reason: "drafted (simulated)" } } }
   const fp = await rr.startTopicRefurbish(k3db, { brokerageId: T2, topicId: "q1", now: NOW, territory: "none" }, seams as never)

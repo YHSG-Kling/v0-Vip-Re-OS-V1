@@ -1940,7 +1940,11 @@ export function TransactionDetailClient({
                               agentId: transaction.agent_id,
                             })
                             if (result.success) {
-                              toast.success("Transaction closed")
+                              // Wave 159 round Z, lane ZA2 (P6): the close says what happened to the commission — a held exception is a
+                              // warning that names its findings and that it is in finance's payout review (never an amount).
+                              const commission = result.data?.commission ?? null
+                              if (commission?.frozen) toast.warning(commission.message, { duration: 12000 })
+                              else toast.success(commission?.message ?? "Transaction closed")
                               router.refresh()
                             } else {
                               toast.error(result.error ?? "Failed to close transaction")

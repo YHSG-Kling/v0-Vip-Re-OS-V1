@@ -27,11 +27,11 @@ import {
 import {
   DESIGN_SIZES, DESIGN_TEMPLATES, DESIGN_FIELDS, DESIGN_SOURCED_FIELDS, DESIGN_ICONS, DESIGN_ARTIFACT_TYPES, BRAND_COLOR_TOKENS, COLOR_TOKEN_LABEL, DESIGN_LIMITS,
   DESIGN_BLEND_MODES, BLEND_LABEL, IMAGE_MASKS, MASK_LABEL, SHAPE_LABEL,
-  pageSvg, mapLayer, reorderLayer, removeLayer, snapBox, alignToPage, applyBrandKit, newLayer, validateDesignStructure, isDesignColor, designFolds, printQaPanelHtml, resolveColor, resolveField,
+  pageSvg, mapLayer, reorderLayer, removeLayer, snapBox, alignToPage, applyBrandKit, newLayer, validateDesignStructure, isDesignColor, designFolds, printQaPanelHtml, resolveColor, resolveField, faceFamily,
   textFit, fitTextToBox, styleTextRange, retextRuns, textRunsOf, layerBounds, boundsOf, resizeBox, rotateByPointer, expandToGroups, groupLayers,
   ungroupLayers, renameLayer, moveLayersTo, moveLayers, nudgeLayers, transformLayers, rotateLayers, setRotation, alignLayers, distributeLayers,
   duplicateLayers, toggleLayerFlag, historyInit, historyPush, historyUndo, historyRedo, mergeDesignDocuments, diffDesignDocuments,
-  type DesignDocument, type DesignLayer, type DesignBrand, type DesignListingFacts, type DesignColor, type DesignFieldKey, type DesignIcon,
+  type DesignDocument, type DesignLayer, type DesignBrand, type DesignListingFacts, type DesignBoundFacts, type DesignColor, type DesignFieldKey, type DesignIcon,
   type DesignHistory, type SnapGuide, type SpacingHint, type ResizeHandle, type DesignGradient, type DesignMask, type DesignBlend, type MergeConflict,
   type AlignHow, type NewLayerKind,
 } from "@/lib/design-studio/design-document"
@@ -51,6 +51,8 @@ type VersionRow = { n: number; name: string; at: string; revision: number; auto?
 type Opened = {
   id: string; revision: number; savedAt: string | null; versions: VersionRow[]; exports: Array<{ format: string; revision: number; sha256: string; at: string; byteSize: number }>
   approval: string; brand: DesignBrand; media: MediaItem[]; listings: DesignListingFacts[]; issues: Array<{ id: string; label: string }>
+  /** ZT2: the bound listing's market reading and recent sales as the export reads them (null = nothing bound reads them). */
+  preview: { listingId: string; market: DesignBoundFacts["market"]; cma: DesignBoundFacts["cma"] } | null
   restoredFrom: { n: number; name: string; revision: number; at: string; byYou: boolean } | null
   lastMerge: { mode: "merge" | "keep_mine"; revision: number; theirsRevision: number; conflicts: number; at: string; byYou: boolean } | null
 }
@@ -77,7 +79,9 @@ const APPROVAL_LABEL: Record<string, string> = { draft: "Draft", awaiting_approv
 const KIND_LABEL: Record<DesignLayer["kind"], string> = { text: "Text", field: "Data field", image: "Image", shape: "Shape", qr: "QR code", imprint: "Compliance imprint" }
 const AUTOSAVE_MS = 1500
 /** The one print face, loaded for the canvas so the screen draws the same glyphs the PDF embeds (public/fonts/inter, SIL OFL). */
-const INTER_FACE = `@font-face{font-family:"Inter";src:url("/fonts/inter/inter-latin-wght-normal.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}[data-ds-page] svg{text-rendering:geometricPrecision}`
+// ZT2: the display serif beside Inter — the SAME committed file the PDF embeds (artifact-pdf DISPLAY_FONT_PATH), so the canvas shows
+// the face that prints
+const INTER_FACE = `@font-face{font-family:"Inter";src:url("/fonts/inter/inter-latin-wght-normal.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}@font-face{font-family:"Newsreader";src:url("/fonts/newsreader/newsreader-latin-wght-normal.woff2") format("woff2");font-weight:200 800;font-style:normal;font-display:swap}[data-ds-page] svg{text-rendering:geometricPrecision}`
 // geometricPrecision: at a small zoom the browser otherwise rounds each glyph's advance to whole pixels, so a run of words drifts
 // wider than the layout measured and swallows the space before the next styled run — the export rasteriser never does
 const STAGE_PAD = 72
@@ -246,7 +250,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
     setBusy(null)
     if (!r.ok) { setMessage(r.error); return }
     const o = r as unknown as Opened & { doc: DesignDocument }
-    setOpened({ id: o.id, revision: o.revision, savedAt: o.savedAt ?? null, versions: o.versions ?? [], exports: o.exports, approval: o.approval, brand: o.brand, media: o.media, listings: o.listings, issues: o.issues ?? [], restoredFrom: o.restoredFrom ?? null, lastMerge: o.lastMerge ?? null })
+    setOpened({ id: o.id, revision: o.revision, savedAt: o.savedAt ?? null, versions: o.versions ?? [], exports: o.exports, approval: o.approval, brand: o.brand, media: o.media, listings: o.listings, issues: o.issues ?? [], preview: o.preview ?? null, restoredFrom: o.restoredFrom ?? null, lastMerge: o.lastMerge ?? null })
     revisionRef.current = o.revision
     savedJsonRef.current = JSON.stringify(o.doc)
     baseDocRef.current = o.doc
@@ -420,11 +424,18 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
   // The issue line previews the chosen issue's label (the export re-reads it from the issue's send record).
   const issue = useMemo(() => (doc?.bindings.issueId ? opened?.issues.find((x) => x.id === doc.bindings.issueId) ?? null : null), [doc?.bindings.issueId, opened?.issues])
   const printsIssue = useMemo(() => !!doc?.pages.some((p) => p.layers.some((l) => l.kind === "field" && l.field === "issue.label")), [doc])
+  // ZT2: the facts the canvas AND the print check measure — the issue, plus the market reading and recent sales read for THIS
+  // listing at open (a piece re-bound to another listing previews them blank until it is reopened, as the export would re-read)
+  const facts = useMemo<DesignBoundFacts>(() => {
+    const pv = opened?.preview && listing && opened.preview.listingId === listing.id ? opened.preview : null
+    return { issue, ...(pv ? { market: pv.market, cma: pv.cma } : {}) }
+  }, [issue, listing, opened?.preview])
+  const qaHtml = useMemo(() => (doc && brand ? printQaPanelHtml(doc, brand, { pageIndex, listing, facts }) : ""), [doc, brand, pageIndex, listing, facts])
   const svgOf = useCallback((d: DesignDocument, pi: number, px: number, prefix?: string) => {
     if (!brand) return ""
-    const s = pageSvg(d, pi, { brand, listing, facts: { issue }, images: imagesFor(d, pi), mode: "editor" }, { pixelWidth: Math.max(16, Math.round(px)) })
+    const s = pageSvg(d, pi, { brand, listing, facts, images: imagesFor(d, pi), mode: "editor" }, { pixelWidth: Math.max(16, Math.round(px)) })
     return prefix ? scopeIds(s, prefix) : s
-  }, [brand, listing, issue, imagesFor])
+  }, [brand, listing, facts, imagesFor])
   const svg = useMemo(() => {
     if (!doc || !size) return ""
     const shown = editing ? mapLayer(doc, pageIndex, editing, (l) => ({ ...l, hidden: true })) : doc
@@ -1313,7 +1324,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
           <span className="text-4xl font-semibold leading-none text-vip-porcelain" aria-hidden>Aa</span>
           <span><span className="block text-sm font-medium text-vip-porcelain">Inter</span><span className="block text-[11px] text-white/55">Regular, bold and italic — embedded in every PDF, so print matches the screen</span></span>
         </div>
-        {brand.fontFamily ? <p className="mt-1 text-xs text-white/60">Your brand kit names {brand.fontFamily}; printed pieces set in Inter so the PDF carries the font it shows.</p> : null}
+        {brand.fontFamily ? <p className="mt-1 text-xs text-white/60">Your brand kit names {brand.fontFamily}; printed pieces set in Inter with the Newsreader serif for display lines, so the PDF carries the fonts it shows.</p> : null}
       </PanelSection>
       <PanelSection title="Compliance imprint">
         <p className="text-xs leading-relaxed text-white/70">{brand.licenseLine ?? brand.brokerageLicenseLine ?? "No License # on file — a print piece will not export until one is added."}</p>
@@ -1341,6 +1352,8 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
         {swatchRow(st.color, (c) => set({ color: c ?? "ink" }))}
         <Slider label="Letter spacing" value={st.tracking} min={-50} max={400} step={5} unit="" onChange={(v) => set({ tracking: v })} />
         {l.kind === "text" ? <Slider label="Line height" value={l.lineHeight ?? 1.25} min={0.9} max={2.2} step={0.05} unit="×" onChange={(v) => patch(l.id, (x) => (x.kind === "text" ? { ...x, lineHeight: v } : x), `lh:${l.id}`)} /> : null}
+        {/* ZT2: the face — Inter for words and facts, the Newsreader serif (regular weight) for display lines; both print embedded */}
+        <Seg label="Typeface" value={l.face === "display" ? "display" : "text"} options={[["text", "Inter"], ["display", "Serif"]]} onChange={(v) => patch(l.id, (x) => (x.kind === "text" || x.kind === "field" ? (v === "display" ? { ...x, face: "display" as const, bold: false } : (() => { const { face: _f, ...rest } = x; void _f; return rest as typeof x })()) : x))} />
         <Seg label="Alignment" value={l.align ?? "left"} options={[["left", <AlignLeft key="l" className="h-4 w-4" aria-label="Left" />], ["center", <AlignCenter key="c" className="h-4 w-4" aria-label="Centre" />], ["right", <AlignRight key="r" className="h-4 w-4" aria-label="Right" />]]} onChange={(a) => patch(l.id, (x) => (x.kind === "text" || x.kind === "field" ? { ...x, align: a as "left" | "center" | "right" } : x))} />
       </div>
     )
@@ -1499,7 +1512,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
       <PanelSection title={errorCount ? `Before it can export · ${errorCount}` : issues.length ? `Notes · ${issues.length}` : "Ready to export"}>
         {issues.length ? <ul className="space-y-1.5">{issues.slice(0, 10).map((x, i) => <li key={i} className="flex gap-2 text-xs leading-relaxed text-white/80"><TriangleAlert className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${i < errorCount ? "text-red-300" : "text-vip-champagne"}`} aria-hidden />{x.replace(/^FAIR_HOUSING: /, "Fair housing: ")}</li>)}</ul> : <p className="flex items-center gap-2 text-xs text-white/75"><ShieldCheck className="h-4 w-4 text-vip-success" aria-hidden />Every check the export runs passes on this screen.</p>}
         {/* PRINT QA (round Z, lane ZT): the same findings the save, the approval and the export read; a click jumps to the layer. */}
-        {doc && brand ? <div className="mt-3" onClick={(e) => { const b = (e.target as HTMLElement).closest("[data-qa-page]"); if (b) { setPageIndex(Number(b.getAttribute("data-qa-page")) || 0); const lid = b.getAttribute("data-qa-layer"); setSel(lid ? [lid] : []) } }} dangerouslySetInnerHTML={{ __html: printQaPanelHtml(doc, brand, { pageIndex, listing }) }} /> : null}
+        {doc && brand ? <div className="mt-3" onClick={(e) => { const b = (e.target as HTMLElement).closest("[data-qa-page]"); if (b) { setPageIndex(Number(b.getAttribute("data-qa-page")) || 0); const lid = b.getAttribute("data-qa-layer"); setSel(lid ? [lid] : []) } }} dangerouslySetInnerHTML={{ __html: qaHtml }} /> : null}
       </PanelSection>
       <PanelSection title="Approval">
         <p className="flex items-center gap-2 text-sm text-vip-porcelain"><BadgeCheck className="h-4 w-4 text-vip-champagne" aria-hidden />{approvalWord}</p>
@@ -1566,7 +1579,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
         <button type="button" onClick={onClose} aria-label="Close the Design Studio" className={btnIcon}><X className="h-5 w-5" aria-hidden /></button>
         <span className="mx-1 h-6 w-px bg-white/10" aria-hidden />
         <span className="flex items-center gap-2 pr-1">
-          <span className="flex h-7 w-7 items-center justify-center rounded-md bg-gradient-to-br from-vip-champagne to-[#9c7e46] text-vip-midnight shadow-inner" aria-hidden><Sparkles className="h-4 w-4" /></span>
+          <span className="flex h-7 w-7 items-center justify-center rounded-md bg-gradient-to-br from-vip-champagne to-vip-champagne/75 text-vip-midnight shadow-inner" aria-hidden><Sparkles className="h-4 w-4" /></span>
           <span className="hidden text-[11px] font-semibold uppercase tracking-[0.16em] text-vip-champagne min-[1400px]:inline">Design Studio</span>
         </span>
         <label className="sr-only" htmlFor="ds-title">Design title</label>
@@ -1709,7 +1722,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
                     onKeyDown={onEditKey}
                     onBlur={(e) => { if (!(e.relatedTarget as HTMLElement | null)?.closest("[data-chrome],[data-inspector]")) endEdit() }}
                     className="absolute z-10 whitespace-pre-wrap break-words outline outline-2 outline-offset-2 outline-vip-champagne [caret-color:#C7A66B]"
-                    style={{ left: editLayer.x * scale, top: editLayer.y * scale, width: editLayer.w * scale, minHeight: editLayer.h * scale, fontFamily: "Inter, sans-serif", fontSize: editLayer.fontSize * scale, lineHeight: editLayer.lineHeight ?? 1.25, textAlign: editLayer.align ?? "left", textTransform: editLayer.caps ? "uppercase" : undefined, transform: editLayer.rotation ? `rotate(${editLayer.rotation}deg)` : undefined, background: "rgba(199,166,107,0.06)" }}
+                    style={{ left: editLayer.x * scale, top: editLayer.y * scale, width: editLayer.w * scale, minHeight: editLayer.h * scale, fontFamily: faceFamily(editLayer.face), fontSize: editLayer.fontSize * scale, lineHeight: editLayer.lineHeight ?? 1.25, textAlign: editLayer.align ?? "left", textTransform: editLayer.caps ? "uppercase" : undefined, transform: editLayer.rotation ? `rotate(${editLayer.rotation}deg)` : undefined, background: "rgba(199,166,107,0.06)" }}
                   />
                 ) : null}
               </div>

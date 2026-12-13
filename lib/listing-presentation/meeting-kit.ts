@@ -242,7 +242,11 @@ export async function loadMeetingKitFacts(svc: Db, subject: { brokerageId: strin
   // while the deck listed a kitchen and a roof (two stores of one fact). SURVIVOR: lane 158E's ONE read,
   // lib/cma/seller-upgrades.ts readSellerIntakeFacts (property_upgrades + seller_intakes, de-duplicated, tenant-pinned).
   const listingId = str(run?.listing_id)
-  const intake = await readKitIntake(svc, { brokerageId, listingId, contactId: str(pres.contact_id) }, opts)
+  const cover = Array.isArray(pres.slide_deck) ? (pres.slide_deck as Array<Record<string, any>>).find((s) => s?.layout === "title" && s?.content?.propertyFacts) : null
+  const pf = cover?.content?.propertyFacts ?? {}
+  const en = cover?.content?.enrichment ?? null
+  // WAVE 159 (ZD2 — RA09): the property record's facts reach the prep list (the home's age changes what we suggest).
+  const intake = await readKitIntake(svc, { brokerageId, listingId, contactId: str(pres.contact_id) }, opts, { yearBuilt: num(pf.yearBuilt) })
   const upgrades: MeetingKitFacts["upgrades"] = intake.upgrades.map((u) => ({ description: u.description, status: u.source }))
   const ag = await svc.from("agents").select("id, public_slug").eq("user_id", principalUserId).eq("brokerage_id", brokerageId).maybeSingle()
   if (ag.error) return { ok: false, error: `The agent's profile could not be read (${ag.error.message}).` }
@@ -255,9 +259,6 @@ export async function loadMeetingKitFacts(svc: Db, subject: { brokerageId: strin
     .filter((s) => s.platform)
   const bs = await svc.from("brokerage_settings").select("idx_api_key").eq("brokerage_id", brokerageId).maybeSingle()
   if (bs.error) return { ok: false, error: `The workspace's connections could not be read (${bs.error.message}).` }
-  const cover = Array.isArray(pres.slide_deck) ? (pres.slide_deck as Array<Record<string, any>>).find((s) => s?.layout === "title" && s?.content?.propertyFacts) : null
-  const pf = cover?.content?.propertyFacts ?? {}
-  const en = cover?.content?.enrichment ?? null
   return {
     ok: true,
     facts: {
@@ -279,7 +280,7 @@ export interface LoadFactsOptions { intake?: KitIntakeReader; now?: Date }
  * sellerPrepRecommendations, sellerChapterFacts, SELLER_INTAKE_QUESTIONS). A store that cannot be read is NAMED in
  * `unreadable` and printed as "not readable" — never folded into "the seller said nothing".
  */
-async function readKitIntake(svc: Db, p: { brokerageId: string; listingId: string | null; contactId: string | null }, opts: LoadFactsOptions): Promise<KitIntake> {
+async function readKitIntake(svc: Db, p: { brokerageId: string; listingId: string | null; contactId: string | null }, opts: LoadFactsOptions, property: { yearBuilt: number | null } | null = null): Promise<KitIntake> {
   const empty: KitIntake = { answers: null, status: null, upgradesBasis: "not_answered", upgrades: [], sources: {}, prep: { basis: "not_answered", items: [] }, chapter: { strengths: null, worry: null, goal: null, timing: null, nextHome: null, upgrades: null, prefersPrint: false }, questions: [], unreadable: [] }
   // NAMED READERS, never the whole module: this path only READS. Binding the module as one object made the coverage ledger credit
   // the kit's print view with every write the module can make (the intake insert), so a read was reported as an unledgered write.
@@ -298,7 +299,7 @@ async function readKitIntake(svc: Db, p: { brokerageId: string; listingId: strin
   return {
     answers: (facts.answers ?? null) as KitIntake["answers"], status: facts.intakeStatus, upgradesBasis: facts.upgradesBasis,
     upgrades: facts.upgrades.map((u) => ({ description: u.description, completedOn: u.completedOn ?? null, source: u.source ?? null })),
-    sources, prep: su.sellerPrepRecommendations(pure, { now: opts.now }), chapter: su.sellerChapterFacts(pure),
+    sources, prep: su.sellerPrepRecommendations(pure, { now: opts.now, property }), chapter: su.sellerChapterFacts(pure),
     questions: su.SELLER_INTAKE_QUESTIONS.map((q) => ({ key: q.key, ask: q.ask, why: q.why })), unreadable: facts.unreadable ?? [],
   }
 }
@@ -705,11 +706,14 @@ export function prepPlanLines(f: MeetingKitFacts, facts: KitFact[], agentName: s
       : b === "your heating/air year" ? (has("intake:hvac_year") ? ["intake:hvac_year"] : [])
       : b === "your repairs answer" ? (has("intake:repairs_needed") ? ["intake:repairs_needed"] : [])
       : b === "you told us there were no updates" ? (has("upgrade:none") ? ["upgrade:none"] : [])
-      : b === "your list of updates" ? upgradeIds.slice(0, 1) : []
+      : b === "your list of updates" ? upgradeIds.slice(0, 1)
+      : b === "your biggest worry" ? (has("intake:biggest_worry") ? ["intake:biggest_worry"] : [])
+      : b.startsWith("the property record:") ? (has("record:summary") ? ["record:summary"] : []) : []
     if (b === "your list of updates") continue // restates the first item's basis; kept out so two lines never share one basis
+    if (b === "your biggest worry" && has("intake:biggest_worry")) continue // the worry line below cites this answer and puts it first — one line per basis
     const cite = ids.map((id) => factById(facts, id)!).filter(Boolean)
     // The item text names the fact by its value; a roof/HVAC age is printed as the year the seller gave.
-    const named = cite.length && !cite.some((x) => item.title.includes(x.value) || item.why.includes(x.value)) ? ` (you told us: ${cite.map((x) => x.value).join("; ")})` : ""
+    const named = cite.length && !cite.some((x) => item.title.includes(x.value) || item.why.includes(x.value)) ? ` (${b.startsWith("the property record:") ? "the property record" : "you told us"}: ${cite.map((x) => x.value).join("; ")})` : ""
     out.push({ text: `${item.title}${named}. ${item.why}`, kind: ids.length ? "atr" : "request", factIds: ids })
   }
   const strengths = factById(facts, "intake:home_strengths")

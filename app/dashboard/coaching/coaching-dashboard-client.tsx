@@ -52,6 +52,9 @@ interface WeeklyReport {
   recommended_actions: string[]
   deal_focus: string
   created_at: string
+  /** Why the top recommendation beat the runner-up, and its evidence (lib/kernel/agent-coaching.ts — wave 159 ZD3). */
+  why_this_focus?: string | null
+  focus_evidence?: string[]
 }
 
 interface BuyerCoachingItem {
@@ -514,6 +517,11 @@ export function CoachingDashboardClient({
                 </div>
                 <ul className="list-disc pl-5 text-sm text-muted-foreground">{m.why.map((w) => <li key={w}>{w}</li>)}</ul>
                 <p className="text-sm"><span className="font-medium">Next step:</span> {m.nextAction}</p>
+                {/* WAVE 159 round Z (lane ZD3, Z21): which help leads and why (mentor → course → template → ask), and the evidence. */}
+                {m.leadReason && <p className="text-sm"><span className="font-medium">Start with:</span> {m.leadReason}</p>}
+                {m.ask && <p className="text-sm rounded bg-muted p-2">{m.ask}</p>}
+                {(m.evidence?.length ?? 0) > 0 && <ul className="list-disc pl-5 text-xs text-muted-foreground">{m.evidence.map((e) => <li key={e}>{e}</li>)}</ul>}
+                {m.outcome && <p className="text-xs text-muted-foreground"><span className="font-medium">Result:</span> {m.outcome}</p>}
                 {m.course && <p className="text-sm"><Link className="underline" href={m.course.link}>{m.course.title}</Link> — {m.course.completion}{m.course.enrolled ? " You are enrolled." : ""}</p>}
                 {m.mentor && <p className="text-sm">Your mentor: <Link className="underline" href={m.mentor.link}>{m.mentor.name}</Link></p>}
                 {m.template && <p className="text-sm">Proven template: {m.template.name} (rated {m.template.rating.toFixed(1)}, used {m.template.uses} times)</p>}
@@ -548,8 +556,8 @@ export function CoachingDashboardClient({
                     {weeklyReport.headline}
                   </p>
 
-                  {/* Wins */}
-                  <div>
+                  {/* Wins — an empty week shows no heading rather than a heading over nothing. */}
+                  {(weeklyReport.wins?.length ?? 0) > 0 && <div>
                     <h4 className="mb-2 flex items-center gap-1 text-sm font-medium text-green-700">
                       <CheckCircle2 className="h-4 w-4" />
                       This Week's Wins
@@ -561,7 +569,7 @@ export function CoachingDashboardClient({
                         </li>
                       ))}
                     </ul>
-                  </div>
+                  </div>}
 
                   {/* Gaps */}
                   <div>
@@ -585,12 +593,22 @@ export function CoachingDashboardClient({
                       Top Recommendation
                     </h4>
                     <p className="text-sm text-foreground">{weeklyReport.top_recommendation}</p>
+                    {weeklyReport.why_this_focus && (
+                      <p className="mt-2 text-xs text-muted-foreground">Why this one: {weeklyReport.why_this_focus}</p>
+                    )}
+                    {(weeklyReport.focus_evidence?.length ?? 0) > 0 && (
+                      <ul className="mt-1 list-disc pl-4 text-xs text-muted-foreground">
+                        {weeklyReport.focus_evidence!.map((e, i) => (<li key={i}>{e}</li>))}
+                      </ul>
+                    )}
                   </div>
 
-                  {/* Deal Focus */}
-                  <div className="text-sm text-muted-foreground">
-                    <span className="font-medium">Deal Focus:</span> {weeklyReport.deal_focus}
-                  </div>
+                  {/* Deal Focus — shown only when it says something the top recommendation above does not. */}
+                  {weeklyReport.deal_focus && weeklyReport.deal_focus !== weeklyReport.top_recommendation && (
+                    <div className="text-sm text-muted-foreground">
+                      <span className="font-medium">Deal Focus:</span> {weeklyReport.deal_focus}
+                    </div>
+                  )}
 
                   <div className="flex items-center justify-between text-xs text-muted-foreground">
                     <span className="flex items-center gap-1">

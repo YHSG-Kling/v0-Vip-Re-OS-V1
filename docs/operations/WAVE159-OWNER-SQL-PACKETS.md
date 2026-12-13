@@ -2573,6 +2573,26 @@ No table, column or policy is added.
 
 ---
 
+## Packet — m1465: a team lead reads a contact by the team its agent is on now (round Z, lane ZA2, team-transfer reach)
+
+File: `supabase/migrations/m1465-a-team-lead-reads-a-contact-by-the-team-its-agent-is-on-now.sql` (Wave 159 round Z, lane ZA2).
+
+**Who runs it** (file line 4): the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it. Apply after m963 and m431; Step 0 (file lines 36–48) refuses the whole packet, changing nothing, when either is missing.
+
+**Why** (file lines 8–22). The live policy `contacts.team_lead_read_team_contacts` (m963) admits a contact to a team lead on the team STAMPED on it at conversion, and on a STALE active `team_members` row. After an agent moves teams the old team's lead keeps reading that agent's contacts, while the app's gate (`lib/auth/contact-access.ts`) refuses them. A `team_lead` seat has no other SELECT policy on `contacts`, so every session read it makes follows this predicate.
+
+**The change** (file lines 50–106, one transaction): the policy is rewritten to the code's rule (`lib/auth/lead-visibility.ts` over `lib/kernel/resolve-user-team.ts`, the app twin of `public.agent_team_id()`). A contact is in reach for a team lead of its tenant when the caller is the tenant principal, OR its agent is the lead's own agents row, OR its agent is on a led team NOW (one precedence rule), OR its stamped team is a led team AND its agent is not on some other team now. No table, column or CHECK is added.
+
+**AFTER readback** (file lines 108–125): the policy text (it names `agent_team_id` and `is_tenant_principal_team_lead()` and no longer `team_members`), then probes on a TEST tenant, each inside BEGIN … ROLLBACK so nothing persists — NEGATIVE: after the agent moves teams (stale roster row left active) the old lead reads 0 rows of the contact; POSITIVE: the new lead reads 1; POSITIVE CONTROL: with no move the lead reads it, and an unassigned stamped contact is read only by its stamped team's lead.
+
+**Rollback** (file lines 127–150): the exact inverse; restores the m963 policy text.
+
+**Then the integrator:** no cache regeneration (no column or CHECK changes).
+
+**Code waiting on this packet:** none. The app's gate, search, list, detail and team queue already apply the rule (`test:wave159-za2`, items 1–2 of its follow-up); until m1465 is applied, a team lead's own browser reads still follow m963.
+
+---
+
 ## Packet — m1470: a real person on camera is filmed only with a recorded release (round Z, lane ZV, Z17 / RA06)
 
 File: `supabase/migrations/m1470-a-real-person-on-camera-is-filmed-only-with-a-recorded-release.sql` (wave 159 round Z, lane ZV; owner request 2026-12-13: professional video posts and ads, with an on-camera release signed digitally on the spot and a guardian's consent for a minor). Independent of every other packet.

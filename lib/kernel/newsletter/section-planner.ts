@@ -29,7 +29,11 @@
  * content_topic_uses (lib/newsletter/local-events.ts correctEvent already holds derived drafts through it). Every DB edge
  * takes an injected client so scripts/newsletter-sections-guard.ts drives it on the in-memory client.
  */
-import { normalizeSectionType, NEWSLETTER_SECTION_TYPES, type NewsletterSectionType } from "./section-types"
+import {
+  normalizeSectionType, NEWSLETTER_SECTION_TYPES, EDITORIAL_RECORD_FORMAT, type NewsletterSectionType, type EditorialThesisKey,
+  type MarketPulseRecord, type PulseFigure, type HeldModuleRecord, type EventCardRecord, type SpotlightRecord, type QaCardRecord,
+  type IssueEditorialRecord, type NewsletterBrandFrame, mastheadPalette,
+} from "./section-types"
 
 type Db = { from: (table: string) => any }
 
@@ -46,6 +50,8 @@ const MIN_SECTIONS = 2
 
 type SectionModule =
   | "market_education" | "local_event" | "local_news" | "active_listing" | "community_value" | "evergreen_education" | "next_action"
+  // WAVE 159 (ZN, Z17): the personalised lead story — the issue's thesis explained in 120–220 words. Voice, never a fact slot.
+  | "lead_feature"
 
 type SectionProvenance =
   | { kind: "market_data"; id: string; dataDate: string; area: string | null; source: string | null }
@@ -66,6 +72,9 @@ interface SectionCandidate {
   facts: string[]
   provenance: SectionProvenance | null
   label: string
+  /** WAVE 159 (ZN): the structured card the editorial layout renders for this module (figures with window + source, the
+   *  event's exact date / place / source, the listing's representation and licensed photo, the Q&A's source label). */
+  card?: { pulse?: MarketPulseRecord; event?: EventCardRecord; spotlight?: SpotlightRecord; qa?: QaCardRecord }
 }
 
 interface PlannedSection extends SectionCandidate { score: number; why: string }
@@ -75,6 +84,11 @@ export interface SectionPlan {
   decidedAt: string
   selected: PlannedSection[]
   omitted: Array<{ module: SectionModule; reason: string }>
+  /** WAVE 159 (ZN): the issue's thesis and the modules HELD visibly (absent when planned without a thesis — legacy callers). */
+  thesis?: IssueThesis
+  held?: HeldModuleRecord[]
+  /** An edit-in-place's carried record (planFromStoredIssue) — stamped as-is. */
+  editorialRecord?: IssueEditorialRecord
 }
 
 /** Module → the canonical section types a section written for it may carry. */
@@ -88,6 +102,7 @@ const MODULE_SECTION_TYPES: Readonly<Record<SectionModule, readonly NewsletterSe
   community_value: ["neighborhood_spotlight", "tips", "mortgage_rates"],
   evergreen_education: ["tips"],
   next_action: ["cta"],
+  lead_feature: ["agent_intro"],
 }
 
 /** Section types that STATE a fact (a number, a listing, an event, a business, a client quote). Only a selected module
@@ -124,6 +139,7 @@ interface MarketRow {
   id: string; market_area: string | null; city: string | null; state: string | null; data_date: string; source_type: string | null
   median_sale_price: unknown; sold_listings_30d: unknown; active_listings: unknown; new_listings_30d: unknown
   avg_days_on_market: unknown; months_of_inventory: unknown; price_trend_pct_1yr: unknown
+  updated_at?: string | null; list_to_sale_ratio?: unknown
 }
 interface ListingRow {
   id: string; address: string | null; city: string | null; state: string | null; list_price: unknown; bedrooms: unknown
@@ -150,6 +166,115 @@ function marketFactLines(r: MarketRow): string[] {
   return out
 }
 
+// ── WAVE 159 (ZN): the editorial cards — every figure with its window and source, every card from a verified row ──────────
+
+const sourceLabel = (t: string | null) => MARKET_SOURCE_LABEL[clean(t)] ?? (clean(t) ? "recorded market data" : "recorded market data")
+
+/**
+ * PURE — one market row as the reader's MARKET PULSE: each MEASURED figure with the window the source measured it over, a
+ * market-type label only when supply was measured (months of inventory: under 2 strong seller's, under 4 seller's, 4–6
+ * balanced, over 6 to 8 buyer's, over 8 strong buyer's), and the uncertainty said out loud (a thin sample, the source's
+ * scope, the reading's age, an unstated window). Fewer than two measured figures → null (a lone number is out of context).
+ */
+function marketPulseFrom(r: MarketRow, now: Date = new Date()): MarketPulseRecord | null {
+  const asOf = String(r.data_date ?? "").slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(asOf)) return null
+  const area = clean(r.market_area) || [clean(r.city), clean(r.state)].filter(Boolean).join(", ") || "this market"
+  const figures: PulseFigure[] = []
+  const uncertainty: string[] = []
+  const median = pos(r.median_sale_price)
+  if (median) {
+    figures.push({ key: "median_sale_price", label: "Median sale price", value: usd(median), raw: median, window: `period ending ${asOf}` })
+    uncertainty.push(`The source does not state how long a period its median sale price covers; it is the latest period ending ${asOf}.`)
+  }
+  const sold = pos(r.sold_listings_30d); if (sold) figures.push({ key: "sold_30d", label: "Homes sold", value: String(Math.round(sold)), raw: Math.round(sold), window: `30 days to ${asOf}` })
+  const fresh = pos(r.new_listings_30d); if (fresh) figures.push({ key: "new_30d", label: "New listings", value: String(Math.round(fresh)), raw: Math.round(fresh), window: `30 days to ${asOf}` })
+  const active = pos(r.active_listings); if (active) figures.push({ key: "active", label: "Active listings", value: String(Math.round(active)), raw: Math.round(active), window: `snapshot on ${asOf}` })
+  const dom = pos(r.avg_days_on_market); if (dom) figures.push({ key: "dom", label: "Average days on market", value: String(Math.round(dom)), raw: Math.round(dom), window: `reported for ${asOf}` })
+  const moi = pos(r.months_of_inventory); if (moi) figures.push({ key: "moi", label: "Months of inventory", value: moi.toFixed(1), raw: Number(moi.toFixed(1)), window: `snapshot on ${asOf}` })
+  const trend = Number(r.price_trend_pct_1yr)
+  if (Number.isFinite(trend) && trend !== 0) figures.push({ key: "price_12m", label: "Price change", value: `${trend > 0 ? "+" : ""}${trend.toFixed(1)}%`, raw: Number(trend.toFixed(1)), window: `12 months to ${asOf}` })
+  const ltsRaw = pos(r.list_to_sale_ratio)
+  if (ltsRaw) { const pct = ltsRaw <= 2 ? ltsRaw * 100 : ltsRaw; figures.push({ key: "list_to_sale", label: "Sale price to list price", value: `${pct.toFixed(1)}%`, raw: Number(pct.toFixed(1)), window: `reported for ${asOf}` }) }
+  if (figures.length < 2) return null
+  if (sold && sold < 10) uncertainty.push(`Based on fewer than 10 sales in the window, so the median can swing on a few homes. Read it as directional.`)
+  if (clean(r.source_type) === "cma_aggregate") uncertainty.push("Built from the brokerage's own comparable-sales analyses, not every sale in the area.")
+  const age = Math.floor((now.getTime() - Date.parse(`${asOf}T00:00:00Z`)) / DAY_MS)
+  if (age > 30) uncertainty.push(`This reading is ${age} days old.`)
+  let stance: MarketPulseRecord["stance"] = null
+  if (moi) {
+    const label = moi < 2 ? "Strong seller's market" : moi < 4 ? "Seller's market" : moi <= 6 ? "Balanced market" : moi <= 8 ? "Buyer's market" : "Strong buyer's market"
+    stance = { label, basis: `${moi.toFixed(1)} months of inventory, snapshot on ${asOf}` }
+  } else uncertainty.push("Supply was not measured, so no buyer's or seller's market label is given.")
+  return { rowId: String(r.id), area, source: sourceLabel(r.source_type), asOf, updatedAt: r.updated_at ? String(r.updated_at) : null, figures, stance, uncertainty }
+}
+
+const EVENT_GAP_WORDS: Record<string, string> = {
+  no_exact_date: "it has no exact date", no_place: "it names no place", no_source: "it has no public source to check it against", low_confidence: "its details are not yet confirmed",
+}
+/** PURE — why an event cannot be a card (null = it can): exact date, a place, a public source, verified availability. */
+function eventCardGap(f: LocalFactLike): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}/.test(String(f.eventStart ?? ""))) return "no_exact_date"
+  if (!clean(f.venue) && !clean(f.city)) return "no_place"
+  if (!/^https?:\/\//i.test(String(f.url ?? ""))) return "no_source"
+  if ((f.confidence ?? 0) < 0.6) return "low_confidence"
+  return null
+}
+
+/** PURE — the first identifiable consumer detail in a question (an email, a phone, a handle, a street address, a long
+ *  verbatim quote), or null. A personal NAME is not detectable by pattern: that stays the topic bank's de-identification
+ *  at ingestion (a published blind spot). */
+function identifiableDetail(text: string): string | null {
+  const t = String(text ?? "")
+  if (/[\w.+-]+@[\w-]+\.[\w.]{2,}/.test(t)) return "email"
+  if (/(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}\b/.test(t)) return "phone"
+  if (/(?:^|\s)@[A-Za-z0-9_]{2,}/.test(t) || /\bu\/[A-Za-z0-9_-]{3,}/.test(t)) return "handle"
+  if (/\b\d{2,6}\s+[A-Z][a-z]+(?:\s[A-Z][a-z]+)?\s(?:St|Street|Ave|Avenue|Rd|Road|Ln|Lane|Dr|Drive|Ct|Court|Blvd|Boulevard|Way|Pl|Place|Ter|Terrace)\b/.test(t)) return "street_address"
+  if (/["“][^"”]{80,}["”]/.test(t)) return "verbatim_quote"
+  return null
+}
+const isPublicTheme = (cats: readonly string[]) => cats.includes("reddit_trends") || cats.includes("market_pulse")
+const QA_LABEL: Record<QaCardRecord["source"], string> = {
+  first_party: "A question our clients keep asking",
+  public: "Asked in public conversation, not by our clients",
+  guide: "From a public guide",
+}
+
+/** The listing's spotlight: the brokerage's representation, the current price, and a photo ONLY with recorded rights
+ *  (lib/design-studio/design-store.ts mediaRights' rule: an attested owner upload, or a vendor delivery with its booking,
+ *  approved for public marketing). An MLS-fed or unrecorded photo is not shown. Tenant-pinned; every error is read. */
+async function listingSpotlight(db: Db, brokerageId: string, l: ListingRow, specs: string, errors: string[]): Promise<SpotlightRecord | null> {
+  let brokerageName: string | null = null
+  try {
+    const { data, error } = await db.from("brokerages").select("name, dba").eq("id", brokerageId).limit(1)
+    if (error) errors.push(`brokerages read refused: ${error.message ?? "unknown"}`)
+    const b = ((data ?? []) as Array<{ name?: string | null; dba?: string | null }>)[0]
+    brokerageName = clean(b?.dba) || clean(b?.name) || null
+  } catch (e) { errors.push(`brokerages read threw: ${(e as Error)?.message ?? String(e)}`) }
+  if (!brokerageName) return null
+  let photo: SpotlightRecord["photo"] = null
+  let photoHeld: string | null = "No photo with recorded rights is on file for this listing, so none is shown."
+  try {
+    const { data, error } = await db.from("listing_media")
+      .select("file_url, photo_source, usage_intent, ownership_attested_by, vendor_booking_id, alt_text, is_primary, sort_order, media_type")
+      .eq("brokerage_id", brokerageId).eq("listing_id", l.id).limit(25)
+    if (error) { errors.push(`listing_media read refused: ${error.message ?? "unknown"}`); photoHeld = "The photo's rights could not be checked, so no photo is shown." }
+    else {
+      const rows = ((data ?? []) as Array<Record<string, any>>)
+        .filter((m) => (m.media_type == null || m.media_type === "photo") && /^https:\/\//i.test(String(m.file_url ?? "")) && (m.usage_intent === "both" || m.usage_intent === "public_marketing"))
+        .map((m) => ({ m, credit: m.photo_source === "owner_upload" && m.ownership_attested_by ? `Photo: ${brokerageName}` : m.photo_source === "vendor_delivery" && m.ownership_attested_by && m.vendor_booking_id ? "Photo: licensed from the listing photographer" : null }))
+        .filter((x) => x.credit !== null)
+        .sort((x, y) => Number(!!y.m.is_primary) - Number(!!x.m.is_primary) || Number(x.m.sort_order ?? 999) - Number(y.m.sort_order ?? 999))
+      const best = rows[0]
+      if (best) { photo = { url: String(best.m.file_url), alt: clean(best.m.alt_text) || `Photo of ${clean(l.address)}`, credit: best.credit! }; photoHeld = null }
+    }
+  } catch (e) { errors.push(`listing_media read threw: ${(e as Error)?.message ?? String(e)}`); photoHeld = "The photo's rights could not be checked, so no photo is shown." }
+  return {
+    listingId: l.id, address: clean(l.address), cityLine: [clean(l.city), clean(l.state)].filter(Boolean).join(", "),
+    price: usd(pos(l.list_price)!), specs, representation: `Listed by ${brokerageName}`, photo, photoHeld,
+  }
+}
+
 /**
  * Reads the verified inputs and turns each into at most one candidate per module. Tenant-pinned; a refused read is
  * returned as an error and that module is simply absent (never invented). The local facts and topics are the ones the
@@ -165,43 +290,68 @@ export async function gatherSectionCandidates(db: Db, a: {
   audienceCities: readonly (string | null)[]
   /** Listing ids the author asked to feature — preferred, but only if they pass the same checks. */
   preferredListingIds?: readonly string[]
-}): Promise<{ candidates: SectionCandidate[]; errors: string[] }> {
+}): Promise<{ candidates: SectionCandidate[]; errors: string[]; held: HeldModuleRecord[] }> {
   const now = a.now ?? new Date()
   const cities = new Set(a.audienceCities.map((c) => clean(c).toLowerCase()).filter(Boolean))
   const isLocal = (city: string | null | undefined) => cities.size > 0 && cities.has(clean(city).toLowerCase())
   const candidates: SectionCandidate[] = []
   const errors: string[] = []
-  if (!a.brokerageId) return { candidates, errors: ["no tenant"] }
+  // WAVE 159 (ZN, Z08): a module whose reading is missing, stale, thin, unsourced or unlicensed is HELD — visibly, with a
+  // sentence the reader sees — never filled with a seasonal tip or an unsourced figure.
+  const held: HeldModuleRecord[] = []
+  if (!a.brokerageId) return { candidates, errors: ["no tenant"], held }
 
-  // 1 · market education — the freshest row with at least two MEASURED figures.
+  // 1 · market education — the freshest row with at least two MEASURED figures, read with its true windows and source.
+  // The read is no longer floored at 45 days: a row older than that is read so the issue can SAY the reading is stale
+  // (held) rather than silently carry no market band.
   try {
     const { data, error } = await db.from("market_data")
-      .select("id, market_area, city, state, data_date, source_type, median_sale_price, sold_listings_30d, active_listings, new_listings_30d, avg_days_on_market, months_of_inventory, price_trend_pct_1yr")
+      .select("id, market_area, city, state, data_date, source_type, median_sale_price, sold_listings_30d, active_listings, new_listings_30d, avg_days_on_market, months_of_inventory, price_trend_pct_1yr, list_to_sale_ratio, updated_at")
       .eq("brokerage_id", a.brokerageId)
-      .gte("data_date", ymd(new Date(now.getTime() - MARKET_PLAN_MAX_AGE_DAYS * DAY_MS)))
       .order("data_date", { ascending: false })
       .limit(10)
-    if (error) errors.push(`market_data read refused: ${error.message ?? "unknown"}`)
-    const rows = ((data ?? []) as MarketRow[]).map((r) => ({ r, lines: marketFactLines(r) })).filter((x) => x.lines.length >= 2)
+    if (error) {
+      errors.push(`market_data read refused: ${error.message ?? "unknown"}`)
+      held.push({ module: "market_education", label: "Market pulse", reason: "unreadable", sentence: "The market reading could not be read when this issue was prepared, so it carries no figures. Nothing here is estimated." })
+    }
+    const floor = ymd(new Date(now.getTime() - MARKET_PLAN_MAX_AGE_DAYS * DAY_MS))
+    const all = ((data ?? []) as MarketRow[]).map((r) => ({ r, lines: marketFactLines(r) }))
+    const rows = all.filter((x) => x.lines.length >= 2 && String(x.r.data_date ?? "") >= floor)
     rows.sort((x, y) => Number(isLocal(y.r.city)) - Number(isLocal(x.r.city)) || y.lines.length - x.lines.length)
     const best = rows[0]
     if (best) {
       const src = MARKET_SOURCE_LABEL[clean(best.r.source_type)] ?? (clean(best.r.source_type) || "recorded market data")
+      const pulse = marketPulseFrom(best.r, now)
       candidates.push({
         module: "market_education", sectionType: "market_update", quality: Math.min(1, 0.5 + 0.1 * best.lines.length),
         local: isLocal(best.r.city), assetReady: true, label: "Local market education",
         facts: [...best.lines, `As of ${best.r.data_date}, per ${src}.`],
         provenance: { kind: "market_data", id: best.r.id, dataDate: best.r.data_date, area: best.r.market_area ?? best.r.city ?? null, source: best.r.source_type ?? null },
+        ...(pulse ? { card: { pulse } } : {}),
       })
+    } else if (!error) {
+      const latest = all[0]
+      const age = latest ? Math.floor((now.getTime() - Date.parse(`${String(latest.r.data_date).slice(0, 10)}T00:00:00Z`)) / DAY_MS) : null
+      held.push(!latest
+        ? { module: "market_education", label: "Market pulse", reason: "none_on_file", sentence: "No local market reading is on file yet, so this issue carries no market figures. They appear once a current reading is recorded." }
+        : String(latest.r.data_date ?? "") < floor
+          ? { module: "market_education", label: "Market pulse", reason: `stale:${age}d`, sentence: `The latest market reading on file is ${age} days old, too old to describe this month, so no figures are shown. They return when a current reading is recorded.` }
+          : { module: "market_education", label: "Market pulse", reason: `thin:${latest.lines.length}`, sentence: "This month's market reading measured too little to report fairly, so no figures are shown rather than one number out of context." })
     }
-  } catch (e) { errors.push(`market_data read threw: ${(e as Error)?.message ?? String(e)}`) }
+  } catch (e) {
+    errors.push(`market_data read threw: ${(e as Error)?.message ?? String(e)}`)
+    held.push({ module: "market_education", label: "Market pulse", reason: "unreadable", sentence: "The market reading could not be read when this issue was prepared, so it carries no figures. Nothing here is estimated." })
+  }
 
   // 2 · an upcoming, verified local event (the writer's local-facts read — local-intel is the source; never invented here).
   const horizon = ymd(new Date(now.getTime() + EVENT_HORIZON_DAYS * DAY_MS))
   const events = a.localFacts
     .filter((f) => f.kind === "local_event" && (f.temporal === "upcoming" || f.temporal === "ongoing") && !!f.eventStart && f.eventStart.slice(0, 10) <= horizon && (f.eventEnd ?? f.eventStart).slice(0, 10) >= ymd(now))
     .sort((x, y) => Number(isLocal(y.city)) - Number(isLocal(x.city)) || (y.confidence ?? 0) - (x.confidence ?? 0) || String(x.eventStart).localeCompare(String(y.eventStart)))
-  const ev = events[0]
+  // WAVE 159 (ZN, Z17): an event card needs an EXACT date, a place, a public source and verified availability (the fact's own
+  // confidence ≥ 0.6). One that falls short is HELD and named — the slot is never refilled with a seasonal tip.
+  const verdicts = events.map((f) => ({ f, why: eventCardGap(f) }))
+  const ev = verdicts.find((v) => v.why === null)?.f
   if (ev) {
     const where = [clean(ev.venue), [clean(ev.city), clean(ev.state)].filter(Boolean).join(", ")].filter(Boolean).join(" · ")
     candidates.push({
@@ -209,7 +359,11 @@ export async function gatherSectionCandidates(db: Db, a: {
       local: isLocal(ev.city), assetReady: !!ev.url, label: "Upcoming local event",
       facts: [`${clean(ev.title)} — ${ev.eventStart!.slice(0, 10)}${ev.eventEnd && ev.eventEnd !== ev.eventStart ? ` to ${ev.eventEnd.slice(0, 10)}` : ""}${where ? ` · ${where}` : ""}`, `Source: ${ev.publisher ?? "the organizer"}${ev.url ? ` <${ev.url}>` : ""} — credit and link it; never imply who attends.`],
       provenance: { kind: "local_event", topicId: ev.topicId, eventStart: ev.eventStart!.slice(0, 10), eventEnd: ev.eventEnd ? ev.eventEnd.slice(0, 10) : null, url: ev.url, publisher: ev.publisher },
+      card: { event: { topicId: ev.topicId, title: clean(ev.title), date: ev.eventStart!.slice(0, 10), endDate: ev.eventEnd && ev.eventEnd.slice(0, 10) !== ev.eventStart!.slice(0, 10) ? ev.eventEnd.slice(0, 10) : null, place: where, sourceName: clean(ev.publisher) || "the organizer", sourceUrl: String(ev.url), confidence: ev.confidence ?? 0 } },
     })
+  } else if (verdicts.length > 0) {
+    const why = verdicts[0].why!
+    held.push({ module: "local_event", label: "Local event", reason: why, sentence: `An upcoming event was found, but ${EVENT_GAP_WORDS[why] ?? "it could not be verified"}, so it is not listed. Nothing else takes its place.` })
   }
 
   // 2b · a CURRENT local news item with its public source (owner, 2026-12-11: the issue is a real-estate newsletter — what is
@@ -243,11 +397,13 @@ export async function gatherSectionCandidates(db: Db, a: {
       if (l) {
         const hasPhoto = !!l.primary_photo_url || (Array.isArray(l.photos) && l.photos.length > 0)
         const specs = [pos(l.bedrooms) && `${pos(l.bedrooms)} bd`, pos(l.bathrooms) && `${pos(l.bathrooms)} ba`, pos(l.sqft) && `${Math.round(pos(l.sqft)!).toLocaleString("en-US")} sq ft`].filter(Boolean).join(" · ")
+        const spotlight = await listingSpotlight(db, a.brokerageId, l, specs, errors)
         candidates.push({
           module: "active_listing", sectionType: "property_highlight", quality: hasPhoto ? 0.85 : 0.7,
           local: isLocal(l.city), assetReady: hasPhoto, label: "Current listing",
           facts: [`${clean(l.address)}, ${[clean(l.city), clean(l.state)].filter(Boolean).join(", ")} — listed at ${usd(pos(l.list_price)!)}${specs ? ` · ${specs}` : ""}`, `Status: ACTIVE as of ${ymd(now)} (re-checked before sending; describe the home, never who it suits).`],
           provenance: { kind: "listing", listingId: l.id, statusAtSelection: "active", listPrice: pos(l.list_price)! },
+          ...(spotlight ? { card: { spotlight } } : {}),
         })
       }
     } catch (e) { errors.push(`listings read threw: ${(e as Error)?.message ?? String(e)}`) }
@@ -261,17 +417,26 @@ export async function gatherSectionCandidates(db: Db, a: {
   // tenant's question, or a platform-wide row with no source, is not this tenant's evidence.
   const community = a.topics
     .filter((t) => ((!!t.source_url && (t.categories ?? []).some((c) => COMMUNITY_CATEGORIES.includes(c))) || (!t.source_url && !!t.is_brokerage_local && (t.categories ?? []).some((c) => OWN_QUESTION_CATEGORIES.includes(c)))) && !(t.categories ?? []).includes("competitor_intel") && !(t.categories ?? []).includes("local_intel"))
-  const ct = community[0]
+  // WAVE 159 (ZN, Z17): a question that carries an identifiable consumer detail (an email, a phone number, a handle, a
+  // street address) or a long verbatim quote is HELD — never paraphrased around. First-party and public questions are
+  // labelled DISTINCTLY: a public (Reddit-counted) theme is never told to the reader, or the writer, as this tenant's clients'.
+  // The question is HELD (and said so) only when no clean question can take the slot — a held band beside a Q&A card would
+  // tell the reader two contradictory things about one slot.
+  const identifiable = community.find((t) => identifiableDetail(`${t.topic_title} ${t.value_angle ?? ""}`))
+  const ct = community.find((t) => !identifiableDetail(`${t.topic_title} ${t.value_angle ?? ""}`))
+  if (identifiable && !ct) held.push({ module: "community_value", label: "Community question", reason: `identifiable_detail:${identifiableDetail(`${identifiable.topic_title} ${identifiable.value_angle ?? ""}`)}`, sentence: "This month's reader question carried a personal detail, so it is held until it can be asked without one." })
   if (ct) {
     const finance = (ct.categories ?? []).includes("finance")
+    const qaSource: QaCardRecord["source"] = ct.source_url ? "guide" : isPublicTheme(ct.categories ?? []) ? "public" : "first_party"
     candidates.push({
       module: "community_value", sectionType: finance ? "mortgage_rates" : (ct.categories ?? []).includes("neighborhood") ? "neighborhood_spotlight" : "tips",
       quality: ct.is_brokerage_local ? 0.7 : 0.6, local: !!ct.is_brokerage_local, assetReady: true, label: finance ? "Financing explainer" : ct.source_url ? "Community guide" : (ct.categories ?? []).includes("market_pulse") ? "What people are asking" : "A question your clients ask",
-      facts: [`${clean(ct.topic_title)}${ct.value_angle ? ` — ${clean(ct.value_angle)}` : ""}`, ct.source_url ? `Source: <${ct.source_url}> — explain it in the agent's own words${finance ? "; no rate, payment or approval promise" : ""}.` : (ct.categories ?? []).includes("reddit_trends") ? "A question rising in public conversation (public Reddit threads counted by label — not your clients, never a person) — answer it in the agent's own words; quote no thread and name no one; state no figure, date or rate." : "A question your own clients keep asking (first-party, de-identified) — answer it in the agent's own words; state no figure, date or rate."],
+      facts: [`${clean(ct.topic_title)}${ct.value_angle ? ` — ${clean(ct.value_angle)}` : ""}`, ct.source_url ? `Source: <${ct.source_url}> — explain it in the agent's own words${finance ? "; no rate, payment or approval promise" : ""}.` : qaSource === "public" ? "A question rising in public conversation (public Reddit threads counted by label — not your clients, never a person) — answer it in the agent's own words; quote no thread and name no one; state no figure, date or rate." : "A question your own clients keep asking (first-party, de-identified) — answer it in the agent's own words; state no figure, date or rate."],
       provenance: { kind: "topic", topicId: ct.id, sourceUrl: ct.source_url },
+      card: { qa: { topicId: ct.id, source: qaSource, label: QA_LABEL[qaSource], question: clean(ct.topic_title), sourceUrl: ct.source_url ?? null } },
     })
   }
-  return { candidates, errors }
+  return { candidates, errors, held }
 }
 
 // ── Selection (pure) ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -308,12 +473,177 @@ const NEXT_ACTION: SectionCandidate = {
   facts: ["One clear, low-pressure next step (reply, book a call, ask for a home value)."], provenance: null,
 }
 
+
+// ── WAVE 159 (ZN, P10 / Z07 / Z17): THE ISSUE THESIS ─────────────────────────────────────────────────────────────────
+//
+// Before this, two tenants with no local facts got BYTE-IDENTICAL writer prompts (the month's evergreen subject + a next
+// step), and with facts the issue was whatever scored highest, with no idea holding it together. An issue now has ONE
+// thesis, chosen from the audience (persona mix), the area (the audience's cities and the reading's locality), the last
+// issue (its thesis is not repeated; its engagement is read), the agent's stated goal for this issue (the topic they typed
+// — there is no stored "monthly goal" setting; a generic topic counts as none), the edition, and the evidence actually on
+// file. A module is included only when it serves the thesis. With nothing to go on, the issue is an APPROVED EDUCATIONAL
+// issue and the agent is ASKED for the missing input — never a maintenance dump.
+
+export interface IssueThesis {
+  key: EditorialThesisKey
+  title: string
+  angle: string
+  whyChosen: string[]
+  considered: Array<{ key: EditorialThesisKey; score: number; why: string }>
+  relevantModules: SectionModule[]
+  lead: { minWords: number; maxWords: number; mustCover: string[]; brief: string }
+  explainerSubject: string
+  cta: { label: string; outcome: string }
+  locality: string | null
+  edition: "agent" | "brokerage"
+  inputsMissing: string[]
+  askAgent: string | null
+  variants: Array<{ persona: string; key: EditorialThesisKey; title: string; angle: string; cta: { label: string; outcome: string } }>
+}
+
+export interface ThesisInput {
+  personas: ReadonlyArray<{ persona: string; count: number }>
+  cities: ReadonlyArray<{ city: string | null; state: string | null; count: number }>
+  /** The agent's stated goal for this issue (the topic they typed); null / generic = none. */
+  goal: string | null
+  prior: { thesisKey: string | null; openRate: number | null; clickRate: number | null } | null
+  /** The sender's versioned voice brief exists (it LEADS the prompt; it does not choose the thesis). */
+  hasVoiceBrief: boolean
+  edition: "agent" | "brokerage"
+  candidates: readonly SectionCandidate[]
+  held: readonly HeldModuleRecord[]
+  now: Date
+}
+
+type Need = "market_stance" | "market_figures" | "market_held" | "community" | null
+interface ThesisDef {
+  key: EditorialThesisKey
+  title: (area: string | null, now: Date) => string
+  angle: string
+  personas: Record<string, number>
+  needs: Need
+  goal: RegExp
+  relevant: SectionModule[]
+  mustCover: string[]
+  explainer: string
+  cta: { label: string; outcome: string }
+}
+const inArea = (area: string | null) => (area ? ` in ${area}` : " here")
+const THESES: readonly ThesisDef[] = [
+  { key: "supply_shift", title: (a) => `What the supply of homes${inArea(a)} is telling buyers and sellers`, angle: "How many homes are for sale decides who has room to negotiate; this month's reading, and what it changes for each side.",
+    personas: { first_time: 0.5, upsize: 0.6, downsize: 0.6, relocated: 0.5, investor: 0.5, luxury: 0.4, expired: 0.6, fsbo: 0.5, other: 0.4 }, needs: "market_stance", goal: /inventory|supply|buyer'?s market|seller'?s market|competition|negotiat/i,
+    relevant: ["market_education", "active_listing", "local_news", "community_value"], mustCover: ["what months of inventory means in plain words", "what the current balance changes for a buyer", "what it changes for a seller"],
+    explainer: "how to read months of inventory and days on market", cta: { label: "Ask for the reading for your street", outcome: "a short note on how this month's supply applies to your home or search" } },
+  { key: "pricing_questions", title: (a) => `How homes${inArea(a)} are being priced right now`, angle: "What recent sales say about pricing, and why the asking price and the selling price drift apart.",
+    personas: { expired: 1, fsbo: 1, downsize: 0.6, upsize: 0.6, senior: 0.4, divorce: 0.3, probate: 0.3, other: 0.3 }, needs: "market_figures", goal: /pric|worth|value|list(ing)? price|sell(ing)? for/i,
+    relevant: ["market_education", "active_listing", "community_value"], mustCover: ["how a price is set from recent sales", "why list and sale prices differ", "what that means before listing"],
+    explainer: "how a comparative market analysis is built", cta: { label: "Ask what your home would list for", outcome: "a pricing conversation built on recent sales near you" } },
+  { key: "reading_pending", title: () => "How to read a local market report, and why this month's carries no figures", angle: "A number without its window and source misleads; here is what to look for, and why this issue waits for a current reading.",
+    personas: { other: 0.3, first_time: 0.3, upsize: 0.3, downsize: 0.3, investor: 0.3 }, needs: "market_held", goal: /market|report|stat|number|trend/i,
+    relevant: ["community_value", "local_event", "local_news", "active_listing"], mustCover: ["what a market report measures", "why the window and the source matter", "why no figure is printed this month"],
+    explainer: "how to read a market report: inventory, days on market and price trends", cta: { label: "Ask for the reading when it lands", outcome: "the current figures for your area as soon as they are recorded" } },
+  { key: "buying_power", title: () => "What sets your buying power before you tour a single home", angle: "Pre-approval, the monthly payment and the cash to close decide the search more than the list price does.",
+    personas: { first_time: 0.7, relocated: 0.6, upsize: 0.5, military: 0.6, luxury: 0.3 }, needs: null, goal: /afford|budget|mortgage|rate|pre-?approv|loan|payment|down payment/i,
+    relevant: ["community_value", "active_listing", "market_education"], mustCover: ["pre-qualified versus pre-approved", "the costs beyond the price", "why the payment matters more than the price"],
+    explainer: "pre-qualified versus pre-approved, and what a seller looks for in an offer", cta: { label: "Book a buying-power conversation", outcome: "a clear picture of the payment and cash you are comfortable with" } },
+  { key: "equity_without_a_number", title: () => "Your home's equity: how to think about it before anyone names a number", angle: "What builds equity, what a valuation can and cannot tell you, and how to use it in a next move.",
+    personas: { downsize: 1, senior: 0.8, upsize: 0.6, divorce: 0.4, probate: 0.4, expired: 0.3 }, needs: null, goal: /equity|worth|home value|valuation|cash out|downsiz/i,
+    relevant: ["market_education", "community_value", "local_event"], mustCover: ["what equity is and what moves it", "what an online estimate leaves out", "how equity funds a next move"],
+    explainer: "what moves a home's value over a year (the factors, no figures)", cta: { label: "Ask for a home value conversation", outcome: "a considered estimate of your home's value from recent nearby sales" } },
+  { key: "sequence_sell_buy", title: () => "Selling and buying at the same time: the order that protects you", angle: "Sell first, buy first or both at once: what each order risks, and the tools that bridge the gap.",
+    personas: { upsize: 1, downsize: 0.8, relocated: 0.7, senior: 0.4 }, needs: null, goal: /move|moving|sell (and|then) buy|buy (and|then) sell|relocat|next home|bridge/i,
+    relevant: ["active_listing", "market_education", "community_value"], mustCover: ["the risk in selling first", "the risk in buying first", "the contingencies and timing tools that bridge the two"],
+    explainer: "moving: timing a sale and a purchase together", cta: { label: "Map out your move with us", outcome: "a timeline for selling and buying that fits your dates" } },
+  { key: "first_home_path", title: () => "Your first home: the path from first conversation to keys", angle: "The steps in order, what each one costs in time, and where first-time buyers most often get surprised.",
+    personas: { first_time: 1, military: 0.6, relocated: 0.4 }, needs: null, goal: /first[- ]time|first home|renter|rent vs|starter/i,
+    relevant: ["community_value", "active_listing", "local_event", "market_education"], mustCover: ["the steps in order", "the inspection and appraisal in plain words", "the costs people forget"],
+    explainer: "the home inspection: what is normal to find, and how repairs are negotiated", cta: { label: "Start your first-home plan", outcome: "a step-by-step plan for your first purchase" } },
+  { key: "community_question", title: (a) => `The question people${a ? ` around ${a}` : ""} keep asking`, angle: "One question that keeps coming up, answered plainly, with what to check for your own situation.",
+    personas: { other: 0.4, first_time: 0.3, upsize: 0.3, downsize: 0.3, senior: 0.3 }, needs: "community", goal: /question|faq|ask(ed)?|community|neighbo/i,
+    relevant: ["community_value", "local_event", "local_news", "market_education"], mustCover: ["the question in the reader's words", "the honest answer and what it depends on", "what to check for yourself"],
+    explainer: "renting versus buying: the costs people forget on both sides", cta: { label: "Send us your question", outcome: "a straight answer to the question you are weighing" } },
+  { key: "investor_numbers", title: () => "Reading a rental property's numbers before you fall for it", angle: "Cash flow, vacancy and the costs a listing leaves out: how to read a deal on paper first.",
+    personas: { investor: 1 }, needs: null, goal: /invest|rental|cash flow|cap rate|landlord|portfolio/i,
+    relevant: ["market_education", "active_listing", "local_news"], mustCover: ["what cash flow includes", "vacancy and repairs as real costs", "the questions to ask before an offer"],
+    explainer: "renting versus buying: the costs people forget on both sides", cta: { label: "Ask for a deal review", outcome: "a second read of a property's numbers before you commit" } },
+] as const
+const APPROVED_EDUCATIONAL = (now: Date): ThesisDef => ({
+  key: "approved_educational", title: () => `Real estate, explained: ${EVERGREEN_SUBJECTS[now.getUTCMonth()].split(":")[0].split(",")[0]}`, angle: `This month's subject: ${EVERGREEN_SUBJECTS[now.getUTCMonth()]}.`,
+  personas: {}, needs: null, goal: /$^/, relevant: ["community_value", "local_event", "local_news"],
+  mustCover: ["how this part of buying or selling works", "what people most often get wrong about it", "what to ask before acting"],
+  explainer: EVERGREEN_SUBJECTS[now.getUTCMonth()], cta: { label: "Reply with your question", outcome: "a direct answer from the agent on what you are weighing" },
+})
+const GENERIC_GOAL = /^\s*(?:(?:your\s+)?(?:\w+\s+)?(?:monthly|weekly)?\s*(?:real[- ]estate\s+)?(?:newsletter|update|issue)|monthly newsletter|newsletter)\s*$/i
+
+/** PURE — the issue's thesis and why. Deterministic (ties fall to catalogue order); every input that moved the choice is
+ *  named in whyChosen, and every alternative considered is kept with its score. */
+/** "a", "a and b", "a, b and c" — a list as a sentence writes it. */
+function listAnd(xs: readonly string[]): string {
+  return xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`
+}
+
+export function chooseIssueThesis(input: ThesisInput): IssueThesis {
+  const total = input.personas.reduce((n, p) => n + p.count, 0)
+  const share = (p: string) => (total > 0 ? (input.personas.find((x) => x.persona === p)?.count ?? 0) / total : 0)
+  const topCity = [...input.cities].filter((c) => clean(c.city)).sort((x, y) => y.count - x.count)[0]
+  const market = input.candidates.find((c) => c.module === "market_education")
+  const area = clean(market?.card?.pulse?.area) || clean(topCity?.city) || null
+  const goal = input.goal && !GENERIC_GOAL.test(input.goal) ? clean(input.goal) : null
+  const has = (m: SectionModule) => input.candidates.some((c) => c.module === m && c.quality >= MIN_QUALITY)
+  const needMet = (n: Need) => n === null ? true
+    : n === "market_stance" ? !!market?.card?.pulse?.stance
+    : n === "market_figures" ? !!market?.card?.pulse?.figures.some((f) => f.key === "median_sale_price" || f.key === "price_12m" || f.key === "list_to_sale")
+    // A reading that was ATTEMPTED and held (stale, thin, unreadable) is evidence for "why this month carries no figures";
+    // a tenant with no reading ever on file has nothing pending, so that thesis would describe a month that never existed.
+    : n === "market_held" ? !market && input.held.some((h) => h.module === "market_education" && h.reason !== "none_on_file")
+    : has("community_value")
+  const score = (d: ThesisDef, only?: string) => {
+    const why: string[] = []
+    if (!needMet(d.needs)) return { s: -Infinity, why: [`needs ${String(d.needs).replace(/_/g, " ")}`] }
+    let s = 0
+    const fit = only ? (d.personas[only] ?? 0) : total > 0 ? Object.entries(d.personas).reduce((n, [p, w]) => n + share(p) * w, 0) : (d.needs ? 0.3 : 0.2)
+    s += fit; if (fit > 0) why.push(`audience fit ${fit.toFixed(2)}`)
+    if (d.needs) { s += 0.35; why.push(`evidence on file (${String(d.needs).replace(/_/g, " ")})`) }
+    const support = d.relevant.filter((m) => has(m)).length
+    if (support) { s += Math.min(0.2, 0.1 * support); why.push(`${support} verified module(s) serve it`) }
+    if (goal && d.goal.test(goal)) { s += 0.6; why.push("matches the agent's goal for this issue") }
+    if (d.needs && market?.local) { s += 0.1; why.push("the reading is local to the audience") }
+    if (input.edition === "brokerage" && (d.needs === "market_stance" || d.needs === "community")) { s += 0.1; why.push("brokerage edition: an area-wide subject") }
+    if (input.prior?.thesisKey === d.key) { s -= 0.45; why.push("ran last issue (-0.45)") }
+    return { s, why }
+  }
+  const scored = THESES.map((d) => ({ d, ...score(d) }))
+  const eligible = scored.filter((x) => Number.isFinite(x.s) && x.s >= 0.25).sort((x, y) => y.s - x.s)
+  const fallback = APPROVED_EDUCATIONAL(input.now)
+  const pick = eligible[0] ?? { d: fallback, s: 0.15, why: ["nothing on file points to a thesis: an approved educational issue"] }
+  const inputsMissing = [total === 0 ? "who the audience is (no subscriber personas on file)" : null, goal ? null : "a goal for this issue", market || has("community_value") || has("active_listing") || has("local_event") ? null : "a verified local reading"].filter((x): x is string => !!x)
+  const priorWhy = input.prior?.thesisKey
+    ? `last issue: ${input.prior.thesisKey.replace(/_/g, " ")}${input.prior.openRate != null ? `, opened by ${Math.round(input.prior.openRate * (input.prior.openRate <= 1 ? 100 : 1))}%` : ""}${input.prior.clickRate != null ? `, clicked by ${Math.round(input.prior.clickRate * (input.prior.clickRate <= 1 ? 100 : 1))}%` : ""}`
+    : "no prior issue on file"
+  const variants: IssueThesis["variants"] = []
+  for (const p of [...input.personas].sort((x, y) => y.count - x.count).slice(0, 3)) {
+    const best = THESES.map((d) => ({ d, ...score(d, p.persona) })).filter((x) => Number.isFinite(x.s) && (x.d.personas[p.persona] ?? 0) >= 0.6).sort((x, y) => y.s - x.s)[0]
+    if (best && best.d.key !== pick.d.key && !variants.some((v) => v.key === best.d.key)) variants.push({ persona: p.persona, key: best.d.key, title: best.d.title(area, input.now), angle: best.d.angle, cta: { ...best.d.cta } })
+  }
+  return {
+    key: pick.d.key, title: pick.d.title(area, input.now), angle: pick.d.angle,
+    whyChosen: [...pick.why, priorWhy, input.hasVoiceBrief ? "written in the sender's voice brief" : "no voice brief on file (default voice)", `${input.edition} edition`],
+    considered: scored.map((x) => ({ key: x.d.key, score: Number.isFinite(x.s) ? Number(x.s.toFixed(3)) : -1, why: x.why.join("; ") })),
+    relevantModules: [...pick.d.relevant],
+    lead: { minWords: 120, maxWords: 220, mustCover: [...pick.d.mustCover], brief: `${pick.d.title(area, input.now)}. ${pick.d.angle}` },
+    explainerSubject: pick.d.explainer, cta: { ...pick.d.cta }, locality: area, edition: input.edition,
+    inputsMissing, askAgent: pick.d.key === "approved_educational" ? `This is an approved educational issue. ${inputsMissing.length ? `Missing: ${listAnd(inputsMissing)}.` : "Nothing on file points clearly to one subject."} Tell me who it is for or what you want it to achieve this month, and the next issue is built around that.` : null,
+    variants,
+  }
+}
+
 /**
  * PURE — choose 2–5 sections. Score = quality + locality + asset existence − repetition of last issue's module. One
  * section per module; fact modules below MIN_QUALITY are omitted; with no fact module the issue is evergreen education +
  * a next action (2 sections) — still nothing stated that is not verified.
  */
-export function selectNewsletterSections(candidates: readonly SectionCandidate[], opts: { recentModules?: readonly string[]; now?: Date } = {}): SectionPlan {
+export function selectNewsletterSections(candidates: readonly SectionCandidate[], opts: { recentModules?: readonly string[]; now?: Date; thesis?: IssueThesis; held?: readonly HeldModuleRecord[] } = {}): SectionPlan {
+  if (opts.thesis) return selectForThesis(candidates, { ...opts, thesis: opts.thesis })
   const recent = new Set(opts.recentModules ?? [])
   const scored = candidates
     .filter((c) => FACT_MODULES.includes(c.module))
@@ -342,41 +672,146 @@ export function selectNewsletterSections(candidates: readonly SectionCandidate[]
   return { format: SECTION_PLAN_FORMAT, decidedAt: (opts.now ?? new Date()).toISOString(), selected: selected.slice(0, Math.max(MIN_SECTIONS, Math.min(MAX_SECTIONS, selected.length))), omitted }
 }
 
-/** PURE — the writer's section directive. It replaces the template's fixed list; it is also the RULE. */
-export function renderPlanForPrompt(plan: SectionPlan): string {
-  const lines = plan.selected.map((s, i) => `${i + 1}. section_type="${s.sectionType}" — ${s.label}\n${s.facts.map((f) => `   • ${f}`).join("\n")}`)
-  const omitted = plan.omitted.length ? `\nOMITTED (no verified fact — do NOT write these): ${plan.omitted.map((o) => o.module.replace(/_/g, " ")).join(", ")}` : ""
-  return `═══ SECTIONS SELECTED FOR THIS ISSUE (from verified facts) ═══\nWrite EXACTLY these ${plan.selected.length} sections (persona / location variants of the same section are allowed). State only the facts listed under each section; a figure, listing, event, business or client quote that is not listed must not appear.\n${lines.join("\n")}${omitted}`
+
+const MAX_THESIS_FACTS = 4
+/** PURE — the thesis plan: the lead story, the fact modules that SERVE the thesis (off-thesis ones omitted by name; at most
+ *  four — the market band, the event card, the spotlight, the Q&A), an explainer when the facts are thin or the market reading
+ *  is held, and one restrained next step (persona variants of the lead ride beside it). */
+function selectForThesis(candidates: readonly SectionCandidate[], opts: { recentModules?: readonly string[]; now?: Date; thesis: IssueThesis; held?: readonly HeldModuleRecord[] }): SectionPlan {
+  const now = opts.now ?? new Date()
+  const t = opts.thesis
+  const recent = new Set(opts.recentModules ?? [])
+  const best = new Map<SectionModule, PlannedSection>()
+  for (const c of candidates.filter((x) => FACT_MODULES.includes(x.module))) {
+    const score = c.quality + (c.local ? 0.15 : 0) + (c.assetReady ? 0.05 : 0) - (recent.has(c.module) ? 0.2 : 0)
+    const why = [`quality ${c.quality.toFixed(2)}`, c.local ? "in the audience's area" : null, c.assetReady ? "asset on file" : null, recent.has(c.module) ? "ran last issue (-0.2)" : null, `serves the thesis "${t.key}"`].filter(Boolean).join(", ")
+    const cur = best.get(c.module); if (!cur || score > cur.score) best.set(c.module, { ...c, score, why })
+  }
+  const omitted: SectionPlan["omitted"] = []
+  const facts: PlannedSection[] = []
+  for (const m of FACT_MODULES) {
+    const c = best.get(m)
+    if (!c) omitted.push({ module: m, reason: (opts.held ?? []).some((h) => h.module === m) ? `held:${(opts.held ?? []).find((h) => h.module === m)!.reason}` : "no_verified_fact" })
+    else if (c.quality < MIN_QUALITY) omitted.push({ module: m, reason: `below_quality:${c.quality.toFixed(2)}` })
+    else if (!t.relevantModules.includes(m)) omitted.push({ module: m, reason: `off_thesis:${t.key}` })
+    else facts.push(c)
+  }
+  facts.sort((x, y) => y.score - x.score)
+  const kept = facts.slice(0, MAX_THESIS_FACTS)
+  for (const c of facts.slice(MAX_THESIS_FACTS)) omitted.push({ module: c.module, reason: "over_capacity" })
+  const lead: PlannedSection = {
+    module: "lead_feature", sectionType: "agent_intro", quality: 1, local: !!t.locality, assetReady: true, label: "Lead story", provenance: null, score: 1,
+    why: `the issue's thesis: ${t.title}`,
+    facts: [`Thesis: ${t.title} — ${t.angle}`, `${t.lead.minWords}–${t.lead.maxWords} words of real explanation, in the reader's terms. Cover: ${t.lead.mustCover.join("; ")}.`, "No figure, price, rate or date in the lead: the figures live in the market band, with their window and source."],
+  }
+  const marketHeld = (opts.held ?? []).some((h) => h.module === "market_education") && !kept.some((k) => k.module === "market_education")
+  const explainer: PlannedSection[] = kept.length < 2 || (marketHeld && t.relevantModules.includes("market_education")) || t.key === "reading_pending"
+    ? [{ module: "evergreen_education", sectionType: "tips", quality: 0.5, local: false, assetReady: true, label: "How it works", provenance: null, score: 0.5, why: kept.length < 2 ? "too few verified modules on the thesis: an explainer, not a filler fact" : "the market reading is held: explain it rather than print a number",
+        facts: ["Evergreen education only: no statistic, price, date, business, event or listing may be named.", `Subject: ${t.explainerSubject}. Teach how buying, selling or the market works — not home maintenance.`, ...(marketHeld ? ["The market reading is held this issue: say plainly that figures return when a current reading is recorded; state none."] : [])] }]
+    : []
+  const next: PlannedSection = { ...NEXT_ACTION, score: 1, why: "every issue ends with one restrained next step", facts: [`One next step, no urgency or scarcity: "${t.cta.label}" — ${t.cta.outcome}.`] }
+  const selected = [lead, ...kept, ...explainer, next].sort((x, y) => NEWSLETTER_SECTION_TYPES[x.sectionType].defaultOrder - NEWSLETTER_SECTION_TYPES[y.sectionType].defaultOrder)
+  return { format: SECTION_PLAN_FORMAT, decidedAt: now.toISOString(), selected, omitted, thesis: t, held: [...(opts.held ?? [])] }
 }
 
-type AnySection = { type?: string; section_type?: string; title?: string; provenance?: unknown; plan_module?: unknown }
+/** PURE — the writer's section directive. It replaces the template's fixed list; it is also the RULE. */
+export function renderPlanForPrompt(plan: SectionPlan): string {
+  const lines = plan.selected.map((s, i) => `${i + 1}. section_type="${s.sectionType}"${plan.thesis ? ` type="${s.module}"` : ""} — ${s.label}\n${s.facts.map((f) => `   • ${f}`).join("\n")}`)
+  const omitted = plan.omitted.length ? `\nOMITTED (no verified fact — do NOT write these): ${plan.omitted.map((o) => o.module.replace(/_/g, " ")).join(", ")}` : ""
+  const t = plan.thesis
+  const thesis = t ? `═══ THIS ISSUE'S THESIS (chosen from the audience, the area, the last issue and the goal) ═══
+Thesis: ${t.title}
+Angle: ${t.angle}
+Why this thesis: ${t.whyChosen.join("; ")}
+${t.locality ? `Area: ${t.locality}\n` : ""}Every section serves this thesis; a module that does not was omitted. The lead story (section_type="agent_intro") explains the thesis in ${t.lead.minWords}–${t.lead.maxWords} words, opens with the reader's situation (not the agent), states no figure, and ends on the one next step.
+${t.variants.length ? `Persona variants of the lead — write ONE extra agent_intro per line, with target_personas set to that persona, on its own angle:\n${t.variants.map((v) => `   • persona="${v.persona}": ${v.title} — ${v.angle}`).join("\n")}\n` : ""}${(plan.held ?? []).length ? `HELD THIS ISSUE (the layout shows each as held — do NOT write them or hint at a figure): ${(plan.held ?? []).map((h) => `${h.label} (${h.sentence})`).join(" | ")}\n` : ""}Q&A wording: a question our clients ask is "a question our clients keep asking"; a public-conversation question is never called our clients'. Quote no one; name no one.\nSet each section's "type" to the type shown on its line (it tells the layout which module the section is).\n\n` : ""
+  return `${thesis}═══ SECTIONS SELECTED FOR THIS ISSUE (from verified facts) ═══\nWrite EXACTLY these ${plan.selected.length} sections (persona / location variants of the same section are allowed). State only the facts listed under each section; a figure, listing, event, business or client quote that is not listed must not appear.\n${lines.join("\n")}${omitted}`
+}
 
-function moduleForType(plan: SectionPlan, t: NewsletterSectionType): PlannedSection | null {
-  return plan.selected.find((s) => MODULE_SECTION_TYPES[s.module].includes(t)) ?? null
+type AnySection = { type?: string; section_type?: string; title?: string; provenance?: unknown; plan_module?: unknown; editorial?: unknown }
+
+/** The plan's section that owns this type. Two modules can own one type (a Q&A and an explainer are both `tips`): the
+ *  writer's `type` names the module (renderPlanForPrompt asks for it on a thesis plan), so it picks between them; without
+ *  that hint the first owner in plan order wins (the legacy rule). */
+function moduleForType(plan: SectionPlan, t: NewsletterSectionType, hint?: unknown): PlannedSection | null {
+  const owners = plan.selected.filter((s) => MODULE_SECTION_TYPES[s.module].includes(t))
+  return owners.find((s) => typeof hint === "string" && s.module === hint.trim()) ?? owners[0] ?? null
 }
 
 /** PURE — drop fact-bearing sections the plan did not select; stamp provenance on the rest. */
 export function enforcePlanOnSections<T extends AnySection>(sections: readonly T[], plan: SectionPlan): { sections: T[]; dropped: Array<{ title: string; sectionType: string; reason: string }> } {
   const dropped: Array<{ title: string; sectionType: string; reason: string }> = []
   const kept: T[] = []
+  const record = editorialRecordFromPlan(plan)
   for (const s of sections) {
     const t = normalizeSectionType(s.section_type ?? s.type)
-    const owner = moduleForType(plan, t)
+    const owner = moduleForType(plan, t, s.type)
     if (FACT_SECTION_TYPES.has(t) && !owner) { dropped.push({ title: clean(s.title), sectionType: t, reason: "no_verified_fact_for_section" }); continue }
-    kept.push(stampOne(s, owner))
+    kept.push(stampOne(s, owner, record))
   }
-  return { sections: kept, dropped }
+  return { sections: keepIssueRecord(kept, record), dropped }
 }
 
-function stampOne<T extends AnySection>(s: T, owner: PlannedSection | null): T {
-  const { provenance: _clientProvenance, plan_module: _clientModule, ...rest } = s
-  void _clientProvenance; void _clientModule
-  return (owner ? { ...rest, plan_module: owner.module, provenance: owner.provenance ? [owner.provenance] : [] } : rest) as unknown as T
+/** The issue-level record rides on the lead story. An issue WITHOUT a lead story (the writer left it out, or an editor
+ *  deleted it) would otherwise lose the record with it, and both senders would then read the issue as a manual one and
+ *  skip the editorial review — so the record moves to the first stamped section instead, and the review it unlocks
+ *  holds the issue for its missing lead. */
+function keepIssueRecord<T extends AnySection>(sections: T[], record: IssueEditorialRecord | null): T[] {
+  if (!record || sections.some((s) => (s.editorial as { issue?: unknown } | undefined)?.issue)) return sections
+  const at = sections.findIndex((s) => (s.editorial as { format?: unknown } | undefined)?.format === EDITORIAL_RECORD_FORMAT)
+  if (at < 0) return sections
+  return sections.map((s, i) => (i === at ? { ...s, editorial: { ...(s.editorial as object), issue: record } } : s))
+}
+
+/** PURE — FAIL CLOSED: an issue whose sections carry the editorial contract's stamp but no issue record anywhere was
+ *  written under the contract and has lost the record the review needs. It is never mailed as if it were a manual issue. */
+export function editorialRecordMissing(sections: readonly unknown[] | null): boolean {
+  const stamped = (sections ?? []).some((s) => ((s as AnySection)?.editorial as { format?: unknown } | undefined)?.format === EDITORIAL_RECORD_FORMAT)
+  return stamped && editorialFromStoredIssue(sections) === null
+}
+
+/** Client-supplied provenance / plan_module / editorial are ALWAYS stripped; the server's plan stamps. WAVE 159 (ZN): a plan
+ *  with a thesis also stamps the editorial record — the issue-level record rides on the lead story (on the first stamped
+ *  section when there is no lead: keepIssueRecord), each card on its own module's section — so the figures the layout
+ *  prints come from the verified row, never from the browser's copy. */
+function stampOne<T extends AnySection>(s: T, owner: PlannedSection | null, record: IssueEditorialRecord | null = null): T {
+  const { provenance: _clientProvenance, plan_module: _clientModule, editorial: _clientEditorial, ...rest } = s
+  void _clientProvenance; void _clientModule; void _clientEditorial
+  if (!owner) return rest as unknown as T
+  const stamped: Record<string, unknown> = { ...rest, plan_module: owner.module, provenance: owner.provenance ? [owner.provenance] : [] }
+  if (record) stamped.editorial = { format: EDITORIAL_RECORD_FORMAT, thesis: record.thesis.key, module: owner.module, ...(owner.module === "lead_feature" ? { issue: record } : {}) }
+  return stamped as unknown as T
 }
 
 /** PURE — the creator's stamp: client-supplied provenance is stripped; the authored plan (read server-side) stamps. */
 export function stampSectionProvenance<T extends AnySection>(sections: readonly T[], plan: SectionPlan | null): T[] {
-  return sections.map((s) => stampOne(s, plan ? moduleForType(plan, normalizeSectionType(s.section_type ?? s.type)) : null))
+  const record = plan ? editorialRecordFromPlan(plan) : null
+  return keepIssueRecord(sections.map((s) => stampOne(s, plan ? moduleForType(plan, normalizeSectionType(s.section_type ?? s.type), s.type) : null, record)), record)
+}
+
+/** PURE — the stored editorial record of a thesis plan (null for a plan without one). An edit-in-place carries the record
+ *  the stored issue already had (planFromStoredIssue). */
+export function editorialRecordFromPlan(plan: SectionPlan): IssueEditorialRecord | null {
+  if (plan.editorialRecord) return plan.editorialRecord
+  const t = plan.thesis
+  if (!t) return null
+  const card = (m: SectionModule) => plan.selected.find((x) => x.module === m)?.card
+  return {
+    format: EDITORIAL_RECORD_FORMAT, edition: t.edition,
+    thesis: { key: t.key, title: t.title, angle: t.angle, cta: { ...t.cta }, variants: t.variants.map((v) => ({ ...v })) },
+    pulse: card("market_education")?.pulse ?? null, held: [...(plan.held ?? [])],
+    event: card("local_event")?.event ?? null, spotlight: card("active_listing")?.spotlight ?? null, qa: card("community_value")?.qa ?? null,
+  }
+}
+
+/** PURE — the editorial record a stored issue carries (on its lead story), or null for a manual / pre-contract issue. */
+export function editorialFromStoredIssue(sections: readonly unknown[] | null): IssueEditorialRecord | null {
+  for (const s of sections ?? []) {
+    const e = (s as AnySection)?.editorial as { issue?: IssueEditorialRecord } | undefined
+    const r = e?.issue
+    if (r && r.format === EDITORIAL_RECORD_FORMAT && r.thesis && typeof r.thesis.key === "string" && Array.isArray(r.held)) return r
+  }
+  return null
 }
 
 /** PURE — read back a stored plan (ai_generated_content.metadata.section_plan); anything else → null. */
@@ -384,7 +819,10 @@ export function parseSectionPlan(v: unknown): SectionPlan | null {
   if (!v || typeof v !== "object") return null
   const p = v as Partial<SectionPlan>
   if (p.format !== SECTION_PLAN_FORMAT || !Array.isArray(p.selected)) return null
-  return { format: SECTION_PLAN_FORMAT, decidedAt: String(p.decidedAt ?? ""), selected: p.selected as PlannedSection[], omitted: Array.isArray(p.omitted) ? p.omitted : [] }
+  return {
+    format: SECTION_PLAN_FORMAT, decidedAt: String(p.decidedAt ?? ""), selected: p.selected as PlannedSection[], omitted: Array.isArray(p.omitted) ? p.omitted : [],
+    ...(p.thesis && typeof p.thesis === "object" && typeof (p.thesis as IssueThesis).key === "string" ? { thesis: p.thesis as IssueThesis, held: Array.isArray(p.held) ? p.held : [] } : {}),
+  }
 }
 
 /** PURE — a plan rebuilt from an already-stored issue (edit-in-place keeps the provenance it had). */
@@ -398,7 +836,8 @@ export function planFromStoredIssue(content: unknown): SectionPlan | null {
     const prov = Array.isArray(s.provenance) ? (s.provenance[0] as SectionProvenance | undefined) ?? null : null
     selected.push({ module: m, sectionType: normalizeSectionType(s.section_type ?? s.type), quality: 1, local: false, assetReady: true, facts: [], provenance: prov, label: m, score: 1, why: "carried from the stored issue" })
   }
-  return selected.length ? { format: SECTION_PLAN_FORMAT, decidedAt: "", selected, omitted: [] } : null
+  const editorialRecord = editorialFromStoredIssue(issue.sections)
+  return selected.length ? { format: SECTION_PLAN_FORMAT, decidedAt: "", selected, omitted: [], ...(editorialRecord ? { editorialRecord } : {}) } : null
 }
 
 /**
@@ -432,16 +871,37 @@ function collect(sections: unknown[]): SectionProvenance[] {
   return [...out.values()]
 }
 
-/** The modules the author's previous issue carried (the frequency signal). Never throws. */
+/** The previous issue's modules (the frequency signal the planner penalises). WAVE 159 (ZN): extended to the brokerage
+ *  edition — an issue with no agent reads the tenant's previous brokerage issue (agent_id is null) instead of nothing. */
 export async function recentPlanModules(db: Db, a: { brokerageId: string; agentId: string | null }): Promise<string[]> {
-  if (!a.brokerageId || !a.agentId) return []
+  if (!a.brokerageId) return []
   try {
-    const { data, error } = await db.from("newsletter_campaigns").select("content").eq("brokerage_id", a.brokerageId).eq("agent_id", a.agentId)
-      .order("created_at", { ascending: false }).limit(1)
+    let q = db.from("newsletter_campaigns").select("content").eq("brokerage_id", a.brokerageId)
+    q = a.agentId ? q.eq("agent_id", a.agentId) : q.is("agent_id", null)
+    const { data, error } = await q.order("created_at", { ascending: false }).limit(1)
     if (error) return []
     const issue = parseStoredIssue(((data ?? []) as Array<{ content: unknown }>)[0]?.content)
     return [...new Set((issue.sections ?? []).map((s) => (s as AnySection).plan_module).filter((m): m is string => typeof m === "string"))]
   } catch { return [] }
+}
+
+/** WAVE 159 (ZN): the author's previous issue as an INPUT to the next thesis — its thesis and how it was read
+ *  (newsletter_campaigns.open_rate / click_rate). Its modules stay with recentPlanModules above (the frequency signal).
+ *  Never throws; a refused read is "no prior issue", said in whyChosen. */
+export async function priorIssueSignal(db: Db, a: { brokerageId: string; agentId: string | null }): Promise<{ thesisKey: string | null; openRate: number | null; clickRate: number | null }> {
+  const none = { thesisKey: null, openRate: null, clickRate: null }
+  if (!a.brokerageId) return none
+  try {
+    let q = db.from("newsletter_campaigns").select("content, open_rate, click_rate").eq("brokerage_id", a.brokerageId)
+    q = a.agentId ? q.eq("agent_id", a.agentId) : q.is("agent_id", null)
+    const { data, error } = await q.order("created_at", { ascending: false }).limit(1)
+    if (error) return none
+    const row = ((data ?? []) as Array<{ content: unknown; open_rate: unknown; click_rate: unknown }>)[0]
+    if (!row) return none
+    const rec = editorialFromStoredIssue(parseStoredIssue(row.content).sections)
+    const num = (v: unknown) => (v == null || !Number.isFinite(Number(v)) ? null : Number(v))
+    return { thesisKey: rec?.thesis.key ?? null, openRate: num(row.open_rate), clickRate: num(row.click_rate) }
+  } catch { return none }
 }
 
 // ── Send-time verification ───────────────────────────────────────────────────────────────────────────────────────
@@ -521,6 +981,171 @@ export async function verifyIssueProvenance(db: Db, brokerageId: string, provena
   if (invalid.length) return { ok: false, hold: true, reason: `provenance_invalid:${invalid.map((i) => `${i.reason}:${i.id}`).join("|")}`.slice(0, 300), invalid, unverifiable }
   if (unverifiable.length) return { ok: false, hold: false, reason: `provenance_unverifiable:${unverifiable.join("|")}`.slice(0, 300), invalid, unverifiable }
   return { ok: true, checked: provenance.length }
+}
+
+// ── WAVE 159 (ZN, Z07 / Z17): THE EDITORIAL REVIEW — the arbiter's 0–5 rubric ─────────────────────────────────────────
+//
+// Eight categories, each 0–5 with its notes. A CRITICAL failure in source fidelity, thematic coherence, legal compliance,
+// accessibility or brand fit BLOCKS the issue: the writer does not keep the draft, and both senders hold the issue (deferred,
+// back to review) before any recipient is mailed. Deterministic — no model grades its own copy. Blind spots (published):
+// a figure written in words ("six hundred thousand") is not caught; a personal NAME is not detectable by pattern; the
+// originality score is a duplicate-and-cliché measure, not a judgement of insight.
+
+export type RubricCategory = "source_fidelity" | "recipient_usefulness" | "thematic_coherence" | "originality" | "design_sophistication" | "legal_compliance" | "accessibility" | "brand_fit"
+export const RUBRIC_CATEGORIES: readonly RubricCategory[] = ["source_fidelity", "recipient_usefulness", "thematic_coherence", "originality", "design_sophistication", "legal_compliance", "accessibility", "brand_fit"]
+export interface EditorialReview {
+  format: "newsletter_editorial_review_v1"
+  stage: "draft" | "send"
+  scores: Record<RubricCategory, { score: number; notes: string[] }>
+  critical: Array<{ category: RubricCategory; reason: string }>
+  blocked: boolean
+  total: number
+}
+type ReviewSection = { section_type?: string | null; type?: string | null; title?: string | null; content?: string | null; plan_module?: unknown; target_personas?: string[] | null }
+
+// Thousands groups are matched as groups, so the comma that ends a clause ("$615,000, up from…") is not part of the figure.
+const FIGURE_RE = /\$\s?\d+(?:,\d{3})*(?:\.\d+)?(?:\s?(?:k|m|million|thousand)\b)?|[+-]?\d+(?:\.\d+)?\s?%/gi
+const MAINTENANCE_RE = /\b(?:gutters?|furnace filters?|air filters?|hvac|smoke (?:alarms?|detectors?)|caulk(?:ing)?|lawn|mulch|pressure[- ]wash(?:ing)?|dryer vents?|winteriz(?:e|ing)|leaf blow|fallen leaves|water heater)\b/i
+const CLICHE_RE = /\b(?:dream home|in today'?s market|don'?t hesitate|nestled|look no further|hot market|act now|perfect for|whether you'?re)\b/gi
+const EXPLAIN_RE = /\b(?:because|which means|so that|that is why|this matters|in practice|for example|for instance|if you)\b/gi
+const CTA_VERB_RE = /^(?:ask|book|reply|send|start|map|get|see|request|call|schedule|read|find|tell)\b/i
+const plain = (h: unknown) => String(h ?? "").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim()
+const normFig = (f: string) => f.replace(/\s+/g, "").replace(/^\+/, "").toLowerCase()
+const relevantFor = (key: string, now: Date): readonly SectionModule[] => (THESES.find((d) => d.key === key) ?? APPROVED_EDUCATIONAL(now)).relevant
+
+/** PURE — the editorial arbiter's rubric over an issue's sections and its editorial record. `stage: "send"` also requires
+ *  the campaign tenant's brand frame (sender identity, business address, the tenant's own brand — never another tenant's). */
+export function scoreEditorialIssue(a: {
+  sections: readonly ReviewSection[]
+  editorial: IssueEditorialRecord | null
+  stage: "draft" | "send"
+  tenantId: string
+  frame?: NewsletterBrandFrame | null
+  fairHousingFlags?: readonly string[]
+  priorThesisKey?: string | null
+  now?: Date
+}): EditorialReview {
+  const now = a.now ?? new Date()
+  const ed = a.editorial
+  const critical: EditorialReview["critical"] = []
+  const crit = (category: RubricCategory, reason: string) => critical.push({ category, reason })
+  const note: Record<RubricCategory, string[]> = Object.fromEntries(RUBRIC_CATEGORIES.map((c) => [c, [] as string[]])) as Record<RubricCategory, string[]>
+  const parts = a.sections.map((s) => ({ s, type: normalizeSectionType(s.section_type ?? s.type), module: typeof s.plan_module === "string" ? (s.plan_module as SectionModule) : null, text: plain(s.content) }))
+
+  // 1 · source fidelity — every figure printed is a figure the reading holds, in the module that holds it.
+  const pulseVals = new Set((ed?.pulse?.figures ?? []).map((f) => normFig(f.value)))
+  for (const r of parts) {
+    const figs = r.text.match(FIGURE_RE) ?? []
+    if (!figs.length) continue
+    if (r.module === "market_education") {
+      if (!ed?.pulse) { crit("source_fidelity", "market_section_without_reading"); continue }
+      for (const f of figs) if (!pulseVals.has(normFig(f))) crit("source_fidelity", `figure_not_in_reading:${f.trim()}`)
+    } else if (r.module === "active_listing") {
+      for (const f of figs) if (normFig(f) !== normFig(ed?.spotlight?.price ?? "")) crit("source_fidelity", `figure_not_on_listing:${f.trim()}`)
+    } else if (r.module !== "local_event" && r.module !== "local_news") {
+      crit("source_fidelity", `unsourced_figure:${r.module ?? r.type}:${figs[0].trim()}`)
+    }
+  }
+  if (ed?.event && (!/^\d{4}-\d{2}-\d{2}$/.test(ed.event.date) || !clean(ed.event.place) || !/^https?:\/\//.test(ed.event.sourceUrl))) crit("source_fidelity", "event_card_unverified")
+  if (ed?.pulse) note.source_fidelity.push(`market figures from ${ed.pulse.source}, as of ${ed.pulse.asOf}`)
+
+  // 2 · recipient usefulness — a lead that explains (120–220 words), a specific next step.
+  const leads = parts.filter((r) => r.module === "lead_feature" || (!r.module && r.type === "agent_intro"))
+  const words = leads.map((r) => r.text.split(/\s+/).filter(Boolean).length)
+  const minW = words.length ? Math.min(...words) : 0, maxW = words.length ? Math.max(...words) : 0
+  let useful = !leads.length ? 0 : minW >= 120 && maxW <= 220 ? 3 : minW >= 90 && maxW <= 260 ? 2 : 1
+  note.recipient_usefulness.push(leads.length ? `lead ${minW === maxW ? minW : `${minW}–${maxW}`} words (contract 120–220)` : "no lead story")
+  if (leads.some((r) => (r.text.match(EXPLAIN_RE) ?? []).length >= 2)) useful++
+  if (ed && CTA_VERB_RE.test(ed.thesis.cta.label) && ed.thesis.cta.outcome.split(/\s+/).length >= 4) useful++
+  else note.recipient_usefulness.push("the next step is not a specific action with an outcome")
+
+  // 3 · thematic coherence — one thesis, every module serving it, never a maintenance dump.
+  let coherence = 5
+  if (!ed) { crit("thematic_coherence", "no_thesis"); coherence = 0 }
+  else {
+    note.thematic_coherence.push(`thesis: ${ed.thesis.title}`)
+    const relevant = relevantFor(ed.thesis.key, now)
+    for (const r of parts) if (r.module && FACT_MODULES.includes(r.module) && !relevant.includes(r.module)) { crit("thematic_coherence", `off_thesis_module:${r.module}`); coherence = 1 }
+  }
+  if (!leads.length) { crit("thematic_coherence", "no_lead_story"); coherence = 0 }
+  const sentences = parts.flatMap((r) => r.text.split(/(?<=[.!?])\s+/)).filter((x) => x.split(/\s+/).length >= 3)
+  const maint = sentences.filter((x) => MAINTENANCE_RE.test(x)).length
+  // A module whose prose is mostly home-care chores has replaced its subject with a seasonal tip list (the slot-filler
+  // failure) even when the rest of a long issue dilutes the whole-issue share — judged per module as well as overall.
+  const dumpedModule = parts.map((r) => {
+    const ss = r.text.split(/(?<=[.!?])\s+/).filter((x) => x.split(/\s+/).length >= 3)
+    const m = ss.filter((x) => MAINTENANCE_RE.test(x)).length
+    return { at: r.module ?? r.type, m, n: ss.length }
+  }).find((x) => x.m >= 2 && x.m / x.n > 0.5)
+  if (dumpedModule) { crit("thematic_coherence", `maintenance_dump:${dumpedModule.at}:${dumpedModule.m}/${dumpedModule.n}`); coherence = 0 }
+  else if (sentences.length && maint / sentences.length > 0.25) { crit("thematic_coherence", `maintenance_dump:${maint}/${sentences.length}`); coherence = 0 }
+  else if (maint) { coherence = Math.min(coherence, 4); note.thematic_coherence.push(`${maint} home-care line(s) — allowed as an aside, never the issue`) }
+
+  // 4 · originality — repeated sentences, stock phrases, a repeated thesis.
+  const seen = new Map<string, number>()
+  for (const x of sentences) { const k = x.toLowerCase().replace(/[^a-z0-9 ]/g, ""); seen.set(k, (seen.get(k) ?? 0) + 1) }
+  const dups = [...seen.values()].filter((n) => n > 1).length
+  const cliches = parts.reduce((n, r) => n + (r.text.match(CLICHE_RE) ?? []).length, 0)
+  let original = 5 - Math.min(2, dups) - Math.min(2, cliches)
+  if (ed && a.priorThesisKey && a.priorThesisKey === ed.thesis.key) { original--; note.originality.push("same thesis as the last issue") }
+  if (dups) note.originality.push(`${dups} repeated sentence(s)`)
+  if (cliches) note.originality.push(`${cliches} stock phrase(s)`)
+
+  // 5 · design sophistication — the layout's modules are present and there is ONE next step.
+  const universalCtas = parts.filter((r) => r.type === "cta" && !(r.s.target_personas ?? []).length).length
+  const design = (leads.length ? 1 : 0) + (ed?.pulse || ed?.held.some((h) => h.module === "market_education") ? 1 : 0) + (ed?.event || ed?.spotlight ? 1 : 0) + (ed?.qa ? 1 : 0) + (universalCtas === 1 ? 1 : 0)
+  if (universalCtas > 1) note.design_sophistication.push(`${universalCtas} competing next steps`)
+
+  // 6 · legal compliance — fair housing, the listing's representation, no identifiable consumer, the sender's identity.
+  for (const f of a.fairHousingFlags ?? []) crit("legal_compliance", `fair_housing:${f}`)
+  if (parts.some((r) => r.module === "active_listing") && !(ed?.spotlight?.representation && ed.spotlight.price)) crit("legal_compliance", "listing_without_representation")
+  if (ed?.qa && identifiableDetail(ed.qa.question)) crit("legal_compliance", `identifiable_detail:${identifiableDetail(ed.qa.question)}`)
+  let legal = 5
+  if (a.stage === "send") {
+    if (!a.frame) crit("legal_compliance", "no_sender_identity")
+    else {
+      if (!clean(a.frame.postalAddress)) crit("legal_compliance", "no_business_address")
+      if (ed?.edition === "agent" && !clean(a.frame.agentName)) crit("legal_compliance", "no_agent_identity")
+      if (!clean(a.frame.licenseLine) && !clean(a.frame.brokerageLicenseLine)) { legal = 4; note.legal_compliance.push("no license line on file") }
+    }
+    note.legal_compliance.push("unsubscribe, postal address and the advertisement label are appended and enforced at dispatch (marketing footer gate)")
+  }
+
+  // 7 · accessibility — alt text, masthead contrast, link text that says where it goes.
+  let access = 5
+  if (ed?.spotlight?.photo && !clean(ed.spotlight.photo.alt)) crit("accessibility", "image_without_alt")
+  const pal = mastheadPalette(a.frame?.primaryColor ?? null)
+  if (pal.contrast < 4.5) crit("accessibility", `masthead_contrast:${pal.contrast.toFixed(2)}`)
+  note.accessibility.push(`masthead contrast ${pal.contrast.toFixed(1)}:1`)
+  if (ed && /^(?:click here|here|more)$/i.test(ed.thesis.cta.label.trim())) { access--; note.accessibility.push("the link text does not say where it goes") }
+
+  // 8 · brand fit — the CAMPAIGN tenant's brand, never another tenant's, never a platform token.
+  let brand = 3
+  if (a.frame) {
+    if (a.frame.tenantId !== a.tenantId) crit("brand_fit", "cross_tenant_brand")
+    if (!clean(a.frame.brandName)) crit("brand_fit", "no_brand_name")
+    brand = 3 + (a.frame.primaryColor ? 1 : 0) + (a.frame.logoUrl ? 1 : 0)
+    if (!a.frame.primaryColor) note.brand_fit.push("no brand colour recorded — the neutral masthead is used")
+  } else if (a.stage === "send") crit("brand_fit", "no_brand_frame")
+  else note.brand_fit.push("the brand frame is applied at send")
+
+  const zeroIf = (c: RubricCategory, v: number) => (critical.some((x) => x.category === c) ? 0 : Math.max(0, Math.min(5, v)))
+  const scores = {
+    source_fidelity: { score: zeroIf("source_fidelity", 5), notes: note.source_fidelity },
+    recipient_usefulness: { score: zeroIf("recipient_usefulness", useful), notes: note.recipient_usefulness },
+    thematic_coherence: { score: zeroIf("thematic_coherence", coherence), notes: note.thematic_coherence },
+    originality: { score: zeroIf("originality", Math.max(1, original)), notes: note.originality },
+    design_sophistication: { score: zeroIf("design_sophistication", design), notes: note.design_sophistication },
+    legal_compliance: { score: zeroIf("legal_compliance", legal), notes: note.legal_compliance },
+    accessibility: { score: zeroIf("accessibility", access), notes: note.accessibility },
+    brand_fit: { score: zeroIf("brand_fit", brand), notes: note.brand_fit },
+  } satisfies EditorialReview["scores"]
+  return { format: "newsletter_editorial_review_v1", stage: a.stage, scores, critical, blocked: critical.length > 0, total: RUBRIC_CATEGORIES.reduce((n, c) => n + scores[c].score, 0) }
+}
+
+/** PURE — a review's critical reasons as one defer reason (≤ 300 chars, machine words — shown to staff as the reason code). */
+export function editorialBlockReason(r: EditorialReview): string {
+  return `editorial_review:${r.critical.map((c) => `${c.category}:${c.reason}`).join("|")}`.slice(0, 300)
 }
 
 // ── The optional QR's destination (the code is minted by THE ONE minter, never here) ─────────────────────────────

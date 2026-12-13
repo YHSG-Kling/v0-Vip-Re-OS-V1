@@ -3650,3 +3650,169 @@ export function modelMayReceiveProviderData(provider: string, contractedRights?:
   const bad = PURPOSE_LICENSE.ai_processing.filter((f) => lic[f] !== "permitted")
   return bad.length ? { ok: false, reason: `${provider}'s License does not permit AI processing (${bad.map((f) => `${f}: ${lic[f]}`).join(", ")})` } : { ok: true, reason: "permitted for AI processing" }
 }
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// THE OWNER-CONTACT ROUTE BY MEASURED YIELD (wave 159, round Z, lane ZD1 — PUNCHLIST P20, the lead half).
+//
+// The route above is ordered by DOCUMENTED price (CONTACT_PROVIDER_ROUTES, cheapest first). A price per call is not a price per
+// usable answer: a provider that answers cheaply with addresses that never verify, or leads that never become Contacts, costs
+// more per thing the brokerage can use. This reads THIS tenant's own ledgers — vendor_usage_tracking (the one provider-cost
+// ledger; every contact-point leg books there with the lead it was for) and leads (which lane supplied the contact point —
+// enrichment_provider, the ONE spelling contactLaneOf writes — whether the field verified, whether the lead became a Contact) —
+// and, when both overlapping providers carry an adequate sample, asks the one with the lower cost per verified field first.
+// Rules, in order:
+//   · Dedup first is the CALLER's step and is unchanged: a lead that already holds an email buys nothing (the drain's
+//     contactPointLegs), so no ranking is consulted for it.
+//   · Only the OVERLAP is reordered — Versium and BatchData both sell the phone / email append. PeopleData keeps its slot
+//     (owner ruling, wave 93: "People Data Labs only when Versium misses").
+//   · The cheaper ADEQUATE source wins: cost per verified field, then cost per converted Contact, then the documented price.
+//     Below the sample floor, or when a read is refused, the documented order stands and the reason says why — never a guess.
+//   · The other provider is asked only when the first returned nothing (the caller's fall-through), and each keeps its own cap
+//     (Versium: the budget gate inside runVersiumContactLeg; BatchData: resolveBatchDataAccess's monthly cap).
+//   · Tenant from the caller (the drain's brokerageId, pinned on its queue read); every read carries the tenant predicate, and a
+//     row stamped with another tenant never counts.
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+/** The ledger usage types the contact-point legs book, per provider (the drain's legs + lib/enrichment/reverse-skip-trace.ts). */
+const CONTACT_POINT_USAGE_TYPES: Readonly<Record<"versium" | "batchdata" | "peopledata", readonly string[]>> = Object.freeze({
+  versium: Object.freeze(["contact_append"]),
+  batchdata: Object.freeze(["skip_trace", "reverse_skip_trace"]),
+  peopledata: Object.freeze(["skip_trace", "reverse_skip_trace_fallback"]),
+})
+
+/** The measurement window and the sample floor each overlapping provider must clear before its measured yield may reorder the route. */
+export interface ContactYieldPolicy { windowDays: number; minAnsweredLeads: number; ledgerRowLimit: number }
+export const CONTACT_YIELD_POLICY: Readonly<ContactYieldPolicy> = Object.freeze({ windowDays: 90, minAnsweredLeads: 5, ledgerRowLimit: 5000 })
+
+export interface ContactProviderYield {
+  provider: "versium" | "batchdata" | "peopledata"
+  /** Spend this tenant booked on the provider's contact-point legs in the window (vendor_usage_tracking.total_cost). */
+  spendUsd: number
+  /** Ledger rows booked (the overlapping providers bill per match, so a miss books nothing). */
+  chargedCalls: number
+  /** Distinct leads whose contact point this provider supplied (a ledger row names the lead AND leads.enrichment_provider names its lane). */
+  answeredLeads: number
+  /** Of those, leads whose supplied email later verified (leads.email_verified = true) — the field a lead buys. */
+  verifiedFields: number
+  /** Of those, leads that became a Contact (leads.contact_id or converted_at set). */
+  convertedContacts: number
+  /** spend ÷ verified fields; null when nothing verified (an adequate sample with none verified ranks last, never first). */
+  costPerVerifiedFieldUsd: number | null
+  /** spend ÷ converted Contacts; null when none converted. */
+  costPerConvertedContactUsd: number | null
+}
+
+export interface ContactYieldReading {
+  brokerageId: string | null
+  windowDays: number
+  yields: Partial<Record<"versium" | "batchdata" | "peopledata", ContactProviderYield>>
+  /** null when every read succeeded; otherwise why the reading is blind — the route then keeps its documented order. */
+  blind: string | null
+}
+
+/** Which provider supplied the contact point, from leads.enrichment_provider (contactLaneOf's spelling; a `x+plan` value names x). */
+function contactPointSupplierOf(enrichmentProvider: unknown): "versium" | "batchdata" | "peopledata" | null {
+  const lane = String(enrichmentProvider ?? "").split("+")[0].trim().toLowerCase()
+  if (!lane) return null
+  if (lane.startsWith("versium")) return "versium"
+  if (lane.startsWith("batchdata")) return "batchdata"
+  return lane.includes("peopledata") || lane.includes("pdl") ? "peopledata" : null
+}
+
+/**
+ * THE YIELD READ — one tenant, one window, two reads (the cost ledger, then the leads it names). Never throws; a refused read
+ * returns `blind` with the refusal and empty yields, so the route keeps its documented order and says why.
+ */
+export async function measureContactProviderYield(
+  svc: { from: (table: string) => any },
+  brokerageId: string | null,
+  opts: { now?: Date; policy?: Readonly<ContactYieldPolicy> } = {},
+): Promise<ContactYieldReading> {
+  const policy = opts.policy ?? CONTACT_YIELD_POLICY
+  const empty = (blind: string): ContactYieldReading => ({ brokerageId, windowDays: policy.windowDays, yields: {}, blind })
+  if (!brokerageId) return empty("no tenant — nothing is measured without one")
+  const since = new Date((opts.now ?? new Date()).getTime() - policy.windowDays * 86_400_000).toISOString()
+  try {
+    const providers = Object.keys(CONTACT_POINT_USAGE_TYPES) as Array<keyof typeof CONTACT_POINT_USAGE_TYPES>
+    const { data: ledger, error: ledgerErr } = await svc.from("vendor_usage_tracking")
+      .select("brokerage_id, vendor_name, usage_type, total_cost, lead_id")
+      .eq("brokerage_id", brokerageId)
+      .gte("created_at", since)
+      .in("vendor_name", providers)
+      .limit(policy.ledgerRowLimit)
+    if (ledgerErr) return empty(`the provider-cost ledger read was refused (${ledgerErr.message ?? "unknown"}) — yield unknown, not zero`)
+    const acc = new Map<string, { spend: number; calls: number; leads: Set<string> }>()
+    for (const row of (ledger ?? []) as Array<{ brokerage_id: string | null; vendor_name: string; usage_type: string; total_cost: number | string | null; lead_id: string | null }>) {
+      if (row.brokerage_id !== brokerageId) continue
+      const p = row.vendor_name as keyof typeof CONTACT_POINT_USAGE_TYPES
+      if (!CONTACT_POINT_USAGE_TYPES[p]?.includes(row.usage_type)) continue
+      const a = acc.get(p) ?? { spend: 0, calls: 0, leads: new Set<string>() }
+      a.spend += Number(row.total_cost) || 0
+      a.calls += 1
+      if (row.lead_id) a.leads.add(row.lead_id)
+      acc.set(p, a)
+    }
+    const leadIds = Array.from(new Set(Array.from(acc.values()).flatMap((a) => Array.from(a.leads))))
+    const leadRows: Array<{ id: string; brokerage_id: string | null; enrichment_provider: string | null; email_verified: boolean | null; contact_id: string | null; converted_at: string | null }> = []
+    for (let i = 0; i < leadIds.length; i += 300) {
+      const { data, error } = await svc.from("leads")
+        .select("id, brokerage_id, enrichment_provider, email_verified, contact_id, converted_at")
+        .eq("brokerage_id", brokerageId)
+        .in("id", leadIds.slice(i, i + 300))
+      if (error) return empty(`the leads read was refused (${error.message ?? "unknown"}) — verified and converted counts unknown, not zero`)
+      for (const r of (data ?? []) as typeof leadRows) if (r.brokerage_id === brokerageId) leadRows.push(r)
+    }
+    const yields: ContactYieldReading["yields"] = {}
+    for (const p of providers) {
+      const a = acc.get(p)
+      if (!a) continue
+      const answered = leadRows.filter((l) => a.leads.has(l.id) && contactPointSupplierOf(l.enrichment_provider) === p)
+      const verifiedFields = answered.filter((l) => l.email_verified === true).length
+      const convertedContacts = answered.filter((l) => !!l.contact_id || !!l.converted_at).length
+      const spendUsd = Math.round(a.spend * 10_000) / 10_000
+      yields[p] = {
+        provider: p, spendUsd, chargedCalls: a.calls, answeredLeads: answered.length, verifiedFields, convertedContacts,
+        costPerVerifiedFieldUsd: verifiedFields > 0 ? Math.round((spendUsd / verifiedFields) * 10_000) / 10_000 : null,
+        costPerConvertedContactUsd: convertedContacts > 0 ? Math.round((spendUsd / convertedContacts) * 10_000) / 10_000 : null,
+      }
+    }
+    return { brokerageId, windowDays: policy.windowDays, yields, blind: null }
+  } catch (e) {
+    return empty(`the yield read failed (${e instanceof Error ? e.message : String(e)}) — yield unknown, not zero`)
+  }
+}
+
+/**
+ * PURE — the route a drain walks for THIS tenant: the licensed route, with the Versium / BatchData overlap reordered by
+ * measured cost per verified field when (and only when) both providers clear the sample floor. Everything else is the route
+ * as given. `measured` says whether the measurement decided the order; `why` is the plain reason either way.
+ */
+export function rankContactRouteByMeasuredYield(
+  route: ContactProviderRoute,
+  reading: ContactYieldReading | null,
+  policy: Readonly<ContactYieldPolicy> = CONTACT_YIELD_POLICY,
+): { route: ContactProviderRoute; measured: boolean; why: string } {
+  const iV = route.providers.indexOf("versium"), iB = route.providers.indexOf("batchdata")
+  if (iV < 0 || iB < 0) return { route, measured: false, why: "only one of the overlapping contact providers is on this route — nothing to rank" }
+  if (!reading) return { route, measured: false, why: "no yield reading — the documented price order stands" }
+  if (reading.blind) return { route, measured: false, why: `measured yield unavailable (${reading.blind}) — the documented price order stands` }
+  const v = reading.yields.versium, b = reading.yields.batchdata
+  const answered = (y: ContactProviderYield | undefined) => y?.answeredLeads ?? 0
+  if (answered(v) < policy.minAnsweredLeads || answered(b) < policy.minAnsweredLeads) {
+    return { route, measured: false, why: `under the sample floor (versium ${answered(v)} answered, batchdata ${answered(b)}; each needs ${policy.minAnsweredLeads} in ${reading.windowDays} days) — the documented price order stands` }
+  }
+  const key = (x: number | null) => (x === null ? Number.POSITIVE_INFINITY : x)
+  const byField = key(v!.costPerVerifiedFieldUsd) - key(b!.costPerVerifiedFieldUsd)
+  const byContact = key(v!.costPerConvertedContactUsd) - key(b!.costPerConvertedContactUsd)
+  const cmp = Number.isNaN(byField) || byField === 0 ? (Number.isNaN(byContact) ? 0 : byContact) : byField
+  const lo = Math.min(iV, iB), hi = Math.max(iV, iB)
+  const usd = (x: number | null) => (x === null ? "none verified" : `$${x.toFixed(2)}`)
+  const figures = `versium ${usd(v!.costPerVerifiedFieldUsd)} per verified email (${v!.verifiedFields} of ${v!.answeredLeads} answered, ${v!.convertedContacts} became Contacts) vs batchdata ${usd(b!.costPerVerifiedFieldUsd)} (${b!.verifiedFields} of ${b!.answeredLeads}, ${b!.convertedContacts} became Contacts) over ${reading.windowDays} days`
+  if (cmp === 0) return { route, measured: false, why: `a tie on both measures (${figures}) — the documented price order breaks it` }
+  const winner: "versium" | "batchdata" = cmp > 0 ? "batchdata" : "versium"
+  const providers = [...route.providers]
+  providers[lo] = winner
+  providers[hi] = winner === "versium" ? "batchdata" : "versium"
+  const why = `this brokerage's measured yield asks ${winner} first: ${figures}; the other is asked only when it returns nothing, each within its own cap`
+  return { route: { capability: route.capability, providers, reason: `${route.reason} — ${why}` }, measured: true, why }
+}

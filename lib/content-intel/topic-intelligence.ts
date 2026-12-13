@@ -35,11 +35,12 @@
 // Not server-only: scripts/content-distribution-guard.ts drives the pure half and the pass on an in-memory client.
 
 import { resolveSystemTopicSource } from "./system-topic-source"
-import { intakeTopicIdeas, type TopicIdea } from "./topic-intake"
+import { intakeTopicIdeas, composeTrendCampaignBrief, decideTopicUse, type TopicIdea, type TrendCampaignBrief } from "./topic-intake"
 import {
   competitorPostThemes, viralPatternThemes, customerQuestionThemes, educationGapThemes, aiSearchGapThemes, marketThemes, publicResearchThemes,
   type CitationRow, type CompetitorContentRow, type IntelTheme, type MarketDataRow, type ModuleRow, type PublicResearchRow, type QuestionRow,
   type TopicEvidence, type TopicFeed, type TopicSourceClass, redditTrendThemes, redditTrendReadStart, type RedditTopicRow,
+  corroborateTrendThemes,
 } from "./topic-themes"
 // The ONE campaign delivery-evidence count (pure module, no imports — safe on every loader that loads this file; relative, like
 // this file's other imports, so no loader needs the "@/" alias to reach it).
@@ -55,6 +56,8 @@ const themeDedupKey = (themeKey: string): string => `ti:${themeKey}`
 const RIGHTS_BY_CLASS: Readonly<Partial<Record<TopicSourceClass, TopicIdea["rights"]>>> = Object.freeze({
   competitor_post: "public_read_reworded", viral_pattern: "public_read_reworded", competitor_ad: "public_read_reworded",
   public_market_research: "public_read_reworded",
+  // ZD1: a trend counted from public community threads stands on the threads' class — learn the idea, never quote (was first_party by default).
+  community_interest: "public_read_reworded",
   customer_question: "first_party", education_gap: "first_party", ai_search_gap: "first_party",
   property_value_trend: "first_party", market_change: "first_party", tenant_performance: "first_party",
 })
@@ -209,8 +212,25 @@ export async function runTopicIntelligencePass(db: Db, brokerageId: string, opts
         .gte("topic_posted_at", redditTrendReadStart(now).toISOString()).limit(1000)
       if (error) out.blindSpots.push(`Reddit trends not read (${error.message ?? "unknown"})`)
       else if ((data ?? []).length === 0) out.blindSpots.push("Reddit trends: no Reddit threads filed this week or the week before (needs an active, licensed Reddit topic source)")
-      else { const r = redditTrendThemes(data as RedditTopicRow[], now); addDropped(r.dropped); themes.push(...r.themes) }
+      else {
+        // ZD1: the tenant's own territory cities — a trend's geo relevance is judged against them; unread = geo relevance unknown, said.
+        const { data: places, error: pErr } = await db.from("lead_scraping_markets").select("city").eq("brokerage_id", brokerageId).eq("is_active", true).limit(200)
+        if (pErr) out.blindSpots.push(`Reddit trends: territories not read (${pErr.message ?? "unknown"}) — geo relevance unknown`)
+        const territoryPlaces = pErr ? [] : ((places ?? []) as Array<{ city?: string | null }>).map((m) => String(m.city ?? "")).filter(Boolean)
+        // ZD1 (gate Z13) — only STORED, LAWFUL threads are analysed: a thread filed without a recorded Reddit agreement (the base cron
+        // fetched with none) or past that agreement's retention is left out and counted — the same purpose gate every consumer asks.
+        const lawful: RedditTopicRow[] = []
+        for (const row of data as RedditTopicRow[]) {
+          const use = decideTopicUse({ status: row.status ?? null, expires_at: row.expires_at ?? null, raw_data: row.raw_data as Record<string, unknown> | null, brokerage_id: null, topic_title: null }, { purpose: "ideation", tenantId: brokerageId, now })
+          if (!use.allowed && (use.code === "no_recorded_agreement" || use.code === "past_retention")) { addDropped({ [`reddit_${use.code}`]: 1 }); continue }
+          lawful.push(row)
+        }
+        const r = redditTrendThemes(lawful, now, { territories: territoryPlaces }); addDropped(r.dropped); themes.push(...r.themes)
+      }
     }
+    // ZD1 — CORROBORATION: a trend another source family also observed (the tenant's own visitors' questions, cited research, its own
+    // market figures) is re-assessed with that second, independent source; a trend seen on one platform alone stays exploratory.
+    themes.splice(0, themes.length, ...corroborateTrendThemes(themes))
 
     // File in the ONE pool THROUGH THE ONE INTAKE (wave 154, lane 154G1 — this pass inserted directly at the batch-2 base),
     // under the tenant's system source. Idempotent per theme: the intake's dedup key is `ti:<theme_key>`.
@@ -440,8 +460,94 @@ export interface TopicRouteDecision { route: TopicRoute; alternates: TopicRoute[
 const COMPETITOR_KINDS = new Set(["meta_ad_creative", "competitor_ad", "competitor_post", "refurbish_competitor_post"])
 const SEARCH_KINDS = new Set(["google_trends", "search_demand_search_console", "search_demand_keyword_intel"])
 
-/** PURE — which existing executor may take this topic, or no action (with the reason). */
-export function routeTopicEvidence(t: BriefTopicRow, now: Date = new Date()): TopicRouteDecision {
+/**
+ * WAVE 159 ROUND Z (lane ZD1, PUNCHLIST P12 "the route is chosen by SOURCE KIND, not by fit to the audience") — WHAT THIS TENANT'S OWN
+ * AUDIENCE ANSWERED. Measured from the tenant's own records only (measureTopicAudience): the pieces each route produced in the window
+ * (content_topic_uses, this tenant) and how many of them the performance aggregator scored above zero on THIS tenant's own topics; the
+ * routes it cannot PUBLISH today (no active publishing account = a Refurbish / omnipresence piece can only wait in review). Those are
+ * DEMOTED behind the routes that can reach the audience now — never dropped: the idea is still worth preparing, and an office whose only
+ * fitting route is Refurbish keeps it. Absent = the source-kind order.
+ */
+export interface TopicAudienceContext {
+  routeYield: Partial<Record<Exclude<TopicRoute, "no_action">, { pieces: number; engaged: number }>>
+  noPublishingChannel: Array<Exclude<TopicRoute, "no_action">>
+  basis: string
+}
+/** A PRODUCT CHOICE (never a measurement): a route's yield is compared only once it produced this many pieces. */
+export const TOPIC_AUDIENCE_POLICY = Object.freeze({ minPieces: 3 })
+/** content_topic_uses.asset_type (scripts/check-vocabularies.ts) → the route that produced it. Unlisted types route nowhere here. */
+const ASSET_TYPE_ROUTE: Readonly<Record<string, Exclude<TopicRoute, "no_action">>> = Object.freeze({
+  newsletter_campaign: "newsletter", newsletter_video: "educational_video", situational_reel: "educational_video", blog_post: "portal_article",
+  direct_mail_postcard: "flyer", social_post: "refurbish",
+})
+const ROUTE_WORDS: Readonly<Record<Exclude<TopicRoute, "no_action">, string>> = Object.freeze({
+  refurbish: "original social piece", omnipresence: "multi-platform piece", newsletter: "newsletter section", flyer: "flyer", educational_video: "education video", portal_article: "blog / portal answer",
+})
+
+/** PURE — re-rank a decision's candidate routes by THIS audience's measured response; a route with no publishing channel today is
+ *  demoted behind the ones that can publish (never removed — with nothing else open it stays, prepared for review). */
+function fitRouteToAudience(d: TopicRouteDecision, a: TopicAudienceContext): TopicRouteDecision {
+  if (d.route === "no_action") return d
+  const all = [d.route, ...d.alternates].filter((r, i, xs): r is Exclude<TopicRoute, "no_action"> => r !== "no_action" && xs.indexOf(r) === i)
+  const blocked = (r: Exclude<TopicRoute, "no_action">) => (a.noPublishingChannel.includes(r) ? 1 : 0)
+  const rate = (r: Exclude<TopicRoute, "no_action">): number | null => { const y = a.routeYield[r]; return y && y.pieces >= TOPIC_AUDIENCE_POLICY.minPieces ? y.engaged / y.pieces : null }
+  const ranked = [...all].sort((x, y) => blocked(x) - blocked(y) || (rate(y) ?? -1) - (rate(x) ?? -1) || all.indexOf(x) - all.indexOf(y))
+  const top = ranked[0]
+  const topRate = rate(top)
+  const y = a.routeYield[top]
+  const held = all.filter((r) => a.noPublishingChannel.includes(r))
+  const heldNote = held.length ? `; ${held.map((r) => ROUTE_WORDS[r]).join(", ")} can only wait in review — no active publishing account` : ""
+  const why = topRate !== null && top !== d.route
+    ? `your audience answered ${y!.engaged} of your last ${y!.pieces} ${ROUTE_WORDS[top]}s — chosen over the source's default (${ROUTE_WORDS[d.route as Exclude<TopicRoute, "no_action">] ?? d.route})${heldNote}. ${d.why}`
+    : topRate !== null ? `your audience answered ${y!.engaged} of your last ${y!.pieces} ${ROUTE_WORDS[top]}s — the source's default fits${heldNote}. ${d.why}`
+    : top !== d.route ? `${ROUTE_WORDS[d.route as Exclude<TopicRoute, "no_action">] ?? d.route} cannot publish here yet (${a.basis}); the next fit is used. ${d.why}`
+    : blocked(top) ? `${d.why} (prepared for review only — no active publishing account; no measured response yet for this audience)`
+    : `${d.why} (no measured response yet for this audience — the source's order stands)`
+  return { route: top, alternates: ranked.slice(1), executor: TOPIC_ROUTE_EXECUTORS[top], why, destination: TOPIC_ROUTE_DESTINATIONS[top] }
+}
+
+/** Read THIS tenant's audience response (its own uses, its own topics' measured scores, its active accounts). Every refusal is said. */
+export async function measureTopicAudience(db: Db, brokerageId: string, opts: { now?: Date; windowDays?: number } = {}): Promise<{ context: TopicAudienceContext | null; blindSpot: string | null }> {
+  const now = opts.now ?? new Date()
+  const days = opts.windowDays ?? 90
+  if (!brokerageId) return { context: null, blindSpot: "no tenant" }
+  const { data: uses, error: uErr } = await db.from("content_topic_uses").select("topic_id, asset_type").eq("brokerage_id", brokerageId).gte("used_at", new Date(now.getTime() - days * DAY_MS).toISOString()).limit(5000)
+  if (uErr) return { context: null, blindSpot: `audience response not read (${uErr.message ?? "unknown"}) — routes follow the source kind` }
+  const list = (uses ?? []) as Array<{ topic_id: string | null; asset_type: string | null }>
+  const ids = [...new Set(list.map((u) => u.topic_id).filter((x): x is string => !!x))]
+  const scored = new Set<string>()
+  if (ids.length) {
+    // THIS tenant's own topics only — a platform-pool topic's score mixes every office's pieces, so it is never this audience's answer.
+    const { data: own, error: oErr } = await db.from("content_topic_bank").select("id, performance_score").eq("brokerage_id", brokerageId).in("id", ids.slice(0, 1000))
+    if (oErr) return { context: null, blindSpot: `audience response not read (${oErr.message ?? "unknown"}) — routes follow the source kind` }
+    for (const r of (own ?? []) as Array<{ id: string; performance_score: number | null }>) if (typeof r.performance_score === "number" && r.performance_score > 0) scored.add(r.id)
+  }
+  const routeYield: TopicAudienceContext["routeYield"] = {}
+  for (const u of list) {
+    const route = u.asset_type ? ASSET_TYPE_ROUTE[u.asset_type] : undefined
+    if (!route) continue
+    const y = routeYield[route] ?? { pieces: 0, engaged: 0 }
+    y.pieces++
+    if (u.topic_id && scored.has(u.topic_id)) y.engaged++
+    routeYield[route] = y
+  }
+  const { data: acc, error: aErr } = await db.from("social_media_accounts").select("id").eq("brokerage_id", brokerageId).eq("is_active", true).limit(1)
+  const noPublishingChannel: TopicAudienceContext["noPublishingChannel"] = !aErr && (acc ?? []).length === 0 ? ["refurbish", "omnipresence"] : []
+  const parts = Object.entries(routeYield).map(([r, y]) => `${y!.engaged}/${y!.pieces} ${ROUTE_WORDS[r as Exclude<TopicRoute, "no_action">]}s answered`)
+  return {
+    context: { routeYield, noPublishingChannel, basis: `${parts.length ? parts.join(", ") : "no topic-linked pieces yet"} in ${days} days${noPublishingChannel.length ? "; no active publishing account" : ""}${aErr ? "; publishing accounts unreadable" : ""}` },
+    blindSpot: aErr ? `publishing accounts not read (${aErr.message ?? "unknown"})` : null,
+  }
+}
+
+/** PURE — which existing executor may take this topic, or no action (with the reason). With `audience` (ZD1), the candidate routes
+ *  are re-ranked by this tenant's own measured response; without it, the source-kind order stands. */
+export function routeTopicEvidence(t: BriefTopicRow, now: Date = new Date(), audience?: TopicAudienceContext | null): TopicRouteDecision {
+  const base0 = routeBySourceKind(t, now)
+  return audience ? fitRouteToAudience(base0, audience) : base0
+}
+
+function routeBySourceKind(t: BriefTopicRow, now: Date): TopicRouteDecision {
   const none = (why: string): TopicRouteDecision => ({ route: "no_action", alternates: [], executor: null, why, destination: null })
   const pick = (route: Exclude<TopicRoute, "no_action">, alternates: TopicRoute[], why: string): TopicRouteDecision => ({ route, alternates, executor: TOPIC_ROUTE_EXECUTORS[route], why, destination: TOPIC_ROUTE_DESTINATIONS[route] })
   if (t.status !== "fresh") return none(`the topic is ${t.status ?? "of unknown status"} — retired, used or rejected topics start nothing`)
@@ -451,6 +557,13 @@ export function routeTopicEvidence(t: BriefTopicRow, now: Date = new Date()): To
   const observations = Number(rd.independent_observations ?? 0)
   if (Array.isArray(rd.source_removals) && rd.source_removals.length && observations === 0) return none("every source behind the topic was removed — dependent content must not start")
   if (!kind) return none("filed before the one intake — no source kind to route on")
+  // ZD1 (RA06) — A TREND routes only when its signal is actionable; a weak sample or a stale trend stays exploratory / held, said.
+  const sig = rd.trend_signal as { claims_trend?: boolean; tier?: string; audience_relevance?: string; reasons?: string[]; velocity?: { current?: number }; corroboration?: { independent_sources?: number } } | undefined
+  if (sig?.claims_trend === true) {
+    if (sig.tier !== "actionable") return none(`an ${sig.tier ?? "unassessed"} trend — kept for research, not routed to a writer: ${(sig.reasons ?? []).slice(0, 3).join("; ") || "no reason recorded"}`)
+    if (sig.audience_relevance === "competitor_intelligence") return pick("refurbish", [], `competitor intelligence with a real sample (${sig.velocity?.current ?? "?"} observations, ${sig.corroboration?.independent_sources ?? "?"} independent sources) — an ORIGINAL answer to what people ask about the company; never disparaging, never a consumer writer's theme`)
+    return pick("refurbish", ["omnipresence", "educational_video", "newsletter", "portal_article"], `an actionable trend (${sig.velocity?.current ?? "?"} observations, ${sig.corroboration?.independent_sources ?? "?"} independent sources) — an ORIGINAL local campaign in the subscriber's voice; the source's words never reach the writer`)
+  }
   const evidenceKind = String(rd.evidence?.kind ?? rd.popularity_evidence_type ?? "unknown")
   const local = rd.intake?.freshness?.local_specificity ? rd.intake.freshness.local_specificity !== "none"
     : !!(t.geo_relevance && ((t.geo_relevance.cities ?? []).length || (t.geo_relevance.states ?? []).length || (t.geo_relevance.zip_codes ?? []).length))
@@ -493,6 +606,10 @@ export interface BriefEntry {
   observations: number
   freshness: { eventDate: string | null; firstSeen: string | null; lastChecked: string | null; expiresAt: string | null; localSpecificity: string }
   route: TopicRouteDecision
+  /** ZD1: a trend's signal quality (tier + reasons), when the topic claims a trend. */
+  signal?: { tier: string; reasons: string[]; evidence: string } | null
+  /** ZD1 (RA05/RA06): the original campaign the route would start — what it teaches, the artifact, the trigger and the readback. */
+  campaign?: TrendCampaignBrief | null
 }
 
 export interface IntelligenceBrief {
@@ -538,7 +655,7 @@ export interface IntelligenceBrief {
 /** vendor_usage_tracking.request_metadata.system_source values that ARE intelligence spend (proven bookings only). */
 export const INTELLIGENCE_SPEND_SYSTEM_SOURCES = ["local_intel", "brand_listening"] as const
 
-function briefEntry(t: BriefTopicRow, now: Date): BriefEntry {
+function briefEntry(t: BriefTopicRow, now: Date, audience?: TopicAudienceContext | null): BriefEntry {
   const rd = t.raw_data ?? {}
   const kind = typeof rd.intake?.source_kind === "string" ? rd.intake.source_kind : null
   const lad = kind ? TOPIC_KIND_LADDER[kind] : undefined
@@ -552,7 +669,8 @@ function briefEntry(t: BriefTopicRow, now: Date): BriefEntry {
       basis: value === null ? "unknown — not measured; no number is shown" : evKind === "proxy" ? "a proxy from the source (not the tenant's own engagement)" : "measured at the source (not the tenant's own engagement)" },
     observations: Number(rd.independent_observations ?? 0) || 0,
     freshness: { eventDate: fr.event_date ?? null, firstSeen: fr.first_seen ?? rd.intake?.first_observed_at ?? null, lastChecked: fr.last_checked ?? t.scraped_at ?? null, expiresAt: t.expires_at, localSpecificity: fr.local_specificity ?? "unknown" },
-    route: routeTopicEvidence(t, now),
+    route: routeTopicEvidence(t, now, audience),
+    signal: rd.trend_signal?.claims_trend === true ? { tier: String(rd.trend_signal.tier), reasons: Array.isArray(rd.trend_signal.reasons) ? rd.trend_signal.reasons.slice(0, 5) : [], evidence: String(rd.trend_signal.engagement?.label ?? "none") } : null,
   }
 }
 
@@ -590,8 +708,12 @@ export async function buildTerritoryIntelligenceBrief(db: Db, brokerageId: strin
   const since = now.getTime() - windowHours * 3_600_000
   const today = rows.filter((r) => { const at = Date.parse(String(r.scraped_at ?? "")); return Number.isFinite(at) && at >= since })
   out.territories = terr.map((m) => ({ id: m.id, label: m.name || [m.city, m.state].filter(Boolean).join(", ") || m.id, entries: [] }))
+  // ZD1 (P12): the routes fit THIS tenant's audience — read once from its own records; unreadable = the source-kind order, said.
+  const aud = today.length ? await measureTopicAudience(db, brokerageId, { now }) : { context: null, blindSpot: null }
+  if (aud.blindSpot) out.blindSpots.push(aud.blindSpot)
   for (const r of today) {
-    const e = briefEntry(r, now)
+    const e = briefEntry(r, now, aud.context)
+    e.campaign = e.route.route === "no_action" ? null : composeTrendCampaignBrief({ id: r.id, title: r.topic_title, raw_data: r.raw_data, categories: r.categories, geo_relevance: r.geo_relevance }, { route: e.route.route, why: e.route.why })
     out.byRung[e.rung] = (out.byRung[e.rung] ?? 0) + 1
     out.byRoute[e.route.route] = (out.byRoute[e.route.route] ?? 0) + 1
     let placed = false

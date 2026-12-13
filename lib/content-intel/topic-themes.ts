@@ -74,6 +74,9 @@ export interface DiscoverySourceRow {
   next: string | null
   /** The SOURCE_AUTHORIZATION_REQUIRED key the gate checks, when the source is gated. */
   authorizationKey?: string
+  /** WAVE 159 ROUND Z (ZD1): the EXACT owner or tenant action that opens this source where it does not run today — plain English,
+   *  shown on the ladder. Absent = it already runs for every tenant with nothing to grant. */
+  ownerAction?: string
 }
 
 export const DISCOVERY_STATUS_LABELS: Readonly<Record<DiscoverySourceStatus, string>> = Object.freeze({
@@ -88,16 +91,16 @@ export const TOPIC_DISCOVERY_LADDER: ReadonlyArray<DiscoverySourceRow> = Object.
     rights: "licensed", terms: { url: "https://developers.google.com/search/apis/trends", read: READ_0412, summary: "alpha, by application only; consistently scaled interest, rolling five years, daily to yearly, by country and sub-region" },
     robots: "not applicable — API only; trends.google.com is never scraped", usage: "a relative index stays relative (never a search count)", latency: "daily",
     producer: "lib/content-intel/search-demand.ts trendsProducer", cron: "/api/cron/content-intel-scan", topicKinds: ["google_trends"],
-    status: "owner_held", statusReason: "Google's Trends API is an application-only alpha and no grant is on record", next: "search_console" },
+    status: "owner_held", statusReason: "Google's Trends API is an application-only alpha and no grant is on record", next: "search_console", ownerAction: "The platform owner applies for Google's Trends API and records the grant; until then nothing is requested." },
   { key: "search_console", label: "Your site's Google search queries (aggregate)", directiveRung: "Search Console (aggregate intent)", access: "official API (OAuth, the tenant's own verified site)",
     rights: "first_party", terms: { url: "https://developers.google.com/webmaster-tools/limits", read: READ_0412, summary: "per-site and per-user query limits (1,200 queries a minute per site); the tenant's own data" },
     robots: "not applicable — API only", usage: "anonymized-query and row-truncation caveats ride every idea", latency: "two to three days behind",
     producer: "lib/content-intel/search-demand.ts searchConsoleProducer", cron: "/api/cron/content-intel-scan", topicKinds: ["search_demand_search_console"],
-    status: "owner_held", statusReason: "no Search Console adapter or read-only grant exists for any tenant yet", next: "first_party_questions" },
+    status: "owner_held", statusReason: "no Search Console adapter or read-only grant exists for any tenant yet", next: "first_party_questions", ownerAction: "The office connects its own verified site to Google Search Console with read-only access; no adapter is built yet, so this is also a build request." },
   { key: "youtube_video_search", label: "YouTube video search", directiveRung: "authorized Google/YouTube video search", access: "official API (YouTube Data API, a key)",
     rights: "public_citation", terms: { url: "https://developers.google.com/youtube/terms/developer-policies", read: READ_0412, summary: "refresh or delete stored API data within 30 days (III.E.4); no scraping (III.E.6); no derived metrics (III.E.4.h)" },
     robots: "not applicable — API only", usage: "titles cited and linked, never copied; stored data refreshed within the policy window", latency: "same day",
-    producer: null, cron: null, topicKinds: [], status: "not_connected", statusReason: "no YouTube Data API producer is built; the legacy 'YouTube search' source type runs licensed web search (below)", next: "local_news_calendars" },
+    producer: null, cron: null, topicKinds: [], status: "not_connected", statusReason: "no YouTube Data API producer is built; the legacy 'YouTube search' source type runs licensed web search (below)", next: "local_news_calendars", ownerAction: "The platform owner records a YouTube Data API key and asks for the producer to be built under the 30-day refresh rule." },
   { key: "local_news_calendars", label: "Local news and community calendars", directiveRung: "public local newspaper/community calendars", access: "licensed search provider + the tenant's own RSS / iCal feeds",
     rights: "public_citation", terms: { url: null, read: READ_0412, summary: "search results arrive as title + snippet + link from the licensed provider; a feed is a syndication document the publisher offers" },
     robots: "checked before every feed fetch (lib/assets/screenshot-capture.ts isRobotsAllowed)", usage: "title ≤ 200 and excerpt ≤ 280 characters, source credited and linked — never a body", latency: "twice daily",
@@ -107,16 +110,16 @@ export const TOPIC_DISCOVERY_LADDER: ReadonlyArray<DiscoverySourceRow> = Object.
     rights: "public_citation", terms: { url: null, read: READ_0412, summary: "official public notices; each fact keeps its publisher and link" },
     robots: "checked before every feed fetch", usage: "facts with date, place and source — never a full notice", latency: "twice daily",
     producer: "lib/content-intel/local-intel.ts runLocalIntelPass", cron: "/api/cron/local-intel", topicKinds: ["local_fact"],
-    status: "live", statusReason: "runs where the tenant added its city or county feed", next: null },
+    status: "live", statusReason: "runs where the tenant added its city or county feed", next: null, ownerAction: "The office adds its city or county's own public events or agenda feed (RSS or iCal) under Topic sources; each feed is fetched only where its robots rules allow." },
   { key: "community_market_updates", label: "Community-level market figures", directiveRung: "MLS-compliant community-level market updates", access: "the tenant's own market statistics (market_data)",
     rights: "first_party", terms: { url: null, read: READ_0412, summary: "aggregate community figures the tenant already holds — never a single listing's or a person's data" },
     robots: "not applicable — own records", usage: "a market statistic is never a home's value", latency: "as the tenant's market data refreshes",
     producer: "lib/content-intel/topic-intelligence.ts runTopicIntelligencePass", cron: "/api/cron/local-intel", topicKinds: ["topic_intelligence"],
     status: "live", statusReason: "runs daily in the first-party topic sweep", next: null },
-  { key: "first_party_questions", label: "Questions your own visitors and clients ask", directiveRung: "first-party website search/chat FAQs and support questions", access: "the tenant's own chat widget, portal, consented search statements, messages, inquiries and support tickets",
+  { key: "first_party_questions", label: "Questions your own visitors and clients ask", directiveRung: "first-party website search/chat FAQs and support questions", access: "the tenant's own chat widget, portal, consented search statements, site and portal search log (counted, never read), messages, inquiries and support tickets",
     rights: "first_party", terms: { url: null, read: READ_0412, summary: "the tenant's own records — counted, never quoted" },
     robots: "not applicable — own records", usage: "a theme only once three different people asked it; the asker's words and identity never leave the counter", latency: "same day (chat) to daily (sweep)",
-    producer: "lib/customer-intelligence/website-question-topics.ts considerCustomerQuestion; lib/content-intel/topic-intelligence.ts runTopicIntelligencePass; lib/content-intel/search-demand.ts firstPartyDemandProducer", cron: "/api/cron/local-intel", topicKinds: ["website_question", "topic_intelligence", "search_demand_first_party"],
+    producer: "lib/customer-intelligence/website-question-topics.ts considerCustomerQuestion; lib/content-intel/topic-intelligence.ts runTopicIntelligencePass; lib/content-intel/search-demand.ts firstPartyDemandProducer; lib/content-intel/search-demand.ts siteSearchDemandProducer", cron: "/api/cron/local-intel", topicKinds: ["website_question", "topic_intelligence", "search_demand_first_party"],
     status: "live", statusReason: "runs for every tenant", next: null },
   { key: "first_party_engagement", label: "What your audience engaged with (QR scans, email clicks, posts)", directiveRung: "tracking (first-party engagement)", access: "the tenant's own QR scans, newsletter clicks and published-post engagement",
     rights: "first_party", terms: { url: null, read: READ_0412, summary: "the tenant's own measurements, aggregated per topic" },
@@ -131,22 +134,22 @@ export const TOPIC_DISCOVERY_LADDER: ReadonlyArray<DiscoverySourceRow> = Object.
     rights: "public_read_reworded", terms: { url: "https://redditinc.com/policies/data-api-terms", read: `NOT REACHED ${READ_0412}`, summary: "could not be read from this environment (redditinc.com and reddit.com/robots.txt unreachable) — not guessed; the owner's ruling requires Reddit's own commercial agreement before any automated read" },
     robots: `NOT REACHED ${READ_0412}`, usage: "once an agreement is recorded: topics reworded, never copied; no author kept and no poster identified; a thread deleted at Reddit is retired here; nothing kept past the agreement's retention", latency: "daily once authorized",
     producer: "lib/content-intel/reddit-scraper.ts readRedditTopThreads", cron: "/api/cron/content-intel-reddit", topicKinds: ["reddit_thread"],
-    status: "held_unauthorized", statusReason: "held for the whole platform until Reddit's commercial data agreement is recorded by the platform's licensing owner and co-signed by a second staff member; a community moderator's permission alone never opens it", next: "first_party_questions" },
+    status: "held_unauthorized", statusReason: "held for the whole platform until Reddit's commercial data agreement is recorded by the platform's licensing owner and co-signed by a second staff member; a community moderator's permission alone never opens it", next: "first_party_questions", ownerAction: "The platform's licensing owner records Reddit's commercial data agreement (license, permitted endpoints, retention, rate limit) and a second staff member co-signs it." },
   { key: "permit_dashboards", label: "Public permit counts", directiveRung: "public city permitting dashboards", access: "public permit data through the evidence path (counts, never an address or owner)",
     rights: "public_citation", terms: { url: null, read: READ_0412, summary: "official public records, counted in two equal windows" },
     robots: "per dashboard — the evidence path's own checks", usage: "a trend of counts; never an outreach list", latency: "as the dashboard publishes",
     producer: "lib/intent/movement-signals.ts referEvidenceSignal", cron: "/api/cron/permit-signal-scan", topicKinds: ["local_permit_trend"],
-    status: "live", statusReason: "runs where a public permit source is configured for the territory", next: null },
+    status: "live", statusReason: "runs where a public permit source is configured for the territory", next: null, ownerAction: "The office's territory city must have its public permit dataset in the open-data registry; a city that is not registered is named in the daily coverage report and never scraped." },
   { key: "events_organizations", label: "Visitor bureau, chamber and community-organization events", directiveRung: "Eventbrite/visitor bureau/chamber/community organizations", access: "the organization's own RSS / iCal feed (Eventbrite's API is not connected)",
     rights: "public_citation", terms: { url: "https://www.eventbrite.com/help/en-us/articles/833731/eventbrite-api-terms-of-use/", read: `NOT REACHED ${READ_0412}`, summary: "Eventbrite's API terms could not be read (refused) — its API stays unconnected; organizations' own feeds are used" },
     robots: "checked before every feed fetch", usage: "event facts with date, place and source", latency: "twice daily",
     producer: "lib/content-intel/local-intel.ts runLocalIntelPass", cron: "/api/cron/local-intel", topicKinds: ["local_fact"],
-    status: "live", statusReason: "runs where the tenant added an organization's feed", next: null },
+    status: "live", statusReason: "runs where the tenant added an organization's feed", next: null, ownerAction: "The office adds a visitor bureau's, chamber's or community organization's own public events feed (RSS or iCal); Eventbrite stays unconnected until its terms can be read and accepted." },
   { key: "licensed_news", label: "Licensed local news", directiveRung: "licensed syndicated local news", access: "the owner-selected news provider (NewsAPI.ai / Event Registry)",
     rights: "licensed", terms: { url: null, read: READ_0412, summary: "provider license on the platform key or the tenant's own key" },
     robots: "not applicable — licensed API", usage: "headline credited and linked — never the article", latency: "twice daily",
     producer: "lib/content-intel/local-intel.ts runLocalIntelPass", cron: "/api/cron/local-intel", topicKinds: ["news_article"],
-    status: "live", statusReason: "runs when a news key is present; without one the leg is a published blind spot", next: null },
+    status: "live", statusReason: "runs when a news key is present; without one the leg is a published blind spot", next: null, ownerAction: "The office or the platform adds a news provider key; without one this source stays a published blind spot." },
   { key: "audience_questions", label: "Anonymous questions your team hears", directiveRung: "tenant-supplied anonymous audience questions", access: "a note the team saves on the content intelligence page",
     rights: "own_content", terms: { url: null, read: READ_0412, summary: "the tenant's own observation — no name, no contact detail (refused at intake)" },
     robots: "not applicable — own notes", usage: "reworded topic only", latency: "immediate",
@@ -156,28 +159,41 @@ export const TOPIC_DISCOVERY_LADDER: ReadonlyArray<DiscoverySourceRow> = Object.
     rights: "first_party", terms: { url: null, read: READ_0412, summary: "strategy PATTERNS only — never another tenant's leads, emails, identities or private assets" },
     robots: "not applicable — aggregate", usage: "a published cell needs five contributing tenants, thirty events and no tenant above 60% of it", latency: "per aggregation run",
     producer: "lib/intelligence/network-benchmarks.ts publishBenchmarkCells", cron: null, topicKinds: [],
-    status: "live", statusReason: "a tenant contributes only after opting in (off by default)", next: null },
+    status: "live", statusReason: "a tenant contributes only after opting in (off by default)", next: null, ownerAction: "The office opts in to sharing anonymized campaign patterns (off by default)." },
+  // WAVE 159 ROUND Z (lane ZD1, directive §13.1 "permissioned newsletters"): a publisher's newsletter the team subscribed to WITH the
+  // publisher's permission to learn from it. Ideas only — reworded, never quoted, never a contact list. No producer is built, so it is
+  // listed NOT CONNECTED (a person may save what they read as an anonymous note through audience_questions) and names its live next.
+  { key: "permissioned_newsletters", label: "Newsletters you subscribe to with the publisher's permission", directiveRung: "permissioned newsletters", access: "a newsletter the team receives with the publisher's written permission to learn from it",
+    rights: "public_read_reworded", terms: { url: null, read: "2026-12-13", summary: "each publisher's own permission, recorded by the team — no permission, no use" },
+    robots: "not applicable — received by email, never crawled", usage: "the idea only, reworded; never a quote, a subscriber or a contact", latency: "as each newsletter arrives",
+    producer: null, cron: null, topicKinds: [], status: "not_connected", statusReason: "no newsletter reader is built; a person may save what they learned as an anonymous note", next: "first_party_questions", ownerAction: "The office records each publisher's written permission, and a newsletter reader is built; until then a person may save what they learned as an anonymous note." },
   // ── HELD: the platforms the owner named. Nothing here is collected automatically; each names the source that runs instead. ──
   { key: "nextdoor", label: "Nextdoor", directiveRung: "(replaced) Nextdoor neighborhood posts", access: "login-only neighborhood network",
     rights: "none", terms: { url: "https://nextdoor.com/member_agreement/", read: `NOT REACHED ${READ_0412}`, summary: "member agreement could not be read (503); the registry's own license row says manual collection only" },
     robots: `nextdoor.com/robots.txt read ${READ_0412}: every agent disallowed site-wide except two preview paths`, usage: "a person may note what they saw by hand — never collected automatically", latency: "—",
     producer: "lib/content-intel/public-chatter-topics.ts researchCommunityPostTopics (refused by the gate)", cron: "/api/cron/content-intel-community", topicKinds: ["community_post"],
-    status: "manual_only", statusReason: "its terms allow manual collection only — no authorization can open it", next: "first_party_questions", authorizationKey: "nextdoor_intent" },
+    status: "manual_only", statusReason: "its terms allow manual collection only — no authorization can open it", next: "first_party_questions", authorizationKey: "nextdoor_intent", ownerAction: "None can open it: its terms allow manual collection only. A person may note what they saw by hand." },
   { key: "facebook_groups", label: "Facebook groups", directiveRung: "(ideas only) Facebook group questions", access: "a public group, through the existing Apify fabric",
     rights: "public_read_reworded", terms: { url: "https://www.facebook.com/terms", read: "2026-12-03", summary: "§3.2: no automated access or collection without Meta's prior permission (effective 2025-01-01)" },
     robots: "facebook.com/robots.txt read 2026-12-03: automated collection prohibited without express written permission; every agent disallowed", usage: "ideas only, reworded; never a member, never a lead", latency: "daily once authorized",
     producer: "lib/content-intel/public-chatter-topics.ts normalizeFacebookGroupItems", cron: "/api/cron/content-intel-apify", topicKinds: ["facebook_group_question"],
-    status: "held_unauthorized", statusReason: "held for every group until a tenant admin records an authorization for that public group (basis, reference, logged-out check)", next: "first_party_questions", authorizationKey: "facebook_group" },
+    status: "held_unauthorized", statusReason: "held for every group until a tenant admin records an authorization for that public group (basis, reference, logged-out check)", next: "first_party_questions", authorizationKey: "facebook_group", ownerAction: "An office admin records an authorization for that public group (basis, reference and a logged-out check)." },
   { key: "meta_ad_library", label: "Meta Ad Library (competitor ads)", directiveRung: "(ideas only) competitor ads — a public ad library route with proper rights", access: "Meta's official Ad Library API (housing ads) — or the Apify actor once an authorization is recorded",
     rights: "public_read_reworded", terms: { url: "https://developers.facebook.com/docs/graph-api/reference/ads_archive/", read: READ_0412, summary: "official API: ad_type HOUSING_ADS returns housing ads; an access token is required; non-EU ads return only when political or issue ads" },
     robots: "facebook.com/robots.txt read 2026-12-03: every agent disallowed", usage: "concepts only — no ad wording, no borrowed metric", latency: "daily once authorized",
     producer: "lib/content-intel/public-chatter-topics.ts normalizeMetaAdItems", cron: "/api/cron/content-intel-apify", topicKinds: ["meta_ad_creative"],
-    status: "held_unauthorized", statusReason: "held until a tenant admin records an Ad Library authorization (normally the official API contract)", next: "local_news_calendars", authorizationKey: "meta_ad_library" },
+    status: "held_unauthorized", statusReason: "held until a tenant admin records an Ad Library authorization (normally the official API contract)", next: "local_news_calendars", authorizationKey: "meta_ad_library", ownerAction: "An office admin records an Ad Library authorization, normally Meta's official API contract." },
 ] as DiscoverySourceRow[])
 
-/** PURE — the source to run when `key` is held: follow `next` to the first RUNNING row (cycle-safe). null = none named. */
-export function nextLegalTopicSource(key: string): DiscoverySourceRow | null {
+/** PURE — the source to run when `key` is held: follow `next` to the first RUNNING row (cycle-safe). null = none named.
+ *  WAVE 159 ROUND Z (lane ZD1, PUNCHLIST P20): with MEASURED yields, the running source with the best measured yield is chosen instead
+ *  of the static `next` (rankTopicSourcesByYield); without enough measurement the static `next` stands — the choice says which. */
+export function nextLegalTopicSource(key: string, yields?: readonly TopicSourceYield[] | null): DiscoverySourceRow | null {
   const byKey = new Map(TOPIC_DISCOVERY_LADDER.map((r) => [r.key, r]))
+  if (yields && yields.length) {
+    const ranked = rankTopicSourcesByYield(yields)
+    if (ranked.choice && ranked.choice.key !== key) return byKey.get(ranked.choice.key) ?? null
+  }
   const seen = new Set<string>()
   let row = byKey.get(key)
   while (row && !seen.has(row.key)) {
@@ -186,6 +202,40 @@ export function nextLegalTopicSource(key: string): DiscoverySourceRow | null {
     row = row.next ? byKey.get(row.next) : undefined
   }
   return null
+}
+
+/** One running source's MEASURED yield over a window: topics it filed, how many seeded a piece, and — where delivery evidence was read —
+ *  how many of those pieces were delivered (null = delivery not measured; never a zero). Counts only (no person, no private record). */
+export interface TopicSourceYield { key: string; filed: number; used: number; delivered: number | null }
+/** P20 policy — a PRODUCT CHOICE, said so it never reads as evidence: a source needs this many filed topics before its yield is
+ *  compared; fewer and the ladder's static order stands. */
+export const TOPIC_SOURCE_YIELD_POLICY = Object.freeze({ minFiled: 5 })
+
+/** PURE (P20) — per-kind counts → per-ladder-source yields (a kind counts toward every LIVE row that lists it; said in the note). */
+export function topicSourceYieldsFromKinds(kinds: ReadonlyArray<{ kind: string; filed: number; used: number; delivered?: number | null }>): TopicSourceYield[] {
+  return TOPIC_DISCOVERY_LADDER.filter((r) => r.status === "live" && r.topicKinds.length).map((r) => {
+    const mine = kinds.filter((k) => r.topicKinds.includes(k.kind))
+    const deliveredKnown = mine.length > 0 && mine.every((k) => typeof k.delivered === "number")
+    return { key: r.key, filed: mine.reduce((n, k) => n + (Number(k.filed) || 0), 0), used: mine.reduce((n, k) => n + (Number(k.used) || 0), 0), delivered: deliveredKnown ? mine.reduce((n, k) => n + (Number(k.delivered) || 0), 0) : null }
+  }).filter((y) => y.filed > 0)
+}
+
+/** PURE (P20) — rank the LIVE ladder sources by measured yield: delivered ÷ filed where delivery was measured, else used ÷ filed (and
+ *  said so). A source under the sample floor is "too few to compare" and never chosen on yield; a held or unknown key never at all. */
+export function rankTopicSourcesByYield(yields: readonly TopicSourceYield[]): { choice: { key: string; label: string; why: string } | null; ranked: Array<{ key: string; label: string; filed: number; used: number; delivered: number | null; yield: number | null; basis: "delivered" | "used" | "too_few"; note: string }> } {
+  const live = new Map(TOPIC_DISCOVERY_LADDER.filter((r) => r.status === "live").map((r) => [r.key, r]))
+  const ranked = yields.filter((y) => live.has(y.key)).map((y) => {
+    const filed = Math.max(0, Math.floor(Number(y.filed) || 0)), used = Math.max(0, Math.floor(Number(y.used) || 0))
+    const delivered = typeof y.delivered === "number" && Number.isFinite(y.delivered) ? Math.max(0, Math.floor(y.delivered)) : null
+    const enough = filed >= TOPIC_SOURCE_YIELD_POLICY.minFiled
+    const basis: "delivered" | "used" | "too_few" = !enough ? "too_few" : delivered !== null ? "delivered" : "used"
+    const value = basis === "delivered" ? delivered! / filed : basis === "used" ? used / filed : null
+    return { key: y.key, label: live.get(y.key)!.label, filed, used, delivered, yield: value === null ? null : Math.round(value * 1000) / 1000, basis,
+      note: basis === "too_few" ? `${filed} filed — too few to compare (needs ${TOPIC_SOURCE_YIELD_POLICY.minFiled})`
+        : basis === "delivered" ? `${delivered} delivered of ${filed} filed (${used} used)` : `${used} of ${filed} filed seeded a piece (delivery not measured)` }
+  }).sort((a, b) => (b.yield ?? -1) - (a.yield ?? -1) || b.filed - a.filed)
+  const best = ranked.find((r) => r.yield !== null && r.yield > 0) ?? null
+  return { choice: best ? { key: best.key, label: best.label, why: `chosen by measured yield: ${best.note}` } : null, ranked }
 }
 
 /** PURE — the ladder row a gated authorization key belongs to (the doors name it in a refusal). */
@@ -221,6 +271,12 @@ export interface TopicEvidence {
   feeds: TopicFeed[]
   /** Facts the writer may state (figures from the tenant's own market data, with source + date) — nothing else. */
   facts?: string[]
+  /** WAVE 159 ROUND Z (lane ZD1): a TREND theme's signal quality (assessTrendSignal) — present only where the producer claims a trend. */
+  signal?: TrendSignal
+  /** ZD1 (brief from evidence): what the trend's own observations keep returning to — single TERMS counted across the reworded
+   *  consumer questions (a term in ≥ 2 of them), never a phrase or a sentence — with the question count, the communities and the
+   *  communities that are the tenant's own territory. The campaign brief (topic-intake.ts composeTrendCampaignBrief) is built from it. */
+  recurring?: { terms: string[]; question_threads: number; threads: number; communities: string[]; places: string[] }
 }
 
 // ── The theme vocabulary (pure) ───────────────────────────────────────────────────────────────────
@@ -814,7 +870,23 @@ export interface RedditTopicRow {
   topic_posted_at: string | null; source_url: string | null
   /** The pool row's status and retention bound: a thread deleted or removed at source, or past its licence's retention, is not counted. */
   status?: string | null; expires_at?: string | null
-  raw_data: { theme_keys?: unknown; competitor_keys?: unknown; subreddit?: unknown; evidence?: { value?: unknown } | null; provenance?: unknown; source_removals?: unknown } | null
+  raw_data: { theme_keys?: unknown; competitor_keys?: unknown; subreddit?: unknown; evidence?: { value?: unknown } | null; provenance?: unknown; source_removals?: unknown; creative_brief?: { consumer_question?: unknown } | null; consumer_question?: unknown } | null
+}
+
+/** Words that carry no subject of their own — left out when a trend's recurring question TERMS are counted (ZD1). */
+const QUESTION_TERM_STOP = new Set(("about above after again also anyone anything around because been before being best better between both could does doing done during each " +
+  "even ever every from getting have having here how into just know like make making many more most much must need needs other over people " +
+  "really same should since some someone something still such sure take than that their them then there these they thing things think this " +
+  "those through time under until very want wants what when where which while will with without worth would year years your yours home house " +
+  "question questions help comes come happen happens does anybody okay guys thanks ask asking").split(" "))
+/** The distinct subject TERMS of one reworded consumer question (lower-case words of 4+ letters, minus the stop list and the theme's own words). */
+function questionTerms(q: string, exclude: ReadonlySet<string>): string[] {
+  return [...new Set(String(q ?? "").toLowerCase().split(/[^a-z]+/).filter((w) => w.length >= 4 && w.length <= 30 && !QUESTION_TERM_STOP.has(w) && !exclude.has(w)))]
+}
+/** The reworded consumer question a filed thread carries — the intake keeps it in creative_brief (an older shape kept it at the top). */
+function threadQuestion(raw: RedditTopicRow["raw_data"]): string | null {
+  const q = raw?.creative_brief?.consumer_question ?? raw?.consumer_question
+  return typeof q === "string" && q.trim().length > 0 ? q.trim() : null
 }
 
 /**
@@ -827,11 +899,13 @@ const redditTrendWindowMs = (opts: { windowDays?: number }) => Math.max(1, opts.
 export function redditTrendReadStart(now: Date, opts: { windowDays?: number } = {}): Date {
   return new Date(now.getTime() - 2 * redditTrendWindowMs(opts))
 }
-export function redditTrendThemes(rows: readonly RedditTopicRow[], now: Date, opts: { windowDays?: number } = {}): { themes: IntelTheme[]; dropped: Record<string, number> } {
+export function redditTrendThemes(rows: readonly RedditTopicRow[], now: Date, opts: { windowDays?: number; territories?: readonly string[] } = {}): { themes: IntelTheme[]; dropped: Record<string, number> } {
   const W = redditTrendWindowMs(opts)
   const dropped: Record<string, number> = {}
   const drop = (k: string) => { dropped[k] = (dropped[k] ?? 0) + 1 }
-  type Tally = { cur: number; prev: number; engagement: number; subs: Set<string>; url: string | null; newest: string }
+  type Tally = { cur: number; prev: number; engagement: number; subs: Set<string>; url: string | null; newest: string; questions: number; measured: number; terms: Map<string, number> }
+  // The read's own engagement BASELINE (ZD1 signal quality): public upvotes + comments per thread across every counted thread this window.
+  const base = { threads: 0, engagement: 0 }
   const tally = new Map<string, Tally>()
   const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && /^[a-z0-9_]{2,60}$/.test(x)) : [])
   for (const r of rows) {
@@ -852,11 +926,17 @@ export function redditTrendThemes(rows: readonly RedditTopicRow[], now: Date, op
     if (!keys.length) { drop("no_labels"); continue }
     const sub = typeof r.raw_data?.subreddit === "string" ? r.raw_data.subreddit.slice(0, 40) : null
     const eng = Number(r.raw_data?.evidence?.value)
+    const question = threadQuestion(r.raw_data)
+    const asks = question !== null
+    if (age < W) { base.threads++; if (Number.isFinite(eng) && eng > 0) base.engagement += eng }
     for (const k of new Set(keys)) {
-      const t = tally.get(k) ?? { cur: 0, prev: 0, engagement: 0, subs: new Set<string>(), url: null, newest: "" }
+      const t = tally.get(k) ?? { cur: 0, prev: 0, engagement: 0, subs: new Set<string>(), url: null, newest: "", questions: 0, measured: 0, terms: new Map<string, number>() }
       if (age < W) {
         t.cur++
-        if (Number.isFinite(eng) && eng > 0) t.engagement += eng
+        if (asks) t.questions++
+        // ZD1 (brief from evidence): each question's subject TERMS, counted once per thread — never its wording.
+        if (question) for (const w of questionTerms(question, new Set(k.split(":").pop()!.split("_")))) t.terms.set(w, (t.terms.get(w) ?? 0) + 1)
+        if (Number.isFinite(eng) && eng > 0) { t.engagement += eng; t.measured++ }
         if (sub) t.subs.add(sub)
         const iso = new Date(at).toISOString()
         if (iso > t.newest) { t.newest = iso; t.url = r.source_url && /^https:\/\//.test(r.source_url) ? r.source_url : t.url }
@@ -897,9 +977,160 @@ export function redditTrendThemes(rows: readonly RedditTopicRow[], now: Date, op
         confidence_basis: `${t.cur} thread(s) across ${t.subs.size} subreddit(s); public chatter shows interest, not market fact`,
         theme_key: `reddit_trend:${key.replace(":", "_")}`, theme_only: true, private_metrics: false,
         feeds: competitor ? ["social_post", "education", "video"] : ["social_post", "local_market", "education", "video"], facts,
+        recurring: {
+          terms: [...t.terms].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 4).map(([w]) => w),
+          question_threads: t.questions, threads: t.cur, communities: subs,
+          places: opts.territories && opts.territories.length ? subs.filter((s) => opts.territories!.some((p) => normPlace(p) === normPlace(s))) : [],
+        },
+        // ZD1 — the trend's signal quality, from these same counts (no new read): velocity with its sample, question share, the
+        // engagement per thread against this read's own baseline, the territory match, freshness and community diversity. Other
+        // source families corroborate in the pass (corroborateTrendThemes); here a theme stands on Reddit alone.
+        signal: assessTrendSignal({
+          claimsTrend: true, competitorOnly: !!competitor, subjectKey: k, current: t.cur, prior: t.prev, communities: t.subs.size,
+          questionShare: t.cur ? t.questions / t.cur : null,
+          engagementPerObservation: t.measured ? t.engagement / t.measured : null,
+          engagementBaseline: base.threads && base.engagement > 0 ? base.engagement / base.threads : null,
+          engagementBasis: t.measured ? "measured" : "none",
+          audienceRelevant: !competitor || REAL_ESTATE_THEMES.some((rule) => rule.key === k),
+          geoMatch: opts.territories && opts.territories.length ? subs.some((s) => opts.territories!.some((p) => normPlace(p) === normPlace(s))) : null,
+          newestAgeDays: t.newest ? (now.getTime() - Date.parse(t.newest)) / 86_400_000 : null, windowDays: days, corroboratingSources: [],
+        }),
       },
     })
   }
   themes.sort((a, b) => b.engagementScore - a.engagementScore)
   return { themes: themes.slice(0, 12), dropped }
+}
+
+const normPlace = (s: string) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "")
+
+// ── WAVE 159 ROUND Z (lane ZD1, directive §13 signal quality; RA06) — IS THIS TREND STRONG ENOUGH TO ACT ON? (PURE) ──────────────────
+// A trend is a CLAIM that interest is growing. It earns an original campaign only when the claim is backed: a sample big enough to
+// mean something, growth against the window before, at least two INDEPENDENT sources (two communities, or another source family such
+// as the tenant's own visitors' questions), a consumer audience (a company named in a thread is competitor intelligence, not a buyer's
+// or seller's question), and freshness. A weak sample or a stale trend stays EXPLORATORY or HELD — filed, visible, never routed to a
+// writer. Engagement is LABELLED: measured public counts against this read's own baseline, or none — never inferred into a number.
+// Standards applied (social-media-manager-social-analytics: benchmark against your own baseline, never an industry average;
+// community-manager:analyze-sentiment: weight by volume, not vehemence — one loud thread is n = 1).
+
+export type TrendSignalTier = "actionable" | "exploratory" | "held" | "not_a_trend"
+export interface TrendSignalInput {
+  claimsTrend: boolean
+  /** The theme is a company named in the conversation, with no consumer theme of its own. */
+  competitorOnly: boolean
+  subjectKey?: string | null
+  current: number
+  prior: number
+  /** Distinct communities (subreddits / hosts) this window. */
+  communities: number
+  /** Share of this window's observations that carry a consumer question; null = not recorded. */
+  questionShare: number | null
+  engagementPerObservation: number | null
+  engagementBaseline: number | null
+  engagementBasis: "measured" | "inferred" | "none"
+  audienceRelevant: boolean
+  /** A community or place in the tenant's own territory; null = no territory to compare. */
+  geoMatch: boolean | null
+  newestAgeDays: number | null
+  windowDays: number
+  /** OTHER source families that observed the same subject (e.g. "Questions your own visitors and clients ask"). */
+  corroboratingSources: string[]
+}
+export interface TrendSignal {
+  version: 1
+  claims_trend: boolean
+  tier: TrendSignalTier
+  /** May a consumer writer (newsletter, podcast, farm mail, video, lead magnet) take it from the pool? */
+  consumer_pool: boolean
+  velocity: { current: number; prior: number; growth_pct: number | null; sample: number; basis: string }
+  question_frequency: number | null
+  audience_relevance: "consumer" | "competitor_intelligence"
+  engagement: { per_observation: number | null; baseline: number | null; ratio: number | null; label: "measured" | "inferred" | "none" }
+  geo_relevance: "in_territory" | "outside_territory" | "unknown"
+  freshness: { newest_age_days: number | null; window_days: number; fresh: boolean }
+  corroboration: { independent_sources: number; sources: string[]; corroborated: boolean }
+  diversity: { communities: number }
+  reasons: string[]
+  policy: string
+}
+/** THE TREND POLICY — product choices, published as such (never a measurement): a trend needs this many observations this window,
+ *  this many independent sources, growth of at least this factor over the window before (or new this window), and its newest
+ *  observation inside the window. */
+export const TREND_SIGNAL_POLICY = Object.freeze({ minSample: MIN_DISTINCT_ASKERS, minIndependentSources: 2, minGrowth: 1.5 })
+
+export function assessTrendSignal(i: TrendSignalInput): TrendSignal {
+  const current = Math.max(0, Math.floor(Number(i.current) || 0)), prior = Math.max(0, Math.floor(Number(i.prior) || 0))
+  const communities = Math.max(0, Math.floor(Number(i.communities) || 0))
+  const others = [...new Set((i.corroboratingSources ?? []).filter((s) => typeof s === "string" && s.trim()))]
+  const independent = Math.max(communities, 1) + others.length
+  const growth = prior > 0 ? Math.round(((current - prior) / prior) * 100) : null
+  const growing = prior === 0 ? current > 0 : current >= TREND_SIGNAL_POLICY.minGrowth * prior
+  const fresh = i.newestAgeDays !== null && Number.isFinite(i.newestAgeDays) && i.newestAgeDays >= 0 && i.newestAgeDays < i.windowDays
+  const ratio = i.engagementBasis !== "none" && i.engagementPerObservation !== null && i.engagementBaseline !== null && i.engagementBaseline > 0
+    ? Math.round((i.engagementPerObservation / i.engagementBaseline) * 100) / 100 : null
+  const reasons: string[] = []
+  let tier: TrendSignalTier
+  if (!i.claimsTrend) tier = "not_a_trend"
+  else {
+    if (current < 2) reasons.push(`${current} observation(s) this window — too few to call a trend`)
+    if (!fresh) reasons.push(i.newestAgeDays === null ? "no dated observation — freshness unknown" : `newest observation is ${Math.round(i.newestAgeDays)} day(s) old — outside the ${i.windowDays}-day window`)
+    if (current >= 2 && current < TREND_SIGNAL_POLICY.minSample) reasons.push(`a sample of ${current} — under the ${TREND_SIGNAL_POLICY.minSample} distinct observations a trend needs`)
+    if (!growing) reasons.push(`${current} this window against ${prior} before — not growing by ${TREND_SIGNAL_POLICY.minGrowth}×`)
+    if (independent < TREND_SIGNAL_POLICY.minIndependentSources) reasons.push(`seen in ${independent} independent source(s) — needs ${TREND_SIGNAL_POLICY.minIndependentSources} (another community or another source family)`)
+    if (!i.audienceRelevant || i.competitorOnly) reasons.push("a company named in the conversation is competitor intelligence, not a buyer's or seller's question — never a consumer writer's topic")
+    tier = current < 2 || !fresh ? "held"
+      : current >= TREND_SIGNAL_POLICY.minSample && growing && independent >= TREND_SIGNAL_POLICY.minIndependentSources && fresh ? "actionable" : "exploratory"
+  }
+  return {
+    version: 1, claims_trend: i.claimsTrend, tier,
+    consumer_pool: tier === "not_a_trend" ? !i.competitorOnly : tier === "actionable" && i.audienceRelevant && !i.competitorOnly,
+    velocity: { current, prior, growth_pct: growth, sample: current, basis: `${current} observation(s) this window vs ${prior} the window before` },
+    question_frequency: i.questionShare === null || !Number.isFinite(i.questionShare) ? null : Math.round(Math.max(0, Math.min(1, i.questionShare)) * 100) / 100,
+    audience_relevance: i.audienceRelevant && !i.competitorOnly ? "consumer" : "competitor_intelligence",
+    engagement: { per_observation: i.engagementPerObservation === null ? null : Math.round(i.engagementPerObservation * 10) / 10, baseline: i.engagementBaseline === null ? null : Math.round(i.engagementBaseline * 10) / 10, ratio, label: i.engagementBasis },
+    geo_relevance: i.geoMatch === null ? "unknown" : i.geoMatch ? "in_territory" : "outside_territory",
+    freshness: { newest_age_days: i.newestAgeDays === null ? null : Math.round(i.newestAgeDays * 10) / 10, window_days: i.windowDays, fresh },
+    corroboration: { independent_sources: independent, sources: others, corroborated: independent >= TREND_SIGNAL_POLICY.minIndependentSources },
+    diversity: { communities },
+    reasons,
+    policy: `sample ≥ ${TREND_SIGNAL_POLICY.minSample}, ≥ ${TREND_SIGNAL_POLICY.minIndependentSources} independent sources, growth ≥ ${TREND_SIGNAL_POLICY.minGrowth}× (or new), newest inside the window — a product policy, not a statistical test`,
+  }
+}
+
+/** Plain-English names of the source classes that can corroborate a trend (a person never reads a key). */
+const CORROBORATING_CLASS_LABELS: Readonly<Partial<Record<TopicSourceClass, string>>> = Object.freeze({
+  customer_question: "Questions your own visitors and clients ask", education_gap: "Questions your own visitors and clients ask",
+  ai_search_gap: "AI search answers that skip you", public_market_research: "Cited public research", market_change: "Your own market figures",
+  property_value_trend: "Your own market figures", local_news: "Local news", local_event: "Local events",
+})
+
+/** PURE (ZD1) — a trend theme is CORROBORATED when another source family in the same pass observed the same subject (the theme rule
+ *  key after the class prefix). Returns the themes with each trend's signal re-assessed; non-trend themes are untouched. */
+export function corroborateTrendThemes(themes: readonly IntelTheme[]): IntelTheme[] {
+  const bySubject = new Map<string, Set<string>>()
+  for (const t of themes) {
+    if (t.evidence.signal?.claims_trend) continue
+    const subject = String(t.evidence.theme_key ?? "").split(":").slice(1).join(":")
+    const label = CORROBORATING_CLASS_LABELS[t.evidence.source_class]
+    if (!subject || !label) continue
+    const s = bySubject.get(subject) ?? new Set<string>()
+    s.add(label)
+    bySubject.set(subject, s)
+  }
+  return themes.map((t) => {
+    const sig = t.evidence.signal
+    if (!sig?.claims_trend) return t
+    const subject = String(t.evidence.theme_key ?? "").replace(/^reddit_trend:(?:theme|competitor)_/, "")
+    const others = [...(bySubject.get(subject) ?? [])]
+    if (!others.length) return t
+    const m = t.evidence.engagement.metrics
+    const re = assessTrendSignal({
+      claimsTrend: true, competitorOnly: sig.audience_relevance === "competitor_intelligence", subjectKey: subject,
+      current: sig.velocity.current, prior: sig.velocity.prior, communities: sig.diversity.communities, questionShare: sig.question_frequency,
+      engagementPerObservation: sig.engagement.per_observation, engagementBaseline: sig.engagement.baseline, engagementBasis: sig.engagement.label,
+      audienceRelevant: sig.audience_relevance === "consumer", geoMatch: sig.geo_relevance === "unknown" ? null : sig.geo_relevance === "in_territory",
+      newestAgeDays: sig.freshness.newest_age_days, windowDays: sig.freshness.window_days || Number(m?.window_days) || 7, corroboratingSources: others,
+    })
+    return { ...t, evidence: { ...t.evidence, signal: re } }
+  })
 }
