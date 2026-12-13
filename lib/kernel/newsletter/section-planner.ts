@@ -577,6 +577,11 @@ const GENERIC_GOAL = /^\s*(?:(?:your\s+)?(?:\w+\s+)?(?:monthly|weekly)?\s*(?:rea
 
 /** PURE — the issue's thesis and why. Deterministic (ties fall to catalogue order); every input that moved the choice is
  *  named in whyChosen, and every alternative considered is kept with its score. */
+/** "a", "a and b", "a, b and c" — a list as a sentence writes it. */
+function listAnd(xs: readonly string[]): string {
+  return xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`
+}
+
 export function chooseIssueThesis(input: ThesisInput): IssueThesis {
   const total = input.personas.reduce((n, p) => n + p.count, 0)
   const share = (p: string) => (total > 0 ? (input.personas.find((x) => x.persona === p)?.count ?? 0) / total : 0)
@@ -627,7 +632,7 @@ export function chooseIssueThesis(input: ThesisInput): IssueThesis {
     relevantModules: [...pick.d.relevant],
     lead: { minWords: 120, maxWords: 220, mustCover: [...pick.d.mustCover], brief: `${pick.d.title(area, input.now)}. ${pick.d.angle}` },
     explainerSubject: pick.d.explainer, cta: { ...pick.d.cta }, locality: area, edition: input.edition,
-    inputsMissing, askAgent: pick.d.key === "approved_educational" ? `With ${inputsMissing.join(", ") || "nothing specific"} on file, this is an approved educational issue. Tell me who it is for or what you want it to achieve this month, and the next issue is built around that.` : null,
+    inputsMissing, askAgent: pick.d.key === "approved_educational" ? `This is an approved educational issue. ${inputsMissing.length ? `Missing: ${listAnd(inputsMissing)}.` : "Nothing on file points clearly to one subject."} Tell me who it is for or what you want it to achieve this month, and the next issue is built around that.` : null,
     variants,
   }
 }
