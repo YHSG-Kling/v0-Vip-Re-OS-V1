@@ -451,6 +451,22 @@ async function releases() {
   check("A4 POSITIVE a release that names no video: a brokerage-wide admin with write reach withdraws it", pFreeAdm.r?.success === true && pFreeAdm.revoked && pFreeAdm.revokedBy === UADM, pFreeAdm)
   const nCross = await withdraw({ ...seat(UB, AGB, "agent"), brokerageId: B2 }, R_PIN)
   check("A4 CONTROL a seat in another brokerage finds no such release (tenant from the session; held at base too)", nCross.r?.success === false && !nCross.revoked, nCross)
+  // The ownership read is a NEW use of the packet-only table (m1470, written, not applied): on today's live schema it must
+  // refuse in words that name the packet, and the withdraw door must withdraw nothing. Registered in
+  // docs/operations/WAVE159-OWNER-SQL-PACKETS.md, Packet — m1470, "Code waiting on this packet".
+  if (typeof vs.readOnCameraReleaseOwnership === "function") {
+    const memOff = mkMem({ brokerages: [{ id: B1, name: "Fixture Realty" }] }, { missingTables: ["on_camera_releases"] })
+    let off: any, offThrew = false
+    try { off = await vs.readOnCameraReleaseOwnership(memOff, { brokerageId: B1, releaseId: R_PIN }) } catch (e) { offThrew = true; off = String(e) }
+    const memOn = videoWorld()
+    const on: any = await vs.readOnCameraReleaseOwnership(memOn, { brokerageId: B1, releaseId: R_PIN }).catch((e: unknown) => String(e))
+    check("A4 PACKET-ONLY READ (m1470 NOT applied) — on today's live schema (no on_camera_releases) the ownership read refuses in words that name owner packet m1470, never throws, and names no video or recorder",
+      !offThrew && off?.ok === false && /m1470/.test(String(off?.error ?? "")) && !("videoProjectId" in (off ?? {})), off)
+    check("A4 PACKET-ONLY READ POSITIVE CONTROL — on the post-packet schema the same read names the video the release was signed for and who recorded it",
+      on?.ok === true && on.videoProjectId === VA && on.recordedBy === UA, on)
+  } else {
+    check("A4 PACKET-ONLY READ (m1470 NOT applied) — readOnCameraReleaseOwnership exists (absent at base: the withdraw door read no ownership)", false, "absent")
+  }
 
   section("B5 — a release covers only the video and the person it was signed for")
   const subjectsVY = [{ release_id: R_VX, name: "Sample Client", contact_id: CA, attached_by: UA }]

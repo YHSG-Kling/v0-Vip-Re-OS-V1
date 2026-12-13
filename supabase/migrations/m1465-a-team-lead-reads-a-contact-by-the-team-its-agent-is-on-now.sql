@@ -1,5 +1,5 @@
--- OWNER SQL PACKET — NOT APPLIED — Wave 159, round Z, lane ZA2 (team transfer: the integrator's two reach defects)
---
+-- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- Round Z, lane ZA2 (team transfer: the integrator's two reach defects). The first line is exactly the packet header the admission rule reads (scripts/packet-register.ts HEADER).
 -- m1465 — A TEAM LEAD READS A CONTACT BY THE TEAM ITS AGENT IS ON NOW, NOT BY THE TEAM STAMPED ON IT AT CONVERSION.
 --
 -- WHO RUNS IT: the owner, in the Supabase SQL editor of project hrvaqgvukzxfskkcrwbt. No lane and no integrator applies it.

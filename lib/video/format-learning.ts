@@ -1057,22 +1057,23 @@ export async function loadVideoAdOutcomes(svc: { from: (t: string) => any }, bro
   // lib/ads/ad-manager.ts reads the same table), the first row seen per campaign is kept, paged until every campaign has its
   // reading or the table is exhausted; a campaign whose newest reading is not reached within the read ceiling is said, not
   // guessed from an older one.
-  const base = "ad_campaign_id, captured_at, impressions, clicks, spend, leads"
   const campaignIds = [...campaignToAd.keys()]
   const PERF_PAGE = 500, PERF_PAGES = 20
-  const page = (cols: string, from: number) => svc.from("ad_performance").select(cols).eq("brokerage_id", brokerageId).in("ad_campaign_id", campaignIds)
+  // The two column lists are written IN the chain, so the owner-packet register (scripts/packet-register.ts) sees this read of
+  // m1471's three columns as the use it is; a list held in a variable reads to it as no use at all.
+  const page = (withVideoCounts: boolean, from: number) => svc.from("ad_performance")
+    .select(withVideoCounts ? "ad_campaign_id, captured_at, impressions, clicks, spend, leads, video_plays_3s, video_thruplays, link_clicks" : "ad_campaign_id, captured_at, impressions, clicks, spend, leads")
+    .eq("brokerage_id", brokerageId).in("ad_campaign_id", campaignIds)
     .order("captured_at", { ascending: false, nullsFirst: false }).range(from, from + PERF_PAGE - 1)
   let videoCounts = true
-  let cols = `${base}, video_plays_3s, video_thruplays, link_clicks`
   const newest = new Map<string, Record<string, unknown>>()
   let exhausted = false
   for (let p = 0; p < PERF_PAGES && newest.size < campaignIds.length; p++) {
-    let perf = await page(cols, p * PERF_PAGE)
+    let perf = await page(videoCounts, p * PERF_PAGE)
     if (p === 0 && perf.error && notSwitchedOn(perf.error)) {
       videoCounts = false
       notes.push("hook rate, hold rate and link clicks are not measured yet — the video columns are not switched on (owner packet m1471); ranking on all-click CTR, labelled inferred")
-      cols = base
-      perf = await page(cols, 0)
+      perf = await page(false, 0)
     }
     if (perf.error) return { ok: false, rows: [], notes, error: `ad performance unreadable: ${perf.error.message}` }
     const got = (perf.data ?? []) as Array<Record<string, unknown>>
