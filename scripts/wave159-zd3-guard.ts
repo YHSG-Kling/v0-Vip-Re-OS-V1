@@ -42,13 +42,20 @@
  *         the inbox acts on nothing.
  *   PF    (phase 2, item 4) persona portal fit: results are ordered by the persona's STATED goal and constraints, with a question
  *         when one is unknown and never a default goal; a cap rate comes only from a sourced rent figure and is otherwise HELD
- *         with the reason (lib/portal/persona-config.ts planPersonaRecommendations).
+ *         with the reason (lib/portal/persona-config.ts planPersonaRecommendations; the rent comes from the one rent reader,
+ *         lib/property/rent-estimate.ts estimateMonthlyRentFromComps, and the arithmetic is capRateFromProviderRent).
+ *
+ * Doors that are module-internal helpers (learnedNextPlan, faqAnswerVerdict, measureFaqAnswers, peerContextFor,
+ * coachingHelpLadder, draftFaqArticle) are not exported — so they add no orphan export — and are detected from the
+ * comment-stripped source (`declares`, with its own positive control). Every assertion drives the public entry points.
  *
  * Stubbed (counted, never a product edit): server-only; next/cache; next/headers; lib/supabase/server + service (the in-memory
  * client, the session user is the fixture's seat); lib/ai/models + lib/ai/generate (counted — every proof expects ZERO model
  * calls); lib/providers/dispatch (counted — zero sends); lib/education/skill-freshness-radar loadAgentCompetency (no gaps: the
  * competency model is another lane's proof, and an empty evidence set would otherwise rank a gap for everyone);
- * lib/portal/journey-milestone-events emitJourneyCompletionEvents (recorded, not run). The database function
+ * lib/portal/journey-milestone-events emitJourneyCompletionEvents (recorded, not run); lib/property/rentcast
+ * searchRentcastRentalListings (counted, answered from fixture rental listings — no provider call); the RentCast eligibility
+ * resolver (the real one by default, which finds no platform key, so the rent lane is DARK; a fixture opens it). The database function
  * award_agent_points_once is a fixture shim on the in-memory client (one row per agent / reason / reference). fetch throws.
  * Fixed clock T0 = 2026-12-02T12:00Z for every door that takes one; the doors that read the wall clock (the inbox reader, the
  * mentor-share actions) are given fixtures that do not depend on it (due times in 2001 and 2099). No write inside the repo tree.
