@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useState } from "react"
 import {
   getArtifactStudioAction, approveBookChapterAction, createBookEditionAction, createListingPresentationPdfAction, createEducationalDeckAction, approveArtifactAction,
-  setBookEditionLayoutAction, restructureArtifactAction,
+  setBookEditionLayoutAction, restructureArtifactAction, getArtifactChannelVariantsAction,
 } from "@/app/actions/artifact-pdf-actions"
 
 /** Move `chapter` one place within the printed order. */
@@ -31,6 +31,8 @@ const BOOK_SIZES = [["letter", "US Letter 8.5×11"], ["a4", "A4"], ["trade_6x9",
 const DECK_SIZES = [["slide_16x9", "Widescreen 16:9"], ["letter_landscape", "Letter landscape"], ["a4_landscape", "A4 landscape"]] as const
 const BOOK_PURPOSES = [["guide", "Guide"], ["local_market_booklet", "Local-market booklet"], ["full_book", "Full book"], ["buyer_education", "Buyer education"], ["seller_education", "Seller education"], ["recruiting_kit", "Recruiting kit"], ["consultation_handout", "Consultation handout"]] as const
 const DECK_PURPOSES = [["buyer_consultation", "Buyer consultation"], ["buyer_education", "Buyer education"], ["seller_education", "Seller education"], ["local_market", "Local market"], ["recruiting", "Recruiting"]] as const
+type Variants = Extract<Awaited<ReturnType<typeof getArtifactChannelVariantsAction>>, { success: true }>["variants"]
+const CHANNEL_LABEL: Record<string, string> = { email: "Email", sms: "Text message", portal: "Their portal", direct_mail: "Mail" }
 const STATE_LABEL: Record<string, string> = { draft: "Draft", render_failed: "Render failed", rendered_verified: "Rendered & verified", approved: "Approved", delivered: "Delivered" }
 
 export default function ArtifactPdfStudio() {
@@ -50,6 +52,17 @@ export default function ArtifactPdfStudio() {
   const [preview, setPreview] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
+  // WAVE 159 (ZD2 — Z17): how ONE approved file goes to the person it is addressed to — per channel, ready or why not.
+  const [goesOut, setGoesOut] = useState<{ documentId: string; variants: Variants } | null>(null)
+  const showGoesOut = async (documentId: string, contactId: string) => {
+    if (goesOut?.documentId === documentId) { setGoesOut(null); return }
+    setBusy(true); setMessage(null)
+    try {
+      const r = await getArtifactChannelVariantsAction({ documentId, contactId })
+      if (r.success) setGoesOut({ documentId, variants: r.variants })
+      else setMessage(r.error)
+    } finally { setBusy(false) }
+  }
 
   const refresh = useCallback(async () => {
     const r = await getArtifactStudioAction()
@@ -206,6 +219,9 @@ export default function ArtifactPdfStudio() {
               <div className="mt-2 flex flex-wrap gap-2">
                 {a.openHref && <button className="rounded border px-2 py-1" onClick={() => setPreview(preview === a.documentId ? null : a.documentId)}>{preview === a.documentId ? "Close preview" : "Preview every page"}</button>}
                 {a.downloadHref && <a className="rounded border px-2 py-1" href={a.downloadHref} target="_blank" rel="noreferrer" download>Download print-ready PDF</a>}
+                {(a.state === "approved" || a.state === "delivered") && !a.superseded && a.contactId && (
+                  <button className="rounded border px-2 py-1" disabled={busy} onClick={() => void showGoesOut(a.documentId, a.contactId!)}>{goesOut?.documentId === a.documentId ? "Close" : "How it goes out"}</button>
+                )}
                 {a.state === "rendered_verified" && !a.superseded && (
                   <button className="rounded border px-2 py-1" disabled={busy} onClick={() => run(() => approveArtifactAction({ documentId: a.documentId, sha256: a.sha256 }), "Approved.")}>Approve this file</button>
                 )}
@@ -238,6 +254,17 @@ export default function ArtifactPdfStudio() {
                 <details className="mt-2 text-xs"><summary>Contents</summary>
                   <ol className="mt-1 space-y-0.5">{a.toc.map((t) => <li key={`${t.page}-${t.title}`}>{t.title} — page {t.page}</li>)}</ol>
                 </details>
+              )}
+              {goesOut?.documentId === a.documentId && (
+                <ul className="mt-2 space-y-1 text-xs" aria-label={`How ${a.title} goes out`}>
+                  {goesOut.variants.map((v) => (
+                    <li key={v.channel} className="rounded border p-2">
+                      <span className="font-medium">{CHANNEL_LABEL[v.channel] ?? "Other"}</span>
+                      {v.send ? <span className="text-green-900"> · ready — the same approved file, with {v.legal.length} required line{v.legal.length === 1 ? "" : "s"}</span> : <span className="text-amber-800"> · not sent: {v.refused}</span>}
+                      {v.send && <pre className="mt-1 whitespace-pre-wrap font-sans text-muted-foreground">{v.text.replace(/https:\/\/\S+/g, "[secure link]")}</pre>}
+                    </li>
+                  ))}
+                </ul>
               )}
               {preview === a.documentId && a.openHref && <iframe title={`Preview of ${a.title}`} src={a.openHref} className="mt-2 h-[640px] w-full rounded border" />}
             </li>

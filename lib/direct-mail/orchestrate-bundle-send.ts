@@ -448,7 +448,17 @@ export interface FollowOnChoice {
   skipped: Array<{ item_id: string; channel: string; order_index: number; why: string }>
   because: string
   after: FollowOnAfter["kind"] | "order" | "reply"
+  /** WAVE 159 (ZD2 — RA08 learning): what the choice rests on — "measured" (a recorded first-party outcome: this send's own result, or
+   *  the reconciliation ledger's provider truth for this person) or "inferred" (the author's order alone), with the evidence in words. */
+  evidence?: { basis: "measured" | "inferred"; detail: string }
 }
+
+/** Provider-confirmed vs provider-contradicted touches to ONE person, per channel family (outcome_reconciliations — the ledger's
+ *  verdicts, never our own claim). */
+export type MeasuredChannelHistory = Partial<Record<string, { confirmed: number; contradicted: number }>>
+
+/** A channel the provider says has never reached this person: two or more contradicted touches and not one confirmed. */
+const unreachable = (h: MeasuredChannelHistory | null | undefined, family: string) => { const x = h?.[family]; return !!x && x.contradicted >= 2 && x.confirmed === 0 }
 
 const CHANNEL_WORDS: Readonly<Record<string, string>> = Object.freeze({ email: "email", sms: "text message", voice: "telephone", mail: "mail" })
 
@@ -460,15 +470,30 @@ export function bundleChannelFamily(channel: string): string {
 const familyWords = (c: string) => CHANNEL_WORDS[bundleChannelFamily(c)] ?? bundleChannelFamily(c).replace(/_/g, " ")
 
 /** PURE. Choose the next piece after `origin` from what just happened to it; every passed-over piece carries its why. */
-export function chooseNextBundleItem(items: BundleItem[], origin: { itemId: string; orderIndex: number }, after?: FollowOnAfter | null): { next: BundleItem | null; choice: FollowOnChoice } {
+export function chooseNextBundleItem(items: BundleItem[], origin: { itemId: string; orderIndex: number }, after?: FollowOnAfter | null, measured?: MeasuredChannelHistory | null): { next: BundleItem | null; choice: FollowOnChoice } {
   const later = items.filter((i) => i.order_index > origin.orderIndex && i.id !== origin.itemId).slice().sort((a, b) => a.order_index - b.order_index)
   const ref = (i: BundleItem) => ({ item_id: i.id, channel: i.channel, order_index: i.order_index })
   if (!after || after.kind === "sent") {
-    const next = later[0] ?? null
+    // MEASURED FIRST (wave 159, ZD2 — RA08 learning): when the reconciliation ledger says the author's next channel has NEVER reached
+    // this person (two or more provider-contradicted touches, none confirmed) and a later piece rides a channel that HAS reached them,
+    // the follow-on goes there; the unreachable pieces before it are passed over with the counts. Otherwise the author's order stands
+    // — and is labelled inferred, so a reader can tell a learned choice from a default.
+    const first = later[0] ?? null
+    if (first && unreachable(measured, bundleChannelFamily(first.channel))) {
+      const reached = later.find((i) => (measured?.[bundleChannelFamily(i.channel)]?.confirmed ?? 0) >= 1 && !unreachable(measured, bundleChannelFamily(i.channel))) ?? null
+      if (reached) {
+        const fam = bundleChannelFamily(first.channel), h = measured![fam]!, r = measured![bundleChannelFamily(reached.channel)]!
+        const detail = `the provider reported ${h.contradicted} of our ${familyWords(first.channel)} touches to this person never arrived and none did; ${r.confirmed} ${familyWords(reached.channel)} touch${r.confirmed === 1 ? "" : "es"} reached them`
+        const skipped = later.filter((i) => i.order_index < reached.order_index && unreachable(measured, bundleChannelFamily(i.channel))).map((i) => ({ ...ref(i), why: `measured: ${detail} — this piece is passed over` }))
+        return { next: reached, choice: { picked: ref(reached), skipped, because: `measured: ${detail} — the next touch goes by ${familyWords(reached.channel)}`, after: after ? "sent" : "order", evidence: { basis: "measured", detail } } }
+      }
+    }
+    const next = first
     const because = !next ? "the bundle has no later piece"
       : after ? `the ${familyWords(after.channel)} piece went out — the author's next piece (${familyWords(next.channel)}) follows; the arbiter decides when`
       : `the next piece in the author's order (${familyWords(next.channel)})`
-    return { next, choice: { picked: next ? ref(next) : null, skipped: [], because, after: after ? "sent" : "order" } }
+    const known = next ? measured?.[bundleChannelFamily(next.channel)] : undefined
+    return { next, choice: { picked: next ? ref(next) : null, skipped: [], because, after: after ? "sent" : "order", evidence: { basis: "inferred", detail: known ? `the author's order; the ledger holds ${known.confirmed} confirmed and ${known.contradicted} contradicted ${familyWords(next!.channel)} touch(es) for this person — not enough to move it` : "the author's order; no measured outcome for this person on that channel" } } }
   }
   const closed = bundleChannelFamily(after.channel)
   const why = (after.why ?? "").replace(/\s+/g, " ").trim().slice(0, 160) || (after.kind === "refused" ? "refused" : "failed")
@@ -477,17 +502,37 @@ export function chooseNextBundleItem(items: BundleItem[], origin: { itemId: stri
     const skipped = later.filter((i) => bundleChannelFamily(i.channel) === closed && (!alternate || i.order_index < alternate.order_index))
       .map((i) => ({ ...ref(i), why: `the ${familyWords(closed)} channel is closed for this person (${why}) — this piece would meet the same refusal, so it is not queued` }))
     if (!alternate) {
-      return { next: null, choice: { picked: null, skipped, because: later.length ? `every later piece rides the closed ${familyWords(closed)} channel — the chain stops rather than knock on a closed door` : "the bundle has no later piece", after: "refused" } }
+      return { next: null, choice: { picked: null, skipped, because: later.length ? `every later piece rides the closed ${familyWords(closed)} channel — the chain stops rather than knock on a closed door` : "the bundle has no later piece", after: "refused", evidence: { basis: "measured", detail: `this send's own result: ${why}` } } }
     }
-    return { next: alternate, choice: { picked: ref(alternate), skipped, because: `the ${familyWords(closed)} channel was refused for this person (${why}) — the next touch goes by ${familyWords(alternate.channel)}, a channel they have not closed`, after: "refused" } }
+    return { next: alternate, choice: { picked: ref(alternate), skipped, because: `the ${familyWords(closed)} channel was refused for this person (${why}) — the next touch goes by ${familyWords(alternate.channel)}, a channel they have not closed`, after: "refused", evidence: { basis: "measured", detail: `this send's own result: ${why}` } } }
   }
   if (alternate) {
     const skipped = later.filter((i) => bundleChannelFamily(i.channel) === closed && i.order_index < alternate.order_index)
       .map((i) => ({ ...ref(i), why: `the ${familyWords(closed)} piece just failed (${why}) — repeating a failing channel is passed over for ${familyWords(alternate.channel)}` }))
-    return { next: alternate, choice: { picked: ref(alternate), skipped, because: `the ${familyWords(closed)} piece failed (${why}) — the next touch goes by ${familyWords(alternate.channel)} instead of repeating it`, after: "failed" } }
+    return { next: alternate, choice: { picked: ref(alternate), skipped, because: `the ${familyWords(closed)} piece failed (${why}) — the next touch goes by ${familyWords(alternate.channel)} instead of repeating it`, after: "failed", evidence: { basis: "measured", detail: `this send's own result: ${why}` } } }
   }
   const next = later[0] ?? null
-  return { next, choice: { picked: next ? ref(next) : null, skipped: [], because: next ? `the ${familyWords(closed)} piece failed (${why}) and no other channel is left in this bundle — the next ${familyWords(next.channel)} piece follows by order (the failure was the provider's, not the person's)` : "the bundle has no later piece", after: "failed" } }
+  return { next, choice: { picked: next ? ref(next) : null, skipped: [], because: next ? `the ${familyWords(closed)} piece failed (${why}) and no other channel is left in this bundle — the next ${familyWords(next.channel)} piece follows by order (the failure was the provider's, not the person's)` : "the bundle has no later piece", after: "failed", evidence: { basis: "measured", detail: `this send's own result: ${why}` } } }
+}
+
+/**
+ * The person's MEASURED channel history (wave 159, ZD2 — RA08 learning): the reconciliation ledger's provider verdicts for this
+ * contact, tenant-pinned, newest 100, per channel family. A refused read is SAID and learns nothing (the author's order stands,
+ * labelled inferred) — never a guess. No contact (a lead-only audience) → no history.
+ */
+async function readMeasuredChannelHistory(svc: Svc, brokerageId: string, contactId: string | null): Promise<MeasuredChannelHistory | null> {
+  if (!contactId) return null
+  const { data, error } = await svc.from("outcome_reconciliations").select("channel, verdict, created_at").eq("brokerage_id", brokerageId).eq("contact_id", contactId).order("created_at", { ascending: false }).limit(100)
+  if (error) { console.error(`[bundle-follow-on] measured outcomes unreadable (${error.message}) — the author's order stands, labelled inferred`); return null }
+  const out: MeasuredChannelHistory = {}
+  for (const r of (data ?? []) as Array<{ channel: string | null; verdict: string | null }>) {
+    const fam = bundleChannelFamily(r.channel === "voice_drop" ? "voice" : String(r.channel ?? ""))
+    const cur = out[fam] ?? { confirmed: 0, contradicted: 0 }
+    if (r.verdict === "confirmed") cur.confirmed++
+    else if (r.verdict === "contradicted") cur.contradicted++
+    out[fam] = cur
+  }
+  return out
 }
 
 /** After an item is terminal: CHOOSE the next piece from what just happened (chooseNextBundleItem) and persist it pending. */
@@ -495,7 +540,8 @@ async function persistNextFollowOn(svc: Svc, ctx: ChainContext, origin: { itemId
   const { items, error } = await loadItems(svc, ctx.brokerageId, ctx.bundleId)
   if (error) return { scheduled: false, channel: null, remaining: 0, reason: `the bundle's items could not be read (${error}) — the chain stops here, honestly` }
   const later = items.filter((i) => i.order_index > origin.orderIndex && i.id !== origin.itemId)
-  const { next, choice } = chooseNextBundleItem(items, origin, after)
+  const measured = await readMeasuredChannelHistory(svc, ctx.brokerageId, ctx.audience.contact_id)
+  const { next, choice } = chooseNextBundleItem(items, origin, after, measured)
   // Every passed-over piece leaves its own visible record (cancelled, with its why) — never a silent gap in the chain.
   for (const sk of choice.skipped) {
     const item = items.find((i) => i.id === sk.item_id)

@@ -191,6 +191,27 @@ export async function approveArtifactAction(input: { documentId: string; sha256:
   return r.ok ? { success: true, promoted: r.promoted?.note ?? null } : { success: false, error: r.error, held: r.held }
 }
 
+/**
+ * WAVE 159 (ZD2 — Z17): ONE approved file → how it goes to ONE contact by email, text, their portal and mail. Each variant carries
+ * the same approved bytes, a door link minted for that contact, the legal lines its channel must carry, and the contact's own
+ * permission — a variant that cannot carry one of those comes back refused with its reason (lib/documents/artifact-producer.ts
+ * artifactChannelVariantsFor). The session names the tenant and the person, who needs the SEPARATE send authority. Nothing is sent
+ * here: this is what a sending door carries.
+ */
+export async function getArtifactChannelVariantsAction(input: { documentId: string; contactId: string }): Promise<{ success: true; variants: Array<import("@/lib/documents/artifact-producer").ArtifactChannelVariant> } | Fail> {
+  const w = await writer()
+  if (!("ok" in w)) return w
+  if (!UUID.test(String(input?.documentId ?? "")) || !UUID.test(String(input?.contactId ?? ""))) return { success: false, error: "Choose a file and who it goes to first." }
+  const { artifactChannelVariantsFor } = await import("@/lib/documents/artifact-producer")
+  const { encryptSecret, decryptSecret, isEncrypted } = await import("@/lib/security/secret-crypto")
+  const { siteUrl } = await import("@/lib/platform/site-url")
+  const r = await artifactChannelVariantsFor(await service(), {
+    brokerageId: w.brokerageId, documentId: input.documentId, contactId: input.contactId, origin: siteUrl(),
+    sealer: { seal: encryptSecret, open: decryptSecret, isSealed: isEncrypted }, actor: { userId: w.userId, userType: w.userType },
+  })
+  return r.ok ? { success: true, variants: r.variants } : { success: false, error: `This file can't be prepared for that person: ${r.reason}.` }
+}
+
 /** Reorder / remove chapters of a book's edition (the stored layout; the next edition is a NEW version needing approval). */
 export async function setBookEditionLayoutAction(bookId: string, order: number[]): Promise<{ success: boolean; error?: string; changed?: boolean }> {
   const w = await writer()

@@ -564,7 +564,17 @@ export interface RecommendedPlay {
   why: string[]
   /** The play the context preferred when it was not eligible, and the gate that refused it. */
   fellBackFrom: { play: ReadinessPlay; because: string } | null
+  /** What the choice rests on: THIS person's measured outcomes of earlier plays (first-party, reconciled), or inference only. */
+  evidence: { basis: "measured" | "inferred"; detail: string }
 }
+
+/**
+ * WAVE 159 (ZD2, RA03 learning): THIS person's measured outcomes of earlier recommended plays — read from the movement ledger's
+ * closed rows (movement_signals.outcome, set by the reconciler or a person's mark; the play is the one the row's moment recommended).
+ * `landed` = they engaged, booked, listed, bought or moved after it; `unanswered` = the row closed with no change.
+ */
+export type MeasuredPlayHistory = Partial<Record<ReadinessPlay, { landed: number; unanswered: number }>>
+const PLAY_WORDS: Readonly<Record<ReadinessPlay, string>> = Object.freeze({ invite: "an invitation to talk", explain: "a plain explanation", match: "matched homes", clarify: "one easy question", watch: "watching", stay_quiet: "staying quiet" } as Record<ReadinessPlay, string>)
 
 const NEVER = "Never mention what was observed, where it came from, any life event, a score or a probability; offer, never push."
 
@@ -573,7 +583,7 @@ const NEVER = "Never mention what was observed, where it came from, any life eve
  * it rides). An independent HOLDOUT subject is offered watch / stay quiet only — unless the person told us themselves (the person
  * asked; a measurement never withholds an answer).
  */
-export function readinessPlays(moment: MovingMoment, menu: OpportunityMenu | null, reading: OpportunityReading, opts: { holdout?: boolean; persona?: MovingMomentFacts["persona"] } = {}): ReadinessPlays {
+export function readinessPlays(moment: MovingMoment, menu: OpportunityMenu | null, reading: OpportunityReading, opts: { holdout?: boolean; persona?: MovingMomentFacts["persona"]; measured?: MeasuredPlayHistory | null } = {}): ReadinessPlays {
   const modeStatus = (m: LifeEventEngagementMode) => menu?.options.find((o) => o.mode === m) ?? null
   const stated = reading.primary?.stage === "stated"
   const holdout = opts.holdout === true && !stated
@@ -603,7 +613,7 @@ export function readinessPlays(moment: MovingMoment, menu: OpportunityMenu | nul
   options.push({ play: "watch", mode: "quiet_monitoring", status: moment.personLevel && !quiet ? "eligible" : "not_eligible", why: moment.personLevel && !quiet ? "keep reading the approved signals; new evidence re-opens the decision (no timer)" : "nothing to watch for this subject", brief: null })
   options.push({ play: "stay_quiet", mode: "quiet_monitoring", status: "eligible", why: "always permitted — doing nothing is a kind answer when evidence is thin, mixed or unwelcome", brief: null })
   const floor = quiet || moment.decision_window.window === "unknown" && !desire ? "stay_quiet" : "watch"
-  return { options, floor, holdout, recommended: recommendReadinessPlay(moment, options, reading, { quiet, contradicted, holdout, persona: opts.persona ?? null, screen }) }
+  return { options, floor, holdout, recommended: recommendReadinessPlay(moment, options, reading, { quiet, contradicted, holdout, persona: opts.persona ?? null, screen, measured: opts.measured ?? null }) }
 }
 
 // ── WAVE 159 (ZD2, RA03 / P18): the contextual recommendation over the eligible plays ──────────────────────────────────────────
@@ -631,11 +641,11 @@ const SITUATION_HELP: Readonly<Record<string, { side: "seller" | "buyer" | "any"
 })
 
 /** PURE. The recommended play over the eligible options (see RecommendedPlay). @proofSeam scripts/wave159-zd2-guard.ts */
-export function recommendReadinessPlay(moment: MovingMoment, options: readonly ReadinessPlayOption[], reading: OpportunityReading, ctx: { quiet: boolean; contradicted: boolean; holdout: boolean; persona: MovingMomentFacts["persona"]; screen: (b: string) => string }): RecommendedPlay {
+export function recommendReadinessPlay(moment: MovingMoment, options: readonly ReadinessPlayOption[], reading: OpportunityReading, ctx: { quiet: boolean; contradicted: boolean; holdout: boolean; persona: MovingMomentFacts["persona"]; screen: (b: string) => string; measured?: MeasuredPlayHistory | null }): RecommendedPlay {
   const window = moment.decision_window.window
   const bucket = BUCKET_WORDS[window]
   const why: string[] = []
-  const quietPlay = (w: string, play: ReadinessPlay = "stay_quiet"): RecommendedPlay => ({ play, artifact: null, brief: null, cadence: play === "watch" ? "no outreach — new evidence re-opens the decision" : "none — they are left in peace", handoff: null, why: [w], fellBackFrom: null })
+  const quietPlay = (w: string, play: ReadinessPlay = "stay_quiet"): RecommendedPlay => ({ play, artifact: null, brief: null, cadence: play === "watch" ? "no outreach — new evidence re-opens the decision" : "none — they are left in peace", handoff: null, why: [w], fellBackFrom: null, evidence: { basis: "inferred", detail: "nothing measured overrides consent, their own words or the holdout" } })
   if (ctx.quiet) return quietPlay(moment.negative_evidence.some((n) => n.key === "opted_out") ? "They opted out — doing nothing is the respectful answer." : moment.negative_evidence.some((n) => n.key === "declined") ? "They declined help — we wait until they come back to us." : moment.outreach_permission === "consent_refused" ? "They have not given consent to be contacted — nothing is sent." : "Not a person we hold — no one to help yet.")
   if (ctx.contradicted) return quietPlay(moment.negative_evidence.some((n) => n.basis === "person_stated") ? "Their own words (they told us they are staying put) outrank everything else — we watch, and act only if they tell us something new." : "The evidence is stale or contradicted — we watch for something new rather than act on it.", "watch")
   if (ctx.holdout) return quietPlay("An independent holdout for outcome learning — watched, not contacted on this evidence.", "watch")
@@ -658,9 +668,24 @@ export function recommendReadinessPlay(moment: MovingMoment, options: readonly R
   const asked = reading.primary?.stage === "stated"
   const prefer: ReadinessPlay = blocked ? "explain" : near ? "invite" : mid ? (side === "buyer" && moment.ability_to_act.level === "able" ? "match" : "explain") : window === "unknown" ? "clarify" : "explain"
   const eligible = (p: ReadinessPlay) => options.find((o) => o.play === p && o.status !== "not_eligible") ?? null
-  const ladder: ReadinessPlay[] = [prefer, ...(["explain", "clarify", "watch", "stay_quiet"] as ReadinessPlay[]).filter((p) => p !== prefer)]
+  // RA03 LEARNING: THIS person's measured outcomes come before the context's preference. A play that went unanswered at least twice
+  // with them and never landed yields to an eligible outward play that DID land with them; nothing measured ever opens a gate
+  // (consent, their own words and the holdout returned above). With nothing measured, the choice is labelled inferred.
+  const m = ctx.measured ?? null
+  const tally = (p: ReadinessPlay) => m?.[p] ?? { landed: 0, unanswered: 0 }
+  const wentUnanswered = (p: ReadinessPlay) => tally(p).unanswered >= 2 && tally(p).landed === 0
+  const learned = m && wentUnanswered(prefer) ? (["invite", "explain", "match", "clarify"] as ReadinessPlay[]).find((p) => p !== prefer && tally(p).landed > 0 && !!eligible(p)) ?? null : null
+  const first = learned ?? prefer
+  const ladder: ReadinessPlay[] = [first, ...(["explain", "clarify", "watch", "stay_quiet"] as ReadinessPlay[]).filter((p) => p !== first && !(learned && p === prefer))]
   const chosen = ladder.find((p) => !!eligible(p)) ?? "stay_quiet"
-  const refused = chosen !== prefer ? options.find((o) => o.play === prefer) ?? null : null
+  const refused = learned ? null : chosen !== prefer ? options.find((o) => o.play === prefer) ?? null : null
+  const said = (p: ReadinessPlay) => `${tally(p).landed} landed, ${tally(p).unanswered} unanswered`
+  const evidence: RecommendedPlay["evidence"] = learned && chosen === learned
+    ? { basis: "measured", detail: `with them: ${PLAY_WORDS[prefer]} — ${said(prefer)}; ${PLAY_WORDS[learned]} — ${said(learned)}` }
+    : m && (tally(chosen).landed + tally(chosen).unanswered) > 0
+      ? { basis: "measured", detail: `with them: ${PLAY_WORDS[chosen]} — ${said(chosen)}` }
+      : { basis: "inferred", detail: "chosen from their timing and situation — no measured outcome of this play with them yet" }
+  if (learned && chosen === learned) why.push(`What we measured with them: ${PLAY_WORDS[prefer]} went unanswered ${tally(prefer).unanswered} times, while ${PLAY_WORDS[learned]} drew a response — so ${PLAY_WORDS[learned]} this time.`)
   // ── the artifact and the brief fit the situation and the side (a situation for the other side falls back to the side's help)
   const help = persona && (SITUATION_HELP[persona].side === "any" || SITUATION_HELP[persona].side === side || side === "both") ? SITUATION_HELP[persona] : null
   const sideHelp = side === "buyer" ? { artifact: blocked ? "a what-makes-it-possible guide (financing steps, what to ask a lender they choose)" : "a home-buying steps guide matched to their timing", brief: "Plain help with what makes a purchase possible and how their timing fits; one easy next step." }
@@ -671,7 +696,7 @@ export function recommendReadinessPlay(moment: MovingMoment, options: readonly R
   const brief = !outward ? null : ctx.screen(`${(help ?? sideHelp).brief} Timing: ${bucket}.`)
   const handoff = asked && near && outward ? "agent" : null
   if (handoff) why.push("They asked us themselves and their timing is near — a person takes it from here.")
-  return { play: chosen, artifact, brief, cadence: outward ? BUCKET_CADENCE[window] : "no outreach — new evidence re-opens the decision", handoff, why, fellBackFrom: refused ? { play: prefer, because: refused.why } : null }
+  return { play: chosen, artifact, brief, cadence: outward ? BUCKET_CADENCE[window] : "no outreach — new evidence re-opens the decision", handoff, why, fellBackFrom: learned && chosen === learned ? { play: prefer, because: `measured with them: ${said(prefer)}` } : refused ? { play: prefer, because: refused.why } : null, evidence }
 }
 
 // ── independent holdouts (the ONE arm picker) ─────────────────────────────────────────────────────────────────────────────────

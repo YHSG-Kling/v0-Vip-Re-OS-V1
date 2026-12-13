@@ -515,7 +515,9 @@ async function sectionB() {
   const sizes = await pageSizes(bytes)
   // WAVE 159 (Y1A, owner addendum 2026-12-09 §1B — the FULL deck): every stored slide still prints, in order; the chapters the stored
   // deck lacks (the local market, comparable sales) are added in their place as MARKED discussion items, never invented.
-  const titles = ["Pricing Your Home", "Estimated Value Range", "Your local market", "Comparable sales", "Net to You at 3 Price Points", "Marketing Plan", "Required Forms", "Timeline", "Your agent", "Disclosures"]
+  // WAVE 159 (ZD2, P5 net-sheet provenance): the net sheet is followed by HOW its figures were made (lib/offers/net-sheet-calc.ts
+  // netSheetProvenance — version, assumptions, dates, the fees the agent confirms), so the deck carries one more page in that place.
+  const titles = ["Pricing Your Home", "Estimated Value Range", "Your local market", "Comparable sales", "Net to You at 3 Price Points", "How these figures were made", "Marketing Plan", "Required Forms", "Timeline", "Your agent", "Disclosures"]
   const isDeck = (pg: string[], sz: Array<{ w: number; h: number }>, want: string[]) => sz.length >= want.length && sz.every((s) => s.w > s.h) && want.every((t, i) => (pg[i] ?? "").split("\n")[0].includes(t.slice(0, 20)))
   check(`SLIDES · ${sizes.length} landscape 16:9 pages, one per stored slide in order (the two stored title slides are ONE cover), then the agent and disclosures slides; the record's page count matches`, isDeck(pages, sizes, titles) && sizes.every((s) => s.w === 960 && s.h === 540) && rec.page_count === sizes.length && rec.toc.length === titles.length, { first: pages.map((p) => p.split("\n")[0]), sizes: sizes[0] })
   const cp = await load("lib/documents/client-pdf.ts")

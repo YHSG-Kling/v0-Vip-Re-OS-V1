@@ -185,30 +185,153 @@ export function sellerPrivateFiguresOf(row: { cma_low_value?: unknown; cma_mid_v
 }
 
 // A money-shaped number: optional $, digits with or without thousands commas, optional decimals, optional magnitude word.
-const FIGURE_TOKEN_RE = /(\$\s*)?(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?\s*(k|thousand|m|mm|million)?(?![a-z0-9])/gi
+const FIGURE_TOKEN_RE = /(\$\s*)?(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?\s*(k|grand|thousand|m|mm|mil|million)?(?![a-z0-9])/gi
+const MAGNITUDE: Readonly<Record<string, number>> = { k: 1_000, grand: 1_000, thousand: 1_000, m: 1_000_000, mm: 1_000_000, mil: 1_000_000, million: 1_000_000 }
+const SMALL_WORDS: Readonly<Record<string, number>> = {
+  zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13,
+  fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19,
+}
+const TENS_WORDS: Readonly<Record<string, number>> = { twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 }
+// A range joins two written amounts; the magnitude written once ("$410-430K", "four hundred to four hundred thirty thousand") is
+// read onto both ends. A hedge ("about", "around", "in the low") marks an amount written to a rounder precision than the figure.
+const RANGE_JOIN_RE = /^\s*(?:-|–|—|to|and|or|through)\s*\$?\s*$/i
+const HEDGE_BEFORE_RE = /(?:about|around|roughly|approximately|approx\.?|nearly|near|close to|just (?:under|over|above|below)|almost|~|in the (?:low|mid|high|upper|lower))\s*\$?\s*$/i
+
+/** One amount written in free text, wherever it came from (digits or words). */
+interface WrittenAmount { start: number; end: number; value: number; magnitude: number; approx: boolean; plainDigits: string | null; band?: number }
+
+/** Digits, with or without a magnitude word ("432,500", "$433K", "420k", "1.2 million"). */
+function digitAmounts(t: string): WrittenAmount[] {
+  const out: WrittenAmount[] = []
+  FIGURE_TOKEN_RE.lastIndex = 0
+  for (let m = FIGURE_TOKEN_RE.exec(t); m; m = FIGURE_TOKEN_RE.exec(t)) {
+    const [whole, dollar, intPart, dec, mag] = m
+    const digits = intPart.replace(/,/g, "")
+    const base = Number(`${digits}${dec ?? ""}`)
+    if (!Number.isFinite(base)) continue
+    const magnitude = mag ? MAGNITUDE[mag.toLowerCase()] ?? 1 : 1
+    // A bare four-digit 1900–2100 with no $ and no magnitude is a year, not money.
+    const plainYear = !dollar && !mag && !intPart.includes(",") && !dec && /^(19|20)\d\d$/.test(digits)
+    out.push({ start: m.index, end: m.index + whole.length, value: base * magnitude, magnitude, approx: magnitude > 1, plainDigits: plainYear ? digits : null })
+  }
+  return out
+}
+
+/** Amounts written out in words: "four hundred twelve thousand five hundred", "half a million", "one point two million". */
+function wordAmounts(t: string): WrittenAmount[] {
+  const out: WrittenAmount[] = []
+  const toks: Array<{ w: string; start: number; end: number }> = []
+  const re = /[a-z]+/gi
+  for (let m = re.exec(t); m; m = re.exec(t)) toks.push({ w: m[0].toLowerCase(), start: m.index, end: m.index + m[0].length })
+  const isNum = (w: string | undefined) => !!w && (w in SMALL_WORDS || w in TENS_WORDS || w === "hundred" || w in MAGNITUDE)
+  let i = 0
+  while (i < toks.length) {
+    const w = toks[i].w
+    const half = (w === "half" || w === "quarter") && toks[i + 1]?.w === "a" && (toks[i + 2]?.w === "million" || toks[i + 2]?.w === "mil")
+    if (half) { out.push({ start: toks[i].start, end: toks[i + 2].end, value: (w === "half" ? 0.5 : 0.25) * 1_000_000, magnitude: 1_000_000, approx: true, plainDigits: null }); i += 3; continue }
+    const leadA = w === "a" && (toks[i + 1]?.w === "hundred" || toks[i + 1]?.w === "thousand" || toks[i + 1]?.w === "million")
+    if (!(w in SMALL_WORDS) && !(w in TENS_WORDS) && !leadA) { i++; continue }
+    let total = 0, current = 0, magnitude = 1, j = i, decimals = ""
+    if (leadA) { current = 1; j = i + 1 }
+    for (; j < toks.length; j++) {
+      const x = toks[j].w
+      if (x in SMALL_WORDS) current += SMALL_WORDS[x]
+      else if (x in TENS_WORDS) current += TENS_WORDS[x]
+      else if (x === "hundred") current = (current || 1) * 100
+      else if (x in MAGNITUDE) { const sc = MAGNITUDE[x]; const n = (current || 1) + (decimals ? Number(`0.${decimals}`) : 0); total += n * sc; current = 0; decimals = ""; magnitude = Math.max(magnitude, sc) }
+      else if (x === "point" && current > 0) {
+        while (toks[j + 1] && toks[j + 1].w in SMALL_WORDS && SMALL_WORDS[toks[j + 1].w] < 10) { decimals += String(SMALL_WORDS[toks[j + 1].w]); j++ }
+        if (!(toks[j + 1]?.w in MAGNITUDE)) break
+      }
+      else if (x === "and" && isNum(toks[j + 1]?.w)) {
+        // "four hundred AND twelve" and "four hundred and thirty-two thousand five hundred" continue the amount; "four hundred and four
+        // hundred thirty thousand" (a hundreds group again before any magnitude) and "four hundred thousand and four hundred thirty
+        // thousand" (the same magnitude again) are ranges — the first amount ends here.
+        let k = j + 1, range = false
+        while (k < toks.length && isNum(toks[k].w)) {
+          const y = toks[k].w
+          if (y in MAGNITUDE) { if (total > 0 && MAGNITUDE[y] >= magnitude) range = true; break }
+          if (y === "hundred" && current >= 100) { range = true; break }
+          k++
+        }
+        if (range) break
+      }
+      else break
+    }
+    const end = toks[Math.max(i, j - 1)].end
+    const value = total + current
+    if (value > 0) out.push({ start: toks[i].start, end, value, magnitude, approx: true, plainDigits: null })
+    i = Math.max(j, i + 1)
+  }
+  return out
+}
+
+// A price BAND written as a decade of hundreds of thousands: "the low 400s", "mid-$400s", "low-to-mid 400s", "the high four hundreds".
+const BAND_RE = /\b(low|lower|mid|middle|high|upper)(?:[- ]to[- ](mid|middle|high|upper))?[- ]+\$?(\d{1,3})(?:,?000)?['’]?s\b/gi
+const BAND_WORD_RE = /\b(low|lower|mid|middle|high|upper)(?:[- ]to[- ](mid|middle|high|upper))?[- ]+(one|two|three|four|five|six|seven|eight|nine) hundreds\b/gi
+const BAND_PART: Readonly<Record<string, [number, number]>> = { low: [0, 1 / 3], lower: [0, 1 / 3], mid: [1 / 3, 2 / 3], middle: [1 / 3, 2 / 3], high: [2 / 3, 1], upper: [2 / 3, 1] }
+function bandAmounts(t: string): WrittenAmount[] {
+  const out: WrittenAmount[] = []
+  for (const [re, word] of [[BAND_RE, false], [BAND_WORD_RE, true]] as const) {
+    re.lastIndex = 0
+    for (let m = re.exec(t); m; m = re.exec(t)) {
+      const n = word ? SMALL_WORDS[m[3].toLowerCase()] * 100 : Number(m[3])
+      if (!(n >= 100 && n % 100 === 0) && !(n >= 1 && n <= 9)) continue
+      const floor = (n >= 100 ? n : n * 100) * 1_000
+      const [lo] = BAND_PART[m[1].toLowerCase()], [, hi] = BAND_PART[(m[2] ?? m[1]).toLowerCase()]
+      const a = floor + lo * 100_000, b = floor + hi * 100_000
+      out.push({ start: m.index, end: m.index + m[0].length, value: (a + b) / 2, magnitude: 1_000, approx: true, plainDigits: null, band: (b - a) / 2 })
+    }
+  }
+  return out
+}
+
+/** The half-width an amount written this way stands for: to the dollar for exact digits; for a rounded amount (a magnitude word,
+ *  words, a hedge), half its last written unit — trailing zeros are not significant, and at least two significant digits are read
+ *  (so "$410K" covers 405,000–415,000 but a round "$400K" is not stretched to cover 450,000). */
+function amountTolerance(a: WrittenAmount): number {
+  if (a.band) return a.band
+  if (!a.approx) return 0.5
+  const v = Math.round(Math.abs(a.value))
+  if (v < 10) return 0.5
+  const digits = String(v).length
+  let tz = 0
+  for (let x = v; x > 0 && x % 10 === 0; x = x / 10) tz++
+  return Math.min(10 ** tz, 10 ** Math.max(0, digits - 2)) / 2
+}
 
 /**
- * PURE — the labels of this seller's figures that appear in free text, however written: "$432,500", "432,500", "432500",
- * "432.5k", "$433K" (a magnitude word matches the figure ROUNDED to the precision written). A bare four-digit 1900–2100 is read as
- * a year, not money. URLs are set aside (an id in a link is not a figure). Empty = clean. Never returns an amount.
+ * PURE — every amount written in free text, however written: digits ("$432,500", "432500", "432.5k", "$433K", "420k", "1.2M"),
+ * words ("four hundred twelve thousand five hundred", "half a million", "one point two million", "four hundred grand"), a range
+ * whose magnitude is written once ("$410-430K", "410 to 430 thousand", "four hundred to four hundred thirty thousand"), and a
+ * hedged amount ("about $410,000"), and a band ("the low 400s", "mid-$400s", "the high four hundreds"). URLs are set aside (an id in a link is not a figure); a bare four-digit 1900–2100 is a year.
+ * Exported for the proof; the screen below is the door every surface calls.
+ */
+export function writtenAmounts(text: string | null | undefined): Array<{ value: number; tolerance: number }> {
+  if (!text) return []
+  const t = text.replace(/https?:\/\/\S+/g, " ")
+  const all = [...digitAmounts(t), ...wordAmounts(t), ...bandAmounts(t)].sort((a, b) => a.start - b.start)
+  for (let i = 0; i + 1 < all.length; i++) {
+    const a = all[i], b = all[i + 1]
+    if (a.magnitude === 1 && b.magnitude > 1 && a.value < 1_000 && RANGE_JOIN_RE.test(t.slice(a.end, b.start))) {
+      a.value *= b.magnitude; a.magnitude = b.magnitude; a.approx = true; a.plainDigits = null
+    }
+  }
+  for (const a of all) if (!a.approx && HEDGE_BEFORE_RE.test(t.slice(Math.max(0, a.start - 24), a.start))) a.approx = true
+  return all.filter((a) => a.plainDigits === null).map((a) => ({ value: a.value, tolerance: amountTolerance(a) }))
+}
+
+/**
+ * PURE — the labels of this seller's figures that appear in free text, however written (writtenAmounts above: digits, magnitude
+ * words, words, ranges, hedges). An amount matches a figure when the figure, read to the precision the text was written to, is
+ * that amount. Empty = clean. Never returns an amount.
  */
 export function findSellerPrivateFigures(text: string | null | undefined, figures: readonly SellerPrivateFigure[]): string[] {
   if (!text || !figures.length) return []
-  const t = text.replace(/https?:\/\/\S+/g, " ")
   const hits = new Set<string>()
-  FIGURE_TOKEN_RE.lastIndex = 0
-  for (let m = FIGURE_TOKEN_RE.exec(t); m; m = FIGURE_TOKEN_RE.exec(t)) {
-    const [, dollar, intPart, dec, mag] = m
-    const digits = intPart.replace(/,/g, "")
-    if (!dollar && !mag && !intPart.includes(",") && /^(19|20)\d\d$/.test(digits) && !dec) continue
-    const base = Number(`${digits}${dec ?? ""}`)
-    if (!Number.isFinite(base)) continue
-    const w = (mag ?? "").toLowerCase()
-    const scale = w === "k" || w === "thousand" ? 1_000 : w === "m" || w === "mm" || w === "million" ? 1_000_000 : 1
-    const value = base * scale
-    // The precision the text was written to: a magnitude word rounds to its last written digit, a plain number to the dollar.
-    const step = scale === 1 ? 1 : scale / 10 ** (dec ? dec.length - 1 : 0)
-    for (const f of figures) if (Math.abs(f.value - value) <= Math.max(0.5, step / 2)) hits.add(f.label)
+  for (const a of writtenAmounts(text)) {
+    if (Math.abs(a.value) < SELLER_FIGURE_FLOOR / 2) continue
+    for (const f of figures) if (Math.abs(f.value - a.value) <= a.tolerance) hits.add(f.label)
   }
   return [...hits]
 }
