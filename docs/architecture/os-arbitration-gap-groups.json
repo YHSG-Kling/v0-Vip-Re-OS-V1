@@ -171,17 +171,15 @@
    ]
   },
   "autonomousConsequentialWithoutRecovery": {
-   "rows": 5,
-   "withoutOwnPathRecovery": 323,
-   "boundByRule": 318,
+   "rows": 0,
+   "withoutOwnPathRecovery": 321,
+   "boundByRule": 321,
    "boundByKind": {
     "kernel_event": 198,
-    "manager_signal": 120
+    "manager_signal": 120,
+    "orchestrator_event": 3
    },
-   "noRetryPathByKind": {
-    "orchestrator_event": 3,
-    "webhook": 2
-   },
+   "noRetryPathByKind": {},
    "survivors": [
     {
      "kind": "manager_signal",
@@ -190,6 +188,10 @@
     {
      "kind": "kernel_event",
      "text": "bound by rule (addendum §5 \"Operational retries, missed sends, dead-letter queue and recovery → cron_manager\"): replayFailedKernelReactions @ lib/kernel/kernel-reaction-replay.ts:173 — a failed reaction receipt is re-dri"
+    },
+    {
+     "kind": "orchestrator_event",
+     "text": "bound by rule (addendum §5 \"Operational retries, missed sends, dead-letter queue and recovery → cron_manager\"): replayFailedOrchestratorReactions @ lib/kernel/kernel-reaction-replay.ts:323 — a failed registered reaction'"
     }
    ],
    "note": "recovery is REPORTED per row but is not a judged link (ECC agent-architecture-audit layer 12 cross-check): a failed autonomous run with no retry / sweep / escalation on its path. `rows` = rows with NO retry path at all (after the §5 rule binds each kind to its VERIFIED cron_manager survivor); a kind with no verified survivor (a kernel event's fan-out failure is logged, never re-driven) stays counted, never hidden"

@@ -17,6 +17,7 @@ import { registerEventDispatcher } from "@/lib/events/dispatcher-registry"
 import type { Event, EventInput } from "@/lib/orchestrator/event-types"
 import { EVENT_TYPES } from "@/lib/events/types" // the module, not the barrel (proxy-graph budget)
 import { KernelEvent } from "@/lib/kernel/events"
+import { orchestratorReactionAction } from "@/lib/kernel/kernel-reaction-replay"
 
 // THE SERVICE CLIENT, NOT THE COOKIE ONE (lane 86F). This module is dispatched
 // from emitEventFromCron (poll-did-videos, render-composition, the image
@@ -321,7 +322,24 @@ const EVENT_HANDLERS: Record<string, EventHandlerInvoker> = {
  * FAILURE, not a silent skip: a `case` below can only reach this for a type the map is
  * supposed to service, so "no entry" means the two lists drifted apart.
  */
-async function dispatchRegistered(event: Event): Promise<ProcessingResult> {
+/**
+ * WAVE 159 round Z (lane ZB — Z18 / RA13, "the five residual unbound recovery rows"). A registered reaction that FAILED was
+ * logged to event_processing_log and then lost: markEventProcessed stamps the lifecycle row processed whatever happened, and
+ * nothing re-drove it (os-health's event_backlog only showed a person the count). Three of the five rows the arbitration
+ * census still listed as "no retry / sweep / escalation" were these reactions (journey.all_tasks_done, journey.stage_completed,
+ * video.script_approved). BUILT ON THE SURVIVORS, the kernel bus's own pattern (lib/kernel/kernel-reaction-replay.ts): every
+ * registered dispatch now writes ONE receipt through withActionLedger — action `orchestrator.reaction.<event type, its dot spelled __>`, keyed by
+ * the lifecycle event (`orchestrator_reaction:<event id>`), so
+ *   · a DUPLICATE delivery of the same event replays the first outcome and never reacts twice (an executed key);
+ *   · a FAILED reaction leaves a failed receipt that replayFailedOrchestratorReactions re-drives through THIS function on the
+ *     reaper net's health lane — the ledger re-claims it (attempts + 1) a bounded number of times, then stamps loop_stopped,
+ *     which os-health's ledger_loop_stops hands to a person (a dead letter with its reason, never a silent drop);
+ *   · a refusing ledger changes nothing on a FIRST delivery (the reaction runs exactly as before); a replay never reacts on a
+ *     claim it could not make (the same rule as reactsOnNonActingClaim).
+ * The reactions themselves stay repeat-safe by their own gates (the portal message's at-most-once cycle, the render's
+ * already_staged), so even a replay that races a live dispatch posts and renders once.
+ */
+async function dispatchRegistered(event: Event, opts: { replaying?: boolean } = {}): Promise<ProcessingResult> {
   const startTime = Date.now()
   const handler = `registry:${event.event_type}`
   const invoke = EVENT_HANDLERS[event.event_type]
@@ -333,17 +351,49 @@ async function dispatchRegistered(event: Event): Promise<ProcessingResult> {
       processing_time_ms: Date.now() - startTime,
     }
   }
-  try {
-    await invoke(event)
-    return { success: true, handler, processing_time_ms: Date.now() - startTime }
-  } catch (error) {
-    return {
-      success: false,
-      handler,
-      error: error instanceof Error ? error.message : "Unknown error",
-      processing_time_ms: Date.now() - startTime,
-    }
+  // Assigned inside the ledger's callbacks — typed by assertion so the compiler does not narrow them to their initial null.
+  let failure = null as string | null
+  let held = null as string | null
+  const react = async (): Promise<void> => {
+    try { await invoke(event) } catch (error) { failure = error instanceof Error ? error.message : "Unknown error" }
   }
+  try {
+    const { withActionLedger, LEDGER_LOOP_STOPPED } = await import("@/lib/kernel/action-ledger")
+    await withActionLedger<void>({
+      brokerageId: event.brokerage_id,
+      action: orchestratorReactionAction(event.event_type),
+      actor: { type: "system" },
+      subject: { type: "lifecycle_event", id: event.id },
+      idempotencyKey: `orchestrator_reaction:${event.id}`,
+      systemSource: "orchestrator_event",
+      detail: { lifecycle_event_id: event.id, event_type: event.event_type, handler, replay: opts.replaying === true },
+    }, react, {
+      settle: () => (failure ? { status: "failed", outcome: "reaction_failed", error: failure } : { status: "executed", outcome: "reaction_completed" }),
+      replay: (claim) => {
+        if (claim.kind === "refused" && !opts.replaying && !String(claim.error ?? "").startsWith(LEDGER_LOOP_STOPPED)) return react()
+        if (claim.kind !== "replay") held = claim.kind === "refused" ? claim.error : `an earlier dispatch of this event is ${claim.kind}`
+      },
+    }, { client: createServiceClient() })
+  } catch (error) {
+    failure = failure ?? (error instanceof Error ? error.message : "Unknown error")
+  }
+  if (failure) return { success: false, handler, error: failure, processing_time_ms: Date.now() - startTime }
+  const stopped = typeof held === "string" && held.startsWith("loop_stopped")
+  return stopped
+    ? { success: false, handler, error: held ?? "loop_stopped", processing_time_ms: Date.now() - startTime }
+    : { success: true, handler, processing_time_ms: Date.now() - startTime }
+}
+
+/**
+ * THE REPLAY DOOR (Z18 / RA13) — re-drive ONE failed registered reaction with its ORIGINAL lifecycle event (rebuilt from the row
+ * by lib/kernel/kernel-reaction-replay.ts replayFailedOrchestratorReactions, its only caller). The ledger decides whether it may
+ * run (a failed key is re-claimed; an executed, in-flight or loop-stopped key never reacts again). Server-only, never an action.
+ */
+export async function redriveOrchestratorReaction(event: Event): Promise<ProcessingResult> {
+  if (!EVENT_HANDLERS[event.event_type]) {
+    return { success: false, handler: `registry:${event.event_type}`, error: `no EVENT_HANDLERS entry for ${event.event_type}`, processing_time_ms: 0 }
+  }
+  return dispatchRegistered(event, { replaying: true })
 }
 /**
  * emitEventFromCron — the trusted-context emitter (cron routes, render callbacks, the

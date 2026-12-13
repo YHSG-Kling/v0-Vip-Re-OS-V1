@@ -132,7 +132,7 @@ export const STATIC_AUDIO_HOST_RULES: readonly AudioHostRule[] = [
   {
     kind: "exact",
     host: "api.twilio.com",
-    why: "Twilio call recordings — the telephony provider (lib/providers/tenancy-matrix.ts) and the vendor voice_calls.recording_url points at, written by app/api/voice/twilio/recording/route.ts",
+    why: "Twilio call recordings — the telephone provider (lib/providers/tenancy-matrix.ts) and the vendor voice_calls.recording_url points at, written by app/api/voice/twilio/recording/route.ts",
   },
   {
     kind: "suffix",

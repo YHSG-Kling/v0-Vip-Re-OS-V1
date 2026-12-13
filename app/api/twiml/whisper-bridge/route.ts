@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { validateTwilioSignature } from "@/lib/voice/twilio-voice"
-import { updateWhisperBridgeStatus } from "@/lib/voice/whisper-bridge-status"
+import { updateWhisperBridgeStatus, stampWhisperAgentHeard } from "@/lib/voice/whisper-bridge-status"
 
 /**
  * TwiML Whisper Bridge Endpoint
@@ -105,45 +105,33 @@ export async function POST(req: NextRequest) {
     //
     // `call_whisper_logs.agent_heard` was READ BY CODE AND WRITTEN BY NOBODY
     // (census 1b) — app/dashboard/voice/review/[callId]/page.tsx:152 renders it
-    // on the call review page. Unlike most of that census this one does not
-    // render blank: the column carries a DDL DEFAULT of `true`, so the review
-    // page asserted "the agent heard the briefing" on EVERY whispered call,
-    // including calls the agent never picked up. A false claim on a review
-    // surface is worse than an empty one.
-    //
-    // This is where the fact becomes known, and it is knowable exactly. The
-    // answer TwiML plays `<Say>{whisper}</Say>` on the AGENT'S leg BEFORE it
-    // `<Dial>`s the contact, so the briefing is heard if and only if the agent
-    // leg was ANSWERED. Twilio reports that in the terminal call status.
-    //
-    // AUTHORIZATION: the tenant's Twilio signature verified above is this
-    // request's credential; the row is read in that tenant only.
-    const heard = agentAnsweredWhisper(callStatus, callDuration)
-    if (heard !== null) {
-      try {
-        const { createServiceClient } = await import("@/lib/supabase/service")
-        const svc = createServiceClient()
-        // The whisper row hangs off voice_calls, which is keyed by the provider
-        // call sid — the pointer lib/voice/twilio-outbound.ts placeWhisperBridgeCall
-        // stores when it places the bridge.
-        const { data: call } = await svc
-          .from("voice_calls")
-          .select("id")
-          .eq("vendor_call_id", callSid)
-          .eq("brokerage_id", brokerageId)
-          .maybeSingle()
-        if (call?.id) {
-          const { error } = await svc
-            .from("call_whisper_logs")
-            .update({ agent_heard: heard })
-            .eq("voice_call_id", (call as { id: string }).id)
-          if (error) {
-            console.error("[whisper-bridge] agent_heard NOT stamped — the review page keeps the DDL default 'true':", error.message)
-          }
-        }
-      } catch (e: any) {
-        console.error("[whisper-bridge] agent_heard stamp threw:", e?.message ?? e)
-      }
+    // on the call review page. The column carries a DDL DEFAULT of `true`, so
+    // the review page asserted "the agent heard the briefing" on EVERY
+    // whispered call, including calls the agent never picked up. The answer
+    // TwiML plays `<Say>{whisper}</Say>` on the AGENT'S leg BEFORE it `<Dial>`s
+    // the contact, so the briefing is heard if and only if the agent leg was
+    // ANSWERED. AUTHORIZATION: the tenant's Twilio signature verified above is
+    // this request's credential; the row is read in that tenant only.
+    // Wave 159 round Z (lane ZB): the pure answer and the write now live at
+    // lib/voice/whisper-bridge-status.ts (agentAnsweredWhisper, stampWhisperAgentHeard)
+    // so the dead-letter replay below runs the same code.
+    const heard = await stampWhisperAgentHeard({ callSid, brokerageId, callStatus, callDuration: callDuration ?? null })
+    if (!heard.ok) {
+      console.error("[whisper-bridge] agent_heard NOT stamped — the review page keeps the DDL default 'true':", heard.error)
+    }
+
+    // ── A WRITE THAT DID NOT LAND IS KEPT, NOT LOST (wave 159 round Z, lane ZB — Z18 / RA13) ──
+    // Twilio does not redeliver a status callback, so a refused write used to be a log line and nothing else. It is parked
+    // as an ingress dead letter (unique per tenant + call + status, so a duplicate delivery parks nothing new) and the daily
+    // reconciler (lib/kernel/ingress-reconciliation.ts) replays it through the same two writes; one that never lands ages
+    // to abandonment and reaches a person (self_heal_events + platform staff) after INGRESS_MAX_ATTEMPTS.
+    if (!writeback.success || !heard.ok) {
+      const { createServiceClient } = await import("@/lib/supabase/service")
+      const { parkIngressEvent } = await import("@/lib/kernel/ingress-continuity")
+      await parkIngressEvent(createServiceClient(), {
+        provider: "twilio", eventKind: "whisper_bridge_status", externalRef: `${brokerageId}:${callSid}:${callStatus}`,
+        payload: { brokerage_id: brokerageId, call_sid: callSid, call_status: callStatus, call_duration: callDuration ?? null, status_error: writeback.success ? null : writeback.error ?? null, heard_error: heard.ok ? null : heard.error ?? null },
+      })
     }
   }
 
@@ -152,32 +140,5 @@ export async function POST(req: NextRequest) {
   })
 }
 
-/**
- * PURE: Twilio's terminal call status for the AGENT leg → did the agent hear
- * the whispered briefing?
- *
- * The whisper is the first verb in the TwiML, so an ANSWERED leg heard it and an
- * unanswered one did not. Twilio spells its statuses with hyphens
- * ("no-answer"); the rest of this codebase spells the same ladder with
- * underscores, so both are accepted rather than one silently falling through.
- *
- * Returns null for a NON-TERMINAL status (queued / initiated / ringing). Those
- * arrive before the outcome is decided, and writing `false` on a ringing
- * callback would then be overwritten — or worse, not overwritten — by the
- * terminal one. Undecided stays unwritten.
- */
-// NOT exported: a Next.js route module may only export the HTTP verbs and the
-// route config keys — anything else fails the generated route type check.
-function agentAnsweredWhisper(status: string, durationRaw?: string | null): boolean | null {
-  const s = (status ?? "").trim().toLowerCase().replace(/-/g, "_")
-  if (["busy", "no_answer", "failed", "canceled", "cancelled"].includes(s)) return false
-  if (s === "in_progress" || s === "answered") return true
-  if (s === "completed") {
-    // A "completed" leg with zero billed seconds never carried audio — Twilio
-    // reports a hang-up-during-ring this way on some carriers.
-    const seconds = durationRaw != null ? Number.parseInt(durationRaw, 10) : NaN
-    if (Number.isFinite(seconds) && seconds <= 0) return false
-    return true
-  }
-  return null // queued / initiated / ringing — not decided yet
-}
+// TOMBSTONE (wave 159 round Z, lane ZB): agentAnsweredWhisper moved verbatim to lib/voice/whisper-bridge-status.ts
+// (module-private there) with the agent_heard write (stampWhisperAgentHeard) — the route and the dead-letter replay share it.

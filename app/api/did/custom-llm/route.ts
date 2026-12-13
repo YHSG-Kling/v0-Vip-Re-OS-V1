@@ -106,7 +106,11 @@ function checkAuth(request: NextRequest): boolean {
     try {
       const decoded = Buffer.from(header.slice(6), "base64").toString("utf-8")
       // Accept either "<key>" or "<key>:" or "user:<key>"
-      const candidate = decoded.includes(":") ? decoded.split(":").pop() : decoded
+      // WAVE 159 round Z (lane ZB): `split(":").pop()` read "<key>:" as an EMPTY password, so the Simli relay
+      // (app/api/live-agent/simli-turn sends `<key>:`, the shape this comment promises) was refused 401 on every turn since
+      // wave 62. HTTP Basic is `user:password` split at the FIRST colon: the password when there is one, else the user.
+      const colon = decoded.indexOf(":")
+      const candidate = colon < 0 ? decoded : decoded.slice(colon + 1) || decoded.slice(0, colon)
       // Constant time (wave 158): `===` on a shared key returns at the first differing byte. SURVIVOR: lib/security/constant-time.ts:22 secretsEqual.
       return secretsEqual(candidate, expected)
     } catch {
@@ -156,12 +160,14 @@ function extractMarkers(messages: any[]): { contactIds: string[]; embedSessionId
   return { contactIds: [...contactIds], embedSessionIds: [...embedSessionIds], platformLiveSessionIds: [...platformLiveSessionIds], cleaned }
 }
 
-/** The open, fresh PORTAL live session the authenticated portal door minted for this contact (its tenant), or null. */
-async function portalLiveSessionForContact(contactId: string): Promise<{ brokerageId: string } | null> {
+/** The open, fresh PORTAL live session the authenticated portal door minted for this contact (its tenant), or null. Z16 (wave
+ *  159 round Z): its id and agent are returned too — the agent whose face the door opened is the one re-asked every turn, and the
+ *  id is the row a withdrawn grant closes. */
+async function portalLiveSessionForContact(contactId: string): Promise<{ id: string; brokerageId: string; agentId: string | null } | null> {
   const supabase = createServiceClient()
   const { data: row, error } = await supabase
     .from("live_agent_sessions")
-    .select("brokerage_id, last_seen_at")
+    .select("id, brokerage_id, agent_id, last_seen_at")
     .eq("contact_id", contactId)
     .eq("surface", "portal")
     .eq("status", "active")
@@ -171,7 +177,7 @@ async function portalLiveSessionForContact(contactId: string): Promise<{ brokera
   if (error || !row?.brokerage_id) return null
   const seen = new Date(String(row.last_seen_at ?? "")).getTime()
   if (!Number.isFinite(seen) || Date.now() - seen > STALE_AFTER_MS) return null
-  return { brokerageId: row.brokerage_id as string }
+  return { id: row.id as string, brokerageId: row.brokerage_id as string, agentId: (row.agent_id as string | null) ?? null }
 }
 
 // ─── OpenAI-format SSE wrap — ONE writer for both deployments ─────────────────
@@ -354,29 +360,59 @@ interface EmbedContext {
    *  contact context on their VERY NEXT turn without the client having to
    *  resend a marker. */
   contactId: string | null
+  /** Z16 (wave 159 round Z): the session the door minted, as it recorded it — ended or not, which twin it showed, on which site,
+   *  and the metering row a withdrawn grant closes. */
+  endedAt: string | null
+  twinId: string | null
+  grantDomain: string | null
+  liveSessionId: string | null
+  metadata: Record<string, unknown>
+}
+
+/** PURE — the website a session's grant must name, derived exactly as the embed door derived it at mint (app/api/embed/session:
+ *  a verified-domain proof names its host; the platform's own site names the judged origin's hostname). */
+function embedGrantDomain(metadata: Record<string, unknown>, origin: string | null): string | null {
+  const proof = typeof metadata.origin_proof === "string" ? metadata.origin_proof : ""
+  if (proof.startsWith("verified:") && proof.length > "verified:".length) return proof.slice("verified:".length)
+  if (!origin) return null
+  try { return new URL(origin).hostname } catch { return null }
 }
 
 async function loadEmbedContext(embedSessionId: string): Promise<EmbedContext | null> {
   const supabase = createServiceClient()
   const { data: session } = await supabase
     .from("embed_sessions")
-    .select("brokerage_id, contact_id, embed_widget_id")
+    .select("brokerage_id, contact_id, embed_widget_id, ended_at, origin, metadata")
     .eq("id", embedSessionId)
     .maybeSingle()
   if (!session?.brokerage_id) return null
+  const metadata = session.metadata && typeof session.metadata === "object" && !Array.isArray(session.metadata) ? (session.metadata as Record<string, unknown>) : {}
 
   let agentId: string | null = null
+  let widgetTwinId: string | null = null
   if (session.embed_widget_id) {
     const { data: w } = await supabase
-      .from("embed_widgets").select("agent_id").eq("id", session.embed_widget_id).maybeSingle()
+      .from("embed_widgets").select("agent_id, default_twin_id").eq("id", session.embed_widget_id).eq("brokerage_id", session.brokerage_id).maybeSingle()
     agentId = w?.agent_id ?? null
+    widgetTwinId = w?.default_twin_id ?? null
   }
   let agentUserId: string | null = null
   if (agentId) {
     const { data: a } = await supabase.from("agents").select("user_id").eq("id", agentId).maybeSingle()
     agentUserId = a?.user_id ?? null
   }
-  return { brokerageId: session.brokerage_id, agentId, agentUserId, contactId: session.contact_id ?? null }
+  const recordedTwin = typeof metadata.twin_id === "string" && metadata.twin_id ? metadata.twin_id : null
+  const liveSessionId = typeof metadata.live_session_id === "string" && metadata.live_session_id ? metadata.live_session_id : null
+  return {
+    brokerageId: session.brokerage_id, agentId, agentUserId, contactId: session.contact_id ?? null,
+    endedAt: (session.ended_at as string | null) ?? null,
+    // The twin the door recorded at mint; a session minted before it recorded one falls back to the door's own rule (the pinned
+    // twin, else the agent's default twin — read by decideLiveAgentSpeech's faceOfSessionTwin).
+    twinId: recordedTwin ?? widgetTwinId,
+    grantDomain: embedGrantDomain(metadata, (session.origin as string | null) ?? null),
+    liveSessionId,
+    metadata,
+  }
 }
 
 // ─── System prompt ──────────────────────────────────────────────────────────
@@ -531,6 +567,9 @@ export async function POST(request: NextRequest) {
   if (embedSessionId) {
     embedCtx = await loadEmbedContext(embedSessionId)
     if (!embedCtx) return NextResponse.json({ error: "unresolvable session" }, { status: 403 })
+    // Z16 (wave 159 round Z): an ENDED session takes no turn — a withdrawn grant ends it (endLiveSessionOnRefusal below), and an
+    // end is sticky. The door stamps ended_at only on a mint that failed, so no live conversation is ever refused by this.
+    if (embedCtx.endedAt) return liveTurnEndedResponse("session_ended")
     // WAVE 159 round Y (lane Y7A — G159-N16 "a forged public key cannot read client data"). An embed session is a PUBLIC door:
     // its contact link is written by /api/embed/capture, which dedups a visitor-CLAIMED email or phone onto an existing
     // contact. Loading that contact here (as this used to — resolvedContactId = embedCtx.contactId) recited the claimed
@@ -545,9 +584,11 @@ export async function POST(request: NextRequest) {
   // R2C-02: a contact marker with no embed session is honoured only beside the server record the authenticated portal door
   // minted for that contact (an open, fresh portal live session). Its tenant is the session's.
   let sessionTenant: string | null = embedCtx?.brokerageId ?? null
+  let portalSession: { id: string; brokerageId: string; agentId: string | null } | null = null
   if (!embedSessionId && markerContactId) {
     const portal = await portalLiveSessionForContact(markerContactId)
     if (!portal) return NextResponse.json({ error: "unresolvable session" }, { status: 403 })
+    portalSession = portal
     sessionTenant = portal.brokerageId
   }
 
@@ -564,6 +605,25 @@ export async function POST(request: NextRequest) {
   const agentUserId = ctx?.agentUserId ?? embedCtx?.agentUserId ?? null
   const contactName = ctx?.contactName ?? "there"
   const isAnonymous = !ctx
+
+  // ── THE FACE AND THE VOICE, RE-ASKED AT THIS OUTPUT BOUNDARY (wave 157 157G round 2; wave 159 round Z, lane ZB — Z16) ─────
+  // A clone speaks only under its owner's recorded, un-withdrawn consent, and a twin's FACE appears only under its owner's live
+  // grant for `live_avatar_agent` in this place (lib/did/speech-route.ts decideLiveAgentSpeech — the same rules as a render).
+  // Until Z16 this turn asked the VOICE only: a withdrawn face grant kept an open session talking until the visitor left. Both
+  // are asked now, on EVERY turn (each D-ID Agents turn and each Simli relay turn reaches this one brain), BEFORE any context,
+  // memory, tool or model is touched. Portal: the face the portal door opened for the session's agent (faceOfSessionTwin).
+  // Website: the twin the embed door recorded, on the site the session was minted for. A refusal speaks NOTHING — any text
+  // returned here would be spoken in that voice over that face — and closes the session (endLiveSessionOnRefusal).
+  const { decideLiveAgentSpeech, honestPromptForVoice } = await import("@/lib/did/speech-route")
+  const speech = embedCtx
+    ? await decideEmbedTurnSpeech(embedCtx, brokerageId)
+    : await decideLiveAgentSpeech(createServiceClient(), { agentId: portalSession?.agentId ?? agentId ?? null, tenantId: brokerageId, faceOfSessionTwin: true })
+  if (!speech.ok) {
+    return endLiveSessionOnRefusal({
+      brokerageId, code: speech.code, detail: speech.tenantMessage,
+      portalSessionId: portalSession?.id ?? null, embedSessionId, embedCtx,
+    })
+  }
 
   const latestUserText = [...cleaned].reverse()
     .find((m) => m.role === "user")?.content ?? ""
@@ -656,13 +716,9 @@ export async function POST(request: NextRequest) {
   })
 
   // ── THE VOICE THIS REPLY WILL BE SPOKEN IN (wave 157, lane 157G round 2) ─
-  // A clone speaks only under its owner's recorded, un-withdrawn consent (lib/did/speech-route.ts decideLiveAgentSpeech —
-  // the same rule as a render), so a withdrawal silences the live agent on this very turn. When the agent speaks through
-  // OUR ElevenLabs key, the budget is asked BEFORE the reply is written and the reply's characters are booked once per turn
+  // Decided above, at the top of the turn (Z16: face and voice together). When the agent speaks through OUR ElevenLabs key, the
+  // budget is asked BEFORE the reply is written and the reply's characters are booked once per turn
   // (lib/did/live-session-metering.ts bookLiveAgentSpokenReply); a voice D-ID speaks from its own catalogue books nothing.
-  const { decideLiveAgentSpeech, honestPromptForVoice } = await import("@/lib/did/speech-route")
-  const speech = await decideLiveAgentSpeech(createServiceClient(), { agentId: agentId ?? null, tenantId: brokerageId })
-  if (!speech.ok) return NextResponse.json({ error: speech.tenantMessage, refused: speech.code }, { status: 403 })
   // WAVE 159 (Y8, DG-02): a STOCK voice discloses automation and never speaks AS the agent — the "never say you're an AI / you
   // are the agent" line is removed from this turn's prompt and the honest lines added (lib/did/speech-route.ts
   // honestPromptForVoice). A clone its owner granted keeps the prompt unchanged.
@@ -720,6 +776,67 @@ export async function POST(request: NextRequest) {
 
   // ── Wrap AI SDK text deltas in OpenAI chat-completion SSE format ────────
   return streamAsOpenAiSse(result, body.model ?? routedModel, onSpoken)
+}
+
+// ─── Z16 (wave 159 round Z, lane ZB): the per-turn grant decision for a WEBSITE session, and the end a refusal makes ─────────
+
+/** What a visitor's client receives when a turn is refused: no speech, no persona, no reason that belongs to the twin's owner. */
+const LIVE_TURN_ENDED_MESSAGE = "This live conversation has ended. You can keep chatting by text, or contact the office directly."
+
+function liveTurnEndedResponse(code: string): Response {
+  return NextResponse.json({ error: LIVE_TURN_ENDED_MESSAGE, refused: code, terminated: true }, { status: 403 })
+}
+
+/**
+ * The face and voice a WEBSITE session shows, re-asked exactly as the embed door asked them at mint (app/api/embed/session): the
+ * twin it recorded (else the widget's pinned twin), its voice and its D-ID face, judged for `live_avatar_agent` on the site the
+ * session was minted for, for the public. The twin row is read IN THE SESSION'S TENANT — another tenant's twin (or its grant)
+ * never satisfies; a twin that is gone refuses. A session with no twin named falls back to the agent's default twin, read by
+ * decideLiveAgentSpeech itself (faceOfSessionTwin), never re-derived here.
+ */
+async function decideEmbedTurnSpeech(embedCtx: EmbedContext, brokerageId: string) {
+  const svc = createServiceClient()
+  const { decideLiveAgentSpeech } = await import("@/lib/did/speech-route")
+  const context = { channel: "website_embed" as const, domain: embedCtx.grantDomain, recipientClass: "public" as const }
+  if (embedCtx.twinId) {
+    const { data: twin, error } = await svc
+      .from("agent_avatar_assets").select("agent_id, did_avatar_id, voice_id").eq("id", embedCtx.twinId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (error) return { ok: false as const, code: "voice_ownership_unreadable" as const, tenantMessage: "The live agent's twin couldn't be confirmed right now, so the session stopped. Please try again in a moment." }
+    if (!twin?.did_avatar_id) return { ok: false as const, code: "likeness_not_allowed" as const, tenantMessage: "This website chat's twin is no longer set up (it was removed or moved), so the live session stopped. Nothing more was spoken or charged." }
+    return decideLiveAgentSpeech(svc, { agentId: twin.agent_id ?? null, tenantId: brokerageId, voiceId: twin.voice_id ?? null, likenessId: twin.did_avatar_id, context })
+  }
+  return decideLiveAgentSpeech(svc, { agentId: embedCtx.agentId, tenantId: brokerageId, context, faceOfSessionTwin: true })
+}
+
+/**
+ * A refused turn ENDS its session (Z16): the portal row, or the website session plus the metering row the door recorded on it,
+ * closed through lib/did/live-session-metering.ts terminateLiveAgentSession (billing to now, the reason on the row). Every
+ * close is tenant-pinned and counted; a close that cannot be written is said, and the turn is refused all the same — the
+ * refusal never depends on the close.
+ */
+async function endLiveSessionOnRefusal(input: {
+  brokerageId: string; code: string; detail: string
+  portalSessionId: string | null; embedSessionId: string | null; embedCtx: EmbedContext | null
+}): Promise<Response> {
+  const reason = { code: input.code, detail: input.detail }
+  const { terminateLiveAgentSession } = await import("@/lib/did/live-session-metering")
+  const svc = createServiceClient()
+  const closeRow = async (id: string | null) => {
+    if (!id) return
+    const r = await terminateLiveAgentSession(id, reason, svc).catch((e) => ({ ok: false as const, terminated: false, error: String(e) }))
+    if (!r.ok) console.error(`[custom-llm] Z16 live session ${id} refused on a withdrawn grant but NOT closed: ${r.error}`)
+  }
+  await closeRow(input.portalSessionId)
+  if (input.embedSessionId && input.embedCtx) {
+    const { data, error } = await svc.from("embed_sessions")
+      .update({ ended_at: new Date().toISOString(), metadata: { ...input.embedCtx.metadata, terminated_reason: input.code, terminated_detail: input.detail.slice(0, 300), terminated_at: new Date().toISOString() } })
+      .eq("id", input.embedSessionId).eq("brokerage_id", input.brokerageId).is("ended_at", null).select("id")
+    if (error) console.error(`[custom-llm] Z16 website session ${input.embedSessionId} refused on a withdrawn grant but NOT ended: ${error.message}`)
+    else if (!data?.length) console.warn(`[custom-llm] Z16 website session ${input.embedSessionId} was already ended`)
+    await closeRow(input.embedCtx.liveSessionId)
+  }
+  console.warn(`[custom-llm] Z16 live turn refused (${input.code}) — session ended, nothing spoken`)
+  return liveTurnEndedResponse(input.code)
 }
 
 // ─── PLATFORM deployment (lane 77B) ─────────────────────────────────────────

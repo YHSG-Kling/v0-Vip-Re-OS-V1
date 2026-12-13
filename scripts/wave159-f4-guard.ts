@@ -578,14 +578,17 @@ async function main() {
     ],
     transactions: [{ id: "tx-victim", contact_id: C_VICTIM, brokerage_id: T2, status: "active", stage: "under_contract", deal_type: "buy", close_date: "2027-01-15", property_address: "9 Secret Lane" }],
     embed_widgets: [{ id: "w-listed", public_id: "pub-listed", brokerage_id: T1, agent_id: AGENT, default_twin_id: TWIN, allowed_domains: [SITE_A], is_active: true }],
+    // Wave 159 round Z (lane ZB, Z16): the brain re-asks the twin's FACE grant on every turn, for the site the session was minted
+    // for — so each session row carries what the embed door records (its verified origin and twin) and the face carries a grant.
     embed_sessions: [
-      { id: E_ANON, brokerage_id: T1, embed_widget_id: "w-listed", contact_id: null },
-      { id: E_CAPTURED, brokerage_id: T1, embed_widget_id: "w-listed", contact_id: C_OWN },
+      { id: E_ANON, brokerage_id: T1, embed_widget_id: "w-listed", contact_id: null, origin: SITE_A, metadata: { origin_proof: `verified:${new URL(SITE_A).hostname}`, twin_id: TWIN } },
+      { id: E_CAPTURED, brokerage_id: T1, embed_widget_id: "w-listed", contact_id: C_OWN, origin: SITE_A, metadata: { origin_proof: `verified:${new URL(SITE_A).hostname}`, twin_id: TWIN } },
     ],
     agent_avatar_assets: [{ id: TWIN, agent_id: AGENT, brokerage_id: T1, did_avatar_id: "presenter-t", voice_id: PREMADE, status: "ready", approval_status: "approved", is_default: true },
       { id: TWIN_B, agent_id: AGENT_B, brokerage_id: T2, did_avatar_id: "presenter-b", voice_id: PREMADE, status: "ready", approval_status: "approved", is_default: true }],
     live_agent_sessions: opts.portalFor ? [{ id: "live-portal", brokerage_id: opts.portalTenant ?? T1, contact_id: opts.portalFor, surface: "portal", provider: "did", status: "active", last_seen_at: new Date(Date.now() - (opts.portalSeenMsAgo ?? 0)).toISOString(), metadata: {} }] : [],
-    vendor_usage_tracking: [], agent_voice_consents: [], ai_identity_profiles: [], ai_isa_settings: [], agent_action_ledger: [],
+    vendor_usage_tracking: [], ai_identity_profiles: [], ai_isa_settings: [], agent_action_ledger: [],
+    agent_voice_consents: [faceGrant({ id: "fg-brain", tenant: T1, agent: AGENT, user: AGENT_USER, face: "presenter-t", domains: [new URL(SITE_A).hostname] })],
   }, { uuidIds: true, stampCreatedAt: true })
   const brainTurn = (content: string) => new Request(`${APP_URL}/api/did/custom-llm`, { method: "POST", headers: { "content-type": "application/json", authorization: `Basic ${Buffer.from("d-id:SIMULATED-custom-llm-key").toString("base64")}` }, body: JSON.stringify({ model: "x", messages: [{ role: "user", content }] }) }) as any
   const resetBrain = (opts?: Parameters<typeof brainWorld>[0]) => { G.__F4.model = 0; G.__F4.prompts = []; G.__F4.mem = brainWorld(opts) }

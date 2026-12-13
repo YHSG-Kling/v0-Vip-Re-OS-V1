@@ -53,6 +53,9 @@ const VALID_OUTCOME = [
  * Module-private: the callback below is this mapper's only caller, and an
  * export with no importer is an orphan the function-level ledger rightly flags.
  */
+/** voice_calls statuses that end a call — never overwritten by a non-final one (an out-of-order or replayed callback). */
+const FINAL_CALL_STATUSES: ReadonlySet<string> = new Set(["completed", "failed", "no_answer", "voicemail", "blocked"])
+
 function mapTwilioCallStatus(raw: string): string | null {
   const s = (raw ?? "").trim().toLowerCase().replace(/-/g, "_")
   if (VALID_STATUS.includes(s)) return s
@@ -185,7 +188,7 @@ export async function updateWhisperBridgeStatus(params: {
   try {
     const { data: callRow, error: findError } = await svc
       .from("voice_calls")
-      .select("id")
+      .select("id, status")
       .eq("vendor_call_id", params.callSid)
       .eq("brokerage_id", brokerageId)
       .maybeSingle()
@@ -200,7 +203,10 @@ export async function updateWhisperBridgeStatus(params: {
 
     const voiceUpdate: Record<string, unknown> = {}
     const status = mapTwilioCallStatus(params.status)
-    if (status) voiceUpdate.status = status
+    // WAVE 159 round Z (lane ZB, RA13): a callback can arrive OUT OF ORDER (or be replayed from the dead letter later) — a final
+    // status is never moved back to ringing / in progress by an older one.
+    const current = (callRow as { status?: string | null }).status ?? null
+    if (status && !(current && FINAL_CALL_STATUSES.has(current) && !FINAL_CALL_STATUSES.has(status))) voiceUpdate.status = status
     // CallDuration only arrives on the terminal callback. The deleted action
     // wrote `params.duration ?? null`, which would have NULLED a recorded
     // duration on any callback that arrived after the terminal one — only
@@ -234,5 +240,56 @@ export async function updateWhisperBridgeStatus(params: {
     return { success: true }
   } catch (error: any) {
     return { success: false, error: error?.message ?? String(error) }
+  }
+}
+
+/**
+ * PURE: Twilio's terminal call status for the AGENT leg → did the agent hear the whispered briefing?
+ *
+ * The whisper is the first verb in the TwiML, so an ANSWERED leg heard it and an unanswered one did not. Twilio spells its
+ * statuses with hyphens ("no-answer"); the rest of this codebase spells the same ladder with underscores, so both are accepted
+ * rather than one silently falling through. Returns null for a NON-TERMINAL status (queued / initiated / ringing): those arrive
+ * before the outcome is decided, and writing `false` on a ringing callback would then be overwritten — or worse, not
+ * overwritten — by the terminal one. Undecided stays unwritten.
+ * Wave 159 round Z (lane ZB): moved here verbatim from app/api/twiml/whisper-bridge/route.ts so the route and the dead-letter
+ * replay (lib/kernel/ingress-reconciliation.ts) share ONE answer. Module-private: stampWhisperAgentHeard is its one caller.
+ */
+function agentAnsweredWhisper(status: string, durationRaw?: string | null): boolean | null {
+  const s = (status ?? "").trim().toLowerCase().replace(/-/g, "_")
+  if (["busy", "no_answer", "failed", "canceled", "cancelled"].includes(s)) return false
+  if (s === "in_progress" || s === "answered") return true
+  if (s === "completed") {
+    // A "completed" leg with zero billed seconds never carried audio — Twilio reports a hang-up-during-ring this way on some carriers.
+    const seconds = durationRaw != null ? Number.parseInt(durationRaw, 10) : NaN
+    if (Number.isFinite(seconds) && seconds <= 0) return false
+    return true
+  }
+  return null // queued / initiated / ringing — not decided yet
+}
+
+/**
+ * Stamp call_whisper_logs.agent_heard from a VERIFIED status callback (moved from the route, wave 159 round Z, lane ZB, so the
+ * dead-letter replay runs the same write). The row is found through voice_calls in THIS tenant only. ok:false when the write
+ * could not land (a refusal, or no call row yet — the sid is stamped at answer time, so a fast callback can precede it): the
+ * caller parks the callback and the reconciler replays it.
+ */
+export async function stampWhisperAgentHeard(params: { callSid: string; brokerageId: string; callStatus: string; callDuration?: string | null }): Promise<{ ok: boolean; written: boolean; error?: string }> {
+  const heard = agentAnsweredWhisper(params.callStatus, params.callDuration ?? null)
+  if (heard === null) return { ok: true, written: false }
+  const brokerageId = typeof params.brokerageId === "string" ? params.brokerageId.trim() : ""
+  if (!brokerageId) return { ok: false, written: false, error: "no tenant on the status callback — nothing was written" }
+  try {
+    const svc = createServiceClient()
+    // The whisper row hangs off voice_calls, which is keyed by the provider call sid — the pointer
+    // lib/voice/twilio-outbound.ts placeWhisperBridgeCall stores when it places the bridge.
+    const { data: call, error: callErr } = await svc.from("voice_calls").select("id")
+      .eq("vendor_call_id", params.callSid).eq("brokerage_id", brokerageId).maybeSingle()
+    if (callErr) return { ok: false, written: false, error: callErr.message }
+    if (!call) return { ok: false, written: false, error: `no voice_calls row carries vendor_call_id ${params.callSid} yet` }
+    const { error } = await svc.from("call_whisper_logs").update({ agent_heard: heard }).eq("voice_call_id", (call as { id: string }).id)
+    if (error) return { ok: false, written: false, error: error.message }
+    return { ok: true, written: true }
+  } catch (e) {
+    return { ok: false, written: false, error: e instanceof Error ? e.message : String(e) }
   }
 }

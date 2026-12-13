@@ -1517,6 +1517,18 @@ function recoverySurvivors(read: (f: string) => string | null, cronPaths: string
     && !!route && /\brunReaperNet\s*\([^)]*lane:\s*["']health["']/.test(route) && cronPaths.includes("/api/cron/manager-signals")
     && !!registry && /\bkernel_reaction_replay\s*:\s*\{\s*manager\s*:\s*["']cron_manager["']/.test(registry)
   if (kernelVerified) out.push({ kind: "kernel_event", text: `bound by rule (addendum §5 "Operational retries, missed sends, dead-letter queue and recovery → cron_manager"): replayFailedKernelReactions @ lib/kernel/kernel-reaction-replay.ts:${replayLine} — a failed reaction receipt is re-driven through processKernelEvent with its own cycle on the health lane every 30 minutes; the action ledger re-claims it a bounded number of times and then stamps loop_stopped, which os-health hands to a person` })
+  // WAVE 159 round Z (lane ZB, Z18 / RA13): the ORCHESTRATOR-EVENT survivor — a registered reaction's receipt (written by the
+  // orchestrator's own dispatch under withActionLedger, keyed by the lifecycle event) re-driven through that dispatch on the same
+  // health-lane entry. Every link is checked on COMMENT-BLANKED source (CLAUDE.md §2: a comment naming the sweep is not a call).
+  const orch = read("lib/orchestrator/internal.ts")
+  const replayCode = replay ? blankComments(replay) : null, orchCode = orch ? blankComments(orch) : null, netCode = net ? blankComments(net) : null
+  const orchLine = line(replayCode, /export\s+async\s+function\s+replayFailedOrchestratorReactions\b/)
+  const orchVerified = !!replayCode && orchLine > 0 && /\bredriveOrchestratorReaction\b/.test(replayCode) && /\bLEDGER_LOOP_STOPPED\b/.test(replayCode)
+    && !!orchCode && /\bwithActionLedger\s*[<(]/.test(orchCode) && /idempotencyKey:\s*`orchestrator_reaction:/.test(orchCode) && /export\s+async\s+function\s+redriveOrchestratorReaction\b/.test(orchCode)
+    && !!netCode && /domain:\s*["']kernel_reaction_replay["'][\s\S]{0,200}?lane:\s*["']health["'][\s\S]{0,800}?\breplayFailedOrchestratorReactions\s*\(/.test(netCode)
+    && !!route && /\brunReaperNet\s*\([^)]*lane:\s*["']health["']/.test(route) && cronPaths.includes("/api/cron/manager-signals")
+    && !!registry && /\bkernel_reaction_replay\s*:\s*\{\s*manager\s*:\s*["']cron_manager["']/.test(registry)
+  if (orchVerified) out.push({ kind: "orchestrator_event", text: `bound by rule (addendum §5 "Operational retries, missed sends, dead-letter queue and recovery → cron_manager"): replayFailedOrchestratorReactions @ lib/kernel/kernel-reaction-replay.ts:${orchLine} — a failed registered reaction's receipt (orchestrator_reaction:<lifecycle event>) is re-driven with its original event on the health lane every 30 minutes; a duplicate delivery replays the first outcome, the ledger re-claims a failure a bounded number of times and then stamps loop_stopped, which os-health hands to a person` })
   return out
 }
 let RECOVERY_SURVIVORS: RecoverySurvivor[] = []
@@ -3745,6 +3757,24 @@ async function main(): Promise<void> {
       && recoverySurvivors(rd({ ...kfiles, "lib/intelligence/reaper-net.ts": kfiles["lib/intelligence/reaper-net.ts"].replace('"health"', '"proactive"') }), ["/api/cron/manager-signals"]).length === 0
       && recoverySurvivors(rd({ ...kfiles, "lib/kernel/manager-registry.ts": 'kernel_reaction_replay: { manager: "data_steward" }' }), ["/api/cron/manager-signals"]).length === 0
       && !!recoveryBinding(rr("kernel_event"), ksv) && recoveryBinding(rr("manager_signal"), ksv) === null)
+    // WAVE 159 round Z (lane ZB, Z18 / RA13): the orchestrator-event survivor, held to the same every-link rule — on blanked source.
+    const ofiles: Record<string, string> = {
+      "lib/kernel/kernel-reaction-replay.ts": "export async function replayFailedOrchestratorReactions() { await redriveOrchestratorReaction(e); LEDGER_LOOP_STOPPED }",
+      "lib/orchestrator/internal.ts": "await withActionLedger({ idempotencyKey: `orchestrator_reaction:${event.id}` }); export async function redriveOrchestratorReaction(e) {}",
+      "lib/intelligence/reaper-net.ts": 'domain: "kernel_reaction_replay", manager: "cron_manager", lane: "health", run: async () => replayFailedOrchestratorReactions(b)',
+      "app/api/cron/manager-signals/route.ts": 'await runReaperNet(t.id, supabase, { lane: "health" })',
+      "lib/kernel/manager-registry.ts": 'kernel_reaction_replay: { manager: "cron_manager", proof: "x" }',
+    }
+    const osv = recoverySurvivors(rd(ofiles), ["/api/cron/manager-signals"]).filter((x) => x.kind === "orchestrator_event")
+    const obrk = (k: string) => { const m = { ...ofiles }; delete m[k]; return recoverySurvivors(rd(m), ["/api/cron/manager-signals"]).filter((x) => x.kind === "orchestrator_event") }
+    check("H4c POSITIVE CONTROL (Z18/RA13): the orchestrator-event survivor with every link (sweep → redrive + loop stop, the keyed receipt + redrive door in the dispatch, the health-lane entry, the cron running that lane, cron_manager in the registry) is returned — NEGATIVE: remove any ONE link, move the entry off the health lane, or leave the sweep only in a COMMENT, and nothing is bound",
+      osv.length === 1 && Object.keys(ofiles).every((k) => obrk(k).length === 0) && recoverySurvivors(rd(ofiles), []).filter((x) => x.kind === "orchestrator_event").length === 0
+      && recoverySurvivors(rd({ ...ofiles, "lib/intelligence/reaper-net.ts": ofiles["lib/intelligence/reaper-net.ts"].replace('"health"', '"proactive"') }), ["/api/cron/manager-signals"]).filter((x) => x.kind === "orchestrator_event").length === 0
+      && recoverySurvivors(rd({ ...ofiles, "lib/intelligence/reaper-net.ts": 'domain: "kernel_reaction_replay", manager: "cron_manager", lane: "health", run: async () => r(b) // replayFailedOrchestratorReactions(b)' }), ["/api/cron/manager-signals"]).filter((x) => x.kind === "orchestrator_event").length === 0
+      && !!recoveryBinding(rr("orchestrator_event"), osv) && recoveryBinding(rr("kernel_event"), osv) === null)
+    const orchRows = realRows.filter((r) => r.trigger_kind === "orchestrator_event" && r.consequential && r.failure_handling.startsWith("unresolved"))
+    check(`H5c LIVE (Z18/RA13): the orchestrator-event survivor verifies on the real tree and binds every one of the ${orchRows.length} consequential orchestrator_event rows without a recovery of their own`,
+      RECOVERY_SURVIVORS.some((x) => x.kind === "orchestrator_event") && orchRows.length > 0 && orchRows.every((r) => !!r.recovery_bound), `${orchRows.filter((r) => !r.recovery_bound).length} unbound`)
     const kerRows = realRows.filter((r) => r.trigger_kind === "kernel_event" && r.consequential && r.failure_handling.startsWith("unresolved"))
     check(`H5b LIVE: the kernel-event survivor verifies on the real tree and binds every one of the ${kerRows.length} consequential kernel_event rows without a recovery of their own`,
       RECOVERY_SURVIVORS.some((x) => x.kind === "kernel_event") && kerRows.length > 0 && kerRows.every((r) => !!r.recovery_bound), `${kerRows.filter((r) => !r.recovery_bound).length} unbound`)

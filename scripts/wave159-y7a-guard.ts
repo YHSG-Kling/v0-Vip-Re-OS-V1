@@ -383,9 +383,11 @@ async function main() {
     const brain = (portal: boolean) => world({ extra: {
       contacts: [{ id: C, contact_id: C, brokerage_id: T1, agent_id: AGENT, first_name: "Victoria", last_name: "Client" }],
       transactions: [{ id: "tx-1", contact_id: C, brokerage_id: T1, status: "active", stage: "under_contract", deal_type: "buy", close_date: at(40).slice(0, 10), property_address: "9 Secret Lane" }],
-      embed_sessions: [{ id: E, brokerage_id: T1, embed_widget_id: "w-agent", contact_id: C }],
+      // Wave 159 round Z (lane ZB, Z16): the brain re-asks the twin's FACE grant every turn for the site the session was minted for,
+      // so the session row carries what the embed door records (verified origin + twin); the world's own face grant (fg-a) names it.
+      embed_sessions: [{ id: E, brokerage_id: T1, embed_widget_id: "w-agent", contact_id: C, origin: SITE_A, metadata: { origin_proof: `verified:${HOST_A}`, twin_id: TWIN } }],
       live_agent_sessions: portal ? [{ id: "live-portal", brokerage_id: T1, contact_id: C, surface: "portal", provider: "did", status: "active", last_seen_at: new Date().toISOString(), metadata: {} }] : [],
-      vendor_usage_tracking: [], agent_voice_consents: [], ai_identity_profiles: [], ai_isa_settings: [], agent_action_ledger: [],
+      vendor_usage_tracking: [], ai_identity_profiles: [], ai_isa_settings: [], agent_action_ledger: [],
       // The twin speaks in D-ID's own catalogue voice here (no clone, so the consent gate is not what is being judged).
       agent_avatar_assets: [{ id: TWIN, agent_id: AGENT, brokerage_id: T1, did_avatar_id: `presenter-${TWIN}`, voice_id: null, personality: null, status: "ready", approval_status: "approved", label: "Agent", greeting: null, is_default: true }],
     } })

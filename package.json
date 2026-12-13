@@ -1312,6 +1312,7 @@
     "test:wave159-y3": "tsx scripts/wave159-y3-guard.ts",
     "test:wave159-y10": "tsx scripts/wave159-y10-guard.ts",
     "test:wave159-y7a": "tsx scripts/wave159-y7a-guard.ts",
+    "test:wave159-zb": "tsx scripts/wave159-zb-guard.ts",
     "test:wave159-y1a": "tsx scripts/wave159-y1a-guard.ts",
     "test:wave159-i": "tsx scripts/wave159-i-guard.ts",
     "test:wave159-j": "tsx --conditions=react-server scripts/wave159-j-guard.ts",
