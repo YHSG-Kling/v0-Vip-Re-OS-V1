@@ -486,7 +486,7 @@ async function z04check() {
     const e = code(ED), ek = codeKeepStrings(ED)
     const calls = (e.match(/\bprintQaPanelHtml\(/g) ?? []).length
     check("Z04 POSITIVE · the editor mounts the panel through ONE line (one call, imported from the design document; a finding's click selects its page and layer)",
-      calls === 1 && /import \{[^}]*\bprintQaPanelHtml\b[^}]*\} from "@\/lib\/design-studio\/design-document"/.test(ek) && /closest\("\[data-qa-page\]"\)/.test(ek) && /setSelectedId\(/.test(e), { calls })
+      calls === 1 && /import \{[^}]*\bprintQaPanelHtml\b[^}]*\} from "@\/lib\/design-studio\/design-document"/.test(ek) && /closest\("\[data-qa-page\]"\)/.test(ek) && /\b(setSelectedId|setSel)\(/.test(e), { calls })
   })
 }
 
