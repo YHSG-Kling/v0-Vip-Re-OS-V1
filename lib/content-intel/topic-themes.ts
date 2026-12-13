@@ -157,6 +157,13 @@ export const TOPIC_DISCOVERY_LADDER: ReadonlyArray<DiscoverySourceRow> = Object.
     robots: "not applicable — aggregate", usage: "a published cell needs five contributing tenants, thirty events and no tenant above 60% of it", latency: "per aggregation run",
     producer: "lib/intelligence/network-benchmarks.ts publishBenchmarkCells", cron: null, topicKinds: [],
     status: "live", statusReason: "a tenant contributes only after opting in (off by default)", next: null },
+  // WAVE 159 ROUND Z (lane ZD1, directive §13.1 "permissioned newsletters"): a publisher's newsletter the team subscribed to WITH the
+  // publisher's permission to learn from it. Ideas only — reworded, never quoted, never a contact list. No producer is built, so it is
+  // listed NOT CONNECTED (a person may save what they read as an anonymous note through audience_questions) and names its live next.
+  { key: "permissioned_newsletters", label: "Newsletters you subscribe to with the publisher's permission", directiveRung: "permissioned newsletters", access: "a newsletter the team receives with the publisher's written permission to learn from it",
+    rights: "public_read_reworded", terms: { url: null, read: "2026-12-13", summary: "each publisher's own permission, recorded by the team — no permission, no use" },
+    robots: "not applicable — received by email, never crawled", usage: "the idea only, reworded; never a quote, a subscriber or a contact", latency: "as each newsletter arrives",
+    producer: null, cron: null, topicKinds: [], status: "not_connected", statusReason: "no newsletter reader is built; a person may save what they learned as an anonymous note", next: "first_party_questions" },
   // ── HELD: the platforms the owner named. Nothing here is collected automatically; each names the source that runs instead. ──
   { key: "nextdoor", label: "Nextdoor", directiveRung: "(replaced) Nextdoor neighborhood posts", access: "login-only neighborhood network",
     rights: "none", terms: { url: "https://nextdoor.com/member_agreement/", read: `NOT REACHED ${READ_0412}`, summary: "member agreement could not be read (503); the registry's own license row says manual collection only" },
@@ -175,9 +182,15 @@ export const TOPIC_DISCOVERY_LADDER: ReadonlyArray<DiscoverySourceRow> = Object.
     status: "held_unauthorized", statusReason: "held until a tenant admin records an Ad Library authorization (normally the official API contract)", next: "local_news_calendars", authorizationKey: "meta_ad_library" },
 ] as DiscoverySourceRow[])
 
-/** PURE — the source to run when `key` is held: follow `next` to the first RUNNING row (cycle-safe). null = none named. */
-export function nextLegalTopicSource(key: string): DiscoverySourceRow | null {
+/** PURE — the source to run when `key` is held: follow `next` to the first RUNNING row (cycle-safe). null = none named.
+ *  WAVE 159 ROUND Z (lane ZD1, PUNCHLIST P20): with MEASURED yields, the running source with the best measured yield is chosen instead
+ *  of the static `next` (rankTopicSourcesByYield); without enough measurement the static `next` stands — the choice says which. */
+export function nextLegalTopicSource(key: string, yields?: readonly TopicSourceYield[] | null): DiscoverySourceRow | null {
   const byKey = new Map(TOPIC_DISCOVERY_LADDER.map((r) => [r.key, r]))
+  if (yields && yields.length) {
+    const ranked = rankTopicSourcesByYield(yields)
+    if (ranked.choice && ranked.choice.key !== key) return byKey.get(ranked.choice.key) ?? null
+  }
   const seen = new Set<string>()
   let row = byKey.get(key)
   while (row && !seen.has(row.key)) {
@@ -186,6 +199,40 @@ export function nextLegalTopicSource(key: string): DiscoverySourceRow | null {
     row = row.next ? byKey.get(row.next) : undefined
   }
   return null
+}
+
+/** One running source's MEASURED yield over a window: topics it filed, how many seeded a piece, and — where delivery evidence was read —
+ *  how many of those pieces were delivered (null = delivery not measured; never a zero). Counts only (no person, no private record). */
+export interface TopicSourceYield { key: string; filed: number; used: number; delivered: number | null }
+/** P20 policy — a PRODUCT CHOICE, said so it never reads as evidence: a source needs this many filed topics before its yield is
+ *  compared; fewer and the ladder's static order stands. */
+export const TOPIC_SOURCE_YIELD_POLICY = Object.freeze({ minFiled: 5 })
+
+/** PURE (P20) — per-kind counts → per-ladder-source yields (a kind counts toward every LIVE row that lists it; said in the note). */
+export function topicSourceYieldsFromKinds(kinds: ReadonlyArray<{ kind: string; filed: number; used: number; delivered?: number | null }>): TopicSourceYield[] {
+  return TOPIC_DISCOVERY_LADDER.filter((r) => r.status === "live" && r.topicKinds.length).map((r) => {
+    const mine = kinds.filter((k) => r.topicKinds.includes(k.kind))
+    const deliveredKnown = mine.length > 0 && mine.every((k) => typeof k.delivered === "number")
+    return { key: r.key, filed: mine.reduce((n, k) => n + (Number(k.filed) || 0), 0), used: mine.reduce((n, k) => n + (Number(k.used) || 0), 0), delivered: deliveredKnown ? mine.reduce((n, k) => n + (Number(k.delivered) || 0), 0) : null }
+  }).filter((y) => y.filed > 0)
+}
+
+/** PURE (P20) — rank the LIVE ladder sources by measured yield: delivered ÷ filed where delivery was measured, else used ÷ filed (and
+ *  said so). A source under the sample floor is "too few to compare" and never chosen on yield; a held or unknown key never at all. */
+export function rankTopicSourcesByYield(yields: readonly TopicSourceYield[]): { choice: { key: string; label: string; why: string } | null; ranked: Array<{ key: string; label: string; filed: number; used: number; delivered: number | null; yield: number | null; basis: "delivered" | "used" | "too_few"; note: string }> } {
+  const live = new Map(TOPIC_DISCOVERY_LADDER.filter((r) => r.status === "live").map((r) => [r.key, r]))
+  const ranked = yields.filter((y) => live.has(y.key)).map((y) => {
+    const filed = Math.max(0, Math.floor(Number(y.filed) || 0)), used = Math.max(0, Math.floor(Number(y.used) || 0))
+    const delivered = typeof y.delivered === "number" && Number.isFinite(y.delivered) ? Math.max(0, Math.floor(y.delivered)) : null
+    const enough = filed >= TOPIC_SOURCE_YIELD_POLICY.minFiled
+    const basis: "delivered" | "used" | "too_few" = !enough ? "too_few" : delivered !== null ? "delivered" : "used"
+    const value = basis === "delivered" ? delivered! / filed : basis === "used" ? used / filed : null
+    return { key: y.key, label: live.get(y.key)!.label, filed, used, delivered, yield: value === null ? null : Math.round(value * 1000) / 1000, basis,
+      note: basis === "too_few" ? `${filed} filed — too few to compare (needs ${TOPIC_SOURCE_YIELD_POLICY.minFiled})`
+        : basis === "delivered" ? `${delivered} delivered of ${filed} filed (${used} used)` : `${used} of ${filed} filed seeded a piece (delivery not measured)` }
+  }).sort((a, b) => (b.yield ?? -1) - (a.yield ?? -1) || b.filed - a.filed)
+  const best = ranked.find((r) => r.yield !== null && r.yield > 0) ?? null
+  return { choice: best ? { key: best.key, label: best.label, why: `chosen by measured yield: ${best.note}` } : null, ranked }
 }
 
 /** PURE — the ladder row a gated authorization key belongs to (the doors name it in a refusal). */
@@ -221,6 +268,8 @@ export interface TopicEvidence {
   feeds: TopicFeed[]
   /** Facts the writer may state (figures from the tenant's own market data, with source + date) — nothing else. */
   facts?: string[]
+  /** WAVE 159 ROUND Z (lane ZD1): a TREND theme's signal quality (assessTrendSignal) — present only where the producer claims a trend. */
+  signal?: TrendSignal
 }
 
 // ── The theme vocabulary (pure) ───────────────────────────────────────────────────────────────────
@@ -827,11 +876,13 @@ const redditTrendWindowMs = (opts: { windowDays?: number }) => Math.max(1, opts.
 export function redditTrendReadStart(now: Date, opts: { windowDays?: number } = {}): Date {
   return new Date(now.getTime() - 2 * redditTrendWindowMs(opts))
 }
-export function redditTrendThemes(rows: readonly RedditTopicRow[], now: Date, opts: { windowDays?: number } = {}): { themes: IntelTheme[]; dropped: Record<string, number> } {
+export function redditTrendThemes(rows: readonly RedditTopicRow[], now: Date, opts: { windowDays?: number; territories?: readonly string[] } = {}): { themes: IntelTheme[]; dropped: Record<string, number> } {
   const W = redditTrendWindowMs(opts)
   const dropped: Record<string, number> = {}
   const drop = (k: string) => { dropped[k] = (dropped[k] ?? 0) + 1 }
-  type Tally = { cur: number; prev: number; engagement: number; subs: Set<string>; url: string | null; newest: string }
+  type Tally = { cur: number; prev: number; engagement: number; subs: Set<string>; url: string | null; newest: string; questions: number; measured: number }
+  // The read's own engagement BASELINE (ZD1 signal quality): public upvotes + comments per thread across every counted thread this window.
+  const base = { threads: 0, engagement: 0 }
   const tally = new Map<string, Tally>()
   const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && /^[a-z0-9_]{2,60}$/.test(x)) : [])
   for (const r of rows) {
@@ -852,11 +903,14 @@ export function redditTrendThemes(rows: readonly RedditTopicRow[], now: Date, op
     if (!keys.length) { drop("no_labels"); continue }
     const sub = typeof r.raw_data?.subreddit === "string" ? r.raw_data.subreddit.slice(0, 40) : null
     const eng = Number(r.raw_data?.evidence?.value)
+    const asks = typeof (r.raw_data as { consumer_question?: unknown } | null)?.consumer_question === "string" && String((r.raw_data as { consumer_question?: unknown }).consumer_question).trim().length > 0
+    if (age < W) { base.threads++; if (Number.isFinite(eng) && eng > 0) base.engagement += eng }
     for (const k of new Set(keys)) {
-      const t = tally.get(k) ?? { cur: 0, prev: 0, engagement: 0, subs: new Set<string>(), url: null, newest: "" }
+      const t = tally.get(k) ?? { cur: 0, prev: 0, engagement: 0, subs: new Set<string>(), url: null, newest: "", questions: 0, measured: 0 }
       if (age < W) {
         t.cur++
-        if (Number.isFinite(eng) && eng > 0) t.engagement += eng
+        if (asks) t.questions++
+        if (Number.isFinite(eng) && eng > 0) { t.engagement += eng; t.measured++ }
         if (sub) t.subs.add(sub)
         const iso = new Date(at).toISOString()
         if (iso > t.newest) { t.newest = iso; t.url = r.source_url && /^https:\/\//.test(r.source_url) ? r.source_url : t.url }
@@ -897,9 +951,155 @@ export function redditTrendThemes(rows: readonly RedditTopicRow[], now: Date, op
         confidence_basis: `${t.cur} thread(s) across ${t.subs.size} subreddit(s); public chatter shows interest, not market fact`,
         theme_key: `reddit_trend:${key.replace(":", "_")}`, theme_only: true, private_metrics: false,
         feeds: competitor ? ["social_post", "education", "video"] : ["social_post", "local_market", "education", "video"], facts,
+        // ZD1 — the trend's signal quality, from these same counts (no new read): velocity with its sample, question share, the
+        // engagement per thread against this read's own baseline, the territory match, freshness and community diversity. Other
+        // source families corroborate in the pass (corroborateTrendThemes); here a theme stands on Reddit alone.
+        signal: assessTrendSignal({
+          claimsTrend: true, competitorOnly: !!competitor, subjectKey: k, current: t.cur, prior: t.prev, communities: t.subs.size,
+          questionShare: t.cur ? t.questions / t.cur : null,
+          engagementPerObservation: t.measured ? t.engagement / t.measured : null,
+          engagementBaseline: base.threads && base.engagement > 0 ? base.engagement / base.threads : null,
+          engagementBasis: t.measured ? "measured" : "none",
+          audienceRelevant: !competitor || REAL_ESTATE_THEMES.some((rule) => rule.key === k),
+          geoMatch: opts.territories && opts.territories.length ? subs.some((s) => opts.territories!.some((p) => normPlace(p) === normPlace(s))) : null,
+          newestAgeDays: t.newest ? (now.getTime() - Date.parse(t.newest)) / 86_400_000 : null, windowDays: days, corroboratingSources: [],
+        }),
       },
     })
   }
   themes.sort((a, b) => b.engagementScore - a.engagementScore)
   return { themes: themes.slice(0, 12), dropped }
+}
+
+const normPlace = (s: string) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "")
+
+// ── WAVE 159 ROUND Z (lane ZD1, directive §13 signal quality; RA06) — IS THIS TREND STRONG ENOUGH TO ACT ON? (PURE) ──────────────────
+// A trend is a CLAIM that interest is growing. It earns an original campaign only when the claim is backed: a sample big enough to
+// mean something, growth against the window before, at least two INDEPENDENT sources (two communities, or another source family such
+// as the tenant's own visitors' questions), a consumer audience (a company named in a thread is competitor intelligence, not a buyer's
+// or seller's question), and freshness. A weak sample or a stale trend stays EXPLORATORY or HELD — filed, visible, never routed to a
+// writer. Engagement is LABELLED: measured public counts against this read's own baseline, or none — never inferred into a number.
+// Standards applied (social-media-manager-social-analytics: benchmark against your own baseline, never an industry average;
+// community-manager:analyze-sentiment: weight by volume, not vehemence — one loud thread is n = 1).
+
+export type TrendSignalTier = "actionable" | "exploratory" | "held" | "not_a_trend"
+export interface TrendSignalInput {
+  claimsTrend: boolean
+  /** The theme is a company named in the conversation, with no consumer theme of its own. */
+  competitorOnly: boolean
+  subjectKey?: string | null
+  current: number
+  prior: number
+  /** Distinct communities (subreddits / hosts) this window. */
+  communities: number
+  /** Share of this window's observations that carry a consumer question; null = not recorded. */
+  questionShare: number | null
+  engagementPerObservation: number | null
+  engagementBaseline: number | null
+  engagementBasis: "measured" | "inferred" | "none"
+  audienceRelevant: boolean
+  /** A community or place in the tenant's own territory; null = no territory to compare. */
+  geoMatch: boolean | null
+  newestAgeDays: number | null
+  windowDays: number
+  /** OTHER source families that observed the same subject (e.g. "Questions your own visitors and clients ask"). */
+  corroboratingSources: string[]
+}
+export interface TrendSignal {
+  version: 1
+  claims_trend: boolean
+  tier: TrendSignalTier
+  /** May a consumer writer (newsletter, podcast, farm mail, video, lead magnet) take it from the pool? */
+  consumer_pool: boolean
+  velocity: { current: number; prior: number; growth_pct: number | null; sample: number; basis: string }
+  question_frequency: number | null
+  audience_relevance: "consumer" | "competitor_intelligence"
+  engagement: { per_observation: number | null; baseline: number | null; ratio: number | null; label: "measured" | "inferred" | "none" }
+  geo_relevance: "in_territory" | "outside_territory" | "unknown"
+  freshness: { newest_age_days: number | null; window_days: number; fresh: boolean }
+  corroboration: { independent_sources: number; sources: string[]; corroborated: boolean }
+  diversity: { communities: number }
+  reasons: string[]
+  policy: string
+}
+/** THE TREND POLICY — product choices, published as such (never a measurement): a trend needs this many observations this window,
+ *  this many independent sources, growth of at least this factor over the window before (or new this window), and its newest
+ *  observation inside the window. */
+export const TREND_SIGNAL_POLICY = Object.freeze({ minSample: MIN_DISTINCT_ASKERS, minIndependentSources: 2, minGrowth: 1.5 })
+
+export function assessTrendSignal(i: TrendSignalInput): TrendSignal {
+  const current = Math.max(0, Math.floor(Number(i.current) || 0)), prior = Math.max(0, Math.floor(Number(i.prior) || 0))
+  const communities = Math.max(0, Math.floor(Number(i.communities) || 0))
+  const others = [...new Set((i.corroboratingSources ?? []).filter((s) => typeof s === "string" && s.trim()))]
+  const independent = Math.max(communities, 1) + others.length
+  const growth = prior > 0 ? Math.round(((current - prior) / prior) * 100) : null
+  const growing = prior === 0 ? current > 0 : current >= TREND_SIGNAL_POLICY.minGrowth * prior
+  const fresh = i.newestAgeDays !== null && Number.isFinite(i.newestAgeDays) && i.newestAgeDays >= 0 && i.newestAgeDays < i.windowDays
+  const ratio = i.engagementBasis !== "none" && i.engagementPerObservation !== null && i.engagementBaseline !== null && i.engagementBaseline > 0
+    ? Math.round((i.engagementPerObservation / i.engagementBaseline) * 100) / 100 : null
+  const reasons: string[] = []
+  let tier: TrendSignalTier
+  if (!i.claimsTrend) tier = "not_a_trend"
+  else {
+    if (current < 2) reasons.push(`${current} observation(s) this window — too few to call a trend`)
+    if (!fresh) reasons.push(i.newestAgeDays === null ? "no dated observation — freshness unknown" : `newest observation is ${Math.round(i.newestAgeDays)} day(s) old — outside the ${i.windowDays}-day window`)
+    if (current >= 2 && current < TREND_SIGNAL_POLICY.minSample) reasons.push(`a sample of ${current} — under the ${TREND_SIGNAL_POLICY.minSample} distinct observations a trend needs`)
+    if (!growing) reasons.push(`${current} this window against ${prior} before — not growing by ${TREND_SIGNAL_POLICY.minGrowth}×`)
+    if (independent < TREND_SIGNAL_POLICY.minIndependentSources) reasons.push(`seen in ${independent} independent source(s) — needs ${TREND_SIGNAL_POLICY.minIndependentSources} (another community or another source family)`)
+    if (!i.audienceRelevant || i.competitorOnly) reasons.push("a company named in the conversation is competitor intelligence, not a buyer's or seller's question — never a consumer writer's topic")
+    tier = current < 2 || !fresh ? "held"
+      : current >= TREND_SIGNAL_POLICY.minSample && growing && independent >= TREND_SIGNAL_POLICY.minIndependentSources && fresh ? "actionable" : "exploratory"
+  }
+  return {
+    version: 1, claims_trend: i.claimsTrend, tier,
+    consumer_pool: tier === "not_a_trend" ? !i.competitorOnly : tier === "actionable" && i.audienceRelevant && !i.competitorOnly,
+    velocity: { current, prior, growth_pct: growth, sample: current, basis: `${current} observation(s) this window vs ${prior} the window before` },
+    question_frequency: i.questionShare === null || !Number.isFinite(i.questionShare) ? null : Math.round(Math.max(0, Math.min(1, i.questionShare)) * 100) / 100,
+    audience_relevance: i.audienceRelevant && !i.competitorOnly ? "consumer" : "competitor_intelligence",
+    engagement: { per_observation: i.engagementPerObservation === null ? null : Math.round(i.engagementPerObservation * 10) / 10, baseline: i.engagementBaseline === null ? null : Math.round(i.engagementBaseline * 10) / 10, ratio, label: i.engagementBasis },
+    geo_relevance: i.geoMatch === null ? "unknown" : i.geoMatch ? "in_territory" : "outside_territory",
+    freshness: { newest_age_days: i.newestAgeDays === null ? null : Math.round(i.newestAgeDays * 10) / 10, window_days: i.windowDays, fresh },
+    corroboration: { independent_sources: independent, sources: others, corroborated: independent >= TREND_SIGNAL_POLICY.minIndependentSources },
+    diversity: { communities },
+    reasons,
+    policy: `sample ≥ ${TREND_SIGNAL_POLICY.minSample}, ≥ ${TREND_SIGNAL_POLICY.minIndependentSources} independent sources, growth ≥ ${TREND_SIGNAL_POLICY.minGrowth}× (or new), newest inside the window — a product policy, not a statistical test`,
+  }
+}
+
+/** Plain-English names of the source classes that can corroborate a trend (a person never reads a key). */
+const CORROBORATING_CLASS_LABELS: Readonly<Partial<Record<TopicSourceClass, string>>> = Object.freeze({
+  customer_question: "Questions your own visitors and clients ask", education_gap: "Questions your own visitors and clients ask",
+  ai_search_gap: "AI search answers that skip you", public_market_research: "Cited public research", market_change: "Your own market figures",
+  property_value_trend: "Your own market figures", local_news: "Local news", local_event: "Local events",
+})
+
+/** PURE (ZD1) — a trend theme is CORROBORATED when another source family in the same pass observed the same subject (the theme rule
+ *  key after the class prefix). Returns the themes with each trend's signal re-assessed; non-trend themes are untouched. */
+export function corroborateTrendThemes(themes: readonly IntelTheme[]): IntelTheme[] {
+  const bySubject = new Map<string, Set<string>>()
+  for (const t of themes) {
+    if (t.evidence.signal?.claims_trend) continue
+    const subject = String(t.evidence.theme_key ?? "").split(":").slice(1).join(":")
+    const label = CORROBORATING_CLASS_LABELS[t.evidence.source_class]
+    if (!subject || !label) continue
+    const s = bySubject.get(subject) ?? new Set<string>()
+    s.add(label)
+    bySubject.set(subject, s)
+  }
+  return themes.map((t) => {
+    const sig = t.evidence.signal
+    if (!sig?.claims_trend) return t
+    const subject = String(t.evidence.theme_key ?? "").replace(/^reddit_trend:(?:theme|competitor)_/, "")
+    const others = [...(bySubject.get(subject) ?? [])]
+    if (!others.length) return t
+    const m = t.evidence.engagement.metrics
+    const re = assessTrendSignal({
+      claimsTrend: true, competitorOnly: sig.audience_relevance === "competitor_intelligence", subjectKey: subject,
+      current: sig.velocity.current, prior: sig.velocity.prior, communities: sig.diversity.communities, questionShare: sig.question_frequency,
+      engagementPerObservation: sig.engagement.per_observation, engagementBaseline: sig.engagement.baseline, engagementBasis: sig.engagement.label,
+      audienceRelevant: sig.audience_relevance === "consumer", geoMatch: sig.geo_relevance === "unknown" ? null : sig.geo_relevance === "in_territory",
+      newestAgeDays: sig.freshness.newest_age_days, windowDays: sig.freshness.window_days || Number(m?.window_days) || 7, corroboratingSources: others,
+    })
+    return { ...t, evidence: { ...t.evidence, signal: re } }
+  })
 }
